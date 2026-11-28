@@ -859,6 +859,15 @@ export async function cancelAppointment(appointmentId, {
     followUpAction, followUpMessage };
   cancellationClientDetails(notificationFacts);
   if (isCanceledAppointmentStatus(existing.status)) {
+    const originalFacts = existing.cancellationRecommendationJson?.facts;
+    if (familyCancellationActor && existing.canceledByUserId === actorUserId &&
+        ['client', 'parent_guardian'].includes(originalFacts?.initiator) &&
+        Number(originalFacts?.attendanceClientId) === Number(clientId)) {
+      const { recordFamilyMedicaidLateCancel } = await import('./medicaidAttendance.service.js');
+      await recordFamilyMedicaidLateCancel({
+        appointment: existing, clientId, canceledAt: existing.canceledAt, actorUserId
+      }).catch(error => console.error('[family cancellation] Attendance strike needs review', existing.id, error.code || 'record_failed'));
+    }
     await syncQaAppointmentBalance(existing, actorUserId);
     if(existing.businessType==='tutoring'){const {closeChangedBookedTutoringRoom}=await import('./bookedTutoringRoom.service.js');await closeChangedBookedTutoringRoom(existing,actorUserId);}
   }
@@ -931,6 +940,7 @@ export async function cancelAppointment(appointmentId, {
     });
   }
 
+  const canceledAt = cancellationAt ? parseUtcDate(cancellationAt) : new Date();
   const bundle = await updateAppointment(appointmentId, {
     status: nextStatus,
     notes: notes != null ? notes : undefined,
@@ -940,8 +950,10 @@ export async function cancelAppointment(appointmentId, {
       : existing.cancelDeadlineAt,
     cancellationReason: notificationFacts.clientFacingReason,
     cancellationFeeCents: waive ? 0 : evaluation.recommendedFeeCents,
-    cancellationRecommendationJson: evaluation,
-    canceledAt: toMysqlDateTime(cancellationAt ? parseUtcDate(cancellationAt) : new Date()),
+    cancellationRecommendationJson: familyCancellationActor ? { ...evaluation, facts: {
+      initiator: actorRole === 'client' ? 'client' : 'parent_guardian', attendanceClientId: billingClientId
+    } } : evaluation,
+    canceledAt: toMysqlDateTime(canceledAt),
     canceledByUserId: actorUserId,
     updatedByUserId: actorUserId
   }, { actorUserId, guardianCancellationClientId: familyCancellationActor ? billingClientId : null });
@@ -975,8 +987,17 @@ export async function cancelAppointment(appointmentId, {
   }
   // review: leave reservation as-is for staff resolution
   const { releaseAppointmentCalendar } = await import('./appointmentCalendarMaintenance.service.js');
-  if(deferNotification)await releaseAppointmentCalendar(existing, actorUserId,{preserveProviderReservation:true});
-  else await releaseAppointmentCalendar(existing, actorUserId);
+  if (familyCancellationActor) {
+    await releaseAppointmentCalendar(existing, actorUserId, { officeDisposition: 'keep' }).catch(error => {
+      console.warn('[family cancellation] Room disposition needs review', existing.id, error.code || error.status || 'unknown');
+    });
+    const { recordFamilyMedicaidLateCancel } = await import('./medicaidAttendance.service.js');
+    await recordFamilyMedicaidLateCancel({ appointment: existing, clientId: billingClientId, canceledAt, actorUserId }).catch(error => {
+      console.error('[family cancellation] Attendance strike needs review', existing.id, error.code || 'record_failed');
+    });
+  } else {
+    await releaseAppointmentCalendar(existing, actorUserId);
+  }
 
   await recordGuardianAppointmentApproval(appointmentId, actorUserId);
   const notificationDelivery = deferNotification ? null : await notifyAppointmentCancellation(appointmentId, notificationFacts, actorUserId);

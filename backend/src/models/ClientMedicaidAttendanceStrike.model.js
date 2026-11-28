@@ -1,4 +1,12 @@
 import pool from '../config/database.js';
+import { localDayUtcBounds, parseUtcDate, utcToZonedMysqlWall } from '../utils/officeEventDateTime.util.js';
+import { dateToMysqlUtcDateTime } from '../utils/zonedWallTime.util.js';
+
+export function attendanceYearBounds(asOf, timeZone) {
+  const year = Number(utcToZonedMysqlWall(parseUtcDate(asOf), timeZone).slice(0, 4));
+  return { year, start: localDayUtcBounds(`${year}-01-01`, timeZone).startAt,
+    end: localDayUtcBounds(`${year + 1}-01-01`, timeZone).startAt };
+}
 
 function mapRow(r) {
   if (!r) return null;
@@ -18,45 +26,42 @@ function mapRow(r) {
       ? null
       : Number(r.termination_waived_by_user_id),
     terminationWaivedAt: r.termination_waived_at || null,
+    providerUserId: Number(r.provider_user_id) || null,
+    waivedByName: r.waived_by_name || null,
     createdByUserId: r.created_by_user_id == null ? null : Number(r.created_by_user_id),
     createdAt: r.created_at || null
   };
 }
 
 class ClientMedicaidAttendanceStrike {
-  static async countActive({ agencyId, clientId, asOf = new Date() } = {}) {
-    const aid = Number(agencyId || 0);
-    const cid = Number(clientId || 0);
-    if (!aid || !cid) return 0;
-    const at = asOf instanceof Date ? asOf : new Date(asOf);
-    const [rows] = await pool.execute(
-      `SELECT COUNT(*) AS c
-       FROM client_medicaid_attendance_strikes
-       WHERE agency_id = ? AND client_id = ? AND expires_at > ?`,
-      [aid, cid, at]
+  static async listYear({ agencyId, clientId, asOf = new Date(), db = pool }) {
+    if (!Number(agencyId) || !Number(clientId)) return { year: null, records: [] };
+    const [[agency]] = await db.execute('SELECT timezone FROM agencies WHERE id = ?', [agencyId]);
+    const { year, start, end } = attendanceYearBounds(asOf, agency?.timezone || 'America/Denver');
+    const [rows] = await db.execute(
+      `SELECT s.*, CONCAT_WS(' ', u.first_name, u.last_name) AS waived_by_name, a.provider_user_id
+       FROM client_medicaid_attendance_strikes s LEFT JOIN users u ON u.id=s.termination_waived_by_user_id
+       LEFT JOIN appointments a ON a.id=s.appointment_id AND a.agency_id=s.agency_id
+       WHERE s.agency_id=? AND s.client_id=? AND s.struck_at>=? AND s.struck_at<?
+       ORDER BY s.struck_at, s.id`,
+      [agencyId, clientId, start, end]
     );
-    return Number(rows?.[0]?.c || 0);
+    return { year, records: rows.map(mapRow) };
   }
 
-  static async listActive({ agencyId, clientId, asOf = new Date() } = {}) {
-    const aid = Number(agencyId || 0);
-    const cid = Number(clientId || 0);
-    if (!aid || !cid) return [];
-    const at = asOf instanceof Date ? asOf : new Date(asOf);
-    const [rows] = await pool.execute(
-      `SELECT *
-       FROM client_medicaid_attendance_strikes
-       WHERE agency_id = ? AND client_id = ? AND expires_at > ?
-       ORDER BY struck_at ASC`,
-      [aid, cid, at]
-    );
-    return (rows || []).map(mapRow);
+  static async countActive(input) {
+    return (await this.listActive(input)).length;
   }
 
-  static async findByAppointmentId(appointmentId) {
+  static async listActive(input) {
+    const { records } = await this.listYear(input);
+    return records.filter(row => !row.terminationRecommendationWaived);
+  }
+
+  static async findByAppointmentId(appointmentId, db = pool) {
     const id = Number(appointmentId || 0);
     if (!id) return null;
-    const [rows] = await pool.execute(
+    const [rows] = await db.execute(
       `SELECT * FROM client_medicaid_attendance_strikes WHERE appointment_id = ? LIMIT 1`,
       [id]
     );
@@ -70,16 +75,13 @@ class ClientMedicaidAttendanceStrike {
     struckAt = new Date(),
     eventKind,
     terminationRecommendation = false,
-    createdByUserId = null
+    createdByUserId = null,
+    db = pool
   } = {}) {
-    const struck = struckAt instanceof Date ? struckAt : new Date(struckAt);
-    const expires = new Date(struck.getTime());
-    expires.setUTCFullYear(expires.getUTCFullYear() + 1);
-    const toMysql = (d) => {
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-    };
-    const [result] = await pool.execute(
+    const struck = parseUtcDate(struckAt);
+    const [[agency]] = await db.execute('SELECT timezone FROM agencies WHERE id = ?', [agencyId]);
+    const { end } = attendanceYearBounds(struck, agency?.timezone || 'America/Denver');
+    const [result] = await db.execute(
       `INSERT INTO client_medicaid_attendance_strikes
         (agency_id, client_id, appointment_id, struck_at, expires_at, event_kind,
          termination_recommendation, created_by_user_id)
@@ -88,14 +90,14 @@ class ClientMedicaidAttendanceStrike {
         Number(agencyId),
         Number(clientId),
         appointmentId ? Number(appointmentId) : null,
-        toMysql(struck),
-        toMysql(expires),
+        dateToMysqlUtcDateTime(struck),
+        end,
         String(eventKind || 'no_show'),
         terminationRecommendation ? 1 : 0,
         createdByUserId ? Number(createdByUserId) : null
       ]
     );
-    const [rows] = await pool.execute(
+    const [rows] = await db.execute(
       `SELECT * FROM client_medicaid_attendance_strikes WHERE id = ? LIMIT 1`,
       [result.insertId]
     );
@@ -107,11 +109,12 @@ class ClientMedicaidAttendanceStrike {
     comment = null,
     waivedByUserId = null,
     /** When true, expire the third strike so active count returns to 2. */
-    keepAsTwoStrikes = true
+    keepAsTwoStrikes = true,
+    db = pool
   } = {}) {
     const sid = Number(id || 0);
     if (!sid) return null;
-    await pool.execute(
+    await db.execute(
       `UPDATE client_medicaid_attendance_strikes
        SET termination_recommendation_waived = 1,
            termination_waiver_reason = ?,
@@ -119,7 +122,7 @@ class ClientMedicaidAttendanceStrike {
            termination_waived_by_user_id = ?,
            termination_waived_at = UTC_TIMESTAMP(),
            expires_at = IF(?, UTC_TIMESTAMP(), expires_at)
-       WHERE id = ?`,
+       WHERE id = ? AND termination_recommendation_waived = 0`,
       [
         reason ? String(reason).slice(0, 255) : null,
         comment ? String(comment) : null,
@@ -128,7 +131,7 @@ class ClientMedicaidAttendanceStrike {
         sid
       ]
     );
-    const [rows] = await pool.execute(
+    const [rows] = await db.execute(
       `SELECT * FROM client_medicaid_attendance_strikes WHERE id = ? LIMIT 1`,
       [sid]
     );

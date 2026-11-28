@@ -14,7 +14,7 @@ export function scheduleNoticeDeadline({ now, startAt, firstQueuedAt = now, buff
     +firstQueuedAt + 30 * 60000, start - 60 * 60000)));
 }
 
-export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId = null, portalLink = null } = {}) {
+export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId = null, portalLink = null, textReminderUrl = null } = {}) {
   const linkedReplacements = new Set(entries.map(e => Number(e.cancellation?.replacementAppointmentId)).filter(Boolean));
   const visibleEntries = entries.filter(e => !linkedReplacements.has(Number(e.appointment.id)));
   const sections = visibleEntries.map(({ appointment: a, payload, cancellation }) => {
@@ -33,12 +33,13 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
         return {...cancellation,text,html:`<p>${escapeNoticeHtml(text)}</p>`,sms:text};
       }
       if (payload.facts?.absenceSource) return { ...cancellation, text:cancellation.bodyText || cancellation.text, html:cancellation.bodyHtml || cancellation.html };
-      if (cancellation.noShow) return { ...cancellation, sms: `Please review the missed appointment notice in your secure portal. ${FAMILY_APPOINTMENT_LOGIN}` };
+      const attendancePolicy = cancellation.attendancePolicy ? '\n\n' + cancellation.attendancePolicy : '';
+      if (cancellation.noShow) return { ...cancellation, text:cancellation.text + attendancePolicy, html:cancellation.html + (attendancePolicy ? '<p>' + escapeNoticeHtml(cancellation.attendancePolicy) + '</p>' : ''), sms: `Please review the missed appointment notice in your secure portal. ${FAMILY_APPOINTMENT_LOGIN}` };
       const attribution = familyCancellationAttribution(a,payload.facts,recipientUserId);
       // The other parent's private explanation is not copied into shared texts/email.
       const text = attribution.familyInitiated
-        ? `${attribution.text} ${cancellation.followUpText || ''} ${cancellation.feeText || ''} ${FAMILY_APPOINTMENT_LOGIN}`
-        : `${attribution.text}\n\n${cancellation.text}\n\n${FAMILY_APPOINTMENT_LOGIN}`;
+        ? `${attribution.text} ${cancellation.followUpText || ''} ${cancellation.feeText || ''} ${FAMILY_APPOINTMENT_LOGIN}${attendancePolicy}`
+        : `${attribution.text}\n\n${cancellation.text}\n\n${FAMILY_APPOINTMENT_LOGIN}${attendancePolicy}`;
       return { ...cancellation, text, html: `<p>${escapeNoticeHtml(text).replaceAll('\n','<br>')}</p>`,
         sms: `${attribution.text} ${FAMILY_APPOINTMENT_LOGIN}` };
     }
@@ -87,10 +88,12 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
   const portalLabel = tutoringReview?'Review my tutoring session':portalLink?.label || (visibleEntries.some(entry=>entry.actionHtml) ? 'Open appointments' : sections.length === 1 ? 'Review my appointment' : 'Review my latest appointment');
   const scheduleLabel=tutoringReview?'Review my tutoring session':portalLink?.label || (visibleEntries.some(entry=>entry.actionText) ? 'Open appointments' : 'Review your current schedule');
   const portalHref = tutoringReview || portalLink?.url || visibleEntries.at(-1)?.portalUrl || portalUrl;
+  const remindersText = textReminderUrl ? `\n\nWant appointment reminders by text? Set up text reminders: ${textReminderUrl}` : '';
+  const remindersHtml = textReminderUrl ? `<p style="margin-top:24px"><a href="${escapeNoticeHtml(textReminderUrl)}" style="display:inline-block;padding:10px 15px;border:1px solid #163b65;border-radius:8px;color:#163b65;text-decoration:none;font-weight:bold">Set up text reminders</a></p>` : '';
   return {
     subject: sections.length === 1 ? sections[0].subject : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? 'Your appointments are scheduled' : 'Your appointment schedule has been updated',
-    text: `${linkedSections.map(s => s.text).join('\n\n')}\n\n${scheduleLabel}: ${portalHref}\n\n${footer}`,
-    html: `${linkedSections.map(s => s.html).join('<hr>')}<p><a href="${escapeNoticeHtml(portalHref)}">${escapeNoticeHtml(portalLabel)}</a></p>${footer ? `<p>${footer}</p>` : ''}`,
+    text: `${linkedSections.map(s => s.text).join('\n\n')}\n\n${scheduleLabel}: ${portalHref}\n\n${footer}${remindersText}`,
+    html: `${linkedSections.map(s => s.html).join('<hr>')}<p><a href="${escapeNoticeHtml(portalHref)}">${escapeNoticeHtml(portalLabel)}</a></p>${footer ? `<p>${footer}</p>` : ''}${remindersHtml}`,
     sms: sections.length === 1 && batchAppointmentNoticeKind(entries) === 'appointment_scheduled'
       ? `Your ${visibleEntries[0].payload.facts?.recurringBooking ? 'next recurring ' : ''}appointment is scheduled. Review the details in your secure portal: ${portalUrl}`
       : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? `Your appointments are scheduled. Review the details in your secure portal: ${portalUrl}`

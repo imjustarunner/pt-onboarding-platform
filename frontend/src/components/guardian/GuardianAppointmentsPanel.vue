@@ -3,6 +3,11 @@
     <header><h2>{{ ft("Appointments") }}</h2><button type="button" @click="load" :disabled="loading">{{ ft("Refresh") }}</button></header>
     <GuardianClinicalBooking v-if="!preview" :client-id="clientId" @booked="load" />
     <p>{{ ft("Your next appointments are shown first. Open an appointment to make a change.") }}</p>
+    <aside v-if="attendance" class="cancellation-suggestion" aria-label="Medicaid attendance policy">
+      <strong>{{ ft('Medicaid attendance') }} · {{ attendance.year }}</strong>
+      <p>{{ ft('{count} active attendance strikes shown. The count resets on January 1.', {count:attendance.count}) }}</p>
+      <p>{{ ft('Late cancellations with less than 24 hours’ notice and no-shows may count. The care team reviews a third active strike.') }}</p>
+    </aside>
     <aside v-if="cancellationSuggestion" class="cancellation-suggestion" role="status">
       <p>You have canceled at least two appointments in this recurring series. If you intend to stop this service, cancel all future sessions—including dates beyond the six shown.</p>
       <button type="button" @click="openCancellation(cancellationSuggestion,'end_services')">{{ ['tutoring','learning'].includes(cancellationSuggestion?.businessType) ? 'Cancel all future tutoring sessions and end tutoring' : 'Cancel all future sessions and end services' }}</button>
@@ -65,6 +70,9 @@
         <p v-else-if="a.replacementOffer.status === 'declined'">{{ ft("You declined this offer. Other appointments remain unchanged.") }}</p>
         <p v-else>{{ ft("This offer has expired. It did not change or cancel your other appointments. Please contact support if you need another time.") }}</p>
       </section>
+      <p v-if="attendance?.visits.some(visit => Number(visit.appointmentId) === Number(a.id))">
+        {{ attendance.visits.find(visit => Number(visit.appointmentId) === Number(a.id))?.waived ? ft('Attendance strike waived') : ft('Counts toward this year’s Medicaid attendance policy') }}
+      </p>
       <div v-for="request in a.requests" :key="request.id" class="request">
         <strong>{{ request.requestedBy }} requested {{ request.type === 'cancel' ? 'cancellation' : 'rescheduling' }}</strong>
         <p>{{ request.reason }}</p><p>{{ request.status === 'pending' ? ft('Waiting for provider approval') : request.status }}<span v-if="request.decidedBy"> · {{ request.decidedBy }}</span></p>
@@ -111,6 +119,7 @@ function openCancellation(a,scope='single'){cancellationScope.value=scope;cancel
 async function openAction(a,type){if(type==='cancel'){openCancellation(a);return;}draft(a).type=type;clearReview(a);editingId.value=a.id;await nextTick();actionForm.value?.scrollIntoView?.({block:'center'});actionForm.value?.querySelector('textarea')?.focus();}
 async function cancellationCompleted(result){cancellationAppointment.value=null;notice.value=result.endsService?`Your services have ended. Our team has been notified. Future email and text notifications for this service are off. ${result.count} future appointments canceled. Your other services are unchanged.`:`${result.count} appointment(s) canceled.`;if(result.endsService){exitFeedbackId.value=result.id;exitFeedbackDismissed.value=false;}await load();if(result.endsService)emit('service-ended',result);}
 const preferences=ref(null),preferenceNotice=ref('');
+const attendance=ref(null);
 const appointments=ref([]),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),drafts=reactive({});let sequence=0;
 const selectedSlots = reactive({}), selectedFormats = reactive({});
 const formats = slot => slot.availableFormats || (slot.modality === 'BOTH' ? ['IN_PERSON','VIRTUAL'] : [slot.modality]);
@@ -162,7 +171,8 @@ const canRequest=a=>!props.preview&&!a.serviceEnded&&['scheduled','confirmed','c
 const cancellationSuggestion=computed(()=>props.preview?null:appointments.value.find(a=>!a.serviceEnded&&a.canEndServices!==false&&a.cancellationHint?.showEndServices)||null);
 const when=(value,timeZone)=>appointmentDate(value).toLocaleString(familyLocale.value,{timeZone:timeZone||'America/Denver',dateStyle:'medium',timeStyle:'short'});
 const endTime=(value,timeZone)=>appointmentDate(value).toLocaleTimeString(familyLocale.value,{timeZone:timeZone||'America/Denver',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-async function load(){const own=++sequence;appointments.value=[];preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{skipGlobalLoading:true,timeout:15000});if(own===sequence) {
+async function load(){const own=++sequence;appointments.value=[];attendance.value=null;preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{skipGlobalLoading:true,timeout:15000});if(own===sequence) {
+    attendance.value=data.attendance||null;
   loading.value=false;
   appointments.value=data.appointments||[];
   const query=new URLSearchParams(window.location.search),requestedExit=query.get('serviceExit');

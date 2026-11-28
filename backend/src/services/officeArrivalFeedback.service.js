@@ -20,7 +20,8 @@ export function arrivalFeedbackScores(current,previous=[]) {
  return {submissionId:current.id,completed:!!current.completed_at,linked:!!current.client_id,respondentType:envelope.respondentType,serviceType:envelope.serviceType||'counseling',metrics};
 }
 export async function feedbackForArrival(notification,now=Date.now(),{waitForCompletion=true}={}) {
- const [rows]=await pool.execute(`SELECT s.* FROM notifications n JOIN office_event_checkins ci ON ci.id=n.related_entity_id AND n.related_entity_type='office_event_checkin' JOIN office_events e ON e.id=ci.event_id JOIN office_client_checkin_submissions s ON s.event_id=ci.event_id AND s.provider_id=n.user_id AND s.scheduled_start_at=COALESCE(ci.slot_start_at,e.start_at) WHERE n.id=? AND n.user_id=? AND n.agency_id=? AND n.type='kiosk_checkin' AND s.agency_id=n.agency_id ORDER BY s.id LIMIT 1`,[notification.notification_id,notification.user_id,notification.agency_id]);
+ const [rows]=await pool.execute(`SELECT s.* FROM notifications n JOIN office_event_checkins ci ON ci.id=n.related_entity_id AND n.related_entity_type='office_event_checkin' LEFT JOIN office_events e ON e.id=ci.event_id
+   JOIN office_client_checkin_submissions s ON (s.event_id=ci.event_id OR s.appointment_id=ci.appointment_id) AND s.provider_id=n.user_id AND s.scheduled_start_at=COALESCE(ci.slot_start_at,e.start_at) WHERE n.id=? AND n.user_id=? AND n.agency_id=? AND n.type='kiosk_checkin' AND s.agency_id=n.agency_id ORDER BY s.id LIMIT 1`,[notification.notification_id,notification.user_id,notification.agency_id]);
  const current=rows[0];if(!current)return null;
  const forms=json(current.forms_json);
  // Preserve the immediate in-app arrival. Give an actively completed questionnaire

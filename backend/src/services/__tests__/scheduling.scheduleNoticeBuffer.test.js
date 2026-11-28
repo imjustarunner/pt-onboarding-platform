@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-vi.mock('../../config/database.js', () => ({ default: {} }));
+vi.mock('../../config/database.js', () => ({ default: {}, onTableWrite: vi.fn() }));
 import { createAppointmentScheduleNoticeService } from '../appointmentScheduleNotice.service.js';
+import { buildCancellationNotification } from '../appointmentCancellationNotification.service.js';
 import { buildScheduleNoticeMessage, scheduleNoticeDeadline } from '../scheduleNoticeMessage.service.js';
 
-function harness() {
+function harness(overrides = {}) {
   let clock = new Date('2030-01-01T10:00:00Z');
   const notices = [], deliveries = [];
   const appointments = new Map([[1, { id: 1, agencyId: 2, providerUserId: 5, status: 'canceled_by_provider', startAt: '2030-01-02T17:00:00Z', endAt: '2030-01-02T18:00:00Z', sourceTimezone: 'America/Denver' }]]);
@@ -34,7 +35,8 @@ function harness() {
     if (sql.startsWith('UPDATE appointment_reminders') || sql.startsWith('UPDATE appointment_change_notification_queue')) return [{}];
     throw new Error(`Unimplemented test SQL: ${sql}`);
   }) };
-  const deps={database,tutoringResponse:vi.fn(async()=>null),joinEmail:vi.fn(async()=>null),serviceBlocked:vi.fn(async()=>false),now:()=>clock,lock:async(k,fn)=>fn(),familyRecipients:vi.fn(async()=>({hasRelationships:false,recipients:[]})),
+  const deps={database,portalAccess:vi.fn(async()=>null),textReminderSetup:vi.fn(async()=>null),
+    medicaidAttendanceNotice:vi.fn(async()=>''),tutoringResponse:vi.fn(async()=>null),joinEmail:vi.fn(async()=>null),serviceBlocked:vi.fn(async()=>false),now:()=>clock,lock:async(k,fn)=>fn(),familyRecipients:vi.fn(async()=>({hasRelationships:false,recipients:[]})),
     encrypt:s=>JSON.stringify({encrypted:Buffer.from(s).toString('base64')}),decrypt:s=>Buffer.from(JSON.parse(s).encrypted,'base64').toString(),
     appointment:vi.fn(async id=>appointments.get(Number(id))),participants:vi.fn(async()=>[{clientId:8}]),
     tenant:vi.fn(async()=>({channelsEnabled:{sms:true},changeNotify:{channels:['email','sms'],bufferMinutes:15}})),
@@ -45,7 +47,7 @@ function harness() {
     followUp:async()=>({nextAppointment:async()=>null}),offers:vi.fn(async()=>({ensure:vi.fn(),view:async()=>null})),
     portal:vi.fn(async()=> 'https://portal.example.test/guardian'),
     cancellationMessage:async(a,f)=>({subject:'Your appointment was canceled',text:`Your appointment was canceled. ${f.clientFacingReason || ''}`,html:'<p>Your appointment was canceled.</p>'})};
-  return {service:createAppointmentScheduleNoticeService({...deps,receipts:{issue:vi.fn(async()=>({id:1,url:'https://example.test/receipt'})),sent:vi.fn()}}),deps,notices,deliveries,appointments,advance:n=>{clock=new Date(+clock+n*60000);}};
+  return {service:createAppointmentScheduleNoticeService({...deps,...overrides,receipts:{issue:vi.fn(async()=>({id:1,url:'https://example.test/receipt'})),sent:vi.fn()}}),deps,notices,deliveries,appointments,advance:n=>{clock=new Date(+clock+n*60000);}};
 }
 
 describe('one durable schedule update per client after edits settle',()=>{
@@ -258,9 +260,12 @@ it('does not fall back to an unreviewed recipient when an appointment gains anot
 });
 
 it('notifies both guardians and identifies the other parent without sharing their private cancellation reason',async()=>{
- const h=harness();const recipients=[{key:'guardian:9',userId:9,email:'one@example.test',phone:'+15555550101'},{key:'guardian:10',userId:10,email:'two@example.test',phone:'+15555550102'}];
+ const h=harness({cancellationMessage:buildCancellationNotification});const recipients=[{key:'guardian:9',userId:9,email:'one@example.test',phone:'+15555550101'},{key:'guardian:10',userId:10,email:'two@example.test',phone:'+15555550102'}];
  h.deps.familyRecipients.mockResolvedValue({hasRelationships:true,recipients});
  h.deps.consent.mockImplementation(async(c,a,id)=>({guardianUserId:id,email:true,sms:true,emailAddress:recipients.find(r=>r.userId===id).email,phoneNumber:recipients.find(r=>r.userId===id).phone}));
+ h.deps.portalAccess.mockImplementation(async({to})=>to==='one@example.test'
+   ? {label:'Set up your AuricWell account',url:'https://portal.example.test/setup'} : null);
+ h.deps.textReminderSetup.mockImplementation(async({userId})=>userId===10?'https://portal.example.test/reminder-settings':null);
  h.appointments.get(1).status='canceled_by_guardian';
  await h.service.queue(1,{eventType:'canceled',facts:{cancellationActorRole:'guardian',cancellationActorUserId:9,clientFacingReason:'Private family explanation'},actorUserId:9});h.advance(15);await h.service.process(1);await h.service.process(1);
  expect(h.deps.sendSms).toHaveBeenCalledTimes(2);expect(h.deps.sendEmail).toHaveBeenCalledTimes(2);
@@ -268,6 +273,14 @@ it('notifies both guardians and identifies the other parent without sharing thei
  expect(h.deps.sendSms.mock.calls[1][0]).toMatchObject({to:'+15555550102',body:expect.stringContaining('another parent or guardian')});
  for(const [message] of h.deps.sendSms.mock.calls){expect(message.body).toContain('https://auricwell.com');expect(message.body).not.toContain('Private family explanation');}
  for(const [message] of h.deps.sendEmail.mock.calls)expect(message.text).not.toContain('Private family explanation');
+ const emails=h.deps.sendEmail.mock.calls.map(([message])=>message);
+ const actorEmail=emails.find(message=>message.to==='one@example.test');
+ const otherEmail=emails.find(message=>message.to==='two@example.test');
+ expect(actorEmail.html).toContain('https://portal.example.test/setup');
+ expect(actorEmail.html).not.toContain('reminder-settings');
+ expect(otherEmail.html).toContain('https://portal.example.test/reminder-settings');
+ expect(otherEmail.html).not.toContain('https://portal.example.test/setup');
+ expect(otherEmail.text).toContain('If you need to reschedule or do not have another appointment scheduled');
  expect(h.deliveries).toHaveLength(4);expect(h.deliveries.every(row=>row.status==='sent')).toBe(true);
 });
 it('keeps the other guardian eligible when one guardian has declined texts',async()=>{

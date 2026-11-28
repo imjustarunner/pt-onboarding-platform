@@ -8,12 +8,37 @@
     <p v-if="appointmentsError" role="alert">{{ appointmentsError }}</p>
     <p v-else-if="appointmentsLoading" role="status">Loading appointments…</p>
     <template v-else>
+      <section v-if="appointments.attendance" class="attendance-summary">
+        <h4>Attendance overview</h4>
+        <dl>
+          <div v-for="metric in attendanceMetrics" :key="metric.key">
+            <dt>{{ metric.label }}</dt><dd>{{ appointments.attendance[metric.key] }}<span v-if="metric.ratio"> / {{ appointments.attendance.total }}</span></dd>
+          </div>
+        </dl>
+      </section>
+      <section v-if="appointments.strikes?.records?.length" class="appointment-list">
+        <h4>Medicaid attendance · {{ appointments.strikes.year }}</h4>
+        <p>{{ appointments.strikes.records.filter(strike => !strike.terminationRecommendationWaived).length }} active of 3 · {{ appointments.strikes.records.filter(strike => strike.terminationRecommendationWaived).length }} waived</p>
+        <p v-if="appointments.strikes.records.filter(strike => !strike.terminationRecommendationWaived).length >= 3">Review the attendance history before changing services.</p>
+        <ul><li v-for="strike in appointments.strikes.records" :key="strike.id">
+          <strong>{{ appointmentDate({start_at:strike.struckAt}) }}</strong>
+          <span>{{ strike.eventKind === 'no_show' ? 'No-show' : 'Late cancel' }}</span>
+          <span v-if="strike.terminationRecommendationWaived">Waived by {{ strike.waivedByName || 'staff' }}{{ strike.terminationWaivedAt ? ' · ' + appointmentDate({start_at:strike.terminationWaivedAt}) : '' }} · {{ strike.terminationWaiverReason?.replaceAll('_', ' ') }}</span>
+          <button v-else-if="Number(strike.providerUserId) === Number(auth.user?.id)" class="btn btn-secondary" type="button" @click="waiverId = strike.id; waiverReason = ''">Waive strike</button>
+          <form v-if="waiverId === strike.id" @submit.prevent="waiveStrike(strike.appointmentId)">
+            <label>Waiver reason <input v-model.trim="waiverReason" required maxlength="255" /></label>
+            <button class="btn btn-primary" :disabled="savingWaiver || !waiverReason">Save waiver</button>
+            <button class="btn btn-secondary" type="button" :disabled="savingWaiver" @click="waiverId = null">Cancel</button>
+          </form>
+        </li></ul>
+        <p v-if="waiverError" role="alert">{{ waiverError }}</p>
+      </section>
       <section v-for="group in appointmentGroups" :key="group.label" class="appointment-list">
         <h4>{{ group.label }}</h4>
         <p v-if="!group.rows.length">No appointments to show.</p>
         <ul v-else><li v-for="row in group.rows" :key="row.id">
           <strong>{{ appointmentDate(row) }}</strong>
-          <span>{{ [row.first_name, row.last_name].filter(Boolean).join(' ') }} · {{ String(row.status||'').replaceAll('_', ' ') }}</span>
+          <span>{{ row.provider_name }} · {{ row.displayStatus || String(row.status||'').replaceAll('_', ' ') }}<template v-if="row.cancellation_origin"> · {{ origins[row.cancellation_origin] }}</template></span>
         </li></ul>
       </section>
       <button v-if="historyPage" type="button" class="btn btn-secondary" @click="historyPage--">Newer appointments</button>
@@ -38,6 +63,29 @@ const props=defineProps({client:{type:Object,required:true}}),auth=useAuthStore(
 const providers=ref([]),selected=ref(0),loading=ref(false),error=ref('');let generation=0;
 const calendarOpen=ref(false),appointments=ref({upcoming:[],history:[]}),historyPage=ref(0);
 const appointmentsError=ref(''),appointmentsLoading=ref(false);
+const origins = { family:'Client or guardian', provider:'Provider', neutral:'School, agency or external reason', unknown:'Reason not classified' };
+const attendanceMetrics = [
+  {key:'completed',label:'Attended',ratio:true}, {key:'canceled',label:'Canceled',ratio:true},
+  {key:'family',label:'Canceled by family',ratio:true}, {key:'provider',label:'Canceled by provider',ratio:true},
+  {key:'neutral',label:'External or organization',ratio:true}, {key:'unknown',label:'Unclassified cancellation',ratio:true},
+  {key:'noShow',label:'No-shows',ratio:true}, {key:'rescheduled',label:'Rescheduled'},
+  {key:'awaitingOutcome',label:'Awaiting outcome'}
+];
+const waiverId = ref(null), waiverReason = ref(''), waiverError = ref(''), savingWaiver = ref(false), refresh = ref(0);
+async function waiveStrike(appointmentId) {
+  savingWaiver.value = true;
+  waiverError.value = '';
+  try {
+    await api.post(`/clients/${props.client.id}/chart-appointments/${appointmentId}/waive-strike`,
+      {reason:waiverReason.value}, {params:{agencyId:props.client.agency_id},skipGlobalLoading:true});
+    waiverId.value = null;
+    refresh.value++;
+  } catch (error) {
+    waiverError.value = error.response?.data?.error?.message || 'The waiver could not be saved.';
+  } finally {
+    savingWaiver.value = false;
+  }
+}
 const appointmentGroups=computed(()=>[{label:'Upcoming',rows:appointments.value.upcoming},{label:'Appointment history',rows:appointments.value.history}]);
 let appointmentRun=0;
 function appointmentDate(row) {
@@ -47,14 +95,14 @@ function appointmentDate(row) {
   try{return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:row.source_timezone||'America/Denver'}).format(date);}
   catch{return date.toLocaleString();}
 }
-watch(()=>[props.client.id,props.client.agency_id,historyPage.value,calendarOpen.value],async()=>{
+watch(()=>[props.client.id,props.client.agency_id,historyPage.value,calendarOpen.value,refresh.value],async()=>{
   const run=++appointmentRun;
   if(calendarOpen.value)return;
   appointmentsLoading.value=true;
   appointmentsError.value='';
   try{
     const {data}=await api.get(`/clients/${props.client.id}/chart-appointments`,{params:{agencyId:props.client.agency_id,historyPage:historyPage.value},headers:{'X-Agency-Id':String(props.client.agency_id)},skipGlobalLoading:true});
-    if(run===appointmentRun)appointments.value={upcoming:data?.upcoming||[],history:data?.history||[],moreHistory:data?.moreHistory===true};
+    if(run===appointmentRun)appointments.value={upcoming:data?.upcoming||[],history:data?.history||[],moreHistory:data?.moreHistory===true,attendance:data?.attendance,strikes:data?.strikes};
   }catch(error){
     if(run===appointmentRun)appointmentsError.value=error.response?.data?.error?.message||'Appointments could not be loaded.';
   }finally{
@@ -75,4 +123,9 @@ watch(()=>[props.client.id,props.client.agency_id],async()=>{
 },{immediate:true});
 onBeforeUnmount(()=>{generation++;appointmentRun++;});
 </script>
-<style scoped>.schedule-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}.appointment-list ul{list-style:none;padding:0}.appointment-list li{display:flex;flex-wrap:wrap;gap:8px 18px;padding:9px 0;border-bottom:1px solid #dbe4ef}.appointment-list{margin:14px 0}label{display:grid;gap:6px;max-width:340px;margin:12px 0}select{padding:9px;border:1px solid #b9ccd8;border-radius:8px;background:white;font:inherit}[role=alert]{color:#a12828}</style>
+<style scoped>
+.attendance-summary { padding: 16px; margin: 12px 0; border: 1px solid #dbe4ef; border-radius: 12px; }
+.attendance-summary h4 { margin-top: 0; }
+.attendance-summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 0; }
+.attendance-summary dd { font-weight: 700; margin: 3px 0 0; }
+.schedule-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}.appointment-list ul{list-style:none;padding:0}.appointment-list li{display:flex;flex-wrap:wrap;gap:8px 18px;padding:9px 0;border-bottom:1px solid #dbe4ef}.appointment-list{margin:14px 0}label{display:grid;gap:6px;max-width:340px;margin:12px 0}select{padding:9px;border:1px solid #b9ccd8;border-radius:8px;background:white;font:inherit}[role=alert]{color:#a12828}</style>

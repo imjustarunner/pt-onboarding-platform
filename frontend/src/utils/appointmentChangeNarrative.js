@@ -142,27 +142,13 @@ export function assembleLocalNarrative({
     }
   } else if (consequence?.model === 'medicaid_strike' || strike) {
     const n = Number(strike?.strikeNumber || 0);
-    if (n === 1) {
-      sentences.push(
-        "In accordance with the agency's Medicaid attendance policy, this occurrence represents the client's first active missed-appointment strike within the rolling 365-day period."
-      );
-    } else if (n === 2) {
-      sentences.push(
-        "This occurrence represents the client's second active missed-appointment strike under the agency's Medicaid attendance policy within the rolling 365-day period."
-      );
-    } else if (n >= 3) {
-      sentences.push(
-        "This occurrence represents the client's third active missed-appointment strike within the agency's rolling 365-day Medicaid attendance policy."
-      );
-      if (waiver?.action === 'recommend_waive_termination') {
-        sentences.push(
-          `The provider recommends that the termination/discharge recommendation associated with the third strike be waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. Continued scheduling is recommended.`
-        );
-      } else {
-        sentences.push(
-          'In accordance with agency policy, the attendance pattern is being referred for review regarding continued scheduling and service arrangements.'
-        );
-      }
+    const waived = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(waiver?.action)
+      || strike?.terminationRecommendationWaived;
+    if (waived) {
+      sentences.push(`The provider waived this Medicaid attendance strike${waiver?.reason ? ` for ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. It is recorded in the chart and excluded from the current calendar-year total.`);
+    } else if (n > 0) {
+      sentences.push(`This occurrence counts as Medicaid attendance strike ${n} in the current calendar year.`);
+      if (n >= 3) sentences.push('Administrative and clinical review is recommended before any change to services.');
     }
   }
 
