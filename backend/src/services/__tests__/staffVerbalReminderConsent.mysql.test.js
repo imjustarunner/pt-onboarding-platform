@@ -1,0 +1,130 @@
+import { beforeAll, afterAll, beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import mysql from 'mysql2/promise';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+
+// Real SQL, named locks and transactions. Authorization and carrier delivery are
+// synthetic boundaries; these tests never use an application or carrier account.
+const runtime = vi.hoisted(() => ({ db: null, senders: {}, latestIntake: null }));
+vi.mock('../../config/database.js', () => ({ default: {
+  execute: (...args) => runtime.db.execute(...args), getConnection: () => runtime.db.getConnection()
+} }));
+vi.mock('../clientAccountSupportAccess.service.js', () => ({ requireClientAccountSupport: vi.fn(async () => ({ id: 101, agency_id: 2, client_type: 'school' })) }));
+vi.mock('../guardianAppointments.service.js', () => ({ authorizedAppointmentClient: vi.fn(async () => ({ id: 101, agency_id: 2 })) }));
+vi.mock('../sharedCareNumber.service.js', () => ({ configuredReminderNumberId: async () => 3, getSharedCareNumber: async () => runtime.senders.care }));
+vi.mock('../providerSmsRelayIdentity.service.js', () => ({ resolveRelayFamily: async () => ({ guardianUserId: 55 }) }));
+vi.mock('../smsCompliance.service.js', () => ({
+  getSmsSender: async from => Object.values(runtime.senders).find(sender => sender.phone_number === from),
+  resolveRegisteredSmsSender: async ({ purpose }) => runtime.senders[purpose]?.phone_number,
+  isSmsSuppressed: async () => false
+}));
+vi.mock('../intakeCommunicationChoices.service.js', () => ({ latestIntakeCommunicationChoices: async () => runtime.latestIntake }));
+vi.mock('../clientSmsStartConsent.service.js', () => ({ clientStartPurposes: () => [], clientSmsStartAllowed: async () => false }));
+import { recordStaffVerbalReminderConsent, staffReminderConsentContext, reviewedVerbalReminderGrant } from '../staffVerbalReminderConsent.service.js';
+import { VERBAL_TEXT_PROGRAMS, verbalReminderDisclosure, verbalProviderDisclosure } from '../../utils/staffVerbalReminderConsent.js';
+import { notifyrePhoneKey } from '../notifyreRecipientState.service.js';
+
+describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent with actual MySQL evidence and locks', () => {
+  const name = `verbal_sms_release_${process.pid}`, phone = '+13035550100', user = { id: 19, role: 'support' };
+  let admin, send, refresh;
+  const registration = { provider: 'notifyre', brandId: 'synthetic-brand', campaignId: 'synthetic-campaign', brandName: 'Synthetic Practice', legalName: 'Synthetic Practice LLC', resellerId: 'synthetic', supportContact: 'support@example.invalid', website: 'https://example.invalid', privacyUrl: 'https://example.invalid/privacy', termsUrl: 'https://example.invalid/terms', evidenceUrl: 'https://example.invalid/consent', purposes: ['reminders','care'], keywordOwner: 'notifyre', approved: true, numberLinked: true };
+  const input = (purpose = 'reminders') => ({ purpose, recipientId: 55, phone, method: 'phone', collectedAt: new Date(Date.now() - 60000).toISOString(), attested: true, authorityConfirmed: true, phoneConfirmed: true, version: VERBAL_TEXT_PROGRAMS[purpose].version, disclosure: (purpose === 'reminders' ? verbalReminderDisclosure : verbalProviderDisclosure)({ name: 'Synthetic Practice' }, runtime.senders[purpose].registration), requestKey: randomUUID() });
+  const save = (evidence, actor = user) => recordStaffVerbalReminderConsent({ user: actor, clientId: 101, input: evidence, sendConfirmation: send, refreshReminders: refresh });
+  const approve = purpose => { const program = VERBAL_TEXT_PROGRAMS[purpose]; Object.assign(runtime.senders[purpose].registration, { [program.approval + 'Approved']: true, [program.approval + 'Version']: program.version }); };
+  const resume = (eventId, purpose = 'reminders', overrides = {}) => ({ purpose, recipientId: 55, phone, resumeConsentEventId: eventId, ...overrides });
+  beforeAll(async () => {
+    const options = { host: '127.0.0.1', port: Number(process.env.MOBILE_MYSQL_PORT || 3408), user: 'root', password: process.env.MOBILE_MYSQL_PASSWORD || '', multipleStatements: true, timezone: '+00:00' };
+    admin = await mysql.createConnection(options); await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    runtime.db = mysql.createPool({ ...options, database: name, connectionLimit: 6 });
+    await runtime.db.query(await readFile(new URL('../../../../database/migrations/1538_sms_campaign_consent.sql', import.meta.url), 'utf8'));
+    await runtime.db.query(`
+      CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(255),official_name VARCHAR(255));
+      CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),phone_number VARCHAR(30),personal_phone VARCHAR(30),work_phone VARCHAR(30),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status_expires_at DATETIME);
+      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,full_name VARCHAR(255),date_of_birth DATE,contact_phone VARCHAR(30),email VARCHAR(255),status VARCHAR(32),compliance_archived_at DATETIME);
+      CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,access_enabled BOOLEAN,relationship_type VARCHAR(32));
+      CREATE TABLE auricwell_sms_phone_state(phone_key CHAR(64) PRIMARY KEY,blocked BOOLEAN DEFAULT 0);
+      CREATE TABLE client_session_notification_preferences(agency_id INT,client_id INT,guardian_user_id INT,channels_json JSON,optional_reminders_enabled BOOLEAN,PRIMARY KEY(agency_id,client_id,guardian_user_id));
+      CREATE TABLE family_notification_choices(agency_id INT,client_id INT,guardian_user_id INT,recipient_hash CHAR(64),phone_hash CHAR(64),choices_json JSON,revision INT,PRIMARY KEY(agency_id,client_id,guardian_user_id));
+      CREATE TABLE user_activity_log(id INT AUTO_INCREMENT PRIMARY KEY,action_type VARCHAR(100),user_id INT,agency_id INT,metadata JSON);
+    `);
+  });
+  beforeEach(async () => {
+    vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON', JSON.stringify({ '2': { brandId: 'synthetic-brand', campaignId: 'synthetic-campaign' } }));
+    for (const [key, value] of Object.entries({ NOTIFYRE_ENABLED: 'true', NOTIFYRE_API_TOKEN: 'synthetic-not-a-credential', NOTIFYRE_WEBHOOK_SECRET: 'synthetic-not-a-credential', NOTIFYRE_BAA_REFERENCE: 'synthetic-fixture' })) vi.stubEnv(key, value);
+    send = vi.fn(async () => ({ sid: 'synthetic-delivery-id' })); refresh = vi.fn(); runtime.latestIntake = null;
+    runtime.senders = Object.fromEntries(['reminders','care'].map((purpose, index) => [purpose, { id: index + 3, agency_id: 2, scope: 'campaign:synthetic-campaign', phone_number: `+1303555010${index + 1}`, registration: { ...registration } }]));
+    await runtime.db.query('DROP TRIGGER IF EXISTS fail_synthetic_consent_audit');
+    for (const table of ['sms_recipient_permissions','sms_permission_events','user_activity_log','client_session_notification_preferences','family_notification_choices','auricwell_sms_phone_state','client_guardians','clients','users','agencies']) await runtime.db.query(`DELETE FROM ${table}`);
+    await runtime.db.query(`INSERT INTO agencies VALUES(2,'Synthetic Practice','Synthetic Practice LLC');
+      INSERT INTO users(id,first_name,last_name,email,phone_number) VALUES(55,'Synthetic','Guardian','guardian@example.invalid','${phone}');
+      INSERT INTO clients VALUES(101,2,'Synthetic child','2015-01-01',NULL,NULL,'ACTIVE',NULL);
+      INSERT INTO client_guardians VALUES(101,55,1,'guardian');
+      INSERT INTO family_notification_choices VALUES(2,101,55,NULL,NULL,JSON_OBJECT('appointments','email','schedule_changes','email','school_sessions','none'),1);`);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  afterAll(async () => { await runtime.db?.end(); if (admin) { await admin.query(`DROP DATABASE IF EXISTS ${name}`); await admin.end(); } });
+
+  it('saves immutable pending evidence without enabling preferences or sending', async () => {
+    const saved = await save(input()); expect(saved).toMatchObject({ recorded: true, activated: false, confirmation: 'not_sent' });
+    const [events] = await runtime.db.query('SELECT * FROM sms_permission_events'); expect(events).toHaveLength(1); expect(events[0].status).toBe('pending'); expect(events[0].evidence_json.actorUserId).toBe(19);
+    expect((await runtime.db.query('SELECT * FROM sms_recipient_permissions'))[0]).toEqual([]);
+    expect((await runtime.db.query('SELECT * FROM client_session_notification_preferences'))[0]).toEqual([]);
+    expect(send).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
+    const context = await staffReminderConsentContext(user, 101); expect(context.recipients[0].textChoices.reminders).toMatchObject({ state: 'pending', canActivateSaved: false }); expect(context.programs.reminders.activationBlocked).toContain('carrier approved');
+  });
+  it('activates the original event once, keeps its original actor/time and preserves email choices', async () => {
+    const collected = input(), saved = await save(collected), [[before]] = await runtime.db.execute('SELECT * FROM sms_permission_events WHERE id=?', [saved.consentEventId]);
+    approve('reminders'); const result = await save(resume(saved.consentEventId), { id: 20, role: 'support' }); expect(result).toMatchObject({ activated: true, confirmation: 'accepted', reminderSchedule: 'updated' });
+    expect((await runtime.db.execute('SELECT * FROM sms_permission_events WHERE id=?', [saved.consentEventId]))[0][0]).toEqual(before);
+    const [[preferences]] = await runtime.db.query('SELECT channels_json FROM client_session_notification_preferences'); expect(preferences.channels_json).toMatchObject({ email: true, sms: true });
+    const [[family]] = await runtime.db.query('SELECT choices_json FROM family_notification_choices'); expect(family.choices_json.appointments).toBe('both');
+    expect(send).toHaveBeenCalledTimes(1); expect(send.mock.calls[0][0]).toMatchObject({ purpose: 'reminders', from: '+13035550101' }); expect(send.mock.calls[0][0].body).toContain('NOREMIND');
+    await save(resume(saved.consentEventId)); expect(send).toHaveBeenCalledTimes(1); expect(refresh).toHaveBeenCalledTimes(1);
+    const context = await staffReminderConsentContext(user, 101); expect(context.recipients[0].textChoices.reminders).toMatchObject({ state: 'verbal', confirmation: 'accepted' });
+  });
+  it('requires separate purpose approvals and sends separate welcomes from the selected lines', async () => {
+    approve('reminders'); const reminder = await save(input()); const pendingCare = await save(input('care'));
+    expect(reminder.activated).toBe(true); expect(pendingCare.activated).toBe(false); expect(send).toHaveBeenCalledTimes(1);
+    approve('care'); expect((await save(resume(pendingCare.consentEventId, 'care'))).activated).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2); expect(send.mock.calls.map(([message]) => [message.purpose, message.from])).toEqual([['reminders','+13035550101'],['care','+13035550102']]);
+    expect(send.mock.calls[1][0].body).toContain('NOPROVIDER'); expect(refresh).toHaveBeenCalledTimes(1);
+    const [permissions] = await runtime.db.query('SELECT purpose FROM sms_recipient_permissions ORDER BY purpose'); expect(permissions.map(p => p.purpose)).toEqual(['care','reminders']);
+  });
+  it('serializes simultaneous retries with one attestation, activation and welcome', async () => {
+    approve('reminders'); const evidence = input(); const results = await Promise.all([save(evidence), save(evidence)]);
+    expect(results.filter(r => r.activated)).toHaveLength(1); expect(results.filter(r => r.duplicate)).toHaveLength(1); expect(send).toHaveBeenCalledTimes(1);
+    const [events] = await runtime.db.query('SELECT status FROM sms_permission_events'); expect(events).toHaveLength(2); expect(events.map(e => e.status).sort()).toEqual(['opted_in','pending']);
+  });
+  it('rejects changed phone, disclosure and revoked relationships when resuming', async () => {
+    const saved = await save(input()); approve('reminders');
+    await runtime.db.query("UPDATE users SET phone_number='+13035550199' WHERE id=55"); await expect(save(resume(saved.consentEventId))).rejects.toThrow('phone number changed');
+    await expect(save(resume(saved.consentEventId, 'reminders', { phone: '+13035550199' }))).rejects.toThrow('fresh consent');
+    await runtime.db.query(`UPDATE users SET phone_number='${phone}' WHERE id=55`); runtime.senders.reminders.registration.brandName = 'Changed disclosure brand';
+    await expect(save(resume(saved.consentEventId))).rejects.toThrow('fresh consent'); runtime.senders.reminders.registration.brandName = registration.brandName;
+    await runtime.db.query('UPDATE client_guardians SET access_enabled=0'); await expect(save(resume(saved.consentEventId))).rejects.toThrow('current eligible'); expect(send).not.toHaveBeenCalled();
+    expect((await runtime.db.query('SELECT * FROM sms_recipient_permissions'))[0]).toEqual([]);
+  });
+  it('keeps NOPROVIDER independent and never clears account STOP', async () => {
+    approve('reminders'); approve('care'); await runtime.db.execute("INSERT INTO sms_recipient_permissions(scope_key,phone,purpose,status,evidence_json) VALUES(?,?,'care','opted_out',?)", [runtime.senders.care.scope, phone, JSON.stringify({ source: 'inbound_noprovider' })]);
+    expect((await save(input())).activated).toBe(true); await expect(save(input('care'))).rejects.toThrow('opted out'); expect(send).toHaveBeenCalledTimes(1);
+    await runtime.db.execute('INSERT INTO auricwell_sms_phone_state(phone_key,blocked) VALUES(?,1)', [notifyrePhoneKey(phone)]);
+    await expect(save(input())).rejects.toThrow('selected STOP'); expect((await runtime.db.query('SELECT blocked FROM auricwell_sms_phone_state'))[0][0].blocked).toBe(1);
+    expect((await runtime.db.query("SELECT status FROM sms_recipient_permissions WHERE purpose='care'"))[0][0].status).toBe('opted_out'); expect(send).toHaveBeenCalledTimes(1);
+  });
+  it('honors a later intake decline before activating saved consent', async () => {
+    const evidence = input(), saved = await save(evidence); approve('reminders'); runtime.latestIntake = { smsPreference: 'no', signedAt: new Date().toISOString() };
+    await expect(save(resume(saved.consentEventId))).rejects.toThrow('declined texts after'); expect(send).not.toHaveBeenCalled(); expect((await runtime.db.query('SELECT * FROM sms_recipient_permissions'))[0]).toEqual([]);
+  });
+  it('rolls back evidence, permissions and preferences when the audit write fails', async () => {
+    approve('reminders'); await runtime.db.query("CREATE TRIGGER fail_synthetic_consent_audit BEFORE INSERT ON user_activity_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic audit failure'");
+    await expect(save(input())).rejects.toThrow('synthetic audit failure');
+    for (const table of ['sms_permission_events','sms_recipient_permissions','client_session_notification_preferences']) expect((await runtime.db.query(`SELECT * FROM ${table}`))[0]).toEqual([]);
+    expect(send).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
+  });
+  it('rechecks the exact recipient phone when consuming a recorded grant', async () => {
+    approve('reminders'); await save(input()); const [[permission]] = await runtime.db.query("SELECT evidence_json FROM sms_recipient_permissions WHERE purpose='reminders'");
+    const context = { evidence: permission.evidence_json, agencyId: 2, clientId: 101, phone, recipientUserId: 55, purpose: 'reminders', sender: runtime.senders.reminders };
+    expect(await reviewedVerbalReminderGrant(context)).toMatchObject({ source: 'staff_verbal', actorUserId: 19 });
+    await runtime.db.query("UPDATE users SET phone_number='+13035550199' WHERE id=55"); expect(await reviewedVerbalReminderGrant(context)).toBeNull();
+  });
+});

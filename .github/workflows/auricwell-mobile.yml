@@ -42,6 +42,9 @@ jobs:
       - name: Verify Outlign agency boundaries and session transactions on MySQL 8
         working-directory: backend
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.outlign-mysql.config.js
+      - name: Verify saved verbal SMS consent, purpose approvals and retries on MySQL 8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.verbal-sms-mysql.config.js
       - name: Verify Outlign project and focus controls
         run: |
           cd backend
