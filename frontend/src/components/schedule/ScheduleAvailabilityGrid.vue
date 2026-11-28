@@ -12548,6 +12548,10 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       } else {
         const published = top?.inPersonIntakeEnabled && !top?.hasAppointment && !top?.clientId && !top?.clinicalSessionId && !top?.billingContextId;
         const bookedLabel = `${published ? 'Available in person' : 'Reserved'} · ${roomShort}`;
+        const roomOnly = !top?.hasAppointment && !top?.appointmentId && !top?.clientId && !top?.clinicalSessionId
+          && !top?.billingContextId && !top?.noteContextId && !top?.roomOccupancy;
+        const canSetRoomUse = roomOnly && (canManageOffices.value
+          || Number(top?.bookedProviderId || top?.assignedProviderId) === Number(authStore.user?.id));
         blocks.push({
           key: `office-booked-${blockKeySuffix}`,
           kind: 'ob',
@@ -12560,7 +12564,9 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
           recurrenceSeriesId: top?.standingAssignmentId ? `office:${top.standingAssignmentId}` : null,
           canReschedule: canManageOffices.value || Number(top?.bookedProviderId || top?.assignedProviderId || 0) === Number(authStore.user?.id),
           isOfficeBlock: true,
-          officeStatus: 'booked',
+          officeStatus: canSetRoomUse ? 'reserved' : 'booked',
+          officeOccupancyLabel: canSetRoomUse ? 'Not confirmed' : null,
+          roomQuickContext: canSetRoomUse ? buildModalContext({dayName,hour,roomId,slot:top}) : null,
           officeStatusLabel: published ? 'Your reserved office is published for in-person sessions' : 'Office reservation — see linked appointments for session availability',
           officeRoomLabel,
           shortLabel: `${buildingPrefix}${bookedLabel}${intakeSuffix}`,

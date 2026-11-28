@@ -414,7 +414,7 @@ it('reviews and confirms the distinct silent forward cancellation mode', async (
 
 it('archives from the canceled item while keeping the existing details available', async () => {
   const item = { type: 'appointment', id: 41, label: 'Canceled session', canArchive: true, openDetails: vi.fn() };
-  wrapper = shallowMount(ArchiveDialog, { props: { providerId: 7, item } });
+  wrapper = shallowMount(ArchiveDialog, { props: { providerId: 7, item }, global: { stubs: { teleport: true } } });
   await button('Open details').trigger('click');
   expect(wrapper.emitted('details')).toHaveLength(1);
   m.delete.mockResolvedValue({ data: { archived: true } });

@@ -1,4 +1,7 @@
 import pool from '../config/database.js';
+import Strike from '../models/ClientMedicaidAttendanceStrike.model.js';
+import Appointment from '../models/Appointment.model.js';
+import { appointmentAttendanceView } from '../utils/appointmentPresentation.js';
 import { readClientInsurance } from '../services/clientInsurance.service.js';
 import { clientPaymentSetup } from '../services/clientPaymentSetup.service.js';
 import { readCoverageVerificationSummary } from '../services/coverageVerificationSummary.service.js';
@@ -6,6 +9,7 @@ import { hasSchedulingBillingAccess } from '../services/schedulingBillingAccess.
 import { clientSessionSnapshots } from '../services/clientSessionSnapshot.service.js';
 import { getLatestDisclosureAcknowledgement } from '../services/smartDisclosure.service.js';
 import { policyIsMedicaid } from '../utils/insurancePaymentPolicy.js';
+import { logAuditEvent } from '../services/auditEvent.service.js';
 import { logClientAccess } from '../services/clientAccessLog.service.js';
 import {requireOverviewAccess} from './clientQuickView.controller.js';
 import ClinicalEligibilityService from '../services/clinicalEligibility.service.js';
@@ -116,17 +120,76 @@ export async function clientChartAppointments(req, res, next) {
     }
     const date = new Date();
     const page = Math.min(200, Math.max(0, Number.parseInt(req.query.historyPage, 10) || 0));
-    const select = `SELECT a.id, a.start_at, a.end_at, a.source_timezone, a.status, a.modality,
-      u.first_name, u.last_name FROM appointments a LEFT JOIN users u ON u.id=a.provider_user_id
-      WHERE a.agency_id=? AND EXISTS (
-        SELECT 1 FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id=? AND p.role IN ('client','student')
-      )`;
-    const [[upcoming], [history]] = await Promise.all([
-      pool.execute(`${select} AND a.start_at>=? AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress')
-        ORDER BY a.start_at, a.id LIMIT 12`, [agencyId, clientId, date]),
-      pool.execute(`${select} AND a.start_at<? AND a.status<>'voided' ORDER BY a.start_at DESC, a.id DESC LIMIT 13 OFFSET ${page * 12}`, [agencyId, clientId, date])
+    const scopeSql = `FROM appointments a WHERE a.agency_id=? AND EXISTS (
+      SELECT 1 FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id=? AND p.role IN ('client','student')
+    )`;
+    const cancelOrigin = `CASE
+      WHEN a.status NOT IN ('canceled','cancelled','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','canceled_by_agency','late_canceled') THEN NULL
+      WHEN JSON_OVERLAPS(COALESCE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.reasons'),JSON_ARRAY()),
+        JSON_ARRAY('weather','holiday','facility_school_issue','school_closure','facility_closure')) OR
+        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('facility_school','agency')
+        OR a.status IN ('canceled_by_organization','canceled_by_agency') THEN 'neutral'
+      WHEN a.status IN ('canceled_by_client','canceled_by_guardian') OR
+        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('client','parent_guardian','caregiver') THEN 'family'
+      WHEN a.status='canceled_by_provider' OR
+        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('provider','clinician','coach') THEN 'provider'
+      ELSE 'unknown' END`;
+    const select = `SELECT a.id,a.start_at,a.end_at,a.source_timezone,a.status,a.modality,
+      (SELECT CONCAT_WS(' ',u.first_name,u.last_name) FROM users u WHERE u.id=a.provider_user_id) AS provider_name,
+      a.provider_user_id,
+      ${cancelOrigin} AS cancellation_origin ${scopeSql}`;
+    const historic = "AND a.status NOT IN ('voided','draft') AND (a.start_at<? OR a.status LIKE 'canceled%' OR a.status IN ('cancelled','late_canceled','rescheduled'))";
+    const params = [agencyId, clientId, date];
+    const [[upcoming], [history], [aggregate], strikes] = await Promise.all([
+      pool.execute(`${select} AND a.start_at>=? AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress','checked_in')
+        ORDER BY a.start_at, a.id LIMIT 12`, params),
+      pool.execute(`${select} ${historic} ORDER BY a.start_at DESC, a.id DESC LIMIT 13 OFFSET ${page * 12}`, params),
+      pool.execute(`SELECT a.status,${cancelOrigin} AS cancellation_origin,COUNT(*) AS total
+        ${scopeSql} ${historic} GROUP BY a.status,cancellation_origin`, params),
+      Strike.listYear({ agencyId, clientId })
     ]);
-    res.set('Cache-Control', 'private, no-store').json({ upcoming, history: history.slice(0,12), moreHistory: history.length > 12 });
+    const attendance = { total:0, completed:0, canceled:0, family:0, provider:0, neutral:0, unknown:0, noShow:0, rescheduled:0, awaitingOutcome:0 };
+    for (const row of aggregate) {
+      const count = Number(row.total);
+      attendance.total += count;
+      if (row.cancellation_origin) {
+        attendance.canceled += count;
+        attendance[row.cancellation_origin] += count;
+      } else if (row.status === 'completed') attendance.completed += count;
+      else if (row.status === 'no_show') attendance.noShow += count;
+      else if (row.status === 'rescheduled') attendance.rescheduled += count;
+      else attendance.awaitingOutcome += count;
+    }
+    const decorate = row => ({ ...row, ...appointmentAttendanceView({ ...row, endAt: row.end_at }) });
+    res.set('Cache-Control', 'private, no-store').json({
+      upcoming: upcoming.map(decorate), history: history.slice(0,12).map(decorate),
+      moreHistory: history.length > 12, attendance, strikes
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function waiveClientAttendanceStrike(req, res, next) {
+  try {
+    const agencyId = Number(req.query.agencyId), clientId = Number(req.params.id);
+    await requireOverviewAccess(req.user, clientId, agencyId);
+    const [[membership]] = await pool.execute('SELECT 1 FROM user_agencies WHERE user_id=? AND agency_id=? AND is_active=1', [req.user.id, agencyId]);
+    if (!membership) throw Object.assign(new Error('Agency access required.'), { status:403 });
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason || reason.length > 255) throw Object.assign(new Error('Enter a waiver reason of up to 255 characters.'), { status:400 });
+    const appointment = await Appointment.findById(Number(req.params.appointmentId), { agencyId });
+    const strike = appointment && await Strike.findByAppointmentId(appointment.id);
+    if (!strike || strike.clientId !== clientId || strike.agencyId !== agencyId) {
+      throw Object.assign(new Error('Attendance strike not found.'), { status:404 });
+    }
+    if (Number(appointment.providerUserId) !== Number(req.user.id)) {
+      throw Object.assign(new Error('The provider for this visit can waive the strike.'), { status:403 });
+    }
+    await Strike.waiveTerminationRecommendation(strike.id, { reason, waivedByUserId:req.user.id });
+    await logAuditEvent(req, { actionType:'waive_medicaid_attendance_strike', agencyId, targetType:'client', targetId:clientId,
+      metadata:{ appointmentId:appointment.id, strikeId:strike.id } });
+    res.set('Cache-Control', 'private, no-store').json({ ok:true });
   } catch (error) {
     next(error);
   }

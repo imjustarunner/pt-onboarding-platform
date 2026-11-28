@@ -42,8 +42,8 @@ export async function officeToday(location,{view='current',nextHour=false}={}){
  WHERE e.office_location_id=? AND e.status<>'CANCELLED' AND COALESCE(e.slot_state,'')<>'COMPANY_HOLD' AND ap.start_at<? AND ap.end_at>? AND (e.booked_provider_id IS NOT NULL OR e.assigned_provider_id IS NOT NULL) ORDER BY e.start_at`,[location.id,bounds.endExclusive,bounds.startAt]);
  const [buildingOnly] = await pool.execute(`SELECT -CAST(ap.id AS SIGNED) AS event_id, ap.start_at, ap.end_at,
    ap.provider_user_id AS booked_provider_id, ap.agency_id AS appointment_agency_id, 'BOOKED' AS status,
-   NULL AS room_name, NULL AS room_number
-   FROM appointments ap WHERE ${buildingAppointmentKioskFilter} AND ap.office_location_id=? AND ap.start_at<? AND ap.end_at>?
+   r.name AS room_name, r.room_number
+   FROM appointments ap LEFT JOIN office_rooms r ON r.id=ap.room_id WHERE ${buildingAppointmentKioskFilter} AND ap.office_location_id=? AND ap.start_at<? AND ap.end_at>?
    ORDER BY ap.start_at,ap.id`, [location.id,bounds.endExclusive,bounds.startAt]);
  events.push(...buildingOnly);
  const [arrivals]=await pool.execute(`SELECT ci.provider_id,COALESCE(ci.slot_start_at,e.start_at) slot_start_at FROM office_event_checkins ci LEFT JOIN office_events e ON e.id=ci.event_id WHERE ci.office_location_id=? AND COALESCE(ci.slot_start_at,e.start_at)>=? AND COALESCE(ci.slot_start_at,e.start_at)<?`,[location.id,bounds.startAt,bounds.endExclusive]);

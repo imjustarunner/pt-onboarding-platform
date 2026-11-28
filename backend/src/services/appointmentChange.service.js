@@ -14,6 +14,7 @@ import { hasMedicaidCoverage } from '../utils/insurancePaymentPolicy.js';
 import {isProBonoFunding} from '../utils/clinicalFundingPolicy.js';
 import Appointment from '../models/Appointment.model.js';
 import ClientMedicaidAttendanceStrike from '../models/ClientMedicaidAttendanceStrike.model.js';
+import { isMedicaidLateCancellation, recordMedicaidAttendanceStrike } from './medicaidAttendance.service.js';
 import User from '../models/User.model.js';
 import BookingPackage from '../models/BookingPackage.model.js';
 import { runSignedAppointmentChange, getAppointmentChangeWorkflow } from './appointmentChangeWorkflow.service.js';
@@ -318,9 +319,14 @@ async function loadPackageBalanceHint({ agencyId, clientId, packageEntitlementId
   return null;
 }
 
-function classifyEvent({ eventType, evaluation, initiator }) {
+function classifyEvent({ eventType, evaluation, initiator, reasons = [] }) {
   const et = String(eventType || '').toLowerCase();
   if (et === 'void') return { classification: 'void', isLate: false, isMissed: false };
+  const externalDisruption = initiator === 'facility_school'
+    || reasons.some(reason => ['weather', 'facility_school_issue', 'holiday', 'school_closure', 'facility_closure'].includes(reason));
+  if (externalDisruption) {
+    return { classification: et === 'rescheduled' ? 'advance_reschedule' : 'advance_cancel', isLate: false, isMissed: false };
+  }
   if (et === 'no_show') return { classification: 'no_show', isLate: true, isMissed: true };
   if (et === 'rescheduled') {
     const providerCaused = isProviderCausedInitiator(initiator);
@@ -375,7 +381,7 @@ function determineConsequenceModel({
 
   const qualifying = ['late_cancel', 'late_cancel_reschedule', 'no_show'].includes(classification);
 
-  if (isMedicaid && strikePolicyEnabled && qualifying) {
+  if (isMedicaid && strikePolicyEnabled && ['late_cancel', 'no_show'].includes(classification)) {
     return {
       model: 'medicaid_strike',
       label: 'Medicaid attendance strike policy',
@@ -568,31 +574,13 @@ export function assembleAppointmentChangeNarrative({
     }
   } else if (consequence?.model === 'medicaid_strike' || strikeResult) {
     const n = Number(strikeResult?.strikeNumber || consequence?.strike?.strikeNumber || 0);
-    if (n === 1) {
-      sentences.push(
-        'In accordance with the agency\'s Medicaid attendance policy, this occurrence represents the client\'s first active missed-appointment strike within the rolling 365-day period.'
-      );
-    } else if (n === 2) {
-      sentences.push(
-        'This occurrence represents the client\'s second active missed-appointment strike under the agency\'s Medicaid attendance policy within the rolling 365-day period.'
-      );
-    } else if (n >= 3) {
-      sentences.push(
-        'This occurrence represents the client\'s third active missed-appointment strike within the agency\'s rolling 365-day Medicaid attendance policy.'
-      );
-      if (
-        waiver?.action === 'waive_termination'
-        || waiver?.action === 'recommend_waive_termination'
-        || strikeResult?.terminationRecommendationWaived
-      ) {
-        sentences.push(
-          `${actorTitle} reviewed the attendance concern and waived the termination/discharge recommendation associated with the third strike${waiver?.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. The client remains at two active strikes for policy purposes. Continued scheduling is recommended with ongoing attention to attendance and timely communication regarding needed schedule changes. Agency administration and the provider's supervisor have been notified.`
-        );
-      } else {
-        sentences.push(
-          'The provider elected to keep the third-strike termination/discharge recommendation on record for their own clinical decision-making. This is not an automatic termination.'
-        );
-      }
+    const waived = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(waiver?.action)
+      || strikeResult?.terminationRecommendationWaived;
+    if (waived) {
+      sentences.push(`${actorTitle} waived this Medicaid attendance strike${waiver?.reason ? ` for ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. It is recorded in the chart and excluded from the current calendar-year total.`);
+    } else if (n > 0) {
+      sentences.push(`This occurrence counts as Medicaid attendance strike ${n} in the current calendar year.`);
+      if (n >= 3) sentences.push('Administrative and clinical review is recommended before any change to services.');
     }
   }
 
@@ -673,13 +661,16 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
 
   if (!evaluation.allowed) throw Object.assign(new Error(evaluation.blockReason || 'This cancellation is not allowed'), { status: 403 });
 
+  const payer = await loadClientPayerHint(clientId,bundle.agencyId);
+  const medicaidEvaluation = payer.isMedicaid && ['canceled', 'rescheduled'].includes(eventType) && +decisionTime <= +parseUtcDate(bundle.startAt)
+    ? { ...evaluation, isLate: isMedicaidLateCancellation(bundle.startAt, decisionTime) }
+    : evaluation;
   const { classification, isLate, isMissed, providerCaused } = classifyEvent({
     eventType,
-    evaluation,
-    initiator: facts.initiator
+    evaluation: medicaidEvaluation,
+    initiator: facts.initiator,
+    reasons: facts.reasons
   });
-
-  const payer = await loadClientPayerHint(clientId,bundle.agencyId);
   const proBono=isProBonoFunding({serviceCode:bundle.serviceCode,billing:bundle.billing||await Appointment.getBilling(bundle.id)})||evaluation.fundingDisposition==='pro_bono';
   const strikePolicyEnabled = await loadAgencyStrikePolicyEnabled(bundle.agencyId);
   const packageBalance = bundle.clinicalSessionId && !bundle.packageEntitlementId ? null : await loadPackageBalanceHint({
@@ -707,7 +698,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
   if (consequence.model === 'medicaid_strike' && clientId) {
     const active = await ClientMedicaidAttendanceStrike.countActive({
       agencyId: bundle.agencyId,
-      clientId
+      clientId, asOf: bundle.startAt
     });
     const nextNumber = active + 1;
     strikePreview = {
@@ -752,6 +743,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
     canWaiveDirectly: canWaive && ['fee', 'package'].includes(consequence.model),
     canRecommendWaiver: !canWaive && ['fee', 'package'].includes(consequence.model),
     // Provider (any role) decides terminate recommendation waive for themselves — not an admin queue.
+    canWaiveStrike: !!strikePreview,
     canWaiveTermination: !!strikePreview?.terminationRecommendation,
     canRecommendWaiveTermination: !!strikePreview?.terminationRecommendation,
     showFeeActions: consequence.model === 'fee',
@@ -920,58 +912,26 @@ async function applyAppointmentChange(
   const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {officeDisposition:facts.officeReservationDisposition || null});
 
   if (preview.consequence.model === 'medicaid_strike' && clientId && preview.isMissed) {
-    const existing = await ClientMedicaidAttendanceStrike.findByAppointmentId(appointmentId);
-    if (!existing) {
-      const activeBefore = await ClientMedicaidAttendanceStrike.countActive({
-        agencyId: preview.appointment.agencyId,
-        clientId
-      });
-      const strikeNumber = activeBefore + 1;
-      strikeRecord = await ClientMedicaidAttendanceStrike.create({
-        agencyId: preview.appointment.agencyId,
-        clientId,
-        appointmentId,
-        eventKind: eventType === 'no_show' ? 'no_show' : 'late_cancel',
-        terminationRecommendation: strikeNumber >= 3,
-        createdByUserId: actorUserId
-      });
-      if (
-        strikeNumber >= 3
-        && (facts.waiver?.action === 'recommend_waive_termination'
-          || facts.waiver?.action === 'waive_termination')
-      ) {
-        strikeRecord = await ClientMedicaidAttendanceStrike.waiveTerminationRecommendation(
-          strikeRecord.id,
-          {
-            reason: facts.waiver?.reason || null,
-            comment: facts.waiver?.comment || null,
-            waivedByUserId: actorUserId,
-            keepAsTwoStrikes: true
-          }
-        );
+    const waiveStrike = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(facts.waiver?.action);
+    const recorded = await recordMedicaidAttendanceStrike({
+      agencyId: appointment.agencyId, clientId, appointmentId, struckAt: appointment.startAt,
+      eventKind: eventType === 'no_show' ? 'no_show' : 'late_cancel', actorUserId,
+      waiver: waiveStrike ? { reason: facts.waiver.reason, comment: facts.waiver.comment,
+        waivedByUserId: actorUserId || facts.noShowDeclaredByUserId } : null
+    });
+    strikeRecord = recorded.record;
+    if (recorded.created) {
+      const strikeNumber = recorded.activeBefore + 1;
+      const waived = strikeRecord.terminationRecommendationWaived;
+      if (waived && strikeNumber >= 3) {
         strikeNotify = await notifyThirdStrikeWaived({
-          agencyId: preview.appointment.agencyId,
-          clientId,
-          strike: strikeRecord,
-          appointmentId,
-          providerWaiveReason: facts.waiver?.reason || null,
-          actorUserId
+          agencyId: appointment.agencyId, clientId, strike: strikeRecord, appointmentId,
+          providerWaiveReason: facts.waiver.reason, actorUserId: actorUserId || facts.noShowDeclaredByUserId
         });
       }
-      const activeAfterWaive = await ClientMedicaidAttendanceStrike.countActive({
-        agencyId: preview.appointment.agencyId,
-        clientId
-      });
-      preview.strike = {
-        activeBefore,
-        strikeNumber,
-        activeAfter: activeAfterWaive,
-        terminationRecommendation: strikeNumber >= 3 && !strikeRecord.terminationRecommendationWaived,
-        terminationRecommendationWaived: !!strikeRecord.terminationRecommendationWaived,
-        keptAsTwoStrikes: !!strikeRecord.terminationRecommendationWaived
-      };
-    } else {
-      strikeRecord = existing;
+      preview.strike = { activeBefore: recorded.activeBefore, strikeNumber, activeAfter: recorded.activeAfter,
+        terminationRecommendation: strikeNumber >= 3 && !waived, terminationRecommendationWaived: waived,
+        keptAsTwoStrikes: waived && recorded.activeAfter === 2 };
     }
   }
 
@@ -1037,14 +997,14 @@ export function validateAppointmentChangeFacts(facts, actor = {}) {
   if (['waive', 'waived'].includes(facts.waiver?.action) && !isAdminRole(actor.actorRole)) {
     throw Object.assign(new Error('Administrator access is required to approve a waiver'), { status: 403 });
   }
-  if (facts.waiver?.action && !String(facts.waiver.reason || '').trim()) {
+  if (facts.waiver?.action && facts.waiver.action !== 'no' && !String(facts.waiver.reason || '').trim()) {
     throw Object.assign(new Error('A waiver reason is required'), { status: 400 });
   }
 }
 
 export async function completeAppointmentChange(appointmentId, facts = {}, actor = {}) {
   // These flags are server-owned, never accepted as bypasses from the browser.
-  facts={...facts};delete facts.noShowReviewActive;delete facts.noShowReviewFinalized;
+  facts={...facts};delete facts.noShowReviewActive;delete facts.noShowReviewFinalized;delete facts.noShowDeclaredByUserId;
   if(facts.eventType!=='canceled')facts={...facts,officeReservationDisposition:null};
   const original = await Appointment.findById(appointmentId);
   // A newly signed no-show is an attendance outcome, not a historical schedule correction.
@@ -1092,7 +1052,7 @@ export async function completeAppointmentChange(appointmentId, facts = {}, actor
 // Invoked by the due worker under the same appointment-change lock. The signed
 // declaration and its author/time remain intact; settlement is a separate event.
 export async function finalizeAppointmentNoShow(appointment,snapshot,review) {
-  const facts={...snapshot.facts,noShowReviewActive:false,noShowReviewFinalized:true,reviewedAttendanceOutcome:true,notificationMode:'send',copyProvider:true,reasonCategory:'attendance_no_show'};
+  const facts={...snapshot.facts,noShowReviewActive:false,noShowReviewFinalized:true,noShowDeclaredByUserId:review.declared_by_user_id,reviewedAttendanceOutcome:true,notificationMode:'send',copyProvider:true,reasonCategory:'attendance_no_show'};
   const {suppressAppointmentAttendanceCopays,completeAppointmentAttendanceDocumentation}=await import('./familyLedger/copayAttendance.js');
   const {blockAppointmentChangeClaims}=await import('./appointmentChangeNote.service.js');
   await suppressAppointmentAttendanceCopays(appointment,null);

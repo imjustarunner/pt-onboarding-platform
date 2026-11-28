@@ -364,18 +364,17 @@
                   Logged in as {{ change.preview.value?.canWaive ? 'Administrator' : 'Provider' }}
                   — providers recommend waivers; administrators may waive directly.
                 </div>
-                <template v-if="change.preview.value?.waiverOptions?.canWaiveTermination || change.preview.value?.waiverOptions?.canRecommendWaiveTermination">
-                  <h4 class="acw-h4">Third active strike</h4>
+                <template v-if="change.preview.value?.waiverOptions?.canWaiveStrike">
+                  <h4 class="acw-h4">Medicaid attendance strike</h4>
                   <p class="muted">
-                    You decide whether to keep the third-strike termination/discharge recommendation on file.
-                    Waiving keeps the client at two active strikes and notifies agency admins and your supervisor.
-                    This is not automatic termination.
+                    Waiving records your decision and reason in the attendance history.
+                    A third active strike flags the chart for review.
                   </p>
                   <div class="acw-chips">
-                    <button type="button" class="acw-chip" :class="{ on: change.facts.waiver.action === 'no' }" @click="change.facts.waiver.action = 'no'">Keep third-strike recommendation</button>
-                    <button type="button" class="acw-chip" :class="{ on: change.facts.waiver.action === 'waive_termination' }" @click="change.facts.waiver.action = 'waive_termination'">Waive termination recommendation (stay at 2 strikes)</button>
+                    <button type="button" class="acw-chip" :class="{ on: change.facts.waiver.action === 'no' }" @click="change.facts.waiver.action = 'no'">Count this strike</button>
+                    <button type="button" class="acw-chip" :class="{ on: change.facts.waiver.action === 'waive_strike' }" @click="change.facts.waiver.action = 'waive_strike'">Waive this strike</button>
                   </div>
-                  <div v-if="change.facts.waiver.action === 'waive_termination'" class="acw-chips" style="margin-top:8px;">
+                  <div v-if="change.facts.waiver.action === 'waive_strike'" class="acw-chips" style="margin-top:8px;">
                     <button
                       v-for="r in TERMINATION_WAIVE_REASONS"
                       :key="r.id"
@@ -647,7 +646,7 @@ const showWaiverUi = computed(() => {
   if(props.change.facts.cancellationScope==='future')return false;
   const w = props.change.preview.value?.waiverOptions;
   if (!w) return false;
-  return !!(w.showFeeActions || w.showPackageActions || w.canRecommendWaiveTermination);
+  return !!(w.showFeeActions || w.showPackageActions || w.canWaiveStrike);
 });
 
 watch(

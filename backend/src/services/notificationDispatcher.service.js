@@ -112,7 +112,17 @@ class NotificationDispatcherService {
       return { ...notificationData, id: null, suppressed: true, reason: 'message_review_queue' };
     }
     const created = await Notification.create(notificationData);
-    await this.dispatchForNotification(created, { context }).catch(() => {});
+    const sms = await this.dispatchForNotification(created, { context }).catch(() => ({ dispatched: false, reason: 'dispatch_error' }));
+    if (created.type === 'client_appointment_reply') {
+      console.info('[appointment reply SMS]', JSON.stringify({
+        appointmentId: created.related_entity_id,
+        agencyId: created.agency_id,
+        notificationId: created.id,
+        intent: context.appointmentReply?.intent,
+        status: sms?.dispatched ? 'accepted' : sms?.reason || 'unknown',
+        policyCode: sms?.policyCode || null
+      }));
+    }
     await this.dispatchPushForNotification(created).catch(() => {});
     if (created.type === 'client_appointment_reply') {
       const { sendAppointmentReplyEmail } = await import('./appointmentReplyEmail.service.js');
@@ -301,7 +311,7 @@ class NotificationDispatcherService {
       return { dispatched: true, channel: 'sms', providerRef: msg.sid, decision };
     } catch (e) {
       await NotificationSmsLog.updateStatus(log.id, { status: 'failed', errorMessage: e.message });
-      return { dispatched: false, reason: 'send_failed', error: e.message, decision };
+      return { dispatched: false, reason: 'send_failed', policyCode: e.code || null, error: e.message, decision };
     }
   }
 
