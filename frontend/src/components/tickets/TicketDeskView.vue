@@ -107,7 +107,7 @@
               <option value="email">Email</option>
               <option value="public_web">Public page</option>
               <option value="phone">Phone</option>
-              <option value="fax">Fax referral</option>
+              <option value="fax">Fax</option>
             </select>
             <select v-if="!isSchoolStaff" v-model="creatorRoleFilter" @change="loadTickets">
               <option value="">Creator</option>
@@ -460,6 +460,7 @@
                   <div class="detail-row"><span class="detail-label">Source</span><span>{{ websiteTicket(selected) ? 'Public website' : sourceLabel(selected) }}</span></div>
                   <div class="detail-row"><span class="detail-label">Organization</span><span>{{ selected.website_name || selected.agency_name || selected.school_name }}</span></div><div v-if="selected.source_website_url" class="detail-row"><span class="detail-label">Website</span><span>{{ selected.source_website_url }}</span></div>
                   <div v-if="selected.source_email_from" class="detail-row"><span class="detail-label">Reply email</span><span>{{ selected.source_email_from }}</span></div>
+                  <div v-if="selected.fax_source" class="detail-row"><a :href="faxClientLocation(selected.fax_source)">{{ selected.fax_source.clientId ? 'Open client for assignment or Client Exchange' : 'Review fax and create client' }}</a></div>
                   <div v-if="selected.question" class="bubble-body"><strong>Original inquiry</strong><p>{{ selected.question }}</p></div>
                 </div>
 
@@ -1086,6 +1087,7 @@ import { renderEmailContent } from '../../utils/emailPresentation';
 import ConversationEmailBody from '../messages/ConversationEmailBody.vue';
 import TicketAttachmentComposer from './TicketAttachmentComposer.vue';
 import { openPrivateAttachment } from '../../utils/openPrivateAttachment.js';
+import { faxClientLocation } from '../../utils/faxWorkflowLinks.js';
 import { canAccessTicketDesk } from '../../utils/ticketAccess.js';
 import ConversaBrand from '../../components/conversa/ConversaBrand.vue';
 import { recordsRequestQueueUrl } from '../../utils/recordsRequestTicket.js';

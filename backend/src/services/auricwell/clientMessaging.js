@@ -295,8 +295,8 @@ async function activeStaffContext(ctx, accountId, db = pool) {
   if (!row) throw fail(403, 'Staff access is no longer active.');
   return { ...ctx, accountId, actorType: 'staff', permissions: json(row.permissions, []), profile: open(row.profile, `auricwell:account:${accountId}`) };
 }
-export async function linkedStaffMessagingContext(practiceId, accountId) {
-  return activeStaffContext(await practiceMessagingContext(practiceId), accountId);
+export async function linkedStaffMessagingContext(practiceId, accountId, db = pool) {
+  return activeStaffContext(await practiceMessagingContext(practiceId, db), accountId, db);
 }
 async function authorizedThread(ctx, id, db = pool) {
   requirePhi(ctx);
@@ -500,7 +500,9 @@ export async function acceptNotifyreWebhook(raw, header) {
 export async function acceptAuthenticatedNotifyreEvent(settings, parsed) {
   if (['fax_received', 'fax_sent'].includes(parsed.Event ?? parsed.event)) {
     const { acceptFaxEvent } = await import('./faxMessaging.js');
-    return acceptFaxEvent(settings, parsed);
+    const result = await acceptFaxEvent(settings, parsed);
+    await recordNotifyreWebhookVerified();
+    return result;
   }
   const event = normalizeNotifyreEvent(parsed);
   const { acceptVerificationEvent } = await import('./verificationSms.js');

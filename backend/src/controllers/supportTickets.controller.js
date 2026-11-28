@@ -2536,8 +2536,14 @@ export const listSupportTicketMessages = async (req, res, next) => {
     }
     const metadata = parseMetadataJson(ticket.ai_draft_metadata_json);
 
+    let faxSource = null;
+    if (!hideInternal && ticket.created_by_source_key === 'inbound_fax') {
+      const [[source]] = await pool.execute(`SELECT fax_record_id AS faxId,practice_id AS practiceId,agency_id AS agencyId,client_id AS clientId
+        FROM inbound_fax_tickets WHERE ticket_id=? AND agency_id=?`, [ticketId, ticket.agency_id]);
+      faxSource = source || null;
+    }
     res.json({
-      ticket: await ticketForViewer(req,ticket),
+      ticket: { ...(await ticketForViewer(req,ticket)), fax_source: faxSource },
       readBefore: readBefore.toISOString(),
       messages: normalized.map((m) => ({ ...m, email_delivery: deliveryByMessage.get(Number(m.id)) || null })),
       emailReply: res.locals.emailReply || res.locals.websiteEmailReply || null,

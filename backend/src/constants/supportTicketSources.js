@@ -18,7 +18,8 @@ export const SUPPORT_TICKET_SOURCE_KEYS = Object.freeze({
   INBOUND_EMAIL: 'inbound_email',
   PROVIDER_UPDATE: 'provider_update',
   GUARDIAN_PORTAL: 'guardian_portal',
-  PHONE_FOLLOWUP: 'phone_followup'
+  PHONE_FOLLOWUP: 'phone_followup',
+  INBOUND_FAX: 'inbound_fax'
 });
 
 export function normalizeSupportTicketSourceKey(value) {
@@ -35,6 +36,7 @@ export function supportTicketSourceLabel(value) {
     provider_update: 'Provider Update',
     guardian_portal: 'AuricWell family portal',
     phone_followup: 'Phone follow-up',
+    inbound_fax: 'Incoming fax',
     [SUPPORT_TICKET_SOURCE_KEYS.FORGOT_USERNAME]: 'Forgot Username',
     [SUPPORT_TICKET_SOURCE_KEYS.PASSWORD_RECOVERY]: 'Password recovery',
     [SUPPORT_TICKET_SOURCE_KEYS.INFO_REQUEST]: 'Info Request',

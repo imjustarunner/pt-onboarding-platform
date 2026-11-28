@@ -1,6 +1,8 @@
 import { fail } from './policy.js';
 import { verificationDefaults, cleanVerificationSettings } from './verificationSmsPolicy.js';
 
+export const faxNumberForRoute = route => route?.faxNumber || route?.mainNumber || '';
+
 export const integrationDefaults = () => ({
   videoProvider: 'google_meet',
   googleOrganizer: process.env.AURICWELL_GOOGLE_MEET_ORGANIZER || 'ai@plottwistco.com',
@@ -54,7 +56,8 @@ export function cleanPlatformSettings(input, current) {
     const result = { practiceId: r.practiceId, brand: String(r.brand || '').trim().slice(0, 150),
       campaignId: String(r.campaignId || '').trim().slice(0, 100), approval: r.approval,
       approvalReference: String(r.approvalReference || '').trim().slice(0, 1000), enabled: r.enabled === true,
-      support: String(r.support || '').trim().slice(0, 254), mainNumber: '', providerNumber: '' };
+      support: String(r.support || '').trim().slice(0, 254), mainNumber: '', providerNumber: '', faxNumber: String(r.faxNumber || '').trim() };
+    if (result.faxNumber && !/^\+[1-9]\d{7,14}$/.test(result.faxNumber)) throw fail(400, 'Enter the fax number with its country code.');
     if (!result.brand || !result.support) throw fail(400, 'Enter the agency name and HELP contact.');
     for (const line of ['mainNumber', 'providerNumber']) {
       const number = String(r[line] || '').trim();
@@ -70,16 +73,24 @@ export function cleanPlatformSettings(input, current) {
     if (old?.verifiedProvider === settings.smsProvider && ['campaignId','approval','approvalReference','mainNumber','providerNumber'].every(k => old[k] === result[k])
       && settings.notifyre.apiToken === current.notifyre.apiToken) result.verifiedAt = old.verifiedAt;
     result.verifiedProvider = old?.verifiedProvider || null;
-    result.faxVerifiedAt = old?.mainNumber === result.mainNumber
+    result.faxVerifiedAt = faxNumberForRoute(old) === faxNumberForRoute(result)
       && settings.notifyre.apiToken === current.notifyre.apiToken
       && settings.notifyre.baaReference === current.notifyre.baaReference ? old?.faxVerifiedAt || null : null;
     result.faxEnabled = r.faxEnabled === true;
-    if (result.faxEnabled && (!result.faxVerifiedAt || !result.mainNumber || !settings.notifyre.apiToken || !settings.notifyre.baaReference || !settings.notifyre.webhookSecret))
-      throw fail(409, 'Save with fax sending off, verify the primary fax number and Notifyre connection, then enable fax sending.');
+    if (result.faxEnabled && (!result.faxVerifiedAt || !faxNumberForRoute(result) || !settings.notifyre.apiToken || !settings.notifyre.baaReference || !settings.notifyre.webhookSecret))
+      throw fail(409, 'Save with fax sending off, verify the fax number and Notifyre connection, then enable fax sending.');
     if (result.approval === 'approved' && !result.approvalReference) throw fail(400, 'Record the carrier approval reference before marking a campaign approved.');
     if (result.enabled && (result.approval !== 'approved' || !result.verifiedAt || !result.mainNumber)) throw fail(409, 'Save with the agency disabled, then verify its approved campaign and numbers before enabling.');
     return result;
   }) };
+  const faxNumbers = new Set();
+  for (const route of settings.clientMessaging.routes) {
+    const number = faxNumberForRoute(route);
+    if (!number) continue;
+    if (faxNumbers.has(number) || settings.clientMessaging.routes.some(other => other.providerNumber === number || (other.practiceId !== route.practiceId && other.mainNumber === number)))
+      throw fail(400, 'Each fax number must belong to one agency and cannot use a provider conversation number.');
+    faxNumbers.add(number);
+  }
   if (['from', 'campaignId', 'apiToken', 'baaReference'].some(k => settings.notifyre[k] !== current.notifyre[k]))
     settings.notifyre.verifiedAt = null;
   if (settings.smsProvider === 'notifyre' && !settings.notifyre.verifiedAt && !settings.clientMessaging.routes.some(r => r.verifiedAt && r.verifiedProvider === 'notifyre'))

@@ -1,18 +1,29 @@
-import { transaction, list, get, create, update, findSource, lockPractice, audit } from './repository.js';
+import { pool, transaction, list, get, create, update, findSource, lockPractice, audit } from './repository.js';
+import { owningAgency } from './sharedPatients.js';
 import { fail, hash, uuid } from './policy.js';
-import { normalizeSessionPhone } from './integrationPolicy.js';
+import { normalizeSessionPhone, faxNumberForRoute } from './integrationPolicy.js';
 import { platformIntegrations } from './platformIntegrations.js';
 import { practiceMessagingContext } from './clientMessaging.js';
 import { notifyreRequest } from './sessionTransports.js';
 import { requireFaxSupport, faxRoute, faxPdf, normalizeFaxEvent, faxStatusUpdate } from './faxPolicy.js';
+import { ensureFaxTicket } from '../faxWorkflow.service.js';
+import { isChatEncryptionConfigured } from '../chatEncryption.service.js';
 
 const carrierKey = id => `notifyre:${hash(id)}`;
 export async function faxInbox(ctx) {
   requireFaxSupport(ctx);
   const { settings } = await platformIntegrations();
   let number = '', canSend = false;
-  try { const route = faxRoute(settings, ctx.practiceId); number = route.mainNumber; canSend = !!route.faxEnabled; } catch { /* Existing faxes remain accessible. */ }
-  return { number, canSend, records: await list(ctx, 'fax', { limit: 500 }) };
+  try { const route = faxRoute(settings, ctx.practiceId); number = faxNumberForRoute(route); canSend = !!route.faxEnabled; } catch { /* Existing faxes remain accessible. */ }
+  const agencyId = await owningAgency(ctx, pool), blockers = [];
+  if (!number) blockers.push('Verify this agency’s fax number and Notifyre connection.');
+  if (!isChatEncryptionConfigured()) blockers.push('Configure ticket encryption before accepting inbound faxes.');
+  try { await pool.execute('SELECT fax_record_id FROM inbound_fax_tickets WHERE agency_id=? LIMIT 1', [agencyId]); }
+  catch (error) {
+    if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+    blockers.push('Apply the inbound fax support-ticket migration (1843).');
+  }
+  return { number, canReceive: blockers.length === 0, blockers, canSend, practiceId: ctx.practiceId, agencyId, records: await list(ctx, 'fax', { limit: 500 }) };
 }
 export async function sendFax(ctx, input, transport = notifyreRequest) {
   requireFaxSupport(ctx);
@@ -30,9 +41,9 @@ export async function sendFax(ctx, input, transport = notifyreRequest) {
     }
     const { settings } = await platformIntegrations(db);
     const route = faxRoute(settings, ctx.practiceId, true);
-    if (to === route.mainNumber) throw fail(400, 'Choose a different recipient from your own primary number.');
+    if (to === faxNumberForRoute(route)) throw fail(400, 'Choose a different recipient from your own fax number.');
     const doc = await create(ctx, 'fax_document', { base64: pdf.base64 }, {}, db);
-    const record = await create(ctx, 'fax', { direction: 'sent', from: route.mainNumber, to, status: 'sending',
+    const record = await create(ctx, 'fax', { direction: 'sent', from: faxNumberForRoute(route), to, status: 'sending',
       documentId: doc.id, pages: pdf.pages, fingerprint, sentBy: ctx.accountId, attemptedAt: new Date().toISOString() },
       { sourceKey: `send:${input.requestId}` }, db);
     return { record, claimed: true, token: settings.notifyre.apiToken };
@@ -59,8 +70,9 @@ export async function sendFax(ctx, input, transport = notifyreRequest) {
 export async function acceptFaxEvent(settings, parsed) {
   const event = normalizeFaxEvent(parsed);
   const primary = event.direction === 'received' ? event.to : event.from;
-  const route = settings.clientMessaging?.routes?.find(r => r.mainNumber === primary);
-  if (!route) throw fail(409, 'This fax number has no primary agency route.');
+  const routes = settings.clientMessaging?.routes?.filter(r => faxNumberForRoute(r) === primary) || [];
+  if (routes.length !== 1) throw fail(409, 'This fax number needs one agency route.');
+  const [route] = routes;
   faxRoute(settings, route.practiceId);
   const ctx = await practiceMessagingContext(route.practiceId);
   requireFaxSupport(ctx);
@@ -80,8 +92,10 @@ export async function acceptFaxEvent(settings, parsed) {
         const next = faxStatusUpdate(record.data, event);
         if (next !== record.data) await update(ctx, record, { ...next, carrierId: event.carrierId }, db);
       }
+      if (event.direction === 'received') await ensureFaxTicket(ctx, record, db);
     } else {
-      await create(ctx, 'fax', { ...event, eventAt: event.timestamp, reviewedAt: null }, { sourceKey: carrierKey(event.carrierId) }, db);
+      record = await create(ctx, 'fax', { ...event, eventAt: event.timestamp, reviewedAt: null }, { sourceKey: carrierKey(event.carrierId) }, db);
+      if (event.direction === 'received') await ensureFaxTicket(ctx, record, db);
     }
   });
   return { accepted: true };

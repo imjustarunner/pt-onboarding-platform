@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), conn: { execute: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() }, create: vi.fn(), find: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(), save: vi.fn(), remove: vi.fn(), demographics: vi.fn(), guardian: vi.fn() }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), conn: { execute: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() }, create: vi.fn(), find: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(), save: vi.fn(), remove: vi.fn(), demographics: vi.fn(), guardian: vi.fn(), lockSource: vi.fn(), completeSource: vi.fn() }));
+vi.mock('../faxWorkflow.service.js', () => ({ lockFaxIntakeSource: mocks.lockSource, completeFaxIntakeSource: mocks.completeSource }));
 vi.mock('../../config/database.js', () => ({ default: { execute: mocks.execute, getConnection: async () => mocks.conn } }));
 vi.mock('../../models/Client.model.js', () => ({ default: { create: mocks.create, findById: mocks.find } }));
 vi.mock('../documentEncryption.service.js', () => ({ default: { encryptBuffer: mocks.encrypt, decryptBuffer: mocks.decrypt } }));
@@ -71,5 +72,29 @@ describe('fax intake persistence', () => {
     await saveFaxDraft({ buffer: Buffer.from('synthetic name'), mimeType: 'application/pdf', pages: [], candidates: [], agencyId: 3, organizationId: 4, userId: 9 });
     expect(mocks.execute.mock.calls[0][1][4].toString()).toBe('sealed');
     expect(JSON.stringify(mocks.execute.mock.calls)).not.toContain('synthetic name');
+  });
+  it('links the reviewed referral document and ticket in the client transaction', async () => {
+    const source = { faxId: 'fax', practiceId: 'practice', accountId: 'staff-account' };
+    mocks.decrypt.mockResolvedValue(Buffer.from(JSON.stringify({ file: 'cGRm', mimeType: 'application/pdf', source })));
+    const locked = { link: { client_id: null, ticket_id: 71 } };
+    mocks.lockSource.mockResolvedValue(locked);
+    await createClientFromFax(input());
+    expect(mocks.lockSource).toHaveBeenCalledWith(source, 3, 9, mocks.conn);
+    expect(mocks.completeSource).toHaveBeenCalledWith(locked, 50, 60, 10, mocks.conn);
+    expect(mocks.completeSource.mock.invocationCallOrder[0]).toBeLessThan(mocks.conn.commit.mock.invocationCallOrder[0]);
+  });
+  it('reuses the client when another reviewed draft already consumed the same received fax', async () => {
+    mocks.decrypt.mockResolvedValue(Buffer.from(JSON.stringify({ file: 'cGRm', mimeType: 'application/pdf', source: { faxId: 'fax' } })));
+    mocks.lockSource.mockResolvedValue({ link: { client_id: 50 } });
+    expect(await createClientFromFax(input())).toEqual({ id: 50 });
+    expect(mocks.create).not.toHaveBeenCalled(); expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.conn.execute).toHaveBeenCalledWith(expect.stringContaining('payload_encrypted = NULL'), [50, draftId]);
+  });
+  it('rolls back the client when linking its fax ticket fails', async () => {
+    mocks.decrypt.mockResolvedValue(Buffer.from(JSON.stringify({ file: 'cGRm', mimeType: 'application/pdf', source: { faxId: 'fax' } })));
+    mocks.lockSource.mockResolvedValue({ link: {} });
+    mocks.completeSource.mockRejectedValue(new Error('synthetic ticket failure'));
+    await expect(createClientFromFax(input())).rejects.toThrow('No client was created');
+    expect(mocks.conn.rollback).toHaveBeenCalledOnce(); expect(mocks.remove).toHaveBeenCalledOnce(); expect(mocks.conn.commit).not.toHaveBeenCalled();
   });
 });

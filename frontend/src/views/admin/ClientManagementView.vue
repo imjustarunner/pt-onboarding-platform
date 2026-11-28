@@ -775,7 +775,7 @@
             <small v-else-if="!availableOrganizations.length">No affiliated organizations found for this agency.</small>
           </div>
           <div v-if="createMode === 'paper'" class="form-group"><p>Upload a school packet, review existing client matches, then process the packet from Client actions.</p><button type="button" class="btn btn-primary" :disabled="!selectedPaperSchoolSlug" @click="standalonePaperOpen=true">Upload school paper packet</button><p v-if="!selectedPaperSchoolSlug">Select a school above.</p></div>
-          <FaxClientIntake v-if="createMode === 'fax'" :agency-id="createAgencyEffectiveId" :organization-id="newClient.organization_id" @change="onFaxChange" />
+          <FaxClientIntake v-if="createMode === 'fax'" :agency-id="createAgencyEffectiveId" :organization-id="newClient.organization_id" :received-source="receivedFaxSource" @change="onFaxChange" />
           <div class="form-group">
             <label>Client Type *</label>
             <select v-model="newClient.client_type" required>
@@ -2020,6 +2020,19 @@ const createMode = ref('paste');
 const standalonePaperOpen = ref(false);
 const selectedPaperSchoolSlug = computed(() => { const school=availableOrganizations.value.find(org=>Number(org.id)===Number(newClient.value.organization_id)); return school?.organization_type==='school' ? school.slug : null; });
 async function onPaperUploaded(){standalonePaperOpen.value=false;showCreateModal.value=false;await fetchClients();}
+const receivedFaxSource = computed(() => {
+  const faxId = String(route.query.faxId || ''), practiceId = String(route.query.faxPracticeId || '');
+  const agencyId = Number(route.query.faxAgencyId);
+  return faxId && practiceId && agencyId > 0 ? { faxId, practiceId, agencyId } : null;
+});
+async function openCreateClientFromRoute() {
+  if (route.query?.new !== '1') return;
+  if (receivedFaxSource.value) {
+    createAgencyId.value = String(receivedFaxSource.value.agencyId);
+    createMode.value = 'fax';
+  }
+  await openCreateClientModal();
+}
 const faxReview = ref(null);
 const createOutcome = ref('unassigned');
 const createdClientRecord = ref(null);
@@ -2037,7 +2050,7 @@ const createRecords = reactive({ demographics: '', intake: '', plan: '', insuran
 const parsingCreateDemographics = ref(false);
 let createDemographicsVersion = 0;
 const canSubmitCreate = computed(() => !creating.value && !parsingCreateDemographics.value
-  && (createMode.value !== 'fax' || faxReview.value?.ready) && createAgencyEffectiveId.value
+  && (createdClientRecord.value || createMode.value !== 'fax' || faxReview.value?.ready) && createAgencyEffectiveId.value
   && newClient.value.organization_id && newClient.value.client_type && String(newClient.value.initials || '').trim()
   && newClient.value.submission_date);
 function fillCreateInitials() {
@@ -3260,7 +3273,7 @@ const createClient = async ({ forceCreate = false } = {}) => {
     }
 
     if (createMode.value === 'paper') { error.value = 'Use Upload school paper packet to review and submit this packet.'; return; }
-    if (createMode.value === 'fax' && !faxReview.value?.ready) {
+    if (!createdClientRecord.value && createMode.value === 'fax' && !faxReview.value?.ready) {
       error.value = 'Review the fax fields and select a referring organization first.';
       return;
     }
@@ -3277,7 +3290,7 @@ const createClient = async ({ forceCreate = false } = {}) => {
       service_day: null,
       agency_id: agencyId,
       source: 'ADMIN_CREATED',
-      ...(createMode.value === 'fax' ? { faxIntake: faxReview.value, full_name: faxReview.value.fullName } : {}),
+      ...(createMode.value === 'fax' && !createdClientRecord.value ? { faxIntake: faxReview.value, full_name: faxReview.value.fullName } : {}),
       ...(forceCreate ? { forceCreate: true } : {})
     };
 
@@ -3318,7 +3331,7 @@ const createClient = async ({ forceCreate = false } = {}) => {
       showCreatedRecordsImport.value = true;
       return;
     }
-    const listing = await finishClientCreation({ api, clientId: created.id, agencyId, organizationId: orgId,
+    const listing = await finishClientCreation({ api, clientId: created.id, agencyId, organizationId: Number(created.organization_id) || orgId,
       schedule, matchingPreferences: createMatchingPreferences.value, outcome: createOutcome.value, providerId: newClient.value.provider_id,
       serviceKind:newClient.value.client_type==='learning'?'tutoring':null, serviceDay: newClient.value.service_day, isSchool: selectedOrgIsSchool.value, clientAlert: newClient.value.client_alert });
     await fetchClients();
@@ -3367,6 +3380,11 @@ const closeCreateModal = () => {
   for (const key of Object.keys(createRecords)) createRecords[key] = '';
   faxReview.value = null;
   showCreateModal.value = false;
+  if (receivedFaxSource.value) {
+    const query = { ...route.query };
+    for (const key of ['new', 'faxId', 'faxPracticeId', 'faxAgencyId']) delete query[key];
+    router.replace({ query });
+  }
   createAgencyId.value = '';
   cancelAddLanguage();
   newClient.value = {
@@ -3498,7 +3516,7 @@ onMounted(async () => {
     loadSideCounts();
     fetchClients({ background: true });
     await openClientFromQuery();
-    if (route.query?.new === '1') await openCreateClientModal();
+    await openCreateClientFromRoute();
     return;
   }
   loadSideCounts();
@@ -3518,7 +3536,7 @@ onMounted(async () => {
   workspaceReady.value = true;
   await fetchClients();
   await openClientFromQuery();
-  if (route.query?.new === '1') await openCreateClientModal();
+  await openCreateClientFromRoute();
 
 
 });

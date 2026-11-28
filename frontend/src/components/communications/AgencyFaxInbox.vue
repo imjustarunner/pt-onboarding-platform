@@ -1,7 +1,8 @@
 <template>
   <section class="fax-inbox" aria-label="Agency fax inbox">
-    <header><div><h3>Agency faxes</h3><p>{{ state.number ? `Primary fax number: ${state.number}` : 'Fax setup is not complete. A platform superadmin must verify the primary number.' }}</p></div><button type="button" :disabled="busy" @click="refresh">Refresh</button></header>
+    <header><div><h3>Agency faxes</h3><p>{{ state.number ? `Fax number: ${state.number}` : 'Fax setup is not complete. A platform administrator must verify the fax number.' }}</p><p v-if="state.canReceive">Inbound routing is configured. Confirm a received test fax before clinical use.</p></div><button type="button" :disabled="busy" @click="refresh">Refresh</button></header>
     <p v-if="error" class="fax-error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <p v-for="blocker in state.blockers || []" :key="blocker" class="fax-error" role="status">{{ blocker }}</p>
     <details v-if="state.canSend" class="fax-compose">
       <summary>Send a fax</summary>
       <form @submit.prevent="send">
@@ -18,14 +19,23 @@
     <p v-if="!visible.length">{{ busy ? 'Loading faxes…' : 'No faxes in this folder.' }}</p>
     <ul class="fax-list"><li v-for="record in visible" :key="record.id">
       <div><strong>{{ direction==='received' ? 'From ' + (record.data.from || 'unknown sender') : 'To ' + record.data.to }}</strong><p>{{ new Date(record.createdAt).toLocaleString() }} · {{ record.data.pages || 'Unknown' }} pages · {{ statusLabel(record) }}</p><p v-if="['sending','needs_review'].includes(record.data.status)">Delivery is not confirmed. Check Notifyre’s fax activity before sending again.</p></div>
-      <div class="fax-actions"><button type="button" :disabled="busy||(!record.data.documentId&&direction==='sent')" @click="download(record)">Download PDF</button><button v-if="direction==='received'&&!record.data.reviewedAt" type="button" :disabled="busy" @click="review(record)">Mark reviewed</button></div>
+      <div class="fax-actions">
+        <button type="button" :disabled="busy||(!record.data.documentId&&direction==='sent')" @click="download(record)">Download PDF</button>
+        <template v-if="direction==='received'">
+          <a v-if="workflowLinks&&record.data.supportTicketId" :href="faxTicketLocation(record.data.supportTicketId,state.agencyId)">Support ticket #{{ record.data.supportTicketId }}</a>
+          <a v-if="workflowLinks" :href="faxClientLocation({faxId:record.id,practiceId:state.practiceId,agencyId:state.agencyId,clientId:record.data.clientId})">{{ record.data.clientId ? 'Open client' : 'Create client from fax' }}</a>
+          <p v-else-if="record.data.supportTicketId">Support ticket #{{ record.data.supportTicketId }} · Continue client intake in the staff Communications Hub.</p>
+          <button v-if="!record.data.reviewedAt" type="button" :disabled="busy" @click="review(record)">Mark reviewed</button>
+        </template>
+      </div>
     </li></ul>
     <p class="fax-muted">Showing the latest 500 faxes. Downloads are recorded in the audit log.</p>
   </section>
 </template>
 <script setup>
+import { faxClientLocation, faxTicketLocation } from '../../utils/faxWorkflowLinks.js';
 import { ref, computed, onMounted } from 'vue';
-const props=defineProps({base:{type:String,required:true},request:{type:Function,required:true}});
+const props=defineProps({base:{type:String,required:true},request:{type:Function,required:true},workflowLinks:Boolean});
 const state=ref({records:[],number:'',canSend:false}),direction=ref('received'),busy=ref(false),error=ref(''),notice=ref('');
 const recipient=ref(''),base64=ref(''),fileName=ref(''),confirmed=ref(false),pendingId=ref(''),fileInput=ref(null);
 const visible=computed(()=>state.value.records.filter(r=>r.data.direction===direction.value));

@@ -34,7 +34,7 @@ For general public business lookup, configure `GOOGLE_MAPS_API_KEY` with Places 
 
 The included Alliance suggestion is **Alliance Urgent Care & Family Practice**, 9320 Grand Cordera Parkway #100, Colorado Springs, CO 80924, phone 719-282-6337, fax 719-282-0532. Contact details were checked on September 28, 2026 against the [practice's own website](https://www.alliancemedicalpractice.com/services/family-practice). It is not automatically inserted into any tenant or presumed to match a particular fax.
 
-The manual upload remains available for faxes outside the configured carrier intake. Use synthetic test documents when checking receipt, OCR, encryption, routing, and chart filing in a deployed environment.
+Manual upload and the existing referral-fax inbox remain available. The [received-fax workflow](fax-receive-referral-readiness-2026-11-28.md) also connects signed AuricWell fax receipts, support tickets and reviewed client creation. Validate live routing, OCR, KMS, GCS and required migrations with synthetic documents before clinical use.
 
 ## Verification
 

@@ -25,6 +25,22 @@ test('fax inventory accepts only active fax numbers, not arbitrary SMS inventory
  assert.deepEqual(notifyreFaxNumbers({numbers:[{e164:route.mainNumber,status:'active'}]}),[route.mainNumber]);
  assert.throws(()=>notifyreFaxNumbers({smsNumbers:[{number:route.mainNumber}]}),{status:503});
 });
+test('dedicated fax numbers are independent of texting and changing them invalidates fax verification',()=>{
+ const before=structuredClone(settings);before.clientMessaging.routes[0].faxNumber='+17195550888';
+ const unchanged=cleanPlatformSettings(before,before);
+ assert.equal(unchanged.clientMessaging.routes[0].faxVerifiedAt,'today');
+ assert.equal(faxRoute(before,route.practiceId).faxNumber,'+17195550888');
+ const changed=structuredClone(before);changed.clientMessaging.routes[0].faxNumber='+17195550889';
+ assert.throws(()=>cleanPlatformSettings(changed,before),{status:409});
+ changed.clientMessaging.routes[0].faxEnabled=false;
+ assert.equal(cleanPlatformSettings(changed,before).clientMessaging.routes[0].faxVerifiedAt,null);
+ const smsEdit=structuredClone(before);smsEdit.clientMessaging.routes[0].mainNumber='+17195550890';
+ assert.equal(cleanPlatformSettings(smsEdit,before).clientMessaging.routes[0].faxVerifiedAt,'today');
+ const duplicate=structuredClone(before);duplicate.clientMessaging.routes.push({...route,practiceId:'20000000-0000-4000-8000-000000000000',mainNumber:'+17195550990',providerNumber:'',faxNumber:'+17195550888',faxEnabled:false});
+ assert.throws(()=>cleanPlatformSettings(duplicate,before),{status:400});
+ const provider=structuredClone(before);provider.clientMessaging.routes[0].faxNumber=route.providerNumber;provider.clientMessaging.routes[0].faxEnabled=false;
+ assert.throws(()=>cleanPlatformSettings(provider,before),{status:400});
+});
 test('fax PDFs reject malformed documents and page limits',async()=>{
  const pdf=await PDFDocument.create();pdf.addPage();const base64=Buffer.from(await pdf.save()).toString('base64');
  assert.equal((await faxPdf(base64)).pages,1);

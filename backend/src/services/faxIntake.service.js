@@ -8,14 +8,15 @@ import { encryptGuardianIntake } from './guardianIntakeEncryption.service.js';
 import { validateFaxFields } from './faxExtraction.service.js';
 import { readAgencyAccess } from './agencyAccessProfiles.service.js';
 import { getFaxReferral, recordFaxReferralLink } from './inboundFaxReferral.service.js';
+import { lockFaxIntakeSource, completeFaxIntakeSource } from './faxWorkflow.service.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status, safe: true });
 export const draftAad = id => `fax-intake:${id}`;
 
-export async function saveFaxDraft({ buffer, mimeType, pages, candidates, agencyId, organizationId, userId, faxReferralId = null }) {
+export async function saveFaxDraft({ buffer, mimeType, pages, candidates, agencyId, organizationId, userId, faxReferralId = null, source = null }) {
   const id = crypto.randomUUID();
   const encrypted = await DocumentEncryptionService.encryptBuffer(Buffer.from(JSON.stringify({
-    file: buffer.toString('base64'), mimeType, pages, candidates
+    file: buffer.toString('base64'), mimeType, pages, candidates, source
   })), { aad: draftAad(id) });
   const { encryptedBuffer, ...metadata } = encrypted;
   await pool.execute(`INSERT INTO fax_intake_drafts
@@ -53,10 +54,14 @@ async function lockReferralForFiling(db, draft, userId) {
   return receipt;
 }
 
-async function prepareFaxAttachment(draft, organizationId) {
+async function readFaxDraftOriginal(draft) {
   const meta = typeof draft.encryption_metadata === 'string' ? JSON.parse(draft.encryption_metadata) : draft.encryption_metadata;
   const decrypted = await DocumentEncryptionService.decryptBuffer({ ...meta, encryptedBuffer: draft.payload_encrypted, aad: draftAad(draft.id) });
-  const original = JSON.parse(decrypted.toString());
+  return JSON.parse(decrypted.toString());
+}
+
+async function prepareFaxAttachment(draft, organizationId, original = null) {
+  original ||= await readFaxDraftOriginal(draft);
   const filename = `fax-${draft.id}.${original.mimeType === 'application/pdf' ? 'pdf' : original.mimeType === 'image/png' ? 'png' : 'jpg'}`;
   const encrypted = await DocumentEncryptionService.encryptBuffer(Buffer.from(original.file, 'base64'), {
     aad: JSON.stringify({ organizationId: Number(organizationId), uploadType: 'referral_packet', filename })
@@ -85,6 +90,7 @@ async function fileReferralDocument(conn, { draft, receipt, attachment, client, 
   if (receipt) await recordFaxReferralLink(conn, receipt, {
     clientId: client.id, entryId, documentId: doc.insertId, userId
   });
+  return doc.insertId;
 }
 
 export async function createClientFromFax({ payload, fax, userId }) {
@@ -118,7 +124,15 @@ export async function createClientFromFax({ payload, fax, userId }) {
     if (draft.client_id) { await conn.commit(); return Client.findById(draft.client_id); }
     await assertReferralEntry(conn, entryId, payload.agency_id);
     const receipt = draft.fax_referral_id ? await lockReferralForFiling(conn, draft, userId) : null;
-    const attachment = await prepareFaxAttachment(draft, payload.organization_id);
+    const original = await readFaxDraftOriginal(draft);
+    const lockedSource = original.source ? await lockFaxIntakeSource(original.source, payload.agency_id, userId, conn) : null;
+    if (lockedSource?.link.client_id) {
+      await conn.execute('UPDATE fax_intake_drafts SET client_id = ?, payload_encrypted = NULL, encryption_metadata = NULL WHERE id = ?', [lockedSource.link.client_id, draft.id]);
+      commitAttempted = true;
+      await conn.commit();
+      return Client.findById(lockedSource.link.client_id);
+    }
+    const attachment = await prepareFaxAttachment(draft, payload.organization_id, original);
     uploadedFile = attachment.object;
     await uploadedFile.save(attachment.encrypted.encryptedBuffer, { contentType: 'application/octet-stream', resumable: false });
     const client = await Client.create({ ...payload, full_name: fields.client_full_name,
@@ -130,9 +144,10 @@ export async function createClientFromFax({ payload, fax, userId }) {
     if (guardianEnc) await conn.execute(`INSERT INTO client_guardian_intake_profiles
       (client_id, profile_encrypted, encryption_iv_b64, encryption_auth_tag_b64, encryption_key_id, source)
       VALUES (?, ?, ?, ?, ?, 'fax_intake')`, [client.id, guardianEnc.ciphertextB64, guardianEnc.ivB64, guardianEnc.authTagB64, guardianEnc.keyId]);
-    await fileReferralDocument(conn, { draft, receipt, attachment, client: {
+    const documentId = await fileReferralDocument(conn, { draft, receipt, attachment, client: {
       id: client.id, agency_id: payload.agency_id, organization_id: payload.organization_id
     }, entryId, referralDate: fields.referral_date || payload.referral_date || null, userId });
+    if (lockedSource) await completeFaxIntakeSource(lockedSource, client.id, documentId, entryId, conn);
     commitAttempted = true;
     await conn.commit();
     committed = true;

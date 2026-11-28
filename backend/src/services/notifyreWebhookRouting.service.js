@@ -1,6 +1,7 @@
 import { getSmsSender } from './smsCompliance.service.js';
 import { normalizeNotifyreEvent } from './notifyre.service.js';
 import { normalizeFaxEvent } from './auricwell/faxPolicy.js';
+import { faxNumberForRoute } from './auricwell/integrationPolicy.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { assertNotifyreAgencyCampaign, assertSmsCarrierPurpose } from '../utils/smsCarrierPolicy.js';
 
@@ -19,14 +20,14 @@ export async function resolveNotifyreWebhookOwner(parsed, settings, { allowRefer
   if (type.startsWith('fax_')) {
     const fax = normalizeFaxEvent(parsed);
     const number = fax.direction === 'received' ? fax.to : fax.from;
-    const owners = routes.filter(route => route.mainNumber === number);
+    const owners = routes.filter(route => faxNumberForRoute(route) === number);
     const agencySlug = faxReferralRoutes().get(number);
     if (agencySlug) {
       if (!allowReferralRoute) throw fail(409, 'Use the registered referral fax callback.');
       if (owners.length) throw fail(409, 'This number has conflicting fax owners.');
       return fax.direction === 'received' ? { kind: 'fax_referral', event: fax, agencySlug } : { kind: 'ignored' };
     }
-    if (owners.length !== 1) throw fail(409, 'This fax number needs one primary agency route.');
+    if (owners.length !== 1) throw fail(409, 'This fax number needs one agency route.');
     return { kind: 'auricwell' };
   }
   const event = normalizeNotifyreEvent(parsed);
