@@ -22,7 +22,10 @@ export const useTasksStore = defineStore('tasks', () => {
   const error = ref('');
   const lastFilters = ref({});
 
+  let taskRequestVersion = 0;
+  let countRequestVersion = 0;
   const fetchTasks = async (filters = {}) => {
+    const requestVersion = ++taskRequestVersion;
     try {
       loading.value = true;
       error.value = '';
@@ -51,16 +54,19 @@ export const useTasksStore = defineStore('tasks', () => {
 
       const qs = params.toString();
       const response = await api.get(`/tasks${qs ? `?${qs}` : ''}`);
+      if (requestVersion !== taskRequestVersion) return;
       tasks.value = Array.isArray(response.data) ? response.data : [];
     } catch (err) {
+      if (requestVersion !== taskRequestVersion) return;
       error.value = err.response?.data?.error?.message || 'Failed to fetch tasks';
       console.error('Error fetching tasks:', err);
     } finally {
-      loading.value = false;
+      if (requestVersion === taskRequestVersion) loading.value = false;
     }
   };
 
   const fetchTaskCounts = async (agencyId = null, hiddenAgencyIds = [], extra = {}) => {
+    const requestVersion = ++countRequestVersion;
     try {
       const params = new URLSearchParams();
       if (agencyId) params.append('agencyId', String(agencyId));
@@ -71,6 +77,7 @@ export const useTasksStore = defineStore('tasks', () => {
       if (extra.projectId) params.append('projectId', String(extra.projectId));
       const qs = params.toString();
       const response = await api.get(`/tasks/counts${qs ? `?${qs}` : ''}`);
+      if (requestVersion !== countRequestVersion) return;
       taskCounts.value = { ...taskCounts.value, ...(response.data || {}) };
     } catch (err) {
       console.error('Error fetching task counts:', err);
@@ -81,7 +88,7 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       await api.put(`/tasks/${taskId}/complete`);
       await fetchTasks(lastFilters.value);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to complete task';
       throw err;
@@ -92,7 +99,7 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       await api.put(`/tasks/${taskId}/incomplete`);
       await fetchTasks(lastFilters.value);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to reopen task';
       throw err;
@@ -102,7 +109,7 @@ export const useTasksStore = defineStore('tasks', () => {
   const assignTask = async (taskData) => {
     try {
       await api.post('/tasks', taskData);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to assign task';
       throw err;

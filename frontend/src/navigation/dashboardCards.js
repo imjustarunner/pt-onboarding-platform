@@ -18,7 +18,7 @@ export function dashboardBaseTabs({
 } = {}) {
   if (isClubContext) return [];
   const tabs = [
-    { id: 'checklist', label: momentumListEnabled ? 'My Work' : 'Checklist', badgeCount: checklistCount },
+    { id: 'checklist', label: momentumListEnabled ? 'Outlign' : 'Checklist', badgeCount: checklistCount },
     { id: 'training', label: 'My Training', brandIconUrl: '/assets/plotline/icon.svg', badgeCount: trainingCount }
   ];
   if (!isOnboardingComplete) tabs.push({ id: 'documents', label: 'Documents', badgeCount: documentsCount });
@@ -82,17 +82,18 @@ export function buildDashboardCards({
       brandingStore.getDashboardCardIconUrl('momentum_list', iconOrg) || base.iconUrl;
     cards.splice(checklistIdx, 1, {
       id: 'momentum_nest',
-      label: momentumListEnabled ? 'My Work' : 'Checklist',
+      label: momentumListEnabled ? 'Outlign' : 'Checklist',
       kind: 'nest',
       badgeCount: base.badgeCount || 0,
-      iconUrl: momentumIcon,
+      iconUrl: momentumListEnabled ? '/assets/outlign/icon.svg' : momentumIcon,
       description: momentumListEnabled
-        ? 'Focus digest and your Tasks hub.'
+        ? 'Align your day with tasks, focus and project workspaces.'
         : 'Checklist and your Tasks hub.',
       children: [
+        ...(momentumListEnabled ? [{ id: 'outlign_focus', label: 'Today’s Focus', kind: 'link', to: `${tasksHubPath}?focus=1`, iconUrl: '/assets/outlign/icon.svg', description: 'Choose your priorities for today.' }] : []),
         {
           id: 'checklist',
-          label: momentumListEnabled ? 'Focus' : 'Checklist',
+          label: momentumListEnabled ? 'My Work / Checklist' : 'Checklist',
           kind: 'content',
           badgeCount: base.badgeCount || 0,
           iconUrl: momentumIcon,
@@ -100,7 +101,7 @@ export function buildDashboardCards({
         },
         {
           id: 'tasks_hub',
-          label: 'Tasks',
+          label: momentumListEnabled ? 'Open Outlign' : 'Tasks',
           kind: 'link',
           to: tasksHubPath,
           badgeCount: 0,

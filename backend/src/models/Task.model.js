@@ -435,6 +435,7 @@ class Task {
       const fa = parseInt(filters.agencyIdFilter, 10);
       where += ` AND (
         t.assigned_to_agency_id = ?
+        OR (t.assigned_to_agency_id IS NULL AND t.task_list_id IS NULL AND t.project_id IS NULL)
         OR EXISTS (SELECT 1 FROM task_lists tl3 WHERE tl3.id = t.task_list_id AND tl3.agency_id = ?)
         OR EXISTS (SELECT 1 FROM task_projects tp3 WHERE tp3.id = t.project_id AND tp3.agency_id = ?)
       )`;
@@ -694,7 +695,7 @@ class Task {
     agencyIdFilter = null
   } = {}) {
     const uid = parseInt(userId, 10);
-    const tasks = await this.findByUser(uid, {});
+    const tasks = await this.findByUser(uid, agencyIdFilter ? { agencyIdFilter } : {});
     const open = (t) => t.status !== 'completed' && t.status !== 'overridden';
     const overdue = (t) =>
       open(t) && t.due_date && new Date(t.due_date).getTime() < Date.now();
@@ -714,8 +715,8 @@ class Task {
         `SELECT COUNT(DISTINCT tl.id) AS c
          FROM task_lists tl
          LEFT JOIN task_list_members tlm ON tlm.task_list_id = tl.id AND tlm.user_id = ?
-         WHERE tlm.user_id IS NOT NULL OR tl.created_by_user_id = ?`,
-        [uid, uid]
+         WHERE (tlm.user_id IS NOT NULL OR tl.created_by_user_id = ?) AND (? IS NULL OR tl.agency_id = ?)`,
+        [uid, uid, agencyIdFilter, agencyIdFilter]
       );
       sharedLists = Number(listRows?.[0]?.c || 0);
     } catch {
@@ -728,8 +729,8 @@ class Task {
         `SELECT COUNT(DISTINCT tp.id) AS c
          FROM task_projects tp
          LEFT JOIN task_project_members tpm ON tpm.project_id = tp.id AND tpm.user_id = ?
-         WHERE (tpm.user_id IS NOT NULL OR tp.created_by_user_id = ?) AND tp.status != 'archived'`,
-        [uid, uid]
+         WHERE (tpm.user_id IS NOT NULL OR tp.created_by_user_id = ?) AND tp.status != 'archived' AND (? IS NULL OR tp.agency_id = ?)`,
+        [uid, uid, agencyIdFilter, agencyIdFilter]
       );
       projectsCount = Number(pRows?.[0]?.c || 0);
     } catch {
@@ -762,8 +763,9 @@ class Task {
         `SELECT COUNT(*) AS c FROM task_action_items
          WHERE (assignee_user_id = ? OR created_by_user_id = ?)
            AND status NOT IN ('completed', 'cancelled')
+           AND (? IS NULL OR agency_id = ?)
            AND (COALESCE(is_private, 0) = 0 OR assignee_user_id = ? OR created_by_user_id = ?)`,
-        [uid, uid, uid, uid]
+        [uid, uid, agencyIdFilter, agencyIdFilter, uid, uid]
       );
       actionItemsOpen = Number(aiRows?.[0]?.c || 0);
     } catch {

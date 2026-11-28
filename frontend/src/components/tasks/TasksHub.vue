@@ -3,9 +3,11 @@
     <p v-if="route.query.reportTask" class="tasks-report-help" role="status">To report a task, open its details and choose <strong>⚑ Report a weird task</strong>. Technology will receive the task and assignment details with your explanation.</p>
     <header class="tasks-hub__header">
       <h1 data-tour="tasks-title" class="tasks-hub__title">
-        <span class="tasks-hub__icon" aria-hidden="true">☑</span>
+        <img v-if="!embedded" class="outlign-icon" src="/assets/outlign/icon.svg" alt="" />
         {{ headerTitle }}
       </h1>
+      <p v-if="!embedded" class="outlign-endorsement">by PlotTwistCo<br /><span>Align your day. Advance your story.</span></p>
+      <label v-if="!embedded && hideableAgencies.length > 1" class="outlign-agency">Agency<select v-model.number="workspaceAgencySelection" aria-label="Outlign agency"><option v-for="a in hideableAgencies" :key="a.id" :value="a.id">{{ a.name }}</option></select></label>
       <div v-if="!embedded" class="tasks-hub__search">
         <input
           ref="searchInputRef"
@@ -80,6 +82,7 @@
       />
 
       <div class="tasks-hub__main">
+        <OutlignFocus v-if="!embedded" ref="outlignFocusRef" :agency-id="agencyId" @open="openFocusTask" @start-focus="openFocusSession" />
         <template v-if="overviewProject">
           <ProjectOverviewPanel
             :project="overviewProject"
@@ -654,123 +657,7 @@
       </div>
     </div>
 
-    <div v-if="showNewProject" class="detail-overlay" @click.self="showNewProject = false">
-      <div class="detail-modal detail-modal--wide">
-        <button type="button" class="modal-back" @click="backToNewPicker">← Back</button>
-        <h3>New project</h3>
-        <div class="form-group">
-          <label>Name</label>
-          <input v-model="newProjectName" class="form-control" type="text" />
-        </div>
-        <div class="form-group">
-          <label>Description (optional)</label>
-          <textarea v-model="newProjectDescription" class="form-control" rows="2" />
-        </div>
-        <div class="form-group">
-          <label>Due date (optional)</label>
-          <input v-model="newProjectDueDate" class="form-control" type="date" />
-        </div>
-        <div class="form-group">
-          <label>Share with teammates</label>
-          <div class="member-pick">
-            <label v-for="u in shareableUsers" :key="`np-${u.id}`" class="check">
-              <input v-model="newProjectMemberIds" type="checkbox" :value="u.id" />
-              {{ u.first_name }} {{ u.last_name }}
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Attach shared lists</label>
-          <div class="member-pick">
-            <label v-for="l in sharedListsOptions" :key="`pl-${l.id}`" class="check">
-              <input v-model="newProjectListIds" type="checkbox" :value="l.id" />
-              {{ l.name }}
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Add existing work (not on another project)</label>
-          <input v-model="newItemSearch" type="search" class="form-control" placeholder="Search…" />
-          <div class="item-pick">
-            <template v-if="filteredUnattachedForProject.tasks.length">
-              <p class="pick-section">Tasks</p>
-              <label v-for="t in filteredUnattachedForProject.tasks" :key="`pt-${t.id}`" class="check">
-                <input v-model="newProjectTaskIds" type="checkbox" :value="t.id" />
-                {{ t.title }}
-              </label>
-            </template>
-            <template v-if="filteredUnattachedForProject.actions.length">
-              <p class="pick-section">Action items</p>
-              <label v-for="a in filteredUnattachedForProject.actions" :key="`pa-${a.id}`" class="check">
-                <input v-model="newProjectActionIds" type="checkbox" :value="a.id" />
-                {{ a.title }}
-              </label>
-            </template>
-          </div>
-        </div>
-        <div class="detail-actions">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="!newProjectName.trim() || creating" @click="createProject">
-            {{ creating ? 'Creating…' : 'Create project' }}
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" @click="showNewProject = false">Cancel</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showEditProject" class="detail-overlay" @click.self="showEditProject = false">
-      <div class="detail-modal detail-modal--wide">
-        <h3>Edit project</h3>
-        <div class="form-group">
-          <label>Name</label>
-          <input v-model="editProjectForm.name" class="form-control" type="text" />
-        </div>
-        <div class="form-group">
-          <label>Description</label>
-          <textarea v-model="editProjectForm.description" class="form-control" rows="2" />
-        </div>
-        <div class="form-group">
-          <label>Due date</label>
-          <input v-model="editProjectForm.dueDate" class="form-control" type="date" />
-        </div>
-        <div class="form-group">
-          <label>Members</label>
-          <div class="member-pick">
-            <label v-for="u in shareableUsers" :key="`ep-${u.id}`" class="check">
-              <input v-model="editProjectForm.memberIds" type="checkbox" :value="u.id" />
-              {{ u.first_name }} {{ u.last_name }}
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Shared lists</label>
-          <div class="member-pick">
-            <label v-for="l in sharedListsOptions" :key="`el-${l.id}`" class="check">
-              <input v-model="editProjectForm.listIds" type="checkbox" :value="l.id" />
-              {{ l.name }}
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Add tasks & action items</label>
-          <div class="item-pick">
-            <label v-for="t in filteredUnattachedForProject.tasks" :key="`et-${t.id}`" class="check">
-              <input v-model="editProjectForm.taskIds" type="checkbox" :value="t.id" />
-              {{ t.title }}
-            </label>
-            <label v-for="a in filteredUnattachedForProject.actions" :key="`ea-${a.id}`" class="check">
-              <input v-model="editProjectForm.actionIds" type="checkbox" :value="a.id" />
-              {{ a.title }}
-            </label>
-          </div>
-        </div>
-        <div class="detail-actions">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="creating" @click="saveEditProject">
-            {{ creating ? 'Saving…' : 'Save' }}
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" @click="showEditProject = false">Cancel</button>
-        </div>
-      </div>
-    </div>
+    <ProjectComposer v-if="showNewProject || showEditProject" :project-id="showEditProject ? editProjectForm.id : null" :agency-id="agencyId" @close="showNewProject = false; showEditProject = false" @saved="onProjectSaved" />
 
     <div v-if="selectedBlock" class="detail-overlay" @click.self="selectedBlock = null">
       <div class="detail-modal">
@@ -855,6 +742,8 @@ import TasksListTable from './TasksListTable.vue';
 import TaskTimeline from './TaskTimeline.vue';
 import SharedListsView from '../dashboard/SharedListsView.vue';
 import ProjectOverviewPanel from './ProjectOverviewPanel.vue';
+import ProjectComposer from './ProjectComposer.vue';
+import OutlignFocus from './OutlignFocus.vue';
 import FocusSessionModal from './FocusSessionModal.vue';
 import TaskDetailSidePanel from './TaskDetailSidePanel.vue';
 import DocumentCountersignatures from './DocumentCountersignatures.vue';
@@ -901,7 +790,7 @@ const focusUserIdLocked = computed(() => {
 const focusUserLabel = computed(() => String(props.focusUserName || '').trim());
 const headerTitle = computed(() => {
   if (focusUserIdLocked.value && focusUserLabel.value) return `${focusUserLabel.value}'s Tasks`;
-  return 'Tasks';
+  return embedded.value ? 'Tasks' : 'Outlign';
 });
 
 const route = useRoute();
@@ -1151,6 +1040,7 @@ const newProjectName = ref('');
 const actionItems = ref([]);
 const actionItemsLoading = ref(false);
 const selectedBlock = ref(null);
+const outlignFocusRef = ref(null);
 const focusBlock = ref(null);
 const focusDayBlocks = ref([]);
 const focusSessionRef = ref(null);
@@ -1204,7 +1094,9 @@ const canSeeActionItems = computed(() => {
   return ['admin', 'super_admin', 'support'].includes(role.value);
 });
 
+const workspaceAgencyId = ref(null);
 const agencyId = computed(() => {
+  if (workspaceAgencyId.value) return Number(workspaceAgencyId.value);
   const org = agencyStore.currentAgency?.value ?? agencyStore.currentAgency ?? null;
   if (org?.id) {
     if (!isTenantOrganizationType(org)) {
@@ -1223,6 +1115,11 @@ const agencyId = computed(() => {
   );
 });
 
+const workspaceAgencySelection = computed({
+  get: () => workspaceAgencyId.value || agencyId.value,
+  set: value => { workspaceAgencyId.value = Number(value) || null; }
+});
+
 const orgPrefix = computed(() => {
   const slug = route.params.organizationSlug;
   return typeof slug === 'string' && slug ? `/${slug}` : '';
@@ -1234,7 +1131,7 @@ const mySchedulePath = computed(() => `${orgPrefix.value}/my-schedule`);
 const escalationsPath = computed(() => `${orgPrefix.value}/admin/escalations`);
 
 const hideableAgencies = computed(() => {
-  const agencies = agencyStore.userAgencies || authStore.user?.agencies || [];
+  const agencies = agencyStore.userAgencies?.length ? agencyStore.userAgencies : authStore.user?.agencies || [];
   return (Array.isArray(agencies) ? agencies : []).map((a) => ({
     id: Number(a.id || a.agency_id),
     name: a.name || a.agency_name
@@ -1775,7 +1672,7 @@ async function runSmartSearch() {
       params: {
         q,
         agencyId: effectiveTenantId.value || undefined,
-        tenantId: teamFilters.tenantId || undefined
+        tenantId: teamFilters.tenantId || agencyId.value || undefined
       },
       skipGlobalLoading: true
     });
@@ -1898,15 +1795,17 @@ async function loadTeamLists() {
   }
 }
 
+let projectRequestVersion = 0;
 async function loadProjects() {
+  const version = ++projectRequestVersion;
   try {
     const { data } = await api.get('/task-projects', {
       params: { agencyId: agencyId.value || undefined },
       skipGlobalLoading: true
     });
-    projects.value = Array.isArray(data) ? data : [];
+    if (version === projectRequestVersion) projects.value = Array.isArray(data) ? data : [];
   } catch {
-    projects.value = [];
+    if (version === projectRequestVersion) projects.value = [];
   }
 }
 
@@ -1924,7 +1823,7 @@ async function loadTeamProjects() {
 
 async function loadSharedListsOptions() {
   try {
-    const { data } = await api.get('/task-lists', { skipGlobalLoading: true });
+    const { data } = await api.get('/task-lists', { params: { agencyId: agencyId.value || undefined }, skipGlobalLoading: true });
     sharedListsOptions.value = Array.isArray(data) ? data : [];
   } catch {
     sharedListsOptions.value = [];
@@ -1940,12 +1839,15 @@ function onInlineListCreated(list) {
   loadSharedListsOptions();
 }
 
+let usersRequestVersion = 0;
 async function loadAgencyUsers(preferredAgencyId = null) {
+  const version = ++usersRequestVersion;
   const aid = preferredAgencyId || agencyId.value || effectiveTenantId.value;
   try {
     if (aid) {
       // Specific agency context — load just that agency's users
-      const { data } = await api.get(`/agencies/${aid}/users`, { skipGlobalLoading: true });
+      const { data } = await api.get('/task-projects/options', { params: { agencyId: aid }, skipGlobalLoading: true });
+      if (version !== usersRequestVersion) return;
       const raw = Array.isArray(data) ? data : (data?.users || []);
       agencyUsers.value = raw.map((u) => ({
         ...u,
@@ -1959,19 +1861,20 @@ async function loadAgencyUsers(preferredAgencyId = null) {
       if (!agencyIds.length) { agencyUsers.value = []; return; }
       const allUsers = await Promise.all(
         agencyIds.map((id) =>
-          api.get(`/agencies/${id}/users`, { skipGlobalLoading: true })
+          api.get('/task-projects/options', { params: { agencyId: id }, skipGlobalLoading: true })
             .then((r) => Array.isArray(r.data) ? r.data : (r.data?.users || []))
             .catch(() => [])
         )
       );
       const seen = new Set();
       const me = authStore.user?.id;
+      if (version !== usersRequestVersion) return;
       agencyUsers.value = allUsers.flat()
         .filter((u) => { if (seen.has(u.id) || String(u.id) === String(me)) return false; seen.add(u.id); return true; })
         .map((u) => ({ ...u, first_name: u.first_name || u.firstName || '', last_name: u.last_name || u.lastName || '' }));
     }
   } catch {
-    agencyUsers.value = [];
+    if (version === usersRequestVersion) agencyUsers.value = [];
   }
 }
 
@@ -2035,111 +1938,23 @@ function backToNewPicker() {
 
 async function openEditProject(project) {
   if (!project?.id) return;
-  await Promise.all([loadAgencyUsers(), loadSharedListsOptions(), loadUnattachedItems({ forProject: true })]);
-  try {
-    const { data } = await api.get(`/task-projects/${project.id}`, {
-      params: { agencyId: effectiveTenantId.value || undefined },
-      skipGlobalLoading: true
-    });
-    const overview = data?.overview || {};
-    editProjectForm.id = project.id;
-    editProjectForm.name = data.name || project.name || '';
-    editProjectForm.description = data.description || '';
-    editProjectForm.dueDate = data.due_date ? String(data.due_date).slice(0, 10) : '';
-    editProjectForm.existingMemberIds = (overview.members || []).map((m) => Number(m.user_id));
-    editProjectForm.existingListIds = (overview.lists || []).map((l) => Number(l.id));
-    editProjectForm.memberIds = [...editProjectForm.existingMemberIds];
-    editProjectForm.listIds = [...editProjectForm.existingListIds];
-    editProjectForm.taskIds = [];
-    editProjectForm.actionIds = [];
-    showEditProject.value = true;
-  } catch (e) {
-    console.error(e);
-  }
+  editProjectForm.id = project.id;
+  showEditProject.value = true;
 }
 
-async function saveEditProject() {
-  if (!editProjectForm.id) return;
-  creating.value = true;
-  try {
-    await api.put(`/task-projects/${editProjectForm.id}`, {
-      name: editProjectForm.name.trim(),
-      description: editProjectForm.description || null,
-      dueDate: editProjectForm.dueDate || null
-    }, { skipGlobalLoading: true });
-    const toAddMembers = editProjectForm.memberIds.filter(
-      (id) => !editProjectForm.existingMemberIds.includes(Number(id))
-    );
-    await Promise.all(
-      toAddMembers.map((uid) =>
-        api.post(`/task-projects/${editProjectForm.id}/members`, { userId: Number(uid), role: 'editor' }, { skipGlobalLoading: true })
-      )
-    );
-    const toAddLists = editProjectForm.listIds.filter(
-      (id) => !editProjectForm.existingListIds.includes(Number(id))
-    );
-    await Promise.all(
-      toAddLists.map((lid) =>
-        api.post(`/task-projects/${editProjectForm.id}/lists`, { taskListId: Number(lid) }, { skipGlobalLoading: true })
-      )
-    );
-    await Promise.all([
-      ...editProjectForm.taskIds.map((tid) =>
-        api.put(`/me/tasks/${tid}`, { project_id: editProjectForm.id }, { skipGlobalLoading: true })
-      ),
-      ...editProjectForm.actionIds.map((aid) =>
-        api.put(`/task-action-items/${aid}`, { projectId: editProjectForm.id }, { skipGlobalLoading: true })
-      )
-    ]);
-    showEditProject.value = false;
-    await loadProjects();
-    if (overviewProject.value?.id === editProjectForm.id) {
-      overviewProject.value = { ...overviewProject.value, name: editProjectForm.name };
-    }
-  } catch (e) {
-    console.error(e);
-  } finally {
-    creating.value = false;
-  }
+async function onProjectSaved(project) {
+  showNewProject.value = false;
+  showEditProject.value = false;
+  await loadProjects();
+  overviewProject.value = { ...project };
+  activeTab.value = 'projects';
 }
 
-async function createProject() {
-  const name = newProjectName.value.trim();
-  if (!name || !agencyId.value) return;
-  creating.value = true;
+async function openFocusTask(task) {
   try {
-    const { data } = await api.post('/task-projects', {
-      agencyId: agencyId.value,
-      name,
-      description: newProjectDescription.value || null,
-      dueDate: newProjectDueDate.value || null
-    }, { skipGlobalLoading: true });
-    const projectId = data?.id;
-    if (projectId) {
-      await Promise.all([
-        ...newProjectMemberIds.value.map((uid) =>
-          api.post(`/task-projects/${projectId}/members`, { userId: Number(uid), role: 'editor' }, { skipGlobalLoading: true })
-        ),
-        ...newProjectListIds.value.map((lid) =>
-          api.post(`/task-projects/${projectId}/lists`, { taskListId: Number(lid) }, { skipGlobalLoading: true })
-        ),
-        ...newProjectTaskIds.value.map((tid) =>
-          api.put(`/me/tasks/${tid}`, { project_id: projectId }, { skipGlobalLoading: true })
-        ),
-        ...newProjectActionIds.value.map((aid) =>
-          api.put(`/task-action-items/${aid}`, { projectId }, { skipGlobalLoading: true })
-        )
-      ]);
-    }
-    resetNewProjectForm();
-    showNewProject.value = false;
-    await loadProjects();
-    activeTab.value = 'projects';
-  } catch (e) {
-    console.error(e);
-  } finally {
-    creating.value = false;
-  }
+    const { data } = await api.get(`/tasks/${task.id}`, { skipGlobalLoading: true });
+    openTask(data);
+  } catch (e) { console.error(e); }
 }
 
 async function onPanelIncomplete(item) {
@@ -2149,6 +1964,7 @@ async function onPanelIncomplete(item) {
 }
 
 async function onPanelChanged() {
+  outlignFocusRef.value?.load?.();
   await Promise.all([refresh(), loadSharedListsOptions()]);
 }
 
@@ -2267,17 +2083,18 @@ async function loadActionItems() {
 }
 
 async function refresh() {
+  outlignFocusRef.value?.load?.();
   const hidden = hiddenAgencyIds.value;
   const countOpts = {
     agencyId: effectiveTenantId.value || agencyId.value,
     hiddenAgencyIds: hidden,
-    tenantId: teamFilters.tenantId || undefined,
+    tenantId: teamFilters.tenantId || agencyId.value || undefined,
     assignedToUserId: teamFilters.userId || undefined,
     taskListId: teamFilters.taskListId || undefined
   };
   if (activeTab.value === 'shared' || activeTab.value === 'projects') {
     await Promise.all([
-      tasksStore.fetchTaskCounts(countOpts.agencyId, hidden),
+      tasksStore.fetchTaskCounts(countOpts.agencyId, hidden, { tenantId: agencyId.value || undefined }),
       activeTab.value === 'projects' ? loadProjects() : Promise.resolve()
     ]);
     // extend store to accept filters later — pass via query in fetchTaskCounts below
@@ -2285,12 +2102,12 @@ async function refresh() {
     return;
   }
   if (activeTab.value === 'action_items') {
-    await Promise.all([loadActionItems(), tasksStore.fetchTaskCounts(countOpts.agencyId, hidden)]);
+    await Promise.all([loadActionItems(), tasksStore.fetchTaskCounts(countOpts.agencyId, hidden, { tenantId: agencyId.value || undefined })]);
     timelineRef.value?.refresh?.();
     return;
   }
   if (activeTab.value === 'all' && teamMode.value !== 'tasks') {
-    await tasksStore.fetchTaskCounts(countOpts.agencyId, hidden);
+    await tasksStore.fetchTaskCounts(countOpts.agencyId, hidden, { tenantId: agencyId.value || undefined });
     if (teamMode.value === 'lists') await loadTeamLists();
     if (teamMode.value === 'projects') await loadTeamProjects();
     timelineRef.value?.refresh?.();
@@ -2311,10 +2128,10 @@ async function refresh() {
       assignedToUserId: view === 'all' && teamFilters.userId ? teamFilters.userId : undefined,
       taskListId: view === 'all' && sharedListQ.taskListId ? sharedListQ.taskListId : undefined,
       onSharedList: view === 'all' ? sharedListQ.onSharedList : undefined,
-      tenantId: teamFilters.tenantId || undefined
+      tenantId: teamFilters.tenantId || agencyId.value || undefined
     }),
     tasksStore.fetchTaskCounts(countOpts.agencyId, hidden, {
-      tenantId: teamFilters.tenantId || undefined,
+      tenantId: teamFilters.tenantId || agencyId.value || undefined,
       assignedToUserId: teamFilters.userId || undefined,
       taskListId: sharedListQ.taskListId || teamFilters.taskListId || undefined
     })
@@ -2677,10 +2494,10 @@ watch(canUseNotesWorkspace, (allowed) => {
 watch([activeTab, () => teamMode.value], ([tab, mode]) => {
   if (tab === 'all' && mode === 'tasks') loadTeamLists();
 }, { immediate: true });
-watch(agencyId, () => {
-  loadDepartments();
-  loadTypeDefs();
-  refresh();
+watch(agencyId, async () => {
+  agencyUsers.value = []; projects.value = []; sharedListsOptions.value = []; overviewProject.value = null;
+  teamFilters.tenantId = '';
+  await Promise.all([loadDepartments(), loadTypeDefs(), loadProjects(), loadSharedListsOptions(), loadAgencyUsers(), refresh()]);
 });
 
 onMounted(async () => {
@@ -2782,13 +2599,19 @@ watch(
 </script>
 
 <style scoped>
+.outlign-icon { width:42px; height:42px; border-radius:11px; }
+.outlign-endorsement { font-size:.75rem; color:var(--text-secondary,#526a63); line-height:1.5; margin:0; }
+.outlign-endorsement span { font-size:.8rem; }
+.outlign-agency { display:flex; flex-direction:column; font-size:.8rem; gap:4px; }
+.outlign-agency select { max-width:190px; border:1px solid var(--border-color,#d6ded8); border-radius:8px; padding:6px; color:var(--text-primary,#203b37); background:var(--bg-primary,#fff); }
+
 .tasks-hub { width: 100%; max-width: none; margin: 0; }
 .tasks-hub__header {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-bottom: 10px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .tasks-hub__title {
   margin: 0;

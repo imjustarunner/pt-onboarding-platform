@@ -11,10 +11,15 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
   const loading = ref(false);
   const items = ref([]);
   const actingKey = ref(null);
-  const snoozed = ref(new Set(JSON.parse(sessionStorage.getItem(DIGEST_SNOOZED_KEY) || '[]')));
+  const valueOf = value => typeof value === 'function' ? value() : value?.value ?? value;
+  const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+  const storageKey = () => `${DIGEST_SNOOZED_KEY}:${valueOf(userId)}:${valueOf(agencyId)}:${localDay()}`;
+  const itemKey = item => typeof item === 'string' ? item : `${item.source}:${item.task_id || item.entry_id || item.label}`;
+  const snoozed = ref(new Set());
+  let requestVersion = 0;
 
   const visibleItems = computed(() =>
-    (items.value || []).filter((i) => i?.label && !snoozed.value.has(i.label))
+    (items.value || []).filter((i) => i?.label && !snoozed.value.has(itemKey(i)))
   );
 
   const displayItems = computed(() => visibleItems.value.slice(0, MAX_FOCUS_ITEMS));
@@ -26,19 +31,19 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
   const progressPct = computed(() => {
     const total = items.value.length;
     if (!total) return 100;
-    const done = items.value.filter((i) => i._done || snoozed.value.has(i.label)).length;
+    const done = items.value.filter((i) => i._done).length;
     return Math.round((done / total) * 100);
   });
 
-  function snooze(label) {
+  function snooze(item) {
     const next = new Set(snoozed.value);
-    next.add(label);
+    next.add(itemKey(item));
     snoozed.value = next;
-    sessionStorage.setItem(DIGEST_SNOOZED_KEY, JSON.stringify([...next]));
+    sessionStorage.setItem(storageKey(), JSON.stringify([...next]));
   }
 
   function canAct(item) {
-    if (!item) return false;
+    if (!item || item._done) return false;
     if (item.source === 'task' && item.task_id && item.task_type === 'custom') return true;
     if (item.source === 'sticky' && item.entry_id && item.sticky_id) return true;
     return false;
@@ -50,7 +55,7 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
     actingKey.value = item.label;
     try {
       if (item.source === 'task') {
-        await api.delete(`/me/tasks/${item.task_id}`, { skipGlobalLoading: true });
+        await api.put(`/tasks/${item.task_id}/complete`, {}, { skipGlobalLoading: true });
       } else if (item.source === 'sticky') {
         await api.patch(
           `/users/${uid}/momentum-stickies/${item.sticky_id}/entries/${item.entry_id}`,
@@ -68,27 +73,34 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
   }
 
   async function fetch() {
+    const version = ++requestVersion;
+    try { snoozed.value = new Set(JSON.parse(sessionStorage.getItem(storageKey()) || '[]')); } catch { snoozed.value = new Set(); }
     const uid = typeof userId === 'function' ? userId() : userId?.value ?? userId;
     if (!uid) return;
     loading.value = true;
     try {
       const aid = typeof agencyId === 'function' ? agencyId() : agencyId?.value ?? agencyId;
-      const [tasksRes, digestRes, stickiesRes] = await Promise.all([
-        api.get('/tasks', { params: { view: 'assigned' }, skipGlobalLoading: true }).catch(() => ({ data: [] })),
+      const [tasksRes, digestRes, stickiesRes, focusRes] = await Promise.all([
+        api.get('/tasks', { params: { view: 'assigned', tenantId: aid || undefined }, skipGlobalLoading: true }).catch(() => ({ data: [] })),
         api.get(`/users/${uid}/momentum-digest`, {
           params: { agencyId: aid || undefined },
           skipGlobalLoading: true
         }).catch(() => ({ data: null })),
-        api.get(`/users/${uid}/momentum-stickies`, { skipGlobalLoading: true }).catch(() => ({ data: [] }))
+        api.get(`/users/${uid}/momentum-stickies`, { skipGlobalLoading: true }).catch(() => ({ data: [] })),
+        aid ? api.get('/me/task-focus', { params: { day: `${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}`, agencyId: aid }, skipGlobalLoading: true }).catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
       ]);
 
       const out = [];
+      for (const t of Array.isArray(focusRes.data) ? focusRes.data : []) {
+        out.push({ label: t.title, source: 'task', task_id: t.id, task_type: t.task_type, _done: ['completed','overridden'].includes(t.status), tags: ['Your focus', 'Today'] });
+      }
+      const hasPersonalFocus = out.length > 0;
       const digest = digestRes?.data || {};
-      for (const label of digest.topFocus || []) {
+      for (const label of hasPersonalFocus ? [] : digest.topFocus || []) {
         const text = typeof label === 'string' ? label : label?.label;
         if (text) out.push({ label: text, source: 'gemini', tags: ['Focus', 'Today'] });
       }
-      for (const label of digest.alsoOnRadar || []) {
+      for (const label of hasPersonalFocus ? [] : digest.alsoOnRadar || []) {
         const text = typeof label === 'string' ? label : label?.label;
         if (text && !out.some((i) => i.label === text)) {
           out.push({ label: text, source: 'gemini', tags: ['Focus', 'Today'] });
@@ -96,7 +108,7 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
       }
 
       const tasks = Array.isArray(tasksRes.data) ? tasksRes.data : [];
-      for (const t of tasks) {
+      for (const t of hasPersonalFocus ? [] : tasks) {
         if (t.status === 'completed' || t.status === 'overridden') continue;
         if (out.length >= MAX_FOCUS_ITEMS) break;
         const label = t.title || 'Task';
@@ -111,7 +123,7 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
       }
 
       const stickies = Array.isArray(stickiesRes.data) ? stickiesRes.data : [];
-      for (const s of stickies) {
+      for (const s of hasPersonalFocus ? [] : stickies) {
         for (const e of s.entries || s.Entries || []) {
           if (e.is_checked || e.isChecked) continue;
           if (out.length >= MAX_FOCUS_ITEMS) break;
@@ -127,9 +139,9 @@ export function useMomentumDigestFocus({ userId, agencyId } = {}) {
         }
       }
 
-      items.value = out.slice(0, MAX_FOCUS_ITEMS);
+      if (version === requestVersion) items.value = out;
     } finally {
-      loading.value = false;
+      if (version === requestVersion) loading.value = false;
     }
   }
 
