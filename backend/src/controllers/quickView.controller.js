@@ -771,7 +771,8 @@ export const getQuickDayCalendar = async (req, res, next) => {
     const Agency = (await import('../models/Agency.model.js')).default;
     const { buildPublicPortalBaseUrl } = await import('../utils/publicPortalUrl.js');
     const agencyIds = [...new Set([...events, ...supervision].map((e) => Number(e.agency_id)).filter(Boolean))];
-    const portalByAgency = new Map(await Promise.all(agencyIds.map(async (id) => [id, buildPublicPortalBaseUrl(await Agency.findById(id))])));
+    const agenciesById = new Map(await Promise.all(agencyIds.map(async id => [id, await Agency.findById(id)])));
+    const portalByAgency = new Map(agencyIds.map(id => [id, buildPublicPortalBaseUrl(agenciesById.get(id))]));
     const clientIds = [...new Set(
       (events || []).map((e) => Number(e.client_id || e.clientId || 0)).filter(Boolean)
     )];
@@ -871,7 +872,11 @@ export const getQuickDayCalendar = async (req, res, next) => {
         const ids=qaAgencyIds?[Number(req.quickView.agencyId)]:(await (await import('../services/mobile/agencyScope.service.js')).listMobileAgencies(user)).agencies.map(agency=>Number(agency.id));
         let enriched=items;
         for(const agencyId of ids){
-          try{enriched=await enrichMobileClinicalCalendar({user:{...user},agencyId,windowStart,windowEnd,items:enriched,events});}
+          try{
+            const agency = agenciesById.get(agencyId) || await Agency.findById(agencyId);
+            const branding = agency ? await resolveQuickViewBranding(agency, req) : {};
+            enriched=await enrichMobileClinicalCalendar({user:{...user},agencyId,windowStart,windowEnd,items:enriched,events,branding});
+          }
           catch(error){if(error.status!==403)throw error; /* non-clinical agency: retain ordinary calendar entries */}
         }
         return res.json({ok:true,day,timeZone,items:enriched});

@@ -111,9 +111,9 @@
       <MobileLiveChat v-if="isMobile && toolsVisited.livechat" v-show="tab==='livechat'" :api-base="apiBase" :session-token="session" :chat-id="route.query.chatId" :visible="tab==='livechat' && !overlayOpen && !moreOpen"/>
       <MobileClients v-if="isMobile && clientsVisited" v-show="tab==='clients'" :visible="tab==='clients' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" @open="openMobileClient" @open-main="emit('open-main',$event)" />
       <MobileCalendar ref="mobileCalendar" :show-intro="todayIntro" @intro-dismiss="dismissTodayIntro" @compose-email="openMobileEmailDraft" v-if="isMobile && calendarVisited" v-show="tab==='calendar'" :visible="tab==='calendar' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" :agency-id="sessionAgencyId" @open="openMobileCalendarItem" @comments="openMobileSessionCommentDetails" @message="provider=>messageUser(provider.id || provider.providerId || provider,provider.name)" @open-full="emit('open-main',$event)" />
-      <MobileClinicalWorkspace v-if="isMobile && tab==='clinical'" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" @signed="recordMobileSignature" @finished="finishMobileSignature" />
+      <MobileClinicalWorkspace v-if="isMobile && tab==='clinical'" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" @open-main="emit('open-main',$event)" @signed="recordMobileSignature" @finished="finishMobileSignature" />
       <MobileClientSummary v-if="isMobile && tab==='client'" :api-base="apiBase" :session-token="session" :client-id="route.query.clientId" :agency-id="route.query.agencyId || sessionAgencyId" @open-main="emit('open-main',$event)" @back="returnInApp({view:'clients'})" @contact="openMobileClinicalContact" />
-      <MobileClinicalSession v-if="isMobile && tab==='session'" :api-base="apiBase" :session-token="session" />
+      <MobileClinicalSession v-if="isMobile && tab==='session'" :api-base="apiBase" :session-token="session" @open-main="emit('open-main',$event)" @contact="openMobileClinicalContact" @edit="editMobileCalendarItem" @refresh-calendar="mobileCalendar?.refresh()" />
       <TutoringStudentsView v-if="isMobile && tab==='students'" :agency-id="sessionAgencyId" :http="learningHttp" schedule-path="/mobile/workspace?view=calendar" />
       <TutoringProfileView v-if="isMobile && tab==='tutoring-profile'" :agency-id="sessionAgencyId" :http="learningHttp" />
       <ChildcareShiftsView v-if="isMobile && tab==='childcare'" :agency-id="sessionAgencyId" :user-id="sessionUserId" :http="learningHttp" :shift-id="route.query.shiftId" />
@@ -1037,9 +1037,14 @@ function handleMobileLink(event){if(!isMobile.value || event.defaultPrevented ||
 function openMobilePreferences(){showMobileSettings.value=true;}
 async function openMobileClient({clientId,agencyId}){await mobileNavigate({view:'client',clientId:String(clientId),agencyId:String(agencyId)});}
 function openMobileCalendarItem(item){
-  if(item.hasClient && (item.clinicalSessionId || item.officeEventId))return prepareWorkDraft({...item,id:null},'session');
+  if(item.hasClient && (item.appointmentId || item.clinicalSessionId || item.officeEventId))return prepareWorkDraft({...item,id:null},'session');
   if(item.client_id || item.clientId)return openMobileClient({clientId:item.client_id || item.clientId,agencyId:item.agency_id || item.agencyId || sessionAgencyId.value});
   openCalEvent(item);
+}
+async function editMobileCalendarItem(item) {
+  await mobileNavigate({view:'calendar'});
+  await nextTick();
+  await mobileCalendar.value?.editBooking(item);
 }
 function openMobileSessionCommentDetails(item){
   if(!(Number(item.appointmentId)>0))return;
@@ -1065,7 +1070,7 @@ async function prepareWorkDraft(item,view='clinical'){
   // Pending amendments use the full version-review workflow, never the original note signer.
   if(item.clinicalRevisionId)return;
   const query={...mobileWorkFilters(),view};
-  for(const [key,value] of Object.entries({workId:item.id || item.serverId,clientId:item.clientId || item.client_id,clinicalSessionId:item.clinicalSessionId || item.clinical_session_id,officeEventId:item.officeEventId || item.office_event_id,draftId:item.draftId || item.draft_id,noteId:item.clinicalNoteId || item.clinical_note_id}))if(value)query[key]=String(value);
+  for(const [key,value] of Object.entries({workId:item.id || item.serverId,clientId:item.clientId || item.client_id,appointmentId:item.appointmentId,clinicalSessionId:item.clinicalSessionId || item.clinical_session_id,officeEventId:item.officeEventId || item.office_event_id,draftId:item.draftId || item.draft_id,noteId:item.clinicalNoteId || item.clinical_note_id}))if(value)query[key]=String(value);
   if(item.quickSignRequested)query.quickSign='1';
   if(String(item.id || '').startsWith('cosign_'))delete query.workId;
   if(item.agencyId && Number(item.agencyId)!==Number(sessionAgencyId.value)){emit('open-workspace-item',{agencyId:Number(item.agencyId),query});return;}
@@ -2082,7 +2087,7 @@ function openProjectFromTask() {
 }
 
 function openCalEvent(item) {
-  if(isMobile.value && item.hasClient && (item.clinicalSessionId || item.officeEventId)){prepareWorkDraft({...item,id:null},'session');return;}
+  if(isMobile.value && item.hasClient && (item.appointmentId || item.clinicalSessionId || item.officeEventId)){prepareWorkDraft({...item,id:null},'session');return;}
   calEvent.value = item;
 }
 
