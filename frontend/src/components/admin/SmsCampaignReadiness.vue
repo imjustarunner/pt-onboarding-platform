@@ -74,8 +74,14 @@
         </label>
         <template v-if="registration.provider === 'notifyre' && registration.purposes?.includes('reminders')">
           <label><input v-model="registration.verbalReminderConsentApproved" type="checkbox" /> I verified carrier approval of the verbal appointment-reminder opt-in script (version {{ VERBAL_REMINDER_CONSENT_VERSION }})</label>
-          <p>This records an existing carrier approval. It does not submit a campaign or grant recipient consent. Support can record verbal consent from the client’s contact screen; STOP remains in force.</p>
         </template>
+        <label v-if="registration.provider === 'notifyre' && registration.purposes?.includes('care')">
+          <input v-model="registration.verbalProviderConsentApproved" type="checkbox" />
+          I verified carrier approval of the verbal provider texting opt-in script for this number (version {{ VERBAL_PROVIDER_CONSENT_VERSION }})
+        </label>
+        <p v-if="registration.provider === 'notifyre' && registration.purposes?.some(purpose => ['reminders','care'].includes(purpose))">
+          Record approval on the number that sends each type of text. Staff can then activate consent from the client’s chart or guardian’s preferences.
+        </p>
         <label><input v-model="registration.allowRestart" type="checkbox" /> {{ registration.provider === 'notifyre' && !registration.startEnrollment ? 'START / UNSTOP enrollment for registered reminder/provider texts is documented in the message flow' : 'START / UNSTOP reactivation is documented in the registered message flow' }}</label>
         <fieldset v-if="registration.provider === 'notifyre' && registration.startEnrollment">
           <legend>First-time family START enrollment</legend>
@@ -146,6 +152,7 @@ function usePublishedProfile(profile) {
   notice.value = 'Details copied. Enter the real campaign ID after approval; approval and number linkage remain unchecked.';
 }
 const VERBAL_REMINDER_CONSENT_VERSION = '2026-11-01.1';
+const VERBAL_PROVIDER_CONSENT_VERSION = '2026-11-28.1';
 const consent = ref({ phone: '', purpose: 'reminders', status: 'opted_in', evidence: { source: 'paper_form', reference: '', signatureReference: '', signerVerified: false, disclosure: '', separateMarketingConsent: false } });
 const failure = (e) => { error.value = e.response?.data?.error?.message || e.message || 'Could not save'; };
 async function load() {
@@ -210,13 +217,32 @@ function selectNumber() {
   intakeEvidenceSelected.value = false;
   consent.value.evidence.signerVerified = false;
   registration.value = JSON.parse(JSON.stringify(rows.value.find((r) => r.numberId === Number(numberId.value))?.registration || blankRegistration()));
+  if (registration.value.verbalReminderConsentVersion !== VERBAL_REMINDER_CONSENT_VERSION) {
+    registration.value.verbalReminderConsentApproved = false;
+  }
+  if (registration.value.verbalProviderConsentVersion !== VERBAL_PROVIDER_CONSENT_VERSION) {
+    registration.value.verbalProviderConsentApproved = false;
+  }
   registration.value.startEnrollment ||= { enabled: false, version: '', approvalReference: '', disclosure: '', purposes: [] };
   notice.value = '';
 }
 async function saveRegistration() {
   busy.value = true; error.value = ''; notice.value = '';
   try {
-    await api.put(`/sms-numbers/agency/${props.agencyId}/registrations`, { numberId: Number(numberId.value), registration: { ...registration.value, verbalReminderConsentVersion: registration.value.verbalReminderConsentApproved ? VERBAL_REMINDER_CONSENT_VERSION : null } });
+    const verbalReminderConsentApproved = registration.value.provider === 'notifyre'
+      && registration.value.purposes.includes('reminders') && registration.value.verbalReminderConsentApproved === true;
+    const verbalProviderConsentApproved = registration.value.provider === 'notifyre'
+      && registration.value.purposes.includes('care') && registration.value.verbalProviderConsentApproved === true;
+    await api.put(`/sms-numbers/agency/${props.agencyId}/registrations`, {
+      numberId: Number(numberId.value),
+      registration: {
+        ...registration.value,
+        verbalReminderConsentApproved,
+        verbalReminderConsentVersion: verbalReminderConsentApproved ? VERBAL_REMINDER_CONSENT_VERSION : null,
+        verbalProviderConsentApproved,
+        verbalProviderConsentVersion: verbalProviderConsentApproved ? VERBAL_PROVIDER_CONSENT_VERSION : null
+      }
+    });
     await load(); notice.value = registration.value.approved && registration.value.numberLinked ? 'Registration recorded. Recipient consent is still required before delivery.' : 'Registration saved with delivery disabled.';
   } catch (e) { failure(e); } finally { busy.value = false; }
 }

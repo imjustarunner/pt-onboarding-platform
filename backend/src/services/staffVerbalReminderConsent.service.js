@@ -7,15 +7,22 @@ import { getSmsSender, resolveRegisteredSmsSender, isSmsSuppressed } from './sms
 import { clientStartPurposes, clientSmsStartAllowed } from './clientSmsStartConsent.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { contactReminderConsentLock, contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
-import { VERBAL_REMINDER_CONSENT_VERSION, verbalReminderProgramReady, verbalReminderDisclosure } from '../utils/staffVerbalReminderConsent.js';
+import { VERBAL_TEXT_PROGRAMS, verbalReminderProgramReady, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
 import { validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
 import { smsTransport } from './notifyre.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
+import { configuredReminderNumberId, getSharedCareNumber } from './sharedCareNumber.service.js';
+import { resolveRelayFamily } from './providerSmsRelayIdentity.service.js';
+import { utcMysqlToIso } from '../utils/zonedWallTime.util.js';
+import { notifyrePhoneStopped } from './notifyreRecipientState.service.js';
 
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value || {};
 const fail = (message, status = 400) => Object.assign(new Error(message), {status});
 const recipientId = value => value === 'client' ? 0 : Number(value);
-const eventScope = agencyId => `agency:${agencyId}:verbal-reminders`;
+const eventScope = (agencyId, purpose) => `agency:${agencyId}:verbal-${purpose}`;
+const consentTime = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
+const pastConsent = time => Number.isFinite(time) && time <= Date.now();
+const recentConsent = time => pastConsent(time) && time >= Date.now() - 7 * 86400000;
 const hash = value => crypto.createHash('sha256').update(String(value || '').trim().toLowerCase()).digest('hex');
 
 async function recipients(client, db = pool) {
@@ -31,137 +38,308 @@ async function recipients(client, db = pool) {
     result.push({id:Number(row.id),name:[row.first_name,row.last_name].filter(Boolean).join(' ')||'Account holder',email:row.email,phone:normalizeSmsPhone(row.phone),relationship:row.relationship_type});
   }
   const [[person]]=await db.execute('SELECT full_name,date_of_birth,contact_phone,email,status FROM clients WHERE id=? AND agency_id=?',[client.id,client.agency_id]);
-  if(person?.status==='ARCHIVED')return [];
+  if (!person || ['ARCHIVED', 'TERMINATED', 'DELETED', 'DEAD', 'DISCHARGED', 'INACTIVE'].includes(String(person.status).toUpperCase())) return [];
   if(person && ageOn(person.date_of_birth)>=18 && !rows.some(row=>row.relationship_type==='self'))
     result.push({id:0,name:person.full_name||'Adult client',email:person.email,phone:normalizeSmsPhone(person.contact_phone),relationship:'self'});
   return result;
 }
-async function program(agencyId){
-  const [[agency]]=await pool.execute('SELECT id,name,official_name FROM agencies WHERE id=?',[agencyId]);
-  const from=await resolveRegisteredSmsSender({agencyId,purpose:'reminders'});
-  const sender=from?await getSmsSender(from):null;
-  const registration=sender?.registration;
-  let reason=null;
-  if(!sender || validateSmsRegistration(registration).length)reason='The agency’s appointment-text sender is not ready. Consent can be recorded; texts remain off.';
-  if(!reason){
-    try { smsTransport({registration,agencyId,purpose:'reminders'}); }
-    catch(error){
-      if(!['notifyre_not_ready','notifyre_agency_campaign_mismatch','notifyre_campaign_configuration_invalid'].includes(error.code))throw error;
-      reason='The agency’s clinical texting service is awaiting activation. An administrator must finish texting setup; consent can be recorded, but texts remain off.';
+async function program(agency, purpose, sharedNumber, reminderFrom) {
+  const { label, version } = VERBAL_TEXT_PROGRAMS[purpose];
+  const from = purpose === 'reminders' ? reminderFrom
+    : sharedNumber && reminderFrom && sharedNumber.phone_number !== reminderFrom
+      ? await resolveRegisteredSmsSender({ agencyId: agency.id, purpose, numberId: sharedNumber.id }) : null;
+  const sender = from ? await getSmsSender(from) : null;
+  const registration = sender?.registration;
+  let reason = null;
+  if (!sender || validateSmsRegistration(registration).length) {
+    reason = `A platform administrator needs to configure the sending number for ${label}.`;
+  } else {
+    try {
+      smsTransport({ registration, agencyId: agency.id, purpose });
+    } catch (error) {
+      if (!['notifyre_not_ready', 'notifyre_agency_campaign_mismatch', 'notifyre_campaign_configuration_invalid'].includes(error.code)) throw error;
+      reason = 'The agency’s texting service is awaiting activation. A platform administrator needs to finish texting setup.';
     }
   }
   const deliveryReady = !reason;
-  if (deliveryReady && !verbalReminderProgramReady(registration)) {
-    reason = 'An administrator must confirm that the carrier approved this verbal reminder opt-in script before activation.';
+  if (deliveryReady && !verbalReminderProgramReady(registration, purpose)) {
+    reason = `A platform administrator needs to record that the carrier approved the verbal script for ${label} in SMS Numbers.`;
   }
-  return {sender,reason,deliveryReady,disclosure:verbalReminderDisclosure(agency,registration),version:VERBAL_REMINDER_CONSENT_VERSION};
-}
-export async function staffReminderConsentContext(user,clientId,{guardianId=null}={}){
-  const client=await requireClientAccountSupport(user,clientId);
-  if(guardianId!=null&&(!Number.isSafeInteger(Number(guardianId))||Number(guardianId)<1))throw fail('Choose a linked guardian.');
-  const p=await program(client.agency_id);
-  const people=(await recipients(client)).filter(person=>guardianId==null||person.id===Number(guardianId));
-  for(const person of people){
-    person.stopped=!!(person.phone&&p.sender&&await isSmsSuppressed(p.sender,person.phone));
-    const [[latest]]=await pool.execute(`SELECT id,evidence_json,created_at FROM sms_permission_events
-      WHERE scope_key=? AND purpose='reminders' AND phone=?
-      AND JSON_EXTRACT(evidence_json,'$.clientId')=? AND JSON_EXTRACT(evidence_json,'$.recipientUserId')=?
-      AND JSON_UNQUOTE(JSON_EXTRACT(evidence_json,'$.source'))='staff_verbal_attestation'
-      ORDER BY id DESC LIMIT 1`,[eventScope(client.agency_id),person.phone||'',client.id,person.id]);
-    person.lastConsent=latest?{id:latest.id,collectedAt:parse(latest.evidence_json).collectedAt,actorUserId:parse(latest.evidence_json).actorUserId}:null;
-    const [permissions] = p.sender && person.phone ? await pool.execute(
-      `SELECT purpose,status,evidence_json FROM sms_recipient_permissions
-        WHERE scope_key=? AND phone=? AND purpose IN ('reminders','care')
-          AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())`, [p.sender.scope, person.phone]
-    ) : [[]];
-    const reminder = permissions.find(row => row.purpose === 'reminders' && row.status === 'opted_in');
-    const verbalGrant = parse(reminder?.evidence_json).grants?.find(g => Number(g.clientId) === Number(client.id) && g.recipientUserId === person.id);
-    person.enabled = !!verbalGrant && !person.stopped && !p.reason;
-    person.textChoices = {};
-    const purposes = p.sender ? clientStartPurposes(p.sender) : [];
-    for (const purpose of purposes) {
-      const row = permissions.find(r => r.purpose === purpose);
-      const evidence = parse(row?.evidence_json);
-      let state = 'no_start';
-      if (person.stopped) state = 'stopped';
-      else if (row?.status === 'opted_out') state = 'opted_out';
-      else if (evidence.source === 'inbound_start' && row?.status === 'opted_in') {
-        const allowed = p.deliveryReady && await clientSmsStartAllowed({
-          sender: p.sender, phone: person.phone, purpose, evidence, clientId: client.id, recipientUserId: person.id
-        });
-        state = allowed ? 'on' : 'inactive';
-        if (allowed && purpose === 'reminders') person.enabled = true;
-      } else if (purpose === 'reminders' && person.enabled) state = 'verbal';
-      person.textChoices[purpose] = {
-        state, at: ['on', 'opted_out'].includes(state) ? evidence.collectedAt || null : null,
-        ...(/^inbound_(noremind|noprovider)$/.test(evidence.source||'') ? {keyword:evidence.source.slice(8).toUpperCase()} : {})
-      };
-    }
-  }
-  return {agencyId:client.agency_id,senderNumber:p.sender?.phone_number || null,recipients:people,disclosure:p.disclosure,version:p.version,activationBlocked:p.reason};
+  const disclosure = (purpose === 'reminders' ? verbalReminderDisclosure : verbalProviderDisclosure)(agency, registration);
+  return { sender, reason, deliveryReady, disclosure, version };
 }
 
-// This is consent evidence from a named staff attestation, never a fabricated
-// recipient signature. Its immutable event and preference/permission writes
-// commit together. The shared Notifyre lock serializes it with START/STOP.
-export async function recordStaffVerbalReminderConsent({user,clientId,input,sendConfirmation}){
-  if(user?.demoMode||user?.switchedFromUserId)throw fail('Use your own authorized staff account to attest to consent.',403);
-  const client=await requireClientAccountSupport(user,clientId),p=await program(client.agency_id);
-  const selected=recipientId(input.recipientId),person=(await recipients(client)).find(r=>r.id===selected);
-  if(!person?.phone)throw fail('Choose a current eligible client or guardian with a saved phone number.');
-  if(normalizeSmsPhone(input.phone)!==person.phone)throw fail('The phone number changed. Reload and verify it with the recipient.',409);
-  if(input.attested!==true || input.authorityConfirmed!==true || input.phoneConfirmed!==true)throw fail('Confirm the recipient’s verbal agreement, authority and control of this exact phone.');
-  if(input.version!==p.version || input.disclosure!==p.disclosure)throw fail('The disclosure changed. Reload and read the current script.',409);
-  if(!['phone','in_person'].includes(input.method))throw fail('Choose phone call or in person.');
-  if(!/^[a-f0-9-]{36}$/i.test(input.requestKey||''))throw fail('Reload before recording this consent.');
-  const collected=new Date(input.collectedAt);
-  if(!Number.isFinite(+collected)||+collected>Date.now()||+collected<Date.now()-7*86400000)throw fail('Record the actual consent time within the last seven days. Older evidence needs review.');
-  const intake=await latestIntakeCommunicationChoices(client.id,client.agency_id,person.id||null);
-  if(intake?.smsPreference==='no'&&Date.parse(intake.signedAt||intake.submittedAt)>=+collected)throw fail('The recipient declined texts after this consent. Obtain a new verbal agreement.',409);
-  const db=await pool.getConnection();let locked=false;
-  const lock=p.sender?contactReminderConsentLock(p.sender,person.phone):`verbal-reminders:${client.agency_id}:${contactReminderPhoneHash(person.phone).slice(0,32)}`;
-  let eventId,activated=false,duplicate=false;
-  try{
-    const [[acquired]]=await db.execute('SELECT GET_LOCK(?,5) acquired',[lock]);if(!Number(acquired?.acquired))throw fail('Consent is being updated. Please retry.',409);locked=true;
-    const freshPerson=(await recipients(client,db)).find(r=>r.id===person.id&&r.phone===person.phone);
-    if(!freshPerson)throw fail('This contact or their appointment access changed. Reload.',409);
-    if(p.sender&&await isSmsSuppressed(p.sender,person.phone))throw fail('This number selected STOP. Staff cannot clear it; the recipient must restart through the registered program.',409);
-    await db.beginTransaction();
-    const [[prior]]=await db.execute('SELECT id,evidence_json FROM sms_permission_events WHERE scope_key=? AND provider_message_id=?',[eventScope(client.agency_id),`verbal:${input.requestKey}`]);
-    const evidence={source:'staff_verbal_attestation',version:p.version,clientId:Number(client.id),recipientUserId:person.id,phoneHash:contactReminderPhoneHash(person.phone),actorUserId:Number(user.id),attested:true,authorityConfirmed:true,phoneConfirmed:true,method:input.method,collectedAt:collected.toISOString(),recordedAt:new Date().toISOString(),disclosure:p.disclosure};
-    if(prior){
-      const old=parse(prior.evidence_json);
-      if(old.clientId!==evidence.clientId||old.recipientUserId!==person.id||old.phoneHash!==evidence.phoneHash||old.disclosure!==evidence.disclosure||old.collectedAt!==evidence.collectedAt||old.method!==evidence.method)throw fail('This consent request belongs to a different contact. Reload.',409);
-      eventId=prior.id;Object.assign(evidence,old);duplicate=true;
-    }else{
-      const [saved]=await db.execute(`INSERT INTO sms_permission_events (scope_key,phone,purpose,status,evidence_json,provider_message_id) VALUES (?,?,'reminders','pending',?,?)`,[eventScope(client.agency_id),person.phone,JSON.stringify(evidence),`verbal:${input.requestKey}`]);eventId=saved.insertId;
-    }
-    if(!p.reason){
-      const [[current]]=await db.execute("SELECT evidence_json FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose='reminders' FOR UPDATE",[p.sender.scope,person.phone]);
-      const priorEvidence=parse(current?.evidence_json);
-      const grants=priorEvidence.source==='staff_verbal'?priorEvidence.grants||[]:[];
-      activated=!grants.some(g=>g.consentEventId===eventId);
-      if(activated){
-        const retained=grants.filter(g=>g.clientId!==Number(client.id)||g.recipientUserId!==person.id);
-        retained.push({clientId:Number(client.id),recipientUserId:person.id,consentEventId:eventId,collectedAt:evidence.collectedAt,actorUserId:evidence.actorUserId});
-        const previousSignedConsent=priorEvidence.source==='staff_verbal'?priorEvidence.previousSignedConsent:priorEvidence.signerVerified===true&&priorEvidence.signatureReference?priorEvidence:null;
-        const permission={source:'staff_verbal',version:p.version,grants:retained,...(previousSignedConsent?{previousSignedConsent}: {})};
-        await db.execute(`INSERT INTO sms_recipient_permissions (scope_key,phone,purpose,status,evidence_json) VALUES (?,?,'reminders','opted_in',?) ON DUPLICATE KEY UPDATE status='opted_in',evidence_json=VALUES(evidence_json),expires_at=NULL`,[p.sender.scope,person.phone,JSON.stringify(permission)]);
-        await db.execute(`INSERT INTO sms_permission_events (scope_key,phone,purpose,status,evidence_json,provider_message_id) VALUES (?,?,'reminders','opted_in',?,?)`,[p.sender.scope,person.phone,JSON.stringify(permission),`verbal-activate:${eventId}`]);
-        await enableReminderPreferences(db,client,person);
+async function programsFor(agencyId) {
+  const [[[agency]], sharedNumber, reminderFrom, reminderNumberId] = await Promise.all([
+    pool.execute('SELECT id,name,official_name FROM agencies WHERE id=?', [agencyId]),
+    getSharedCareNumber(agencyId),
+    resolveRegisteredSmsSender({ agencyId, purpose: 'reminders' }),
+    configuredReminderNumberId(agencyId)
+  ]);
+  const [reminders, care] = await Promise.all([
+    program(agency, 'reminders', sharedNumber, reminderFrom),
+    program(agency, 'care', reminderNumberId ? sharedNumber : null, reminderFrom)
+  ]);
+  return { reminders, care };
+}
+
+async function latestConsent(db, client, person, purpose) {
+  const [[event]] = await db.execute(`SELECT id,evidence_json,created_at FROM sms_permission_events
+    WHERE scope_key=? AND purpose='${purpose}' AND phone=?
+    AND JSON_EXTRACT(evidence_json,'$.clientId')=? AND JSON_EXTRACT(evidence_json,'$.recipientUserId')=?
+    AND JSON_UNQUOTE(JSON_EXTRACT(evidence_json,'$.source'))='staff_verbal_attestation'
+    ORDER BY id DESC LIMIT 1`, [eventScope(client.agency_id, purpose), person.phone, client.id, person.id]);
+  return event ? { ...event, evidence: parse(event.evidence_json) } : null;
+}
+
+async function currentAuthorization(client, person, purpose, db = pool) {
+  if (purpose === 'reminders') return true;
+  const [[identity]] = await db.execute('SELECT contact_phone,compliance_archived_at FROM clients WHERE id=? AND agency_id=?', [client.id, client.agency_id]);
+  const family = await resolveRelayFamily(identity && { ...identity, id: client.id }, person.phone);
+  return family?.guardianUserId === person.id;
+}
+
+async function textChoice(client, person, purpose, program, row, stopped) {
+  const evidence = parse(row?.evidence_json);
+  const last = person.phone && await latestConsent(pool, client, person, purpose);
+  const lastConsent = last ? { id: last.id, collectedAt: last.evidence.collectedAt, actorUserId: last.evidence.actorUserId } : null;
+  const canEnroll = !!person.phone && await currentAuthorization(client, person, purpose);
+  let state = lastConsent ? 'pending' : 'no_consent';
+  let at = lastConsent?.collectedAt || null;
+  let confirmation = null;
+  if (stopped) state = 'stopped';
+  else if (row?.status === 'opted_out') { state = 'opted_out'; at = evidence.collectedAt || null; }
+  else if (canEnroll && row?.status === 'opted_in') {
+    if (evidence.source === 'inbound_start') {
+      const allowed = program.deliveryReady && await clientSmsStartAllowed({
+        sender: program.sender, phone: person.phone, purpose, evidence, clientId: client.id, recipientUserId: person.id
+      });
+      state = allowed ? 'on' : 'inactive';
+      at = evidence.collectedAt;
+    } else if (evidence.source === 'staff_verbal' && !program.reason) {
+      const grant = await reviewedVerbalReminderGrant({ evidence, agencyId: client.agency_id, clientId: client.id, phone: person.phone, recipientUserId: person.id, purpose, sender: program.sender });
+      if (grant) {
+        state = grant.source === 'staff_verbal' ? 'verbal' : 'on_other';
+        at = grant.collectedAt;
+        const matched = evidence.grants?.find(item => item.clientId === Number(client.id) && item.recipientUserId === person.id);
+        if (state === 'verbal' && matched) {
+          const [[receipt]] = await pool.execute(`SELECT metadata FROM user_activity_log
+            WHERE action_type='staff_verbal_reminder_confirmation' AND agency_id=?
+              AND JSON_EXTRACT(metadata,'$.consentEventId')=? ORDER BY id DESC LIMIT 1`, [client.agency_id, matched.consentEventId]);
+          confirmation = parse(receipt?.metadata).confirmation || 'review';
+        }
+      }
+    } else if (program.deliveryReady && evidence.signerVerified === true && evidence.signatureReference) {
+      state = 'on_other';
+      at = evidence.collectedAt || null;
+    } else if (program.deliveryReady && evidence.source === 'prior_ehr_contact') {
+      const { importedGuardianSmsAllowed } = await import('./importedGuardianNotifications.service.js');
+      if (await importedGuardianSmsAllowed({ evidence, agencyId: client.agency_id, clientId: client.id, recipientUserId: person.id, phone: person.phone, purpose })) {
+        state = 'on_other';
+        at = evidence.collectedAt || null;
       }
     }
-    await db.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',['staff_record_verbal_reminder_consent',user.id,client.agency_id,JSON.stringify({clientId:Number(client.id),targetUserId:person.id||null,consentEventId:eventId,phoneLastFour:person.phone.slice(-4),activated,duplicate,pendingReason:p.reason})]);
-    await db.commit();
-  }catch(error){await db.rollback();throw error;}
-  finally{if(locked)await db.execute('SELECT RELEASE_LOCK(?)',[lock]);db.release();}
-  let confirmation='not_sent';
-  if(activated){
-    try{const result=await sendConfirmation({to:person.phone,from:p.sender.phone_number,agencyId:client.agency_id,clientId:Number(client.id),purpose:'reminders',notificationCategory:'appointments',body:`${p.sender.registration.brandName}: You agreed to appointment texts. Frequency varies. Message and data rates may apply. Reply NOREMIND to stop appointment reminders only; STOP to stop all texts or HELP for help.`});confirmation=result?.sid||result?.id?'accepted':'review';}
-    catch{confirmation='review';}
-    await pool.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',['staff_verbal_reminder_confirmation',user.id,client.agency_id,JSON.stringify({clientId:Number(client.id),consentEventId:eventId,confirmation})]);
   }
-  return {recorded:true,consentEventId:eventId,activated,duplicate,pendingReason:p.reason,confirmation};
+  const canActivateSaved = state === 'pending' && canEnroll && !program.reason
+    && last.evidence.version === program.version && last.evidence.disclosure === program.disclosure
+    && pastConsent(consentTime(last.evidence.collectedAt));
+  return {
+    state, at, canEnroll, canActivateSaved, lastConsent, confirmation,
+    ...(state === 'opted_out' ? { keyword: /^inbound_(noremind|noprovider)$/.test(evidence.source || '') ? evidence.source.slice(8).toUpperCase() : null } : {})
+  };
+}
+
+export async function staffReminderConsentContext(user, clientId, { guardianId = null } = {}) {
+  const client = await requireClientAccountSupport(user, clientId);
+  if (guardianId != null && (!Number.isSafeInteger(Number(guardianId)) || Number(guardianId) < 1)) throw fail('Choose a linked guardian.');
+  const [programs, people] = await Promise.all([programsFor(client.agency_id), recipients(client)]);
+  const selected = people.filter(person => guardianId == null || person.id === Number(guardianId));
+  for (const person of selected) {
+    const senders = [...new Map(Object.values(programs).filter(p => p.sender).map(p => [p.sender.id, p.sender])).values()];
+    const stopped = !!person.phone && (await notifyrePhoneStopped(person.phone)
+      || (await Promise.all(senders.map(sender => isSmsSuppressed(sender, person.phone)))).some(Boolean));
+    const scopes = [...new Set(senders.map(sender => sender.scope))];
+    const [permissions] = scopes.length && person.phone ? await pool.execute(
+      `SELECT scope_key,purpose,status,evidence_json FROM sms_recipient_permissions
+        WHERE scope_key IN (${scopes.map(() => '?').join(',')}) AND phone=? AND purpose IN ('reminders','care')
+          AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())`, [...scopes, person.phone]
+    ) : [[]];
+    person.stopped = stopped;
+    person.textChoices = {};
+    for (const [purpose, p] of Object.entries(programs)) {
+      const row = permissions.find(r => r.purpose === purpose && r.scope_key === p.sender?.scope);
+      person.textChoices[purpose] = await textChoice(client, person, purpose, p, row, stopped);
+    }
+    person.lastConsent = person.textChoices.reminders.lastConsent;
+    person.enabled = ['on','on_other','verbal'].includes(person.textChoices.reminders.state);
+  }
+  const publicPrograms = Object.fromEntries(Object.entries(programs).map(([purpose, p]) => [purpose, {
+    version: p.version, disclosure: p.disclosure, activationBlocked: p.reason, senderNumber: p.sender?.phone_number || null,
+    canStart: p.deliveryReady && clientStartPurposes(p.sender).includes(purpose)
+  }]));
+  return { agencyId: client.agency_id, ...publicPrograms.reminders, programs: publicPrograms, recipients: selected };
+}
+
+async function assertNoLaterIntakeDecline(client, person, purpose, collectedAt) {
+  const intake = await latestIntakeCommunicationChoices(client.id, client.agency_id, person.id || null);
+  const declined = purpose === 'reminders' ? intake?.smsPreference === 'no' : intake?.providerTextingOptIn === 'no';
+  const signedAt = consentTime(intake?.signedAt || intake?.submittedAt);
+  if (declined && (!Number.isFinite(signedAt) || signedAt >= collectedAt)) {
+    throw fail('The recipient declined texts after this consent. Obtain a new verbal agreement.', 409);
+  }
+}
+
+function attest(user, client, person, input, p) {
+  if (input.attested !== true || input.authorityConfirmed !== true || input.phoneConfirmed !== true) {
+    throw fail('Confirm the recipient’s verbal agreement, authority and control of this exact phone.');
+  }
+  if (input.version !== p.version || input.disclosure !== p.disclosure) throw fail('The disclosure changed. Reload and read the current script.', 409);
+  if (!['phone', 'in_person'].includes(input.method)) throw fail('Choose phone call or in person.');
+  if (!/^[a-f0-9-]{36}$/i.test(input.requestKey || '')) throw fail('Reload before recording this consent.');
+  const collected = new Date(input.collectedAt);
+  if (!recentConsent(+collected)) throw fail('Record the actual consent time within the last seven days. Older evidence needs review.');
+  return {
+    source: 'staff_verbal_attestation', version: p.version, clientId: Number(client.id), recipientUserId: person.id,
+    phoneHash: contactReminderPhoneHash(person.phone), actorUserId: Number(user.id), attested: true, authorityConfirmed: true,
+    phoneConfirmed: true, method: input.method, collectedAt: collected.toISOString(), recordedAt: new Date().toISOString(), disclosure: p.disclosure
+  };
+}
+
+function matchesAttestation(evidence, { client, person, version }) {
+  return evidence.source === 'staff_verbal_attestation' && evidence.version === version
+    && evidence.attested === true && evidence.authorityConfirmed === true && evidence.phoneConfirmed === true && !!evidence.actorUserId
+    && evidence.clientId === Number(client.id) && evidence.recipientUserId === person.id
+    && evidence.phoneHash === contactReminderPhoneHash(person.phone);
+}
+
+async function activateConsent(db, { client, person, purpose, p, prior, eventId, evidence }) {
+  const previous = parse(prior?.evidence_json);
+  if (previous.grants?.some(grant => grant.consentEventId === eventId)) return false;
+  if (prior?.status === 'opted_in' && previous.source === 'inbound_start' && await clientSmsStartAllowed({
+    sender: p.sender, phone: person.phone, purpose, evidence: previous, clientId: client.id, recipientUserId: person.id
+  })) return false;
+
+  const grants = previous.source === 'staff_verbal' ? (previous.grants || []).filter(
+    grant => grant.clientId !== Number(client.id) || grant.recipientUserId !== person.id
+  ) : [];
+  if (previous.grants?.some(grant => grant.clientId === Number(client.id) && grant.recipientUserId === person.id
+    && consentTime(grant.collectedAt) >= consentTime(evidence.collectedAt))) return false;
+  grants.push({ clientId: Number(client.id), recipientUserId: person.id, consentEventId: eventId, collectedAt: evidence.collectedAt, actorUserId: evidence.actorUserId });
+  const previousSignedConsent = previous.previousSignedConsent || (previous.signerVerified === true && previous.signatureReference ? previous : null);
+  const previousPhoneConsent = previous.previousPhoneConsent || (['inbound_start', 'prior_ehr_contact'].includes(previous.source) ? previous : null);
+  const permission = {
+    source: 'staff_verbal', reference: `sms_permission_events:${eventId}`, version: p.version, grants, collectedAt: evidence.collectedAt, expiresAt: null,
+    ...(previousSignedConsent ? { previousSignedConsent } : {}),
+    ...(previousPhoneConsent ? { previousPhoneConsent } : {})
+  };
+  await db.execute(`INSERT INTO sms_recipient_permissions (scope_key,phone,purpose,status,evidence_json)
+    VALUES (?,?,'${purpose}','opted_in',?) ON DUPLICATE KEY UPDATE status='opted_in',evidence_json=VALUES(evidence_json),expires_at=NULL,updated_at=CURRENT_TIMESTAMP`,
+  [p.sender.scope, person.phone, JSON.stringify(permission)]);
+  await db.execute(`INSERT INTO sms_permission_events (scope_key,phone,purpose,status,evidence_json,provider_message_id)
+    VALUES (?,?,'${purpose}','opted_in',?,?)`, [p.sender.scope, person.phone, JSON.stringify(permission), `verbal-activate:${eventId}`]);
+  if (purpose === 'reminders') await enableReminderPreferences(db, client, person);
+  return true;
+}
+
+// The immutable attestation and activation have separate audit events. The same
+// phone lock serializes both with carrier keywords and other enrollment methods.
+export async function recordStaffVerbalReminderConsent({ user, clientId, input, sendConfirmation, refreshReminders }) {
+  if (user?.demoMode || user?.switchedFromUserId) throw fail('Use your own authorized staff account to attest to consent.', 403);
+  const purpose = input.purpose ?? 'reminders';
+  if (typeof purpose !== 'string' || !Object.hasOwn(VERBAL_TEXT_PROGRAMS, purpose)) throw fail('Choose appointment reminders or provider texting.');
+  const client = await requireClientAccountSupport(user, clientId);
+  const p = (await programsFor(client.agency_id))[purpose];
+  const person = (await recipients(client)).find(record => record.id === recipientId(input.recipientId));
+  if (!person?.phone) throw fail('Choose a current eligible client or guardian with a saved phone number.');
+  if (normalizeSmsPhone(input.phone) !== person.phone) throw fail('The phone number changed. Reload and verify it with the recipient.', 409);
+  const resume = input.resumeConsentEventId != null;
+  let evidence = resume ? null : attest(user, client, person, input, p);
+  const db = await pool.getConnection();
+  const lock = contactReminderConsentLock({ registration: { provider: 'notifyre' } }, person.phone);
+  let locked = false, eventId, activated = false, duplicate = false;
+  try {
+    const [[acquired]] = await db.execute('SELECT GET_LOCK(?,5) acquired', [lock]);
+    if (!Number(acquired?.acquired)) throw fail('Consent is being updated. Please retry.', 409);
+    locked = true;
+    const fresh = (await recipients(client, db)).find(r => r.id === person.id && r.phone === person.phone);
+    if (!fresh || !await currentAuthorization(client, person, purpose, db)) throw fail('This recipient does not currently have access for these texts.', 409);
+    if (await notifyrePhoneStopped(person.phone, db) || (p.sender && await isSmsSuppressed(p.sender, person.phone))) {
+      throw fail('This number selected STOP. The recipient must restart through the registered program.', 409);
+    }
+    await db.beginTransaction();
+    const scope = eventScope(client.agency_id, purpose);
+    if (resume) {
+      const saved = await latestConsent(db, client, person, purpose);
+      if (!saved || Number(saved.id) !== Number(input.resumeConsentEventId)
+        || !matchesAttestation(saved.evidence, { client, person, version: p.version }) || saved.evidence.disclosure !== p.disclosure
+        || !pastConsent(consentTime(saved.evidence.collectedAt))) {
+        throw fail('To activate texting, record fresh consent using the current disclosure.', 409);
+      }
+      eventId = saved.id;
+      evidence = saved.evidence;
+      duplicate = true;
+    } else {
+      const [[saved]] = await db.execute('SELECT id,evidence_json FROM sms_permission_events WHERE scope_key=? AND provider_message_id=?',
+        [scope, `verbal:${input.requestKey}`]);
+      if (saved) {
+        const previous = parse(saved.evidence_json);
+        if (!matchesAttestation(previous, { client, person, version: p.version }) || previous.disclosure !== evidence.disclosure
+          || previous.collectedAt !== evidence.collectedAt || previous.method !== evidence.method) {
+          throw fail('This consent request belongs to a different contact or disclosure. Reload.', 409);
+        }
+        eventId = saved.id;
+        evidence = previous;
+        duplicate = true;
+      }
+    }
+    await assertNoLaterIntakeDecline(client, person, purpose, consentTime(evidence.collectedAt));
+    let current = null;
+    if (p.sender) {
+      [[current]] = await db.execute(`SELECT evidence_json,status FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose='${purpose}' FOR UPDATE`, [p.sender.scope, person.phone]);
+      if (current?.status === 'opted_out') {
+        throw fail(`This recipient opted out of ${VERBAL_TEXT_PROGRAMS[purpose].label}. They must restart through the registered program.`, 409);
+      }
+    }
+    if (!eventId) {
+      const [saved] = await db.execute(`INSERT INTO sms_permission_events (scope_key,phone,purpose,status,evidence_json,provider_message_id)
+        VALUES (?,?,'${purpose}','pending',?,?)`, [scope, person.phone, JSON.stringify(evidence), `verbal:${input.requestKey}`]);
+      eventId = saved.insertId;
+    }
+    if (!p.reason) activated = await activateConsent(db, { client, person, purpose, p, prior: current, eventId, evidence });
+    await db.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
+      ['staff_record_verbal_reminder_consent', user.id, client.agency_id, JSON.stringify({ clientId: Number(client.id), targetUserId: person.id || null,
+        consentEventId: eventId, purpose, phoneLastFour: person.phone.slice(-4), activated, duplicate, pendingReason: p.reason })]);
+    await db.commit();
+  } catch (error) {
+    await db.rollback();
+    throw error;
+  } finally {
+    try { if (locked) await db.execute('SELECT RELEASE_LOCK(?)', [lock]); } finally { db.release(); }
+  }
+  let confirmation = 'not_sent';
+  let reminderSchedule = null;
+  if (activated) {
+    let receiptId = null;
+    try {
+      const result = await sendConfirmation({ to: person.phone, from: p.sender.phone_number, agencyId: client.agency_id,
+        clientId: Number(client.id), recipientUserId: person.id, purpose, body: verbalTextConfirmation(purpose, p.sender.registration.brandName) });
+      receiptId = result?.sid || result?.id || null;
+    } catch { /* Unknown delivery must not result in a duplicate welcome. */ }
+    confirmation = receiptId ? 'accepted' : 'review';
+    try {
+      await pool.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
+        ['staff_verbal_reminder_confirmation', user.id, client.agency_id, JSON.stringify({ clientId: Number(client.id), consentEventId: eventId, purpose, confirmation, receiptId })]);
+    } catch { console.warn('[SMS] Verbal consent confirmation receipt could not be recorded'); }
+    if (purpose === 'reminders' && refreshReminders) {
+      try {
+        await refreshReminders(client.agency_id, client.id, person.id || null);
+        reminderSchedule = 'updated';
+      } catch {
+        reminderSchedule = 'review';
+      }
+    }
+  }
+  return { recorded: true, purpose, consentEventId: eventId, activated, duplicate, pendingReason: p.reason, confirmation, reminderSchedule };
 }
 
 async function enableReminderPreferences(db,client,person){
@@ -181,17 +359,34 @@ async function enableReminderPreferences(db,client,person){
 }
 
 // Called both by reminder preference readers and by the final send boundary.
-export async function reviewedVerbalReminderGrant({evidence,agencyId,clientId,phone,recipientUserId=null}){
-  if(evidence?.source!=='staff_verbal'||!Number(clientId))return null;
-  for(const grant of evidence.grants||[]){
-    if(grant.clientId!==Number(clientId)||(recipientUserId!=null&&grant.recipientUserId!==Number(recipientUserId)))continue;
-    const [[event]]=await pool.execute(`SELECT evidence_json FROM sms_permission_events WHERE id=? AND scope_key=? AND phone=? AND purpose='reminders'`,[grant.consentEventId,eventScope(agencyId),normalizeSmsPhone(phone)]);
-    const recorded=parse(event?.evidence_json);
-    if(recorded.source!=='staff_verbal_attestation'||recorded.version!==VERBAL_REMINDER_CONSENT_VERSION||recorded.attested!==true||recorded.authorityConfirmed!==true||recorded.phoneConfirmed!==true||!recorded.actorUserId||recorded.clientId!==Number(clientId)||recorded.recipientUserId!==grant.recipientUserId)continue;
-    const client={id:Number(clientId),agency_id:Number(agencyId)};
-    const person=(await recipients(client)).find(r=>r.id===grant.recipientUserId&&r.phone===normalizeSmsPhone(phone));
-    if(person)return {source:'staff_verbal',reference:`sms_permission_events:${grant.consentEventId}`,collectedAt:recorded.collectedAt,actorUserId:recorded.actorUserId};
+export async function reviewedVerbalReminderGrant({ evidence, agencyId, clientId, phone, recipientUserId = null, purpose = 'reminders', sender = null }) {
+  if (evidence?.source !== 'staff_verbal' || !Number(clientId) || typeof purpose !== 'string' || !Object.hasOwn(VERBAL_TEXT_PROGRAMS, purpose)) return null;
+  const normalized = normalizeSmsPhone(phone);
+  const client = { id: Number(clientId), agency_id: Number(agencyId) };
+  for (const grant of evidence.grants || []) {
+    if (grant.clientId !== client.id || (recipientUserId != null && grant.recipientUserId !== Number(recipientUserId))) continue;
+    const [[event]] = await pool.execute(`SELECT evidence_json FROM sms_permission_events WHERE id=? AND scope_key=? AND phone=? AND purpose='${purpose}'`,
+      [grant.consentEventId, eventScope(agencyId, purpose), normalized]);
+    const recorded = parse(event?.evidence_json);
+    const identity = { id: grant.recipientUserId, phone: normalized };
+    if (!matchesAttestation(recorded, { client, person: identity, version: VERBAL_TEXT_PROGRAMS[purpose].version })) continue;
+    const person = (await recipients(client)).find(r => r.id === grant.recipientUserId && r.phone === normalized);
+    if (!person || !await currentAuthorization(client, person, purpose)) continue;
+    try {
+      await assertNoLaterIntakeDecline(client, person, purpose, consentTime(recorded.collectedAt));
+    } catch (error) {
+      if (error.status === 409) continue;
+      throw error;
+    }
+    return { source: 'staff_verbal', reference: `sms_permission_events:${grant.consentEventId}`, collectedAt: recorded.collectedAt, actorUserId: recorded.actorUserId };
   }
-  const signed=evidence.previousSignedConsent;
-  return signed?.signerVerified===true&&signed.signatureReference&&signed.collectedAt?signed:null;
+  const signed = evidence.previousSignedConsent;
+  if (signed?.signerVerified === true && signed.signatureReference && signed.collectedAt) return signed;
+  const previous = evidence.previousPhoneConsent;
+  if (previous?.source === 'inbound_start' && sender && await clientSmsStartAllowed({ sender, phone: normalized, purpose, evidence: previous, clientId, recipientUserId })) return previous;
+  if (previous?.source === 'prior_ehr_contact') {
+    const { importedGuardianSmsAllowed } = await import('./importedGuardianNotifications.service.js');
+    if (await importedGuardianSmsAllowed({ evidence: previous, agencyId, clientId, recipientUserId, phone: normalized, purpose })) return previous;
+  }
+  return null;
 }
