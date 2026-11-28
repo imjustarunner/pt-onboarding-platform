@@ -6,14 +6,15 @@ import DocumentEncryptionService from './documentEncryption.service.js';
 import { encryptDemographicsPayload } from './demographicsImport.service.js';
 import { encryptGuardianIntake } from './guardianIntakeEncryption.service.js';
 import { validateFaxFields } from './faxExtraction.service.js';
+import { lockFaxIntakeSource, completeFaxIntakeSource } from './faxWorkflow.service.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status, safe: true });
 export const draftAad = id => `fax-intake:${id}`;
 
-export async function saveFaxDraft({ buffer, mimeType, pages, candidates, agencyId, organizationId, userId }) {
+export async function saveFaxDraft({ buffer, mimeType, pages, candidates, agencyId, organizationId, userId, source = null }) {
   const id = crypto.randomUUID();
   const encrypted = await DocumentEncryptionService.encryptBuffer(Buffer.from(JSON.stringify({
-    file: buffer.toString('base64'), mimeType, pages, candidates
+    file: buffer.toString('base64'), mimeType, pages, candidates, source
   })), { aad: draftAad(id) });
   const { encryptedBuffer, ...metadata } = encrypted;
   await pool.execute(`INSERT INTO fax_intake_drafts
@@ -69,6 +70,13 @@ export async function createClientFromFax({ payload, fax, userId }) {
     const meta = typeof draft.encryption_metadata === 'string' ? JSON.parse(draft.encryption_metadata) : draft.encryption_metadata;
     const decrypted = await DocumentEncryptionService.decryptBuffer({ ...meta, encryptedBuffer: draft.payload_encrypted, aad: draftAad(draft.id) });
     const original = JSON.parse(decrypted.toString());
+    const lockedSource = original.source ? await lockFaxIntakeSource(original.source, payload.agency_id, userId, conn) : null;
+    if (lockedSource?.link.client_id) {
+      await conn.execute('UPDATE fax_intake_drafts SET client_id = ?, payload_encrypted = NULL, encryption_metadata = NULL WHERE id = ?', [lockedSource.link.client_id, draft.id]);
+      commitAttempted = true;
+      await conn.commit();
+      return Client.findById(lockedSource.link.client_id);
+    }
     const filename = `fax-${draft.id}.${original.mimeType === 'application/pdf' ? 'pdf' : original.mimeType === 'image/png' ? 'png' : 'jpg'}`;
     const encrypted = await DocumentEncryptionService.encryptBuffer(Buffer.from(original.file, 'base64'), {
       aad: JSON.stringify({ organizationId: Number(payload.organization_id), uploadType: 'referral_packet', filename })
@@ -97,6 +105,7 @@ export async function createClientFromFax({ payload, fax, userId }) {
       VALUES (?, ?, 'uploaded', ?, ?)`, [doc.insertId, client.id, userId, JSON.stringify({ source: 'FAX_INTAKE', draftId: draft.id })]);
     await conn.execute(`INSERT INTO client_referral_links (agency_id, client_id, entry_id, direction, referral_date, phi_document_id, created_by_user_id)
       VALUES (?, ?, ?, 'incoming', ?, ?, ?)`, [payload.agency_id, client.id, entryId, fields.referral_date || payload.referral_date || null, doc.insertId, userId]);
+    if (lockedSource) await completeFaxIntakeSource(lockedSource, client.id, doc.insertId, entryId, conn);
     await conn.execute('UPDATE fax_intake_drafts SET client_id = ?, payload_encrypted = NULL, encryption_metadata = NULL WHERE id = ?', [client.id, draft.id]);
     commitAttempted = true;
     await conn.commit();

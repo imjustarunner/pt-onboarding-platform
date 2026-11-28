@@ -41,3 +41,17 @@ it('links a past referral to an existing document with the original date', async
   expect(api.post).toHaveBeenCalledWith('/client-referral-links/clients/5', expect.objectContaining({ entryId: 8, documentId: 7, referralDate: '2022-04-15', direction: 'incoming' }), { params: { agencyId: 3 } });
   wrapper.unmount();
 });
+it('reviews a received fax without uploading another file and invalidates it on a source change', async () => {
+  api.post.mockResolvedValue({ data: { draftId: 'received-draft', fields: { client_full_name: 'Client name' }, pages: [], candidates: [{ id: '1', field: 'client_full_name', value: 'Sam Sample' }], original: { base64: btoa('synthetic'), mimeType: 'application/pdf' } } });
+  const source = { faxId: 'fax-one', practiceId: 'practice-one', agencyId: 3 };
+  const wrapper = mount(FaxClientIntake, { props: { agencyId: 3, organizationId: 4, receivedSource: source }, global: { stubs: { ReferralEntityPicker: picker } } });
+  expect(wrapper.find('input[type=file]').exists()).toBe(false);
+  await wrapper.findAll('button').find(b => b.text() === 'Review received fax').trigger('click'); await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/communications/client-texts/practices/practice-one/faxes/fax-one/intake', { organizationId: 4 }, { timeout: 300000 });
+  await wrapper.getComponent(picker).get('button').trigger('click'); await wrapper.get('input[type=checkbox]').setValue(true);
+  expect(wrapper.emitted('change').at(-1)[0].ready).toBe(true);
+  await wrapper.setProps({ receivedSource: { ...source, faxId: 'fax-two' } }); await flushPromises();
+  expect(wrapper.emitted('change').at(-1)[0].ready).toBe(false);
+  expect(api.delete).toHaveBeenCalledWith('/fax-intake/received-draft', expect.objectContaining({ params: { agencyId: 3 } }));
+  wrapper.unmount();
+});

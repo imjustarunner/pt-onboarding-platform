@@ -99,3 +99,13 @@ it('retains a picture-only MMS reference for the existing agency review flow',as
  await notifyreWebhook(request(payload),response(),vi.fn());
  expect(m.inbound).toHaveBeenCalledWith(expect.objectContaining({notifyreMediaReceipt:'notifyre:r1',body:expect.objectContaining({text:'',messageId:'notifyre:r1'})}),expect.anything(),expect.anything());
 });
+it.each(['fax_received','fax_sent'])('routes signed %s by the dedicated fax number without treating it as an SMS line',async type=>{
+ vi.stubEnv('AURICWELL_ENABLED','true');
+ const number='+17195550888',settings={notifyre:{webhookSecret:'old-secret'},clientMessaging:{routes:[{practiceId:'p99',mainNumber:event.Payload.RecipientNumber,faxNumber:number}]}};
+ m.settings.mockResolvedValue({settings});
+ const payload={Event:type,Timestamp:Math.floor(Date.now()/1000),Payload:{ID:'dedicated-fax',From:event.Payload.SenderNumber,FromNumber:number,To:type==='fax_received'?number:event.Payload.SenderNumber,Status:'successful',Pages:1}};
+ await createNotifyreWebhook({auricwellAlias:true})(request(payload,'old-secret'),response(),vi.fn());
+ expect(m.auricwell).toHaveBeenCalledWith(settings,payload);expect(m.sender).not.toHaveBeenCalled();expect(m.inbound).not.toHaveBeenCalled();
+ const res=response(),wrong={...payload,Payload:{...payload.Payload,FromNumber:event.Payload.RecipientNumber,To:event.Payload.RecipientNumber}};
+ await createNotifyreWebhook({auricwellAlias:true})(request(wrong,'old-secret'),res,vi.fn());expect(res.status).toHaveBeenCalledWith(409);expect(m.auricwell).toHaveBeenCalledTimes(1);
+});

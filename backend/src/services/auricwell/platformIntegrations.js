@@ -100,11 +100,12 @@ export async function verifyNotifyreFax(ctx, practiceId) {
   const current = await platformIntegrations();
   const route = current.settings.clientMessaging.routes.find(r => r.practiceId === practiceId);
   const n = current.settings.notifyre;
-  if (!route?.mainNumber || !n.apiToken || !n.baaReference || !n.webhookSecret)
-    throw fail(409, 'Save the primary number, executed BAA reference, API token and webhook secret first.');
+  const { faxNumberForRoute } = await import('./integrationPolicy.js');
+  if (!faxNumberForRoute(route) || !n.apiToken || !n.baaReference || !n.webhookSecret)
+    throw fail(409, 'Save the fax number, executed BAA reference, API token and webhook secret first.');
   const { notifyreFaxNumbers } = await import('./faxPolicy.js');
   const numbers = notifyreFaxNumbers(await notifyreRequest(n.apiToken, '/fax/numbers'));
-  if (!numbers.includes(route.mainNumber)) throw fail(409, 'The primary number is not an active fax number in this Notifyre account. Ask Notifyre to confirm fax capability and number hosting first.');
+  if (!numbers.includes(faxNumberForRoute(route))) throw fail(409, 'The saved number is not an active fax number in this Notifyre account. Ask Notifyre to confirm fax capability and number hosting first.');
   await transaction(async db => {
     const latest = await platformIntegrations(db, true);
     if (latest.revision !== current.revision) throw fail(409, 'Settings changed during verification. Try again.');

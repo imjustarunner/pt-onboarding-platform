@@ -1,6 +1,7 @@
 import { getSmsSender } from './smsCompliance.service.js';
 import { normalizeNotifyreEvent } from './notifyre.service.js';
 import { normalizeFaxEvent } from './auricwell/faxPolicy.js';
+import { faxNumberForRoute } from './auricwell/integrationPolicy.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { assertNotifyreAgencyCampaign, assertSmsCarrierPurpose } from '../utils/smsCarrierPolicy.js';
 
@@ -17,8 +18,8 @@ export async function resolveNotifyreWebhookOwner(parsed, settings) {
   if (type.startsWith('fax_')) {
     const fax = normalizeFaxEvent(parsed);
     const number = fax.direction === 'received' ? fax.to : fax.from;
-    const owners = routes.filter(route => route.mainNumber === number);
-    if (owners.length !== 1) throw fail(409, 'This fax number needs one primary agency route.');
+    const owners = routes.filter(route => faxNumberForRoute(route) === number);
+    if (owners.length !== 1) throw fail(409, 'This fax number needs one agency route.');
     return { kind: 'auricwell' };
   }
   const event = normalizeNotifyreEvent(parsed);

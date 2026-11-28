@@ -22,7 +22,7 @@ For general public business lookup, configure `GOOGLE_MAPS_API_KEY` with Places 
 
 The included Alliance suggestion is **Alliance Urgent Care & Family Practice**, 9320 Grand Cordera Parkway #100, Colorado Springs, CO 80924, phone 719-282-6337, fax 719-282-0532. Contact details were checked on September 28, 2026 against the [practice's own website](https://www.alliancemedicalpractice.com/services/family-practice). It is not automatically inserted into any tenant or presumed to match a particular fax.
 
-This release starts with a fax file uploaded by staff. The repository has no connected inbound fax provider; provider inbox/webhook ingestion is not included. Live OCR, KMS, GCS, Places, and a database migration still need an environment smoke check using synthetic documents before release.
+The original intake implementation starts with a fax file uploaded by staff. The subsequent [inbound fax workflow](fax-receive-referral-readiness-2026-11-28.md) connects signed Notifyre receipts, support tickets and reviewed client creation. Live fax routing, OCR, KMS, GCS, Places, and the required migrations still need an environment smoke check using synthetic documents before clinical use.
 
 ## Verification
 

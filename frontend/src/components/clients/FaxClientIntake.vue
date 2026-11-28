@@ -1,7 +1,12 @@
 <template>
   <section class="fax-intake" aria-label="Client from fax">
-    <p>Upload a fax, review the suggested fields, then create the client. The original fax will be encrypted and attached to their chart.</p>
-    <label>Fax document (PDF, PNG, JPEG; up to 10 MB, 30 pages)
+    <p>Review the fax fields and referring organization, then create the client. The original fax will be encrypted and attached to their chart. Choose assignment or Client Exchange when saving.</p>
+    <template v-if="receivedSource">
+      <p>This received fax will stay linked to its support ticket.</p>
+      <button type="button" :disabled="busy || !agencyId || !organizationId || Number(agencyId)!==Number(receivedSource.agencyId)" @click="extractReceived">{{ draftId ? 'Read received fax again' : 'Review received fax' }}</button>
+      <p v-if="Number(agencyId)!==Number(receivedSource.agencyId)" role="alert">Select the agency that received this fax.</p>
+    </template>
+    <label v-else>Fax document (PDF, PNG, JPEG; up to 10 MB, 30 pages)
       <input type="file" accept="application/pdf,image/png,image/jpeg" :disabled="busy || !agencyId || !organizationId" @change="extract" />
     </label>
     <p v-if="!organizationId">Select the agency and organization above first.</p>
@@ -34,7 +39,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
 import ReferralEntityPicker from '../referralDirectory/ReferralEntityPicker.vue';
-const props = defineProps({ agencyId: [String, Number], organizationId: [String, Number] });
+const props = defineProps({ agencyId: [String, Number], organizationId: [String, Number], receivedSource: { type: Object, default: null } });
 const emit = defineEmits(['change']);
 const draftId = ref(null), rows = ref([]), fields = ref({}), pages = ref([]), entryId = ref(null), reviewed = ref(false);
 const previewUrl = ref(''), previewType = ref('');
@@ -48,6 +53,21 @@ function discard() {
   previewUrl.value = '';
   if (draftId.value && draftAgency) api.delete(`/fax-intake/${draftId.value}`, { params: { agencyId: draftAgency }, skipGlobalLoading: true }).catch(() => {});
   draftId.value = null;
+}
+async function extractReceived() {
+  const source = props.receivedSource;
+  if (!source || Number(props.agencyId) !== Number(source.agencyId)) return;
+  const current = ++sequence; discard(); rows.value = []; pages.value = []; reviewed.value = false; error.value = ''; warning.value = ''; busy.value = true;
+  const agencyId = props.agencyId;
+  try {
+    const { data } = await api.post(`/communications/client-texts/practices/${encodeURIComponent(source.practiceId)}/faxes/${encodeURIComponent(source.faxId)}/intake`,
+      { organizationId: Number(props.organizationId) }, { timeout: 300000 });
+    if (current !== sequence) { api.delete(`/fax-intake/${data.draftId}`, { params: { agencyId } }).catch(() => {}); return; }
+    const bytes = Uint8Array.from(atob(data.original.base64), char => char.charCodeAt(0));
+    previewUrl.value = URL.createObjectURL(new Blob([bytes], { type: data.original.mimeType })); previewType.value = data.original.mimeType;
+    draftId.value = data.draftId; draftAgency = agencyId; rows.value = data.candidates; fields.value = data.fields; pages.value = data.pages; warning.value = data.warning || '';
+  } catch (e) { if (current === sequence) error.value = e.response?.data?.error?.message || 'Could not review this received fax. Retry or download and split faxes over 30 pages before intake.'; }
+  finally { if (current === sequence) busy.value = false; }
 }
 async function extract(event) {
   const file = event.target.files?.[0]; if (!file) return;
@@ -69,7 +89,7 @@ watch([mapped, reviewed, entryId, draftId, duplicates, busy], () => {
   emit('change', { draftId: draftId.value, fields: mapped.value, entryId: entryId.value, reviewed: reviewed.value,
     ready: !!(draftId.value && name && entryId.value && reviewed.value && !duplicates.value.length && !busy.value), fullName: name });
 }, { deep: true, immediate: true });
-watch(() => [props.agencyId, props.organizationId], () => { sequence++; discard(); rows.value = []; pages.value = []; reviewed.value = false; busy.value = false; });
+watch(() => [props.agencyId, props.organizationId, props.receivedSource?.faxId, props.receivedSource?.practiceId], () => { sequence++; discard(); rows.value = []; pages.value = []; entryId.value = null; reviewed.value = false; busy.value = false; });
 onBeforeUnmount(() => { sequence++; discard(); });
 </script>
 <style scoped>

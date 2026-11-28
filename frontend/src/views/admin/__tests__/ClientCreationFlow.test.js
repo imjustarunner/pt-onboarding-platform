@@ -1,14 +1,15 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), agency: null }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), agency: null, query: {} }));
 vi.mock('../../../services/api', () => ({ default: mocks }));
 vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: { id: 7, role: 'support' } }) }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => mocks.agency }));
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { organizationSlug: 'itsco' }, query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: { organizationSlug: 'itsco' }, query: mocks.query }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock('../../../composables/useClientDisplayMode.js', () => ({ useClientDisplayMode: () => ({ getClientLabel: () => 'Synthetic client', clientLabelMode: 'initials' }) }));
 import View from '../ClientManagementView.vue';
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.query = {};
   const agency = { id: 2, name: 'ITSCO', slug: 'itsco', organization_type: 'agency' };
   mocks.agency = { currentAgency: agency, userAgencies: [agency], agencies: [agency], fetchUserAgencies: vi.fn().mockResolvedValue([]) };
   mocks.get.mockImplementation(async url => ({ data: url.includes('affiliated-organizations') ? [{ id: 3, name: 'Office', organization_type: 'clinical' }] : url.includes('/clients/12') ? { id: 12, provider_id: 9 } : [] }));
@@ -54,5 +55,26 @@ it('assigns and verifies the newly saved office client before closing', async ()
   mocks.get.mockImplementation(async url => ({ data: url === '/clients/12' ? { provider_id: mocks.put.mock.calls.some(([path]) => path.endsWith('/provider')) ? 9 : null } : [] }));
   await state.createClient(); await flushPromises();
   expect(mocks.put).toHaveBeenCalledWith('/clients/12/provider', { provider_id: 9 });
+  expect(state.showCreateModal).toBe(false); wrapper.unmount();
+});
+it('opens a received fax with its agency, requires reviewed referral fields, and resumes a saved client after exchange failure', async () => {
+  mocks.query = { new: '1', faxId: 'fax-one', faxPracticeId: 'practice-one', faxAgencyId: '2' };
+  const { wrapper, state } = await ready();
+  expect(state.createMode).toBe('fax');
+  expect(wrapper.findComponent({ name: 'FaxClientIntake' }).props('receivedSource')).toEqual({ faxId: 'fax-one', practiceId: 'practice-one', agencyId: 2 });
+  state.createOutcome = 'exchange'; await state.createClient();
+  expect(mocks.post).not.toHaveBeenCalled();
+  state.onFaxChange({ ready: true, reviewed: true, draftId: 'received-draft', entryId: 10, fields: { client_full_name: 'Synthetic Client' }, fullName: 'Synthetic Client' });
+  mocks.post.mockImplementation(async url => {
+    if (url === '/client-exchange/listings') throw new Error('Synthetic temporary exchange failure');
+    return { data: { id: 12, agency_id: 2, organization_id: 3 } };
+  });
+  await state.createClient(); await flushPromises();
+  expect(state.createdClientRecord.id).toBe(12);
+  expect(mocks.post).toHaveBeenCalledWith('/clients', expect.objectContaining({ faxIntake: expect.objectContaining({ draftId: 'received-draft', entryId: 10 }) }));
+  state.faxReview = null;
+  mocks.post.mockResolvedValue({ data: { listing: { id: 99 } } });
+  await state.createClient(); await flushPromises();
+  expect(mocks.post.mock.calls.filter(([url]) => url === '/clients')).toHaveLength(1);
   expect(state.showCreateModal).toBe(false); wrapper.unmount();
 });
