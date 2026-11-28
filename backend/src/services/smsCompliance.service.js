@@ -249,10 +249,14 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
       && !await clientSmsStartAllowed({ sender, phone: recipient, purpose, evidence, clientId, recipientUserId })) {
     throw smsPolicyError('sms_start_not_active', 'START is saved, but a current client/guardian relationship and compatible recipient choices are required.');
   }
-  if (purpose==='reminders' && evidence?.source==='staff_verbal') {
-    if(!verbalReminderProgramReady(registration))throw smsPolicyError('sms_verbal_program_not_ready','This campaign has not enabled its approved verbal reminder script.');
-    const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    if(!await reviewedVerbalReminderGrant({evidence,agencyId:sender.agency_id,clientId,phone:recipient}))throw smsPolicyError('sms_verbal_recipient_changed','The recorded reminder consent no longer matches this client and phone.');
+  if (['reminders', 'care'].includes(purpose) && evidence?.source === 'staff_verbal') {
+    if (!verbalReminderProgramReady(registration, purpose)) {
+      throw smsPolicyError('sms_verbal_program_not_ready', 'This sending number has not enabled the approved verbal script for this type of text.');
+    }
+    const { reviewedVerbalReminderGrant } = await import('./staffVerbalReminderConsent.service.js');
+    if (!await reviewedVerbalReminderGrant({ evidence, agencyId: sender.agency_id, clientId, phone: recipient, recipientUserId, purpose, sender })) {
+      throw smsPolicyError('sms_verbal_recipient_changed', 'The recorded text consent no longer matches this client and phone.');
+    }
   }
   if (evidence?.staffCommunicationReference && staffStates.some(state => state.reference !== evidence.staffCommunicationReference)) {
     throw smsPolicyError('sms_consent_review_required', 'Updated signed choices are awaiting administrator review');
@@ -338,7 +342,7 @@ export async function recordedReminderConsent(agencyId, phone, { requireActive =
   if(evidence?.source==='staff_verbal'){
     if(!verbalReminderProgramReady(sender.registration))return null;
     const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context});
+    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context,...(evidence.previousPhoneConsent ? {sender} : {})});
   }
   return evidence?.signerVerified === true && evidence?.signatureReference && evidence?.collectedAt ? evidence : null;
 }

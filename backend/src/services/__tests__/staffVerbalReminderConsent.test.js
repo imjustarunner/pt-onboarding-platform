@@ -1,12 +1,16 @@
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(),getConnection:vi.fn()}}));
 vi.mock('../clientAccountSupportAccess.service.js',()=>({requireClientAccountSupport:vi.fn()}));
+vi.mock('../sharedCareNumber.service.js', () => ({ configuredReminderNumberId: vi.fn(), getSharedCareNumber: vi.fn() }));
+vi.mock('../providerSmsRelayIdentity.service.js', () => ({ resolveRelayFamily: vi.fn() }));
 vi.mock('../guardianAppointments.service.js',()=>({authorizedAppointmentClient:vi.fn()}));
 vi.mock('../smsCompliance.service.js',()=>({getSmsSender:vi.fn(),resolveRegisteredSmsSender:vi.fn(),isSmsSuppressed:vi.fn()}));
 vi.mock('../intakeCommunicationChoices.service.js',()=>({latestIntakeCommunicationChoices:vi.fn(async()=>null)}));
 vi.mock('../clientSmsStartConsent.service.js', async importOriginal => ({
   ...await importOriginal(), clientSmsStartAllowed: vi.fn()
 }));
+import { configuredReminderNumberId, getSharedCareNumber } from '../sharedCareNumber.service.js';
+import { resolveRelayFamily } from '../providerSmsRelayIdentity.service.js';
 import { clientSmsStartAllowed } from '../clientSmsStartConsent.service.js';
 import pool from '../../config/database.js';
 import {requireClientAccountSupport} from '../clientAccountSupportAccess.service.js';
@@ -14,30 +18,56 @@ import {authorizedAppointmentClient} from '../guardianAppointments.service.js';
 import {getSmsSender,resolveRegisteredSmsSender,isSmsSuppressed} from '../smsCompliance.service.js';
 import {latestIntakeCommunicationChoices} from '../intakeCommunicationChoices.service.js';
 import {recordStaffVerbalReminderConsent,staffReminderConsentContext,reviewedVerbalReminderGrant} from '../staffVerbalReminderConsent.service.js';
-import {verbalReminderDisclosure,VERBAL_REMINDER_CONSENT_VERSION} from '../../utils/staffVerbalReminderConsent.js';
+import {verbalReminderDisclosure, VERBAL_REMINDER_CONSENT_VERSION, verbalProviderDisclosure, VERBAL_PROVIDER_CONSENT_VERSION} from '../../utils/staffVerbalReminderConsent.js';
 const user={id:19,role:'support'},client={id:101,agency_id:2,client_type:'school'};
 const agency={id:2,name:'Practice'},guardian={id:55,first_name:'Parent',last_name:'QA',email:'parent@example.com',phone:'+13035550100',relationship_type:'guardian'};
 const registration={provider:'notifyre',brandId:'brand',campaignId:'campaign',brandName:'Practice',verbalReminderConsentApproved:true,verbalReminderConsentVersion:VERBAL_REMINDER_CONSENT_VERSION,legalName:'Practice LLC',resellerId:'r',supportContact:'support@example.com',website:'https://example.com',privacyUrl:'https://example.com/privacy',termsUrl:'https://example.com/terms',evidenceUrl:'https://example.com/consent',purposes:['reminders'],keywordOwner:'notifyre',approved:true,numberLinked:true};
 const sender={id:3,agency_id:2,scope:'campaign:campaign',phone_number:'+13035550101',registration};
-let db,events,permission,sends,input,recipientRows;
+const providerSender = { ...sender, id: 4, phone_number: '+13035550102', registration: {
+  ...registration, purposes: ['care'], verbalProviderConsentApproved: true, verbalProviderConsentVersion: VERBAL_PROVIDER_CONSENT_VERSION
+}};
+let db,events,permission,carePermission,permissionStatus,sends,input,recipientRows,receipts;
+const sqlPurpose = sql => sql.includes("'care'") ? 'care' : 'reminders';
+function useProviderLine() {
+  configuredReminderNumberId.mockResolvedValue(sender.id);
+  getSharedCareNumber.mockResolvedValue(providerSender);
+  resolveRegisteredSmsSender.mockImplementation(async ({ purpose }) => purpose === 'care' ? providerSender.phone_number : sender.phone_number);
+  getSmsSender.mockImplementation(async from => from === providerSender.phone_number ? providerSender : sender);
+}
 beforeEach(()=>{
  vi.clearAllMocks();vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON',JSON.stringify({'2':{brandId:'brand',campaignId:'campaign'}}));
  for(const [key,value] of Object.entries({NOTIFYRE_ENABLED:'true',NOTIFYRE_API_TOKEN:'test-only',NOTIFYRE_WEBHOOK_SECRET:'test-only',NOTIFYRE_BAA_REFERENCE:'test-only'}))vi.stubEnv(key,value);
  requireClientAccountSupport.mockResolvedValue(client);authorizedAppointmentClient.mockResolvedValue(client);resolveRegisteredSmsSender.mockResolvedValue(sender.phone_number);getSmsSender.mockResolvedValue(sender);isSmsSuppressed.mockResolvedValue(false);latestIntakeCommunicationChoices.mockResolvedValue(null);
- events=[];permission=null;recipientRows=[guardian];sends=vi.fn(async()=>({sid:'carrier-id'}));
+ configuredReminderNumberId.mockResolvedValue(null);
+ getSharedCareNumber.mockResolvedValue(null);
+ resolveRelayFamily.mockResolvedValue({guardianUserId:guardian.id});
+ events=[];receipts=[];permission=null;carePermission=null;permissionStatus={};recipientRows=[guardian];sends=vi.fn(async()=>({sid:'carrier-id'}));
  input={recipientId:55,phone:guardian.phone,method:'phone',collectedAt:new Date(Date.now()-60000).toISOString(),attested:true,authorityConfirmed:true,phoneConfirmed:true,version:VERBAL_REMINDER_CONSENT_VERSION,disclosure:verbalReminderDisclosure(agency,registration),requestKey:'9c80eaa0-9019-4882-8a76-0e5561640905'};
  const execute=vi.fn(async(sql,args=[])=>{
   if(sql.includes('SELECT id,name,official_name'))return [[agency]];
   if(sql.includes('FROM client_guardians cg'))return [recipientRows];
   if(sql.includes('SELECT full_name'))return [[{full_name:'Child QA',date_of_birth:'2015-01-01',status:'ACTIVE'}]];
+  if(sql.includes('FROM auricwell_sms_phone_state'))return [[]];
+  if(sql.includes('SELECT contact_phone,compliance_archived_at'))return [[{contact_phone:guardian.phone}]];
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
   if(sql.includes('SELECT id,evidence_json FROM sms_permission_events'))return [events.filter(e=>e.scope_key===args[0]&&e.provider_message_id===args[1])];
-  if(sql.includes('SELECT id,evidence_json,created_at'))return [events.filter(e=>e.scope_key===args[0]).slice(-1)];
+  if(sql.includes('SELECT id,evidence_json,created_at'))return [events.filter(e=>e.scope_key===args[0]&&e.phone===args[1]&&e.evidence_json.clientId===args[2]&&e.evidence_json.recipientUserId===args[3]).slice(-1)];
   if(sql.includes('SELECT evidence_json FROM sms_permission_events'))return [events.filter(e=>e.id===args[0]&&e.scope_key===args[1]&&e.phone===args[2])];
   if(sql.startsWith('INSERT INTO sms_permission_events')){const row={id:events.length+1,scope_key:args[0],phone:args[1],evidence_json:JSON.parse(args[2]),provider_message_id:args[3]};events.push(row);return [{insertId:row.id}];}
-  if(sql.includes('SELECT purpose,status,evidence_json'))return [permission?[{purpose:'reminders',status:'opted_in',evidence_json:permission}]:[]];
-  if(sql.includes('SELECT evidence_json FROM sms_recipient_permissions'))return [permission?[{evidence_json:permission}]:[]];
-  if(sql.startsWith('INSERT INTO sms_recipient_permissions')){permission=JSON.parse(args[2]);return [{affectedRows:1}];}
+  if(sql.includes('SELECT scope_key,purpose,status,evidence_json'))return [[
+    ...permission?[{scope_key:sender.scope,purpose:'reminders',status:permissionStatus.reminders||'opted_in',evidence_json:permission}]:[],
+    ...carePermission?[{scope_key:providerSender.scope,purpose:'care',status:permissionStatus.care||'opted_in',evidence_json:carePermission}]:[]
+  ]];
+  if(sql.includes('SELECT evidence_json,status FROM sms_recipient_permissions')){
+    const purpose=sqlPurpose(sql), existing=purpose==='care'?carePermission:permission;
+    return [existing?[{evidence_json:existing,status:permissionStatus[purpose]||'opted_in'}]:[]];
+  }
+  if(sql.startsWith('INSERT INTO sms_recipient_permissions')){
+    if(sqlPurpose(sql)==='care')carePermission=JSON.parse(args[2]);else permission=JSON.parse(args[2]);
+    return [{affectedRows:1}];
+  }
+  if(sql.includes('SELECT metadata FROM user_activity_log'))return [receipts.filter(row=>row.metadata.consentEventId===args[1])];
+  if(sql.startsWith('INSERT INTO user_activity_log')&&args[0]==='staff_verbal_reminder_confirmation')receipts.push({metadata:JSON.parse(args[3])});
   if(sql.includes('SELECT channels_json'))return [[{channels_json:{email:false,in_app:true,sms:false}}]];
   if(sql.includes('SELECT choices_json,revision'))return [[{choices_json:{appointments:'off',school_sessions:'off',schedule_changes:'email',messages:'off',documents:'email',billing:'off'},revision:3}]];
   return [{affectedRows:1}];
@@ -45,7 +75,7 @@ beforeEach(()=>{
  db={execute,beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()};pool.execute.mockImplementation(execute);pool.getConnection.mockResolvedValue(db);
 });
 afterEach(()=>vi.unstubAllEnvs());
-const save=()=>recordStaffVerbalReminderConsent({user,clientId:101,input,sendConfirmation:sends});
+const save=(overrides={})=>recordStaffVerbalReminderConsent({user,clientId:101,input,sendConfirmation:sends,...overrides});
 it('records the named staff attestation and enables only the selected recipient, preserving email choices',async()=>{
  const result=await save();expect(result).toMatchObject({recorded:true,activated:true,confirmation:'accepted'});expect(db.commit).toHaveBeenCalledOnce();
  const evidence=events[0].evidence_json;expect(evidence).toMatchObject({source:'staff_verbal_attestation',clientId:101,recipientUserId:55,actorUserId:19,attested:true});expect(evidence).not.toHaveProperty('signatureReference');
@@ -130,20 +160,17 @@ it('retains earlier signed reminder evidence for existing recipients while recor
 
 it('shows the dated START for the eligible recipient without a verbal attestation', async () => {
   const collectedAt = new Date(Date.now() - 10000).toISOString();
+  useProviderLine();
   const enrolledSender = {...sender, registration: {...registration, purposes:['reminders','care'], allowRestart:true, verbalReminderConsentApproved:false}};
-  getSmsSender.mockResolvedValue(enrolledSender);
+  getSmsSender.mockImplementation(async from => from === providerSender.phone_number ? providerSender : enrolledSender);
   permission = {source:'inbound_start', collectedAt};
+  carePermission = permission;
   clientSmsStartAllowed.mockResolvedValue(true);
-  let careStatus = 'opted_in';
-  const execute = pool.execute.getMockImplementation();
-  pool.execute.mockImplementation((sql, args) => sql.includes('SELECT purpose,status,evidence_json')
-    ? Promise.resolve([[{purpose:'reminders',status:'opted_in',evidence_json:permission},
-      {purpose:'care',status:careStatus,evidence_json:permission}]]) : execute(sql,args));
   const read = async () => (await staffReminderConsentContext(user, client.id)).recipients[0];
   expect(await read()).toMatchObject({enabled:true, textChoices:{reminders:{state:'on',at:collectedAt},care:{state:'on',at:collectedAt}}, lastConsent:null});
   expect(clientSmsStartAllowed).toHaveBeenCalledWith({sender:enrolledSender, phone:guardian.phone,
     purpose:'reminders', evidence:permission, clientId:client.id, recipientUserId:guardian.id});
-  careStatus = 'opted_out';
+  permissionStatus.care = 'opted_out';
   expect(await read()).toMatchObject({enabled:true, textChoices:{care:{state:'opted_out'},reminders:{state:'on'}}});
   clientSmsStartAllowed.mockResolvedValue(false);
   expect(await read()).toMatchObject({enabled:false});
@@ -152,4 +179,50 @@ it('shows the dated START for the eligible recipient without a verbal attestatio
   expect(await read()).toMatchObject({stopped:true, enabled:false, textChoices:{reminders:{state:'stopped'},care:{state:'stopped'}}});
   expect(clientSmsStartAllowed).not.toHaveBeenCalled();
   expect(sends).not.toHaveBeenCalled();
+});
+
+
+it('activates previously saved reminder consent from its original event and reports the welcome receipt after reload', async () => {
+  getSmsSender.mockResolvedValue({ ...sender, registration: { ...registration, verbalReminderConsentApproved: false } });
+  const { consentEventId } = await save();
+  expect((await staffReminderConsentContext(user, client.id)).recipients[0].textChoices.reminders)
+    .toMatchObject({state:'pending', canActivateSaved:false});
+  getSmsSender.mockResolvedValue(sender);
+  const resumption = { input: { recipientId: guardian.id, phone: guardian.phone, resumeConsentEventId: consentEventId }, user: { ...user, id: 42 }, refreshReminders: vi.fn() };
+  expect((await staffReminderConsentContext(user, client.id)).recipients[0].textChoices.reminders)
+    .toMatchObject({state:'pending', canActivateSaved:true});
+  expect(await save(resumption)).toMatchObject({ consentEventId, activated:true, confirmation:'accepted', reminderSchedule:'updated' });
+  expect(resumption.refreshReminders).toHaveBeenCalledWith(2,101,55);
+  expect(permission.grants[0].actorUserId).toBe(user.id);
+  expect(receipts).toHaveLength(1);
+  expect((await staffReminderConsentContext(user, client.id)).recipients[0].textChoices.reminders)
+    .toMatchObject({state:'verbal', confirmation:'accepted'});
+  expect(await save(resumption)).toMatchObject({ consentEventId, activated:false });
+  expect(sends).toHaveBeenCalledOnce();
+});
+
+it('sends the two welcome texts from their own numbers using separate consent evidence', async () => {
+  useProviderLine();
+  await save();
+  await expect(save({ input: { ...input, purpose: 'care' } })).rejects.toThrow('disclosure changed');
+  await save({ input: { ...input, purpose: 'care', version: VERBAL_PROVIDER_CONSENT_VERSION, disclosure: verbalProviderDisclosure(agency, providerSender.registration) } });
+  expect(sends).toHaveBeenNthCalledWith(1, expect.objectContaining({ purpose:'reminders', from:sender.phone_number, body:expect.stringContaining('NOREMIND') }));
+  expect(sends).toHaveBeenNthCalledWith(2, expect.objectContaining({ purpose:'care', from:providerSender.phone_number, body:expect.stringContaining('NOPROVIDER') }));
+  expect(sends.mock.calls[0][0].body).toContain('Your scheduled appointment reminders come from this number');
+  expect(sends.mock.calls[1][0].body).toContain('Text your provider directly at this number');
+  expect(carePermission.grants[0].consentEventId).not.toBe(permission.grants[0].consentEventId);
+  expect(await reviewedVerbalReminderGrant({ evidence:carePermission, agencyId:2, clientId:101, phone:guardian.phone, purpose:'care' })).toMatchObject({source:'staff_verbal'});
+  resolveRelayFamily.mockResolvedValue(null);
+  expect(await reviewedVerbalReminderGrant({ evidence:carePermission, agencyId:2, clientId:101, phone:guardian.phone, purpose:'care' })).toBeNull();
+});
+
+it('preserves an explicit NOPROVIDER while enabling appointment texts independently', async () => {
+  useProviderLine();
+  carePermission = { source:'inbound_noprovider' };
+  permissionStatus.care = 'opted_out';
+  await save();
+  await expect(save({ input: { ...input, purpose: 'care', version: VERBAL_PROVIDER_CONSENT_VERSION, disclosure: verbalProviderDisclosure(agency, providerSender.registration) } }))
+    .rejects.toThrow('opted out of provider texting');
+  expect(carePermission).toEqual({source:'inbound_noprovider'});
+  expect(sends).toHaveBeenCalledOnce();
 });

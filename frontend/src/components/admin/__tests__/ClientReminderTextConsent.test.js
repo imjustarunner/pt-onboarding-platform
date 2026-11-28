@@ -58,3 +58,54 @@ it('shows a recipient’s dated START without asking staff to attest again', asy
   expect(api.post).not.toHaveBeenCalled();
   w.unmount();
 });
+
+const careProgram = {
+  version: '2026-11-28.1',
+  disclosure: 'Optional care-team texting disclosure.',
+  senderNumber: '+13035550102'
+};
+
+it('records each selected disclosure and displays separate welcome text outcomes', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...context,
+    programs: { reminders: { ...context, senderNumber: '+13035550101' }, care: careProgram }
+  } });
+  api.post.mockResolvedValueOnce({ data: { activated: true, confirmation: 'accepted' } })
+    .mockResolvedValueOnce({ data: { activated: false, pendingReason: 'Carrier script approval pending.' } });
+  const w = await selected();
+  expect(w.text()).toContain('Scheduled reminders come from +13035550101');
+  expect(w.text()).toContain('Text the provider directly at +13035550102');
+  expect(w.find('form button').exists()).toBe(false);
+  await w.get('input[value="reminders"]').setValue(true);
+  await w.get('input[value="care"]').setValue(true);
+  expect(w.text()).toContain(careProgram.disclosure);
+  for (const control of w.findAll('form .check input').slice(2)) await control.setValue(true);
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post.mock.calls.map(([, body]) => [body.purpose, body.version, body.disclosure])).toEqual([
+    ['reminders', context.version, context.disclosure],
+    ['care', careProgram.version, careProgram.disclosure]
+  ]);
+  expect(w.text()).toContain('Appointment reminders enabled. Confirmation accepted');
+  expect(w.text()).toContain('Provider texting: consent saved. Texts remain off. Carrier script approval pending.');
+  w.unmount();
+});
+
+it('activates an existing attestation without asking staff to attest again', async () => {
+  api.get.mockResolvedValue({ data: {
+    ...context,
+    recipients: [{ ...person, textChoices: { reminders: {
+      state: 'pending', canActivateSaved: true, lastConsent: { id: 42, collectedAt: '2026-11-28T12:00:00Z', actorUserId: 19 }
+    } } }]
+  } });
+  const w = await selected();
+  expect(w.text()).toContain('Consent saved · activation pending');
+  expect(w.get('button').text()).toBe('Activate saved consent');
+  expect(w.find('form').exists()).toBe(false);
+  await w.get('button').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', {
+    purpose: 'reminders', recipientId: person.id, phone: person.phone, resumeConsentEventId: 42
+  });
+  w.unmount();
+});

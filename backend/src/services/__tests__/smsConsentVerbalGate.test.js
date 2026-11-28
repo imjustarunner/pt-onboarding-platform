@@ -11,7 +11,7 @@ let sender;
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON',JSON.stringify({'2':{brandId:'brand',campaignId:'campaign'}}));sender={id:3,agency_id:2,phone_number:'+13035550101',is_active:1,campaign_id:'campaign',registration_json:registration};pool.execute.mockImplementation(async sql=>sql.includes('FROM twilio_numbers')?[[sender]]:sql.includes('SELECT evidence_json')?[[{evidence_json:evidence}]]:[[]]);reviewedVerbalReminderGrant.mockResolvedValue({source:'staff_verbal',reference:'sms_permission_events:9',collectedAt:'2026-11-01T12:00:00Z'});});
 const message={agencyId:2,clientId:101,to:'+13035550100',from:'+13035550101',purpose:'reminders',body:'Appointment reminder'};
 it('rechecks recorded staff evidence with the exact client and phone at the actual sender boundary',async()=>{
- expect(await prepareSmsDelivery(message)).toMatchObject({purpose:'reminders'});expect(reviewedVerbalReminderGrant).toHaveBeenCalledWith({evidence,agencyId:2,clientId:101,phone:message.to});
+ expect(await prepareSmsDelivery(message)).toMatchObject({purpose:'reminders'});expect(reviewedVerbalReminderGrant).toHaveBeenCalledWith(expect.objectContaining({evidence,agencyId:2,clientId:101,phone:message.to,purpose:'reminders'}));
  reviewedVerbalReminderGrant.mockResolvedValue(null);await expect(prepareSmsDelivery(message)).rejects.toMatchObject({code:'sms_verbal_recipient_changed'});
 });
 it('never accepts a fabricated staff signature through the existing generic enrollment route',()=>{
@@ -28,4 +28,14 @@ it('hides an otherwise consented reminder number when STOP is active',async()=>{
  const impl=pool.execute.getMockImplementation();pool.execute.mockImplementation((sql,...args)=>sql.includes('SELECT n.phone_number')?Promise.resolve([[{phone_number:message.from}]]):sql.includes("purpose = 'suppression' AND status = 'opted_out'")?Promise.resolve([[{stopped:1}]]):impl(sql,...args));
  expect(await recordedReminderConsent(2,message.to,{clientId:101,recipientUserId:55,requireActive:true})).toBeNull();
  expect(reviewedVerbalReminderGrant).not.toHaveBeenCalled();
+});
+
+
+it('requires the approved provider script and exact recipient when sending care texts', async () => {
+  sender.registration_json = { ...registration, purposes:['care','reminders'] };
+  const care = { ...message, purpose:'care', recipientUserId:55 };
+  await expect(prepareSmsDelivery(care)).rejects.toMatchObject({code:'sms_verbal_program_not_ready'});
+  sender.registration_json = { ...sender.registration_json, verbalProviderConsentApproved:true, verbalProviderConsentVersion:'2026-11-28.1' };
+  expect(await prepareSmsDelivery(care)).toMatchObject({purpose:'care'});
+  expect(reviewedVerbalReminderGrant).toHaveBeenCalledWith(expect.objectContaining({clientId:101,recipientUserId:55,purpose:'care'}));
 });
