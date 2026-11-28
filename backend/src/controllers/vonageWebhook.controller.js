@@ -120,6 +120,7 @@ async function listSupportStaffIdsForAgency(agencyId) {
 async function sendAppointmentReplyText(reply, options) {
   try {
     await VonageService.sendSms({
+      purpose: options.purpose,
       ...options, appointmentReplyIntent: reply.clientReply, body: String(reply.ackMessage).slice(0, 480)
     });
   } catch (error) {
