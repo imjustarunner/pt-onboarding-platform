@@ -16,3 +16,15 @@ it('accepts custom timing and exposes a five-minute preset',async()=>{
  expect(w.get('select[aria-label="Reminder 1 timing"] option[value="5"]').text()).toContain('5 minutes');await w.get('select[aria-label="Reminder 1 timing"]').setValue('custom');await w.get('input[aria-label="Reminder 1 custom minutes"]').setValue('17');
  expect(w.emitted('update:rules').at(-1)[0][0].offsetMinutes).toBe(17);w.unmount();
 });
+
+it('previews a virtual join link and saves the toggle on the selected reminder rule', async () => {
+ const w = mount(Editor, { props: { agencyId: 377, rules: [{ id: 'one', channels: ['sms'], offsetMinutes: 60 }] } });
+ await flushPromises();
+ const label = w.findAll('label').find(node => node.text() === 'Include join link for virtual sessions');
+ await label.get('input').setValue(true);
+ const rules = w.emitted('update:rules').at(-1)[0];
+ expect(rules[0]).toMatchObject({ id: 'one', channels: ['sms'], includeJoinLink: true });
+ await w.setProps({ rules });
+ expect(w.get('.reminder-preview').text()).toContain('Virtual session link');
+ w.unmount();
+});

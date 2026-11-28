@@ -1,3 +1,4 @@
+import { appointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import pool from '../config/database.js';
 import {clientAgencyMembership} from './clientServiceEnrollment.service.js';
 import crypto from 'node:crypto';
@@ -144,14 +145,14 @@ export async function migrationNotificationChoices(input) {
  const invitation=await createFamilyNotificationInvitation({agencyId:input.agencyId,clientId:input.clientId,guardianUserId:input.user.id,actorUserId:input.user.id,forAccountSettings:true});
  const token=new URL(invitation.url).pathname.split('/').pop();
  const context=await familyNotificationInvitationContext(token);
- return {token,version:FAMILY_CHOICE_VERSION,disclosure:FAMILY_CHOICE_DISCLOSURE,categories:FAMILY_ACCOUNT_UPDATE_CATEGORIES,revision:context.revision,choices:accountUpdateChoices(context.choices,{isSchool:context.recipient.client_type==='school'})};
+ return {token,version:FAMILY_CHOICE_VERSION,disclosure:FAMILY_CHOICE_DISCLOSURE,categories:FAMILY_ACCOUNT_UPDATE_CATEGORIES,revision:context.revision,appointmentReplyTexts:await appointmentReplyTextPreferences(input.agencyId,context.recipient.phone),choices:accountUpdateChoices(context.choices,{isSchool:context.recipient.client_type==='school'})};
 }
 export async function saveMigrationNotificationChoices(input) {
  requireOwnNotificationAccount(input);
  const {familyNotificationInvitationContext,saveFamilyNotificationChoices}=await import('./familyNotificationChoices.service.js');
  const context=await familyNotificationInvitationContext(input.token),scope=context.scope;
  if(Number(scope.agency_id)!==input.agencyId||Number(scope.client_id)!==input.clientId||Number(scope.guardian_user_id)!==Number(input.user.id))throw billingError(403,'These notification choices belong to a different profile.');
- return saveFamilyNotificationChoices({token:input.token,input:input.choices});
+ return saveFamilyNotificationChoices({token:input.token,input:input.choices,allowAppointmentReplyTexts:true});
 }
 export async function completeDemoMigrationStep(input) {
  const {enrollment}=await migrationAccess(input);const [[account]]=await pool.execute('SELECT email,role,is_demo,is_active,status_expires_at FROM users WHERE id=?',[input.user.id]);

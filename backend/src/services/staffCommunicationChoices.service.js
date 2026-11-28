@@ -1,3 +1,4 @@
+import { appointmentReplyTextPreferences, saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { queueStaffSmsEnrollment } from './staffSmsEnrollmentBridge.service.js';
 import { checkinSmsOptedOut, setCheckinSmsPreference } from './checkinSmsPreference.service.js';
 import { exchangeSmsOptedOut, setExchangeSmsPreference } from './exchangeSmsPreference.service.js';
@@ -85,12 +86,21 @@ export async function getStaffCommunicationChoices({userId,agencyId}) {
   return {agencyId:Number(agencyId),disclosure:c.disclosure,disclosureHash:c.disclosureHash,phone:c.phone,
     choices:{...Object.fromEntries(STAFF_COMMUNICATION_CHOICES.map(x=>[x.key,false])),...c.state?.choices,...(typeof c.exchangeSms==='boolean'?{exchangeMatches:c.exchangeSms}:{}),...(c.checkinSmsPaused?{kioskArrivals:false}:{})},
     answeredChoices:Object.keys(c.state?.choices||{}),
+    appointmentReplyTexts: await appointmentReplyTextPreferences(agencyId, c.phone),
     arrivalEmail:c.arrivalEmail,exchangeEmail:c.exchangeEmail,appointmentReplyMode:c.state?.appointmentReplyMode||'all',
     accessRequests:c.state?.accessRequests||Object.fromEntries(STAFF_COMMUNICATION_REQUESTS.map(x=>[x.key,false])),
     reviewedAt:c.state?.reviewedAt||null,activation,
     needsReview:!c.state||c.state.disclosureHash!==c.disclosureHash||(Object.values(c.state.choices||{}).some(v=>v===true)&&c.state.phoneHash!==phoneFingerprint(c.phone)),
     capabilities:{clientRelay:false,callBridge:false,voicemail:false,recording:false,transcription:false}};
 }
+export async function updateStaffAppointmentReplyTexts({ userId, agencyId, choices }) {
+  const { phone } = await context(userId, agencyId);
+  await saveAppointmentReplyTextPreferences({
+    agencyId, phone, choices, evidence: { source: 'staff_appointment_text_preferences', userId: Number(userId) }
+  });
+  return { appointmentReplyTexts: await appointmentReplyTextPreferences(agencyId, phone) };
+}
+
 export async function saveStaffCommunicationChoices({userId,agencyId,input,source='account',sendConfirmation,database=null}) {
   const connection=database || await pool.getConnection();let locked=false;
   const lock=`staff-communications-${Number(agencyId)}-${Number(userId)}`;

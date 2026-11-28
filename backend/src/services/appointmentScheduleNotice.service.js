@@ -19,7 +19,7 @@ async function textOptedInParent(d, { agencyId, clientId, target, facts, portalU
   const from = await d.smsSender({ agencyId, purpose: 'reminders' });
   if (!to || !from) return;
   const { parentCancellationSms } = await import('./dayAbsenceNarrative.service.js');
-  await d.sendSms({ agencyId, clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', from, to, body: parentCancellationSms(portalUrl) });
+  await d.sendSms({ agencyId, clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', appointmentReplyIntent: 'cancel', from, to, body: parentCancellationSms(portalUrl) });
 }
 const active = a => ['scheduled', 'confirmed', 'client_confirmed'].includes(a?.status);
 const canceled = a => ['canceled','cancelled','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','canceled_by_agency','late_canceled','rescheduled','no_show'].includes(a?.status);
@@ -379,7 +379,8 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             } else {
               const from = await d.smsSender({agencyId:seed.agency_id,purpose:'reminders'});
               if (!from) { status='held'; reason='No registered SMS sender. Review before contacting the client.'; }
-              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,notificationCategory:'schedule_changes',purpose:'reminders',from,to:recipient,body}); }
+              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,
+                appointmentReplyIntent: entries.every(entry => entry.payload.eventType === 'canceled') ? 'cancel' : null, notificationCategory:'schedule_changes',purpose:'reminders',from,to:recipient,body}); }
             }
             if (result) {
               const receipt = notificationTransportReceipt(result, seed.agency_id);
@@ -390,7 +391,10 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
               reason = status === 'sent' ? null : result.reason || 'Transport held the message. Review before resending.';
             } else if (attempted) { status='review'; reason='Transport did not confirm acceptance. Verify before resending.'; }
           }
-        } catch (e) { status=attempted ? 'review' : 'failed'; reason=String(e?.message || 'Notification failed').slice(0,500); }
+        } catch (e) {
+          status = e.code === 'sms_appointment_reply_opted_out' ? 'skipped' : attempted ? 'review' : 'failed';
+          reason = String(e?.message || 'Notification failed').slice(0,500);
+        }
         const sentAt = status === 'sent' ? sqlDate(d.now()) : null;
         if (receipt) await d.receipts.sent(receipt.id,status,communication?.id);
         await db.execute('UPDATE appointment_schedule_notice_deliveries SET status=?,recipient_address=?,communication_id=?,external_message_id=?,error_message=?,sent_at=? WHERE id=?',

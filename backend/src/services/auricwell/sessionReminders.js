@@ -55,7 +55,8 @@ export async function deliverAppointment(ctx, appointment, settings, deps = {}) 
   if (appointmentVersion(current) !== appointmentVersion(appointment)) return;
   await queuePatientSms(ctx, patient.id, { category: 'reminders', key: `appointment:${appointment.id}:${school ? source.schoolReminderDay : appointmentVersion(appointment)}:${kind}`,
     body: school ? `${ctx.practiceName || 'AuricWell'}: ${schoolAppointmentReminderText} Reply N to cancel this session.`
-      : `${ctx.practiceName || 'AuricWell'}: Your appointment is ${when}. Reply Y to confirm attendance.`, source,
+      : `${ctx.practiceName || 'AuricWell'}: Your appointment is ${when}. Reply Y to confirm attendance.`,
+    source: { ...source, includeJoinLink: video && (school || kind === 'one_hour') },
     expiresAt: school ? +schoolWindow.deadline
       : Date.parse(appointment.data.start) - (kind === 'confirmation' ? 86400000 : kind === 'one_day' ? 3600000 : 0) });
   // Session access is independent of appointment reminder preferences.

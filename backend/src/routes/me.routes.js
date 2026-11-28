@@ -1,6 +1,6 @@
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
 import {getStaffSmsRequest} from '../services/staffSmsAssistant.service.js';
-import { listMyCommunicationChoices, saveMyCommunicationChoices, listMyCommunicationAgreementsController, downloadMyCommunicationAgreement } from '../controllers/staffCommunicationChoices.controller.js';
+import { listMyCommunicationChoices, saveMyCommunicationChoices, saveMyAppointmentReplyTexts, listMyCommunicationAgreementsController, downloadMyCommunicationAgreement } from '../controllers/staffCommunicationChoices.controller.js';
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { downloadCompanyEventIcsForMe, listMyCompanyEvents, listMyCompanyEventsCalendar, respondToMyCompanyEvent, listMyStaffPolls, updateMyPollResultPreference, getMyStaffEvent, scheduleMyStaffPollClosing, closeMyStaffPoll, recordMyStaffPollView } from '../controllers/companyEvents.controller.js';
@@ -48,6 +48,7 @@ router.get('/communication-agreements', authenticate, listMyCommunicationAgreeme
 router.get('/communication-agreements/:reference/download', authenticate, downloadMyCommunicationAgreement);
 router.get('/communication-choices', authenticate, listMyCommunicationChoices);
 router.put('/communication-choices', authenticate, saveMyCommunicationChoices);
+router.put('/communication-choices/appointment-texts', authenticate, saveMyAppointmentReplyTexts);
 
 router.get('/clinical-notes-eligible', authenticate, getClinicalNotesEligible);
 router.get('/notes-to-sign', authenticate, excludeSupportClinicalContent, listNotesToSign);

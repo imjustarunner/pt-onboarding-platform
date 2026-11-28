@@ -2,6 +2,7 @@ import {describe,it,expect,vi,beforeEach} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
 import {STAFF_COMMUNICATION_REQUESTS} from '../../../../../backend/src/utils/staffCommunicationChoices.js';
 import StaffCommunicationChoices from '../StaffCommunicationChoices.vue';
+import api from '../../../services/api';
 vi.mock('../../../services/api',()=>({default:{get:vi.fn(),put:vi.fn()}}));
 const initial={agencyId:2,phone:'+13035550101',disclosureHash:'hash',reviewedAt:null,needsReview:true,activation:[],choices:{notifications:false,messageAlerts:false,polling:false},disclosure:{accessRequests:STAFF_COMMUNICATION_REQUESTS,policyReady:true,brandName:'ITSCO',legalName:'ITSCO, LLC',text:'Optional texts. All choices may be No.',termsUrl:'https://itsco.health/terms',privacyUrl:'https://itsco.health/privacy',programs:[],future:'Forwarding and calling are not available.',choices:[{key:'notifications',label:'Reminders',description:'Meetings and staff updates'},{key:'messageAlerts',label:'Message alerts',description:'Generic alerts'},{key:'polling',label:'Voting',description:'Optional polls'}]}};
 async function declineAll(w){for(const radio of w.findAll('input[type=radio][value=false]'))await radio.setValue();}
@@ -21,4 +22,17 @@ it('does not submit an unsigned communications agreement even when text choices 
  await w.get('form').trigger('submit.prevent');expect(w.emitted('save')).toBeUndefined();
  await w.get('[data-testid=usage-ack]').setValue(true);await w.get('form').trigger('submit.prevent');
  expect(w.emitted('save')[0][0].usageAcknowledged).toBe(true);
+});
+
+
+it('saves one staff appointment text category without signing another enrollment', async () => {
+ const w = mount(StaffCommunicationChoices, { props: { initial: { ...initial, appointmentReplyTexts: { confirm: true, cancel: true } } } });
+ api.put.mockResolvedValue({ data: { appointmentReplyTexts: { confirm: false, cancel: true } } });
+ const panel = w.findAll('fieldset').find(node => node.find('legend').exists() && node.find('legend').text() === 'Appointment response texts');
+ await panel.get('input').setValue(false);
+ await panel.get('button').trigger('click');
+ await flushPromises();
+ expect(api.put).toHaveBeenCalledWith('/me/communication-choices/appointment-texts', { agencyId: 2, choices: { confirm: false } });
+ expect(w.text()).toContain('Appointment text preferences saved.');
+ w.unmount();
 });

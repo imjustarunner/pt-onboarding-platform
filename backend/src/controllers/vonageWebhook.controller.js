@@ -117,6 +117,16 @@ async function listSupportStaffIdsForAgency(agencyId) {
   return rows.map((r) => r.id);
 }
 
+async function sendAppointmentReplyText(reply, options) {
+  try {
+    await VonageService.sendSms({
+      ...options, appointmentReplyIntent: reply.clientReply, body: String(reply.ackMessage).slice(0, 480)
+    });
+  } catch (error) {
+    if (error.code !== 'sms_appointment_reply_opted_out') throw error;
+  }
+}
+
 export const inboundSmsWebhook = async (req, res, next) => {
   try {
     // Vonage sends JSON on POST; on GET (dashboard "Webhook format: GET") params are in query.
@@ -251,11 +261,7 @@ export const inboundSmsWebhook = async (req, res, next) => {
           });
           if (apptReply?.ackMessage) {
             try {
-              await VonageService.sendSms({ purpose: 'care',
-                to: fromNorm,
-                from: toNorm,
-                body: String(apptReply.ackMessage).slice(0, 480)
-              });
+              await sendAppointmentReplyText(apptReply, { purpose: 'care', agencyId: agencyIdSkip, clientId: clientIdSkip, to: fromNorm, from: toNorm });
             } catch (e) {
               console.warn('[VonageWebhook] non-clinical appt ACK failed:', e?.message || e);
             }
@@ -326,11 +332,7 @@ export const inboundSmsWebhook = async (req, res, next) => {
           channel: 'sms'
         });
         if (apptReply && !apptReply.fallThroughToInbox && apptReply.ackMessage) {
-          await VonageService.sendSms({ purpose: route.reminderLine ? 'reminders' : 'care', agencyId, clientId,
-            to: fromNorm,
-            from: toNorm,
-            body: String(apptReply.ackMessage).slice(0, 480)
-          });
+          await sendAppointmentReplyText(apptReply, { purpose: route.reminderLine ? 'reminders' : 'care', agencyId, clientId, to: fromNorm, from: toNorm });
           return res.status(200).json({
             ok: true,
             appointmentReply: {
@@ -344,11 +346,7 @@ export const inboundSmsWebhook = async (req, res, next) => {
           appointmentReplyContext = apptReply;
           if (apptReply.ackMessage) {
             try {
-              await VonageService.sendSms({ purpose: route.reminderLine ? 'reminders' : 'care', agencyId, clientId,
-                to: fromNorm,
-                from: toNorm,
-                body: String(apptReply.ackMessage).slice(0, 480)
-              });
+              await sendAppointmentReplyText(apptReply, { purpose: route.reminderLine ? 'reminders' : 'care', agencyId, clientId, to: fromNorm, from: toNorm });
             } catch (e) {
               console.warn('[VonageWebhook] appointment unknown-reply ACK failed:', e?.message || e);
             }

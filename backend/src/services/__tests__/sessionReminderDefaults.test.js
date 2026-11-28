@@ -30,3 +30,11 @@ it('does not write an empty personal default',async()=>{
 it('does not replace an unsupported legacy phone-only schedule with unsolicited email defaults',()=>{
  expect(organizationReminderRules({standardReminder:{channels:['phone'],offsetValue:24,offsetUnit:'hours'}})).toEqual([]);
 });
+
+it('round trips a per-reminder join link setting', async () => {
+ const withLink = [{ ...rules[0], includeJoinLink: true }];
+ const db = { execute: vi.fn().mockResolvedValueOnce([{ affectedRows: 1 }]).mockResolvedValueOnce([[{ rules_json: JSON.stringify(withLink) }]]) };
+ expect(await saveSessionReminderDefaults(377, 501, withLink, 501, db)).toEqual(withLink);
+ expect(db.execute.mock.calls[0][1]).toEqual([377, 501, JSON.stringify(withLink), 501]);
+ expect(await readSessionReminderDefaults(377, 501, db)).toEqual(withLink);
+});
