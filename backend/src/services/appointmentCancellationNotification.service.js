@@ -178,7 +178,7 @@ export function createCancellationNotificationService({ database = pool, appoint
         const from = await smsSender({ agencyId: row.agency_id, purpose: 'reminders' });
         if (!from) { await finish('held', 'No registered SMS reminder sender; scheduling staff must follow up.'); return; }
         attempted = true;
-        result = await sendSms({ agencyId: row.agency_id, clientId: row.client_id, notificationCategory:'schedule_changes', purpose: 'reminders', from, to: recipient, body: message.sms });
+        result = await sendSms({ agencyId: row.agency_id, clientId: row.client_id, notificationCategory:'schedule_changes', purpose: 'reminders', appointmentReplyIntent: message.eventType === 'canceled' ? 'cancel' : null, from, to: recipient, body: message.sms });
       }
       const externalId = result?.id || result?.sid || result?.messageId || result?.messageUuid || result?.messageUUID || null;
       acceptedExternalId = externalId;
@@ -188,6 +188,10 @@ export function createCancellationNotificationService({ database = pool, appoint
       if (sent && receipt.redirectedTo) recipient = receipt.redirectedTo;
       await finish(sent ? 'sent' : 'held', sent ? null : result?.reason || 'Delivery held; review the client communications record before resending.', externalId);
     } catch (error) {
+      if (error.code === 'sms_appointment_reply_opted_out') {
+        await finish('skipped', error.code);
+        return;
+      }
       await finish(attempted ? 'review' : 'failed', String(error?.message || 'Cancellation notification failed').slice(0, 500), acceptedExternalId);
     }
   }
@@ -215,7 +219,7 @@ export function createCancellationNotificationService({ database = pool, appoint
       const message = buildCancellationNotification({ ...appointment, providerName }, facts, resolved);
       for (const channel of channels) await database.execute(`INSERT IGNORE INTO appointment_cancellation_deliveries
         (appointment_id,agency_id,client_id,channel,notification_json,created_by_user_id) VALUES (?,?,?,?,?,?)`,
-      [appointmentId, appointment.agencyId, clientId, channel, encrypt(JSON.stringify(message)), actorUserId]);
+      [appointmentId, appointment.agencyId, clientId, channel, encrypt(JSON.stringify({...message,eventType:facts.eventType})), actorUserId]);
     }
     const [pending] = await database.execute("SELECT id FROM appointment_cancellation_deliveries WHERE appointment_id=? AND delivery_status='pending'", [appointmentId]);
     for (const row of pending) await process(row.id);

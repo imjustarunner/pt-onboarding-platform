@@ -7,7 +7,8 @@ export function dedupeSessionReminders(reminders = []) {
     const previous = unique.get(key);
     if (!previous) { unique.set(key, { ...row }); continue; }
     const winner = priority(row) >= priority(previous) ? row : previous;
-    unique.set(key, { ...winner, isRequired: !!(previous.isRequired || row.isRequired), requiresConfirmation: !!(previous.requiresConfirmation || row.requiresConfirmation) });
+    const includeJoinLink = winner.includeJoinLink ?? previous.includeJoinLink ?? row.includeJoinLink;
+    unique.set(key, { ...winner, ...(includeJoinLink === undefined ? {} : { includeJoinLink }), isRequired: !!(previous.isRequired || row.isRequired), requiresConfirmation: !!(previous.requiresConfirmation || row.requiresConfirmation) });
   }
   return [...unique.values()];
 }
@@ -23,6 +24,7 @@ export function normalizeCustomSessionReminders(input = []) {
     if (!Number.isInteger(offsetMinutes) || offsetMinutes < 5 || offsetMinutes > 10080) throw Object.assign(new Error('Set reminders between 5 minutes and 7 days before the session.'), { status: 400 });
     if (message.length > 1000) throw Object.assign(new Error('Keep reminder messages under 1,000 characters.'), { status: 400 });
     const id = /^[a-zA-Z0-9_-]{1,64}$/.test(String(row?.id || '')) ? String(row.id) : `custom-${index + 1}`;
-    return { id, ...(Array.isArray(row?.channels) ? { channels } : { channel }), offsetMinutes, message, askConfirmation: row?.askConfirmation !== false };
+    return { id, ...(Array.isArray(row?.channels) ? { channels } : { channel }), offsetMinutes, message, askConfirmation: row?.askConfirmation !== false,
+      ...(typeof row?.includeJoinLink === 'boolean' ? { includeJoinLink: row.includeJoinLink } : {}) };
   });
 }

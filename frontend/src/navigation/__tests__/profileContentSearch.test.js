@@ -54,3 +54,8 @@ describe('profile content search destinations', () => {
     expect(searchProfileContent('print square',[...targets,...targets])).toHaveLength(1);
   });
 });
+
+it.each(['appointment reminders', 'session reminders', 'NOCONFIRM', 'NOCANCEL'])('opens staff appointment text preferences from %s', query => {
+ expect(searchProfileContent(query, accountSearchTargets({ canManageAppointmentTexts: true }))[0])
+   .toMatchObject({ mySection: 'preferences', sectionId: 'prefs-enrollment' });
+});

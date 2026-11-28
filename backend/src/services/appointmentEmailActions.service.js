@@ -174,7 +174,7 @@ export async function submitAppointmentEmailAction(token,action) {
   } finally {try {if(locked)await db.execute('SELECT RELEASE_LOCK(?)',[lock]);} finally {db.release();}}
 }
 
-export async function buildAppointmentEmail({appointment,clientId,to,guardianUserId,kind='reminder',actionUrl,schoolOptOut,message=''}) {
+export async function buildAppointmentEmail({appointment,clientId,to,guardianUserId,kind='reminder',actionUrl,schoolOptOut,message='',includeJoinLink=true}) {
   const context=await clientEmailContext({agencyId:appointment.agencyId,clientId,...(['learning','tutoring'].includes(String(appointment.businessType||appointment.business_type||'').toLowerCase())?{learning:true}: {})});
   const setting=await resolveAppointmentServiceSetting(appointment);
   if(setting.isSchool && schoolOptOut===undefined) schoolOptOut=await createSchoolSessionEmailOptOutLink({agencyId:appointment.agencyId,clientId,to});
@@ -191,7 +191,7 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   const intro=setting.isSchool?`${schoolAppointmentReminderText} Scheduled session: ${when}.`:(emailMessage || `${confirmed?'A friendly reminder: your':'Your'} ${context.learning?'tutoring session':'appointment'} with ${name} is scheduled for ${when}.${confirmed?' We look forward to seeing you.':''}`)+(tutorName?` Your tutor: ${tutorName}.`:'');
   const actions=appointmentEmailActions(setting.isSchool).filter(action=>action!=='confirm'||ask);
   const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:'Open your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}`)}];
-  const join=setting.isSchool?null:await appointmentJoinEmail({appointment,clientId,to,context});
+  const join=includeJoinLink ? await appointmentJoinEmail({appointment,clientId,to,context}) : null;
   const portalLink = context.clinical && context.client
     ? await import('./clinicalPortalSetupEmail.service.js').then(({clinicalEmailPortalLink})=>clinicalEmailPortalLink({context,to})).catch(()=>null)
     : null;

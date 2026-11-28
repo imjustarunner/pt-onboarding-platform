@@ -1,6 +1,7 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
 import InsuranceCards from '../../billing/InsuranceCardTasks.vue';
+import FamilyNotificationChoices from '../FamilyNotificationChoices.vue';
 import Checklist from '../PortalMigrationChecklist.vue';import Messages from '../GuardianMessagesPanel.vue';import Account from '../FamilyAccountSettings.vue';import api from '../../../services/api';
 import * as familyDevice from '../../../mobile/familyContext.js';
 vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn(),put:vi.fn()}}));
@@ -33,4 +34,24 @@ it('links guardians to the same account-code recovery and requires primary authe
 });
 it('uses the browser recovery link instead of authorizing code recovery with a family device grant',async()=>{
  const device=vi.spyOn(familyDevice,'familyDeviceContext').mockReturnValue({sessionToken:'synthetic-family-device'});try{api.get.mockResolvedValue({data:{first_name:'Demo',last_name:'Parent'}});const w=mount(Account,{props:{agencyId:2},global:{stubs}});await flushPromises();await w.findAll('nav button')[2].trigger('click');await flushPromises();expect(w.findComponent({name:'QuickViewPrivacyPanel'}).exists()).toBe(false);expect(w.get('a[href^="/account-security?"]').attributes('href')).toContain('expectedUserId=10');expect(api.get.mock.calls.some(([url])=>url==='/quick-view/me/status')).toBe(false);expect(api.post).not.toHaveBeenCalled();w.unmount();}finally{device.mockRestore();}
+});
+
+
+it('saves a changed appointment response text choice alongside the family notice preferences', async () => {
+ api.get.mockResolvedValue({ data: {
+   token: 'test-preference-token', revision: 1, version: 'v1',
+   categories: [{ key: 'appointments', label: 'Appointment reminders' }],
+   choices: { appointments: 'email' }, appointmentReplyTexts: { confirm: true, cancel: true }
+ } });
+ api.put.mockResolvedValue({ data: { revision: 2 } });
+ const w = mount(FamilyNotificationChoices, { props: { agencyId: 2, clientId: 8 } });
+ await flushPromises();
+ await w.get('fieldset input').setValue(false);
+ await w.get('.confirm input').setValue(true);
+ await w.get('form').trigger('submit');
+ await flushPromises();
+ expect(api.put).toHaveBeenCalledWith('/portal-migration/clients/8/notification-choices', expect.objectContaining({
+   preferences: expect.objectContaining({ choices: { appointments: 'email' }, appointmentReplyTexts: { confirm: false } })
+ }));
+ w.unmount();
 });

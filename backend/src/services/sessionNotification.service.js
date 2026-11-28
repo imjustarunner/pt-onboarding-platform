@@ -1,7 +1,7 @@
 import { readAppointmentNotificationRules, normalizeCustomSessionReminders } from './appointmentNotificationCustomization.service.js';
 import { attachClinicalWorkArchives } from './clinicalWorkArchiveRead.service.js';
 import { readSessionReminderDefaults, saveSessionReminderDefaults, organizationReminderRules } from './sessionReminderDefaults.service.js';
-import { APP_SESSION_REMINDERS, sessionRsvpState, scheduledReminderSpacing, sessionReminderMessage } from './sessionReminderPolicy.js';
+import { APP_SESSION_REMINDERS, sessionRsvpState, scheduledReminderSpacing, sessionReminderMessage, isVirtualSession, shouldIncludeReminderJoinLink } from './sessionReminderPolicy.js';
 import { rebuildSessionReminderPolicies } from './sessionReminderPolicyRebuild.service.js';
 import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.service.js';
 import { appointmentFamilyRecipients } from './appointmentFamilyRecipients.service.js';
@@ -814,9 +814,29 @@ async function sendContactSessionEmail({ contact, appointment, clientId }) {
   return result;
 }
 
-async function sendSessionEmail({to,agencyId,clientId,kind='reminder',appointment,text,reminderId=null,guardianUserId=null}) {
+async function includeReminderJoinLink(appointment, row, settings, preferences) {
+  if (!isVirtualSession(appointment) || !['email', 'sms'].includes(row.channel)) return false;
+  const [source, ruleId] = String(row.rule_key || '').split(':');
+  const rules = source === 'appointment_custom'
+    ? await readAppointmentNotificationRules(appointment.id, appointment.agencyId)
+    : source === 'organization' ? settings.reminderRules || organizationReminderRules(settings) : [];
+  const rule = rules.find(rule => rule.id === ruleId);
+  if (rule?.includeJoinLink === true) return true;
+  const [laterReminders] = await pool.execute(`SELECT scheduled_for, rule_key FROM appointment_reminders
+    WHERE appointment_id=? AND status='pending' AND channel=? AND scheduled_for>? AND scheduled_for<?
+      AND recipient_client_id <=> ? AND recipient_guardian_user_id <=> ? AND recipient_affiliation_id <=> ?
+      AND (kind LIKE '%reminder%' OR kind LIKE 'confirmation%')
+      AND (?=1 OR is_required=1)`, [
+    appointment.id, row.channel, row.scheduled_for, dateToMysqlUtcDateTime(parseStartAt(appointment.startAt)),
+    row.recipient_client_id || null, row.recipient_guardian_user_id || null, row.recipient_affiliation_id || null,
+    preferences?.optionalRemindersEnabled === false ? 0 : 1
+  ]);
+  return shouldIncludeReminderJoinLink({ rule, startAt: appointment.startAt, laterReminders });
+}
+
+async function sendSessionEmail({to,agencyId,clientId,kind='reminder',appointment,text,reminderId=null,guardianUserId=null,includeJoinLink=true}) {
   const {sendAppointmentEmail}=await import('./appointmentEmailActions.service.js');
-  const result=await sendAppointmentEmail({to,clientId,kind,appointment,message:text,reminderId,guardianUserId});
+  const result=await sendAppointmentEmail({to,clientId,kind,appointment,message:text,reminderId,guardianUserId,includeJoinLink});
   if(['school_session_email_opted_out','service_ended_notifications_disabled','appointment_declined'].includes(result?.reason)) return result;
   if(!result?.id || result.skipped || result.blocked || result.queued || result.pendingApproval) throw new Error('The appointment email was not confirmed as sent.');
   return result;
@@ -1168,10 +1188,16 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
           results.skipped += 1;
           continue;
         }
-        const smsBody=['learning','tutoring'].includes(appt.businessType)
-          ?await (await import('./tutoringGuest.service.js')).tutoringGuestReminderBody({appointment:appt,clientId,recipientUserId:row.recipient_guardian_user_id,body})
-          :body;
-        const sent = await VonageService.sendSms({ purpose: 'reminders', agencyId: appt.agencyId, clientId, notificationCategory: serviceSetting.isSchool ? 'school_sessions' : 'appointments', to: toPhoneNorm, from, body: smsBody.slice(0, 480) });
+        let join = null;
+        const recipientUserId = row.recipient_guardian_user_id || null;
+        if (recipientUserId && await includeReminderJoinLink(appt, row, currentSettings, prefs)) {
+          const { appointmentJoinEmail } = await import('./appointmentJoinEmail.service.js');
+          join = await appointmentJoinEmail({ appointment: appt, clientId, recipientUserId, includeDialIn: false });
+        }
+        // Budget the reminder text first so a long message cannot clip the join URL.
+        const joinLine = join ? `\nJoin: ${join.url}` : '';
+        const smsBody = body.slice(0, Math.max(0, 480 - joinLine.length)).trimEnd() + joinLine;
+        const sent = await VonageService.sendSms({ purpose: 'reminders', agencyId: appt.agencyId, clientId, recipientUserId, notificationCategory: serviceSetting.isSchool ? 'school_sessions' : 'appointments', to: toPhoneNorm, from, body: smsBody });
         if (!(sent?.id || sent?.sid || sent?.messageId || sent?.messageUuid || sent?.messageUUID) || sent?.skipped || sent?.blocked || sent?.queued || sent?.pendingApproval) throw new Error(sent?.reason || 'Text delivery was not accepted; review before resending.');
         await pool.execute(
           `UPDATE appointment_reminders SET status = 'sent', sent_at = NOW(),message_body=? WHERE id = ?`,
@@ -1218,7 +1244,8 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
           agencyId: appt.agencyId || null,
           clientId: clientId || null,
           kind,
-          reminderId: row.id, guardianUserId: row.recipient_guardian_user_id || null
+          reminderId: row.id, guardianUserId: row.recipient_guardian_user_id || null,
+          includeJoinLink: await includeReminderJoinLink(appt, row, currentSettings, prefs)
         });
         emailSent=!delivery?.skipped;
         if(emailSent)await trackReminderEmail({appointment:appt,row,clientId,to:consent.emailAddress,result:delivery});

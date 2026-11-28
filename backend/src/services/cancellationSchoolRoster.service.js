@@ -23,7 +23,7 @@ async function textOptedInGuardian(d, item, recipient, actorUserId) {
     const context = await (await import('./clientPortalEmail.service.js')).clientEmailContext({ agencyId: item.agencyId, clientId: item.clientId });
     portal = context.url(`guardian?panel=appointments&clientId=${encodeURIComponent(item.clientId)}`);
   } catch { /* The short text still tells the parent where to look. */ }
-  await (await import('./vonage.service.js')).default.sendSms({ agencyId: item.agencyId, clientId: item.clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', from, to: phone, body: parentCancellationSms(portal) });
+  await (await import('./vonage.service.js')).default.sendSms({ agencyId: item.agencyId, clientId: item.clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', appointmentReplyIntent: 'cancel', from, to: phone, body: parentCancellationSms(portal) });
 }
 
 export async function sendRosterEmail({ agencyId, clientId, ...message }) {

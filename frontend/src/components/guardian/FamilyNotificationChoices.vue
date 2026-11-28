@@ -5,6 +5,11 @@
     <form v-if="data" @submit.prevent="save">
       <p>{{ ft(targets.length > 1 ? "Choose updates once for all profiles linked to your account." : "Choose your account updates.") }} {{ ft(learningOnly?'Texts are optional.':'Texts are optional; insurance-card requests use email only.') }}</p>
       <div class="choice-table"><table><thead><tr><th scope="col">{{ ft("Update") }}</th><th v-for="channel in channels" :key="channel.key" scope="col">{{ ft(channel.label) }}</th></tr></thead><tbody><tr v-for="category in data.categories" :key="category.key"><th scope="row">{{ ft(category.label) }}<small>{{ ft(category.detail) }}</small></th><td v-for="channel in channels" :key="channel.key"><input v-if="!category.emailOnly || ['email','off'].includes(channel.key)" v-model="choices[category.key]" type="radio" :name="category.key" :value="channel.key" :aria-label="`${category.label}: ${channel.label}`" :disabled="busy" required/><span v-else :aria-label="ft('Unavailable')">—</span></td></tr></tbody></table></div>
+      <fieldset v-for="entry in appointmentTextAgencies" :key="entry.agencyId" :disabled="busy">
+        <legend>{{ ft('Appointment response texts') }}<span v-if="appointmentTextAgencies.length > 1"> · {{ entry.name }}</span></legend>
+        <label><input v-model="entry.draft.confirm" type="checkbox" /> {{ ft('Confirmation texts') }}</label>
+        <label><input v-model="entry.draft.cancel" type="checkbox" /> {{ ft('Cancellation texts') }}</label>
+      </fieldset>
       <p v-if="wantsTexts" class="text-disclosure">{{ ft("You are requesting text updates for the choices above. Texts remain off until your number and text permission are verified. Message and data rates may apply. STOP stops texts; HELP requests help; START requests a restart where supported.") }}</p>
       <p v-if="mixed">{{ ft("Some profiles had different preferences. Choose a channel for each marked row to apply one set of choices across your family.") }}</p><details><summary>{{ ft("About these choices") }}</summary><p>{{ ft(data.disclosure) }}</p></details>
       <label class="confirm"><input v-model="confirmed" type="checkbox" required :disabled="busy"/> {{ ft("I confirm these notification choices.") }}</label>
@@ -35,19 +40,26 @@ const targets=computed(()=>props.profiles.length ? [...new Map(props.profiles.fl
 const data=ref(null),entries=ref([]),choices=ref({}),loading=ref(false),busy=ref(false),error=ref(''),confirmed=ref(false),saved=ref(false),mixed=ref(false),smsEntries=ref([]),editContact=ref(false);
 let seq=0;
 const visibleCategories=computed(()=>props.learning?(data.value?.categories||[]).filter(c=>c.key!=='insurance'):(data.value?.categories||[]));
+const appointmentTextAgencies = computed(() => [...new Map(entries.value.filter(entry => entry.appointmentReplyTexts)
+  .map(entry => [Number(entry.agencyId), entry])).values()]);
 const wantsTexts=computed(()=>Object.values(choices.value).some(v=>['sms','both'].includes(v)));
 const smsMessage=status=>({needs_phone:'Add your phone number in Settings, then return here to enroll.',needs_consent:'Review and sign the text consent form for this agency.',enrolled:'Text enrollment is active. Your saved choices control the updates you receive.',awaiting_review:'Your signed text consent is waiting for care-team review.',stopped:'Texts are stopped for this number. Your care team can help you restart them.',unavailable:'Text enrollment is not available for this agency yet. Your email choices are saved.'}[status]||'Text enrollment could not be checked.');
 async function checkSms(){const own=seq;const unique=[...new Map(targets.value.map(t=>[Number(t.agencyId),t])).values()];const results=await Promise.allSettled(unique.map(t=>api.get(`/guardian-portal/clients/${t.clientId}/notification-setup`,{params:{agencyId:t.agencyId}})));if(own!==seq)return;smsEntries.value=unique.map((t,i)=>({...t,setup:results[i].status==='fulfilled'?results[i].value.data:null,path:smsEntries.value.find(e=>e.agencyId===t.agencyId)?.path||''}));}
 async function beginConsent(entry){busy.value=true;error.value='';try{const r=await api.post(`/guardian-portal/clients/${entry.clientId}/notification-setup/sms-consent`,{agencyId:entry.agencyId});entry.path=r.data.path;}catch(e){error.value=e.response?.status<500?e.response?.data?.error?.message:'Text consent could not be opened.';}finally{busy.value=false;}}
 async function load(){const own=++seq;data.value=null;entries.value=[];error.value='';confirmed.value=false;saved.value=false;editContact.value=false;smsEntries.value=[];if(!targets.value.length)return;loading.value=true;
  try{const rows=await Promise.all(targets.value.map(async t=>({...t,...(await api.get(`/portal-migration/clients/${t.clientId}/notification-choices`,{params:{agencyId:t.agencyId}})).data})));if(own!==seq)return;
- entries.value=rows;data.value=rows[0];choices.value={};mixed.value=false;
+ entries.value=rows.map(entry=>({...entry,draft:{...entry.appointmentReplyTexts}}));data.value=rows[0];choices.value={};mixed.value=false;
  for(const c of data.value.categories){const values=new Set(rows.map(r=>r.choices[c.key]));choices.value[c.key]=values.size===1?[...values][0]:'';if(values.size>1)mixed.value=true;}
  if(props.learning)choices.value.insurance='off';
  }catch{if(own===seq)error.value='We could not load all family preferences. Try again before changing them.';}finally{if(own===seq)loading.value=false;}}
 async function save(){if(busy.value||!confirmed.value||data.value.categories.some(c=>!choices.value[c.key]))return;const own=seq;busy.value=true;error.value='';saved.value=false;
  const snapshot={...choices.value};
- try{const results=await Promise.allSettled(entries.value.map(async entry=>{const r=await api.put(`/portal-migration/clients/${entry.clientId}/notification-choices`,{agencyId:entry.agencyId,token:entry.token,preferences:{choices:snapshot,revision:entry.revision,version:entry.version,confirm:'yes'}});entry.revision=r.data.revision;return r;}));
+ const appointmentTextChanges = new Map(appointmentTextAgencies.value.map(entry => [
+   entry, Object.fromEntries(Object.entries(entry.draft).filter(([key, value]) => value !== entry.appointmentReplyTexts[key]))
+ ]));
+ try{const results=await Promise.allSettled(entries.value.map(async entry=>{const r=await api.put(`/portal-migration/clients/${entry.clientId}/notification-choices`,{agencyId:entry.agencyId,token:entry.token,preferences:{choices:snapshot,revision:entry.revision,version:entry.version,confirm:'yes',...(Object.keys(appointmentTextChanges.get(entry) || {}).length ? {appointmentReplyTexts:appointmentTextChanges.get(entry)} : {})}});entry.revision=r.data.revision;
+ if (appointmentTextChanges.has(entry)) entry.appointmentReplyTexts = {...entry.draft};
+ return r;}));
  if(own!==seq)return;const failed=results.filter(r=>r.status==='rejected').length;if(failed){error.value=`${failed} profile(s) could not be updated. The other profiles were saved. Reload preferences before trying again.`;confirmed.value=false;return;}
  saved.value=true;mixed.value=false;if(wantsTexts.value)await checkSms();else emit('saved');
  }finally{busy.value=false;}}

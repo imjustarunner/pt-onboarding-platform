@@ -1,3 +1,4 @@
+import { APPOINTMENT_REPLY_TEXTS, appointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { isDemoExchangeListing } from './clientExchangeDemo.service.js';
 import { resolveRegisteredSmsSender } from './smsCompliance.service.js';
 import { exchangeSmsOptedOut } from './exchangeSmsPreference.service.js';
@@ -252,6 +253,12 @@ class NotificationDispatcherService {
       ? `Urgent: a support request needs your attention. Sign in to claim it and reply securely: ${buildPublicPortalBaseUrl(agency)}`
       : appointmentAlert || staffNotificationBody(notification.type,notification.type==='client_exchange_match'?exchangeLink:buildPublicPortalBaseUrl(agency), { availabilityUrl: buildProviderAvailabilitySettingsUrl(agency) });
 
+    const appointmentReplyIntent = notification.type === 'client_appointment_reply' ? context.appointmentReply?.intent : null;
+    if (Object.hasOwn(APPOINTMENT_REPLY_TEXTS, appointmentReplyIntent)
+      && (await appointmentReplyTextPreferences(agencyId, to))?.[appointmentReplyIntent] === false) {
+      return { dispatched: false, reason: 'sms_appointment_reply_opted_out', decision };
+    }
+
     const log = await NotificationSmsLog.create({
       userId,
       agencyId,
@@ -265,6 +272,7 @@ class NotificationDispatcherService {
     try {
       const fromNorm = User.normalizePhone(from) || from;
       const msg = await VonageService.sendSms({ purpose: 'workforce', agencyId, staffNotificationKind: staffNotificationKind(notification.type),
+        appointmentReplyIntent,
         to,
         from: fromNorm,
         body

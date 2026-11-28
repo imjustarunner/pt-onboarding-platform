@@ -274,8 +274,21 @@ export async function dispatchSms(id, deps = {}) {
         const actor = await activeStaffContext(ctx, body.actor, db);
         await authorizedThread(actor, candidate.thread_id, db);
       }
+      let message = body.body;
+      if (candidate.category === 'reminders' && body.source?.includeJoinLink && fresh.data.categories?.links &&
+          fresh.data.accountId && latest.videoProvider !== 'disabled') {
+        const { ensureAppointmentVideo, clientVideoLink, requireTelehealthConsent } = await import('./appointmentVideo.js');
+        const appointment = await get(ctx, 'appointment', body.source.id, db);
+        if (appointment.data.modality === 'video') {
+          const videoContext = { ...ctx, settings: { ...ctx.settings, capabilities: { ...ctx.settings.capabilities, video: true } } };
+          const room = await requireTelehealthConsent(videoContext, appointment)
+            .then(() => ensureAppointmentVideo(videoContext, appointment, latest))
+            .catch(() => null);
+          if (room) message += `\nJoin: ${clientVideoLink(room)}`;
+        }
+      }
       attempted = true;
-      const receipt = await (deps.send || sendClientSmsTransport)(latest, route, { to: fresh.data.phone, body: body.body, line: body.line, category: candidate.category, id, agencyId: ctx.agencyId });
+      const receipt = await (deps.send || sendClientSmsTransport)(latest, route, { to: fresh.data.phone, body: message, line: body.line, category: candidate.category, id, agencyId: ctx.agencyId });
       await db.execute("UPDATE auricwell_sms_outbox SET status='submitted',provider_id=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?", [receipt, id]);
       // A reply only clears the unanswered indicator after the carrier accepts it.
       // Do not clear it if a newer inbound message arrived while it was queued.

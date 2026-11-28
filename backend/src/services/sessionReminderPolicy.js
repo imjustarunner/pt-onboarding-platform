@@ -28,6 +28,18 @@ export function scheduledReminderSpacing({ startAt, lastSentAt, now = new Date()
     : { allowed: false, availableAt: new Date(sent + REMINDER_INTERVAL_MS) };
 }
 
+export function isVirtualSession(appointment) {
+  return ['VIRTUAL', 'TELEHEALTH', 'VIDEO', 'ONLINE'].includes(String(appointment.modality || '').toUpperCase())
+    && appointment.videoRoomMode !== 'none';
+}
+
+export function shouldIncludeReminderJoinLink({ rule, startAt, laterReminders = [], now = new Date() }) {
+  return rule?.includeJoinLink === true || !laterReminders.some(reminder =>
+    scheduledReminderSpacing({
+      startAt, lastSentAt: now, now: new Date(Math.max(instant(reminder.scheduled_for), +now))
+    }).allowed || reminder.rule_key === 'manual_extra'
+  );
+}
 export function sessionReminderMessage({ appointment, when, requiresConfirmation = true, message = '', nearSession = false }) {
   const confirmed = sessionRsvpState(appointment) === 'confirmed';
   const prompt = 'Reply Y to confirm, N to cancel, R to request a reschedule.';

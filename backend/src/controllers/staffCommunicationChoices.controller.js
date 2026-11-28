@@ -1,5 +1,5 @@
 import User from '../models/User.model.js';
-import {getStaffCommunicationAgencies,getStaffCommunicationChoices,saveStaffCommunicationChoices} from '../services/staffCommunicationChoices.service.js';
+import {getStaffCommunicationAgencies,getStaffCommunicationChoices,saveStaffCommunicationChoices,updateStaffAppointmentReplyTexts} from '../services/staffCommunicationChoices.service.js';
 import VonageService from '../services/vonage.service.js';
 export async function listMyCommunicationChoices(req,res,next) {
   try {
@@ -31,4 +31,16 @@ export async function downloadMyCommunicationAgreement(req,res,next) {
     res.set('X-Content-Type-Options','nosniff');
     res.send(bytes);
   } catch(e){next(e);}
+}
+
+
+export async function saveMyAppointmentReplyTexts(req, res, next) {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json(await updateStaffAppointmentReplyTexts({
+      userId: req.user.id, agencyId: Number(req.body?.agencyId), choices: req.body?.choices
+    }));
+  } catch (error) {
+    next(error);
+  }
 }

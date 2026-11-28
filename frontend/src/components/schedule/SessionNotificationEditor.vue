@@ -1,6 +1,6 @@
 <template>
   <div class="session-notification-editor" data-testid="session-notification-editor">
-    <p>Choose the timing and channels for each reminder. Client preferences and recorded consent apply to every channel. Scheduled reminders use a 24-hour spacing rule, with an exception during the final five hours.</p>
+    <p>Choose the timing and channels for each reminder. Client preferences and recorded consent apply to every channel. Scheduled reminders use a 24-hour spacing rule, with an exception during the final five hours. The final virtual reminder includes the join link.</p>
     <p v-if="loading" role="status">Loading available notification channels…</p>
     <p v-if="error" role="alert">{{ error }} <button type="button" @click="loadChannels">Retry</button></p>
     <fieldset v-for="(rule, index) in rules" :key="rule.id || index" class="reminder-rule" :disabled="disabled">
@@ -28,7 +28,11 @@
         <textarea :value="rule.message" rows="2" maxlength="1000" :aria-label="`Reminder ${index + 1} message`" placeholder="Leave blank to use the standard reminder message." @input="update(index, { message: $event.target.value })" />
       </label>
       <label class="reminder-confirmation"><input type="checkbox" :checked="rule.askConfirmation !== false" @change="update(index, { askConfirmation: $event.target.checked })" /> Request an RSVP if not already confirmed</label>
-      <details class="reminder-preview"><summary>Preview reminder {{ index + 1 }}</summary><p>{{ preview(rule) }}</p></details>
+      <label class="reminder-confirmation" v-if="selectedChannels(rule).some(channel => ['email', 'sms'].includes(channel))">
+        <input type="checkbox" :checked="rule.includeJoinLink === true" @change="update(index, { includeJoinLink: $event.target.checked })" />
+        Include join link for virtual sessions
+      </label>
+      <details class="reminder-preview"><summary>Preview reminder {{ index + 1 }}</summary><p>{{ preview(rule) }}</p><p v-if="rule.includeJoinLink">Join: [Virtual session link]</p></details>
     </fieldset>
     <button type="button" class="btn btn-secondary btn-sm" :disabled="disabled || loading || !!error || !availableChannels.length || rules.length >= 12" @click="add">+ Add reminder</button>
     <p v-if="!loading && !error && !availableChannels.length" role="status">No additional notification channels are enabled for this agency.</p>

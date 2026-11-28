@@ -57,6 +57,7 @@ beforeEach(() => {
   pool.execute.mockImplementation(async (sql, args) => {
     if(sql.includes('SELECT blocked FROM auricwell_sms_phone_state')) return [[phoneState]];
     if(sql.startsWith('SELECT status,evidence_json,expires_at')) return [permissions.filter(p=>p.scope===args[0]&&p.phone===args[1]&&p.purpose===args[2])];
+    if (sql.includes('purpose IN (?,?)')) return [permissions.filter(p => p.scope === args[0] && p.phone === args[1] && args.slice(2).includes(p.purpose))];
     if(sql.includes('SELECT status FROM sms_recipient_permissions')) return [permissions.filter(p=>p.scope===args[0]&&p.phone===args[1]&&p.purpose===args[2])];
     if(sql.includes("SELECT status, expires_at FROM sms_recipient_permissions")) return [permissions.filter(p=>p.scope===args[0]&&p.phone===args[1]&&p.purpose==='care')];
     if (sql.includes('FROM twilio_numbers')) return [[sender]];
@@ -333,4 +334,27 @@ it.each(['STOP','START'])('keeps Notifyre-owned %s replies unchanged with an app
  const sendReply=vi.fn();await processSmsKeyword({from:message.to,to:message.from,body:keyword,messageId:'help-override-'+keyword,sendReply});
  expect(sendReply).not.toHaveBeenCalled();
  expect(permissions.some(p=>p.purpose==='care'||p.purpose==='reminders')).toBe(keyword==='START');
+});
+
+
+it('changes only the requested family appointment text category and preserves STOP and existing enrollment', async () => {
+  permissions.push({ scope: 'campaign:C123', phone: message.to, purpose: 'reminders', status: 'opted_in' });
+  const answer = vi.fn();
+  const cancelText = { ...message, body: 'Your appointment was canceled.', appointmentReplyIntent: 'cancel' };
+  const confirmText = { ...message, body: 'Your appointment is confirmed.', appointmentReplyIntent: 'confirm' };
+  const command = { from: message.to, to: message.from, sendReply: answer };
+  expect((await prepareSmsDelivery(confirmText)).body).toMatch(/Reply NOCONFIRM/);
+  expect((await prepareSmsDelivery(confirmText)).body).not.toMatch(/STOP|NOREMIND/);
+  expect(await processSmsKeyword({ ...command, body: 'noconfirm ', messageId: 'confirmation-opt-out' })).toBe(true);
+  expect(answer).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('appointment confirmation texts are off') }));
+  await expect(prepareSmsDelivery(confirmText)).rejects.toMatchObject({ code: 'sms_appointment_reply_opted_out' });
+  expect((await prepareSmsDelivery(cancelText)).body).toMatch(/Reply NOCANCEL/);
+  await expect(prepareSmsDelivery(message)).resolves.toMatchObject({ body: expect.stringContaining('NOREMIND') });
+  expect(await processSmsKeyword({ ...command, body: 'NOCANCEL', messageId: 'cancellation-opt-out' })).toBe(true);
+  await expect(prepareSmsDelivery(cancelText)).rejects.toMatchObject({ code: 'sms_appointment_reply_opted_out' });
+  expect(answer).toHaveBeenCalledTimes(2);
+  expect(await processSmsKeyword({ ...command, body: 'NOCANCEL', messageId: 'cancellation-opt-out' })).toBe(true);
+  expect(answer).toHaveBeenCalledTimes(2);
+  permissions.push({ scope: 'campaign:C123', phone: message.to, purpose: 'suppression', status: 'opted_out' });
+  await expect(prepareSmsDelivery(message)).rejects.toMatchObject({ code: 'sms_opted_out' });
 });
