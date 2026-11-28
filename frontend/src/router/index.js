@@ -416,6 +416,13 @@ const routes = [
   { path: '/:organizationSlug/email-compose', name: 'OrganizationEmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { requiresAuth: true, hideNav: true, organizationSlug: true } },
   { path: '/email-compose', name: 'EmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { requiresAuth: true, hideNav: true } },
   { path: '/quick-view/email-compose', name: 'QuickViewEmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { publicQuickView: true, hideNav: true } },
+  ...['itsco','nlu','tisi','rise','mh4kidz','kimi'].flatMap(slug=>[
+    {path:`/p/${slug}/enroll`,name:`CareEnroll-${slug}`,component:()=>import('../views/public/PublicCareEntryView.vue'),props:{agencySlug:slug,mode:'enroll'},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
+    {path:`/p/${slug}/make-a-referral`,name:`CareReferral-${slug}`,component:()=>import('../views/public/PublicCareEntryView.vue'),props:{agencySlug:slug,mode:'referral'},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
+    {path:`/p/${slug}/referral`,redirect:to=>({path:`/p/${slug}/make-a-referral`,query:to.query})}
+  ]),
+  {path:'/admin/website-referrals/:agencySlug/:id',name:'PublicCareReferralReview',component:()=>import('../views/admin/PublicCareReferralReviewView.vue'),meta:{requiresAuth:true,requiresRole:['admin','support','super_admin']}},
+  {path:'/:organizationSlug/admin/website-referrals/:agencySlug/:id',name:'ScopedPublicCareReferralReview',component:()=>import('../views/admin/PublicCareReferralReviewView.vue'),meta:{requiresAuth:true,requiresRole:['admin','support','super_admin'],organizationSlug:true}},
   ...['itsco','nlu','ptco','tisi','rise','mh4kidz','range','kimi'].map(slug=>({path:`/p/${slug}/referral-network`,name:`ReferralNetwork-${slug}`,component:()=>import('../views/public/PublicReferralNetworkView.vue'),props:{slug},meta:{requiresGuest:false,publicMarketingHub:true}})),
   {path:'/staff-text-assistant/:requestId',name:'StaffTextAssistant',component:()=>import('../views/StaffTextAssistantView.vue'),meta:{requiresAuth:true}},
   {path:'/community-standards',name:'CommunityStandards',component:()=>import('../views/public/CommunityStandardsView.vue'),meta:{requiresGuest:false}},

@@ -9,7 +9,7 @@
       <PublicWebsiteProviderLinks :directories="page?.providerDirectories || []" hub-slug="rise" /><PublicResourcesMenu resources-path="/p/rise/resources" /></nav>
       <a class="rise-button rise-button-outline rise-header-portal" :href="portalLoginUrl">Portal Login</a>
       <router-link class="rise-button rise-header-cta" to="/p/rise/join">Join us <RiseIcon name="arrow" /></router-link>
-    </header>
+    </header><PublicCareLinks agency-slug="rise"/>
 
     <main id="rise-main" tabindex="-1">
       <div v-if="loading" class="rise-state" role="status">Loading Rise Revive…</div>
@@ -108,6 +108,7 @@
 </template>
 
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import AuricWellPartnerBadge from '../../components/public/AuricWellPartnerBadge.vue';
 import PublicWebsiteContactForm from "../../components/public/PublicWebsiteContactForm.vue";
 import PublicResourcesMenu from "../../components/public/PublicResourcesMenu.vue";

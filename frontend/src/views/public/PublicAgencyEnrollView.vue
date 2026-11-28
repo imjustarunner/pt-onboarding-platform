@@ -1,5 +1,5 @@
 <template>
-  <div class="pea-root" :style="rootFontStyle">
+  <PublicCareEntryView v-if="isCareSite" :agency-slug="slug" mode="enroll"/><div v-else class="pea-root" :style="rootFontStyle">
     <header v-if="showPublicShell" class="pea-hero">
       <div class="pea-hero-inner">
         <p class="pea-eyebrow">Enrollment</p>
@@ -50,6 +50,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import PublicCareEntryView from './PublicCareEntryView.vue';
+import {PUBLIC_CARE_SLUGS} from '../../utils/publicCareEntry';
 import { useRoute, RouterLink } from 'vue-router';
 import api from '../../services/api';
 import { useBrandingStore } from '../../store/branding';
@@ -60,6 +62,7 @@ const brandingStore = useBrandingStore();
 const slug = computed(() =>
   String(route.params.agencySlug || route.params.organizationSlug || '').trim()
 );
+const isCareSite=computed(()=>PUBLIC_CARE_SLUGS.includes(slug.value));
 const isOpenPath = computed(() => Boolean(route.params.agencySlug));
 
 const showPublicShell = computed(() => true);
@@ -112,7 +115,7 @@ const rootFontStyle = computed(() => {
 let loadGeneration = 0;
 async function load() {
   const generation = ++loadGeneration;
-  if (!slug.value) return;
+  if (!slug.value || isCareSite.value) return;
   loading.value = true;
   error.value = '';
   try {
