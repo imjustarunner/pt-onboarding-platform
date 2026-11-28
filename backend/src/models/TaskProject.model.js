@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import User from './User.model.js';
 
 class TaskProject {
   static mapRow(r) {
@@ -45,10 +46,11 @@ class TaskProject {
   static async canView(projectId, userId, { canViewAll = false, agencyId = null } = {}) {
     const project = await this.findById(projectId);
     if (!project) return { ok: false, project: null };
-    if (canViewAll && agencyId && Number(project.agency_id) === Number(agencyId)) {
+    const managerInAgency = canViewAll && (await User.getAgencies(userId)).some(a => Number(a.id) === Number(project.agency_id));
+    if (managerInAgency && agencyId && Number(project.agency_id) === Number(agencyId)) {
       return { ok: true, project, role: 'admin' };
     }
-    if (canViewAll && !agencyId) {
+    if (managerInAgency && !agencyId) {
       return { ok: true, project, role: 'admin' };
     }
     const m = await this.findMembership(projectId, userId);
@@ -244,7 +246,7 @@ class TaskProject {
     const uid = parseInt(viewerUserId, 10);
     const privateClause = `(COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)`;
     const projectTaskScope = `(
-         (t.project_id = ? AND t.task_list_id IS NULL)
+         (t.project_id = ?)
          OR t.task_list_id IN (SELECT task_list_id FROM task_project_lists WHERE project_id = ?)
        )`;
 
@@ -318,7 +320,7 @@ class TaskProject {
        LEFT JOIN task_projects tp ON tp.id = t.project_id
        LEFT JOIN users assignee ON assignee.id = t.assigned_to_user_id
        WHERE (
-         (t.project_id = ? AND t.task_list_id IS NULL)
+         (t.project_id = ?)
          OR t.task_list_id IN (SELECT task_list_id FROM task_project_lists WHERE project_id = ?)
        )
          AND (COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)

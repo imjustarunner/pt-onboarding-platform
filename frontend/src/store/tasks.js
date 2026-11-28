@@ -87,7 +87,7 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       await api.put(`/tasks/${taskId}/complete`);
       await fetchTasks(lastFilters.value);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to complete task';
       throw err;
@@ -98,7 +98,7 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       await api.put(`/tasks/${taskId}/incomplete`);
       await fetchTasks(lastFilters.value);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to reopen task';
       throw err;
@@ -108,7 +108,7 @@ export const useTasksStore = defineStore('tasks', () => {
   const assignTask = async (taskData) => {
     try {
       await api.post('/tasks', taskData);
-      await fetchTaskCounts(lastFilters.value.agencyId || null);
+      await fetchTaskCounts(lastFilters.value.agencyId || null, [], { tenantId: lastFilters.value.tenantId });
     } catch (err) {
       error.value = err.response?.data?.error?.message || 'Failed to assign task';
       throw err;

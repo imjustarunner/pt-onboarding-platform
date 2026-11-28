@@ -30,7 +30,7 @@
                 Today’s Focus
                 <span v-if="visibleItems.length" class="todays-focus__count">{{ visibleItems.length }} item{{ visibleItems.length===1?'':'s' }}</span>
               </h3>
-              <p v-if="!collapsed" class="todays-focus__sub">Your personalized momentum for the day.</p>
+              <p v-if="!collapsed" class="todays-focus__sub">Your priorities, brought together in Outlign.</p>
             </button>
           </div>
           <button
@@ -46,6 +46,7 @@
           </button>
         </div>
         <div class="todays-focus__head-actions">
+          <router-link class="link-btn" :to="manageFocusPath">Add tasks to focus</router-link>
           <button
             type="button"
             class="todays-focus__icon-btn"
@@ -107,7 +108,7 @@
             />
           </div>
         </div>
-        <p v-else class="todays-focus__empty">All clear for now.</p>
+        <p v-else class="todays-focus__empty">Choose tasks in Outlign to build your focus.</p>
 
         <div v-if="moreCount > 0" class="todays-focus__more">
           <button type="button" class="link-btn" @click="onViewMomentum('more')">
@@ -152,6 +153,9 @@ import { computed, onMounted, onUnmounted, ref, toRef, watch } from 'vue';
 import { useAuthStore } from '../../store/auth';
 import { useMomentumDigestFocus } from '../../composables/useMomentumDigestFocus';
 import api from '../../services/api';
+import { useRoute } from 'vue-router';
+const route = useRoute();
+const manageFocusPath = computed(() => `${route.params.organizationSlug ? `/${route.params.organizationSlug}` : ''}/tasks?focus=1`);
 
 const COLLAPSED_KEY = 'overview_focus_collapsed';
 const DISMISSED_KEY = 'overview_focus_dismissed';
@@ -277,7 +281,7 @@ function onAct(item) {
 
 function onSnooze(item) {
   trackFocusClick('snooze', { label: item?.label, source: item?.source || null });
-  snooze(item.label);
+  snooze(item);
 }
 
 function onOpenItem(item) {

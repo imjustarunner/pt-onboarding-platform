@@ -1,0 +1,13 @@
+{
+  "syntheticDataOnly": true,
+  "checks": [
+    "Teammate and shared-list search, selection and live preview",
+    "Checkbox sizing and alignment",
+    "Dark app surface and text tokens",
+    "Dialog keyboard focus containment",
+    "390px mobile layout without horizontal overflow",
+    "Project create/save and close",
+    "In-person session start/join"
+  ],
+  "errors": []
+}
