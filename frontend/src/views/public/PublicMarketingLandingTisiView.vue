@@ -115,7 +115,7 @@
             {{ v.ctaButtonLabel }} <span aria-hidden="true">→</span>
           </component>
         </div>
-      </header>
+      </header><PublicCareLinks :agency-slug="hubSlug"/>
 
       <a class="tisi-skip" href="#main">Skip to content</a>
       <main id="main" tabindex="-1">
@@ -480,6 +480,7 @@
 </template>
 
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import AgencyContactLines from "../../components/public/AgencyContactLines.vue";
 import AuricWellPartnerBadge from '../../components/public/AuricWellPartnerBadge.vue';
 import PublicWebsiteContactForm from "../../components/public/PublicWebsiteContactForm.vue";

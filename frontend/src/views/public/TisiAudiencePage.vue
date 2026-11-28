@@ -10,7 +10,7 @@
       <PublicResourcesMenu resources-path="/p/tisi/resources" /></nav>
       <a class="button header-portal" :href="portalLoginUrl">Portal Login</a>
       <a class="button header-cta" :href="cta">{{ config.ctaButtonLabel }} <span aria-hidden="true">→</span></a>
-    </header>
+    </header><PublicCareLinks agency-slug="tisi"/>
     <main id="audience-main" tabindex="-1">
       <section class="hero" :style="photo(page.heroImageUrl, true)">
         <div class="wrap hero-content"><p class="eyebrow">{{ page.eyebrow }}</p><h1>{{ page.title }}</h1><p class="intro">{{ page.subtitle }}</p><div class="actions"><a class="button" :href="cta">Get Started <span aria-hidden="true">→</span></a><a class="button outline" href="#support">Explore Services</a></div></div>
@@ -32,6 +32,7 @@
   </div>
 </template>
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import AuricWellPartnerBadge from '../../components/public/AuricWellPartnerBadge.vue';
 import PublicResourcesMenu from "../../components/public/PublicResourcesMenu.vue";
 import { computed, ref, watch } from 'vue';

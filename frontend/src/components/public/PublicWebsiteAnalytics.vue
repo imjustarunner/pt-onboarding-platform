@@ -50,6 +50,7 @@
 </template>
 
 <script setup>
+import {referralPrivacyPath} from '../../utils/publicCareEntry';
 import {websiteEditor} from '../../composables/usePublicWebsiteEditor';
 import {computed,ref,shallowRef,watch,onMounted,onBeforeUnmount,nextTick} from 'vue';
 import {useRoute} from 'vue-router';
@@ -84,7 +85,7 @@ watch([search,sort,kind,report],()=>{rowPage.value=1;});
 let savedOverflow;
 watch(panel,open=>{if(props.reportOnly)return;if(open){savedOverflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';}else if(savedOverflow!==undefined){document.documentElement.style.overflow=savedOverflow;savedOverflow=undefined;}});
 let tracker,flushTimer,reportTimer,frame,resizeObserver,accessGeneration=0,reportGeneration=0,returnFocus,queue=[],visitorId,mounted=false;
-const guest=()=>!auth.user&&!route.query.marketingPreview&&window.parent===window;
+const guest=()=>!route.meta?.publicCareEntry&&!referralPrivacyPath(route.path)&&!auth.user&&!route.query.marketingPreview&&window.parent===window;
 function enqueue(site,event){if(!guest())return;queue.push({site,event,attempt:0});if(queue.length>200)queue.shift();}
 async function flush(keepalive=false){
  if(!guest()){queue=[];return;}

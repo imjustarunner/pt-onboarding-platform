@@ -3,6 +3,7 @@ import {mount,flushPromises} from '@vue/test-utils';
 import {reactive} from 'vue';
 import Analytics from '../PublicWebsiteAnalytics.vue';
 import api from '../../../services/api';
+import {createWebsiteTracker} from '../../../utils/publicWebsiteAnalytics';
 const state=vi.hoisted(()=>({auth:null,route:null}));
 vi.mock('vue-router',()=>({useRoute:()=>state.route}));
 vi.mock('../../../store/auth',()=>({useAuthStore:()=>state.auth}));
@@ -46,3 +47,5 @@ it('loads a reporting-only site inline on its protected admin route with total a
  await wrapper.findAll('table')[0].find('tbody button').trigger('click');await flushPromises();
  expect(wrapper.find('.wa-duration-summary').text()).toBe('1m 0s of visible active viewing time for this area');
 });
+
+it.each(['/p/itsco/make-a-referral','/p/itsco/enroll'])('does not collect visitor events on care entry page %s',async path=>{state.route.path=path;state.route.meta={publicCareEntry:true};mountIt();await flushPromises();expect(createWebsiteTracker.mock.calls.at(-1)[0].canTrack()).toBe(false);expect(api.get).not.toHaveBeenCalled();});

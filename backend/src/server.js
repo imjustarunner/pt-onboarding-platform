@@ -268,6 +268,7 @@ import schoolCareBridgeCommerceRoutes from './routes/schoolCareBridgeCommerce.ro
 import publicSchoolReferralRoutes from './routes/publicSchoolReferral.routes.js';
 import publicDistrictScheduleRoutes from './routes/publicDistrictSchedule.routes.js';
 import publicAgencySupportRoutes from './routes/publicAgencySupport.routes.js';
+import publicCareRoutes, {publicCareBodyParser} from './routes/publicCare.routes.js';
 import publicSharePreviewRoutes from './routes/publicSharePreview.routes.js';
 import skillBuildersProviderHubRoutes from './routes/skillBuildersProviderHub.routes.js';
 import publicSkillBuildersRoutes from './routes/publicSkillBuilders.routes.js';
@@ -459,6 +460,7 @@ app.use(['/api/communications/drafts', '/api/quick-view/drafts'], express.json({
 app.use('/api/noteworthy', express.json({ limit: '128kb' }));
 app.use('/api/plotline', express.json({ limit: '64kb' }));
 app.use('/api/codex-assistant/mail', express.json({ limit: '24kb' }));
+app.use('/api/public/care',publicCareBodyParser);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -890,6 +892,7 @@ app.use('/api/schoolcarebridge', schoolCareBridgeCommerceRoutes);
 app.use('/api/public/school-referral', publicSchoolReferralRoutes);
 app.use('/api/public/district-schedule', publicDistrictScheduleRoutes);
 app.use('/api/public/agency-support', publicAgencySupportRoutes);
+app.use('/api/public/care', publicCareRoutes);
 app.use('/api/public/share-preview', publicSharePreviewRoutes);
 app.use('/api/public/skill-builders', publicSkillBuildersRoutes);
 app.use('/api/public/program-event', publicProgramEventKioskRoutes);

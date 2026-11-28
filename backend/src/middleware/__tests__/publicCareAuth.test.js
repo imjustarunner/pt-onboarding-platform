@@ -1,0 +1,10 @@
+import {expect,it,vi} from 'vitest';
+vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
+vi.mock('../../config/config.js',()=>({default:{jwt:{secret:'synthetic'}}}));
+vi.mock('../../models/User.model.js',()=>({default:{}}));
+vi.mock('../../models/Agency.model.js',()=>({default:{}}));
+vi.mock('../nonclinicalWorkspace.middleware.js',()=>({assertNonclinicalWorkspaceBoundary:vi.fn()}));
+vi.mock('../rateLimiter.middleware.js',()=>({publicAgencySupportTicketLimiter:(_req,_res,next)=>next()}));
+vi.mock('../../services/publicCareReferral.service.js',()=>({getPublicCareConfig:vi.fn(),submitPublicCareReferral:vi.fn(),readPublicCareReferral:vi.fn()}));
+import router from '../../routes/publicCare.routes.js';
+it('requires a real session for private referral review despite the /api/public prefix',async()=>{const layer=router.stack.find(l=>l.route?.path==='/:agencySlug/referrals/:id').route.stack[0],next=vi.fn(),res={status:vi.fn().mockReturnThis(),json:vi.fn(),set:vi.fn()};await layer.handle({method:'GET',originalUrl:'/api/public/care/itsco/referrals/00000000-0000-4000-8000-000000000010',headers:{},cookies:{},body:{authenticated:true},get:()=>undefined},res,next);expect(res.status).toHaveBeenCalledWith(401);expect(next).not.toHaveBeenCalled();});

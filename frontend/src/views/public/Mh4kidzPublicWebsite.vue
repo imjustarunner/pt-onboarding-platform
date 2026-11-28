@@ -7,7 +7,7 @@
       <ul v-if="searchResults.length"><li v-for="result in searchResults" :key="result.href"><router-link :to="result.href" @click="searchOpen=false">{{result.title}} <span aria-hidden="true">→</span></router-link></li></ul>
       <p v-else role="status">No matches. Try a different word.</p>
     </section>
-  </header>
+  </header><PublicCareLinks agency-slug="mh4kidz"/>
   <main id="mh-main" tabindex="-1">
    <div v-if="loading" class="mh-state" role="status">Loading MH4Kidz…</div><div v-else-if="error" class="mh-state"><h1>Let’s try that again.</h1><p role="alert">{{error}}</p><button class="mh-button" @click="load">Retry</button></div><div v-else-if="!hero" class="mh-state"><h1>Page not found</h1><router-link class="mh-button" :to="path('')">Go home</router-link></div>
    <template v-else>
@@ -35,6 +35,7 @@
  </div>
 </template>
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import AuricWellPartnerBadge from '../../components/public/AuricWellPartnerBadge.vue';
 import Mh4kidzDonations from "../../components/public/Mh4kidzDonations.vue";
 import Mh4kidzVolunteerForm from "../../components/public/Mh4kidzVolunteerForm.vue";

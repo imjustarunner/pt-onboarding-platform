@@ -19,7 +19,7 @@
    </nav>
    <a class="nlu-button nlu-outline nlu-header-portal" :href="portalLoginUrl">Portal Login</a>
    <router-link class="nlu-button nlu-header-cta" to="/join/nlu">Join us →</router-link>
-  </header>
+  </header><PublicCareLinks agency-slug="nlu"/>
   <main id="nlu-main">
    <div v-if="loading" class="nlu-wrap nlu-status" role="status">Loading Next Level Up…</div>
    <div v-else-if="error" class="nlu-wrap nlu-status" role="alert"><p>{{error}}</p><button class="nlu-button" @click="load">Try again</button></div>
@@ -72,6 +72,7 @@
  </div>
 </template>
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import AgencyContactLines from "../../components/public/AgencyContactLines.vue";
 import AuricWellPartnerBadge from '../../components/public/AuricWellPartnerBadge.vue';
 import { computed,ref,watch,onMounted,onUnmounted } from 'vue';
