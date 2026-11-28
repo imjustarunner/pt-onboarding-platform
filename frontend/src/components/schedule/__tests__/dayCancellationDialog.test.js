@@ -62,6 +62,22 @@ afterEach(() => {
 });
 
 describe('day cancellation review', () => {
+  it('starts a mobile single-appointment review with exactly one agency and appointment', async () => {
+    const transport = {
+      get: vi.fn().mockResolvedValue({data:{agencies:authorizedAgencies}}),
+      post: vi.fn().mockResolvedValue({data:{...fixture(),scopeMode:'sessions',items:[fixture().items[0]]}})
+    };
+    wrapper = mount(Dialog, {props:{providerId:7,agencyId:2,appointmentId:41,date:'2026-10-22',transport,basePath:'/day-cancellation'}});
+    await flushPromises();
+    await button('Review appointment').trigger('click');
+    await flushPromises();
+    expect(transport.get.mock.calls.map(([url])=>url)).toEqual(['/day-cancellation/agencies']);
+    expect(transport.post).toHaveBeenCalledWith('/day-cancellation/preview', expect.objectContaining({
+      scopeMode:'sessions', appointmentIds:[41], agencyIds:[2], urgent:false
+    }), expect.any(Object));
+    expect(wrapper.text()).not.toContain('Add another date');
+    expect(m.post).not.toHaveBeenCalled();
+  });
   it('reviews only the adult client email, shows their actual name, and keeps edited subjects aligned with the outgoing version', async () => {
     const adult = { clientId: 8, clientName: 'Example Adult', mode: 'client', channels: ['email'],
       contacts: [{ key: 'client', role: 'client', name: 'Example Adult', email: 'adult@example.test' }],

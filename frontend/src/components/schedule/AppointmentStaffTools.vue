@@ -5,7 +5,7 @@ import api from '../../services/api';
 import {useRoute} from 'vue-router';
 import { CONVERSA_LOGO_URL } from '../../constants/conversa';
 const route=useRoute();
-const props = defineProps({ appointmentId: { type: Number, required: true } });
+const props = defineProps({ transport: Object, basePath: {type:String,default:'/appointments'}, appointmentId: { type: Number, required: true } });
 const emit=defineEmits(['details']);
 const data = ref(null); const draft = ref(''); const showOnSchedule = ref(false); const editing = ref(false); const loading = ref(false); const saving = ref(false); const error = ref(''); const saved = ref(''); const selectedClientId = ref(0); const messaging = ref(false); let request = 0;
 const selectedClient = computed(() => data.value?.clients?.find(c => Number(c.id) === Number(selectedClientId.value)));
@@ -25,8 +25,8 @@ async function openLearningWorkspace() {
 }
 async function load() {
   const current = ++request; loading.value = true; error.value = ''; saved.value = ''; data.value = null; editing.value = false; messaging.value = false;
-  try { const result = await api.get(`/appointments/${props.appointmentId}/staff-tools`, { skipGlobalLoading: true }); if (current === request) { data.value = result.data; emit('details',result.data);draft.value = result.data.alert?.text || ''; showOnSchedule.value = !!result.data.alert?.showOnSchedule; selectedClientId.value = result.data.clients?.[0]?.id || 0; } }
-  catch (e) { if (current === request && e.response?.status !== 403) error.value = e.response?.data?.error?.message || 'Could not load appointment tools.'; }
+  try { const result = await (props.transport || api).get(`${props.basePath}/${props.appointmentId}/staff-tools`, { skipGlobalLoading: true }); if (current === request) { data.value = result.data; emit('details',result.data);draft.value = result.data.alert?.text || ''; showOnSchedule.value = !!result.data.alert?.showOnSchedule; selectedClientId.value = result.data.clients?.[0]?.id || 0; } }
+  catch (e) { if (current === request && (props.transport || e.response?.status !== 403)) error.value = e.response?.data?.error?.message || 'Could not load appointment tools.'; }
   finally { if (current === request) loading.value = false; }
 }
 async function save() {
@@ -34,7 +34,7 @@ async function save() {
   saving.value = true; error.value = ''; saved.value = '';
   const appointmentId = props.appointmentId;
   try {
-    const result = await api.put(`/appointments/${appointmentId}/staff-alert`, { text: draft.value, revision: data.value.alert.revision, showOnSchedule: showOnSchedule.value }, { skipGlobalLoading: true });
+    const result = await (props.transport || api).put(`${props.basePath}/${appointmentId}/staff-alert`, { text: draft.value, revision: data.value.alert.revision, showOnSchedule: showOnSchedule.value }, { skipGlobalLoading: true });
     window.dispatchEvent(new CustomEvent('appointment-staff-alert-changed', { detail: { appointmentId, alert: result.data.alert } }));
     if (props.appointmentId !== appointmentId) return;
     data.value.alert = result.data.alert; showOnSchedule.value = !!result.data.alert?.showOnSchedule; editing.value = false; saved.value = result.data.alert.text ? 'Session pin saved.' : 'Session pin removed.';

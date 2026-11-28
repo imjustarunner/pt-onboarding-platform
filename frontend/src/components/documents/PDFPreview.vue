@@ -186,7 +186,7 @@ const loadPdf = async () => {
 
   try {
     // Use CORS-enabled XHR (backend already sets ACAO for localhost:5173)
-    const task = pdfjsLib.getDocument({ url: props.pdfUrl, withCredentials: true });
+    const task = pdfjsLib.getDocument({ url: props.pdfUrl, withCredentials: true, isEvalSupported: false });
     pdfDoc = await task.promise;
     totalPages.value = pdfDoc.numPages;
     loading.value = false;

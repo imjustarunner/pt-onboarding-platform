@@ -29,7 +29,7 @@ describe('office mirror reconciliation',()=>{
   expect(m.remove).toHaveBeenCalledExactlyOnceWith({calendarId:'work-mirror',eventId:'mirror-event',sendUpdates:'none'});
   expect(m.update).not.toHaveBeenCalled();expect(m.insert).not.toHaveBeenCalled();
   expect(m.execute.mock.calls.some(([sql])=>/^(UPDATE|DELETE FROM|INSERT INTO) office_events/.test(sql))).toBe(false);
-  expect(m.events.mock.calls[0][4]).toEqual({includeOfficeSyncMetadata:true});
+  expect(m.events.mock.calls[0][4]).toEqual({includeOfficeSyncMetadata:true,includeCanceled:true});
  });
  it('retains complete office copies when another reader needs them',async()=>{
   readers.push({email:'personal@gmail.com',managed_member:0,google_acl_id:'external-rule'});
@@ -54,7 +54,7 @@ describe('office mirror reconciliation',()=>{
  it('never suppresses office bookings in private ICS subscriptions',async()=>{
   const ics=await subscriptionFeed('x'.repeat(43));
   expect(ics).toContain('SUMMARY:Office booking');expect(m.get).not.toHaveBeenCalled();
-  expect(m.events.mock.calls[0][4]).toEqual({includeOfficeSyncMetadata:false});
+  expect(m.events.mock.calls[0][4]).toEqual({includeOfficeSyncMetadata:false,includeCanceled:true});
   expect(ics).not.toContain('room@example.com');expect(ics).not.toContain('native-reservation');
  });
 });

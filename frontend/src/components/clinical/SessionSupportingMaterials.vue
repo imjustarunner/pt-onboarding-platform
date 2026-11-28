@@ -5,7 +5,7 @@
       <p v-if="loading" role="status">Loading supporting materials…</p>
       <ul v-else-if="materials.length">
         <li v-for="material in materials" :key="material.id">
-          <button v-if="material.available" type="button" :disabled="busy" @click="download(material)">{{ material.title }}</button>
+          <button v-if="material.available" type="button" :disabled="busy" @click="openMaterial(material)">{{ material.title }}</button>
           <strong v-else>{{ material.title }}</strong>
           <small v-if="!material.available">Encrypted · {{ material.scanStatus === 'infected' ? 'blocked by security scan' : 'pending private security scan' }}. Opening and sharing are unavailable.</small>
           <small v-else-if="material.sharedWith?.length">In client Documents for: {{ material.sharedWith.map(person => person.name).join(', ') }}</small>
@@ -23,6 +23,12 @@
         </li>
       </ul>
       <p v-else-if="!loading">No supporting materials for this session yet.</p>
+      <section v-if="preview" class="material-preview" aria-label="Supporting material preview">
+        <div><strong>{{ preview.title }}</strong><button type="button" @click="closePreview">Close preview</button></div>
+        <img v-if="preview.mimeType.startsWith('image/')" :src="preview.url" :alt="preview.title" />
+        <PDFPreview v-else :key="preview.url" :pdf-url="preview.url" />
+        <a :href="preview.url" :download="preview.filename">Download file</a>
+      </section>
       <form @submit.prevent="upload">
         <h4>{{ sharingMaterial ? `Share ${sharingMaterial.title}` : 'Add session materials' }}</h4>
         <p v-if="sharingMaterial">Existing shares stay available. Choose additional people to give access to this file.</p>
@@ -52,15 +58,21 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 const props = defineProps({ flat: Boolean, clinicalSessionId: { type: [Number, String], required: true }, transport: { type: Object, default: null }, basePath: {type:String,default:'/clinical-data'} });
 // A public fixture can supply local transport; production retains the authenticated API.
+const PDFPreview = defineAsyncComponent(() => import('../documents/PDFPreview.vue'));
 const client = () => props.transport || import('../../services/api.js').then(module => module.default);
 const opened = ref(props.flat), loaded = ref(false), loading = ref(false), busy = ref(false), materials = ref([]);
 const title = ref(''), file = ref(null), inputKey = ref(0), includeInDocuments = ref(false);
 const recipients = ref([]), recipientsLoading = ref(false), recipientIds = ref([]), reviewed = ref(false);
 const error = ref(''), notice = ref('');
-const sharingMaterial = ref(null);
+const sharingMaterial = ref(null), preview = ref(null);
+function closePreview() {
+  if (preview.value) URL.revokeObjectURL(preview.value.url);
+  preview.value = null;
+}
+onBeforeUnmount(() => { generation++; closePreview(); });
 let generation = 0;
 onMounted(() => { if (props.flat) load(); });
 const base = () => `${props.basePath}/sessions/${Number(props.clinicalSessionId)}/materials`;
@@ -68,7 +80,7 @@ const guardians = computed(() => recipients.value.filter(person => person.kind =
 const allGuardiansSelected = computed(() => guardians.value.length > 0 && guardians.value.every(person => recipientIds.value.includes(person.id)));
 const message = (e, fallback) => e.response?.data?.error?.message || e.message || fallback;
 watch(() => props.clinicalSessionId, () => {
-  generation++; loaded.value = false; materials.value = []; recipients.value = []; recipientIds.value = [];
+  generation++; closePreview(); loaded.value = false; materials.value = []; recipients.value = []; recipientIds.value = [];
   title.value = ''; file.value = null; inputKey.value++; includeInDocuments.value = false; reviewed.value = false;
   error.value = ''; notice.value = ''; busy.value = false; loading.value = false; recipientsLoading.value = false; sharingMaterial.value = null;
   if (opened.value) load();
@@ -88,6 +100,7 @@ async function loadRecipients() {
   finally { if (token === generation) recipientsLoading.value = false; }
 }
 function beginSharing(material) {
+  error.value = ''; notice.value = '';
   sharingMaterial.value = material; recipientIds.value = []; reviewed.value = false;
   if (includeInDocuments.value) loadRecipients(); else includeInDocuments.value = true;
 }
@@ -98,9 +111,10 @@ function selectAllGuardians(selected) {
 async function onToggle(event) {
   opened.value = event.target.open;
   if (opened.value && !loaded.value) await load();
+  if (!opened.value) closePreview();
 }
 async function load() {
-  const token = generation; loading.value = true;
+  const token = generation; loading.value = true; error.value = '';
   try { const response = await (await client()).get(base()); if (token === generation) { materials.value = response.data || []; loaded.value = true; } }
   catch (e) { if (token === generation) error.value = message(e, 'Could not load supporting materials.'); }
   finally { if (token === generation) loading.value = false; }
@@ -122,8 +136,9 @@ async function upload() {
     else if (share) {
       const sharing = await (await client()).put(`${path}/${material.id}/sharing`, { recipientIds: selected, reviewed: true });
       if (token !== generation) return;
-      material.sharedWith = sharing.data.sharedWith;
-      material.sharingRecipients = sharing.data.sharedWith;
+      materials.value = materials.value.map(row => row.id === material.id
+        ? {...row, sharedWith: sharing.data.sharedWith, sharingRecipients: sharing.data.sharedWith}
+        : row);
       notice.value = 'Saved. The selected people can access this file in their portal’s Documents.';
     } else notice.value = 'Saved for this session’s care team.';
     title.value = ''; file.value = null; inputKey.value++; includeInDocuments.value = false; reviewed.value = false;
@@ -150,6 +165,7 @@ async function retryScan(material) {
     const response = await (await client()).post(`${base()}/${material.id}/scan`);
     if (token !== generation) return;
     Object.assign(material, response.data);
+    if (material.available) error.value = '';
     notice.value = material.available ? 'Security scan passed. You may now open or explicitly share this file.' : 'This file remains unavailable until its private security scan passes.';
   } catch (e) { if (token === generation) error.value = message(e, 'Could not complete the private security scan.'); }
   finally { if (token === generation) busy.value = false; }
@@ -167,16 +183,31 @@ async function removeAccess(material, person) {
   } catch (e) { if (token === generation) error.value = message(e, 'Could not remove portal access.'); }
   finally { if (token === generation) busy.value = false; }
 }
-async function download(material) {
-  const token = generation; error.value = '';
+async function openMaterial(material) {
+  if (busy.value || !material.available) return;
+  const token = generation;
+  closePreview();
+  error.value = '';
+  busy.value = true;
   try {
     const response = await (await client()).get(`${base()}/${material.id}/download`, { responseType: 'blob' });
-    if (token !== generation) return;
+    if (token !== generation || !opened.value) return;
+    const extension = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png' }[material.mimeType];
+    if (!extension) throw new Error('This file type cannot be previewed.');
     const url = URL.createObjectURL(new Blob([response.data], { type: material.mimeType }));
-    const extension = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png' }[material.mimeType] || '';
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = /\.(pdf|jpe?g|png)$/i.test(material.title) ? material.title : `${material.title}${extension}`;
-    document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (e) { if (token === generation) error.value = message(e, 'Could not open this material.'); }
+    const filename = /\.(pdf|jpe?g|png)$/i.test(material.title) ? material.title : `${material.title}${extension}`;
+    preview.value = {url, filename, title: material.title, mimeType: material.mimeType};
+  } catch (e) {
+    const response = e.response;
+    let detail;
+    if (response?.data instanceof Blob) {
+      try { detail = JSON.parse(await response.data.text())?.error?.message; } catch { /* Keep the safe fallback. */ }
+    }
+    if (token !== generation) return;
+    error.value = detail || (response?.status === 403
+      ? 'This file is unavailable. Check its private scan status or ask an authorized member of the care team.'
+      : message(e, 'Could not open this material.'));
+  } finally { if (token === generation) busy.value = false; }
 }
 </script>
 
@@ -191,4 +222,8 @@ summary{padding:14px;cursor:pointer;font-weight:700}.materials-body{padding:0 14
 .materials-body form input[type=file] {border-style:dashed;background:#f5f9fc}
 .materials-body button,.materials-body input::file-selector-button {justify-self:start;padding:.4rem .75rem;border:1px solid #c1d2e0;border-radius:.45rem;color:#164c73;background:#eff6fb;font-weight:600}
 .materials-body button:disabled {opacity:.6}
+.material-preview{display:grid;gap:.75rem;margin:1rem 0;padding:.75rem;border:1px solid #cad8e7;border-radius:8px}
+.material-preview>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.material-preview :deep(.pdf-preview){display:block;min-width:0}
+.material-preview img{width:100%;max-height:55vh;object-fit:contain}
 </style>

@@ -5,8 +5,8 @@ const COMMON_ACTIONS=[
  {id:'agency_meeting',label:'Schedule Meeting',description:'Choose participants and meeting settings in the full schedule.'},
  {id:'portal_intake',label:'Open Slot for Booking',description:'Publish open hours in the full schedule.'},
  {id:'office_request_only',label:'Request office',description:'Choose a room and request office time in the full schedule.'},
- {id:'personal_event',label:'Personal event',description:'Create a personal calendar event in the full schedule.'},
- {id:'schedule_hold',label:'Schedule block',description:'Block time or an all-day span in the full schedule.'}
+ {id:'personal_event',label:'Personal event',description:'Book private time on your schedule.',compact:true},
+ {id:'schedule_hold',label:'Schedule block',description:'Mark time unavailable.',compact:true}
 ];
 export const MOBILE_SCHEDULE_ACTIONS=new Set([...COMMON_ACTIONS.map(row=>row.id),'supervision','huddle']);
 export function mobileScheduleActions(user){

@@ -47,9 +47,10 @@ import MobileNoteSignatures from './MobileNoteSignatures.vue';
 import {clinicalTimestamp,clinicalClock,clinicalNarrativeDisplay} from './clinicalDisplay.js';
 
 const props=defineProps({apiBase:String,sessionToken:String,userId:[Number,String]});
-const emit=defineEmits(['signed','finished']);
+const emit=defineEmits(['signed','finished','open-main']);
 const route=useRoute(),router=useRouter(),context=ref(null),loading=ref(false),saving=ref(false),generating=ref(false),signing=ref(false),error=ref(''),notice=ref('');
 const api=computed(()=>mobileClinicalClient(props.apiBase,props.sessionToken));
+const treatmentPlanRequired=ref(false);
 const selection=computed(()=>Object.fromEntries(['workId','clinicalSessionId','officeEventId','clientId','draftId','noteId','recordingId'].filter(key=>route.query[key]).map(key=>[key,route.query[key]])));
 const agencyId=computed(()=>context.value?.agencyId),draftId=ref(null),mode=ref('manual'),defaultMode=ref('manual'),preferenceSaving=ref(false),preferenceError=ref('');
 const sessionPresentingProblemOverride=ref(null);
@@ -265,7 +266,7 @@ async function save(explicit=false){
 }
 async function load(){
   showReturnRequest.value=false;returnReason.value='';mobileCorrection.value={};mobileReviewAction.value='changes_needed';
-  const current=++generation;pendingAuthorSignature=null;savedRatingBatch=null;editingNoteSection.value='';clearTimeout(completionTimer);savedSignature.value=null;hydrating=true;loading.value=true;error.value='';notice.value='';context.value=null;sessionPresentingProblemOverride.value=null;receiptMatches.value=false;invalidate();clearTimeout(saveTimer);dirty.value=false;
+  const current=++generation;treatmentPlanRequired.value=false;pendingAuthorSignature=null;savedRatingBatch=null;editingNoteSection.value='';clearTimeout(completionTimer);savedSignature.value=null;hydrating=true;loading.value=true;error.value='';notice.value='';context.value=null;sessionPresentingProblemOverride.value=null;receiptMatches.value=false;invalidate();clearTimeout(saveTimer);dirty.value=false;
   try{const {data}=await api.value.get('/context',{params:selection.value});if(current!==generation)return;context.value=data;const saved=data.draft?.outputJson || data.note?.outputJson || {sections:{Narrative:''},meta:{}};output.value=typeof saved==='string'?JSON.parse(saved):saved;output.value.sections ||= {Narrative:''};output.value.meta ||= {};
     sessionPresentingProblemOverride.value=typeof output.value.meta.narrivaContext?.presentingProblemOverride==='string'?output.value.meta.narrivaContext.presentingProblemOverride:null;
     draftId.value=data.draft?.id || null;defaultMode.value=data.preferences?.defaultMode || 'manual';mode.value=output.value.meta.writerMode || output.value.meta.narrivaContext?.writerMode || (data.draft || data.note?(output.value.meta.manualSections?'manual':'narriva'):defaultMode.value);if(!data.draft && !data.note && mode.value==='manual' && data.preferences?.features?.manualAllowed===false)mode.value='narriva';
@@ -370,7 +371,7 @@ async function generate(){
   if(context.value?.preferences?.features?.writing===false){error.value='Narriva writing is not enabled for this workspace.';return;}
   const input=generationInput();
   if(!input.trim()){error.value='Add the session content before generating.';return;}
-  generating.value=true;error.value='';const current=generation;
+  generating.value=true;error.value='';treatmentPlanRequired.value=false;const current=generation;
   try{if(!await save(true))return;const requestRevision=revision;const {data}=await api.value.post('/generate',{...draftPayload(),durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:selectedComplexity.value,draftId:Number(draftId.value),backgroundReview:true,inputText:input,underlyingServiceCode:underlyingCode.value || undefined,aidId:output.value.meta?.aidId,toolId:mode.value==='smart_notes'?'clinical_cs_note_build':/^custom_\d+$/.test(String(output.value.meta?.aidId || ''))?output.value.meta?.toolId:undefined,treatmentPlanContext:context.value.treatmentPlan?.presentingProblem || '',objectiveRatingsContext:JSON.stringify(currentRatings())});if(current!==generation)return;if(requestRevision!==revision){dirty.value=true;await save();error.value='Your Session Narrative changed while generating. Your current text is preserved; generate again when ready.';return;}if(!data.outputJson?.sections)throw new Error('Generation was not completed');const preserved=metadata();
     if(aidKind(encounterAid.value)==='intake'){
       const diagnoses=intakeDiagnoses(data.outputJson.sections).filter(diagnosisAllowed);
@@ -381,7 +382,11 @@ async function generate(){
         });
       }
     }
-    output.value={...data.outputJson,meta:{...preserved,...(data.outputJson.meta || {}),writerMode:mode.value,narrivaContext:preserved.narrivaContext,structuredChart:preserved.structuredChart}};draftId.value=data.draftId || draftId.value;await nextTick();markDirty();await refreshGeneration();if(await save(true)){invalidate();await nextTick();notePanel.value?.scrollIntoView?.({block:'start'});if(mode.value==='narriva' && context.value?.preferences?.features?.compliance!==false)void runReview({draftId:Number(draftId.value),phase:'output',backgroundQuality:true});}}catch(e){if(current===generation)error.value=e.response?.data?.error?.message || 'Narriva could not generate the note. Your source text is preserved.';}finally{if(current===generation)generating.value=false;}
+    output.value={...data.outputJson,meta:{...preserved,...(data.outputJson.meta || {}),writerMode:mode.value,narrivaContext:preserved.narrivaContext,structuredChart:preserved.structuredChart}};draftId.value=data.draftId || draftId.value;await nextTick();markDirty();await refreshGeneration();if(await save(true)){invalidate();await nextTick();notePanel.value?.scrollIntoView?.({block:'start'});if(mode.value==='narriva' && context.value?.preferences?.features?.compliance!==false)void runReview({draftId:Number(draftId.value),phase:'output',backgroundQuality:true});}}catch(e){if(current===generation){
+    const issue=e.response?.data?.error;
+    error.value=issue?.message || 'Narriva could not generate the note. Your source text is preserved.';
+    treatmentPlanRequired.value=issue?.code==='treatment_plan_required' || /^A completed treatment plan is not on file/.test(error.value);
+  }}finally{if(current===generation)generating.value=false;}
 }
 async function sign(){
   if(assessmentPending.value)return;
@@ -526,7 +531,18 @@ function pageHidden(){stashRecovery();void save();}
 function beforeUnload(event){if(dirty.value){stashRecovery();event.preventDefault();event.returnValue='';}}
 async function refreshServiceStatus(){const sessionId=context.value?.session?.id,current=generation;if(!sessionId)return;try{const {data}=await api.value.get(`/sessions/${sessionId}/service`);if(current!==generation)return;pendingConfirmation.value=data.pendingConfirmation || data.session?.pendingConfirmation || null;servicePendingOther.value=!!(data.pendingServiceChange || data.session?.pendingServiceChange) && !pendingConfirmation.value;serviceVerificationError.value='';if(pendingConfirmation.value){encounter.serviceCode=pendingConfirmation.value.serviceCode;serviceReason.value=pendingConfirmation.value.justification;invalidate();}if(data.serviceCode || data.session?.serviceCode)context.value={...context.value,session:{...context.value.session,...data.session,serviceCode:data.serviceCode || data.session.serviceCode}};}catch(e){if(current===generation)serviceVerificationError.value=e.response?.data?.error?.message || 'The actual encounter service could not be verified. Retry before saving or generating.';}}
 async function confirmService(){if(serviceSaving.value || servicePendingOther.value || serviceReason.value.trim().length<5 || !serviceChanged.value)return;serviceSaving.value=true;error.value='';try{let sessionId=context.value.session?.id;if(!sessionId){const linked=await api.value.post('/sessions/bootstrap',{agencyId:agencyId.value,clientId:context.value.client.id,officeEventId:context.value.session?.officeEventId});sessionId=linked.data.session?.id || linked.data.clinicalSessionId;if(!sessionId)throw new Error('The real encounter could not be linked.');}const {data}=await api.value.post(`/sessions/${sessionId}/service`,{serviceCode:pendingConfirmation.value?.serviceCode || encounter.serviceCode,previousServiceCode:pendingConfirmation.value?.expectedOldServiceCode || context.value.session?.serviceCode || '',confirmed:true,justification:pendingConfirmation.value?.justification || serviceReason.value.trim(),durationMinutes:Number(encounter.durationMinutes),modality:encounter.modality});context.value={...context.value,session:{...context.value.session,...data.session,id:sessionId,serviceCode:data.serviceCode || data.session?.serviceCode || encounter.serviceCode}};encounter.serviceCode=data.serviceCode || data.session?.serviceCode || encounter.serviceCode;pendingConfirmation.value=null;servicePendingOther.value=false;serviceReason.value='';markDirty();notice.value='Service change confirmed. Review or regenerate the note for the selected service.';}catch(e){error.value=e.response?.data?.error?.message || 'The encounter service was not changed. Review its eligibility and try again.';}finally{serviceSaving.value=false;}}
-async function back(){if(dirty.value && !await save())return;await router.replace({path:'/mobile/workspace',query:{view:'mywork'}});}
+async function back() {
+  if (saving.value || signing.value || generating.value) return;
+  if (dirty.value && (!await save(true) || dirty.value)) return;
+  const appointmentId = Number(route.query.appointmentId);
+  const query = appointmentId ? {...selection.value,view:'session',appointmentId:String(appointmentId)} : {view:'mywork'};
+  if (appointmentId) delete query.recordingId;
+  await router.replace({path:'/mobile/workspace',query});
+}
+async function openTreatmentPlan() {
+  if (dirty.value && (!await save(true) || dirty.value)) return;
+  emit('open-main',{kind:'client',clientId:Number(context.value.client.id),agencyId:Number(agencyId.value)});
+}
 async function openProfile(){if(dirty.value && !await save())return;router.push({path:'/mobile/workspace',query:{view:'client',clientId:String(context.value.client.id)}});}
 function useRecording(append=false){narrative.value=append && narrative.value.trim()?`${narrative.value}\n\n${recordingText.value}`:recordingText.value;markDirty();}
 function toggleIntervention(value){const list=smart.value.interventionsSelected;smart.value.interventionsSelected=list.includes(value)?list.filter(item=>item!==value):[...list,value];}
@@ -553,7 +569,7 @@ onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(sav
 </script>
 
 <template>
-  <section class="mobile-note-workspace" data-note-workspace><button type="button" class="mn-back" @click="back">← Back</button><header><div><p>Note Workspace</p><h1>{{ readOnly ? 'Finalized note' : 'Document this session' }}</h1></div><img :src="NARRIVA_BRAND.logo" alt="Narriva by AuricWell" /></header><p v-if="loading" role="status">Loading your session and note…</p><p v-if="error" class="mn-error" role="alert">{{ error }}</p><p v-if="recoveryWarning" class="mn-alert" role="alert">{{ recoveryWarning }}</p><p v-if="notice" class="mn-notice" role="status">{{ saving?'Saving…':notice }}</p>
+  <section class="mobile-note-workspace" data-note-workspace><div class="mn-return"><button type="button" class="mn-back" :disabled="saving || signing || generating" @click="back">{{context && !readOnly ? 'Save and close' : '← Back'}}</button><small v-if="saving" role="status">Saving draft…</small><small v-else-if="draftId && !dirty" role="status">Draft saved</small></div><header><div><p>Note Workspace</p><h1>{{ readOnly ? 'Finalized note' : 'Document this session' }}</h1></div><img :src="NARRIVA_BRAND.logo" alt="Narriva by AuricWell" /></header><p v-if="loading" role="status">Loading your session and note…</p><p v-if="error" class="mn-error" role="alert">{{ error }}</p><button v-if="treatmentPlanRequired && context?.client?.id" type="button" @click="openTreatmentPlan">Open client chart for treatment plan</button><p v-if="recoveryWarning" class="mn-alert" role="alert">{{ recoveryWarning }}</p><p v-if="notice" class="mn-notice" role="status">{{ saving?'Saving…':notice }}</p>
     <template v-if="context && !loading"><button type="button" class="mn-client" @click="openProfile"><strong>{{ context.client?.maskedName || 'Client' }}</strong><span>{{ context.client?.age != null ? `Age ${context.client.age}` : 'Age unavailable' }}</span><span>Contact &amp; profile ›</span></button><p v-for="(alert,index) in context.alerts" :key="alert.id || index" class="mn-alert">{{ alert.message || alert }}</p>
       <section v-if="recoveryCopy && !readOnly" class="mn-card mn-recovery" role="status"><h2>Unsaved text is available</h2><p>Text from this same account and encounter was kept in this app’s memory when it locked. Nothing has replaced the current server draft.</p><p v-if="recoveryCopy.serverChanged">The server draft has also changed. Review the recovered copy before saving.</p><button type="button" @click="restoreRecovery">Restore unsaved draft</button><button type="button" @click="discardRecovery">Discard recovery copy</button></section>
       <NarrivaModeChooser compact v-if="!readOnly && !finalizedNarriva" v-model="mode" :default-mode="defaultMode" :allow-manual="context.preferences?.features?.manualAllowed !== false" :allow-narriva="context.preferences?.features?.writing !== false" :allow-smart="context.preferences?.features?.writing !== false" :saving="preferenceSaving" :error="preferenceError" @save-default="setDefault" />
@@ -690,4 +706,5 @@ onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(sav
 .mn-learning-icon{width:1.65em;height:1.65em;object-fit:contain;vertical-align:middle}
 .mn-paper{background:#fff;color:#1c2934;border:1px solid #d3dbe2;border-radius:2px}
 .mn-paper .mn-signed-section h3{font-size:.9rem;margin:4px 0}
+.mn-return{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem}
 </style>

@@ -72,10 +72,11 @@ export function qaClinicalRouteAllowed(method,path,body={}) {
 // clients and canonical appointment binding before invoking normal source rules.
 export function qaScheduleRouteAllowed(method,path) {
  if(method==='GET'&&['/schedule/actions','/schedule/options'].includes(path))return true;
- if(method==='POST'&&path==='/schedule/appointments')return true;
- const match=path.match(/^\/schedule\/appointments\/([1-9][0-9]*)(\/cancel)?$/);
+ if(method==='POST'&&['/schedule/appointments','/schedule/personal-blocks'].includes(path))return true;
+ const match=path.match(/^\/schedule\/appointments\/([1-9][0-9]*)(?:\/(cancel|staff-tools|staff-alert|notifications))?$/);
  if(!match||!Number.isSafeInteger(Number(match[1])))return false;
- return match[2]?method==='POST':['GET','PATCH'].includes(method);
+ if (match[2]) return method === {cancel:'POST','staff-tools':'GET','staff-alert':'PUT',notifications:'GET'}[match[2]];
+ return ['GET','PATCH'].includes(method);
 }
 
 /** Unknown surfaces stay closed until their tenant and direct-ID checks are reviewed. */
