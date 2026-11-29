@@ -199,3 +199,23 @@ it('keeps arbitrary service codes out of another agency’s Hub',async()=>{
 
 it('keeps a participant choice separate from the invitation owner and requires it before admission',async()=>{const family=await room.bookedTutoringAccess(parent,359);await room.joinBookedTutoringRoom(family,{participantKind:'student'});expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('participant_kind'),[600,1759,2547,'user-1759','student']);session.booked_media_id='exact-room';visits=[{id:9,user_id:1759,status:'waiting',participant_kind:'unspecified'}];const host=await room.bookedTutoringAccess(tutor,359);await expect(room.admitBookedTutoringParticipant(host,9)).rejects.toHaveProperty('status',409);expect(media.clinicalVideoToken).not.toHaveBeenCalled();});
 it('shows a participant label without claiming the invitation owner is the learner',()=>{expect(room.tutoringParticipantLabel('student','Parker','Rene')).toBe('Parker · Student (self-reported)');expect(room.tutoringParticipantLabel('guardian','Parker','Rene')).toBe('Rene · Guardian (self-reported)');expect(room.tutoringParticipantLabel('unspecified','Parker','Rene')).toContain('Participant not identified');});
+
+
+it('allows optional unrated activity while retaining its snapshot and the publication validation boundary',async()=>{
+ const lesson=await import('../tutoringBoardLesson.service.js');
+ const publication=await import('../tutoringNotePublication.service.js');
+ const items=[{id:31,title:'Shared whiteboard',rating:null},{id:32,title:'Sand timer',rating:null}];
+ const activity=vi.spyOn(lesson,'lessonActivity').mockResolvedValue({items,strokes:7});
+ const publish=vi.spyOn(publication,'publishTutoringNote').mockResolvedValue({id:1,newPublication:false});
+ try {
+  TutoringSessionNote.create.mockImplementation(async body=>({id:22,metadata_json:body.metadata}));
+  const ctx=await room.bookedTutoringAccess(tutor,359);
+  const input={familySummary:true,signAndShare:true,workedOn:'Fraction models',howItWent:'Explained equal parts',homePractice:'Try another example',goalIds:[]};
+  const result=await room.bookedTutoringNote(ctx,input);
+  expect(result.note.status).toBe('signed');
+  expect(TutoringSessionNote.create).toHaveBeenCalledWith(expect.objectContaining({metadata:expect.objectContaining({lessonActivity:{activityIds:[31,32],strokes:7,snapshot:'encrypted:'+JSON.stringify(items)}})}),1496,db);
+  expect(publish).toHaveBeenCalledWith(ctx,session,expect.objectContaining({id:22}),input,db,items);
+  publish.mockRejectedValue(Object.assign(new Error('End the attended session before signing'),{status:409}));
+  await expect(room.bookedTutoringNote(ctx,input)).rejects.toMatchObject({status:409});
+ } finally {activity.mockRestore();publish.mockRestore();}
+});

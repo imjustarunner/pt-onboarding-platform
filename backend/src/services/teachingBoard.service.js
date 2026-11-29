@@ -189,6 +189,13 @@ export async function authorizeBoard(db, ctx, type, p) {
       if (!ctx.teachingTools || ctx.kind !== 'tutoring') throw fail(403, 'Teaching tools require an NLU Session Hub.');
       if (p.format !== 'example') throw fail(400, 'Use a teaching tool activity.');
       teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode, p.teachingTool?.template);
+      if (p.duplicateOf !== undefined) {
+        const source = id(p.duplicateOf) && await latest(db, ctx, "id=? AND artifact_type='board_prompt'", [p.duplicateOf]);
+        const sourcePayload = source && unpack(source);
+        if (!sourcePayload?.teachingTool || sourcePayload.shareId !== p.shareId) throw fail(404, 'Choose a tool on this board.');
+        const stateRow = await latest(db, ctx, "board_target_id=? AND artifact_type='board_tool_action'", [p.duplicateOf]);
+        teachingTool = { ...(stateRow ? unpack(stateRow).state : sourcePayload.teachingTool), revision: 0, mode:'demonstrate', submitted:false };
+      }
     }
     const model = practiceModel(p.model);
     return {
@@ -214,6 +221,11 @@ export async function authorizeBoard(db, ctx, type, p) {
   if (Number(clear?.id || 0) >= p.targetId) {const items=await pageItems(db,ctx,p.shareId);if(!items.get(p.targetId)?.visible)throw fail(409, 'This item was cleared. Restore the page first.');}
   const target = { ...base, targetId: p.targetId };
   if (type === 'board_visibility') {
+    if(p.expectedObjectEventId !== undefined){
+      requireHost(ctx);
+      const changed=await latest(db,ctx,'board_target_id=?',[p.targetId]);
+      if(p.expectedObjectEventId !== Number(changed?.id || item.id))throw fail(409,'Someone changed this object. Review their work before undoing.');
+    }
     if (!host && (item.actor !== ctx.actor || item.artifact_type !== 'drawing'))
       throw fail(403, 'You can erase only your own ink.');
     const previous = await latest(db, ctx, "board_target_id=? AND artifact_type='board_visibility'", [
@@ -233,14 +245,30 @@ export async function authorizeBoard(db, ctx, type, p) {
     p.targetId
   ]);
   if (last && !unpack(last).visible) throw fail(409, 'This question is hidden.');
+  const placement = await latest(db, ctx, "board_target_id=? AND artifact_type='board_move'", [p.targetId]);
+  if (!host && placement && unpack(placement).locked) throw fail(403, 'Your tutor has locked this object.');
   if (type === 'board_tool_action') {
     if (!ctx.teachingTools || ctx.kind !== 'tutoring' || !original.teachingTool) throw fail(403, 'This teaching tool is unavailable.');
     const prior = await latest(db, ctx, "board_target_id=? AND artifact_type='board_tool_action'", [p.targetId]);
     const state = prior ? unpack(prior).state : original.teachingTool;
+    if (p.action === 'restoreTool') {
+      requireHost(ctx);
+      if (p.revision !== state.revision || p.expectedEventId !== Number(prior?.id || item.id)) throw fail(409, 'Someone changed this object. Review their work before undoing.');
+      const saved = p.restoreEventId === null ? null : id(p.restoreEventId) && await latest(db, ctx, "id=? AND board_target_id=? AND artifact_type='board_tool_action'", [p.restoreEventId,p.targetId]);
+      if (p.restoreEventId !== null && !saved) throw fail(404, 'The saved object state is unavailable.');
+      return {...target,action:p.action,state:{...(saved?unpack(saved).state:original.teachingTool),revision:state.revision+1}};
+    }
     const next = applyToolAction(state, p, {host});
     return { ...target, action: p.action, state: next };
   }
-  if (type === 'board_move') return { ...target, ...bounds(p) };
+  if (type === 'board_move') {
+    if (p.expectedMoveId !== undefined && p.expectedMoveId !== Number(placement?.id || item.id)) throw fail(409,'Someone moved this object. Review the current position before undoing.');
+    const properties = {...(placement?unpack(placement):{})};
+    if(p.layer!==undefined){if(!Number.isSafeInteger(p.layer)||Math.abs(p.layer)>1000000000)throw fail(400,'Invalid object layer.');properties.layer=p.layer;}
+    if(p.locked!==undefined){if(typeof p.locked!=='boolean')throw fail(400,'Choose an object lock.');properties.locked=p.locked;}
+    if(p.groupId!==undefined){if(p.groupId!==null && (typeof p.groupId!=='string'||! /^[a-f0-9-]{36}$/i.test(p.groupId)))throw fail(400,'Invalid group.');properties.groupId=p.groupId;}
+    return { ...target, ...bounds(p), ...Object.fromEntries(['layer','locked','groupId'].filter(k=>properties[k]!==undefined).map(k=>[k,properties[k]])) };
+  }
   if (type === 'drawing') return p;
   if (type === 'board_answer') {
     if (host || !['text', 'choice'].includes(original.format))

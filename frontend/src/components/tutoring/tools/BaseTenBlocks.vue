@@ -1,6 +1,6 @@
 <template>
   <div class="blocks">
-    <div class="tool-controls" aria-label="Block tray">
+    <ToolControls tray><div class="tool-controls" aria-label="Block tray">
       <button
         v-for="(value, i) in blockValues"
         :key="value"
@@ -11,7 +11,7 @@
       >
         {{ names[i] }}
       </button>
-    </div>
+    </div></ToolControls>
     <svg
       ref="mat"
       viewBox="0 0 600 250"
@@ -67,9 +67,9 @@
         />
       </g>
     </svg>
-    <div class="tool-controls">
+    <ToolControls><div class="tool-controls">
       <output>Total {{ s.blocks.reduce((sum, b) => sum + b.value, 0) }}</output
-      ><button :disabled="!enabled || selected.length !== 10" @click="trade">Trade ten</button
+      ><button :disabled="!enabled || tradeIds.length !== 10" @click="trade">Trade ten</button
       ><button :disabled="!enabled || selected.length !== 1" @click="split">Break apart</button
       ><button
         v-if="host"
@@ -78,11 +78,12 @@
       >
         Remove selected
       </button>
-    </div>
+    </div></ToolControls>
   </div>
 </template>
 <script setup>
-import { ref, watch } from 'vue';
+import ToolControls from './ToolControls.vue';
+import { ref, watch, computed } from 'vue';
 import { blockValues } from '../../../config/teachingTools/manipulatives.js';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
 const names = ['Unit', 'Rod', 'Flat', 'Thousand cube'],
@@ -147,8 +148,16 @@ function nudge(e, b) {
     props.send('moveBlock', { id: b.id, x: clamp(b.x + delta[0]), y: clamp(b.y + delta[1]) });
   }
 }
+const tradeIds = computed(() => {
+  if (selected.value.length) {
+    const blocks=props.s.blocks.filter(b=>selected.value.includes(b.id));
+    return blocks.length===10 && blocks.every(b=>b.value===blocks[0].value && b.value<1000) ? blocks.map(b=>b.id) : [];
+  }
+  for(const value of [1,10,100]) { const matches=props.s.blocks.filter(b=>b.value===value);if(matches.length>=10)return matches.slice(0,10).map(b=>b.id); }
+  return [];
+});
 function trade() {
-  props.send('tradeBlocks', { ids: [...selected.value] });
+  props.send('tradeBlocks', { ids: [...tradeIds.value] });
 }
 function split() {
   props.send('splitBlock', { id: selected.value[0] });

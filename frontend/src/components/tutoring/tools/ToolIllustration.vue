@@ -88,6 +88,12 @@
         {{ t }}
       </text>
     </g>
+    <g v-else-if="id === ids.blocks" stroke="#357693" stroke-width=".7">
+      <rect x="55" y="10" width="42" height="42" rx="2" fill="#9dd7ee"/>
+      <path v-for="n in 9" :key="n" :d="'M'+(55+n*4.2)+' 10v42 M55 '+(10+n*4.2)+'h42'"/>
+      <g v-for="n in 3" :key="n"><rect :x="107+n*9" y="10" width="6" height="42" fill="#58b8b1"/><path v-for="j in 9" :key="j" :d="'M'+(107+n*9)+' '+(10+j*4.2)+'h6'"/></g>
+      <rect v-for="n in 4" :key="n" :x="153+((n-1)%2)*10" :y="34+Math.floor((n-1)/2)*10" width="7" height="7" fill="#f2c55d"/>
+    </g>
     <g v-else>
       <path d="M60 51H160" stroke="#79a4ad" />
       <rect

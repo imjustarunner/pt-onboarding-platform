@@ -37,7 +37,7 @@
     <div>
       <output v-if="s.digital !== false" role="timer" :aria-label="display + ' remaining'">{{ display }}</output>
       <p role="status">{{ remaining === 0 ? 'Time is up' : running ? 'Running' : 'Paused' }}</p>
-      <div v-if="host" class="tool-controls">
+      <ToolControls><div v-if="host" class="tool-controls">
         <button :disabled="!remaining" @click="send(running ? 'pause' : 'start', {})">
           {{ running ? 'Pause' : 'Start' }}
         </button>
@@ -50,11 +50,12 @@
           <input type="color" :value="s.tint" @change="send('sandColor', { color: $event.target.value })"
         /></label>
         <label><input type="checkbox" :checked="s.digital !== false" @change="send('digitalCountdown', {visible:$event.target.checked})">Show countdown</label></details>
-      </div>
+      </div></ToolControls>
     </div>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { computed, ref, watch, onUnmounted } from 'vue';
 import { timerRemaining } from '../../../config/teachingTools/instances.js';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });

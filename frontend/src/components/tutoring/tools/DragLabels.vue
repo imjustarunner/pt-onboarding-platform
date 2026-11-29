@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="tool-controls">
+    <ToolControls tray><div class="tool-controls">
       <button
         v-for="l in s.labels"
         :key="l.id"
@@ -13,7 +13,7 @@
       >
         {{ l.text }}
       </button>
-    </div>
+    </div></ToolControls>
     <div class="diagram" ref="surface">
       <svg v-if="s.template==='geometry'" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Triangle diagram"><path d="M50 19L76 77H24Z" fill="#c3e8df" stroke="#218277" vector-effect="non-scaling-stroke" stroke-width="3"/></svg>
       <button
@@ -32,7 +32,7 @@
       </button>
     </div>
     <p v-if="enabled">Drag a label onto the diagram, or tap the label and its target.</p>
-    <div v-if="host" class="tool-controls">
+    <ToolControls><div v-if="host" class="tool-controls">
       <label>Name<input v-model.trim="name" maxlength="60" /></label
       ><button :disabled="!name" @click="add('newLabel')">Add label</button
       ><button :disabled="!name" @click="add('newTarget')">Add target</button>
@@ -47,10 +47,11 @@
         ><label>Down %<input type="number" v-model.number="y" min="5" max="95" /></label>
         <button @click="send('positionTarget', { target, x, y })">Place target</button></template
       >
-    </div>
+    </div></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { ref } from 'vue';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
 const surface = ref(null),

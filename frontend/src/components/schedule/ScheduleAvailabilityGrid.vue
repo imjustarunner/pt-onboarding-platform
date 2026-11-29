@@ -1976,7 +1976,7 @@
             </div>
             <AppointmentOfficeReservation v-if="Number(editorAppointmentId || 0) > 0 && !editorOfficeEventId && !editorIsMeeting && !editorIsSupervision && (!editorIsLearning || editorInfoModalityLabel === 'In-person')" :appointment-id="Number(editorAppointmentId)" />
             <ProviderCopayAttendance v-if="editorIsClinical && !editorIsLearning && Number(editorAppointmentId) > 0" :agency-id="editorAgencyId" :appointment-id="editorAppointmentId" />
-            <AppointmentStaffTools v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" @details="editorLearningDetails=$event" />
+            <AppointmentStaffTools v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" :actions-target="appointmentFooterActions" @details="editorLearningDetails=$event" />
             <MeetingDialInPanel v-if="editorIsMeeting && Number(scheduleEventEditId || 0) && editorWorkspaceTab === 'info'" meeting-type="team-meeting" :meeting-id="Number(scheduleEventEditId)" />
             <MeetingDialInPanel v-if="editorIsSupervision && Number(selectedSupvSessionId || 0) && editorWorkspaceTab === 'info'" meeting-type="supervision" :meeting-id="Number(selectedSupvSessionId)" />
             <MeetingParticipantsDetails v-if="editorIsMeeting && Number(scheduleEventEditId || 0)" :event-id="scheduleEventEditId" />
@@ -2002,7 +2002,7 @@
 
         <section v-if="editorWorkspaceTab==='learning' && editorIsLearning" class="appt-workspace-panel nlu-workspace" aria-label="Tutoring learning workspace">
           <h2>Learning session</h2><p>Appointment #{{editorAppointmentId}} · Prepare this visit without starting attendance or creating a payment.</p>
-          <AppointmentStaffTools v-if="editorAppointmentId" :appointment-id="Number(editorAppointmentId)" />
+          <AppointmentStaffTools v-if="editorAppointmentId" :appointment-id="Number(editorAppointmentId)" :actions-target="appointmentFooterActions" @details="editorLearningDetails=$event" />
           <router-link v-if="editorInfoClientId" class="nlu-button nlu-button--secondary" :to="scheduleOrgTo(`/students/${editorInfoClientId}`)">Open student learning record</router-link>
         </section>
         <p v-if="editorSchoolOverlapNames.length" role="alert" class="nr-warn">These virtual hours overlap your assignment at {{editorSchoolOverlapNames.join(', ')}}. You can save them; assigned school hours remain reserved, and existing sessions stay protected. Request an hours change if you intend to see other clients then.</p>
@@ -2204,8 +2204,9 @@
           @scroll-to-group-clients="onScrollToGroupClients"
           @open-room-photos="openOfficeRoomPhotoGallery"
         >
-          <template v-if="editorIsSupervision" #before-recurrence>
-            <SupervisionBody
+          <template v-if="editorIsSupervision || editorEndsNextDay" #before-recurrence>
+            <p v-if="editorEndsNextDay" class="next-day-end" role="status">Ends the next day at {{ editorEndTime }} ({{ scheduleMeetingTimeZone() }}).</p>
+            <SupervisionBody v-if="editorIsSupervision"
               section="controls"
               v-model:is-virtual="editorSupervisionIsVirtual"
               v-model:waiting-room-enabled="editorSupervisionWaitingRoomEnabled"
@@ -2979,6 +2980,7 @@
                       title="End"
                       @change="onModalEndTimeInput($event.target.value)"
                     />
+                    <small v-if="allowsOvernightSession && Number(modalEndHour)>=24" class="next-day-end">Ends the next day</small>
                     <div class="nr-time-nudge" aria-label="Adjust end by 15 minutes">
                       <button type="button" class="nr-nudge-btn" title="End +15 min" @click="nudgeModalEnd(15)">+15</button>
                       <button type="button" class="nr-nudge-btn" title="End −15 min" @click="nudgeModalEnd(-15)">−15</button>
@@ -4873,6 +4875,7 @@
             {{ cancelScheduleItemLabel(editingScheduleStackItem) }}
           </button>
           <div class="nr-footer__actions">
+            <div ref="appointmentFooterActions" class="appointment-footer-join" />
             <button v-if="!isMeetingStackItem(editingScheduleStackItem)&&scheduleEventEditForm.clientId" type="button" class="btn btn-secondary" @click="openAttendanceVerification('provider',editingScheduleStackItem.eventId,editorAppointmentId)">Appointment attendance letter</button>
             <button
               v-if="canJoinEditingMeeting"
@@ -6193,6 +6196,7 @@ import AppointmentChangeWizard from './AppointmentChangeWizard.vue';
 import AppointmentReschedulePanel from './AppointmentReschedulePanel.vue';
 import ScheduleQuickRsvp from './ScheduleQuickRsvp.vue';
 const ScheduleInterviewPanel = defineAsyncComponent(() => import('./ScheduleInterviewPanel.vue'));
+import { endMinutesForClock, sessionEndWall } from '../../utils/sessionClockRange';
 import { appointmentSessionMode, nluOrganization } from '../../utils/nluSessionJoin';
 import AppointmentSessionActions from './AppointmentSessionActions.vue';
 import VirtualSessionBookingConfirmation from './VirtualSessionBookingConfirmation.vue';
@@ -13829,12 +13833,16 @@ const modalHasFullDayTimeRange = computed(() => {
   const t = String(requestType.value || '');
   return !t || tutoringWorkspaceOnly.value || editorPracticeCategory.value==='tutoring' || ['agency_meeting', 'huddle', 'supervision', 'edit_supervision'].includes(t);
 });
-const modalGridMaxEnd = computed(() => modalHasFullDayTimeRange.value ? 24 : gridMaxHour.value);
+const modalGridMaxEnd = computed(() => allowsOvernightSession.value ? 47 : (modalHasFullDayTimeRange.value ? 24 : gridMaxHour.value));
 const modalStartTimeValue = computed(() => (
   `${pad2Clock(effectiveModalStartHour.value)}:${pad2Clock(modalStartMinute.value)}`
 ));
+const allowsOvernightSession = computed(() => (['individual_session', 'group_session'].includes(requestType.value) || (isScheduleEventEditMode.value && editorIsClinical.value)) && nluScheduleAgency(Number(editorAgencyId.value || effectiveAgencyId.value)));
+const editorEndsNextDay = computed(() => allowsOvernightSession.value && (isScheduleEventEditMode.value
+  ? String(scheduleEventEditForm.value.endAt).slice(0, 10) > editorDateYmd.value
+  : Number(modalEndHour.value) >= 24));
 const modalEndTimeValue = computed(() => (
-  `${pad2Clock(modalEndHour.value)}:${pad2Clock(modalEndMinute.value)}`
+  `${pad2Clock(Number(modalEndHour.value)%24)}:${pad2Clock(modalEndMinute.value)}`
 ));
 const endMinuteOptions = computed(() => {
   const endH = Number(modalEndHour.value || 0);
@@ -14040,7 +14048,7 @@ function onModalStartTimeInput(hhmm) {
   const mm = Number(m[2]);
   let startMins = hh * 60 + mm;
   let endMins = startMins + dur;
-  endMins = Math.min(endMins, 24 * 60);
+  endMins = Math.min(endMins, allowsOvernightSession.value ? startMins + 1439 : 24 * 60);
   modalHour.value = hh;
   modalStartHour.value = hh;
   modalStartMinute.value = mm;
@@ -14056,8 +14064,8 @@ function onModalEndTimeInput(hhmm) {
   let hh = Math.max(0, Math.min(23, Number(m[1]) || 0));
   const mm = Number(m[2]);
   bookingEndTimeEdited.value = true;
-  let endMins = hh === 0 && mm === 0 ? 1440 : hh * 60 + mm;
-  endMins = Math.min(endMins, 24 * 60);
+  const startMins = Number(effectiveModalStartHour.value)*60 + Number(modalStartMinute.value||0);
+  let endMins = endMinutesForClock(startMins, hh*60+mm, allowsOvernightSession.value);
   modalEndHour.value = Math.floor(endMins / 60);
   modalEndMinute.value = endMins % 60;
   onChooserWhenChanged();
@@ -14070,7 +14078,8 @@ function nudgeModalStart(deltaMin) {
   let next = startMins + Number(deltaMin || 0);
   next = ((next % (24 * 60)) + (24 * 60)) % (24 * 60);
   let nextEnd = next + dur;
-  if (nextEnd >= 24 * 60) nextEnd = (24 * 60) - 15;
+  if (!allowsOvernightSession.value && nextEnd >= 24 * 60) nextEnd = (24 * 60) - 15;
+  if(allowsOvernightSession.value)nextEnd=Math.min(nextEnd,next+1439);
   modalHour.value = Math.floor(next / 60);
   modalStartHour.value = modalHour.value;
   modalStartMinute.value = next % 60;
@@ -14083,7 +14092,7 @@ function nudgeModalEnd(deltaMin) {
   bookingEndTimeEdited.value = true;
   const startMins = Number(effectiveModalStartHour.value || 0) * 60 + Number(modalStartMinute.value || 0);
   let endMins = Number(modalEndHour.value || 0) * 60 + Number(modalEndMinute.value || 0) + Number(deltaMin || 0);
-  endMins = Math.min(endMins, 24 * 60);
+  endMins = Math.min(endMins, allowsOvernightSession.value ? startMins + 1439 : 24 * 60);
   modalEndHour.value = Math.floor(endMins / 60);
   modalEndMinute.value = endMins % 60;
   onChooserWhenChanged();
@@ -15092,6 +15101,7 @@ const editorCalendarSchedule = computed(() => {
   return (rawSummary.value?.officeEvents || []).find(row => Number(row.id) === Number(editorOfficeEventId.value)) || null;
 });
 const editorLearningDetails=ref(null);
+const appointmentFooterActions=ref(null);
 const editorOthersPresentNames = ref('');
 const editorNotificationsScheduleEventId = computed(() => {
   if (Number(editorAppointmentId.value || 0) > 0) return 0;
@@ -15514,7 +15524,7 @@ const editorEndTime = computed(() => {
   }
   const h = Number(modalEndHour.value || 0);
   const m = Number(modalEndMinute.value || 0);
-  return `${String(h===24?0:h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  return `${String(h%24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 });
 const editorAppointmentStartMs = computed(() => Date.parse(wallDatetimeLocalToSummaryIso(
   `${editorDateYmd.value}T${editorStartTime.value}:00`, scheduleMeetingTimeZone()
@@ -15526,7 +15536,7 @@ const editorStartedSingleBooking = computed(() =>
 );
 const editorHistoricalBooking = computed(() => {
   if (!editorStartedSingleBooking.value) return false;
-  const endDate = Number(modalEndHour.value) === 24 ? addDaysYmd(editorDateYmd.value, 1) : editorDateYmd.value;
+  const endDate = addDaysYmd(editorDateYmd.value, Math.floor(Number(modalEndHour.value)/24));
   const endAt = wallDatetimeLocalToSummaryIso(`${endDate}T${editorEndTime.value}:00`, scheduleMeetingTimeZone());
   return Date.parse(endAt || '') <= joinPromptNowMs.value;
 });
@@ -15923,12 +15933,12 @@ function applyEditorServiceDuration(service) {
   if (!Number.isFinite(hour) || !Number.isFinite(minute)) return;
   const end = hour * 60 + minute + minutes;
   // Do not wrap an appointment onto an earlier time on the same service date.
-  if (end > 1440) {
+  if (end > 1440 && !allowsOvernightSession.value) {
     modalError.value = 'This service duration crosses midnight. Choose an earlier start time.';
     return false;
   }
   const endTime=`${String(Math.floor(end / 60)).padStart(2,'0')}:${String(end % 60).padStart(2,'0')}`;
-  if(isScheduleEventEditMode.value) scheduleEventEditForm.value.endAt=`${editorDateYmd.value}T${endTime}`;
+  if(isScheduleEventEditMode.value) scheduleEventEditForm.value.endAt=sessionEndWall(editorDateYmd.value, Math.floor(end / 60), end % 60).slice(0, 16);
   else {modalEndHour.value=Math.floor(end/60);modalEndMinute.value=end%60;onChooserWhenChanged?.();}
 }
 
@@ -16557,7 +16567,7 @@ function onEditorStartTime(t) {
   if (!(dur > 0)) dur = 60;
   const startMm = isSessionBookingRequestType.value ? mm : snapQuarterMinute(mm);
   const nextStartMins = (Number.isFinite(hh) ? hh : 0) * 60 + startMm;
-  const nextEndMins = Math.min(1440, nextStartMins + dur);
+  const nextEndMins = Math.min(allowsOvernightSession.value ? nextStartMins + 1439 : 1440, nextStartMins + dur);
   modalHour.value = hh;
   modalStartHour.value = hh;
   modalStartMinute.value = startMm;
@@ -16568,10 +16578,11 @@ function onEditorStartTime(t) {
 function onEditorEndTime(t) {
   if (!/^\d{2}:\d{2}$/.test(t)) return;
   const [rawHour, mm] = t.split(':').map(Number);
-  const hh=rawHour===0 && (Number(editorStartTime.value.slice(0,2))>0 || Number(editorStartTime.value.slice(3,5))>0) && Number(mm)===0?24:rawHour;
+  const [startHour, startMinute] = editorStartTime.value.split(':').map(Number);
+  const endMinutes = endMinutesForClock(startHour * 60 + startMinute, rawHour * 60 + mm, allowsOvernightSession.value);
+  const hh = Math.floor(endMinutes / 60);
   if (isScheduleEventEditMode.value) {
-    const ymd = hh===24?addDaysYmd(editorDateYmd.value,1):editorDateYmd.value;
-    scheduleEventEditForm.value.endAt = `${ymd}T${String(hh===24?0:hh).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')}`;
+    scheduleEventEditForm.value.endAt = sessionEndWall(editorDateYmd.value, hh, mm).slice(0, 16);
     return;
   }
   if (isSupervisionEditMode.value) {
@@ -20408,7 +20419,7 @@ const loadMeetingBusyByParticipant = async (opts = {}) => {
       const startMinute = canUseQuarterHourInput.value ? Number(modalStartMinute.value || 0) : 0;
       const endMinute = canUseQuarterHourInput.value ? Number(modalEndMinute.value || 0) : 0;
       const start = new Date(`${dateYmd}T${pad2(startHour)}:${pad2(startMinute)}:00`);
-      const end = new Date(`${endHour===24?addDaysYmd(dateYmd,1):dateYmd}T${pad2(endHour===24?0:endHour)}:${pad2(endMinute)}:00`);
+      const end = new Date(sessionEndWall(dateYmd,endHour,endMinute));
       return Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) ? null : { start, end };
     })
     .filter(Boolean);
@@ -23601,7 +23612,7 @@ const completePlatformVirtualSessionBooking = async ({
   }
   const dateYmd = addDaysYmd(weekStart.value, dayIdxFromWeekStartMonday(dayName));
   const startAt = `${dateYmd}T${pad2(hour)}:${pad2(startMinute)}:00`;
-  const endAt = `${endHour===24?addDaysYmd(dateYmd,1):dateYmd}T${pad2(endHour===24?0:endHour)}:${pad2(endMinute)}:00`;
+  const endAt = sessionEndWall(dateYmd,endHour,endMinute);
   const isGroup = clientIds.length > 1;
   const clientLabel = isGroup
     ? `Group Participants (${clientIds.length})`
@@ -23655,7 +23666,7 @@ const completePlatformVirtualSessionBooking = async ({
 
   if (alsoBookOffice && officeId && !editorHistoricalBooking.value && !officeBookingValid.value) throw new Error('Choose a valid office booking window.');
   const bookingSnapshot = { audioOnly: editorAudioOnly.value, agencyId, providerId: uid, clientLabel, title: titleWithNotes, learning: editorIsLearning.value, nluVideoChoice:editorNluVideoChoice.value, externalMeeting: editorIsLearning.value && editorVideoRoomMode.value === 'external', timeZone: scheduleMeetingTimeZone(),
-    whenLabel: `${dateYmd} · ${pad2(hour)}:${pad2(startMinute)}–${pad2(endHour)}:${pad2(endMinute)} (${scheduleMeetingTimeZone()})`,
+    whenLabel: `${dateYmd} · ${pad2(hour)}:${pad2(startMinute)}–${pad2(endHour % 24)}:${pad2(endMinute)}${endHour >= 24 ? " next day" : ""} (${scheduleMeetingTimeZone()})`,
     guardianUserId: firstGuardianUserId, skipVideo: editorBookingVideoMode.value === 'none',
     historical: editorHistoricalBooking.value, videoRooms: {}, officeRequestError: '', partial: false, uncertain: false };
   let appointmentId = null;
@@ -24084,7 +24095,7 @@ const submitRequest = async () => {
           const dates = scheduleEventOccurrenceDates(String(row.dateYmd).slice(0, 10), recurrence, occurrenceCount);
           for (const dateYmd of dates) {
             const startAt = `${String(dateYmd).slice(0, 10)}T${pad2(Number(row.startHour))}:${pad2(startMinute)}:00`;
-            const endAt = wallDatetimeFromParts(Number(row.endHour) === 24 ? addDaysYmd(dateYmd, 1) : dateYmd, Number(row.endHour) === 24 ? 0 : row.endHour, endMinute);
+            const endAt = sessionEndWall(dateYmd,Number(row.endHour),endMinute);
             // eslint-disable-next-line no-await-in-loop
             const resp = await api.post(`/users/${uid}/schedule-events`, {
               agencyId: eventAgencyId,
@@ -24361,7 +24372,7 @@ const submitRequest = async () => {
         const dateYmd = editorDateYmd.value;
         const timeZone = scheduleMeetingTimeZone();
         const wallStartAt = wallDatetimeFromParts(dateYmd, h, startMinute);
-        const wallEndAt = wallDatetimeFromParts(endH === 24 ? addDaysYmd(dateYmd, 1) : dateYmd, endH === 24 ? 0 : endH, endMinute);
+        const wallEndAt = sessionEndWall(dateYmd,endH,endMinute);
         const startAt = wallDatetimeLocalToSummaryIso(wallStartAt, timeZone);
         const endAt = wallDatetimeLocalToSummaryIso(wallEndAt, timeZone);
         if (toZonedDatetimeLocalValue(startAt, timeZone) !== wallStartAt.slice(0, 16)
@@ -24461,8 +24472,7 @@ const submitRequest = async () => {
         const timeZone = scheduleMeetingTimeZone();
         const wallStartAt = wallDatetimeFromParts(t.dateYmd, Number(t.hour ?? h), startMinute);
         const adjustedEndHour = Number(t.hour ?? h) + (endH - h);
-        const endDay = adjustedEndHour === 24 ? addDaysYmd(t.dateYmd, 1) : t.dateYmd;
-        const wallEndAt = wallDatetimeFromParts(endDay, adjustedEndHour === 24 ? 0 : adjustedEndHour, endMinute);
+        const wallEndAt = sessionEndWall(t.dateYmd,adjustedEndHour,endMinute);
         const startAt = wallDatetimeLocalToSummaryIso(wallStartAt, timeZone);
         const endAt = wallDatetimeLocalToSummaryIso(wallEndAt, timeZone);
         if (!startAt || !endAt || endAt <= startAt || toZonedDatetimeLocalValue(startAt, timeZone) !== wallStartAt.slice(0, 16)
@@ -24768,7 +24778,7 @@ const submitRequest = async () => {
       let supervisionRecurrenceIndex = 0;
       for (const occYmd of dates) {
         const startAt = `${String(occYmd).slice(0, 10)}T${pad2(h)}:${pad2(startMinute)}:00`;
-        const endAt = `${endH===24?addDaysYmd(String(occYmd).slice(0,10),1):String(occYmd).slice(0,10)}T${pad2(endH===24?0:endH)}:${pad2(endMinute)}:00`;
+        const endAt = sessionEndWall(String(occYmd).slice(0,10),endH,endMinute);
         const supervisionTimeZone = scheduleMeetingTimeZone();
         // Each date keeps its explicit assignment, including an empty list.
         // Unassigned later dates never inherit the first date's presenters.

@@ -1,0 +1,104 @@
+NLU SESSION HUB — SELF-CONTAINED CANVAS RETEST
+November 29, 2026
+
+This is a post-release assignment, not a report of live success. No separate
+source attachments are required. Do not start until the release chat supplies
+the deployed build containing codex/nlu-canvas-review-1129.
+
+SCOPE
+Use NLU QA agency 453 (nlu-qa-demo), its authorized existing tutor/parent fixtures
+and the established QA vault. Use normal app actions and separate browsers for
+tutor and learner. No human or superadministrator account, production data edits,
+SQL, API writes, time changes, mail duplication, or modification of other agencies.
+The latest #876 report removed all but its number line and two fraction pieces.
+Preserve those events and the completed #870 record. Do not reopen/erase old
+sessions merely to produce evidence. Reuse an authorized current QA session or
+book a new synthetic session within the existing test scope.
+
+Engineering did not connect to #876, admit its waiting person, or modify its board.
+A waiting-room identity alone is not proof of connection or attendance.
+
+For each case record PASS / FAIL / BLOCKED / NOT RUN, visible build, actor ID,
+agency, appointment/session/board/object IDs, America/Denver time with offset,
+steps, expected/actual result, screenshot and relevant audit references. Keep
+passwords and invitation tokens in the vault, outside reports and screenshots.
+Retain earlier open findings until freshly verified. Local preview screenshots
+are not production proof. Optional skill observations are not verified mastery.
+
+CASES (ALL LIVE RESULTS START NOT RUN)
+CV01 — Canvas layout. Insert number line, geoboard, timer, sound boxes and base ten.
+  Graphics occupy the canvas without per-object mode/rating forms. New objects
+  use vacant space where available; on a crowded page offsets stay recoverable.
+  Click overlapping objects: selection raises the selected object locally.
+CV02 — Library. Open Teaching tools; it occupies a scrollable side panel without
+  pushing the board down. Search fraction/geoboard/phoneme. Check grade, Geometry
+  course, skill, nested subjects, Favorites and Recent. Org-approved must state
+  that no approval catalog is connected; it must not label built-ins approved.
+CV03 — Object settings. Select a geoboard and inspect the compact toolbar and
+  tutor-only properties. Change board/peg/band colors and grid size. Student
+  must not see settings or a tutor rating form. Close/reopen without losing work.
+CV04 — Insert vs control. Insert starts Demonstrate. Unlock the board and select
+  Collaborate, Practice, then Assess through tutor properties; verify permitted
+  learner actions and no exposure of private tutor answers. Relock mid-gesture.
+CV05 — Placement/history. Move, resize, duplicate, front/back, lock and restore
+  size. Undo/Redo insertion, movement and tool changes. In another tutor tab make
+  a newer change; stale Undo must report a conflict rather than erase that change.
+  Reload retains layout/events; local Undo stack resetting on reload is expected.
+CV06 — Group/pan/zoom. Shift-select two objects, group, move, reload, then ungroup.
+  Pan with Hand at zoom above Fit. Test keyboard movement and shortcuts while
+  checking that typing into an input is not interpreted as a canvas shortcut.
+CV07 — Fractions. Drag from the bottom tray onto the full board, move twice, rotate
+  and duplicate. Verify no snapback on save, no unintentional duplicate and correct
+  view in the learner browser. Test one delayed save/network failure and recovery.
+CV08 — Geoboard. Add and share a band, stretch corners to pegs from both browsers
+  in an allowed mode. Verify endpoint agreement at different viewport widths.
+  Protected bands remain protected; learner cannot remove a tutor's band.
+CV09 — Number line and ink. Mark 2, move to 5; draw jumps over those ticks. Compare
+  tutor and learner screens at different widths and zoom. Ink stays aligned with
+  the axis. Students erase only their own strokes and never clear the board.
+CV10 — Base ten. Add ten units; all initially appear in Ones. Trade ten becomes
+  available without multi-select; trade gives one rod, total 10. Add nine rods,
+  trade to one flat, total 100. Select a flat and break apart. Record actual totals.
+CV11 — Phonemes. Use ship; sh stays one tile, then i and p. Place tiles in boxes
+  in allowed learner mode. Reload and verify the same sequence and permissions.
+CV12 — Timer/labels. Start, pause, reset the animated timer. Shrink it, select it
+  and Restore size; controls remain recoverable. Add named labels and targets,
+  place a label, move its target and verify its attachment in the learner view.
+CV13 — Notes. End a genuinely performed QA session. Review session summary must
+  visibly open a centered dialog; keyboard focus stays there and Escape closes.
+  Enter a draft, close/reopen: text remains. Sign without rating whiteboard/timer
+  or every tool. The complete activity record remains; normal signing gates stay.
+CV14 — Optional observations. For an actual skill question, add an optional quick
+  observation; check attribution and saved progress. Do not turn mere tool use
+  or an unassessed activity into a mastery claim. Learners see no private editor.
+CV15 — Join placement/links. Open a virtual appointment: Join session and Copy
+  client link are beside the other footer actions. Verify existing recipient,
+  appointment, mode and permission boundaries. Do not paste raw tokens in logs.
+CV16 — Midnight. Book NLU from 11:45 PM to 12:15 AM, then edit across midnight.
+  Verify end date is the next day and both displays use the same Denver instant.
+  Check a same-day control. Other-agency booking behavior must stay unchanged.
+CV17 — Admission. With two real authorized browsers/devices, tutor connects and
+  learner enters the exact session. Admit should complete after server-confirmed
+  connection. Brief callback delay can retry at most three times. A disconnected
+  or stale guest must not be admitted, create attendance or start a timer. Capture
+  request ID/code for any 409. Switching session during retry must stop it.
+CV18 — NLU branding. Learning-only dashboard retains its weekly snapshot with NLU
+  branding. Client-list agency badges use the correct NLU mark. Authorized clinical
+  context retains its clinical brand. Do not expose unrelated clinical records.
+CV19 — Real devices. Repeat ink, eraser, band drag and resize on an actual iPad/
+  touch device, plus 390px phone. No accidental page scroll during pen input;
+  tools and controls remain reachable. Desktop mouse emulation is not this pass.
+CV20 — Virtual/in-person parity. Use the same Session Hub canvas in both supported
+  session formats. Virtual test needs actual audio/video both directions; an
+  in-person student-screen pairing must not fabricate virtual attendance.
+
+RESULT LEDGER HEADER
+case_id,status,build,actor_user_id,agency_id,appointment_id,session_id,board_id,object_ids,time_denver,utc_offset,expected,actual,evidence,audit_or_request_ids,finding
+Initialize CV01 through CV20 as NOT RUN. Keep this ledger in the conversation or
+an allowed evidence file; do not claim a file was saved if tools cannot save it.
+
+HANDOFF
+Return all twenty cases with findings and screenshots. Prioritize any permission
+failure, lost work, wrong session/recipient, false attendance or signing failure.
+Report real-device/media/worker cases BLOCKED when unavailable. Do not invent
+approval catalog content, a completed deployment or a live PASS from source tests.

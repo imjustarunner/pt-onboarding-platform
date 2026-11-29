@@ -1,6 +1,6 @@
 <template>
-  <section class="activity" :aria-label="title">
-    <div v-if="s.toolId !== ids.timer" class="mode">
+  <section class="activity" :class="{ 'canvas-activity': canvas }" :aria-label="title">
+    <ToolControls><div v-if="s.toolId !== ids.timer" class="mode">
       <label v-if="host"
         >Instruction mode
         <select
@@ -21,21 +21,22 @@
               ? 'Watch your tutor'
               : 'Student editing is paused'
       }}</small>
-    </div>
+    </div></ToolControls>
     <fieldset :disabled="busy">
-      <component :is="renderer" v-bind="s.toolId === ids.fractions ? {boardSurface} : {}" :s="s" :host="host" :enabled="enabled" :send="command" />
+      <component :is="renderer" v-bind="s.toolId === ids.fractions ? {boardSurface,objectOrigin,layer} : {}" :s="s" :host="host" :enabled="enabled" :send="command" />
     </fieldset>
-    <button
+    <ToolControls tray><button
       v-if="!host && s.toolId !== ids.timer && ['practice', 'assess'].includes(s.mode)"
       :disabled="!enabled"
       @click="command('submit', {})"
     >
       {{ s.submitted ? 'Submitted' : 'Submit my work' }}
-    </button>
+    </button></ToolControls>
   </section>
 </template>
 <script setup>
-import { computed } from 'vue';
+import { computed, provide, toRef } from 'vue';
+import ToolControls from './ToolControls.vue';
 import { ids, modes, tools } from '../../../config/teachingTools/catalog.js';
 import SoundBoxes from './SoundBoxes.vue';
 import BaseTenBlocks from './BaseTenBlocks.vue';
@@ -46,7 +47,9 @@ import Counters from './Counters.vue';
 import DataTable from './DataTable.vue';
 import DragLabels from './DragLabels.vue';
 import SandTimer from './SandTimer.vue';
-const props = defineProps({ s: Object, boardSurface: Object, host: Boolean, editable: Boolean, busy: Boolean, send: Function });
+const props = defineProps({ s: Object, boardSurface: Object, objectOrigin: Object, layer: Number, host: Boolean, editable: Boolean, busy: Boolean, send: Function, canvas: Boolean, selected: Boolean, inspector: Object, tray: Object });
+const emit=defineEmits(['activate']);
+provide('teaching-tool-controls', {...Object.fromEntries(['canvas','selected','inspector','tray','host'].map(key=>[key,toRef(props,key)])),activate:()=>emit('activate')});
 const renderer = computed(
   () =>
     ({
@@ -67,7 +70,7 @@ const enabled = computed(
     !props.busy && props.editable && (props.host || (!props.s.submitted && props.s.mode !== 'demonstrate')),
 );
 function command(action, payload) {
-  if (!props.busy) props.send({ revision: props.s.revision, action, ...payload });
+  if (!props.busy) return props.send({ revision: props.s.revision, action, ...payload });
 }
 </script>
 <style scoped>
@@ -101,6 +104,11 @@ function command(action, payload) {
 .mode small {
   color: #345665;
 }
+.canvas-activity { height: 100%; }
+.canvas-activity fieldset { height: 100%; }
+.canvas-activity :deep(fieldset > div) { height: 100%; }
+.canvas-activity :deep(svg:not(.board-fractions)) { width: 100%; height: 100%; max-height: 100%; margin: 0; }
+.canvas-activity :deep(.tile-workbench.detached) { pointer-events: none; }
 .activity :deep(summary) {
   cursor: pointer;
   margin: 0.4rem 0;

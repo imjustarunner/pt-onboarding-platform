@@ -89,7 +89,7 @@
     <div class="ov-mid">
       <StaffSessionSnapshot v-if="availableCardKeys.includes('session-snapshot') && !hiddenCards.includes('session-snapshot')"
         :style="cardLayout.orderStyle('session-snapshot')" :class="{ 'snapshot-full': collapsedCards.includes('session-snapshot') }"
-        :agency-id="agencyId" :show-documentation="showNotes" :shortcuts="snapshotShortcuts"
+        :agency-id="agencyId" :learning="learning" :show-documentation="showNotes" :shortcuts="snapshotShortcuts"
         :collapsed="collapsedCards.includes('session-snapshot')" @update:collapsed="setCollapsed('session-snapshot', $event)" />
       <DashboardOverviewSection v-if="availableCardKeys.includes('work') && !hiddenCards.includes('work')" v-show="!collapsedCards.includes('work')"
         :style="cardLayout.orderStyle('work')" :label="cardLabels.work" :section-id="'work'" @collapse="setCollapsed('work', true)" v-slot="{ collapseControl }">
