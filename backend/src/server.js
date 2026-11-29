@@ -413,6 +413,7 @@ app.use(cors({
     'X-Supervision-Access',
     'X-Team-Meeting-Access',
     'X-Office-Visit',
+    'X-Student-Board',
     'X-Calendar-Guest',
     'X-Guest-Invoice-Token',
     'X-Counseling-Access',

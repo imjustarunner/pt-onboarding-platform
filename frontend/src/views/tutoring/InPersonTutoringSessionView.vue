@@ -181,6 +181,7 @@
               </div>
               <TutoringWhiteboardPanel
                 v-model="whiteboardDraft"
+                :can-moderate="canModerate"
                 :disabled="!canModerate || payload.session?.status === 'ended'"
               />
             </template>

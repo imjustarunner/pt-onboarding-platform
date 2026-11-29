@@ -1,5 +1,7 @@
 import { decryptChatText } from './chatEncryption.service.js';
 
+import { applyToolAction, createInstance } from '../../../frontend/src/config/teachingTools/instances.js';
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const within = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const id = (n) => Number.isSafeInteger(n) && n > 0;
@@ -15,6 +17,7 @@ export const boardTypes = new Set([
   'board_clear',
   'board_restore',
   'board_prompt',
+  'board_tool_action',
   'board_move',
   'board_visibility',
   'board_answer',
@@ -133,7 +136,7 @@ export async function authorizeBoard(db, ctx, type, p) {
   )
     throw fail(409, 'This board has changed. Reopen the current page.');
   if (!host) {
-    if (!['drawing', 'board_visibility', 'board_answer'].includes(type)) requireHost(ctx);
+    if (!['drawing', 'board_visibility', 'board_answer', 'board_tool_action'].includes(type)) requireHost(ctx);
     const lock = await latest(db, ctx, "artifact_type='board_lock' AND board_id=?", [p.shareId]);
     if (!lock || unpack(lock).locked !== false) throw fail(403, 'The host has paused student editing.');
   }
@@ -181,10 +184,17 @@ export async function authorizeBoard(db, ctx, type, p) {
           : {})
       };
     }
+    let teachingTool;
+    if (p.teachingTool !== undefined) {
+      if (!ctx.teachingTools || ctx.kind !== 'tutoring') throw fail(403, 'Teaching tools require an NLU Session Hub.');
+      if (p.format !== 'example') throw fail(400, 'Use a teaching tool activity.');
+      teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode);
+    }
     const model = practiceModel(p.model);
     return {
       ...base,
       ...promptFields(p),
+      ...(teachingTool ? { teachingTool } : {}),
       ...bounds(p),
       ...(model ? { model } : {}),
       grade: p.grade ? text(p.grade, 30) : '',
@@ -223,6 +233,13 @@ export async function authorizeBoard(db, ctx, type, p) {
     p.targetId
   ]);
   if (last && !unpack(last).visible) throw fail(409, 'This question is hidden.');
+  if (type === 'board_tool_action') {
+    if (!ctx.teachingTools || ctx.kind !== 'tutoring' || !original.teachingTool) throw fail(403, 'This teaching tool is unavailable.');
+    const prior = await latest(db, ctx, "board_target_id=? AND artifact_type='board_tool_action'", [p.targetId]);
+    const state = prior ? unpack(prior).state : original.teachingTool;
+    const next = applyToolAction(state, p, {host});
+    return { ...target, action: p.action, state: next };
+  }
   if (type === 'board_move') return { ...target, ...bounds(p) };
   if (type === 'drawing') return p;
   if (type === 'board_answer') {

@@ -33,6 +33,10 @@ export async function approveLearningPlan(planId) {
   return data;
 }
 
+export async function saveGoalTools(planId,goalId,payload) {
+  return (await api.put(`${BASE}/plans/${planId}/goals/${goalId}/tools`,payload)).data;
+}
+
 export async function getLearningPlan(planId) {
   const { data } = await api.get(`${BASE}/plans/${planId}`);
   return data;

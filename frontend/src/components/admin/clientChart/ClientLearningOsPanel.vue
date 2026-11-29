@@ -286,6 +286,7 @@
             <ul>
               <li v-for="g in planBundle.goals" :key="g.id">
                 {{ g.title }} — <em>{{ statusLabel(g.status) }}</em>
+                <PlanTools v-if="planBundle.teachingTools" :key="g.id" :goal="g" :grade="selectedSubject.school_grade" :evidence="overview.find(row=>Number(row.subject?.id)===Number(selectedSubject.id))?.recentEvidence" :persist="saveGoalTools"/>
                 <form class="los-form" @submit.prevent="saveFamilyQuestion(g)">
                   <label>Family rating question (1–10)
                     <textarea v-model="g.familyQuestionDraft" maxlength="500" rows="2" placeholder="How would you rate your child/dependent’s confidence with this skill, from 1 (very low) to 10 (very high)?" @input="g.familyQuestionVerified = false" />
@@ -506,6 +507,7 @@
 </template>
 
 <script setup>
+import PlanTools from '../../tutoring/tools/PlanTools.vue';
 import LearningAttendanceHistory from '../../tutoring/LearningAttendanceHistory.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { STUDENT_SUBJECT_KEYS } from '@/constants/tutoringLearningOs';
@@ -692,7 +694,7 @@ async function doBaseline() {
   try {
     const strengths = baseline.strengthsText.split(',').map((s) => s.trim()).filter(Boolean);
     const needs = baseline.needsText.split(',').map((s) => s.trim()).filter(Boolean);
-    await los.saveBaseline({
+    const created = await los.saveBaseline({
       studentSubjectId: selectedSubject.value.id,
       strengths,
       needs,
@@ -705,6 +707,7 @@ async function doBaseline() {
     await refresh();
     tab.value = 'plan';
     await loadPlans();
+    if (created.plan?.plan?.id) await openPlanBundle(created.plan.plan.id);
   } catch (e) {
     error.value = e.response?.data?.error?.message || e.message;
   } finally {
@@ -724,6 +727,11 @@ async function openPlanBundle(planId) {
     goal.familyQuestionDraft = goal.metadata_json?.guardianRatingQuestion || '';
     goal.familyQuestionVerified = !!(goal.metadata_json?.guardianRatingQuestionVerifiedAt && goal.metadata_json?.guardianRatingQuestionVerifiedBy);
   }
+}
+
+async function saveGoalTools(goal,activities){
+  const saved=await los.saveGoalTools(planBundle.value.plan.id,goal.id,{activities,revision:goal.metadata_json?.teachingRevision||0});
+  goal.metadata_json={...goal.metadata_json,teachingActivities:saved.activities,teachingRevision:saved.revision};
 }
 
 async function saveFamilyQuestion(goal) {
@@ -947,7 +955,8 @@ async function approveAndApplyAi() {
   saving.value = true;
   try {
     await los.approveAiArtifact(aiDraft.value.artifact.id);
-    planBundle.value = await los.applyAiPlanDraft(aiDraft.value.artifact.id);
+    const applied = await los.applyAiPlanDraft(aiDraft.value.artifact.id);
+    if (applied.plan?.id) await openPlanBundle(applied.plan.id);
     aiDraft.value = null;
     evalResults.value = null;
     tab.value = 'plan';

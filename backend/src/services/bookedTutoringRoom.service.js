@@ -123,7 +123,7 @@ export async function tutoringRoomStatus(ctx) {
  const session=await linkedSession(ctx), window=bookedTutoringWindow(ctx.appointment);
  const {status,displayStatus}=appointmentAttendanceView(ctx.appointment,{learningSession:session});
  const closed=terminal.has(status)||['ended','completed'].includes(status);
- const safe={sessionHubV2:!!ctx.hubV2,activitiesOnly:!!ctx.activitiesOnly,serviceCode:ctx.appointment.serviceCode||null,businessType:ctx.appointment.businessType||null,videoRoomMode:ctx.nluVideoChoice?ctx.appointment.videoRoomMode||'unique_session':'unique_session',appointmentId:ctx.appointment.id,clientId:ctx.clientId,agencyId:ctx.appointment.agencyId,
+ const safe={teachingTools:!!ctx.nluVideoChoice,sessionHubV2:!!ctx.hubV2,activitiesOnly:!!ctx.activitiesOnly,serviceCode:ctx.appointment.serviceCode||null,businessType:ctx.appointment.businessType||null,videoRoomMode:ctx.nluVideoChoice?ctx.appointment.videoRoomMode||'unique_session':'unique_session',appointmentId:ctx.appointment.id,clientId:ctx.clientId,agencyId:ctx.appointment.agencyId,
   providerId:ctx.appointment.providerUserId,studentName:ctx.studentName||null,host:ctx.host,
   title:appointmentServiceLabel(ctx.appointment),modality:ctx.appointment.modality,
   timeZone:ctx.appointment.sourceTimezone||'America/Denver',startAt:utcMysqlToIso(ctx.appointment.startAt),endAt:utcMysqlToIso(ctx.appointment.endAt),
@@ -289,7 +289,7 @@ export async function bookedTutoringWorkspace(ctx,operation,input={}) {
  const session=await linkedSession(ctx);if(!session)throw fail(409,'The tutor has not opened this appointment yet.');
  const [[visit]]=ctx.host?[[null]]:await pool.execute(`SELECT id FROM tutoring_session_visits WHERE session_id=? AND ${ctx.guestSessionId?'actor':'user_id'}=? AND status='admitted' ORDER BY id DESC LIMIT 1`,[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id]);
  if(!ctx.host&&!visit)throw fail(403,'Admission to this appointment is required.');
- const scope={kind:'tutoring',sessionId:session.id,agencyId:ctx.appointment.agencyId,role:ctx.host?'provider':'client',actor:ctx.actor,clientId:ctx.clientId,visitId:visit?.id,req:ctx.req,learningWorkspace:!!ctx.hubV2,appointmentId:ctx.appointment.id,providerId:ctx.appointment.providerUserId,historical:ctx.host&&!!(session.actual_ended_at||['ended','completed'].includes(session.status)),afterId:input.afterId};
+ const scope={teachingTools:!!ctx.nluVideoChoice,kind:'tutoring',sessionId:session.id,agencyId:ctx.appointment.agencyId,role:ctx.host?'provider':'client',actor:ctx.actor,clientId:ctx.clientId,visitId:visit?.id,req:ctx.req,learningWorkspace:!!ctx.hubV2,appointmentId:ctx.appointment.id,providerId:ctx.appointment.providerUserId,historical:ctx.host&&!!(session.actual_ended_at||['ended','completed'].includes(session.status)),afterId:input.afterId};
  if(operation==='read')return workspace.readWorkspace(scope);
  if(input.type==='share'&&input.payload?.mode==='worksheet'){
   const [[v]]=await pool.execute("SELECT v.id FROM tutoring_material_versions v JOIN tutoring_material_shares sh ON sh.material_version_id=v.id AND sh.session_id=v.session_id WHERE v.id=? AND v.session_id=? AND v.client_id=? AND v.status='approved' AND sh.revoked_at IS NULL",[Number(input.payload.versionId),session.id,ctx.clientId]);

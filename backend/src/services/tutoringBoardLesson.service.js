@@ -97,7 +97,7 @@ export async function lessonActivity(ctx, session, db) {
   const [rows] = await db.execute(
     `SELECT id,actor_role,artifact_type,payload_envelope,created_at FROM therapy_session_artifacts
     WHERE session_kind='tutoring' AND generation=0 AND agency_id=? AND session_id=?
-    AND artifact_type IN ('share','board_prompt','board_review','board_answer','response') ORDER BY id`,
+    AND artifact_type IN ('share','board_prompt','board_review','board_answer','response','board_tool_action') ORDER BY id`,
     [ctx.appointment.agencyId, session.id]
   );
   const items = new Map();
@@ -110,7 +110,7 @@ export async function lessonActivity(ctx, session, db) {
       items.set(Number(row.id), {
         id: Number(row.id),
         title: p.prompt || p.title || p.mode,
-        kind: p.format || p.mode,
+        kind: p.teachingTool?.toolId || p.format || p.mode,
         grade: p.grade,
         skill: p.skill,
         goalId: p.goalId,
@@ -126,6 +126,10 @@ export async function lessonActivity(ctx, session, db) {
     } else {
       const item = items.get(Number(p.targetId || p.shareId));
       if (item && row.artifact_type === 'board_review') item.rating = p.rating;
+      if (item && row.artifact_type === 'board_tool_action' && p.action === 'submit') {
+        item.responses++;
+        item.submissions.push({ id: Number(row.id), role: row.actor_role, at: row.created_at, answers: [p.state.mode + ' submission'], toolState: p.state });
+      }
       if (item && ['board_answer', 'response'].includes(row.artifact_type)) {
         const answers = row.artifact_type === 'response' ? p.answers : [p.answer];
         item.submissions.push({
