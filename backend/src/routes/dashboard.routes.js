@@ -10,7 +10,10 @@ import {
 import { listForDashboard } from '../controllers/socialFeedLinks.controller.js';
 import { getDashboardReferralTotals } from '../controllers/referralTotals.controller.js';
 
+import { getMySessionSnapshot } from '../controllers/staffSessionSnapshot.controller.js';
+
 const router = express.Router();
+router.get('/my-session-snapshot', authenticate, getMySessionSnapshot);
 router.get('/school-closures',authenticate,async(req,res,next)=>{
   try {
     const {mySchoolClosureDashboard}=await import('../services/schoolClosureDashboard.service.js');

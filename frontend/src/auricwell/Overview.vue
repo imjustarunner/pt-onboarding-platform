@@ -10,6 +10,16 @@
       <RouterLink v-if="canDocument" class="aw-summary-card aw-metric-notes" :class="{'aw-summary-collapsed':collapsedCards.includes('notes') && !hiddenCards.includes('notes')}" :aria-label="collapsedCards.includes('notes') && !hiddenCards.includes('notes') ? `Expand ${cardLabels.notes}` : undefined" @click.capture="restoreCard($event,'notes')" :to="`/${slug}/documentation`"><span class="aw-metric-icon"><PortalIcon name="documents"/></span><div><strong>{{ metric('notes',notes.length)+(notes.length>=100?'+':'') }}</strong><span>Pending Note Drafts</span><small>Active drafts · last 30 days</small><small v-if="collapsedCards.includes('notes') && !hiddenCards.includes('notes')" class="aw-expand-hint">Expand card ↗</small></div><span aria-hidden="true">›</span></RouterLink>
       <a class="aw-summary-card aw-metric-tasks" :class="{'aw-summary-collapsed':collapsedCards.includes('tasks') && !hiddenCards.includes('tasks')}" :aria-label="collapsedCards.includes('tasks') && !hiddenCards.includes('tasks') ? `Expand ${cardLabels.tasks}` : undefined" @click.capture="restoreCard($event,'tasks')" :href="demo ? `#/${slug}/tasks` : personalToolUrl(slug,'tasks')"><span class="aw-metric-icon"><PortalIcon name="tasks"/></span><div><strong>{{ metric('tasks',taskTotal) }}</strong><span>Open Tasks</span><small>{{ errors.tasks?'Tasks could not load':taskTotal>50?'First 50 tasks shown':`${overdueTasks} overdue` }}</small><small v-if="collapsedCards.includes('tasks') && !hiddenCards.includes('tasks')" class="aw-expand-hint">Expand card ↗</small></div><span aria-hidden="true">›</span></a>
     </div>
+    <StaffSessionSnapshot v-if="!demo" :agency-id="agency.id" :time-zone="timezone" :show-documentation="canDocument">
+      <template #navigation>
+        <nav class="aw-snapshot-links" aria-label="My Dashboard shortcuts">
+          <RouterLink :to="`/${slug}/appointments`">Schedule</RouterLink>
+          <a :href="personalToolUrl(slug, 'conversa')">Conversa</a>
+          <RouterLink v-if="canDocument" :to="`/${slug}/documentation`">My Work</RouterLink>
+          <a :href="personalToolUrl(slug, 'tasks')">Outlign</a>
+        </nav>
+      </template>
+    </StaffSessionSnapshot>
     <DashboardCardEditor :layout="cardLayout" :card-keys="availableCardKeys" :labels="cardLabels" :hidden="hiddenCards" @toggle="toggleCard" @reset="resetCards" />
     <div class="aw-dashboard-grid">
       <DashboardOverviewSection v-if="availableCardKeys.includes('schedule') && !hiddenCards.includes('schedule')" v-show="!collapsedCards.includes('schedule')" :style="cardLayout.orderStyle('schedule')" :label="cardLabels.schedule" section-id="ehr-schedule" @collapse="setCollapsed('schedule',true)">
@@ -48,6 +58,7 @@ import api from '../services/api';
 import OrganizationBadge from '../components/clients/OrganizationBadge.vue';
 import {auricwellAppBase} from './paths';
 import PortalIcon from '../components/portal/PortalIcon.vue';
+import StaffSessionSnapshot from '../components/dashboard/StaffSessionSnapshot.vue';
 import DashboardOverviewSection from '../components/dashboard/DashboardOverviewSection.vue';
 import DashboardCardEditor from '../components/dashboard/DashboardCardEditor.vue';
 import { useDashboardLayout } from '../composables/useDashboardLayout.js';

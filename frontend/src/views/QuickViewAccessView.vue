@@ -110,6 +110,19 @@
       <MobileSupportMessages v-if="isMobile && toolsVisited.support" v-show="tab==='support'" :api-base="apiBase" :session-token="session" :visible="tab==='support' && !overlayOpen && !moreOpen"/>
       <MobileLiveChat v-if="isMobile && toolsVisited.livechat" v-show="tab==='livechat'" :api-base="apiBase" :session-token="session" :chat-id="route.query.chatId" :visible="tab==='livechat' && !overlayOpen && !moreOpen"/>
       <MobileClients v-if="isMobile && clientsVisited" v-show="tab==='clients'" :visible="tab==='clients' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" @open="openMobileClient" @open-main="emit('open-main',$event)" />
+      <details v-if="isMobile && tab==='calendar' && sessionAgencyId && !privacyHidden" class="qv-snapshot" @toggle="dashboardSnapshotOpen = $event.target.open">
+        <summary>My Dashboard · weekly snapshot</summary>
+        <StaffSessionSnapshot v-if="dashboardSnapshotOpen" :agency-id="sessionAgencyId"
+          :request="requestMobileSnapshot" :show-documentation="!serviceWorkspace.learningOnly" compact>
+          <template #navigation>
+            <nav class="qv-snapshot-links" aria-label="My Dashboard shortcuts">
+              <button type="button" class="qv-btn ghost sm" @click="navigateTo('home')">Conversa</button>
+              <button v-if="!serviceWorkspace.learningOnly" type="button" class="qv-btn ghost sm" @click="navigateTo('mywork')">My Work</button>
+              <button type="button" class="qv-btn ghost sm" @click="navigateTo('tasks')">Outlign</button>
+            </nav>
+          </template>
+        </StaffSessionSnapshot>
+      </details>
       <MobileCalendar ref="mobileCalendar" :show-intro="todayIntro" @intro-dismiss="dismissTodayIntro" @compose-email="openMobileEmailDraft" v-if="isMobile && calendarVisited" v-show="tab==='calendar'" :visible="tab==='calendar' && !overlayOpen && !moreOpen" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" :agency-id="sessionAgencyId" @open="openMobileCalendarItem" @comments="openMobileSessionCommentDetails" @message="provider=>messageUser(provider.id || provider.providerId || provider,provider.name)" @open-full="emit('open-main',$event)" />
       <MobileClinicalWorkspace v-if="isMobile && tab==='clinical'" :api-base="apiBase" :session-token="session" :user-id="sessionUserId" @open-main="emit('open-main',$event)" @signed="recordMobileSignature" @finished="finishMobileSignature" />
       <MobileClientSummary v-if="isMobile && tab==='client'" :api-base="apiBase" :session-token="session" :client-id="route.query.clientId" :agency-id="route.query.agencyId || sessionAgencyId" @open-main="emit('open-main',$event)" @back="returnInApp({view:'clients'})" @contact="openMobileClinicalContact" />
@@ -857,6 +870,7 @@ import MobileClientExchange from '../mobile/MobileClientExchange.vue';
 import MobileSupportMessages from '../mobile/components/MobileSupportMessages.vue';
 import MobileLiveChat from '../mobile/components/MobileLiveChat.vue';
 import {readMobileViewPreference,writeMobileViewPreference} from '../mobile/mobileViewPreferences.js';
+import StaffSessionSnapshot from '../components/dashboard/StaffSessionSnapshot.vue';
 import MobileCalendar from '../mobile/MobileCalendar.vue';
 import MobileTaskRow from '../mobile/MobileTaskRow.vue';
 import MobileClinicalWorkspace from '../mobile/MobileClinicalWorkspace.vue';
@@ -954,6 +968,14 @@ const secureMessagesUrl = computed(() => {
 });
 const isLocked = ref(false);
 const tab = ref('home');
+const dashboardSnapshotOpen = ref(false);
+watch(tab, () => { dashboardSnapshotOpen.value = false; });
+async function requestMobileSnapshot({ weeksAgo }) {
+  const { data } = await axios.get(apiBase.replace(/\/quick-view$/, '/mobile') + '/my-session-snapshot', {
+    params: { weeksAgo }, headers: authHeaders(), withCredentials: true
+  });
+  return data;
+}
 const moreOpen = ref(false);
 const navigationBusy = ref(false);
 const allNavigation = [
@@ -2866,6 +2888,10 @@ watch([replyTo, replyCc, replyBcc, replyText, () => activeConv.value?.id, sessio
 </script>
 
 <style scoped>
+.qv-snapshot-links { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.qv-snapshot { margin-block: 0 12px; }
+.qv-snapshot > summary { color: #225c85; cursor: pointer; padding: 8px 2px; font-weight: 650; font-size: .9rem; }
+
 .qv {
   --qv-radius: 18px;
   box-sizing: border-box;

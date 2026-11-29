@@ -4,7 +4,7 @@ export function canManageComplianceReports(actor) {
 }
 export function personalToolUrl(slug, tool = 'account') {
   const root = `/${encodeURIComponent(slug)}`;
-  const paths = { schedule: '/my-schedule', tasks: '/tasks', notifications: '/notifications', support: '/support' };
+  const paths = { schedule: '/my-schedule', conversa: '/messages', tasks: '/tasks', notifications: '/notifications', support: '/support' };
   return paths[tool] ? root + paths[tool] : `${root}/dashboard?tab=my&my=${encodeURIComponent(tool)}`;
 }
 export function dayKey(value = new Date(), timezone = 'America/Denver') {

@@ -7,6 +7,8 @@ import { MOBILE_COOKIE, failure } from '../services/mobile/policy.js';
 import { touchSession } from '../services/quickViewAuth.service.js';
 import { registerMobilePush, pushConfiguration, createMobilePushWorker } from '../services/mobile/push.service.js';
 
+import { readMySessionSnapshot } from '../controllers/staffSessionSnapshot.controller.js';
+
 const router=express.Router();
 const secureCookie={httpOnly:true,secure:true,sameSite:'strict',path:'/api/mobile',maxAge:90*86400000};
 const rawDevice=req=>req.get('X-Auricwell-Device') || req.cookies?.[MOBILE_COOKIE];
@@ -75,6 +77,13 @@ router.post('/activity',handle(async(req,res)=>{await unlocked(req);const sessio
 router.get('/profile',handle(async(req,res)=>{
   const context=await unlocked(req);
   res.json({...mobileSessions.publicProfile(context),notifications:{enabled:!!context.device.push_enabled,...pushConfiguration()}});
+}));
+router.get('/my-session-snapshot',handle(async(req,res)=>{
+  const context=await unlocked(req);
+  const snapshot=await readMySessionSnapshot({
+    userId:context.user.id,agencyId:context.workspace.id,weeksAgo:req.query.weeksAgo,timeZone:req.query.timeZone
+  });
+  res.json(snapshot);
 }));
 router.post('/workspace',handle(async(req,res)=>{const context=await unlocked(req),result=await mobileSessions.switchWorkspace(context,req.body.agencyId);await auditMobileAction(req,'workspace_changed',{...context,workspace:result.profile?.workspace || context.workspace});res.json(result);}));
 router.post('/notifications',handle(async(req,res)=>res.json(await registerMobilePush(await unlocked(req),req.body || {}))));

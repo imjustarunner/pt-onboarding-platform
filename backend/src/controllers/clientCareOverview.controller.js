@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { appointmentCancellationOriginSql } from '../utils/appointmentCancellationOrigin.js';
 import Strike from '../models/ClientMedicaidAttendanceStrike.model.js';
 import Appointment from '../models/Appointment.model.js';
 import { appointmentAttendanceView } from '../utils/appointmentPresentation.js';
@@ -123,28 +124,17 @@ export async function clientChartAppointments(req, res, next) {
     const scopeSql = `FROM appointments a WHERE a.agency_id=? AND EXISTS (
       SELECT 1 FROM appointment_participants p WHERE p.appointment_id=a.id AND p.client_id=? AND p.role IN ('client','student')
     )`;
-    const cancelOrigin = `CASE
-      WHEN a.status NOT IN ('canceled','cancelled','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','canceled_by_agency','late_canceled') THEN NULL
-      WHEN JSON_OVERLAPS(COALESCE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.reasons'),JSON_ARRAY()),
-        JSON_ARRAY('weather','holiday','facility_school_issue','school_closure','facility_closure')) OR
-        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('facility_school','agency')
-        OR a.status IN ('canceled_by_organization','canceled_by_agency') THEN 'neutral'
-      WHEN a.status IN ('canceled_by_client','canceled_by_guardian') OR
-        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('client','parent_guardian','caregiver') THEN 'family'
-      WHEN a.status='canceled_by_provider' OR
-        JSON_UNQUOTE(JSON_EXTRACT(a.cancellation_recommendation_json,'$.facts.initiator')) IN ('provider','clinician','coach') THEN 'provider'
-      ELSE 'unknown' END`;
     const select = `SELECT a.id,a.start_at,a.end_at,a.source_timezone,a.status,a.modality,
       (SELECT CONCAT_WS(' ',u.first_name,u.last_name) FROM users u WHERE u.id=a.provider_user_id) AS provider_name,
       a.provider_user_id,
-      ${cancelOrigin} AS cancellation_origin ${scopeSql}`;
+      ${appointmentCancellationOriginSql} AS cancellation_origin ${scopeSql}`;
     const historic = "AND a.status NOT IN ('voided','draft') AND (a.start_at<? OR a.status LIKE 'canceled%' OR a.status IN ('cancelled','late_canceled','rescheduled'))";
     const params = [agencyId, clientId, date];
     const [[upcoming], [history], [aggregate], strikes] = await Promise.all([
       pool.execute(`${select} AND a.start_at>=? AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress','checked_in')
         ORDER BY a.start_at, a.id LIMIT 12`, params),
       pool.execute(`${select} ${historic} ORDER BY a.start_at DESC, a.id DESC LIMIT 13 OFFSET ${page * 12}`, params),
-      pool.execute(`SELECT a.status,${cancelOrigin} AS cancellation_origin,COUNT(*) AS total
+      pool.execute(`SELECT a.status,${appointmentCancellationOriginSql} AS cancellation_origin,COUNT(*) AS total
         ${scopeSql} ${historic} GROUP BY a.status,cancellation_origin`, params),
       Strike.listYear({ agencyId, clientId })
     ]);

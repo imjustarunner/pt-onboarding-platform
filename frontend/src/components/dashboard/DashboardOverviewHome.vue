@@ -86,6 +86,18 @@
       </button>
     </div>
 
+    <StaffSessionSnapshot v-if="enabled && agencyId && (showSchedule || showNotes)" :agency-id="agencyId"
+      :show-documentation="showNotes">
+      <template #navigation>
+        <nav class="ov-snapshot-links" aria-label="My Dashboard shortcuts">
+          <button v-if="showSchedule" type="button" @click="navigate('my_schedule')">Schedule</button>
+          <button v-if="showChats" type="button" @click="navigate('chats')">Conversa</button>
+          <button v-if="showNotes" type="button" @click="openNoteAid">My Work</button>
+          <button type="button" @click="navigate('tasks_hub')">Outlign</button>
+        </nav>
+      </template>
+    </StaffSessionSnapshot>
+
     <div class="ov-mid">
       <DashboardOverviewSection v-if="availableCardKeys.includes('work') && !hiddenCards.includes('work')" v-show="!collapsedCards.includes('work')"
         :style="cardLayout.orderStyle('work')" :label="cardLabels.work" :section-id="'work'" @collapse="setCollapsed('work', true)">
@@ -232,6 +244,7 @@ import { useDashboardOverview } from '../../composables/useDashboardOverview';
 import DashboardOverviewSection from './DashboardOverviewSection.vue';
 import DashboardCardEditor from './DashboardCardEditor.vue';
 import { useDashboardCardState } from '../../composables/useDashboardCardState.js';
+import StaffSessionSnapshot from './StaffSessionSnapshot.vue';
 import OverviewWorkCard from './OverviewWorkCard.vue';
 import { useDashboardLayout } from '../../composables/useDashboardLayout.js';
 import OverviewMetricCards from './OverviewMetricCards.vue';
@@ -661,6 +674,10 @@ const onQuickAction = (action) => {
 </script>
 
 <style scoped>
+.ov-snapshot-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
+.ov-snapshot-links button { padding: 4px; border: 0; background: transparent; color: var(--primary, #245e93); cursor: pointer; font: inherit; font-size: .84rem; font-weight: 650; }
+.ov-snapshot-links button:hover { text-decoration: underline; }
+
 .ov-card-settings { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; }
 .ov-card-settings > div { display: flex; align-items: center; gap: 8px; }
 .ov-customize { align-self: flex-end; padding: 8px 12px; cursor: pointer; }
