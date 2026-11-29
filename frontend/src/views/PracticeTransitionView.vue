@@ -22,7 +22,7 @@ const selectedId=computed(()=>{const requested=practices.value.find(p=>p.slug===
 watch([()=>route.query.tools,selectedId],([tool,id])=>{if(tool==='ehr'&&id&&!tools.value){const practice=practices.value.find(p=>p.id===id);if(practice)tools.value={practice,providerId:null,tab:'clients'};}});
 function canLeave(){return !tools.value&&board.value?.beforeNavigate?.()!==false;}
 function selectPractice(practice){if(practice.id===selectedId.value||!canLeave())return;void router.replace({path:'/practice-transition',query:{practice:practice.slug}});}
-function closeTools(){if(workbench.value?.beforeNavigate?.()!==false)tools.value=null;}
+function closeTools(){if(workbench.value?.beforeNavigate?.()===false)return;tools.value=null;void board.value?.refreshClients?.();}
 function unload(event){if(!canLeave()){event.preventDefault();event.returnValue='';}}
 onBeforeRouteLeave(()=>canLeave());onBeforeRouteUpdate(()=>canLeave());
 onMounted(async()=>{window.addEventListener('beforeunload',unload);try{practices.value=(await api.get('/provider-scheduling/transition-workspace/practices')).data.practices;}catch(e){error.value=e.response?.data?.error?.message||'Could not load your practices.';}finally{loading.value=false;}});

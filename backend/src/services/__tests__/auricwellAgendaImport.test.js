@@ -23,6 +23,24 @@ beforeEach(() => {
 });
 
 describe('weekly agenda paste suggestions', () => {
+  it('ignores copied navigation while preserving appointment blocks and unknown lines for review', () => {
+    const rows = parseAuricwellAgendaPaste(`Print
+Currently Displaying agenda view for
+Agenda
+Day
+Week
+Month
+Tomorrow
+Monday 11/30/2026
+11:00AM - 12:00PM
+Print
+AvHa: Therapy Session (90834) - Office
+Lunch break`, '2026-11-30');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ clientInput: 'AvHa', date: '2026-11-30', startTime: '11:00', endTime: '12:00', serviceCodeInput: '90834' });
+    expect(rows[1].clientInput).toBe('Lunch break');
+    expect(() => parseAuricwellAgendaPaste('Print\nCurrently Displaying agenda view for Agenda\nDay\nTomorrow', '2026-11-30')).toThrow('No appointment rows');
+  });
   it('reads explicit dates, weekday headings, 24-hour and AM/PM times without inventing clients', () => {
     const rows = parseAuricwellAgendaPaste('Monday\n09:00 - 09:50 | Avery Hart\nTuesday | 1:00 PM | 1:50 PM | Jamie Quinn', '2026-10-19');
     expect(rows.map(row => [row.clientInput, row.date, row.startTime, row.endTime])).toEqual([['Avery Hart', '2026-10-19', '09:00', '09:50'], ['Jamie Quinn', '2026-10-20', '13:00', '13:50']]);
@@ -38,6 +56,24 @@ describe('weekly agenda paste suggestions', () => {
 });
 
 describe('reviewed agenda creation', () => {
+  it('keeps a canceled source visit blocked across reviews and recurrence inference', async () => {
+    const input = { ...base(), scheduleMode: 'recurring', untilDate: '2026-11-02', text: `Monday 10/19/2026
+09:00 - 09:50
+AvHa: Therapy Session (90834) - Office
+Monday 10/26/2026
+09:00 - 09:50
+(Canceled) AvHa: Therapy Session (90834) - Office` };
+    let preview = await service.preview({ actor, input });
+    expect(preview.rows).toHaveLength(2);
+    expect(preview.rows[1]).toMatchObject({ clientInput: 'AvHa', sourceCanceled: true });
+    expect(preview.rows[1].errors).toContain('This pasted visit is canceled. Exclude it from the import.');
+    preview = await service.preview({ actor, input: { ...input, rows: preview.rows.map(row => ({ ...row, clientId: 41 })) } });
+    expect(preview.summary.blockedRows).toBe(1);
+    expect(preview.previewToken).toBeNull();
+    expect(deps.book).not.toHaveBeenCalled();
+    const excluded = await service.preview({ actor, input: { ...input, rows: preview.rows.map(row => ({ ...row, include: !row.sourceCanceled })) } });
+    expect(excluded.summary).toMatchObject({ blockedRows: 0, newAppointments: 1 });
+  });
   it('previews without writes, creates canonical appointments only after confirmation, and reuses retry fingerprints', async () => {
     const input = base(), preview = await service.preview({ actor, input });
     expect(preview.summary).toMatchObject({ newAppointments: 1, blockedRows: 0 });

@@ -14,6 +14,7 @@ import { agendaOfficeReservation, bookAgendaOfficeReservation } from './auricwel
 import { expandAppointmentRecurrence } from '../utils/appointmentRecurrence.js';
 import { agendaClock, agendaDate, addAgendaDays, agendaLocationKind, inferAgendaRecurrence, matchAgendaClients, parseAuricwellAgendaPaste, suggestAgendaLocation, validateAgendaWeek } from '../utils/auricwellAgendaPaste.js';
 import { isValidTimeZone, wallMysqlToUtcMysql, utcMysqlToZonedWallMysql } from '../utils/zonedWallTime.util.js';
+import { clientProviderCaseloadSql } from '../utils/clientProviderCaseloadSql.js';
 
 const fail = (status, message, code = 'AGENDA_IMPORT_REVIEW') => Object.assign(new Error(message), { status, code });
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -49,15 +50,14 @@ export async function authorizeAgendaProvider({ actor, agencyId, providerId, pla
 
 async function loadContext({ actor, agencyId, providerId, planner }) {
   const provider = await authorizeAgendaProvider({ actor, agencyId, providerId, planner });
+  const assignment = clientProviderCaseloadSql({ agencyId, providerId });
   const [clients] = await pool.execute(`SELECT DISTINCT c.id,c.full_name,c.initials,c.client_type,c.status,c.client_status_id,c.organization_id,c.provider_id,c.updated_at${planner ? `,
     c.service_day,CASE WHEN c.agency_id=? THEN c.default_service_location_id ELSE caa.default_service_location_id END AS default_service_location_id,
     CASE WHEN c.agency_id=? THEN c.default_office_location_id ELSE caa.default_office_location_id END AS default_office_location_id` : ''}
     FROM clients c ${planner ? 'LEFT JOIN client_agency_assignments caa ON caa.client_id=c.id AND caa.agency_id=? AND caa.is_active=1' : ''}
-    WHERE (c.agency_id=? OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
+    WHERE ${assignment.sql}
       AND c.compliance_archived_at IS NULL AND UPPER(COALESCE(c.status,''))<>'ARCHIVED'
-      AND (c.provider_id=? OR EXISTS (SELECT 1 FROM client_provider_assignments ca WHERE ca.client_id=c.id AND ca.provider_user_id=? AND ca.is_active=1)
-        OR EXISTS (SELECT 1 FROM client_service_enrollments cs WHERE cs.client_id=c.id AND cs.agency_id=? AND cs.provider_user_id=? AND cs.is_active=1))
-    ORDER BY c.full_name,c.id LIMIT 501`, [...(planner ? [agencyId, agencyId, agencyId] : []), agencyId, agencyId, providerId, providerId, agencyId, providerId]);
+    ORDER BY c.full_name,c.id LIMIT 501`, [...(planner ? [agencyId, agencyId, agencyId] : []), ...assignment.params]);
   if (clients.length > 500) throw fail(409, 'This provider has more than 500 clients. Review and narrow the active caseload before importing the agenda.');
   const { resolveBookingOptions } = await import('./appointment.service.js');
   const booking = await resolveBookingOptions({ agencyId, providerId, sessionOnly: !!planner });
@@ -256,6 +256,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
       if (suppliedRow.include === false) continue;
       const row = {
         rowId: String(suppliedRow.rowId || `row-${index + 1}`).slice(0, 50), sourceLine: String(suppliedRow.sourceLine || '').slice(0, 500), clientInput: String(suppliedRow.clientInput || '').slice(0, 150),
+        sourceCanceled: suppliedRow.sourceCanceled === true || /\(cancel(?:ed|led)\)/i.test(String(suppliedRow.sourceLine || '')),
         serviceCodeInput: String(suppliedRow.serviceCodeInput || '').slice(0, 12), locationInput: String(suppliedRow.locationInput || '').slice(0, 200),
         pastedDates: Array.isArray(suppliedRow.pastedDates) ? suppliedRow.pastedDates.filter(agendaDate).slice(0, 52) : [],
         clientId: validId(suppliedRow.clientId), date: suppliedRow.date || '', startTime: agendaClock(suppliedRow.startTime) || '', endTime: agendaClock(suppliedRow.endTime) || '',
@@ -266,6 +267,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
       };
       rows.push(row);
       try {
+        if (row.sourceCanceled) throw fail(400, 'This pasted visit is canceled. Exclude it from the import.');
         if (planner && (suppliedRow.date !== plannedDate || !row.clientId)) throw fail(400, 'Choose an assigned client for the selected day.');
         if (Array.isArray(suppliedRow.parseErrors) && suppliedRow.parseErrors.length) throw fail(400, suppliedRow.parseErrors.join(' '));
         const { clientId, candidates } = resolveClient(suppliedRow);

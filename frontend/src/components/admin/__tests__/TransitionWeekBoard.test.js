@@ -35,6 +35,23 @@ it('opens existing clients by named employee and uses the selected agency for re
  expect(w.text()).toContain('Fictional client');expect(w.get('.tw-client-actions a').attributes('href')).toContain('/tisi/admin/clients?agencyId=377&clientId=77');
  await button(w,'Schedule Inner Strength sessions').trigger('click');expect(w.emitted('open-tools')[0][0]).toMatchObject({providerId:1,tab:'agenda',practice:{id:377}});w.unmount();
 });
+
+it('reloads the open caseload on Refresh and after returning from tools without discarding checklist edits',async()=>{
+ const w=await open(6);await w.get('.tw-person-open').trigger('click');await flushPromises();
+ const get=m.get.getMockImplementation();m.get.mockImplementation(async(url,...args)=>url.endsWith('/clients')?{data:{clients:[{id:88,name:'Newly assigned chart',status:'ACTIVE'}]}}:get(url,...args));
+ await button(w,'Refresh').trigger('click');await flushPromises();expect(w.text()).toContain('Newly assigned chart');expect(w.text()).not.toContain('Fictional client');
+ const count=()=>m.get.mock.calls.filter(([url])=>url.endsWith('/clients')).length;
+ const before=count();await w.vm.refreshClients();await flushPromises();expect(count()).toBe(before+1);
+ await w.get('form.tw-checklist-compact select').setValue('99');await w.vm.refreshClients();expect(count()).toBe(before+1);expect(w.get('form.tw-checklist-compact select').element.value).toBe('99');w.unmount();
+});
+
+it('does not claim zero clients while the caseload is loading or a request has failed',async()=>{
+ const w=await open(6);let finish;const get=m.get.getMockImplementation();
+ m.get.mockImplementation((url,...args)=>url.endsWith('/clients')?new Promise(resolve=>{finish=resolve;}):get(url,...args));
+ await w.get('.tw-person-open').trigger('click');expect(w.text()).toContain('Loading assigned clients');expect(w.text()).not.toContain('0 existing charts');expect(w.text()).not.toContain('No clients are currently assigned');
+ finish({data:{clients:[{id:88,name:'Assigned chart',status:'ACTIVE'}]}});await flushPromises();expect(w.text()).toContain('1 existing charts');
+ m.get.mockRejectedValueOnce(new Error('Synthetic network failure'));await w.vm.refreshClients();await flushPromises();expect(w.text()).toContain('Could not load this provider');expect(w.text()).not.toContain('0 existing charts');expect(w.text()).not.toContain('No clients are currently assigned');w.unmount();
+});
 it('preselects the five current group members for an invitation without sending on open',async()=>{
  const w=await open();await button(w,'Schedule / invite this group').trigger('click');await flushPromises();
  const dialog=w.get('[role=dialog]');expect(dialog.text()).toContain('5 selected');expect(dialog.findAll('input[type=checkbox]').filter(i=>i.element.checked)).toHaveLength(6);expect(m.put).not.toHaveBeenCalled();w.unmount();

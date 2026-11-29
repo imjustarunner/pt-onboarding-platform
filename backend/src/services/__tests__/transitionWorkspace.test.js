@@ -32,12 +32,12 @@ it('leaves the provider list empty when there are no completed payroll periods',
 it('loads existing clients only for the chosen practice and active employee, including past charts',async()=>{
  m.execute.mockResolvedValueOnce([[{id:1,name:'Example'}]]).mockResolvedValueOnce([[{id:8,name:'Fictional client',status:'DISCHARGED'}]]);
  expect((await transitionClients(377,1))[0].status).toBe('DISCHARGED');
- const [sql,params]=m.execute.mock.calls[1];expect(sql).toContain('c.agency_id=?');expect(sql).toContain('ca.is_active=1');expect(params).toEqual([1,377,1,1]);
+ const [sql,params]=m.execute.mock.calls[1];expect(sql).toContain('c.agency_id=?');expect(sql).toContain('ca.is_active=1');expect(params).toEqual([377,1,377,1,1,1,377]);
  m.execute.mockResolvedValue([[]]);await expect(transitionClients(2,99)).rejects.toMatchObject({status:404});
 });
 it('rejects unrelated or foreign charts before checklist mutations commit',async()=>{
  await expect(assertTransitionClient(2,1,8)).rejects.toMatchObject({status:404});
- expect(m.execute.mock.calls[0][1]).toEqual([8,2,1,1]);
+ expect(m.execute.mock.calls[0][1]).toEqual([8,2,1,1,1,2]);
 });
 it('does not expose private meetings or link meetings from another practice',async()=>{
  await transitionMeetings(6,9);const [sql,params]=m.execute.mock.calls[0];expect(params).toEqual([6,9,9]);expect(sql).toContain("<> 'interview'");expect(sql).toContain('e.provider_id=? OR EXISTS');
