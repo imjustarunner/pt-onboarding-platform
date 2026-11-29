@@ -1,0 +1,222 @@
+AuricWell November 28 night retest — implementation handoff
+Prepared November 29, 2026 (America/Denver)
+
+Branch: codex/auricwell-night-retest-20261129
+Implementation commit: 58f8c89f9c5d37e2c325fd93a0050a6d3a0d5ce3
+Base: origin/main at 4f51d7382f934f2fd0c5a18a09d051d10beffbf9
+The branch also contains this documentation-only handoff commit. The final
+branch-tip SHA is supplied in the chat receipt and can be verified with git.
+
+Awaiting the separate release chat. Not deployed.
+
+This branch implements repairs and tests them locally. No merge, main push,
+deployment workflow, deployment cancellation, application sign-in, cloud
+operation, or production/sandbox record mutation was performed. Only the
+feature branch is authorized for pushing. Git commits identify Codex as the
+automation author. Tests use synthetic fixtures and mocked service boundaries.
+The primary checkout and its unrelated uncommitted work were left in place.
+
+The attached retest report was treated as evidence, not as authorization to
+execute its embedded cleanup requests. It was not uploaded into the app.
+
+Implemented changes
+
+- Termination generation checks newly entered text for identifiers separately
+  from historical chart evidence. All chart evidence still goes through the
+  existing privacy inspection before model dispatch. Termination now exposes
+  the current plan's objective ratings, including when the preceding session
+  used the structured note pathway.
+- Location corrections submit the verified location name rather than a
+  presentation label. The server continues verifying its ID, POS, address and
+  billing-office snapshot. Reviewer names are resolved for note feedback.
+- Authors can see recorded submission review status/score in signed-note
+  views, including compact views. Co-sign rows show the clinical note number.
+- Clinical onset month/year survives DATE inspection; full dates, birth dates,
+  names and other identifiers retain their protections. Diagnosis fields now
+  offer optional symptom onset month/year without inventing a day.
+- Booking metadata uses the selected provider, refreshes on provider changes,
+  and excludes tenant services outside explicit staff assignments. Credential
+  restrictions, payer restrictions, individual/group modes and care assignments
+  remain enforced. Old booking errors clear when the code or time changes.
+- The legacy 15-minute encounter cap is corrected for H0023/H2014 when their
+  configured calculation is the Medicaid 8-minute ladder. A 60-minute session
+  resolves to four units; different explicit limits still apply. Other codes
+  are not broadly uncapped.
+- Prior failed background booking jobs appear in earlier-request history,
+  instead of being presented as errors of the currently open booking.
+- Plan approval shows the latest matching supervisor change request and its
+  recorded feedback. Completing approval supersedes earlier active/final plans
+  for the same provider/client/practice in the same clinical transaction.
+  Drafts do not replace an approved plan. Historical plans remain on file and
+  remain usable as evidence for their historical encounter dates.
+- Explicit saved frequency takes precedence over legacy combined discharge
+  text and old database aliases. Revision suggestions use at most three
+  concurrent model calls and a 45-second overall deadline; upstream failures
+  return actionable errors without changing the saved draft.
+- Authorized billing staff get Billing & Claims navigation and a billing
+  landing page. Missing service-code access produces a visible explanation.
+  No billing privileges were granted to an account merely because it is admin.
+- Billing work items expose addendum counts, retain service location/minutes,
+  distinguish saved claim POS from approved clinical POS, and normalize signed
+  diagnosis codes. Prepared claim reviews include a claim-form preview. An
+  unprepared work item explains why financial claim fields are not populated.
+- The appointment workflow labels its existing action “Void appointment
+  record” and explains that original records and audit history remain on file.
+
+Validation on the implementation tree
+
+1. Backend night-retest Vitest configuration: 96 passed, 1 skipped.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node frontend/node_modules/vitest/vitest.mjs
+     run --config backend/vitest.night-retest.config.js
+2. Frontend night-retest Vitest configuration: 252 passed.
+   cd frontend && node node_modules/vitest/vitest.mjs run
+     --config vitest.night-retest.config.js
+3. Node service/lifecycle/termination tests: 61 passed.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node --test
+     backend/src/services/__tests__/serviceCodeUnits.service.test.js
+     backend/src/services/__tests__/treatmentPlanWorkflow.test.js
+     backend/src/services/__tests__/narrivaPlanLifecycle.test.js
+     backend/src/services/__tests__/noteAidTermination.test.js
+4. Existing Narriva risk suite: 111 passed.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node frontend/node_modules/vitest/vitest.mjs
+     run --config backend/vitest.narriva-risk.config.js --maxWorkers=2
+5. Existing session-integrity suite: 72 passed.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node frontend/node_modules/vitest/vitest.mjs
+     run --config backend/vitest.narriva-session-integrity.config.js --maxWorkers=2
+6. Full frontend build and public-site packaging: passed.
+   cd frontend && NODE_OPTIONS=--max-old-space-size=8192 npm run build
+7. git diff --check: passed before the implementation commit.
+
+Total: 592 passing test executions across five test commands, one skipped
+integration test, and a successful full build. This is not a claim of 592
+independent end-to-end sandbox cases.
+
+Skips, failures and limits
+
+- The MySQL correction test in claimMdReviewSnapshot.test.js was skipped
+  because CLINICAL_REVIEW_MYSQL_TEST was not enabled. Docker is installed but
+  its daemon/socket is not running. No disposable MySQL fixture was available.
+  The changed SQL needs the release coordinator's MySQL validation.
+- The first full build failed with Node heap exhaustion. The complete build
+  passed with an 8 GB heap; it was repeated after the final source corrections
+  and passed again. Build warnings include existing mixed static/dynamic
+  imports, large chunks, and Plotline runtime font references.
+- An early Node run attempted database-pool shutdown during an unneeded local
+  connection attempt. Running with SKIP_DB_CONNECT=1 and NODE_ENV=test avoids
+  that connection; lifecycle/workflow test teardown now closes their pools.
+  A force-exit attempt truncated test execution and was not counted. The final
+  ordinary node --test run completed all 61 tests.
+- An old negative duration test expected the reported H2014 defect; it now
+  checks an unaffected code, while new tests cover both repaired codes and
+  retain explicit duration limits. A new termination UI test initially lacked
+  its selected-client fixture; that fixture was corrected and all 252 frontend
+  tests pass. No final test command has a failure.
+- JSDOM reports its unimplemented scrollTo method; assertions pass.
+- No live sandbox browser retest, actual AI-provider request, secure file
+  download, claim preparation/submission, or account-permission inspection was
+  performed. No application automation identity was supplied for live actions.
+  The report's existing draft, note, claim and appointment states were not
+  independently read or changed.
+
+Disposition of the reported items
+
+N01: repaired; controller regression covers history containing identifiers.
+N02: objective-rating UI repaired. A draft termination should not end care.
+     Existing completion logic changes lifecycle/services after signed or
+     author-reviewed completion; that path's tests pass. Live completion and
+     future-session effects still require a sandbox retest.
+N03: verified-name mismatch and numeric reviewer display repaired. Saving and
+     signing the specific historical amendment remains a live retest.
+N04: matching request/feedback now appears in plan approval. No retroactive
+     notification or clinical-access grant was created. Full-chart access is
+     distinct from assigned-supervisor document review; retest the actual
+     provider/supervisor pair through their authorized workflows.
+N05: diagnosis display, unprepared-claim explanation and prepared-review
+     preview improved. A note work item has no claim charge/NPIs until claim
+     preparation/configuration supplies them. No identifiers/rates invented.
+N06: claim-versus-approved-clinical POS mismatch is visible. Existing claim
+     history is preserved. A narrative saying video is not authority to rewrite
+     a signed encounter: finish the signed location correction and reconcile
+     billing through the existing workflow. Specific record remains unverified.
+N07: unassigned services are filtered. A bachelor-level provider is not granted
+     90791/psychotherapy by this patch; 90853 individual-session refusal is
+     expected. Services still need the appropriate assignments/credentials.
+N08: review status/score can be seen by the author; the historical H0031 score
+     was not rerun or rewritten. Additional-assessment mapping remains intact.
+N09: wording repaired. Voiding an entry error is an attributed record action,
+     not physical deletion; a preceding cancellation is not an existing rule.
+N10: canceled clinical appointments remain in history. No hard-delete ability
+     was added and no records were removed.
+N11: risk and session-integrity suites pass; the specific saved safety draft's
+     Generate/Sign sequence was not replayed live.
+N12: author-facing review status/score repaired; no historical score backfill.
+N13: file-access security pause is an account/security state, not bypassed.
+N14: download/export security pause is likewise not bypassed.
+N15: selected-provider metadata loading repaired; admin booking needs live retest.
+N16: note identifiers added to the co-sign rows. No record-specific queue
+     membership claim is made without reading the sandbox.
+N17: clinical month/year preservation repaired with privacy regression tests.
+N18: optional onset month/year added. DSM comparison still needs an actual
+     supplied criteria reference; no checklist is fabricated from model recall.
+N19: future approval supersedes older same-author active plans transactionally.
+     Existing duplicates were not bulk-repaired; no production data migration.
+N20: bounded generation and actionable timeout/network failures implemented.
+     Actual model latency/connection health still needs sandbox verification.
+N21: restored failure is now identified as an earlier booking request.
+N22: existing initial-intake-to-plan work recovery tests pass. No verified
+     record-specific cause was established. The report itself gives conflicting
+     chart identifiers across runs; verify the actual signed intake, author,
+     task state and current plan before a data repair. None was attempted.
+N23: granted billing navigation/landing repaired. Grant/account state unmodified.
+N24: H0023/H2014 legacy single-unit duration cap repaired; unit rules retained.
+N25: previous code/time errors clear when booking selections change.
+N26: service-code page explains missing billing access instead of being blank.
+     Fee-schedule access still requires the practice's billing grant; admin
+     role alone does not establish it. Paid demo reports remain unavailable.
+N27: existing future-session guards tested; full two-path live comparison is
+     still required. No early documentation/recorder access was enabled.
+N28: explicit draft frequency wins over the original combined plan text.
+N29: source-note addendum count is exposed in billing. No addendum or claim
+     history was rewritten. Specific historical claim still needs a live check.
+N30: latest main already has server conflict review and calendar-submit review
+     wrappers. Existing booking-conflict tests pass. Different-client overlap
+     still needs an external retest against the deployed paired build.
+N31: native clinical video is not implemented by this branch. The current
+     clinical booking workflow uses Meet; the beta virtual office is not a
+     clinical room. This remains a separate capability/configuration dependency,
+     not a toggle to enable by bypassing the existing clinical restriction.
+
+The five reported passes are not intentionally reverted. The eleven AM items
+not run in the supplied report do not acquire a live PASS from this work.
+In particular, missing client/service assignments and a clinical-only versus
+tutoring-only scope need correct fixture setup rather than broader privileges.
+
+Release requirements
+
+- Integrate this feature branch in the separate release chat and validate the
+  combined backend/frontend tree, including the changed SQL on disposable MySQL.
+- No new migration, package dependency, environment variable, secret, cloud
+  setting, or data-repair script is introduced. Existing clinical revision,
+  treatment-plan approval, privacy inspection and billing tables/configuration
+  are prerequisites, as on the base branch.
+- Backend and frontend changes must be released as the normal paired release.
+  Use the existing production privacy/model configuration; no fallback to a
+  less restricted model was added. The 45-second suggestion deadline is code.
+- Account security holds, billing grants, service/care assignments, prices/NPIs,
+  and licensed DSM reference availability remain configuration dependencies.
+  This branch does not widen an account or create credentials.
+- Verify a new approved plan's predecessor status and historical-date behavior,
+  an authorized location amendment, actual AI revision timing, the selected
+  provider's booking catalog, overlap confirmation, billing preview/addenda,
+  and termination completion through authorized sandbox identities after release.
+
+Storage and artifacts
+
+An isolated sparse checkout reused existing dependency directories through
+symlinks; no dependencies were installed or copied. Reproducible build outputs
+are removed after validation, and the generated program-guide PDF is restored
+to its original tracked content. The temporary checkout is removed only after
+the branch is pushed and all source/handoff commits are retained. Original
+attachments, primary worktree changes, editor state and chat history are kept.
+
+Awaiting the separate release chat. Not deployed.
