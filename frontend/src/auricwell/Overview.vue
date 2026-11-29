@@ -10,18 +10,12 @@
       <RouterLink v-if="canDocument" class="aw-summary-card aw-metric-notes" :class="{'aw-summary-collapsed':collapsedCards.includes('notes') && !hiddenCards.includes('notes')}" :aria-label="collapsedCards.includes('notes') && !hiddenCards.includes('notes') ? `Expand ${cardLabels.notes}` : undefined" @click.capture="restoreCard($event,'notes')" :to="`/${slug}/documentation`"><span class="aw-metric-icon"><PortalIcon name="documents"/></span><div><strong>{{ metric('notes',notes.length)+(notes.length>=100?'+':'') }}</strong><span>Pending Note Drafts</span><small>Active drafts · last 30 days</small><small v-if="collapsedCards.includes('notes') && !hiddenCards.includes('notes')" class="aw-expand-hint">Expand card ↗</small></div><span aria-hidden="true">›</span></RouterLink>
       <a class="aw-summary-card aw-metric-tasks" :class="{'aw-summary-collapsed':collapsedCards.includes('tasks') && !hiddenCards.includes('tasks')}" :aria-label="collapsedCards.includes('tasks') && !hiddenCards.includes('tasks') ? `Expand ${cardLabels.tasks}` : undefined" @click.capture="restoreCard($event,'tasks')" :href="demo ? `#/${slug}/tasks` : personalToolUrl(slug,'tasks')"><span class="aw-metric-icon"><PortalIcon name="tasks"/></span><div><strong>{{ metric('tasks',taskTotal) }}</strong><span>Open Tasks</span><small>{{ errors.tasks?'Tasks could not load':taskTotal>50?'First 50 tasks shown':`${overdueTasks} overdue` }}</small><small v-if="collapsedCards.includes('tasks') && !hiddenCards.includes('tasks')" class="aw-expand-hint">Expand card ↗</small></div><span aria-hidden="true">›</span></a>
     </div>
-    <StaffSessionSnapshot v-if="!demo" :agency-id="agency.id" :time-zone="timezone" :show-documentation="canDocument">
-      <template #navigation>
-        <nav class="aw-snapshot-links" aria-label="My Dashboard shortcuts">
-          <RouterLink :to="`/${slug}/appointments`">Schedule</RouterLink>
-          <a :href="personalToolUrl(slug, 'conversa')">Conversa</a>
-          <RouterLink v-if="canDocument" :to="`/${slug}/documentation`">My Work</RouterLink>
-          <a :href="personalToolUrl(slug, 'tasks')">Outlign</a>
-        </nav>
-      </template>
-    </StaffSessionSnapshot>
     <DashboardCardEditor :layout="cardLayout" :card-keys="availableCardKeys" :labels="cardLabels" :hidden="hiddenCards" @toggle="toggleCard" @reset="resetCards" />
     <div class="aw-dashboard-grid">
+      <StaffSessionSnapshot v-if="availableCardKeys.includes('session-snapshot') && !hiddenCards.includes('session-snapshot')"
+        :style="cardLayout.orderStyle('session-snapshot')" :class="{ 'snapshot-full': collapsedCards.includes('session-snapshot') }"
+        :agency-id="agency.id" :time-zone="timezone" :show-documentation="canDocument" :shortcuts="snapshotShortcuts"
+        :collapsed="collapsedCards.includes('session-snapshot')" @update:collapsed="setCollapsed('session-snapshot', $event)" />
       <DashboardOverviewSection v-if="availableCardKeys.includes('schedule') && !hiddenCards.includes('schedule')" v-show="!collapsedCards.includes('schedule')" :style="cardLayout.orderStyle('schedule')" :label="cardLabels.schedule" section-id="ehr-schedule" @collapse="setCollapsed('schedule',true)">
       <section class="aw-panel"><header><h2>{{ range==='today'?"Today’s Schedule":'Upcoming Schedule' }}</h2><RouterLink :to="`/${slug}/appointments`">View all appointments <span aria-hidden="true">→</span></RouterLink></header>
         <p v-if="loading" class="aw-empty" role="status">Loading schedule…</p><p v-else-if="errors.appointments" class="aw-empty aw-error" role="alert">{{ errors.appointments }}</p><div v-else-if="!appointments.length" class="aw-empty"><PortalIcon name="sessions"/><h3>No appointments scheduled</h3><p>Open your calendar to review or add availability.</p><a :href="`${demo?'#':auricwellAppBase()}/${slug}/appointments`">Manage my availability →</a></div>
@@ -66,11 +60,17 @@ import { useDashboardCardState } from '../composables/useDashboardCardState.js';
 import { personalToolUrl,dayKey,shiftDay,rowsOf,clientName,initials,pendingDrafts,appointmentState } from './workspace';
 const props=defineProps({agency:Object,actor:Object,slug:String,canDocument:Boolean,report:Boolean,demo:Boolean});
 function guardDemoTools(event){if(event.target.closest('.aw-summary-collapsed'))return;if(props.demo&&event.target.closest('a')?.getAttribute('href')?.startsWith(`/${props.slug}/`)){event.preventDefault();event.stopPropagation();window.dispatchEvent(new CustomEvent('aw-demo-notice',{detail:'Personal account tools are not connected in the fictional demo.'}));}}
-const cardLabels={schedule:'Schedule',notes:'Pending Notes & Documentation',clients:'Your Clients',tasks:'Tasks & Follow-ups'};
+const cardLabels={'session-snapshot':'Weekly session & documentation snapshot',schedule:'Schedule',notes:'Pending Notes & Documentation',clients:'Your Clients',tasks:'Tasks & Follow-ups'};
 const preferenceScope={userId:computed(()=>props.actor.id),agencyId:computed(()=>props.agency.id),persist:computed(()=>!props.demo)};
 const cardLayout=useDashboardLayout({kind:'auricwell-overview',...preferenceScope,defaultOrder:Object.keys(cardLabels)});
 const {collapsedCards,hiddenCards,setCollapsed,toggleCard,resetCards}=useDashboardCardState({kind:'auricwell-overview',...preferenceScope,cardIds:Object.keys(cardLabels)});
-const availableCardKeys=computed(()=>cardLayout.order.value.filter(key=>key!=='notes'||props.canDocument));
+const availableCardKeys=computed(()=>cardLayout.order.value.filter(key=>!(key==='notes'&&!props.canDocument)&&!(key==='session-snapshot'&&props.demo)));
+const snapshotShortcuts=computed(()=>({
+  schedule:{to:`/${props.slug}/appointments`},
+  conversa:{href:personalToolUrl(props.slug,'conversa')},
+  work:props.canDocument?{to:`/${props.slug}/documentation`}:null,
+  tasks:{href:personalToolUrl(props.slug,'tasks')}
+}));
 function restoreCard(event,key){if(collapsedCards.value.includes(key)&&!hiddenCards.value.includes(key)){event.preventDefault();setCollapsed(key,false);}}
 const range=ref('today'),loading=ref(true),errors=ref({}),appointments=ref([]),clients=ref([]),clientTotal=ref(0),notes=ref([]),tasks=ref([]),taskTotal=ref(0),now=ref(Date.now()),updatedAt=ref('');let sequence=0;
 const timezone=computed(()=>props.actor.timezone||props.agency.timezone||'America/Denver');
@@ -100,3 +100,8 @@ async function load(){
 watch(()=>[props.agency.id,props.actor.id,props.canDocument,range.value,today.value],load,{immediate:true});
 const timer=setInterval(()=>now.value=Date.now(),60000);onBeforeUnmount(()=>{sequence++;clearInterval(timer);});
 </script>
+
+<style scoped>
+.aw-dashboard-grid { align-items: start; }
+.aw-dashboard-grid > .snapshot-full { grid-column: 1 / -1; }
+</style>

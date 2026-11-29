@@ -161,7 +161,7 @@ async function getTerminations(db, { userId, agencyId, periods, timeZone }) {
     FROM clients c WHERE c.agency_id=? AND c.termination_last_provider_id=? AND c.terminated_at IS NOT NULL
       AND COALESCE(c.termination_effective_date,DATE(c.terminated_at)) BETWEEN ? AND ?`,
   [agencyId, userId, periods.terminationStart, periods.asOf]);
-  if (!clients.length) return { clients: 0, averageSessions: null };
+  if (!clients.length) return { clients: 0, visits: 0 };
   const cutoffByClient = new Map(clients.map(row => [Number(row.id), midnight(shift(row.end_date, 1), timeZone).getTime()]));
   const [rows] = await db.execute(`SELECT DISTINCT a.id, a.start_at, a.clinical_session_id, a.office_event_id,
       a.provider_schedule_event_id, p.client_id
@@ -171,7 +171,7 @@ async function getTerminations(db, { userId, agencyId, periods, timeZone }) {
   [userId, agencyId, dateToMysqlUtcDateTime(midnight(shift(periods.asOf, 1), timeZone)), ...clients.map(row => row.id)]);
   const visits = await visibleClinicalWork(rows, { db, kind: 'appointment' });
   const total = visits.filter(row => instant(row.start_at) < cutoffByClient.get(Number(row.client_id))).length;
-  return { clients: clients.length, averageSessions: average(total, clients.length) };
+  return { clients: clients.length, visits: total };
 }
 
 async function getUtilization(db, careDb, { userId, agencyId, periods }) {
@@ -191,7 +191,7 @@ async function getUtilization(db, careDb, { userId, agencyId, periods }) {
   };
 }
 
-export async function loadStaffSessionSnapshot({ userId, agencyId, weeksAgo, timeZone, now = new Date() }, db = pool, careDb = clinicalPool) {
+export async function loadStaffSessionSnapshot({ userId, agencyId, agencyIds = [agencyId], weeksAgo, timeZone, now = new Date() }, db = pool, careDb = clinicalPool) {
   const offset = weeksAgo == null ? 0 : Number(weeksAgo);
   if (!Number.isInteger(offset) || offset < 0 || offset > 12) throw errorWithStatus(400,'Choose a week from the past 12 weeks.');
   const zone = isValidTimeZone(timeZone) ? timeZone : 'America/Denver';
@@ -200,12 +200,25 @@ export async function loadStaffSessionSnapshot({ userId, agencyId, weeksAgo, tim
   const start = boundary(periods.weekStart);
   const end = boundary(periods.weekEnd);
   const priorStart = boundary(periods.priorStart);
-  const limits = { userId, agencyId, periods, timeZone: zone };
-  const [appointments, termination, utilization] = await Promise.all([
-    getAppointments(db, { ...limits, start: dateToMysqlUtcDateTime(boundary(periods.historyStart)), end: dateToMysqlUtcDateTime(end) }),
-    getTerminations(db, limits),
-    getUtilization(db, careDb, limits)
-  ]);
+  const agencies = await Promise.all([...new Set(agencyIds)].map(async id => {
+    const limits = { userId, agencyId: id, periods, timeZone: zone };
+    const [appointments, termination, utilization] = await Promise.all([
+      getAppointments(db, { ...limits, start: dateToMysqlUtcDateTime(boundary(periods.historyStart)), end: dateToMysqlUtcDateTime(end) }),
+      getTerminations(db, limits),
+      getUtilization(db, careDb, limits)
+    ]);
+    const signatures = await getSignatures(db, careDb, {
+      ...limits, appointments: appointments.filter(row => row.is_clinical && row.status === 'completed' && instant(row.start_at) >= start)
+    });
+    return { appointments, termination, utilization, signatures };
+  }));
+  const appointments = agencies.flatMap(agency => agency.appointments);
+  const signatures = new Map(agencies.flatMap(agency => [...agency.signatures]));
+  const sum = (group, field) => agencies.reduce((total, agency) => total + agency[group][field], 0);
+  const terminated = sum('termination', 'clients');
+  // The client source is disjoint by home agency. The limit is still measured
+  // within each agency using its canonical fiscal visit counter.
+  const utilizationAvailable = agencies.every(agency => agency.utilization.overThreshold !== null);
   const current = [], previous = [], history = [];
   for (const row of appointments) {
     const time = instant(row.start_at);
@@ -215,9 +228,6 @@ export async function loadStaffSessionSnapshot({ userId, agencyId, weeksAgo, tim
       if (time >= priorStart) previous.push(row);
     }
   }
-  const signatures = await getSignatures(db, careDb, {
-    ...limits, appointments: current.filter(row => row.is_clinical && row.status === 'completed')
-  });
   // Attendance is measured as of the read. Signed notes after the week still
   // count toward turnaround for that week's visits.
   const weekly = summarizeStaffWeek(current, +now, signatures);
@@ -233,7 +243,14 @@ export async function loadStaffSessionSnapshot({ userId, agencyId, weeksAgo, tim
       averageCompleted: average(history.filter(row => row.status === 'completed').length, priorWeeks),
       weeks: priorWeeks
     },
-    termination: { ...termination, start: periods.terminationStart, end: periods.asOf },
-    utilization
+    termination: {
+      clients: terminated, averageSessions: average(sum('termination', 'visits'), terminated),
+      start: periods.terminationStart, end: periods.asOf
+    },
+    utilization: {
+      ...periods.fiscal, threshold: visitThreshold, clients: sum('utilization', 'clients'),
+      overThreshold: utilizationAvailable ? sum('utilization', 'overThreshold') : null,
+      atThreshold: utilizationAvailable ? sum('utilization', 'atThreshold') : null
+    }
   };
 }

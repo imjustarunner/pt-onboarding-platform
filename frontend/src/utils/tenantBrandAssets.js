@@ -179,10 +179,19 @@ export const TENANT_DARK_LOGOS = {
   nlu: '/assets/branding/NextLevelUpLteal.png'
 };
 
+export const NLU_PLUS_ONE_MARK_URL = '/email-signatures/staff-html/nlu-plus-one-mark.png';
+
+export function nluCompactMark(slugOrHost = '', name = '') {
+  const brand = normalizeTenantBrandKey(slugOrHost) || normalizeTenantBrandKey(name);
+  return brand === 'nlu' || /^next\s*level\s*up\b/i.test(String(name).trim())
+    ? NLU_PLUS_ONE_MARK_URL
+    : '';
+}
+
 /** Browser tab / apple-touch favicons (compact marks from printing assets). */
 export const TENANT_FAVICONS = {
   itsco: '/assets/itsco/logo.png?v=20260918',
-  nlu: '/assets/branding/NLUWatermark.png?v=20260918',
+  nlu: NLU_PLUS_ONE_MARK_URL,
   plottwistco: '/assets/ptco/logo-flat.png?v=20260918',
   innerstrength: '/assets/branding/innerstrength-favicon-v2.png',
   mh4kidz: '/assets/favicons/mh4kidz-circle-v1.png',

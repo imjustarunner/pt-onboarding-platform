@@ -11,12 +11,15 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('weekly session snapshot o
   const base = { userId: 7, agencyId: 21, now: new Date('2026-11-28T18:00:00Z'), timeZone: 'America/Denver' };
   let admin, db;
   beforeAll(async () => {
-    const options = { host: '127.0.0.1', port: Number(process.env.MOBILE_MYSQL_PORT || 3408), user: 'root', password: process.env.MOBILE_MYSQL_PASSWORD || '', multipleStatements: true, timezone: '+00:00', dateStrings: true };
+    const address = process.env.MOBILE_MYSQL_SOCKET
+      ? { socketPath: process.env.MOBILE_MYSQL_SOCKET }
+      : { host: '127.0.0.1', port: Number(process.env.MOBILE_MYSQL_PORT || 3408) };
+    const options = { ...address, user: 'root', password: process.env.MOBILE_MYSQL_PASSWORD || '', multipleStatements: true, timezone: '+00:00', dateStrings: true };
     admin = await mysql.createConnection(options); await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     db = mysql.createPool({ ...options, database: name, connectionLimit: 6 });
     await db.query(`
-      CREATE TABLE agencies(id INT PRIMARY KEY,timezone VARCHAR(64),is_active BOOLEAN DEFAULT 1);
-      CREATE TABLE users(id INT PRIMARY KEY);
+      CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(64),timezone VARCHAR(64),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0);
+      CREATE TABLE users(id INT PRIMARY KEY,is_demo BOOLEAN DEFAULT 0);
       CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN DEFAULT 1);
       CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,termination_last_provider_id INT,termination_effective_date DATE,terminated_at DATETIME,compliance_archived_at DATETIME,status VARCHAR(32));
       CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active BOOLEAN);
@@ -36,8 +39,8 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('weekly session snapshot o
     await db.query('CREATE TABLE IF NOT EXISTS agency_psychotherapy_report_rows(client_id INT,agency_id INT,provider_user_id INT,service_date DATE,service_code VARCHAR(32))');
     for (const table of ['client_session_count_evidence','client_session_count_imports','client_fiscal_session_history','clinical_work_archive_resources','clinical_work_archives','clinical_notes','clinical_sessions','appointment_participants','appointments','billing_encounters','client_provider_assignments','agency_psychotherapy_report_rows','clients','user_agencies','users','agency_service_locations','office_events','agencies']) await db.query(`DELETE FROM ${table}`);
     await db.query(`
-      INSERT INTO agencies VALUES(21,'America/Denver',1),(22,'America/Denver',1);
-      INSERT INTO users VALUES(7),(9); INSERT INTO user_agencies VALUES(7,21,1);
+      INSERT INTO agencies(id,name,timezone) VALUES(21,'Agency A','America/Denver'),(22,'Agency B','America/Denver');
+      INSERT INTO users(id) VALUES(7),(9); INSERT INTO user_agencies VALUES(7,21,1);
       INSERT INTO clients VALUES(51,21,7,NULL,NULL,NULL,NULL,'ACTIVE'),(52,21,7,NULL,NULL,NULL,NULL,'ACTIVE'),(53,21,NULL,7,'2026-11-24','2026-11-24 18:00:00',NULL,'TERMINATED'),(54,22,7,NULL,NULL,NULL,NULL,'ACTIVE');
       INSERT INTO agency_service_locations VALUES(1,21,'11'),(2,22,'11');
       INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,source_timezone,status,modality,business_type,clinical_session_id,service_location_id,cancellation_recommendation_json) VALUES
@@ -78,8 +81,23 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('weekly session snapshot o
     await db.query('DROP TABLE agency_psychotherapy_report_rows');
     const unavailable = await loadStaffSessionSnapshot(base, db, db); expect(unavailable.utilization.overThreshold).toBeNull();
   });
+  it('combines only active memberships and calculates ratios from encounter totals', async () => {
+    await db.query(`INSERT INTO user_agencies VALUES(7,22,1);
+      UPDATE appointments SET clinical_session_id=4 WHERE id=105;
+      INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,appointment_id,scheduled_start_at,service_code,encounter_status)
+      VALUES (4,22,54,7,105,'2026-11-26 18:00:00','90837','completed');
+      INSERT INTO clinical_notes VALUES (306,4,22,54,7,'2026-11-27 20:00:00',0,'PROGRESS');`);
+    const load = args => loadStaffSessionSnapshot({ ...args, now: base.now }, db, db);
+    const all = await readMySessionSnapshot(base, db, load);
+    expect(all.selectedAgencyId).toBeNull();
+    expect(all.agencies).toEqual([{ id: 21, name: 'Agency A' }, { id: 22, name: 'Agency B' }]);
+    expect(all.weekly).toMatchObject({ scheduled: 5, completed: 3, completionRate: 60, signed: 2, within24Rate: 50, averageSigningMinutes: 780 });
+    expect(all.utilization).toMatchObject({ clients: 3, overThreshold: 1, atThreshold: 1 });
+    const one = await readMySessionSnapshot({ ...base, selectedAgencyId: 22 }, db, load);
+    expect(one.weekly).toMatchObject({ scheduled: 1, completed: 1, completionRate: 100, within24Rate: 0, averageSigningMinutes: 1500 });
+  });
   it('requires an active membership before loading any snapshot data', async () => {
-    const load = vi.fn(); await expect(readMySessionSnapshot({ userId: 7, agencyId: 22 }, db, load)).rejects.toHaveProperty('status', 403); expect(load).not.toHaveBeenCalled();
+    const load = vi.fn(); await expect(readMySessionSnapshot({ userId: 7, agencyId: 21, selectedAgencyId: 22 }, db, load)).rejects.toHaveProperty('status', 403); expect(load).not.toHaveBeenCalled();
     await db.query('UPDATE user_agencies SET is_active=0'); await expect(readMySessionSnapshot({ userId: 7, agencyId: 21 }, db, load)).rejects.toHaveProperty('status', 403);
   });
 });

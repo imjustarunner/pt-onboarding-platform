@@ -86,19 +86,11 @@
       </button>
     </div>
 
-    <StaffSessionSnapshot v-if="enabled && agencyId && (showSchedule || showNotes)" :agency-id="agencyId"
-      :show-documentation="showNotes">
-      <template #navigation>
-        <nav class="ov-snapshot-links" aria-label="My Dashboard shortcuts">
-          <button v-if="showSchedule" type="button" @click="navigate('my_schedule')">Schedule</button>
-          <button v-if="showChats" type="button" @click="navigate('chats')">Conversa</button>
-          <button v-if="showNotes" type="button" @click="openNoteAid">My Work</button>
-          <button type="button" @click="navigate('tasks_hub')">Outlign</button>
-        </nav>
-      </template>
-    </StaffSessionSnapshot>
-
     <div class="ov-mid">
+      <StaffSessionSnapshot v-if="availableCardKeys.includes('session-snapshot') && !hiddenCards.includes('session-snapshot')"
+        :style="cardLayout.orderStyle('session-snapshot')" :class="{ 'snapshot-full': collapsedCards.includes('session-snapshot') }"
+        :agency-id="agencyId" :show-documentation="showNotes" :shortcuts="snapshotShortcuts"
+        :collapsed="collapsedCards.includes('session-snapshot')" @update:collapsed="setCollapsed('session-snapshot', $event)" />
       <DashboardOverviewSection v-if="availableCardKeys.includes('work') && !hiddenCards.includes('work')" v-show="!collapsedCards.includes('work')"
         :style="cardLayout.orderStyle('work')" :label="cardLabels.work" :section-id="'work'" @collapse="setCollapsed('work', true)">
       <OverviewWorkCard :style="cardLayout.orderStyle('work')" />
@@ -318,12 +310,19 @@ const noteAidInProgressCount = ref(0);
 
 const userId = computed(() => authStore.user?.id || null);
 const agencyIdRef = toRef(props, 'agencyId');
-const cardLabels = { schedule: 'My Schedule', work: 'My Work', pay: 'Last pay overview', events: 'Events for you', notes: 'Notes Snapshot', activity: 'Recent Activity', actions: 'Quick Actions' };
+const cardLabels = { 'session-snapshot': 'Weekly session & documentation snapshot', schedule: 'My Schedule', work: 'My Work', pay: 'Last pay overview', events: 'Events for you', notes: 'Notes Snapshot', activity: 'Recent Activity', actions: 'Quick Actions' };
 const cardLayout = useDashboardLayout({ kind: 'staff-overview', userId, agencyId: agencyIdRef, defaultOrder: Object.keys(cardLabels) });
 const availableCardKeys = computed(() => cardLayout.order.value.filter(key =>
+  !(key === 'session-snapshot' && (!props.enabled || !props.agencyId || !(props.showSchedule || props.showNotes))) &&
   !(['work', 'notes'].includes(key) && !props.showNotes) && !(key === 'schedule' && !props.showSchedule) && !(key === 'pay' && !props.showPayroll)));
 const { collapsedCards, hiddenCards, setCollapsed, toggleCard, resetCards } = useDashboardCardState({ kind: 'staff-overview', userId, agencyId: agencyIdRef, cardIds: Object.keys(cardLabels) });
-const collapsedCardKeys = computed(() => availableCardKeys.value.filter(key => collapsedCards.value.includes(key) && !hiddenCards.value.includes(key)));
+const collapsedCardKeys = computed(() => availableCardKeys.value.filter(key => key !== 'session-snapshot' && collapsedCards.value.includes(key) && !hiddenCards.value.includes(key)));
+const snapshotShortcuts = computed(() => ({
+  schedule: props.showSchedule ? () => navigate('my_schedule') : null,
+  conversa: props.showChats ? () => navigate('chats') : null,
+  work: props.showNotes ? openNoteAid : null,
+  tasks: () => navigate('tasks_hub')
+}));
 function cardSummary(key) {
   if (key === 'work' && noteAidCountsLoading.value) return 'Loading…';
   if (key === 'work' && noteAidCountsError.value) return 'Open My Work';
@@ -674,9 +673,6 @@ const onQuickAction = (action) => {
 </script>
 
 <style scoped>
-.ov-snapshot-links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
-.ov-snapshot-links button { padding: 4px; border: 0; background: transparent; color: var(--primary, #245e93); cursor: pointer; font: inherit; font-size: .84rem; font-weight: 650; }
-.ov-snapshot-links button:hover { text-decoration: underline; }
 
 .ov-card-settings { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; }
 .ov-card-settings > div { display: flex; align-items: center; gap: 8px; }
@@ -849,6 +845,7 @@ const onQuickAction = (action) => {
 /* Use the content width, including when the navigation is expanded. */
 .ov-mid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .ov-mid > * { min-width: 0; max-width: 100%; }
+.ov-mid > .snapshot-full { grid-column: 1 / -1; }
 .ov-home { min-width: 0; max-width: 100%; container-type: inline-size; }
 .ov-collapsed-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 16px; min-width: 0; border: 1px solid var(--border, #e2e8f0); border-radius: 12px; background: var(--bg-card, #fff); color: var(--text-primary); cursor: pointer; }
 .ov-collapsed-card span { font-weight: 700; }

@@ -10,15 +10,22 @@ const now = new Date('2026-11-28T18:00:00Z');
 const signed = value => Date.parse(value);
 after(async () => { await Promise.all([pool.end(), clinicalPool.end()]); });
 
-test('mobile snapshots reject family contexts and keep the authenticated staff identity and workspace', async () => {
+const memberships = [
+  { id: 21, name: 'Agency A', timezone: zone },
+  { id: 22, name: 'Agency B', timezone: 'America/Chicago' }
+];
+
+test('mobile snapshots use the device identity and are limited to its verified workspaces', async () => {
   let reads = 0;
-  const db = { execute: async (_sql, params) => { reads++; assert.deepEqual(params, [21, 7]); return [[{ timezone: zone }]]; } };
+  const db = { execute: async (_sql, params) => { reads++; assert.deepEqual(params, [7, 21]); return [memberships]; } };
   const load = async identity => identity;
-  await assert.rejects(readMobileSessionSnapshot({ surface: 'family', user: { id: 7, role: 'guardian' }, workspace: { id: 21 } }, {}, db, load), { status: 403 });
-  await assert.rejects(readMobileSessionSnapshot({ surface: 'staff', user: { id: 7, role: 'guardian' }, workspace: { id: 21 } }, {}, db, load), { status: 403 });
+  await assert.rejects(readMobileSessionSnapshot({ surface: 'family', user: { id: 7, role: 'guardian' } }, {}, db, load), { status: 403 });
+  await assert.rejects(readMobileSessionSnapshot({ surface: 'staff', user: { id: 7, role: 'guardian' } }, {}, db, load), { status: 403 });
   assert.equal(reads, 0);
-  const result = await readMobileSessionSnapshot({ surface: 'staff', user: { id: 7, role: 'provider' }, workspace: { id: 21 } }, { userId: 31, agencyId: 22, weeksAgo: '1' }, db, load);
-  assert.deepEqual(result, { userId: 7, agencyId: 21, weeksAgo: '1', timeZone: zone });
+  const context = { surface: 'staff', user: { id: 7, role: 'provider' }, workspace: { id: 21 }, agencies: [{ id: 21 }] };
+  const result = await readMobileSessionSnapshot(context, { userId: 31, agencyId: 22, weeksAgo: '1' }, db, load);
+  assert.deepEqual(result, { userId: 7, agencyIds: [21], weeksAgo: '1', timeZone: zone, selectedAgencyId: null, agencies: [{ id: 21, name: 'Agency A' }] });
+  await assert.rejects(readMobileSessionSnapshot(context, { selectedAgencyId: 22 }, db, load), { status: 403 });
 });
 const row = (id, status, settings = {}) => ({
   id, status, end_at: '2026-11-26 19:00:00', setting: 'office', is_clinical: 1, ...settings
@@ -66,19 +73,26 @@ test('keeps scheduled completion, attendance outcomes and signing turnaround dis
   assert.equal(empty.averageSigningMinutes, null);
 });
 
-test('requires active membership and takes the user from authentication instead of request parameters', async () => {
-  const calls = [];
+test('defaults to all active memberships and only allows an agency the user belongs to', async () => {
   const db = { execute: async (sql, params) => {
     assert.match(sql, /user_agencies/);
     assert.match(sql, /ua.is_active/);
-    calls.push(params);
-    return params[0] === 21 ? [[{ timezone: zone }]] : [[]];
+    assert.match(sql, /a.is_archived/);
+    assert.deepEqual(params, [7, 21]);
+    return [memberships];
   } };
   const load = async args => args;
-  assert.deepEqual(await readMySessionSnapshot({ userId: 7, agencyId: 21, weeksAgo: '1' }, db, load),
-    { userId: 7, agencyId: 21, weeksAgo: '1', timeZone: zone });
-  await assert.rejects(readMySessionSnapshot({ userId: 7, agencyId: 22 }, db, load), { status: 403 });
-  assert.deepEqual(calls, [[21, 7], [22, 7]]);
+  const scope = { userId: 7, agencyId: 21, weeksAgo: '1' };
+  const all = await readMySessionSnapshot(scope, db, load);
+  assert.deepEqual(all, {
+    userId: 7, agencyIds: [21, 22], weeksAgo: '1', timeZone: zone, selectedAgencyId: null,
+    agencies: [{ id: 21, name: 'Agency A' }, { id: 22, name: 'Agency B' }]
+  });
+  const filtered = await readMySessionSnapshot({ ...scope, selectedAgencyId: '22' }, db, load);
+  assert.deepEqual(filtered.agencyIds, [22]);
+  assert.equal(filtered.timeZone, 'America/Chicago');
+  assert.equal(filtered.selectedAgencyId, 22);
+  await assert.rejects(readMySessionSnapshot({ ...scope, selectedAgencyId: 99 }, db, load), { status: 403 });
   for (const user of [{ id: 7, role: 'guardian' }, { id: 7, role: 'provider', scopedAgencyId: 21 }]) {
     await getMySessionSnapshot({ user, query: { agencyId: 22, providerId: 31 } }, {}, error => assert.equal(error.status, 403));
   }

@@ -32,9 +32,9 @@ it('customizes only clinical cards, preserves layout, and resets cards',async()=
  await wrapper.get('[aria-label="Move Your Clients up"]').trigger('click');
  await wrapper.findAll('.ov-card-editor label').find(l=>l.text().includes('Tasks')).get('input').setValue(false);
  expect(wrapper.find('[data-tour="dash-section-ehr-tasks"]').exists()).toBe(false);
- expect(wrapper.get('[data-tour="dash-section-ehr-clients"]').attributes('style')).toContain('order: 1');
- await wrapper.get('.reset-cards').trigger('click');expect(wrapper.find('[data-tour="dash-section-ehr-tasks"]').exists()).toBe(true);
  expect(wrapper.get('[data-tour="dash-section-ehr-clients"]').attributes('style')).toContain('order: 2');
+ await wrapper.get('.reset-cards').trigger('click');expect(wrapper.find('[data-tour="dash-section-ehr-tasks"]').exists()).toBe(true);
+ expect(wrapper.get('[data-tour="dash-section-ehr-clients"]').attributes('style')).toContain('order: 3');
 });
 it('allows scrolling through more than five loaded notes and keeps support customization restricted',async()=>{
  mocks.get.mockResolvedValue({data:{drafts:Array.from({length:60},(_,id)=>({id,status:'draft',client_full_name:`Client ${id}`})),items:[],tasks:[]}});
@@ -60,6 +60,7 @@ it('shows the scoped snapshot with selectable weeks, a visit alert, and links to
     ? { data: { appointments: [], drafts: [], tasks: [], items: [] } }
     : { data: {
       timeZone: 'America/Denver',
+      agencies: [{ id: 450, name: 'Agency A' }, { id: 451, name: 'Agency B' }],
       weekStart: config.params.weeksAgo ? '2026-10-12' : '2026-10-19',
       weekEnd: config.params.weeksAgo ? '2026-10-18' : '2026-10-25',
       reportingHours: 24,
@@ -76,14 +77,40 @@ it('shows the scoped snapshot with selectable weeks, a visit alert, and links to
   wrapper = mount(Overview, { props, global });
   await flushPromises();
   const panel = wrapper.get('[aria-label="Weekly session and documentation snapshot"]');
+  expect(panel.element.parentElement.classList.contains('aw-dashboard-grid')).toBe(true);
+  expect(panel.get('.snapshot-mark').attributes('src')).toBe('/auricwell/mark.svg');
   expect(panel.text()).toContain('6 of 9');
   expect(panel.get('.snapshot-summary.is-alert').text()).toBe('1 over 24 visits');
-  expect(panel.get('nav').text()).toMatch(/ScheduleConversaMy WorkOutlign/);
+  expect(panel.get('nav').findAll('a').map(link => link.text())).toEqual(['Schedule', 'Conversa', 'My Work', 'Outlign']);
   expect(panel.get('a[href="/auricwell-qa-demo/messages"]').text()).toBe('Conversa');
-  await panel.get('select').setValue('1');
+  expect(panel.findAll('nav :is(svg,img)')).toHaveLength(4);
+  expect(panel.get('[aria-label="Snapshot agency"]').element.value).toBe('');
+  await panel.get('[aria-label="Snapshot agency"]').setValue('451');
+  await panel.get('[aria-label="Snapshot week"]').setValue('1');
   await flushPromises();
   expect(mocks.get).toHaveBeenLastCalledWith('/dashboard/my-session-snapshot', expect.objectContaining({
-    params: { agencyId: 450, weeksAgo: 1, timeZone: 'America/Denver' }
+    params: { snapshotAgencyId: 451, weeksAgo: 1, timeZone: 'America/Denver' }
   }));
   expect(panel.get('option[value="1"]').text()).toContain('Oct 12, 2026');
+  await panel.get('.snapshot-toggle').trigger('click');
+  expect(panel.classes()).toContain('snapshot-full');
+  expect(panel.findAll('.snapshot-tile')).toHaveLength(6);
+  expect(panel.get('.snapshot-tile.is-alert').text()).toContain('Clients over 24 visits');
+  await panel.get('.snapshot-tile.is-alert').trigger('click');
+  expect(panel.classes()).not.toContain('snapshot-full');
+  expect(panel.get('[data-group="Caseload & terminations"]').element.open).toBe(true);
+
+  await panel.get('.snapshot-toggle').trigger('click');
+  await wrapper.get('.ov-customize').trigger('click');
+  await wrapper.get('[aria-label="Move Weekly session & documentation snapshot down"]').trigger('click');
+  const order = panel.element.style.order;
+  const toggle = wrapper.findAll('.card-editor-row').find(row => row.text().includes('Weekly session'));
+  await toggle.get('input').setValue(false);
+  expect(wrapper.find('.session-snapshot').exists()).toBe(false);
+  await toggle.get('input').setValue(true);
+  wrapper.unmount();
+  wrapper = mount(Overview, { props, global });
+  await flushPromises();
+  expect(wrapper.get('.session-snapshot').classes()).toContain('snapshot-full');
+  expect(wrapper.get('.session-snapshot').element.style.order).toBe(order);
 });
