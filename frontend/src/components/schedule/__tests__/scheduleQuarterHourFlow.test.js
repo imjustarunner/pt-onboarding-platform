@@ -44,6 +44,7 @@ function scheduler() {
   const dependencies = {
     computed, watch, nextTick, ref,
     editorClinicalContextRequest: 0,
+    editorReminderRequest: 0,
     props: { userId: 10 }, authStore: { user: { id: 10 } },
     agencyStore: { currentAgency: { id: 2 }, fetchAgencies: vi.fn().mockResolvedValue() },
     ensureOfficeAgencyIds: vi.fn().mockResolvedValue(),

@@ -167,8 +167,9 @@ jobs:
           console.log(JSON.stringify({ sessionRecoveryMysql8Passed: 8, sqlSkipped: 0, liveGoogleTransportUsed: false }));
           NODE
       - name: Recovery, reminder, guardian and consent interfaces
+        working-directory: frontend
         run: |
-          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.session-recovery-release.config.js --maxWorkers=2
-          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.scheduling-time-integrity.config.js --maxWorkers=2
+          node node_modules/vitest/vitest.mjs run --config vitest.session-recovery-release.config.js --maxWorkers=2
+          node node_modules/vitest/vitest.mjs run --config vitest.scheduling-time-integrity.config.js --maxWorkers=2
       - name: Admin controls and existing billing and note workflows
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-work-archive.config.js
