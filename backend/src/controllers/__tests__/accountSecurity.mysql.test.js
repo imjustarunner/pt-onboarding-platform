@@ -8,6 +8,9 @@ import { splitSqlStatements, stripSqlLineComments } from '../../../../database/m
 const state = vi.hoisted(() => ({ db: null }));
 vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection() }, onTableWrite: () => () => {} }));
 vi.mock('../../services/sessionSecurity.service.js', () => ({ loadSessionPolicy: async () => ({ idleBeforeTimedownSeconds: 600, timedownSeconds: 600 }) }));
+// Tenant/relationship branding has its own scoped tests. This integration
+// exercises real factor encryption, session binding, replay and downgrade rules.
+vi.mock('../../services/guardianPortalSecurityBrand.service.js', () => ({ guardianPortalSecurityBrand: async () => ({ clinical: true, name: 'AuricWell' }) }));
 import { beginAuthenticator, verifyAuthenticator, accountSecurityState, forgetDevice, DEVICE_COOKIE } from '../../services/accountSecurity.service.js';
 import { sendSchoolEmailCode, verifySchoolEmailCode, disableGuardianEmailVerification } from '../../services/schoolEmailVerification.service.js';
 import { recordAccountSession, personalSessions } from '../../services/personalSessionHistory.service.js';
@@ -175,7 +178,7 @@ describe.skipIf(!connection)('isolated account security integration', () => {
   });
   it('does not allow guardian email verification to downgrade an enrolled authenticator',async()=>{
     const {req,code}=await guardianChallenge();req.body={code};await verifySchoolEmailCode(req);
-    delete req.accountSecurityState;await setup(req);await verifyAuthenticator(req,true);delete req.accountSecurityState;
+    delete req.accountSecurityState;const started=await setup(req);expect(started.uri).toContain('AuricWell');await verifyAuthenticator(req,true);delete req.accountSecurityState;
     const other=request();other.sessionSecurity.key='a'.repeat(64);
     expect(await accountSecurityState(other)).toMatchObject({method:'authenticator',required:true,verified:false});
     await expect(sendSchoolEmailCode(other,vi.fn())).rejects.toMatchObject({code:'MFA_METHOD_NOT_ALLOWED'});

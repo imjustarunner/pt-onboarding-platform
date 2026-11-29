@@ -13,6 +13,7 @@ vi.mock('../secureMessageBoundary.service.js', () => ({
     'INSERT INTO secure_message_events(agency_id,thread_id,user_id,event_type) VALUES(?,?,?,?)', [agencyId, threadId, userId, eventType])
 }));
 import { openPrivateConversation, privateThreadAccess } from '../dependentPrivateConversation.service.js';
+import * as personalContextFixture from '../dependentPortal.service.js';
 
 const migration = readFileSync(new URL('../../../../database/migrations/1894_private_personal_conversations.sql', import.meta.url), 'utf8');
 const plan = readFileSync(new URL('../../../../scripts/releases/1894_private_personal_conversations.sql', import.meta.url), 'utf8');
@@ -97,6 +98,11 @@ describe.skipIf(!recoveryMysqlEnabled)('family communications migration and priv
     expect(event).toEqual({user_id:4,event_type:'private_client_provider_thread_created'});
   });
   it('deduplicates simultaneous private opens without changing the family audience', async () => {
+    // Resolve the mocked dynamic dependency before two calls import it at once.
+    // The transactions and row/unique-index locks below still use real MySQL.
+    const loaded=await import('../dependentPortal.service.js');
+    expect(loaded.personalContext).toBe(personalContextFixture.personalContext);
+    expect(loaded.personalContext).toBe(state.context);
     await apply(); const results=await Promise.all([openPrivateConversation(4,{agencyId:2,serviceId:5}),openPrivateConversation(4,{agencyId:2,serviceId:5})]);
     expect(results[0].threadId).toBe(results[1].threadId); expect(await count('dependent_private_conversations')).toBe(1);
     expect(await count('secure_message_events')).toBe(1); expect(await members(50)).toEqual([3,4,9]);
