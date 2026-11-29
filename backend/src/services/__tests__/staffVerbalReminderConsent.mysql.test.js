@@ -23,7 +23,7 @@ vi.mock('../clientSmsStartConsent.service.js', () => ({ clientStartPurposes: () 
 import { recordStaffCombinedTextConsent, recordStaffVerbalReminderConsent, staffReminderConsentContext, reviewedVerbalReminderGrant } from '../staffVerbalReminderConsent.service.js';
 import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, verbalClientTextDisclosure, VERBAL_TEXT_PROGRAMS, verbalReminderDisclosure, verbalProviderDisclosure } from '../../utils/staffVerbalReminderConsent.js';
 import { notifyrePhoneKey } from '../notifyreRecipientState.service.js';
-import { recordAffirmativeClientTexts, CLIENT_TEXT_CONSENT_VERSION } from '../clientTextConsent.service.js';
+import { recordAffirmativeClientTexts, enableCampaignReminderPreferences, CLIENT_TEXT_CONSENT_VERSION } from '../clientTextConsent.service.js';
 
 describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent with actual MySQL evidence and locks', () => {
   const name = `verbal_sms_release_${process.pid}`, phone = '+13035550100', user = { id: 19, role: 'support' };
@@ -41,7 +41,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     await runtime.db.query(`
       CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(255),official_name VARCHAR(255));
       CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),phone_number VARCHAR(30),personal_phone VARCHAR(30),work_phone VARCHAR(30),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status_expires_at DATETIME);
-      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,full_name VARCHAR(255),date_of_birth DATE,contact_phone VARCHAR(30),email VARCHAR(255),status VARCHAR(32),compliance_archived_at DATETIME);
+      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,full_name VARCHAR(255),date_of_birth DATE,contact_phone VARCHAR(30),email VARCHAR(255),status VARCHAR(32),compliance_archived_at DATETIME,client_type VARCHAR(32));
       CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,access_enabled BOOLEAN,relationship_type VARCHAR(32));
       CREATE TABLE auricwell_sms_phone_state(phone_key CHAR(64) PRIMARY KEY,blocked BOOLEAN DEFAULT 0);
       CREATE TABLE twilio_opt_in_state(client_id INT,number_id INT,status VARCHAR(32));
@@ -64,7 +64,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     for (const table of ['sms_recipient_permissions','sms_permission_events','user_activity_log','client_session_notification_preferences','family_notification_choices','auricwell_sms_phone_state','client_guardians','clients','users','agencies']) await runtime.db.query(`DELETE FROM ${table}`);
     await runtime.db.query(`INSERT INTO agencies VALUES(2,'Synthetic Practice','Synthetic Practice LLC');
       INSERT INTO users(id,first_name,last_name,email,phone_number) VALUES(55,'Synthetic','Guardian','guardian@example.invalid','${phone}');
-      INSERT INTO clients VALUES(101,2,'Synthetic child','2015-01-01',NULL,NULL,'ACTIVE',NULL);
+      INSERT INTO clients VALUES(101,2,'Synthetic child','2015-01-01',NULL,NULL,'ACTIVE',NULL,'school');
       INSERT INTO client_guardians VALUES(101,55,1,'guardian');
       INSERT INTO family_notification_choices VALUES(2,101,55,NULL,NULL,JSON_OBJECT('appointments','email','schedule_changes','email','school_sessions','none'),1);`);
   });
@@ -168,7 +168,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     source: 'portal_preferences', reference: randomUUID(), version: CLIENT_TEXT_CONSENT_VERSION,
     disclosure: 'Synthetic combined reminder and provider texting agreement.',
     collectedAt: new Date(Date.now() - 60000).toISOString() });
-  it('adds nullable provider evidence without promoting historical reminder consent', async () => {
+  it('keeps imported source fields and nullable provider evidence unchanged after migration 1892', async () => {
     const [[row]] = await runtime.db.query('SELECT email_enabled,sms_enabled,source_reminders,source_provider_consent FROM imported_guardian_notification_choices');
     expect(row).toEqual({ email_enabled: 1, sms_enabled: 1, source_reminders: 'Reminder consent only', source_provider_consent: null });
     const [[column]] = await runtime.db.query("SELECT DATA_TYPE,CHARACTER_MAXIMUM_LENGTH,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.columns WHERE table_schema=? AND table_name='imported_guardian_notification_choices' AND column_name='source_provider_consent'", [name]);
@@ -200,10 +200,33 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
   });
   it('preserves account STOP during an affirmative portal confirmation', async () => {
     await runtime.db.execute('INSERT INTO auricwell_sms_phone_state(phone_key,blocked) VALUES(?,1)', [notifyrePhoneKey(phone)]);
-    await expect(recordAffirmativeClientTexts(affirmative(), affirmativeOptions())).rejects.toThrow('Texts are stopped');
+    await expect(recordAffirmativeClientTexts({...affirmative(),restoreCategories:true}, affirmativeOptions())).rejects.toThrow('Texts are stopped');
     expect((await runtime.db.query('SELECT blocked FROM auricwell_sms_phone_state'))[0]).toEqual([{ blocked: 1 }]);
     expect((await runtime.db.query('SELECT id FROM sms_permission_events'))[0]).toEqual([]);
     expect((await runtime.db.query('SELECT scope_key FROM sms_recipient_permissions'))[0]).toEqual([]);
     expect(send).not.toHaveBeenCalled();
+  });
+  it('lets a fresh campaign agreement restore an older category choice while preserving non-SMS preferences', async () => {
+    const consent={...affirmative(),restoreCategories:true};
+    const old=new Date(Date.now()-7200000).toISOString();
+    await runtime.db.execute("INSERT INTO sms_recipient_permissions(scope_key,phone,purpose,status,evidence_json,updated_at) VALUES(?,?,'care','opted_out',?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 HOUR))",[runtime.senders.care.scope,phone,JSON.stringify({source:'portal_text_category_off',collectedAt:old})]);
+    await runtime.db.execute("INSERT INTO client_session_notification_preferences(agency_id,client_id,guardian_user_id,channels_json,optional_reminders_enabled,updated_at) VALUES(2,101,55,?,0,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 HOUR))",[JSON.stringify({email:false,sms:false,in_app:true,phone:true,insurance:true})]);
+    const options={...affirmativeOptions(),beforeRecord:db=>enableCampaignReminderPreferences({...consent,defaultEmail:false},db)};
+    expect((await recordAffirmativeClientTexts(consent,options)).activated).toBe(true);
+    const [[preferences]]=await runtime.db.query('SELECT channels_json FROM client_session_notification_preferences');
+    expect(preferences.channels_json).toMatchObject({email:false,sms:true,in_app:true,phone:true,insurance:true});
+    const [permissions]=await runtime.db.query('SELECT purpose,status FROM sms_recipient_permissions ORDER BY purpose');
+    expect(permissions).toEqual([{purpose:'care',status:'opted_in'},{purpose:'reminders',status:'opted_in'}]);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+  it('rejects reuse of an old agreement after a newer reminder choice even if the request timestamp changes', async () => {
+    const consent={...affirmative(),collectedAt:new Date(Date.now()-120000).toISOString(),restoreCategories:true};
+    const options={...affirmativeOptions(),beforeRecord:db=>enableCampaignReminderPreferences(consent,db)};
+    await recordAffirmativeClientTexts(consent,options);
+    await runtime.db.query("UPDATE client_session_notification_preferences SET channels_json=JSON_SET(channels_json,'$.sms',FALSE),updated_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 SECOND)");
+    await expect(recordAffirmativeClientTexts({...consent,collectedAt:new Date(Date.now()-15000).toISOString()},options)).rejects.toThrow('newer choice');
+    const [[preferences]]=await runtime.db.query('SELECT channels_json FROM client_session_notification_preferences');
+    expect(preferences.channels_json.sms).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });
