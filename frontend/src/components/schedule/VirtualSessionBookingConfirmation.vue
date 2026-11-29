@@ -14,9 +14,12 @@
       <p v-else-if="booking.noVideo">Video is off for this session.</p>
       <p v-else-if="busy" role="status">Finishing the session’s video links…</p>
       <p v-else-if="booking.googleMeetReady && !shareUrl">Google Meet is ready for the assigned provider.</p>
-      <p v-else-if="!shareUrl && !booking.externalMeeting">The appointment is saved. Its video link is not ready yet. Retry links to continue with these same appointments.</p>
+      <p v-else-if="!shareUrl && !booking.externalMeeting && !(booking.nluVideoChoice && booking.linked)">The appointment is saved. Its video link is not ready yet. Retry links to continue with these same appointments.</p>
       <p v-if="booking.externalMeeting && !shareUrl">The session uses an external meeting. You can add its link to the appointment later.</p>
-      <button v-if="shareUrl" type="button" @click="$emit('copy')">{{ copied ? 'Copied' : 'Copy client link' }}</button>
+      <template v-if="booking.nluVideoChoice"><template v-for="appt in booking.appointments" :key="appt.id">
+        <AppointmentSessionActions v-if="ownBooking && booking.videoRooms?.[appt.id] && ['google_meet','unique_session'].includes(appt.videoRoomMode)" :appointment-id="Number(appt.id)" :agency-id="Number(booking.agencyId)" :mode="appt.videoRoomMode" />
+      </template></template>
+      <button v-else-if="shareUrl" type="button" @click="$emit('copy')">{{ copied ? 'Copied' : 'Copy client link' }}</button>
       <button v-if="canWriteNote" type="button" class="write-booked-note" :disabled="busy" @click="$emit('write-note')"><img :src="AURICWELL_MARK_URL" alt="" /> Write note</button>
       <p v-if="booking.officeRequestError" role="alert">{{ booking.officeRequestError }}</p>
       <p v-if="booking.googleCalendarWarning">The appointment is saved in the app. {{ booking.googleCalendarWarning }}</p>
@@ -25,8 +28,9 @@
   </section>
 </template>
 <script setup>
+import AppointmentSessionActions from './AppointmentSessionActions.vue';
 import { AURICWELL_MARK_URL } from '../../constants/auricwellBrand';
-defineProps({ booking: { type: Object, required: true }, shareUrl: { type: String, default: '' }, copied: Boolean, busy: Boolean, canWriteNote: Boolean, error: { type: String, default: '' } });
+defineProps({ ownBooking:Boolean, booking: { type: Object, required: true }, shareUrl: { type: String, default: '' }, copied: Boolean, busy: Boolean, canWriteNote: Boolean, error: { type: String, default: '' } });
 defineEmits(['copy', 'write-note']);
 </script>
 <style scoped>

@@ -104,7 +104,7 @@ import {canPollWorkspace,useSessionPolling} from '../../composables/useSessionPo
 import TherapySessionWorkspace from '../../components/meetings/TherapySessionWorkspace.vue';
 import {startLiveMeetingPresence} from '../../utils/liveMeetingPresence';
 import api from '../../services/api';
-const props=defineProps({guestSessionId:{type:String,default:''}});
+const props=defineProps({resolvedAppointmentId:Number,guestSessionId:{type:String,default:''}});
 const route=useRoute(),agencies=useAgencyStore();
 const guestApi=axios.create({baseURL:getApiBaseUrl(),withCredentials:true});
 // A family invitation is an appointment capability, never an employee login.
@@ -126,7 +126,7 @@ const inPerson=computed(()=>String(state.value?.modality).toUpperCase()==='IN_PE
 const hasApprovedPlan=computed(()=>(learningContext.value?.tracks||[]).some(t=>t.bundle));
 const allGoals=computed(()=>(learningContext.value?.tracks||[]).flatMap(track=>track.bundle?.goals||[]).filter(g=>Number(g.id)>0));
 
-let appointmentId=Number(route.params.appointmentId),timer,stopped=false,polling=false,refreshQueued=false;
+let appointmentId=Number(props.resolvedAppointmentId || route.params.appointmentId),timer,stopped=false,polling=false,refreshQueued=false;
 const scopedAgency=computed(()=>Number(agencies.currentAgency?.id)===Number(state.value?.agencyId)?agencies.currentAgency:null);
 const brand=computed(()=>state.value?.branding?.agencyName||scopedAgency.value?.name||'Tutoring'),logo=computed(()=>state.value?.branding?.agencyLogoUrl||state.value?.branding?.logoUrl||scopedAgency.value?.logo_url||'');
 const backPath=computed(()=>`${route.params.organizationSlug?'/'+route.params.organizationSlug:''}/${state.value?.host?'dashboard?tab=my_schedule':'guardian'}`);
@@ -256,8 +256,8 @@ async function copyJoinLink(){
  try{let data=await request('/join-link'+(selectedRecipient.value?'?recipientUserId='+Number(selectedRecipient.value):''));if(data.recipients){joinRecipients.value=data.recipients;if(data.recipients.length===1){selectedRecipient.value=String(data.recipients[0].id);data=await request('/join-link?recipientUserId='+Number(selectedRecipient.value));}else{linkNotice.value=data.recipients.length?'Choose the invited family member, then copy their session link.':'No family member currently has permission to join this appointment.';return;}}const {url}=data;manualJoinLink.value='';try{await navigator.clipboard.writeText(url);linkNotice.value='Appointment link copied.';}catch{manualJoinLink.value=url;linkNotice.value='Select and copy the appointment link.';}}
  catch(e){if(!e.stale)linkNotice.value='The appointment link could not be loaded. Try again.';}
 }
-onMounted(async()=>{try{if(!appointmentId&&route.params.sessionId){const {data}=await api.get(`/learning-class-sessions/sessions/${Number(route.params.sessionId)}`);appointmentId=Number(data.appointmentId);}if(!appointmentId&&!props.guestSessionId)throw new Error('Open this session from its booked appointment. Ask Support to review any older unlinked visit.');await refresh();if(state.value?.host&&(inPerson.value||state.value.sessionHubV2||offPlatform.value)&&!closed.value&&!state.value.sessionId){await request('/prepare','post');await refresh();}if(props.guestSessionId&&state.value?.available&&!closed.value&&!offPlatform.value)await join();timer=setInterval(refresh,5000);}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{loading.value=false;}});
-watch(()=>[route.params.appointmentId,route.query.clientId,route.query.serviceId,route.query.agencyId],()=>{clearPresence();reconnectError.value='';mediaPaused=false;externalAttended.value=false;appointmentId=Number(route.params.appointmentId);manualJoinLink.value='';linkNotice.value='';materials.value=[];focused.value=false;state.value=null;learningContext.value=null;contextError.value='';video.value=null;connected.value=false;wantsJoin.value=false;busy.value=false;error.value='';void refresh();});
+onMounted(async()=>{try{if(!appointmentId&&route.params.sessionId){const {data}=await api.get(`/learning-class-sessions/sessions/${Number(route.params.sessionId)}`);appointmentId=Number(data.appointmentId);}if(!appointmentId&&!props.guestSessionId)throw new Error('Open this session from its booked appointment. Ask Support to review any older unlinked visit.');await refresh();if(state.value?.host&&(inPerson.value||state.value.sessionHubV2||offPlatform.value)&&!closed.value&&!state.value.sessionId){await request('/prepare','post');await refresh();}if((props.guestSessionId || (route.query.join === '1' && state.value?.host && !inPerson.value && !video.value)) && state.value?.available && !closed.value && !offPlatform.value) await join();timer=setInterval(refresh,5000);}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{loading.value=false;}});
+watch(()=>[route.params.appointmentId,route.query.clientId,route.query.serviceId,route.query.agencyId],()=>{clearPresence();reconnectError.value='';mediaPaused=false;externalAttended.value=false;appointmentId=Number(props.resolvedAppointmentId || route.params.appointmentId);manualJoinLink.value='';linkNotice.value='';materials.value=[];focused.value=false;state.value=null;learningContext.value=null;contextError.value='';video.value=null;connected.value=false;wantsJoin.value=false;busy.value=false;error.value='';void refresh();});
 useSessionPolling(async()=>{await refresh();if(wantsJoin.value&&!connected.value&&!closed.value)await reconnect();});
 onBeforeUnmount(()=>{clearPresence();stopped=true;clearInterval(timer);});
 </script>

@@ -23,7 +23,8 @@ describe('teaching-tool activities', () => {
   it.each(tools)('renders $title in the student board without tutor controls', (tool) => {
     const view = mount(Activity, { props: { s: createInstance(tool.id), editable: true, send: vi.fn() } });
     expect(view.get('section').attributes('aria-label')).toBe(tool.title);
-    expect(view.text()).toContain('Watch your tutor');
+    if (tool.id === ids.timer) expect(view.find('[aria-label="Instruction mode"]').exists()).toBe(false);
+    else expect(view.text()).toContain('Watch your tutor');
     expect(view.find('select[aria-label="Fraction shape"]').exists()).toBe(false);
     view.unmount();
   });
@@ -140,4 +141,37 @@ describe('teaching-tool activities', () => {
       'assess',
     ]);
   });
+});
+
+it('preserves place value through grouping and splitting and refuses to trade mixed denominations',()=>{
+ const mat=exercise(ids.blocks);
+ mat.tutor('mode',{mode:'collaborate'});
+ for(let i=0;i<10;i++) mat.student('placeBlock',{value:1,x:i*3,y:10});
+ mat.student('tradeBlocks',{ids:mat.get().blocks.map(b=>b.id)});
+ expect(mat.get().blocks.map(b=>b.value)).toEqual([10]);
+ mat.student('splitBlock',{id:mat.get().blocks[0].id});
+ expect(mat.get().blocks.map(b=>b.value)).toEqual(Array(10).fill(1));
+ mat.student('placeBlock',{value:10,x:1,y:1});
+ expect(()=>mat.student('tradeBlocks',{ids:mat.get().blocks.slice(1).map(b=>b.id)})).toThrow();
+});
+it('keeps a digraph together when a student moves it between sound boxes',()=>{
+ const word=exercise(ids.sounds);
+ word.tutor('setWord',{word:'ship',segments:['sh','i','p']});
+ word.tutor('mode',{mode:'practice'});
+ word.student('placeSound',{slot:2,tile:0});
+ word.student('placeSound',{slot:0,tile:0});
+ expect(word.get().slots).toEqual([0,null,null]);
+ expect(word.get().segments[0]).toBe('sh');
+ expect(()=>word.student('setWord',{word:'x',segments:['x']})).toThrow();
+});
+it('applies the per-tile lock and keeps the original piece when a copy moves',()=>{
+ const tray=exercise(ids.fractions);
+ tray.tutor('mode',{mode:'collaborate'});
+ tray.tutor('addPiece',{shape:'bar',d:4,x:12,y:20});
+ tray.tutor('duplicatePiece',{piece:1});
+ tray.tutor('lockPiece',{piece:1,locked:true});
+ expect(()=>tray.student('movePiece',{piece:1,x:42,y:36,rotation:0})).toThrow();
+ tray.student('movePiece',{piece:2,x:42,y:36,rotation:0});
+ expect(tray.get().pieces.map(b=>b.x)).toEqual([12,42]);
+ expect(()=>tray.student('removePiece',{piece:1})).toThrow();
 });

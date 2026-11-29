@@ -1,16 +1,5 @@
 <template>
   <div>
-    <div v-if="host" class="tool-controls">
-      <button
-        type="button"
-        @pointerdown="startBand"
-        @pointerup="dropBand"
-        @pointercancel="holding = false"
-        @click="addFromButton"
-      >
-        Add band</button
-      ><input type="color" aria-label="New band color" v-model="color" />
-    </div>
     <svg
       ref="grid"
       viewBox="-0.5 -0.5 7 7"
@@ -53,7 +42,7 @@
             :key="i"
             :cx="x(p)"
             :cy="y(p)"
-            r=".17"
+            r=".23"
             :fill="band.color"
             stroke="white"
             stroke-width=".04"
@@ -62,6 +51,32 @@
         </g>
       </g>
     </svg>
+    <p class="band-help">
+      {{
+        host
+          ? 'Drag a corner to a peg, or pull an edge to add a corner.'
+          : !enabled
+            ? 'Watch the shape change.'
+            : 'Drag a corner of a shared band to another peg.'
+      }}
+    </p>
+    <div v-if="host" class="tool-controls">
+      <button
+        type="button"
+        @pointerdown="startBand"
+        @pointerup="dropBand"
+        @pointercancel="holding = false"
+        @click="addFromButton"
+      >
+        Add band</button
+      ><button
+        v-if="s.mode !== 'demonstrate'"
+        @click="send('addBand', { color: color, peg: s.size + 1, shape: 'triangle', shared: true })"
+      >
+        Give student a band</button
+      ><input type="color" aria-label="New band color" v-model="color" />
+    </div>
+
     <div v-if="s.bands.length" class="tool-controls">
       <label
         >Band<select v-model.number="chosen">
@@ -82,8 +97,9 @@
           Restore previous shape</button
         ><button @click="send('removeBand', { band: band.id })">Remove band</button></template
       >
-      <template v-if="band && allowed(band)"
-        ><label
+      <details v-if="band && allowed(band)">
+        <summary>Position by coordinates</summary>
+        <label
           >Vertex<select v-model.number="index">
             <option v-for="(_, i) in band.pegs" :value="i" :key="i">{{ i + 1 }}</option>
           </select></label
@@ -96,8 +112,8 @@
           </select></label
         >
         <button @click="adjust('vertex')">Move vertex</button
-        ><button @click="adjust('addVertex')">Add vertex</button></template
-      >
+        ><button @click="adjust('addVertex')">Add vertex</button>
+      </details>
     </div>
     <p v-if="band && s.measure && s.mode !== 'assess'">
       {{ band.pegs.length === 2 ? 'Length' : 'Boundary length' }}
@@ -220,11 +236,11 @@ function dropBand(e) {
   const box = grid.value.getBoundingClientRect();
   if (e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom) {
     dropped = true;
-    props.send('addBand', { color: color.value, peg: nearest(e) });
+    props.send('addBand', { color: color.value, peg: nearest(e), shape: 'triangle' });
   }
 }
 function addFromButton() {
-  if (!dropped) props.send('addBand', { color: color.value, peg: 0 });
+  if (!dropped) props.send('addBand', { color: color.value, peg: props.s.size + 1, shape: 'triangle' });
   dropped = false;
 }
 </script>
@@ -232,11 +248,21 @@ function addFromButton() {
 svg {
   display: block;
   max-width: 100%;
-  width: 270px;
-  height: 240px;
-  border-radius: 8px;
+  width: min(100%, 340px);
+  height: 285px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px #b9d7d3;
   touch-action: none;
   margin: 0.35rem auto;
+}
+svg circle,
+svg line {
+  cursor: grab;
+}
+.band-help {
+  text-align: center;
+  font-size: 0.83rem;
+  color: #385566;
 }
 button {
   touch-action: none;

@@ -12,6 +12,13 @@ export function appointmentVideoRoomMode({ modality, businessType, videoRoomMode
   return ['my_room', 'external'].includes(videoRoomMode) ? videoRoomMode : 'unique_session';
 }
 
+export function assertNluVideoSelection({ nluVideoChoice, modality, videoRoomMode, audioOnly, endAt }) {
+  if (!nluVideoChoice || !virtual.has(String(modality).toUpperCase()) || audioOnly || appointmentHasStarted(endAt)) return;
+  if (videoRoomMode != null && !['unique_session', 'google_meet'].includes(videoRoomMode)) {
+    throw Object.assign(new Error('Choose Session Hub or Google Meet for this virtual appointment.'), { status: 400 });
+  }
+}
+
 export function appointmentHasStarted(startAt, now = Date.now()) {
   const start = parseUtcDate(startAt);
   return !!start && +start <= +now;

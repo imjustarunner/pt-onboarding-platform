@@ -51,11 +51,15 @@ export function createAppointmentStaffTools({ db = pool, appointments = Appointm
     }
     let canEdit = true;
     try { await scheduleAccess(user, appointment.providerUserId, appointment.agencyId, true); } catch (error) { if (error.status !== 403) throw error; canEdit = false; }
+    const nlu = await nluTutoringVideoChoice(appointment);
+    const canOpen = canOpenLearningWorkspace(appointment,user.id,nlu);
+    const virtual = ['TELEHEALTH','VIRTUAL'].includes(appointment.modality);
     return { appointmentId: appointment.id, agencyId: appointment.agencyId, alert: mapAlert(rows[0]), canEdit, clients, diagnosisAlerts:diagnosticAlerts,
       businessType: appointment.businessType,
       ...(['learning','tutoring'].includes(appointment.businessType) ? { learningContext: { subjectLabel: appointment.learningContext?.subjectLabel || 'General' } } : {}),
       serviceSetting:['learning','tutoring'].includes(appointment.businessType)?await resolveAppointmentServiceSetting(appointment):null,
-      canOpenLearningWorkspace: canOpenLearningWorkspace(appointment,user.id,await nluTutoringVideoChoice(appointment)) };
+      canOpenLearningWorkspace: canOpen,
+      sessionJoinMode: nlu && canOpen && virtual && !appointment.audioOnly && !['completed','ended'].includes(appointment.status) && ['unique_session','google_meet'].includes(appointment.videoRoomMode) ? appointment.videoRoomMode : null };
   }
   async function save(user, id, body) {
     const appointment = await appointmentAccess(user, id, true);

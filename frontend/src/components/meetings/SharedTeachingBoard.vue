@@ -126,7 +126,19 @@
       Clear all ink and questions on this page?<button @click="clear">Clear everything</button
       ><button @click="confirmClear = false">Keep page</button>
     </div>
+    <div v-if="teachingTools && !overlay" class="board-view-controls">
+      <label>Board size <select v-model.number="zoom"><option :value="1">Fit</option><option :value="1.5">150%</option><option :value="2">200%</option></select></label>
+      <label v-if="host && prompts.length">Restore item size
+        <select aria-label="Restore item size" :value="''" @change="restoreSize($event)">
+          <option value="" disabled>Select an item</option>
+          <option v-for="item in prompts" :key="item.id" :value="item.id">{{item.payload.prompt}}</option>
+        </select>
+      </label>
+    </div>
+    <div ref="viewport" :class="{'sheet-viewport': scaledBoard}">
+      <div :style="scaledBoard ? {width: scale * 1000 + 'px',height:scale * 700 + 'px',position:'relative'} : {}">
     <div
+      :style="scaledBoard ? {width:'1000px',height:'700px',position:'absolute',transform:'scale('+scale+')',transformOrigin:'top left',overflow:'hidden'} : {}"
       ref="surface"
       class="sheet"
       :data-surface="page.surface"
@@ -160,7 +172,7 @@
           :alt="item.payload.excerpt.label"
         />
         <strong>{{ item.payload.prompt }}</strong>
-        <TeachingToolActivity v-if="item.payload.teachingTool && teachingTools" :s="item.payload.teachingTool" :host="host" :busy="busy" :editable="editable" :send="command=>post('board_tool_action',{targetId:item.id,...command})"/>
+        <TeachingToolActivity v-if="item.payload.teachingTool && teachingTools" :s="item.payload.teachingTool" :board-surface="scaledBoard ? surface : null" :host="host" :busy="busy" :editable="editable" :send="command=>post('board_tool_action',{targetId:item.id,...command})"/>
         <div
           v-if="item.payload.model"
           class="math-model"
@@ -245,7 +257,7 @@
           Resize
         </button>
       </article>
-      <svg
+      <svg class="ink-layer"
         ref="svg"
         viewBox="0 0 1000 700"
         preserveAspectRatio="none"
@@ -274,11 +286,12 @@
         />
       </svg>
     </div>
+    </div></div>
     <p v-if="notify" role="status">{{ notify }}</p>
   </section>
 </template>
 <script setup>
-import { computed, ref, reactive, watch, defineAsyncComponent } from 'vue';
+import { computed, ref, reactive, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { ids, modes, tools as registry } from '../../config/teachingTools/catalog.js';
 const ToolPicker = defineAsyncComponent(() => import('../tutoring/tools/ToolPicker.vue'));
 const TeachingToolActivity = defineAsyncComponent(() => import('../tutoring/tools/TeachingToolActivity.vue'));
@@ -300,6 +313,25 @@ const props = defineProps({
   overlay:Boolean,
   busy: Boolean
 });
+const viewport = ref(null), viewportWidth = ref(1000), zoom = ref(1);
+const scaledBoard = computed(() => props.teachingTools && !props.overlay);
+const scale = computed(() => viewportWidth.value / 1000 * zoom.value);
+let observer;
+onMounted(() => {
+  if (!viewport.value || !globalThis.ResizeObserver) return;
+  observer = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width > 0) viewportWidth.value = entry.contentRect.width;
+  });
+  observer.observe(viewport.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
+function restoreSize(event) {
+  const targetId = Number(event.target.value);
+  event.target.value = '';
+  if (props.host && prompts.value.some(item => item.id === targetId)) {
+    post('board_move', {targetId, x:5,y:5,width:85,height:85});
+  }
+}
 const surface = ref(null),
   svg = ref(null),
   tool = ref('Select'),
@@ -328,11 +360,11 @@ async function addTool(id,point){
   const title=toolTitle(id);
   if(!props.host||!props.teachingTools||!title)return;
   const rect=surface.value?.getBoundingClientRect();
-  const width=rect?.width>700?65:93;
+  const width=id===ids.fractions && scaledBoard.value ? 30 : rect?.width>700?65:93;
   const offset=3+(prompts.value.length%4)*5;
   const x=Math.round(Math.max(0,Math.min(100-width,point&&rect?(point.x-rect.left)/rect.width*100:offset)));
   const y=Math.round(Math.max(0,Math.min(70,point&&rect?(point.y-rect.top)/rect.height*100:offset)));
-  const ok=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,x,y,width,teachingTool:{toolId:id,mode:startMode.value}});
+  const ok=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,x,y,width,teachingTool:{toolId:id,mode:startMode.value,template:id===ids.labels?"geometry":id===ids.fractions && scaledBoard.value?"free-board":undefined}});
   if(ok!==false){tool.value='Select';picking.value=false;}
 }
 function usePlanned(a){goalId.value=a.goalId;useGoal();startMode.value=a.mode;grade.value=String(a.instructionalGrade??track.value?.subject?.school_grade??'');addTool(a.toolId);}
@@ -649,6 +681,8 @@ button.accent {
   color: #155e58;
   font-weight: 650;
 }
+.sheet-viewport{width:100%;min-width:0;overflow:auto;overscroll-behavior:contain}
+.board-view-controls{display:flex;flex-wrap:wrap;gap:.8rem;margin:.4rem 0;font-size:.82rem}
 .sheet {
   width: 100%;
   min-width: 0;
@@ -664,7 +698,7 @@ button.accent {
   border-radius: 10px;
   overflow: auto;
 }
-.sheet > svg {
+.sheet > .ink-layer {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -673,7 +707,7 @@ button.accent {
   pointer-events: none;
   z-index: 2;
 }
-.sheet.inking > svg {
+.sheet.inking > .ink-layer {
   pointer-events: auto;
 }
 .sheet polyline {
@@ -701,6 +735,8 @@ button.accent {
   overflow: auto;
   box-shadow: 0 4px 12px #16314d12;
 }
+.question{align-content:start;grid-auto-rows:max-content}
+.question-top{min-height:34px}
 .question.axisCard {background:transparent;box-shadow:none}
 .question-top {
   display: flex;

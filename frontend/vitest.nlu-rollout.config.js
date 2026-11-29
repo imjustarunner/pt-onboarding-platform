@@ -7,5 +7,6 @@ export default {...base,test:{...base.test,include:[...base.test.include,
  'src/components/video/__tests__/VideoSessionRoom.test.js',
  'src/utils/__tests__/activityTracker.test.js',
  'src/utils/__tests__/liveMeetingPresence.test.js',
- 'src/components/schedule/__tests__/AppointmentStaffTools.test.js'
+ 'src/components/schedule/__tests__/AppointmentStaffTools.test.js',
+ 'src/components/schedule/__tests__/AppointmentSessionActions.test.js'
 ]}};

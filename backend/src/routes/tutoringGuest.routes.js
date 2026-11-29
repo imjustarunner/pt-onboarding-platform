@@ -2,6 +2,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {exchangeTutoringGuest,tutoringGuestAccess} from '../services/tutoringGuest.service.js';
 import * as room from '../services/bookedTutoringRoom.service.js';
+import focusMusic from './tutoringFocusMusic.routes.js';
 import materials from './tutoringMaterials.routes.js';
 const router=express.Router();
 router.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
@@ -14,6 +15,7 @@ router.post('/exchange',rateLimit({windowMs:60000,max:20,standardHeaders:true,le
 });
 router.use('/:guestSessionId',async(req,res,next)=>{try{req.tutoringContext=await tutoringGuestAccess(req,req.params.guestSessionId,req.cookies?.['tutoring_guest_'+req.params.guestSessionId]);next();}catch(error){next(error);}});
 const handle=fn=>async(req,res,next)=>{try{res.json(await fn(req.tutoringContext,req));}catch(error){next(error);}};
+router.use('/:guestSessionId/focus-music',focusMusic);
 router.use('/:guestSessionId/studio',materials);
 router.get('/:guestSessionId',handle(room.tutoringRoomStatus));
 router.post('/:guestSessionId/join',handle((ctx,req)=>room.joinBookedTutoringRoom(ctx,req.body)));

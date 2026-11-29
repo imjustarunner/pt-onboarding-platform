@@ -925,6 +925,10 @@
       </div>
     </div>
 
+    <div v-if="upcomingNluVideo && !joinPromptSession" class="join-prompt"><strong>{{ upcomingNluVideo.title || 'Virtual session' }}</strong>
+      <AppointmentSessionActions :key="upcomingNluVideo.appointmentId" :appointment-id="Number(upcomingNluVideo.appointmentId)" :agency-id="Number(upcomingNluVideo.agencyId || upcomingNluVideo._agencyId)" :mode="upcomingNluVideo.videoRoomMode" />
+      <button type="button" @click="dismissedJoin = upcomingNluVideo.appointmentId">Dismiss</button>
+    </div>
     <div v-if="joinPromptSession && !showSupvMeetTrackerModal" class="join-prompt">
       <div class="join-prompt-copy">
         <strong>Supervision starts soon:</strong>
@@ -1141,7 +1145,7 @@
                   {{ agendaItemTitle(item) }}
                 </button>
               </div>
-              <div v-if="item.videoVisit" class="sched-agenda__meta"><span class="schedule-video-badge">Video</span> <button v-if="canJoinScheduleVideo(item)" type="button" class="btn btn-secondary btn-sm" @click.stop="joinScheduleVideo(item, agendaDayName, item.hour)">Join video</button></div>
+              <div v-if="item.videoVisit" class="sched-agenda__meta"><span class="schedule-video-badge">Video</span> <AppointmentSessionActions v-if="nluJoinable(item)" :key="item.appointmentId" :appointment-id="Number(item.appointmentId)" :agency-id="Number(item.agencyId || item._agencyId)" :mode="item.videoRoomMode" /> <button v-else-if="canJoinScheduleVideo(item)" type="button" class="btn btn-secondary btn-sm" @click.stop="joinScheduleVideo(item, agendaDayName, item.hour)">Join video</button></div>
               <div v-if="item.isOfficeBlock" class="sched-agenda__meta">{{ item.officeOccupancyLabel || item.officeStatusLabel }}<RoomReservationQuickActions :context="pastRoomContext(item.roomQuickContext) ? null : item.roomQuickContext" :status="item.officeStatus" :pending="roomUsagePending" @change="updateRoomCardOccupancy" /></div>
               <div v-else-if="item.kind === 'peerbusy'" class="sched-agenda__meta muted">Peer busy</div>
               <div v-else-if="item.schedulingNoteSnippet" class="sched-agenda__meta muted">{{ item.schedulingNoteSnippet }}</div>
@@ -1254,7 +1258,8 @@
                 <span v-if="staffAlertForBlock(b)" class="cell-staff-alert cell-staff-alert--inline" role="img" :aria-label="staffAlertFaceLabel(b)" :title="staffAlertFaceLabel(b)">📌</span>
                 <div class="sched-day-card__body">
                   <div class="sched-day-card__title">
-                    <span v-if="b.videoVisit" class="schedule-video-badge">Video</span>
+                    <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" />
+                  <span v-else-if="b.videoVisit" class="schedule-video-badge">Video</span>
                     <span v-if="b.recurrenceSeriesId" role="img" :aria-label="sessionRecurrenceLabel(b)" :title="sessionRecurrenceLabel(b)">↻ </span>
                     <template v-if="b.kind === 'supv-signup'">
                       <span class="cell-block-signup-headline">OPEN GROUP SUPERVISION</span>
@@ -1290,7 +1295,7 @@
               </button>
               <ProviderCopayAttendance v-if="showAttendanceForBlock(b)" compact :agency-id="b.agencyId" :appointment-id="b.appointmentId" />
               <RoomReservationQuickActions :context="pastRoomContext(b.roomQuickContext) ? null : b.roomQuickContext" :status="b.officeStatus" :pending="roomUsagePending" @change="updateRoomCardOccupancy" />
-              <button v-if="canJoinScheduleVideo(b)" class="btn btn-secondary btn-sm" type="button" @click.stop="joinScheduleVideo(b, mobileTimelineDay, h)">Join video</button>
+              <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" /> <button v-else-if="canJoinScheduleVideo(b)" class="btn btn-secondary btn-sm" type="button" @click.stop="joinScheduleVideo(b, mobileTimelineDay, h)">Join video</button>
               <ScheduleQuickRsvp v-if="showQuickRsvp(b)" :event="b" @saved="onQuickRsvpSaved" />
               <SecureSessionCommentButton v-if="b.appointmentId && canUseSessionComments(authStore.user?.role)" class="sched-day-comment-shortcut" icon-only :appointment-id="b.appointmentId" :client-id="parseClientIdFromScheduleEvent(b)" />
               </div>
@@ -1622,7 +1627,8 @@
                 </span>
                 <span v-else-if="b.shortLabel && b.kind !== 'peerbusy'" class="cell-block-text">
                   <span v-if="b.viewerIsPresenter" class="cell-block-presenter-badge">PRESENTER</span>
-                  <span v-if="b.videoVisit" class="schedule-video-badge">Video</span>
+                  <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" />
+                  <span v-else-if="b.videoVisit" class="schedule-video-badge">Video</span>
                   <span
                     v-if="b.confirmationState === 'confirmed'"
                     class="cell-block-confirm-chip cell-block-confirm-chip--ok"
@@ -1819,7 +1825,7 @@
           </div>
         </div>
 
-        <VirtualSessionBookingConfirmation v-if="virtualSessionBookingResult" :booking="virtualSessionBookingResult" :share-url="virtualSessionShareUrl" :copied="virtualSessionShareCopied" :busy="submitting" :error="modalError" @copy="copyVirtualSessionShareUrl" :can-write-note="canWriteBookedNote(virtualSessionBookingResult)" @write-note="openBookedSessionNote(virtualSessionBookingResult.appointments[0])" />
+        <VirtualSessionBookingConfirmation :own-booking="Number(virtualSessionBookingResult?.providerId) === Number(authStore.user?.id)" v-if="virtualSessionBookingResult" :booking="virtualSessionBookingResult" :share-url="virtualSessionShareUrl" :copied="virtualSessionShareCopied" :busy="submitting" :error="modalError" @copy="copyVirtualSessionShareUrl" :can-write-note="canWriteBookedNote(virtualSessionBookingResult)" @write-note="openBookedSessionNote(virtualSessionBookingResult.appointments[0])" />
         <ScheduleInterviewPanel
           v-else-if="editorUsePlotlineInterviewPanel"
           :key="scheduleEventEditId"
@@ -3632,7 +3638,7 @@
             <div v-if="bookingModality === 'TELEHEALTH'" class="nr-virtual-platform" style="margin-top: 12px;">
               <div class="muted nr-help">A separate office video link is created for each appointment. Share its client link after scheduling.</div>
 
-              <div v-if="linkPlatformVideoRoom" class="nr-virtual-share" style="margin-top: 12px;">
+              <div v-if="linkPlatformVideoRoom && !editorNluVideoChoice" class="nr-virtual-share" style="margin-top: 12px;">
                 <label class="lbl">Session join link</label>
                 <div v-if="virtualSessionShareUrl" class="nr-share-row">
                   <input :value="virtualSessionShareUrl" class="input nr-share-input" type="text" readonly />
@@ -4846,7 +4852,7 @@
         </template>
         <div v-if="virtualSessionBookingResult" class="nr-footer">
           <button type="button" class="btn btn-secondary" :disabled="submitting" @click="dismissVirtualSessionBooking">Done</button>
-          <button v-if="virtualSessionScheduledSessionKey && virtualSessionShareUrl" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="openBookedVirtualRoom">Open video room</button>
+          <button v-if="!virtualSessionBookingResult.nluVideoChoice && virtualSessionScheduledSessionKey && virtualSessionShareUrl" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="openBookedVirtualRoom">Open video room</button>
           <button v-else-if="!virtualSessionBookingResult.uncertain && !virtualSessionBookingResult.linked" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="retryVirtualSessionVideo">{{ submitting ? 'Linking video rooms…' : 'Retry video links' }}</button>
         </div>
         <div
@@ -6187,6 +6193,8 @@ import AppointmentChangeWizard from './AppointmentChangeWizard.vue';
 import AppointmentReschedulePanel from './AppointmentReschedulePanel.vue';
 import ScheduleQuickRsvp from './ScheduleQuickRsvp.vue';
 const ScheduleInterviewPanel = defineAsyncComponent(() => import('./ScheduleInterviewPanel.vue'));
+import { appointmentSessionMode, nluOrganization } from '../../utils/nluSessionJoin';
+import AppointmentSessionActions from './AppointmentSessionActions.vue';
 import VirtualSessionBookingConfirmation from './VirtualSessionBookingConfirmation.vue';
 import { isSchoolCareBridgeOnly } from '../../utils/schoolCareBridgeTenant.js';
 import { mergeSavedAppointmentCalendar, savedAppointmentAcknowledged } from '../../utils/savedAppointmentCalendar.js';
@@ -15182,13 +15190,18 @@ const editorVideoRoomMode = ref('unique_session');
 const editorExternalMeetingUrl=ref('');
 const editorIncludeGoogleDialIn=ref(false),editorGoogleDialInStatus=ref('');
 const bookingMeetingPolicy=ref(null);
-const editorNluVideoChoice=computed(()=>{
- if(!editorIsClinical.value)return false;
- const id=Number(editorAgencyId.value||effectiveAgencyId.value);
+const editorNluVideoChoice = computed(() => editorIsClinical.value && nluScheduleAgency(Number(editorAgencyId.value || effectiveAgencyId.value)));
+function nluScheduleAgency(id) {
  const agency=[agencyStore.currentAgency,...(agencyStore.userAgencies||[]),...(selfScheduleAgencyOptions.value||[])].find(row=>Number(row?.id)===id);
  const slug=String(agency?.slug||agency?.portal_url||agency?.portalUrl||'').toLowerCase();
- return ['nlu','nextlevelup','nextleveluplcc','next-level-up'].includes(slug)||(id===453&&slug==='nlu-qa-demo')||(id===454&&slug==='nlu-qa-learning');
-});
+ return nluOrganization(id, slug);
+}
+function nluJoinable(row) {
+ const id = Number(row.agencyId || row._agencyId);
+ return nluScheduleAgency(id) && appointmentSessionMode({...row, providerId:row.providerId || row.providerUserId || props.userId},authStore.user?.id,joinPromptNowMs.value);
+}
+const dismissedJoin = ref(null);
+const upcomingNluVideo = computed(() => (summary.value?.scheduleEvents || []).find(row => nluJoinable(row) && row.appointmentId !== dismissedJoin.value && +parseScheduleInstant(row.startAt) <= joinPromptNowMs.value + 30 * 60000));
 const editorExternalMeetingsEnabled=computed(()=>{
  const id=Number(editorAgencyId.value||effectiveAgencyId.value);
  const agency=[agencyStore.currentAgency,...(agencyStore.userAgencies||[]),...(selfScheduleAgencyOptions.value||[])].find(row=>Number(row?.id)===id);
@@ -17495,7 +17508,7 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
   editorAppointmentBaseline.value=null;
   editorAudioOnly.value = false;
   editorSettingChosen.value = false;
-  editorVideoRoomMode.value = editorIsLearning.value ? String(defaults.videoRoomMode || (!editorNluVideoChoice.value && mode === 'create' && editorExternalMeetingsEnabled.value && editorModality.value === 'TELEHEALTH' ? 'external' : 'unique_session')) : mode === 'create' ? 'google_meet' : 'unique_session';
+  editorVideoRoomMode.value = editorIsLearning.value ? String((editorNluVideoChoice.value && !['unique_session','google_meet'].includes(defaults.videoRoomMode) ? 'unique_session' : defaults.videoRoomMode) || (!editorNluVideoChoice.value && mode === 'create' && editorExternalMeetingsEnabled.value && editorModality.value === 'TELEHEALTH' ? 'external' : 'unique_session')) : mode === 'create' ? 'google_meet' : 'unique_session';
   editorExternalMeetingUrl.value=String(defaults.externalMeetingUrl||'');
   editorIncludeGoogleDialIn.value=defaults.includeGoogleDialIn ?? (mode === 'create' && !editorIsLearning.value);editorGoogleDialInStatus.value='';
   editorNotificationMode.value = String(defaults.notificationMode || 'default');
@@ -23517,7 +23530,7 @@ const finishVirtualSessionVideoLinks = async () => {
     if (booking.nluVideoChoice || booking.learning || ['learning', 'tutoring'].includes(appointment.businessType)) {
       const external = appointment.videoRoomMode === 'external' || booking.externalMeeting;
       booking.videoRooms[appointment.id] = { session: { publicId: `${external ? 'external' : 'tutoring'}-appointment:${appointment.id}` },
-        shareUrl: external ? appointment.externalMeetingUrl || '' : new URL(scheduleOrgTo(`/tutoring-session/appointment/${appointment.id}`), window.location.origin).href };
+        shareUrl: external ? appointment.externalMeetingUrl || '' : booking.nluVideoChoice ? '' : new URL(scheduleOrgTo(`/tutoring-session/appointment/${appointment.id}`), window.location.origin).href };
       continue;
     }
     const data = await openCounselingFromAppointment({ agencyId: booking.agencyId, appointmentId: appointment.id,

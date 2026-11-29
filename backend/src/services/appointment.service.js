@@ -17,7 +17,7 @@ import { getAgencySelfPayOnly, resolveSelfPayQuote } from './selfPayRates.servic
 import {isProBonoFunding,isProBonoServiceCode,proBonoClientBilling} from '../utils/clinicalFundingPolicy.js';
 import {reconcileClinicalAfterHours,savedOfficeBookingTimezone} from './clinicalAfterHours.service.js';
 import pool from '../config/database.js';
-import { appointmentHasStarted, appointmentVideoRoomMode } from '../utils/appointmentVideoPolicy.js';
+import { appointmentHasStarted, appointmentVideoRoomMode, assertNluVideoSelection } from '../utils/appointmentVideoPolicy.js';
 import { nluTutoringVideoChoice } from './nluTutoringVideoChoice.service.js';
 import { clientScheduleInstantToUtcMysql } from '../utils/zonedWallTime.util.js';
 import AgencyServiceLocation from '../models/AgencyServiceLocation.model.js';
@@ -320,6 +320,7 @@ async function createLockedAppointment({
     && (['mental_health', 'healthcare'].includes(businessType)
       || (!businessType && serviceCode !== 'TUTORING' && bookingClients.some(client => ['clinical', 'school', 'both'].includes(client.client_type))));
   const nluVideoChoice = await nluTutoringVideoChoice({agencyId:aid,businessType});
+  assertNluVideoSelection({nluVideoChoice, modality:modality || service?.modality, videoRoomMode, audioOnly, endAt:end});
   videoRoomMode = appointmentVideoRoomMode({ modality: modality || service?.modality, businessType, videoRoomMode, clinicalBooking: clinicalVideoBooking, nluVideoChoice });
   if (videoRoomMode === 'google_meet') {
     includeGoogleDialIn = true;
@@ -581,6 +582,9 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
       patch.externalMeetingUrl = null;
       patch.includeGoogleDialIn = true;
     }
+  }
+  if (['modality','audioOnly','videoRoomMode'].some(key => patch[key] !== undefined && patch[key] !== existing[key])) {
+    assertNluVideoSelection({ ...existing, ...patch, nluVideoChoice });
   }
   if(patch.includeGoogleDialIn!==undefined&&typeof patch.includeGoogleDialIn!=='boolean')throw Object.assign(new Error('Choose whether Google Meet phone instructions should be included.'),{status:400});
   if (patch.videoRoomMode !== undefined || patch.externalMeetingUrl !== undefined || (existing.videoRoomMode === 'external' && (patch.modality !== undefined || patch.providerUserId !== undefined))) {

@@ -57,6 +57,7 @@
       </g>
     </svg>
     <div class="tool-controls" v-if="enabled">
+      <label>Drag to<select v-model="gesture"><option value="marker">Move marker</option><option value="jump">Draw jump</option></select></label>
       <label
         >Mark at<select v-model.number="chosen">
           <option v-for="n in ticks" :key="n" :value="n">{{ n }}</option>
@@ -119,6 +120,8 @@ watch(
   },
   { immediate: true },
 );
+const gesture = ref("marker");
+let origin;
 const vertical = computed(() => props.s.orientation === 'vertical');
 const ticks = computed(() =>
   Array.from({ length: 1 + Math.round((props.s.max - props.s.min) / props.s.step) }, (_, i) =>
@@ -147,6 +150,7 @@ function valueAt(e) {
 function start(e) {
   if (!props.enabled) return;
   chart.value.setPointerCapture(e.pointerId);
+  origin = valueAt(e);
   drag.value = valueAt(e);
 }
 function move(e) {
@@ -155,7 +159,10 @@ function move(e) {
 function finish(e) {
   if (drag.value === null) return;
   drag.value = null;
-  if (props.enabled) props.send('marker', { value: valueAt(e) });
+  const value=valueAt(e);
+  if (!props.enabled) return;
+  if (gesture.value==='jump' && value!==origin) props.send('jump',{from:origin,value});
+  if (gesture.value==='marker') props.send('marker',{value});
 }
 </script>
 <style scoped>

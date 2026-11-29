@@ -1,15 +1,15 @@
 <template>
-  <div class="tile-workbench">
-    <aside v-if="host" aria-label="Fraction palette">
-      <select v-model="shape" aria-label="Fraction shape">
+  <div class="tile-workbench" :class="{ detached: freeBoard }">
+    <aside aria-label="Fraction palette">
+      <select v-if="host" v-model="shape" aria-label="Fraction shape">
         <option v-for="family in ['bar', 'circle', 'square']" :key="family">{{ family }}</option>
       </select>
-      <div class="denominators">
+      <div v-if="host" class="denominators">
         <button
           v-for="d in 12"
           :key="d"
           type="button"
-          :style="{ borderLeftColor: s.colors[d - 1] }"
+          :style="{ '--piece-color': s.colors[d - 1] }"
           @pointerdown="take($event, d)"
           @pointerup="drop"
           @pointercancel="held = null"
@@ -18,7 +18,7 @@
           1/{{ d }}
         </button>
       </div>
-      <label
+      <label v-if="host"
         >Piece color
         <input
           type="color"
@@ -27,38 +27,44 @@
       /></label>
     </aside>
     <div class="mat">
-      <svg
-        ref="canvas"
-        viewBox="-6 -6 412 265"
-        aria-label="Fraction pieces"
-        @pointermove="move"
-        @pointerup="finish"
-        @pointercancel="drag = null"
-      >
-        <g
-          v-for="piece in s.pieces"
-          :key="piece.id"
-          :transform="transform(piece)"
-          @pointerdown="grab($event, piece)"
+      <Teleport :to="boardSurface || 'body'" :disabled="!freeBoard"
+        ><svg
+          ref="canvas"
+          :class="{ 'board-fractions': freeBoard }"
+          :viewBox="freeBoard ? '0 0 500 350' : '-6 -6 412 265'"
+          aria-label="Fraction pieces"
+          @pointermove="move"
+          @pointerup="finish"
+          @pointercancel="drag = null"
         >
-          <title>{{ piece.shape }} · 1/{{ piece.d }} · piece {{ piece.id }}</title>
-          <circle
-            v-if="piece.shape === 'circle' && piece.d === 1"
-            cx="46"
-            cy="46"
-            :r="radius"
-            :fill="s.colors[piece.d - 1]"
-          />
-          <path v-else-if="piece.shape === 'circle'" :d="sector(piece.d)" :fill="s.colors[piece.d - 1]" />
-          <rect
-            v-else
-            :width="wholeWidth(piece) / piece.d"
-            :height="piece.shape === 'bar' ? 64 : 80"
-            :fill="s.colors[piece.d - 1]"
-          />
-          <text v-if="piece.shape !== 'circle' && piece.d <= 4" x="2" y="17">1/{{ piece.d }}</text>
-        </g>
-      </svg>
+          <g
+            v-for="piece in s.pieces"
+            :key="piece.id"
+            :data-piece="piece.id"
+            :transform="transform(piece)"
+            @pointerdown="grab($event, piece)"
+          >
+            <title>{{ piece.shape }} · 1/{{ piece.d }} · piece {{ piece.id }}</title>
+            <circle
+              v-if="piece.shape === 'circle' && piece.d === 1"
+              cx="46"
+              cy="46"
+              :r="radius"
+              :fill="s.colors[piece.d - 1]"
+            />
+            <path v-else-if="piece.shape === 'circle'" :d="sector(piece.d)" :fill="s.colors[piece.d - 1]" />
+            <rect
+              v-else
+              :width="wholeWidth(piece) / piece.d"
+              :height="piece.shape === 'bar' ? 24 : 80"
+              :fill="s.colors[piece.d - 1]"
+            />
+            <text v-if="piece.shape !== 'circle' && piece.d <= 4" x="2" y="17">
+              {{ pieceLabel(piece.d) }}
+            </text>
+          </g>
+        </svg></Teleport
+      >
       <div v-if="s.pieces.length && enabled" class="tool-controls">
         <select aria-label="Select fraction piece" v-model.number="chosen">
           <option v-for="p in s.pieces" :value="p.id" :key="p.id">
@@ -74,7 +80,33 @@
           {{ label }}
         </button>
         <button @click="rotate">Rotate</button>
+        <template v-if="host && piece"
+          ><button @click="send('lockPiece', { piece: piece.id, locked: !piece.locked })">
+            {{ piece.locked ? 'Unlock piece' : 'Lock piece' }}</button
+          ><button @click="send('duplicatePiece', { piece: piece.id })">Duplicate</button
+          ><button @click="send('removePiece', { piece: piece.id })">Remove</button></template
+        >
       </div>
+      <details v-if="host">
+        <summary>Tile settings</summary>
+        <label
+          >Labels<select
+            :value="s.labelMode || 'fraction'"
+            @change="settings($event.target.value, s.snap !== false)"
+          >
+            <option>fraction</option>
+            <option>decimal</option>
+            <option>percent</option>
+          </select></label
+        >
+        <label
+          ><input
+            type="checkbox"
+            :checked="s.snap !== false"
+            @change="settings(s.labelMode || 'fraction', $event.target.checked)"
+          />Snap matching edges</label
+        >
+      </details>
       <details v-if="s.pieces.length && s.mode !== 'assess'">
         <summary>Sum of pieces</summary>
         {{ total }}
@@ -84,13 +116,29 @@
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue';
-const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
+const props = defineProps({
+  s: Object,
+  boardSurface: Object,
+  host: Boolean,
+  enabled: Boolean,
+  send: Function,
+});
 const canvas = ref(null),
   drag = ref(null),
   held = ref(null),
   chosen = ref(0),
   shape = ref('bar'),
   denominator = ref(2);
+const freeBoard = computed(() => Boolean(props.boardSurface && props.s.template === 'free-board'));
+const maxX = computed(() => (freeBoard.value ? 400 : 300)),
+  maxY = computed(() => (freeBoard.value ? 258 : 180));
+const settings = (labelMode, snap) => props.send('tileSettings', { labelMode, snap });
+const pieceLabel = (d) =>
+  props.s.labelMode === 'percent'
+    ? Number((100 / d).toFixed(1)) + '%'
+    : props.s.labelMode === 'decimal'
+      ? String(Number((1 / d).toFixed(3)))
+      : '1/' + d;
 const radius = Math.sqrt(6400 / Math.PI),
   arrows = [
     ['←', -5, 0, 'left'],
@@ -129,13 +177,13 @@ const limit = (n, max) => Math.max(0, Math.min(max, Math.round(n)));
 function transform(p) {
   const position = drag.value?.id === p.id ? drag.value : p;
   const center =
-    p.shape === 'circle' ? '46 46' : wholeWidth(p) / p.d / 2 + ' ' + (p.shape === 'square' ? 40 : 32);
+    p.shape === 'circle' ? '46 46' : wholeWidth(p) / p.d / 2 + ' ' + (p.shape === 'square' ? 40 : 12);
   return 'translate(' + position.x + ' ' + position.y + ') rotate(' + p.rotation + ' ' + center + ')';
 }
 function add(d, x, y) {
   if (!props.enabled) return;
   denominator.value = d;
-  props.send('addPiece', { shape: shape.value, d, x: limit(x, 300), y: limit(y, 180) });
+  props.send('addPiece', { shape: shape.value, d, x: limit(x, maxX.value), y: limit(y, maxY.value) });
 }
 let suppressClick = false;
 function take(e, d) {
@@ -143,10 +191,18 @@ function take(e, d) {
   suppressClick = false;
   e.currentTarget.setPointerCapture(e.pointerId);
 }
+const inside = (e, rect) =>
+  e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
 function drop(e) {
   if (!held.value) return;
   const p = point(e);
-  if (p.x >= 0 && p.x <= 400 && p.y >= 0 && p.y <= 252) {
+  if (
+    p.x >= 0 &&
+    p.x <= (freeBoard.value ? 500 : 400) &&
+    p.y >= 0 &&
+    p.y <= (freeBoard.value ? 350 : 252) &&
+    (!freeBoard.value || !inside(e, e.currentTarget.getBoundingClientRect()))
+  ) {
     suppressClick = true;
     add(held.value, p.x, p.y);
   }
@@ -154,11 +210,15 @@ function drop(e) {
 }
 function addFromClick(d) {
   if (!suppressClick)
-    add(d, 12 + (props.s.pieces.length % 6) * 18, 12 + (Math.floor(props.s.pieces.length / 6) % 4) * 30);
+    add(
+      d,
+      (freeBoard.value ? 178 : 12) + (Math.floor(props.s.pieces.length / 6) % 3) * 105,
+      8 + (props.s.pieces.length % 6) * 29,
+    );
   suppressClick = false;
 }
 function grab(e, p) {
-  if (!props.enabled) return;
+  if (!props.enabled || (p.locked && !props.host)) return;
   chosen.value = p.id;
   denominator.value = p.d;
   const v = point(e);
@@ -169,11 +229,11 @@ function move(e) {
   const d = drag.value;
   if (!d) return;
   const v = point(e);
-  d.x = limit(v.x - d.offsetX, 300);
-  d.y = limit(v.y - d.offsetY, 180);
+  d.x = limit(v.x - d.offsetX, maxX.value);
+  d.y = limit(v.y - d.offsetY, maxY.value);
 }
 function place(p, x, y, rotation) {
-  props.send('movePiece', { piece: p.id, x: limit(x, 300), y: limit(y, 180), rotation });
+  props.send('movePiece', { piece: p.id, x: limit(x, maxX.value), y: limit(y, maxY.value), rotation });
 }
 function finish(e) {
   if (!drag.value) return;
@@ -183,6 +243,7 @@ function finish(e) {
   if (!props.enabled) return;
   for (const other of props.s.pieces) {
     if (
+      props.s.snap !== false &&
       other.id !== d.id &&
       other.shape === d.shape &&
       d.shape !== 'circle' &&
@@ -221,6 +282,36 @@ const total = computed(() => {
 });
 </script>
 <style scoped>
+.board-fractions {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.board-fractions g {
+  pointer-events: visiblePainted;
+  cursor: grab;
+  touch-action: none;
+  stroke: #304b54;
+  stroke-width: 0.7;
+}
+.board-fractions text {
+  stroke: none;
+  pointer-events: none;
+  font: 10px system-ui;
+  fill: #122f3c;
+}
+.tile-workbench.detached {
+  display: block;
+}
+.tile-workbench.detached aside {
+  width: auto;
+}
+.detached .denominators {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .tile-workbench {
   display: flex;
   gap: 0.5rem;
@@ -235,10 +326,13 @@ const total = computed(() => {
   gap: 3px;
   margin: 0.4rem 0;
 }
-.denominators button {
-  border: 1px solid #bbcbd2;
-  border-left: 6px solid;
-  padding: 0.3rem;
+.tile-workbench .denominators button {
+  border: 1px solid #b3c8ce;
+  border-bottom: 4px solid var(--piece-color);
+  background: color-mix(in srgb, var(--piece-color) 12%, white);
+  padding: 0.3rem 0.12rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   touch-action: none;
 }
 .mat {
@@ -249,7 +343,8 @@ const total = computed(() => {
   display: block;
   width: 100%;
   touch-action: none;
-  border: 1px dashed #b0c5c9;
+  background: repeating-linear-gradient(0deg, #e6f0f1 0px, #e6f0f1 1px, transparent 1px, transparent 22px);
+  border-radius: 8px;
 }
 .mat svg g {
   stroke: #263e4d;

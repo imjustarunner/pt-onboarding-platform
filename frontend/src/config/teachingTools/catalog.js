@@ -6,6 +6,8 @@ export const ids = Object.freeze({
   table: 'math.stats.data-table',
   labels: 'universal.activity.labels',
   timer: 'study.core.timer',
+  sounds: 'reading.phonics.sound-boxes',
+  blocks: 'math.number.base-ten',
 });
 
 export const modes = {
@@ -16,6 +18,8 @@ export const modes = {
 };
 
 export const tools = [
+  [ids.sounds,'Sound boxes','Reading','Phonics',0,3,'phonemes, graphemes, digraphs, blending','Move one sound counter or grapheme into each box.'],
+  [ids.blocks,'Base ten blocks','Mathematics','Place value',1,5,'units, tens, hundreds, thousands, regrouping','Build a quantity and trade ten smaller blocks for the next place.'],
   [
     ids.table,
     'Data table',

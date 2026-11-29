@@ -25,6 +25,6 @@ export function canOpenLearningWorkspace(appointment, actorUserId, nluSessionHub
 }
 
 export function canOpenInPersonLearning(appointment, actorUserId) {
-  return canOpenLearningWorkspace(appointment, actorUserId, nluSessionHub = false)
+  return canOpenLearningWorkspace(appointment, actorUserId)
     && String(appointment?.modality).toUpperCase() === 'IN_PERSON';
 }

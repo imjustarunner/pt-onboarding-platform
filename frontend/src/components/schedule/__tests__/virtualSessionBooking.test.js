@@ -447,8 +447,8 @@ async function nluEditor(){
 it.each([true,false])('offers both Session Hub and Google Meet for tutoring with external-link policy=%s',async externalMeetingsEnabled=>{
  wrapper=mount(Header,{props:{showModality:true,modality:'TELEHEALTH',appointmentType:'tutoring',nluVideoChoice:true,videoRoomMode:'unique_session',externalMeetingsEnabled,recurrenceFrequency:'WEEKLY'}});
  const options=wrapper.findAll('#tutoring-video-option option').map(option=>({value:option.attributes('value'),label:option.text()}));
- expect(options).toEqual(expect.arrayContaining([{value:'unique_session',label:'Platform Session Hub'},{value:'google_meet',label:'Google Meet'}]));
- expect(options.some(option=>option.value==='external')).toBe(externalMeetingsEnabled);
+ expect(options).toEqual(expect.arrayContaining([{value:'unique_session',label:'Session Hub'},{value:'google_meet',label:'Google Meet'}]));
+ expect(options.map(option=>option.value)).toEqual(['unique_session','google_meet']);
  await wrapper.get('#tutoring-video-option').setValue('google_meet');
  expect(wrapper.emitted('update:videoRoomMode').at(-1)).toEqual(['google_meet']);
  await wrapper.setProps({videoRoomMode:'google_meet'});
@@ -503,5 +503,5 @@ it('retains the actual NLU service code when choosing the full Session Hub',asyn
 it('links an NLU non-tutoring native booking to the full Hub without creating a second clinical room',async()=>{
  const s=await editor(),saved={...appointment,businessType:'mental_health',serviceCode:'H2014',videoRoomMode:'unique_session'};
  s.virtualSessionBookingResult={agencyId:2,learning:false,nluVideoChoice:true,appointments:[saved],videoRooms:{}};
- await s.finishVirtualSessionVideoLinks();expect(s.virtualSessionShareUrl).toContain('/tutoring-session/appointment/41');expect(m.post).not.toHaveBeenCalled();expect(saved.serviceCode).toBe('H2014');
+ await s.finishVirtualSessionVideoLinks();expect(s.virtualSessionShareUrl).toBe('');expect(s.virtualSessionBookingResult.videoRooms[41]).toBeTruthy();expect(m.post).not.toHaveBeenCalled();expect(saved.serviceCode).toBe('H2014');
 });
