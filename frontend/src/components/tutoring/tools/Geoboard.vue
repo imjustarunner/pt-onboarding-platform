@@ -27,18 +27,18 @@
             stroke-width=".09"
           />
           <line
-            v-for="(p, i) in band.pegs"
+            v-for="(p, i) in shownPegs(band)"
             :key="'edge' + i"
             :x1="x(p)"
             :y1="y(p)"
-            :x2="x(band.pegs[(i + 1) % band.pegs.length])"
-            :y2="y(band.pegs[(i + 1) % band.pegs.length])"
+            :x2="x(shownPegs(band)[(i + 1) % shownPegs(band).length])"
+            :y2="y(shownPegs(band)[(i + 1) % shownPegs(band).length])"
             stroke="transparent"
             stroke-width=".4"
             @pointerdown="start($event, band, i, 'addVertex')"
           />
           <circle
-            v-for="(p, i) in band.pegs"
+            v-for="(p, i) in shownPegs(band)"
             :key="i"
             :cx="x(p)"
             :cy="y(p)"
@@ -51,7 +51,7 @@
         </g>
       </g>
     </svg>
-    <p class="band-help">
+    <ToolControls><p class="band-help">
       {{
         host
           ? 'Drag a corner to a peg, or pull an edge to add a corner.'
@@ -59,8 +59,8 @@
             ? 'Watch the shape change.'
             : 'Drag a corner of a shared band to another peg.'
       }}
-    </p>
-    <div v-if="host" class="tool-controls">
+    </p></ToolControls>
+    <ToolControls><div v-if="host" class="tool-controls">
       <button
         type="button"
         @pointerdown="startBand"
@@ -75,9 +75,9 @@
       >
         Give student a band</button
       ><input type="color" aria-label="New band color" v-model="color" />
-    </div>
+    </div></ToolControls>
 
-    <div v-if="s.bands.length" class="tool-controls">
+    <ToolControls><div v-if="s.bands.length" class="tool-controls">
       <label
         >Band<select v-model.number="chosen">
           <option v-for="b in s.bands" :key="b.id" :value="b.id">
@@ -114,13 +114,13 @@
         <button @click="adjust('vertex')">Move vertex</button
         ><button @click="adjust('addVertex')">Add vertex</button>
       </details>
-    </div>
+    </div></ToolControls>
     <p v-if="band && s.measure && s.mode !== 'assess'">
       {{ band.pegs.length === 2 ? 'Length' : 'Boundary length' }}
       {{ measure.length.toLocaleString(undefined, { maximumFractionDigits: 2 }) }} units ·
       {{ measure.area === null ? 'Area undefined' : measure.area + ' square units' }}
     </p>
-    <details v-if="host">
+    <ToolControls><details v-if="host">
       <summary>Grid settings</summary>
       <div class="tool-controls">
         <label
@@ -150,10 +150,11 @@
           />Show measurements</label
         >
       </div>
-    </details>
+    </details></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { ref, computed, watch } from 'vue';
 import { bandMeasurements } from '../../../config/teachingTools/geometry.js';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
@@ -205,21 +206,23 @@ function start(e, b, i, action) {
 function preview(e) {
   if (drag.value) drag.value.peg = nearest(e);
 }
-function finish(e) {
+async function finish(e) {
   const d = drag.value;
   if (!d) return;
-  drag.value = null;
   if (band.value && allowed(band.value))
-    props.send(d.action, { band: d.band, index: d.index, peg: nearest(e) });
+    await props.send(d.action, { band: d.band, index: d.index, peg: nearest(e) });
+  drag.value = null;
 }
-function points(b) {
+function shownPegs(b) {
   const pegs = [...b.pegs],
     d = drag.value;
   if (d?.band === b.id) {
     if (d.action === 'vertex') pegs[d.index] = d.peg;
     else pegs.splice(d.index + 1, 0, d.peg);
   }
-  return pegs.map((p) => x(p) + ',' + y(p)).join(' ');
+  return pegs;
+}
+function points(b){return shownPegs(b).map(p=>x(p)+','+y(p)).join(' ');
 }
 function adjust(action) {
   props.send(action, { band: chosen.value, index: index.value, peg: dest.value });

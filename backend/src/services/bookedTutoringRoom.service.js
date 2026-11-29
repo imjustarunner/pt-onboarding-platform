@@ -370,7 +370,7 @@ export async function bookedTutoringNote(ctx, input = null) {
    let reviewedItems = [];
    if(input.signAndShare===true){
     const activity=await lessonActivity(ctx,session,db);
-    if(activity.items.some(i=>!i.rating))throw Object.assign(fail(409,'Review each shared activity before signing. Choose Not assessed for material you only demonstrated.'),{code:'UNRATED_LESSON_ACTIVITY'});
+    // Ratings are optional observations; the complete activity snapshot is still retained.
     reviewedItems = activity.items;
     metadata.lessonActivity={activityIds:activity.items.map(i=>i.id),strokes:activity.strokes,snapshot:maybeEncryptNotePayload(JSON.stringify(activity.items))};
    }

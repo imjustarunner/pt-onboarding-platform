@@ -2,10 +2,10 @@
   <section class="session-snapshot" aria-label="Weekly session and documentation snapshot">
     <header class="snapshot-header">
       <div class="snapshot-heading">
-        <img class="snapshot-mark" :src="AURICWELL_MARK_URL" alt="" width="40" height="40" />
+        <img class="snapshot-mark" :src="snapshotMark" alt="" width="40" height="40" />
         <div>
           <h2>Weekly session &amp; documentation snapshot</h2>
-          <p>AuricWell · Your activity</p>
+          <p>{{ snapshotBrand }} · Your activity</p>
         </div>
       </div>
       <button type="button" class="snapshot-toggle" :aria-expanded="!collapsed" :aria-controls="detailsId" @click="toggleCollapsed">
@@ -81,6 +81,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { Armchair, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesColumnIncreasing, ChevronDown, FileText, Layers, RefreshCw, UsersRound } from '@lucide/vue';
 import api from '../../services/api';
+import { nluOrganization } from '../../utils/nluSessionJoin';
+import { nluCompactMark } from '../../utils/tenantBrandAssets';
 import { AURICWELL_MARK_URL } from '../../constants/auricwellBrand';
 import { CONVERSA_ICON_URL } from '../../constants/conversa';
 
@@ -95,6 +97,7 @@ const props = defineProps({
   agencyId: { type: [Number, String], required: true },
   timeZone: { type: String, default: '' },
   showDocumentation: { type: Boolean, default: true },
+  learning: Boolean,
   compact: Boolean,
   collapsed: Boolean,
   shortcuts: { type: Object, default: () => ({}) },
@@ -105,6 +108,9 @@ const detailsId = useId();
 const panel = ref(null);
 const agencies = ref([]);
 const selectedAgencyId = ref('');
+const snapshotAgency = computed(()=>agencies.value.find(a=>Number(a.id)===Number(selectedAgencyId.value||props.agencyId)));
+const snapshotBrand = computed(()=>props.learning ? (snapshotAgency.value?.name || (nluOrganization(Number(props.agencyId)) ? 'Next Level Up' : 'Learning')) : 'AuricWell');
+const snapshotMark = computed(()=>props.learning ? (nluCompactMark(snapshotAgency.value?.slug,snapshotAgency.value?.name) || snapshotAgency.value?.logo_url || (nluOrganization(Number(selectedAgencyId.value||props.agencyId), snapshotAgency.value?.slug) ? '/assets/branding/NextLevelUpLteal.png' : '/assets/outlign/icon.svg')) : AURICWELL_MARK_URL);
 const links = computed(() => shortcutItems.filter(item => props.shortcuts[item.key])
   .map(item => ({ ...item, target: props.shortcuts[item.key] })));
 

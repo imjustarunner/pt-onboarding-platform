@@ -1,6 +1,6 @@
 <template>
   <details ref="panel" @toggle="onOpen">
-    <summary>Session activity &amp; skill ratings</summary>
+    <summary>Session activity &amp; optional skill observations</summary>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="loading" role="status">Loading session activity…</p>
     <template v-if="record"
@@ -25,12 +25,9 @@
           </ol>
         </details>
         <span v-if="item.rating">{{ labels[item.rating] }}</span>
-        <label v-else-if="!signed"
-          >Tutor observation<select :disabled="saving" :value="''" @change="review(item, $event)">
-            <option value="">Choose a rating</option>
-            <option v-for="(label, key) in labels" :key="key" :value="key">{{ label }}</option>
-          </select></label
-        ><small v-else>Unrated</small>
+        <div v-else-if="!signed && item.kind !== 'whiteboard' && item.type !== 'share' && !['Sand timer','Shared whiteboard'].includes(item.title)" class="observation-buttons" role="group" aria-label="Optional skill observation">
+          <button v-for="(label,key) in labels" :key="key" :disabled="saving" @click="review(item,key)">{{label}}</button>
+        </div><small v-else>Recorded · no observation added</small>
       </article>
       <section v-if="record.progress?.length">
         <h3>Recent skill progress</h3>
@@ -86,8 +83,7 @@ async function load() {
     if (own === generation) loading.value = false;
   }
 }
-async function review(item, e) {
-  const rating = e.target.value;
+async function review(item, rating) {
   if (!rating || saving.value) return;
   saving.value = true;
   error.value = '';
@@ -100,7 +96,7 @@ async function review(item, e) {
     await load();
   } catch (cause) {
     error.value = cause.response?.data?.error?.message || 'Rating could not be saved.';
-    e.target.value = '';
+
   } finally {
     saving.value = false;
   }
@@ -129,4 +125,5 @@ small {
 select {
   max-width: 100%;
 }
+.observation-buttons{display:flex;flex-wrap:wrap;gap:6px}.observation-buttons button{border:1px solid #a9c9c3;background:white;color:#14594f;border-radius:20px;padding:7px 12px;cursor:pointer}
 </style>

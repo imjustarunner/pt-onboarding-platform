@@ -90,6 +90,7 @@
 import {defineAsyncComponent} from 'vue';
 const TutoringSessionHub=defineAsyncComponent(()=>import('../../components/tutoring/TutoringSessionHub.vue').then(m=>m.default));
 import axios from 'axios';
+import { admitWithPresenceRetry } from '../../utils/admitWithPresenceRetry.js';
 import {getApiBaseUrl} from '../../utils/apiBaseUrl';
 import TutoringSessionNoteEditor from '../../components/tutoring/TutoringSessionNoteEditor.vue';
 import InPersonTutoringSessionView from './InPersonTutoringSessionView.vue';
@@ -202,7 +203,21 @@ async function action(fn){if(busy.value)return;const key=contextKey();busy.value
 async function join(){if(offPlatform.value)return;await action(async()=>{const data=await request('/join','post',state.value?.host?undefined:{participantKind:participantKind.value});wantsJoin.value=true;rememberJoin(true);if(data.token)video.value=data;await refresh();});}
 async function startExternal(){await action(async()=>{await request('/start-external','post',{attended:externalAttended.value});externalAttended.value=false;await refresh();});}
 async function startInPerson(){await action(async()=>{await request('/start-in-person','post');await refresh();});}
-async function admit(id){await action(async()=>{await request(`/admit/${id}`,'post');await refresh();});}
+async function admit(id) {
+ const key=contextKey();
+ await action(async()=>{
+  try {
+   await admitWithPresenceRetry(()=>request(`/admit/${id}`,'post'),
+    ()=>!stopped && key===contextKey() && connected.value && !closed.value);
+   reconnectError.value='';
+   await refresh();
+  } catch(e) {
+   // Polling must not erase an actionable admission failure.
+   if(!e.stale && key===contextKey()) reconnectError.value=e.response?.data?.error?.message || e.message;
+   throw e;
+  }
+ });
+}
 let tokenRequest = null;
 async function renewVideo() {
  const key = contextKey();

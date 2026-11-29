@@ -22,7 +22,7 @@
     <output v-if="s.mode !== 'assess'"
       >{{ groups.flat().length - s.flipped.length }} front · {{ s.flipped.length }} flipped</output
     >
-    <details v-if="host">
+    <ToolControls><details v-if="host">
       <summary>Problem and colors</summary>
       <form class="tool-controls" @submit.prevent="send('problem', { left, right, operator })">
         <input type="number" aria-label="First number" v-model.number="left" min="0" max="30" required />
@@ -52,10 +52,11 @@
             @change="send('faces', { front: s.front, back: $event.target.value })"
         /></label>
       </div>
-    </details>
+    </details></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { ref, computed, watch } from 'vue';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
 const left = ref(0),

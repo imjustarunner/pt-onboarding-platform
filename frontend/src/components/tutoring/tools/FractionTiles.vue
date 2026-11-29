@@ -1,6 +1,6 @@
 <template>
   <div class="tile-workbench" :class="{ detached: freeBoard }">
-    <aside aria-label="Fraction palette">
+    <ToolControls tray><aside aria-label="Fraction palette">
       <select v-if="host" v-model="shape" aria-label="Fraction shape">
         <option v-for="family in ['bar', 'circle', 'square']" :key="family">{{ family }}</option>
       </select>
@@ -25,12 +25,12 @@
           :value="s.colors[denominator - 1]"
           @change="send('palette', { d: denominator, color: $event.target.value })"
       /></label>
-    </aside>
+    </aside></ToolControls>
     <div class="mat">
       <Teleport :to="boardSurface || 'body'" :disabled="!freeBoard"
         ><svg
           ref="canvas"
-          :class="{ 'board-fractions': freeBoard }"
+          :class="{ 'board-fractions': freeBoard }" :style="freeBoard ? {zIndex:layer||1} : {}"
           :viewBox="freeBoard ? '0 0 500 350' : '-6 -6 412 265'"
           aria-label="Fraction pieces"
           @pointermove="move"
@@ -38,9 +38,9 @@
           @pointercancel="drag = null"
         >
           <g
-            v-for="piece in s.pieces"
+            v-for="piece in orderedPieces"
             :key="piece.id"
-            :data-piece="piece.id"
+            :data-piece="piece.id" :class="{chosen:controlContext?.selected.value && chosen===piece.id}" role="button" tabindex="0" :aria-label="'Fraction '+pieceLabel(piece.d)+' piece '+piece.id" @keydown="keyPiece($event,piece)"
             :transform="transform(piece)"
             @pointerdown="grab($event, piece)"
           >
@@ -56,16 +56,24 @@
             <rect
               v-else
               :width="wholeWidth(piece) / piece.d"
-              :height="piece.shape === 'bar' ? 24 : 80"
+              :height="piece.shape === 'bar' ? 24 : 80" rx="2"
               :fill="s.colors[piece.d - 1]"
             />
-            <text v-if="piece.shape !== 'circle' && piece.d <= 4" x="2" y="17">
+            <text v-if="piece.shape !== 'circle' && piece.d <= 8" :x="wholeWidth(piece)/piece.d/2" :y="piece.shape==='bar'?16:44" text-anchor="middle" :style="{fontSize:piece.d>4?'7px':'10px'}">
               {{ pieceLabel(piece.d) }}
             </text>
           </g>
         </svg></Teleport
       >
-      <div v-if="s.pieces.length && enabled" class="tool-controls">
+      <Teleport v-if="freeBoard && host && piece && controlContext?.selected.value" :to="boardSurface">
+        <div class="piece-actions" :style="pieceActionsStyle" @pointerdown.stop role="toolbar" aria-label="Selected fraction">
+          <button title="Rotate fraction" aria-label="Rotate fraction" :disabled="!enabled" @click="rotate"><RotateCw :size="17"/></button>
+          <button title="Duplicate fraction" aria-label="Duplicate fraction" :disabled="!enabled" @click="send('duplicatePiece',{piece:piece.id})"><Copy :size="17"/></button>
+          <button :title="piece.locked?'Unlock fraction':'Lock fraction'" :aria-label="piece.locked?'Unlock fraction':'Lock fraction'" :disabled="!enabled" @click="send('lockPiece',{piece:piece.id,locked:!piece.locked})"><component :is="piece.locked?LockKeyhole:LockKeyholeOpen" :size="17"/></button>
+          <button title="Remove fraction" aria-label="Remove fraction" :disabled="!enabled" @click="send('removePiece',{piece:piece.id})"><Trash2 :size="17"/></button>
+        </div>
+      </Teleport>
+      <ToolControls><div v-if="s.pieces.length && enabled" class="tool-controls">
         <select aria-label="Select fraction piece" v-model.number="chosen">
           <option v-for="p in s.pieces" :value="p.id" :key="p.id">
             {{ p.id }} · 1/{{ p.d }} {{ p.shape }}
@@ -86,8 +94,8 @@
           ><button @click="send('duplicatePiece', { piece: piece.id })">Duplicate</button
           ><button @click="send('removePiece', { piece: piece.id })">Remove</button></template
         >
-      </div>
-      <details v-if="host">
+      </div></ToolControls>
+      <ToolControls><details v-if="host">
         <summary>Tile settings</summary>
         <label
           >Labels<select
@@ -106,19 +114,24 @@
             @change="settings(s.labelMode || 'fraction', $event.target.checked)"
           />Snap matching edges</label
         >
-      </details>
-      <details v-if="s.pieces.length && s.mode !== 'assess'">
+      </details></ToolControls>
+      <ToolControls><details v-if="s.pieces.length && s.mode !== 'assess'">
         <summary>Sum of pieces</summary>
         {{ total }}
-      </details>
+      </details></ToolControls>
     </div>
   </div>
 </template>
 <script setup>
-import { computed, ref, watch } from 'vue';
+import {RotateCw,Copy,LockKeyhole,LockKeyholeOpen,Trash2} from '@lucide/vue';
+import ToolControls from './ToolControls.vue';
+import { computed, ref, watch, inject } from 'vue';
+const controlContext=inject('teaching-tool-controls',null);
 const props = defineProps({
   s: Object,
   boardSurface: Object,
+  objectOrigin: Object,
+  layer: Number,
   host: Boolean,
   enabled: Boolean,
   send: Function,
@@ -146,6 +159,9 @@ const radius = Math.sqrt(6400 / Math.PI),
     ['↑', 0, -5, 'up'],
     ['↓', 0, 5, 'down'],
   ];
+const orderedPieces=computed(()=>[...props.s.pieces].sort((a,b)=>(a.id===chosen.value?1:0)-(b.id===chosen.value?1:0)));
+const pieceActionsStyle=computed(()=>({left:Math.max(4,Math.min(840,(piece.value?.x||0)*2))+'px',top:Math.max(4,(piece.value?.y||0)*2-42)+'px',zIndex:10002}));
+function keyPiece(e,p){if(!props.enabled || (p.locked&&!props.host))return;controlContext?.activate?.();chosen.value=p.id;const delta={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[e.key];if(delta){e.preventDefault();e.stopPropagation();nudge(...delta);}}
 const piece = computed(() => props.s.pieces.find((p) => p.id === chosen.value));
 watch(
   () => props.s.pieces,
@@ -212,12 +228,14 @@ function addFromClick(d) {
   if (!suppressClick)
     add(
       d,
-      (freeBoard.value ? 178 : 12) + (Math.floor(props.s.pieces.length / 6) % 3) * 105,
-      8 + (props.s.pieces.length % 6) * 29,
+      (freeBoard.value ? (props.objectOrigin?.x ?? 12) : 12) + (Math.floor(props.s.pieces.length / 6) % 3) * 105,
+      (freeBoard.value ? (props.objectOrigin?.y ?? 8) : 8) + (props.s.pieces.length % 6) * 29,
     );
   suppressClick = false;
 }
 function grab(e, p) {
+  controlContext?.activate?.();
+  chosen.value=p.id;
   if (!props.enabled || (p.locked && !props.host)) return;
   chosen.value = p.id;
   denominator.value = p.d;
@@ -233,14 +251,13 @@ function move(e) {
   d.y = limit(v.y - d.offsetY, maxY.value);
 }
 function place(p, x, y, rotation) {
-  props.send('movePiece', { piece: p.id, x: limit(x, maxX.value), y: limit(y, maxY.value), rotation });
+  return props.send('movePiece', { piece: p.id, x: limit(x, maxX.value), y: limit(y, maxY.value), rotation });
 }
-function finish(e) {
+async function finish(e) {
   if (!drag.value) return;
   move(e);
   const d = drag.value;
-  drag.value = null;
-  if (!props.enabled) return;
+  if (!props.enabled) {drag.value=null;return;}
   for (const other of props.s.pieces) {
     if (
       props.s.snap !== false &&
@@ -259,7 +276,8 @@ function finish(e) {
       }
     }
   }
-  place(d, d.x, d.y, d.rotation);
+  await place(d, d.x, d.y, d.rotation);
+  drag.value = null;
 }
 function nudge(dx, dy) {
   if (piece.value) place(piece.value, piece.value.x + dx, piece.value.y + dy, piece.value.rotation);
@@ -357,4 +375,6 @@ const total = computed(() => {
   font-size: 12px;
   pointer-events: none;
 }
+
+.board-fractions g.chosen{filter:drop-shadow(0 0 2px #1679d9);stroke:#157ada;stroke-width:1.4}.piece-actions{position:absolute;display:flex;gap:3px;background:#fff;border:1px solid #bed1df;border-radius:10px;padding:4px;box-shadow:0 3px 14px #153c5120}.piece-actions button{display:grid;place-items:center;border:0;background:white;color:#16465c;border-radius:6px;width:32px;height:32px;cursor:pointer}.piece-actions button:hover{background:#dff5ed}
 </style>

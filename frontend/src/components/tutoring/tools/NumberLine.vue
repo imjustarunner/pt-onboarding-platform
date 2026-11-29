@@ -56,7 +56,7 @@
         />
       </g>
     </svg>
-    <div class="tool-controls" v-if="enabled">
+    <ToolControls tray><div class="tool-controls" v-if="enabled">
       <label>Drag to<select v-model="gesture"><option value="marker">Move marker</option><option value="jump">Draw jump</option></select></label>
       <label
         >Mark at<select v-model.number="chosen">
@@ -65,8 +65,8 @@
       >
       <button @click="send('marker', { value: chosen })">Move marker</button
       ><button :disabled="chosen === s.marker" @click="send('jump', { value: chosen })">Jump here</button>
-    </div>
-    <details v-if="host">
+    </div></ToolControls>
+    <ToolControls><details v-if="host">
       <summary>Axis settings</summary>
       <form class="tool-controls" @submit.prevent="send('range', { min, max, step })">
         <label>From<input type="number" step="any" v-model.number="min" required /></label
@@ -98,10 +98,11 @@
           @change="style({ tint: $event.target.value })"
         />
       </div>
-    </details>
+    </details></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { computed, ref, watch } from 'vue';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
 const chart = ref(null),

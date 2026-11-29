@@ -16,7 +16,7 @@ router.use(authenticate,requireActiveStatus);
 const addresses = tutoringRoomAddresses();
 router.post('/:appointmentId/address',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await addresses.issue(req,req.params.appointmentId));}catch(e){next(e);}});
 router.get('/room/:roomRef',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await addresses.resolve(req,req.params.roomRef));}catch(e){next(e);}});
-const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','no-store');const context=await room.bookedTutoringAccess(req,req.params.appointmentId);res.json(await fn(context,req));}catch(error){if(error.code==='UNRATED_LESSON_ACTIVITY')return res.status(409).json({error:{code:error.code,message:error.message}});next(error);}};
+const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','no-store');const context=await room.bookedTutoringAccess(req,req.params.appointmentId);res.json(await fn(context,req));}catch(error){if(['UNRATED_LESSON_ACTIVITY','PROVIDER_CONNECTION_PENDING'].includes(error.code))return res.status(409).json({error:{code:error.code,message:error.message}});next(error);}};
 const roomContext=async(req,res,next)=>{try{req.tutoringContext=await room.bookedTutoringAccess(req,req.params.appointmentId);next();}catch(e){next(e);}};
 router.use('/:appointmentId/focus-music',roomContext,focusMusic);
 router.use('/:appointmentId/studio',roomContext,materials);

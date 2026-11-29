@@ -6,7 +6,7 @@ import api from '../../services/api';
 import {useRoute} from 'vue-router';
 import { CONVERSA_LOGO_URL } from '../../constants/conversa';
 const route=useRoute();
-const props = defineProps({ transport: Object, basePath: {type:String,default:'/appointments'}, appointmentId: { type: Number, required: true } });
+const props = defineProps({ actionsTarget: Object, transport: Object, basePath: {type:String,default:'/appointments'}, appointmentId: { type: Number, required: true } });
 const emit=defineEmits(['details']);
 const data = ref(null); const draft = ref(''); const showOnSchedule = ref(false); const editing = ref(false); const loading = ref(false); const saving = ref(false); const error = ref(''); const saved = ref(''); const selectedClientId = ref(0); const messaging = ref(false); let request = 0;
 const selectedClient = computed(() => data.value?.clients?.find(c => Number(c.id) === Number(selectedClientId.value)));
@@ -52,8 +52,8 @@ watch(() => props.appointmentId, load, { immediate: true });
     <p v-if="error" role="alert" tabindex="-1">{{ error }} <button type="button" :disabled="saving||openingLearning" @click="load">Reload appointment tools</button></p>
     <p v-if="loading" role="status">Loading appointment tools…</p>
     <template v-if="data">
-      <AppointmentSessionActions v-if="data.sessionJoinMode" :key="appointmentId" :mode="data.sessionJoinMode" :agency-id="Number(data.agencyId)" :appointment-id="appointmentId" />
-      <p v-else-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Session Hub' }}</button></p>
+      <Teleport :to="actionsTarget || 'body'" :disabled="!actionsTarget"><AppointmentSessionActions v-if="data.sessionJoinMode" :key="appointmentId" :mode="data.sessionJoinMode" :agency-id="Number(data.agencyId)" :appointment-id="appointmentId" />
+      <p v-else-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Session Hub' }}</button></p></Teleport>
       <div class="staff-alert" :class="{ 'staff-alert--active': !!data.alert.text }">
         <div class="staff-alert__heading">
           <strong>Session pin</strong>

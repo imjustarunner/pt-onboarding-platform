@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { endMinutesForClock } from '../../../utils/sessionClockRange.js';
 import AppointmentHeaderFields from '../AppointmentHeaderFields.vue';
 import source from '../ScheduleAvailabilityGrid.vue?raw';
 
@@ -15,7 +16,7 @@ function section(start, end) {
 // watcher without mounting its unrelated network-backed calendars and booking UI.
 function scheduler(type = 'agency_meeting') {
   const state = {
-    computed, watch, editorPracticeCategory:ref(''),tutoringWorkspaceOnly:ref(false),
+    computed, watch, endMinutesForClock, allowsOvernightSession:ref(false), editorPracticeCategory:ref(''),tutoringWorkspaceOnly:ref(false),
     requestType: ref(type), gridMinHour: ref(7), gridMaxHour: ref(22),
     modalHour: ref(18), modalStartHour: ref(18), modalStartMinute: ref(0),
     modalEndHour: ref(19), modalEndMinute: ref(0), bookingEndTimeEdited: ref(false),
@@ -29,6 +30,7 @@ function scheduler(type = 'agency_meeting') {
   };
   const create = new Function(...Object.keys(state), `
     const quarterMinuteOptions = [0, 15, 30, 45];
+    const editorStartTime = computed(() => String(modalStartHour.value).padStart(2,'0')+':'+String(modalStartMinute.value).padStart(2,'0'));
     ${section('const keepsExactScheduleMinutes =', 'const isQuarterHourRequestType =')}
     ${section('const snapQuarterMinute =', 'const modalStartTimeValue =')}
     ${section('const endMinuteOptions =', 'const modalTimeRangeLabel =')}

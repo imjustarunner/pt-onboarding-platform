@@ -1,0 +1,88 @@
+NLU SESSION HUB — CANVAS ARCHITECTURE AND QA REPAIRS
+November 29, 2026
+
+Implementation branch: codex/nlu-canvas-review-1129
+Base: 0271e620c555b0ee8edac9dc0c67d7d55c07f7d5
+Release owner: the user's separate release chat.
+Awaiting the separate release chat. Not deployed.
+
+CHANGES
+- NLU teaching-tool boards render the instructional graphics directly on the
+  shared canvas. The library and selected-object properties occupy a separate
+  scrollable tutor panel. Mode, rating and configuration forms no longer surround
+  each tool on the canvas. The current tool's pieces use a common bottom tray.
+- Compact icon toolbar with labels, tooltips, keyboard shortcuts, pen colors,
+  shapes, text, questions, pan/zoom, and a contextual selected-object toolbar.
+  Objects support placement, selection, locking, duplication, size restoration,
+  front/back layers, multi-selection/group movement and append-only undo/redo.
+  Selecting an object temporarily raises it locally; explicit layer actions persist.
+- Insert starts a tool in Demonstrate. Giving a learner control is a separate
+  instruction-mode decision. Students retain their own ink eraser, without board
+  clearing or permission to erase another person's work. Server checks remain.
+- Shared ink and tool graphics use the same scaled coordinate plane. Fraction
+  and geoboard drags retain their local result while saving, then reconcile with
+  the authoritative result. A conflict is surfaced rather than silently replayed.
+- Ten units start in Ones and can trade into a rod without selecting ten tiny
+  blocks; explicit selection still supports choosing which blocks to trade.
+  Size limits and Restore size keep timer/tools recoverable.
+- Library adds Recommended, Favorites, Recent, course/skill filters and subject
+  navigation. Org-approved clearly reports that no approval catalog is connected;
+  this change does not create or claim an approved curriculum or expand the catalog.
+- Review session summary and Notes open a centered dialog. Closing and reopening
+  retains the editor draft. Tool use remains in the activity history; ratings are
+  optional. Signing still requires the existing attendance, end and signature gates.
+  Learners never mount the private note editor.
+- Join session / Copy client link move into the appointment action footer.
+  NLU end times earlier than start times become the following day's end time.
+  Non-NLU booking behavior remains unchanged.
+- Learning-context weekly snapshots retain their data with learning branding;
+  clinical context retains AuricWell. NLU client-list badges prefer the canonical
+  bundled NLU mark over stale uploaded icons.
+- Admission retries only the explicit PROVIDER_CONNECTION_PENDING condition,
+  at most three server-verified attempts, while this same local session is still
+  connected. Denials remain visible. No presence or attendance gate is bypassed.
+  This addresses callback timing; it does not prove the cause of live #876's 409.
+
+VALIDATION
+- Frontend focused/shared suite: 948 tests in 112 files passed, no skips.
+- Additional final logo check: 5 tests passed, including live/QA NLU identity and
+  other-agency fallback. This follows the final logo-only change.
+- Backend suite: 305 tests in 31 files passed, no skips, including real isolated
+  MySQL integration against a disposable local database. No production database.
+- Browser smoke: 17 checks passed using real Vue components and synthetic local
+  transport: library, geoboard, reset/undo, object undo/redo, fraction movement,
+  base-ten trade, learner phonemes, student controls, summary draft retention,
+  cross-screen ink alignment, pan/zoom, narrow screen, keyboard tools, timer size,
+  labels, layer order, grouped selection/reload. 50 synthetic artifact events.
+- Final production build and public-site packaging passed with
+  NODE_OPTIONS=--max-old-space-size=8192. The initial default-heap build failed
+  with Node out-of-memory; the failure log is preserved with the evidence.
+- Existing chunk-size and test-environment warnings remain. No failing assertion
+  was suppressed. No live audio/video, email delivery, real-device iPad input,
+  production signing, or live admission was exercised here.
+
+REPRODUCTION
+frontend: ./node_modules/.bin/vitest run --config vitest.nlu-canvas-review.config.js
+backend: ../frontend/node_modules/.bin/vitest run --config vitest.nlu-canvas-review.config.js
+For SQL, use the existing test harness's disposable local database variables;
+never point RECOVERY_TEST_MYSQL_HOST / CLINICAL_TEST_SOCKET at production.
+Browser: PREVIEW_PORT=5199 CHROME_PATH=<local Chrome executable>
+HUB_EVIDENCE_DIR=<temporary evidence directory>
+node scripts/qa-nlu-canvas-review-smoke.mjs
+The browser script needs the frontend Vite server at PREVIEW_PORT.
+Build: NODE_OPTIONS=--max-old-space-size=8192 npm run build (frontend directory).
+
+RELEASE REQUIREMENTS
+- No migration, new dependency, secret, fee, role or production-data setup.
+- Deploy frontend and backend together through the existing shared process.
+  Frontend object restoration requires the new backend authorization branch.
+- Release chat must integrate current main and rerun affected checks. This branch
+  does not include or overwrite other chats' unreleased workspace changes.
+- Teaching-tool canvas is gated by the existing NLU teachingTools capability.
+  Legacy whiteboards and shared-screen overlays retain their existing interface.
+- Browser undo history is local to the mounted board; persisted events and layout
+  survive reload, but the local Undo/Redo stack resets on reload/page change.
+- Group operations use existing individual append-only object events. They are
+  not a new atomic multi-object transaction.
+- Live acceptance remains NOT RUN. Use BOT-RETEST-BRIEF.txt after release; keep
+  earlier failures open until the relevant deployed case passes with evidence.

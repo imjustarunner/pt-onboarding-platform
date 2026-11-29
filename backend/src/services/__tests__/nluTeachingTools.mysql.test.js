@@ -207,3 +207,27 @@ test('goal activity edits preserve family feedback, reject stale revisions, wron
   await state.db.query("UPDATE student_learning_plans SET status='closed' WHERE id=12");
   expect(await StudentLearningPlan.saveGoalTools({ ...payload, version: 1 })).toBe(false);
 });
+
+
+test('canvas geometry and state undo append history and reject stale or cross-object restoration', async () => {
+  // The preceding device-lifecycle test completes this disposable fixture.
+  await state.db.query("UPDATE appointments SET status='in_progress' WHERE id=1");
+  const {artifact:page}=await host('share',{mode:'whiteboard'});
+  const shareId=page.id;
+  const {artifact:tool}=await host('board_prompt',{shareId,format:'example',prompt:'Base ten',x:3,y:5,width:40,height:35,teachingTool:{toolId:ids.blocks}});
+  const targetId=tool.id;
+  const {artifact:move}=await host('board_move',{shareId,targetId,x:10,y:12,width:40,height:35,layer:12,locked:true,groupId:randomUUID()});
+  expect(move.payload).toMatchObject({x:10,height:35,layer:12,locked:true});
+  const {artifact:unit}=await host('board_tool_action',{shareId,targetId,revision:0,action:'placeBlock',value:1,x:80,y:20});
+  expect(unit.payload.state.blocks).toHaveLength(1);
+  const {artifact:restore}=await host('board_tool_action',{shareId,targetId,action:'restoreTool',revision:1,expectedEventId:unit.id,restoreEventId:null});
+  expect(restore.payload.state).toMatchObject({revision:2,blocks:[]});
+  const {artifact:redo}=await host('board_tool_action',{shareId,targetId,action:'restoreTool',revision:2,expectedEventId:restore.id,restoreEventId:unit.id});
+  expect(redo.payload.state.blocks).toHaveLength(1);
+  await expect(host('board_tool_action',{shareId,targetId,action:'restoreTool',revision:3,expectedEventId:unit.id,restoreEventId:null})).rejects.toHaveProperty('status',409);
+  await expect(host('board_visibility',{shareId,targetId,visible:false,expectedObjectEventId:move.id})).rejects.toHaveProperty('status',409);
+  const {artifact:other}=await host('board_prompt',{shareId,format:'example',prompt:'Other base ten',x:55,y:5,width:40,height:35,teachingTool:{toolId:ids.blocks}});
+  await expect(host('board_tool_action',{shareId,targetId:other.id,action:'restoreTool',revision:0,expectedEventId:other.id,restoreEventId:unit.id})).rejects.toHaveProperty('status',404);
+  const [[original]]=await state.db.execute('SELECT id FROM therapy_session_artifacts WHERE id=?',[unit.id]);
+  expect(Number(original.id)).toBe(unit.id);
+});

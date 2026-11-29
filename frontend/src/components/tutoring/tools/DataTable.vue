@@ -37,7 +37,7 @@
         ><meter :min="min" :max="max" :value="r.value" :aria-label="r.label || 'Value'" />
       </div>
     </div>
-    <div v-if="host" class="tool-controls">
+    <ToolControls><div v-if="host" class="tool-controls">
       <button type="button" @click="send('row', {})">Add row</button
       ><button type="button" @click="send('sortRows', {})">Sort by value</button>
       <label v-for="(h, i) in s.headers" :key="i"
@@ -54,10 +54,11 @@
         ><input type="checkbox" :checked="s.chart" @change="style({ chart: $event.target.checked })" />Show
         chart</label
       >
-    </div>
+    </div></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { computed } from 'vue';
 const props = defineProps({ s: Object, enabled: Boolean, host: Boolean, send: Function });
 const min = computed(() => Math.min(0, ...props.s.rows.map((r) => r.value ?? 0)));

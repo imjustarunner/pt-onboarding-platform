@@ -32,7 +32,7 @@ export async function hasMonitoredProvider(mediaId, db = pool) {
 }
 export async function requireMonitoredProvider(mediaId, db = pool) {
   await requireActiveClinicalMedia(mediaId, db);
-  if (!await hasMonitoredProvider(mediaId, db)) throw fail(409, 'Waiting for secure confirmation of the provider video connection.');
+  if (!await hasMonitoredProvider(mediaId, db)) throw Object.assign(fail(409, 'Your video is connecting. Wait a moment and try Admit again. If this continues, reconnect your video or contact Support.'), { code: 'PROVIDER_CONNECTION_PENDING' });
 }
 export async function clinicalVideoToken(mediaId, { actor, role, visitId = null, req, displayName = null }, db = pool) {
   requireClinicalVideoMonitoring();

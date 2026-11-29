@@ -14,7 +14,7 @@
         {{ tile === 'counter' ? '●' : s.segments[tile] || '·' }}
       </button>
     </div>
-    <div class="tool-controls">
+    <ToolControls tray><div class="tool-controls">
       <button
         v-for="tile in tray"
         :key="tile.id"
@@ -26,8 +26,8 @@
       >
         {{ tile.text }}
       </button>
-    </div>
-    <details v-if="host">
+    </div></ToolControls>
+    <ToolControls><details v-if="host">
       <summary>Word and sounds</summary>
       <div class="tool-controls">
         <button
@@ -51,10 +51,11 @@
           @change="send('showWord', { visible: $event.target.checked })"
         />Show word prompt</label
       >
-    </details>
+    </details></ToolControls>
   </div>
 </template>
 <script setup>
+import ToolControls from './ToolControls.vue';
 import { ref, computed, watch } from 'vue';
 import { soundWords } from '../../../config/teachingTools/manipulatives.js';
 const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
