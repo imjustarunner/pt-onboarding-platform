@@ -438,6 +438,31 @@ export const getTreatmentPlanById = async (req, res, next) => {
         }
       }
     }
+    // An update is a separate, author-owned draft. Resume that saved working
+    // revision instead of opening the approved parent's original frequency.
+    if (plan.status !== 'draft' && Number(plan.created_by_user_id) === Number(req.user.id)) {
+      const { clientAccess } = await import('../services/safetyPlans/access.js');
+      const editorClient = await clientAccess(req.user, clientId).catch(error => {
+        if (error.status === 403 || error.status === 404) return null;
+        throw error;
+      });
+      if (Number(editorClient?.agency_id) === agencyId) {
+        const [[pending]] = await clinicalPool.execute(`SELECT id FROM clinical_treatment_plans
+          WHERE agency_id=? AND client_id=? AND created_by_user_id=? AND status='draft' AND source_tool_id=?
+          ORDER BY updated_at DESC,id DESC LIMIT 1`, [agencyId,clientId,req.user.id,`note_aid_revision:${plan.id}`]);
+        if (pending) {
+          const working = await ClinicalTreatmentPlan.findById(pending.id);
+          const { getTreatmentPlanApproval } = await import('../services/treatmentPlanApproval.service.js');
+          if (working && Number(working.agency_id)===agencyId && Number(working.client_id)===clientId
+              && working.status==='draft' && working.source_tool_id===`note_aid_revision:${plan.id}`
+              && Number(working.created_by_user_id)===Number(req.user.id) && !(await getTreatmentPlanApproval(working)).providerApproved) {
+            const { readChartRecord } = await import('../services/clientChartRecordRead.service.js');
+            working.chartDraft = await readChartRecord({agencyId,clientId},`plan_edit_${working.id}`,0);
+            plan.workingRevision = working;
+          }
+        }
+      }
+    }
     await logNoteAidChartEvent(req, { clientId, agencyId, action: 'clinical_treatment_plan_viewed', metadata: { treatmentPlanId: plan.id } });
     return res.json({ plan });
   } catch (e) {
@@ -601,6 +626,15 @@ async function saveTreatmentPlanRequest(req,res,next) {
       }
     }
 
+    let revisionSourceTool = null;
+    if (requestedStatus === 'draft' && req.body.revisionOfPlanId != null) {
+      const parent = await ClinicalTreatmentPlan.findById(parseIntValue(req.body.revisionOfPlanId));
+      if (!parent || Number(parent.agency_id)!==agencyId || Number(parent.client_id)!==clientId
+          || Number(parent.created_by_user_id)!==Number(req.user.id) || parent.status==='draft') {
+        return res.status(403).json({error:{message:'Open your approved treatment plan before saving its working revision.'}});
+      }
+      revisionSourceTool = `note_aid_revision:${parent.id}`;
+    }
     let plan = await ClinicalTreatmentPlan.create({
       agencyId,
       clientId,
@@ -612,7 +646,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
       dischargePlan: req.body.dischargePlan ? String(req.body.dischargePlan) : null,
       presentingProblem: req.body.presentingProblem || null,
       prescribedFrequency: req.body.prescribedFrequency || null,
-      sourceToolId: req.body.sourceToolId ? String(req.body.sourceToolId) : null,
+      sourceToolId: revisionSourceTool || (req.body.sourceToolId ? String(req.body.sourceToolId) : null),
       createdByUserId: req.user.id,
       primaryDiagnosisId,
       diagnosticJustification,

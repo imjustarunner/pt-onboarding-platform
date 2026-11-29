@@ -1335,6 +1335,14 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(wrapper.findComponent({name:'NoteAidObjectiveRatings'}).exists()).toBe(true);
     wrapper.unmount();
   });
+  it.each(["Client attended via video, accompanied by Client's parent.",'Parent attended the session.'])('requires correcting explicit parent attendance before signing a client-only note: %s',async narrative=>{
+    const{wrapper,state}=await workspace();
+    state.outputObj={sections:{Subjective:narrative,Objective:'Provider supported skill practice.'},meta:{}};
+    state.sessionParticipants='Client Only';state.participantsPresenceDismissed=true;await nextTick();
+    expect(state.sessionParticipantsFlag).toBe(true);expect(state.canConfirmAndSign).toBe(false);
+    state.sectionOverrides.Subjective='Client discussed a disagreement with a parent who did not attend.';await nextTick();
+    expect(state.sessionParticipantsFlag).toBe(false);wrapper.unmount();
+  });
 
   it('marks only edited saved progress content as attendance, not a loaded draft or an unchanged autosave', async () => {
     const { wrapper, state } = await workspace();

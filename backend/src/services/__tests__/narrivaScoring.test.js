@@ -19,6 +19,12 @@ const evidence=()=>Object.fromEntries(NARRIVA_QUALITY_CRITERIA.map(c=>[c.id,{sup
 const score=(input={})=>deriveNarrivaScoring({qualityEvidence:evidence(),assessmentMentioned:true,narrative,checks:checks(),reviewStatus:'passed',...input});
 
 describe('server-computed evidence quality scoring',()=>{
+ it('scores additional H0031 assessment activity without initial-intake expectations',()=>{
+  const result=score({serviceCode:'H0031',assessmentKind:'additional'});
+  expect(result.criteria.find(row=>row.id==='intervention_specificity').label).toBe('Specific service activities');
+  expect(result.criteria.find(row=>row.id==='intervention_specificity').message).not.toContain('diagnostic interview');
+  expect(score({serviceCode:'H0031',assessmentKind:'initial'}).criteria.find(row=>row.id==='intervention_specificity').label).toBe('Diagnostic assessment activities');
+ });
  it('scores distinct clinical quality evidence independently from the five mandatory checks',()=>{
   const result=score();
   expect(result).toMatchObject({score:100,threshold:70,passed:true,qualityPassed:true,mandatoryPassed:true,earned:100,possible:100});

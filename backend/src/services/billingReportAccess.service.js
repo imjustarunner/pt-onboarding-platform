@@ -71,6 +71,17 @@ export async function supervisorHasClientViaSupervisee({ supervisorUserId, agenc
   return !!be?.[0];
 }
 
+export async function clinicalSupervisorHasAssignedClient({ supervisorUserId, agencyId, clientId }) {
+  const [rows] = await pool.execute(`SELECT 1 FROM supervisor_assignments sa
+    JOIN clients client ON client.id=? AND client.agency_id=sa.agency_id
+    WHERE sa.supervisor_id=? AND sa.agency_id=? AND sa.supervisor_type='clinical'
+      AND (client.provider_id=sa.supervisee_id OR EXISTS (
+        SELECT 1 FROM client_provider_assignments assignment
+        WHERE assignment.client_id=client.id AND assignment.provider_user_id=sa.supervisee_id AND assignment.is_active=1))
+    LIMIT 1`, [clientId, supervisorUserId, agencyId]);
+  return !!rows?.[0];
+}
+
 /**
  * Admin / support billing import financials.
  */
@@ -117,7 +128,8 @@ export async function ensureMedicalRecordAccess(req, res, { agencyId, clientId }
   }
 
   if (['provider', 'provider_plus'].includes(role)) {
-    const ok = await providerHasAssignedClient({ userId, clientId });
+    const ok = await providerHasAssignedClient({ userId, clientId })
+      || await clinicalSupervisorHasAssignedClient({ supervisorUserId: userId, agencyId, clientId });
     if (!ok) {
       res.status(403).json({ error: { message: 'Assigned provider access is required for this client' } });
       return false;

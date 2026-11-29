@@ -1,7 +1,7 @@
 import {clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import crypto from 'node:crypto';
 
-export const NARRIVA_RULES_VERSION='2026-11-24.4';
+export const NARRIVA_RULES_VERSION='2026-11-29.1';
 export const NARRIVA_SCORE_THRESHOLD=70;
 export const NARRIVA_QUALITY_CRITERIA=[
  {id:'intervention_specificity',label:'Specific service actions and interventions',points:20,instruction:'Identifies the actual service action or intervention and how it was applied in this encounter; a generic service label alone is insufficient.'},
@@ -13,7 +13,7 @@ export const NARRIVA_QUALITY_CRITERIA=[
  {id:'assessment_integration',label:'Assessment findings used in care',points:5,instruction:'When a separate assessment is referenced, documents its actual findings or how the assessment informs this encounter or plan. Do not infer results from a linked file.'}
 ];
 export function narrivaQualityCriteria(serviceCode,{clientPresent=null,assessmentKind=null}={}) {
- const isIntake=['90791','H0031'].includes(String(serviceCode || '').toUpperCase());
+ const isIntake=['90791','H0031'].includes(String(serviceCode || '').toUpperCase()) && assessmentKind!=='additional';
  const intake={
   intervention_specificity:['Diagnostic assessment activities','Identifies the diagnostic interview, history gathering, collateral interview or screening interpretation actually performed in this assessment.'],
   clinical_rationale:['Reason for diagnostic assessment','Connects reported symptoms and functional impairment with the need for diagnostic evaluation.'],
@@ -51,9 +51,9 @@ const nonempty=value=>typeof value==='string' && value.trim().length>0;
 const normalizedEvidence=value=>String(value || '').trim();
 const completeMandatoryChecks=checks=>Array.isArray(checks)&&checks.length===NARRIVA_CHECKS.length&&NARRIVA_CHECKS.every(([id])=>checks.filter(c=>c.id===id).length===1&&checks.some(c=>c.id===id&&c.status==='passed'&&(!c.findings||c.findings.length===0)));
 /** Quality is supplemental: neither points nor a bypass can replace a required check. */
-export function deriveNarrivaScoring({qualityEvidence={},assessmentMentioned=null,narrative='',checks=[],reviewStatus=null,qualityBypass=null,serviceCode=null,clientPresent=null,intakeDocumentationReviewed=null}={}) {
+export function deriveNarrivaScoring({qualityEvidence={},assessmentMentioned=null,narrative='',checks=[],reviewStatus=null,qualityBypass=null,serviceCode=null,clientPresent=null,assessmentKind=null,intakeDocumentationReviewed=null}={}) {
  const source=normalizedEvidence(narrative);
- const criteria=narrivaQualityCriteria(serviceCode,{clientPresent}).map(criterion=>{
+ const criteria=narrivaQualityCriteria(serviceCode,{clientPresent,assessmentKind}).map(criterion=>{
   const applicable=!criterion.notApplicable && (criterion.id!=='assessment_integration'||assessmentMentioned!==false);
   if(!applicable)return {id:criterion.id,label:criterion.label,earned:0,possible:0,status:'not_applicable',evidence:[],message:criterion.notApplicable?(clientPresent===false?'Client participation and intervention-response ratings are inapplicable when the client is absent.':'Participation and intervention-response ratings are inapplicable to an initial assessment.'):'No separate assessment is referenced. Excluded from the available points.'};
   const supplied=qualityEvidence?.[criterion.id];

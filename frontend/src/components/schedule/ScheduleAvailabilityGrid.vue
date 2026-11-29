@@ -2676,6 +2676,7 @@
               :office-event-id="editorOfficeEventId"
               :clinical-session-id="editorClinicalSessionId"
               :date-of-service="editorDateYmd"
+              :scheduled-start-ms="editorAppointmentStartMs"
               :service-code="editorSessionServiceCode"
               :latest-plan="editorChartLatestPlan"
               :recording-available="editorMayRecordSession"
@@ -6171,6 +6172,7 @@ import {
 } from '../../utils/scheduleEventInstants.js';
 import {appointmentOfficeId,officesForAgency,defaultAppointmentServiceLocation} from '../../utils/appointmentOfficeSelection.js';
 import { submitOfficeBooking } from '../../utils/ownedOfficeBooking.js';
+import { bookingReviewCanceled, bookingResultIsUncertain } from '../../utils/bookingRequestFailure.js';
 import ScheduleDayWeather from './ScheduleDayWeather.vue';
 import ScheduleBookingJobs from './ScheduleBookingJobs.vue';
 import AppointmentAttendanceLetter from './AppointmentAttendanceLetter.vue';
@@ -13573,7 +13575,7 @@ async function withBookingConflictReview(payload, submit) {
       const review = error.response?.data?.error;
       if (review?.code !== 'REVIEW_BOOKING_CONFLICTS' || !review.review) throw error;
       const choice = await chooseBookingConflicts(review);
-      if (!choice) throw new Error('Booking canceled. Choose another time to continue.');
+      if (!choice) throw bookingReviewCanceled();
       request = { ...request, bookingConflictChoice: choice, bookingConflictReview: review.review };
     }
   }
@@ -23823,13 +23825,14 @@ const completePlatformVirtualSessionBooking = async ({
     projectSavedVirtualAppointments(virtualSessionBookingResult.value);
     window.dispatchEvent(new Event('appointment-schedule-saved'));
   } catch (error) {
+    if (error.code === 'BOOKING_REVIEW_CANCELED') throw error;
     const savedIds = (error.response?.data?.createdAppointmentIds || []).map(Number).filter(id => id > 0);
     if (savedIds.length) {
       const recovered = await Promise.allSettled(savedIds.map(id => api.get(`/appointments/${id}`, { skipGlobalLoading: true })));
       const appointments = recovered.map((r, i) => r.status === 'fulfilled' && r.value.data?.appointment || { id: savedIds[i], startAt: wallDatetimeLocalToSummaryIso(startAt, bookingSnapshot.timeZone), endAt: wallDatetimeLocalToSummaryIso(endAt, bookingSnapshot.timeZone) });
       virtualSessionBookingResult.value = { ...bookingSnapshot, appointments, partial: true };
       projectSavedVirtualAppointments(virtualSessionBookingResult.value);
-    } else if (!error.response || Number(error.response.status) >= 500) {
+    } else if (bookingResultIsUncertain(error)) {
       virtualSessionBookingResult.value = { ...bookingSnapshot, appointments: [], uncertain: true };
     }
     throw new Error(savedIds.length ? 'Some appointments were saved before calendar linking failed. Review the saved sessions; do not schedule them again.' : virtualSessionBookingResult.value?.uncertain ? 'The booking response was interrupted. Refresh your schedule before trying again.' : error?.response?.data?.error?.message || 'Could not create the session appointment.');

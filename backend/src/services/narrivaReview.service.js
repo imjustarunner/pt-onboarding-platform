@@ -76,7 +76,7 @@ async function loadNarrivaGuidance(source,knowledge=getKnowledgeBaseContext) {
 function reviewedScoring(review,source) {
  if(!review.qualityEvidence)return pendingNarrivaScoring();
  return deriveNarrivaScoring({qualityEvidence:review.qualityEvidence,assessmentMentioned:review.qualityContext?.assessmentMentioned,
-  narrative:review.phase==='pre_generation'?review.workingDraft || source.narrative:source.narrative,serviceCode:source.service.documentationCode || source.service.code,clientPresent:source.encounter.clientPresent,checks:review.checks,reviewStatus:review.status,qualityBypass:review.qualityBypass,intakeDocumentationReviewed:source.clinical.intakeDocumentationReviewed});
+  narrative:review.phase==='pre_generation'?review.workingDraft || source.narrative:source.narrative,serviceCode:source.service.documentationCode || source.service.code,assessmentKind:source.service.assessmentKind,clientPresent:source.encounter.clientPresent,checks:review.checks,reviewStatus:review.status,qualityBypass:review.qualityBypass,intakeDocumentationReviewed:source.clinical.intakeDocumentationReviewed});
 }
 function reviewedStatus(review) {
  const mandatory=narrivaOverall(review.checks.filter(check=>check.status!=='deferred'));
@@ -658,6 +658,7 @@ export function submissionReviewDisplay(review) {
  return { aiSummary:complete ? review.quickSummary || null : null, submissionReview:{
   status:review?.status || 'unavailable',
   score:complete ? review.scoring?.score ?? null : null,
+  encounterCorrectionsRequired: complete && (review.checks || []).some(check => check.status==='action_required' && (check.findings || []).some(finding => !finding.bypassed)),
   findings:complete ? [...new Set([
    ...(review.scoring?.criteria || []).filter(item=>item.status==='missing').map(item=>item.message || item.label),
    ...(review.checks || []).flatMap(check=>[...(check.findings || []),...(check.advisories || [])].map(item=>item.message))

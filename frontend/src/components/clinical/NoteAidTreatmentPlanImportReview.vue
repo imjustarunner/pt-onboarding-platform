@@ -871,13 +871,14 @@ function mapGoal(g, effectiveDate, { deriveScores = true } = {}) {
 const sourceEffectiveDate=ref('');
 function applyPlanRecord(plan) {
   if (!plan) return;
+  plan = plan.workingRevision || plan;
   newFocusSuggestions.value = Array.isArray(plan.newFocusSuggestions) ? plan.newFocusSuggestions : [];
   sourceEffectiveDate.value=(plan.effective_date||plan.effectiveDate||'').toString().slice(0,10);
   importedSourceText.value = plan.recordsImportSource?.text || '';
   const sourceParsed = plan.recordsImportSource?.parsed || {};
   const sourceDiagnoses = sourceParsed.diagnoses?.length ? sourceParsed.diagnoses : plan.diagnoses || [];
   loadedPlanId.value = plan.id || null;
-  usesChartDraft.value = !isUpdaterMode.value && (props.embedded || !!(plan.status === 'draft' && (plan.chartDraft || props.sourceIntakeNoteId) && !plan.providerApproved));
+  usesChartDraft.value = props.embedded || !!(plan.status === 'draft' && (plan.chartDraft || props.sourceIntakeNoteId) && !plan.providerApproved);
   importedDraftId.value = plan.status === 'draft' && (String(plan.source_tool_id || '').startsWith('client_records_import:') || plan.source_tool_id === 'client_creation_record_import') ? plan.id : null;
   const linkedDiagnoses = plan.planDiagnoses || plan.plan_diagnoses || [];
   const sharedJustification = plan.diagnostic_justification || plan.diagnosticJustification || sourceParsed.diagnosticJustification || '';
@@ -1417,7 +1418,7 @@ async function applyPlanAction() {
 
 async function loadPlan() {
   const initial = props.initialPlan;
-  if (initial?.goals && (props.guidedImportReview ? initial.chartDraft : (
+  if (props.mode !== 'update' && initial?.goals && (props.guidedImportReview ? initial.chartDraft : (
     !String(initial.source_tool_id || '').startsWith('client_records_import:') || initial.recordsImportSource
   ))) {
     applyPlanRecord(props.initialPlan);
@@ -1619,6 +1620,7 @@ async function save({ finalize = true, autosave = false } = {}) {
       status: asDraft ? 'draft' : 'active',
       finalize: !asDraft,
       narrivaRevision:isUpdaterMode.value && !asDraft,
+      revisionOfPlanId: isUpdaterMode.value && asDraft && !usesChartDraft.value ? loadedPlanId.value : undefined,
       planAuthoring: planAuthoring.value,
       signPlan: inPage.value && reviewedPlanSignoff(),
       sourceIntakeNoteId: props.sourceIntakeNoteId || undefined,

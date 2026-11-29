@@ -9,6 +9,12 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => wrapper?.unmount());
 const open = async () => { wrapper = mount(Overview, { props: { clientId: 2415 } }); await flushPromises(); return wrapper; };
 const activity = label => wrapper.findAll('.rco-table').at(0).findAll('tbody tr').find(row => row.find('td').text() === label);
+it('counts active/final plans without treating inactive or draft plans as active',async()=>{
+ m.get.mockImplementation(async url=>({data:url.includes('/medical-billing/')?{plans:[{id:1,status:'active'},{id:2,status:'inactive'},{id:3,status:'draft'},{id:4,status:'final'}]}:{artifacts:[]}}));
+ wrapper=mount(Overview,{props:{clientId:17,agencyId:2}});await flushPromises();
+ const metric=wrapper.findAll('.rco-metric').find(item=>item.text().includes('Active treatment plans'));
+ expect(metric.get('strong').text()).toBe('2');
+});
 
 it('shows permitted enrollment receipts without claiming missing or active consents after clinical access is denied', async () => {
   m.get.mockImplementation(async url => {

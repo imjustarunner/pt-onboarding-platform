@@ -1,0 +1,167 @@
+NOVEMBER 29 AM SANDBOX RETEST — IMPLEMENTATION HANDOFF
+
+Branch: codex/auricwell-am-retest-20261129
+Implementation commit: d02782c5274187fbcb635ddc77c9344d873ebb38
+Base origin/main: 6ca85d3b56a692c6ee18c9d9bf24611edcec23af
+The final branch-tip SHA is recorded in the accompanying push receipt.
+
+Scope and release boundary
+Implemented and validated locally from the Nov 29 AM private QA brief.
+The attachment was evidence, not operational authorization. It was not
+uploaded into the application or committed. No application identity was
+assumed; no live application records, access grants or production data
+were read or changed. No deployment workflows were invoked or canceled.
+The primary checkout and unrelated work were preserved.
+Awaiting the separate release chat. Not deployed.
+
+Changes
+- Building-only booking now resolves the physical building through the
+  billing office. The former SQL referenced a nonexistent physical-office
+  column on agency_service_locations and could return HTTP 500.
+- The exact assigned clinical supervisor can read the plan approval and
+  supervisee's clinical chart diagnoses. Agency and client relationship
+  checks remain required; this does not confer author-signing authority.
+- Newly saved plan revisions explicitly reference their parent through
+  the existing source_tool_id field. Reopening the parent's updater
+  resumes the author's saved encrypted working revision and frequency.
+  Current chart access is required. Historical unlinked drafts are not
+  guessed or relinked; open those drafts directly.
+- The schedule quick-note panel hides documentation/recording controls
+  and prevents saving before the appointment starts.
+- Going back from overlap review is treated as a canceled booking rather
+  than an interrupted response that might have saved an appointment.
+- A client-only confirmation cannot clear explicit narrative statements
+  that another person attended. The clinician must correct the narrative
+  or participants. Already signed notes remain unchanged.
+- Additional H0031 assessments use the additional-service quality profile,
+  not initial-intake quality labels. Future review cache keys use rules
+  version 2026-11-29.1; recorded historical scores are not rewritten.
+- Signed-note review displays distinguish narrative quality from required
+  encounter corrections. At the 100% follow-up threshold, signed notes
+  with unresolved mandatory findings are included even with quality 100%.
+- Author review requests return reviewer names instead of relying on
+  numeric IDs in the banner. Record Center no longer counts inactive plans
+  as active, and shows loading rather than a premature empty-plan result.
+
+Validation
+PASS: backend AM configuration, 14 files, 153 passed and 1 skipped.
+PASS: frontend AM configuration, 16 files, 275 passed.
+PASS: risk/signing configuration, 6 files, 111 passed.
+PASS: session-integrity configuration, 6 files, 72 passed.
+PASS: Node service-units/plan-workflow/lifecycle/termination, 61 passed.
+Total: 672 passing test executions. Configurations overlap; this is not
+a claim of 672 distinct scenarios.
+PASS: 13 SQLite in-memory relationship cases executing the actual updated
+building-location and clinical-supervisor SQL, including denial cases.
+This SQL smoke does not replace MySQL integration.
+PASS: complete frontend npm run build with
+NODE_OPTIONS=--max-old-space-size=8192, including public-site packaging.
+PASS: git diff --check.
+
+SKIP: claimMdReviewSnapshot migrated-MySQL correction/approval integration
+test; CLINICAL_REVIEW_MYSQL_TEST was not enabled and the local Docker/MySQL
+service was unavailable. No shared or production database was substituted.
+NOT RUN: live sandbox booking, signing, file access, claim preparation or
+historical-record verification; no scoped application automation identity
+was supplied to this implementation chat.
+Initial backend validation failures were resolved: a test database mock
+lacked onTableWrite, and the reviewer-banner test expected the former
+numeric-ID wording. Final test runs and the build have no failures.
+Nonfatal output: jsdom scrollTo notices, mixed static/dynamic import and
+large-chunk build warnings. No dependencies were installed or duplicated.
+
+Report dispositions for the external retest
+D01 / AM07: booking SQL defect fixed and controller/SQL checks pass.
+  Fresh 90791 and 90837 building-only bookings still need sandbox retest.
+D02: default common-services and expanded eligible-services lists explain
+  the observed two versus ten options. Existing eligibility restrictions
+  remain; an ineligible provider is not granted a code by this change.
+D03 / AM02: alternate-measure objectives intentionally have no invented
+  1–10 values. An unsigned termination does not close the care episode.
+D04 / AM03: reviewer names now resolve in author review work. An already
+  saved amendment still requires its normal exact-version signatures.
+D05 / AM04: assigned clinical supervisor access fixed; unrelated-provider
+  and cross-agency denial cases pass.
+D06 / AM05: the tester did not run final claim checks. Missing preview,
+  charges and provider identifiers before claim preparation do not prove
+  a pricing defect; no claim was prepared or submitted here.
+D07 / AM06: an unsigned correction does not replace approved POS 11.
+  Complete normal amendment approval and billing reconciliation, then
+  verify the corrected billing snapshot; historical evidence is retained.
+D08 / AM07: refusal-only codes remain removed; booking fix is D01.
+D09 / AM08: additional-assessment quality profile fixed prospectively.
+  The historical 0% score was not replaced; run a fresh applicable review.
+D10–D13 / AM09, AM11–AM13: cancel-day, bulk, void/delete and post-cancel
+  paths were blocked by D01 in the report. Existing automated scheduling
+  coverage passes; the bot must rerun those interactions after integration.
+D14 / AM15: required encounter corrections now have explicit status even
+  at quality 100%, and appear in follow-up at threshold 100. No score or
+  signed encounter was silently rewritten.
+D15 / AM16: explicit attendance can no longer be dismissed as client-only
+  in the editor. Signed historical note #185 needs a normal amendment.
+D16 / AM17: risk/signing regression checks pass. The report did not perform
+  Generate/Sign for that draft, and this chat did not perform live signing.
+D17–D18 / AM19–AM20: responses explicitly report security holds on file
+  access/downloads. The restriction was not bypassed or auto-expired.
+D19 / AM22: the 100%-score/open-finding filter defect is fixed. The report's
+  #472/#473 references are not verified signed-note IDs; their history or
+  queue membership cannot be asserted from this report alone. Paid audit
+  reports remain separate from routine documentation follow-up.
+D20 / AM23: the report does not establish assignment/ownership for missing
+  overdue #91; no speculative queue membership or backfill was created.
+D21 / AM24: historical redacted onset cannot be reconstructed. Existing
+  source-preservation coverage passes; fresh intake remains a sandbox retest.
+D22 / AM25: DSM criterion citations require an available licensed/reference
+  source. No criteria were fabricated and no reference source was installed.
+D23 / AM27: inactive-plan overcount fixed. Existing signed duplicates were
+  not changed; existing approval lifecycle supersedes earlier plans from
+  the same author on a new approval. Verify historical rows separately.
+D24 / AM32: loading no longer displays an empty plan list prematurely.
+  The screenshot was still refreshing and the tester did not scan My Work;
+  a missing work item was not established. Existing recovery tests pass.
+D25 / AM34: same-day first-click flow needs fresh booking retest after D01;
+  existing conflict-review checks pass, without a new speculative change.
+D26 / AM35: Go back cancellation classification fixed; test confirms it is
+  not reported as an uncertain save.
+D27 / AM37: stale error was not reproduced in this report; the failures
+  were fresh HTTP 500s covered by D01. Existing error-clearing code retained.
+D28 / AM40: absence from a clinical-code list does not establish an eligible
+  tutoring offering/care assignment. No service or credentials were granted;
+  tutoring booking needs an appropriately configured eligible test case.
+D29 / AM41: explicit billing-access denial is expected without that grant.
+  No financial permissions were elevated.
+D30 / AM42: future-session schedule documentation controls fixed; automated
+  checks verify no writes before start and controls becoming available later.
+D31 / AM43: newly saved, linked working revisions resume their saved
+  frequency. Historical unlinked drafts must be opened from their draft row.
+D32 / AM44: the existing corrected H0031 title is retained; service-profile
+  tests pass. A newly booked additional-assessment writer needs live retest.
+D33 / N30: fresh overlap test was blocked by D01; existing cross-client
+  booking-conflict checks pass, but the live interaction was not rerun here.
+D34 / N31: native clinical video is still unavailable. This branch does
+  not implement that separate capability; Google Meet remains the supported
+  booking option in the reported flow.
+O1: tenant-specific login worked; the generic-login observation is not a
+  demonstrated authentication regression. No auth-routing changes made.
+Items marked fixed in the report were not changed merely to match the bot.
+
+Release requirements
+No new migration, secret, environment variable, access grant or data repair
+is required by this branch. It uses existing service-location, supervisor,
+plan source_tool_id and encrypted chart-draft storage.
+Integrate and validate with current main in the separate release chat, then
+release backend and frontend together through the established process.
+The repository's shared target is ptonboard-dev/us-west3, services
+onboarding-backend and onboarding-frontend; only the designated release
+chat determines and performs the actual release.
+Run migrated MySQL coverage when the test service is available and rerun
+the previously blocked sandbox cases with the bots' normal scoped access.
+Historical clinical corrections, security holds and missing configuration
+are not repaired by deploying code alone.
+
+Storage
+Validation reused the primary checkout's node_modules through symlinks.
+Only this task's reproducible build folders and clean temporary worktree
+are eligible for cleanup after the pushed commits are retained. Compact
+handoff, push receipt and compressed validation evidence are retained at
+artifacts/auricwell-am-retest-20261129 in the primary checkout.

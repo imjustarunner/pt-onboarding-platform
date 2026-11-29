@@ -95,6 +95,7 @@
 
     <section v-if="note.submissionReview" class="ccn-block" aria-label="Recorded Narriva review">
       <h4 class="ccn-block-title">Narriva review at submission</h4>
+      <p v-if="note.submissionReview.encounterCorrectionsRequired" role="status"><strong>Encounter corrections required.</strong> The narrative quality percentage does not clear the encounter findings below or authorize billing.</p>
       <p v-if="note.submissionReview.score != null"><strong>{{ note.submissionReview.score }}%</strong> documentation quality</p>
       <p v-else>{{ note.submissionReview.status === 'running' ? 'The submission review is still running.' : 'No score is available for this signed version.' }}</p>
       <ul v-if="note.submissionReview.findings?.length">

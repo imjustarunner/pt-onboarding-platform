@@ -39,11 +39,11 @@ describe('supervisor action tenant and author access',()=>{
   });
   it('routes billing-origin proposals requiring original-author signature into author review work even without legacy requests',async()=>{
     m.clinical.mockResolvedValue([[]]);m.agencies.mockResolvedValue([{id:2},{id:6,is_active:0}]);
-    m.main.mockImplementation(async sql=>sql.includes('FROM agencies')?[[{feature_flags:{}}]]:[[{id:3,agency_id:2,initials:'SYNTHETIC'}]]);
+    m.main.mockImplementation(async sql=>sql.includes('FROM agencies')?[[{feature_flags:{}}]]:sql.includes('FROM users')?[[{id:12,first_name:'Synthetic',last_name:'Reviewer'}]]:[[{id:3,agency_id:2,initials:'SYNTHETIC'}]]);
     m.revisionWork.mockResolvedValue([{clinicalNoteId:4,agencyId:2,clientId:3,title:'Clinical amendment',revisionId:31,revisionNumber:2,proposedByUserId:12,reason:'Correct the recorded duration',contentHash:'version-hash',nextAction:'author_sign',dateOfService:'2026-11-03',serviceCode:'90834'}]);
     const res=response(),next=vi.fn();await listMyNoteReviewWork({user:{id:5,role:'provider'},query:{}},res,next);
     expect(next).not.toHaveBeenCalled();expect(m.revisionWork).toHaveBeenCalledWith({agencyIds:[2],actorUserId:5});
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({items:[expect.objectContaining({clinicalNoteId:4,revisionId:31,revisionAction:'author_sign',source:'clinical_revision_proposal',action:'changes_needed',message:expect.stringContaining('user #12')})]}));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({items:[expect.objectContaining({clinicalNoteId:4,revisionId:31,revisionAction:'author_sign',source:'clinical_revision_proposal',action:'changes_needed',createdByName:'Synthetic Reviewer',message:expect.stringContaining('clinical version 2')})]}));
   });
 });
 

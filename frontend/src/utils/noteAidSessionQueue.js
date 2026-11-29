@@ -170,6 +170,17 @@ export function participantsLikelyIncludeOthers(text) {
   return patterns.some((re) => re.test(t));
 }
 
+export function participantsExplicitlyIncludeOthers(text) {
+  return String(text || '').toLowerCase().split(/[.!?\n]+/).some(sentence => {
+    if (/\b(?:previous|prior|earlier|last)\s+(?:visit|session|appointment)\b/.test(sentence)) return false;
+    if (/\b(?:not|never)\s+(?:present|attending|accompanied)|\bwithout\b|\bdid\s+not\s+(?:attend|participate|join)/.test(sentence)) return false;
+    const relative='(?:parent|mother|father|guardian|caregiver|partner|spouse|family member)';
+    return new RegExp(`\\baccompanied\\s+by\\b.{0,60}\\b${relative}\\b`).test(sentence)
+      || new RegExp(`\\b${relative}\\s+(?:(?:was|were)\\s+(?:also\\s+)?present|attended|participated|joined)\\b`).test(sentence)
+      || new RegExp(`\\bmet\\s+with\\s+client\\s+and\\b.{0,40}\\b${relative}\\b`).test(sentence);
+  });
+}
+
 export function defaultMentalStatusExam() {
   // Empty until the clinician selects options (or All Normal / All Not Assessed).
   const domains = {};
