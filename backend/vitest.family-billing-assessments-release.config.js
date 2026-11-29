@@ -1,0 +1,2 @@
+import base from './vitest.scheduling.config.js';
+export default { ...base, test: { ...base.test, fileParallelism: false, maxWorkers: 1, testTimeout: 30000, hookTimeout: 30000, include: [...base.test.include, 'src/services/__tests__/clientBillingAccount.test.js', 'src/services/__tests__/clientBillingNoticeRecipient.test.js', 'src/services/__tests__/familyBillingAssessmentsRelease.mysql.test.js', 'src/services/__tests__/guardianCancellationPolicyPath.test.js'] } };

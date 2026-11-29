@@ -3,7 +3,8 @@ import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
 import mysql from 'mysql2/promise';
 import {readFile} from 'node:fs/promises';
 import {splitSqlStatements,stripSqlLineComments} from '../../../../database/migrationSqlUtils.js';
-vi.mock('../../config/database.js',()=>({default:{}}));
+const database=vi.hoisted(()=>({}));
+vi.mock('../../config/database.js',()=>({default:database}));
 import Appointment from '../../models/Appointment.model.js';
 import {guardianAppointmentJoin} from '../guardianVirtualJoin.js';
 describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('external appointment migration and persistence',()=>{
@@ -13,6 +14,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('external appointment m
   const settings={host:'127.0.0.1',port:Number(process.env.SCHEDULING_TEST_MYSQL_PORT),user:'root',password:'',timezone:'+00:00'};
   admin=await mysql.createConnection(settings);await admin.query(`CREATE DATABASE ${name}`);created=true;
   db=await mysql.createConnection({...settings,database:name});
+  database.execute=db.execute.bind(db);
   for(const sql of ['CREATE TABLE agencies(id INT PRIMARY KEY)','CREATE TABLE users(id INT PRIMARY KEY)','CREATE TABLE tenant_services(id INT UNSIGNED PRIMARY KEY)'])await db.query(sql);
   for(const [file,pattern] of [
    ['979_unified_appointments.sql',/^CREATE TABLE IF NOT EXISTS appointments /],

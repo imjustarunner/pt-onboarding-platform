@@ -9,7 +9,9 @@ vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: s 
 import { createMeetingReservationService } from '../meetingReservations.service.js';
 
 const socketPath = process.env.MEETING_RESERVATIONS_TEST_SOCKET;
-describe.skipIf(!socketPath)('meeting reservations with real SQL transactions and locks', () => {
+const port = Number(process.env.MEETING_RESERVATIONS_TEST_PORT);
+const connection = socketPath ? { socketPath, user: 'root' } : { host: '127.0.0.1', port, user: 'root', password: '' };
+describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transactions and locks', () => {
   let db, service;
   const host = { id: 7, role: 'provider' }, employee = { id: 8, role: 'staff' };
   const draft = () => ({ agencyId: 2, title: 'Synthetic evaluation', type: 'evaluation', timeZone: 'America/Denver',
@@ -23,11 +25,11 @@ describe.skipIf(!socketPath)('meeting reservations with real SQL transactions an
     return service.publish(saved.id, { revision: saved.revision, reviewed: true, commitment: true }, host);
   };
   beforeAll(async () => {
-    if (!/^\/private\/tmp\/pt-release-mysql-[^/]+\/mysql\.sock$/.test(socketPath)) throw new Error('Disposable socket required.');
-    const setup = await mysql.createConnection({ socketPath, user: 'root' });
+    if (socketPath ? !/^\/private\/tmp\/pt-release-mysql-[^/]+\/mysql\.sock$/.test(socketPath) : process.env.CI !== 'true' || port !== 33326) throw new Error('Disposable socket required.');
+    const setup = await mysql.createConnection(connection);
     await setup.query('CREATE DATABASE meeting_reservations_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
     await setup.end();
-    db = mysql.createPool({ socketPath, user: 'root', database: 'meeting_reservations_test', timezone: 'Z', connectionLimit: 8 });
+    db = mysql.createPool({ ...connection, database: 'meeting_reservations_test', timezone: 'Z', connectionLimit: 8 });
     const migration = await fs.readFile(new URL('../../../../database/migrations/1693_meeting_reservation_offers.sql', import.meta.url), 'utf8');
     for (const sql of migration.split(';').map(s => s.trim()).filter(Boolean)) await db.query(sql);
     await db.query(`CREATE TABLE users (id INT PRIMARY KEY, preferred_name VARCHAR(100), first_name VARCHAR(100), last_name VARCHAR(100),

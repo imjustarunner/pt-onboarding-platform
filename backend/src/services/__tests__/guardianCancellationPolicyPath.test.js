@@ -1,3 +1,4 @@
+vi.mock('../../models/Agency.model.js',()=>({default:{findById:async()=>({id:2,slug:'synthetic-clinic'})}}));
 vi.mock('../clientSchedulingGuard.service.js', () => ({ withClientSchedulingLock: async (ids, work) => work() }));
 import {beforeEach,expect,it,vi} from 'vitest';
 const m=vi.hoisted(()=>({find:vi.fn(),update:vi.fn(),guardian:vi.fn(),provider:vi.fn(),evaluate:vi.fn(),release:vi.fn(),reminders:vi.fn(),entitlement:vi.fn(),usage:vi.fn(),expiration:vi.fn()}));
