@@ -50,5 +50,5 @@ it('does not apply a fee that changed after the family reviewed it', async()=>{
 it('uses the client’s confirmed time and one summary without per-date notices or loss of the standing room reservation',async()=>{
  const at='2026-12-31 15:59:59.999';await cancelAppointment(1,{actorUserId:9,actorRole:'client',clientId:8,reason:'Changing provider',expectedFeeCents:2500,expectedPolicyId:4,expectedPackageAction:'release',cancellationAt:at,deferNotification:true});
  expect(m.provider).not.toHaveBeenCalled();expect(m.evaluate).toHaveBeenCalledWith(expect.objectContaining({now:new Date('2026-12-31T15:59:59.999Z'),actorRole:'client'}));
- expect(notifyAppointmentCancellation).not.toHaveBeenCalled();expect(m.release).toHaveBeenCalledWith(expect.any(Object),9,{preserveProviderReservation:true});
+ expect(notifyAppointmentCancellation).not.toHaveBeenCalled();expect(m.release).toHaveBeenCalledWith(expect.any(Object),9,{officeDisposition:'keep'});
 });

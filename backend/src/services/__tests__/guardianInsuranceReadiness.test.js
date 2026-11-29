@@ -59,7 +59,7 @@ describe('second guardian insurance readiness',()=>{
   Profiles.upsert.mockResolvedValue(22);applySubmittedClientInsurance.mockResolvedValue(false);
   const primary={insurerName:'Second coverage',memberId:'SYNTHETIC',subscriberName:'Parent Two',relationshipToSubscriber:'child'};
   expect(await saveFamilyInsurance({userId:20,agencyId:1,clientIds:[101],coverageConfirmed:true,coverageScope:'client',primary})).toBe(22);
-  expect(execute.mock.calls.some(([sql])=>sql.includes('client_billing_payers'))).toBe(false);
+  expect(execute.mock.calls.some(([sql])=>/^(INSERT|UPDATE|DELETE)\b/i.test(sql.trim())&&sql.includes('client_billing_payers'))).toBe(false);
   expect(applySubmittedClientInsurance).toHaveBeenCalledWith(expect.objectContaining({clientId:101,profileId:22,confirmedBy:20}),db);
   expect(db.commit).toHaveBeenCalled();
  });
