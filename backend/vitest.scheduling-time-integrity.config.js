@@ -12,6 +12,7 @@ export default {
     'src/services/__tests__/supervisionReschedule.test.js',
     'src/services/__tests__/meetingScheduleTimezone.test.js',
     'src/services/__tests__/meetingCalendarEmail.test.js',
+    'src/services/__tests__/appointmentCalendarRecovery.test.js',
     'src/services/__tests__/scheduling.calendarSync.test.js'
   ],restoreMocks:true}
 };

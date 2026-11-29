@@ -1,3 +1,5 @@
+import { utcMysqlToIso } from '../utils/zonedWallTime.util.js';
+
 const reasonLabel = reason => ({
   rsvp_declined:'The client declined this session.', canceled_appt:'This session is canceled or no longer scheduled.',
   recipient_opted_out:'The recipient opted out of this channel.', no_consent:'Recorded text consent is missing or was withdrawn.',
@@ -29,4 +31,27 @@ export function sessionCommunicationTimeline(reminders = [], communications = []
     .filter(row => !(row.kind === 'additional_reminder' && row.metadata?.deliveryStatus === 'queued' && reminders.length))
     .map(row => ({ ...row, id: `communication-${row.id}`, category: row.direction === 'inbound' ? 'replies' : 'notifications' }));
   return [...deliveries, ...activity];
+}
+
+export function appointmentNotificationItems(reminders, communications) {
+  const timeline = sessionCommunicationTimeline(reminders, communications);
+  return timeline.filter(row =>
+    row.category === 'notifications'
+    && row.metadata?.deliveryStatus
+    && (row.direction === 'outbound' || ['suppressed', 'skipped', 'failed', 'held'].includes(row.metadata.deliveryStatus))
+  ).map(row => ({
+    id: row.id,
+    channel: row.channel,
+    label: {
+      created: 'Booking confirmation', rescheduled: 'Reschedule notice', updated: 'Appointment update',
+      canceled: 'Cancellation notice', late_canceled: 'Late cancellation notice', no_show: 'Missed appointment notice'
+    }[row.metadata.eventType] || row.kind,
+    status: row.metadata.deliveryStatus,
+    sentAt: utcMysqlToIso(row.metadata.sentAt),
+    scheduledFor: utcMysqlToIso(row.metadata.scheduledFor),
+    at: utcMysqlToIso(row.createdAt),
+    recipientName: row.metadata.recipient || '',
+    bodyPreview: row.bodyPreview || '',
+    reason: row.metadata.reason || ''
+  }));
 }

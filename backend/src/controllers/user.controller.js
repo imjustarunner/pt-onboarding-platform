@@ -22,6 +22,7 @@ import { supervisionParticipantDetails } from '../utils/supervisionParticipantDe
 import { cancelMeetingOccurrences } from '../services/recurringScheduleCancellation.service.js';
 import { isStaffCommunicationRole } from '../utils/staffCommunicationChoices.js';
 import { getStaffCommunicationAgencies, getStaffCommunicationChoices } from '../services/staffCommunicationChoices.service.js';
+import { appointmentRecurrence } from '../services/appointmentRecurrence.service.js';
 import { officeBookingAgencyId } from '../utils/officeBookingAgency.js';
 import { huddleSubtype, HUDDLE_SUBTYPES } from '../services/huddlePolicy.js';
 import { providerScheduleCalendarTiming } from '../utils/providerScheduleCalendar.js';
@@ -4357,8 +4358,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
            e.id,
            e.office_location_id,
            e.session_context_json,
-           JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.reservedSessionBookingFrequency')) AS reserved_session_frequency,
-           JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.reservedSessionBookingKey')) AS reserved_session_key,
+           session_plan.booked_frequency AS booking_plan_frequency,
+           session_plan.session_context_json AS booking_plan_context,
            e.google_provider_event_id,
            osa.booking_agency_id,
            e.standing_assignment_id,
@@ -4428,6 +4429,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
          LEFT JOIN office_booking_plans bp
            ON bp.standing_assignment_id = e.standing_assignment_id
           AND bp.is_active = TRUE
+         LEFT JOIN office_booking_plans session_plan ON session_plan.id=e.booking_plan_id
+           AND session_plan.standing_assignment_id=e.standing_assignment_id
          ${teamCalendar ? '' : 'JOIN office_location_agencies ola ON ola.office_location_id = ol.id AND ola.agency_id = ?'}
          WHERE (e.assigned_provider_id = ? OR e.booked_provider_id = ?)
            AND (e.status IS NULL OR UPPER(e.status) NOT IN ('CANCELLED','CANCELED')
@@ -4454,9 +4457,9 @@ export const getUserScheduleSummary = async (req, res, next) => {
           && Number(r.booked_provider_id) !== providerId;
         return {
         borrowedAway,
-        recurrenceSeriesId: !borrowedAway && r.reserved_session_frequency && r.reserved_session_frequency !== 'ONCE'
-          && r.reserved_session_key ? `office-session:${r.reserved_session_key.slice(0,32)}` : null,
-        recurrenceFrequency: !borrowedAway ? r.reserved_session_frequency || null : null,
+        ...(!borrowedAway && r.client_id
+          ? appointmentRecurrence({ ...r, agency_id: officeBookingAgencyId(r) })
+          : { recurrenceSeriesId: null, recurrenceFrequency: null }),
         roomOccupancy: borrowedAway ? 'borrowed' : Number(r.office_gap_blocked) ? 'occupied' : officeOccupancy(r),
         displayStatus: Number(r.office_gap_blocked) === 1 ? 'BLOCKED' : toDisplayStatus({ status: r.status, slotState: normalizedSlotState }),
         id: r.id,

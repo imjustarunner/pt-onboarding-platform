@@ -1,3 +1,6 @@
+import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { listReminders, listCommunications } from '../services/appointmentReminder.service.js';
+import { appointmentNotificationItems } from '../services/sessionCommunicationTimeline.js';
 import staffTools from '../services/appointmentStaffTools.service.js';
 import manualReminders from '../services/manualSessionReminder.service.js';
 import User from '../models/User.model.js';
@@ -135,11 +138,7 @@ export const putClientSessionNotificationPrefs = async (req, res, next) => {
 export const getAppointmentNotificationPlan = async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const appt = await Appointment.findById(id);
-    if (!appt) return res.status(404).json({ error: { message: 'Appointment not found' } });
-    if (!(await assertAgencyAccess(req, appt.agencyId))) {
-      return res.status(403).json({ error: { message: 'Access denied' } });
-    }
+    const appt = await staffTools.authorize(req.user, id);
     const plan = await buildDeliveryPlan(id);
     const reminderState = await manualReminders.state(appt);
     let canEdit = true;
@@ -148,7 +147,14 @@ export const getAppointmentNotificationPlan = async (req, res, next) => {
     const manualPlan = await buildDeliveryPlan(id, { manual: true });
     const manualReminderChannels = [...new Set((manualPlan.deliveries || []).filter(item => item.recipientRole !== 'provider').map(item => item.channel))];
     reminderState.canSendAdditionalReminder = reminderState.canSendAdditionalReminder && manualReminderChannels.length > 0;
-    res.json({ ok: true, plan: { ...plan, ...reminderState, manualReminderChannels } });
+    const canRefreshSchedule = canEdit && ['scheduled', 'confirmed', 'client_confirmed'].includes(appt.status)
+      && +parseUtcDate(appt.startAt) > Date.now() && appt.productOrigin !== 'auricwell_ehr';
+    const history = req.query?.includeHistory === 'true'
+      ? appointmentNotificationItems(...await Promise.all([listReminders(id), listCommunications(id)]))
+      : undefined;
+    res.set('Cache-Control', 'private, no-store').json({
+      ok: true, plan: { ...plan, ...reminderState, manualReminderChannels, canRefreshSchedule, history }
+    });
   } catch (e) {
     next(e);
   }

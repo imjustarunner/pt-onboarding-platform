@@ -1872,6 +1872,10 @@
               </button>
             </div>
             <a v-if="editorGoogleCalendarUrl" :href="editorGoogleCalendarUrl" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">View Google Calendar copy</a>
+            <button v-if="editorCanRecoverGoogleCopy && editorWorkspaceTab === 'info'" type="button" class="btn btn-secondary btn-sm" :disabled="editorCalendarRecovery.busy" @click="recoverEditorGoogleCalendarCopy">
+              {{ editorCalendarRecovery.busy ? 'Checking Google Calendar…' : editorGoogleCalendarUrl ? 'Check Google Calendar copy' : 'Recover Google Calendar copy' }}
+            </button>
+            <p v-if="editorWorkspaceTab === 'info' && editorCalendarRecovery.message" :role="editorCalendarRecovery.error ? 'alert' : 'status'">{{ editorCalendarRecovery.message }}</p>
           </div>
 
           <div v-if="isSupervisionEditMode && selectedSupvSession?.recurrenceSeriesId" class="supervision-recurrence-badge" data-testid="supervision-recurrence-summary">
@@ -1914,6 +1918,16 @@
               <small>Record and transcribe with everyone’s consent</small>
             </button>
             <AppointmentScheduleCheck v-if="editorSavedSchedule?.id === Number(editorAppointmentId)" :appointment="editorSavedSchedule" :calendar-event="editorCalendarSchedule" :time-zone="bookingTimezoneIana" />
+            <form v-if="editorCanRecordCadence" class="appt-workspace-panel" @submit.prevent="recordEditorCadence">
+              <label for="editor-existing-session-cadence">Repeat frequency for the existing series</label>
+              <select id="editor-existing-session-cadence" v-model="editorCadence.frequency" :disabled="editorCadence.busy">
+                <option value="">Choose the agreed frequency</option>
+                <option v-for="option in RECURRENCE_OPTIONS.filter(item => item.value !== 'ONCE')" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <p>This records the frequency for appointments already booked in this series.</p>
+              <button type="submit" class="btn btn-secondary btn-sm" :disabled="!editorCadence.frequency || editorCadence.busy">Save frequency</button>
+            </form>
+            <p v-if="editorCadence.message" class="appt-workspace-panel" :role="editorCadence.error ? 'alert' : 'status'">{{ editorCadence.message }}</p>
             <AppointmentInfoPanel
               :when-label="editorInfoWhenLabel"
               :when-date-label="editorInfoWhenDateLabel"
@@ -2837,6 +2851,9 @@
               :format-when="formatEditorDisplayDateTime"
               :manual-channels="editorManualReminderChannels" :blocked-reason="editorReminderBlockedReason" @push-extra="pushEditorExtraReminder" @refresh="loadEditorReminders"
             >
+              <button v-if="editorCanRefreshReminderSchedule" type="button" class="btn btn-secondary btn-sm" :disabled="editorReminderBusy || editorRemindersLoading" @click="refreshEditorReminderSchedule">
+                Refresh upcoming reminders
+              </button>
               <button
                 v-if="Number(editorAppointmentId || 0) > 0"
                 type="button"
@@ -6204,6 +6221,7 @@ import { isSchoolCareBridgeOnly } from '../../utils/schoolCareBridgeTenant.js';
 import { mergeSavedAppointmentCalendar, savedAppointmentAcknowledged } from '../../utils/savedAppointmentCalendar.js';
 import AppointmentInfoPanel from './AppointmentInfoPanel.vue';
 import ProviderCopayAttendance from '../provider/ProviderCopayAttendance.vue';
+import { scheduleGuardianDestination } from '../../utils/guardianDirectory.js';
 import {sessionRecurrenceLabel} from '../../utils/sessionRecurrenceLabel';
 import TutoringSessionPrice from './TutoringSessionPrice.vue';
 import AppointmentNoShowStatus from './AppointmentNoShowStatus.vue';
@@ -15096,6 +15114,31 @@ const editorClinicalNoteId = ref(0);
 const editorClaimId = ref(0);
 const editorAppointmentId = ref(0);
 const editorSavedSchedule = ref(null);
+const editorCadence = ref({ frequency: '' });
+const editorCanRecordCadence = computed(() => {
+  const saved = editorSavedSchedule.value;
+  return editorIsClinical.value && !editorOutcomeReadOnly.value && saved?.id === Number(editorAppointmentId.value)
+    && !!saved.providerScheduleEventId && !!saved.recurrenceSeriesId && !saved.recurrenceFrequency;
+});
+async function recordEditorCadence() {
+  if (!editorCanRecordCadence.value || editorCadence.value.busy || !editorCadence.value.frequency) return;
+  const id = Number(editorAppointmentId.value);
+  const state = editorCadence.value;
+  state.busy = true;
+  state.message = '';
+  state.error = false;
+  try {
+    const { data } = await api.patch(`/appointments/${id}/recurrence-frequency`, { frequency: state.frequency }, { skipGlobalLoading: true });
+    if (editorCadence.value !== state) return;
+    editorSavedSchedule.value = { ...editorSavedSchedule.value, ...data };
+    state.message = 'Repeat frequency saved for the existing series.';
+    await load({ forceRefresh: true });
+  } catch (error) {
+    if (editorCadence.value !== state) return;
+    state.error = true;
+    state.message = error.response?.data?.error?.message || 'The repeat frequency could not be saved. Reopen the session and try again.';
+  } finally { state.busy = false; }
+}
 const editorCalendarSchedule = computed(() => {
   if (isScheduleEventEditMode.value) return editingScheduleStackItem.value;
   return (rawSummary.value?.officeEvents || []).find(row => Number(row.id) === Number(editorOfficeEventId.value)) || null;
@@ -15282,6 +15325,8 @@ const editorRemindersLoading = ref(false);
 const editorRemindersError = ref('');
 const editorReminderLastSent = ref('');
 const editorReminderPlan = ref([]);
+const editorCanRefreshReminderSchedule = ref(false);
+let editorReminderRequest = 0;
 const editorExtraReminderAvailableAt = ref('');
 const editorReminderNotice = ref('');
 const editorRecordReference = ref('');
@@ -16095,11 +16140,36 @@ const editorOfficeEventId = computed(() => Number(isScheduleEventEditMode.value
 const editorSessionServiceCode = computed(() => {
   return String(bookingServiceCode.value || scheduleEventEditForm.value?.serviceCode || '').trim();
 });
+const editorCalendarRecovery = ref({});
+const editorCanRecoverGoogleCopy = computed(() => {
+  const saved = editorSavedSchedule.value;
+  return googleCalendarEnabled.value && editorIsClinical.value && saved?.id === Number(editorAppointmentId.value)
+    && !!(saved.officeEventId || saved.providerScheduleEventId)
+    && ['scheduled', 'confirmed', 'client_confirmed'].includes(saved.status)
+    && +parseScheduleInstant(saved.endAt) > Date.now();
+});
+async function recoverEditorGoogleCalendarCopy() {
+  if (!editorCanRecoverGoogleCopy.value || editorCalendarRecovery.value.busy) return;
+  const id = Number(editorAppointmentId.value);
+  editorCalendarRecovery.value = { busy: true };
+  const state = editorCalendarRecovery.value;
+  try {
+    const { data } = await api.post(`/appointments/${id}/google-calendar-copy/recover`, {}, { skipGlobalLoading: true });
+    if (editorCalendarRecovery.value !== state) return;
+    editorCalendarRecovery.value = {
+      url: data.url, message: data.existing ? 'The linked copy is on Google Calendar.' : 'The Google Calendar copy was recovered.'
+    };
+  } catch (error) {
+    if (editorCalendarRecovery.value === state) editorCalendarRecovery.value = {
+      error: true, message: error.response?.data?.error?.message || 'Could not check the Google Calendar copy. Try again.'
+    };
+  }
+}
 const editorGoogleCalendarUrl = computed(() => {
   if (!googleCalendarEnabled.value) return '';
   const item = editingScheduleStackItem.value;
   const row = findScheduleEventByIdAndKind(item?.eventId, item?.eventKind);
-  const value = row?.googleCalendarUrl || row?.htmlLink || selectedSupvSession.value?.googleCalendarUrl || '';
+  const value = editorCalendarRecovery.value.url || row?.googleCalendarUrl || row?.htmlLink || selectedSupvSession.value?.googleCalendarUrl || '';
   try { const url = new URL(value); return url.protocol === 'https:' && ['calendar.google.com', 'www.google.com'].includes(url.hostname) ? url.href : ''; } catch { return ''; }
 });
 const editorInfoClientName = computed(() => {
@@ -16192,7 +16262,10 @@ function openScheduleClientProfile(clientId) {
 
 function openScheduleGuardianProfile(guardianId) {
   if (!Number(guardianId) || !canOpenScheduleClientProfile.value) return;
-  router.push(scheduleOrgTo('/guardian-contacts/' + Number(guardianId))).catch(() => {});
+  router.push(scheduleGuardianDestination({
+    id: guardianId, slug: scheduleOrgSlug.value, role: authStore.user?.role,
+    agencyId: Number(editorAgencyId.value || 0), clientId: editorInfoClientId.value
+  })).catch(() => {});
 }
 
 function inferModalityFromEvent(target = {}) {
@@ -17159,12 +17232,14 @@ async function loadEditorTenantServices() {
 }
 
 async function loadEditorReminders() {
+  const request = ++editorReminderRequest;
   const apptId = Number(editorAppointmentId.value || 0);
   const meetingEventId = Number(editorNotificationsScheduleEventId.value || 0);
   if (!apptId && !meetingEventId) {
     editorReminderPlan.value = [];
     editorReminderAttendees.value = [];
     editorCanPushExtraReminder.value = false;
+    editorCanRefreshReminderSchedule.value = false;
     editorReminderLastSent.value = '';
     return;
   }
@@ -17175,14 +17250,18 @@ async function loadEditorReminders() {
   editorShowReminders.value = true;
   try {
     if (apptId) {
-      const [planRes, appointmentRes] = await Promise.all([
-        api.get(`/appointments/${apptId}/notification-plan`),
+      const [planResult, appointmentResult] = await Promise.allSettled([
+        api.get(`/appointments/${apptId}/notification-plan`, editorWorkspaceTab.value === 'notifications' ? { params: { includeHistory: 'true' } } : undefined),
         api.get(`/appointments/${apptId}`)
       ]);
-      if (Number(editorAppointmentId.value || 0) !== apptId) return;
-      const appointment = appointmentRes?.data?.appointment;
+      if (request !== editorReminderRequest || Number(editorAppointmentId.value || 0) !== apptId) return;
+      const appointment = appointmentResult.value?.data?.appointment;
       if (appointment) {
-        editorSavedSchedule.value = {id:apptId,startAt:appointment.startAt,endAt:appointment.endAt,recurrenceSeriesId:appointment.recurrenceSeriesId,recurrenceFrequency:appointment.recurrenceFrequency};
+        editorSavedSchedule.value = {
+          id: apptId, startAt: appointment.startAt, endAt: appointment.endAt, status: appointment.status,
+          officeEventId: appointment.officeEventId, providerScheduleEventId: appointment.providerScheduleEventId,
+          recurrenceSeriesId: appointment.recurrenceSeriesId, recurrenceFrequency: appointment.recurrenceFrequency
+        };
         editorRecordReference.value=appointment.scheduleReference || '';
         editorHydratingAppointment.value=true;
         const firstHydration = editorAppointmentBaseline.value?.id !== apptId || !editorAppointmentBaseline.value?.hydrated;
@@ -17216,10 +17295,12 @@ async function loadEditorReminders() {
         if (appointment.businessType) editorPracticeCategory.value = practiceCategoryForBusinessType(appointment.businessType) || editorPracticeCategory.value;
         await nextTick();editorHydratingAppointment.value=false;
       }
-      const plan = planRes?.data?.plan || planRes?.data || {};
-      editorReminderPlan.value = Array.isArray(plan?.items)
-        ? plan.items
-        : (Array.isArray(plan?.reminders) ? plan.reminders : []);
+      if (request !== editorReminderRequest || Number(editorAppointmentId.value || 0) !== apptId) return;
+      if (planResult.status === 'rejected') throw planResult.reason;
+      const plan = planResult.value?.data?.plan || planResult.value?.data || {};
+      editorCanRefreshReminderSchedule.value = plan.canRefreshSchedule === true;
+      if (Array.isArray(plan.history)) editorReminderPlan.value = plan.history;
+      else if (!editorReminderPlan.value.length) editorReminderPlan.value = plan.items || plan.reminders || [];
       editorReminderAttendees.value = Array.isArray(plan?.attendees)
         ? plan.attendees
         : (Array.isArray(plan?.participants) ? plan.participants : []);
@@ -17245,6 +17326,7 @@ async function loadEditorReminders() {
     const planRes = await api.get(`/users/${hostId}/schedule-events/${meetingEventId}/notification-plan`, {
       params: agencyId ? { agencyId } : undefined
     });
+    if (request !== editorReminderRequest || Number(editorNotificationsScheduleEventId.value || 0) !== meetingEventId) return;
     const plan = planRes?.data?.plan || planRes?.data || {};
     editorReminderPlan.value = Array.isArray(plan?.items) ? plan.items : [];
     editorReminderAttendees.value = Array.isArray(plan?.attendees) ? plan.attendees : [];
@@ -17257,9 +17339,9 @@ async function loadEditorReminders() {
       : '';
     editorReminderLastSent.value = lastRaw ? formatEditorDisplayDateTime(lastRaw) : '';
   } catch (e) {
-    editorRemindersError.value = e?.response?.data?.error?.message || e?.message || 'Failed to load reminders';
+    if (request === editorReminderRequest) editorRemindersError.value = e?.response?.data?.error?.message || e?.message || 'Failed to load reminders';
   } finally {
-    editorRemindersLoading.value = false;
+    if (request === editorReminderRequest) editorRemindersLoading.value = false;
   }
 }
 
@@ -17298,6 +17380,25 @@ async function saveEditorReminderSettings() {
     await loadEditorReminders();editorReminderNotice.value='Reminder settings saved.';
   } catch(error) {if(Number(editorAppointmentId.value)===id)editorRemindersError.value=error.response?.data?.error?.message||'Reminder settings could not be saved.';}
   finally {editorReminderBusy.value=false;}
+}
+
+async function refreshEditorReminderSchedule() {
+  const id = Number(editorAppointmentId.value);
+  if (!id || !editorCanRefreshReminderSchedule.value || editorReminderBusy.value) return;
+  editorReminderBusy.value = true;
+  editorRemindersError.value = '';
+  editorReminderNotice.value = '';
+  try {
+    const { data } = await api.post(`/appointments/${id}/reminders/reschedule`, {}, { skipGlobalLoading: true });
+    if (Number(editorAppointmentId.value) !== id) return;
+    await loadEditorReminders();
+    if (Number(editorAppointmentId.value) !== id) return;
+    editorReminderNotice.value = data.reminders?.length
+      ? 'The remaining reminder times were refreshed using the saved notification settings.'
+      : 'There are no new reminder times available under the saved settings.';
+  } catch (error) {
+    if (Number(editorAppointmentId.value) === id) editorRemindersError.value = error.response?.data?.error?.message || 'Could not refresh reminders.';
+  } finally { editorReminderBusy.value = false; }
 }
 
 async function pushEditorExtraReminder(channels) {
@@ -17496,6 +17597,12 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
   // Never treat a schedule-event / supervision id as an appointment id.
   editorAppointmentId.value = Number(defaults.appointmentId || 0) || 0;
   editorSavedSchedule.value = null;
+  editorCadence.value = { frequency: '' };
+  editorCalendarRecovery.value = {};
+  editorReminderRequest++;
+  editorRemindersLoading.value = false;
+  editorCanRefreshReminderSchedule.value = false;
+  editorReminderPlan.value = [];
   editorReminderNotice.value = '';
   editorRecordReference.value = '';
   editorExtraReminderAvailableAt.value = '';

@@ -18,6 +18,8 @@ import {
   scheduleRemindersForAppointment
 } from '../services/appointmentReminder.service.js';
 import Appointment from '../models/Appointment.model.js';
+import { assertAppointmentChangeAccess } from './appointment.controller.js';
+import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import appointmentStaffTools from '../services/appointmentStaffTools.service.js';
 import { canceledSessionLinks, canceledSessionSummary } from '../services/canceledSessionSummary.service.js';
 import { sessionCommunicationTimeline } from '../services/sessionCommunicationTimeline.js';
@@ -183,13 +185,14 @@ export const getAppointmentTimeline = async (req, res, next) => {
 export const rescheduleAppointmentReminders = async (req, res, next) => {
   try {
     const appointmentId = parseInt(req.params.id, 10);
-    const appt = await Appointment.findById(appointmentId);
-    if (!appt) return res.status(404).json({ error: { message: 'Appointment not found' } });
-    if (!(await assertAgencyAccess(req, appt.agencyId))) {
-      return res.status(403).json({ error: { message: 'Access denied' } });
+    const appt = await appointmentStaffTools.authorizeEdit(req.user, appointmentId);
+    await assertAppointmentChangeAccess(req, appt);
+    if (appt.productOrigin === 'auricwell_ehr' || !['scheduled', 'confirmed', 'client_confirmed'].includes(appt.status)
+        || !(+parseUtcDate(appt.startAt) > Date.now())) {
+      return res.status(409).json({ error: { message: 'A reminder schedule can be refreshed for an upcoming appointment.' } });
     }
     const reminders = await scheduleRemindersForAppointment(appointmentId, { replace: true });
-    res.json({ ok: true, reminders });
+    res.set('Cache-Control', 'private, no-store').json({ ok: true, reminders });
   } catch (e) {
     next(e);
   }

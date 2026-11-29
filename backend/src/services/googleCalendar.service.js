@@ -1,6 +1,6 @@
 import { googleScheduleAllowedForEmail, GOOGLE_SCHEDULE_DISABLED } from './scheduleCalendarPolicy.service.js';
 import { google } from '../utils/googleApis.js';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import {googleMeetingConference} from '../utils/googleMeetingConference.js';
 import {
@@ -10,7 +10,7 @@ import {
   logGoogleUnauthorizedHint
 } from './googleWorkspaceAuth.service.js';
 import { ensureMeetAutoTranscriptionEnabled } from './googleMeetTranscript.service.js';
-import { utcToRfc3339Wall } from '../utils/officeEventDateTime.util.js';
+import { parseUtcDate, utcToRfc3339Wall } from '../utils/officeEventDateTime.util.js';
 import { officeCalendarSummary } from '../utils/officeCalendarSummary.js';
 import { privateClientCalendarFields } from './calendarClientPrivacy.js';
 
@@ -202,7 +202,7 @@ export class GoogleCalendarService {
       };
     } catch (e) {
       const code = Number(e?.code || e?.response?.status || 0);
-      if (code === 404) return { ok: false, reason: 'event_not_found', error: 'Event not found or deleted' };
+      if ([404, 410].includes(code)) return { ok: false, reason: 'event_not_found', error: 'Event not found or deleted' };
       logGoogleUnauthorizedHint(e, { context: 'GoogleCalendarService.getEvent' });
       return { ok: false, reason: 'google_api_error', error: String(e?.message || e) };
     }
@@ -704,6 +704,7 @@ export class GoogleCalendarService {
     subjectEmail,
     existingGoogleEventId = null,
     stableInsertId = null,
+    recoverMissing = false,
     summary,
     description = null,
     location = null,
@@ -765,11 +766,28 @@ export class GoogleCalendarService {
     }
     const privacyWriteOptions = privateClientEvent ? { supportsAttachments: true, conferenceDataVersion: 1 } : {};
 
-    const cal = this.buildCalendarClientForSubject(subject);
+    if (recoverMissing && !stableInsertId) return { ok: false, reason: 'missing_recovery_identity' };
     const calendarId = 'primary';
     let googleEventId = String(existingGoogleEventId || '').trim() || null;
 
     try {
+      if (recoverMissing && googleEventId) {
+        const linked = await this.getEvent({ subjectEmail: subject, eventId: googleEventId });
+        if (linked.ok && linked.event.status !== 'cancelled') {
+          if (+parseUtcDate(linked.event.startAt) !== +parseUtcDate(startAt)
+              || +parseUtcDate(linked.event.endAt) !== +parseUtcDate(endAt)) {
+            return { ok: false, reason: 'google_calendar_time_mismatch' };
+          }
+          return { ok: true, existing: true, googleEventId, calendarId: subject, htmlLink: linked.event.htmlLink };
+        }
+        if (!linked.ok && linked.reason !== 'event_not_found') return linked;
+        // A deleted Google ID can remain reserved. Derive a stable replacement
+        // from it so retrying after losing the response still finds the copy.
+        stableInsertId = `${stableInsertId}d${createHash('sha256').update(googleEventId).digest('hex').slice(0, 20)}`;
+        googleEventId = null;
+      }
+      const cal = this.buildCalendarClientForSubject(subject);
+      let htmlLink = null;
       if (googleEventId) {
         const upd = await cal.events.patch({
           calendarId,
@@ -779,6 +797,7 @@ export class GoogleCalendarService {
           ...privacyWriteOptions
         });
         googleEventId = upd.data?.id || googleEventId;
+        htmlLink = upd.data?.htmlLink || null;
       } else {
         try {
           const ins = await cal.events.insert({
@@ -788,15 +807,27 @@ export class GoogleCalendarService {
             ...privacyWriteOptions
           });
           googleEventId = ins.data?.id || null;
+          htmlLink = ins.data?.htmlLink || null;
         } catch (error) {
           // Worker may have persisted to Google before losing its DB connection.
           // A stable provider ID makes that retry an update, not a duplicate.
           if (!stableInsertId || Number(error?.code || error?.response?.status) !== 409) throw error;
-          await cal.events.patch({ calendarId, eventId: stableInsertId, requestBody, sendUpdates, ...privacyWriteOptions });
+          if (recoverMissing) {
+            const linked = await this.getEvent({ subjectEmail: subject, eventId: stableInsertId });
+            if (!linked.ok || linked.event.status === 'cancelled') throw error;
+            if (+parseUtcDate(linked.event.startAt) !== +parseUtcDate(startAt)
+                || +parseUtcDate(linked.event.endAt) !== +parseUtcDate(endAt)) {
+              return { ok: false, reason: 'google_calendar_time_mismatch' };
+            }
+            htmlLink = linked.event.htmlLink;
+          } else {
+            const upd = await cal.events.patch({ calendarId, eventId: stableInsertId, requestBody, sendUpdates, ...privacyWriteOptions });
+            htmlLink = upd.data?.htmlLink || null;
+          }
           googleEventId = stableInsertId;
         }
       }
-      return { ok: true, googleEventId, calendarId: subject, htmlLink: null };
+      return { ok: true, googleEventId, calendarId: subject, htmlLink };
     } catch (e) {
       logGoogleUnauthorizedHint(e, { context: 'GoogleCalendarService.upsertProviderPrimaryCalendarEvent' });
       return { ok: false, reason: 'google_api_error', error: String(e?.message || e) };
@@ -839,7 +870,7 @@ export class GoogleCalendarService {
     }
   }
 
-  static async upsertBookedOfficeEvent({ officeEventId, sendUpdates = 'all' }) {
+  static async upsertBookedOfficeEvent({ officeEventId, sendUpdates = 'all', recoverForAppointment = null }) {
     const eid = parseInt(officeEventId, 10);
     if (!eid) return { ok: false, reason: 'invalid_office_event_id' };
 
@@ -861,7 +892,8 @@ export class GoogleCalendarService {
        JOIN office_locations ol ON ol.id = e.office_location_id
        JOIN office_rooms r ON r.id = e.room_id
        LEFT JOIN users u ON u.id = CASE
-         WHEN UPPER(COALESCE(e.slot_state, '')) = 'ASSIGNED_BOOKED' THEN e.booked_provider_id
+         WHEN UPPER(COALESCE(e.slot_state, '')) = 'ASSIGNED_BOOKED'
+           OR (UPPER(e.status) = 'BOOKED' AND e.booked_provider_id IS NOT NULL) THEN e.booked_provider_id
          ELSE e.assigned_provider_id
        END
        WHERE e.id = ?
@@ -871,7 +903,8 @@ export class GoogleCalendarService {
     const row = rows?.[0] || null;
     if (!row) return { ok: false, reason: 'event_not_found' };
 
-    const slotState = String(row.slot_state || '').toUpperCase();
+    const slotState = String(row.status || '').toUpperCase() === 'BOOKED' && row.booked_provider_id
+      ? 'ASSIGNED_BOOKED' : String(row.slot_state || '').toUpperCase();
     if (!['ASSIGNED_BOOKED', 'ASSIGNED_AVAILABLE'].includes(slotState)) {
       return { ok: false, reason: 'not_syncable_slot_state' };
     }
@@ -880,8 +913,16 @@ export class GoogleCalendarService {
     }
 
     const providerEmail = String(row.provider_email || '').trim().toLowerCase();
+    if (recoverForAppointment && (
+      slotState !== 'ASSIGNED_BOOKED'
+      || Number(row.booked_provider_id) !== Number(recoverForAppointment.providerUserId)
+      || +parseUtcDate(row.start_at) !== +parseUtcDate(recoverForAppointment.startAt)
+      || +parseUtcDate(row.end_at) !== +parseUtcDate(recoverForAppointment.endAt)
+      || (row.google_provider_calendar_id && String(row.google_provider_calendar_id).trim().toLowerCase() !== providerEmail)
+    )) return { ok: false, reason: 'office_calendar_link_mismatch' };
     if (!(await googleScheduleAllowedForEmail(providerEmail))) return GOOGLE_SCHEDULE_DISABLED;
     if (!providerEmail) {
+      if (recoverForAppointment) return { ok: false, reason: 'missing_provider_email' };
       await pool.execute(
         `UPDATE office_events
          SET google_sync_status = 'FAILED',
@@ -895,6 +936,7 @@ export class GoogleCalendarService {
 
     const roomResourceEmail = String(row.room_google_resource_email || '').trim().toLowerCase();
     if (slotState === 'ASSIGNED_BOOKED' && !roomResourceEmail) {
+      if (recoverForAppointment) return { ok: false, reason: 'missing_room_resource_email' };
       await pool.execute(
         `UPDATE office_events
          SET google_sync_status = 'FAILED',
@@ -912,12 +954,13 @@ export class GoogleCalendarService {
       room_number: row.room_number,
       name: row.room_name
     });
-    const summary = officeCalendarSummary(row, buildingName, officeLabel);
+    const summary = officeCalendarSummary({ ...row, slot_state: slotState }, buildingName, officeLabel);
 
     const timeZone = String(row.building_timezone || '').trim() || 'America/New_York';
     const start = toRfc3339Local(row.start_at, timeZone);
     const end = toRfc3339Local(row.end_at, timeZone);
     if (!start || !end) {
+      if (recoverForAppointment) return { ok: false, reason: 'missing_start_end' };
       await pool.execute(
         `UPDATE office_events
          SET google_sync_status = 'FAILED',
@@ -932,7 +975,7 @@ export class GoogleCalendarService {
     const attendees = roomResourceEmail ? [roomResourceEmail] : [];
 
     try {
-      await pool.execute(
+      if (!recoverForAppointment) await pool.execute(
         `UPDATE office_events
          SET google_sync_status = 'PENDING',
              google_sync_error = NULL
@@ -946,6 +989,8 @@ export class GoogleCalendarService {
     const syncResult = await this.upsertProviderPrimaryCalendarEvent({
       subjectEmail: providerEmail,
       existingGoogleEventId: row.google_provider_event_id,
+      stableInsertId: `office${eid.toString(16)}`,
+      recoverMissing: !!recoverForAppointment,
       sendUpdates,
       summary,
       startAt: row.start_at,
@@ -961,6 +1006,7 @@ export class GoogleCalendarService {
     });
 
     if (!syncResult?.ok) {
+      if (recoverForAppointment) return syncResult;
       const msg = String(syncResult?.error || syncResult?.reason || 'google_api_error').slice(0, 4000);
       await pool.execute(
         `UPDATE office_events
@@ -975,7 +1021,8 @@ export class GoogleCalendarService {
 
     const googleEventId = syncResult.googleEventId || null;
     try {
-      await pool.execute(
+      if (recoverForAppointment && syncResult.existing) return syncResult;
+      const [saved] = await pool.execute(
         `UPDATE office_events
          SET google_provider_event_id = ?,
              google_provider_calendar_id = ?,
@@ -983,11 +1030,16 @@ export class GoogleCalendarService {
              google_sync_status = 'SYNCED',
              google_sync_error = NULL,
              google_synced_at = NOW()
-         WHERE id = ?`,
-        [googleEventId, providerEmail, roomResourceEmail || null, eid]
+         WHERE id = ?${recoverForAppointment ? ` AND booked_provider_id=? AND start_at=? AND end_at=?
+          AND COALESCE(status,'') NOT IN ('CANCELLED','CANCELED')
+          AND (google_provider_event_id <=> ? OR google_provider_event_id=?)` : ''}`,
+        [googleEventId, providerEmail, roomResourceEmail || null, eid,
+          ...(recoverForAppointment ? [row.booked_provider_id, row.start_at, row.end_at, row.google_provider_event_id, googleEventId] : [])]
       );
-      return { ok: true, googleEventId, providerEmail, roomResourceEmail: roomResourceEmail || null };
+      if (recoverForAppointment && !saved.affectedRows) return { ok: false, reason: 'office_calendar_link_mismatch' };
+      return { ...syncResult, providerEmail, roomResourceEmail: roomResourceEmail || null };
     } catch (e) {
+      if (recoverForAppointment) return { ok: false, reason: 'db_update_failed' };
       const msg = String(e?.message || e).slice(0, 4000);
       await pool.execute(
         `UPDATE office_events

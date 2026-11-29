@@ -611,3 +611,39 @@ it('marks room usage directly from the card and does not open the reservation ed
  expect(mocks.post).toHaveBeenCalledWith('/office-slots/8/events/91/occupancy',{usage:'vacant',date:'2026-11-24'},{skipGlobalLoading:true});
  expect(s.showRequestModal).toBe(false);
 });
+
+it('recovers the existing Google copy from Info and opens the scoped guardian account directly', async () => {
+  const event = {
+    id: 910, eventId: 910, kind: 'PERSONAL_EVENT', eventKind: 'PERSONAL_EVENT', label: 'Client session',
+    agencyId: 2, providerId: 7, appointmentId: 821, clientId: 2031, canEdit: true, isClientSession: true,
+    startAt: '2026-12-04T00:00:00Z', endAt: '2026-12-04T01:00:00Z'
+  };
+  const appointment = {
+    id: 821, agencyId: 2, providerUserId: 7, status: 'scheduled', businessType: 'mental_health',
+    modality: 'IN_PERSON', officeEventId: 45, startAt: event.startAt, endAt: event.endAt
+  };
+  const savedUrl = 'https://calendar.google.com/calendar/event?eid=example';
+  const base = mocks.get.getMockImplementation();
+  mocks.get.mockImplementation((path, ...args) => path === '/appointments/821'
+    ? Promise.resolve({ data: { appointment } })
+    : base(path, ...args));
+  mocks.post.mockResolvedValue({ data: { url: savedUrl, existing: false } });
+  wrapper = shallowMount(Grid, { props: { userId: 7, agencyId: 2 }, global: {
+    stubs: { Teleport: true, RouterLink: true, ClinicalWorkspaceFrame: { template: '<div><slot /></div>' } }
+  } });
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  state.rawSummary = { providerId: 7, googleCalendarEnabled: true, scheduleEvents: [event] };
+  await state.openAppointmentEditInScheduleModal({ item: event, dayName: 'Thursday', hour: 17 });
+  await flushPromises();
+  expect(mocks.post).not.toHaveBeenCalled();
+  await wrapper.findAll('button').find(button => button.text() === 'Recover Google Calendar copy').trigger('click');
+  await flushPromises();
+  expect(mocks.post).toHaveBeenCalledExactlyOnceWith('/appointments/821/google-calendar-copy/recover', {}, { skipGlobalLoading: true });
+  expect(wrapper.findAll('a').find(link => link.text() === 'View Google Calendar copy').attributes('href')).toBe(savedUrl);
+  wrapper.findComponent({ name: 'AppointmentInfoPanel' }).vm.$emit('open-guardian', 52);
+  expect(mocks.push).toHaveBeenCalledWith({
+    path: '/innerstrength/admin/users/52',
+    query: { agencyId: '2', tab: 'account', section: 'workspace-security' }
+  });
+});

@@ -30,10 +30,11 @@
               <div class="arp-item-body">
                 <div class="arp-item-title">{{ item.title }}</div>
                 <div v-if="item.subtitle" class="arp-item-sub">{{ item.subtitle }}</div>
+                <div v-if="item.reason" class="arp-item-sub">{{ item.reason }}</div>
                 <div class="arp-item-meta muted">{{ item.meta }}</div>
               </div>
               <div class="arp-item-right">
-                <span v-if="item.status" class="arp-status" :class="statusClass(item.status)">{{ item.status }}</span>
+                <span v-if="item.status" class="arp-status" :class="statusClass(item.status)">{{ item.statusLabel }}</span>
                 <span v-if="item.when" class="arp-when muted">{{ item.when }}</span>
               </div>
             </li>
@@ -43,7 +44,7 @@
               {{ meetingEmptyLabel }}
             </template>
             <template v-else>
-              {{ lastSentLabel ? `Last sent: ${lastSentLabel}` : 'No reminders scheduled yet.' }}
+              {{ planItems.length ? 'No notifications match this filter.' : 'No notification deliveries have been recorded for this appointment.' }}
             </template>
           </div>
 
@@ -168,6 +169,8 @@ const normalizedItems = computed(() => {
   const rows = Array.isArray(props.planItems) ? props.planItems : [];
   return rows.map((item, idx) => {
     const status = String(item.status || item.state || '').trim() || 'Scheduled';
+    const statusLabel = { sent: 'Sent to delivery provider', delivered: 'Delivery confirmed', skipped: 'Skipped',
+      pending: 'Queued', failed: 'Failed', suppressed: 'Sending skipped', canceled: 'Canceled', review: 'Delivery needs review' }[status.toLowerCase()] || status;
     const kind = String(item.label || item.kind || item.type || 'Reminder').trim();
     const channel = String(item.channel || item.channels?.[0] || 'email').toLowerCase();
     const whenRaw = item.sentAt || item.scheduledFor || item.fireAt || item.sendAt || item.at || '';
@@ -176,7 +179,9 @@ const normalizedItems = computed(() => {
       key: item.id || `${kind}-${idx}`,
       title: kind.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
       subtitle: item.bodyPreview || item.message || item.description || '',
+      reason: item.reason || '',
       status,
+      statusLabel,
       channel,
       when: formatWhenLocal(whenRaw),
       meta: [channel.replace(/_/g, ' '), recipient ? `To: ${recipient}` : '', formatWhenLocal(whenRaw)]
@@ -192,7 +197,7 @@ const visibleItems = computed(() => {
     return rows.filter((r) => /schedul|pending|queued/i.test(r.status));
   }
   if (filter.value === 'sent') {
-    return rows.filter((r) => /sent|delivered|read/i.test(r.status));
+    return rows.filter((r) => ['sent', 'delivered', 'read'].includes(r.status.toLowerCase()));
   }
   return rows;
 });
