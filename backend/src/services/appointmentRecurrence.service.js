@@ -41,7 +41,7 @@ export async function getAppointmentRecurrence(appointment) {
     FROM appointments a
     LEFT JOIN provider_schedule_events p ON p.id=a.provider_schedule_event_id AND p.agency_id=a.agency_id
       AND p.provider_id=a.provider_user_id
-    LEFT JOIN office_events e ON e.id=a.office_event_id AND e.booked_provider_id=a.provider_user_id
+    LEFT JOIN office_events e ON e.id=a.office_event_id AND COALESCE(e.booked_provider_id,e.assigned_provider_id)=a.provider_user_id
       AND EXISTS (SELECT 1 FROM appointment_participants ap WHERE ap.appointment_id=a.id AND ap.client_id=e.client_id)
     LEFT JOIN office_booking_plans plan ON plan.id=e.booking_plan_id AND plan.standing_assignment_id=e.standing_assignment_id
     WHERE a.id=? AND a.agency_id=?`, [appointment.id, appointment.agencyId]);
@@ -53,16 +53,21 @@ const badCadence = (message, status = 409) => Object.assign(new Error(message), 
 /** Record a confirmed cadence for already-booked occurrences of one client series. */
 export async function recordAppointmentCadence(appointment, frequency, actorUserId, db = pool) {
   if (!RECURRING_FREQUENCIES.includes(frequency)) throw badCadence('Select a valid repeat frequency.', 400);
-  if (!appointment.providerScheduleEventId) throw badCadence('This appointment has no linked client schedule series.');
+  if (!appointment.providerScheduleEventId && !appointment.officeEventId) throw badCadence('This appointment has no linked client schedule series.');
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
-    const [[anchor]] = await connection.execute(`SELECT p.id, p.client_id, p.recurrence_series_id
+    const [[anchor]] = appointment.providerScheduleEventId ? await connection.execute(`SELECT p.id, p.client_id, p.recurrence_series_id
       FROM provider_schedule_events p JOIN appointments a ON a.provider_schedule_event_id=p.id
         AND a.agency_id=p.agency_id AND a.provider_user_id=p.provider_id
       WHERE a.id=? AND a.agency_id=? AND p.id=? AND p.recurrence_series_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM appointment_participants ap WHERE ap.appointment_id=a.id AND ap.client_id=p.client_id)`,
-    [appointment.id, appointment.agencyId, appointment.providerScheduleEventId]);
+    [appointment.id, appointment.agencyId, appointment.providerScheduleEventId]) : [[]];
+    if (!anchor?.recurrence_series_id && appointment.officeEventId) {
+      const result = await recordOfficeCadence(connection, appointment, frequency, actorUserId);
+      await connection.commit();
+      return result;
+    }
     if (!anchor?.recurrence_series_id) throw badCadence('The appointment needs an existing, linked client series before recording cadence.');
     const scope = [appointment.agencyId, appointment.providerUserId, anchor.client_id, anchor.recurrence_series_id];
     const [members] = await connection.execute(`SELECT id, recurrence_frequency FROM provider_schedule_events
@@ -87,4 +92,33 @@ export async function recordAppointmentCadence(appointment, frequency, actorUser
   } finally {
     connection.release();
   }
+}
+
+async function recordOfficeCadence(db, appointment, frequency, actorUserId) {
+  const select = `SELECT e.id, e.client_id, e.session_context_json, a.agency_id,
+      plan.id AS booking_plan_id, plan.booked_frequency AS booking_plan_frequency,
+      plan.session_context_json AS booking_plan_context
+    FROM office_events e JOIN appointments a ON a.office_event_id=e.id AND a.provider_user_id=COALESCE(e.booked_provider_id,e.assigned_provider_id)
+    LEFT JOIN office_booking_plans plan ON plan.id=e.booking_plan_id AND plan.standing_assignment_id=e.standing_assignment_id
+    WHERE a.agency_id=? AND a.provider_user_id=?
+      AND EXISTS (SELECT 1 FROM appointment_participants ap WHERE ap.appointment_id=a.id AND ap.client_id=e.client_id)`;
+  const scope = [appointment.agencyId, appointment.providerUserId];
+  const [[anchor]] = await db.execute(select + ' AND a.id=? AND e.id=?', [...scope, appointment.id, appointment.officeEventId]);
+  const series = appointmentRecurrence(anchor).recurrenceSeriesId;
+  if (!series) throw badCadence('The appointment has no linked client series.');
+  const key = readContext(anchor.session_context_json).reservedSessionBookingKey;
+  const match = key ? "BINARY JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.reservedSessionBookingKey')) = BINARY ?" : 'e.booking_plan_id=?';
+  const [rows] = await db.execute(select + ' AND e.client_id=? AND ' + match + ' ORDER BY e.id FOR UPDATE', [...scope, anchor.client_id, key || anchor.booking_plan_id]);
+  const members = rows.filter(row => appointmentRecurrence(row).recurrenceSeriesId === series);
+  if (!members.some(row => row.id === anchor.id) || members.some(row => {
+    const current = appointmentRecurrence(row).recurrenceFrequency;
+    return current && current !== frequency;
+  })) throw badCadence('The client series changed. Refresh the appointment and review the saved frequency.');
+  const ids = [...new Set(members.filter(row => readContext(row.session_context_json).reservedSessionBookingFrequency !== frequency).map(row => row.id))];
+  if (ids.length) {
+    await db.execute(`UPDATE office_events SET session_context_json=JSON_SET(COALESCE(session_context_json,JSON_OBJECT()), '$.reservedSessionBookingFrequency', ?) WHERE id IN (${ids.map(() => '?').join(',')})`, [frequency, ...ids]);
+    await db.execute('INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)',
+      ['appointment_series_cadence_recorded', actorUserId, appointment.agencyId, JSON.stringify({appointmentId:appointment.id, frequency, occurrences:ids.length})]);
+  }
+  return {recurrenceSeriesId:series, recurrenceFrequency:frequency};
 }

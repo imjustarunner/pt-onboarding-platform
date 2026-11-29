@@ -1,0 +1,47 @@
+Clinical scheduling, notes, claims and portal access
+November 29, 2026
+
+Branch  codex/clinical-scheduling-readiness-20261129
+Tested base  69c86a2e14a8b16c3982d31bdbf4e98c261e0966
+The release receipt in chat identifies the exact pushed commit. Main advanced during validation. Integrate with the current release branch and retain its subsequent test and CI changes.
+
+Existing visits and recurring bookings
+
+An existing office series with an unrecorded cadence can now save its frequency against linked occurrences. To repair the label, edit the appointment, choose Every 2 weeks and save the frequency. The correction describes the dates already booked. It does not change their dates. The appointment change workflow can preview the selected occurrence and linked future visits, even when the anchor has started. Scope requires a verified series and avoids unrelated bookings that share an office, provider or time. Voiding an erroneous visit no longer presents it as an advance cancellation.
+
+For a visit that ran long, edit the end time for the started visit, keep the start unchanged and confirm Record actual treatment time. The actual duration belongs to the single clinical encounter. Its calendar slot, room booking and future visits retain their scheduled times. NoteWorkspace reopens with the saved duration. Signed encounters and claim history retain their existing correction protections.
+
+For an eligible 88-minute visit, review the 90834 × 2 proposal in NoteWorkspace and confirm the payer permits it for the scheduled and documented service. A configured one-unit maximum blocks approval. Prior confirmation cannot carry over to a different actual duration. Interactive complexity (90785) is excluded from the two-unit combination and crisis codes 90839/90840. No Kaiser-specific coverage determination was available. A provider must confirm the actual plan rules before billing.
+
+The NoteWorkspace button sits on the right of the draft/complexity toolbar. The clinical note panel removes Archive test session. Supporting materials have a visible attachment action and document list, with the existing authorized upload/open route.
+
+Pasted appointment imports verify the saved individual clinical participant and encounter before reporting success. A partial link can be retried without booking the visit twice. Scheduling prepares the encounter for documentation. Signing and claim review have their own requirements. Booking alone cannot establish attendance, sign a note or authorize a charge.
+
+Personal portal and family communications
+
+A personal client login can use private messaging from age 12 with an active eligible provider assignment. Guardians use the shared thread. The feature builds on the separate personal login, private recipient enforcement, MFA and notification preference work already in main. The Colorado threshold concerns qualifying psychotherapy under the statutory conditions.
+
+Linked, eligible first-time recipients can open the portal from a branded appointment email. After birth-date verification they can continue setup immediately or request an email at their verified destination with a temporary setup link. A failed mail handoff can be retried. Existing-account sign-in, disabled access, suppression and recipient checks still apply.
+
+The earlier family handoff documents the saved HTML viewer, open detection, scheduling notices posted before sign-in, separate SMS choices, practice contacts, branding, program/provider navigation and guardian boundaries. Historical email HTML and read status depend on what was actually recorded at send time. See docs/qa/auricwell-family-communications-20261129-handoff.txt and the AM and night retest handoffs in the same directory.
+
+Validation
+
+All listed final suites completed with zero skipped or failed tests. Counts are per suite and can overlap.
+
+- Backend clinical scheduling, import, note linkage, actual treatment time, planned claims and addenda. 134 passed in 12 files.
+- Frontend calendar, clinical note and supporting material suites. 288 passed in 12 files.
+- Backend family communications release suite at the tested base, including MySQL and Chrome. 762 passed in 63 files. Frontend family regression suite. 54 passed in 8 files.
+- Guardian ledger, insurance cards and payment setup UI. 28 passed in 3 files.
+- Attendance copay SQL, payment authorization, policy and plan eligibility. 27 passed. Two-guardian splits, alternating responsibility and installment plans. 8 passed. External payment processing was simulated.
+- Clinical signing, note completion, submission review, clearinghouse guard and supervisor corrections. 48 passed in 5 files, including the previously skipped migrated-MySQL correction and approval case.
+- Full frontend production build passed with an 8 GiB Node heap. Earlier build attempts exhausted their heap. Earlier development test runs exposed incomplete fixtures and obsolete assertions, corrected before the final runs. The attendance fixture logged an unavailable auxiliary eligibility queue table and undelivered receipt mail. Its payment, concurrency and reconciliation assertions passed. The frontend tests reported jsdom scrollTo and compiler warnings, and the build reported chunk size and import warnings.
+- Local MySQL 9.5 exercised persisted clinical and payment data. Pasting two synthetic visits produced two note-ready encounters with stable identities on retry. The booking/calendar adapter, external mail, SMS, payment and payer transports were isolated. Booking through adjudication on one external sandbox identity was not exercised. A passing suite does not certify an individual plan, inbox or private production chart.
+
+Release requirements
+
+Use a paired frontend/backend release. This change adds no migration, secret or configuration. Verify the base release's migration 1894 private-conversation table through scripts/releases/1894_private_personal_conversations.sql and the existing clinical portal mail, public branding, MFA, sender, delivery and texting settings. Build memory of 8 GiB was sufficient locally. Validate the combined branch on release MySQL 8 and use scoped sandbox identities for a bulk-pasted visit through a signed note and draft claim, guardian balances, delivered inbox/RSVP and new-account access. Real payer submission and collection depend on the usual payer, authorization and release checks.
+
+This implementation did not access the production chart, cancel or delete bookings, reserve a room, send mail or texts, submit claims, collect money, merge to main or trigger a deployment. An authoritative inventory of future sessions requires an authorized schedule read. The screenshots alone establish only three visible dates.
+
+Awaiting the separate release chat. Not deployed.

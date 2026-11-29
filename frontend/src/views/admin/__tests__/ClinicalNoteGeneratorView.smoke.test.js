@@ -230,6 +230,26 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('uses the corrected duration in an unsigned encounter and offers the extended code for review', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      state.selectedServiceCode = '90837';
+      state.sessionClinicalSessionId = 192;
+      state.sessionScheduledStart = '2026-11-24T16:00:00Z';
+      state.sessionScheduledEnd = '2026-11-24T17:00:00Z';
+      state.sessionDurationMinutes = 60;
+      state.inheritActualSessionSource({
+        clinicalSessionId: 192, sourceTimezone: 'America/Denver',
+        actualTreatmentTime: { startAt: '2026-11-24T16:00:00Z', endAt: '2026-11-24T17:28:00Z', durationMinutes: 88, recordedAt: '2026-11-24T17:30:00Z' }
+      });
+      await nextTick();
+      expect(state.sessionDurationMinutes).toBe(88);
+      expect(state.sessionEndTimeLocal).toBe('10:28');
+      expect(state.pendingDurationChange?.proposedLabel).toBe('90834 × 2');
+      expect(state.sessionScheduledEnd).toBe('2026-11-24T17:00:00Z');
+    } finally { wrapper.unmount(); }
+  });
+
   it('offers removal in the appointment picker for an unlinked not-started task', async () => {
     const {wrapper,state}=await workspace('');
     const item={id:'unlinked_task_23',serverId:23,status:'not_started',agencyId:7,clientId:22,clientName:'Synthetic Client'};

@@ -80,6 +80,13 @@ export function resolveExtendedEncounter90837({ durationMinutes, includeInteract
   };
 }
 
+export function hasReviewedExtendedPsychotherapy(metadata, serviceCode, durationMinutes) {
+  const review = metadata?.extendedPsychotherapyReview;
+  return serviceCode === '90834' && Number(durationMinutes) >= 75
+    && review?.durationMinutes === Number(durationMinutes) && review.units === 2
+    && Number(review.actorUserId) > 0;
+}
+
 export function isEligibleFor90785(primaryCode, { isExtendedEncounter = false } = {}) {
   if (isExtendedEncounter) return false;
   return CODES_ELIGIBLE_FOR_90785.has(String(primaryCode || '').toUpperCase());

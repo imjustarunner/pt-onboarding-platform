@@ -30,11 +30,40 @@ export function createAppointmentSeriesCancellation(overrides={}) {
     documentation:async a=>(await import('./appointmentChangeNote.service.js')).assertAppointmentChangeDocumentation(a),
     encrypt:encryptFamilyBilling,decrypt:decryptFamilyBilling,clientLock:withClientSchedulingLock,seriesLock:withRecurringScheduleEdit,now:()=>new Date(),...overrides};
   const clients=async id=>[...new Set((await d.participants(id)).map(p=>Number(p.clientId)).filter(Boolean))].sort((a,b)=>a-b);
+  function withOfficeSeries(row) {
+    const context=parse(row.officeSessionContext) || {};
+    if(context.appointmentMoveDetached || context.reservedSessionBookingFrequency==='ONCE') {
+      return {...row,source:null,recurrenceSeriesId:null,officeBookingPlanId:null};
+    }
+    const key=String(context.reservedSessionBookingKey || '');
+    if(!cancellationSeries(row)?.key?.startsWith('reserved_office_session:') && /^[a-f0-9]{32,64}$/i.test(key)) {
+      return {...row,source:`reserved_office_session:${key.slice(0,32)}`};
+    }
+    return row;
+  }
+  async function savedSeriesVisits(anchor,clientId,from) {
+    const [rows]=await d.db.execute(`SELECT DISTINCT a.id,a.start_at,a.source,a.business_type AS businessType,p.recurrence_series_id AS recurrenceSeriesId,plan.id AS officeBookingPlanId,e.session_context_json AS officeSessionContext
+      FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id=?
+      LEFT JOIN provider_schedule_events p ON p.id=a.provider_schedule_event_id AND p.agency_id=a.agency_id
+      LEFT JOIN office_events e ON e.id=a.office_event_id AND COALESCE(e.booked_provider_id,e.assigned_provider_id)=a.provider_user_id
+      LEFT JOIN office_booking_plans plan ON plan.id=e.booking_plan_id AND plan.standing_assignment_id=e.standing_assignment_id
+        AND JSON_UNQUOTE(JSON_EXTRACT(plan.session_context_json,'$.agencyId'))=CAST(a.agency_id AS CHAR)
+        AND JSON_UNQUOTE(JSON_EXTRACT(plan.session_context_json,'$.clientId'))=CAST(e.client_id AS CHAR)
+      WHERE a.agency_id=? AND a.provider_user_id=? AND a.start_at>=?
+      AND a.status IN ('scheduled','confirmed','client_confirmed') ORDER BY a.start_at,a.id LIMIT 501`,
+    [clientId,anchor.agencyId,anchor.providerUserId,from]);
+    if(rows.length>500)throw fail('Select a series with at most 500 saved visits.');
+    return rows.map(withOfficeSeries).filter(row=>sameCancellationSeries(anchor,row)&&appointmentServiceKind(row)===appointmentServiceKind(anchor));
+  }
   async function related(a) {
-    const [[row]]=await d.db.execute(`SELECT p.recurrence_series_id AS recurrenceSeriesId,e.booking_plan_id AS officeBookingPlanId
+    const [[row]]=await d.db.execute(`SELECT p.recurrence_series_id AS recurrenceSeriesId,plan.id AS officeBookingPlanId,e.session_context_json AS officeSessionContext
       FROM appointments a LEFT JOIN provider_schedule_events p ON p.id=a.provider_schedule_event_id AND p.agency_id=a.agency_id
-      LEFT JOIN office_events e ON e.id=a.office_event_id WHERE a.id=?`,[a.id]);
-    return {...a,...row};
+      LEFT JOIN office_events e ON e.id=a.office_event_id AND COALESCE(e.booked_provider_id,e.assigned_provider_id)=a.provider_user_id
+      LEFT JOIN office_booking_plans plan ON plan.id=e.booking_plan_id AND plan.standing_assignment_id=e.standing_assignment_id
+        AND JSON_UNQUOTE(JSON_EXTRACT(plan.session_context_json,'$.agencyId'))=CAST(a.agency_id AS CHAR)
+        AND JSON_UNQUOTE(JSON_EXTRACT(plan.session_context_json,'$.clientId'))=CAST(e.client_id AS CHAR)
+      WHERE a.id=?`,[a.id]);
+    return withOfficeSeries({...a,...row});
   }
   const describe=row=>{const review=parse(row.review_json);return {id:row.id,status:row.status,count:review.items.length,completed:Number(row.completed_count),officeReservationDisposition:review.officeReservationDisposition,
     error:row.error_message||null,remainingAppointmentId:review.items[Number(row.completed_count)]?.id||null};};
@@ -43,7 +72,19 @@ export function createAppointmentSeriesCancellation(overrides={}) {
     const [rows]=await d.db.execute(`SELECT * FROM guardian_service_cancellations WHERE appointment_id=? AND actor_user_id=?
       AND JSON_UNQUOTE(JSON_EXTRACT(review_json,'$.staffAppointmentChange'))='true' ORDER BY created_at DESC LIMIT 1`,[id,user.id]);
     const future=+parseUtcDate(anchor.startAt)>+d.now()&&activeAppointment(anchor);
-    return {seriesAvailable:future&&ids.length===1&&!!cancellationSeries(a),officeReservationAvailable:future&&!!(await d.officeReservation(anchor)),singleClient:ids.length===1,
+    let nextSeriesVisit=null;
+    if(ids.length===1 && cancellationSeries(a)) {
+      if(future) nextSeriesVisit={id:anchor.id,startAt:parseUtcDate(anchor.startAt).toISOString(),timeZone:anchor.sourceTimezone || 'America/Denver'};
+      else {
+        const from=d.now().toISOString().slice(0,19).replace('T',' ');
+        const [candidate]=await savedSeriesVisits(a,ids[0],from);
+        if(candidate && (await clients(candidate.id)).length===1) {
+          const visit=await d.access(user,candidate.id);
+          if(activeAppointment(visit) && +parseUtcDate(visit.startAt)>+d.now()) nextSeriesVisit={id:visit.id,startAt:parseUtcDate(visit.startAt).toISOString(),timeZone:visit.sourceTimezone || 'America/Denver'};
+        }
+      }
+    }
+    return {nextSeriesVisit,seriesAvailable:future&&ids.length===1&&!!cancellationSeries(a),officeReservationAvailable:future&&!!(await d.officeReservation(anchor)),singleClient:ids.length===1,
       operation:rows[0]?describe(rows[0]):null};
   }
   async function plan(user,id,input,decisionTime=d.now()) {
@@ -54,14 +95,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
     const identity=cancellationSeries(enriched);if(!identity)throw fail('This appointment has no recurring series. Choose this visit only.',400);
     if(!['keep','release'].includes(input.officeReservationDisposition))throw fail('Choose whether to keep or release the office time.',400);
     if(input.useSchoolSupportHour||input.replacementAppointmentId||(input.waiver?.action&&input.waiver.action!=='no')||['private_slots','portal_booking','replacement_booked'].includes(input.followUpAction))throw fail('Use individual appointment changes for waivers, replacement bookings or school support hours.',400);
-    const [rows]=await d.db.execute(`SELECT DISTINCT a.id,a.start_at,a.source,a.business_type AS businessType,p.recurrence_series_id AS recurrenceSeriesId,e.booking_plan_id AS officeBookingPlanId
-      FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id=?
-      LEFT JOIN provider_schedule_events p ON p.id=a.provider_schedule_event_id AND p.agency_id=a.agency_id
-      LEFT JOIN office_events e ON e.id=a.office_event_id WHERE a.agency_id=? AND a.provider_user_id=? AND a.start_at>=?
-      AND a.status IN ('scheduled','confirmed','client_confirmed') ORDER BY a.start_at,a.id LIMIT 501`,
-    [idList[0],anchor.agencyId,anchor.providerUserId,anchor.startAt]);
-    if(rows.length>500)throw fail('Select a series with at most 500 saved visits.');
-    const selected=rows.filter(row=>sameCancellationSeries(enriched,row)&&appointmentServiceKind(row)===appointmentServiceKind(anchor));
+    const selected=await savedSeriesVisits(enriched,idList[0],anchor.startAt);
     if(!selected.some(row=>Number(row.id)===Number(id)))throw fail('The selected recurring visit changed. Refresh before continuing.');
     const facts={...clean(input),clientId:idList[0],followUpAction:'client_contact_support',replacementAppointmentId:null,offeredSlots:[],useSchoolSupportHour:false,
       followUpExcludedAppointmentIds:selected.map(row=>Number(row.id))};

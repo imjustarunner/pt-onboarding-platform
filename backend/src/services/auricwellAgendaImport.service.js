@@ -150,7 +150,9 @@ async function canonicalBook({ actor, row, acknowledgeSameDayServices }) {
 
 async function completeFacets({ actor, row, appointment }) {
   const { ensureAppointmentClinicalLink } = await import('./appointmentClinicalLink.service.js');
-  await ensureAppointmentClinicalLink(appointment.id, actor.id);
+  const requiredClientId = ['clinical', 'school'].includes(row.clientType) ? row.clientId : null;
+  const sessions = await ensureAppointmentClinicalLink(appointment.id, actor.id, { requiredClientId });
+  appointment.clinicalSessionId = sessions.find(session => Number(session?.client_id) === row.clientId)?.id || null;
   // Only repair calendar linkage for this importer’s durable source. Existing appointments keep their own series.
   if (appointment.source === row.source && !appointment.providerScheduleEventId && !appointment.officeEventId) {
     const { default: ProviderScheduleEvent } = await import('../models/ProviderScheduleEvent.model.js');
@@ -277,6 +279,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
         if (!client) throw fail(400, candidates.length > 1
           ? 'Multiple clients match. Choose the correct chart.'
           : 'Choose the client from this provider’s caseload.');
+        row.clientType = String(client.client_type || '').toLowerCase();
         row.clientLabel = client.full_name || client.initials || `Client #${clientId}`;
         if (/archived|terminated|inactive/i.test(String(client.status || ''))) throw fail(409, 'Review this client’s active status before scheduling.');
         row.date = agendaDate(suppliedRow.date);
@@ -430,7 +433,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
             }
             appointment = await deps.completeFacets({ actor, row, appointment });
             if (row.schoolSlotId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey });
-            appointments.push({ id: Number(appointment.id), clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId) });
+            appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId) });
           });
         } catch (error) {
           return { ok: false, complete: false, appointments, failedRowId: row.rowId, error: error.message,

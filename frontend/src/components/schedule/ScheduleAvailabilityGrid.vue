@@ -1918,16 +1918,6 @@
               <small>Record and transcribe with everyone’s consent</small>
             </button>
             <AppointmentScheduleCheck v-if="editorSavedSchedule?.id === Number(editorAppointmentId)" :appointment="editorSavedSchedule" :calendar-event="editorCalendarSchedule" :time-zone="bookingTimezoneIana" />
-            <form v-if="editorCanRecordCadence" class="appt-workspace-panel" @submit.prevent="recordEditorCadence">
-              <label for="editor-existing-session-cadence">Repeat frequency for the existing series</label>
-              <select id="editor-existing-session-cadence" v-model="editorCadence.frequency" :disabled="editorCadence.busy">
-                <option value="">Choose the agreed frequency</option>
-                <option v-for="option in RECURRENCE_OPTIONS.filter(item => item.value !== 'ONCE')" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-              <p>This records the frequency for appointments already booked in this series.</p>
-              <button type="submit" class="btn btn-secondary btn-sm" :disabled="!editorCadence.frequency || editorCadence.busy">Save frequency</button>
-            </form>
-            <p v-if="editorCadence.message" class="appt-workspace-panel" :role="editorCadence.error ? 'alert' : 'status'">{{ editorCadence.message }}</p>
             <AppointmentInfoPanel
               :when-label="editorInfoWhenLabel"
               :when-date-label="editorInfoWhenDateLabel"
@@ -2056,6 +2046,16 @@
             </details>
             <p v-if="uncoveredRoomMessage" role="status">{{ uncoveredRoomMessage }}</p>
           </section>
+            <form v-if="['info','edit'].includes(editorWorkspaceTab) && editorCanRecordCadence" class="appt-workspace-panel" @submit.prevent="recordEditorCadence">
+              <label for="editor-existing-session-cadence">Repeat frequency for the existing series</label>
+              <select id="editor-existing-session-cadence" v-model="editorCadence.frequency" :disabled="editorCadence.busy">
+                <option value="">Choose the agreed frequency</option>
+                <option v-for="option in RECURRENCE_OPTIONS.filter(item => item.value !== 'ONCE')" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <p>This records the frequency for appointments already booked in this series.</p>
+              <button type="submit" class="btn btn-secondary btn-sm" :disabled="!editorCadence.frequency || editorCadence.busy">Save frequency</button>
+            </form>
+            <p v-if="['info','edit'].includes(editorWorkspaceTab) && editorCadence.message" class="appt-workspace-panel" :role="editorCadence.error ? 'alert' : 'status'">{{ editorCadence.message }}</p>
         <AppointmentEditorShell
           v-show="editorWorkspaceTab === 'edit'"
           :title="modalEditorTitle"
@@ -2075,7 +2075,7 @@
           :meet-link="editorMeetLink"
           :platform-link="editorPlatformLink"
           :virtual-hint="editorVirtualHint"
-          :show-recurrence="editorShowRecurrence"
+          :show-recurrence="editorShowRecurrence && !(editorIsClinical && isAppointmentEditMode)"
           :recurrence-frequency="editorRecurrenceFrequency"
           :recurrence-end-mode="editorRecurrenceEndMode"
           :recurrence-end-modes="editorIsOpenSlot ? ['until','indefinite'] : requestType === 'office_request_only' ? (editorRecurrenceFrequency === 'WEEKLY' ? [] : ['count']) : undefined"
@@ -2666,6 +2666,7 @@
           </div>
 
           <div v-if="!editorIsLearning" v-show="editorWorkspaceTab === 'session'" class="appt-workspace-panel appt-workspace-panel--flush">
+            <p v-if="actualVisitMinutes" class="appt-workspace-panel" role="status">Recorded treatment time · {{ actualVisitMinutes }} minutes</p>
             <OfficeEventSessionNotePanel
               ref="editorSessionNotePanel"
               :practice-category="editorPracticeCategory || 'mental_health'"
@@ -2677,6 +2678,7 @@
               :clinical-session-id="editorClinicalSessionId"
               :date-of-service="editorDateYmd"
               :scheduled-start-ms="editorAppointmentStartMs"
+              :duration-minutes="actualVisitMinutes || modalSessionDurationMinutes"
               :service-code="editorSessionServiceCode"
               :latest-plan="editorChartLatestPlan"
               :recording-available="editorMayRecordSession"
@@ -15116,11 +15118,21 @@ const editorClinicalNoteId = ref(0);
 const editorClaimId = ref(0);
 const editorAppointmentId = ref(0);
 const editorSavedSchedule = ref(null);
+const editorTreatmentTime = ref(null);
+const actualVisitMinutes = computed(() => editorTreatmentTime.value?.appointmentId === Number(editorAppointmentId.value)
+  ? editorTreatmentTime.value.durationMinutes : null);
+async function loadEditorTreatmentTime(appointmentId, sessionId, agencyId) {
+  const { data } = await api.get(`/narriva/sessions/${sessionId}/service`, { params: { agencyId }, skipGlobalLoading: true });
+  if (appointmentId === Number(editorAppointmentId.value) && sessionId === Number(editorClinicalSessionId.value)) {
+    editorTreatmentTime.value = data.actualTreatmentTime ? { ...data.actualTreatmentTime, appointmentId } : null;
+  }
+  return data.actualTreatmentTime;
+}
 const editorCadence = ref({ frequency: '' });
 const editorCanRecordCadence = computed(() => {
   const saved = editorSavedSchedule.value;
   return editorIsClinical.value && !editorOutcomeReadOnly.value && saved?.id === Number(editorAppointmentId.value)
-    && !!saved.providerScheduleEventId && !!saved.recurrenceSeriesId && !saved.recurrenceFrequency;
+    && (saved.providerScheduleEventId || saved.officeEventId) && !!saved.recurrenceSeriesId && !saved.recurrenceFrequency;
 });
 async function recordEditorCadence() {
   if (!editorCanRecordCadence.value || editorCadence.value.busy || !editorCadence.value.frequency) return;
@@ -17599,6 +17611,7 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
   // Never treat a schedule-event / supervision id as an appointment id.
   editorAppointmentId.value = Number(defaults.appointmentId || 0) || 0;
   editorSavedSchedule.value = null;
+  editorTreatmentTime.value = null;
   editorCadence.value = { frequency: '' };
   editorCalendarRecovery.value = {};
   editorReminderRequest++;
@@ -17729,7 +17742,9 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
 }
 
 watch(editorWorkspaceTab, (tab) => {
-  if (tab === 'session' && editorIsClinical.value) void ensureEditorClinicalContext();
+  if (tab === 'session' && editorIsClinical.value) {
+    void ensureEditorClinicalContext().then(ready => ready && loadEditorTreatmentTime(Number(editorAppointmentId.value), Number(editorClinicalSessionId.value), Number(editorAgencyId.value))).catch(() => {});
+  }
   if (tab !== 'notifications') return;
   if (Number(editorAppointmentId.value || 0) > 0 || Number(editorNotificationsScheduleEventId.value || 0) > 0) {
     void loadEditorReminders();
@@ -28082,6 +28097,36 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
   if (canFullEdit && isMeeting && selectedMeetingOutOfAgencyCount.value > 0) {
     scheduleEventEditError.value = 'Remove participants who are not in the selected tenant, or switch tenant.';
     meetingParticipantsExpanded.value = true;
+    return;
+  }
+  const zone = scheduleEventEditTimeZone.value || scheduleMeetingTimeZone();
+  const visitStart = parseScheduleInstant(item?.startAt);
+  const originalStart = toZonedDatetimeLocalValue(visitStart, zone);
+  const originalEnd = toZonedDatetimeLocalValue(item?.endAt, zone);
+  if (canonicalAppointmentId && editorIsClinical.value && canFullEdit && startAt.slice(0, 16) === originalStart.slice(0, 16)
+    && visitStart && visitStart.getTime() <= Date.now() && endAt.slice(0, 16) !== originalEnd.slice(0, 16)) {
+    const actualEnd = zonedDatetimeLocalToIso(endAt, zone);
+    const minutes = (Date.parse(actualEnd) - visitStart.getTime()) / 60000;
+    if (!Number.isInteger(minutes) || minutes <= 0 || Date.parse(actualEnd) > Date.now()) {
+      scheduleEventEditError.value = 'Enter an actual end time after this visit started and at or before now.';
+      return;
+    }
+    scheduleEventSaving.value = true;
+    try {
+      if (!await ensureEditorClinicalContext()) throw new Error(editorClinicalContextError.value);
+      const sessionId = Number(editorClinicalSessionId.value);
+      const previous = await loadEditorTreatmentTime(canonicalAppointmentId, sessionId, saveAgencyId);
+      if (!await confirmScheduleAction('Record actual treatment time?', `Record ${minutes} minutes for this visit${previous ? ' (previously ' + previous.durationMinutes + ' minutes)' : ''}. The scheduled room and future visits keep their original times. Other edits can be saved separately.`, 'Record treatment time')) return;
+      const { data } = await api.patch(`/narriva/sessions/${sessionId}/actual-time`, {
+        agencyId: saveAgencyId, appointmentId: canonicalAppointmentId, clientId: editorInfoClientId.value,
+        startAt: visitStart.toISOString(), endAt: actualEnd, expectedRecordedAt: previous?.recordedAt ?? null
+      }, { skipGlobalLoading: true });
+      editorTreatmentTime.value = { ...data.actualTreatmentTime, appointmentId: canonicalAppointmentId };
+      scheduleEventEditForm.value.endAt = originalEnd.slice(0, 16);
+      flashScheduleToast(`Recorded ${minutes} treatment minutes. Review the service code and units in NoteWorkspace.`);
+    } catch (error) {
+      scheduleEventEditError.value = error.response?.data?.error?.message || error.message || 'Could not save actual treatment time.';
+    } finally { scheduleEventSaving.value = false; }
     return;
   }
   if (!await confirmIfUpdatingPastAppointment({

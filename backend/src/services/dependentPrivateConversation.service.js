@@ -1,12 +1,11 @@
 import pool from '../config/database.js';
-import {ageOn,requireClinicalScope} from './guardianClinicalAccess.service.js';
+import {canStartPrivateProviderMessage,requireClinicalScope} from './guardianClinicalAccess.service.js';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-export const privateConversationEligible=context=>Number.isFinite(ageOn(context?.selected?.date_of_birth)) && ageOn(context.selected.date_of_birth)>=13
-  && context.selected.relationship_type==='self' && context.selected.permissions_json?.canMessage!==false;
+export const privateConversationEligible=(context, asOf) => canStartPrivateProviderMessage(context?.selected, asOf);
 async function requireContext(userId,input){
  const {personalContext}=await import('./dependentPortal.service.js');
  const context=await personalContext(userId,input);
- if(!privateConversationEligible(context))throw fail(403,'Private provider messaging is available to clients age 13 and older through their own authorized login.');
+ if(!privateConversationEligible(context))throw fail(403,'Private provider messaging is available to clients age 12 and older through their own authorized login.');
  if(context.selected.service?.service_kind==='counseling')await requireClinicalScope({userId,clientId:context.clientId,agencyId:context.agencyId,scope:'clinical_messages'});
  return context;
 }

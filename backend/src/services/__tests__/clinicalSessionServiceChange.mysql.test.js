@@ -7,7 +7,7 @@ vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:vi.fn(),getCon
 vi.mock('../narrivaAccess.service.js',()=>({requireNarrivaAgency:vi.fn(),requireNarrivaClient:vi.fn(),positiveId:value=>Number.isSafeInteger(Number(value))&&Number(value)>0?Number(value):null,narrivaError:(status,message,code)=>Object.assign(new Error(message),{status,code}),parseNarrivaObject:value=>{if(value&&typeof value==='object')return value;try{return JSON.parse(value||'{}');}catch{return {};}}}));
 vi.mock('../staffCareEligibility.service.js',()=>({readStaffCareEligibility:vi.fn()}));
 vi.mock('../agencySchedulingCatalog.service.js',()=>({resolveAgencySchedulingCatalog:vi.fn()}));
-import {changeClinicalSessionService,getClinicalSessionService} from '../clinicalSessionServiceChange.service.js';
+import {changeClinicalSessionService,getClinicalSessionService,recordActualTreatmentTime} from '../clinicalSessionServiceChange.service.js';
 import {assertNoPendingClinicalServiceChange} from '../../utils/clinicalServiceChangePolicy.js';
 import {maybeEncryptNotePayload,maybeDecryptNotePayload} from '../clinicalNoteCrypto.service.js';
 import {deriveApproved99051Decision,reviewClaim99051Policy} from '../clinicalAfterHours.service.js';
@@ -16,7 +16,7 @@ const socket=process.env.NARRIVA_MYSQL_SOCKET;
 const suite=socket||process.env.NARRIVA_MYSQL_TEST==='1'?describe:describe.skip;
 const actor={id:7},input={agencyId:1,sessionId:10,expectedOldServiceCode:'H0004',serviceCode:'H2011',confirmed:true,justification:'Unscheduled crisis intervention was provided.',durationMinutes:60,modality:'in_person'};
 let admin,db,d,priorKey;
-const settings={...(socket?{socketPath:socket}:{host:'127.0.0.1',port:Number(process.env.NARRIVA_MYSQL_PORT||3306),password:process.env.NARRIVA_MYSQL_PASSWORD||''}),user:'root',multipleStatements:true};
+const settings={...(socket?{socketPath:socket}:{host:'127.0.0.1',port:Number(process.env.NARRIVA_MYSQL_PORT||3306),password:process.env.NARRIVA_MYSQL_PASSWORD||''}),user:'root',timezone:'+00:00',multipleStatements:true};
 const state=async()=>{const [[session]]=await db.execute('SELECT * FROM clinical_sessions WHERE id=10');const [[appointment]]=await db.execute('SELECT * FROM appointments WHERE id=30');const [[office]]=await db.execute('SELECT * FROM office_events WHERE id=40');return {session,appointment,office};};
 function failConnection(pool,predicate,{afterCommit=false}={}) {
  return {...pool,execute:(...args)=>pool.execute(...args),getConnection:async()=>{const connection=await pool.getConnection();return {execute:(sql,args)=>predicate(sql,args)?Promise.reject(new Error('Synthetic storage failure')):connection.execute(sql,args),beginTransaction:()=>connection.beginTransaction(),commit:async()=>{await connection.commit();if(afterCommit)throw new Error('Synthetic acknowledgement lost');},rollback:()=>connection.rollback(),release:()=>connection.release()};}};
@@ -74,6 +74,42 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   d.readEligibility.mockResolvedValueOnce({canProvideCare:true,credentialTier:'unknown'});await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({code:'SERVICE_CODE_NOT_ALLOWED'});
   d.readEligibility.mockResolvedValueOnce({canProvideCare:false,credentialTier:'bachelors'});await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:403});
   await db.execute("UPDATE agency_medical_service_codes SET is_active=0");await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({code:'SERVICE_CODE_NOT_ALLOWED'});expect(d.setServiceCodes).not.toHaveBeenCalled();
+ });
+ it('records actual treatment once without moving the booked visit and protects reviewed changes',async()=>{
+  const data={agencyId:1,sessionId:10,appointmentId:30,startAt:'2026-11-06T15:00:00Z',endAt:'2026-11-06T16:28:00Z'};
+  const deps={...d,now:()=> '2026-11-06T19:00:00.000Z'};
+  const result=await recordActualTreatmentTime(actor,data,deps);
+  expect(result.durationMinutes).toBe(88);
+  await recordActualTreatmentTime(actor,data,deps);
+  const [[saved]]=await db.execute("SELECT JSON_LENGTH(metadata_json,'$.actualTreatmentTimeHistory') AS count,HOUR(scheduled_end_at) AS scheduledEnd FROM clinical_sessions WHERE id=10");
+  expect(saved).toMatchObject({count:1,scheduledEnd:16});
+  await expect(recordActualTreatmentTime(actor,{...data,endAt:'2026-11-06T16:29:00Z'},deps)).rejects.toMatchObject({status:409});
+  await db.execute('UPDATE clinical_notes SET provider_signed_at=CURRENT_TIMESTAMP');
+  await expect(recordActualTreatmentTime(actor,{...data,endAt:'2026-11-06T16:29:00Z',expectedRecordedAt:result.actualTreatmentTime.recordedAt},deps)).rejects.toMatchObject({status:409});
+ });
+ it.each(['90837','90834'])('persists a reviewed 88-minute visit booked as %s without moving its original slot',async(original)=>{
+  const deps={...d,now:()=> '2026-11-06T19:00:00.000Z'};
+  for (const table of ['clinical_sessions','appointments','office_events']) await db.execute('UPDATE '+table+' SET service_code=?',[original]);
+  await db.execute("INSERT INTO agency_medical_service_codes (agency_id,service_code,is_active,is_addon,min_minutes,max_minutes) VALUES(1,'90834',1,0,38,52)");
+  d.readEligibility.mockResolvedValue({canProvideCare:true,credentialTier:'intern_plus'});
+  d.resolveCatalog.mockResolvedValue({eligibleServiceCodes:[{code:'90834',minDurationMinutes:38,maxDurationMinutes:52}]});
+  const timing={agencyId:1,sessionId:10,appointmentId:30,startAt:'2026-11-06T15:00:00Z',endAt:'2026-11-06T16:28:00Z'};
+  const actual=await recordActualTreatmentTime(actor,timing,deps);
+  const review={...input,expectedOldServiceCode:original,serviceCode:'90834',durationMinutes:88,justification:'Verified the synthetic plan allows extended treatment.'};
+  await expect(changeClinicalSessionService(actor,review,deps)).rejects.toThrow();
+  expect((await state()).session.billed_units).toBeNull();
+  await db.execute("UPDATE agency_medical_service_codes SET max_units_per_session=1 WHERE service_code='90834'");
+  await expect(changeClinicalSessionService(actor,{...review,extendedUnitsReviewed:true},deps)).rejects.toThrow('configured limit of one unit');
+  await db.execute("UPDATE agency_medical_service_codes SET max_units_per_session=2 WHERE service_code='90834'");
+  await changeClinicalSessionService(actor,{...review,extendedUnitsReviewed:true},deps);
+  expect(await getClinicalSessionService(actor,timing,deps)).toMatchObject({durationMinutes:88,serviceCode:'90834',extendedUnitsReviewed:true,scheduledEndAt:'2026-11-06T16:00:00.000Z'});
+  const saved=await state();
+  expect(saved.session.billed_units).toBe(2);
+  expect(saved.appointment.addon_service_codes_json).not.toContain('90785');
+  expect(saved.office.service_code).toBe('90834');
+  await recordActualTreatmentTime(actor,{...timing,endAt:'2026-11-06T16:29:00Z',expectedRecordedAt:actual.actualTreatmentTime.recordedAt},deps);
+  expect((await state()).session.billed_units).toBeNull();
+  expect((await getClinicalSessionService(actor,timing,deps)).extendedUnitsReviewed).toBe(false);
  });
  it('requires actual duration and modality to match and leaves 248+ minute crisis encounters for review',async()=>{
   await expect(changeClinicalSessionService(actor,{...input,durationMinutes:45},d)).rejects.toMatchObject({status:409});await expect(changeClinicalSessionService(actor,{...input,modality:'video'},d)).rejects.toMatchObject({status:409});

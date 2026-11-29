@@ -84,7 +84,7 @@ export async function readClinicalPortalSetup(token) {
   return { dependent: !!recipient.account && recipient.account.relationship_type !== 'self' };
 }
 
-export async function completeClinicalPortalSetup(token, birthDate) {
+export async function completeClinicalPortalSetup(token, birthDate, { emailLink = false, req = null } = {}) {
   const initial = await loadLink(token);
   const lockName = `clinical-portal-setup:${initial.client_id}`;
   const db = await pool.getConnection();
@@ -113,12 +113,29 @@ export async function completeClinicalPortalSetup(token, birthDate) {
         client, email: normalEmail(client.email), firstName, lastName, actorUserId: null,
         permissions: { canViewDocs:true, canSignDocs:true, canViewLinks:true, canMessage:true }, enableAccess:true, verifiedBirthDate:birthDate
       }));
+      await db.execute('UPDATE clinical_portal_setup_email_links SET account_id=? WHERE token_hash=? AND account_id IS NULL', [account.id, row.token_hash]);
     }
-    const access = await preparePortalInvitationAccess(account);
-    if (!access.existingAccount && !access.tokenResult?.token) throw unavailable();
+    let location = null;
+    if (emailLink) {
+      const { default: User } = await import('../models/User.model.js');
+      const { pickRecipientEmail, requestPasswordRecoveryEmail } = await import('./passwordRecovery.service.js');
+      const user = await User.findById(account.id);
+      if (!user || !['client', 'guardian', 'client_guardian'].includes(user.role)
+        || hash(normalEmail(pickRecipientEmail(user, user.email))) !== row.recipient_hash) throw unavailable();
+      const sent = await requestPasswordRecoveryEmail({ targetUser: user, email: user.email,
+        organizationSlug: portal.portal_url || portal.slug, req,
+        enrollment: { agencyId: portal.id, clinicalPortal: true } });
+      if (sent.deliveryStatus !== 'sent') {
+        throw Object.assign(new Error('The setup email could not be sent. Try again or contact your care team.'), { status: 503 });
+      }
+    } else {
+      const access = await preparePortalInvitationAccess(account);
+      if (!access.existingAccount && !access.tokenResult?.token) throw unavailable();
+      location = clientPortalInviteUrl({ portal, token: access.tokenResult?.token, existingAccount: access.existingAccount });
+    }
     await db.execute('UPDATE clinical_portal_setup_email_links SET used_at=UTC_TIMESTAMP() WHERE client_id=? AND recipient_hash=? AND used_at IS NULL',
       [row.client_id, row.recipient_hash]);
-    return clientPortalInviteUrl({ portal, token: access.tokenResult?.token, existingAccount: access.existingAccount });
+    return location;
   } finally {
     try { if (locked) await db.execute('SELECT RELEASE_LOCK(?)', [lockName]); }
     finally { db.release(); }

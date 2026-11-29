@@ -156,7 +156,7 @@ export function useAppointmentChange({identity,recoverOperations=true}={}) {
     step.value = 1;
   }
 
-  async function openWizard({ appointmentId: id, initialEventType = '', initialOfficeDisposition = 'keep', context: ctx = {} } = {}) {
+  async function openWizard({ appointmentId: id, initialEventType = '', initialCancellationScope = 'occurrence', initialOfficeDisposition = 'keep', context: ctx = {} } = {}) {
     appointmentId.value = Number(id || 0) || null;
     Object.assign(context, {
       businessType:ctx.businessType||'',
@@ -190,6 +190,9 @@ export function useAppointmentChange({identity,recoverOperations=true}={}) {
       error.value = e.response?.data?.error?.message || 'Could not load the saved appointment change. Reopen to try again.';
     } finally { loading.value = false; }
     await loadCancellationOptions();
+    if (!workflow.value && facts.eventType === 'canceled' && initialCancellationScope === 'future' && cancellationOptions.value?.seriesAvailable) {
+      facts.cancellationScope = 'future';
+    }
     if (!workflow.value && facts.eventType === 'canceled' && initialOfficeDisposition === 'release'
         && cancellationOptions.value?.officeReservationAvailable) {
       facts.officeReservationDisposition = 'release';

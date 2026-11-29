@@ -280,14 +280,14 @@ async function ensureLockedAppointmentContext({
       await clinicalPool.execute(
         `UPDATE clinical_sessions SET
            service_code = COALESCE(?, service_code),
-           effective_service_code = COALESCE(?, effective_service_code),
+           effective_service_code = IF(JSON_EXTRACT(metadata_json, '$.actualTreatmentTime') IS NULL, COALESCE(?, effective_service_code), effective_service_code),
            service_location_id = COALESCE(?, service_location_id),
            billing_office_location_id = COALESCE(?, billing_office_location_id),
            place_of_service = COALESCE(?, place_of_service),
-           duration_minutes = COALESCE(?, duration_minutes),
-           billed_units = COALESCE(?, billed_units),
+           duration_minutes = IF(JSON_EXTRACT(metadata_json, '$.actualTreatmentTime') IS NULL, COALESCE(?, duration_minutes), duration_minutes),
+           billed_units = IF(JSON_EXTRACT(metadata_json, '$.actualTreatmentTime') IS NULL, COALESCE(?, billed_units), billed_units),
            claim_blocked_reason = CASE WHEN encounter_status IN ('no_show', 'cancelled', 'canceled', 'voided', 'rescheduled')
-             OR claim_blocked_reason LIKE 'SELF_PAY_ONLY:%' THEN claim_blocked_reason ELSE ? END,
+             OR JSON_EXTRACT(metadata_json, '$.actualTreatmentTime') IS NOT NULL OR claim_blocked_reason LIKE 'SELF_PAY_ONLY:%' THEN claim_blocked_reason ELSE ? END,
            updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         [

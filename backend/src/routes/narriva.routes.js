@@ -6,7 +6,7 @@ import {clinicalWorkspaceLimiter,noteAidLimiter} from '../middleware/rateLimiter
 import * as handlers from '../controllers/narriva.controller.js';
 import * as assessment from '../controllers/narrivaAssessmentEvidence.controller.js';
 import {getNoteReviewInsights} from '../controllers/clinicalNoteReviewInsights.controller.js';
-import {getClinicalSessionServiceCode,changeClinicalSessionServiceCode} from '../controllers/clinicalSessionServiceChange.controller.js';
+import {getClinicalSessionServiceCode,changeClinicalSessionServiceCode,updateActualTreatmentTime} from '../controllers/clinicalSessionServiceChange.controller.js';
 const router=express.Router();
 router.use(authenticate,requireActiveStatus,excludeSupportClinicalContent,clinicalWorkspaceLimiter);
 router.get('/clients/:clientId/assessment-context',handlers.getClinicalAssessmentContext);
@@ -25,6 +25,7 @@ router.get('/notes/:noteId/status',handlers.getNarrivaNoteStatus);
 router.get('/notes/:noteId/review-insights',getNoteReviewInsights);
 router.get('/sessions/:sessionId/service',getClinicalSessionServiceCode);
 router.post('/sessions/:sessionId/service',changeClinicalSessionServiceCode);
+router.patch('/sessions/:sessionId/actual-time', updateActualTreatmentTime);
 router.get('/assessments',assessment.listNarrivaAssessmentEvidence);
 router.post('/assessments',assessment.preflightNarrivaAssessmentEvidence,assessment.receiveNarrivaAssessmentFile,assessment.preflightNarrivaAssessmentEvidence,assessment.uploadNarrivaAssessmentEvidence);
 router.post('/assessments/:materialId/scan',assessment.rescanNarrivaAssessmentEvidence);

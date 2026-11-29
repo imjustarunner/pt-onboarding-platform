@@ -29,6 +29,15 @@ it('uses a saved client-specific legacy office plan or scoped sibling, never a d
   expect(appointmentRecurrence({ recurrence_series_id: 's', series_frequency: 'WEEKLY' }).recurrenceFrequency).toBe('WEEKLY');
 });
 
+it('restores a missing office cadence while preserving detached occurrences', async () => {
+ const db={execute:vi.fn(),beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()};
+ const anchor={id:14,client_id:3,agency_id:6,session_context_json:{reservedSessionBookingKey:'synthetic-series'}};
+ db.execute.mockResolvedValueOnce([[anchor]]).mockResolvedValueOnce([[anchor,{...anchor,id:15},{...anchor,id:16,session_context_json:{...anchor.session_context_json,appointmentMoveDetached:true}}]]).mockResolvedValue([{}]);
+ const receipt=await recordAppointmentCadence({id:7,officeEventId:14,agencyId:6,providerUserId:4},'BIWEEKLY',8,{getConnection:async()=>db});
+ expect(receipt.recurrenceFrequency).toBe('BIWEEKLY');
+ expect(db.execute.mock.calls[2][1]).toEqual(['BIWEEKLY',14,15]);
+ expect(db.commit).toHaveBeenCalledOnce();
+});
 it('records only missing cadence inside the scoped client series and rejects conflicting saved cadence', async () => {
   const connection = { execute: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() };
   const adapter = { getConnection: async () => connection };

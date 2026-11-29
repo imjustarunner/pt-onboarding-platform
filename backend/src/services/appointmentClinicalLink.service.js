@@ -63,16 +63,32 @@ export async function assertAppointmentClients(agencyId, participants, { allowTe
 }
 
 /** One clinical session per appointment/client, including group participants. */
-export async function ensureAppointmentClinicalLink(appointmentId, actorUserId = null) {
+function requiresClinicalAppointmentLink(appointment) {
+  return !((appointment.packageEntitlementId && !['mental_health', 'healthcare'].includes(appointment.businessType)) || ['tutoring', 'learning', 'coaching', 'consulting', 'mentorship', 'skills_development'].includes(appointment.businessType));
+}
+
+function verifyClinicalClient(sessions, appointment, requiredClientId) {
+  if (requiredClientId && !sessions.some(session => session?.id && Number(session.client_id) === Number(requiredClientId)
+    && Number(session.agency_id) === Number(appointment.agencyId) && Number(session.provider_user_id) === Number(appointment.providerUserId) && Number(session.appointment_id) === Number(appointment.id))) {
+    throw Object.assign(new Error('This appointment was saved, but its clinical encounter could not be verified. Review and retry this row before documenting or billing.'), { status: 409 });
+  }
+  return sessions;
+}
+
+export async function ensureAppointmentClinicalLink(appointmentId, actorUserId = null, { requiredClientId = null } = {}) {
   await assertClinicalWorkActive({ appointment_id: appointmentId });
   const appointment = await Appointment.findById(appointmentId);
   if (!appointment) throw Object.assign(new Error('Appointment not found'), { status: 404 });
-  if (appointment.productOrigin === 'auricwell_ehr') return [];
+  if (appointment.productOrigin === 'auricwell_ehr') {
+    if (!requiredClientId || !requiresClinicalAppointmentLink(appointment)) return [];
+    const session = await ClinicalSession.findById(appointment.clinicalSessionId);
+    return verifyClinicalClient([session], appointment, requiredClientId);
+  }
   const participants = await Appointment.listParticipants(appointmentId);
   const { reconcileAppointmentEnrollmentStatuses } = await import('./clientEnrollmentStatus.service.js');
   await assertAppointmentClients(appointment.agencyId, participants, { allowTerminated: true });
   await reconcileAppointmentEnrollmentStatuses(appointmentId,{actorUserId});
-  if ((appointment.packageEntitlementId && !['mental_health', 'healthcare'].includes(appointment.businessType)) || ['tutoring', 'learning', 'coaching', 'consulting', 'mentorship', 'skills_development'].includes(appointment.businessType)) return [];
+  if (!requiresClinicalAppointmentLink(appointment)) return [];
   const billing = await Appointment.getBilling(appointmentId);
   const sourceTimezone=Object.hasOwn(appointment,'persistedSourceTimezone')?appointment.persistedSourceTimezone:appointment.sourceTimezone||null;
   const claimBlocked = isProBonoFunding({serviceCode:appointment.serviceCode,billing})?'PRO_BONO: No automatic client charge or insurance claim; an explicit approved payer funding policy is required'
@@ -87,7 +103,17 @@ export async function ensureAppointmentClinicalLink(appointmentId, actorUserId =
       const result = await ensureAppointmentContext({ officeEventId: appointment.officeEventId, agencyId: appointment.agencyId,
         clientId: participant.clientId, actorUserId, syncAppointment: false });
       if (!result.ensured) throw Object.assign(new Error(`Clinical session linkage failed: ${result.reason}`), { status: 409 });
-      sessions.push(await ClinicalSession.findById(result.context.clinicalSessionId));
+      const sessionId = result.context.clinicalSessionId;
+      await clinicalPool.execute(`UPDATE clinical_sessions SET appointment_id=?
+        WHERE id=? AND agency_id=? AND provider_user_id=? AND client_id=? AND office_event_id=? AND appointment_id IS NULL`,
+        [appointment.id, sessionId, appointment.agencyId, appointment.providerUserId, participant.clientId, appointment.officeEventId]);
+      const session = await ClinicalSession.findById(sessionId);
+      if (!session || Number(session.appointment_id) !== Number(appointment.id) || Number(session.office_event_id) !== Number(appointment.officeEventId)
+        || Number(session.agency_id) !== Number(appointment.agencyId) || Number(session.client_id) !== Number(participant.clientId)
+        || Number(session.provider_user_id) !== Number(appointment.providerUserId)) {
+        throw Object.assign(new Error('The office encounter is missing or belongs to a different appointment.'), { status: 409 });
+      }
+      sessions.push(session);
     } else {
       let serviceLocation = null;
       const locationId = appointment.serviceLocationId || client.default_service_location_id;
@@ -106,7 +132,7 @@ export async function ensureAppointmentClinicalLink(appointmentId, actorUserId =
          ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id),
            scheduled_start_at = VALUES(scheduled_start_at), scheduled_end_at = VALUES(scheduled_end_at),
            provider_user_id = VALUES(provider_user_id), rendering_provider_user_id = VALUES(rendering_provider_user_id),
-           service_code = VALUES(service_code), duration_minutes = VALUES(duration_minutes), is_telehealth = VALUES(is_telehealth),
+           service_code = VALUES(service_code), duration_minutes = IF(JSON_EXTRACT(metadata_json, '$.actualTreatmentTime') IS NULL, VALUES(duration_minutes), duration_minutes), is_telehealth = VALUES(is_telehealth),
            metadata_json = JSON_SET(COALESCE(metadata_json, JSON_OBJECT()), '$.scheduledAudioOnly', ?),
            source_timezone = VALUES(source_timezone), service_location_id = VALUES(service_location_id),
            billing_office_location_id = VALUES(billing_office_location_id), place_of_service = VALUES(place_of_service)`,
@@ -123,6 +149,7 @@ export async function ensureAppointmentClinicalLink(appointmentId, actorUserId =
       sessions.push(rows[0]);
     }
   }
+  verifyClinicalClient(sessions, appointment, requiredClientId);
   if (claimBlocked) {
     for (const session of sessions) await clinicalPool.execute('UPDATE clinical_sessions SET claim_blocked_reason = ? WHERE id = ? AND agency_id = ?', [claimBlocked, session.id, appointment.agencyId]);
   }

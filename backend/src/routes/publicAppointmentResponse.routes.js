@@ -22,7 +22,7 @@ async function showPortalSetup(req, res, problem = '') {
   try {
     const { readClinicalPortalSetup } = await import('../services/clinicalPortalSetupEmail.service.js');
     const { dependent } = await readClinicalPortalSetup(req.params.token);
-    const form = `<form method="post"><label for="birth-date">${dependent ? 'Your dependent’s date of birth' : 'Your date of birth'}</label><p><input id="birth-date" name="birthDate" type="date" required></p><button type="submit">Continue to password setup</button></form>`;
+    const form = `<form method="post"><label for="birth-date">${dependent ? 'Your dependent’s date of birth' : 'Your date of birth'}</label><p><input id="birth-date" name="birthDate" type="date" required></p><button type="submit">Continue to password setup</button> <button type="submit" name="delivery" value="email">Email me a temporary access link</button></form>`;
     return res.status(problem ? 400 : 200).type('html').send(setupDocument(`${problem ? `<p role="alert">${e(problem)}</p>` : ''}${form}`));
   } catch {
     return res.status(410).type('html').send(setupDocument('<p>This setup link is unavailable. Contact your care team for a new invitation.</p>'));
@@ -33,9 +33,14 @@ router.post('/portal-setup/:token', async (req, res) => {
   if (req.get('origin') !== 'https://auricwell.com') return res.sendStatus(403);
   try {
     const { completeClinicalPortalSetup } = await import('../services/clinicalPortalSetupEmail.service.js');
+    if (req.body?.delivery === 'email') {
+      await completeClinicalPortalSetup(req.params.token, req.body.birthDate, { emailLink: true, req });
+      return res.status(200).type('html').send(setupDocument('<p>Check your inbox for a temporary link to set up your password.</p>'));
+    }
     const location = await completeClinicalPortalSetup(req.params.token, req.body?.birthDate);
     return res.redirect(303, location);
   } catch (error) {
+    if (error.status === 503) return res.status(503).type('html').send(setupDocument('<p>The setup email could not be sent. Return to your invitation to retry or contact your care team.</p>'));
     if (error.status === 400) return showPortalSetup(req, res, error.message);
     return res.status(410).type('html').send(setupDocument('<p>This setup link is unavailable. Contact your care team for a new invitation.</p>'));
   }
