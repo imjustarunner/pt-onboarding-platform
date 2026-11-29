@@ -90,7 +90,7 @@ describe.skipIf(!socket)('isolated clinical encounter database',()=>{
   await write(guest,'board_visibility',{...mine,visible:true});
   await expect(write(guest,'board_visibility',{shareId:board.id,targetId:hostStroke.id,visible:false})).rejects.toMatchObject({status:403});
   await write(host,'board_visibility',{...mine,visible:false});
-  await expect(write(guest,'board_visibility',{...mine,visible:false})).rejects.toMatchObject({status:409});
+  await expect(write(guest,'board_visibility',{...mine,visible:false})).rejects.toMatchObject({status:403});
   await expect(write(guest,'board_visibility',{...mine,visible:true})).rejects.toMatchObject({status:403});
   await expect(write(guest,'board_clear',{shareId:board.id})).rejects.toMatchObject({status:403});
   await expect(write(guest,'share',{mode:'video'})).rejects.toMatchObject({status:403});
@@ -108,6 +108,26 @@ describe.skipIf(!socket)('isolated clinical encounter database',()=>{
   await expect(write(host,'drawing',stroke)).rejects.toMatchObject({status:409});
   await write(host,'share',{mode:'whiteboard',boardId:board.id});
   await write(host,'drawing',stroke);
+ });
+ it('persists student chat after duplicate eraser contact and restores a host clear without exposing another encounter',async()=>{
+  const hostVideo=await officeHostVideo(room);await connect(hostVideo,'host');
+  const visit=await joinOffice(room,{displayName:'Synthetic learner'});await admitOfficeGuest(room,visit.id);
+  const host=await officeWorkspaceContext(room),guest=await officeWorkspaceContext(room,{id:visit.id,credential:visit.credential});
+  const write=(ctx,type,payload,requestId)=>appendWorkspace(ctx,{type,payload,requestId});
+  const {artifact:board}=await write(host,'share',{mode:'whiteboard',screenOverlay:true});
+  await write(host,'board_lock',{shareId:board.id,locked:false});
+  const {artifact:mine}=await write(guest,'drawing',{shareId:board.id,color:'#123456',points:[[1,1],[2,2]]});
+  await write(guest,'board_visibility',{shareId:board.id,targetId:mine.id,visible:false});
+  await write(guest,'board_visibility',{shareId:board.id,targetId:mine.id,visible:false});
+  const key='00000000-0000-4000-8000-000000000077';
+  const chats=await Promise.all([write(guest,'chat',{text:'A student message'},key),write(guest,'chat',{text:'A student message'},key)]);expect(chats[0].artifact.id).toBe(chats[1].artifact.id);
+  const {artifact:question}=await write(host,'board_prompt',{shareId:board.id,prompt:'Add the ones first',format:'example',x:5,y:5,width:50});
+  const {artifact:clear}=await write(host,'board_clear',{shareId:board.id});expect(clear.payload.targetIds).toEqual([question.id]);
+  await expect(write(guest,'board_restore',{shareId:board.id,targetId:clear.id})).rejects.toHaveProperty('status',403);
+  const {artifact:restored}=await write(host,'board_restore',{shareId:board.id,targetId:clear.id});expect(restored.payload.targetIds).toEqual([question.id]);
+  await write(host,'board_move',{shareId:board.id,targetId:question.id,x:10,y:10,width:50});
+  await expect(write(guest,'board_visibility',{shareId:board.id,targetId:question.id,visible:false})).rejects.toHaveProperty('status',403);
+  await expect(readWorkspace({...guest,agencyId:999})).rejects.toHaveProperty('status',404);
  });
  it('serializes competing admission requests and requires explicit couples intent',async()=>{
   const host=await officeHostVideo(room);await connect(host,'provider');

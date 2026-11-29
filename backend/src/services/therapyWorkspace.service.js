@@ -3,7 +3,7 @@ import { authorizeBoard, boardTypes, priorBoardRequest, unpack } from './teachin
 import { encryptChatText, decryptChatText } from './chatEncryption.service.js';
 import { clinicalAudit } from './clinicalSessionAudit.service.js';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-const TYPES=new Set(['chat','share','drawing','response','viewed','rating','download']);
+const TYPES=new Set(['session_focus','chat','share','drawing','response','viewed','rating','download']);
 const MODES=new Set(['video','whiteboard','pdf','book','media','resource','assessment','activity','treatment','worksheet']);
 const scope=c=>[c.kind,c.sessionId,c.generation || 0,c.agencyId];
 export function validateArtifact(context,body) {
@@ -22,11 +22,12 @@ export function validateArtifact(context,body) {
   if(payload.document && !/^data:application\/pdf;base64,JVBERi0[A-Za-z0-9+/=]+$/.test(payload.document))throw fail(400,'Choose a PDF document.');
   if(payload.questions && (!Array.isArray(payload.questions)||payload.questions.length>30||payload.questions.some(q=>typeof q!=='string'||q.length>500)))throw fail(400,'Use up to 30 short questions.');
  }
+ if(type==='session_focus'&&(context.role!=='provider'||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>1200))throw fail(400,'Only the tutor can set a short session focus.');
  if(type==='chat'&&(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>4000))throw fail(400,'Write a message up to 4,000 characters.');
  if(type==='rating'&&(!context.clientId||context.role!=='client'))throw fail(403,'Only the identified client may rate their treatment plan.');
  if(type==='drawing'&&(!Array.isArray(payload.points)||payload.points.length>2000||payload.points.some(p=>!Array.isArray(p)||p.length!==2||p.some(n=>!Number.isFinite(n)||n<0||n>1000))||!/^#[a-f0-9]{6}$/i.test(payload.color)))throw fail(400,'Invalid drawing.');
  if(['response','viewed','rating','drawing','download'].includes(type)&&!Number.isSafeInteger(payload.shareId))throw fail(400,'Choose a shared session tool.');
- const fields={chat:['text'],drawing:['shareId','color','points'],rating:['shareId','value'],download:['shareId'],viewed:['shareId','page'],response:['shareId','answers'],share:['mode','title','url','document','questions','description','planId','clientId','goals','versionId']}[type];
+ const fields={session_focus:['text'],chat:['text'],drawing:['shareId','color','points'],rating:['shareId','value'],download:['shareId'],viewed:['shareId','page'],response:['shareId','answers'],share:['mode','title','url','document','questions','description','planId','clientId','goals','versionId','screenOverlay']}[type];
  const clean=Object.fromEntries(fields.filter(key=>payload[key]!==undefined).map(key=>[key,payload[key]]));
  if(type==='share') {clean.title=String(clean.title||'').slice(0,150);clean.description=String(clean.description||'').slice(0,1000);if(clean.mode!=='treatment'){delete clean.planId;delete clean.clientId;delete clean.goals;}}
  if(type==='drawing') {
@@ -35,6 +36,7 @@ export function validateArtifact(context,body) {
   clean.highlight=payload.highlight===true;
   if(payload.targetId!=null)clean.targetId=payload.targetId;
  }
+ if(type==='share'&&payload.screenOverlay!==undefined){if(context.role!=='provider'||payload.mode!=='whiteboard'||typeof payload.screenOverlay!=='boolean')throw fail(403,'Only the host can prepare screen annotations.');}
  if(type==='share'&&payload.boardId!==undefined)clean.boardId=payload.boardId;
  return {type,payload:clean};
 }
@@ -83,7 +85,7 @@ export async function appendWorkspace(context,body,suppliedDb) {
  return authorizedWorkspace({...context,historical},async db=>{
  let {type,payload}=validateArtifact(context,body);
  const boardAction=boardTypes.has(type)||type==='drawing'||type==='share'&&['whiteboard','worksheet'].includes(payload.mode);
- const key=boardAction?body.requestId||null:null;
+ const key=body.requestId||null;
  if(key){const prior=await priorBoardRequest(db,context,key);if(prior){if(prior.artifact_type!==type)throw fail(409,'This action has already been used.');return {artifact:{id:prior.id,actor:prior.actor,role:prior.actor_role,type,payload:unpack(prior)}};}}
  if(boardAction||type==='share'&&context.role!=='provider')payload=await authorizeBoard(db,context,type,payload);
  if(['response','viewed','rating','drawing','download'].includes(type)) {
@@ -95,7 +97,7 @@ export async function appendWorkspace(context,body,suppliedDb) {
   if(type==='response'&&(!['assessment','activity'].includes(shared.mode)||!Array.isArray(payload.answers)||payload.answers.length!==(shared.questions||[]).length||payload.answers.some(a=>typeof a!=='string'||a.length>4000)))throw fail(400,'Complete the shared questions.');
  }
  const values=[...scope(context),context.actor,context.role,type,JSON.stringify(encryptChatText(JSON.stringify(payload)))];
- const [r]=boardAction?await db.execute('INSERT INTO therapy_session_artifacts (session_kind,session_id,generation,agency_id,actor,actor_role,artifact_type,payload_envelope,board_id,board_target_id,board_request_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[...values,payload.shareId||null,payload.targetId||null,key]):await db.execute('INSERT INTO therapy_session_artifacts (session_kind,session_id,generation,agency_id,actor,actor_role,artifact_type,payload_envelope) VALUES (?,?,?,?,?,?,?,?)',values);
+ const [r]=(boardAction||key)?await db.execute('INSERT INTO therapy_session_artifacts (session_kind,session_id,generation,agency_id,actor,actor_role,artifact_type,payload_envelope,board_id,board_target_id,board_request_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[...values,payload.shareId||null,payload.targetId||null,key]):await db.execute('INSERT INTO therapy_session_artifacts (session_kind,session_id,generation,agency_id,actor,actor_role,artifact_type,payload_envelope) VALUES (?,?,?,?,?,?,?,?)',values);
  if(type==='board_review' && context.recordBoardReview)await context.recordBoardReview(db,payload,r.insertId);
  await clinicalAudit(context,type==='download'?'clinical_download_requested':'clinical_content_saved',{artifactId:r.insertId,artifactType:type},db);
  return {artifact:{id:r.insertId,actor:context.actor,role:context.role,type,payload,createdAt:new Date().toISOString()}};

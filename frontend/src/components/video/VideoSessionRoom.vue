@@ -92,7 +92,7 @@
             v-show="screenFocused"
             class="vsr__tile vsr__tile--screen"
           >
-            <div ref="screenEl" class="vsr__media" />
+            <div ref="screenEl" class="vsr__media" /><div v-if="screenFocused&&$slots['screen-overlay']" class="vsr__screen-overlay"><slot name="screen-overlay"/></div>
             <span class="vsr__label">{{ screenShareLabel || 'Screen share' }}</span>
           </div>
 
@@ -665,6 +665,7 @@ const props = defineProps({
   isHostOrCohost: { type: Boolean, default: false },
   serverManagedEnd: { type: Boolean, default: false },
   /** everyone | restricted — restricted requires canShareScreen or a host grant */
+  screenShareHostRole: { type: String, default: '' },
   screenShareMode: { type: String, default: 'everyone' },
   /** When mode is restricted: whether this user may share without a grant */
   canShareScreen: { type: Boolean, default: true },
@@ -708,7 +709,8 @@ const emit = defineEmits([
   'reaction',
   'transcript-control',
   'cohost-granted',
-  'screen-sharing-change'
+  'screen-sharing-change',
+  'workspace-changed'
 ]);
 
 // Standalone rooms do not always bind v-model. Keep their layout functional too.
@@ -1136,6 +1138,7 @@ const screenShareButtonTitle = computed(() => {
   return 'Screen share is limited to the host/presenter — ask them to allow you';
 });
 
+function isScreenShareHost(connection){try{const data=typeof connection?.data==='string'?JSON.parse(connection.data):connection?.data;return !!data?.grantId&&data.role===props.screenShareHostRole;}catch{return false;}}
 function shareGrantedFor(connectionId) {
   const id = String(connectionId || '').trim();
   if (!id) return false;
@@ -1756,8 +1759,10 @@ function cycleLayoutFocus() {
   setTileFocus(next);
 }
 
-watch(() => videoFullscreen.value, (on) => {
+watch(() => videoFullscreen.value, async (on) => {
   if (on) layoutMenuOpen.value = false;
+  await nextTick();
+  if(screenEl.value){const active=sharingScreen.value?screenPublisher:screenSubscriber;reparentMediaElement(mediaElement(active),screenEl.value);forceMediaFill(screenEl.value);}
 });
 
 function applyForceMuteLocal() {
@@ -1865,7 +1870,7 @@ function attachPublisherAudioLevel() {
 }
 
 function reparentMediaElement(mediaEl, targetEl) {
-  if (!mediaEl || !targetEl) return;
+  if (!mediaEl || !targetEl || mediaEl===targetEl || mediaEl.contains?.(targetEl)) return;
   if (mediaEl.parentNode === targetEl) return;
   targetEl.innerHTML = '';
   targetEl.appendChild(mediaEl);
@@ -2174,6 +2179,7 @@ async function subscribeStreamOnce(stream, owner) {
 
   if (screen) {
     if (props.trainingPolicy && !trainingStreamPermission(stream).proctor) return;
+    if(props.screenShareHostRole&&isRestrictedScreenShare.value&&!isScreenShareHost(stream.connection)&&!shareGrantedFor(connectionIdFrom(stream.connection)))return;
     // Concurrent picker completions can race. Every client chooses the same
     // presenter, retaining the lead trainer's precedence over co-trainers.
     if (sharingScreen.value) {
@@ -2636,6 +2642,7 @@ async function connect() {
     });
 
     // Signals are refresh hints only; permissions still come from the API.
+    on('signal:workspace_changed',()=>emit('workspace-changed'));
     on('signal:training_state_changed', () => {
       if (props.trainingPolicy) emit('training-state-changed');
     });
@@ -2736,6 +2743,7 @@ async function connect() {
     });
     on('signal:screen_share_grant', (event) => {
       if (props.trainingPolicy) return;
+      if(props.screenShareHostRole&&!isScreenShareHost(event.from))return;
       let data = {};
       try { data = JSON.parse(event?.data || '{}'); } catch { data = {}; }
       const target = String(data.connectionId || '').trim();
@@ -2824,6 +2832,7 @@ async function connect() {
     }), 'Connecting to video');
 
     transportConnected.value = true;
+    emit('connection-status',{event:'transport-connected'});
     await nextTick();
     const publisherMountEl = localMediaStageEl.value || localPublisherHostEl.value;
     if (publisherMountEl) publisherMountEl.innerHTML = '';
@@ -3067,6 +3076,7 @@ async function connect() {
     const sanitized = sanitizeVideoError(err);
     errorMessage.value = sanitized.message;
     errorMeta.value = sanitized;
+    emit('connection-status',{event:'connection-error',message:sanitized.message});
     emit('error', err);
   }
 }
@@ -3233,6 +3243,7 @@ async function toggleScreenShare() {
 }
 
 function disconnect(emitEvent = true) {
+  localShareGranted.value=false;screenShareGrants.value={};
   connectAttempt?.cancel();
   connectAttempt = null;
   for (const capture of pendingInterviewMicrophones) discardInterviewMicrophone(capture);
@@ -3820,6 +3831,9 @@ defineExpose({
   toggleMic,
   toggleCamera,
   toggleScreenShare,
+  grantScreenShare,
+  shareGrantedFor,
+  effectiveCanShareScreen,
   toggleRaiseHand,
   sendReaction,
   signalTranscriptControl,
@@ -5111,3 +5125,5 @@ defineExpose({
 <style scoped>
 .vsr__stage--side-left .vsr__tile--featured{grid-column:2!important;grid-row:1 / -1!important}.vsr__stage--side-right .vsr__tile--featured{grid-column:1!important;grid-row:1 / -1!important}.vsr__stage--side-left .vsr__tile--pip{grid-column:1!important}.vsr__stage--side-right .vsr__tile--pip{grid-column:2!important}.vsr__stage--side-left .vsr__tile--pip,.vsr__stage--side-right .vsr__tile--pip{min-height:0!important;max-height:none;align-self:center}
 </style>
+
+<style scoped>.vsr__screen-overlay{position:absolute;inset:0;z-index:5;pointer-events:none}.vsr__screen-overlay :deep(button),.vsr__screen-overlay :deep(input),.vsr__screen-overlay :deep(select),.vsr__screen-overlay :deep(textarea){pointer-events:auto}</style>

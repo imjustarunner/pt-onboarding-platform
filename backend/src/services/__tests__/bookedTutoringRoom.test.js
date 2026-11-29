@@ -1,3 +1,5 @@
+import {nluSessionHubClientAccess} from '../nluSessionHubAccess.service.js';
+vi.mock('../nluSessionHubAccess.service.js',()=>({nluSessionHubClientAccess:vi.fn(async()=>({client:{full_name:'Synthetic student'}}))}));
 vi.mock('../../models/StudentSubject.model.js',()=>({default:{listByClient:vi.fn(async()=>[]),findById:vi.fn()}}));
 vi.mock('../../models/StudentLearningPlan.model.js',()=>({default:{findActiveBySubject:vi.fn(),listBySubject:vi.fn(),listGoals:vi.fn(),getPlanBundle:vi.fn()}}));
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
@@ -179,3 +181,21 @@ it('never relabels an existing platform media record as an externally attended m
  await expect(room.startBookedExternalTutoring(ctx,{body:{attended:true}})).rejects.toMatchObject({status:409,message:expect.stringContaining('platform video record')});
  expect(clinicalAudit).not.toHaveBeenCalled();expect(db.execute.mock.calls.some(([sql])=>sql.includes('actual_started_at=UTC_TIMESTAMP()'))).toBe(false);
 });
+
+it.each(['HOMEWORK HELP','H2014','90837','CUSTOM-NLU'])('opens the full NLU Hub for %s while retaining its actual service',async serviceCode=>{
+ const appointment={...a,serviceCode,businessType:serviceCode==='HOMEWORK HELP'?'learning':'mental_health',videoRoomMode:'unique_session'};
+ Appointment.findById.mockResolvedValue(appointment);
+ const ctx=await room.bookedTutoringAccess(tutor,359);
+ expect(ctx).toMatchObject({appointment:{serviceCode,businessType:appointment.businessType},hubV2:true,activitiesOnly:true});
+ expect(nluSessionHubClientAccess).toHaveBeenCalledWith(tutor,appointment,2547,true);
+ expect(assertLearningClientAccess).not.toHaveBeenCalled();
+ expect((await room.tutoringRoomStatus(ctx)).serviceCode).toBe(serviceCode);
+});
+it('keeps arbitrary service codes out of another agency’s Hub',async()=>{
+ const Agency=(await import('../../models/Agency.model.js')).default;
+ Agency.findById.mockResolvedValueOnce({id:2,slug:'itsco'});Appointment.findById.mockResolvedValue({...a,agencyId:2,serviceCode:'H2014',businessType:'mental_health'});
+ await expect(room.bookedTutoringAccess(tutor,359)).rejects.toHaveProperty('status',404);
+});
+
+it('keeps a participant choice separate from the invitation owner and requires it before admission',async()=>{const family=await room.bookedTutoringAccess(parent,359);await room.joinBookedTutoringRoom(family,{participantKind:'student'});expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('participant_kind'),[600,1759,2547,'user-1759','student']);session.booked_media_id='exact-room';visits=[{id:9,user_id:1759,status:'waiting',participant_kind:'unspecified'}];const host=await room.bookedTutoringAccess(tutor,359);await expect(room.admitBookedTutoringParticipant(host,9)).rejects.toHaveProperty('status',409);expect(media.clinicalVideoToken).not.toHaveBeenCalled();});
+it('shows a participant label without claiming the invitation owner is the learner',()=>{expect(room.tutoringParticipantLabel('student','Parker','Rene')).toBe('Parker · Student (self-reported)');expect(room.tutoringParticipantLabel('guardian','Parker','Rene')).toBe('Rene · Guardian (self-reported)');expect(room.tutoringParticipantLabel('unspecified','Parker','Rene')).toContain('Participant not identified');});

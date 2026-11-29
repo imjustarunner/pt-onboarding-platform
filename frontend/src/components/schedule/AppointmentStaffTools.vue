@@ -25,7 +25,7 @@ async function openLearningWorkspace() {
 }
 async function load() {
   const current = ++request; loading.value = true; error.value = ''; saved.value = ''; data.value = null; editing.value = false; messaging.value = false;
-  try { const result = await (props.transport || api).get(`${props.basePath}/${props.appointmentId}/staff-tools`, { skipGlobalLoading: true }); if (current === request) { data.value = result.data; emit('details',result.data);draft.value = result.data.alert?.text || ''; showOnSchedule.value = !!result.data.alert?.showOnSchedule; selectedClientId.value = result.data.clients?.[0]?.id || 0; } }
+  try { const result = await (props.transport || api).get(`${props.basePath}/${props.appointmentId}/staff-tools`, { skipGlobalLoading: true, timeout:15000 }); if (current === request) { data.value = result.data; emit('details',result.data);draft.value = result.data.alert?.text || ''; showOnSchedule.value = !!result.data.alert?.showOnSchedule; selectedClientId.value = result.data.clients?.[0]?.id || 0; } }
   catch (e) { if (current === request && (props.transport || e.response?.status !== 403)) error.value = e.response?.data?.error?.message || 'Could not load appointment tools.'; }
   finally { if (current === request) loading.value = false; }
 }

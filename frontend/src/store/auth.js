@@ -157,7 +157,7 @@ export const useAuthStore = defineStore('auth', () => {
       
       // Try regular login first
       try {
-        response = await api.post('/auth/login', { username: identifier, password, organizationSlug: orgSlug || undefined }, { skipAuthRedirect: true });
+        response = await api.post('/auth/login', { username: identifier, password, organizationSlug: orgSlug || undefined }, { skipAuthRedirect: true, ...(/^nlu(?:-|$)/.test(orgSlug||'')?{timeout:30000}:{}) });
       } catch (regularLoginError) {
         // If regular login fails, try approved employee login
         if (regularLoginError.response?.status === 403 && regularLoginError.response?.data?.error?.code === 'SSO_REQUIRED') {

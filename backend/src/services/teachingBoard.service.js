@@ -13,6 +13,7 @@ export const boardTypes = new Set([
   'board_lock',
   'board_surface',
   'board_clear',
+  'board_restore',
   'board_prompt',
   'board_move',
   'board_visibility',
@@ -66,6 +67,18 @@ export async function priorBoardRequest(db, ctx, key) {
     throw fail(400, 'Invalid board request.');
   return latest(db, ctx, 'board_request_id=? AND actor=?', [key, ctx.actor]);
 }
+// Rebuild only visibility from append-only events; never rewrite erased work.
+export function visibleBoardItems(rows) {
+  const items=new Map();
+  for(const row of rows){const p=unpack(row);
+    if(['drawing','board_prompt'].includes(row.artifact_type))items.set(Number(row.id),{row,visible:true,changedBy:null});
+    if(row.artifact_type==='board_clear')for(const item of items.values()){item.visible=false;item.changedBy=row.actor;}
+    if(row.artifact_type==='board_restore')for(const id of p.targetIds||[]){const item=items.get(Number(id));if(item){item.visible=true;item.changedBy=row.actor;}}
+    if(row.artifact_type==='board_visibility'){const item=items.get(Number(p.targetId));if(item){item.visible=p.visible;item.changedBy=row.actor;}}
+  }
+  return items;
+}
+async function pageItems(db,ctx,boardId){const [rows]=await db.execute(`SELECT id,actor,actor_role,artifact_type,payload_envelope FROM therapy_session_artifacts WHERE ${scopeSql} AND board_id=? ORDER BY id`,[...scope(ctx),boardId]);return visibleBoardItems(rows);}
 // Caller holds the encounter row lock for the entire validation and append.
 export async function authorizeBoard(db, ctx, type, p) {
   const host = ctx.role === 'provider';
@@ -134,7 +147,18 @@ export async function authorizeBoard(db, ctx, type, p) {
       throw fail(400, 'Choose a board background.');
     return { ...base, surface: p.surface };
   }
-  if (type === 'board_clear') return base;
+  if(type==='board_clear'){
+    const items=await pageItems(db,ctx,p.shareId);
+    return {...base,targetIds:[...items].filter(([,item])=>item.visible).map(([id])=>id)};
+  }
+  if(type==='board_restore'){
+    const clear=await latest(db,ctx,"board_id=? AND artifact_type='board_clear'",[p.shareId]);
+    if(!clear||Number(clear.id)!==p.targetId)throw fail(409,'Choose the most recently cleared page.');
+    if(await latest(db,ctx,"board_id=? AND artifact_type='board_restore' AND id>?",[p.shareId,clear.id]))throw fail(409,'This page has already been restored.');
+    const original=unpack(clear);
+    if(!Array.isArray(original.targetIds))throw fail(409,'This older clear has no restoration snapshot.');
+    return {...base,targetId:Number(clear.id),targetIds:original.targetIds};
+  }
   if (type === 'board_prompt') {
     if (p.goalId && (!id(p.goalId) || ctx.kind !== 'tutoring'))
       throw fail(400, 'Choose a goal from this lesson.');
@@ -177,7 +201,7 @@ export async function authorizeBoard(db, ctx, type, p) {
   const original = unpack(item);
   if (original.shareId !== p.shareId) throw fail(404, 'Board item unavailable.');
   const clear = await latest(db, ctx, "board_id=? AND artifact_type='board_clear'", [p.shareId]);
-  if (Number(clear?.id || 0) >= p.targetId) throw fail(409, 'This item was cleared.');
+  if (Number(clear?.id || 0) >= p.targetId) {const items=await pageItems(db,ctx,p.shareId);if(!items.get(p.targetId)?.visible)throw fail(409, 'This item was cleared. Restore the page first.');}
   const target = { ...base, targetId: p.targetId };
   if (type === 'board_visibility') {
     if (!host && (item.actor !== ctx.actor || item.artifact_type !== 'drawing'))
@@ -185,8 +209,8 @@ export async function authorizeBoard(db, ctx, type, p) {
     const previous = await latest(db, ctx, "board_target_id=? AND artifact_type='board_visibility'", [
       p.targetId
     ]);
-    if ((previous ? unpack(previous).visible : true) === p.visible)
-      throw fail(409, 'This item already has that visibility.');
+    // Repeated own eraser contact is harmless, but cannot take ownership of a host erase.
+    if(!host&&previous&&previous.actor!==ctx.actor&&(unpack(previous).visible===p.visible))throw fail(403,'This stroke was changed by the host.');
     if (!host && p.visible === true) {
       if (!previous || previous.actor !== ctx.actor || unpack(previous).visible !== false)
         throw fail(403, 'Only the person who erased this stroke may restore it.');

@@ -22,7 +22,7 @@
           </select></label
         >
         <button type="button" class="accent" @click="composing = !composing">Insert question</button>
-        <button type="button" @click="format='example';composing=true">Text / worked example</button>
+        <button type="button" @click="format='example';composing=true">Add text box</button>
         <button
           type="button"
           :aria-pressed="!page.locked"
@@ -31,8 +31,8 @@
           {{ page.locked ? 'Unlock student editing' : 'Lock student editing' }}
         </button></template
       >
-      <span class="board-status" role="status">{{
-        page.locked ? 'View only · Student editing locked' : 'Work together · Student editing on'
+      <span class="board-status" :class="{locked:page.locked}" role="status">{{
+        page.locked ? 'LOCKED · Tutor only' : 'OPEN · You can write now'
       }}</span>
     </div>
     <form v-if="host && composing" class="composer" @submit.prevent="present">
@@ -63,7 +63,7 @@
         </button></template
       >
       <label class="wide"
-        >Question or example<textarea v-model="question" required maxlength="1200" rows="2" />
+        >Question or example<textarea v-model="question" required maxlength="1200" rows="6" />
       </label>
       <label v-if="format === 'choice'" class="wide"
         >Choices, one per line<textarea v-model="choices" required rows="3" />
@@ -105,8 +105,7 @@
           <option value="ellipse">Ellipse</option>
         </select></label
       >
-      <label>Ink <input v-model="ink" type="color" /></label
-      ><label
+      <div class="ink-palette" role="group" aria-label="Ink color"><button v-for="color in palette" :key="color" type="button" :style="{background:color}" :aria-label="'Ink '+color" :aria-pressed="ink===color" @click="ink=color"></button><label>Ink <input v-model="ink" type="color" aria-label="Custom ink color" /></label></div><label
         >Width
         <select v-model.number="width">
           <option v-for="w in [2, 4, 8, 14]" :key="w">{{ w }}</option>
@@ -114,7 +113,7 @@
       >
       <button :disabled="!undoItem" @click="visibility(undoItem, false)">Undo</button
       ><button :disabled="!redoItem" @click="visibility(redoItem, true)">Redo</button>
-      <button v-if="host" @click="confirmClear = true">Clear page</button>
+      <button :disabled="!ownInk.some(i=>i.visible)||busy" @click="clearOwnInk">Clear my ink</button><button v-if="host" @click="confirmClear = true">Clear page</button><button v-if="host&&lastClear&&!restored" :disabled="busy" @click="post('board_restore',{targetId:lastClear.id})">Restore last cleared page</button>
     </div>
     <div v-if="host && confirmClear" class="board-bar" role="group" aria-label="Confirm clear">
       Clear all ink and questions on this page?<button @click="clear">Clear everything</button
@@ -132,7 +131,7 @@
         }}
       </p>
       <article v-for="item in prompts" :key="item.id" class="question" :style="cardStyle(item)">
-        <div class="question-top">
+        <div class="question-top"><button v-if="host" type="button" class="remove-item" aria-label="Remove this item" @click="visibility(item,false)">×</button>
           <span>{{
             item.payload.skill || (item.payload.format === 'example' ? 'Worked example' : 'Practice')
           }}</span
@@ -285,6 +284,7 @@ const props = defineProps({
   learningContext: Object,
   materials: Array,
   readMaterial: Function,
+  overlay:Boolean,
   busy: Boolean
 });
 const surface = ref(null),
@@ -309,6 +309,9 @@ const composing = ref(false),
   composerError = ref(''),
   responses = reactive({});
 const tools = ['Select', 'Pen', 'Highlight', 'Eraser'];
+const palette=['#16314d','#2563eb','#148474','#dc2626','#7c3aed','#d97706'];
+const lastClear=computed(()=>props.events.filter(e=>e.type==='board_clear'&&e.payload.shareId===props.boardId).at(-1));
+const restored=computed(()=>props.events.some(e=>e.type==='board_restore'&&e.payload.targetId===lastClear.value?.id));
 const shape = ref('freehand'),
   modelType = ref(''),
   parts = ref(4),
@@ -371,17 +374,17 @@ async function rate(item, e) {
   }
 }
 const coords = (points) => points.map((p) => p.join(',')).join(' ');
-const post = (type, payload) =>
-  props.save(type, { shareId: props.boardId, ...payload }, crypto.randomUUID());
+const post = async (type, payload) => {try{return await props.save(type, { shareId: props.boardId, ...payload }, crypto.randomUUID());}catch{return false;}};
 const openPage = (id) =>
   props.save(
     'share',
-    { mode: 'whiteboard', title: 'Shared whiteboard', boardId: id },
+    { mode: 'whiteboard', title: props.overlay?'Screen annotations':'Shared whiteboard', boardId: id,...(props.overlay?{screenOverlay:true}:{}) },
     crypto.randomUUID()
   );
 const newPage = () =>
-  props.save('share', { mode: 'whiteboard', title: 'Shared whiteboard' }, crypto.randomUUID());
+  props.save('share', { mode: 'whiteboard', title: props.overlay?'Screen annotations':'Shared whiteboard',...(props.overlay?{screenOverlay:true}:{}) }, crypto.randomUUID());
 const visibility = (item, visible) => item && post('board_visibility', { targetId: item.id, visible });
+async function clearOwnInk(){for(const item of ownInk.value.filter(i=>i.visible)){if(await visibility(item,false)===false){notify.value='Some ink was not cleared. Retry the saved change before leaving.';return;}}notify.value='Your ink was cleared. Questions and other people’s work are kept. Use Redo to restore your marks.';}
 async function clear() {
   if (await post('board_clear', {})) confirmClear.value = false;
 }
@@ -500,7 +503,7 @@ function endInk(e) {
     width: width.value,
     highlight: tool.value === 'Highlight',
     targetId: activePrompt.value || undefined
-  });
+  }).catch(()=>{});
 }
 function eraseOrDraw(e, item) {
   if (tool.value === 'Eraser' && editable.value && (props.host || item.actor === props.actor))
@@ -567,6 +570,7 @@ watch(
     if (!ids.includes(activePrompt.value)) activePrompt.value = null;
   }
 );
+defineExpose({openText:()=>{format.value='example';composing.value=true;}});
 </script>
 <style scoped>
 .teaching-board {
@@ -770,3 +774,9 @@ button.accent {
   background: #196b60;
 }
 </style>
+
+<style scoped>
+.ink-palette{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.ink-palette>button{width:28px;height:28px;min-width:28px;padding:0;border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #9badbb}.ink-palette>button[aria-pressed=true]{outline:3px solid #397c83;outline-offset:2px}.ink-palette input[type=color]{width:42px!important;height:32px;padding:2px;min-width:42px}.board-status{border-radius:8px;background:#dcfce7;padding:9px 12px;border:1px solid #6bb99d}.board-status.locked{background:#fff0d2;color:#795016;border-color:#d6b56d}.question-top .remove-item{margin-left:auto;font-size:20px;line-height:1;width:30px;height:30px}.composer{background:#f7fbfc}.composer .wide textarea{font:inherit;min-height:130px;padding:12px;line-height:1.6}.composer label:first-child{font-weight:650}
+</style>
+
+<style scoped>.question-top .remove-item{order:3;margin-left:0}.question-top>span{margin-right:auto}</style>

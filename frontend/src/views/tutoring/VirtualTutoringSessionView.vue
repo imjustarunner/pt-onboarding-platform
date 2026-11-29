@@ -26,15 +26,15 @@
   <AppointmentChangeWizard v-if="state.host" :change="appointmentChange" @completed="refresh" />
  </main>
  <template v-else-if="state?.sessionHubV2">
- <TutoringSessionHub :state="state" :video="video" :connected="connected" :closed="closed" :in-person="inPerson" :busy="busy" :wants-join="wantsJoin" :guest="!!guestSessionId" :brand="brand" :logo="logo" :back-path="backPath" :error="error||reconnectError" :window-message="windowMessage" :link-notice="linkNotice" :manual-join-link="manualJoinLink" :join-recipients="joinRecipients" :selected-recipient="selectedRecipient" @select-recipient="selectedRecipient=$event;manualJoinLink='';linkNotice=''" :goals="allGoals" :learning-context="learningContext" :request="request" :workspace-request="workspaceRequest" :rate-activity="state.host?rateActivity:undefined" :generate-question="state.host?generateQuestion:undefined" :read-material="readMaterial" :renew-video="renewVideo" @join="join" @start="startInPerson" @end="confirmingEnd=true" @leave="leave" @admit="admit" @refresh="refresh" @connected="onMediaConnected" @disconnected="reconnect" @copy-link="copyJoinLink" @revoke-link="revokeLink">
+ <TutoringSessionHub :poll-allowed="()=>!!guestSessionId||canPollWorkspace()" :review-on-end="reviewOnEnd" :participant-kind="participantKind" @select-participant="participantKind=$event" :state="state" :video="video" :connected="connected" :closed="closed" :in-person="inPerson" :busy="busy" :wants-join="wantsJoin" :guest="!!guestSessionId" :brand="brand" :logo="logo" :back-path="backPath" :error="error||reconnectError" :window-message="windowMessage" :link-notice="linkNotice" :manual-join-link="manualJoinLink" :join-recipients="joinRecipients" :selected-recipient="selectedRecipient" @select-recipient="selectedRecipient=$event;manualJoinLink='';linkNotice=''" :goals="allGoals" :learning-context="learningContext" :request="request" :workspace-request="workspaceRequest" :rate-activity="state.host?rateActivity:undefined" :generate-question="state.host?generateQuestion:undefined" :read-material="readMaterial" :renew-video="renewVideo" @join="join" @start="startInPerson" @end="confirmingEnd=true" @leave="leave" @admit="admit" @refresh="retryHubConnection" @connected="onMediaConnected" @media-status="onMediaStatus" @disconnected="reconnect" @copy-link="copyJoinLink" @revoke-link="revokeLink">
   <template #attendance><AppointmentNoShowStatus v-if="state.host" :appointment-id="Number(state.appointmentId)" :resolved-attendance="ended&&!!state.startedAt" :time-zone="state.timeZone" @undone="refresh" @changed="refresh" /></template>
   <template #learning><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h3>{{entry.subject.subject_label}}</h3><p>{{entry.activePlan?.title||'Learning plan awaiting review'}}</p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p></section><p v-if="!state.host">Your tutor chooses practice for your learning goals. Only reviewed work is shared here.</p></template>
-  <template #notes><TutoringSessionNoteEditor :key="appointmentId" :appointment-id="appointmentId" :params="params()" :request="request" :ended="ended&&!!state.startedAt" :goals="allGoals" @shared="noteVersion++" /></template>
+  <template #notes><p v-if="state.activitiesOnly" class="session-service-context">Tutoring activities for {{state.title}}. The selected service keeps its own rates and required documentation.</p><TutoringSessionNoteEditor :key="appointmentId" :appointment-id="appointmentId" :params="params()" :request="request" :ended="ended&&!!state.startedAt" :goals="allGoals" @shared="noteVersion++" /></template>
   <template #progress><TutoringSessionLearningPanel v-if="hasApprovedPlan" :key="`${state.sessionId}-${noteVersion}`" :client-id="state.clientId" :agency-id="state.agencyId" :session-id="state.sessionId" :request="request" :session-type="inPerson?'in_person':'virtual'" /></template>
   <template #summary><article v-if="state.familySummary"><h3>Session summary</h3><p>{{state.familySummary.summary.workedOn}}</p><p>{{state.familySummary.summary.howItWent}}</p><p>{{state.familySummary.summary.homePractice}}</p></article></template>
  </TutoringSessionHub>
  <AppointmentChangeWizard v-if="state.host" :change="appointmentChange" @completed="refresh"/>
- <section v-if="confirmingEnd" class="hub-end-confirm" role="dialog" aria-modal="true" aria-label="End booked tutoring session"><h2>End appointment #{{state.appointmentId}} for everyone?</h2><p>This closes only this tutoring session and records its actual end time.</p><button :disabled="busy" @click="finish">End session for everyone</button><button :disabled="busy" @click="confirmingEnd=false">Keep session open</button></section>
+ <section v-if="confirmingEnd" class="hub-end-confirm" role="dialog" aria-modal="true" aria-label="End booked tutoring session"><h2>End appointment #{{state.appointmentId}} for everyone?</h2><p>This closes this session and records its actual end time. Next, review the activities and family summary, then sign and share. No summary is sent until you sign.</p><button :disabled="busy" @click="finish">End session for everyone</button><button :disabled="busy" @click="confirmingEnd=false">Keep session open</button></section>
  </template>
  <main v-else class="tutoring-room" :class="{focused}">
   <header><img v-if="logo" :src="logo" :alt="brand" /><div><p class="brand-name">{{brand}}</p><h1>Session Hub</h1><p><span v-if="state?.studentName">{{state.studentName}} · </span>{{state?.title || 'Tutoring session'}} · {{inPerson?'In person':'Virtual'}}</p><p v-if="state">Appointment #{{ state.appointmentId }} · {{ scheduleLabel }} · {{ statusLabel }}</p></div><button v-if="video" class="focus-toggle" type="button" :aria-pressed="focused" @click="focused=!focused">{{focused?"Show session panels":"Focus on lesson"}}</button><router-link :to="backPath">Back to {{ state?.host ? 'my schedule' : 'my portal' }}</router-link></header>
@@ -83,7 +83,7 @@
    </div>
   </template>
   <AppointmentChangeWizard v-if="state?.host" :change="appointmentChange" @completed="refresh" />
-  <section v-if="confirmingEnd" role="dialog" aria-modal="true" aria-label="End booked tutoring session"><h2>End appointment #{{state.appointmentId}} for everyone?</h2><p>This closes only this tutoring session and records its actual end time.</p><button :disabled="busy" @click="finish">End session for everyone</button><button :disabled="busy" @click="confirmingEnd=false">Keep session open</button></section>
+  <section v-if="confirmingEnd" role="dialog" aria-modal="true" aria-label="End booked tutoring session"><h2>End appointment #{{state.appointmentId}} for everyone?</h2><p>This closes this session and records its actual end time. Next, review the activities and family summary, then sign and share. No summary is sent until you sign.</p><button :disabled="busy" @click="finish">End session for everyone</button><button :disabled="busy" @click="confirmingEnd=false">Keep session open</button></section>
  </main>
 </template>
 <script setup>
@@ -120,7 +120,7 @@ function openNoShow(){
  }});
 }
 const focused=ref(false),materials=ref([]);
-const state=ref(null),loading=ref(true),error=ref(''),video=ref(null),connected=ref(false),wantsJoin=ref(false),busy=ref(false),confirmingEnd=ref(false);
+const state=ref(null),loading=ref(true),error=ref(''),video=ref(null),connected=ref(false),wantsJoin=ref(false),busy=ref(false),confirmingEnd=ref(false),reviewOnEnd=ref(false);
 const learningContext=ref(null),contextError=ref(''),noteVersion=ref(0);
 const inPerson=computed(()=>String(state.value?.modality).toUpperCase()==='IN_PERSON');
 const hasApprovedPlan=computed(()=>(learningContext.value?.tracks||[]).some(t=>t.bundle));
@@ -137,6 +137,7 @@ const waitingForAdmittedConnection=computed(()=>admitted.value.some(visit=>{
  return seconds>=0&&seconds<45000&&!visit.mediaDurationSeconds;
 }));
 const externalAttended=ref(false);
+const participantKind=ref('');
 const offPlatform=computed(()=>['google_meet','external'].includes(state.value?.videoRoomMode));
 const externalMeetingUrl=computed(()=>{
  try{const url=new URL(state.value?.meetingUrl);if(url.protocol!=='https:'||url.username||url.password)return '';if(state.value?.videoRoomMode==='google_meet'&&!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(url.href))return '';return url.href;}catch{return '';}
@@ -166,6 +167,7 @@ function clearPresence() {
 }
 function updatePresence() {
  const room = state.value;
+ if(inPerson.value&&room?.host&&room.startedAt&&!closed.value){stopPresence ||= startLiveMeetingPresence();return;}
  if (mediaPaused || !wantsJoin.value || !video.value || closed.value || !room?.available ||
      !(room.host ? room.roomState === 'active' && (room.sessionHubV2 || admitted.value.length) : room.visit?.status === 'admitted')) {
   clearPresence();
@@ -191,12 +193,13 @@ async function refresh(){if(stopped||(!appointmentId&&!props.guestSessionId)||(!
  (state.value.host ? state.value.roomState==='active' : state.value.visit?.status==='admitted')){
  wantsJoin.value=true;
  try { await renewVideo(); } catch(e){wantsJoin.value=false;rememberJoin(false);throw e;}
- }else if(wantsJoin.value&&!state.value.host&&!video.value){if(state.value.visit?.status==='ended'){wantsJoin.value=false;rememberJoin(false);}else if(state.value.visit?.status==='admitted')await renewVideo();else if(state.value.sessionId&&!state.value.visit&&state.value.available){await request('/join','post');refreshQueued=true;}}
+ }else if(wantsJoin.value&&!state.value.host&&!video.value){if(state.value.visit?.status==='ended'){wantsJoin.value=false;rememberJoin(false);}else if(state.value.visit?.status==='admitted')await renewVideo();else if(state.value.sessionId&&!state.value.visit&&state.value.available){await request('/join','post',{participantKind:participantKind.value});refreshQueued=true;}}
  updatePresence();
+ if(closed.value)reconnectError.value='';
  if(state.value.host&&!learningContext.value){try{learningContext.value=await request('/learning-context');contextError.value='';}catch{contextError.value='Learning context could not be loaded. Retry from this appointment.';}}
  }catch(e){if(e.stale||key!==contextKey())return;if([401,403,404,410].includes(e.response?.status)){clearPresence();state.value=null;learningContext.value=null;video.value=null;connected.value=false;wantsJoin.value=false;}error.value=e.response?.data?.error?.message||e.message;}finally{polling=false;if(refreshQueued){refreshQueued=false;void refresh();}}}
 async function action(fn){if(busy.value)return;const key=contextKey();busy.value=true;error.value='';try{await fn();}catch(e){if(!e.stale&&key===contextKey())error.value=e.response?.data?.error?.message||e.message;}finally{if(key===contextKey())busy.value=false;}}
-async function join(){if(offPlatform.value)return;await action(async()=>{const data=await request('/join','post');wantsJoin.value=true;rememberJoin(true);if(data.token)video.value=data;await refresh();});}
+async function join(){if(offPlatform.value)return;await action(async()=>{const data=await request('/join','post',state.value?.host?undefined:{participantKind:participantKind.value});wantsJoin.value=true;rememberJoin(true);if(data.token)video.value=data;await refresh();});}
 async function startExternal(){await action(async()=>{await request('/start-external','post',{attended:externalAttended.value});externalAttended.value=false;await refresh();});}
 async function startInPerson(){await action(async()=>{await request('/start-in-person','post');await refresh();});}
 async function admit(id){await action(async()=>{await request(`/admit/${id}`,'post');await refresh();});}
@@ -214,6 +217,8 @@ async function renewVideo() {
  tokenRequest = { key, pending };
  try { await pending; } finally { if (tokenRequest?.pending === pending) tokenRequest = null; }
 }
+function onMediaStatus(event){if(event?.event==='transport-connected'){mediaPaused=false;updatePresence();}if(event?.event==='connection-error'){connected.value=false;reconnectError.value=event.message||'Video did not connect. Reconnect video when you are ready.';}}
+async function retryHubConnection(){await refresh();if(!canPollWorkspace()&&!props.guestSessionId)return;if(wantsJoin.value&&!connected.value&&!closed.value)await reconnect();}
 function onMediaConnected(){connected.value=true;reconnectError.value='';updatePresence();}
 async function reconnect(event) {
  connected.value = false;
@@ -226,7 +231,7 @@ async function reconnect(event) {
  }
 }
 async function leave(){await action(async()=>{await request('/leave','post');rememberJoin(false);clearPresence();video.value=null;wantsJoin.value=false;connected.value=false;await refresh();});}
-async function finish(){await action(async()=>{await request('/end','post');rememberJoin(false);clearPresence();video.value=null;connected.value=false;wantsJoin.value=false;confirmingEnd.value=false;await refresh();});}
+async function finish(){await action(async()=>{await request('/end','post');reviewOnEnd.value=true;rememberJoin(false);clearPresence();video.value=null;connected.value=false;wantsJoin.value=false;confirmingEnd.value=false;await refresh();});}
 const rateActivity=(targetId,rating)=>request('/lesson-review','post',{targetId,rating,requestId:crypto.randomUUID()});
 const generateQuestion=input=>request('/board-draft','post',input);
 async function readMaterial(id){
@@ -253,7 +258,7 @@ async function copyJoinLink(){
 }
 onMounted(async()=>{try{if(!appointmentId&&route.params.sessionId){const {data}=await api.get(`/learning-class-sessions/sessions/${Number(route.params.sessionId)}`);appointmentId=Number(data.appointmentId);}if(!appointmentId&&!props.guestSessionId)throw new Error('Open this session from its booked appointment. Ask Support to review any older unlinked visit.');await refresh();if(state.value?.host&&(inPerson.value||state.value.sessionHubV2||offPlatform.value)&&!closed.value&&!state.value.sessionId){await request('/prepare','post');await refresh();}if(props.guestSessionId&&state.value?.available&&!closed.value&&!offPlatform.value)await join();timer=setInterval(refresh,5000);}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{loading.value=false;}});
 watch(()=>[route.params.appointmentId,route.query.clientId,route.query.serviceId,route.query.agencyId],()=>{clearPresence();reconnectError.value='';mediaPaused=false;externalAttended.value=false;appointmentId=Number(route.params.appointmentId);manualJoinLink.value='';linkNotice.value='';materials.value=[];focused.value=false;state.value=null;learningContext.value=null;contextError.value='';video.value=null;connected.value=false;wantsJoin.value=false;busy.value=false;error.value='';void refresh();});
-useSessionPolling(refresh);
+useSessionPolling(async()=>{await refresh();if(wantsJoin.value&&!connected.value&&!closed.value)await reconnect();});
 onBeforeUnmount(()=>{clearPresence();stopped=true;clearInterval(timer);});
 </script>
 <style scoped>
