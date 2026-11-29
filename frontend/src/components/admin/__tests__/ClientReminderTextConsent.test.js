@@ -109,3 +109,28 @@ it('activates an existing attestation without asking staff to attest again', asy
   });
   w.unmount();
 });
+
+it('uses one disclosure and one submission for both texting numbers', async () => {
+  const combinedProgram = { version: '2026-11-28.2', disclosure: 'One disclosure describing both sending numbers.' };
+  api.get.mockResolvedValue({ data: {
+    ...context, combinedProgram,
+    programs: { reminders: { ...context, senderNumber: '+13035550101' }, care: careProgram }
+  } });
+  api.post.mockResolvedValue({ data: { outcomes: {
+    reminders: { activated: true, confirmation: 'accepted' },
+    care: { activated: false, pendingReason: 'Approval pending.' }
+  } } });
+  const w = await selected();
+  expect(w.get('form .disclosure').text()).toBe(combinedProgram.disclosure);
+  expect(w.findAll('form input[type="checkbox"]')).toHaveLength(3);
+  for (const control of w.findAll('form .check input')) await control.setValue(true);
+  await w.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledOnce();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', expect.objectContaining({
+    purpose: 'both', ...combinedProgram, recipientId: person.id
+  }));
+  expect(w.text()).toContain('Appointment reminders enabled.');
+  expect(w.text()).toContain('Provider texting: consent saved. Texts remain off.');
+  w.unmount();
+});
