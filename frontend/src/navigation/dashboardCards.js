@@ -40,7 +40,7 @@ export function buildDashboardCards({
   isSchoolStaff = false, isBookClubContext = false, momentumListEnabled = false,
   portalsNestCard = null, clientActionItemCount = 0,
   providerSurfacesEnabled = true, shiftProgramsEnabledForAgency = false,
-  canAccessToolsAids = false, hasClinicalSupervision = false, noteWorkspaceLabel = 'Note Workspace', agency = {}
+  canAccessToolsAids = false, hasClinicalSupervision = false, agency = {}
 } = {}) {
   const u = user;
   const role = String(u?.role || '').toLowerCase();
@@ -75,42 +75,37 @@ export function buildDashboardCards({
           : 'Documents that need review or signature.'
   }));
 
-  // Promote Checklist/My Work into a nest: Focus (panel) + Tasks (hub route).
-  const checklistIdx = cards.findIndex((c) => String(c?.id) === 'checklist');
+  const checklistIdx = cards.findIndex((card) => card.id === 'checklist');
   if (checklistIdx >= 0) {
-    const base = cards[checklistIdx];
-    const momentumIcon =
-      brandingStore.getDashboardCardIconUrl('momentum_list', iconOrg) || base.iconUrl;
-    cards.splice(checklistIdx, 1, {
-      id: 'momentum_nest',
-      label: momentumListEnabled ? 'Outlign' : 'Checklist',
-      kind: 'nest',
-      badgeCount: base.badgeCount || 0,
-      iconUrl: momentumListEnabled ? '/assets/outlign/icon.svg' : momentumIcon,
-      description: momentumListEnabled
-        ? 'Align your day with tasks, focus and project workspaces.'
-        : 'Checklist and your Tasks hub.',
-      children: [
-        ...(momentumListEnabled ? [{ id: 'outlign_focus', label: 'Today’s Focus', kind: 'link', to: `${tasksHubPath}?focus=1`, iconUrl: '/assets/outlign/icon.svg', description: 'Choose your priorities for today.' }] : []),
-        {
-          id: 'checklist',
-          label: momentumListEnabled ? 'My Work / Checklist' : 'Checklist',
-          kind: 'content',
-          badgeCount: base.badgeCount || 0,
-          iconUrl: momentumIcon,
-          description: base.description
-        },
-        {
-          id: 'tasks_hub',
-          label: momentumListEnabled ? 'Open Outlign' : 'Tasks',
-          kind: 'link',
-          to: tasksHubPath,
-          badgeCount: 0,
-          iconUrl: brandingStore.getDashboardCardIconUrl('checklist', iconOrg) || momentumIcon,
-          description: 'Assigned tasks, shared lists, escalations, and meeting actions.'
-        }
-      ]
-    });
+    const checklist = cards[checklistIdx];
+    const tasksLink = {
+      id: 'tasks_hub',
+      label: 'Tasks',
+      kind: 'link',
+      to: tasksHubPath,
+      badgeCount: 0,
+      iconUrl: brandingStore.getDashboardCardIconUrl('checklist', iconOrg),
+      description: 'Assigned tasks, shared lists, and meeting actions.'
+    };
+    if (momentumListEnabled && isOnboardingComplete) {
+      cards[checklistIdx] = {
+        ...tasksLink,
+        // Keep the existing ID so saved rail ordering and highlights follow the link.
+        id: 'momentum_nest',
+        label: 'Outlign',
+        iconUrl: '/assets/outlign/icon.svg'
+      };
+    } else {
+      cards[checklistIdx] = {
+        id: 'momentum_nest',
+        label: 'Checklist',
+        kind: 'nest',
+        badgeCount: checklist.badgeCount || 0,
+        iconUrl: checklist.iconUrl,
+        description: 'Onboarding checklist and tasks.',
+        children: [{ ...checklist, label: 'Checklist' }, tasksLink]
+      };
+    }
   }
 
   // Post-onboarding cards
@@ -400,11 +395,11 @@ export function buildDashboardCards({
   const tools = cards.find((card) => card.id === 'tools_nest');
   if (tools && isNoteAidEmployeeRole(role) && isNoteAidEnabledForAgencyFlags(agencyFlags)) {
     cards.push({
-      id: 'documentation_hub', label: noteWorkspaceLabel, kind: 'link',
+      id: 'documentation_hub', label: 'My Work', kind: 'link',
       to: workspaceNoteAidPath(orgSlug), badgeCount: 0,
       iconUrl: brandingStore.getDashboardCardIconUrl('clinical_note_generator', iconOrg)
         || brandingStore.getDashboardCardIconUrl('documents', iconOrg),
-      description: `Open ${noteWorkspaceLabel.toLowerCase()} and documentation tools.`
+      description: 'Open Note Workspace to document sessions and review your notes.'
     });
   }
   const workspace = serviceWorkspace(user, agency);

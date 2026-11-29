@@ -27,6 +27,7 @@
             </button>
             <button type="button" class="todays-focus__title-btn" @click="onTitleClick">
               <h3 class="todays-focus__title">
+                <img src="/assets/outlign/icon.svg" alt="Outlign" width="20" height="20" />
                 Today’s Focus
                 <span v-if="visibleItems.length" class="todays-focus__count">{{ visibleItems.length }} item{{ visibleItems.length===1?'':'s' }}</span>
               </h3>
@@ -691,4 +692,5 @@ onUnmounted(stopRotateTimer);
 [data-theme="dark"] .ring-fg { stroke: #86efac; }
 [data-theme="dark"] .ring-label strong { color: #86efac; }
 [data-theme="dark"] .ring-label span { color: #fde68a; }
+.todays-focus__title img { vertical-align: middle; margin-inline-end: 2px; }
 </style>

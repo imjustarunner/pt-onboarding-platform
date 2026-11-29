@@ -1506,7 +1506,6 @@
         v-show="!showTreatmentPlanWorkspace"
         :reports-url="['admin','agency_admin','super_admin'].includes(authStore.user?.role) ? `${route.params.organizationSlug ? '/'+encodeURIComponent(route.params.organizationSlug) : ''}/admin/narriva-compliance` : ''"
         :data-analytics-area="demoPresentation ? 'my-work' : undefined"
-        :allow-add="authStore.user?.role === 'super_admin'"
         v-if="canUseTool && !isEmbedded && !(libraryExpanded && !libraryCollapsed)"
         :items="myWorkItems"
         :filter-user-id="authStore.user?.id"
@@ -1518,8 +1517,6 @@
         :collapsed="workQueueCollapsed"
         :sort-by="workQueueSortBy"
         :sort-dir="workQueueSortDir"
-        :can-undo-import="!!lastTodoImportBatch?.clientKeys?.length"
-        :undo-import-count="lastTodoImportBatch?.clientKeys?.length || 0"
         :show-cosign-mode="canSuperviseCosign"
         :cosign-items="cosignQueueItems"
         :cosign-loading="cosignQueueLoading"
@@ -1528,14 +1525,12 @@
         :review-error="noteReviewWorkError"
         :cosign-error="cosignQueueError"
         :mode="supervisorReviewItem || route.query.launchIntent === 'cosign' ? 'cosign' : ''"
-        @add-todo="showTodoImportModal = true"
         @select="activateWorkQueueItem"
         @select-cosign="activateCosignQueueItem"
         @quick-sign="activateCosignQueueItem({ ...$event, quickSignRequested:true })"
         @select-review="activateNoteReviewItem"
         @refresh-review="loadNoteReviewWork"
         @delete="onWorkQueueDeleteDraft"
-        @undo-import="undoLastTodoImport"
         @refresh-cosign="loadCosignQueue"
         @cosign-order="cosignVisibleOrder = $event"
         @update:collapsed="workQueueCollapsed = $event"
@@ -1586,13 +1581,6 @@
       @close="showCreateClientModal = false"
       @created="onMinimalClientCreated"
     />
-    <NoteAidTodoListImportModal
-      :open="showTodoImportModal"
-      :default-agency-id="noteAidAgencyId || currentAgencyId"
-      @close="showTodoImportModal = false"
-      @built="onTodoListBuilt"
-    />
-
     <NoteAidDiagnosisWriterModal
       :open="showDiagnosisWriterModal"
       :agency-id="noteAidAgencyId || currentAgencyId"
@@ -1679,7 +1667,6 @@ import H0002ScreeningReview from '../../components/clinical/H0002ScreeningReview
 import NoteAidWorkQueuePanel from '../../components/clinical/NoteAidWorkQueuePanel.vue';
 import { useNoteAidWorkQueue } from '../../composables/useNoteAidWorkQueue.js';
 import { normalizeCosignQueueItems } from '../../utils/noteAidCosignQueue.js';
-import NoteAidTodoListImportModal from '../../components/clinical/NoteAidTodoListImportModal.vue';
 import AppointmentBillingPanel from '../../components/schedule/AppointmentBillingPanel.vue';
 import NoteAidDiagnosisWriterModal from '../../components/clinical/NoteAidDiagnosisWriterModal.vue';
 import NoteAidTreatmentPlanStandaloneModal from '../../components/clinical/NoteAidTreatmentPlanStandaloneModal.vue';
@@ -2279,10 +2266,8 @@ const planImportReviewMode = computed(() => {
 });
 const showIntakeDraftEditor = ref(false);
 const intakeDraftEditorId = ref(null);
-const showTodoImportModal = ref(false);
 const noteBillingExpanded = ref(false);
 /** Last Add ToDo List batch — used by Undo on the work queue panel. */
-const lastTodoImportBatch = ref(null);
 const showDiagnosisWriterModal = ref(false);
 const showTreatmentPlanWriterModal = ref(false);
 const standaloneModalClients = computed(() => {
@@ -8717,94 +8702,6 @@ async function onSupervisorReviewReturned(result) {
   void loadNoteReviewWork();
   if (result?.claimOnHold || result?.action === 'changes_needed' || result?.status === 'changes_needed') await onSupervisorReviewCompleted(result);
   else await loadCosignQueue();
-}
-
-async function onTodoListBuilt({ items }) {
-  showTodoImportModal.value = false;
-  const incoming = (Array.isArray(items) ? items : []).map((i) => ({
-    ...i,
-    clientKey: i.clientKey || i.id || null,
-    status: DOC_STATUS.NOT_STARTED,
-    docStatus: DOC_STATUS.NOT_STARTED
-  }));
-  const existingKeys = new Set(
-    (workQueueItems.value || []).map((i) => queueItemSessionKey(i)).filter(Boolean)
-  );
-  const appended = incoming.filter((i) => {
-    const k = queueItemSessionKey(i);
-    if (k && existingKeys.has(k)) return false;
-    if (k) existingKeys.add(k);
-    return true;
-  });
-  if (!appended.length) {
-    approvalMessage.value = 'These items are already in your work queue.';
-    return;
-  }
-  try {
-    const { merged } = await appendWorkQueueToApi(authStore.user?.id, appended);
-    if (Array.isArray(merged)) workQueueItems.value = merged.map(normalizeWorkQueueItemStatus);
-    lastTodoImportBatch.value = appended.length ? {
-      clientKeys: appended.map(i => String(i.clientKey || i.id)), at: new Date().toISOString()
-    } : null;
-  } catch (error) {
-    approvalMessage.value = error?.response?.data?.error?.message || 'Import could not be saved. Retry before documenting these services.';
-    lastTodoImportBatch.value = null;
-    return;
-  }
-  api.post('/clinical-notes/audit', {
-    agencyId: noteAidAgencyId.value || currentAgencyId.value,
-    action: 'note_aid_todo_added',
-    items: incoming.map((i) => ({
-      clientId: i.clientId,
-      agencyId: i.agencyId
-    }))
-  }, { skipGlobalLoading: true }).catch(() => {});
-  if (!activeWorkQueueItemId.value) {
-    const first = workQueueItems.value.find(
-      (i) => deriveWorkQueueDocStatus(i) === DOC_STATUS.NOT_STARTED
-    );
-    if (first) activateWorkQueueItem(first);
-  }
-}
-
-async function undoLastTodoImport() {
-  const batch = lastTodoImportBatch.value;
-  const keys = new Set((batch?.clientKeys || []).map(String).filter(Boolean));
-  if (!keys.size) return;
-  const uid = authStore.user?.id;
-  const removed = (workQueueItems.value || []).filter((i) =>
-    keys.has(String(i.clientKey || i.id))
-  );
-  workQueueItems.value = (workQueueItems.value || []).filter(
-    (i) => !keys.has(String(i.clientKey || i.id))
-  );
-  if (
-    activeWorkQueueItemId.value
-    && removed.some((i) => String(i.id) === String(activeWorkQueueItemId.value))
-  ) {
-    activeWorkQueueItemId.value = null;
-  }
-  lastTodoImportBatch.value = null;
-  try {
-    const serverIds = removed
-      .map((i) => Number(i.serverId || 0))
-      .filter((id) => id > 0);
-    if (serverIds.length) {
-      await Promise.all(
-        serverIds.map((id) =>
-          api.delete(`/clinical-notes/work-queue/${id}`, { skipGlobalLoading: true }).catch(() => null)
-        )
-      );
-    }
-    if (!(workQueueItems.value || []).length) {
-      await clearWorkQueueOnApi(uid);
-    } else {
-      persistWorkQueue();
-    }
-  } catch (e) {
-    console.warn('Undo last ToDo import failed:', e?.response?.data?.error?.message || e.message);
-    persistWorkQueue();
-  }
 }
 
 async function advanceWorkQueue() {

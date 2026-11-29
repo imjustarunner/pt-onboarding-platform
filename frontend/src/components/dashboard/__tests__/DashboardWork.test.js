@@ -1,6 +1,7 @@
 import {shallowMount,flushPromises} from '@vue/test-utils';
 import {beforeEach,describe,it,expect,vi} from 'vitest';
 import {reactive,ref} from 'vue';
+import {createPinia} from 'pinia';
 const mocks=vi.hoisted(()=>({push:vi.fn(),get:vi.fn(),user:{id:8,role:'provider'},queue:vi.fn(),invitedEvents:[]}));
 vi.mock('vue-router',()=>({useRoute:()=>({params:{organizationSlug:'agency'}}),useRouter:()=>({push:mocks.push})}));
 vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:mocks.user})}));
@@ -49,9 +50,9 @@ describe('dashboard work',()=>{
  it('opens the selected exact work queue item in Note Workspace',async()=>{const w=shallowMount(Work);await flushPromises();w.findComponent({name:'NoteAidWorkQueuePanel'}).vm.$emit('select',{id:42,agencyId:2});await flushPromises();expect(mocks.push).toHaveBeenCalledWith(expect.objectContaining({query:expect.objectContaining({workQueueId:'42',agencyId:'2',launchIntent:'work_queue'})}));w.unmount();});
 });
 
-it.each(['provider','admin','super_admin'])('shows the testing Add work option only to super admin, including for %s',async role=>{
- mocks.user.role=role;const w=shallowMount(Work);await flushPromises();
- const panel=w.findComponent({name:'NoteAidWorkQueuePanel'});expect(panel.props('allowAdd')).toBe(role==='super_admin');
+it.each(['provider','admin','super_admin'])('opens My Work without the testing import action for %s',async role=>{
+ mocks.user.role=role;const w=shallowMount(Work,{global:{plugins:[createPinia()],stubs:{NoteAidWorkQueuePanel:false}}});await flushPromises();
+ const panel=w.findComponent({name:'NoteAidWorkQueuePanel'});expect(panel.text()).not.toContain('Add work');
  panel.vm.$emit('open-work');await flushPromises();expect(mocks.push).toHaveBeenCalledWith(expect.objectContaining({query:expect.objectContaining({launchIntent:'work_queue'})}));
  w.unmount();mocks.user.role='provider';
 });
@@ -73,4 +74,20 @@ it('passes all company invitations, including declined ones, to the dashboard Ev
  const w=shallowMount(Home,{global:{stubs:{DashboardOverviewSection:false},renderStubDefaultSlot:true},props:{agencyId:2}});await flushPromises();
  expect(w.findComponent({name:'OverviewEventsCard'}).props('invitedEvents')).toEqual(mocks.invitedEvents);
  w.unmount();mocks.invitedEvents=[];
+});
+
+it('collapses the Schedule from its header and restores it from the summary', async () => {
+ const w = shallowMount(Home, { props: { agencyId: 2, showSchedule: true }, global: {
+  plugins: [createPinia()],
+  stubs: { DashboardOverviewSection: false, OverviewTodaySchedule: false, CollapseControl: false }
+ } });
+ await flushPromises();
+ const schedule = w.get('[data-tour="dash-section-schedule"]');
+ await schedule.get('header button[aria-label="Collapse My Schedule to a summary card"]').trigger('click');
+ expect(schedule.element.style.display).toBe('none');
+ await w.get('[aria-label="Expand My Schedule"]').trigger('click');
+ expect(w.find('[aria-label="Expand My Schedule"]').exists()).toBe(false);
+ expect(w.get('[data-tour="dash-section-schedule"]').element.style.display).not.toBe('none');
+ expect(w.find('[data-tour="dash-section-notes"]').exists()).toBe(false);
+ w.unmount();
 });

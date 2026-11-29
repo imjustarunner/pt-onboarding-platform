@@ -7,15 +7,15 @@
       @click="$emit('open-note-aid')"
     >
       <div class="ov-metric-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+        <BriefcaseBusiness :size="20" />
       </div>
       <div class="ov-metric-body">
-        <div class="ov-metric-label">Note Workspace</div>
-        <div class="ov-metric-value">Open Note Workspace</div>
+        <div class="ov-metric-label">Notes &amp; screenings</div>
+        <div class="ov-metric-value">My Work</div>
         <div v-if="noteAidCountsLoading" class="ov-metric-hint">Checking your notes…</div>
         <div v-else-if="noteAidCountsError" class="ov-metric-hint">View notes and drafts</div>
         <div v-else class="ov-metric-hint">
-          {{ noteAidQueueCount }} queue · {{ noteAidInProgressCount }} in progress
+          {{ noteAidQueueCount }} not started · {{ noteAidInProgressCount }} in progress
         </div>
       </div>
       <span class="ov-metric-chevron" aria-hidden="true">›</span>
@@ -45,11 +45,11 @@
       @click="$emit('navigate', 'submit')"
     >
       <div class="ov-metric-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+        <img :src="FUNDTHRED.icon" alt="" />
       </div>
       <div class="ov-metric-body">
-        <div class="ov-metric-label">Claims</div>
-        <div class="ov-metric-value">Open Submit</div>
+        <div class="ov-metric-label">FundThred</div>
+        <div class="ov-metric-value">Claims</div>
         <div class="ov-metric-hint">Mileage, PTO, time &amp; more</div>
       </div>
       <span class="ov-metric-chevron" aria-hidden="true">›</span>
@@ -57,15 +57,15 @@
 
     <button
       type="button"
-      class="ov-metric ov-metric--orange"
+      class="ov-metric ov-metric--outlign"
       @click="$emit('navigate', 'tasks_hub')"
     >
       <div class="ov-metric-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <img src="/assets/outlign/icon.svg" alt="" />
       </div>
       <div class="ov-metric-body">
-        <div class="ov-metric-label">Tasks</div>
-        <div class="ov-metric-value">{{ taskCount > 0 ? `${taskCount} open` : 'My Tasks' }}</div>
+        <div class="ov-metric-label">Outlign</div>
+        <div class="ov-metric-value">{{ taskCount > 0 ? `${taskCount} open` : 'My tasks' }}</div>
         <div class="ov-metric-hint">Assigned &amp; shared lists</div>
       </div>
       <span class="ov-metric-chevron" aria-hidden="true">›</span>
@@ -75,6 +75,8 @@
 
 <script setup>
 import { computed } from 'vue';
+import { BriefcaseBusiness } from '@lucide/vue';
+import { FUNDTHRED } from '../../config/fundthredProduct.js';
 
 const props = defineProps({
   showSchedule: { type: Boolean, default: true },
@@ -173,7 +175,7 @@ const supervisionHint = computed(() => {
 .ov-metric--purple .ov-metric-icon { background: #f3e8ff; color: #7e22ce; }
 .ov-metric--green .ov-metric-icon { background: #dcfce7; color: #15803d; }
 .ov-metric--blue .ov-metric-icon { background: #dbeafe; color: #1d4ed8; }
-.ov-metric--orange .ov-metric-icon { background: #fff7ed; color: #c2410c; }
+.ov-metric--outlign .ov-metric-icon { background: #fff7ed; color: #c2410c; }
 .ov-metric-body { flex: 1; min-width: 0; }
 .ov-metric-label {
   font-size: 11px;
@@ -226,10 +228,11 @@ const supervisionHint = computed(() => {
 [data-theme="dark"] .ov-metric--purple .ov-metric-icon { background: #2e1a47; color: #c4b5fd; }
 [data-theme="dark"] .ov-metric--green .ov-metric-icon { background: #14291e; color: #86efac; }
 [data-theme="dark"] .ov-metric--blue .ov-metric-icon { background: #172554; color: #93c5fd; }
-[data-theme="dark"] .ov-metric--orange .ov-metric-icon { background: #431407; color: #fdba74; }
+[data-theme="dark"] .ov-metric--outlign .ov-metric-icon { background: #431407; color: #fdba74; }
 [data-theme="dark"] .ov-metric-label { color: var(--text-secondary, #94a3b8); }
 [data-theme="dark"] .ov-metric-value { color: var(--text-primary, #cbd5e1); }
 [data-theme="dark"] .ov-metric-hint { color: var(--text-secondary, #94a3b8); }
 [data-theme="dark"] .ov-metric-chevron { color: #64748b; }
 [data-theme="dark"] .ov-metric-bar { background: #374151; }
+.ov-metric-icon img { display: block; width: 23px; height: 23px; object-fit: contain; }
 </style>

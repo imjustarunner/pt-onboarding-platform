@@ -7,7 +7,10 @@
         </span>
         <h3 class="ov-card-title">My Schedule</h3>
       </div>
-      <button type="button" class="ov-link" @click="$emit('navigate', 'my_schedule')">View Full Schedule</button>
+      <div class="dashboard-card-actions">
+        <button type="button" class="ov-link" @click="$emit('navigate', 'my_schedule')">View Full Schedule</button>
+        <slot name="header-actions" />
+      </div>
     </header>
 
     <div class="ov-tabs" role="tablist">
@@ -249,6 +252,7 @@ const statusLabel = (s) => {
 }
 .ov-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
