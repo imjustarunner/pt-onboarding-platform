@@ -72,16 +72,27 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
       ADD is_demo INT DEFAULT 0, ADD created_via_dev_fill INT DEFAULT 0,
       ADD adaptive_intake_meta_json JSON, ADD intake_preferences_json JSON;
     ALTER TABLE users ADD email VARCHAR(255), ADD personal_email VARCHAR(255), ADD work_email VARCHAR(255);
+    ALTER TABLE users ADD is_active BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE clients ADD updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;
     CREATE TABLE office_client_assignment_events (id INT PRIMARY KEY, agency_id INT, client_id INT,
       provider_user_id INT, assigned_by_user_id INT, assigned_at DATETIME, exchanged_at DATETIME,
       marked_current_at DATETIME, ended_at DATETIME, exchange_listing_id INT);
     INSERT INTO client_statuses VALUES (1, 'Current', 'current');
   `);
+  // Use the real table definitions while keeping this disposable fixture free
+  // from migration backfills and production credentials.
+  for (const file of ['259_client_multi_provider_assignments.sql','1681_client_service_enrollments.sql']) {
+   const migration=await readFile(new URL('../../../../database/migrations/'+file,import.meta.url),'utf8');
+   const create=migration.match(/CREATE TABLE IF NOT EXISTS [\s\S]*?;/)?.[0];
+   if(!create)throw new Error('Assignment fixture DDL is required.');
+   await state.pool.query(create);
+  }
+  await state.pool.query("ALTER TABLE client_service_enrollments ADD service_status VARCHAR(30) DEFAULT 'active'");
  });
  beforeEach(async () => {
   state.clinicalUnavailable = false;
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
-  for (const table of ['office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
+  for (const table of ['client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
   await state.pool.query(`
    INSERT INTO clients (id,agency_id,full_name,date_of_birth,status,identifier_code) VALUES (1,450,'Synthetic Child','2015-01-01','PACKET','100001'),(2,450,'Synthetic Child','2015-01-01','PACKET','100002');
    INSERT INTO client_guardians (client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES (1,8,'guardian',1,'{}'),(2,8,'guardian',1,'{}'),(2,9,'guardian',1,'{}');

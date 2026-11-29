@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 const m=vi.hoisted(()=>({pool:null}));
 vi.mock('../../config/database.js',()=>({default:{execute:(...args)=>m.pool.execute(...args)}}));
+// Totals classification has separate coverage; this fixture owns immutable
+// invitation/portal binding and encrypted persistence.
+vi.mock('../clientTotalsHygiene.service.js',()=>({markIntakeRegistrationDemos:vi.fn(async()=>({demo:0}))}));
 import IntakeSubmission from '../../models/IntakeSubmission.model.js';
 const socket=process.env.EVIDENCE_TEST_SOCKET;
 const connection=socket?{socketPath:socket}:{host:'127.0.0.1',port:Number(process.env.EVIDENCE_TEST_MYSQL_PORT)};
