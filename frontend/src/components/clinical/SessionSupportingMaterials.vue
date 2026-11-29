@@ -1,6 +1,7 @@
 <template>
   <component :is="flat ? 'section' : 'details'" v-if="Number(clinicalSessionId)" class="session-materials" @toggle="onToggle">
-    <summary v-if="!flat">Supporting Material Addendums</summary><header v-else><h3>Supporting Material Addendums</h3><p>Upload photos or documents for this session.</p></header>
+    <summary v-if="!flat" class="attachment-heading"><strong>Session attachments</strong><span>View or attach a document</span></summary>
+    <header v-else><h3>Session attachments</h3><p>Attach supporting documents and photos to this note.</p></header>
     <div v-if="opened" class="materials-body">
       <p v-if="loading" role="status">Loading supporting materials…</p>
       <ul v-else-if="materials.length">
@@ -30,11 +31,11 @@
         <a :href="preview.url" :download="preview.filename">Download file</a>
       </section>
       <form @submit.prevent="upload">
-        <h4>{{ sharingMaterial ? `Share ${sharingMaterial.title}` : 'Add session materials' }}</h4>
+        <h4>{{ sharingMaterial ? `Share ${sharingMaterial.title}` : 'Attach a document' }}</h4>
         <p v-if="sharingMaterial">Existing shares stay available. Choose additional people to give access to this file.</p>
         <template v-if="!sharingMaterial">
           <label>Title <input v-model="title" maxlength="255" :disabled="busy" placeholder="For example, CBT thought record" /></label>
-          <label>File <input :key="inputKey" type="file" accept="application/pdf,image/jpeg,image/png" :disabled="busy" @change="file = $event.target.files?.[0] || null" /></label>
+          <label class="attachment-picker">Choose a document or photo <input :key="inputKey" type="file" accept="application/pdf,image/jpeg,image/png" :disabled="busy" @change="file = $event.target.files?.[0] || null" /></label>
           <small>PDF, JPEG or PNG, up to 25 MB. Files are encrypted before storage. They can be opened or shared after the private security scan passes.</small>
           <label><input v-model="includeInDocuments" data-testid="include-client-documents" type="checkbox" :disabled="busy" /> Include in client documents?</label>
         </template>
@@ -48,7 +49,7 @@
           </template>
           <label><input v-model="reviewed" data-testid="material-sharing-reviewed" type="checkbox" /> I reviewed this file and approve sharing it with the selected people.</label>
         </fieldset>
-        <button type="submit" data-testid="upload-session-material" :disabled="busy || (!sharingMaterial && (!file || !title.trim())) || (includeInDocuments && (!recipientIds.length || !reviewed || recipientsLoading))">{{ busy ? 'Saving…' : sharingMaterial ? 'Share with selected people' : 'Add session materials' }}</button>
+        <button type="submit" data-testid="upload-session-material" :disabled="busy || (!sharingMaterial && (!file || !title.trim())) || (includeInDocuments && (!recipientIds.length || !reviewed || recipientsLoading))">{{ busy ? 'Saving…' : sharingMaterial ? 'Share with selected people' : 'Attach file to session' }}</button>
         <button v-if="sharingMaterial" type="button" :disabled="busy" @click="sharingMaterial = null; includeInDocuments = false">Back to adding materials</button>
       </form>
       <p v-if="notice" role="status">{{ notice }}</p>
@@ -226,4 +227,9 @@ summary{padding:14px;cursor:pointer;font-weight:700}.materials-body{padding:0 14
 .material-preview>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .material-preview :deep(.pdf-preview){display:block;min-width:0}
 .material-preview img{width:100%;max-height:55vh;object-fit:contain}
+.attachment-heading { cursor: pointer; padding: .8rem 1rem; }
+.attachment-heading span { display: inline-block; margin-inline-start: 1rem; color: var(--primary, #245e92); text-decoration: underline; }
+.attachment-picker { display: grid; gap: .5rem; padding: 1rem; border: 1px dashed #8596a8; border-radius: .5rem; }
+.materials-body > ul { list-style: none; padding: 0; }
+.materials-body > ul > li { padding: .75rem 1rem; margin-block: .5rem; border: 1px solid #cbd5e1; border-radius: .5rem; }
 </style>

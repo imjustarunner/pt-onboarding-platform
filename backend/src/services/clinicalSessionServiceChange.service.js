@@ -1,3 +1,4 @@
+import {hasReviewedExtendedPsychotherapy, resolveExtendedEncounter90837} from '../utils/noteAidBillingAddons.js';
 import {requireTestingEligibility} from './testingEligibility.service.js';
 import {createHash, randomUUID} from 'node:crypto';
 import pool from '../config/database.js';
@@ -22,7 +23,7 @@ const array=value=>{if(Array.isArray(value))return value;try{const parsed=JSON.p
 const utc=value=>value instanceof Date?value:new Date(`${String(value||'').replace(' ','T').replace(/Z$/,'')}Z`);
 
 export function clinicalServiceChangeSummary(session) {
-  const meta=parse(session?.metadata_json),duration=Number(session?.actual_duration_minutes||session?.duration_minutes)||Math.round((utc(session?.scheduled_end_at)-utc(session?.scheduled_start_at))/60000);
+  const meta=parse(session?.metadata_json),duration=Number(meta.actualTreatmentTime?.durationMinutes||session?.actual_duration_minutes||session?.duration_minutes)||Math.round((utc(session?.scheduled_end_at)-utc(session?.scheduled_start_at))/60000);
   const explicit=String(meta.narrivaContext?.modality||meta.sessionContext?.modality||meta.modality||'').toLowerCase();
   const placeOfService = String(session.place_of_service || '');
   const locationLabel = session.location_label || meta.sessionContext?.locationLabel || meta.locationLabel || '';
@@ -32,7 +33,7 @@ export function clinicalServiceChangeSummary(session) {
     : meta.scheduledAudioOnly ? 'phone' : remote ? 'telehealth'
     : ['03', '11', '12'].includes(placeOfService) || (session.is_telehealth != null && Number(session.is_telehealth) === 0) ? 'in_person' : '';
   const asIso=value=>{const parsed=utc(value);return Number.isFinite(parsed.getTime())?parsed.toISOString():null;};
-  return {id:Number(session.id),clinicalSessionId:Number(session.id),agencyId:Number(session.agency_id),clientId:Number(session.client_id),serviceCode:code(session.service_code),durationMinutes:duration>0?duration:null,modality,
+  return {id:Number(session.id),clinicalSessionId:Number(session.id),agencyId:Number(session.agency_id),clientId:Number(session.client_id),serviceCode:code(session.service_code),extendedUnitsReviewed:hasReviewedExtendedPsychotherapy(meta,code(session.service_code),duration),actualTreatmentTime:meta.actualTreatmentTime || null,durationMinutes:duration>0?duration:null,modality,
     appointmentId:Number(session.appointment_id)||null,officeEventId:Number(session.office_event_id)||null,billingEncounterId:Number(session.billing_encounter_id)||null,
     sourceTimezone:session.source_timezone||'America/Denver',scheduledStartAt:asIso(session.scheduled_start_at),scheduledEndAt:asIso(session.scheduled_end_at),
     locationLabel: locationLabel || (remote ? 'Telehealth' : ''), serviceLocationId:Number(session.service_location_id)||null,
@@ -63,7 +64,7 @@ function checkedInput(input,write=false) {
   result.justification=String(input.justification||'').trim();
   if(input.expectedOldServiceCode&&input.previousServiceCode&&code(input.expectedOldServiceCode)!==code(input.previousServiceCode))throw failure('The previous service codes conflict.',400);
   if(input.confirmed!==true||!result.serviceCode||!result.expectedOldServiceCode||!result.justification||result.justification.length>2000)throw failure('Explicitly confirm the original service, new service and a reason of up to 2,000 characters.',400,'CLINICAL_SERVICE_CHANGE_CONFIRMATION_REQUIRED');
-  if(result.serviceCode===result.expectedOldServiceCode)throw failure('Choose a different service before confirming.',400);
+  if(result.serviceCode===result.expectedOldServiceCode && !(result.serviceCode==='90834' && input.extendedUnitsReviewed===true && Number(input.durationMinutes)>=75))throw failure('Choose a different service before confirming.',400);
   return result;
 }
 export async function getClinicalSessionService(user,input,overrides={}) {
@@ -78,7 +79,7 @@ export async function getClinicalSessionService(user,input,overrides={}) {
       justification=d.decrypt(pending.reasonCiphertext);
       if(hash(justification)!==pending.reasonHash)throw new Error('Reason hash mismatch');
     }catch{throw failure('The pending confirmation could not be decrypted. Restore secure encryption access before retrying this change.',503,'CLINICAL_SERVICE_CHANGE_PENDING');}
-    pendingConfirmation={expectedOldServiceCode:pending.from,serviceCode:pending.to,justification};
+    pendingConfirmation={expectedOldServiceCode:pending.from,serviceCode:pending.to,...(pending.extendedUnitsReviewed?{extendedUnitsReviewed:true}:{}),justification};
   }
   return {...summary,session:summary,pendingConfirmation};
 }
@@ -91,6 +92,47 @@ async function editableNotes(clinical,session,user) {
   if(claims.length)throw failure('An existing claim requires the billing correction workflow before changing its service.');
   return notes;
 }
+export async function recordActualTreatmentTime(user, rawInput, overrides = {}) {
+  const d = dependencies(overrides);
+  const input = checkedInput(rawInput);
+  await authorizedSession(d.clinicalDb, user, input, d);
+  const start = Date.parse(input.startAt);
+  const end = Date.parse(input.endAt);
+  const minutes = (end - start) / 60000;
+  if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 1440 || end > Date.parse(d.now())) {
+    throw failure('Enter the elapsed treatment time for this visit, ending at or before now.', 400);
+  }
+  const connection = await d.clinicalDb.getConnection();
+  try {
+    await connection.beginTransaction();
+    const session = await ownedSession(connection, user, input, { lock: true });
+    if (!input.appointmentId || Number(input.appointmentId) !== Number(session.appointment_id)
+      || start !== utc(session.scheduled_start_at).getTime()) {
+      throw failure('Reopen the booked visit to record its actual end time.');
+    }
+    const meta = parse(session.metadata_json);
+    const previous = meta.actualTreatmentTime;
+    if (meta.serviceCodeChangePending) throw failure('Finish the pending service correction first.');
+    if (previous?.endAt !== new Date(end).toISOString()) {
+      if ((input.expectedRecordedAt ?? null) !== (previous?.recordedAt ?? null)) throw failure('Treatment time changed. Reload and review it before saving.');
+      await editableNotes(connection, session, user);
+      const actual = { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(), durationMinutes: minutes, actorUserId: Number(user.id), recordedAt: d.now() };
+      delete meta.extendedPsychotherapyReview;
+      delete meta.serviceDurationReview;
+      meta.actualTreatmentTime = actual;
+      meta.actualTreatmentTimeHistory = [...array(meta.actualTreatmentTimeHistory), actual];
+      await connection.execute('UPDATE clinical_sessions SET duration_minutes=?,billed_units=NULL,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?', [minutes, JSON.stringify(meta), session.id]);
+    }
+    await connection.commit();
+    return clinicalServiceChangeSummary({ ...session, duration_minutes: minutes, metadata_json: meta });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 async function eligibleTarget(main,session,user,input,d) {
   await requireTestingEligibility({agencyId:input.agencyId,userId:user.id,serviceCodes:[input.serviceCode],clientId:Number(session.client_id),serviceDate:session.scheduled_start_at||session.date_of_service},main);
   const care=await d.readEligibility(user.id,input.agencyId,main);
@@ -109,11 +151,16 @@ async function eligibleTarget(main,session,user,input,d) {
   if((supplied==='in_person'&&remote)||(supplied&&supplied!=='in_person'&&Number(session.is_telehealth)===0)||(current.modality&&supplied&&current.modality!==supplied))throw failure('The delivery method differs from this encounter. Correct the encounter details before changing the service.');
   const min=Math.max(Number(medical.min_minutes)||0,Number(selected.minDurationMinutes)||0)||null;
   const limits=[medical.max_minutes,selected.maxDurationMinutes].map(Number).filter(n=>n>0);
-  const billing=resolveSessionBilling({minutes:current.durationMinutes,serviceCode:input.serviceCode,unitCalcMode:medical.unit_calc_mode,unitMinutes:medical.unit_minutes,minMinutes:min,maxMinutes:limits.length?Math.min(...limits):null,maxUnitsPerSession:medical.max_units_per_session,ladderBandsJson:medical.ladder_bands_json,overflowServiceCode:medical.overflow_service_code,overflowAtMinutes:medical.overflow_at_minutes});
+  const extended = input.serviceCode === '90834' && resolveExtendedEncounter90837({durationMinutes:current.durationMinutes}).isExtendedEncounter;
+  if (extended && input.extendedUnitsReviewed !== true) throw failure('Review this payer’s extended psychotherapy policy before confirming two units.',409,'SERVICE_DURATION_REVIEW_REQUIRED');
+  if (extended && Number(medical.max_units_per_session) === 1) {
+    throw failure('This service has a configured limit of one unit per encounter. Review the billing configuration before recording two units.', 409, 'SERVICE_DURATION_REVIEW_REQUIRED');
+  }
+  const billing=extended ? {claimable:true,units:2,effectiveServiceCode:'90834'} : resolveSessionBilling({minutes:current.durationMinutes,serviceCode:input.serviceCode,unitCalcMode:medical.unit_calc_mode,unitMinutes:medical.unit_minutes,minMinutes:min,maxMinutes:limits.length?Math.min(...limits):null,maxUnitsPerSession:medical.max_units_per_session,ladderBandsJson:medical.ladder_bands_json,overflowServiceCode:medical.overflow_service_code,overflowAtMinutes:medical.overflow_at_minutes});
   if((!billing.claimable&&!billing.requiresReview)||billing.overflowApplied||billing.effectiveServiceCode!==input.serviceCode)throw failure(billing.reason||'This duration requires a different service or billing review. No code has been substituted.',409,'SERVICE_DURATION_REVIEW_REQUIRED');
   const allowed=array(medical.allowed_place_of_service_json);
   if(allowed.length&&(!session.place_of_service||!allowed.map(String).includes(String(session.place_of_service))))throw failure('The encounter location does not meet the selected service policy.');
-  return {...current,billingUnits:billing.claimable?billing.units:null,durationReview:billing.requiresReview?{requiresReview:true,code:billing.reviewCode,reason:billing.reason,actualMinutes:current.durationMinutes,units:billing.units,serviceCode:input.serviceCode}:null};
+  return {...current,extended,billingUnits:billing.claimable?billing.units:null,durationReview:billing.requiresReview?{requiresReview:true,code:billing.reviewCode,reason:billing.reason,actualMinutes:current.durationMinutes,units:billing.units,serviceCode:input.serviceCode}:null};
 }
 async function lockMainSources(main,session,input,{resume=false}={}) {
   let appointment=null,office=null;
@@ -149,8 +196,10 @@ function updatePayload(raw,target,d) {
 }
 async function synchronizeMain(main,sources,session,input,d) {
   if(sources.appointment){
+    const excludesComplexity = ['90839','90840'].includes(input.serviceCode) || (input.serviceCode === '90834' && input.extendedUnitsReviewed === true);
+    const addons = array(sources.appointment.addon_service_codes_json).filter(addon => !excludesComplexity || code(addon) !== '90785');
     const resolved=await d.reconcileHours({agencyId:input.agencyId,providerUserId:session.provider_user_id,primaryCode:input.serviceCode,startAt:sources.office?.start_at||sources.appointment.start_at||session.scheduled_start_at,timeZone:sources.office?.source_timezone||sources.appointment.source_timezone||session.source_timezone,
-      modality:sources.appointment.modality||(Number(session.is_telehealth)===1?'TELEHEALTH':'IN_PERSON'),placeOfService:session.place_of_service,addonServiceCodes:array(sources.appointment.addon_service_codes_json),metadata:session.metadata_json},{database:main,readCare:d.readEligibility});
+      modality:sources.appointment.modality||(Number(session.is_telehealth)===1?'TELEHEALTH':'IN_PERSON'),placeOfService:session.place_of_service,addonServiceCodes:addons,metadata:session.metadata_json},{database:main,readCare:d.readEligibility});
     await d.setServiceCodes(sources.appointment.id,{serviceCode:input.serviceCode,addonServiceCodes:resolved.addonServiceCodes},main);
     const [[verified]]=await main.execute('SELECT service_code FROM appointments WHERE id=?',[sources.appointment.id]);
     if(code(verified?.service_code)!==input.serviceCode)throw failure('The appointment service could not be synchronized.',503);
@@ -178,8 +227,8 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     let meta=parse(session.metadata_json);
     operation=meta.serviceCodeChangePending||null;
     const reasonHash=hash(input.justification);
-    if(operation&&(operation.actorUserId!==Number(user.id)||operation.from!==input.expectedOldServiceCode||operation.to!==input.serviceCode||operation.reasonHash!==reasonHash))throw failure('A different service change is pending. Resume its original confirmation before continuing.',409,'CLINICAL_SERVICE_CHANGE_PENDING');
-    if(!operation&&code(session.service_code)===input.serviceCode&&array(meta.serviceCodeChanges).some(change=>change.from===input.expectedOldServiceCode&&change.to===input.serviceCode&&change.actorUserId===Number(user.id)&&change.reasonHash===reasonHash)){
+    if(operation&&(operation.actorUserId!==Number(user.id)||operation.from!==input.expectedOldServiceCode||operation.to!==input.serviceCode||operation.reasonHash!==reasonHash || !!operation.extendedUnitsReviewed !== (input.extendedUnitsReviewed === true)))throw failure('A different service change is pending. Resume its original confirmation before continuing.',409,'CLINICAL_SERVICE_CHANGE_PENDING');
+    if(!operation&&code(session.service_code)===input.serviceCode&&(!input.extendedUnitsReviewed || clinicalServiceChangeSummary(session).extendedUnitsReviewed)&&array(meta.serviceCodeChanges).some(change=>change.from===input.expectedOldServiceCode&&change.to===input.serviceCode&&change.actorUserId===Number(user.id)&&change.reasonHash===reasonHash)){
       await eligibleTarget(main,session,user,input,d);
       await lockMainSources(main,session,{...input,expectedOldServiceCode:input.serviceCode});
       await clinical.commit();clinicalOpen=false;await main.commit();mainOpen=false;
@@ -191,7 +240,7 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     const target=await eligibleTarget(main,session,user,input,d);
     const sources=await lockMainSources(main,session,input,{resume:!!operation});
     if(!operation){
-      operation={operationId:d.uuid(),from:input.expectedOldServiceCode,to:input.serviceCode,actorUserId:Number(user.id),reasonHash,reasonCiphertext:d.encrypt(input.justification),requestedAt:d.now()};newOperation=true;
+      operation={operationId:d.uuid(),...(target.extended?{extendedUnitsReviewed:true}:{}),from:input.expectedOldServiceCode,to:input.serviceCode,actorUserId:Number(user.id),reasonHash,reasonCiphertext:d.encrypt(input.justification),requestedAt:d.now()};newOperation=true;
       meta={...meta,serviceCodeChangePending:operation};
       await clinical.execute('UPDATE clinical_sessions SET metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[JSON.stringify(meta),session.id]);
     }
@@ -208,6 +257,9 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     const notes=await editableNotes(clinical,session,user);
     for(const note of notes){const noteMeta={...parse(note.metadata_json),serviceCode:input.serviceCode};if(noteMeta.sessionContext)noteMeta.sessionContext={...noteMeta.sessionContext,serviceCode:input.serviceCode};await clinical.execute('UPDATE clinical_notes SET note_payload=?,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[updatePayload(note.note_payload,input.serviceCode,d),JSON.stringify(noteMeta),note.id]);}
     delete meta.serviceCodeChangePending;
+    if (target.extended) {
+      meta.extendedPsychotherapyReview = {durationMinutes:target.durationMinutes,units:2,actorUserId:Number(user.id),operationId:operation.operationId,confirmedAt:d.now()};
+    } else delete meta.extendedPsychotherapyReview;
     if(target.durationReview)meta.serviceDurationReview=target.durationReview;else delete meta.serviceDurationReview;
     if(meta.serviceCode)meta.serviceCode=input.serviceCode;
     if(meta.sessionContext)meta.sessionContext={...meta.sessionContext,serviceCode:input.serviceCode};

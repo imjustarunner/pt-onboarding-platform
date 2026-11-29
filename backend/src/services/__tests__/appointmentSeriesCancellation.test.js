@@ -29,6 +29,14 @@ beforeEach(()=>{
  service=createAppointmentSeriesCancellation({...d,db:d,encrypt:JSON.stringify,decrypt:JSON.parse,clientLock:async(ids,work)=>work(),seriesLock:async work=>work(),now:()=>new Date('2026-11-14T20:00:00Z')});
 });
 async function submit(overrides={}) {const facts={...input,...overrides},preview=await service.preview(user,1,facts);return service.submit(user,1,{...facts,cancellationReviewToken:preview.seriesChange.reviewToken,cancellationRequestId:requestId,signatureConfirmed:true});}
+it('offers the next saved visit when a past occurrence is opened for correction',async()=>{
+ appointments.get(1).startAt='2026-10-01 18:00:00';
+ rows=rows.filter(row=>row.id!==1);
+ expect((await service.options(user,1)).nextSeriesVisit).toMatchObject({id:2,timeZone:'America/Denver'});
+ rows=rows.map(row=>({...row,officeSessionContext:{appointmentMoveDetached:true}}));
+ expect((await service.options(user,1)).nextSeriesVisit).toBeNull();
+ expect(d.complete).not.toHaveBeenCalled();
+});
 it('reviews only this client’s series and keeps every date’s note available before signing',async()=>{
  const preview=await service.preview(user,1,input);expect(preview.seriesChange.count).toBe(3);expect(preview.seriesChange.appointments.map(a=>a.id)).toEqual([1,2,3]);expect(preview.seriesChange.appointments.every(a=>a.narrative==='Reviewed cancellation note.')).toBe(true);expect(d.complete).not.toHaveBeenCalled();expect(operation).toBeNull();
 });

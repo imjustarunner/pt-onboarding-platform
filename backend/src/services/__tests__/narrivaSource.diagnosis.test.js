@@ -16,7 +16,7 @@ vi.mock('../staffCareEligibility.service.js',()=>({readStaffCareEligibility:m.ca
 vi.mock('../agencySchedulingCatalog.service.js',()=>({resolveAgencySchedulingCatalog:async()=>({eligibleServiceCodes:[{code:'H0004'}]})}));
 vi.mock('../treatmentPlanEncounterEligibility.service.js',()=>({loadEncounterTreatmentPlanEligibility:async()=>({eligible:true,planId:1,plan:{id:1,goals:[]}})}));
 vi.mock('../narrivaAssessmentEvidence.service.js',()=>({loadNarrivaAssessmentEvidence:vi.fn()}));
-import { loadNarrivaSource } from '../narrivaSource.service.js';
+import { loadNarrivaSource, narrivaLocalContext } from '../narrivaSource.service.js';
 let meta,rows,draft;
 const diagnosis=(patch={})=>({id:41,agency_id:2,client_id:10,icd10_code:'F41.1',description:'Generalized anxiety disorder',justification:'Established persistent worry interferes with school attendance.',concern_kind:'clinical',is_active:1,is_primary:1,updated_at:'2026-11-01',...patch});
 const load=()=>loadNarrivaSource({id:7,role:'provider'},{agencyId:2,draftId:55,phase:'pre_generation'});
@@ -34,6 +34,15 @@ beforeEach(()=>{
  });
 });
 describe('authoritative existing chart diagnosis reference for H-code Narriva',()=>{
+ it('uses the corrected encounter and its reviewed units even when an earlier draft retains the booked time',()=>{
+  const actualTreatmentTime={durationMinutes:88,startAt:'2026-11-06T15:00:00Z',endAt:'2026-11-06T16:28:00Z'};
+  const session={id:20,service_code:'90834',metadata_json:{actualTreatmentTime}};
+  const args={source:{service_code:'90834'},meta:{sessionContext:{durationMinutes:60,startTimeLocal:'08:00',endTimeLocal:'09:00'}},session,serviceRule:{is_active:1}};
+  expect(narrivaLocalContext(args).encounter).toMatchObject({durationMinutes:88,timesValid:true});
+  expect(narrivaLocalContext(args).service.billingUnits).not.toBe(2);
+  session.metadata_json.extendedPsychotherapyReview={durationMinutes:88,units:2,actorUserId:7};
+  expect(narrivaLocalContext(args).service.billingUnits).toBe(2);
+ });
  it('reads only the authorized client/agency active clinical scope without writing a diagnosis or draft',async()=>{
   const original=structuredClone(meta),source=await load();
   expect(m.client).toHaveBeenCalledWith(expect.any(Object),2,10,{authorizedNoteReviewer:false});

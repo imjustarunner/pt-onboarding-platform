@@ -29,7 +29,7 @@ describe('session supporting materials', () => {
   it('stays collapsed and loads clinical materials only after the disclosure opens', async () => {
     const w = mount(SessionSupportingMaterials, { props: { clinicalSessionId: 166 } });
     expect(api.get).not.toHaveBeenCalled(); expect(w.find('form').exists()).toBe(false);
-    await open(w); expect(api.get).toHaveBeenCalledWith('/clinical-data/sessions/166/materials'); expect(w.text()).toContain('Add session materials'); w.unmount();
+    await open(w); expect(api.get).toHaveBeenCalledWith('/clinical-data/sessions/166/materials'); expect(w.text()).toContain('Attach file to session'); w.unmount();
   });
   it('defaults to care-team-only and never silently shares with guardians', async () => {
     const w = mount(SessionSupportingMaterials, { props: { clinicalSessionId: 166 } }); await open(w); await chooseFile(w);

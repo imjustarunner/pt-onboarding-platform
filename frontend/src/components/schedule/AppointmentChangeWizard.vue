@@ -104,6 +104,10 @@
               </fieldset>
               <p v-if="change.cancellationOptionsError?.value" role="alert">{{ change.cancellationOptionsError.value }} <button type="button" class="acw-btn" @click="change.loadCancellationOptions()">Retry options</button></p>
 
+              <div v-if="change.cancellationOptions?.value?.nextSeriesVisit && (change.facts.eventType === 'void' || (change.facts.eventType === 'canceled' && !change.cancellationOptions.value.seriesAvailable))">
+                <p>Review the remaining booked dates and choose whether to release the office. This opens a separate cancellation review.</p>
+                <button type="button" class="acw-btn" @click="reviewFutureVisits">Review cancellation of future visits</button>
+              </div>
               <template v-if="change.facts.eventType === 'void'">
                 <p class="muted">Document why this appointment is being voided (required).</p>
                 <textarea v-model="change.facts.reasonOther" class="acw-textarea" rows="3" placeholder="Completed in error, duplicate…" />
@@ -251,12 +255,13 @@
             </div>
 
             <aside class="acw-side">
-              <div class="acw-info">
+              <div v-if="change.facts.eventType === 'void'" class="acw-info">Voiding corrects the appointment record. Cancellation notice and late fees do not apply.</div>
+              <div v-else class="acw-info">
                 You do not decide late vs. advance status. The system determines this from the appointment time and your agency’s notice window.
               </div>
               <dl class="acw-dl">
                 <div><dt>Appointment time</dt><dd>{{ change.context.whenLabel || '—' }}</dd></div>
-                <div><dt>Late-cancel threshold</dt><dd>{{ noticeLabel }}</dd></div>
+                <div v-if="change.facts.eventType !== 'void'"><dt>Late-cancel threshold</dt><dd>{{ noticeLabel }}</dd></div>
                 <div><dt>Initiated by</dt><dd>{{ initiatorLabel || '—' }}</dd></div>
               </dl>
               <div
@@ -266,15 +271,9 @@
               >
                 <strong>
                   System result:
-                  {{
-                    change.facts.eventType === 'no_show'
-                      ? 'No-show'
-                      : change.preview.value.isLate
-                        ? 'Late Cancellation'
-                        : 'Advance / within notice'
-                  }}
+                  {{ timingLabel }}
                 </strong>
-                <p v-if="change.preview.value.isLate && change.facts.eventType !== 'no_show'" class="muted">
+                <p v-if="change.preview.value.isLate && change.facts.eventType === 'canceled'" class="muted">
                   This cancellation was entered inside the late-cancellation window.
                 </p>
               </div>
@@ -569,6 +568,12 @@ const visibleSteps = computed(() => props.change.facts.eventType === 'reschedule
   : props.change.hasSchoolSupportStep?.value ? [...steps.slice(0,2), { n:5, label:'School Support Hours' }, ...steps.slice(2)] : steps);
 const currentStepIndex = computed(() => visibleSteps.value.findIndex(item => item.n === props.change.step.value));
 const stepPosition = id => `Step ${visibleSteps.value.findIndex(item => item.n === id) + 1} of ${visibleSteps.value.length}`;
+function reviewFutureVisits() {
+  const change = props.change;
+  const visit = change.cancellationOptions.value.nextSeriesVisit;
+  const whenLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: visit.timeZone }).format(new Date(visit.startAt));
+  return change.openWizard({ appointmentId: visit.id, initialEventType: 'canceled', initialCancellationScope: 'future', context: { ...change.context, whenLabel } });
+}
 watch(() => [props.change.facts.initiator, props.change.facts.cancellationScope], () => {
   if (props.change.open.value) void props.change.refreshSchoolSupport();
 });
@@ -606,6 +611,7 @@ const noticeLabel = computed(() => {
 const timingLabel = computed(() => {
   const p = props.change.preview.value;
   if (!p) return '—';
+  if (props.change.facts.eventType === 'void') return 'Void · record correction';
   if (props.change.facts.eventType === 'no_show') return 'Did not attend';
   return p.isLate ? 'Late' : 'Advance / within notice';
 });

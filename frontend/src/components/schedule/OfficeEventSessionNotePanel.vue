@@ -33,7 +33,7 @@
       <label class="oesn-toggle">
         Interactive Complexity
         <span class="oesn-switch" :class="{ on: includeInteractiveComplexity }">
-          <input v-model="includeInteractiveComplexity" type="checkbox" />
+          <input :disabled="!complexityAllowed" v-model="includeInteractiveComplexity" type="checkbox" />
           <span class="oesn-switch-thumb" />
         </span>
       </label>
@@ -44,7 +44,6 @@
     <p class="oesn-hint">After the scheduled end, saving session content confirms attendance and may collect the authorized copay today. Opening this panel alone does not confirm attendance. For a session that did not occur, use Missed appointment or Cancel instead.</p>
     <p v-if="attendanceNotice" class="oesn-hint" role="status">{{ attendanceNotice }}</p>
     <p v-if="statusMsg" class="oesn-status">{{ statusMsg }}</p>
-    <ClinicalWorkArchiveControl v-if="clinicalSessionId" :agency-id="agencyId" :target="{ type: 'clinical_session', id: Number(clinicalSessionId) }" @changed="emit('archived')" />
     <SessionSupportingMaterials v-if="clinicalSessionId" :key="clinicalSessionId" :clinical-session-id="clinicalSessionId" />
 
     <NoteAidObjectiveRatings
@@ -66,7 +65,7 @@ import ClinicalDictationButton from '../clinical/ClinicalDictationButton.vue';
 import ClinicalActionButton from '../clinical/ClinicalActionButton.vue';
 import ClinicalWorkspaceFrame from '../clinicalWorkspace/ClinicalWorkspaceFrame.vue';
 import SessionSupportingMaterials from '../clinical/SessionSupportingMaterials.vue';
-import ClinicalWorkArchiveControl from '../clinical/ClinicalWorkArchiveControl.vue';
+import { isEligibleFor90785 } from '../../utils/noteAidBillingAddons.js';
 import { noteDraftAttendanceNotice } from '../../utils/noteDraftAttendance.js';
 import ClinicalSessionRecordingPanel from '../clinical/ClinicalSessionRecordingPanel.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -86,6 +85,7 @@ const props = defineProps({
   dateOfService: { type: String, default: '' },
   scheduledStartMs: { type: Number, default: null },
   recordingAvailable: { type: Boolean, default: true },
+  durationMinutes: { type: Number, default: null },
   serviceCode: { type: String, default: '' },
   latestPlan: { type: Object, default: null },
   initials: { type: String, default: '' }
@@ -106,6 +106,10 @@ function openSessionRecorder() {
 }
 
 const includeInteractiveComplexity = ref(false);
+const complexityAllowed = computed(() => isEligibleFor90785(props.serviceCode, {
+  isExtendedEncounter: ['90834', '90837'].includes(props.serviceCode) && props.durationMinutes >= 75
+}));
+watch(complexityAllowed, allowed => { if (!allowed) includeInteractiveComplexity.value = false; });
 const openingWorkspace = ref(false);
 const draftId = ref(null);
 const statusMsg = ref('');
@@ -185,7 +189,7 @@ async function loadExistingDraft(state) {
     try { state.outputJson = typeof hit.output_json === 'string' ? JSON.parse(hit.output_json) : hit.output_json; } catch { state.outputJson = null; }
     state.ratings = Array.isArray(state.outputJson?.meta?.objectiveRatings) ? state.outputJson.meta.objectiveRatings : [];
     sessionRatings.value = state.ratings;
-    includeInteractiveComplexity.value = state.outputJson?.meta?.includeInteractiveComplexity === true;
+    includeInteractiveComplexity.value = complexityAllowed.value && state.outputJson?.meta?.includeInteractiveComplexity === true;
     state.complexity = includeInteractiveComplexity.value;
     state.recordingId = state.outputJson?.meta?.sessionRecordingId || null;
     state.savedContent = draftContentKey(state);
@@ -508,6 +512,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: center;
 }
+.oesn-open-aid { flex: 0 1 235px; width: 235px; margin-inline-start: auto; }
 .oesn-count {
   font-size: 0.78rem;
   color: #64748b;

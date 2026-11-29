@@ -32,6 +32,11 @@ describe('appointment clinical linkage', () => {
     expect(Appointment.update).toHaveBeenCalledWith(3, { clinicalSessionId: 22 });
     expect(clinicalPool.execute.mock.calls[0][0]).toContain('ON DUPLICATE KEY UPDATE');
   });
+  it('blocks a completed import receipt until its encounter belongs to the same client, practice and appointment', async () => {
+    await expect(ensureAppointmentClinicalLink(3,9,{requiredClientId:2})).rejects.toMatchObject({status:409});
+    clinicalPool.execute.mockImplementation(async sql=>sql.includes('SELECT *')?[[{id:22,client_id:2,agency_id:1,appointment_id:3,provider_user_id:9}]]:[{}]);
+    await expect(ensureAppointmentClinicalLink(3,9,{requiredClientId:2})).resolves.toMatchObject([{id:22}]);
+  });
   it('keeps self-pay-only clinical notes linked with insurance claims blocked from insertion', async () => {
     Appointment.getBilling.mockResolvedValue({ settlementMode: 'self_pay_only' });
     await ensureAppointmentClinicalLink(3, 9);
@@ -45,7 +50,7 @@ describe('appointment clinical linkage', () => {
     Appointment.findById.mockResolvedValue({ id: 3, agencyId: 1, providerUserId: 9, officeEventId: 7 });
     Appointment.getBilling.mockResolvedValue({ settlementMode: 'self_pay_only' });
     ensureAppointmentContext.mockResolvedValue({ ensured: true, context: { clinicalSessionId: 22 } });
-    ClinicalSession.findById.mockResolvedValue({ id: 22, appointment_id: null });
+    ClinicalSession.findById.mockResolvedValue({ id: 22, appointment_id: 3, office_event_id: 7, agency_id: 1, client_id: 2, provider_user_id: 9 });
     await ensureAppointmentClinicalLink(3, 9);
     expect(clinicalPool.execute).toHaveBeenCalledWith('UPDATE clinical_sessions SET claim_blocked_reason = ? WHERE id = ? AND agency_id = ?', [expect.stringMatching(/^SELF_PAY_ONLY:/), 22, 1]);
   });

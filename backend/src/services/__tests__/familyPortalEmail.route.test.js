@@ -84,3 +84,19 @@ it('sends a successful same-origin verification to the standard password setup f
  expect(service.completeClinicalPortalSetup).toHaveBeenCalledWith(req.params.token,'2000-01-02');
  expect(res.redirect).toHaveBeenCalledWith(303,'https://auricwell.com/synthetic/new_account/synthetic');
 });
+
+it('reports the requested setup email only when the verified delivery succeeds', async () => {
+ const service = await import('../clinicalPortalSetupEmail.service.js');
+ const post = router.stack.find(layer => layer.route?.path === '/portal-setup/:token' && layer.route.methods.post).route.stack[0].handle;
+ req.body = {birthDate: '2000-01-02', delivery: 'email'};
+ req.get = key => key === 'origin' ? 'https://auricwell.com' : undefined;
+ service.completeClinicalPortalSetup.mockResolvedValueOnce(null);
+ await post(req,res);
+ expect(service.completeClinicalPortalSetup).toHaveBeenLastCalledWith(req.params.token, req.body.birthDate, {emailLink:true,req});
+ expect(res.send.mock.lastCall[0]).toContain('Check your inbox');
+ service.completeClinicalPortalSetup.mockRejectedValueOnce(Object.assign(new Error('Held'), {status:503}));
+ await post(req,res);
+ expect(res.status).toHaveBeenLastCalledWith(503);
+ expect(res.send.mock.lastCall[0]).toContain('could not be sent');
+ expect(res.redirect).not.toHaveBeenCalled();
+});

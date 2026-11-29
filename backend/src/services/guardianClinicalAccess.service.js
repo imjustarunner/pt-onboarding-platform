@@ -6,6 +6,13 @@ import { guardianClientPrivacy } from './guardianClientPrivacy.service.js';
 import {guardianLearningAccessOnly} from '../utils/guardianServiceRestrictions.js';
 export const CLINICAL_SCOPES=['treatment_plan','approve_goals','session_frequency','safety_plan','clinical_documents','clinical_messages'];
 export function ageOn(dob,asOf=today()){if(!dob)return null;const date=dateOnly(dob);return Number(asOf.slice(0,4))-Number(date.slice(0,4))-(asOf.slice(5)<date.slice(5)?1:0);}
+
+export function canStartPrivateProviderMessage(profile, asOf) {
+  const age = ageOn(profile?.date_of_birth, asOf);
+  return profile?.relationship_type === 'self' && Number.isFinite(age) && age >= 12
+    && profile.permissions_json?.canMessage !== false;
+}
+
 export function effectiveClinicalAccess({grant,link,dob,asOf=today(),privacyProtected=false}){
   const denied={level:'payer_only',scopes:[],reviewRequired:true};
   const permissions=parseJson(link?.permissions_json,{});

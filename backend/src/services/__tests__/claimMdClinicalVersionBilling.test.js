@@ -14,6 +14,9 @@ beforeEach(() => {
 });
 
 describe('version-bound billing preflight', () => {
+  it.each([['90834',2],['90839',1]])('rejects 90785 with %s even for an original signed note', (procedure_code,units) => {
+    expect(approvedVersionBillingBlockers({note:original,claim:{},lines:[{procedure_code,units},{procedure_code:'90785',units:1}]})).toContainEqual(expect.stringContaining('interactive complexity'));
+  });
   it('uses the approved snapshot and encounter even when live metadata and service details changed', async () => {
     const live = { place_of_service: '02', duration_minutes: 10, service_code: 'H0004', provider_user_id: 88, metadata_json: { locationLabel: 'Changed office' } };
     const result = await getApprovedClinicalContext({ note: original, session: live });

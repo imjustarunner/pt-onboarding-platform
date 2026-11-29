@@ -1,3 +1,4 @@
+import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import { initialAssessmentDocumentationApplies } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
 import {clinicalClientPresent,clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import {resolveClinicalAssessmentKind} from './clinicalAssessmentKind.service.js';
@@ -57,12 +58,14 @@ function confirmedClinicalContext(meta,chartDiagnoses=[]) {
 }
 export function narrivaLocalContext({source,meta,session={},provider={},serviceRule,documentationServiceRule}) {
  const chart=parse(meta.structuredChart),narriva=parse(meta.narrivaContext),context=parse(meta.sessionContext);
- const duration=Number(context.durationMinutes || meta.durationMinutes || session.actual_duration_minutes || session.duration_minutes || 0);
+ const sessionMetadata = parse(session.metadata_json);
+ const actual = sessionMetadata.actualTreatmentTime;
+ const duration=Number(actual?.durationMinutes || context.durationMinutes || meta.durationMinutes || session.actual_duration_minutes || session.duration_minutes || 0);
  const start=context.startTimeLocal || meta.startTimeLocal,end=context.endTimeLocal || meta.endTimeLocal;
  const clock=v=>{const m=/^(\d{1,2}):(\d{2})/.exec(String(v || ''));return m && Number(m[1])<24 && Number(m[2])<60?Number(m[1])*60+Number(m[2]):null;};
- const a=clock(start),b=clock(end),hasInstants=!!(session.actual_start_at && session.actual_end_at);
+ const a=clock(start),b=clock(end),hasInstants=!!((actual?.startAt && actual?.endAt) || (session.actual_start_at && session.actual_end_at));
  const instant=value=>value instanceof Date?value.getTime():new Date(/[Zz]|[+-]\d{2}:\d{2}$/.test(String(value))?value:String(value).replace(' ','T')+'Z').getTime();
- const actualMinutes=hasInstants?(instant(session.actual_end_at)-instant(session.actual_start_at))/60000:null;
+ const actualMinutes=hasInstants?(instant(actual?.endAt || session.actual_end_at)-instant(actual?.startAt || session.actual_start_at))/60000:null;
  const code=String(source.service_code || meta.serviceCode || session.service_code || '').trim().toUpperCase();
  const proBono=isProBonoServiceCode(code),documentationCode=resolveProBonoDocumentationService({serviceCode:code,metadata:meta}).serviceCode;
  const clinicalRule=proBono?documentationServiceRule:serviceRule;
@@ -79,14 +82,14 @@ export function narrivaLocalContext({source,meta,session={},provider={},serviceR
  const rule=clinicalRule || {};
  const tiers=typeof rule.allowed_credential_tiers_json==='string'?parse(rule.allowed_credential_tiers_json):rule.allowedCredentialTiers || rule.allowed_credential_tiers_json;
  if(Array.isArray(tiers) && tiers.length && !tiers.includes(tier))allowed=false;
- const billing=clinicalRule?resolveSessionBilling({minutes:duration,serviceCode:documentationCode || code,unitCalcMode:rule.unit_calc_mode || rule.unitCalcMode,
+ const extended = !!clinicalRule && hasReviewedExtendedPsychotherapy(sessionMetadata, savedCode, duration) && savedCode === code;
+ const billing=extended ? {claimable:true,units:2} : clinicalRule?resolveSessionBilling({minutes:duration,serviceCode:documentationCode || code,unitCalcMode:rule.unit_calc_mode || rule.unitCalcMode,
   unitMinutes:rule.unit_minutes || rule.unitMinutes,minMinutes:rule.min_minutes ?? rule.minMinutes,maxMinutes:rule.max_minutes ?? rule.maxMinutes,
   maxUnitsPerSession:rule.max_units_per_session || rule.maxUnitsPerSession,ladderBandsJson:rule.ladder_bands_json || rule.ladderBandsJson}):{claimable:false};
  const h4BillingReview=(documentationCode || code)==='H0004'&&billing.requiresReview===true&&billing.reviewCode==='H0004_DURATION_OVER_LIMIT';
  const participantText=[context.participants || meta.participants || '',context.participantsDetail || ''].filter(Boolean).join(' ').trim();
  const participantLower=participantText.toLowerCase();
  const pos=String(context.placeOfService || meta.placeOfService || session.place_of_service || '').padStart(2,'0');
- const sessionMetadata = parse(session.metadata_json);
  const scheduledRemote = Number(session.is_telehealth) === 1;
  const storedMethod=String(narriva.modality || context.modality || meta.modality || session.modality
   || (sessionMetadata.scheduledAudioOnly ? 'phone' : scheduledRemote ? 'telehealth' : '')).trim().toLowerCase();

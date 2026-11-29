@@ -1,3 +1,4 @@
+import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import {linkedServiceRelationship,resolveLinkedServiceBilling,linkedServiceLineBlockers} from '../../../frontend/src/navigation/linkedServiceBilling.js';
 import { getEffectiveNote, getRevisionSummary, hasPendingRevision, ensureLegacyVersion, ensureOriginalRevision } from './clinicalNoteVersion.service.js';
@@ -63,8 +64,18 @@ export function clinicalClaimForReview(claim, effective) {
 }
 
 export function approvedVersionBillingBlockers({ note, claim, lines, session = {}, diagnosisCodes = null,afterHoursDecision=null }) {
-  if (!note?.clinical_version_id) return [];
-  const metadata = parseObject(note.metadata_json), blockers = [];
+  const psychotherapyUnits = (lines || []).reduce((units,line) => units + (line.procedure_code === '90834' ? Number(line.units || 1) : 0),0);
+  const incompatibleComplexity = (lines || []).some(line => line.procedure_code === '90785')
+    && (psychotherapyUnits > 1 || lines.some(line => ['90839', '90840'].includes(line.procedure_code)));
+  const blockers = [];
+  const encounterMetadata = parseObject(session.metadata_json);
+  const minutes = Number(encounterMetadata.actualTreatmentTime?.durationMinutes);
+  if (minutes >= 75 && psychotherapyUnits > 0 && (psychotherapyUnits !== 2 || !hasReviewedExtendedPsychotherapy(encounterMetadata,session.service_code,minutes))) {
+    blockers.push('Review the payer policy and confirm two units on the corrected psychotherapy encounter.');
+  }
+  if (incompatibleComplexity) blockers.push('Remove interactive complexity (90785) from extended two-unit psychotherapy or crisis services.');
+  if (!note?.clinical_version_id) return blockers;
+  const metadata = parseObject(note.metadata_json);
   const serviceDate = dateOnly(metadata.dateOfService || metadata.date_of_service || note.clinical_version_encounter_context?.dateOfService || parseObject(session.metadata_json).serviceDate);
   if (serviceDate && serviceDate !== dateOnly(claim.date_of_service)) blockers.push('The claim service date differs from the latest approved clinical version.');
   if (serviceDate && lines.some(line => line.service_date && dateOnly(line.service_date) !== serviceDate)) blockers.push('Claim line dates differ from the latest approved clinical version.');
