@@ -6,7 +6,9 @@ const state = vi.hoisted(() => ({ db: null, context: vi.fn(), clinical: vi.fn() 
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection()
 }, onTableWrite: () => () => {} }));
-vi.mock('../dependentPortal.service.js', () => ({ personalContext: state.context }));
+// Automatic module mocks avoid Vitest's manual-factory callstack fallback when
+// the production service dynamically imports this dependency concurrently.
+vi.mock('../dependentPortal.service.js');
 vi.mock('../guardianClinicalAccess.service.js', async original => ({ ...await original(), requireClinicalScope: state.clinical }));
 vi.mock('../secureMessageBoundary.service.js', () => ({
   recordSecureMessageEvent: ({ agencyId, threadId, userId, eventType, executor }) => executor.execute(
@@ -14,6 +16,7 @@ vi.mock('../secureMessageBoundary.service.js', () => ({
 }));
 import { openPrivateConversation, privateThreadAccess } from '../dependentPrivateConversation.service.js';
 import * as personalContextFixture from '../dependentPortal.service.js';
+state.context = vi.mocked(personalContextFixture.personalContext);
 
 const migration = readFileSync(new URL('../../../../database/migrations/1894_private_personal_conversations.sql', import.meta.url), 'utf8');
 const plan = readFileSync(new URL('../../../../scripts/releases/1894_private_personal_conversations.sql', import.meta.url), 'utf8');
@@ -98,11 +101,8 @@ describe.skipIf(!recoveryMysqlEnabled)('family communications migration and priv
     expect(event).toEqual({user_id:4,event_type:'private_client_provider_thread_created'});
   });
   it('deduplicates simultaneous private opens without changing the family audience', async () => {
-    // Resolve the mocked dynamic dependency before two calls import it at once.
-    // The transactions and row/unique-index locks below still use real MySQL.
-    const loaded=await import('../dependentPortal.service.js');
-    expect(loaded.personalContext).toBe(personalContextFixture.personalContext);
-    expect(loaded.personalContext).toBe(state.context);
+    // The context is isolated; transactions and uniqueness use real MySQL.
+    expect(vi.isMockFunction(personalContextFixture.personalContext)).toBe(true);
     await apply(); const results=await Promise.all([openPrivateConversation(4,{agencyId:2,serviceId:5}),openPrivateConversation(4,{agencyId:2,serviceId:5})]);
     expect(results[0].threadId).toBe(results[1].threadId); expect(await count('dependent_private_conversations')).toBe(1);
     expect(await count('secure_message_events')).toBe(1); expect(await members(50)).toEqual([3,4,9]);
