@@ -203,6 +203,10 @@ jobs:
           NARRIVA_MYSQL_TEST: '1'
           NARRIVA_MYSQL_PORT: '33326'
           AURICWELL_AGENDA_MYSQL_TEST: '1'
+          PLANNED_CLAIM_MYSQL_TEST: '1'
+          PLANNED_CLAIM_MYSQL_PORT: '33326'
+          DB_HOST: '127.0.0.1'
+          DB_PORT: '33326'
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-scheduling-release.json
           node --input-type=module <<'NODE'
@@ -211,9 +215,9 @@ jobs:
           const report = JSON.parse(fs.readFileSync('/tmp/clinical-scheduling-release.json', 'utf8'));
           assert.equal(report.success, true);
           assert.equal(report.numPendingTests, 0);
-          const sqlNames = ['clinicalSessionServiceChange.mysql.test.js', 'auricwellAgendaImport.mysql.test.js'];
+          const sqlNames = ['clinicalSessionServiceChange.mysql.test.js', 'auricwellAgendaImport.mysql.test.js', 'noteAidPlannedClaim.mysql.test.js'];
           const sql = sqlNames.map(name => { const suite = report.testResults.find(result => result.name.endsWith('/' + name)); assert.ok(suite); assert.ok(suite.assertionResults.length > 0); assert.ok(suite.assertionResults.every(result => result.status === 'passed')); return suite; });
-          console.log(JSON.stringify({ clinicalSchedulingPassed: report.numPassedTests, actualMysql8Passed: sql.reduce((count,suite) => count + suite.assertionResults.length, 0), sqlSuitesPassed: 2, skipped: 0 }));
+          console.log(JSON.stringify({ clinicalSchedulingPassed: report.numPassedTests, actualMysql8Passed: sql.reduce((count,suite) => count + suite.assertionResults.length, 0), sqlSuitesPassed: 3, skipped: 0 }));
           NODE
       - name: Clinical calendar, note workspace and attachment interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
