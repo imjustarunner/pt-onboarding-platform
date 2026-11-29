@@ -24,11 +24,13 @@
         </fieldset>
       </form>
       <div v-if="preferences.channels.sms" class="sms-next-step">
-        <div class="setup-intro"><span class="setup-step">02</span><div><h3>Review &amp; accept text messaging</h3><p>One more step for your selected text reminders.</p></div></div>
+        <div class="setup-intro"><span class="setup-step">02</span><div><h3>Confirm text messaging</h3><p>One agreement covers appointment reminders and direct provider texting.</p></div></div>
         <p>{{ smsMessage }}</p>
-        <button v-if="setup.smsStatus === 'needs_consent'" type="button" :disabled="busy || loading" @click="beginConsent">Save choices &amp; complete text consent</button>
-        <a v-if="consentPath" :href="consentPath" target="_blank" rel="noopener">Open your text consent form</a>
-        <button v-if="consentPath || setup.smsStatus === 'awaiting_review'" type="button" :disabled="busy || loading" @click="load">Check enrollment status</button>
+        <template v-if="setup.textConsent && ['needs_consent','awaiting_review'].includes(setup.smsStatus)">
+          <p>{{ setup.textConsent.disclosure }}</p>
+          <p>Appointment reminders: {{ setup.textConsent.senderNumbers.reminders }}<br />Provider texting: {{ setup.textConsent.senderNumbers.care }}</p>
+          <button type="button" :disabled="busy || loading" @click="beginConsent">I agree — activate both text services</button>
+        </template>
         <button v-if="['needs_phone','unavailable','stopped'].includes(setup.smsStatus)" type="button" @click="$emit('contact')">Contact your care team</button>
       </div>
     </template>
@@ -45,14 +47,14 @@ import ConversaEnrollmentHeader from '../conversa/ConversaEnrollmentHeader.vue';
 import ConversaIcon from '../conversa/ConversaIcon.vue';
 const props = defineProps({ clientId: [Number, String], preview: Boolean, organizationName: String });
 defineEmits(['contact']);
-const setup = ref(null), preferences = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), expanded = ref(false), consentPath = ref('');
+const setup = ref(null), preferences = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), expanded = ref(false), requestKey = ref(crypto.randomUUID());
 let sequence = 0;
 const smsMessage = computed(() => ({
-  needs_consent: 'Complete the consent form to request text reminders. Your care team will review it before activation. Message and data rates may apply. Reply STOP to stop texts.',
+  needs_consent: 'Review the disclosure and confirm to activate texting at your saved phone. Each configured number sends a confirmation explaining its purpose.',
   needs_phone: 'Your account needs a valid phone number. Ask your care team to update it before enrolling in texts.',
   unavailable: 'Text enrollment is not available for this program yet. Your care team can help; email choices can still be saved.',
   stopped: 'Texts are currently stopped for your number. Ask your care team for the program’s re-enrollment instructions.',
-  awaiting_review: 'Your signed consent is waiting for care-team review. Text enrollment will be complete after activation.',
+  awaiting_review: 'You may confirm the current disclosure here to activate texting at your saved phone.',
   enrolled: 'Your text reminder consent is recorded. Delivery follows your saved choices.'
 }[setup.value?.smsStatus] || 'Checking text enrollment…'));
 async function refresh(own) {
@@ -85,12 +87,21 @@ async function beginConsent() {
   const own = sequence, clientId = props.clientId; busy.value = true; error.value = '';
   try {
     if (!await saveChoices(own, clientId)) return;
-    const { data } = await api.post(`/guardian-portal/clients/${clientId}/notification-setup/sms-consent`);
-    if (own === sequence) { consentPath.value = data.path; notice.value = 'Open the consent form below, then check enrollment status when you return.'; }
-  } catch (e) { if (own === sequence) error.value = e.response?.data?.error?.message || 'The consent form could not be opened.'; }
+    const consent = setup.value.textConsent;
+    const { data } = await api.post(`/guardian-portal/clients/${clientId}/notification-setup/sms-consent`, {
+      confirm: 'yes', version: consent.version, disclosure: consent.disclosure, phone: consent.phone, requestKey: requestKey.value
+    });
+    if (own === sequence) {
+      await refresh(own);
+      if (own !== sequence) return;
+      notice.value = Object.values(data.outcomes || {}).some(o => o.confirmation === 'review')
+        ? 'Your consent is saved. A confirmation needs care-team review.' : 'Text consent is saved. Check each texting number for its confirmation.';
+      requestKey.value = crypto.randomUUID();
+    }
+  } catch (e) { if (own === sequence) error.value = e.response?.data?.error?.message || 'Text consent could not be confirmed.'; }
   finally { busy.value = false; }
 }
-watch(() => [props.clientId, props.preview], () => { consentPath.value = ''; expanded.value = false; load(); }, { immediate: true });
+watch(() => [props.clientId, props.preview], () => { requestKey.value = crypto.randomUUID(); expanded.value = false; load(); }, { immediate: true });
 </script>
 <style scoped>
 .notification-setup{border:1px solid #cedded;background:white;border-radius:18px;overflow:hidden;margin-bottom:24px;color:#233653;box-shadow:0 8px 30px #183c7010}.notification-setup-body{padding:24px 30px}.notification-setup p{line-height:1.65}.notification-setup fieldset{border:0;padding:0;display:grid;gap:13px;margin:0}.notification-setup legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.notification-setup label{display:flex;align-items:center;gap:10px;font-size:14px}.notification-setup input{accent-color:#155abb;width:18px;height:18px;flex-shrink:0}.setup-intro{display:flex;align-items:flex-start;gap:13px;margin:0 0 20px}.setup-intro h3{margin:0;font-size:17px;letter-spacing:-.02em}.setup-intro p{margin:6px 0 0;font-size:13px;color:#596d85}.setup-step{display:grid;place-items:center;flex:0 0 32px;height:32px;background:#edf3fc;color:#275187;font-size:11px;font-weight:700;border-radius:10px}.channel-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}.notification-setup .channel-choice{padding:17px 15px;border:1px solid #d6e0ed;border-radius:12px;cursor:pointer;transition:border-color .15s,background .15s;min-width:0}.channel-choice.selected{border-color:#5b8bc7;background:#f5f9ff}.channel-choice>span:nth-child(2){flex:1;min-width:0}.channel-choice strong,.channel-choice small{display:block}.channel-choice strong{font-size:14px}.channel-choice small{font-size:11px;color:#63758c;line-height:1.5;margin-top:4px}.update-label{font-size:11px;color:#60728a;letter-spacing:.07em;text-transform:uppercase;font-weight:650;margin:9px 0 0}.notification-setup button,.notification-setup a{display:inline-block;width:fit-content;max-width:100%;padding:11px 16px;border-radius:9px;border:1px solid #c1d1e6;background:white;color:#244a78;cursor:pointer;margin:4px 8px 4px 0;font:inherit;font-size:13px;text-decoration:none}.notification-setup button[type=submit]{background:#0f3977;border-color:#0f3977;color:white;margin-top:12px;box-shadow:0 3px 8px #143d7620}.notification-setup :is(button,a,input):focus-visible{outline:3px solid #6d9ed6;outline-offset:3px}.notification-setup button:disabled{opacity:.55;cursor:wait}.sms-next-step{border-top:1px solid #e0e8f2;margin-top:24px;padding-top:24px}.sms-next-step>p{font-size:13px;color:#536680}.setup-footer{display:flex;align-items:center;gap:8px;border-top:1px solid #e4ebf4;margin-top:24px;padding-top:16px;color:#62738a;font-size:11px;line-height:1.6}.setup-notice,.setup-complete{padding:14px 16px;background:#f0f7f4;border-radius:9px;color:#295d49;font-size:13px}.review-settings{float:right}.complete .notification-setup-body{padding-top:16px}@media(max-width:600px){.channel-choices{grid-template-columns:1fr}.notification-setup-body{padding:22px 20px}.review-settings{float:none}.notification-setup .channel-choice{padding:16px 13px}}

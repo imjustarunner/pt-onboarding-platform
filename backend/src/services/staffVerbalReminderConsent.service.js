@@ -139,6 +139,10 @@ async function textChoice(client, person, purpose, program, row, stopped) {
           confirmation = parse(receipt?.metadata).confirmation || 'review';
         }
       }
+    } else if (program.deliveryReady && evidence.source === 'client_affirmative') {
+      const { affirmativeClientTextGrant } = await import('./clientTextConsent.service.js');
+      const grant = await affirmativeClientTextGrant({ evidence, sender: program.sender, phone: person.phone, purpose, clientId: client.id, recipientUserId: person.id });
+      if (grant) { state = 'on_other'; at = grant.collectedAt; }
     } else if (program.deliveryReady && evidence.signerVerified === true && evidence.signatureReference) {
       state = 'on_other';
       at = evidence.collectedAt || null;
@@ -240,7 +244,7 @@ async function activateConsent(db, { client, person, purpose, p, prior, eventId,
     && consentTime(grant.collectedAt) >= consentTime(evidence.collectedAt))) return false;
   grants.push({ clientId: Number(client.id), recipientUserId: person.id, consentEventId: eventId, collectedAt: evidence.collectedAt, actorUserId: evidence.actorUserId });
   const previousSignedConsent = previous.previousSignedConsent || (previous.signerVerified === true && previous.signatureReference ? previous : null);
-  const previousPhoneConsent = previous.previousPhoneConsent || (['inbound_start', 'prior_ehr_contact'].includes(previous.source) ? previous : null);
+  const previousPhoneConsent = previous.previousPhoneConsent || (['inbound_start', 'prior_ehr_contact', 'client_affirmative'].includes(previous.source) ? previous : null);
   const permission = {
     source: 'staff_verbal', reference: `sms_permission_events:${eventId}`, version: p.version, grants, collectedAt: evidence.collectedAt, expiresAt: null,
     ...(previousSignedConsent ? { previousSignedConsent } : {}),
@@ -424,6 +428,11 @@ export async function reviewedVerbalReminderGrant({ evidence, agencyId, clientId
   if (signed?.signerVerified === true && signed.signatureReference && signed.collectedAt) return signed;
   const previous = evidence.previousPhoneConsent;
   if (previous?.source === 'inbound_start' && sender && await clientSmsStartAllowed({ sender, phone: normalized, purpose, evidence: previous, clientId, recipientUserId })) return previous;
+  if (previous?.source === 'client_affirmative' && sender) {
+    const { affirmativeClientTextGrant } = await import('./clientTextConsent.service.js');
+    const grant = await affirmativeClientTextGrant({ evidence: previous, sender, phone: normalized, purpose, clientId, recipientUserId });
+    if (grant) return grant;
+  }
   if (previous?.source === 'prior_ehr_contact') {
     const { importedGuardianSmsAllowed } = await import('./importedGuardianNotifications.service.js');
     if (await importedGuardianSmsAllowed({ evidence: previous, agencyId, clientId, recipientUserId, phone: normalized, purpose })) return previous;

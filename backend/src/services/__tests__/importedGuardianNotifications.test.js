@@ -10,7 +10,7 @@ let db,connection,row,permissions,sms,send,prefsInserted;
 beforeEach(()=>{
  currentIntake.mockReset().mockResolvedValue(null);
  prefsInserted=1;permissions=[];
- row={id:71,agency_id:2,client_id:12,guardian_user_id:40,affiliation_id:51,email:'second@example.test',email_hash:hash('second@example.test'),phone:'+17205550102',phone_hash:contactReminderPhoneHash('720-555-0102'),email_enabled:1,sms_enabled:1,source_reminders:'Text (SMS) and Email',recorded_by_user_id:10,role:'client_guardian',status:'ACTIVE_EMPLOYEE',is_active:1,is_archived:0,access_enabled:1,permissions_json:{},client_status:'ACTIVE',client_status_key:'current',channels_json:{email:true,sms:true},provider_pushed_updates_enabled:1,activation_status:'pending_portal',created_at:'2026-01-01T12:00:00Z'};
+ row={id:71,agency_id:2,client_id:12,guardian_user_id:40,affiliation_id:51,email:'second@example.test',email_hash:hash('second@example.test'),phone:'+17205550102',phone_hash:contactReminderPhoneHash('720-555-0102'),email_enabled:1,sms_enabled:1,source_reminders:'Text (SMS) and Email',source_provider_consent:'Yes',recorded_by_user_id:10,role:'client_guardian',status:'ACTIVE_EMPLOYEE',is_active:1,is_archived:0,access_enabled:1,permissions_json:{},client_status:'ACTIVE',client_status_key:'current',channels_json:{email:true,sms:true},provider_pushed_updates_enabled:1,activation_status:'pending_portal',created_at:'2026-01-01T12:00:00Z'};
  connection={beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async(sql)=>sql.includes('GET_LOCK')?[[{locked:1}]]:sql.includes('INSERT IGNORE INTO client_session_notification_preferences')?[{affectedRows:prefsInserted}]:[{}])};
  db={getConnection:vi.fn(async()=>connection),execute:vi.fn(async(sql,args)=>{
   if(sql.startsWith('SELECT id,activation_status'))return [[]];
@@ -28,7 +28,8 @@ beforeEach(()=>{
  sms={resolveRegisteredSmsSender:vi.fn(async()=>'+17195550100'),getSmsSender:vi.fn(async()=>({phone_number:'+17195550100',agency_id:2,scope:'agency:2',registration:{provider:'notifyre',brandId:'b',campaignId:'c',resellerId:'r',brandName:'Example Agency',legalName:'Example Agency LLC',supportContact:'support@example.test',website:'https://example.test',privacyUrl:'https://example.test/privacy',termsUrl:'https://example.test/terms',evidenceUrl:'https://example.test/consent',purposes:['reminders','care'],keywordOwner:'notifyre',approved:true,numberLinked:true}})),isSmsSuppressed:vi.fn(async()=>false),recordSmsPermission:vi.fn(async p=>{const found=permissions.find(v=>v.purpose===p.purpose);if(found)Object.assign(found,{status:p.status,evidence_json:p.evidence});else permissions.push({purpose:p.purpose,status:p.status,evidence_json:p.evidence});return true;})};
  send=vi.fn(async()=>({sid:'notifyre:confirmation'}));
 });
-const activate=()=>activateImportedGuardianNotifications(40,{db,sms,send,locale:async()=>'en'});
+const programs=async()=>({reminders:await sms.getSmsSender(),care:{...await sms.getSmsSender(),phone_number:'+17195550101'}});
+const activate=()=>activateImportedGuardianNotifications(40,{db,sms,send,programs,locale:async()=>'en'});
 it.each([['Text (SMS) and Email',{email:true,sms:true}],['Email',{email:true,sms:false}],['Text (SMS)',{email:false,sms:true}],['No Reminders',{email:false,sms:false}],['',null],['Unknown',null],['Texto y correo electrónico',{email:true,sms:true}]])('reads only the explicit copied choice %s',(value,expected)=>expect(importedReminderChannels(value)).toEqual(expected));
 it('seeds distinct guardian preferences without sending anything at import',async()=>{
  const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,appointmentReminders:row.source_reminders},actorUserId:10},db);
@@ -42,24 +43,24 @@ it('preserves an existing app preference instead of replacing it with an old EHR
  const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,appointmentReminders:row.source_reminders},actorUserId:10},db);
  expect(result.status).toBe('superseded');expect(connection.commit).toHaveBeenCalledOnce();
 });
-it('activates reminders and provider texts with one confirmation after portal entry, once',async()=>{
- await activate();expect(row.activation_status).toBe('active');expect(send).toHaveBeenCalledOnce();
+it('activates explicitly consented reminders and provider texts with a confirmation from each configured line, once',async()=>{
+ await activate();expect(row.activation_status).toBe('active');expect(send).toHaveBeenCalledTimes(2);
  expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders','care']);
- expect(send).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,clientId:12,recipientUserId:40,confirmationPurposes:['reminders','care'],body:expect.stringMatching(/NOREMIND.*NOPROVIDER.*STOP.*HELP/)}));
+ expect(send).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,clientId:12,recipientUserId:40,confirmationPurposes:['reminders'],from:'+17195550100',body:expect.stringContaining('appointment texts')}));
  const evidence=sms.recordSmsPermission.mock.calls[0][0].evidence;
  expect(evidence).toMatchObject({source:'prior_ehr_contact',importedByUserId:10,actor:{kind:'automation',source:'guardian_portal_import_activation'},sourceReminders:row.source_reminders});expect(evidence).not.toHaveProperty('signatureReference');
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone},db)).toBe(true);
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:13,recipientUserId:40,phone:row.phone},db)).toBe(false);
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:41,phone:row.phone},db)).toBe(false);
- row.provider_pushed_updates_enabled=0;expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(false);
+ row.provider_pushed_updates_enabled=0;expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(true);
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'reminders'},db)).toBe(true);
  row.provider_pushed_updates_enabled=1;row.permissions_json={canMessage:false};expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(false);
- await activate();expect(send).toHaveBeenCalledOnce();
+ await activate();expect(send).toHaveBeenCalledTimes(2);
 });
 it('keeps STOP and category opt-outs in force',async()=>{
  sms.isSmsSuppressed.mockResolvedValue(true);await activate();expect(send).not.toHaveBeenCalled();expect(sms.recordSmsPermission).not.toHaveBeenCalled();
  sms.isSmsSuppressed.mockResolvedValue(false);permissions=[{purpose:'reminders',status:'opted_out',evidence_json:{source:'inbound_noremind'}}];
- await activate();expect(send).toHaveBeenCalledWith(expect.objectContaining({confirmationPurposes:['care'],body:expect.stringContaining('provider messages')}));expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['care']);
+ await activate();expect(send).toHaveBeenCalledWith(expect.objectContaining({confirmationPurposes:['care'],body:expect.stringContaining('provider texting')}));expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['care']);
  expect(permissions.find(p=>p.purpose==='reminders').status).toBe('opted_out');
 });
 it('waits for a ready sender without changing consent or sending a message',async()=>{
@@ -79,7 +80,7 @@ it.each(['access','phone','email','billing','revoked','pending','app-off'])('doe
  if(change==='billing')row.permissions_json={billingOnly:true};
  if(change==='revoked')row.permissions_json={relationshipRevoked:true};
  if(change==='pending')row.permissions_json={pendingGuardianVerification:true};
- if(change==='app-off')row.channels_json={sms:false};
+ if(change==='app-off'){row.channels_json={sms:false};row.source_provider_consent=null;}
  await activate();expect(send).not.toHaveBeenCalled();expect(sms.recordSmsPermission).not.toHaveBeenCalled();
 });
 it('restores permissions if the confirmation fails, and keeps the portal usable',async()=>{
@@ -92,5 +93,27 @@ it('does not send another confirmation when the same parent adds a sibling',asyn
  await activate();expect(send).not.toHaveBeenCalled();expect(row.activation_status).toBe('active');expect(permissions[0].evidence_json.grants).toHaveLength(2);
 });
 it('provides the confirmation and opt-out instructions in Spanish',async()=>{
- await activateImportedGuardianNotifications(40,{db,sms,send,locale:async()=>'es'});expect(send).toHaveBeenCalledWith(expect.objectContaining({body:expect.stringMatching(/Su portal está listo.*NOREMIND.*NOPROVIDER.*STOP/)}));
+ await activateImportedGuardianNotifications(40,{db,sms,send,programs,locale:async()=>'es'});expect(send).toHaveBeenCalledWith(expect.objectContaining({body:expect.stringMatching(/Gracias.*NOREMIND.*HELP.*STOP/)}));
+});
+
+it('never infers provider consent from a TherapyNotes reminder choice',async()=>{
+ row.source_provider_consent=null;
+ await activate();expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders']);
+ expect(send).toHaveBeenCalledOnce();
+ const evidence=sms.recordSmsPermission.mock.calls[0][0].evidence;
+ expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(false);
+});
+
+it('preserves explicitly consented provider texting when appointment reminders are off',async()=>{
+ row.channels_json={sms:false};row.sms_enabled=0;
+ await activate();expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0]).toMatchObject({purpose:'care',from:'+17195550101'});
+ const evidence=sms.recordSmsPermission.mock.calls[0][0].evidence;
+ expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(true);
+ expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'reminders'},db)).toBe(false);
+});
+
+it('retains explicit provider-only consent without inventing reminder permission',async()=>{
+ const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,providerTextingConsent:'Yes'},actorUserId:10},db);
+ expect(result).toMatchObject({status:'pending_portal',channels:{email:false,sms:false}});
+ expect(connection.execute.mock.calls.find(([sql])=>sql.includes('INSERT IGNORE INTO imported_guardian_notification_choices'))[1]).toContain('Yes');
 });

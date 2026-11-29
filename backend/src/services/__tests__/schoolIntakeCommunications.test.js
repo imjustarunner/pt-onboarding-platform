@@ -137,3 +137,15 @@ it('rejects a forged office email while retaining the existing canonical open-fo
   await stamp();
   expect(cp.emailDisclosure).toBe(d.emailText);
 });
+
+it.each(['scheduling_only','no'])('accepts one signed agreement for both disclosed text services: %s',async choice=>{
+ const d=intakeCommunicationDisclosure(agency);
+ const cp=data.responses.submission.communicationPreferences;
+ Object.assign(cp,{smsPreference:choice,recipientPhone:'+13035550100',disclosure:d.combinedText,combinedTextVersion:d.combinedTextVersion});
+ await stamp();expect(cp.providerTextingOptIn).toBe(choice==='scheduling_only'?'yes':'no');
+});
+it('rejects an unreviewed or altered combined disclosure',async()=>{
+ const cp=data.responses.submission.communicationPreferences;
+ cp.combinedTextVersion='old';
+ await expect(stamp()).rejects.toThrow('combined texting disclosure changed');
+});

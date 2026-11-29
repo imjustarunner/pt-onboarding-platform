@@ -20,6 +20,9 @@ export function intakeCommunicationDisclosure(agency) {
     emailAllLabel: 'All optional account updates (no marketing)',
     text: `${brandName} offers optional text messages for appointment reminders, schedule changes, cancellations and links to sign in or join a scheduled session. Choose Yes or No below. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Choosing No does not affect care, enrollment or school services. This choice does not authorize marketing or enroll other contacts. Texts may appear on a shared phone or lock screen; use the secure app for private details.`,
     officeText: `${brandName} offers optional text messages for appointment reminders, schedule changes, cancellations and links to sign in or join a scheduled session. Choose Yes or No below. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Choosing No does not affect care or enrollment. This choice does not authorize marketing or enroll other contacts. Texts may appear on a shared phone or lock screen; use the secure app for private details.`,
+    combinedTextVersion: '2026-11-28.1',
+    combinedText: `${brandName} offers optional appointment reminders, confirmations, schedule changes, cancellations and session-access links from one number, and direct non-urgent texting with your provider or care team from another number. One Yes authorizes both at the phone you control below. Message frequency varies. Message and data rates may apply. NOREMIND stops reminders; NOPROVIDER stops provider texts; STOP stops all texts; HELP provides help. Texting is optional and declining does not affect care. No marketing or billing is included. Texts may appear on a lock screen and are not end-to-end encrypted. Use the secure portal for private information. Texting is not monitored for emergencies. Other recipients must agree separately.`,
+    combinedTextEs: `${brandName} ofrece mensajes opcionales: recordatorios, confirmaciones, cambios de horario, cancelaciones y enlaces de acceso a sesiones desde un número, y comunicación directa con su proveedor o equipo de atención sobre asuntos no urgentes desde otro número. Una respuesta Sí autoriza ambos servicios en el teléfono que usted controla. La frecuencia varía. Pueden aplicarse tarifas de mensajes y datos. NOREMIND detiene los recordatorios; NOPROVIDER detiene los mensajes del proveedor; STOP detiene todos los mensajes; HELP ofrece ayuda. Rechazar los mensajes no afecta su atención. No incluye publicidad ni facturación. Los mensajes pueden aparecer en la pantalla bloqueada y no tienen cifrado de extremo a extremo. Use el portal seguro para información privada. Los mensajes no se monitorean para emergencias. Cada destinatario debe dar su propio consentimiento.`,
     schoolText: SCHOOL_COMMUNICATION_NOTICE,
     schoolTextSelf: rewriteSelfEnrollmentWording(SCHOOL_COMMUNICATION_NOTICE),
     signatureTextSelf: 'By typing my name and continuing, I electronically sign these choices. If I request texts, I control the listed phone and am the recipient. I can decline texts and still receive services.',
@@ -65,7 +68,9 @@ export async function validateAndStampIntakeCommunications({ link, agencyId, int
   const schoolNoticeValid = [disclosure.schoolText, disclosure.schoolTextSelf].includes(cp.schoolDisclosure)
     || (!schoolEnrollment && (cp.schoolDisclosure == null || cp.schoolDisclosure === ''));
   const office = !schoolEnrollment;
-  const acceptedTextDisclosures = office ? [disclosure.text, disclosure.officeText] : [disclosure.text];
+  const combined = cp.combinedTextVersion === disclosure.combinedTextVersion && cp.disclosure === disclosure.combinedText;
+  if (cp.combinedTextVersion && !combined) fail('The combined texting disclosure changed. Refresh before signing.');
+  const acceptedTextDisclosures = office ? [disclosure.text, disclosure.officeText, disclosure.combinedText] : [disclosure.text, disclosure.combinedText];
   const acceptedEmailDisclosures = office ? [disclosure.emailText, disclosure.officeEmailText] : [disclosure.emailText];
   if (cp.version !== disclosure.version || !acceptedTextDisclosures.includes(cp.disclosure) || !schoolNoticeValid) {
     fail('Communication information has changed. Refresh and review your communication choices before signing.');
@@ -88,6 +93,7 @@ export async function validateAndStampIntakeCommunications({ link, agencyId, int
     // A legacy page cannot opt someone into the new essential confirmation policy.
     delete cp.essentialDisclosure; delete cp.noRoutineCalls; delete cp.noAutomaticEmail; delete cp.alternativeContactInstructions;
   }
+  if (combined) cp.providerTextingOptIn = cp.smsPreference === 'scheduling_only' ? 'yes' : 'no';
   if (cp.providerTextingOptIn != null && !['yes','no'].includes(cp.providerTextingOptIn)) fail('Choose Yes or No for care-team texting.');
   if ((cp.smsPreference === 'scheduling_only' || cp.providerTextingOptIn === 'yes') && !normalizeSmsPhone(cp.recipientPhone)) fail('Enter the phone you control to request texts, or choose No.');
   if (!cp.termsUrl || !cp.privacyUrl) fail('The communication terms and privacy policy must be available before signing.');

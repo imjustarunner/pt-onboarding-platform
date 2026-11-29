@@ -17,8 +17,8 @@ import {requireClientAccountSupport} from '../clientAccountSupportAccess.service
 import {authorizedAppointmentClient} from '../guardianAppointments.service.js';
 import {getSmsSender,resolveRegisteredSmsSender,isSmsSuppressed} from '../smsCompliance.service.js';
 import {latestIntakeCommunicationChoices} from '../intakeCommunicationChoices.service.js';
-import {recordStaffVerbalReminderConsent,staffReminderConsentContext,reviewedVerbalReminderGrant} from '../staffVerbalReminderConsent.service.js';
-import {verbalReminderDisclosure, VERBAL_REMINDER_CONSENT_VERSION, verbalProviderDisclosure, VERBAL_PROVIDER_CONSENT_VERSION} from '../../utils/staffVerbalReminderConsent.js';
+import {recordStaffVerbalReminderConsent,recordStaffCombinedTextConsent,staffReminderConsentContext,reviewedVerbalReminderGrant} from '../staffVerbalReminderConsent.service.js';
+import {verbalClientTextDisclosure, VERBAL_CLIENT_TEXT_CONSENT_VERSION, verbalReminderDisclosure, VERBAL_REMINDER_CONSENT_VERSION, verbalProviderDisclosure, VERBAL_PROVIDER_CONSENT_VERSION} from '../../utils/staffVerbalReminderConsent.js';
 const user={id:19,role:'support'},client={id:101,agency_id:2,client_type:'school'};
 const agency={id:2,name:'Practice'},guardian={id:55,first_name:'Parent',last_name:'QA',email:'parent@example.com',phone:'+13035550100',relationship_type:'guardian'};
 const registration={provider:'notifyre',brandId:'brand',campaignId:'campaign',brandName:'Practice',verbalReminderConsentApproved:true,verbalReminderConsentVersion:VERBAL_REMINDER_CONSENT_VERSION,legalName:'Practice LLC',resellerId:'r',supportContact:'support@example.com',website:'https://example.com',privacyUrl:'https://example.com/privacy',termsUrl:'https://example.com/terms',evidenceUrl:'https://example.com/consent',purposes:['reminders'],keywordOwner:'notifyre',approved:true,numberLinked:true};
@@ -225,4 +225,14 @@ it('preserves an explicit NOPROVIDER while enabling appointment texts independen
     .rejects.toThrow('opted out of provider texting');
   expect(carePermission).toEqual({source:'inbound_noprovider'});
   expect(sends).toHaveBeenCalledOnce();
+});
+
+it('activates one current combined verbal agreement on both configured lines with independent confirmations',async()=>{
+ useProviderLine();
+ for(const line of [sender,providerSender])Object.assign(line.registration,{verbalClientTextConsentApproved:true,verbalClientTextConsentVersion:VERBAL_CLIENT_TEXT_CONSENT_VERSION});
+ const combined={...input,version:VERBAL_CLIENT_TEXT_CONSENT_VERSION,disclosure:verbalClientTextDisclosure(agency,registration)};
+ const result=await recordStaffCombinedTextConsent({user,clientId:101,input:combined,sendConfirmation:sends});
+ expect(result.outcomes).toMatchObject({reminders:{activated:true},care:{activated:true}});
+ expect(sends.mock.calls.map(([s])=>[s.from,s.purpose])).toEqual([[sender.phone_number,'reminders'],[providerSender.phone_number,'care']]);
+ await recordStaffCombinedTextConsent({user,clientId:101,input:combined,sendConfirmation:sends});expect(sends).toHaveBeenCalledTimes(2);
 });

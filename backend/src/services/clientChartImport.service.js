@@ -153,7 +153,7 @@ export async function importSupplementaryChartSection(scope, section, text, acto
       const sameDestination = email === review.incoming.email && samePhone;
       return { ...contact, fullName, relationshipType, email,
         ...(!samePhone ? { mobilePhone: null, phone } : {}),
-        ...(!sameDestination ? { appointmentReminders: null } : {}) };
+        ...(!sameDestination ? { appointmentReminders: null, providerTextingConsent: null } : {}) };
     });
     const imported = {};
     const existing = await ClientContactAffiliation.listForClient(scope.clientId, { includeInactive: true });

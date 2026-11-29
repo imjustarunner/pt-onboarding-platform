@@ -1,5 +1,5 @@
 import { APPOINTMENT_REPLY_TEXTS, appointmentReplyTextPreferences, saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
-import { configuredReminderNumberId } from './sharedCareNumber.service.js';
+import { configuredReminderNumberId, getSharedCareNumber } from './sharedCareNumber.service.js';
 import { verbalReminderProgramReady } from '../utils/staffVerbalReminderConsent.js';
 import { withStaffPollDisclosure } from './staffSmsDisclosure.service.js';
 import { sendApplicationHelpReply } from './smsHelpReply.service.js';
@@ -237,6 +237,12 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
   );
   if (!permissions.length) throw smsPolicyError('sms_consent_required', 'Recorded recipient consent for this SMS purpose is required');
   const evidence = permissions[0].evidence_json ? json(permissions[0].evidence_json) : null;
+  if (evidence?.source === 'client_affirmative') {
+    const { affirmativeClientTextGrant } = await import('./clientTextConsent.service.js');
+    if (!await affirmativeClientTextGrant({ evidence, sender, phone: recipient, purpose, clientId, recipientUserId })) {
+      throw smsPolicyError('sms_affirmative_recipient_changed', 'Text consent no longer matches this recipient, phone or communication choices.');
+    }
+  }
   if(evidence?.source==='prior_ehr_contact'){
     const {importedGuardianSmsAllowed}=await import('./importedGuardianNotifications.service.js');
     if(!await importedGuardianSmsAllowed({evidence,agencyId:sender.agency_id,clientId,recipientUserId,phone:recipient,purpose,allowConfirmation:notificationCategory==='imported_opt_in_confirmation'}))throw smsPolicyError('sms_imported_recipient_changed','The imported text choice no longer matches an active guardian and phone.');
@@ -319,30 +325,43 @@ export async function resolveRegisteredSmsSender({ agencyId, purpose, numberId =
 
 // Preference readers may recognize a later signed enrollment, but this lookup
 // never authorizes delivery. sendSms still rechecks registration and STOP.
-export async function recordedReminderConsent(agencyId, phone, { requireActive = false, ...context } = {}) {
+export async function recordedReminderConsent(agencyId, phone, options = {}) {
+  return recordedClientTextConsent(agencyId, phone, 'reminders', options);
+}
+export async function recordedProviderTextConsent(agencyId, phone, options = {}) {
+  return recordedClientTextConsent(agencyId, phone, 'care', options);
+}
+async function recordedClientTextConsent(agencyId, phone, purpose, { requireActive = false, ...context } = {}) {
   const normalized = normalizeSmsPhone(phone);
   if (!normalized) return null;
-  const from = await resolveRegisteredSmsSender({ agencyId, purpose: 'reminders' });
+  const shared = purpose === 'care' ? await getSharedCareNumber(agencyId) : null;
+  if (purpose === 'care' && !shared) return null;
+  const from = await resolveRegisteredSmsSender({ agencyId, purpose, ...(shared ? { numberId: shared.id } : {}) });
   if (!from) return null;
   const sender = await getSmsSender(from);
   if (requireActive && await isSmsSuppressed(sender, normalized)) return null;
   const [rows] = await pool.execute(`SELECT evidence_json FROM sms_recipient_permissions
-    WHERE scope_key = ? AND phone = ? AND purpose = 'reminders' AND status = 'opted_in'
+    WHERE scope_key = ? AND phone = ? AND purpose = '${purpose}' AND status = 'opted_in'
       AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) LIMIT 1`, [sender.scope, normalized]);
   const evidence = rows[0]?.evidence_json ? json(rows[0].evidence_json) : null;
   if (evidence?.source === 'inbound_start') {
     if (await isSmsSuppressed(sender, normalized)) return null;
-    return await clientSmsStartAllowed({ sender, phone: normalized, purpose: 'reminders', evidence, ...context }) ? evidence : null;
+    return await clientSmsStartAllowed({ sender, phone: normalized, purpose, evidence, ...context }) ? evidence : null;
+  }
+  if (evidence?.source === 'client_affirmative') {
+    if (await isSmsSuppressed(sender, normalized)) return null;
+    const { affirmativeClientTextGrant } = await import('./clientTextConsent.service.js');
+    return affirmativeClientTextGrant({ evidence, sender, phone: normalized, purpose, ...context });
   }
   if(evidence?.source==='prior_ehr_contact'){
     const {importedGuardianSmsAllowed}=await import('./importedGuardianNotifications.service.js');
     if(await isSmsSuppressed(sender,normalized))return null;
-    return await importedGuardianSmsAllowed({evidence,agencyId,phone:normalized,...context})?evidence:null;
+    return await importedGuardianSmsAllowed({evidence,agencyId,phone:normalized,purpose,...context})?evidence:null;
   }
   if(evidence?.source==='staff_verbal'){
-    if(!verbalReminderProgramReady(sender.registration))return null;
+    if(!verbalReminderProgramReady(sender.registration, purpose))return null;
     const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context,sender});
+    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,purpose,...context,sender});
   }
   return evidence?.signerVerified === true && evidence?.signatureReference && evidence?.collectedAt ? evidence : null;
 }
@@ -413,6 +432,8 @@ export async function processSmsKeyword({ from, to, body, messageId, receivedAt 
     // replays sent/attempted reminders and never edits another recipient's rows.
     await refreshClientSmsStartReminders({ sender, phone });
     if (!changed) return true;
+    const { confirmClientStartPrograms } = await import('./clientTextConsent.service.js');
+    await confirmClientStartPrograms({ sender, phone, messageId }, sendReply);
     // Keep the registered carrier as the sole START response owner. A separate
     // forwarding-category confirmation retains its existing app-owned behavior.
     if (registration.keywordOwner !== 'application' && !relayRestored) return true;

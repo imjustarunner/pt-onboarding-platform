@@ -14,7 +14,7 @@ it.each([true,false])('keeps the exact ROI destination for existingAccount=%s an
  const email=buildSchoolRoiRequestEmail({agencyName:'Example',firstName:'Parent',actions,colorPalette:{primary:'#123456'}});
  expect(email.html.indexOf('Review and sign school ROI')).toBeLessThan(email.html.indexOf('data-roi-secondary-actions'));
  expect(email.html).toContain('https://auricwell.com/auricwell/logo.png');expect(email.html).toContain('background:#123456');expect(email.html).toContain('>Opt in</a>');
- expect(email.text).toContain('START');expect(email.html).not.toContain('signs you in automatically');
+ expect(email.text).toContain('confirm once');expect(email.text).not.toContain('confirm START');expect(email.html).not.toContain('signs you in automatically');
 });
 it('does not prepare any credentials for a different guardian or changed email',async()=>{
  const prepareAccess=vi.fn();

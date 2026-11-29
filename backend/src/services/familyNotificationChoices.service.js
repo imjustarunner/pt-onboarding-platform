@@ -152,6 +152,7 @@ export async function familyNotificationDeliveryGate({agencyId,clientId,to,chann
   if (String(templateType || '').replace(/^trigger:/,'') === 'enrollment_submission_confirmation') return {allowed:true};
   const category=notificationCategory||(String(templateType).replace(/^trigger:/,'')==='care_reenrollment'?'documents':familyNotificationCategory(templateType));
   if(!category||!Number(agencyId))return {allowed:true};
+  if(channel==='sms'&&category==='imported_opt_in_confirmation')return {allowed:true};
   if(channel==='sms'&&category==='insurance')return {allowed:false,reason:'insurance_notifications_email_only'};
   if(!FAMILY_NOTIFICATION_CATEGORIES.some(c=>c.key===category))return {allowed:false,reason:'unknown_family_notification_category'};
   const address=channel==='sms'?normalizeSmsPhone(to):String(to||'').trim().toLowerCase();
@@ -188,7 +189,7 @@ export async function familyNotificationDeliveryGate({agencyId,clientId,to,chann
     const { recordedReminderConsent } = await import('./smsCompliance.service.js');
     const grant = await recordedReminderConsent(agencyId, address, { clientId });
     const startedAt = Date.parse(grant?.collectedAt);
-    if (grant?.source === 'inbound_start' && Number.isFinite(startedAt)
+    if (['inbound_start','portal_preferences','email_confirmation','enrollment','staff_verbal'].includes(grant?.source) && Number.isFinite(startedAt)
         && rows.every(row => choiceAllows(parse(row.choices_json)?.[category],channel)
           || startedAt > new Date(row.updated_at instanceof Date ? row.updated_at : utcMysqlToIso(row.updated_at)).getTime())) return { allowed: true };
   }

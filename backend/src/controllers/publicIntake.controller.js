@@ -10638,6 +10638,12 @@ export const finalizePublicIntake = async (req, res, next) => {
     }
 
     if (!isClientUpdatePacket(link)) try {
+      const { activateEnrollmentClientTexts } = await import('../services/clientTextConsent.service.js');
+      await activateEnrollmentClientTexts({ agencyId: await resolveAgencyIdForLink(link), clientIds: [...persistClientIds],
+        recipientUserId: updatedSubmission.guardian_user_id || null, submissionId });
+    } catch (error) { console.warn('[publicIntake] text enrollment deferred', { code: error.code || 'consent_review_required' }); }
+
+    if (!isClientUpdatePacket(link)) try {
       const latestSub = await IntakeSubmission.findById(submissionId);
       const orderedClientIds = rawClients.map((c) => Number(c?.id || 0)).filter((id) => id > 0);
       await persistIntakeGuardianWaiversFromFinalize({
@@ -12305,6 +12311,13 @@ export const submitPublicIntake = async (req, res, next) => {
         coGuardianInvite = { deliveryStatus: 'failed', emailed: false };
       }
     }
+
+    try {
+      const { activateEnrollmentClientTexts } = await import('../services/clientTextConsent.service.js');
+      await activateEnrollmentClientTexts({ agencyId: await resolveAgencyIdForLink(link),
+        clientIds: [updatedSubmission.client_id, ...createdClients.map(c => c.id), ...(intakeClientRows || []).map(c => c.client_id)],
+        recipientUserId: updatedSubmission.guardian_user_id || null, submissionId });
+    } catch (error) { console.warn('[publicIntake] text enrollment deferred', { code: error.code || 'consent_review_required' }); }
 
     res.json({
       success: true,

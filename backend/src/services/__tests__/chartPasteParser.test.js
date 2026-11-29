@@ -123,3 +123,8 @@ it('does not include insurance-card controls in a copied payer ID',()=>{
  const policy=parseChartInsurance('Insurance carrier\nColorado Community Health Alliance\nPayer ID\nCOCHA Show Insurance Card\nMember ID\nSYNTHETIC').primary;
  expect(policy.payerId).toBe('COCHA');expect(policy.memberId).toBe('SYNTHETIC');
 });
+
+it('keeps explicit provider texting consent separate from appointment reminder preferences',()=>{
+ const contacts=parseChartContacts('Full Name\nSynthetic Parent\nEmail\nparent@example.test\nAppt Reminders\nText (SMS)\nProvider Texting Consent\nYes');
+ expect(contacts[0]).toMatchObject({appointmentReminders:'Text (SMS)',providerTextingConsent:'Yes'});
+});
