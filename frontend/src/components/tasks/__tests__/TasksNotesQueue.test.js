@@ -73,10 +73,11 @@ describe('Tasks and Note Workspace share the ToDo Queue', () => {
       expect(panel.find('.na-wq-chip--pending').exists()).toBe(false);
       expect(panel.get('.na-wq-chip--started').text()).toBe('1 In progress');
     }
+    expect(wrapper.get('a[aria-label="Open Note Workspace"] img').attributes('src')).toContain('open-note-workspace');
     await panels[0].find('select').setValue('client');
     expect(panels[0].find('select').element.value).toBe('client');
-    expect(wrapper.findAll('a').map((a) => [a.text(), a.attributes('href')])).toEqual(expect.arrayContaining([
-      ['My Dashboard', '/clinic/dashboard'], ['Note Workspace', '/clinic/note-aid']
+    expect(wrapper.findAll('a').map((a) => [a.attributes('aria-label') || a.text(), a.attributes('href')])).toEqual(expect.arrayContaining([
+      ['My Dashboard', '/clinic/dashboard'], ['Open Note Workspace', '/clinic/note-aid']
     ]));
     wrapper.unmount();
   });

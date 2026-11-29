@@ -49,7 +49,7 @@
         class="ov-focus-slot"
         :agency-id="agencyId"
         @update:collapsed="focusCollapsed = $event"
-        @view-momentum="navigate('checklist')"
+        @view-momentum="navigate('outlign_focus')"
         @open-item="onOpenFocusItem"
       />
 
@@ -92,11 +92,13 @@
         :agency-id="agencyId" :show-documentation="showNotes" :shortcuts="snapshotShortcuts"
         :collapsed="collapsedCards.includes('session-snapshot')" @update:collapsed="setCollapsed('session-snapshot', $event)" />
       <DashboardOverviewSection v-if="availableCardKeys.includes('work') && !hiddenCards.includes('work')" v-show="!collapsedCards.includes('work')"
-        :style="cardLayout.orderStyle('work')" :label="cardLabels.work" :section-id="'work'" @collapse="setCollapsed('work', true)">
-      <OverviewWorkCard :style="cardLayout.orderStyle('work')" />
+        :style="cardLayout.orderStyle('work')" :label="cardLabels.work" :section-id="'work'" @collapse="setCollapsed('work', true)" v-slot="{ collapseControl }">
+      <OverviewWorkCard :style="cardLayout.orderStyle('work')">
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewWorkCard>
       </DashboardOverviewSection>
       <DashboardOverviewSection v-if="availableCardKeys.includes('schedule') && !hiddenCards.includes('schedule')" v-show="!collapsedCards.includes('schedule')"
-        :style="cardLayout.orderStyle('schedule')" :label="cardLabels.schedule" :section-id="'schedule'" @collapse="setCollapsed('schedule', true)">
+        :style="cardLayout.orderStyle('schedule')" :label="cardLabels.schedule" :section-id="'schedule'" @collapse="setCollapsed('schedule', true)" v-slot="{ collapseControl }">
       <OverviewTodaySchedule
         :loading="sectionState.schedule.loading"
         :error="sectionState.schedule.error"
@@ -113,10 +115,12 @@
         @join="onJoinEvent"
         @open-focus="openFocusFromSchedule"
         @open-schedule-item="scheduleItem = $event"
-      />
+      >
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewTodaySchedule>
       </DashboardOverviewSection>
       <DashboardOverviewSection v-if="availableCardKeys.includes('pay') && !hiddenCards.includes('pay')" v-show="!collapsedCards.includes('pay')"
-        :style="cardLayout.orderStyle('pay')" :label="cardLabels.pay" :section-id="'pay'" @collapse="setCollapsed('pay', true)">
+        :style="cardLayout.orderStyle('pay')" :label="cardLabels.pay" :section-id="'pay'" @collapse="setCollapsed('pay', true)" v-slot="{ collapseControl }">
       <OverviewPayPeriodCard
         :loading="sectionState.pay.loading"
         :error="sectionState.pay.error"
@@ -139,10 +143,12 @@
         :payroll-period-id="payPeriod.lastPaycheck?.payrollPeriodId"
         @navigate="navigate"
         @open-paycheck="openPaycheck"
-      />
+      >
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewPayPeriodCard>
       </DashboardOverviewSection>
       <DashboardOverviewSection v-if="availableCardKeys.includes('events') && !hiddenCards.includes('events')" v-show="!collapsedCards.includes('events')"
-        :style="cardLayout.orderStyle('events')" :label="cardLabels.events" :section-id="'events'" @collapse="setCollapsed('events', true)">
+        :style="cardLayout.orderStyle('events')" :label="cardLabels.events" :section-id="'events'" @collapse="setCollapsed('events', true)" v-slot="{ collapseControl }">
       <OverviewEventsCard
         :loading="sectionState.events.loading"
         :error="sectionState.events.error"
@@ -160,24 +166,13 @@
         @join="onJoinEvent"
         @request-changed="onEventsRequestChanged"
         @invitation-changed="refresh('events')"
-      />
+      >
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewEventsCard>
       </DashboardOverviewSection>
 
-      <DashboardOverviewSection v-if="!learning && availableCardKeys.includes('notes') && !hiddenCards.includes('notes')" v-show="!collapsedCards.includes('notes')"
-        :style="cardLayout.orderStyle('notes')" :label="cardLabels.notes" :section-id="'notes'" @collapse="setCollapsed('notes', true)">
-      <OverviewNotesSnapshot
-        :loading="sectionState.pay.loading"
-        :error="sectionState.pay.error"
-        @retry="refresh('pay')"
-
-        class="ov-bottom-notes"
-        :direct-indirect="directIndirect"
-        :notes-incomplete="notesStats.incomplete"
-        @navigate="navigate"
-      />
-      </DashboardOverviewSection>
       <DashboardOverviewSection v-if="availableCardKeys.includes('activity') && !hiddenCards.includes('activity')" v-show="!collapsedCards.includes('activity')"
-        :style="cardLayout.orderStyle('activity')" :label="cardLabels.activity" :section-id="'activity'" @collapse="setCollapsed('activity', true)">
+        :style="cardLayout.orderStyle('activity')" :label="cardLabels.activity" :section-id="'activity'" @collapse="setCollapsed('activity', true)" v-slot="{ collapseControl }">
       <OverviewRecentActivity
         :learning="learning"
         :loading="sectionState.activity.loading"
@@ -186,15 +181,19 @@
         class="ov-bottom-activity"
         :items="recentActivityItems"
         @navigate="navigate"
-      />
+      >
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewRecentActivity>
       </DashboardOverviewSection>
       <DashboardOverviewSection v-if="availableCardKeys.includes('actions') && !hiddenCards.includes('actions')" v-show="!collapsedCards.includes('actions')"
-        :style="cardLayout.orderStyle('actions')" :label="cardLabels.actions" :section-id="'actions'" @collapse="setCollapsed('actions', true)">
+        :style="cardLayout.orderStyle('actions')" :label="cardLabels.actions" :section-id="'actions'" @collapse="setCollapsed('actions', true)" v-slot="{ collapseControl }">
       <OverviewQuickActions
         class="ov-bottom-actions"
-        :actions="quickActions"
+        :groups="quickActions"
         @action="onQuickAction"
-      />
+      >
+        <template #header-actions><component :is="collapseControl" /></template>
+      </OverviewQuickActions>
       </DashboardOverviewSection>
     </div>
 
@@ -243,7 +242,6 @@ import OverviewMetricCards from './OverviewMetricCards.vue';
 import OverviewTodaySchedule from './OverviewTodaySchedule.vue';
 import OverviewPayPeriodCard from './OverviewPayPeriodCard.vue';
 import OverviewEventsCard from './OverviewEventsCard.vue';
-import OverviewNotesSnapshot from './OverviewNotesSnapshot.vue';
 import OverviewRecentActivity from './OverviewRecentActivity.vue';
 import OverviewQuickActions from './OverviewQuickActions.vue';
 import OverviewEmailDrafts from './OverviewEmailDrafts.vue';
@@ -310,11 +308,11 @@ const noteAidInProgressCount = ref(0);
 
 const userId = computed(() => authStore.user?.id || null);
 const agencyIdRef = toRef(props, 'agencyId');
-const cardLabels = { 'session-snapshot': 'Weekly session & documentation snapshot', schedule: 'My Schedule', work: 'My Work', pay: 'Last pay overview', events: 'Events for you', notes: 'Notes Snapshot', activity: 'Recent Activity', actions: 'Quick Actions' };
+const cardLabels = { 'session-snapshot': 'Weekly session & documentation snapshot', schedule: 'My Schedule', work: 'My Work', pay: 'FundThred pay overview', events: 'Events for you', activity: 'Recent Activity', actions: 'Quick Actions' };
 const cardLayout = useDashboardLayout({ kind: 'staff-overview', userId, agencyId: agencyIdRef, defaultOrder: Object.keys(cardLabels) });
 const availableCardKeys = computed(() => cardLayout.order.value.filter(key =>
   !(key === 'session-snapshot' && (!props.enabled || !props.agencyId || !(props.showSchedule || props.showNotes))) &&
-  !(['work', 'notes'].includes(key) && !props.showNotes) && !(key === 'schedule' && !props.showSchedule) && !(key === 'pay' && !props.showPayroll)));
+  !(key === 'work' && !props.showNotes) && !(key === 'schedule' && !props.showSchedule) && !(key === 'pay' && !props.showPayroll)));
 const { collapsedCards, hiddenCards, setCollapsed, toggleCard, resetCards } = useDashboardCardState({ kind: 'staff-overview', userId, agencyId: agencyIdRef, cardIds: Object.keys(cardLabels) });
 const collapsedCardKeys = computed(() => availableCardKeys.value.filter(key => key !== 'session-snapshot' && collapsedCards.value.includes(key) && !hiddenCards.value.includes(key)));
 const snapshotShortcuts = computed(() => ({
@@ -326,12 +324,12 @@ const snapshotShortcuts = computed(() => ({
 function cardSummary(key) {
   if (key === 'work' && noteAidCountsLoading.value) return 'Loading…';
   if (key === 'work' && noteAidCountsError.value) return 'Open My Work';
-  const section = sectionState[key === 'notes' ? 'pay' : key];
+  const section = sectionState[key];
   if (section?.loading) return 'Loading…';
   if (section?.error) return 'Could not load';
   return { work: `${noteAidQueueCount.value} not started · ${noteAidInProgressCount.value} in progress`, schedule: `${todayScheduleItems.value.length} today`,
-    pay: payPeriod.value.tierLabel || 'Pay period', events: `${upcomingEvents.value.length + invitedCompanyEvents.value.filter(event => event.myRsvp !== 'no').length} upcoming`, notes: `${notesStats.value.incomplete || 0} incomplete`,
-    activity: `${recentActivityItems.value.length} updates`, actions: `${quickActions.value.length} shortcuts` }[key];
+    pay: payPeriod.value.tierLabel || 'Pay period', events: `${upcomingEvents.value.length + invitedCompanyEvents.value.filter(event => event.myRsvp !== 'no').length} upcoming`,
+    activity: `${recentActivityItems.value.length} updates`, actions: `${quickActions.value.reduce((count, group) => count + group.actions.length, 0)} shortcuts` }[key];
 }
 const enabledRef = toRef(props, 'enabled');
 const companyEventsRef = toRef(props, 'companyEvents');
@@ -381,127 +379,65 @@ const greeting = computed(() => {
 
 const showSupervisionMetric = computed(() => props.showSupervision || props.showMySupervision);
 
-const quickActions = computed(() => {
-  const list = [];
-  if (props.showLogTime) {
-    list.unshift({
-      id: 'log_time',
-      title: 'Log Time',
-      description: 'Clock in/out and submit indirect time for payroll.',
-      icon: '⏱',
-      iconBg: '#dcfce7',
-      iconColor: '#166534',
-      type: 'tab',
-      tab: 'log_time'
-    });
-  }
-  if (props.showClaims) {
-    list.push({
-      id: 'submit_claim',
-      title: 'Submit a claim',
-      description: 'Mileage, reimbursement, PTO, or time.',
-      icon: '＋',
-      iconBg: '#dcfce7',
-      iconColor: '#166534',
-      type: 'submit',
-      submitEvent: null,
-      tab: 'submit'
-    });
-    list.push({
-      id: 'add_availability',
-      title: 'Add availability',
-      description: 'Additional school hours requests.',
-      icon: '📅',
-      iconBg: '#f3e8ff',
-      iconColor: '#7e22ce',
-      type: 'submit',
-      submitEvent: 'availability',
-      tab: 'submit'
-    });
-  }
-  if (props.showSchedule) {
-    list.push({
-      id: 'open_schedule',
-      title: 'Open schedule',
-      description: 'View your full week and bookings.',
-      icon: '🗓',
-      iconBg: '#dbeafe',
-      iconColor: '#1d4ed8',
-      type: 'tab',
-      tab: 'my_schedule'
-    });
-    if (props.showAdminMeetings) {
-      list.push({
+const quickActions = computed(() => [
+  {
+    label: 'Clinical work',
+    actions: [
+      ...(props.showNotes && notesToSignCount.value > 0 ? [{
+        id: 'notes_to_sign',
+        title: 'Notes to co-sign',
+        description: `${notesToSignCount.value} awaiting signature`,
+        type: 'cosign'
+      }] : []),
+      ...(props.showSupervision || props.showMySupervision ? [{
+        id: 'supervision',
+        title: props.showSupervision ? 'Open supervision' : 'My supervision',
+        description: 'Sessions and summaries',
+        tab: props.showSupervision ? 'supervision' : 'my_supervision'
+      }] : [])
+    ]
+  },
+  {
+    label: 'Time & claims',
+    actions: [
+      ...(props.showLogTime ? [{ id: 'log_time', title: 'Log time', description: 'Clock in or submit indirect time', tab: 'log_time' }] : []),
+      ...(props.showClaims ? [{
+        id: 'submit_claim',
+        title: 'Submit a claim',
+        description: 'Mileage, reimbursement, PTO, or time',
+        type: 'submit',
+        submitEvent: null
+      }] : [])
+    ]
+  },
+  {
+    label: 'Schedule & meetings',
+    actions: [
+      ...(props.showSchedule ? [{ id: 'open_schedule', title: 'Open schedule', description: 'Calendar and bookings', tab: 'my_schedule' }] : []),
+      ...(props.showClaims ? [{
+        id: 'add_availability',
+        title: 'Add availability',
+        description: 'Request additional school hours',
+        type: 'submit',
+        submitEvent: 'availability'
+      }] : []),
+      ...(props.showSchedule && props.showAdminMeetings ? [{
         id: 'admin_meetings',
-        title: 'Admin Meetings',
-        description: 'Meeting log with attendance, transcript, and chat.',
-        icon: '📋',
-        iconBg: '#e0e7ff',
-        iconColor: '#3730a3',
+        title: 'Admin meetings',
+        description: 'Attendance, transcripts, and chat',
         type: 'route',
         routeName: 'OrganizationAdminMeetingsLog'
-      });
-    }
+      }] : [])
+    ]
+  },
+  {
+    label: 'Communication',
+    actions: [
+      ...(props.showChats ? [{ id: 'chats', title: 'Conversa', description: 'Message your team', tab: 'chats' }] : []),
+      { id: 'notifications', title: 'Notifications', description: 'Recent alerts and updates', tab: 'notifications' }
+    ]
   }
-  if (props.showSupervision) {
-    list.push({
-      id: 'supervision',
-      title: 'Open supervision',
-      description: props.isSupervisor ? 'Support your supervisees.' : 'Your sessions and transcripts.',
-      icon: '👥',
-      iconBg: '#fce7f3',
-      iconColor: '#be185d',
-      type: 'tab',
-      tab: 'supervision'
-    });
-  } else if (props.showMySupervision) {
-    list.push({
-      id: 'my_supervision',
-      title: 'My supervision',
-      description: 'Sessions, transcripts, and summaries.',
-      icon: '👥',
-      iconBg: '#fce7f3',
-      iconColor: '#be185d',
-      type: 'tab',
-      tab: 'my_supervision'
-    });
-  }
-  if (props.showChats) {
-    list.push({
-      id: 'chats',
-      title: 'Message team',
-      description: 'Open platform chats.',
-      icon: '💬',
-      iconBg: '#e0f2fe',
-      iconColor: '#0369a1',
-      type: 'tab',
-      tab: 'chats'
-    });
-  }
-  list.push({
-    id: 'notifications',
-    title: 'View notifications',
-    description: 'Catch up on recent alerts.',
-    icon: '🔔',
-    iconBg: '#fef3c7',
-    iconColor: '#b45309',
-    type: 'tab',
-    tab: 'notifications'
-  });
-  if (notesToSignCount.value > 0) {
-    list.unshift({
-      id: 'notes_to_sign',
-      title: 'Notes to sign',
-      description: `${notesToSignCount.value} awaiting your signature.`,
-      icon: '✍',
-      iconBg: '#ede9fe',
-      iconColor: '#6b21a8',
-      type: 'tab',
-      tab: 'checklist'
-    });
-  }
-  return list.slice(0, 6);
-});
+].filter(group => group.actions.length));
 
 const navigate = (tab) => {
   emit('navigate', tab);
@@ -601,9 +537,9 @@ function onOpenFocusItem(item) {
   emit('navigate', 'checklist');
 }
 
-function openNoteAid() {
+function openNoteAid(query = {}) {
   const slug = route.params.organizationSlug || authStore.user?.organization?.slug || '';
-  navigateToNoteAid(router, {}, { organizationSlug: slug });
+  navigateToNoteAid(router, query, { organizationSlug: slug });
 }
 
 async function loadNoteAidCounts() {
@@ -655,6 +591,10 @@ watch([() => props.enabled, () => props.showNotes, userId, () => props.agencyId]
 });
 
 const onQuickAction = (action) => {
+  if (action.type === 'cosign') {
+    openNoteAid({ launchIntent: 'cosign' });
+    return;
+  }
   if (action.type === 'submit') {
     emit('open-submit-action', { event: action.submitEvent, tab: 'submit' });
     return;

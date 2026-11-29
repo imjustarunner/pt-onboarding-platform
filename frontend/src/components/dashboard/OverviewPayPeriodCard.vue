@@ -1,8 +1,15 @@
 <template>
   <section class="ov-card" data-tour="dash-overview-pay">
     <header class="ov-card-head">
-      <h3 class="ov-card-title">Last Pay Period Overview</h3>
-      <span v-if="periodLabel" class="ov-muted">{{ periodLabel }}</span>
+      <div class="ov-pay-heading">
+        <img :src="FUNDTHRED.icon" alt="" />
+        <div>
+          <span class="ov-pay-brand">{{ FUNDTHRED.name }}</span>
+          <h3 class="ov-card-title">Last Pay Period Overview</h3>
+          <span v-if="periodLabel" class="ov-muted">{{ periodLabel }}</span>
+        </div>
+      </div>
+      <div class="dashboard-card-actions"><slot name="header-actions" /></div>
     </header>
 
     <DashboardCardStatus v-if="loading || error" :loading="loading" :error="error" label="Loading pay period…" @retry="$emit('retry')" />
@@ -95,6 +102,7 @@
 <script setup>
 import DashboardCardStatus from './DashboardCardStatus.vue';
 import { computed } from 'vue';
+import { FUNDTHRED } from '../../config/fundthredProduct.js';
 import OverviewPaycheckCompare from './OverviewPaycheckCompare.vue';
 
 const props = defineProps({
@@ -188,10 +196,15 @@ const tierHint = computed(() => {
 }
 .ov-card-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 14px;
 }
+.ov-pay-heading { display: flex; align-items: flex-start; gap: 10px; }
+.ov-pay-heading img { display: block; width: 36px; height: 36px; }
+.ov-pay-brand { display: block; color: #166052; font-size: .75rem; font-weight: 700; margin-bottom: 2px; }
 .ov-card-title {
   margin: 0;
   font-size: 15px;

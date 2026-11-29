@@ -8,8 +8,8 @@
     </div>
     <DashboardCardEditor :layout="layout" :card-keys="availableKeys" :labels="labels" :hidden="hiddenCards" @toggle="toggleCard" @reset="resetCards" />
     <div class="ehr-cards">
-      <DashboardOverviewSection v-for="key in availableKeys.filter(id=>!hiddenCards.includes(id))" :key="key" v-show="!collapsedCards.includes(key)" :style="layout.orderStyle(key)" :label="labels[key]" :section-id="`ehr-${key}`" @collapse="setCollapsed(key,true)">
-        <article class="ehr-card"><header><h2>{{ labels[key] }}</h2><button v-if="key!=='followups'" type="button" @click="openCard(key)">View all →</button></header>
+      <DashboardOverviewSection v-for="key in availableKeys.filter(id=>!hiddenCards.includes(id))" :key="key" v-show="!collapsedCards.includes(key)" :style="layout.orderStyle(key)" :label="labels[key]" :section-id="`ehr-${key}`" @collapse="setCollapsed(key,true)" v-slot="{ collapseControl }">
+        <article class="ehr-card"><header><h2>{{ labels[key] }}</h2><div class="dashboard-card-actions"><button v-if="key!=='followups'" type="button" @click="openCard(key)">View all →</button><component :is="collapseControl" /></div></header>
           <div v-if="rows[key].length" class="ehr-scroll" tabindex="0" role="region" :aria-label="labels[key]">
             <button v-for="row in rows[key]" :key="row.id" type="button" class="ehr-row" @click="openRow(key,row)">
               <span v-if="key==='schedule'" class="ehr-time">{{ format(row.data.start,{hour:'numeric',minute:'2-digit'}) }}</span>

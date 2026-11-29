@@ -42,14 +42,7 @@
 
       </div>
       <div class="na-wq-head-actions">
-        <button
-          v-if="queueMode === 'notes' && allowAdd"
-          type="button"
-          class="na-wq-add"
-          @click="$emit('add-todo')"
-        >
-          Add work
-        </button>
+        <slot name="header-actions" />
         <button
           v-if="collapsible"
           type="button"
@@ -115,11 +108,6 @@
         >
           {{ sortDir === 'asc' ? '↑ Asc' : '↓ Desc' }}
         </button>
-      </div>
-
-      <div v-if="canUndoImport" class="na-wq-undo" role="status">
-        <span>Last ToDo import added {{ undoImportCount }} item{{ undoImportCount === 1 ? '' : 's' }}.</span>
-        <button type="button" class="na-wq-undo-btn" @click="$emit('undo-import')">Undo</button>
       </div>
 
       <div v-if="reviewError" class="na-wq-empty" role="alert">{{ reviewError }} <button type="button" @click="$emit('refresh-review')">Retry</button></div>
@@ -271,7 +259,6 @@ const props = defineProps({
   reviewItems: { type: Array, default: () => [] },
   reviewError: { type: String, default: '' },
   cosignError: { type: String, default: '' },
-  allowAdd: { type: Boolean, default: false },
   openable: { type: Boolean, default: false },
   allowRemove: { type: Boolean, default: true },
   items: { type: Array, default: () => [] },
@@ -283,8 +270,6 @@ const props = defineProps({
   collapsed: { type: Boolean, default: false },
   sortBy: { type: String, default: '' },
   sortDir: { type: String, default: '' },
-  canUndoImport: { type: Boolean, default: false },
-  undoImportCount: { type: Number, default: 0 },
   showCosignMode: { type: Boolean, default: false },
   cosignItems: { type: Array, default: () => [] },
   cosignLoading: { type: Boolean, default: false },
@@ -292,7 +277,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
-  'add-todo',
   'highlight-note',
   'open-work',
   'select',
@@ -301,7 +285,6 @@ const emit = defineEmits([
   'select-review',
   'refresh-review',
   'delete',
-  'undo-import',
   'update:collapsed',
   'update:sortBy',
   'update:sortDir',
@@ -709,17 +692,6 @@ function removeQueueTitle(item) {
   gap: 6px;
   align-items: flex-start;
 }
-.na-wq-add {
-  border: none;
-  background: #0f766e;
-  color: #fff;
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
 .na-wq-modes {
   display: flex;
   gap: 6px;
@@ -802,26 +774,6 @@ function removeQueueTitle(item) {
   font-size: 0.72rem;
   font-weight: 600;
   color: #334155;
-  cursor: pointer;
-}
-.na-wq-undo {
-  margin: 0 14px 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: #ecfeff;
-  border: 1px solid #a5f3fc;
-  font-size: 0.75rem;
-  color: #0e7490;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-}
-.na-wq-undo-btn {
-  border: none;
-  background: transparent;
-  color: #0f766e;
-  font-weight: 700;
   cursor: pointer;
 }
 .na-wq-empty {

@@ -1,8 +1,10 @@
 <template>
   <NoteAidWorkQueuePanel class="overview-work" :items="items" :loading="loading" :error="error"
     :reports-url="['admin','agency_admin','super_admin'].includes(auth.user?.role) ? `${route.params.organizationSlug ? '/'+encodeURIComponent(route.params.organizationSlug) : ''}/admin/narriva-compliance` : ''"
-    :allow-add="auth.user?.role === 'super_admin'" openable @open-work="openWorkspace" :collapsible="false" :allow-remove="false" :show-cosign-mode="isSupervisor" :cosign-items="cosigns"
-    @select="open" @select-cosign="openCosign" @quick-sign="openCosign({ ...$event, quickSignRequested:true })" @add-todo="openWorkspace" @refresh-cosign="load" />
+    openable @open-work="openWorkspace" :collapsible="false" :allow-remove="false" :show-cosign-mode="isSupervisor" :cosign-items="cosigns"
+    @select="open" @select-cosign="openCosign" @quick-sign="openCosign({ ...$event, quickSignRequested:true })" @refresh-cosign="load">
+    <template #header-actions><slot name="header-actions" /></template>
+  </NoteAidWorkQueuePanel>
 </template>
 <script setup>
 import { ref, onMounted, watch } from 'vue';

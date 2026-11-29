@@ -2,7 +2,10 @@
   <section class="ov-card" data-tour="dash-overview-activity">
     <header class="ov-card-head">
       <h3 class="ov-card-title">Recent Activity</h3>
-      <button type="button" class="ov-link" @click="$emit('navigate', 'notifications')">View All</button>
+      <div class="dashboard-card-actions">
+        <button type="button" class="ov-link" @click="$emit('navigate', 'notifications')">View All</button>
+        <slot name="header-actions" />
+      </div>
     </header>
 
     <DashboardCardStatus v-if="loading || error" :loading="loading" :error="error" label="Loading recent activity…" @retry="$emit('retry')" />
@@ -95,6 +98,7 @@ const onClick = (item) => {
 }
 .ov-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;

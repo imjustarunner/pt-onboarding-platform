@@ -14,14 +14,13 @@ import { isSupervisor } from '../utils/helpers.js';
 import { canAccessSchoolPortalsSurfaces } from '../utils/schoolPortalsAccess.js';
 import { canAccessSkillBuildersSchoolProgramSurfaces } from '../utils/skillBuildersSchoolProgramAccess.js';
 import { serviceWorkspace, canLoadClinicalSupervision } from '../utils/nluWorkspace.js';
-import { noteAidWorkspaceLabel } from '../config/noteAidAccess.js';
 
 const flag = value => value === true || value === 1 || ['1', 'true', 'yes', 'on'].includes(String(value ?? '').toLowerCase());
 const parse = value => { try { return typeof value === 'string' ? JSON.parse(value) : value || {}; } catch { return {}; } };
 const orderIds = value => { const ids = parse(value); return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []; };
 
 /** Build the complete menu without mounting the dashboard or loading its panels. */
-export function useDashboardNavigation({ user, agency, organizations, brandingStore, dashboardTo, momentumListEnabled, enabled, auricwell }) {
+export function useDashboardNavigation({ user, agency, organizations, brandingStore, dashboardTo, momentumListEnabled, enabled }) {
   const dashboardPath = computed(() => {
     const target = unref(dashboardTo);
     return typeof target === 'string' ? target : target?.path || '/dashboard';
@@ -151,8 +150,7 @@ export function useDashboardNavigation({ user, agency, organizations, brandingSt
       providerSurfacesEnabled: flags.portalVariant !== 'employee' || flag(flags.submitEnabledForEmployeePortal),
       shiftProgramsEnabledForAgency: flag(flags.shiftProgramsEnabled),
       canAccessToolsAids: !serviceWorkspace(person,org).learningOnly && dashboardCanAccessToolsAids(person),
-      hasClinicalSupervision: !!((metadata.supervision ?? person.has_clinical_supervision) || person.capabilities?.hasClinicalSupervision),
-      noteWorkspaceLabel: noteAidWorkspaceLabel({ role: person.role, tenant: iconOrg || org, auricwell: !!unref(auricwell) })
+      hasClinicalSupervision: !!((metadata.supervision ?? person.has_clinical_supervision) || person.capabilities?.hasClinicalSupervision)
     }));
     const decorate = list => {
       const byId = new Map(list.map(card => [card.id, card]));

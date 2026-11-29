@@ -2,7 +2,10 @@
   <section class="ov-card" data-tour="dash-overview-events">
     <header class="ov-card-head">
       <h3 class="ov-card-title">Events for you</h3>
-      <button type="button" class="ov-link" @click="$emit('view-all')">View All</button>
+      <div class="dashboard-card-actions">
+        <button type="button" class="ov-link" @click="$emit('view-all')">View All</button>
+        <slot name="header-actions" />
+      </div>
     </header>
 
     <InvitedEventsPanel v-if="!loading && !error && invitedEvents.length" :events="invitedEvents" @changed="$emit('invitation-changed')" />
@@ -198,6 +201,7 @@ async function requestShift(ev) {
 }
 .ov-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;

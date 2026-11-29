@@ -36,13 +36,14 @@ describe('dashboard navigation before a dashboard visit', () => {
   it('immediately includes the full authorized menu, icons, and nested destinations', async () => {
     const nav = start();
     expect(labels(nav)).toEqual(expect.arrayContaining([
-      'Overview', 'My Account', 'My Schedule', 'My Work', 'My Meetings', 'Note Workspace',
+      'Overview', 'My Account', 'My Schedule', 'Outlign', 'My Meetings', 'My Work',
       'Messages', 'Submit', 'Tools and Resources', 'Notifications', 'My Training', 'My Clients', 'Staff', 'Schools & Programs'
     ]));
     expect(card(nav, 'my').iconUrl).toBe('/custom/account.svg');
     const library = card(nav, 'tools_nest').children.find(item => item.id === 'tools_library');
     expect(library.children.find(item => item.id === 'library_mine').to).toBe('/example/library?section=mine');
-    expect(card(nav, 'momentum_nest').children.find(item => item.id === 'tasks_hub').to).toBe('/example/tasks');
+    expect(card(nav, 'momentum_nest')).toMatchObject({ kind: 'link', to: '/example/tasks' });
+    expect(card(nav, 'momentum_nest').children).toBeUndefined();
     await flushPromises();
     expect(get.mock.calls.some(([url]) => /onboarding-checklist|schedule-summary|work-queue/.test(url))).toBe(false);
   });
@@ -97,7 +98,7 @@ describe('dashboard navigation before a dashboard visit', () => {
 
   it('keeps prehire and employee-portal restrictions on cold entry', async () => {
     const nav = start({ user: ref({ ...provider, status: 'PREHIRE_OPEN' }) });
-    expect(labels(nav).sort()).toEqual(['Documents', 'My Work']);
+    expect(labels(nav).sort()).toEqual(['Checklist', 'Documents']);
     nav.user.value = { ...provider };
     nav.agency.value = { ...agency, feature_flags: { portalVariant: 'employee', noteAidEnabled: false } };
     await flushPromises();

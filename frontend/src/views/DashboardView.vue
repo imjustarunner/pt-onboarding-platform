@@ -1374,9 +1374,6 @@ import DashboardIconEditor from '../components/admin/DashboardIconEditor.vue';
 import DashboardRailEditor from '../components/dashboard/DashboardRailEditor.vue';
 import DashboardRailMoveButtons from '../components/dashboard/DashboardRailMoveButtons.vue';
 import { useDashboardRailOrder } from '../composables/useDashboardRailOrder';
-import {
-  noteAidWorkspaceLabel
-} from '../config/noteAidAccess';
 import SchoolMarketingSplash from '../components/marketing/SchoolMarketingSplash.vue';
 import AnnouncementMarquee from '../components/common/AnnouncementMarquee.vue';
 import SchoolClosureDashboardNotice from '../components/notifications/SchoolClosureDashboardNotice.vue';
@@ -2476,12 +2473,6 @@ const respondToCompanyEvent = async (event, responseKey) => {
 };
 
 const currentAgency = computed(() => agencyStore.currentAgency?.value || agencyStore.currentAgency || null);
-
-const noteWorkspaceLabel = computed(() => noteAidWorkspaceLabel({
-  role: authStore.user?.role,
-  tenant: cardIconOrgOverride.value || currentAgency.value,
-  auricwell: route.meta?.auricwellPreview === true
-}));
 
 const virtualOfficePath = computed(() => `${route.params.organizationSlug ? `/${route.params.organizationSlug}` : ''}/my-virtual-office`);
 const currentAgencyId = computed(() => {
@@ -3727,7 +3718,6 @@ const dashboardCards = computed(() => buildDashboardCards({
   shiftProgramsEnabledForAgency: shiftProgramsEnabledForAgency.value,
   canAccessToolsAids: canAccessToolsAids.value,
   hasClinicalSupervision: hasClinicalSupervision.value,
-  noteWorkspaceLabel: noteWorkspaceLabel.value,
   agency: currentAgency.value || {}
 }));
 
@@ -3776,8 +3766,7 @@ const onMobileSectionPick = (card) => {
   const isNest =
     card?.kind === 'nest' ||
     card?.id === 'tools_nest' ||
-    card?.id === 'portals_nest' ||
-    card?.id === 'momentum_nest';
+    card?.id === 'portals_nest';
   if (!isNest) {
     mobileSectionsOpen.value = false;
   }
@@ -3989,9 +3978,10 @@ const onOverviewNavigate = (tab) => {
     router.push(slug ? `/${slug}/my-schedule` : '/my-schedule').catch(() => {});
     return;
   }
-  if (id === 'tasks_hub') {
+  if (id === 'tasks_hub' || id === 'outlign_focus') {
     const slug = typeof route.params.organizationSlug === 'string' ? route.params.organizationSlug : '';
-    router.push(slug ? `/${slug}/tasks` : '/tasks').catch(() => {});
+    const path = slug ? `/${slug}/tasks` : '/tasks';
+    router.push({ path, query: id === 'outlign_focus' ? { focus: '1' } : {} }).catch(() => {});
     return;
   }
   if (id === 'log_time') {
@@ -4182,6 +4172,14 @@ const syncFromQuery = () => {
         toolsTab === 'games' ? 'tools_games' : toolsTab === 'ai' ? 'tools_ai' : 'tools_assessments';
       router.replace(toolsAidsHubLocation(toolsTab, dashboardOrgTo)).catch(() => {});
       return;
+    } else if (qTab === 'tasks_hub' || qTab === 'outlign_focus' || (qTab === 'momentum_nest' && momentumListEnabled.value && isOnboardingComplete.value)) {
+      onOverviewNavigate(qTab === 'outlign_focus' ? qTab : 'tasks_hub');
+      return;
+    } else if (qTab === 'checklist' && filteredTabs.value.some((tab) => tab.id === 'checklist')) {
+      activeTab.value = 'checklist';
+      previousContentTab.value = 'checklist';
+      selectedRailCardId.value = momentumListEnabled.value && isOnboardingComplete.value ? 'momentum_nest' : 'checklist';
+      momentumNestExpanded.value = true;
     } else if (allowed.has(qTab)) {
       activeTab.value = qTab;
       previousContentTab.value = qTab;

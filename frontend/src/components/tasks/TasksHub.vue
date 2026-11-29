@@ -36,7 +36,9 @@
       </div>
       <div class="tasks-hub__actions">
         <router-link v-if="!embedded" class="hub-chip-btn" :to="myDashboardPath">My Dashboard</router-link>
-        <router-link v-if="!embedded && canUseNotesWorkspace" class="hub-chip-btn" :to="notesWorkspacePath">Note Workspace</router-link>
+        <router-link v-if="!embedded && canUseNotesWorkspace" class="hub-note-workspace" :to="notesWorkspacePath" aria-label="Open Note Workspace">
+          <img :src="noteWorkspaceArtwork" alt="" />
+        </router-link>
         <router-link v-if="!embedded" class="hub-chip-btn" :to="mySchedulePath">My Schedule</router-link>
         <div class="view-toggle">
           <button type="button" class="view-btn" :class="{ active: layout === 'list' }" @click="layout = 'list'">List</button>
@@ -400,7 +402,6 @@
       </div>
 
       <NoteAidWorkQueuePanel
-        :allow-add="authStore.user?.role === 'super_admin'"
         v-if="notesTodoOpen && canUseNotesWorkspace"
         class="notes-todo-rail"
         :reports-url="['admin','agency_admin','super_admin'].includes(authStore.user?.role) ? `${route.params.organizationSlug ? '/'+encodeURIComponent(route.params.organizationSlug) : ''}/admin/narriva-compliance` : ''"
@@ -408,20 +409,12 @@
         @select="openQueueNote"
         @select-cosign="openCosignNote"
         @quick-sign="openCosignNote({ ...$event, quickSignRequested:true })"
-        @add-todo="showTodoImportModal = true"
         @delete="removeQueueNote"
-        @undo-import="undoTodoImport"
         @refresh-cosign="loadCosignNotes"
         @update:collapsed="notesTodoOpen = !$event"
         @update:queue-mode="setNoteQueueMode"
         @update:sort-by="noteQueueSortBy = $event"
         @update:sort-dir="noteQueueSortDir = $event"
-      />
-      <NoteAidTodoListImportModal
-        :open="showTodoImportModal"
-        :default-agency-id="agencyId"
-        @close="showTodoImportModal = false"
-        @built="addTodoItems"
       />
 
       <TaskDetailSidePanel
@@ -753,6 +746,7 @@ import SharedListsView from '../dashboard/SharedListsView.vue';
 import ProjectOverviewPanel from './ProjectOverviewPanel.vue';
 import ProjectComposer from './ProjectComposer.vue';
 import OutlignFocus from './OutlignFocus.vue';
+import noteWorkspaceArtwork from '../../assets/clinical-actions/open-note-workspace.webp';
 import FocusSessionModal from './FocusSessionModal.vue';
 import TaskDetailSidePanel from './TaskDetailSidePanel.vue';
 import DocumentCountersignatures from './DocumentCountersignatures.vue';
@@ -772,7 +766,6 @@ import { DOC_STATUS, deriveWorkQueueDocStatus, filterWorkQueueForRightPanel, wor
 import { normalizeCosignQueueItems } from '../../utils/noteAidCosignQueue.js';
 import { isNoteAidEmployeeRole, isNoteAidEnabledForAgencyFlags } from '../../config/noteAidAccess.js';
 import NoteAidWorkQueuePanel from '../clinical/NoteAidWorkQueuePanel.vue';
-import NoteAidTodoListImportModal from '../clinical/NoteAidTodoListImportModal.vue';
 
 const props = defineProps({
   /** Render inside a profile/dashboard panel instead of the full Tasks page. */
@@ -824,8 +817,6 @@ const noteQueueError = ref('');
 const noteQueueMode = ref('notes');
 const noteQueueSortBy = ref('');
 const noteQueueSortDir = ref('');
-const showTodoImportModal = ref(false);
-const lastTodoImportKeys = ref([]);
 const canUseNotesWorkspace = computed(() => {
   // Support sees operational documentation status, not the clinical note queues.
   if (String(authStore.user?.role || '').toLowerCase() === 'support') return false;
@@ -846,9 +837,7 @@ const noteQueuePanelProps = computed(() => ({
   sortDir: noteQueueSortDir.value,
   showCosignMode: canSuperviseCosign.value,
   cosignItems: cosignNotes.value,
-  cosignLoading: cosignLoading.value,
-  canUndoImport: lastTodoImportKeys.value.length > 0,
-  undoImportCount: lastTodoImportKeys.value.length
+  cosignLoading: cosignLoading.value
 }));
 const filters = ref({
   status: '',
@@ -1500,27 +1489,6 @@ function onBulkOpenNotes(tasks) {
   return openNotesTasksInNoteAid(tasks);
 }
 
-async function addTodoItems({ items }) {
-  noteQueueError.value = '';
-  try {
-    await fetchWorkQueueFromApi(authStore.user?.id);
-    const keys = new Set(workQueueItems.value.map(workQueueSessionKey).filter(Boolean));
-    const incoming = (items || []).filter((item) => {
-      const key = workQueueSessionKey(item);
-      if (key && keys.has(key)) return false;
-      if (key) keys.add(key);
-      return true;
-    });
-    const { saved } = await appendWorkQueueToApi(authStore.user?.id, incoming);
-    lastTodoImportKeys.value = saved.map((item) => String(item.clientKey || item.id));
-    showTodoImportModal.value = false;
-  } catch (e) {
-    noteQueueError.value = e?.response?.data?.error?.message || 'Could not save the ToDo list. Please retry.';
-    showTodoImportModal.value = false;
-    notesTodoOpen.value = true;
-  }
-}
-
 async function removeQueueNote(item) {
   const notStarted = deriveWorkQueueDocStatus(item) === DOC_STATUS.NOT_STARTED && !item.draftId;
   const prompt = notStarted ? 'Remove this ToDo from the work queue?'
@@ -1546,23 +1514,6 @@ async function removeQueueNote(item) {
     }
   } catch (e) {
     noteQueueError.value = e?.response?.data?.error?.message || 'Could not update the ToDo. Please retry.';
-  }
-}
-
-async function undoTodoImport() {
-  noteQueueError.value = '';
-  try {
-    const imported = workQueueItems.value.filter((item) =>
-      lastTodoImportKeys.value.includes(String(item.clientKey || item.id))
-      && deriveWorkQueueDocStatus(item) === DOC_STATUS.NOT_STARTED && !item.draftId
-    );
-    for (const item of imported) {
-      await api.delete(`/clinical-notes/work-queue/${item.serverId}`, { skipGlobalLoading: true });
-    }
-    lastTodoImportKeys.value = [];
-    await fetchWorkQueueFromApi(authStore.user?.id);
-  } catch (e) {
-    noteQueueError.value = e?.response?.data?.error?.message || 'Could not undo the import. Please retry.';
   }
 }
 
@@ -2748,6 +2699,9 @@ watch(
   background: var(--app-surface-muted, #f8fafc);
 }
 .tasks-hub__actions { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; margin-left: auto; }
+.hub-note-workspace { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 0; max-width: 100%; }
+.hub-note-workspace img { display: block; width: 180px; max-width: 100%; height: auto; }
+.hub-note-workspace:focus-visible { outline: 2px solid var(--app-accent, #1f6b5a); outline-offset: 3px; border-radius: 8px; }
 .hub-chip-btn {
   display: inline-flex;
   align-items: center;
