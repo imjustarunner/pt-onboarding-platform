@@ -14,6 +14,7 @@
         >Subject<select v-model="subject">
           <option value="">All subjects</option>
           <option>Mathematics</option>
+          <option>Reading</option>
           <option>Study skills</option>
           <option>Universal activities</option>
         </select></label
@@ -36,7 +37,8 @@
     </div>
     <div class="results">
       <article v-for="tool in shown" :key="tool.id">
-        <div>
+        <div class="card-title">
+          <ToolIllustration :id="tool.id" />
           <strong>{{ tool.title }}</strong
           ><small
             >{{ tool.category }} · Grades {{ tool.min || 'K' }}–{{ tool.max }}
@@ -73,13 +75,33 @@
         >
           Preview
         </button>
-        <div v-if="preview?.toolId === tool.id" class="tool-preview">
-          <TeachingToolActivity :s="preview" host editable :send="previewAction" />
-          <p v-if="previewError" role="alert">{{ previewError }}</p>
-          <button type="button" @click="preview = null">Close preview</button>
-        </div>
       </article>
     </div>
+    <dialog ref="dialog" class="preview-dialog" aria-labelledby="tool-preview-title" @close="preview = null">
+      <template v-if="preview">
+        <header>
+          <div>
+            <small>{{ selectedTool.category }}</small>
+            <h2 id="tool-preview-title">{{ selectedTool.title }}</h2>
+          </div>
+          <button @click="dialog.close()">Close preview</button>
+        </header>
+        <p>{{ selectedTool.description }}</p>
+        <TeachingToolActivity :s="preview" host editable :send="previewAction" />
+        <p v-if="previewError" role="alert">{{ previewError }}</p>
+        <footer>
+          <button
+            :disabled="disabled"
+            @click="
+              choose(preview.toolId);
+              dialog.close();
+            "
+          >
+            {{ actionLabel }} {{ selectedTool.title }}
+          </button>
+        </footer>
+      </template>
+    </dialog>
     <button v-if="extras" type="button" @click="all = !all">
       {{ all ? 'Recommended grades' : 'Show additional grades' }}
     </button>
@@ -87,7 +109,8 @@
   </section>
 </template>
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import ToolIllustration from './ToolIllustration.vue';
 import TeachingToolActivity from './TeachingToolActivity.vue';
 import { createInstance, applyToolAction } from '../../../config/teachingTools/instances.js';
 import { gradeNumber, searchTools, tools } from '../../../config/teachingTools/catalog.js';
@@ -109,9 +132,13 @@ const query = ref(''),
   favoritesOnly = ref(false);
 const preview = ref(null),
   previewError = ref('');
-function togglePreview(id) {
+const dialog = ref(null);
+const selectedTool = computed(() => tools.find((t) => t.id === preview.value?.toolId));
+async function togglePreview(id) {
   previewError.value = '';
-  preview.value = preview.value?.toolId === id ? null : createInstance(id);
+  preview.value = createInstance(id, 'demonstrate', 'geometry');
+  await nextTick();
+  dialog.value?.showModal?.();
 }
 function previewAction(cmd) {
   try {
@@ -265,5 +292,85 @@ const shown = computed(() =>
   padding: 0.38rem 0.6rem;
   color: #064d51;
   cursor: pointer;
+}
+.filters {
+  align-items: end;
+}
+.filters input,
+.filters select,
+.picker button {
+  font: inherit;
+  border: 1px solid #acc8c9;
+  border-radius: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  background: white;
+  color: #163e51;
+}
+.filters input:focus-visible,
+.picker button:focus-visible {
+  outline: 3px solid #138982;
+}
+.results article {
+  position: relative;
+  align-content: start;
+  padding: 0.8rem;
+  gap: 0.5rem;
+  border-radius: 12px;
+}
+.results .card-title {
+  flex-basis: 100%;
+}
+.card-title svg {
+  width: 100%;
+  height: 60px;
+  display: block;
+  margin-bottom: 0.4rem;
+  border-radius: 8px;
+  background: #f1f7f6;
+}
+.results article > span {
+  order: 1;
+}
+.results article > button:last-of-type {
+  order: 2;
+}
+.picker .placeable,
+.preview-dialog footer button {
+  background: #126b68;
+  color: white;
+  border-color: #126b68;
+}
+.preview-dialog {
+  font: inherit;
+  color: #183649;
+  width: min(680px, 90vw);
+  max-height: 84dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  border: 1px solid #a8c9cc;
+  border-radius: 18px;
+  padding: 20px 24px;
+}
+.preview-dialog::backdrop {
+  background: #0d253bc2;
+}
+.preview-dialog header,
+.preview-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.preview-dialog footer {
+  justify-content: end;
+  margin-top: 1rem;
+}
+.preview-dialog h2 {
+  margin: 0;
+}
+.preview-dialog header small {
+  color: #28675e;
+}
+.preview-dialog p {
+  line-height: 1.5;
 }
 </style>

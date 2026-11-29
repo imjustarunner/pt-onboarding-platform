@@ -391,13 +391,12 @@
             :disabled="disabled"
             @change="emit('update:videoRoomMode', String($event.target.value || 'unique_session'))"
           >
-            <option value="none">No video room</option>
+            <option v-if="!nluVideoChoice || videoRoomMode === 'none'" :disabled="nluVideoChoice" value="none">No video room</option>
             <template v-if="nluVideoChoice">
-            <option value="unique_session">Platform Session Hub</option>
+            <option value="unique_session">Session Hub</option>
             <option value="google_meet">Google Meet</option>
             <option v-if="videoRoomMode==='my_room'" value="my_room" disabled>Previously saved personal room</option>
-            <option v-if="externalMeetingsEnabled && ['learning','tutoring'].includes(appointmentType)" value="external">Use external link</option>
-            <option v-else-if="videoRoomMode==='external'" value="external" disabled>Previously saved external meeting</option>
+            <option v-if="videoRoomMode==='external'" value="external" disabled>Previously saved external meeting</option>
             </template>
             <template v-else>
               <template v-if="externalMeetingsEnabled"><option v-if="!['external', 'none'].includes(videoRoomMode)" :value="videoRoomMode">Existing session link</option><option value="external">Use external link</option></template>

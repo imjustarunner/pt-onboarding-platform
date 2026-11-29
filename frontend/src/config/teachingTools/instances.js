@@ -1,3 +1,4 @@
+import {soundWords,soundAction,blockAction} from './manipulatives.js';
 import { tableAction, labelAction } from './universal.js';
 import { fractionColors, ids, modes, tools } from './catalog.js';
 
@@ -46,10 +47,12 @@ function tickValue(value, s) {
 }
 export const timerRemaining = (state, now) =>
   Math.max(0, state.remainingMs - (state.startedAt === null ? 0 : Math.max(0, now - state.startedAt)));
-export function createInstance(toolId, mode = 'demonstrate') {
+export function createInstance(toolId, mode = 'demonstrate', template) {
   if (!tools.some((t) => t.id === toolId)) fail(400, 'Unknown teaching tool.');
   const base = { toolId, version: 1, revision: 0, mode: one(mode, Object.keys(modes)), submitted: false };
   switch (toolId) {
+    case ids.sounds: return {...base, word:'ship',segments:[...soundWords.ship],slots:[null,null,null],showWord:true};
+    case ids.blocks: return {...base,blocks:[],nextId:1};
     case ids.table:
       return {
         ...base,
@@ -60,6 +63,11 @@ export function createInstance(toolId, mode = 'demonstrate') {
         chart: true,
       };
     case ids.labels:
+      if (template === 'geometry') return {
+        ...base, template, targets:[
+          {id:1,text:'A',x:50,y:19},{id:3,text:'B',x:66,y:49},{id:5,text:'C',x:50,y:77}
+        ],labels:[{id:2,text:'Vertex',targetId:null},{id:4,text:'Side',targetId:null},{id:6,text:'Base',targetId:null}],nextId:7
+      };
       return {
         ...base,
         targets: [{ id: 1, text: 'Target 1', x: 45, y: 40 }],
@@ -80,7 +88,7 @@ export function createInstance(toolId, mode = 'demonstrate') {
         tint: '#176e78',
       };
     case ids.fractions:
-      return { ...base, pieces: [], colors: [...fractionColors], nextId: 1 };
+      return { ...base, ...(template === 'free-board' ? {template} : {}), pieces: [], colors: [...fractionColors], nextId: 1 };
     case ids.pegs:
       return {
         ...base,
@@ -116,10 +124,12 @@ export function applyToolAction(current, command, { host, now = Date.now() } = {
       fail(403, 'Your tutor is demonstrating or has closed this attempt.');
     if (
       !host &&
-      !['marker', 'jump', 'movePiece', 'vertex', 'addVertex', 'flip', 'cell', 'attach'].includes(a)
+      !['marker', 'jump', 'movePiece', 'vertex', 'addVertex', 'flip', 'cell', 'attach', 'placeSound', 'placeBlock', 'tradeBlocks', 'moveBlock', 'splitBlock'].includes(a)
     )
       requireHost(false);
     switch (s.toolId) {
+      case ids.sounds: soundAction(s,a,command);break;
+      case ids.blocks: blockAction(s,a,command);break;
       case ids.table:
         tableAction(s, a, command);
         break;
@@ -130,7 +140,7 @@ export function applyToolAction(current, command, { host, now = Date.now() } = {
         lineAction(s, a, command);
         break;
       case ids.fractions:
-        fractionAction(s, a, command);
+        fractionAction(s, a, command, host);
         break;
       case ids.pegs:
         pegAction(s, a, command, host);
@@ -164,27 +174,47 @@ function lineAction(s, a, c) {
   else if (a === 'jump') {
     if (s.jumps.length >= 60) fail(400, 'Start another number line for more jumps.');
     const dest = tickValue(c.value, s);
-    if (dest === s.marker) fail(400, 'Choose a different tick for the jump.');
-    s.jumps.push([s.marker, dest]);
+    const from = c.from === undefined ? s.marker : tickValue(c.from, s);
+    if (dest === from) fail(400, 'Choose a different tick for the jump.');
+    s.jumps.push([from, dest]);
     s.marker = dest;
   } else fail(400, 'Unknown number line action.');
 }
-function fractionAction(s, a, c) {
+function fractionAction(s, a, c, host) {
+  const wide = s.template === 'free-board';
+  const maxX = wide ? 400 : 300, maxY = wide ? 258 : 180;
+  if (a === 'tileSettings') {
+    s.labelMode = one(c.labelMode, ['fraction','decimal','percent']);
+    s.snap = c.snap === true;
+    return;
+  }
+  if (a === 'lockPiece' || a === 'removePiece' || a === 'duplicatePiece') {
+    const piece = s.pieces.find(item => item.id === c.piece);
+    if (!piece) fail(409, 'This piece is unavailable.');
+    if (a === 'lockPiece') piece.locked = c.locked === true;
+    else if (a === 'removePiece') s.pieces = s.pieces.filter(item=>item !== piece);
+    else {
+      if (s.pieces.length >= 120) fail(400, 'This activity already contains 120 pieces.');
+      s.pieces.push({...piece,id:s.nextId++,x:Math.min(maxX,piece.x+8),y:Math.min(maxY,piece.y+8)});
+    }
+    return;
+  }
   if (a === 'addPiece') {
     if (s.pieces.length >= 120) fail(400, 'This activity already contains 120 pieces.');
     s.pieces.push({
       id: s.nextId++,
       d: integer(c.d, 1, 12),
       shape: one(c.shape, ['bar', 'circle', 'square']),
-      x: integer(c.x, 0, 300),
-      y: integer(c.y, 0, 180),
+      x: integer(c.x, 0, maxX),
+      y: integer(c.y, 0, maxY),
       rotation: 0,
     });
   } else if (a === 'movePiece') {
     const p = s.pieces.find((p) => p.id === c.piece);
     if (!p) fail(409, 'This piece is unavailable.');
-    p.x = integer(c.x, 0, 300);
-    p.y = integer(c.y, 0, 180);
+    if (p.locked && !host) fail(403, 'Your tutor has locked this piece.');
+    p.x = integer(c.x, 0, maxX);
+    p.y = integer(c.y, 0, maxY);
     p.rotation = integer(c.rotation, 0, 359);
   } else if (a === 'palette') s.colors[integer(c.d, 1, 12) - 1] = color(c.color);
   else fail(400, 'Unknown fraction action.');
@@ -203,7 +233,13 @@ function pegAction(s, a, c, host) {
     if (s.bands.length >= 24) fail(400, 'Use a new board for more bands.');
     const start = integer(c.peg ?? 0, 0, s.size * s.size - 1);
     const neighbor = start % s.size === s.size - 1 ? start - 1 : start + 1;
-    s.bands.push({ id: s.nextId++, color: color(c.color), shared: false, pegs: [start, neighbor] });
+    let pegs = [start, neighbor];
+    if (c.shape === 'triangle') {
+      const horizontal = start % s.size < s.size - 2 ? 2 : -2;
+      const vertical = Math.floor(start / s.size) < s.size - 2 ? 2 : -2;
+      pegs = [start, start + horizontal, start + vertical * s.size];
+    }
+    s.bands.push({ id: s.nextId++, color: color(c.color), shared: c.shared === true, pegs });
     return;
   }
   const b = s.bands.find((b) => b.id === c.band);
@@ -259,6 +295,7 @@ function timerAction(s, a, c, now) {
     s.duration = integer(c.seconds, 1, 7200);
     s.remainingMs = s.duration * 1000;
     s.startedAt = null;
-  } else if (a === 'sandColor') s.tint = color(c.color);
+  } else if (a === 'digitalCountdown') s.digital = c.visible === true;
+  else if (a === 'sandColor') s.tint = color(c.color);
   else fail(400, 'Unknown timer action.');
 }

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: {} }));
-import { appointmentVideoRoomMode } from '../../utils/appointmentVideoPolicy.js';
+import { assertNluVideoSelection, appointmentVideoRoomMode } from '../../utils/appointmentVideoPolicy.js';
 import { appointmentCalendarFallbacks } from '../appointmentCalendarFallback.service.js';
 
 it.each(['mental_health', 'healthcare', null])('uses a distinct appointment room for virtual %s sessions even with a legacy personal-room choice', businessType => {
@@ -56,4 +56,14 @@ it('separates the NLU session interface from a clinical or other selected code',
  expect(appointmentVideoRoomMode({modality:'TELEHEALTH',businessType:'mental_health',clinicalBooking:true,nluVideoChoice:true,videoRoomMode:'unique_session'})).toBe('unique_session');
  expect(appointmentVideoRoomMode({modality:'TELEHEALTH',businessType:'mental_health',clinicalBooking:true,nluVideoChoice:true,videoRoomMode:'google_meet'})).toBe('google_meet');
  expect(appointmentVideoRoomMode({modality:'TELEHEALTH',businessType:'mental_health',clinicalBooking:true,nluVideoChoice:true})).toBe('google_meet');
+});
+
+it('requires one of the two supported meeting formats for future NLU video bookings',()=>{
+ const future = {nluVideoChoice:true,modality:'VIRTUAL',endAt:new Date(Date.now()+3600000)};
+ for(const videoRoomMode of ['external','my_room','none']){
+   expect(()=>assertNluVideoSelection({...future,videoRoomMode})).toThrow('Choose Session Hub or Google Meet');
+ }
+ for(const args of [{videoRoomMode:'unique_session'}, {videoRoomMode:'google_meet'}, {audioOnly:true,videoRoomMode:'none'}, {nluVideoChoice:false,videoRoomMode:'external'}, {modality:'IN_PERSON',videoRoomMode:'none'}, {endAt:new Date(0),videoRoomMode:'none'}]){
+   expect(()=>assertNluVideoSelection({...future,...args})).not.toThrow();
+ }
 });

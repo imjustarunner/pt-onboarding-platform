@@ -188,7 +188,7 @@ export async function authorizeBoard(db, ctx, type, p) {
     if (p.teachingTool !== undefined) {
       if (!ctx.teachingTools || ctx.kind !== 'tutoring') throw fail(403, 'Teaching tools require an NLU Session Hub.');
       if (p.format !== 'example') throw fail(400, 'Use a teaching tool activity.');
-      teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode);
+      teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode, p.teachingTool?.template);
     }
     const model = practiceModel(p.model);
     return {

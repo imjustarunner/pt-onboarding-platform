@@ -1,18 +1,31 @@
 <template>
 <section class="waiting-activities" aria-label="Waiting room activities">
- <h3>While you wait</h3><p>This practice pad stays on your device. It is separate from your lesson and attendance.</p>
- <label>Scratch pad<svg ref="pad" viewBox="0 0 600 240" @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish"><polyline v-for="(stroke,i) in lines" :key="i" :points="stroke.map(p=>p.join(',')).join(' ')"/></svg></label>
- <button type="button" @click="lines=[]">Clear practice pad</button><button type="button" :aria-pressed="!!audio" @click="toggleMusic">{{audio?'Stop focus tones':'Play quiet focus tones'}}</button><p v-if="audioError" role="status">{{audioError}}</p>
+ <header><div><h3>Scratch pad</h3><p>This practice pad stays on your device. It is separate from your lesson and attendance.</p></div>
+ <button type="button" :aria-expanded="music" @click="toggleMusic">Focus music</button></header>
+ <div v-if="music" class="music"><label v-if="tracks.length">Track <select v-model="trackId" @change="playTrack"><option v-for="track in tracks" :value="track.id" :key="track.id">{{ track.title }}</option></select></label>
+ <audio v-if="source" controls :src="source" aria-label="Focus music playback" /><span role="status">{{notice}}</span></div>
+ <div class="tools"><button v-for="swatch in palette" :key="swatch[0]" type="button" class="swatch" :style="{background:swatch[1]}" :aria-label="swatch[0] + ' ink'" :aria-pressed="ink === swatch[1]" @click="ink=swatch[1]"></button>
+ <button type="button" :disabled="!lines.length" @click="lines.pop()">Undo</button>
+ <button type="button" :disabled="!lines.length" @click="lines=[]">Clear practice pad</button></div>
+ <svg ref="pad" viewBox="0 0 600 240" preserveAspectRatio="none" aria-label="Draw on the practice pad" @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish">
+ <polyline v-for="(stroke,i) in lines" :key="i" :stroke="stroke.color" vector-effect="non-scaling-stroke" :points="stroke.points.map(p=>p.join(',')).join(' ')"/></svg>
 </section>
 </template>
 <script setup>
 import {ref,onBeforeUnmount} from 'vue';
-const pad=ref(null),lines=ref([]),audio=ref(null),audioError=ref('');let pointer=null;
-const point=e=>{const b=pad.value.getBoundingClientRect();return [Math.round(Math.max(0,Math.min(600,(e.clientX-b.left)*600/b.width))),Math.round(Math.max(0,Math.min(240,(e.clientY-b.top)*240/b.height)))];};
-function start(e){if(e.button!==0)return;pointer=e.pointerId;pad.value.setPointerCapture(pointer);lines.value.push([point(e)]);}
-function move(e){if(pointer===e.pointerId&&lines.value.at(-1).length<2000)lines.value.at(-1).push(point(e));}
-function finish(){pointer=null;}
-async function toggleMusic(){if(audio.value){await audio.value.close();audio.value=null;return;}try{const Context=window.AudioContext||window.webkitAudioContext;if(!Context)throw Error();const ctx=new Context();audio.value=ctx;const gain=ctx.createGain();gain.gain.value=.025;gain.connect(ctx.destination);for(const hz of [220,330]){const oscillator=ctx.createOscillator();oscillator.frequency.value=hz;oscillator.connect(gain);oscillator.start();}await ctx.resume();}catch{audio.value?.close();audio.value=null;audioError.value='Focus tones are unavailable in this browser. You can still use the pad.';}}
-onBeforeUnmount(()=>{audio.value?.close();});
+const props=defineProps({request:Function});
+const palette=[['Teal','#137468'],['Blue','#285bbb'],['Purple','#8147af'],['Red','#c24548'],['Gold','#ad6c0a'],['Navy','#1f3550']];
+const pad=ref(null), lines=ref([]), ink=ref(palette[0][1]), music=ref(false), tracks=ref([]), trackId=ref(''), source=ref(''), notice=ref('');
+let pointer=null, generation=0;
+function point(e){const box=pad.value.getBoundingClientRect();return [600*(e.clientX-box.left)/box.width,240*(e.clientY-box.top)/box.height];}
+function start(e){if(e.button!==0||pointer!==null)return;pointer=e.pointerId;pad.value.setPointerCapture(pointer);const p=point(e);lines.value.push({color:ink.value,points:[p,p]});}
+function move(e){if(e.pointerId===pointer&&lines.value.at(-1))lines.value.at(-1).points.push(point(e));}
+function finish(e){if(e.pointerId===pointer)pointer=null;}
+function clearSource(){if(source.value)URL.revokeObjectURL(source.value);source.value='';}
+async function playTrack(){const run=++generation;clearSource();notice.value='Loading track…';try{const track=await props.request('/focus-music/stream/'+encodeURIComponent(trackId.value),'get',undefined,{responseType:'blob'});if(run===generation){source.value=URL.createObjectURL(track);notice.value='';}}catch{if(run===generation)notice.value='Track unavailable. Choose another track.';}}
+async function toggleMusic(){music.value=!music.value;const run=++generation;clearSource();if(!music.value)return;notice.value='Loading music…';try{const catalog=await props.request('/focus-music/catalog');if(run!==generation)return;tracks.value=catalog.tracks||[];if(!tracks.value.length){notice.value='The music library is empty.';return;}trackId.value=tracks.value[0].id;await playTrack();}catch(e){if(run===generation)notice.value=e.response?.data?.error?.message||'The music library could not be loaded.';}}
+onBeforeUnmount(()=>{generation++;clearSource();});
 </script>
-<style scoped>.waiting-activities{width:min(650px,100%);box-sizing:border-box;text-align:left;border:1px solid #bdd9df;border-radius:12px;background:#f5fcfb;padding:16px}.waiting-activities h3{margin:0}.waiting-activities p{font-size:13px;line-height:1.6}.waiting-activities label{display:grid;gap:8px;font-size:13px}.waiting-activities svg{width:100%;max-height:240px;background:white;border:1px solid #c5dce2;border-radius:8px;touch-action:none}.waiting-activities polyline{stroke:#1b6670;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}.waiting-activities button{margin:10px 10px 0 0}</style>
+<style scoped>
+.waiting-activities{width:100%;text-align:left;background:white;border:1px solid #c0d8dc;border-radius:12px;overflow:hidden;box-sizing:border-box}.waiting-activities header,.tools,.music{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}.waiting-activities header{justify-content:space-between}.waiting-activities h3,.waiting-activities p{margin:0}.waiting-activities p{font-size:.83rem}.tools{background:#f1f7f7}.tools button,.waiting-activities header button{border:1px solid #aac3c9;background:white;border-radius:8px;padding:6px 10px;cursor:pointer}.tools .swatch{width:32px;height:32px;border-radius:50%;border:3px solid white}.swatch[aria-pressed=true]{outline:2px solid #194958}.waiting-activities svg{width:100%;height:clamp(300px,47dvh,650px);display:block;touch-action:none;background:radial-gradient(#d0dfe3 1px,transparent 1px) 0 0 / 20px 20px}.waiting-activities polyline{stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+</style>

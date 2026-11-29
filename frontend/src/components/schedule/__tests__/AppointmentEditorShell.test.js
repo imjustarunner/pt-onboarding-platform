@@ -14,11 +14,12 @@ it('carries ranked room preferences and explicit any-room intent through the edi
  expect(wrapper.emitted('update:roomPreferenceAcknowledged')).toEqual([[true]]);
  wrapper.unmount();
 });
-it('keeps the optional NLU external link alongside Session Hub and Google Meet choices',async()=>{
+it('retains the old external meeting label while offering only Hub and Meet for selection',()=>{
  const w=shallowMount(AppointmentHeaderFields,{props:{showModality:true,modality:'TELEHEALTH',appointmentType:'tutoring',videoRoomMode:'external',externalMeetingsEnabled:true,nluVideoChoice:true,bookSessionLayout:true}});
- const select=w.findAll('select').find(row=>row.findAll('option').some(option=>option.attributes('value')==='external'));
- expect(select.findAll('option').map(row=>row.attributes('value'))).toEqual(['none','unique_session','google_meet','external']);expect(w.text()).not.toContain('will be available after booking');
- const input=w.get('input[type=url]');expect(input.attributes('required')).toBeUndefined();await input.setValue('https://video.example.test/session');expect(w.emitted('update:externalMeetingUrl')).toEqual([['https://video.example.test/session']]);w.unmount();
+ const select=w.get('#tutoring-video-option');
+ expect(select.findAll('option:not(:disabled)').map(row=>row.attributes('value'))).toEqual(['unique_session','google_meet']);
+ expect(select.get('option[value=external]').attributes('disabled')).toBeDefined();
+ w.unmount();
 });
 it('offers a private Google Meet link for each counseling session',()=>{
  const w=shallowMount(AppointmentHeaderFields,{props:{showModality:true,modality:'TELEHEALTH',videoRoomMode:'google_meet',recurrenceFrequency:'WEEKLY'}});

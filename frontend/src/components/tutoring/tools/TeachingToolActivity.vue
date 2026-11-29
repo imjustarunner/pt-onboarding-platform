@@ -1,6 +1,6 @@
 <template>
   <section class="activity" :aria-label="title">
-    <div class="mode">
+    <div v-if="s.toolId !== ids.timer" class="mode">
       <label v-if="host"
         >Instruction mode
         <select
@@ -23,7 +23,7 @@
       }}</small>
     </div>
     <fieldset :disabled="busy">
-      <component :is="renderer" :s="s" :host="host" :enabled="enabled" :send="command" />
+      <component :is="renderer" v-bind="s.toolId === ids.fractions ? {boardSurface} : {}" :s="s" :host="host" :enabled="enabled" :send="command" />
     </fieldset>
     <button
       v-if="!host && s.toolId !== ids.timer && ['practice', 'assess'].includes(s.mode)"
@@ -37,6 +37,8 @@
 <script setup>
 import { computed } from 'vue';
 import { ids, modes, tools } from '../../../config/teachingTools/catalog.js';
+import SoundBoxes from './SoundBoxes.vue';
+import BaseTenBlocks from './BaseTenBlocks.vue';
 import NumberLine from './NumberLine.vue';
 import FractionTiles from './FractionTiles.vue';
 import Geoboard from './Geoboard.vue';
@@ -44,13 +46,15 @@ import Counters from './Counters.vue';
 import DataTable from './DataTable.vue';
 import DragLabels from './DragLabels.vue';
 import SandTimer from './SandTimer.vue';
-const props = defineProps({ s: Object, host: Boolean, editable: Boolean, busy: Boolean, send: Function });
+const props = defineProps({ s: Object, boardSurface: Object, host: Boolean, editable: Boolean, busy: Boolean, send: Function });
 const renderer = computed(
   () =>
     ({
       [ids.table]: DataTable,
       [ids.labels]: DragLabels,
       [ids.line]: NumberLine,
+      [ids.sounds]: SoundBoxes,
+      [ids.blocks]: BaseTenBlocks,
       [ids.fractions]: FractionTiles,
       [ids.pegs]: Geoboard,
       [ids.counters]: Counters,
@@ -101,4 +105,5 @@ function command(action, payload) {
   cursor: pointer;
   margin: 0.4rem 0;
 }
+.mode{height:40px;box-sizing:border-box;flex-wrap:nowrap}.activity :deep(button),.activity :deep(select),.activity :deep(input:not([type=color]):not([type=checkbox])){font:inherit;color:#153b4f;border:1px solid #a9c4c7;background:#fff;border-radius:8px;padding:.32rem .56rem}.activity :deep(button:not(:disabled):hover){background:#e3f5ef}.activity :deep(button:disabled){opacity:.6}.activity :deep(summary){color:#15665e;font-weight:600}.activity :deep(:focus-visible){outline:3px solid #138982;outline-offset:2px}
 </style>

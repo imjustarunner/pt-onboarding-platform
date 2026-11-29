@@ -35,13 +35,13 @@
       <path stroke="#193e49" stroke-linecap="round" stroke-width="5" d="M12 8H98M12 134H98" />
     </svg>
     <div>
-      <output role="timer" :aria-label="display + ' remaining'">{{ display }}</output>
+      <output v-if="s.digital !== false" role="timer" :aria-label="display + ' remaining'">{{ display }}</output>
       <p role="status">{{ remaining === 0 ? 'Time is up' : running ? 'Running' : 'Paused' }}</p>
       <div v-if="host" class="tool-controls">
         <button :disabled="!remaining" @click="send(running ? 'pause' : 'start', {})">
           {{ running ? 'Pause' : 'Start' }}
         </button>
-        <form @submit.prevent="send('resetTimer', { seconds })">
+        <details><summary>Timer settings</summary><form @submit.prevent="send('resetTimer', { seconds })">
           <label>Seconds <input type="number" min="1" max="7200" required v-model.number="seconds" /></label
           ><button>Reset timer</button>
         </form>
@@ -49,6 +49,7 @@
           >Sand color
           <input type="color" :value="s.tint" @change="send('sandColor', { color: $event.target.value })"
         /></label>
+        <label><input type="checkbox" :checked="s.digital !== false" @change="send('digitalCountdown', {visible:$event.target.checked})">Show countdown</label></details>
       </div>
     </div>
   </div>

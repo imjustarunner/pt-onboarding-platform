@@ -1,3 +1,4 @@
+import { nluOrganization, appointmentSessionMode } from '../utils/nluSessionJoin';
 /**
  * useDashboardOverview — parallel fetch for My Dashboard Overview landing.
  * Composes existing endpoints (no aggregator API).
@@ -178,6 +179,8 @@ export function useDashboardOverview(opts = {}) {
         eventId: Number(e.id || 0) || null,
         dateYmd: ymd,
         appointmentId: Number(e.appointmentId) || null,
+        sessionJoinMode: Number(e.agencyId || resolve(opts.agencyId)) === Number(resolve(opts.agencyId)) && nluOrganization(resolve(opts.agencyId), resolve(opts.organizationSlug)) ? appointmentSessionMode({...e, endMs, providerId:e.providerId || viewerId}, viewerId, now) : null,
+        sessionAgencyId: Number(e.agencyId || resolve(opts.agencyId)),
         kind: String(e.kind || 'event').toLowerCase(),
         eventKind,
         reasonCode: String(e.reasonCode || '').trim().toUpperCase() || null,

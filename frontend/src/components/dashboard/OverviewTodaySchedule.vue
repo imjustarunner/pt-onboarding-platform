@@ -98,6 +98,7 @@
           >
             Focus
           </button>
+          <AppointmentSessionActions v-else-if="item.sessionJoinMode" :appointment-id="item.appointmentId" :agency-id="item.sessionAgencyId" :mode="item.sessionJoinMode" />
           <button
             v-else-if="canJoinItem(item)"
             type="button"
@@ -141,6 +142,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import AppointmentSessionActions from '../schedule/AppointmentSessionActions.vue';
 import DashboardCardStatus from './DashboardCardStatus.vue';
 import { useBrandingStore } from '../../store/branding';
 import { toUploadsUrl } from '../../utils/uploadsUrl';

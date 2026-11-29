@@ -15,6 +15,7 @@
       </button>
     </div>
     <div class="diagram" ref="surface">
+      <svg v-if="s.template==='geometry'" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Triangle diagram"><path d="M50 19L76 77H24Z" fill="#c3e8df" stroke="#218277" vector-effect="non-scaling-stroke" stroke-width="3"/></svg>
       <button
         v-for="t in s.targets"
         :key="t.id"
@@ -30,7 +31,7 @@
         ><span v-for="l in s.labels.filter((l) => l.targetId === t.id)" :key="l.id">{{ l.text }}</span>
       </button>
     </div>
-    <p v-if="enabled">Select a label, then select its target.</p>
+    <p v-if="enabled">Drag a label onto the diagram, or tap the label and its target.</p>
     <div v-if="host" class="tool-controls">
       <label>Name<input v-model.trim="name" maxlength="60" /></label
       ><button :disabled="!name" @click="add('newLabel')">Add label</button
@@ -99,6 +100,7 @@ function add(action) {
   border-radius: 0.5rem;
   overflow: hidden;
 }
+.diagram svg{position:absolute;inset:0;width:100%;height:100%}.diagram [data-target]{border:2px solid #398d86;border-radius:18px;color:#13475a;background:white}.tool-controls [aria-pressed=true]{background:#d5f4e8;border-color:#188477}
 .diagram button {
   position: absolute;
   transform: translate(-50%, -50%);

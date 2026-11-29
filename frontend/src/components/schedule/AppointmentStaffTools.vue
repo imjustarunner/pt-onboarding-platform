@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
+import AppointmentSessionActions from './AppointmentSessionActions.vue';
 import AppointmentConversa from './AppointmentConversa.vue';
 import api from '../../services/api';
 import {useRoute} from 'vue-router';
@@ -17,7 +18,10 @@ async function openLearningWorkspace() {
   try {
     const {data:result}=await api.post(`/appointments/${id}/learning-workspace`,{}, {skipGlobalLoading:true});
     if (props.appointmentId!==id) return;
-    if (!/^\/(?:in-person-tutoring-session\/|tutoring-session\/(?:appointment\/)?)\d+$/.test(result.destination||'')) throw new Error('The Session Hub could not be opened.');
+    const expected = '/tutoring-session/appointment/' + id;
+    const valid = result.destination === expected || result.destination === expected + '?agencyId=' + data.value.agencyId
+      || /^\/(?:in-person-tutoring-session|tutoring-session)\/\d+$/.test(result.destination || '');
+    if (!valid) throw new Error('The Session Hub could not be opened.');
     const prefix=route?.params?.organizationSlug?`/${route.params.organizationSlug}`:'';
     window.location.assign(prefix+result.destination);
   } catch(e) { const message=e.response?.data?.error?.message||e.message||'';error.value=/unknown column|sqlstate|field list|ER_[A-Z_]+/i.test(message)?'The Session Hub could not be opened. Your appointment is unchanged. Try again, or contact support if this continues.':message||'Could not open the learning session.'; }
@@ -48,7 +52,8 @@ watch(() => props.appointmentId, load, { immediate: true });
     <p v-if="error" role="alert" tabindex="-1">{{ error }} <button type="button" :disabled="saving||openingLearning" @click="load">Reload appointment tools</button></p>
     <p v-if="loading" role="status">Loading appointment tools…</p>
     <template v-if="data">
-      <p v-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Session Hub' }}</button></p>
+      <AppointmentSessionActions v-if="data.sessionJoinMode" :key="appointmentId" :mode="data.sessionJoinMode" :agency-id="Number(data.agencyId)" :appointment-id="appointmentId" />
+      <p v-else-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Session Hub' }}</button></p>
       <div class="staff-alert" :class="{ 'staff-alert--active': !!data.alert.text }">
         <div class="staff-alert__heading">
           <strong>Session pin</strong>

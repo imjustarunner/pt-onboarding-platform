@@ -3694,18 +3694,19 @@ const routes = [
   ...['/:organizationSlug/tutoring-library','/tutoring-library'].map((path,i)=>({path,name:'TutoringResourceLibrary'+i,component:()=>import('../views/tutoring/TutoringLibraryView.vue'),meta:{requiresAuth:true,organizationSlug:i===0}})),
   ...['/:organizationSlug/tutoring/student-board','/tutoring/student-board'].map((path,i)=>({path,name:'TutoringStudentBoard'+i,component:()=>import('../views/tutoring/StudentBoardDeviceView.vue'),meta:{requiresAuth:false,tutoringGuest:true,sessionHub:true}})),
   ...['/:organizationSlug/tutoring/invite','/tutoring/invite','/:organizationSlug/tutoring/invite/:token','/tutoring/invite/:token','/:organizationSlug/tutoring/guest/:guestSessionId','/tutoring/guest/:guestSessionId'].map((path,i)=>({path,name:'TutoringGuest'+i,component:()=>import('../views/tutoring/TutoringGuestView.vue'),meta:{requiresAuth:false,tutoringGuest:true,sessionHub:true}})),
+  ...['/tutoring-session/room/:roomRef','/:organizationSlug/tutoring-session/room/:roomRef'].map((path,i)=>({path,name:i?'OrganizationBookedSessionHub':'BookedSessionHub',component:()=>import('../views/tutoring/BookedSessionEntry.vue'),meta:{sessionHub:true,requiresAuth:true,organizationSlug:!!i}})),
   {
     path: '/tutoring-session/appointment/:appointmentId',
     alias: '/tutoring/appointment/:appointmentId',
     name: 'VirtualTutoringAppointment',
-    component: () => import('../views/tutoring/VirtualTutoringSessionView.vue'),
+    component: () => import('../views/tutoring/BookedSessionEntry.vue'),
     meta: { sessionHub:true, requiresAuth: true }
   },
   {
     path: '/:organizationSlug/tutoring-session/appointment/:appointmentId',
     alias: '/:organizationSlug/tutoring/appointment/:appointmentId',
     name: 'OrganizationVirtualTutoringAppointment',
-    component: () => import('../views/tutoring/VirtualTutoringSessionView.vue'),
+    component: () => import('../views/tutoring/BookedSessionEntry.vue'),
     meta: { sessionHub:true, requiresAuth: true, organizationSlug: true }
   },
   {

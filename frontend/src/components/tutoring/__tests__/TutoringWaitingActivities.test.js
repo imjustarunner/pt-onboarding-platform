@@ -1,4 +1,19 @@
-import {mount} from '@vue/test-utils';
-import {it,expect} from 'vitest';
+import {mount,flushPromises} from '@vue/test-utils';
+import {it,expect,vi} from 'vitest';
 import Waiting from '../TutoringWaitingActivities.vue';
-it('offers a local practice pad and opt-in audio without lesson data or network requests',()=>{const w=mount(Waiting);expect(w.text()).toContain('separate from your lesson and attendance');expect(w.get('svg').attributes('viewBox')).toBe('0 0 600 240');expect(w.get('button[aria-pressed]').attributes('aria-pressed')).toBe('false');w.unmount();});
+
+it('lets the student draw in six colors and only requests music after opting in', async () => {
+ const request = vi.fn().mockResolvedValue({tracks:[]});
+ const wrapper = mount(Waiting,{props:{request}});
+ expect(wrapper.text()).toContain('separate from your lesson and attendance');
+ expect(wrapper.get('svg').attributes('preserveAspectRatio')).toBe('none');
+ expect(wrapper.findAll('.swatch')).toHaveLength(6);
+ await wrapper.get('[aria-label="Blue ink"]').trigger('click');
+ expect(wrapper.get('[aria-label="Blue ink"]').attributes('aria-pressed')).toBe('true');
+ expect(request).not.toHaveBeenCalled();
+ await wrapper.get('header button').trigger('click');
+ await flushPromises();
+ expect(request).toHaveBeenCalledWith('/focus-music/catalog');
+ expect(wrapper.text()).toContain('music library is empty');
+ wrapper.unmount();
+});

@@ -1,0 +1,29 @@
+NLU Session Hub — booking format, joining and shared teaching tools
+Release handoff and bot retest
+
+For each case record PASS, FAIL, BLOCKED or NOT RUN, build, QA actor, object IDs, Denver time with offset, evidence and finding. All live cases below start NOT RUN. Keep the current QA records and prior findings. Use ordinary authorized synthetic accounts in NLU QA 453 and the controlled QA delivery channels. Redact invitations and the address bar. No file uploads required.
+
+How to join
+Choose Virtual when booking. The meeting choices are Session Hub and Google Meet. Keep the intended service, subject and rate on the booking. The assigned provider opens My Schedule and uses Join session on the card or the appointment. Today's schedule on the dashboard and the upcoming-session prompt are other entry points. Copy client link is for the family. When prompted, select the intended family recipient. An in-person lesson can use the Session Hub whiteboard and a paired student screen.
+
+Case | Live status | Exercise and expected observation
+J1 | NOT RUN | Book two virtual QA appointments with different meeting formats. Repeat with a different eligible service code. Reopen both. The saved service, pricing and selected meeting format agree with the booking.
+J2 | NOT RUN | As the assigned provider, check the schedule card, opened appointment, today's overview, upcoming-session prompt and own booking confirmation at the appropriate times. Join opens the meeting for that occurrence. A second click on another surface returns to that same meeting.
+J3 | NOT RUN | Open the actual family booking email and a consented test SMS if an authorized test destination exists. Compare with Copy client link for the same recipient. Session Hub takes that recipient to the correct waiting room without a family portal login. For a Meet appointment all three lead to the booked Google meeting. Check actual messages and exercise both signed-in and signed-out family browsers. Record unavailable delivery channels as BLOCKED.
+J4 | NOT RUN | Open a retained numeric bookmark for the assigned tutor. It resolves to a stable random room address after authorization. A different authorized appointment has a different address. Check the fixture's access boundaries with the normal signed-out and unassigned QA roles. A staff URL never serves as a guest invitation.
+J5 | NOT RUN | On a phone open the booked Session Hub invitation. While waiting, draw at the edges in at least two colors and undo a stroke. Open Focus music and play an available catalog track. Admit the learner. The private practice drawing and music stay separate from lesson work.
+B1 | NOT RUN | On desktop and on a touch device open Preview in the teaching tools library. Interact with a tool before sharing. Verify the preview is private. Select a different grade and verify tools outside that grade remain searchable.
+B2 | NOT RUN | Put a number line, fraction tiles and a timer on the same board. Drag across the number line, then draw a mark at a tick. Compare the same tick and ink on the other screen at fit and zoom. Pan, resize and reload. Reduce the timer and use Restore item size to recover its controls.
+B3 | NOT RUN | Drag two different fraction pieces from the tray onto the page. Duplicate, rotate, snap and lock a tile. Test the learner's ability to move an unlocked tile in Collaborate and the tutor's protected tile. Check the old embedded fraction mat in a retained exercise.
+B4 | NOT RUN | As tutor share one triangular geoboard band in Collaborate. On the touch screen drag a corner to a peg, then pull an edge to add a vertex. Compare both screens. Add a private band and verify it stays under tutor control. In Demonstrate the learner watches. Verify the learner eraser only affects their own ink and no shared-page clear control is offered.
+B5 | NOT RUN | Label the triangle by placing Vertex, Side and Base. Place and exchange base-ten blocks. Move the sh, i, p tiles into sound boxes. Try Practice and Assess and review the learner's submission. Check retained academic work and the recorded tutor observation in the existing learning-plan workflow.
+B6 | NOT RUN | Use a physical iPad or touch monitor, test a virtual two-person call including media and reconnect, then use the in-person pairing flow. Record screen size, device and actual results separately.
+
+Engineering evidence
+tool-preview.jpg, learner-geoboard.jpg and fraction-board.jpg show a local preview with synthetic data. The browser exercise uses a real desktop Chrome and a separate touch-emulated learner context with simulated appointment transport. Actual email/SMS delivery, camera and microphone exchange, external Google admission and physical stylus input need release testing.
+
+Current scope
+The library includes nine interactive activities. Advanced variants from the larger specification, including multiple independent number-line markers, inequality regions and phoneme word chaining, still need implementation. These are separate from the nine-tool interaction checks.
+
+Deployment
+Apply additive migration 1893_tutoring_room_addresses.sql before enabling the paired application builds. It creates a private room-address mapping. Existing booked appointments receive an address on their first authorized open. This feature introduces no new environment variables. NLU uses its existing calendar, guest-invitation, reminder and Focus Music configuration.
