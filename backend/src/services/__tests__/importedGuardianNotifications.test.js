@@ -14,7 +14,7 @@ beforeEach(()=>{
  connection={beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async(sql)=>sql.includes('GET_LOCK')?[[{locked:1}]]:sql.includes('INSERT IGNORE INTO client_session_notification_preferences')?[{affectedRows:prefsInserted}]:[{}])};
  db={getConnection:vi.fn(async()=>connection),execute:vi.fn(async(sql,args)=>{
   if(sql.startsWith('SELECT id,activation_status'))return [[]];
-  if(sql.startsWith('SELECT id,agency_id'))return row.activation_status==='pending_portal'?[[{id:row.id,agency_id:2}]]:[[]];
+  if(sql.startsWith('SELECT id,agency_id'))return ['pending_portal','active'].includes(row.activation_status)?[[{id:row.id,agency_id:2}]]:[[]];
   if(sql.startsWith('SELECT n.*'))return [[row]];
   if(sql.startsWith('SELECT purpose,status'))return [permissions.map(p=>({...p}))];
   if(sql.startsWith('SELECT activation_status'))return [[{activation_status:row.activation_status}]];
@@ -48,7 +48,7 @@ it('activates explicitly consented reminders and provider texts with a confirmat
  expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders','care']);
  expect(send).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,clientId:12,recipientUserId:40,confirmationPurposes:['reminders'],from:'+17195550100',body:expect.stringContaining('appointment texts')}));
  const evidence=sms.recordSmsPermission.mock.calls[0][0].evidence;
- expect(evidence).toMatchObject({source:'prior_ehr_contact',importedByUserId:10,actor:{kind:'automation',source:'guardian_portal_import_activation'},sourceReminders:row.source_reminders});expect(evidence).not.toHaveProperty('signatureReference');
+ expect(evidence).toMatchObject({source:'prior_ehr_contact',importedByUserId:10,actor:{kind:'automation',source:'imported_sms_campaign_activation'},sourceReminders:row.source_reminders});expect(evidence).not.toHaveProperty('signatureReference');
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone},db)).toBe(true);
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:13,recipientUserId:40,phone:row.phone},db)).toBe(false);
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:41,phone:row.phone},db)).toBe(false);
@@ -80,7 +80,7 @@ it.each(['access','phone','email','billing','revoked','pending','app-off'])('doe
  if(change==='billing')row.permissions_json={billingOnly:true};
  if(change==='revoked')row.permissions_json={relationshipRevoked:true};
  if(change==='pending')row.permissions_json={pendingGuardianVerification:true};
- if(change==='app-off'){row.channels_json={sms:false};row.source_provider_consent=null;}
+ if(change==='app-off'){row.channels_json={sms:false};row.source_provider_consent='No';}
  await activate();expect(send).not.toHaveBeenCalled();expect(sms.recordSmsPermission).not.toHaveBeenCalled();
 });
 it('restores permissions if the confirmation fails, and keeps the portal usable',async()=>{
@@ -96,14 +96,25 @@ it('provides the confirmation and opt-out instructions in Spanish',async()=>{
  await activateImportedGuardianNotifications(40,{db,sms,send,programs,locale:async()=>'es'});expect(send).toHaveBeenCalledWith(expect.objectContaining({body:expect.stringMatching(/Gracias.*NOREMIND.*HELP.*STOP/)}));
 });
 
-it('never infers provider consent from a TherapyNotes reminder choice',async()=>{
+it('enrolls an imported SMS Yes in the one campaign across both numbers without a second provider opt-in',async()=>{
  row.source_provider_consent=null;
- await activate();expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders']);
- expect(send).toHaveBeenCalledOnce();
- const evidence=sms.recordSmsPermission.mock.calls[0][0].evidence;
- expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(false);
+ await activate();expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders','care']);
+ expect(send.mock.calls.map(([p])=>p.from)).toEqual(['+17195550100','+17195550101']);
+ const evidence=sms.recordSmsPermission.mock.calls[1][0].evidence;
+ expect(evidence.sourceProviderConsent).toBeNull();
+ expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'care'},db)).toBe(true);
 });
-
+it('respects an explicit provider decline even with an imported campaign SMS Yes',async()=>{
+ row.source_provider_consent='No';await activate();
+ expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['reminders']);
+});
+it('completes an already-active reminder-only import without resending its original reminder confirmation',async()=>{
+ row.source_provider_consent=null;row.activation_status='active';row.confirmation_message_id='original-reminder-receipt';
+ permissions=[{purpose:'reminders',status:'opted_in',evidence_json:{source:'prior_ehr_contact',grants:[{importId:row.id,agencyId:2,clientId:12,guardianUserId:40}]}}];
+ await activate();expect(sms.recordSmsPermission.mock.calls.map(([p])=>p.purpose)).toEqual(['care']);expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0].from).toBe('+17195550101');
+ expect(row.confirmation_message_id).toContain('original-reminder-receipt');
+ await activate();expect(send).toHaveBeenCalledOnce();
+});
 it('preserves explicitly consented provider texting when appointment reminders are off',async()=>{
  row.channels_json={sms:false};row.sms_enabled=0;
  await activate();expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0]).toMatchObject({purpose:'care',from:'+17195550101'});
@@ -112,8 +123,34 @@ it('preserves explicitly consented provider texting when appointment reminders a
  expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'reminders'},db)).toBe(false);
 });
 
-it('retains explicit provider-only consent without inventing reminder permission',async()=>{
+it('treats a provider-source opt-in as campaign consent when no reminder decline was supplied',async()=>{
  const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,providerTextingConsent:'Yes'},actorUserId:10},db);
- expect(result).toMatchObject({status:'pending_portal',channels:{email:false,sms:false}});
+ expect(result).toMatchObject({status:'pending_portal',channels:{email:false,sms:true}});
  expect(connection.execute.mock.calls.find(([sql])=>sql.includes('INSERT IGNORE INTO imported_guardian_notification_choices'))[1]).toContain('Yes');
+});
+
+it('retains active reminder consent if a missing provider-line confirmation fails during reconciliation',async()=>{
+ row.source_provider_consent=null;row.activation_status='active';
+ const evidence={source:'prior_ehr_contact',grants:[{importId:row.id,agencyId:2,clientId:12,guardianUserId:40}]};
+ permissions=[{purpose:'reminders',status:'opted_in',evidence_json:evidence}];
+ send.mockRejectedValue(Object.assign(new Error('uncertain carrier response'),{code:'carrier_unavailable'}));
+ expect(await activate()).toEqual([{id:row.id,status:'review'}]);expect(row.activation_status).toBe('active');
+ expect(await importedGuardianSmsAllowed({evidence,agencyId:2,clientId:12,recipientUserId:40,phone:row.phone,purpose:'reminders'},db)).toBe(true);
+});
+
+it('keeps import confirmation receipts as automation audit events without using the recipient as actor',async()=>{
+ row.source_provider_consent=null;await activate();
+ const receipts=db.execute.mock.calls.filter(([sql])=>sql.includes("VALUES ('imported_text_confirmation',NULL"));
+ expect(receipts).toHaveLength(2);expect(receipts.map(([,args])=>JSON.parse(args[1]).purpose)).toEqual(['reminders','care']);
+});
+
+it('limits staff-triggered import activation to the authorized agency instead of reconciling another tenant',async()=>{
+ await activateImportedGuardianNotifications(40,{db,sms,send,programs,agencyId:2,locale:async()=>'en'});
+ const [sql,args]=db.execute.mock.calls.find(([sql])=>sql.startsWith('SELECT id,agency_id'));
+ expect(sql).toContain('AND agency_id=?');expect(args).toEqual([40,2]);
+});
+
+it('keeps an explicit reminder decline while accepting a provider-source campaign opt-in',async()=>{
+ const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,appointmentReminders:'No Reminders',providerTextingConsent:'Yes'},actorUserId:10},db);
+ expect(result).toMatchObject({status:'pending_portal',channels:{email:false,sms:false}});
 });

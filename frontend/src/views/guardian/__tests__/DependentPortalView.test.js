@@ -40,5 +40,5 @@ it('opens a limited personal portal for a discontinued provider without care or 
  const w=mount(Portal,{global:{stubs:{EndedServicePortal:{props:['access','service'],template:'<section>{{access.statusLabel}} {{service.provider_name}} {{access.reason}}</section>'},FamilyPortalShell:{props:['navigation'],template:'<div><nav><button v-for="n in navigation" @click="$emit(\'navigate\',n.key)">{{n.label}}</button></nav><slot/></div>'}}}});await flushPromises();
  expect(w.text()).toContain('Discontinued services');expect(w.text()).toContain('Dr. Example');expect(w.text()).toContain('Unable to re-establish contact');
  expect(w.text()).toContain('Session history');expect(w.text()).not.toMatch(/My appointments|My plan|Secure messages|Invoices & receipts|Payment methods/);
- expect(api.get.mock.calls.map(([url])=>url)).toEqual(['/dependent-portal/me']);expect(api.post).not.toHaveBeenCalled();
+ expect(api.get.mock.calls.map(([url])=>url)).toEqual(['/dependent-portal/me','/guardian-portal/help-context']);expect(api.post).not.toHaveBeenCalled();
 });

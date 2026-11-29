@@ -3,7 +3,7 @@ import Client from '../models/Client.model.js';
 import Contact from '../models/ClientContactAffiliation.model.js';
 import {readChartRecord,saveChartRecord} from './clientChartImport.service.js';
 import {prepareGuardianAccount} from './guardianAccountPreparation.service.js';
-import {seedImportedGuardianNotifications} from './importedGuardianNotifications.service.js';
+import {seedImportedGuardianNotifications,activateImportedGuardianNotifications} from './importedGuardianNotifications.service.js';
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 
@@ -24,6 +24,7 @@ export async function prepareImportedGuardianAccount(scope,affiliationId,actorUs
  const portalAccount=await prepareGuardianAccount({client,profile:{fullName,firstName:names[0],lastName:names.slice(1).join(' '),email:contact.email,phone:contact.mobilePhone,relationship:contact.relationshipType},actorUserId,reviewLinkedGuardians:true});
  if(!portalAccount.prepared)throw fail(portalAccount.reason||'This contact’s account could not be prepared.');
  const notifications=await seedImportedGuardianNotifications({...scope,guardianUserId:portalAccount.userId,affiliationId,contact,actorUserId});
+ if(notifications?.status==='pending_portal')try{notifications.activation=await activateImportedGuardianNotifications(portalAccount.userId,{agencyId:scope.agencyId});}catch{notifications.activationDeferred=true;}
  const result={...contact,portalAccount,...(notifications?{notificationImport:notifications}:{})};
  await saveChartRecord(scope,'contacts',0,{[affiliationId]:result},actorUserId);
  return result;

@@ -10,7 +10,7 @@ vi.mock('../documentEncryption.service.js', () => ({ default: { encryptBuffer: m
 vi.mock('../faxExtraction.service.js', () => ({ readFax: vi.fn() }));
 vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: vi.fn() }));
 
-import { classifyFaxReferral, faxReferralRoutes } from '../faxReferralPolicy.js';
+import { classifyFaxReferral, faxReferralRoutes, configuredReferralFaxRoutes } from '../faxReferralPolicy.js';
 import { enqueueFaxReferral, runFaxReferralInbox } from '../inboundFaxReferral.service.js';
 import { resolveNotifyreWebhookOwner } from '../notifyreWebhookRouting.service.js';
 import { PDFDocument } from 'pdf-lib';
@@ -70,4 +70,11 @@ describe('carrier routes and confidential fax intake', () => {
     expect(JSON.stringify(mock.db.execute.mock.calls)).not.toContain('Synthetic Person');
     expect(mock.db.commit).toHaveBeenCalledTimes(1);
   });
+});
+
+it('can display a configured public fax contact without enabling fax delivery or reading credentials',()=>{
+ const config={NOTIFYRE_REFERRAL_FAX_ROUTES_JSON:JSON.stringify({'+13035550888':'itsco'})};
+ expect(Object.fromEntries(configuredReferralFaxRoutes(config))).toEqual({'+13035550888':'itsco'});
+ expect(faxReferralRoutes(config).size).toBe(0);
+ expect(configuredReferralFaxRoutes({NOTIFYRE_REFERRAL_FAX_ROUTES_JSON:'invalid'}).size).toBe(0);
 });

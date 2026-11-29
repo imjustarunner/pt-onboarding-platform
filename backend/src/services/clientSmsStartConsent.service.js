@@ -17,7 +17,8 @@ export function clientStartPurposes(sender) {
   return registration?.provider === 'notifyre' && registration.allowRestart === true
     && registration.startEnrollment == null
     && Array.isArray(registration.purposes) && !validateSmsRegistration(registration).length
-    ? purposes.filter(purpose => registration.purposes.includes(purpose)) : [];
+    && purposes.some(purpose => registration.purposes.includes(purpose))
+    ? [...purposes] : [];
 }
 
 // Only called with a dated, authenticated carrier webhook, inside the same

@@ -12,7 +12,7 @@ import Client from '../models/Client.model.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { prepareGuardianAccount } from './guardianAccountPreparation.service.js';
-import {seedImportedGuardianNotifications} from './importedGuardianNotifications.service.js';
+import {seedImportedGuardianNotifications,activateImportedGuardianNotifications} from './importedGuardianNotifications.service.js';
 import { policyIsMedicaid } from '../utils/insurancePaymentPolicy.js';
 import { queueInsuranceVerificationSafely } from './insuranceVerificationTask.service.js';
 
@@ -214,7 +214,7 @@ export async function importSupplementaryChartSection(scope, section, text, acto
         const links=await ClientGuardian.listForClient(scope.clientId)||[];
         const linked=links.filter(link=>link.relationship_type!=='self'&&String(link.email||'').trim().toLowerCase()===String(contact.email||'').trim().toLowerCase()&&contact.email);
         const guardianUserId=imported[id].portalAccount?.prepared?imported[id].portalAccount.userId:linked.length===1?Number(linked[0].guardian_user_id):null;
-        if(guardianUserId){const notificationImport=await seedImportedGuardianNotifications({...scope,guardianUserId,affiliationId:id,contact:imported[id],actorUserId:actorId});if(notificationImport)imported[id].notificationImport=notificationImport;}
+        if(guardianUserId){const notificationImport=await seedImportedGuardianNotifications({...scope,guardianUserId,affiliationId:id,contact:imported[id],actorUserId:actorId});if(notificationImport){imported[id].notificationImport=notificationImport;if(notificationImport.status==='pending_portal')try{notificationImport.activation=await activateImportedGuardianNotifications(guardianUserId,{agencyId:scope.agencyId});}catch{notificationImport.activationDeferred=true;}}}
       }
       // Persist each contact so retries preserve completed work after a partial failure.
       await saveChartRecord(scope, section, 0, { [id]: imported[id] }, actorId);

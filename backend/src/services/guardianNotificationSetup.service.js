@@ -2,7 +2,7 @@ import pool from '../config/database.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import { guardianReminderPreferences } from './guardianAppointments.service.js';
 import { getSmsSender, isSmsSuppressed, recordedReminderConsent, recordedProviderTextConsent, resolveRegisteredSmsSender } from './smsCompliance.service.js';
-import { CLIENT_TEXT_CONSENT_VERSION, clientTextPrograms, clientTextDisclosure, recordAffirmativeClientTexts } from './clientTextConsent.service.js';
+import { CLIENT_TEXT_CONSENT_VERSION, clientTextPrograms, clientTextDisclosure, recordAffirmativeClientTexts, enableCampaignReminderPreferences } from './clientTextConsent.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 
 async function setupContext(userId, clientId, selectedAgencyId) {
@@ -37,7 +37,13 @@ export async function guardianNotificationSetup({ userId, clientId, agencyId: se
   const programs = await clientTextPrograms(agencyId);
   if (phone && smsStatus !== 'stopped' && (!programs.reminders || !programs.care)) smsStatus = 'unavailable';
   const textConsent = programs.reminders && programs.care ? { version: CLIENT_TEXT_CONSENT_VERSION, disclosure: clientTextDisclosure(programs.reminders), phone, senderNumbers: Object.fromEntries(Object.entries(programs).map(([p,s]) => [p,s.phone_number])) } : null;
-  return { preferences, smsStatus, textConsent, phoneLastFour: phone?.slice(-4) || null,
+  const [permissions] = sender && phone ? await pool.execute("SELECT purpose,status FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose IN ('reminders','care')",[sender.scope,phone]) : [[]];
+  const programStatuses={};
+  for(const purpose of ['reminders','care']) {
+    const grant = smsStatus === 'enrolled' || (phone && sender && smsStatus !== 'stopped' && await (purpose==='reminders'?recordedReminderConsent:recordedProviderTextConsent)(agencyId,phone,{clientId,recipientUserId:userId,requireActive:true}));
+    programStatuses[purpose]=smsStatus==='stopped'?'stopped':!programs[purpose]?'unavailable':permissions.find(p=>p.purpose===purpose)?.status==='opted_out'?'off':grant?'enrolled':'needs_consent';
+  }
+  return { preferences, smsStatus, programStatuses, textConsent, recipientPhone:phone, phoneLastFour: phone?.slice(-4) || null,
     complete: preferences.isDefault === false && (!wantsTexts || smsStatus === 'enrolled') };
 }
 
@@ -51,7 +57,7 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
   for (const id of new Set(clientIds.map(Number))) {
     const context = await setupContext(userId, id, selectedAgencyId);
     const { phone, agencyId, sender, wantsTexts } = context;
-    if (!wantsTexts) throw Object.assign(new Error('Choose which text updates you want and save your choices first.'), { status: 409 });
+    if (!wantsTexts && input?.campaignChoice !== true) throw Object.assign(new Error('Choose which text updates you want and save your choices first.'), { status: 409 });
     if (!phone || !sender) throw Object.assign(new Error('Ask your care team to check your phone number and text enrollment availability.'), { status: 409 });
     if (await isSmsSuppressed(sender, phone)) throw Object.assign(new Error('Texts are stopped. Contact your care team for help with the program’s re-enrollment instructions.'), { status: 409 });
     const programs = await clientTextPrograms(agencyId);
@@ -62,9 +68,11 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     }
     contexts.push({ ...context, clientId: id });
   }
+  const collectedAt=new Date().toISOString();
   const evidence = c => ({ agencyId: c.agencyId, clientId: c.clientId, recipientUserId: userId, phone: c.phone, source: 'portal_preferences',
-    reference: `${userId}:${c.clientId}:${input.requestKey}`, version: input.version, disclosure: input.disclosure, collectedAt: new Date().toISOString() });
-  if (contexts.length === 1) return recordAffirmativeClientTexts(evidence(contexts[0]));
+    reference: `${userId}:${c.clientId}:${input.requestKey}`, version: input.version, disclosure: input.disclosure, collectedAt, restoreCategories: true });
+  const options = c => input.campaignChoice === true ? {beforeRecord:db=>enableCampaignReminderPreferences({...evidence(c),defaultEmail:c.preferences.channels?.email!==false},db)} : {};
+  if (contexts.length === 1) return input.campaignChoice === true ? recordAffirmativeClientTexts(evidence(contexts[0]),options(contexts[0])) : recordAffirmativeClientTexts(evidence(contexts[0]));
   // One agency agreement covers the displayed, individually authorized profiles.
   // Its purpose-specific confirmations contain no client details and are sent once.
   const receipts = new Map(), clients = [];
@@ -74,7 +82,7 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     return receipts.get(key);
   };
   for (const c of contexts) {
-    try { clients.push({ clientId: c.clientId, ...await recordAffirmativeClientTexts(evidence(c), { send }) }); }
+    try { clients.push({ clientId: c.clientId, ...await recordAffirmativeClientTexts(evidence(c), { ...options(c),send }) }); }
     catch (error) { clients.push({ clientId: c.clientId, activated: false, error: error.status === 409 ? error.message : 'This profile’s text consent needs review.' }); }
   }
   const outcomes = {};
@@ -82,4 +90,29 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     if (outcomes[purpose]?.confirmation !== 'review') outcomes[purpose] = result;
   }
   return { activated: clients.every(c => c.activated), clients, outcomes };
+}
+
+// A recipient can turn off either line without changing the other line, email,
+// billing or insurance preferences. This never clears an account-wide STOP.
+export async function stopGuardianTextCategory({userId,clientId,agencyId: selectedAgencyId,input}) {
+  if(!['reminders','care'].includes(input?.purpose)||input?.confirm!=='yes'||!/^[a-f0-9-]{36}$/i.test(input?.requestKey||''))throw Object.assign(new Error('Confirm the texting category to turn off.'),{status:400});
+  const {phone,agencyId}=await setupContext(userId,clientId,selectedAgencyId);
+  if(!phone||normalizeSmsPhone(input.phone)!==phone)throw Object.assign(new Error('Your phone changed. Reload before changing texting choices.'),{status:409});
+  const programs=await clientTextPrograms(agencyId),sender=programs[input.purpose];
+  if(!sender)throw Object.assign(new Error('Texting is unavailable for this agency.'),{status:409});
+  const {contactReminderConsentLock}=await import('../utils/contactReminderConsent.js');
+  const {declineNotifyrePurpose}=await import('./notifyreRecipientState.service.js');
+  const db=await pool.getConnection(),lock=contactReminderConsentLock(sender,phone);let locked=false;
+  try{
+    const [[claim]]=await db.execute('SELECT GET_LOCK(?,5) AS acquired',[lock]);
+    if(Number(claim?.acquired)!==1)throw Object.assign(new Error('Your texting choices are being updated. Try again.'),{status:409});
+    locked=true;await db.beginTransaction();
+    const fresh=await setupContext(userId,clientId,selectedAgencyId);
+    if(fresh.phone!==phone||fresh.agencyId!==agencyId)throw Object.assign(new Error('Your account changed. Reload before continuing.'),{status:409});
+    const currentPrograms=await clientTextPrograms(agencyId);
+    if(currentPrograms[input.purpose]?.scope!==sender.scope)throw Object.assign(new Error('The texting program changed. Reload before continuing.'),{status:409});
+    await declineNotifyrePurpose({scope:sender.scope,phone,purpose:input.purpose,evidence:{source:'portal_text_category_off',messageId:`portal-off:${userId}:${input.requestKey}`,collectedAt:new Date().toISOString(),recipientUserId:userId}},db);
+    await db.execute("INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES ('client_text_category_off',NULL,?,?)",[agencyId,JSON.stringify({actor:{kind:'automation',source:'recipient_portal_choice'},recipientUserId:userId,clientId,purpose:input.purpose,requestKey:input.requestKey,phoneLastFour:phone.slice(-4)})]);
+    await db.commit();return {saved:true,purpose:input.purpose,status:'off'};
+  }catch(error){await db.rollback();throw error;}finally{try{if(locked)await db.execute('SELECT RELEASE_LOCK(?)',[lock]);}finally{db.release();}}
 }

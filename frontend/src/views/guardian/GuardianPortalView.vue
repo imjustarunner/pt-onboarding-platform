@@ -16,6 +16,7 @@
         <button class="more-family" type="button" @click="navigatePortal('family')">{{ ft(familyHomeLabel) }} <span>{{ allFamilyProfiles.length }}</span></button>
       </div>
     </template>
+    <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
     <PlatformPreviewBanner
       v-if="isSuperadminPreview"
       :title="`Previewing ${currentAgencyName || 'tenant'} guardian portal`"
@@ -610,6 +611,7 @@ import GuardianProgressRecords from '../../components/guardian/GuardianProgressR
 import EndedServicePortal from '../../components/guardian/EndedServicePortal.vue';
 import PastProvidersPanel from '../../components/guardian/PastProvidersPanel.vue';
 import {endedServiceAccess,LIMITED_SERVICE_PANELS} from '../../utils/servicePortalAccess';
+import FamilyAgencyContacts from '../../components/guardian/FamilyAgencyContacts.vue';
 import FamilyDashboard from '../../components/guardian/FamilyDashboard.vue';
 import GuardianEnrollmentStart from '../../components/guardian/GuardianEnrollmentStart.vue';
 import FamilyPayments from '../../components/guardian/FamilyPayments.vue';

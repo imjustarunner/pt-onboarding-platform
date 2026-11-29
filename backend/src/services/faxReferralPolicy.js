@@ -4,9 +4,7 @@ const defaultReferralLines = {
   '+17193022551': 'tisi'
 };
 
-export function faxReferralRoutes(env = process.env) {
-  if (!env.NOTIFYRE_API_TOKEN || !env.NOTIFYRE_WEBHOOK_SECRET || !env.NOTIFYRE_BAA_REFERENCE ||
-      !(env.REFERRAL_KMS_KEY || env.DOCUMENTS_KMS_KEY)) return new Map();
+export function configuredReferralFaxRoutes(env = process.env) {
   try {
     const raw = env.NOTIFYRE_REFERRAL_FAX_ROUTES_JSON;
     const parsed = raw == null ? defaultReferralLines : JSON.parse(raw);
@@ -18,6 +16,12 @@ export function faxReferralRoutes(env = process.env) {
   } catch {
     return new Map();
   }
+}
+
+export function faxReferralRoutes(env = process.env) {
+  if (!env.NOTIFYRE_API_TOKEN || !env.NOTIFYRE_WEBHOOK_SECRET || !env.NOTIFYRE_BAA_REFERENCE ||
+      !(env.REFERRAL_KMS_KEY || env.DOCUMENTS_KMS_KEY)) return new Map();
+  return configuredReferralFaxRoutes(env);
 }
 
 export function classifyFaxReferral(pages) {

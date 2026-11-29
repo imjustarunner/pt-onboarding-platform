@@ -1,4 +1,4 @@
-import { guardianNotificationSetup, beginGuardianSmsConsent } from '../services/guardianNotificationSetup.service.js';
+import { guardianNotificationSetup, beginGuardianSmsConsent, stopGuardianTextCategory } from '../services/guardianNotificationSetup.service.js';
 const handle = fn => async (req, res, next) => {
   try {
     if (req.guardianPreviewMode) return res.status(403).json({ error: { message: 'Notification setup is unavailable in staff preview.' } });
@@ -7,3 +7,5 @@ const handle = fn => async (req, res, next) => {
 };
 export const getSetup = handle(guardianNotificationSetup);
 export const beginConsent = handle(beginGuardianSmsConsent);
+
+export const stopCategory = handle(stopGuardianTextCategory);

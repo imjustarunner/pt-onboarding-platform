@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const notificationImport=vi.hoisted(()=>vi.fn());
-vi.mock('../importedGuardianNotifications.service.js',()=>({seedImportedGuardianNotifications:notificationImport}));
+const activateNotifications=vi.hoisted(()=>vi.fn());
+vi.mock('../importedGuardianNotifications.service.js',()=>({seedImportedGuardianNotifications:notificationImport,activateImportedGuardianNotifications:activateNotifications}));
 const m=vi.hoisted(()=>({execute:vi.fn(),getConnection:vi.fn(),readInsurance:vi.fn(),writeInsurance:vi.fn(),contacts:vi.fn(),upsert:vi.fn(),client:vi.fn(),prepareGuardian:vi.fn(),links:vi.fn(),queueBilling:vi.fn(),enqueue:vi.fn()}));
 vi.mock('../insuranceVerificationTask.service.js',()=>({queueInsuranceVerificationSafely:m.queueBilling}));
 vi.mock('../intakeEligibility.service.js',()=>({enqueueIntakeEligibility:m.enqueue}));

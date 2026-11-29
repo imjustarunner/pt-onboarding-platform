@@ -101,9 +101,13 @@ export async function recordAffirmativeClientTexts(input, {
     for (const purpose of purposes) {
       const sender = programs[purpose];
       if (await sms.isSmsSuppressed(sender, phone)) throw fail('Texts are stopped. Send START from this phone through the registered program first.');
-      const [[prior]] = await connection.execute(`SELECT status,evidence_json FROM sms_recipient_permissions
+      const [[prior]] = await connection.execute(`SELECT status,evidence_json,updated_at FROM sms_recipient_permissions
         WHERE scope_key=? AND phone=? AND purpose=? FOR UPDATE`, [sender.scope, phone, purpose]);
-      if (prior?.status === 'opted_out') throw fail('This text category is stopped. Restart through the registered program first.');
+      if (prior?.status === 'opted_out' && !(input.restoreCategories === true && ['portal_preferences','email_confirmation','enrollment'].includes(input.source)
+          && Number.isFinite(time(parse(prior.evidence_json).collectedAt || prior.updated_at))
+          && time(parse(prior.evidence_json).collectedAt || prior.updated_at) < time(input.collectedAt))) {
+        throw fail('This text category is stopped. Review the current agreement before restarting.');
+      }
       if (await laterDecline({ ...context, purpose }, connection)) throw fail('A later communication choice declined these texts. Review your current preferences.');
       const reference = createHash('sha256').update(`${input.source}:${input.reference}:${input.clientId}:${context.recipientUserId}:${purpose}`).digest('hex');
       const eventScope = scopeFor(input.agencyId, purpose);
@@ -113,6 +117,7 @@ export async function recordAffirmativeClientTexts(input, {
         if (saved.source !== input.source || saved.reference !== input.reference || saved.version !== input.version || saved.disclosure !== input.disclosure
             || Number(saved.clientId) !== Number(input.clientId) || Number(saved.recipientUserId) !== context.recipientUserId
             || saved.phoneHash !== contactReminderPhoneHash(phone) || prior?.status !== 'opted_in') throw fail('This consent request changed. Reload before confirming again.');
+        if(await laterDecline({...context,purpose,collectedAt:saved.collectedAt},connection))throw fail('A newer choice changed texting. Confirm a new agreement to restart.');
         outcomes[purpose] = { activated: true, duplicate: true, confirmation: 'not_repeated' };
         continue;
       }
@@ -213,7 +218,7 @@ export async function activateEnrollmentClientTexts({ agencyId, clientIds, recip
     try {
       results.push(await recordAffirmativeClientTexts({ agencyId, clientId, recipientUserId: recipientUserId || 0,
         phone: cp.recipientPhone, source: 'enrollment', reference: `intake_submission:${cp.submissionId}`, version: cp.combinedTextVersion || cp.version,
-        disclosure: `${cp.disclosure}\nTerms: ${cp.termsUrl}\nPrivacy: ${cp.privacyUrl}`, purposes, collectedAt: cp.signedAt }, overrides));
+        disclosure: `${cp.disclosure}\nTerms: ${cp.termsUrl}\nPrivacy: ${cp.privacyUrl}`, purposes, collectedAt: cp.signedAt, restoreCategories:true }, overrides));
     } catch (error) {
       results.push({ activated: false, reason: error.status === 409 ? error.message : 'Enrollment texting needs review.' });
     }
@@ -251,4 +256,22 @@ export async function confirmClientStartPrograms({ sender, phone, messageId }, s
         [sender.agency_id, JSON.stringify({ actor: { kind: 'automation', source: 'verified_carrier_start' }, messageId, purpose, numberId: line.id, receipt, confirmation: receipt ? 'accepted' : 'review' })]);
     } catch { console.warn('[SMS] START confirmation receipt needs review'); }
   }
+}
+
+// The campaign confirmation also requests appointment texts. Preserve existing
+// email, billing and insurance choices; run inside the consent transaction.
+export async function enableCampaignReminderPreferences({agencyId,clientId,recipientUserId,phone,source,reference,defaultEmail=true},db) {
+  const key=createHash('sha256').update(`${source}:${reference}:${clientId}:${recipientUserId}:reminders`).digest('hex');
+  const [[existing]]=await db.execute('SELECT id FROM sms_permission_events WHERE scope_key=? AND phone=? AND purpose=? AND provider_message_id=?',[scopeFor(agencyId,'reminders'),phone,'reminders',key]);
+  if(existing)return;
+  const [[prior]]=await db.execute('SELECT channels_json FROM client_session_notification_preferences WHERE agency_id=? AND client_id=? AND guardian_user_id=? FOR UPDATE',[agencyId,clientId,recipientUserId]);
+  const channels={in_app:true,email:defaultEmail,phone:false,...parse(prior?.channels_json),sms:true};
+  await db.execute(`INSERT INTO client_session_notification_preferences (agency_id,client_id,guardian_user_id,channels_json,optional_reminders_enabled)
+    VALUES (?,?,?,?,1) ON DUPLICATE KEY UPDATE channels_json=VALUES(channels_json),optional_reminders_enabled=1`,[agencyId,clientId,recipientUserId,JSON.stringify(channels)]);
+  const [[saved]]=await db.execute('SELECT choices_json,revision FROM family_notification_choices WHERE agency_id=? AND client_id=? AND guardian_user_id=? FOR UPDATE',[agencyId,clientId,recipientUserId]);
+  if(!saved)return;
+  const [[client]]=await db.execute('SELECT client_type FROM clients WHERE id=?',[clientId]);
+  const choices=parse(saved.choices_json);
+  for(const key of ['appointments','schedule_changes',...(client?.client_type==='school'?['school_sessions']:[])])choices[key]=['email','both'].includes(choices[key])?'both':'sms';
+  await db.execute('UPDATE family_notification_choices SET choices_json=?,phone_hash=?,revision=revision+1 WHERE agency_id=? AND client_id=? AND guardian_user_id=?',[JSON.stringify(choices),createHash('sha256').update(phone).digest('hex'),agencyId,clientId,recipientUserId]);
 }

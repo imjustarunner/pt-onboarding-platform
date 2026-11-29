@@ -1,22 +1,24 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
+vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getConnection:vi.fn() } }));
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listForClient: vi.fn() } }));
 vi.mock('../guardianAppointments.service.js', () => ({ guardianReminderPreferences: vi.fn() }));
 vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: vi.fn(), isSmsSuppressed: vi.fn(), recordedReminderConsent: vi.fn(), recordedProviderTextConsent: vi.fn(), resolveRegisteredSmsSender: vi.fn() }));
 vi.mock('../vonage.service.js',()=>({default:{sendSms:vi.fn(async()=>({sid:'synthetic-shared-confirmation'}))}}));
-vi.mock('../clientTextConsent.service.js', () => ({ CLIENT_TEXT_CONSENT_VERSION:'test-version', clientTextPrograms:vi.fn(),clientTextDisclosure:vi.fn(()=> 'Both services disclosure'),recordAffirmativeClientTexts:vi.fn() }));
+vi.mock('../clientTextConsent.service.js', () => ({ CLIENT_TEXT_CONSENT_VERSION:'test-version', clientTextPrograms:vi.fn(),clientTextDisclosure:vi.fn(()=> 'Both services disclosure'),recordAffirmativeClientTexts:vi.fn(),enableCampaignReminderPreferences:vi.fn() }));
+vi.mock('../notifyreRecipientState.service.js',()=>({declineNotifyrePurpose:vi.fn(async()=>true)}));
+import {declineNotifyrePurpose} from '../notifyreRecipientState.service.js';
 import transport from '../vonage.service.js';
 import pool from '../../config/database.js';
 import ClientGuardian from '../../models/ClientGuardian.model.js';
 import { guardianReminderPreferences } from '../guardianAppointments.service.js';
 import { getSmsSender, isSmsSuppressed, recordedReminderConsent, recordedProviderTextConsent, resolveRegisteredSmsSender } from '../smsCompliance.service.js';
-import {clientTextPrograms,recordAffirmativeClientTexts} from '../clientTextConsent.service.js';
-import { guardianNotificationSetup, beginGuardianSmsConsent } from '../guardianNotificationSetup.service.js';
+import {clientTextPrograms,recordAffirmativeClientTexts,enableCampaignReminderPreferences} from '../clientTextConsent.service.js';
+import { guardianNotificationSetup, beginGuardianSmsConsent, stopGuardianTextCategory } from '../guardianNotificationSetup.service.js';
 const args = { userId: 10, clientId: 1, input:{confirm:'yes',version:'test-version',disclosure:'Both services disclosure',phone:'+13035550101',requestKey:'9c80eaa0-9019-4882-8a76-0e5561640905'} };
 beforeEach(() => {
   vi.clearAllMocks();recordAffirmativeClientTexts.mockReset();recordAffirmativeClientTexts.mockResolvedValue({activated:true,outcomes:{}});
   recordedReminderConsent.mockResolvedValue(null);recordedProviderTextConsent.mockResolvedValue({source:'provider'});isSmsSuppressed.mockResolvedValue(false);
-  clientTextPrograms.mockResolvedValue({reminders:{phone_number:'+13035550100'},care:{phone_number:'+13035550102'}});
+  clientTextPrograms.mockResolvedValue({reminders:{phone_number:'+13035550100',scope:'campaign:agency-2'},care:{phone_number:'+13035550102',scope:'campaign:agency-2'}});
   guardianReminderPreferences.mockResolvedValue({ agencyId: 2, isDefault: false, channels: { sms: true } });
   ClientGuardian.listForClient.mockResolvedValue([{ guardian_user_id: 10, phone: '+13035550101', relationship_type: 'guardian' }]);
   resolveRegisteredSmsSender.mockResolvedValue('+13035550100');
@@ -90,4 +92,23 @@ it('does not activate any profile if a displayed profile fails authorization dur
 it('retains a confirmation review result when another profile completes successfully',async()=>{
  recordAffirmativeClientTexts.mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'review'}}}).mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'accepted'}}});
  expect(await beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).toMatchObject({outcomes:{care:{confirmation:'review'}}});
+});
+
+it('lets the contact-card agreement request the campaign in one click while updating reminders inside the consent transaction',async()=>{
+ guardianReminderPreferences.mockResolvedValue({agencyId:2,isDefault:true,channels:{sms:false,email:false}});
+ await beginGuardianSmsConsent({...args,input:{...args.input,campaignChoice:true}});
+ const [evidence,options]=recordAffirmativeClientTexts.mock.calls[0];
+ expect(evidence).toMatchObject({source:'portal_preferences',restoreCategories:true,clientId:1,recipientUserId:10});
+ const db={execute:vi.fn()};await options.beforeRecord(db);expect(enableCampaignReminderPreferences).toHaveBeenCalledWith({...evidence,defaultEmail:false},db);
+});
+it.each(['reminders','care'])('turns off only the selected %s category with a recipient-bound automation audit',async purpose=>{
+ const db={execute:vi.fn(async()=>[[{acquired:1}]]),beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()};pool.getConnection.mockResolvedValue(db);
+ expect(await stopGuardianTextCategory({...args,input:{...args.input,purpose}})).toEqual({saved:true,purpose,status:'off'});
+ expect(declineNotifyrePurpose).toHaveBeenCalledWith(expect.objectContaining({scope:'campaign:agency-2',phone:args.input.phone,purpose,evidence:expect.objectContaining({source:'portal_text_category_off',recipientUserId:10})}),db);
+ expect(db.execute.mock.calls.some(([sql])=>sql.includes("VALUES ('client_text_category_off',NULL"))).toBe(true);
+ expect(db.commit).toHaveBeenCalledOnce();expect(db.release).toHaveBeenCalledOnce();
+});
+it('rejects a category change after the saved phone changes',async()=>{
+ await expect(stopGuardianTextCategory({...args,input:{...args.input,purpose:'care',phone:'+13035550199'}})).rejects.toMatchObject({status:409});
+ expect(declineNotifyrePurpose).not.toHaveBeenCalled();
 });

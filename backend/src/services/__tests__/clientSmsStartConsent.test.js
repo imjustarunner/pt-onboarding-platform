@@ -156,3 +156,11 @@ describe('current and future client/guardian integration', () => {
     expect(await allowed({ purpose: 'marketing' })).toBe(false);
   });
 });
+
+it.each(['reminders','care'])('START on the %s line opts into the single agency campaign across both purposes',async purpose=>{
+ const line={...sender,registration:{...sender.registration,purposes:[purpose]}};
+ expect(clientStartPurposes(line)).toEqual(['reminders','care']);
+ await recordClientSmsStart({sender:line,phone,messageId:'single-campaign-start',receivedAt:at},pool);
+ expect([...events.values()].map(e=>e.purpose)).toEqual(expect.arrayContaining(['reminders','care']));
+ expect([...permissions.values()].filter(p=>p.evidence_json.purposes?.includes('care')&&p.evidence_json.purposes?.includes('reminders'))).toHaveLength(4);
+});
