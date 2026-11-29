@@ -159,6 +159,23 @@ jobs:
         run: |
           npm ci --prefix backend --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - name: Office series plan linkage on MySQL 8
+        env:
+          CI: 'true'
+          SCHEDULING_TEST_MYSQL_PORT: '33326'
+          SKIP_CLINICAL_DB_CONNECT: '1'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.office-series-release.config.js --reporter=default --reporter=json --outputFile=/tmp/office-series-release.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/office-series-release.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPendingTests, 0);
+          assert.equal(report.numPassedTests, 6);
+          console.log(JSON.stringify({ officeSeriesMysql8Passed: report.numPassedTests, skipped: 0 }));
+          NODE
+
       - name: Archive permissions, billing guards and MySQL record preservation
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-work-archive.config.js
       - name: Session recovery, guardian and SMS boundaries with actual MySQL 8

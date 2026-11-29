@@ -40,7 +40,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT||process.env.CI!=='true'
   await db.query(await readFile(new URL('../../../../database/migrations/1818_guardian_service_cancellations.sql',import.meta.url),'utf8'));
   await db.query('ALTER TABLE guardian_service_cancellations ADD COLUMN team_notified_at DATETIME(3)');
   await db.query("INSERT INTO office_locations VALUES (8,'America/Denver')");
-  await db.query("INSERT INTO office_booking_plans (id,skipped_dates_json,session_context_json) VALUES (30,JSON_ARRAY(),JSON_OBJECT('agencyId',2,'clientId',31))");
+  await db.query("INSERT INTO office_booking_plans (id,skipped_dates_json,session_context_json,standing_assignment_id) VALUES (30,JSON_ARRAY(),JSON_OBJECT('agencyId',2,'clientId',31),5)");
   await db.query("INSERT INTO office_events (id,office_location_id,room_id,start_at,end_at,status,slot_state,standing_assignment_id,booking_plan_id,assigned_provider_id,booked_provider_id,source,created_by_user_id,client_id,clinical_session_id) VALUES (40,8,10,'2027-01-03 18:00','2027-01-03 19:00','BOOKED','ASSIGNED_BOOKED',5,30,7,7,'SUPPORT',7,31,90)");
   await db.query("INSERT INTO appointments VALUES (1,2,7,'mental_health','reserved_office_session:monthly','2027-01-03 18:00','2027-01-03 19:00','scheduled',40,8,10,NULL),(2,2,7,'mental_health','reserved_office_session:monthly','2027-02-07 18:00','2027-02-07 19:00','scheduled',NULL,8,10,NULL),(90,2,7,'mental_health','different-series','2027-02-07 19:00','2027-02-07 20:00','scheduled',NULL,8,10,NULL)");
   await db.query('INSERT INTO appointment_participants VALUES (1,31),(2,31),(90,32)');
@@ -130,6 +130,27 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT||process.env.CI!=='true'
   await expect(releaseOfficeReservation(target)).rejects.toHaveProperty('status',409);
   await releaseOfficeReservation({...target,expectedBooking:'assigned'});
   expect(await OfficeEvent.findById(83)).toMatchObject({status:'CANCELLED',slot_state:null});
+ });
+
+ it('leaves a booking plan untouched when its standing assignment does not match the reviewed appointment',async()=>{
+  await db.query("INSERT INTO office_booking_plans (id,session_context_json,standing_assignment_id) VALUES (32,JSON_OBJECT('agencyId',2,'clientId',31),6)");
+  await db.query("INSERT INTO office_events (id,office_location_id,room_id,start_at,end_at,status,standing_assignment_id,booking_plan_id,assigned_provider_id,booked_provider_id,client_id) VALUES (84,8,12,'2028-01-03 18:00','2028-01-03 19:00','BOOKED',5,32,7,7,31)");
+  await db.query("INSERT INTO appointments (id,agency_id,provider_user_id,business_type,source,start_at,end_at,status,office_event_id,office_location_id,room_id) VALUES (3,2,7,'mental_health','reserved_office_session:foreign-plan-test','2028-01-03 18:00','2028-01-03 19:00','scheduled',84,8,12)");
+  await db.query('INSERT INTO appointment_participants VALUES (3,31)');
+  const user={id:7,role:'provider',is_active:1};
+  const staff=createAppointmentSeriesCancellation({db,access:async(actor,id)=>appointment(id),appointment,
+   participants:async id=>{const[rows]=await db.execute('SELECT client_id AS clientId FROM appointment_participants WHERE appointment_id=?',[id]);return rows;},
+   officeCheck:async()=>{},documentation:async()=>{},validate:async()=>{},requestAccess:async()=>{},clientLock:async(ids,work)=>work(),seriesLock:async work=>work(),encrypt:JSON.stringify,decrypt:JSON.parse,
+   preview:async id=>({appointment:{id,displayWhen:(await appointment(id)).startAt},classification:'advance_cancel',consequence:{model:'none',feeCents:0},narrative:'Reviewed nonbillable note.'}),now:()=>new Date('2026-11-14T20:00:00Z')});
+  const facts={eventType:'canceled',cancellationScope:'future',officeReservationDisposition:'keep',clientId:31,initiator:'provider',reasons:['provider_unavailable'],clientFacingReason:'Unavailable.'};
+  const preview=await staff.preview(user,3,facts);expect(preview.seriesChange.count).toBe(1);
+  const requestId='33333333-3333-4333-8333-333333333333';
+  await staff.submit(user,3,{...facts,signatureConfirmed:true,cancellationRequestId:requestId,cancellationReviewToken:preview.seriesChange.reviewToken});
+  const[[plan]]=await db.execute('SELECT session_context_json FROM office_booking_plans WHERE id=32');
+  expect(plan.session_context_json).toEqual({agencyId:2,clientId:31});
+  const[[request]]=await db.execute('SELECT review_json FROM guardian_service_cancellations WHERE id=?',[requestId]);
+  expect(request.review_json.items).toHaveLength(1);expect(request.review_json.items[0]).toMatchObject({id:3,officeBookingPlanId:null});
+  expect((await appointment(3)).status).toBe('scheduled');
  });
 
 });
