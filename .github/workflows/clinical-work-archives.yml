@@ -136,7 +136,7 @@ jobs:
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
           MYSQL_ROOT_HOST: '%'
-        ports: ['33326:3306']
+        ports: ['33326:3306', '33319:3306']
         options: >-
           --health-cmd="mysqladmin ping -h127.0.0.1 -uroot"
           --health-interval=10s --health-timeout=5s --health-retries=12
@@ -196,6 +196,27 @@ jobs:
         run: |
           node node_modules/vitest/vitest.mjs run --config vitest.session-recovery-release.config.js --maxWorkers=2
           node node_modules/vitest/vitest.mjs run --config vitest.scheduling-time-integrity.config.js --maxWorkers=2
+      - name: Clinical scheduling, actual treatment time and bulk encounters on MySQL 8
+        env:
+          SKIP_CLINICAL_DB_CONNECT: '1'
+          NODE_OPTIONS: --experimental-sqlite
+          NARRIVA_MYSQL_TEST: '1'
+          NARRIVA_MYSQL_PORT: '33326'
+          AURICWELL_AGENDA_MYSQL_TEST: '1'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-scheduling-release.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/clinical-scheduling-release.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPendingTests, 0);
+          const sqlNames = ['clinicalSessionServiceChange.mysql.test.js', 'auricwellAgendaImport.mysql.test.js'];
+          const sql = sqlNames.map(name => { const suite = report.testResults.find(result => result.name.endsWith('/' + name)); assert.ok(suite); assert.ok(suite.assertionResults.length > 0); assert.ok(suite.assertionResults.every(result => result.status === 'passed')); return suite; });
+          console.log(JSON.stringify({ clinicalSchedulingPassed: report.numPassedTests, actualMysql8Passed: sql.reduce((count,suite) => count + suite.assertionResults.length, 0), sqlSuitesPassed: 2, skipped: 0 }));
+          NODE
+      - name: Clinical calendar, note workspace and attachment interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
       - name: Locate the existing CI browser
         run: |
           python3 - <<'PY'
@@ -220,11 +241,11 @@ jobs:
           const suite = name => { const result = report.testResults.find(result => result.name.endsWith('/' + name)); assert.ok(result); assert.ok(result.assertionResults.every(test => test.status === 'passed')); return result; };
           const skippedSql = ['accountSecurity.mysql.test.js', 'securityEvidence.mysql.test.js', 'familyPortalEmail.recipient.mysql.test.js', 'schoolPortalEmail.mysql.test.js'].map(suite);
           assert.equal(skippedSql.reduce((sum, result) => sum + result.assertionResults.length, 0), 39);
-          assert.equal(suite('familyCommunicationsRelease.mysql.test.js').assertionResults.length, 20);
+          assert.equal(suite('familyCommunicationsRelease.mysql.test.js').assertionResults.length, 26);
           assert.ok(suite('chat.secureSubjects.mysql.test.js').assertionResults.length > 0);
           assert.ok(suite('guardianAccess.sharedMessages.test.js').assertionResults.length >= 8);
           assert.ok(suite('familyPortalEmail.route.test.js').assertionResults.some(test => test.title.includes('actual signed-out browser POST') && test.status === 'passed'));
-          console.log(JSON.stringify({ familyCommunicationsPassed: report.numPassedTests, previouslySkippedMysql8Passed: 39, privateMigrationMysql8Passed: 20, signedOutBrowserPassed: true, widerMessageBoundariesPassed: true, skipped: 0 }));
+          console.log(JSON.stringify({ familyCommunicationsPassed: report.numPassedTests, previouslySkippedMysql8Passed: 39, privateMigrationMysql8Passed: 26, signedOutBrowserPassed: true, widerMessageBoundariesPassed: true, skipped: 0 }));
           NODE
       - name: Family communications and personal portal interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.family-communications.config.js --maxWorkers=2

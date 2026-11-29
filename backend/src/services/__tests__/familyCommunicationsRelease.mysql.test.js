@@ -144,7 +144,7 @@ describe.skipIf(!recoveryMysqlEnabled)('family communications migration and priv
     const result=await open(); await state.db.query('UPDATE user_agencies SET is_active=0 WHERE user_id=9');
     await expect(privateThreadAccess(9,result.threadId)).rejects.toMatchObject({status:403});
   });
-  it('requires age 13, self relationship and current messaging permission before any private write', async () => {
+  it('requires age 12, self relationship and current messaging permission before any private write', async () => {
     await apply();
     for(const patch of [{date_of_birth:'2016-01-01'},{date_of_birth:null},{relationship_type:'parent'},{permissions_json:{canMessage:false}}]) {
       const value=context(); Object.assign(value.selected,patch); state.context.mockResolvedValue(value);
@@ -160,5 +160,40 @@ describe.skipIf(!recoveryMysqlEnabled)('family communications migration and priv
     await apply(); await state.db.query('UPDATE client_service_enrollments SET provider_user_id=10');
     await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:409});
     expect(await count('dependent_private_conversations')).toBe(0); expect(await count('chat_threads')).toBe(1);
+  });
+  function birthdayYearsAgo(years) {
+    const today=new Date().toISOString().slice(0,10);
+    return String(Number(today.slice(0,4))-years)+today.slice(4);
+  }
+  it('allows a newly twelve-year-old through their own login, assigned provider and clinical scope', async () => {
+    const value=context();value.selected.date_of_birth=birthdayYearsAgo(12);state.context.mockResolvedValue(value);
+    const result=await open();expect(await members(result.threadId)).toEqual([4,9]);
+    expect(state.clinical).toHaveBeenCalledWith({userId:4,clientId:8,agencyId:2,scope:'clinical_messages'});
+  });
+  it('refuses an eleven-year-old without creating a private thread', async () => {
+    const value=context();value.selected.date_of_birth=birthdayYearsAgo(11);state.context.mockResolvedValue(value);
+    await apply();await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:403});
+    expect(await count('dependent_private_conversations')).toBe(0);
+  });
+  it('does not use age twelve to authorize a parent relationship', async () => {
+    const value=context();Object.assign(value.selected,{date_of_birth:birthdayYearsAgo(12),relationship_type:'parent'});state.context.mockResolvedValue(value);
+    await apply();await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:403});
+    expect(await count('dependent_private_conversations')).toBe(0);
+  });
+  it('honors denied messaging permission for a twelve-year-old personal account', async () => {
+    const value=context();Object.assign(value.selected,{date_of_birth:birthdayYearsAgo(12),permissions_json:{canMessage:false}});state.context.mockResolvedValue(value);
+    await apply();await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:403});
+    expect(await count('dependent_private_conversations')).toBe(0);
+  });
+  it('requires current clinical scope for a twelve-year-old personal account', async () => {
+    const value=context();value.selected.date_of_birth=birthdayYearsAgo(12);state.context.mockResolvedValue(value);
+    state.clinical.mockRejectedValue(Object.assign(new Error('Clinical scope revoked'),{status:403}));
+    await apply();await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:403});
+    expect(await count('dependent_private_conversations')).toBe(0);
+  });
+  it('requires a provider assignment for a twelve-year-old personal account', async () => {
+    const value=context();value.selected.date_of_birth=birthdayYearsAgo(12);value.selected.service.provider_user_id=null;state.context.mockResolvedValue(value);
+    await apply();await expect(openPrivateConversation(4,{agencyId:2,serviceId:5})).rejects.toMatchObject({status:409});
+    expect(await count('dependent_private_conversations')).toBe(0);
   });
 });
