@@ -17,12 +17,13 @@ export function noShowDeclarationNarrative(appointment, timing, details = {}) {
   const documentation = [
     reason ? `Reason documented: ${reason}.` : details.reasonKnown === false ? 'The reason for the missed appointment was unknown.' : '',
     outreach?.length ? `Outreach documented: ${outreach.join(', ')}.` : '',
-    message ? `Message included in the client notice: ${message}` : '',
+    message && details.notificationMode !== 'none' ? `Message included in the client notice: ${message}` : '',
     comments ? `Internal comments: ${comments}` : ''
   ].filter(Boolean);
+  const suppress = details.notificationMode === 'none';
   const outcome = timing.canUndo === false
-    ? `The correction window closed at ${deadline}. The reviewed missed-session policy takes effect now and the client notice is queued.`
-    : `This declaration may be undone until ${deadline} if the client arrives. Any reviewed consequence and the client notice follow that deadline.`;
+    ? `The correction window closed at ${deadline}. The reviewed missed-session policy takes effect now. ${suppress ? 'The signer chose to withhold email and text.' : 'The client notice is queued.'}`
+    : `This declaration may be undone until ${deadline} if the client arrives. ${suppress ? 'Any reviewed consequence follows that deadline. The signer chose to withhold email and text.' : 'Any reviewed consequence and the client notice follow that deadline.'}`;
   return [
     `The ${appointment.businessType === 'tutoring' ? 'tutor' : 'provider'} recorded appointment #${appointment.id} (${title}) as a no-show.`,
     outcome, ...documentation, 'No service is asserted by this declaration.'

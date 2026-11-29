@@ -244,7 +244,8 @@ export const notifyAppointmentCancellation = async (appointmentId, facts, actorU
   if (!['canceled', 'rescheduled', 'no_show'].includes(facts.eventType)) return null;
   if(facts.eventType==='no_show'&&facts.noShowReviewActive===true&&facts.noShowReviewFinalized!==true){
     const review=await(await import('./appointmentNoShowReview.service.js')).getAppointmentNoShowReview(appointmentId);
-    return {pending:review?.state==='pending'?1:0,sent:0,deliveries:[],queuedUntil:review?.notifyAt||null,noShowReview:review};
+    const pending = review?.state === 'pending' && facts.notificationMode !== 'none';
+    return { pending: pending ? 1 : 0, sent: 0, deliveries: [], queuedUntil: pending ? review.notifyAt : null, noShowReview: review };
   }
   if (facts.eventType === 'no_show' && facts.reviewedAttendanceOutcome !== true) return null;
   const notices = (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices;

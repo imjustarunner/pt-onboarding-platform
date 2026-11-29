@@ -1,6 +1,6 @@
 <template>
   <section class="live-assessments" aria-label="Live assessments for this appointment">
-    <header><img src="/auricwell/mark.svg" alt="AuricWell" /><div><h2>Live assessments</h2><p>{{ clientName || 'Client' }} · Appointment #{{ appointmentId }}</p></div></header>
+    <header><img src="/auricwell/mark.svg" alt="" /><div><strong class="assessment-brand">AuricWell</strong><h2>Live assessments</h2><p>{{ clientName || 'Client' }} · Appointment #{{ appointmentId }}</p></div></header>
     <p>Ask the questions during the session or let the respondent complete the form on screen. Completed assessments are saved in the client’s Assessments &amp; Evaluations and linked to this appointment.</p>
     <p v-if="loading" role="status">Loading assessments and session results…</p>
     <p v-if="error" role="alert" class="error">{{ error }} <button type="button" @click="load">Retry</button></p>
@@ -17,7 +17,7 @@
     <EnrollmentAssessmentHistory v-if="ready && agencyId" :client-id="clientId" :agency-id="agencyId" />
     <dialog ref="dialog" class="live-assessment-dialog" aria-labelledby="live-assessment-title" @cancel.prevent="close">
       <div v-if="selected || viewed" class="live-dialog-content">
-        <header class="live-dialog-header"><div><p>AuricWell · {{ clientName || 'Client' }} · Appointment #{{ appointmentId }}</p><h2 id="live-assessment-title">{{ viewed ? 'Assessment results' : selected.title }}</h2></div><button type="button" :disabled="saving" @click="close">{{ viewed ? 'Back to appointment' : 'Close' }}</button></header>
+        <header class="live-dialog-header"><img src="/auricwell/mark.svg" alt="" /><div><strong class="assessment-brand">AuricWell</strong><p>{{ clientName || 'Client' }} · Appointment #{{ appointmentId }}</p><h2 id="live-assessment-title">{{ viewed ? 'Assessment results' : selected.title }}</h2></div><button type="button" :disabled="saving" @click="close">{{ viewed ? 'Back to appointment' : 'Close' }}</button></header>
         <OutcomeMeasureResult v-if="viewed" :response="viewed" />
         <form v-else @submit.prevent="complete">
           <fieldset class="respondent-controls" :disabled="saving"><legend>Who is answering?</legend>
@@ -79,8 +79,16 @@ onMounted(()=>window.addEventListener('beforeunload',beforeUnload));
 onBeforeUnmount(()=>{sequence++;dialog.value?.close?.();window.removeEventListener('beforeunload',beforeUnload);});
 </script>
 <style scoped>
-.live-assessments { padding:24px; color:#253e32; line-height:1.6; } header { display:flex; align-items:center; gap:14px; } header img { width:42px; height:42px; } h2 { margin:0; } header p { margin:4px 0; } p,label { font-size:13px; } label { display:grid; gap:7px; margin:16px 0; } input:not([type=checkbox]),select { padding:11px; border:1px solid #b9cdbf; border-radius:7px; background:white; font:inherit; width:100%; box-sizing:border-box; }
-button { padding:12px 16px; border:1px solid #b8cbbb; border-radius:9px; background:#fff; color:#254c39; font:inherit; cursor:pointer; } button:disabled { opacity:.55; cursor:default; }.assessment-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:12px; }.assessment-choices button,.saved-result { display:grid; gap:8px; text-align:left; }.assessment-choices button span,.assessment-choices small,.saved-result span { font-size:12px; }.assessment-choices b { font-size:12px; }.saved-result { margin:12px 0; width:100%; background:#f0f6ef; }
-.live-assessment-dialog { position:fixed; inset:0; margin:0; padding:0; width:100vw; height:100dvh; max-width:none; max-height:none; box-sizing:border-box; border:0; background:#fbfcfa; color:#263f33; }.live-assessment-dialog::backdrop { background:#182d24aa; }.live-dialog-content { max-width:1060px; margin:0 auto; padding:clamp(16px,4vw,40px); }.live-dialog-header { display:flex; align-items:flex-start; justify-content:space-between; border-bottom:1px solid #d2e0d6; padding-bottom:18px; gap:16px; }.live-dialog-header p { font-size:12px; }.live-dialog-header h2 { font-size:22px; }.respondent-controls { margin:24px 0; padding:16px; border:1px solid #b7cbbd; border-radius:10px; }.respondent-controls legend { font-weight:700; }.live-completion { border-top:1px solid #c6d8ca; margin-top:24px; padding-top:20px; }.confirm { display:flex; align-items:flex-start; gap:10px; }.confirm input { margin-top:4px; }.complete-button { background:#28583d; color:white; }.error { color:#922e28; padding:12px; background:#fff1ec; border-radius:8px; }
-.live-views { display:flex; flex-wrap:wrap; gap:8px; margin:20px 0; }.live-views [aria-pressed=true] { background:#28583d; color:white; }.live-assessments { min-width:0; }
+.live-assessments { padding:24px; color:#20334d; line-height:1.6; } header { display:flex; align-items:center; gap:14px; } header img { width:42px; height:42px; } h2 { margin:0; } header p { margin:4px 0; } p,label { font-size:13px; } label { display:grid; gap:7px; margin:16px 0; } input:not([type=checkbox]),select { padding:11px; border:1px solid #b8cbe1; border-radius:7px; background:white; font:inherit; width:100%; box-sizing:border-box; }
+button { padding:12px 16px; border:1px solid #b8cbe1; border-radius:9px; background:#fff; color:#173b79; font:inherit; cursor:pointer; } button:disabled { opacity:.55; cursor:default; }.assessment-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:12px; }.assessment-choices button,.saved-result { display:grid; gap:8px; text-align:left; }.assessment-choices button span,.assessment-choices small,.saved-result span { font-size:12px; }.assessment-choices b { font-size:12px; }.saved-result { margin:12px 0; width:100%; background:#f1f5fb; }
+.live-assessment-dialog { position:fixed; inset:0; margin:0; padding:0; width:100%; height:100dvh; max-width:100%; max-height:none; box-sizing:border-box; border:0; background:#fafbfe; color:#20334d; }.live-assessment-dialog::backdrop { background:#15253aaa; }.live-dialog-content { width:100%; box-sizing:border-box; max-width:1060px; margin:0 auto; padding:clamp(16px,4vw,40px); }.live-dialog-header { display:flex; align-items:flex-start; justify-content:space-between; border-bottom:1px solid #d2e0d6; padding-bottom:18px; gap:16px; }.live-dialog-header p { font-size:12px; }.live-dialog-header h2 { font-size:22px; }.respondent-controls { min-inline-size:0; margin:24px 0; padding:16px; border:1px solid #b8cbe1; border-radius:10px; }.respondent-controls legend { font-weight:700; }.live-completion { border-top:1px solid #c6d8ca; margin-top:24px; padding-top:20px; }.confirm { display:flex; align-items:flex-start; gap:10px; }.confirm input { margin-top:4px; }.complete-button { background:#173b79; color:white; }.error { color:#922e28; padding:12px; background:#fff1ec; border-radius:8px; }
+.live-views { display:flex; flex-wrap:wrap; gap:8px; margin:20px 0; }.live-views [aria-pressed=true] { background:#173b79; color:white; }.live-assessments { min-width:0; }
+.assessment-brand { color:#173b79; }
+.live-dialog-header > div { flex:1; min-width:0; }
+.live-assessments, .live-dialog-content { overflow-wrap:anywhere; }
+.live-assessments button, .respondent-controls select { min-width:0; max-width:100%; white-space:normal; }
+@media (max-width:600px) {
+  .live-assessments { padding:12px; }
+  .live-dialog-header { flex-wrap:wrap; }
+}
 </style>

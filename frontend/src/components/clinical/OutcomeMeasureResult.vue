@@ -20,5 +20,5 @@ const method=computed(()=>({self:'Completed on screen',clinician_assisted:'Provi
 const answered=computed(()=>props.response.questionnaire.items.filter(item=>outcomeItemVisible(item,props.response.answers)));
 </script>
 <style scoped>
-.assessment-result { color:#263f33; line-height:1.6; }.score strong { font-size:32px; } .result-flag { padding:14px; border:1px solid #d8bd76; border-radius:8px; background:#fff8e2; }.result-flag.urgent { color:#852f25; background:#fff0ec; border-color:#d39c90; } dl>div { display:flex; justify-content:space-between; gap:15px; padding:10px 0; border-bottom:1px solid #dce5df; } dd { font-weight:700; } li p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.assessment-result { color:#20334d; overflow-wrap:anywhere; line-height:1.6; }.score strong { font-size:32px; color:#173b79; } .result-flag { padding:14px; border:1px solid #d8bd76; border-radius:8px; background:#fff8e2; }.result-flag.urgent { color:#852f25; background:#fff0ec; border-color:#d39c90; } dl>div { display:flex; justify-content:space-between; gap:15px; padding:10px 0; border-bottom:1px solid #dce5df; } dd { margin:0; font-weight:700; } li p { white-space:pre-wrap; overflow-wrap:anywhere; }
 </style>

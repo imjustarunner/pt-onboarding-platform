@@ -36,7 +36,7 @@ test('self accounts, revoked links, malformed permissions, and no-view links can
 });
 test('a linked guardian still needs an explicit payer assignment in the same agency',async()=>{
  const calls=[];const db={execute:async(sql,args)=>{calls.push(args);return sql.includes('client_guardians')?[[{access_enabled:1,relationship_type:'guardian'}]]:[[]];}};
- await assert.rejects(requireResponsiblePayer(2,10,1,db),e=>e.status===403);assert.deepEqual(calls,[[10],[1,2,10,1,1],[2,10,1]]);
+ await assert.rejects(requireResponsiblePayer(2,10,1,db),e=>e.status===403);assert.deepEqual(calls,[[10],[1,1,1,2,10,1,1],[2,10,1]]);
 });
 test('client-specific insurance never defaults to every sibling and Medicaid IDs stay per child',()=>{
  const shared={primary:{insurerName:'Carrier',memberId:'parent-id',subscriberName:'Parent'}};
@@ -90,6 +90,7 @@ test('assigning another guardian’s card rolls back without creating consent',a
   if(sql.includes('client_guardians'))return [[{access_enabled:1,relationship_type:'guardian'}]];
   if(sql.includes('client_billing_payers'))return [[{guardian_user_id:2}]];
   if(sql.includes('SELECT id FROM clients'))return [[{id:10}]];
+  if (sql.includes('billing_insurance_payload') || sql.includes('SELECT primary_insurer_name')) return [[]];
   if(sql.includes('guardian_payment_cards'))return [[]];
   throw new Error('Unexpected write');
  }};mock.method(pool,'getConnection',async()=>db);
@@ -122,4 +123,10 @@ test('intake cannot create plaintext insurance rows when encryption is absent',a
 test('malformed claim fields are rejected without silently truncating identity or billing values',()=>{
  assert.throws(()=>normalizePolicy({memberId:'X'.repeat(256)}));assert.throws(()=>normalizePolicy({subscriberDob:'2026-02-30'}));
  for(const line of [{...lines[0],diagnosis_pointers:'99'},{...lines[0],charge_cents:NaN},{...lines[0],modifiers_json:'invalid'},{...lines[0],service_date:'2026-02-30'}])assert.throws(()=>buildClaimMdJsonClaim(claim,[line],{insurance,practice}),e=>e.status===409);
+});
+
+test('personal billing follows responsibility even for an adult with a personal login', () => {
+ const link = {relationship_type:'self', access_enabled:1, guardian_user_id:4, client_id:1, personal_client_id:1, date_of_birth:'1990-01-01'};
+ assert.equal(linkAllowsBilling({...link, responsible_user_id:5}), false);
+ assert.equal(linkAllowsBilling({...link, responsible_user_id:4}), true);
 });

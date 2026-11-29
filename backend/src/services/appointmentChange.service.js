@@ -599,6 +599,7 @@ function noShowDocumentation(facts) {
   return {
     reasonKnown: facts.reasonKnown,
     reason: reasons.join(', '),
+    notificationMode: facts.notificationMode,
     outreach: (facts.outreach || []).filter(key => key !== 'not_required').map(key => OUTREACH_PHRASES[key]).filter(Boolean),
     clientFacingReason: facts.clientFacingReason,
     additionalComments: facts.additionalComments
@@ -779,7 +780,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
 
   const noShowTiming = eventType === 'no_show' ? noShowReviewTiming(bundle, new Date(), evaluation.policy || {}) : null;
   let clientNotice = null;
-  if (noShowTiming) {
+  if (noShowTiming && facts.notificationMode !== 'none') {
     const noticeFacts = { ...facts, followUpAction: 'none' };
     const notice = buildCancellationNotification({ ...bundle, cancellationFeeCents: 0 }, noticeFacts);
     clientNotice = ['learning', 'tutoring'].includes(bundle.businessType)
@@ -1012,7 +1013,7 @@ export async function completeAppointmentChange(appointmentId, facts = {}, actor
   // decisions keep their original facts on retry and are never retroactively released.
   const newNoShow = facts.eventType === 'no_show' && ['draft','scheduled','confirmed','client_confirmed','checked_in'].includes(original?.status);
   facts = { ...facts, reviewedAttendanceOutcome: newNoShow, noShowReviewActive:newNoShow };
-  if (newNoShow) facts = { ...facts, notificationMode:'send', followUpAction: 'none', followUpMessage: '', offeredSlots: [] };
+  if (newNoShow) facts = { ...facts, followUpAction: 'none', followUpMessage: '', offeredSlots: [] };
   if (original && !futureAppointment(original,parseUtcDate(actor.cancellationAt)||new Date()) && facts.eventType !== 'no_show') facts = { ...facts, officeReservationDisposition:null,notificationMode: 'none', suppressionReason: 'Retrospective record correction.', followUpAction: 'none', offeredSlots: [], followUpMessage: '', clientFacingReason: facts.clientFacingReason || 'Schedule record corrected.' };
   if(original?.businessType==='tutoring'&&facts.eventType==='no_show'){facts={...facts,outreach:facts.outreach?.length?facts.outreach:['not_required'],reasonKnown:typeof facts.reasonKnown==='boolean'?facts.reasonKnown:false};}
   validateAppointmentChangeFacts(facts, actor);
@@ -1028,7 +1029,7 @@ export async function completeAppointmentChange(appointmentId, facts = {}, actor
       if (facts.eventType === 'no_show') {
         const timing=noShowReviewTiming(preview.appointment,new Date(),preview.evaluation||{});
         if(!timing.started)throw Object.assign(new Error('This appointment has not started.'),{status:400});
-        if(!timing.canUndo&&facts.expiredNoShowConfirmed!==true)throw Object.assign(new Error('The undo window has already passed, so this takes effect now. Confirm the reviewed outcome and immediate family notice before signing.'),{status:409,code:'EXPIRED_NO_SHOW_CONFIRMATION_REQUIRED'});
+        if(!timing.canUndo&&facts.expiredNoShowConfirmed!==true)throw Object.assign(new Error('The undo window has already passed, so this takes effect now. Confirm the reviewed outcome and notification choice before signing.'),{status:409,code:'EXPIRED_NO_SHOW_CONFIRMATION_REQUIRED'});
         if(timing.earlyConfirmationRequired&&facts.earlyNoShowConfirmed!==true)throw Object.assign(new Error(`It is suggested that you allow at least ${timing.suggestedWaitMinutes} minutes for the client to arrive. Are you sure you want to record a no-show?`),{status:409,code:'EARLY_NO_SHOW_CONFIRMATION_REQUIRED'});
         cancellationClientDetails(facts, { requireReason: false });
       }
@@ -1052,7 +1053,7 @@ export async function completeAppointmentChange(appointmentId, facts = {}, actor
 // Invoked by the due worker under the same appointment-change lock. The signed
 // declaration and its author/time remain intact; settlement is a separate event.
 export async function finalizeAppointmentNoShow(appointment,snapshot,review) {
-  const facts={...snapshot.facts,noShowReviewActive:false,noShowReviewFinalized:true,noShowDeclaredByUserId:review.declared_by_user_id,reviewedAttendanceOutcome:true,notificationMode:'send',copyProvider:true,reasonCategory:'attendance_no_show'};
+  const facts={...snapshot.facts,noShowReviewActive:false,noShowReviewFinalized:true,noShowDeclaredByUserId:review.declared_by_user_id,reviewedAttendanceOutcome:true,notificationMode:snapshot.facts.notificationMode ?? 'send',copyProvider:snapshot.facts.notificationMode !== 'none',reasonCategory:'attendance_no_show'};
   const {suppressAppointmentAttendanceCopays,completeAppointmentAttendanceDocumentation}=await import('./familyLedger/copayAttendance.js');
   const {blockAppointmentChangeClaims}=await import('./appointmentChangeNote.service.js');
   await suppressAppointmentAttendanceCopays(appointment,null);

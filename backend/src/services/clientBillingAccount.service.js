@@ -2,7 +2,7 @@ import ClientContactAffiliation from '../models/ClientContactAffiliation.model.j
 import {isProBonoServiceCode} from '../utils/clinicalFundingPolicy.js';
 import TenantService from '../models/TenantService.model.js';
 import pool from '../config/database.js';
-import { billingError, positiveId, requireBillingLink } from './familyBillingPolicy.service.js';
+import { billingError, positiveId, requireBillingLink, requireBillingPartyLink, linkAllowsBilling, isPersonalBillingLink } from './familyBillingPolicy.service.js';
 import { requireClient, transaction } from './familyLedger/policy.js';
 import { serviceCode, serviceTotal } from './familyLedger/serviceRates.js';
 import { encryptFamilyBilling, decryptFamilyBilling } from './familyBillingEncryption.service.js';
@@ -18,15 +18,20 @@ export function normalizeResponsibleParty(input) {
   return { kind: input.kind, userId: input.kind === 'account' ? positiveId(input.userId) : null, contact };
 }
 
-export async function clientBillingAccount(agencyId, clientId, db = pool) {
+async function billingPartyDetails(agencyId, clientId, db = pool) {
   await requireClient(agencyId, clientId, db);
   const [[party]] = await db.execute('SELECT * FROM client_billing_responsibility_profiles WHERE agency_id=? AND client_id=?', [agencyId, clientId]);
   const [accounts] = await db.execute(`SELECT u.id,u.first_name,u.last_name,u.email,COALESCE(u.phone_number,u.personal_phone,u.work_phone) AS phone,cg.relationship_type,cg.relationship_title,cg.access_enabled FROM client_guardians cg JOIN users u ON u.id=cg.guardian_user_id WHERE cg.client_id=? AND u.role IN ('client','client_guardian') ORDER BY cg.relationship_type='self' DESC,cg.created_at,u.id`, [clientId]);
+  return { responsibleParty: party ? { kind: party.party_kind, userId: party.responsible_user_id, contact: decryptFamilyBilling(party.contact_encrypted, context(agencyId, clientId)), revision: party.revision } : null,
+    needsResponsibleParty: !party, accounts: accounts.map(row => ({ id: row.id, name: [row.first_name, row.last_name].filter(Boolean).join(' '), email: row.email, phone: row.phone, relationship: row.relationship_type === 'self' ? 'Client (self)' : row.relationship_title || 'Guardian', accessEnabled: !!row.access_enabled })) };
+}
+
+export async function clientBillingAccount(agencyId, clientId, db = pool) {
+  const partyDetails = await billingPartyDetails(agencyId, clientId, db);
   const [rates] = await db.execute('SELECT service_code AS serviceCode,amount_cents AS amountCents,price_basis AS priceBasis,revision FROM client_patient_service_rates WHERE agency_id=? AND client_id=? ORDER BY service_code', [agencyId, clientId]);
   const [services] = await db.execute('SELECT service_code AS code, description FROM agency_medical_service_codes WHERE agency_id=? AND is_active=1 ORDER BY service_code', [agencyId]);
   const proBonoServices = await TenantService.listProBonoRates(agencyId, db);
-  return { services: [...services.filter(service => !isProBonoServiceCode(service.code)), ...proBonoServices], responsibleParty: party ? { kind: party.party_kind, userId: party.responsible_user_id, contact: decryptFamilyBilling(party.contact_encrypted, context(agencyId, clientId)), revision: party.revision } : null,
-    needsResponsibleParty: !party, accounts: accounts.map(row => ({ id: row.id, name: [row.first_name, row.last_name].filter(Boolean).join(' '), email: row.email, phone: row.phone, relationship: row.relationship_type === 'self' ? 'Client (self)' : row.relationship_title || 'Guardian', accessEnabled: !!row.access_enabled })), rates };
+  return { services: [...services.filter(service => !isProBonoServiceCode(service.code)), ...proBonoServices], ...partyDetails, rates };
 }
 
 export async function proposeResponsibleBillingContact({ agencyId, clientId, affiliationId, actorUserId }) {
@@ -53,12 +58,24 @@ export async function pendingResponsibleBillingContact(agencyId, clientId, db = 
   return decryptFamilyBilling(event.evidence_encrypted, context(agencyId, clientId));
 }
 
-export async function saveResponsibleParty({ agencyId, clientId, party, revision = 0, actorUserId }) {
+export async function saveResponsibleParty({ agencyId, clientId, party, revision = 0, actorUserId }, portalRequest = false) {
   const normalized = normalizeResponsibleParty(party);
   return transaction(async db => {
     await requireClient(agencyId, clientId, db);
     await db.execute('SELECT id FROM clients WHERE id=? AND agency_id=? FOR UPDATE', [clientId, agencyId]);
     const [[previous]] = await db.execute('SELECT revision FROM client_billing_responsibility_profiles WHERE agency_id=? AND client_id=? FOR UPDATE', [agencyId, clientId]);
+    if (portalRequest) {
+      const link = await requireBillingPartyLink(actorUserId, clientId, agencyId, db);
+      if (isPersonalBillingLink(link)) {
+        const [assigned] = await activeBillingPayers(agencyId, clientId, db);
+        if (previous || assigned.length) throw billingError(409, 'A billing party is already assigned. Contact the practice to change it.');
+      }
+      if (normalized.userId && normalized.userId !== Number(actorUserId)) {
+        if (!isPersonalBillingLink(link)) throw billingError(403, 'Select your own account or enter the responsible party’s contact details.');
+        const guardian = await requireBillingLink(normalized.userId, clientId, agencyId, db);
+        if (guardian.relationship_type === 'self') throw billingError(403, 'Choose a linked guardian.');
+      }
+    }
     if (Number(previous?.revision || 0) !== Number(revision)) throw billingError(409, 'The responsible billing party changed. Refresh before saving.');
     if (normalized.userId) {
       const [[account]] = await db.execute(`SELECT u.first_name,u.last_name,u.email,COALESCE(u.phone_number,u.personal_phone,u.work_phone) AS phone,CASE WHEN cg.relationship_type='self' THEN c.address_street ELSE u.home_street_address END AS address,CASE WHEN cg.relationship_type='self' THEN c.address_city ELSE u.home_city END AS city,CASE WHEN cg.relationship_type='self' THEN c.address_state ELSE u.home_state END AS state,CASE WHEN cg.relationship_type='self' THEN c.address_zip ELSE u.home_postal_code END AS postalCode FROM client_guardians cg JOIN users u ON u.id=cg.guardian_user_id JOIN clients c ON c.id=cg.client_id WHERE cg.client_id=? AND cg.guardian_user_id=? AND u.role IN ('client','client_guardian')`, [clientId, normalized.userId]);
@@ -99,8 +116,38 @@ export async function saveClientServiceRate({ agencyId, clientId, code, amountCe
   });
 }
 
+function activeBillingPayers(agencyId, clientId, db) {
+  return db.execute(`SELECT p.guardian_user_id AS userId,u.first_name,u.last_name FROM client_billing_payers p
+    JOIN users u ON u.id=p.guardian_user_id WHERE p.agency_id=? AND p.client_id=? AND p.status='active'
+    ORDER BY p.guardian_user_id`, [agencyId, clientId]);
+}
+
+export async function portalResponsibleParty({ userId, agencyId, clientId }, db = pool) {
+  const link = await requireBillingPartyLink(userId, clientId, agencyId, db);
+  const data = await billingPartyDetails(agencyId, clientId, db);
+  const personal = isPersonalBillingLink(link);
+  let party = data.responsibleParty;
+  if (personal && !party) {
+    const [assigned] = await activeBillingPayers(agencyId, clientId, db);
+    if (assigned.length) party = { contact: { fullName: assigned.map(p => [p.first_name,p.last_name].filter(Boolean).join(' ')).join(', ') } };
+  }
+  if (personal && party) party = { contact: { fullName: party.contact?.fullName }, revision: party.revision };
+  const accounts = data.accounts.filter(account => Number(account.id) === Number(userId));
+  if (personal && !party) {
+    for (const account of data.accounts) {
+      if (!account.accessEnabled || Number(account.id) === Number(userId)) continue;
+      try {
+        const guardian = await requireBillingLink(account.id, clientId, agencyId, db);
+        if (guardian.relationship_type !== 'self') accounts.push({ id: account.id, name: account.name, relationship: account.relationship, accessEnabled: true });
+      } catch (error) {
+        if (error.status !== 403) throw error;
+      }
+    }
+  }
+  return { responsibleParty: party, needsResponsibleParty: !party, canEditParty: !personal || !party,
+    canManageBilling: linkAllowsBilling(link), accounts };
+}
+
 export async function guardianResponsibleParty({ userId, agencyId, clientId, party, revision }) {
-  await requireBillingLink(userId, clientId, agencyId);
-  if (party?.kind === 'account' && Number(party.userId) !== Number(userId)) throw billingError(403, 'Select your own account or provide the other responsible party’s contact information.');
-  return saveResponsibleParty({ agencyId, clientId, party, revision, actorUserId: userId });
+  return saveResponsibleParty({ agencyId, clientId, party, revision, actorUserId: userId }, true);
 }

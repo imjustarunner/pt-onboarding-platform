@@ -244,7 +244,7 @@ export function useAppointmentChange({identity,recoverOperations=true}={}) {
       followUpMessage: facts.followUpMessage || null,
       earlyNoShowConfirmed:facts.earlyNoShowConfirmed===true,
       expiredNoShowConfirmed:facts.expiredNoShowConfirmed===true,
-      notificationMode: retrospective.value ? 'none' : facts.eventType==='no_show'?'send':facts.notificationMode,
+      notificationMode: retrospective.value ? 'none' : facts.notificationMode,
       suppressionReason: retrospective.value ? 'Retrospective record correction.' : facts.notificationMode === 'none' ? facts.suppressionReason : null,
       offeredSlots: facts.eventType === 'canceled' && facts.followUpAction === 'private_slots' ? facts.offeredSlots : [],
       offerDays: facts.offerDays, pendingOfficeRequests: facts.pendingOfficeRequests,

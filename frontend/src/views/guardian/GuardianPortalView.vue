@@ -30,7 +30,6 @@
     <div v-else :key="`${currentAgencyId}:${selectedChildId}:${selectedServiceId}`" class="layout guardian-layout">
       <GuardianPendingEnrollment :learning-only="learningOnlyPortalContext" v-if="!isSuperadminPreview" :key="`pending:${selectedChildAgencyId}:${selectedChildId}`" :agency-id="selectedChildAgencyId || currentAgencyId" :client-id="selectedChildId" @state="pendingEnrollmentState = $event" />
       <p v-if="onboardingRequired && activePanel !== 'onboarding'" class="onboarding-prompt" role="status"><span class="onboarding-dot" aria-hidden="true"></span><span>{{ ft("Please complete onboarding for") }} <strong>{{ profileLabel(selectedChild) }}</strong> {{ ft("so your new portal is accurate.") }}</span><button type="button" @click="navigatePortal('onboarding')">{{ ft("Continue onboarding") }}</button></p>
-      <p v-if="onboardingBillingNotice" class="onboarding-billing-notice" role="status">{{ ft("Please complete the available onboarding steps before opening billing. Payment setup is included below.") }}</p>
       <PortalMigrationChecklist :profiles="readableFamilyProfiles" v-if="!isSuperadminPreview && selectedChildId && selectedChildRecordAccess" v-show="activePanel === 'onboarding'" :key="`${selectedChildAgencyId}:${selectedChildId}`" :agency-id="selectedChildAgencyId" :client-id="selectedChildId" :client-type="selectedChildClientType" :active="activePanel === 'onboarding'" @state="onMigrationState" @navigate="navigatePortal" @finished="navigatePortal('overview')" />
       <PortalPaymentTasks v-if="!isSuperadminPreview && selectedChildId && selectedChildRecordAccess && activePanel === 'updates'"
         :agency-id="selectedChildAgencyId" :client-id="selectedChildId" hide-empty />
@@ -877,7 +876,7 @@ const learningOnlyPortalContext = computed(() => ['family','family_billing','fam
 const guardianWorkspaceMode = ref('clinical');
 const schoolWorkspaceActive = computed(() => activePanel.value === 'schoolcarebridge' && hasSchoolAffiliations.value && selectedChildRecordAccess.value);
 function openAuricWellPanel(panel) { navigatePortal(panel); }
-watch(selectedChildId, () => { pendingEnrollmentState.value = { loaded: false, pending: false }; selectedSchoolId.value = null; migrationState.value = null; onboardingBillingNotice.value = false; });
+watch(selectedChildId, () => { pendingEnrollmentState.value = { loaded: false, pending: false }; selectedSchoolId.value = null; migrationState.value = null; });
 
 const selectedChildClientType = computed(() => {
   const explicit = String(selectedChild.value?.client_type || '').toLowerCase();
@@ -1004,11 +1003,10 @@ function chooseAgency(id) {
   if(profile)return chooseFamilyProfile(profile.client_id,null,Number(id));
 }
 function chooseService(id){return chooseFamilyProfile(selectedChildId.value,null,currentAgencyId.value,Number(id));}
-const migrationState = ref(null), onboardingBillingNotice = ref(false);
+const migrationState = ref(null);
 const onboardingRequired = computed(() => migrationState.value?.enrolled && migrationState.value.items?.some(item => !item.complete && !item.waiting));
 function onMigrationState(data) {
   migrationState.value = data;
-  if (onboardingRequired.value && activePanel.value === 'billing') navigatePortal('onboarding');
 }
 async function scrollPortalTop() { await nextTick(); const main = document.getElementById('family-portal-content'); main?.scrollIntoView?.({block:'start',behavior:'instant'}); main?.focus?.({preventScroll:true}); }
 
@@ -1103,8 +1101,6 @@ function navigatePortal(key) {
   if (key === 'records') { activePanel.value = key; router.replace({query:{...route.query,clientId:selectedChildId.value,panel:key}}); scrollPortalTop(); return; }
   if (!['onboarding','updates','overview'].includes(key) && !portalNavigation.value.some(item => item.key === key)) return;
   if (key === 'waivers') { router.push(guardianWaiversLink.value); return; }
-  onboardingBillingNotice.value = !limitedServicePortal.value && key === 'billing' && onboardingRequired.value;
-  if (onboardingBillingNotice.value) key = 'onboarding';
   if (key === 'overview' && standardsLearningVisible.value && !limitedServicePortal.value) key = 'tutoring';
   activePanel.value = key; selectedInlineEvent.value = null;
   const query={...route.query,panel:key};
@@ -1112,7 +1108,7 @@ function navigatePortal(key) {
   router.replace({query}); scrollPortalTop();
 }
 watch(()=>[route.query.panel,route.query.clientId,route.query.serviceId],([panel,clientId,serviceId])=>{if(panel==='family_messages'&&(clientId||serviceId)){const query={...route.query};delete query.clientId;delete query.serviceId;void router.replace({query});}},{immediate:true});
-watch(() => route.query.panel, key => { if ((!limitedServicePortal.value||LIMITED_SERVICE_PANELS.includes(key))&&(['onboarding','updates','family','help','overview'].includes(key) || portalNavigation.value.some(item => item.key === key))) { if(key==='billing' && onboardingRequired.value)navigatePortal('billing');else activePanel.value=key; } });
+watch(() => route.query.panel, key => { if ((!limitedServicePortal.value||LIMITED_SERVICE_PANELS.includes(key))&&(['onboarding','updates','family','help','overview'].includes(key) || portalNavigation.value.some(item => item.key === key))) { activePanel.value=key; } });
 watch(() => [currentAgencyId.value,selectedChildId.value,isSuperadminPreview.value], async () => {
   const request=++portalGrantRequest;portalGrants.value=[];
   if(!currentAgencyId.value||isSuperadminPreview.value)return;

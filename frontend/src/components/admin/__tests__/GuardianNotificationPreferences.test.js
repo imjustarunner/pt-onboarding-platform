@@ -36,3 +36,21 @@ it('shows a saved attestation as pending and updates when the same guardian enro
   expect(w.findAll('tbody tr')[3].text()).toContain('Awaiting consent');
   w.unmount();
 });
+
+it('preserves active reminder SMS when a guardian changes a category after START', async () => {
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/preferences')
+    ? { email_enabled: true, sms_enabled: false }
+    : url.includes('reminder-text-consent')
+      ? { recipients: [{ id: 20, textChoices: { reminders: { state: 'on' }, care: { state: 'on' } } }] }
+      : { channels: { sms: true }, optionalRemindersEnabled: true } }));
+  const w = mount(Preferences, { props: { guardianId: 20, clients: [{ client_id: 4 }], canEdit: true } });
+  await flushPromises();
+  expect(w.findAll('tbody tr')[0].findAll('td').at(-1).text()).toBe('On');
+  await w.findAll('tbody input')[0].setValue(false);
+  await w.get('button').trigger('click');
+  await flushPromises();
+  expect(api.put).toHaveBeenCalledWith('/users/20/guardian-session-preferences/4',
+    expect.objectContaining({ optionalRemindersEnabled: false, channels: expect.objectContaining({ sms: true }) }),
+    { skipGlobalLoading: true });
+  w.unmount();
+});

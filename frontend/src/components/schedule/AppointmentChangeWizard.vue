@@ -114,7 +114,7 @@
               </template>
 
               <template v-else-if="change.facts.eventType === 'no_show'">
-                <p v-if="change.preview.value?.appointment?.noShowTiming" class="acw-info">You can undo this no-show until {{new Date(change.preview.value.appointment.noShowTiming.undoUntil).toLocaleString('en-US',{timeZone:change.preview.value.appointment.sourceTimezone||'America/Denver',timeZoneName:'short'})}} if the client arrives. After that time, the client will be notified and the provider will receive a copy.</p><template v-if="change.context.businessType!=='tutoring'"><h4 class="acw-h4">Outreach</h4>
+                <p v-if="change.preview.value?.appointment?.noShowTiming" class="acw-info">You can undo this no-show until {{new Date(change.preview.value.appointment.noShowTiming.undoUntil).toLocaleString('en-US',{timeZone:change.preview.value.appointment.sourceTimezone||'America/Denver',timeZoneName:'short'})}} if the client arrives. Your notification choice takes effect when that window ends.</p><template v-if="change.context.businessType!=='tutoring'"><h4 class="acw-h4">Outreach</h4>
                 <div class="acw-chips">
                   <button
                     v-for="o in OUTREACH_OPTIONS"
@@ -186,9 +186,9 @@
               <fieldset v-if="!change.retrospective?.value && ['canceled', 'rescheduled', 'no_show'].includes(change.facts.eventType)" class="acw-client-notice">
                 <legend>Client notification</legend>
                 <label class="acw-field"><span>{{ change.facts.eventType === 'no_show' ? 'Send a missed-appointment notification?' : 'Send a cancellation notification?' }}</span>
-                  <select v-model="change.facts.notificationMode" :disabled="change.facts.eventType==='no_show'" class="acw-input" @change="onNotificationModeChange">
+                  <select v-model="change.facts.notificationMode" class="acw-input" @change="onNotificationModeChange">
                     <option value="send">Send email and any permitted text notification</option>
-                    <option v-if="change.facts.eventType!=='no_show'" value="none">Do not send email or text</option>
+                    <option value="none">Do not send email or text</option>
                   </select>
                 </label>
                 <label v-if="change.facts.notificationMode === 'none'" class="acw-field"><span>Notification note (optional, internal record)</span>
@@ -445,7 +445,7 @@
                 <details v-for="visit in change.preview.value.seriesChange.appointments" :key="visit.id" class="acw-series-note"><summary>{{ visit.when }} · {{ cancellationClassification(visit.classification) }}<template v-if="visit.feeCents != null"> · {{ money(visit.feeCents) }}</template></summary><p>{{ visit.narrative }}</p></details>
               </div>
               <label v-if="change.workflow.value?.status !== 'completed'" class="acw-signature"><input v-model="change.signatureConfirmed.value" type="checkbox" :disabled="change.saving.value" /><span>{{ change.preview.value?.seriesChange ? 'I reviewed the affected dates and every cancellation note, and confirm my signature.' : 'I reviewed this note and confirm my signature.' }}</span></label>
-              <div v-if="change.facts.eventType === 'no_show' && change.preview.value?.clientNotice" class="acw-client-notice">
+              <div v-if="change.facts.eventType === 'no_show' && change.facts.notificationMode !== 'none' && change.preview.value?.clientNotice" class="acw-client-notice">
                 <h4 class="acw-h4">Client email preview</h4>
                 <strong>{{ change.preview.value.clientNotice.subject }}</strong>
                 <p class="acw-message-body">{{ change.preview.value.clientNotice.body }}</p>
@@ -554,7 +554,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['closed', 'completed']);
-watch(()=>props.change.facts.eventType,eventType=>{if(eventType==='no_show')props.change.facts.notificationMode='send';});
 const visibleCancelReasons = computed(() => isLearning.value ? CANCEL_REASONS.filter(reason => reason.id !== 'authorization') : CANCEL_REASONS);
 const isLearning = computed(() => ['learning','tutoring'].includes(props.change.context.businessType) || String(props.change.preview.value?.appointment?.serviceCode || '').toUpperCase() === 'TUTORING' || ['learning','tutoring'].includes(props.change.preview.value?.appointment?.businessType));
 
@@ -689,12 +688,12 @@ function onRescheduled(result) {
 async function onSign() {
   const timing=props.change.preview.value?.appointment?.noShowTiming;
   if(props.change.facts.eventType==='no_show'&&timing&&!timing.canUndo&&!props.change.facts.expiredNoShowConfirmed){
-    if(!window.confirm('The undo window has already passed, so this takes effect now. The reviewed missed-session policy will be applied and the family will be notified, with a copy to you. Continue?'))return;
+    if(!window.confirm('The undo window has already passed, so this takes effect now. The reviewed missed-session policy will be applied with your selected notification preference. Continue?'))return;
     props.change.facts.expiredNoShowConfirmed=true;
   }
   if(props.change.facts.eventType==='no_show'&&props.change.preview.value?.appointment?.noShowTiming?.earlyConfirmationRequired&&!props.change.facts.earlyNoShowConfirmed){
     const until=new Date(props.change.preview.value.appointment.noShowTiming.undoUntil).toLocaleString('en-US',{timeZone:props.change.preview.value.appointment.sourceTimezone||'America/Denver',timeZoneName:'short'});
-    if(!window.confirm(`Are you sure? It is suggested that you allow the client at least ${props.change.preview.value.appointment.noShowTiming.suggestedWaitMinutes ?? 15} minutes after the scheduled start to arrive. You can undo this no-show until ${until} if they arrive. After that time, the client will be notified and you will receive a copy.`))return;
+    if(!window.confirm(`Are you sure? It is suggested that you allow the client at least ${props.change.preview.value.appointment.noShowTiming.suggestedWaitMinutes ?? 15} minutes after the scheduled start to arrive. You can undo this no-show until ${until} if they arrive. Your selected notification preference applies at that time.`))return;
     props.change.facts.earlyNoShowConfirmed=true;
   }
   const result = await props.change.complete();
