@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolatedWorkflowMysql.js';
 const state = vi.hoisted(() => ({ db: null }));
-vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args) } }));
+vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args) }, onTableWrite: () => () => {} }));
 
 it.skipIf(!recoveryMysqlEnabled)('shares only exact school group envelopes, including in a mixed private thread', async () => {
   process.env.SKIP_DB_CONNECT='1';

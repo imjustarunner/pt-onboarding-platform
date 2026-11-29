@@ -1,6 +1,7 @@
 import { securityEvidenceMysql } from '../../services/__tests__/fixtures/securityEvidenceMysql.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import mysql from 'mysql2/promise';
 import express from 'express';
 import { splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError } from '../../../../database/migrationSqlUtils.js';
@@ -9,7 +10,7 @@ const state = vi.hoisted(() => ({ db: null }));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => state.db.execute(...args),
   getConnection: async () => ({ execute: (...args) => state.db.execute(...args), beginTransaction: () => state.db.beginTransaction(), commit: () => state.db.commit(), rollback: () => state.db.rollback(), release() {} })
-} }));
+}, onTableWrite: () => () => {} }));
 import { appendSecurityEvidence, flushSecurityEvidence, assertEvidenceStorage } from '../../services/securityEvidence.service.js';
 import { createSecurityEvidenceMiddleware } from '../../middleware/securityEvidence.middleware.js';
 import { evidenceRequestContext } from '../../utils/evidenceRequestContext.js';
@@ -40,6 +41,19 @@ describe.skipIf(!connection)('isolated MySQL evidence integration', () => {
     for(const statement of splitSqlStatements(stripSqlLineComments(emailSql)))await state.db.query(statement);
     const protectionSql=await fs.readFile(new URL('../../../../database/migrations/1459_activity_protection.sql',import.meta.url),'utf8');
     for (const statement of splitSqlStatements(stripSqlLineComments(protectionSql))) await state.db.query(statement);
+    // Readiness now checks passkeys and encounter storage too. Apply their real
+    // migrations to disposable prerequisite tables; do not bypass any probes.
+    for (const sql of [
+      'CREATE TABLE provider_my_rooms(user_id INT,agency_id INT,UNIQUE KEY uq_provider_my_rooms_user(user_id))',
+      'CREATE TABLE private_virtual_office_visits(id BIGINT PRIMARY KEY)',
+      'CREATE TABLE learning_class_sessions(id BIGINT PRIMARY KEY)',
+      'CREATE TABLE tutoring_session_notes(student_subject_id INT NOT NULL)',
+      'CREATE TABLE appointments(id INT PRIMARY KEY)'
+    ]) await state.db.query(sql);
+    for (const name of ['1530_tenant_office_session_workspace.sql','1531_clinical_encounter_security.sql','1546_account_passkeys.sql','1547_passkey_enrollment_generation.sql','1560_unified_virtual_office.sql','1838_booked_tutoring_rooms.sql','1839_tutoring_booking_learning_context.sql']) {
+      const sql=await fs.readFile(new URL(`../../../../database/migrations/${name}`,import.meta.url),'utf8');
+      for(const statement of splitSqlStatements(stripSqlLineComments(sql)))await state.db.query(statement);
+    }
     vi.stubEnv('MFA_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,1).toString('base64'));
     await state.db.query('INSERT INTO auth_session_security (user_id,revoked_at) VALUES (507,NULL)');
     await state.db.query('CREATE TABLE quick_view_sessions (user_id INT, revoked_at DATETIME(3))');
@@ -90,7 +104,12 @@ describe.skipIf(!connection)('isolated MySQL evidence integration', () => {
     }
   });
   it('returns one latest outcome per request with exact user/IP filters',async()=>{
-    let body;const next=vi.fn();await listEvidence({query:{userId:'507',ip:'192.0.2.10'}},{setHeader(){},json:v=>{body=v;}},next);expect(next).not.toHaveBeenCalled();expect(body.items).toHaveLength(1);expect(body.items[0].outcome).toBe('response_sent');
+    const requestId=crypto.randomUUID();
+    await appendSecurityEvidence({...event,requestId,clientIp:'192.0.2.20',phase:'received',outcome:'started'});
+    await appendSecurityEvidence({...event,requestId,clientIp:'192.0.2.20'});
+    await appendSecurityEvidence({...event,requestId:crypto.randomUUID(),clientIp:'192.0.2.21'});
+    await appendSecurityEvidence({...event,requestId:crypto.randomUUID(),userId:508,clientIp:'192.0.2.20'});
+    let body;const next=vi.fn();await listEvidence({query:{userId:'507',ip:'192.0.2.20',end:new Date(Date.now()+1000).toISOString()}},{setHeader(){},json:v=>{body=v;}},next);expect(next).not.toHaveBeenCalled();expect(body.items).toHaveLength(1);expect(body.items[0]).toMatchObject({request_id:requestId,outcome:'response_sent',phase:'completed'});
   });
   it('executes the real signal query including strict GROUP BY rules',async()=>{
     let body;const next=vi.fn();await evidenceSignals({}, {setHeader(){},json:v=>{body=v;}},next);expect(next).not.toHaveBeenCalled();expect(body.highVolume).toEqual([]);

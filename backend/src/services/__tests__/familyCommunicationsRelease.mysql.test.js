@@ -5,7 +5,7 @@ import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolated
 const state = vi.hoisted(() => ({ db: null, context: vi.fn(), clinical: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection()
-} }));
+}, onTableWrite: () => () => {} }));
 vi.mock('../dependentPortal.service.js', () => ({ personalContext: state.context }));
 vi.mock('../guardianClinicalAccess.service.js', async original => ({ ...await original(), requireClinicalScope: state.clinical }));
 vi.mock('../secureMessageBoundary.service.js', () => ({

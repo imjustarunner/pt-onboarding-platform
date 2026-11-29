@@ -6,7 +6,7 @@ import mysql from 'mysql2/promise';
 import bcrypt from 'bcrypt';
 import { splitSqlStatements, stripSqlLineComments } from '../../../../database/migrationSqlUtils.js';
 const state = vi.hoisted(() => ({ db: null }));
-vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection() } }));
+vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args), getConnection: () => state.db.getConnection() }, onTableWrite: () => () => {} }));
 vi.mock('../../services/sessionSecurity.service.js', () => ({ loadSessionPolicy: async () => ({ idleBeforeTimedownSeconds: 600, timedownSeconds: 600 }) }));
 import { beginAuthenticator, verifyAuthenticator, accountSecurityState, forgetDevice, DEVICE_COOKIE } from '../../services/accountSecurity.service.js';
 import { sendSchoolEmailCode, verifySchoolEmailCode, disableGuardianEmailVerification } from '../../services/schoolEmailVerification.service.js';
