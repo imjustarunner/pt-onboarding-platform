@@ -36,6 +36,8 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
 jobs:
+  validate-recovered-features:
+    uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
     runs-on: ubuntu-latest
     timeout-minutes: 20
