@@ -95,7 +95,12 @@ export async function listMyNoteReviewWork(req,res,next) {
     for (const item of authorWork) {
       const client=clients.find(c=>Number(c.id)===item.clientId && Number(c.agency_id)===item.agencyId);
       items.push({id:`revision_${item.clinicalNoteId}_${item.revisionId}`,requestId:null,clinicalNoteId:item.clinicalNoteId,agencyId:item.agencyId,clientId:item.clientId,clientName:client?.full_name || client?.initials || '',title:item.title,date:item.dateOfService,serviceCode:item.serviceCode,status:'changes_needed',action:'changes_needed',
-        message:`Review and sign clinical version ${item.revisionNumber}, proposed by user #${item.proposedByUserId}. Reason: ${item.reason}`,createdByUserId:item.proposedByUserId,createdAt:item.createdAt,acknowledgedAt:null,source:'clinical_revision_proposal',revisionId:item.revisionId,revisionContentHash:item.contentHash,revisionAction:'author_sign'});
+        message:`Review and sign clinical version ${item.revisionNumber}. Reason: ${item.reason}`,createdByUserId:item.proposedByUserId,createdAt:item.createdAt,acknowledgedAt:null,source:'clinical_revision_proposal',revisionId:item.revisionId,revisionContentHash:item.contentHash,revisionAction:'author_sign'});
+    }
+    const reviewerIds=[...new Set(items.map(item=>Number(item.createdByUserId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+    if(reviewerIds.length){
+      const [reviewers]=await pool.execute(`SELECT id,first_name,last_name FROM users WHERE id IN (${reviewerIds.map(()=>'?').join(',')})`,reviewerIds);
+      for(const item of items){const reviewer=reviewers.find(row=>Number(row.id)===Number(item.createdByUserId));if(reviewer)item.createdByName=[reviewer.first_name,reviewer.last_name].filter(Boolean).join(' ');}
     }
     res.json({items,hasMore:candidates.length===1000});
   } catch(e) { next(e); }

@@ -4,13 +4,18 @@ import { getTreatmentPlanApproval, finalizeTreatmentPlanProviderSignature } from
 import { loadTreatmentPlanReview, recordTreatmentPlanReview } from '../services/narrivaTreatmentPlanReview.service.js';
 import { withHistoricalImportLock } from '../services/ehrHistoricalImportLock.service.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
+import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 
 async function scopedPlan(req) {
   const agencyId = Number(req.body?.agencyId || req.query?.agencyId), clientId = Number(req.body?.clientId || req.query?.clientId), planId = Number(req.params.planId);
   if (![agencyId, clientId, planId].every(value => Number.isSafeInteger(value) && value > 0)) throw Object.assign(new Error('Select the agency, client and plan.'), { status: 400 });
-  await requireNarrivaClient(req.user, agencyId, clientId);
   const plan = await ClinicalTreatmentPlan.findById(planId);
   if (!plan || Number(plan.agency_id) !== agencyId || Number(plan.client_id) !== clientId) throw Object.assign(new Error('Treatment plan not found for this client and practice.'), { status: 404 });
+  const assignment = await SupervisorAssignment.findBySuperviseeAndType(plan.created_by_user_id, agencyId, 'clinical');
+  await requireNarrivaClient(req.user, agencyId, clientId, {
+    authorizedNoteReviewer: Number(assignment?.supervisor_id) === Number(req.user.id)
+      && Number(plan.created_by_user_id) !== Number(req.user.id)
+  });
   return plan;
 }
 export async function getPlanApproval(req, res, next) {

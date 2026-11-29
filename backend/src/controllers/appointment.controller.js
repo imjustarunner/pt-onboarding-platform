@@ -151,7 +151,8 @@ export const createAppointmentHandler = async (req, res, next) => {
       const officeId = Number(req.body?.officeLocationId);
       const serviceLocationId = Number(req.body?.serviceLocationId);
       const [[site]] = await pool.execute(`SELECT location.id FROM agency_service_locations location
-        JOIN office_locations office ON office.id=location.physical_office_location_id AND office.is_active=1
+        JOIN office_locations billing_office ON billing_office.id=location.billing_office_location_id
+        JOIN office_locations office ON office.id=COALESCE(billing_office.physical_office_location_id,billing_office.id) AND office.is_active=1
         WHERE location.id=? AND location.agency_id=? AND office.id=? AND location.place_of_service='11'
           AND (office.agency_id=? OR EXISTS (SELECT 1 FROM office_location_agencies affiliation
             WHERE affiliation.office_location_id=office.id AND affiliation.agency_id=?))`,

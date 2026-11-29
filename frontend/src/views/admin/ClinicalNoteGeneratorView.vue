@@ -1404,6 +1404,7 @@
               <input v-model="participantsPresenceDismissed" type="checkbox" />
               Confirm client only — family or others discussed but not present in this session.
             </label>
+            <p v-if="sessionParticipantsFlag && participantsPresenceDismissed" class="error" role="alert">The narrative explicitly says another person attended. Correct the narrative or Participants before signing; the client-only confirmation does not change the note text.</p>
             <p v-if="!approvingNote && !canConfirmAndSign && !sessionParticipantsFlag" class="error">
               {{ !narrivaConsentConfirmed && narrivaComplianceRequired ? 'Confirm consent in Session details.' : (narrivaRiskIncluded || narrivaRiskRequired) && (!narrivaRiskCompleted || !isRiskAssessmentComplete(chartRiskAssessment)) ? 'Complete and confirm the risk assessment above.' : !mseRiskComplete ? 'Complete the mental status exam above.' : 'Complete the required note fields before signing.' }}
             </p>
@@ -1715,6 +1716,7 @@ import {
   isExtendedEncounterCode,
   normalizePsychotherapyServiceCode,
   participantsLikelyIncludeOthers,
+  participantsExplicitlyIncludeOthers,
   defaultMentalStatusExam,
   defaultRiskAssessment,
   defaultMedicationsBlock,
@@ -3213,7 +3215,9 @@ const sessionParticipantsHint = computed(() => {
   return participantsLikelyIncludeOthers(blob);
 });
 const sessionParticipantsFlag = computed(
-  () => sessionParticipantsHint.value && !participantsPresenceDismissed.value
+  () => sessionParticipants.value === 'Client Only' && (
+    participantsExplicitlyIncludeOthers((displayPanels.value || []).map(panel => panelText(panel)).join('\n').trim() || inputText.value)
+    || (sessionParticipantsHint.value && !participantsPresenceDismissed.value))
 );
 const showProgressPlanFields = computed(() => {
   if (isReviewOnlyAid.value || isTreatmentSummaryAid.value || isClientChartAid.value || !clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals) return false;

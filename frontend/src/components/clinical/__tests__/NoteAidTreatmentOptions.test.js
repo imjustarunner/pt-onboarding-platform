@@ -149,6 +149,12 @@ const completePlan = {
   ] }]
 };
 const planProps = { open: true, fullPage: true, agencyId: 7, clientId: 9, mode: 'generated', initialPlan: completePlan };
+it('opens the saved update revision instead of the parent’s original frequency',async()=>{
+ api.get.mockImplementation(async url=>({data:url==='/medical-billing/treatment-plans/55'?{plan:{...completePlan,status:'active',workingRevision:{...completePlan,id:56,status:'draft',chartDraft:{revision:2,value:{...completePlan,prescribedFrequency:'Monthly'}}}}}:{all:[]}}));
+ const wrapper=mount(PlanEditor,{props:{...planProps,planId:55,mode:'update'}});await flushPromises();
+ expect(api.get).toHaveBeenCalledWith('/medical-billing/treatment-plans/55',expect.any(Object));
+ expect(wrapper.findComponent(Frequency).props('modelValue')).toBe('Monthly');wrapper.unmount();
+});
 
 async function startGoalSuggestion(wrapper) {
   await wrapper.get('[aria-label="Add goal with Narriva"]').trigger('click');

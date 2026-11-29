@@ -49,7 +49,8 @@ export async function listNarrivaReviewResults(req) {
  const results=eligibleRows.flatMap(row=>{
   const review=decodedPlans.get(row.id) || parseNarrivaObject(maybeDecryptNotePayload(row.result_encrypted));
   const score=['passed','bypassed','action_required'].includes(review.status) ? review.scoring?.score ?? null : null;
-  if(signedOnly && (!['output','treatment_plan'].includes(review.phase) || threshold!==null && (score===null || score>=threshold)))return [];
+  const encounterCorrectionsRequired=(review.checks || []).some(check=>check.status==='action_required' && (check.findings || []).some(finding=>!finding.bypassed));
+  if(signedOnly && (!['output','treatment_plan'].includes(review.phase) || threshold!==null && (score===null || score>=threshold && !(threshold===100 && encounterCorrectionsRequired))))return [];
   const missing=signedOnly ? (review.scoring?.criteria || []).filter(item=>item.status==='missing').map(item=>({label:item.label,message:item.message})) : [];
   return [{id:row.id,authorUserId:row.actor_user_id,authorName:authors.filter(author=>Number(author.id)===Number(row.actor_user_id)).map(author=>[author.first_name,author.last_name].filter(Boolean).join(' '))[0] || null,clientId:positiveId(review.clientId),noteId:row.clinical_note_id,draftId:row.draft_id,planId:positiveId(review.planId),planAuthorship:review.planAuthorship || null,completedAt:row.completed_at,phase:review.phase,serviceCode:review.documentationCode,status:review.status,score:signedOnly?score:review.scoring?.score ?? null,missing,manualEdited:review.manualEdited===true,keptAsWritten:[...(review.priorDecisions || []),...(review.checks || []).flatMap(c=>(c.findings || []).filter(f=>f.bypassed).map(f=>({checkId:c.id,id:f.id})))].map(f=>({checkId:f.checkId,id:f.id})),qualityKept:!!review.qualityBypass,checks:(review.checks || []).map(c=>({id:c.id,label:c.label,status:c.status})),quickSignEligible:review.quickSignEligible===true}];
  });

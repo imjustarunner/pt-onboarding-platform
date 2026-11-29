@@ -40,7 +40,7 @@
       </button>
       <button type="button" class="rco-metric" :disabled="operationalOnly" @click="$emit('navigate', 'treatment-plans')">
         <span class="rco-metric__k">Active treatment plans</span>
-        <strong class="rco-metric__v">{{ operationalOnly ? 'Restricted' : activePlanCount }}</strong>
+        <strong class="rco-metric__v">{{ operationalOnly ? 'Restricted' : loading ? '…' : activePlanCount }}</strong>
         <span class="rco-metric__l">View plans →</span>
       </button>
       <button
@@ -100,7 +100,8 @@
             <h4>Treatment plans</h4>
             <button type="button" class="rco-link" @click="$emit('navigate', 'treatment-plans')">View all plans</button>
           </div>
-          <div v-if="!plans.length" class="muted tiny">No treatment plans on file yet.</div>
+          <div v-if="loading" class="muted tiny">Loading treatment plans…</div>
+          <div v-else-if="!plans.length" class="muted tiny">No treatment plans on file yet.</div>
           <ul v-else class="rco-list">
             <li v-for="plan in plans.slice(0, 4)" :key="plan.id">
               <div>
@@ -322,7 +323,7 @@ const authArtifacts = computed(() =>
 );
 
 const activePlanCount = computed(() =>
-  (plans.value || []).filter((p) => String(p.status || '').toLowerCase().includes('active') || !p.status).length
+  (plans.value || []).filter((p) => ['active', 'final', 'finalized'].includes(String(p.status || '').toLowerCase())).length
 );
 
 const unsignedCount = computed(() => {

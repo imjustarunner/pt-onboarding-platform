@@ -3,10 +3,17 @@ import {defaultMentalStatusExam,defaultRiskAssessment} from '../noteAidSessionQu
 import { describe, expect, it } from 'vitest';
 import {
   participantsLikelyIncludeOthers,
+  participantsExplicitlyIncludeOthers,
   defaultDurationMinutesForServiceCode,
   defaultMedicationsBlock
 } from '../noteAidSessionQueue.js';
 import { formatMedicationsText } from '../noteAidUiHelpers.js';
+it('distinguishes explicit attendance from discussed or absent family before allowing a client-only confirmation',()=>{
+ expect(participantsExplicitlyIncludeOthers("Client attended the telehealth session via video, accompanied by Client's parent.")).toBe(true);
+ expect(participantsExplicitlyIncludeOthers("Provider met with Client and Client's parent via video telehealth.")).toBe(true);
+ expect(participantsExplicitlyIncludeOthers('Client discussed conflict with a parent. Mother did not attend the session.')).toBe(false);
+ expect(participantsExplicitlyIncludeOthers('Mother was present in the previous session.')).toBe(false);
+});
 
 it('leaves new medication findings blank until supplied or confirmed', () => {
   const value = defaultMedicationsBlock();
