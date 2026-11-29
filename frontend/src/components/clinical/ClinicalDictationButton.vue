@@ -21,95 +21,189 @@ const state = ref('idle');
 const error = ref('');
 const review = ref('');
 const owner = Symbol('dictation');
-let recorder, stream, timeout, request;
-let generation = 0;
+const processing = ref(false);
+const finishing = ref(false);
+const retryNeeded = ref(false);
+const signal = ref(null);
+const segmentDuration = 12000;
+const bufferedClipLimit = 5;
+let recorder, stream, timeout, request, meterTimer, audioContext;
+let generation = 0, microphoneRequest = 0;
+let clips = [];
 
-function clearCapture() {
+function releaseMicrophone() {
   clearTimeout(timeout);
+  clearInterval(meterTimer);
+  signal.value = null;
+  audioContext?.close().catch(() => {});
+  audioContext = null;
   stream?.getTracks().forEach(track => track.stop());
   stream = null;
-  recorder = null;
   if (microphoneOwner === owner) microphoneOwner = null;
 }
 
 function discard() {
   generation++;
   request?.abort();
+  request = null;
   if (recorder?.state === 'recording') recorder.stop();
-  clearCapture();
+  recorder = null;
+  releaseMicrophone();
+  clips = [];
   review.value = '';
+  error.value = '';
+  processing.value = false;
+  finishing.value = false;
+  retryNeeded.value = false;
   state.value = 'idle';
 }
 
+function listenForSignal() {
+  const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!Audio) return;
+  try {
+    audioContext = new Audio();
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 512;
+    audioContext.createMediaStreamSource(stream).connect(analyser);
+    audioContext.resume().catch(() => {});
+    const samples = new Float32Array(analyser.fftSize);
+    meterTimer = setInterval(() => {
+      if (audioContext?.state !== 'running') return;
+      analyser.getFloatTimeDomainData(samples);
+      const power = samples.reduce((sum, sample) => sum + sample * sample, 0);
+      signal.value = Math.min(100, Math.round(Math.sqrt(power / samples.length) * 500));
+    }, 120);
+  } catch { /* Capture remains available when metering is unavailable. */ }
+}
+
 async function transcribe(audio, task) {
-  if (!audio.size || audio.size > 10 * 1024 * 1024) throw new Error('Please record a shorter dictation and try again.');
-  state.value = 'transcribing';
-  const form = new FormData();
+  if (audio.size > 10 * 1024 * 1024) throw new Error('This audio clip is too large to transcribe.');
   const wav = await meetingAudioWav(audio);
-  if (task !== generation) return;
+  if (task !== generation) return '';
+  const form = new FormData();
   form.append('audio', wav, 'dictation.wav');
   form.append('agencyId', String(props.agencyId));
-  request = new AbortController();
   const transport = props.transport || (await import('../../services/api')).default;
-  if (task !== generation) return;
+  if (task !== generation) return '';
+  request = new AbortController();
   const { data } = await transport.post(props.endpoint, form, {
     signal: request.signal, skipGlobalLoading: true, timeout: 120000
   });
-  if (task !== generation) return;
-  review.value = String(data.text || '').trim();
-  if (!review.value) throw new Error('No dictation was detected. Try again.');
-  state.value = 'review';
+  return String(data.text || '').trim();
+}
+
+async function processClips() {
+  if (processing.value || retryNeeded.value || !clips.length) return;
+  const task = generation;
+  processing.value = true;
+  try {
+    while (task === generation && clips.length) {
+      const words = await transcribe(clips[0], task);
+      if (task !== generation) return;
+      clips.shift();
+      if (words) review.value = [review.value, words].filter(Boolean).join(' ');
+    }
+  } catch (exception) {
+    if (task !== generation) return;
+    retryNeeded.value = true;
+    pause();
+    error.value = exception.response?.data?.error?.message || 'A dictation clip could not be transcribed. Retry it to continue.';
+  } finally {
+    if (task === generation) {
+      request = null;
+      processing.value = false;
+    }
+  }
+}
+
+function retry() {
+  retryNeeded.value = false;
+  error.value = '';
+  processClips();
+}
+
+// Each clip starts a new container so Safari and Chromium can decode it independently.
+function captureClip(task) {
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(
+    mime => MediaRecorder.isTypeSupported(mime)
+  );
+  const capture = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const parts = [];
+  recorder = capture;
+  capture.ondataavailable = event => { if (event.data?.size) parts.push(event.data); };
+  capture.onerror = () => {
+    if (task !== generation || recorder !== capture) return;
+    recorder = null;
+    finishing.value = false;
+    state.value = 'paused';
+    releaseMicrophone();
+    error.value = 'The microphone was interrupted. Resume to keep dictating.';
+  };
+  capture.onstop = () => {
+    if (task !== generation || recorder !== capture) return;
+    clearTimeout(timeout);
+    recorder = null;
+    finishing.value = false;
+    const audio = new Blob(parts, { type: capture.mimeType || type });
+    if (audio.size) clips.push(audio);
+    if (state.value === 'recording' && clips.length < bufferedClipLimit) {
+      try {
+        captureClip(task);
+      } catch {
+        recorder = null;
+        state.value = 'paused';
+        error.value = 'The microphone was interrupted. Resume to keep dictating.';
+      }
+    } else if (state.value === 'recording') {
+      state.value = 'paused';
+      error.value = 'Dictation paused while the transcript catches up.';
+    }
+    if (state.value !== 'recording') releaseMicrophone();
+    processClips();
+  };
+  capture.start();
+  timeout = setTimeout(() => {
+    if (capture.state === 'recording') capture.stop();
+  }, segmentDuration);
 }
 
 async function start() {
+  if (!supported || props.disabled || !Number(props.agencyId) || recorder || retryNeeded.value
+    || !['idle', 'paused'].includes(state.value)) return;
   error.value = '';
-  if (!supported || props.disabled || state.value !== 'idle' || !Number(props.agencyId)) return;
-  if (microphoneOwner) { error.value = 'Finish the other dictation first.'; return; }
+  if (microphoneOwner) {
+    error.value = 'Finish the other dictation first.';
+    return;
+  }
   microphoneOwner = owner;
-  const task = ++generation;
+  const task = generation, attempt = ++microphoneRequest;
   state.value = 'starting';
   try {
     const microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (task !== generation) {
+    if (task !== generation || attempt !== microphoneRequest || state.value !== 'starting') {
       microphone.getTracks().forEach(track => track.stop());
       return;
     }
     stream = microphone;
-    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(mime => MediaRecorder.isTypeSupported(mime));
-    recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-    const parts = [];
-    recorder.ondataavailable = event => { if (event.data?.size) parts.push(event.data); };
-    const capture = recorder;
-    capture.onerror = () => {
-      if (task !== generation) return;
-      discard();
-      error.value = 'The microphone stopped. Start a new dictation.';
-    };
-    capture.onstop = async () => {
-      if (task !== generation) return;
-      clearCapture();
-      try {
-        await transcribe(new Blob(parts, { type: capture.mimeType || type }), task);
-      } catch (exception) {
-        if (task !== generation) return;
-        error.value = exception.response?.data?.error?.message || (exception.response ? 'Dictation could not be transcribed.' : exception.message);
-        state.value = 'idle';
-      }
-    };
-    recorder.start();
+    captureClip(task);
     state.value = 'recording';
-    timeout = setTimeout(stop, 120000);
+    listenForSignal();
   } catch {
-    if (task !== generation) return;
-    discard();
+    if (task !== generation || attempt !== microphoneRequest) return;
+    recorder = null;
+    releaseMicrophone();
+    state.value = 'paused';
     error.value = 'Could not open the microphone. Check this app’s microphone permission.';
   }
 }
 
-function stop() {
-  if (recorder?.state !== 'recording') return;
-  state.value = 'transcribing';
-  recorder.stop();
+function pause() {
+  if (state.value !== 'recording') return;
+  state.value = 'paused';
+  clearTimeout(timeout);
+  finishing.value = Boolean(recorder);
+  if (recorder?.state === 'recording') recorder.stop();
 }
 
 function apply() {
@@ -120,11 +214,18 @@ function apply() {
   }
   text.value = updated;
   discard();
-  error.value = '';
 }
 
 function onVisibility() {
-  if (document.hidden && ['starting', 'recording'].includes(state.value)) discard();
+  if (!document.hidden) return;
+  if (state.value === 'starting') {
+    // Keep already transcribed text and invalidate only the outstanding mic request.
+    state.value = 'paused';
+    microphoneRequest++;
+    releaseMicrophone();
+  } else {
+    pause();
+  }
 }
 
 watch(() => [props.agencyId, props.disabled], discard);
@@ -142,14 +243,23 @@ onBeforeUnmount(() => {
       <Mic :size="compact ? 16 : 23" aria-hidden="true" />
       <span><strong>Talk My Note</strong><small v-if="!compact">Dictate your own note</small></span>
     </button>
-    <button v-if="state === 'recording'" type="button" class="dictation-launch" @click="stop">Stop dictation</button>
-    <p v-if="state === 'recording'" role="status">Microphone on. Speak your own note when you’re alone.</p>
-    <p v-if="state === 'starting' || state === 'transcribing'" role="status">{{ state === 'starting' ? 'Opening microphone…' : 'Transcribing dictation…' }}</p>
-    <div v-if="state === 'review'">
-      <label>Review dictation<textarea v-model="review" rows="4" /></label>
-      <button type="button" class="btn btn-primary" @click="apply">Add to note</button>
-    </div>
-    <button v-if="state !== 'idle'" type="button" class="btn btn-secondary" @click="discard">Discard dictation</button>
+    <template v-else>
+      <div class="dictation-actions">
+        <button v-if="state === 'recording'" type="button" class="dictation-launch" @click="pause">Pause dictation</button>
+        <button v-if="state === 'paused'" type="button" class="dictation-launch" :disabled="finishing || processing || retryNeeded" @click="start">Resume dictation</button>
+        <button v-if="retryNeeded" type="button" class="btn btn-secondary" @click="retry">Retry transcription</button>
+        <button type="button" class="btn btn-secondary" @click="discard">Discard dictation</button>
+      </div>
+      <p v-if="state === 'recording'" role="status">Microphone on. Speak your own note when you’re alone.</p>
+      <progress v-if="state === 'recording' && signal !== null" :value="signal" max="100" aria-label="Microphone input level" />
+      <p v-if="state === 'starting'" role="status">Opening microphone…</p>
+      <p v-if="processing" role="status">Transcribing the latest audio…</p>
+      <label v-if="state !== 'starting' || review">Dictation transcript
+        <textarea v-model="review" rows="4" placeholder="Words appear here as audio is transcribed. You can edit the text." />
+      </label>
+      <button v-if="state === 'paused'" type="button" class="btn btn-primary"
+        :disabled="finishing || processing || !review.trim()" @click="apply">{{ retryNeeded ? 'Add transcribed text' : 'Add to note' }}</button>
+    </template>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!supported" class="dictation-hint">Use a microphone-enabled app or browser for dictation.</p>
   </div>
@@ -164,6 +274,8 @@ onBeforeUnmount(() => {
 }
 .dictation-launch.compact { padding: .4rem .6rem; font-size: .84rem; }
 .dictation-launch small { display: block; color: #e0e9f8; }
+.dictation-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.dictation progress { display: block; max-width: 100%; margin: .35rem 0; accent-color: #2463a8; }
 .dictation textarea { display: block; width: 100%; }
 .dictation-hint, .dictation p { margin: .3rem 0; font-size: .85rem; }
 </style>

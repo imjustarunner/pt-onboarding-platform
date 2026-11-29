@@ -42,7 +42,7 @@ it('converts native audio to WAV and appends the reviewed text only after approv
   } });
   await wrapper.get('button').trigger('click');
   await flushPromises();
-  await wrapper.findAll('button').find(button => button.text() === 'Stop dictation').trigger('click');
+  await wrapper.findAll('button').find(button => button.text() === 'Pause dictation').trigger('click');
   await flushPromises();
 
   const [endpoint, body] = post.mock.calls[0];
@@ -67,4 +67,34 @@ it('discards capture from the old workspace without sending any audio', async ()
   expect(post).not.toHaveBeenCalled();
   expect(stopTrack).toHaveBeenCalled();
   wrapper.unmount();
+});
+
+it('shows rolling text while recording and keeps edits through pause and resume', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const post = vi.fn()
+    .mockResolvedValueOnce({ data: { text: 'First clip.' } })
+    .mockResolvedValueOnce({ data: { text: 'Second clip.' } })
+    .mockResolvedValueOnce({ data: { text: 'Resumed clip.' } });
+  const wrapper = mount(ClinicalDictationButton, { props: { agencyId: 2, transport: { post } } });
+  const button = label => wrapper.findAll('button').find(control => control.text() === label);
+  try {
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(button('Pause dictation')).toBeDefined();
+    expect(wrapper.get('textarea').element.value).toBe('First clip.');
+    expect(stopTrack).not.toHaveBeenCalled();
+    await wrapper.get('textarea').setValue('Corrected first clip.');
+    await button('Pause dictation').trigger('click');
+    await flushPromises();
+    await button('Resume dictation').trigger('click');
+    await flushPromises();
+    await button('Pause dictation').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('textarea').element.value).toBe('Corrected first clip. Second clip. Resumed clip.');
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
 });

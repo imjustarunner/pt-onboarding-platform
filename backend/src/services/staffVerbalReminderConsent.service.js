@@ -7,7 +7,7 @@ import { getSmsSender, resolveRegisteredSmsSender, isSmsSuppressed } from './sms
 import { clientStartPurposes, clientSmsStartAllowed } from './clientSmsStartConsent.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { contactReminderConsentLock, contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
-import { VERBAL_TEXT_PROGRAMS, verbalReminderProgramReady, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
+import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, VERBAL_TEXT_PROGRAMS, verbalClientTextDisclosure, verbalReminderProgramReady, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
 import { validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
 import { smsTransport } from './notifyre.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
@@ -62,11 +62,11 @@ async function program(agency, purpose, sharedNumber, reminderFrom) {
     }
   }
   const deliveryReady = !reason;
-  if (deliveryReady && !verbalReminderProgramReady(registration, purpose)) {
+  if (deliveryReady && !verbalReminderProgramReady(registration, purpose, version)) {
     reason = `A platform administrator needs to record that the carrier approved the verbal script for ${label} in SMS Numbers.`;
   }
   const disclosure = (purpose === 'reminders' ? verbalReminderDisclosure : verbalProviderDisclosure)(agency, registration);
-  return { sender, reason, deliveryReady, disclosure, version };
+  return { sender, reason, deliveryReady, disclosure, version, deliveryBlocked: deliveryReady ? null : reason };
 }
 
 async function programsFor(agencyId) {
@@ -80,7 +80,17 @@ async function programsFor(agencyId) {
     program(agency, 'reminders', sharedNumber, reminderFrom),
     program(agency, 'care', reminderNumberId ? sharedNumber : null, reminderFrom)
   ]);
-  return { reminders, care };
+  const combinedDisclosure = verbalClientTextDisclosure(agency, reminders.sender?.registration || care.sender?.registration);
+  const programs = { reminders, care };
+  for (const [purpose, entry] of Object.entries(programs)) {
+    const version = VERBAL_CLIENT_TEXT_CONSENT_VERSION;
+    entry.combined = {
+      ...entry, version, disclosure: combinedDisclosure,
+      reason: entry.deliveryBlocked || (verbalReminderProgramReady(entry.sender?.registration, purpose, version)
+        ? null : 'The agency’s combined verbal texting script is awaiting approval in SMS Numbers.')
+    };
+  }
+  return programs;
 }
 
 async function latestConsent(db, client, person, purpose) {
@@ -102,7 +112,7 @@ async function currentAuthorization(client, person, purpose, db = pool) {
 async function textChoice(client, person, purpose, program, row, stopped) {
   const evidence = parse(row?.evidence_json);
   const last = person.phone && await latestConsent(pool, client, person, purpose);
-  const lastConsent = last ? { id: last.id, collectedAt: last.evidence.collectedAt, actorUserId: last.evidence.actorUserId } : null;
+  const lastConsent = last ? { id: last.id, collectedAt: last.evidence.collectedAt, actorUserId: last.evidence.actorUserId, version: last.evidence.version } : null;
   const canEnroll = !!person.phone && await currentAuthorization(client, person, purpose);
   let state = lastConsent ? 'pending' : 'no_consent';
   let at = lastConsent?.collectedAt || null;
@@ -116,7 +126,7 @@ async function textChoice(client, person, purpose, program, row, stopped) {
       });
       state = allowed ? 'on' : 'inactive';
       at = evidence.collectedAt;
-    } else if (evidence.source === 'staff_verbal' && !program.reason) {
+    } else if (evidence.source === 'staff_verbal' && program.deliveryReady) {
       const grant = await reviewedVerbalReminderGrant({ evidence, agencyId: client.agency_id, clientId: client.id, phone: person.phone, recipientUserId: person.id, purpose, sender: program.sender });
       if (grant) {
         state = grant.source === 'staff_verbal' ? 'verbal' : 'on_other';
@@ -140,8 +150,9 @@ async function textChoice(client, person, purpose, program, row, stopped) {
       }
     }
   }
-  const canActivateSaved = state === 'pending' && canEnroll && !program.reason
-    && last.evidence.version === program.version && last.evidence.disclosure === program.disclosure
+  const savedProgram = last?.evidence.version === VERBAL_CLIENT_TEXT_CONSENT_VERSION ? program.combined : program;
+  const canActivateSaved = state === 'pending' && canEnroll && !savedProgram.reason
+    && last.evidence.version === savedProgram.version && last.evidence.disclosure === savedProgram.disclosure
     && pastConsent(consentTime(last.evidence.collectedAt));
   return {
     state, at, canEnroll, canActivateSaved, lastConsent, confirmation,
@@ -174,10 +185,13 @@ export async function staffReminderConsentContext(user, clientId, { guardianId =
     person.enabled = ['on','on_other','verbal'].includes(person.textChoices.reminders.state);
   }
   const publicPrograms = Object.fromEntries(Object.entries(programs).map(([purpose, p]) => [purpose, {
-    version: p.version, disclosure: p.disclosure, activationBlocked: p.reason, senderNumber: p.sender?.phone_number || null,
+    version: p.version, disclosure: p.disclosure, activationBlocked: p.reason, combinedActivationBlocked: p.combined.reason, senderNumber: p.sender?.phone_number || null,
     canStart: p.deliveryReady && clientStartPurposes(p.sender).includes(purpose)
   }]));
-  return { agencyId: client.agency_id, ...publicPrograms.reminders, programs: publicPrograms, recipients: selected };
+  return {
+    agencyId: client.agency_id, ...publicPrograms.reminders, programs: publicPrograms, recipients: selected,
+    combinedProgram: { version: VERBAL_CLIENT_TEXT_CONSENT_VERSION, disclosure: programs.reminders.combined.disclosure }
+  };
 }
 
 async function assertNoLaterIntakeDecline(client, person, purpose, collectedAt) {
@@ -248,7 +262,8 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, input, 
   const purpose = input.purpose ?? 'reminders';
   if (typeof purpose !== 'string' || !Object.hasOwn(VERBAL_TEXT_PROGRAMS, purpose)) throw fail('Choose appointment reminders or provider texting.');
   const client = await requireClientAccountSupport(user, clientId);
-  const p = (await programsFor(client.agency_id))[purpose];
+  const program = (await programsFor(client.agency_id))[purpose];
+  let p = input.version === VERBAL_CLIENT_TEXT_CONSENT_VERSION ? program.combined : program;
   const person = (await recipients(client)).find(record => record.id === recipientId(input.recipientId));
   if (!person?.phone) throw fail('Choose a current eligible client or guardian with a saved phone number.');
   if (normalizeSmsPhone(input.phone) !== person.phone) throw fail('The phone number changed. Reload and verify it with the recipient.', 409);
@@ -270,6 +285,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, input, 
     const scope = eventScope(client.agency_id, purpose);
     if (resume) {
       const saved = await latestConsent(db, client, person, purpose);
+      p = saved?.evidence.version === VERBAL_CLIENT_TEXT_CONSENT_VERSION ? program.combined : program;
       if (!saved || Number(saved.id) !== Number(input.resumeConsentEventId)
         || !matchesAttestation(saved.evidence, { client, person, version: p.version }) || saved.evidence.disclosure !== p.disclosure
         || !pastConsent(consentTime(saved.evidence.collectedAt))) {
@@ -342,6 +358,27 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, input, 
   return { recorded: true, purpose, consentEventId: eventId, activated, duplicate, pendingReason: p.reason, confirmation, reminderSchedule };
 }
 
+export async function recordStaffCombinedTextConsent(options) {
+  if (options.input.version !== VERBAL_CLIENT_TEXT_CONSENT_VERSION || options.input.resumeConsentEventId != null) {
+    throw fail('Reload and read the current combined disclosure.', 409);
+  }
+  const outcomes = {};
+  // Each registered line has independent authorization, evidence and delivery.
+  // The same request key retries both without duplicating either welcome text.
+  for (const purpose of Object.keys(VERBAL_TEXT_PROGRAMS)) {
+    try {
+      outcomes[purpose] = await recordStaffVerbalReminderConsent({
+        ...options, input: { ...options.input, purpose }
+      });
+    } catch (error) {
+      if (error.status === 403 || error.status === 404) throw error;
+      outcomes[purpose] = { error: error.status && error.status < 500
+        ? error.message : 'The request could not be confirmed. Check its status before retrying.' };
+    }
+  }
+  return { outcomes };
+}
+
 async function enableReminderPreferences(db,client,person){
   const [[row]]=await db.execute('SELECT channels_json FROM client_session_notification_preferences WHERE agency_id=? AND client_id=? AND guardian_user_id=? FOR UPDATE',[client.agency_id,client.id,person.id]);
   const channels={in_app:true,email:true,phone:false,...parse(row?.channels_json),sms:true};
@@ -369,7 +406,10 @@ export async function reviewedVerbalReminderGrant({ evidence, agencyId, clientId
       [grant.consentEventId, eventScope(agencyId, purpose), normalized]);
     const recorded = parse(event?.evidence_json);
     const identity = { id: grant.recipientUserId, phone: normalized };
-    if (!matchesAttestation(recorded, { client, person: identity, version: VERBAL_TEXT_PROGRAMS[purpose].version })) continue;
+    const validVersion = sender
+      ? !!recorded.version && verbalReminderProgramReady(sender.registration, purpose, recorded.version)
+      : recorded.version === VERBAL_TEXT_PROGRAMS[purpose].version;
+    if (!validVersion || !matchesAttestation(recorded, { client, person: identity, version: recorded.version })) continue;
     const person = (await recipients(client)).find(r => r.id === grant.recipientUserId && r.phone === normalized);
     if (!person || !await currentAuthorization(client, person, purpose)) continue;
     try {

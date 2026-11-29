@@ -342,7 +342,7 @@ export async function recordedReminderConsent(agencyId, phone, { requireActive =
   if(evidence?.source==='staff_verbal'){
     if(!verbalReminderProgramReady(sender.registration))return null;
     const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context,...(evidence.previousPhoneConsent ? {sender} : {})});
+    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context,sender});
   }
   return evidence?.signerVerified === true && evidence?.signatureReference && evidence?.collectedAt ? evidence : null;
 }

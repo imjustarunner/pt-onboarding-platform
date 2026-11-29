@@ -20,8 +20,8 @@ vi.mock('../smsCompliance.service.js', () => ({
 }));
 vi.mock('../intakeCommunicationChoices.service.js', () => ({ latestIntakeCommunicationChoices: async () => runtime.latestIntake }));
 vi.mock('../clientSmsStartConsent.service.js', () => ({ clientStartPurposes: () => [], clientSmsStartAllowed: async () => false }));
-import { recordStaffVerbalReminderConsent, staffReminderConsentContext, reviewedVerbalReminderGrant } from '../staffVerbalReminderConsent.service.js';
-import { VERBAL_TEXT_PROGRAMS, verbalReminderDisclosure, verbalProviderDisclosure } from '../../utils/staffVerbalReminderConsent.js';
+import { recordStaffCombinedTextConsent, recordStaffVerbalReminderConsent, staffReminderConsentContext, reviewedVerbalReminderGrant } from '../staffVerbalReminderConsent.service.js';
+import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, verbalClientTextDisclosure, VERBAL_TEXT_PROGRAMS, verbalReminderDisclosure, verbalProviderDisclosure } from '../../utils/staffVerbalReminderConsent.js';
 import { notifyrePhoneKey } from '../notifyreRecipientState.service.js';
 
 describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent with actual MySQL evidence and locks', () => {
@@ -127,4 +127,34 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     expect(await reviewedVerbalReminderGrant(context)).toMatchObject({ source: 'staff_verbal', actorUserId: 19 });
     await runtime.db.query("UPDATE users SET phone_number='+13035550199' WHERE id=55"); expect(await reviewedVerbalReminderGrant(context)).toBeNull();
   });
+  it('saves one combined attestation on both lines and resumes each without duplicate welcome texts', async () => {
+    const combined = {
+      ...input(), purpose: 'both', version: VERBAL_CLIENT_TEXT_CONSENT_VERSION,
+      disclosure: verbalClientTextDisclosure({ name: 'Synthetic Practice' }, registration)
+    };
+    const submit = () => recordStaffCombinedTextConsent({ user, clientId: 101, input: combined, sendConfirmation: send, refreshReminders: refresh });
+    const pending = await submit();
+    expect(pending.outcomes.reminders).toMatchObject({ recorded: true, activated: false });
+    expect(pending.outcomes.care).toMatchObject({ recorded: true, activated: false });
+    expect(send).not.toHaveBeenCalled();
+    for (const purpose of ['reminders', 'care']) {
+      Object.assign(runtime.senders[purpose].registration, {
+        verbalClientTextConsentApproved: true, verbalClientTextConsentVersion: VERBAL_CLIENT_TEXT_CONSENT_VERSION
+      });
+      const context = await staffReminderConsentContext(user, 101);
+      expect(context.recipients[0].textChoices[purpose]).toMatchObject({ state: 'pending', canActivateSaved: true });
+      const eventId = pending.outcomes[purpose].consentEventId;
+      expect(await save(resume(eventId, purpose))).toMatchObject({ activated: true, consentEventId: eventId });
+    }
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.map(([message]) => [message.purpose, message.from])).toEqual([
+      ['reminders', runtime.senders.reminders.phone_number], ['care', runtime.senders.care.phone_number]
+    ]);
+    await submit();
+    expect(send).toHaveBeenCalledTimes(2);
+    const context = await staffReminderConsentContext(user, 101);
+    expect(context.recipients[0].textChoices.reminders.state).toBe('verbal');
+    expect(context.recipients[0].textChoices.care.state).toBe('verbal');
+  });
+
 });
