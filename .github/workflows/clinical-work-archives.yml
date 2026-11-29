@@ -196,5 +196,35 @@ jobs:
         run: |
           node node_modules/vitest/vitest.mjs run --config vitest.session-recovery-release.config.js --maxWorkers=2
           node node_modules/vitest/vitest.mjs run --config vitest.scheduling-time-integrity.config.js --maxWorkers=2
+      - name: Locate the existing CI browser
+        run: |
+          python3 - <<'PY'
+          import os, shutil
+          chrome = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
+          assert chrome, 'The runner must provide Chrome for the signed-out synthetic browser check'
+          with open(os.environ['GITHUB_ENV'], 'a') as target:
+              target.write('CHROME_PATH=' + chrome + '\n')
+          PY
+      - name: Family communications, migrated privacy boundaries, MFA and synthetic browser
+        env:
+          SKIP_CLINICAL_DB_CONNECT: '1'
+          NLU_EMAIL_BROWSER: '1'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.family-communications-release.config.js --reporter=default --reporter=json --outputFile=/tmp/family-communications-release.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/family-communications-release.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPendingTests, 0);
+          const suite = name => { const result = report.testResults.find(result => result.name.endsWith('/' + name)); assert.ok(result); assert.ok(result.assertionResults.every(test => test.status === 'passed')); return result; };
+          const skippedSql = ['accountSecurity.mysql.test.js', 'securityEvidence.mysql.test.js', 'familyPortalEmail.recipient.mysql.test.js', 'schoolPortalEmail.mysql.test.js'].map(suite);
+          assert.equal(skippedSql.reduce((sum, result) => sum + result.assertionResults.length, 0), 39);
+          assert.equal(suite('familyCommunicationsRelease.mysql.test.js').assertionResults.length, 20);
+          assert.ok(suite('familyPortalEmail.route.test.js').assertionResults.some(test => test.title.includes('actual signed-out browser POST') && test.status === 'passed'));
+          console.log(JSON.stringify({ familyCommunicationsPassed: report.numPassedTests, previouslySkippedMysql8Passed: 39, privateMigrationMysql8Passed: 20, signedOutBrowserPassed: true, skipped: 0 }));
+          NODE
+      - name: Family communications and personal portal interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.family-communications.config.js --maxWorkers=2
       - name: Admin controls and existing billing and note workflows
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-work-archive.config.js

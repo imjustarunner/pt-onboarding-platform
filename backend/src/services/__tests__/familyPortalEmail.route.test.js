@@ -52,14 +52,14 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signe
  const origin='http://127.0.0.1:'+server.address().port;
  const context={row:{status:'ready'},appt:{},setting:{isSchool:false},context:{tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[]},url:()=>origin}};
  m.context.mockImplementation(async()=>context);m.submit.mockImplementation(async()=>{context.row={status:'completed',result_message:'Your appointment is confirmed.'};});
- const require=createRequire(new URL('../../../../frontend/package.json',import.meta.url));
- const {chromium}=require('playwright');const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
- try{const page=await browser.newPage();const origins=[];page.on('request',request=>{if(request.method()==='POST')origins.push(request.headers().origin);});
+ const {default:puppeteer}=await import('puppeteer');
+ const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
+ try{const page=await browser.newPage();await page.setRequestInterception(true);page.on('request',request=>request.url().startsWith(origin+'/')?request.continue():request.abort());const origins=[];page.on('request',request=>{if(request.method()==='POST')origins.push(request.headers().origin);});
   for(const action of ['confirm','cancel','reschedule']){context.row=action==='cancel'?{status:'completed',chosen_action:'confirm',result_message:'Previously confirmed'}:{status:'ready'};context.appt.status='confirmed';context.context.learning=true;await page.goto(origin+'/api/public/appointment-response/'+req.params.token+'?action='+action);
-  await page.getByRole('heading',{name:'Response received'}).waitFor();
-  expect(await page.locator('body').textContent()).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);}
+  await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received'));
+  expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);}
   expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);
-  expect((await page.request.get(origin+'/api/public/appointment-response/'+req.params.token)).headers()['referrer-policy']).toBe('strict-origin');
+  expect((await fetch(origin+'/api/public/appointment-response/'+req.params.token)).headers.get('referrer-policy')).toBe('strict-origin');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 },20000);
 

@@ -1,3 +1,4 @@
+import { securityEvidenceMysql } from '../../services/__tests__/fixtures/securityEvidenceMysql.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -14,15 +15,14 @@ import { authenticator } from '../../utils/accountSecurity.js';
 import { sessionReference } from '../../utils/securityEvidence.js';
 import { sessionEvents, endSession } from '../accountSecurity.controller.js';
 
-const socket=process.env.EVIDENCE_TEST_SOCKET;
-describe.skipIf(!socket)('isolated account security integration', () => {
+const connection = securityEvidenceMysql();
+describe.skipIf(!connection)('isolated account security integration', () => {
   const password='a-disposable-test-password';
   const request=(id=1) => ({ user:{id,email:`person${id}@example.invalid`,role:'provider',sessionId:`session-${id}`}, sessionSecurity:{key:crypto.createHash('sha256').update(`${id}:session-${id}`).digest('hex')}, authClaims:{iat:Math.floor(Date.now()/1000)}, method:'POST',headers:{'user-agent':'Synthetic browser'},cookies:{},body:{}, evidenceContext:{requestId:crypto.randomUUID(),method:'POST',route:'/api/account-security',clientIp:'192.0.2.1',ipSource:'direct_peer',peerIp:'192.0.2.1',forwardedIps:[]} });
   async function setup(req) { req.body={password};const result=await beginAuthenticator(req);req.body={code:authenticator(result.secret).generate()};return result; }
   beforeAll(async () => {
-    if(!/^\/private\/tmp\/pt-security-evidence-db\.[^/]+\/mysql\.sock$/.test(socket)) throw new Error('Use an isolated temporary test database socket');
-    const db=await mysql.createConnection({socketPath:socket,user:'root'});await db.query('CREATE DATABASE account_security_test');await db.end();
-    state.db=mysql.createPool({socketPath:socket,user:'root',database:'account_security_test',timezone:'Z',connectionLimit:4});
+    const db=await mysql.createConnection({...connection});await db.query('CREATE DATABASE account_security_test');await db.end();
+    state.db=mysql.createPool({...connection,database:'account_security_test',timezone:'Z',connectionLimit:4});
     await state.db.query('CREATE TABLE users (id INT PRIMARY KEY,email VARCHAR(255),role VARCHAR(64),password_hash VARCHAR(255),password_changed_at DATETIME(3),temporary_password_set_at DATETIME(3))');
     const hash=await bcrypt.hash(password,4);await state.db.execute('INSERT INTO users VALUES (1,?,"provider",?,NULL,NULL),(2,?,"provider",?,NULL,NULL)', ['person1@example.invalid',hash,'person2@example.invalid',hash]);
     for(const name of ['1452_auth_session_security.sql','1456_security_evidence.sql','1458_account_security.sql','902_user_platform_sessions.sql','1463_school_email_verification.sql','1546_account_passkeys.sql','1547_passkey_enrollment_generation.sql','1651_guardian_email_verification.sql']) {

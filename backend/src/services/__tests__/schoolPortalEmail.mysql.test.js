@@ -1,10 +1,13 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolatedWorkflowMysql.js';
+const state = vi.hoisted(() => ({ db: null }));
+vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => state.db.execute(...args) } }));
 
-it.skipIf(process.env.RUN_MYSQL_SCHOOL_EMAIL_TEST !== '1')('shares only exact school group envelopes, including in a mixed private thread', async () => {
+it.skipIf(!recoveryMysqlEnabled)('shares only exact school group envelopes, including in a mixed private thread', async () => {
   process.env.SKIP_DB_CONNECT='1';
-  const {default:pool}=await import('../../config/database.js');
   const {schoolEmailScope}=await import('../schoolPortalEmail.service.js');
-  const db=await pool.getConnection();
+  const fixture=await isolatedWorkflowMysql('school_email');state.db=fixture.db;
+  const db=await state.db.getConnection();
   try {
     await db.query('CREATE TEMPORARY TABLE school_email_test_conversations (id INT PRIMARY KEY,agency_id INT,is_spam INT DEFAULT 0,is_unknown_sender INT DEFAULT 0,visible_after DATETIME NULL)');
     await db.query('CREATE TEMPORARY TABLE school_email_test_messages (id INT PRIMARY KEY,conversation_id INT,channel VARCHAR(20),is_internal_note INT DEFAULT 0,direction VARCHAR(20),send_status VARCHAR(20),from_json JSON,to_json JSON,cc_json JSON,bcc_json JSON)');
@@ -32,6 +35,6 @@ it.skipIf(process.env.RUN_MYSQL_SCHOOL_EMAIL_TEST !== '1')('shares only exact sc
     expect(rows.map(row=>row.id)).toEqual([1,2,3]);
   }finally{
     await db.query('DROP TEMPORARY TABLE IF EXISTS school_email_test_messages,school_email_test_conversations');
-    db.release();await pool.end();
+    db.release();await fixture.close();
   }
 });

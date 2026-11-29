@@ -1,3 +1,4 @@
+import { securityEvidenceMysql } from '../../services/__tests__/fixtures/securityEvidenceMysql.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import mysql from 'mysql2/promise';
@@ -14,17 +15,16 @@ import { createSecurityEvidenceMiddleware } from '../../middleware/securityEvide
 import { evidenceRequestContext } from '../../utils/evidenceRequestContext.js';
 import { listEvidence, evidenceSignals, revokeUserSessions, exportEvidence } from '../securityEvidence.controller.js';
 
-const socket = process.env.EVIDENCE_TEST_SOCKET;
-describe.skipIf(!socket)('isolated MySQL evidence integration', () => {
+const connection = securityEvidenceMysql();
+describe.skipIf(!connection)('isolated MySQL evidence integration', () => {
   beforeEach(() => { vi.spyOn(console, 'info').mockImplementation(() => {}); vi.stubEnv('MFA_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,1).toString('base64')); });
   let server;
   let origin;
   const event = {requestId:'11111111-1111-4111-8111-111111111111',phase:'completed',userId:507,email:'test@example.invalid',role:'admin',method:'GET',route:'/api/documents/:id/download',clientIp:'192.0.2.10',ipSource:'direct_peer',peerIp:'192.0.2.10',forwardedIps:[],action:'file_response',outcome:'response_sent',responseBytes:5};
   beforeAll(async () => {
-    // Refuse arbitrary sockets or TCP credentials: this suite cannot use the app DB.
-    if (!/^\/private\/tmp\/pt-security-evidence-db\.[^/]+\/mysql\.sock$/.test(socket)) throw new Error('Use an isolated temporary test database socket');
+    // The test-only helper refuses arbitrary sockets, remote hosts and application credentials.
     vi.spyOn(console,'info').mockImplementation(()=>{});
-    state.db=await mysql.createConnection({socketPath:socket,user:'root',timezone:'Z'});
+    state.db=await mysql.createConnection({...connection,timezone:'Z'});
     await state.db.query('CREATE DATABASE IF NOT EXISTS security_evidence_test');
     await state.db.query('USE security_evidence_test');
     const sql=await fs.readFile(new URL('../../../../database/migrations/1456_security_evidence.sql',import.meta.url),'utf8');
