@@ -4,7 +4,7 @@
       ref="grid"
       viewBox="-0.5 -0.5 7 7"
       aria-label="Geoboard pegs and bands"
-      :style="{ background: s.boardColor }"
+      :style="{ '--board-color': s.boardColor }"
       @pointermove="preview"
       @pointerup="finish"
       @pointercancel="drag = null"
@@ -15,16 +15,20 @@
           :key="n"
           :cx="x(n - 1)"
           :cy="y(n - 1)"
-          r=".085"
+          r=".12"
           :fill="s.pegColor"
+          stroke="#fff"
+          stroke-opacity=".8"
+          stroke-width=".035"
         />
         <g v-for="band in s.bands" :key="band.id">
           <polygon
             :points="points(band)"
             :fill="band.color"
-            fill-opacity=".14"
+            fill-opacity=".20"
             :stroke="band.color"
-            stroke-width=".09"
+            stroke-width=".12"
+            stroke-linejoin="round"
           />
           <line
             v-for="(p, i) in shownPegs(band)"
@@ -81,13 +85,13 @@
       <label
         >Band<select v-model.number="chosen">
           <option v-for="b in s.bands" :key="b.id" :value="b.id">
-            {{ b.id }} · {{ b.shared ? 'Shared' : 'Tutor only' }}
+            {{ b.id }} · {{ shared(b) ? 'Shared' : 'Tutor only' }}
           </option>
         </select></label
       >
       <template v-if="band && host"
-        ><button @click="send('grantBand', { band: band.id, shared: !band.shared })">
-          {{ band.shared ? 'Lock band' : 'Share band' }}</button
+        ><button @click="send('grantBand', { band: band.id, shared: !shared(band) })">
+          {{ shared(band) ? 'Lock band' : 'Share band' }}</button
         ><label
           >Band color<input
             type="color"
@@ -155,9 +159,10 @@
 </template>
 <script setup>
 import ToolControls from './ToolControls.vue';
+import { sharedGeoboardBand } from '../../../config/teachingTools/instances.js';
 import { ref, computed, watch } from 'vue';
 import { bandMeasurements } from '../../../config/teachingTools/geometry.js';
-const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, send: Function });
+const props = defineProps({ s: Object, host: Boolean, enabled: Boolean, collaborateTools: Boolean, send: Function });
 const grid = ref(null),
   drag = ref(null),
   holding = ref(false),
@@ -180,7 +185,8 @@ watch(chosen, () => {
   index.value = 0;
 });
 const measure = computed(() => bandMeasurements(band.value.pegs, props.s.size));
-const allowed = (b) => props.enabled && (props.host || b.shared);
+const shared = band => sharedGeoboardBand(band, props.collaborateTools && props.s.mode === 'collaborate');
+const allowed = band => props.enabled && (props.host || shared(band));
 function style(p) {
   props.send('boardStyle', {
     size: props.s.size,
@@ -253,8 +259,9 @@ svg {
   max-width: 100%;
   width: min(100%, 340px);
   height: 285px;
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px #b9d7d3;
+  border-radius: 22px;
+  background: linear-gradient(150deg, #fff9, transparent 65%), var(--board-color);
+  box-shadow: inset 0 0 0 1px #9bc0ba99, inset 0 -4px 8px #264e5520, 0 4px 12px #173b4b20;
   touch-action: none;
   margin: 0.35rem auto;
 }

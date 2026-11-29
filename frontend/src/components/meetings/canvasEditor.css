@@ -32,8 +32,9 @@
 .canvas-inspector>header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;position:sticky;top:0;z-index:3;background:#f7fafc;border-bottom:1px solid var(--canvas-line);}
 .canvas-inspector>header button{border:0;font-size:20px;}
 .library-panel,.tool-properties,.object-options{padding:12px;}
-.inspector-hint{font-size:12px;color:#55707e;padding:0 12px;}
-.object-options{display:flex;gap:7px;flex-wrap:wrap;border-bottom:1px solid var(--canvas-line);}
+.object-options{border-top:1px solid var(--canvas-line);}
+.object-options summary{cursor:pointer;color:#17665c;font-weight:600;}
+.object-options>div{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px;}
 .object-options label{display:flex;align-items:center;gap:6px;}
 .tool-properties:deep(.tool-controls){display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:10px 0;}
 .tool-properties:deep(label){display:flex;flex-direction:column;gap:5px;margin:7px 0;max-width:100%;font-size:12px;}
@@ -54,11 +55,25 @@
 @media(max-width:1000px){.canvas-layout.with-inspector{grid-template-columns:minmax(0,1fr) 240px}.canvas-toolbar{overflow-x:auto}.canvas-toolbar small{display:none}.canvas-toolbar>button{min-width:36px}.student-state{display:none}}
 @media(max-width:650px){.canvas-layout.with-inspector{grid-template-columns:minmax(0,1fr)}.canvas-inspector{height:320px;border-left:0;border-top:1px solid var(--canvas-line)}.canvas-editor .sheet-viewport{height:430px}.canvas-footer{gap:4px;flex-wrap:wrap}.canvas-toolbar{min-height:46px}.object-actions button{font-size:20px;min-width:38px;min-height:38px}.pen-options{flex-wrap:wrap}}
 
-.canvas-editor.pen-active .sheet-viewport{height:clamp(260px,calc(100dvh - 478px),852px)}
+.canvas-editor .sheet-viewport{background:#eaf1f5;}
+.canvas-editor .sheet-viewport.fit-viewport{overflow:hidden;}
+.canvas-editor .sheet{box-shadow:0 0 0 1px #cbdbe5;}
+.canvas-editor .sheet.inking{cursor:crosshair;}
+.canvas-editor .text-composer textarea{min-height:0;resize:vertical;}
+.canvas-editor .canvas-object > strong{white-space:pre-wrap;}
+.canvas-editor .editing-lock{flex-shrink:0;}
 
 .manipulative-tray:deep(select),.manipulative-tray:deep(input){font:inherit;border:1px solid #b6ced6;border-radius:7px;padding:7px;background:white;color:#173d51;max-width:180px}.manipulative-tray:deep(input[type=number]){width:80px}
 .canvas-editor .object-resize:after{content:"";position:absolute;inset:-9px}
 
 .canvas-editor .sheet .fraction-palette-object,.canvas-editor .sheet .fraction-palette-object.selected{border:0;box-shadow:none;pointer-events:none}.tool-properties:deep(.mode){height:auto;min-height:0;display:block;margin-bottom:16px}.tool-properties:deep(.mode label){margin-top:0}
 
-.tool-properties:deep(.mode strong),.tool-properties:deep(.mode small){display:block;margin:6px 0}.canvas-editor :deep(.sound-boxes){padding:25px 10px}.canvas-editor :deep(.sound-boxes .slots){gap:12px}.canvas-editor :deep(.sound-boxes .slots button){width:110px;height:110px;font-size:38px;border-radius:15px;background:linear-gradient(#fff,#e1f1f5)}
+.tool-properties:deep(.mode strong),.tool-properties:deep(.mode small){display:block;margin:6px 0}
+.canvas-editor :deep(.sound-boxes){container-type:inline-size;padding:8px;box-sizing:border-box;}
+.canvas-editor :deep(.sound-boxes p){margin:0 0 6px;}
+.canvas-editor :deep(.sound-boxes .slots){gap:6px;}
+.canvas-editor :deep(.sound-boxes .slots button){width:clamp(30px, 8cqw, 56px);height:48px;font-size:18px;border-radius:10px;background:linear-gradient(#fff,#e1f1f5);}
+.canvas-editor :deep(.sound-boxes .sound-tiles){margin-top:8px;}
+.canvas-editor .panning .ink-layer{pointer-events:auto;}
+
+.fraction-placeholder{pointer-events:auto;}

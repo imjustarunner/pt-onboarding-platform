@@ -85,8 +85,8 @@ async function pageItems(db,ctx,boardId){const [rows]=await db.execute(`SELECT i
 // Caller holds the encounter row lock for the entire validation and append.
 export async function authorizeBoard(db, ctx, type, p) {
   const host = ctx.role === 'provider';
-  const current = await latest(db, ctx, "artifact_type='share'");
-  const shared = current && unpack(current);
+  let current = await latest(db, ctx, "artifact_type='share'");
+  let shared = current && unpack(current);
   if (type === 'share') {
     if (!host && (p.mode === 'whiteboard' || shared?.mode === 'whiteboard'))
       throw fail(403, 'Only the host can open or replace a whiteboard.');
@@ -97,7 +97,8 @@ export async function authorizeBoard(db, ctx, type, p) {
         p.mode !== 'whiteboard' ||
         !origin ||
         unpack(origin).mode !== 'whiteboard' ||
-        unpack(origin).boardId
+        unpack(origin).boardId ||
+        Boolean(unpack(origin).screenOverlay) !== Boolean(p.screenOverlay)
       )
         throw fail(400, 'Choose a whiteboard from this encounter.');
     }
@@ -129,21 +130,41 @@ export async function authorizeBoard(db, ctx, type, p) {
       goalId: source.goalId || null
     };
   }
+  // In the NLU Hub, a screen annotation can be active alongside the lesson board.
+  // Retain the current lesson share beneath annotations without reopening older lesson pages.
+  if (ctx.kind === 'tutoring' && ctx.teachingTools && shared?.screenOverlay) {
+    const annotationId = Number(shared.boardId || current.id);
+    if (p.shareId === annotationId && !host) requireHost(ctx);
+    if (p.shareId !== annotationId) {
+      do {
+        current = await latest(db, ctx, "artifact_type='share' AND id<?", [current.id]);
+        shared = current && unpack(current);
+      } while (shared?.screenOverlay);
+    }
+  }
   if (
     !id(p.shareId) ||
     shared?.mode !== 'whiteboard' ||
     Number(shared.boardId || current.id) !== p.shareId
   )
-    throw fail(409, 'This board has changed. Reopen the current page.');
+    throw fail(409, 'The whiteboard page changed before this edit was saved.');
+  let pageLock;
+  if (!host || type === 'board_tool_action') {
+    const lock = await latest(db, ctx, "artifact_type='board_lock' AND board_id=?", [p.shareId]);
+    pageLock = lock && unpack(lock);
+  }
   if (!host) {
     if (!['drawing', 'board_visibility', 'board_answer', 'board_tool_action'].includes(type)) requireHost(ctx);
-    const lock = await latest(db, ctx, "artifact_type='board_lock' AND board_id=?", [p.shareId]);
-    if (!lock || unpack(lock).locked !== false) throw fail(403, 'The host has paused student editing.');
+    if (pageLock?.locked !== false) throw fail(403, 'The host has paused student editing.');
   }
   const base = { shareId: p.shareId };
   if (type === 'board_lock') {
     if (typeof p.locked !== 'boolean') throw fail(400, 'Choose an editing mode.');
-    return { ...base, locked: p.locked };
+    return {
+      ...base,
+      locked: p.locked,
+      ...(!p.locked && ctx.teachingTools && p.collaborateTools === true ? { collaborateTools: true } : {})
+    };
   }
   if (type === 'board_surface') {
     if (!['blank', 'dots', 'lined', 'grid'].includes(p.surface))
@@ -194,7 +215,7 @@ export async function authorizeBoard(db, ctx, type, p) {
         const sourcePayload = source && unpack(source);
         if (!sourcePayload?.teachingTool || sourcePayload.shareId !== p.shareId) throw fail(404, 'Choose a tool on this board.');
         const stateRow = await latest(db, ctx, "board_target_id=? AND artifact_type='board_tool_action'", [p.duplicateOf]);
-        teachingTool = { ...(stateRow ? unpack(stateRow).state : sourcePayload.teachingTool), revision: 0, mode:'demonstrate', submitted:false };
+        teachingTool = { ...(stateRow ? unpack(stateRow).state : sourcePayload.teachingTool), revision: 0, mode:'demonstrate', modeExplicit: false, submitted:false };
       }
     }
     const model = practiceModel(p.model);
@@ -258,7 +279,10 @@ export async function authorizeBoard(db, ctx, type, p) {
       if (p.restoreEventId !== null && !saved) throw fail(404, 'The saved object state is unavailable.');
       return {...target,action:p.action,state:{...(saved?unpack(saved).state:original.teachingTool),revision:state.revision+1}};
     }
-    const next = applyToolAction(state, p, {host});
+    const next = applyToolAction(state, p, {
+      host,
+      collaborateTools: ctx.teachingTools && pageLock?.locked === false && pageLock.collaborateTools === true
+    });
     return { ...target, action: p.action, state: next };
   }
   if (type === 'board_move') {

@@ -14,7 +14,7 @@
         {{ tile === 'counter' ? '●' : s.segments[tile] || '·' }}
       </button>
     </div>
-    <ToolControls tray><div class="tool-controls">
+    <div class="tool-controls sound-tiles" role="group" aria-label="Sound tiles">
       <button
         v-for="tile in tray"
         :key="tile.id"
@@ -23,11 +23,13 @@
         @pointerdown="pick($event, tile.id)"
         @pointerup="drop"
         @click="selected = tile.id"
+        type="button"
       >
         {{ tile.text }}
       </button>
-    </div></ToolControls>
-    <ToolControls><details v-if="host">
+      <button type="button" :disabled="!enabled" :aria-pressed="selected === null" @click="selected = null">Erase sound</button>
+    </div>
+    <ToolControls><details v-if="host" open>
       <summary>Word and sounds</summary>
       <div class="tool-controls">
         <button
@@ -42,7 +44,7 @@
         <label>Word<input v-model.trim="word" maxlength="60" required /></label
         ><label
           >Spellings, one per sound<input v-model="segmentation" required placeholder="sh | i | p" /></label
-        ><button>Use word</button>
+        ><button type="submit">Use word</button>
       </form>
       <label
         ><input
@@ -68,10 +70,10 @@ const tray = computed(() => [
   ...props.s.segments.map((text, id) => ({ id, text })).reverse(),
 ]);
 watch(
-  () => props.s.segments,
-  () => {
-    word.value = props.s.word;
-    segmentation.value = props.s.segments.join(' | ');
+  [() => props.s.word, () => props.s.segments.join(' | ')],
+  ([savedWord, savedSegments]) => {
+    word.value = savedWord;
+    segmentation.value = savedSegments;
     selected.value = 'counter';
   },
   { immediate: true },
@@ -87,8 +89,8 @@ function pick(e, id) {
   e.currentTarget.setPointerCapture?.(e.pointerId);
 }
 function drop(e) {
-  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-slot]');
-  if (target && activity.value.contains(target)) place(Number(target.dataset.slot));
+  const target = document.elementFromPoint?.(e.clientX, e.clientY)?.closest('[data-slot]');
+  if (target && activity.value?.contains(target)) place(Number(target.dataset.slot));
 }
 </script>
 <style scoped>
@@ -119,8 +121,15 @@ function drop(e) {
 .tool-controls button {
   touch-action: none;
 }
-.tool-controls [aria-pressed='true'] {
+.sound-boxes .sound-tiles [aria-pressed='true'] {
   background: #b7e5d7;
+}
+.sound-tiles {
+  gap: 6px;
+  padding: 0 8px;
+}
+.sound-tiles button {
+  touch-action: none;
 }
 .sound-boxes details {
   text-align: left;

@@ -5,12 +5,16 @@ export function teachingPage(events, boardId) {
     answers = new Map(),
     reviews = new Map();
   let locked = true,
+    collaborateTools = false,
     surface = 'dots';
   for (const event of events) {
     const p = event.payload;
     if (p.shareId !== boardId) continue;
     if (event.type === 'board_surface') surface = p.surface;
-    if (event.type === 'board_lock') locked = p.locked;
+    if (event.type === 'board_lock') {
+      locked = p.locked;
+      collaborateTools = !locked && p.collaborateTools === true;
+    }
     if (event.type === 'board_clear') {for(const [id,item] of items)archived.set(id,item);items.clear();}
     if(event.type==='board_restore')for(const id of p.targetIds||[]){const item=items.get(Number(id))||archived.get(Number(id));if(item){items.set(Number(id),{...item,visible:true,changedBy:event.actor,changedAt:event.id});}}
     if (event.type === 'drawing' || event.type === 'board_prompt')
@@ -29,5 +33,5 @@ export function teachingPage(events, boardId) {
     if (event.type === 'board_answer') answers.set(p.targetId, event);
     if (event.type === 'board_review') reviews.set(p.targetId, p.rating);
   }
-  return { locked, surface, items: [...items.values()], answers, reviews };
+  return { locked, collaborateTools, surface, items: [...items.values()], answers, reviews };
 }

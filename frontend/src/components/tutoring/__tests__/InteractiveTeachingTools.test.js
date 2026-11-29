@@ -97,7 +97,8 @@ describe('teaching-tool activities', () => {
     for (const piece of [1, 2, 3]) x.student('flip', { piece });
     await view.setProps({ s: x.get() });
     expect(view.findAll('.disc')).toHaveLength(5);
-    expect(view.get('output').text()).toContain('2 front · 3 flipped');
+    expect(view.findAll('.disc[aria-pressed="true"]')).toHaveLength(3);
+    expect(view.find('output').exists()).toBe(false);
     await view.get('button[aria-label="Counter 1"]').trigger('click');
     expect(send).toHaveBeenCalledWith({ revision: x.get().revision, action: 'flip', piece: 0 });
   });
@@ -111,6 +112,8 @@ describe('teaching-tool activities', () => {
     expect(timerRemaining(x.get(), 7000)).toBe(11000);
     x.tutor('start', {}, 8000);
     expect(timerRemaining(x.get(), 20000)).toBe(0);
+    x.tutor('restartTimer', {}, 25000);
+    expect(timerRemaining(x.get(), 25000)).toBe(15000);
     expect(() => x.student('resetTimer', { seconds: 10 })).toThrow();
   });
   it('preserves an observed zero, leaves missing cells blank, and keeps label attachments when the tutor moves the target', () => {
@@ -174,4 +177,58 @@ it('applies the per-tile lock and keeps the original piece when a copy moves',()
  tray.student('movePiece',{piece:2,x:42,y:36,rotation:0});
  expect(tray.get().pieces.map(b=>b.x)).toEqual([12,42]);
  expect(()=>tray.student('removePiece',{piece:1})).toThrow();
+});
+
+
+it('renders a labeled twelfth and a thirty-part circle with opt-in sector labels', async () => {
+  const x = exercise(ids.fractions);
+  x.tutor('addPiece', { d: 12, shape: 'bar', x: 10, y: 20 });
+  x.tutor('addPiece', { d: 30, shape: 'partitioned-circle', x: 50, y: 30 });
+  const send = vi.fn(async ({ action, ...details }) => {
+    x.tutor(action, details);
+    await view.setProps({ s: x.get() });
+  });
+  const view = mount(Activity, { props: { s: x.get(), host: true, editable: true, send } });
+  try {
+    expect(view.get('[data-piece="1"] text').text()).toBe('1/12');
+    const circle = view.get('[data-piece="2"]');
+    expect(circle.findAll('[data-sector]')).toHaveLength(30);
+    expect(circle.findAll('text')).toHaveLength(0);
+    const sector = circle.get('[data-sector="29"]');
+    await sector.trigger('keydown', { key: 'Enter' });
+    expect(sector.attributes('aria-pressed')).toBe('true');
+    await sector.trigger('keydown', { key: ' ' });
+    expect(sector.attributes('aria-pressed')).toBe('false');
+    await view.get('[aria-label="Fraction shape"]').setValue('partitioned-circle');
+    await view.get('.circle-controls').trigger('submit');
+    expect(x.get().pieces.at(-1)).toMatchObject({ d: 10, shape: 'partitioned-circle' });
+    await view.findAll('label').find(label => label.text() === 'Circle labels').get('input').setValue(true);
+    expect(circle.findAll('text')).toHaveLength(30);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('keeps the chosen sound tile and unsaved word fields across placements', async () => {
+  const x = exercise(ids.sounds);
+  const send = vi.fn(async ({ action, ...details }) => {
+    x.tutor(action, details);
+    await view.setProps({ s: x.get() });
+  });
+  const view = mount(Activity, { props: { s: x.get(), host: true, editable: true, send } });
+  try {
+    const field = view.findAll('label').find(label => label.text() === 'Word').get('input');
+    await field.setValue('that');
+    const tile = view.findAll('.sound-tiles button').find(button => button.text() === 'sh');
+    await tile.trigger('click');
+    await view.get('[data-slot="0"]').trigger('click');
+    expect(view.get('[data-slot="0"]').text()).toBe('sh');
+    expect(tile.attributes('aria-pressed')).toBe('true');
+    expect(field.element.value).toBe('that');
+    await view.findAll('.sound-tiles button').find(button => button.text() === 'Erase sound').trigger('click');
+    await view.get('[data-slot="0"]').trigger('click');
+    expect(x.get().slots[0]).toBeNull();
+  } finally {
+    view.unmount();
+  }
 });

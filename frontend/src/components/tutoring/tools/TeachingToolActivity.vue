@@ -5,28 +5,28 @@
         >Instruction mode
         <select
           aria-label="Instruction mode"
-          :value="s.mode"
+          :value="mode"
           :disabled="busy"
           @change="command('mode', { mode: $event.target.value })"
         >
           <option v-for="(label, key) in modes" :key="key" :value="key">{{ label }}</option>
         </select></label
-      ><strong v-else>{{ modes[s.mode] }}</strong>
+      ><strong v-else>{{ modes[mode] }}</strong>
       <small v-if="!host">{{
         s.submitted
           ? 'Work submitted'
           : enabled
             ? 'Your turn'
-            : s.mode === 'demonstrate'
+            : mode === 'demonstrate'
               ? 'Watch your tutor'
               : 'Student editing is paused'
       }}</small>
     </div></ToolControls>
     <fieldset :disabled="busy">
-      <component :is="renderer" v-bind="s.toolId === ids.fractions ? {boardSurface,objectOrigin,layer} : {}" :s="s" :host="host" :enabled="enabled" :send="command" />
+      <component :is="renderer" v-bind="s.toolId === ids.fractions ? {boardSurface,objectOrigin,layer} : s.toolId === ids.pegs ? {collaborateTools} : {}" :s="displayState" :host="host" :enabled="enabled" :send="command" />
     </fieldset>
     <ToolControls tray><button
-      v-if="!host && s.toolId !== ids.timer && ['practice', 'assess'].includes(s.mode)"
+      v-if="!host && s.toolId !== ids.timer && ['practice', 'assess'].includes(mode)"
       :disabled="!enabled"
       @click="command('submit', {})"
     >
@@ -37,6 +37,7 @@
 <script setup>
 import { computed, provide, toRef } from 'vue';
 import ToolControls from './ToolControls.vue';
+import { effectiveToolMode } from '../../../config/teachingTools/instances.js';
 import { ids, modes, tools } from '../../../config/teachingTools/catalog.js';
 import SoundBoxes from './SoundBoxes.vue';
 import BaseTenBlocks from './BaseTenBlocks.vue';
@@ -47,9 +48,9 @@ import Counters from './Counters.vue';
 import DataTable from './DataTable.vue';
 import DragLabels from './DragLabels.vue';
 import SandTimer from './SandTimer.vue';
-const props = defineProps({ s: Object, boardSurface: Object, objectOrigin: Object, layer: Number, host: Boolean, editable: Boolean, busy: Boolean, send: Function, canvas: Boolean, selected: Boolean, inspector: Object, tray: Object });
-const emit=defineEmits(['activate']);
-provide('teaching-tool-controls', {...Object.fromEntries(['canvas','selected','inspector','tray','host'].map(key=>[key,toRef(props,key)])),activate:()=>emit('activate')});
+const props = defineProps({ s: Object, boardSurface: Object, objectOrigin: Object, layer: Number, host: Boolean, editable: Boolean, busy: Boolean, send: Function, canvas: Boolean, collaborateTools: Boolean, selected: Boolean, inspector: Object, tray: Object });
+const emit=defineEmits(['activate', 'settings', 'cycle-mode']);
+provide('teaching-tool-controls', {...Object.fromEntries(['canvas','selected','inspector','tray','host'].map(key=>[key,toRef(props,key)])),activate:()=>emit('activate'),settings:()=>emit('settings'),cycleMode:()=>emit('cycle-mode')});
 const renderer = computed(
   () =>
     ({
@@ -65,9 +66,11 @@ const renderer = computed(
     })[props.s.toolId],
 );
 const title = computed(() => tools.find((t) => t.id === props.s.toolId)?.title);
+const mode = computed(() => effectiveToolMode(props.s, props.collaborateTools));
+const displayState = computed(() => props.s.mode === mode.value ? props.s : { ...props.s, mode: mode.value });
 const enabled = computed(
   () =>
-    !props.busy && props.editable && (props.host || (!props.s.submitted && props.s.mode !== 'demonstrate')),
+    !props.busy && props.editable && (props.host || (!props.s.submitted && mode.value !== 'demonstrate')),
 );
 function command(action, payload) {
   if (!props.busy) return props.send({ revision: props.s.revision, action, ...payload });
@@ -107,7 +110,7 @@ function command(action, payload) {
 .canvas-activity { height: 100%; }
 .canvas-activity fieldset { height: 100%; }
 .canvas-activity :deep(fieldset > div) { height: 100%; }
-.canvas-activity :deep(svg:not(.board-fractions)) { width: 100%; height: 100%; max-height: 100%; margin: 0; }
+.canvas-activity :deep(fieldset svg:not(.board-fractions):not(.timer svg)) { width: 100%; height: 100%; max-height: 100%; margin: 0; }
 .canvas-activity :deep(.tile-workbench.detached) { pointer-events: none; }
 .activity :deep(summary) {
   cursor: pointer;

@@ -10,7 +10,7 @@
   <p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div v-if="editorId||viewingSharedId" class="stage"><button class="return" @click="editorId=null;viewingSharedId=null">Return to shared lesson</button><TutoringWorksheet :key="'edit-'+(editorId||viewingSharedId)" :version-id="editorId||viewingSharedId" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="editorId=null;refresh()"/></div>
   <div v-else-if="active?.payload.mode==='whiteboard'" class="stage board-stage" :inert="closed||undefined">
-   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :key="active.payload.boardId||active.id" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :materials="materials" :read-material="readMaterial"/>
+   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :materials="materials" :read-material="readMaterial"/>
   </div>
   <div v-else-if="active?.payload.mode==='worksheet'" class="stage"><TutoringWorksheet :key="'shared-'+active.payload.versionId" :version-id="Number(active.payload.versionId)" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="refresh"/></div>
   <div v-else class="ready-stage"><div class="ready-icon">▤</div><h2>{{host?'Ready for today’s learning':'You’re in the right place'}}</h2><p>{{host?'Open a whiteboard, prepare a worksheet, or choose a reviewed activity. Your lesson stays with this appointment.':'Your tutor will share a whiteboard or worksheet here. Your learning stays together in this session.'}}</p><button v-if="host&&!closed" class="primary" @click="whiteboard">Open shared whiteboard</button><span v-else>{{closed?'This session has ended.':'Waiting for your tutor to share'}}</span></div>
@@ -50,19 +50,48 @@ function selectPanel(p){if(p==='notes')showNotes();else{board.value?.closeContro
 function closeBackdrop(e){if(e.target===summaryDialog.value){const b=e.target.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.target.close();}}
 
 let cursor=0,disposed=false,poll,reading=false,writes=Promise.resolve();
-const active=computed(()=>events.value.filter(e=>e.type==='share').at(-1));
+const isLessonShare = event => event.type === 'share' && (!props.teachingTools || !event.payload.screenOverlay);
+const active=computed(()=>events.value.findLast(isLessonShare));
 const chats=computed(()=>events.value.filter(e=>e.type==='chat'));
 const activities=computed(()=>events.value.filter(e=>e.type==='board_prompt'&&!e.payload.teachingTool||e.type==='share'&&!e.payload.boardId&&!['video','whiteboard'].includes(e.payload.mode)));
 const reviewed=id=>events.value.filter(e=>e.type==='board_review'&&Number(e.payload.targetId)===id).at(-1)?.payload.rating;
 function merge(items){const focusItem=items.filter(e=>e.type==='session_focus').at(-1);if(focusItem)emit('session-focus',focusItem.payload.text);const map=new Map(events.value.map(e=>[e.id,e]));for(const e of items)map.set(e.id,e);events.value=[...map.values()].sort((a,b)=>a.id-b.id);}
 async function refresh(){if(disposed||reading||!props.pollAllowed())return;reading=true;try{let more=true;while(more&&!disposed){const d=await props.workspaceRequest('?afterId='+cursor);if(disposed)return;actor.value=d.actor;merge(d.artifacts||[]);cursor=d.nextCursor||cursor;more=d.hasMore===true;}if(!failed.value)error.value='';}catch(e){if(!disposed&&e.response?.status!==423)error.value=e.response?.data?.error?.message||'The lesson connection was interrupted. Your local changes are retained.';}finally{reading=false;}}
-function save(type,payload,requestId=crypto.randomUUID()){
- const body={type,payload,requestId};
- const operation=writes.catch(()=>{}).then(async()=>{saving.value=true;try{if(!props.pollAllowed())throw new Error('Unlock your session before saving this change.');const result=await props.workspaceRequest('',{method:'POST',body});merge([result.artifact]);if(!failedWrites.value.length)error.value='';emit('changed');return result;}catch(e){if(type==='board_tool_action' && [400,403,409].includes(e.response?.status)){await refresh();notice.value=e.response?.data?.error?.message||'This tool changed. Review the current board and try again.';throw e;}if(!failedWrites.value.some(f=>f.requestId===requestId))failedWrites.value.push(body);failed.value=failedWrites.value[0];error.value=e.response?.data?.error?.message||'Your change was not saved. Retry before leaving this lesson.';throw e;}finally{saving.value=false;}});
- writes=operation;return operation;
+function save(type, payload, requestId = crypto.randomUUID()) {
+ const body = { type, payload, requestId };
+ const operation = writes.catch(() => {}).then(async () => {
+  saving.value = true;
+  try {
+   if (!props.pollAllowed()) throw new Error('Unlock your session before saving this change.');
+   const result = await props.workspaceRequest('', { method: 'POST', body });
+   merge([result.artifact]);
+   if (!failedWrites.value.length) error.value = '';
+   emit('changed');
+   return result;
+  } catch (e) {
+   const boardWrite = type.startsWith('board_') && type !== 'board_review' || type === 'drawing';
+   const rejected = [400, 403, 404, 409, 410].includes(e.response?.status);
+   if (boardWrite && rejected) {
+    await refresh();
+    if (active.value?.payload.mode === 'whiteboard' &&
+        Number(active.value.payload.boardId || active.value.id) !== payload.shareId) {
+     notice.value = 'The whiteboard page changed before your edit was saved. The current page is now open.';
+    }
+    throw e;
+   }
+   if (!failedWrites.value.some(f => f.requestId === requestId)) failedWrites.value.push(body);
+   failed.value = failedWrites.value[0];
+   error.value = e.response?.data?.error?.message || 'Your change was not saved. Retry before leaving this lesson.';
+   throw e;
+  } finally {
+   saving.value = false;
+  }
+ });
+ writes = operation;
+ return operation;
 }
 async function retry(){const f=failedWrites.value.shift();if(!f)return;failed.value=failedWrites.value[0]||null;try{await save(f.type,f.payload,f.requestId);failed.value=failedWrites.value[0]||null;if(!failed.value)error.value='';}catch{}}
-async function whiteboard(){editorId.value=null;if(active.value?.payload.mode==='whiteboard')return;const last=events.value.filter(e=>e.type==='share'&&e.payload.mode==='whiteboard').at(-1);try{await save('share',{mode:'whiteboard',title:'Shared whiteboard',...(last?{boardId:last.payload.boardId||last.id}:{})});}catch{}}
+async function whiteboard(){editorId.value=null;if(active.value?.payload.mode==='whiteboard')return;const last=events.value.findLast(e=>isLessonShare(e)&&e.payload.mode==='whiteboard');try{await save('share',{mode:'whiteboard',title:'Shared whiteboard',...(last?{boardId:last.payload.boardId||last.id}:{})});}catch{}}
 async function loadMaterials(){try{const d=await props.request('/studio/materials');if(!disposed)materials.value=d.materials;}catch(e){error.value=e.response?.data?.error?.message||'Materials could not be loaded.';}}
 async function blank(m){try{const v=await props.request('/studio/materials/'+m.id+'/versions','post',{instructions:'',questions:[]});editorId.value=v.id;await loadMaterials();}catch(e){error.value=e.response?.data?.error?.message||e.message;}}
 async function upload(e){const file=e.target.files[0];if(!file)return;uploading.value=true;error.value='';try{const form=new FormData();form.append('file',file);form.append('title',file.name);const d=await props.request('/studio/materials','post',form);await loadMaterials();await blank(d.material);notice.value='Source saved privately. Add and review answer areas before sharing.';}catch(err){error.value=err.response?.data?.error?.message||'The upload was not saved. Choose the file and retry.';}finally{uploading.value=false;e.target.value='';}}

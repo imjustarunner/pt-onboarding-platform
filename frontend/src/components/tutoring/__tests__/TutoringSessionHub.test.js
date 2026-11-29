@@ -18,3 +18,22 @@ it('warns at the scheduled end and offers review after the grace window closes',
 
 it('restricts student screen sharing to an assigned tutor grant and keeps the end review visible',async()=>{const w=render({state:{...state,host:false,visit:{status:'admitted'}},video:{sessionId:'test-media'}});const media=w.findComponent({name:'VideoSessionRoom'});expect(media.props()).toMatchObject({screenShareMode:'restricted',screenShareHostRole:'provider',canShareScreen:false,canGrantScreenShare:false});await w.setProps({state:{...state,status:'completed'},closed:true,reviewOnEnd:true,video:null});expect(w.text()).toContain('Review, sign and share');expect(w.text()).toContain('does not sign a note or send a summary');w.unmount();});
 it('asks who is joining without changing the invitation owner or admission',async()=>{const w=render({state:{...state,host:false,visit:{status:'waiting'}},guest:true,wantsJoin:true});await w.find('select').setValue('student');expect(w.emitted('select-participant')[0]).toEqual(['student']);expect(w.text()).toContain('waiting room');expect(w.find('[data-studio]').exists()).toBe(false);w.unmount();});
+
+it('confirms who is joining after the waiting-room visit reflects the saved choice', async () => {
+  const visit = { status: 'waiting', participantKind: 'unspecified' };
+  const w = render({ state: { ...state, host: false, visit }, guest: true, wantsJoin: true, participantKind: 'student' });
+  try {
+    const confirm = () => w.findAll('button').find(button => button.text() === 'Confirm who is joining');
+    await confirm().trigger('click');
+    expect(w.emitted('join')).toHaveLength(1);
+    expect(w.text()).not.toContain('Participant confirmed');
+    await w.setProps({ state: { ...state, host: false, visit: { ...visit, participantKind: 'student' } } });
+    expect(w.text()).toContain('Participant confirmed');
+    expect(confirm()).toBeUndefined();
+    await w.setProps({ participantKind: 'student_and_guardian' });
+    expect(w.text()).not.toContain('Participant confirmed');
+    expect(confirm().element.disabled).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});

@@ -1,4 +1,5 @@
 import {mount,flushPromises} from '@vue/test-utils';
+import {reactive} from 'vue';
 import {afterEach,expect,it,vi} from 'vitest';
 import Board from '../SharedTeachingBoard.vue';
 import Studio from '../../tutoring/TutoringSessionStudio.vue';
@@ -85,4 +86,68 @@ it('retries only pending verified presence, bounded to three server-checked atte
  const denied=vi.fn().mockRejectedValue({response:{status:403}});await expect(admitWithPresenceRetry(denied,()=>true,wait)).rejects.toBeDefined();expect(denied).toHaveBeenCalledTimes(1);
  const absent=vi.fn().mockRejectedValue(pending);await expect(admitWithPresenceRetry(absent,()=>true,wait)).rejects.toBe(pending);expect(absent).toHaveBeenCalledTimes(3);
  let current=true;const stopped=vi.fn().mockRejectedValue(pending);await expect(admitWithPresenceRetry(stopped,()=>current,async()=>{current=false;})).rejects.toHaveProperty('stale',true);expect(stopped).toHaveBeenCalledTimes(1);
+});
+
+
+it('keeps the teaching tool library open when the active board changes', async () => {
+ const first = { id: 1, type: 'share', payload: { mode: 'whiteboard' } };
+ const second = { id: 2, type: 'share', payload: { mode: 'whiteboard' } };
+ const w = mount(Board, { props: { boardId: 1, events: [first], host: true, teachingTools: true, save: vi.fn() } });
+ mounted.push(w);
+ await w.get('[aria-label="Teaching tools"]').trigger('click');
+ expect(w.get('.canvas-inspector header').text()).toContain('Teaching tools');
+ await w.setProps({ events: [first, second], boardId: 2 });
+ expect(w.get('.canvas-inspector header').text()).toContain('Teaching tools');
+ expect(w.get('.canvas-footer').text()).toContain('Page 2 of 2');
+});
+
+it('keeps ink visible until it is saved and finishes a shape at the pointer-up location', async () => {
+ const first = { id: 1, type: 'share', payload: { mode: 'whiteboard' } };
+ let finishSave;
+ const save = vi.fn(() => new Promise(resolve => { finishSave = resolve; }));
+ const w = mount(Board, { props: { boardId: 1, events: [first], teachingTools: true, host: true, save } });
+ mounted.push(w);
+ const layer = w.get('.ink-layer');
+ vi.spyOn(layer.element, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 1000, height: 700 });
+ await w.get('[aria-label="Shapes"]').trigger('click');
+ layer.element.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 20, clientY: 30 }));
+ layer.element.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 90, clientY: 100 }));
+ await flushPromises();
+ const points = [[20,30],[90,30],[90,100],[20,100],[20,30]];
+ expect(save.mock.calls[0][1].points).toEqual(points);
+ expect(layer.get('polyline').attributes('points')).toBe('20,30 90,30 90,100 20,100 20,30');
+ const drawing = { id: 2, type: 'drawing', payload: save.mock.calls[0][1] };
+ await w.setProps({ events: [first, drawing] });
+ finishSave({ artifact: drawing });
+ await flushPromises();
+ expect(layer.findAll('polyline')).toHaveLength(1);
+});
+
+it('keeps a full-height resize inside the board geometry limit', async () => {
+ const events = [
+  { id: 1, type: 'share', payload: { mode: 'whiteboard' } },
+  { id: 2, type: 'board_prompt', payload: { shareId: 1, format: 'example', prompt: 'Text', x: 0, y: 0, width: 55, height: 94 } }
+ ];
+ const save = vi.fn().mockResolvedValue(true);
+ const w = mount(Board, { props: { boardId: 1, events, teachingTools: true, host: true, save } });
+ mounted.push(w);
+ w.get('article strong').element.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2 }));
+ await flushPromises();
+ await w.get('[aria-label="Resize selected object"]').trigger('keydown', { key: 'ArrowDown' });
+ expect(save.mock.calls[0][1]).toMatchObject({ y: 0, height: 94 });
+});
+
+it('saves a tool action when the board event comes from Vue reactive workspace state', async () => {
+ const events = reactive([
+  { id: 1, type: 'share', payload: { mode: 'whiteboard' } },
+  { id: 2, type: 'board_prompt', payload: { shareId: 1, format: 'example', prompt: 'Counters', x: 5, y: 5, width: 42, height: 34, teachingTool: createInstance(ids.counters) } }
+ ]);
+ const save = vi.fn().mockResolvedValue(true);
+ const w = mount(Board, { props: { boardId: 1, events, teachingTools: true, host: true, save } });
+ mounted.push(w);
+ await vi.waitFor(() => expect(w.find('[aria-label="Counter 1"]').exists()).toBe(true));
+ await w.get('[aria-label="Counter 1"]').trigger('click');
+ expect(save).toHaveBeenCalledWith('board_tool_action', {
+  shareId: 1, targetId: 2, revision: 0, action: 'flip', piece: 0
+ }, expect.any(String));
 });

@@ -12,17 +12,14 @@
           :aria-label="'Counter ' + (n + 1)"
           :aria-pressed="s.flipped.includes(n)"
           :disabled="!enabled"
-          :style="{ background: s.flipped.includes(n) ? s.back : s.front }"
+          :style="{ '--coin-color': s.flipped.includes(n) ? s.back : s.front }"
           @click="send('flip', { piece: n })"
         >
-          <span>{{ s.flipped.includes(n) ? '−' : '+' }}</span>
+          <span aria-hidden="true">{{ s.flipped.includes(n) ? '−' : '+' }}</span>
         </button>
       </div>
     </div>
-    <output v-if="s.mode !== 'assess'"
-      >{{ groups.flat().length - s.flipped.length }} front · {{ s.flipped.length }} flipped</output
-    >
-    <ToolControls><details v-if="host">
+    <ToolControls><details v-if="host" open>
       <summary>Problem and colors</summary>
       <form class="tool-controls" @submit.prevent="send('problem', { left, right, operator })">
         <input type="number" aria-label="First number" v-model.number="left" min="0" max="30" required />
@@ -95,25 +92,33 @@ const groups = computed(() => {
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
-  border: 2px dashed #99b1bd;
-  border-radius: 10px;
+  align-content: flex-start;
+  border-radius: 12px;
+  background: #eaf3f78c;
 }
-.disc {
+.group .disc {
+  flex: 0 0 35px;
+  width: 35px;
+  height: 35px;
+  min-height: 35px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  width: 32px;
-  height: 32px;
-  border: 1.5px solid #324652;
-  box-shadow: inset 0 1px 2px #fff;
+  background: radial-gradient(circle at 38% 28%, color-mix(in srgb, var(--coin-color) 55%, white), var(--coin-color) 70%);
+  box-shadow: inset 0 2px 2px #ffffff90, inset 0 -3px 3px #4b2a2330, 0 2px 3px #19364a30;
   display: grid;
   place-items: center;
   color: #172d3e;
+  touch-action: manipulation;
 }
-.disc span {
-  background: #ffffffe0;
-  border-radius: 40%;
-  padding: 0 3px;
+.group .disc:not(:disabled):hover {
+  filter: brightness(1.1);
+  background: radial-gradient(circle at 38% 28%, color-mix(in srgb, var(--coin-color) 55%, white), var(--coin-color) 70%);
 }
-.disc:disabled {
+.group .disc span {
+  font-weight: 700;
+}
+.group .disc:disabled {
   opacity: 1;
 }
 </style>

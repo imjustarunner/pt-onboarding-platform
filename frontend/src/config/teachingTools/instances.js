@@ -105,26 +105,33 @@ export function createInstance(toolId, mode = 'demonstrate', template) {
       return { ...base, duration: 60, remainingMs: 60000, startedAt: null, tint: '#178475' };
   }
 }
-export function applyToolAction(current, command, { host, now = Date.now() } = {}) {
+export function effectiveToolMode(state, collaborateTools) {
+  if (collaborateTools && state.mode === 'demonstrate' && !state.modeExplicit && state.toolId !== ids.timer)
+    return 'collaborate';
+  return state.mode;
+}
+export function applyToolAction(current, command, { host, collaborateTools = false, now = Date.now() } = {}) {
   if (!command || typeof command !== 'object') fail(400, 'Choose a tool action.');
   if (command.revision !== current.revision)
     fail(409, 'This tool changed. Review the current board before trying again.');
   const s = structuredClone(current);
   const a = command.action;
+  const mode = effectiveToolMode(s, collaborateTools);
   if (a === 'mode') {
     requireHost(host);
     s.mode = one(command.mode, Object.keys(modes));
+    s.modeExplicit = true;
     s.submitted = false;
   } else if (a === 'submit') {
-    if (host || !['practice', 'assess'].includes(s.mode) || s.submitted || s.toolId === ids.timer)
+    if (host || !['practice', 'assess'].includes(mode) || s.submitted || s.toolId === ids.timer)
       fail(403, 'This activity is not accepting a submission.');
     s.submitted = true;
   } else {
-    if (!host && (s.mode === 'demonstrate' || s.submitted))
+    if (!host && (mode === 'demonstrate' || s.submitted))
       fail(403, 'Your tutor is demonstrating or has closed this attempt.');
     if (
       !host &&
-      !['marker', 'jump', 'movePiece', 'vertex', 'addVertex', 'flip', 'cell', 'attach', 'placeSound', 'placeBlock', 'tradeBlocks', 'moveBlock', 'splitBlock'].includes(a)
+      !['marker', 'jump', 'movePiece', 'shadeSector', 'vertex', 'addVertex', 'flip', 'cell', 'attach', 'placeSound', 'placeBlock', 'tradeBlocks', 'moveBlock', 'splitBlock'].includes(a)
     )
       requireHost(false);
     switch (s.toolId) {
@@ -143,7 +150,7 @@ export function applyToolAction(current, command, { host, now = Date.now() } = {
         fractionAction(s, a, command, host);
         break;
       case ids.pegs:
-        pegAction(s, a, command, host);
+        pegAction(s, a, command, host, collaborateTools && mode === 'collaborate');
         break;
       case ids.counters:
         counterAction(s, a, command);
@@ -186,6 +193,16 @@ function fractionAction(s, a, c, host) {
   if (a === 'tileSettings') {
     s.labelMode = one(c.labelMode, ['fraction','decimal','percent']);
     s.snap = c.snap === true;
+    if (c.circleLabels !== undefined) s.circleLabels = c.circleLabels === true;
+    return;
+  }
+  if (a === 'shadeSector') {
+    const piece = s.pieces.find(item => item.id === c.piece && item.shape === 'partitioned-circle');
+    if (!piece) fail(409, 'This circle is unavailable.');
+    if (piece.locked && !host) fail(403, 'Your tutor has locked this piece.');
+    const sector = integer(c.sector, 0, piece.d - 1);
+    const shaded = piece.shaded || [];
+    piece.shaded = shaded.includes(sector) ? shaded.filter(index => index !== sector) : [...shaded, sector];
     return;
   }
   if (a === 'lockPiece' || a === 'removePiece' || a === 'duplicatePiece') {
@@ -201,10 +218,13 @@ function fractionAction(s, a, c, host) {
   }
   if (a === 'addPiece') {
     if (s.pieces.length >= 120) fail(400, 'This activity already contains 120 pieces.');
+    const shape = one(c.shape, ['bar', 'circle', 'square', 'partitioned-circle']);
+    const partitioned = shape === 'partitioned-circle';
     s.pieces.push({
       id: s.nextId++,
-      d: integer(c.d, 1, 12),
-      shape: one(c.shape, ['bar', 'circle', 'square']),
+      d: integer(c.d, partitioned ? 2 : 1, partitioned ? 30 : 12),
+      shape,
+      ...(partitioned ? { shaded: [] } : {}),
       x: integer(c.x, 0, maxX),
       y: integer(c.y, 0, maxY),
       rotation: 0,
@@ -219,7 +239,8 @@ function fractionAction(s, a, c, host) {
   } else if (a === 'palette') s.colors[integer(c.d, 1, 12) - 1] = color(c.color);
   else fail(400, 'Unknown fraction action.');
 }
-function pegAction(s, a, c, host) {
+export const sharedGeoboardBand = (band, collaborate) => band.shared === true || (collaborate && band.inheritSharing === true);
+function pegAction(s, a, c, host, collaborate) {
   if (a === 'boardStyle') {
     const size = one(c.size, [5, 7]);
     if (size !== s.size && s.bands.length) fail(409, 'Use a new geoboard for a different grid size.');
@@ -239,13 +260,14 @@ function pegAction(s, a, c, host) {
       const vertical = Math.floor(start / s.size) < s.size - 2 ? 2 : -2;
       pegs = [start, start + horizontal, start + vertical * s.size];
     }
-    s.bands.push({ id: s.nextId++, color: color(c.color), shared: c.shared === true, pegs });
+    s.bands.push({ id: s.nextId++, color: color(c.color), shared: c.shared === true, inheritSharing: c.shared === undefined, pegs });
     return;
   }
   const b = s.bands.find((b) => b.id === c.band);
   if (!b) fail(409, 'Choose a band.');
   if (a === 'grantBand') {
     b.shared = c.shared === true;
+    b.inheritSharing = false;
     return;
   }
   if (a === 'restoreBand') {
@@ -262,7 +284,7 @@ function pegAction(s, a, c, host) {
     s.bands = s.bands.filter((other) => other.id !== c.band);
     return;
   }
-  if (!host && !b.shared) fail(403, 'Your tutor has locked this band.');
+  if (!host && !sharedGeoboardBand(b, collaborate)) fail(403, 'Your tutor has locked this band.');
   const index = integer(c.index, 0, b.pegs.length - 1),
     peg = integer(c.peg, 0, s.size * s.size - 1);
   b.previousPegs = [...b.pegs];
@@ -295,6 +317,9 @@ function timerAction(s, a, c, now) {
     s.duration = integer(c.seconds, 1, 7200);
     s.remainingMs = s.duration * 1000;
     s.startedAt = null;
+  } else if (a === 'restartTimer') {
+    s.remainingMs = s.duration * 1000;
+    s.startedAt = now;
   } else if (a === 'digitalCountdown') s.digital = c.visible === true;
   else if (a === 'sandColor') s.tint = color(c.color);
   else fail(400, 'Unknown timer action.');

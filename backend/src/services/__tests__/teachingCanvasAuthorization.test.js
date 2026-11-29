@@ -18,10 +18,10 @@ function fixture() {
     const clause=sql.split('agency_id=? AND ')[1].split(' ORDER BY')[0];
     let index=4;
     const predicates=clause.split(' AND ').map(part=>{
-      const match=/^(\w+)(=|>)\?$/.exec(part);
+      const match=/^(\w+)(=|>|<)\?$/.exec(part);
       if(match){const value=args[index++];return row=>{
         const actual=match[1]==='board_target_id'?row.payload.targetId:match[1]==='board_id'?row.payload.shareId:row[match[1]];
-        return match[2]==='='?actual===value:actual>value;
+        return match[2]==='='?actual===value:match[2]==='>'?actual>value:actual<value;
       };}
       const fixed=/^(\w+)='([^']+)'$/.exec(part);
       if(!fixed)throw new Error('Unhandled query: '+part);
@@ -87,4 +87,34 @@ describe('canvas authorization and append-only object history',()=>{
     const foreign=append('board_prompt',{...payload,teachingTool:tool},{...host,sessionId:901});
     await expect(authorizeBoard(db,host,'board_prompt',{...payload,duplicateOf:foreign.id})).rejects.toHaveProperty('status',404);
   });
+});
+
+
+it('uses the page-wide unlock for current and newly inserted tools while enforcing explicit tutor locks', async () => {
+  const { db, append, tool } = fixture();
+  const command = { shareId: 1, targetId: 3, revision: 0, action: 'marker', value: 4 };
+  await expect(authorizeBoard(db, student, 'board_tool_action', command)).rejects.toHaveProperty('status', 403);
+  const unlock = await authorizeBoard(db, host, 'board_lock', { shareId: 1, locked: false, collaborateTools: true });
+  expect(unlock).toMatchObject({ collaborateTools: true });
+  append('board_lock', unlock);
+  await expect(authorizeBoard(db, student, 'board_tool_action', command)).resolves.toMatchObject({ state: { marker: 4 } });
+  const second = append('board_prompt', { shareId: 1, teachingTool: tool });
+  await expect(authorizeBoard(db, student, 'board_tool_action', { ...command, targetId: second.id })).resolves.toMatchObject({ state: { marker: 4 } });
+  const explicit = await authorizeBoard(db, host, 'board_tool_action', { ...command, action: 'mode', mode: 'demonstrate' });
+  append('board_tool_action', explicit);
+  await expect(authorizeBoard(db, student, 'board_tool_action', { ...command, revision: 1 })).rejects.toHaveProperty('status', 403);
+  append('board_lock', { shareId: 1, locked: true });
+  await expect(authorizeBoard(db, student, 'board_tool_action', { ...command, targetId: second.id })).rejects.toHaveProperty('status', 403);
+});
+
+it('keeps the current lesson page writable under NLU screen annotations and rejects earlier pages', async () => {
+  const { db, append } = fixture();
+  const page = append('share', { mode: 'whiteboard' });
+  append('board_lock', { shareId: page.id, locked: false, collaborateTools: true });
+  const overlay = append('share', { mode: 'whiteboard', screenOverlay: true });
+  const drawing = { points: [[1, 1], [2, 2]], color: '#123456' };
+  await expect(authorizeBoard(db, student, 'drawing', { ...drawing, shareId: page.id })).resolves.toMatchObject(drawing);
+  await expect(authorizeBoard(db, host, 'drawing', { ...drawing, shareId: overlay.id })).resolves.toMatchObject(drawing);
+  await expect(authorizeBoard(db, student, 'drawing', { ...drawing, shareId: overlay.id })).rejects.toHaveProperty('status', 403);
+  await expect(authorizeBoard(db, host, 'drawing', { ...drawing, shareId: 1 })).rejects.toHaveProperty('status', 409);
 });
