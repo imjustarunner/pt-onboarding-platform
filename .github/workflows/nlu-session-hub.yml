@@ -38,13 +38,13 @@ jobs:
           npm ci --prefix frontend --ignore-scripts
       - name: Session access, invitations, materials, evidence and shared regressions
         working-directory: backend
-        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-session-hub.config.js --maxWorkers=2
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js --maxWorkers=2
       - name: Hub, worksheets, mobile layout contracts and navigation regressions
         working-directory: frontend
-        run: node node_modules/vitest/vitest.mjs run --config vitest.nlu-session-hub.config.js --maxWorkers=2
+        run: node node_modules/vitest/vitest.mjs run --config vitest.nlu-rollout.config.js --maxWorkers=2
       - name: Isolated additive migration, concurrency, immutable answers and access revocation
         working-directory: backend
         env:
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33326'
-        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-session-hub.config.js tutoringSessionHub.mysql --maxWorkers=1
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql --maxWorkers=1
