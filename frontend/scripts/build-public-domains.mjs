@@ -8,6 +8,7 @@ import {sstcNginxServer} from './build-sstc-website.mjs';
 import { itscoLegalLinks } from '../src/content/itscoLegalDocuments.js';
 import { renderItscoLegalHtml, itscoLegalTypeForPath } from '../src/utils/itscoLegalHtml.js';
 import { tenantLegalProfiles } from '../src/content/tenantLegalProfiles.js';
+import {PUBLIC_CARE_SLUGS} from '../src/utils/publicCareEntry.js';
 import { legalRouteEntries } from '../src/utils/tenantLegalRoutes.js';
 import { skillBuildersPages, skillBuildersPath } from '../src/content/skillBuildersWebsite.js';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -15,7 +16,7 @@ const out = `${dist}/_public-sites/itsco`;
 mkdirSync(out, {recursive:true});
 const shell = readFileSync(`${dist}/index.html`, 'utf8');
 const locations = [];
-for (const section of [...ITSCO_PUBLIC_SECTIONS, 'careers', ...itscoLegalLinks.map(link => link.path.slice(1))]) {
+for (const section of [...ITSCO_PUBLIC_SECTIONS.filter(s=>!['enroll','make-a-referral','referral'].includes(s)), 'careers', ...itscoLegalLinks.map(link => link.path.slice(1))]) {
  const path = `/${section}`;
  const page = itscoPublicResponse('www.itsco.health', path);
  const meta = {name:'ITSCO',title:page.title,description:page.description,url:page.canonical,image:buildShareMeta({host:'www.itsco.health',path}).image};
@@ -28,6 +29,22 @@ for (const section of [...ITSCO_PUBLIC_SECTIONS, 'careers', ...itscoLegalLinks.m
 writeFileSync(`${out}/sitemap.xml`, itscoSitemap());
 writeFileSync(`${out}/robots.txt`, `User-agent: *\nAllow: /\nSitemap: ${ITSCO_ORIGIN}/sitemap.xml\n`);
 writeFileSync(`${out}/404.html`, '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page not found | ITSCO</title></head><body><main><h1>Page not found</h1><a href="/">Return to ITSCO</a></main></body></html>');
+function careLocations(slug,origin) {
+ if(!PUBLIC_CARE_SLUGS.includes(slug))return '';
+ const name=tenantLegalProfiles[slug].name, lines=[];
+ mkdirSync(`${dist}/_public-sites/${slug}`,{recursive:true});
+ for(const section of ['enroll','make-a-referral']){
+  const title=`${section==='enroll'?'Enroll in services':'Make a Referral'} | ${name}`;
+  const meta={name,title,description:section==='enroll'?`Explore enrollment options with ${name}.`:`Request intake review of a referral to ${name}.`,url:`${origin}/${section}`};
+  const html=injectPublicFavicon(injectShareMetaIntoHtml(shell,meta),new URL(origin).hostname).replace('</head>',`<meta name="referrer" content="no-referrer">${section==='make-a-referral'?'<meta name="robots" content="noindex,nofollow">':''}</head>`);
+  writeFileSync(`${dist}/_public-sites/${slug}/${section}.html`,html);
+  lines.push(`location = /${section} { add_header Cache-Control "no-store"; add_header Referrer-Policy "no-referrer" always; ${section==='make-a-referral'?'add_header X-Robots-Tag "noindex, nofollow" always;':''} try_files /_public-sites/${slug}/${section}.html =404; }`);
+  lines.push(`location = /${section}/ { return 301 ${origin}/${section}$is_args$args; }`);
+ }
+ lines.push(`location = /referral { return 301 ${origin}/make-a-referral$is_args$args; }`);
+ return lines.join('\n');
+}
+locations.push(careLocations('itsco',ITSCO_ORIGIN));
 const redirects = Object.entries(ITSCO_REDIRECTS).map(([from,to])=>`location = ${from} { return 301 ${ITSCO_ORIGIN}${to}$is_args$args; }`).join('\n');
 const skillBuildersLocations = Object.keys(skillBuildersPages).map(key => {
  const path = skillBuildersPath(key);
@@ -147,6 +164,7 @@ server {
  location = /schoolcarebridge/demo { add_header Cache-Control "no-store"; add_header X-Robots-Tag "noindex" always; try_files /schoolcarebridge-demo.html =404; }
  ${slug === 'mh4kidz' ? 'location = /schoolcarebridge { add_header Cache-Control "no-cache"; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location = /schoolcarebridge/app { add_header Cache-Control \"no-store\"; add_header X-Robots-Tag \"noindex\" always; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location ^~ /schoolcarebridge/app/ { add_header Cache-Control \"no-store\"; add_header X-Robots-Tag \"noindex\" always; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location ^~ /schoolcarebridge/ { add_header Cache-Control "no-store"; try_files /_public-sites/schoolcarebridge/home.html =404; }' : ''}
  ${legalLocations}
+ ${careLocations(slug,`https://${domain}`)}
  ${slug === 'ptco' ? plotlineLocations : ''}
  location = /fundthred { return 302 https://plottwisthq.com/fundthred$is_args$args; }
  location ^~ /fundthred/ { return 302 https://plottwisthq.com$request_uri; }

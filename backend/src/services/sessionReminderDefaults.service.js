@@ -32,8 +32,8 @@ export function organizationReminderRules(tenant = {}, saved = null) {
   if (!customLegacy) return APP_SESSION_REMINDERS.map(rule => ({ ...rule, channels: [...rule.channels] }));
   const minutes = rule => Number(rule.offsetValue ?? 24) * (rule.offsetUnit === 'days' ? 1440 : rule.offsetUnit === 'minutes' ? 1 : 60);
   const legacyRules = [
-    ...(standard.enabled === false ? [] : [{ id: 'organization-standard', channels: standard.channels || [standard.channel || 'email'], offsetMinutes: minutes(standard), message: standard.message || '', askConfirmation: standard.askConfirmation !== false }]),
-    ...extras.map((rule, index) => ({ id: `organization-${index}`, channels: rule.channels || [rule.channel || 'email'], offsetMinutes: minutes(rule), message: rule.message || '', askConfirmation: rule.askConfirmation !== false }))
+    ...(standard.enabled === false ? [] : [{ id: 'organization-standard', channels: standard.channels || [standard.channel || 'email'], offsetMinutes: minutes(standard), message: standard.message || '', askConfirmation: standard.askConfirmation !== false, includeJoinLink: standard.includeJoinLink }]),
+    ...extras.map((rule, index) => ({ id: `organization-${index}`, channels: rule.channels || [rule.channel || 'email'], offsetMinutes: minutes(rule), message: rule.message || '', askConfirmation: rule.askConfirmation !== false, includeJoinLink: rule.includeJoinLink }))
   ].map(rule => ({...rule,channels:rule.channels.filter(channel=>['email','sms','in_app'].includes(channel))}))
     .filter(rule=>rule.channels.length && Number.isInteger(rule.offsetMinutes) && rule.offsetMinutes>=5 && rule.offsetMinutes<=10080);
   return normalizeCustomSessionReminders(legacyRules);

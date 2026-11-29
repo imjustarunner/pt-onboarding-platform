@@ -21,7 +21,7 @@ const CANCELED_STATUSES = new Set(['canceled', 'cancelled', 'canceled_by_provide
 export const isCanceledAppointmentStatus = status => CANCELED_STATUSES.has(String(status || '').toLowerCase());
 export const CANCELLATION_FOLLOW_UP = Object.freeze({
   support_will_contact: 'Our support team will contact you to arrange another appointment.',
-  client_contact_support: 'Please contact our support team to arrange another appointment.',
+  client_contact_support: 'If you need to reschedule or do not have another appointment scheduled, please contact our support team. Your provider may also reach out.',
   replacement_booked: 'A replacement appointment has been scheduled. Please review its separate confirmation.',
   keep_next: 'Your next scheduled appointment remains in place.',
   keep_next_or_support: 'Your next scheduled appointment remains in place.',
@@ -69,7 +69,9 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
     ? `Your next ${resolved.nextAppointment.recurring ? 'recurring ' : ''}appointment is ${resolved.nextAppointment.displayWhen} (${resolved.nextAppointment.timeZone}). It remains scheduled; you do not need to book it again.`
     : 'No next appointment is currently scheduled.';
   let followUpText = CANCELLATION_FOLLOW_UP[details.followUpAction];
-  if (['keep_next', 'keep_next_or_support'].includes(details.followUpAction)) followUpText = nextText;
+  if (['keep_next', 'keep_next_or_support'].includes(details.followUpAction)) {
+    followUpText = resolved.nextAppointment ? nextText : `${nextText} ${CANCELLATION_FOLLOW_UP.client_contact_support}`;
+  }
   if (['private_slots', 'portal_booking'].includes(details.followUpAction)) followUpText = resolved.offer?.status === 'open'
     ? `${followUpText} Open Appointments in your signed-in client portal by ${appointmentTimeLabel(resolved.offer.expires_at, appointment.sourceTimezone)} (${appointment.sourceTimezone || 'America/Denver'}). These times are reserved for invited clients and may be offered to more than one person. The first completed reservation schedules your replacement appointment immediately. Your provider will reach out if there are any changes to their schedule. The link shows only times still available. ${nextText} This offer does not change your recurring schedule.`
     : `No replacement times are currently being offered. ${nextText}`;
@@ -178,7 +180,7 @@ export function createCancellationNotificationService({ database = pool, appoint
         const from = await smsSender({ agencyId: row.agency_id, purpose: 'reminders' });
         if (!from) { await finish('held', 'No registered SMS reminder sender; scheduling staff must follow up.'); return; }
         attempted = true;
-        result = await sendSms({ agencyId: row.agency_id, clientId: row.client_id, notificationCategory:'schedule_changes', purpose: 'reminders', from, to: recipient, body: message.sms });
+        result = await sendSms({ agencyId: row.agency_id, clientId: row.client_id, notificationCategory:'schedule_changes', purpose: 'reminders', appointmentReplyIntent: message.eventType === 'canceled' ? 'cancel' : null, from, to: recipient, body: message.sms });
       }
       const externalId = result?.id || result?.sid || result?.messageId || result?.messageUuid || result?.messageUUID || null;
       acceptedExternalId = externalId;
@@ -188,6 +190,10 @@ export function createCancellationNotificationService({ database = pool, appoint
       if (sent && receipt.redirectedTo) recipient = receipt.redirectedTo;
       await finish(sent ? 'sent' : 'held', sent ? null : result?.reason || 'Delivery held; review the client communications record before resending.', externalId);
     } catch (error) {
+      if (error.code === 'sms_appointment_reply_opted_out') {
+        await finish('skipped', error.code);
+        return;
+      }
       await finish(attempted ? 'review' : 'failed', String(error?.message || 'Cancellation notification failed').slice(0, 500), acceptedExternalId);
     }
   }
@@ -215,7 +221,7 @@ export function createCancellationNotificationService({ database = pool, appoint
       const message = buildCancellationNotification({ ...appointment, providerName }, facts, resolved);
       for (const channel of channels) await database.execute(`INSERT IGNORE INTO appointment_cancellation_deliveries
         (appointment_id,agency_id,client_id,channel,notification_json,created_by_user_id) VALUES (?,?,?,?,?,?)`,
-      [appointmentId, appointment.agencyId, clientId, channel, encrypt(JSON.stringify(message)), actorUserId]);
+      [appointmentId, appointment.agencyId, clientId, channel, encrypt(JSON.stringify({...message,eventType:facts.eventType})), actorUserId]);
     }
     const [pending] = await database.execute("SELECT id FROM appointment_cancellation_deliveries WHERE appointment_id=? AND delivery_status='pending'", [appointmentId]);
     for (const row of pending) await process(row.id);

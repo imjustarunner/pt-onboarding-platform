@@ -270,30 +270,32 @@ staff review. No fax events are required. Keep the carrier disabled and agency
 routes off while campaign approval and number hosting/porting are pending.
 
 
-## Agency primary-number faxing
+## Agency faxing
 
 Fax sending and receiving use Notifyre's fax API, independently of the SMS
-provider switch, campaign approval and SMS opt-outs. Each agency's **main number**
-is its only fax route; the provider conversation number cannot receive agency
-faxes in this integration. This does not buy, port or modify voice service.
+provider switch, campaign approval and SMS opt-outs. Each agency can configure a
+dedicated **fax number**; leaving it blank retains the agency's main number as the
+fax route. Provider conversation numbers cannot be fax routes. This does not buy,
+port or modify voice service.
 
-1. Ask Notifyre to confirm fax hosting on each agency primary number alongside
+1. Ask Notifyre to confirm fax hosting on each agency's fax number alongside
    the services you intend to retain. SMS campaign assignment alone does not
    establish fax capability. As of the October 17 read-only account check, the
-   saved API token works but Notifyre lists **zero fax numbers**.
+   saved API token worked but Notifyre listed **zero fax numbers**. That historical
+   check does not establish readiness for the new numbers.
 2. In Notifyre, enable the appropriate receive-fax service and assign/host the
-   agreed primary number. Do not change a live voice route just to pass this check.
+   agreed fax number. Do not change a live voice route just to pass this check.
 3. Open AuricWell **Platform settings → Agency campaigns and numbers**. Save the
-   agency's primary number and executed BAA reference, with fax sending off.
+   agency's fax number and executed BAA reference, with fax sending off.
    Keep SMS disabled while its campaign is pending.
-4. Select **Verify saved primary fax number**. This checks the active fax-number
+4. Select **Verify saved fax number**. This checks the active fax-number
    inventory at `/fax/numbers`; SMS verification cannot substitute for it.
 5. On the existing Notifyre webhook, select **Fax received** and **Fax sent**, in
    addition to the two SMS events. Use the same signing secret already configured
    on the backend and this exact URL:
    `https://auricwell-65v3jdyqba-wm.a.run.app/api/auricwell-sms/webhook`.
 6. Enable fax sending and save. Send a non-patient PDF to a known fax destination,
-   and send a non-patient fax back to the primary number. Confirm its delivery
+   and send a non-patient fax back to the fax number. Confirm its delivery
    receipt, inbox appearance and PDF download before clinical use.
 
 Support opens **Communications Hub → Agency texts and faxes → Faxes**. The
@@ -307,19 +309,27 @@ and tracks carrier delivery receipts. Send one PDF up to 5 MB/100 pages; include
 any cover sheet in that PDF. Outgoing PDFs are stored encrypted before submission.
 Incoming metadata is stored on signed receipt; PDFs are fetched from Notifyre on
 first download and then cached encrypted. Larger inbound PDFs must be retrieved
-through Notifyre. This release does not import historical carrier faxes or attach
-faxes to patient charts automatically; use the existing reviewed fax-intake flow
-where appropriate. Download received faxes before their carrier retention expires.
+through Notifyre. Signed inbound receipts now create one encrypted support ticket
+per fax. In the staff inbox, use **Create client from fax**, choose the service
+organization, review the extracted fields and approved referring directory entry,
+then choose assignment or Client Exchange. The original, ticket, client, document
+and referral remain linked. The referring clinician/contact is retained in the
+reviewed encrypted fax archive. Existing client tickets can be linked through the
+Ticket Desk's existing client-linking action. Historical carrier faxes are not
+imported automatically; older app receipts enter this workflow when staff review
+them for intake. Review/download originals before carrier retention expires.
 
 Repeated callbacks and repeated send requests do not create duplicate sends.
 An uncertain HTTP response is marked **Check carrier receipt** and is never
 retried automatically. Check Notifyre before submitting a new request. A later
 signed delivery receipt can resolve that status. Turning sending off does not
-stop inbound fax receipts on a verified route. Changing the primary number,
+stop inbound fax receipts on a verified route. Changing the effective fax number,
 BAA reference or API credential requires number verification again.
 
-No new database migration is required: fax metadata and documents use encrypted
-AuricWell records, with the existing practice isolation and audit trail.
+Apply migration **1843** before the paired release. Fax metadata and cached PDFs
+use encrypted AuricWell records; tickets require configured chat encryption. The
+inbox reports migration, encryption and route blockers separately from an actual
+carrier delivery test. See the [release handoff](fax-receive-referral-readiness-2026-11-28.md).
 
 API reference: <https://docs.notifyre.com/> (fax send, number inventory, received
 fax download, fax sent/received webhooks).

@@ -2,8 +2,15 @@
   <section ref="root" class="staff-choices" aria-label="Personal phone communication choices">
     <h2>Texting access, notifications and forwarding</h2>
     <p>Answer each choice below, then sign and save. Enrollment controls which communication programs may contact you. You can update it anytime in My Account → Settings → Enrollment preferences. Notification settings below enrollment control eligible channels; they cannot override No or STOP.</p>
-    <label v-if="!initial && !agencyId">Agency <select v-model="selectedAgency" :disabled="saving || busy"><option value="">Choose an agency</option><option v-for="agency in agencies" :key="agency.id" :value="agency.id">{{ agency.name }}</option></select></label>
+    <label v-if="!initial && !agencyId">Agency <select v-model="selectedAgency" :disabled="saving || busy || savingReplyTexts"><option value="">Choose an agency</option><option v-for="agency in agencies" :key="agency.id" :value="agency.id">{{ agency.name }}</option></select></label>
     <p v-if="loading">Loading your choices…</p><p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <fieldset v-if="data?.appointmentReplyTexts && !externalSave && !readonly" class="choice" :disabled="savingReplyTexts || busy">
+      <legend>Appointment response texts</legend>
+      <label><input v-model="replyTexts.confirm" type="checkbox" /> Confirmation texts</label>
+      <label><input v-model="replyTexts.cancel" type="checkbox" /> Cancellation texts</label>
+      <p>These choices apply when you are enrolled in appointment reply texts for this agency.</p>
+      <button type="button" :disabled="!replyTextsChanged" @click="saveReplyTexts">Save appointment text preferences</button>
+    </fieldset>
     <form v-if="data" @submit.prevent="save">
       <p><strong>{{ data.disclosure.brandName }}</strong> · {{ data.disclosure.legalName }}</p>
       <p>{{ data.disclosure.text }}</p>
@@ -60,15 +67,36 @@ import {ref,watch,onMounted,useId,computed} from 'vue';
 import api from '../../services/api';
 const props=defineProps({agencyId:{type:[Number,String],default:null},initial:{type:Object,default:null},externalSave:Boolean,readonly:Boolean,busy:Boolean});
 const emit=defineEmits(['save','saved']);
+const replyTexts = ref({}), savingReplyTexts = ref(false);
+const replyTextsChanged = computed(() => Object.keys(replyTexts.value).some(key => replyTexts.value[key] !== data.value?.appointmentReplyTexts?.[key]));
 const root=ref(null),arrivalEmail=ref(null),exchangeEmail=ref(null),appointmentReplyMode=ref('all');
 const id=useId(),agencies=ref([]),selectedAgency=ref(props.agencyId||''),data=ref(null),choices=ref({}),accessRequests=ref({}),phone=ref(''),signerName=ref(''),acknowledged=ref(false),usageAcknowledged=ref(false),loading=ref(false),saving=ref(false),error=ref(''),notice=ref('');let request=0;
 const sharedStaffProgram=computed(()=>data.value?.disclosure.programs?.some(p=>p.purposes?.includes('workforce')&&p.purposes?.includes('polling')));
-function apply(value){data.value=value;appointmentReplyMode.value=value.appointmentReplyMode||'all';choices.value=Object.fromEntries(value.disclosure.choices.map(c=>[c.key,(value.answeredChoices||[]).includes(c.key)?value.choices[c.key]:null]));accessRequests.value=Object.fromEntries(value.disclosure.accessRequests.map(c=>[c.key,typeof value.accessRequests?.[c.key]==='boolean'&&value.reviewedAt?value.accessRequests[c.key]:null]));arrivalEmail.value=value.arrivalEmail??null;exchangeEmail.value=value.exchangeEmail??null;phone.value=value.phone||'';acknowledged.value=false;usageAcknowledged.value=false;signerName.value='';}
+function apply(value){data.value=value;replyTexts.value={...value.appointmentReplyTexts};appointmentReplyMode.value=value.appointmentReplyMode||'all';choices.value=Object.fromEntries(value.disclosure.choices.map(c=>[c.key,(value.answeredChoices||[]).includes(c.key)?value.choices[c.key]:null]));accessRequests.value=Object.fromEntries(value.disclosure.accessRequests.map(c=>[c.key,typeof value.accessRequests?.[c.key]==='boolean'&&value.reviewedAt?value.accessRequests[c.key]:null]));arrivalEmail.value=value.arrivalEmail??null;exchangeEmail.value=value.exchangeEmail??null;phone.value=value.phone||'';acknowledged.value=false;usageAcknowledged.value=false;signerName.value='';}
 watch(()=>props.initial,value=>{if(value)apply(value)},{immediate:true});
 watch(()=>props.agencyId,value=>{if(value)selectedAgency.value=value});
 async function load(){if(props.externalSave||props.initial)return;const current=++request;data.value=null;notice.value='';error.value='';if(!selectedAgency.value){loading.value=false;return;}loading.value=true;try{const r=await api.get('/me/communication-choices',{params:{agencyId:selectedAgency.value}});if(current===request)apply(r.data);}catch(e){if(current===request)error.value=e.response?.data?.error?.message||'Unable to load your choices.';}finally{if(current===request)loading.value=false;}}
 watch(selectedAgency,load);
 onMounted(async()=>{if(props.initial||props.externalSave)return;if(!props.agencyId){try{const r=await api.get('/me/communication-choices');agencies.value=r.data.agencies||[];if(agencies.value.length===1)selectedAgency.value=agencies.value[0].id;}catch{error.value='Unable to load your agencies.';}}else await load();});
+async function saveReplyTexts() {
+  const agency = Number(data.value.agencyId);
+  const changes = Object.fromEntries(Object.entries(replyTexts.value).filter(([key, value]) => value !== data.value.appointmentReplyTexts[key]));
+  savingReplyTexts.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    const { data: result } = await api.put('/me/communication-choices/appointment-texts', { agencyId: agency, choices: changes });
+    if (Number(data.value?.agencyId) !== agency) return;
+    data.value.appointmentReplyTexts = result.appointmentReplyTexts;
+    replyTexts.value = { ...result.appointmentReplyTexts };
+    notice.value = 'Appointment text preferences saved.';
+  } catch {
+    error.value = 'Unable to save appointment text preferences. Please try again.';
+  } finally {
+    savingReplyTexts.value = false;
+  }
+}
+
 async function save(){if(props.readonly||props.busy||!usageAcknowledged.value||!acknowledged.value)return;if(!root.value?.querySelector('form')?.reportValidity())return;const input={agencyId:Number(selectedAgency.value||data.value.agencyId),phone:phone.value,choices:{...choices.value},accessRequests:{...accessRequests.value},arrivalEmail:arrivalEmail.value,exchangeEmail:exchangeEmail.value,appointmentReplyMode:appointmentReplyMode.value,signerName:signerName.value,acknowledged:acknowledged.value,usageAcknowledged:usageAcknowledged.value,disclosureHash:data.value.disclosureHash};if(props.externalSave){emit('save',input);return;}saving.value=true;error.value='';notice.value='';try{const r=await api.put('/me/communication-choices',input);apply(r.data);notice.value='Your choices were saved.';emit('saved',r.data);}catch(e){error.value=e.response?.data?.error?.message||'Unable to save your choices. Please try again.';}finally{saving.value=false;}}
 </script>
 <style scoped>

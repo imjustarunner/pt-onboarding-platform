@@ -19,7 +19,7 @@ async function textOptedInParent(d, { agencyId, clientId, target, facts, portalU
   const from = await d.smsSender({ agencyId, purpose: 'reminders' });
   if (!to || !from) return;
   const { parentCancellationSms } = await import('./dayAbsenceNarrative.service.js');
-  await d.sendSms({ agencyId, clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', from, to, body: parentCancellationSms(portalUrl) });
+  await d.sendSms({ agencyId, clientId, notificationCategory: 'schedule_changes', purpose: 'reminders', appointmentReplyIntent: 'cancel', from, to, body: parentCancellationSms(portalUrl) });
 }
 const active = a => ['scheduled', 'confirmed', 'client_confirmed'].includes(a?.status);
 const canceled = a => ['canceled','cancelled','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','canceled_by_agency','late_canceled','rescheduled','no_show'].includes(a?.status);
@@ -45,6 +45,15 @@ const defaults = {
   familyRecipients: async (...args) => (await import('./appointmentFamilyRecipients.service.js')).appointmentFamilyRecipients(...args),
   missedNoticeNames:async({clientId,providerId,recipientId})=>{const [[names]]=await pool.execute("SELECT SUBSTRING_INDEX(TRIM(c.full_name), ' ', 1) AS studentFirstName,p.first_name AS tutorFirstName,g.first_name AS parentFirstName FROM clients c JOIN users p ON p.id=? LEFT JOIN users g ON g.id=? WHERE c.id=?",[providerId,recipientId||null,clientId]);return names||{};},
   providerRecipient:async args=>(await import('./appointmentProviderNoticeRecipient.service.js')).appointmentProviderNoticeRecipient(args),
+  medicaidAttendanceNotice: async args => (await import('./medicaidAttendance.service.js')).medicaidAttendanceNotice(args),
+  textReminderSetup: async ({agencyId, clientId, userId}) => {
+    const { guardianNotificationSetup } = await import('./guardianNotificationSetup.service.js');
+    const { smsStatus } = await guardianNotificationSetup({userId, clientId, agencyId});
+    if (smsStatus !== 'needs_consent') return null;
+    const url = new URL('/guardian','https://auricwell.com');
+    url.search = new URLSearchParams({ panel:'notifications', clientId:String(clientId), agencyId:String(agencyId) });
+    return url.href;
+  },
   consent: async (...args) => (await import('./sessionNotification.service.js')).loadClientConsent(...args),
   preferences: async (...args) => (await import('./sessionNotification.service.js')).getClientPreferences(...args),
   log: async args => (await import('./appointmentReminder.service.js')).logCommunication(args),
@@ -253,6 +262,10 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
               && (await d.participants(candidate.id)).some(p => Number(p.clientId) === Number(row.client_id))) replacement = candidate;
           }
           cancellation = await d.cancellationMessage(a,payload.facts,{nextAppointment,offer:offer ? {...offer,expires_at:offer.expiresAt} : null,portalUrl,replacement});
+          if (!payload.facts?.absenceSource && !payload.facts?.guardianSummary) {
+            const attendancePolicy = await d.medicaidAttendanceNotice({agencyId:a.agencyId,clientId:seed.client_id}).catch(() => '');
+            if (attendancePolicy) cancellation = { ...cancellation, attendancePolicy };
+          }
         }
         if (payload.facts?.replacementForAppointmentId && active(a)) a.attendanceDetails = await d.attendance(a);
         entries.push({row,appointment:a,payload,cancellation,portalUrl});
@@ -310,29 +323,6 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             await db.execute("UPDATE appointment_schedule_notice_deliveries SET status='skipped',error_message='Shared destination already processed' WHERE id=?",[delivery.insertId]);
             continue;
           }
-          if(channel==='email'&&!providerCopy&&recipient&&entries.every(entry=>!entry.cancellation)){
-            let addedJoin=false;const recipientEntries=[];
-            const portalLink=await d.portalAccess({appointment:entries[0].appointment,clientId:seed.client_id,to:recipient}).catch(()=>null);
-            const deliveryPortalUrl=portalLink?.url||portalUrl;
-            for(const entry of entries){
-              const input={appointment:entry.appointment,clientId:seed.client_id,to:recipient};
-              const response=await d.tutoringResponse(input)||await d.officeResponse(input).catch(()=>null);
-              const join=await d.joinEmail({appointment:entry.appointment,clientId:seed.client_id,to:recipient});
-              if(response?.links){
-                const links=appointmentEmailLinks(entry.appointment,response.links,join,+d.now());
-                recipientEntries.push({...entry,portalUrl:response.reviewUrl,tutorName:response.tutorName,hasResponseActions:true,
-                  actionText:links.map(link=>`${link.label}: ${link.url}`).join('\n')+(join?.detailsText?'\n'+join.detailsText:''),
-                  actionHtml:appointmentActionsHtml(links)+(join?.detailsHtml||'')});
-              }else recipientEntries.push({...entry,actionText:[response?.text,join?.text].filter(Boolean).join('\n\n'),actionHtml:(response?.html||'')+(join?.html||'')});
-              if(response||join)addedJoin=true;
-            }
-            recipientMessage=buildScheduleNoticeMessage(recipientEntries,recipientEntries.at(-1)?.portalUrl||deliveryPortalUrl,{recipientUserId:target?.userId||null,portalLink});
-            body=recipientMessage.text;
-            if(addedJoin||portalLink)await db.execute('UPDATE appointment_schedule_notice_deliveries SET message_json=? WHERE id=?',[d.encrypt(JSON.stringify(recipientMessage)),delivery.insertId]);
-          }
-          communication = await d.communication({agencyId:seed.agency_id,clientId:seed.client_id,userId:consent.guardianUserId || null,
-            templateType:individualEmail?'session_cancellation':'session_change',channel,subject:recipientMessage.subject,body,recipientAddress:recipient,generatedByUserId:seed.created_by_user_id,
-            metadata:{appointmentIds:entries.map(e=>e.appointment.id),scheduleNoticeBatchId:batchId,scheduleNoticeType:noticeType},deliveryStatus:'pending'});
           const portalGuardianAuthorized = !target?.userId || !family.hasRelationships || family.recipients.some(r => r.userId === Number(target.userId));
           const facts=entries[0].payload.facts || {};
           const review={reviewedCancellationToken:facts.reviewedCancellationToken,reviewedCancellationItemKey:facts.reviewedCancellationItemKey,actorUserId:seed.created_by_user_id};
@@ -346,6 +336,34 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             && (individualEmail ? individualAllowed : operational ? Object.hasOwn(consent,'emailAddress') : consent[channel]) && prefs.schedulingChangesEnabled !== false && prefs.providerPushedUpdatesEnabled !== false
             && (individualEmail || operational || prefs.isDefault || prefs.channels?.[channel] !== false)
             && (channel !== 'sms' || (tenant?.channelsEnabled?.sms === true && tenant?.changeNotify?.channels?.includes('sms')));
+          if (permitted && channel === 'email' && !providerCopy && recipient && !signedLetter?.text
+              && !target?.operationalOnly && entries.every(entry => !entry.payload.facts?.absenceSource && !entry.payload.facts?.guardianSummary)
+              && (!target?.userId || family.recipients.some(member => Number(member.userId) === Number(target.userId)))) {
+            let addedJoin=false;const recipientEntries=[];
+            const portalLink=await d.portalAccess({appointment:entries[0].appointment,clientId:seed.client_id,to:recipient}).catch(()=>null);
+            const deliveryPortalUrl=portalLink?.url||portalUrl;
+            for(const entry of entries){
+              if (entry.cancellation) { recipientEntries.push(entry); continue; }
+              const input={appointment:entry.appointment,clientId:seed.client_id,to:recipient,guardianUserId:target?.userId};
+              const response=await d.tutoringResponse(input)||await d.officeResponse(input).catch(()=>null);
+              const join=await d.joinEmail({appointment:entry.appointment,clientId:seed.client_id,to:recipient});
+              if(response?.links){
+                const links=appointmentEmailLinks(entry.appointment,response.links,join,+d.now());
+                recipientEntries.push({...entry,portalUrl:response.reviewUrl,tutorName:response.tutorName,hasResponseActions:true,
+                  actionText:links.map(link=>`${link.label}: ${link.url}`).join('\n')+(join?.detailsText?'\n'+join.detailsText:''),
+                  actionHtml:appointmentActionsHtml(links)+(join?.detailsHtml||'')});
+              }else recipientEntries.push({...entry,actionText:[response?.text,join?.text].filter(Boolean).join('\n\n'),actionHtml:(response?.html||'')+(join?.html||'')});
+              if(response||join)addedJoin=true;
+            }
+            const textReminderUrl = target?.userId && !target.operationalOnly && entries.some(entry => entry.cancellation && !entry.payload.facts?.guardianSummary && !entry.payload.facts?.absenceSource)
+              ? await d.textReminderSetup({agencyId:seed.agency_id,clientId:seed.client_id,userId:target.userId}).catch(() => null) : null;
+            recipientMessage=buildScheduleNoticeMessage(recipientEntries,recipientEntries.at(-1)?.portalUrl||deliveryPortalUrl,{recipientUserId:target?.userId||null,portalLink,textReminderUrl});
+            body=recipientMessage.text;
+            if(addedJoin||portalLink||textReminderUrl)await db.execute('UPDATE appointment_schedule_notice_deliveries SET message_json=? WHERE id=?',[d.encrypt(JSON.stringify(recipientMessage)),delivery.insertId]);
+          }
+          communication = await d.communication({agencyId:seed.agency_id,clientId:seed.client_id,userId:consent.guardianUserId || null,
+            templateType:individualEmail?'session_cancellation':'session_change',channel,subject:recipientMessage.subject,body,recipientAddress:recipient,generatedByUserId:seed.created_by_user_id,
+            metadata:{appointmentIds:entries.map(e=>e.appointment.id),scheduleNoticeBatchId:batchId,scheduleNoticeType:noticeType},deliveryStatus:'pending'});
           if (!permitted) {
             status='skipped';
             const detail = serviceStopped ? 'This service has ended. Email and text notifications are disabled.'
@@ -379,7 +397,8 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             } else {
               const from = await d.smsSender({agencyId:seed.agency_id,purpose:'reminders'});
               if (!from) { status='held'; reason='No registered SMS sender. Review before contacting the client.'; }
-              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,notificationCategory:'schedule_changes',purpose:'reminders',from,to:recipient,body}); }
+              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,
+                appointmentReplyIntent: entries.every(entry => entry.payload.eventType === 'canceled') ? 'cancel' : null, notificationCategory:'schedule_changes',purpose:'reminders',from,to:recipient,body}); }
             }
             if (result) {
               const receipt = notificationTransportReceipt(result, seed.agency_id);
@@ -390,7 +409,10 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
               reason = status === 'sent' ? null : result.reason || 'Transport held the message. Review before resending.';
             } else if (attempted) { status='review'; reason='Transport did not confirm acceptance. Verify before resending.'; }
           }
-        } catch (e) { status=attempted ? 'review' : 'failed'; reason=String(e?.message || 'Notification failed').slice(0,500); }
+        } catch (e) {
+          status = e.code === 'sms_appointment_reply_opted_out' ? 'skipped' : attempted ? 'review' : 'failed';
+          reason = String(e?.message || 'Notification failed').slice(0,500);
+        }
         const sentAt = status === 'sent' ? sqlDate(d.now()) : null;
         if (receipt) await d.receipts.sent(receipt.id,status,communication?.id);
         await db.execute('UPDATE appointment_schedule_notice_deliveries SET status=?,recipient_address=?,communication_id=?,external_message_id=?,error_message=?,sent_at=? WHERE id=?',

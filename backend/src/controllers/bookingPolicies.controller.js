@@ -19,7 +19,7 @@ import {
 } from '../services/appointmentReminder.service.js';
 import Appointment from '../models/Appointment.model.js';
 import appointmentStaffTools from '../services/appointmentStaffTools.service.js';
-import { canceledSessionSummary } from '../services/canceledSessionSummary.service.js';
+import { canceledSessionLinks, canceledSessionSummary } from '../services/canceledSessionSummary.service.js';
 import { sessionCommunicationTimeline } from '../services/sessionCommunicationTimeline.js';
 
 async function assertAgencyAccess(req, agencyId) {
@@ -171,7 +171,10 @@ export const getAppointmentTimeline = async (req, res, next) => {
       listReminders(appointmentId),
       listCommunications(appointmentId)
     ]);
-    res.json({ ok: true, reminders, communications, timeline:sessionCommunicationTimeline(reminders,communications), cancellation:await canceledSessionSummary(appointment) });
+    const cancellation = await canceledSessionSummary(appointment);
+    const links = cancellation ? await canceledSessionLinks(appointment, req.user) : null;
+    res.set('Cache-Control','private, no-store').json({ ok: true, reminders, communications,
+      timeline:sessionCommunicationTimeline(reminders,communications), cancellation: cancellation && { ...cancellation, ...links } });
   } catch (e) {
     next(e);
   }

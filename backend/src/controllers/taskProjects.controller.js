@@ -25,6 +25,7 @@ export const listProjects = async (req, res, next) => {
     if (!userId) return res.status(401).json({ error: { message: 'Unauthorized' } });
     const agencyId = req.query.agencyId ? parseInt(req.query.agencyId, 10) : null;
     const teamBrowse = String(req.query.teamBrowse || '') === '1' && isManager(req);
+    if (teamBrowse && (!agencyId || !(await ensureInAgency(userId, agencyId)))) return res.status(403).json({ error: { message: 'Agency membership required' } });
     const projects = await TaskProject.listForUser(userId, { agencyId, teamBrowse });
     res.json(projects);
   } catch (err) {
@@ -41,7 +42,7 @@ export const createProject = async (req, res, next) => {
     if (!aid) return res.status(400).json({ error: { message: 'agencyId is required' } });
     const nameStr = String(name || '').trim();
     if (!nameStr) return res.status(400).json({ error: { message: 'name is required' } });
-    if (!(await ensureInAgency(userId, aid)) && !isManager(req)) {
+    if (!(await ensureInAgency(userId, aid))) {
       return res.status(403).json({ error: { message: 'You must be in this agency' } });
     }
     const project = await TaskProject.create({
@@ -80,7 +81,7 @@ export const updateProject = async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
     if (!access.ok) return res.status(403).json({ error: { message: 'Forbidden' } });
-    if (!['admin', 'editor'].includes(access.role) && !isManager(req)) {
+    if (!['admin', 'editor'].includes(access.role)) {
       return res.status(403).json({ error: { message: 'Editor access required' } });
     }
     const { name, description, dueDate, status, isStarred } = req.body || {};
@@ -98,11 +99,14 @@ export const attachList = async (req, res, next) => {
     const taskListId = parseInt(req.body?.taskListId, 10);
     if (!taskListId) return res.status(400).json({ error: { message: 'taskListId required' } });
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (!['admin', 'editor'].includes(access.role) && !isManager(req))) {
+    if (!access.ok || (!['admin', 'editor'].includes(access.role))) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     const list = await TaskList.findById(taskListId);
     if (!list) return res.status(404).json({ error: { message: 'List not found' } });
+    if (Number(list.agency_id) !== Number(access.project.agency_id)) return res.status(400).json({ error: { message: 'The list must belong to the project agency' } });
+    const allowedLists = await TaskList.listByUserMembership(userId, { agencyId: access.project.agency_id });
+    if (!allowedLists.some(l => Number(l.id) === taskListId)) return res.status(403).json({ error: { message: 'Shared list membership required' } });
     await TaskProject.attachList(id, taskListId);
     res.json({ ok: true, lists: await TaskProject.listAttachedLists(id) });
   } catch (err) {
@@ -116,7 +120,7 @@ export const detachList = async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const taskListId = parseInt(req.params.listId, 10);
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (!['admin', 'editor'].includes(access.role) && !isManager(req))) {
+    if (!access.ok || (!['admin', 'editor'].includes(access.role))) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     await TaskProject.detachList(id, taskListId);
@@ -149,10 +153,12 @@ export const addProjectMember = async (req, res, next) => {
     const targetUserId = parseInt(req.body?.userId, 10);
     const role = req.body?.role || 'viewer';
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (access.role !== 'admin' && !isManager(req))) {
+    if (!access.ok || (access.role !== 'admin')) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     if (!targetUserId) return res.status(400).json({ error: { message: 'userId required' } });
+    if (!['admin', 'editor', 'viewer'].includes(role)) return res.status(400).json({ error: { message: 'Invalid project role' } });
+    if (!(await ensureInAgency(targetUserId, access.project.agency_id))) return res.status(400).json({ error: { message: 'Teammate must belong to the project agency' } });
     await TaskProject.addMember(id, targetUserId, role);
     res.json({ members: await TaskProject.listMembers(id) });
   } catch (err) {
@@ -166,7 +172,7 @@ export const removeProjectMember = async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const targetUserId = parseInt(req.params.userId, 10);
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (access.role !== 'admin' && !isManager(req))) {
+    if (!access.ok || (access.role !== 'admin')) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     if (!targetUserId) return res.status(400).json({ error: { message: 'userId required' } });
@@ -342,7 +348,7 @@ export const updateProjectMemberRole = async (req, res, next) => {
     const targetUserId = parseInt(req.params.userId, 10);
     const { role } = req.body || {};
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (access.role !== 'admin' && !isManager(req))) {
+    if (!access.ok || (access.role !== 'admin')) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     if (!role) return res.status(400).json({ error: { message: 'role required' } });
@@ -424,7 +430,7 @@ export const deleteProjectWhiteboardById = async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const wbId = parseInt(req.params.wbId, 10);
     const access = await TaskProject.canView(id, userId, { canViewAll: isManager(req) });
-    if (!access.ok || (access.role !== 'admin' && !isManager(req))) {
+    if (!access.ok || (access.role !== 'admin')) {
       return res.status(403).json({ error: { message: 'Forbidden' } });
     }
     await pool.execute(

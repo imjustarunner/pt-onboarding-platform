@@ -17,7 +17,10 @@ it('shows an accessible arrival splash and acknowledgment cancels the queued ale
  expect(api.post).toHaveBeenCalledWith('/notifications/office-arrivals/12/acknowledge',{inAppOnly:false},{skipGlobalLoading:true});expect(document.querySelector('[role=alertdialog]')).toBeNull();
 });
 it('offers in-app-only delivery while acknowledging this arrival',async()=>{
- await open();document.querySelector('.arrival-secondary').click();await flushPromises();
+ await open();
+ document.querySelectorAll('.arrival-option')[1].click();await flushPromises();
+ expect(api.post).not.toHaveBeenCalled();
+ document.querySelectorAll('.arrival-option')[1].click();await flushPromises();
  expect(api.post.mock.calls[0][1]).toEqual({inAppOnly:true});
 });
 it('keeps the splash visible if acknowledgment fails',async()=>{

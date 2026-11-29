@@ -7,7 +7,7 @@
    <nav id="kimi-nav" :class="{'is-open':menuOpen}" aria-label="Main navigation"><router-link v-for="[label,s] in nav" :key="s" :to="path(s)" :aria-current="section===(s||'home')?'page':undefined">{{label}}</router-link></nav>
    <a class="kimi-button kimi-outline kimi-header-portal" :href="portalLoginUrl">Portal Login</a>
    <router-link class="kimi-button kimi-header-cta" :to="path('consultation')">Book a Free Consultation</router-link>
-  </header>
+  </header><PublicCareLinks agency-slug="kimi"/>
   <main id="kimi-main" tabindex="-1">
    <div v-if="loading" class="kimi-state" role="status">Loading Kimi’s website…</div>
    <div v-else-if="error" class="kimi-state"><h1>Let’s try that again.</h1><p role="alert">{{error}}</p><button class="kimi-button" @click="load">Retry</button></div>
@@ -54,6 +54,7 @@
  </div>
 </template>
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import PublicWebsiteContactForm from "../../components/public/PublicWebsiteContactForm.vue";
 import {computed,ref,onMounted,watch} from 'vue';
 import Icon from '../../components/rise/RiseIcon.vue';

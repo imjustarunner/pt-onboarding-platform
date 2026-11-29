@@ -338,6 +338,14 @@ export async function getAdaptiveAddressEditContext(agencySlugOrId, serviceType)
   return { agencyId: Number(agencyRow.id), serviceType: requested };
 }
 
+// Website entry pages need only the agency's published service paths. Do not
+// provision intake masters/links or load provider records during this read.
+export async function getPublicCareEnrollmentCatalog(agencySlug) {
+  const agency = await loadAgencyRow(agencySlug);
+  if (!agency) return null;
+  return { agency, intakeServices: await listIntakeServices(agency) };
+}
+
 export async function getAdaptiveIntakeConfig(agencySlugOrId, req, options = {}) {
   const agencyRow = await loadAgencyRow(agencySlugOrId);
   if (!agencyRow) return null;

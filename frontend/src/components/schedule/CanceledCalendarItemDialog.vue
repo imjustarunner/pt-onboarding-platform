@@ -29,6 +29,7 @@ async function archive() {
 </script>
 
 <template>
+  <Teleport to="body">
   <dialog ref="dialog" class="calendar-cancellation-dialog" aria-labelledby="calendar-cancellation-title" @cancel.prevent="!busy && emit('close')">
     <h2 id="calendar-cancellation-title">{{ item.archived ? 'Deleted calendar item' : 'Canceled calendar item' }}</h2>
     <p>{{ item.clientName || item.label }}<template v-if="item.type === 'appointment'"> · Appointment #{{ item.id }}</template></p>
@@ -42,10 +43,11 @@ async function archive() {
       <button v-if="item.canArchive" class="btn btn-danger" type="button" :disabled="busy" @click="archive">{{ busy ? 'Deleting…' : 'Delete from calendar' }}</button>
     </footer>
   </dialog>
+  </Teleport>
 </template>
 
 <style scoped>
-.calendar-cancellation-dialog { width: min(520px, calc(100vw - 2rem)); max-height: 85vh; border: 1px solid #d8e1ec; border-radius: 14px; padding: 1.25rem; }
+.calendar-cancellation-dialog { position: fixed; inset: 0; margin: auto; overflow-y: auto; width: min(520px, calc(100vw - 2rem)); max-height: 85vh; border: 1px solid #d8e1ec; border-radius: 14px; padding: 1.25rem; }
 .calendar-cancellation-dialog::backdrop { background: #17233d88; }
 .calendar-cancellation-dialog h2 { margin-top: 0; }
 .calendar-cancellation-dialog footer { display: flex; justify-content: end; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }

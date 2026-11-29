@@ -114,7 +114,7 @@ async function notifyProviderInApp(appt, title, message) {
       message,
       relatedEntityType: 'appointment',
       relatedEntityId: appt.id
-    },{context:{appointmentReply:{intent:appt.staffReplyIntent,startAt:appt.startAt,timeZone:appt.timezone||'America/Denver',applied:title==='Client canceled appointment'}}});
+    },{context:{appointmentReply:{intent:appt.staffReplyIntent,startAt:appt.startAt,timeZone:appt.sourceTimezone||'America/Denver',applied:title==='Client canceled appointment'}}});
   } catch {
     /* optional */
   }

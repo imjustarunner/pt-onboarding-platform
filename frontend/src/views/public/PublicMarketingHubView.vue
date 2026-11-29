@@ -325,7 +325,7 @@
           </div>
           <p class="pmh-intro-text">{{ parentIntroResolved }}</p>
         </div>
-      </header>
+      </header><PublicCareLinks :agency-slug="hubSlug"/>
 
       <!-- d11summer2026 branded sub-flow (replaces main body while school/program paths are active). -->
       <section v-if="hubSubFlowActive" class="pmh-subflow" aria-label="Find your program">
@@ -1132,6 +1132,7 @@
 </template>
 
 <script setup>
+import PublicCareLinks from '../../components/public/PublicCareLinks.vue';
 import PublicResourcesMenu from "../../components/public/PublicResourcesMenu.vue";
 import PublicWebsiteProviderLinks from "../../components/public/PublicWebsiteProviderLinks.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';

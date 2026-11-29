@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
 import { fail, has, requirePhi } from './policy.js';
-import { normalizeSessionPhone } from './integrationPolicy.js';
+import { normalizeSessionPhone, faxNumberForRoute } from './integrationPolicy.js';
 
 export const MAX_FAX_BYTES = 5 * 1024 * 1024;
 export function requireFaxSupport(ctx) {
@@ -9,8 +9,8 @@ export function requireFaxSupport(ctx) {
 }
 export function faxRoute(settings, practiceId, sending = false) {
   const route = settings.clientMessaging?.routes?.find(r => r.practiceId === practiceId);
-  if (!route?.mainNumber || !route.faxVerifiedAt || !settings.notifyre?.apiToken || !settings.notifyre?.baaReference || !settings.notifyre?.webhookSecret)
-    throw fail(409, 'The platform superadmin must verify this agency’s primary fax number and Notifyre connection first.');
+  if (!faxNumberForRoute(route) || !route.faxVerifiedAt || !settings.notifyre?.apiToken || !settings.notifyre?.baaReference || !settings.notifyre?.webhookSecret)
+    throw fail(409, 'The platform superadmin must verify this agency’s fax number and Notifyre connection first.');
   if (sending && !route.faxEnabled) throw fail(409, 'Fax sending is turned off for this agency.');
   return route;
 }

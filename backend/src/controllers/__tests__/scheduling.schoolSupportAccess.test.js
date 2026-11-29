@@ -21,8 +21,8 @@ beforeEach(()=>{
   throw Error(`Unexpected query ${sql}`);
  });
 });
-function get(){return new Promise(resolve=>{
- const req={method:'GET',url:'/1/change/school-support?eventType=canceled',query:{eventType:'canceled'},headers:{}};
+function get(initiator='client'){return new Promise(resolve=>{
+ const req={method:'GET',url:`/1/change/school-support?eventType=canceled&initiator=${initiator}`,query:{eventType:'canceled',initiator},headers:{}};
  const res={statusCode:200,status(n){this.statusCode=n;return this;},json(data){resolve({status:this.statusCode,data});}};
  router.handle(req,res,error=>resolve({status:error?.status||500,error}));
 });}
@@ -34,4 +34,7 @@ it('rejects a provider outside the agency',async()=>{
 });
 it('scheduling staff cannot see someone else’s benefit balance',async()=>{
  m.user={id:30,role:'staff'};expect(await get()).toEqual({status:200,data:{eligible:false}});
+});
+it('keeps school benefits unavailable for a provider-initiated cancellation',async()=>{
+ expect(await get('provider')).toEqual({status:200,data:{eligible:false}});
 });

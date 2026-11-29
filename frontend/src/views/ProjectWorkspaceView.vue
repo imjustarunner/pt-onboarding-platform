@@ -3,9 +3,9 @@
   <div class="project-workspace">
     <header class="project-workspace__hero">
       <div class="project-workspace__hero-inner">
-        <button type="button" class="back-btn" @click="goBack">← Back to Tasks</button>
+        <button type="button" class="back-btn" @click="goBack">Back to Outlign</button>
         <div class="project-workspace__title-block">
-          <p class="eyebrow">Project workspace</p>
+          <p class="eyebrow">Outlign · Project workspace</p>
           <h1>{{ project?.name || 'Project' }}</h1>
           <p v-if="project?.description" class="subtitle">{{ project.description }}</p>
           <p v-if="project?.due_date" class="due-chip">Due {{ formatDate(project.due_date) }}</p>
@@ -27,11 +27,13 @@
             @print="onSharePrint"
             @export="onShareExport"
           />
-          <button type="button" class="btn-edit" @click="showEdit = true">Edit</button>
+          <button v-if="canEditProject" type="button" class="btn-edit" @click="showEdit = true">Edit project</button>
         </div>
       </div>
     </header>
 
+    <ProjectSession v-if="project" :key="projectId" :project-id="projectId" :current-tab="tab" :can-edit="canEditProject" @sync-tab="tab = $event" @refresh="refreshLiveProject" />
+    <p v-if="workspaceError" class="state" role="alert">{{ workspaceError }}</p>
     <nav class="project-workspace__tabs">
       <button
         v-for="t in tabs"
@@ -150,7 +152,7 @@
             <div class="ov-kpis-div" />
 
             <!-- Quick action cards (desktop only) -->
-            <button type="button" class="ov-qa-card" @click="showEdit = true">
+            <button type="button" v-if="canEditProject" class="ov-qa-card" @click="showEdit = true">
               <span class="ov-qa-card__icon" style="background:#eff6ff;color:#3b82f6">
                 <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="5" y1="12" x2="19" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
               </span>
@@ -168,7 +170,7 @@
               </span>
               <span>Upload</span>
             </button>
-            <button type="button" class="ov-qa-card" @click="showEdit = true">
+            <button type="button" v-if="canEditProject" class="ov-qa-card" @click="showEdit = true">
               <span class="ov-qa-card__icon" style="background:#fff7ed;color:#f97316">
                 <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="2" fill="none"/><line x1="19" y1="8" x2="19" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="22" y1="11" x2="16" y2="11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
               </span>
@@ -327,7 +329,7 @@
                 </span>
               </div>
               <div class="ov-qa-list">
-                <button type="button" class="ov-qa-btn" @click="showEdit = true; editForm.taskIds = []">
+                <button type="button" v-if="canEditProject" class="ov-qa-btn" @click="showEdit = true; editForm.taskIds = []">
                   <span class="ov-qa-icon" style="background:#eff6ff;color:#3b82f6">
                     <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="5" y1="12" x2="19" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                   </span>
@@ -345,7 +347,7 @@
                   </span>
                   Upload Document
                 </button>
-                <button type="button" class="ov-qa-btn" @click="showEdit = true">
+                <button type="button" v-if="canEditProject" class="ov-qa-btn" @click="showEdit = true">
                   <span class="ov-qa-icon" style="background:#fff7ed;color:#f97316">
                     <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="2" fill="none"/><line x1="19" y1="8" x2="19" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="22" y1="11" x2="16" y2="11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                   </span>
@@ -805,64 +807,7 @@
       </div>
     </div>
 
-    <!-- Edit project sheet -->
-    <div v-if="showEdit" class="edit-overlay" @click.self="showEdit = false">
-      <div class="edit-sheet">
-        <header class="edit-sheet__head">
-          <h2>Edit project</h2>
-          <button type="button" class="btn-x" @click="showEdit = false">✕</button>
-        </header>
-        <label class="field">
-          <span>Name</span>
-          <input v-model="editForm.name" class="form-control" type="text" />
-        </label>
-        <label class="field">
-          <span>Description</span>
-          <textarea v-model="editForm.description" class="form-control" rows="3" />
-        </label>
-        <label class="field">
-          <span>Due date</span>
-          <input v-model="editForm.dueDate" class="form-control" type="date" />
-        </label>
-        <div class="field">
-          <span>Members</span>
-          <div class="pick-box">
-            <label v-for="u in agencyUsers" :key="u.id" class="pick-row">
-              <input v-model="editForm.memberIds" type="checkbox" :value="u.id" />
-              {{ u.first_name }} {{ u.last_name }}
-            </label>
-          </div>
-        </div>
-        <div class="field">
-          <span>Shared lists</span>
-          <div class="pick-box">
-            <label v-for="l in allLists" :key="l.id" class="pick-row">
-              <input v-model="editForm.listIds" type="checkbox" :value="l.id" />
-              {{ l.name }}
-            </label>
-          </div>
-        </div>
-        <div class="field">
-          <span>Add tasks & action items</span>
-          <div class="pick-box">
-            <label v-for="t in unattachedTasks" :key="`t-${t.id}`" class="pick-row">
-              <input v-model="editForm.taskIds" type="checkbox" :value="t.id" />
-              {{ t.title }}
-            </label>
-            <label v-for="a in unattachedActions" :key="`a-${a.id}`" class="pick-row">
-              <input v-model="editForm.actionIds" type="checkbox" :value="a.id" />
-              {{ a.title }}
-            </label>
-          </div>
-        </div>
-        <div class="edit-sheet__actions">
-          <button type="button" class="btn-primary" :disabled="saving" @click="saveEdit">
-            {{ saving ? 'Saving…' : 'Save changes' }}
-          </button>
-          <button type="button" class="btn-ghost" @click="showEdit = false">Cancel</button>
-        </div>
-      </div>
-    </div>
+    <ProjectComposer v-if="showEdit" :project-id="projectId" :agency-id="project?.agency_id" @close="showEdit = false" @saved="onProjectSaved" />
   </div>
   </div>
 </template>
@@ -880,6 +825,8 @@ import ProjectTaskTable from '../components/tasks/ProjectTaskTable.vue';
 import ProjectWhiteboard from '../components/tasks/ProjectWhiteboard.vue';
 import BulkActionBar from '../components/tasks/BulkActionBar.vue';
 import ProjectWorkspaceShareMenu from '../components/tasks/ProjectWorkspaceShareMenu.vue';
+import ProjectComposer from '../components/tasks/ProjectComposer.vue';
+import ProjectSession from '../components/tasks/ProjectSession.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -894,6 +841,8 @@ const loading = ref(true);
 const saving = ref(false);
 const showEdit = ref(false);
 const project = ref(null);
+const workspaceError = ref('');
+const canEditProject = computed(() => ['admin','editor'].includes(project.value?.my_role));
 const overview = ref(null);
 const tasks = ref([]);
 const allLists = ref([]);
@@ -1840,45 +1789,41 @@ async function loadListMembers() {
 
 async function loadAux() {
   const agencyId = project.value?.agency_id;
+  if (!agencyId) return;
   try {
-    const [usersRes, listsRes, tasksRes, actionsRes] = await Promise.all([
-      agencyId
-        ? api.get(`/agencies/${agencyId}/users`, { skipGlobalLoading: true })
-        : api.get('/users/me/agencies', { skipGlobalLoading: true }).then(async (r) => {
-            const ids = (Array.isArray(r.data) ? r.data : []).map((a) => a.id).filter(Boolean);
-            if (!ids.length) return { data: [] };
-            const all = await Promise.all(ids.map((id) =>
-              api.get(`/agencies/${id}/users`, { skipGlobalLoading: true }).then((x) => x.data).catch(() => [])
-            ));
-            const seen = new Set();
-            return { data: all.flat().filter((u) => { if (seen.has(u.id)) return false; seen.add(u.id); return true; }) };
-          }),
-      api.get('/task-lists', { skipGlobalLoading: true }),
-      api.get('/tasks', {
-        params: { view: 'assigned', agencyId: agencyId || undefined, unassignedFromProject: '1', limit: 100 },
-        skipGlobalLoading: true
-      }),
-      api.get('/task-action-items', {
-        params: { agencyId: agencyId || undefined, unassignedFromProject: '1' },
-        skipGlobalLoading: true
-      })
-    ]);
-    agencyUsers.value = Array.isArray(usersRes.data) ? usersRes.data : (usersRes.data?.users || []);
-    allLists.value = Array.isArray(listsRes.data) ? listsRes.data : [];
-    unattachedTasks.value = Array.isArray(tasksRes.data) ? tasksRes.data : [];
-    unattachedActions.value = Array.isArray(actionsRes.data) ? actionsRes.data : [];
-  } catch {
-    /* ignore */
-  }
+    const { data } = await api.get('/task-projects/options', { params: { agencyId }, skipGlobalLoading: true });
+    agencyUsers.value = data.users || [];
+    allLists.value = (data.lists || []).filter(l => !l.project_id || Number(l.project_id) === projectId.value);
+    unattachedTasks.value = (data.tasks || []).filter(t => !t.project_id);
+    unattachedActions.value = (data.actions || []).filter(t => !t.project_id);
+  } catch (e) { workspaceError.value = e.response?.data?.error?.message || 'Could not load workspace choices.'; }
 }
 
+async function onProjectSaved() { showEdit.value = false; await load(); }
+
+async function refreshLiveProject() {
+  const requestedId = projectId.value;
+  try {
+    const [p, t] = await Promise.all([
+      api.get(`/task-projects/${requestedId}`, { skipGlobalLoading: true }),
+      api.get(`/task-projects/${requestedId}/tasks`, { skipGlobalLoading: true })
+    ]);
+    if (projectId.value !== requestedId) return;
+    project.value = p.data; overview.value = p.data.overview || null;
+    tasks.value = Array.isArray(t.data) ? t.data : [];
+  } catch (e) { workspaceError.value = e.response?.data?.error?.message || 'Could not refresh project updates.'; }
+}
+
+let projectLoadVersion = 0;
 async function load() {
-  loading.value = true;
+  const version = ++projectLoadVersion, requestedId = projectId.value;
+  loading.value = true; workspaceError.value = '';
   try {
     const [{ data }, tasksRes] = await Promise.all([
-      api.get(`/task-projects/${projectId.value}`, { skipGlobalLoading: true }),
-      api.get(`/task-projects/${projectId.value}/tasks`, { skipGlobalLoading: true })
+      api.get(`/task-projects/${requestedId}`, { skipGlobalLoading: true }),
+      api.get(`/task-projects/${requestedId}/tasks`, { skipGlobalLoading: true })
     ]);
+    if (version !== projectLoadVersion) return;
     project.value = data;
     overview.value = data?.overview || null;
     tasks.value = Array.isArray(tasksRes.data) ? tasksRes.data : [];
@@ -1887,9 +1832,9 @@ async function load() {
     syncEditForm();
     await Promise.all([loadAux(), loadListMembers(), loadActivity(), loadWhiteboards(), loadTypeDefs()]);
   } catch (e) {
-    console.error(e);
+    if (version === projectLoadVersion) { project.value = null; overview.value = null; tasks.value = []; workspaceError.value = e.response?.data?.error?.message || 'Could not load this project.'; }
   } finally {
-    loading.value = false;
+    if (version === projectLoadVersion) loading.value = false;
   }
 }
 
@@ -1932,42 +1877,11 @@ async function detachList(listId) {
   } catch (e) { console.error(e); }
 }
 
-async function saveEdit() {
-  saving.value = true;
-  try {
-    await api.put(`/task-projects/${projectId.value}`, {
-      name: editForm.name.trim(),
-      description: editForm.description || null,
-      dueDate: editForm.dueDate || null
-    }, { skipGlobalLoading: true });
-    const toAddMembers = editForm.memberIds.filter((id) => !editForm.existingMemberIds.includes(Number(id)));
-    await Promise.all(
-      toAddMembers.map((uid) =>
-        api.post(`/task-projects/${projectId.value}/members`, { userId: Number(uid), role: 'editor' }, { skipGlobalLoading: true })
-      )
-    );
-    const toAddLists = editForm.listIds.filter((id) => !editForm.existingListIds.includes(Number(id)));
-    await Promise.all(
-      toAddLists.map((lid) =>
-        api.post(`/task-projects/${projectId.value}/lists`, { taskListId: Number(lid) }, { skipGlobalLoading: true })
-      )
-    );
-    await Promise.all([
-      ...editForm.taskIds.map((tid) =>
-        api.put(`/me/tasks/${tid}`, { project_id: projectId.value }, { skipGlobalLoading: true })
-      ),
-      ...editForm.actionIds.map((aid) =>
-        api.put(`/task-action-items/${aid}`, { projectId: projectId.value }, { skipGlobalLoading: true })
-      )
-    ]);
-    showEdit.value = false;
-    await load();
-  } catch (e) {
-    console.error(e);
-  } finally {
-    saving.value = false;
-  }
-}
+
+watch(projectId, () => {
+  showEdit.value = false; project.value = null; overview.value = null; tasks.value = [];
+  load();
+});
 
 watch(tab, (next) => {
   if (VALID_TABS.has(next)) syncTabToRoute(next);

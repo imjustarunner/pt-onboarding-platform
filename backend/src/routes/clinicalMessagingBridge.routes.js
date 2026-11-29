@@ -1,4 +1,6 @@
 import * as faxMessaging from '../services/auricwell/faxMessaging.js';
+import { prepareReceivedFaxIntake } from '../services/receivedFaxIntake.service.js';
+import rateLimit from 'express-rate-limit';
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { accountSecurityState } from '../services/accountSecurity.service.js';
@@ -46,4 +48,5 @@ router.get('/practices/:id/faxes',run(req=>faxMessaging.faxInbox(req.clinicalSms
 router.post('/practices/:id/faxes',run(req=>faxMessaging.sendFax(req.clinicalSmsContext,req.body)));
 router.get('/practices/:id/faxes/:faxId/document',run(req=>faxMessaging.downloadFax(req.clinicalSmsContext,req.params.faxId)));
 router.post('/practices/:id/faxes/:faxId/review',run(req=>faxMessaging.reviewFax(req.clinicalSmsContext,req.params.faxId)));
+router.post('/practices/:id/faxes/:faxId/intake',rateLimit({windowMs:60000,max:6}),run(req=>prepareReceivedFaxIntake(req.clinicalSmsContext,req.params.faxId,req.body.organizationId,req.user.id)));
 export default router;

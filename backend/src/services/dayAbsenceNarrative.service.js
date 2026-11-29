@@ -63,7 +63,7 @@ export function composeAbsenceLetter({ audience = 'client', providerAuthored = t
 
 export function parentCancellationSms(portalUrl) {
   const link = String(portalUrl || '').trim() || 'your client portal';
-  return `Your provider has canceled today's session. Log in to ${link} for any additional updates. Reply NOREMIND to stop reminders. Reply STOP to stop all texts.`;
+  return `Your provider has canceled today's session. Log in to ${link} for any additional updates.`;
 }
 
 export function restyleAbsenceLetter(text, tone = 'regenerate') {

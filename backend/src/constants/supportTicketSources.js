@@ -11,6 +11,7 @@ export const SUPPORT_TICKET_SOURCE_KEYS = Object.freeze({
   GUARDIAN_ACCESS_TOKEN: 'guardian_access_token',
   OFFICE_KIOSK_SUPPORT: 'office_kiosk_support',
   PUBLIC_AGENCY_SUPPORT: 'public_agency_support',
+  PUBLIC_CARE_REFERRAL: 'public_care_referral',
   PLOTLINE_PLATFORM_SUPPORT: 'plotline_platform_support',
   PREHIRE_PORTAL_CHAT: 'prehire_portal_chat',
   CLIENT_RENEWAL: 'client_renewal',
@@ -18,7 +19,8 @@ export const SUPPORT_TICKET_SOURCE_KEYS = Object.freeze({
   INBOUND_EMAIL: 'inbound_email',
   PROVIDER_UPDATE: 'provider_update',
   GUARDIAN_PORTAL: 'guardian_portal',
-  PHONE_FOLLOWUP: 'phone_followup'
+  PHONE_FOLLOWUP: 'phone_followup',
+  INBOUND_FAX: 'inbound_fax'
 });
 
 export function normalizeSupportTicketSourceKey(value) {
@@ -35,6 +37,7 @@ export function supportTicketSourceLabel(value) {
     provider_update: 'Provider Update',
     guardian_portal: 'AuricWell family portal',
     phone_followup: 'Phone follow-up',
+    inbound_fax: 'Incoming fax',
     [SUPPORT_TICKET_SOURCE_KEYS.FORGOT_USERNAME]: 'Forgot Username',
     [SUPPORT_TICKET_SOURCE_KEYS.PASSWORD_RECOVERY]: 'Password recovery',
     [SUPPORT_TICKET_SOURCE_KEYS.INFO_REQUEST]: 'Info Request',
@@ -45,6 +48,7 @@ export function supportTicketSourceLabel(value) {
     [SUPPORT_TICKET_SOURCE_KEYS.GUARDIAN_TEMP_PASSWORD]: 'Guardian temporary password',
     [SUPPORT_TICKET_SOURCE_KEYS.GUARDIAN_ACCESS_TOKEN]: 'Guardian access token',
     [SUPPORT_TICKET_SOURCE_KEYS.PUBLIC_AGENCY_SUPPORT]: 'Public agency support',
+    [SUPPORT_TICKET_SOURCE_KEYS.PUBLIC_CARE_REFERRAL]: 'Website care referral',
     [SUPPORT_TICKET_SOURCE_KEYS.PLOTLINE_PLATFORM_SUPPORT]: 'Plotline · PlotTwistCo platform support',
     [SUPPORT_TICKET_SOURCE_KEYS.PREHIRE_PORTAL_CHAT]: 'Pre-hire portal chat',
     [SUPPORT_TICKET_SOURCE_KEYS.CLIENT_RENEWAL]: 'Client renewal hub',

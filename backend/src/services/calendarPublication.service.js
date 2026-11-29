@@ -62,7 +62,7 @@ export async function publicationEvents(p,{forGoogleSync=false}={}){
   await authorizePublication({userId:p.user_id,agencyId:p.agency_id},p.household_id);
   const now=Date.now(),from=new Date(now-30*86400000),to=new Date(now+180*86400000);
   if(p.calendar_kind==='family'){const events=await familyCalendarEvents(p.household_id,from,to,{details:p.detail_mode==='details'});return events.map(e=>({...e,title:p.detail_mode==='details' && e.memberName?`${e.memberName} · ${e.title}`:e.title}));}
-  return workCalendarEvents(p.user_id,p.agency_id,from,to,{includeOfficeSyncMetadata:forGoogleSync});
+  return workCalendarEvents(p.user_id,p.agency_id,from,to,{includeOfficeSyncMetadata:forGoogleSync,includeCanceled:true});
 }
 export async function subscriptionFeed(token){
   if(!/^[\w-]{43}$/.test(token))throw familyError('Calendar subscription not found.',404);

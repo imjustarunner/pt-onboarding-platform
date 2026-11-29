@@ -18,7 +18,7 @@ beforeEach(() => {
   mocks.execute.mockImplementation(async sql => {
     if (sql.includes('FROM agencies a')) return [[{ id: 2, name: 'ITSCO' }, { id: 6, name: 'Next Level Up' }]];
     if (sql.includes('FROM users u')) return [people];
-    if (sql.includes('FROM appointments ap WHERE ap.office_event_id IS NULL')) return [buildingAppointments];
+    if (sql.includes('FROM appointments ap LEFT JOIN office_rooms')) return [buildingAppointments];
     if (sql.includes('FROM office_event_checkins')) return [arrivals];
     if (sql.includes('FROM office_events e JOIN appointments ap')) {
       expect(sql).toContain('appointment_participants');

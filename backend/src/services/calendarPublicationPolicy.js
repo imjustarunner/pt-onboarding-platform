@@ -31,6 +31,7 @@ export function renderCalendar(name,events) {
     if(event.startDate && event.endDate) lines.push(`DTSTART;VALUE=DATE:${event.startDate.replace(/-/g,'')}`,`DTEND;VALUE=DATE:${event.endDate.replace(/-/g,'')}`);
     else lines.push(`DTSTART:${stamp(event.start)}`,`DTEND:${stamp(event.end)}`);
     if(event.calendarStatus)lines.push(`STATUS:${event.calendarStatus==='tentative'?'TENTATIVE':'CONFIRMED'}`);
+    if(event.transparent)lines.push('TRANSP:TRANSPARENT');
     if(event.location)lines.push(`LOCATION:${escapeText(event.location)}`);
     if(event.url && /^https:\/\//.test(event.url))lines.push(`URL:${event.url.replace(/[\r\n]/g,'')}`,`DESCRIPTION:${escapeText(`Join: ${event.url}`)}`);
     lines.push('END:VEVENT');
@@ -39,6 +40,7 @@ export function renderCalendar(name,events) {
 }
 export function googleEventBody(event) {
   return {summary:event.title,...(event.calendarStatus?{status:event.calendarStatus==='tentative'?'tentative':'confirmed'}:{}),description:event.url?`Join: ${event.url}`:'',location:event.location || '',
+    ...(event.transparent ? {transparency:'transparent'} : {}),
     reminders:{useDefault:false,overrides:[]},
     start:event.startDate?{date:event.startDate}:{dateTime:utcMysqlToIso(event.start)},
     end:event.endDate?{date:event.endDate}:{dateTime:utcMysqlToIso(event.end)},

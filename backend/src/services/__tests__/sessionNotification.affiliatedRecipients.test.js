@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {readFile} from 'node:fs/promises';
 const m=vi.hoisted(()=>({query:vi.fn(),execute:vi.fn(),connection:vi.fn(),find:vi.fn(),participants:vi.fn(),contacts:vi.fn(),
-  guardians:vi.fn(),family:vi.fn(),sendEmail:vi.fn(),sendSms:vi.fn(),gate:vi.fn(),log:vi.fn()}));
+  join:vi.fn(), appointmentEmail:vi.fn(), recordedConsent:vi.fn(), guardians:vi.fn(),family:vi.fn(),sendEmail:vi.fn(),sendSms:vi.fn(),gate:vi.fn(),log:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{query:m.query,execute:m.execute,getConnection:m.connection}}));
 vi.mock('../../models/Appointment.model.js',()=>({default:{findById:m.find,listParticipants:m.participants}}));
 vi.mock('../../models/ClientGuardian.model.js',()=>({default:{listForClient:m.guardians}}));
@@ -9,8 +9,10 @@ vi.mock('../../models/ClientContactAffiliation.model.js',()=>({default:{listRemi
 vi.mock('../../models/PhoneNumber.model.js',()=>({default:{normalizePhone:value=>value?`+${String(value).replace(/\D/g,'').replace(/^(?=\d{10}$)/,'1')}`:null}}));
 vi.mock('../appointmentFamilyRecipients.service.js',()=>({appointmentFamilyRecipients:m.family}));
 vi.mock('../vonage.service.js',()=>({default:{sendSms:m.sendSms}}));
-vi.mock('../smsCompliance.service.js',()=>({resolveRegisteredSmsSender:vi.fn(async()=>'+13035550000'),recordedReminderConsent:vi.fn(async()=>null)}));
+vi.mock('../smsCompliance.service.js',()=>({resolveRegisteredSmsSender:vi.fn(async()=>'+13035550000'),recordedReminderConsent:m.recordedConsent}));
 vi.mock('../appointmentServiceSetting.service.js',()=>({resolveAppointmentServiceSetting:vi.fn(async()=>({isSchool:false})),buildSchoolReminder:vi.fn()}));
+vi.mock('../appointmentJoinEmail.service.js',()=>({appointmentJoinEmail:m.join}));
+vi.mock('../appointmentEmailActions.service.js',()=>({sendAppointmentEmail:m.appointmentEmail}));
 vi.mock('../appointmentReminder.service.js',()=>({logCommunication:m.log,cancelPendingReminders:vi.fn()}));
 vi.mock('../appointmentReply.service.js',()=>({buildReminderMessage:vi.fn(()=> 'Clinical title and action token that must stay out of contact reminders'),buildConfirmationMessage:vi.fn(),interpretAppointmentReply:vi.fn()}));
 vi.mock('../intakeCommunicationChoices.service.js',()=>({latestIntakeCommunicationChoices:vi.fn(async()=>null),INTAKE_COMMUNICATION_VERSION:'test'}));
@@ -30,18 +32,21 @@ const grandparent={affiliation_id:77,client_id:33,agency_id:450,contact_email:'g
  email_reminders_enabled:1,sms_reminders_enabled:1,sms_opt_in:1,sms_consent_status:'opted_in',sms_consent_phone_hash:contactReminderPhoneHash('+13035550123')};
 const row=(patch={})=>({id:17,appointment_id:104,agency_id:450,recipient_client_id:33,recipient_affiliation_id:77,channel:'email',kind:'standard_reminder',
  requires_confirmation:1,message_body:'SECRET clinical body with https://example.org/action-token',status:'pending',...patch});
-let due;
+let due, laterReminders, familyChannels;
 beforeEach(()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-09T14:00:00Z'));
- vi.clearAllMocks();due=[row()];
+ vi.clearAllMocks();due=[row()];laterReminders=[];familyChannels={email:false,sms:false};
+ m.recordedConsent.mockResolvedValue(null); m.appointmentEmail.mockResolvedValue({id:'accepted'});
+ m.join.mockResolvedValue({url:'https://meet.google.com/abc-defg-hij'});
  m.find.mockResolvedValue({...appointment});m.participants.mockResolvedValue([{clientId:33,receivesReminders:true}]);
  m.contacts.mockResolvedValue([{...grandparent}]);m.guardians.mockResolvedValue([{guardian_user_id:900,access_enabled:1,email:'parent@example.org',phone:'+13035550999'}]);
  m.family.mockResolvedValue({hasRelationships:true,recipients:[{userId:900}]});m.gate.mockResolvedValue({allowed:true});
  m.sendEmail.mockResolvedValue({id:'email-receipt'});m.sendSms.mockResolvedValue({id:'sms-receipt'});
  m.query.mockImplementation(async sql=>[sql.includes('SELECT r.* FROM appointment_reminders')?due:[]]);
  m.execute.mockImplementation(async sql=>{
-   if(sql.includes('SELECT c.session_email_opt_in'))return [[{status:'ACTIVE',email:'parent@example.org',phone:'+13035550999',session_email_opt_in:0,session_sms_opt_in:0,session_phone_opt_in:0}]];
-   if(sql.includes('FROM client_session_notification_preferences'))return [[{agency_id:450,client_id:33,guardian_user_id:900,channels_json:JSON.stringify({email:false,sms:false}),optional_reminders_enabled:1,confirmation_requests_enabled:0}]];
+   if(sql.includes('SELECT scheduled_for, rule_key FROM appointment_reminders'))return [laterReminders];
+   if(sql.includes('SELECT c.session_email_opt_in'))return [[{status:'ACTIVE',email:'parent@example.org',phone:'+13035550999',session_email_opt_in:Number(familyChannels.email),session_sms_opt_in:0,session_phone_opt_in:0}]];
+   if(sql.includes('FROM client_session_notification_preferences'))return [[{agency_id:450,client_id:33,guardian_user_id:900,channels_json:JSON.stringify(familyChannels),optional_reminders_enabled:1,confirmation_requests_enabled:0}]];
    if(sql.includes('SELECT * FROM platform_session_notification_settings'))return [[{channels_json:JSON.stringify({email:'available',sms:'consent_required',in_app:'available',phone:'disabled'}),min_rules_json:'[]'}]];
    if(sql.trimStart().startsWith('SELECT'))return [[]];
    return [{affectedRows:1}];
@@ -180,4 +185,31 @@ it('leaves the reminder pending if a notice is queued between selection and send
   expect(m.sendEmail).not.toHaveBeenCalled();
   expect(m.execute.mock.calls.some(([sql]) =>
     sql.includes('UPDATE appointment_reminders') && sql.includes('skip_reason'))).toBe(false);
+});
+
+
+it.each(['sms','email'])('includes virtual joining details in the last permitted %s reminder for the selected guardian', async channel => {
+ familyChannels = { email: true, sms: true };
+ m.find.mockResolvedValue({ ...appointment, modality: 'VIRTUAL', videoRoomMode: 'google_meet' });
+ m.recordedConsent.mockResolvedValue({ source: 'web_form' });
+ due = [row({ channel, recipient_affiliation_id: null, recipient_guardian_user_id: 900,
+   scheduled_for: '2026-11-09 14:00:00', rule_key: 'organization:app-2h', message_body: null })];
+ expect(await processDueSessionNotifications({ agencyId: 450 })).toMatchObject({ sent: 1, failed: 0 });
+ if (channel === 'email') {
+   expect(m.appointmentEmail).toHaveBeenCalledWith(expect.objectContaining({ includeJoinLink: true, to: 'parent@example.org' }));
+ } else {
+   expect(m.join).toHaveBeenCalledWith(expect.objectContaining({ clientId: 33, recipientUserId: 900 }));
+   expect(m.sendSms).toHaveBeenCalledWith(expect.objectContaining({ to: '+13035550999', body: expect.stringContaining('Join: https://meet.google.com/abc-defg-hij') }));
+ }
+});
+
+it('keeps the link out of an earlier virtual text when a later text will include it', async () => {
+ familyChannels = { email: true, sms: true };
+ m.find.mockResolvedValue({ ...appointment, modality: 'VIRTUAL' });
+ m.recordedConsent.mockResolvedValue({ source: 'web_form' });
+ laterReminders = [{ scheduled_for: '2026-11-09 15:00:00' }];
+ due = [row({ channel: 'sms', recipient_affiliation_id: null, recipient_guardian_user_id: 900,
+   scheduled_for: '2026-11-09 14:00:00', rule_key: 'organization:app-24h', message_body: null })];
+ expect(await processDueSessionNotifications({ agencyId: 450 })).toMatchObject({ sent: 1, failed: 0 });
+ expect(m.join).not.toHaveBeenCalled();
 });

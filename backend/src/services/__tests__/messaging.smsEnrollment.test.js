@@ -108,3 +108,23 @@ it('rejects inconsistent HELP ownership between numbers on one campaign',async()
  await expect(saveSmsRegistration({numberId:7,actorUserId:1,registration:{...peer,helpKeywordOwner:'application'}})).rejects.toMatchObject({code:'sms_campaign_inconsistent'});
  expect(pool.execute.mock.calls.some(([sql])=>sql.includes('INSERT INTO sms_sender_registrations'))).toBe(false);
 });
+
+it('requires the current provider texting script with the care purpose', async () => {
+  for (const [purposes, version] of [[['reminders'], '2026-11-28.1'], [['care'], 'old']]) {
+    await expect(saveSmsRegistration({ numberId: 3, actorUserId: 7, registration: {
+      ...registration, purposes, verbalProviderConsentApproved: true, verbalProviderConsentVersion: version
+    } })).rejects.toMatchObject({ code: 'sms_verbal_program_invalid' });
+  }
+});
+
+it('allows separate verbal approvals for the two numbers on a single registered campaign', async () => {
+  const line = { ...registration, purposes: ['reminders', 'care'] };
+  pool.execute.mockResolvedValueOnce([[{ id: 3, agency_id: 2 }]]).mockResolvedValueOnce([[]])
+    .mockResolvedValueOnce([[{ registration_json: {
+      ...line, verbalReminderConsentApproved: true, verbalReminderConsentVersion: '2026-11-01.1'
+    } }]]).mockResolvedValueOnce([{}]);
+  await saveSmsRegistration({ numberId: 3, actorUserId: 7, registration: {
+    ...line, verbalProviderConsentApproved: true, verbalProviderConsentVersion: '2026-11-28.1'
+  } });
+  expect(pool.execute.mock.calls.at(-1)[0]).toContain('INSERT INTO sms_sender_registrations');
+});

@@ -5,10 +5,11 @@ import { zonedWallTimeToUtc, utcMysqlToIso } from '../utils/zonedWallTime.util.j
 import { workTitle, calendarWindow, uniqueOfficeReservations } from './calendarPublicationPolicy.js';
 import { personalMeetingInvitation } from './meetingInvitations.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { applyCalendarCancellationVisibility } from './calendarCancellationArchive.service.js';
 import { json, localDay } from './familyPolicy.js';
 
 const dateOnly = v => v instanceof Date ? v.toISOString().slice(0,10) : String(v || '').slice(0,10);
-export async function workCalendarEvents(userId,agencyId,from,to,{summaryOnly=false,includeOfficeSyncMetadata=false}={}) {
+export async function workCalendarEvents(userId,agencyId,from,to,{summaryOnly=false,includeOfficeSyncMetadata=false,includeCanceled=false}={}) {
   const {start,end}=calendarWindow(from,to);
   const [events]=await pool.execute(`SELECT p.id,p.agency_id,p.provider_id,p.recurrence_series_id,p.kind,p.client_id,p.is_private,p.start_at,p.end_at,p.start_date,p.end_date,p.all_day,p.updated_at,
     p.participant_join_token,p.join_token,p.platform_video_link,p.google_meet_link,
@@ -17,12 +18,25 @@ export async function workCalendarEvents(userId,agencyId,from,to,{summaryOnly=fa
     LEFT JOIN appointments ap ON ap.provider_schedule_event_id=p.id AND ap.agency_id=p.agency_id
     WHERE p.agency_id=? AND p.status='ACTIVE' AND p.kind NOT IN ('SCHEDULE_HOLD','FALL_CHECKIN_PRESLOT')
     ${summaryOnly ? '' : "AND (p.kind<>'PERSONAL_EVENT' OR ap.id IS NOT NULL)"}
-    AND (ap.id IS NULL OR ap.status IN ('scheduled','confirmed','client_confirmed','completed','reschedule_requested','cancellation_requested','no_show'))
+    AND (ap.id IS NULL OR ap.status IN ('scheduled','confirmed','client_confirmed','checked_in','completed','reschedule_requested','cancellation_requested','no_show'))
     AND (p.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=p.id AND a.user_id=?))
     AND COALESCE(p.end_at,p.end_date)>? AND COALESCE(p.start_at,p.start_date)<?`,[agencyId,userId,userId,start,end]);
   const output=await Promise.all(events.map(async e=>({key:`work:${agencyId}:event:${e.id}`,title:workTitle(e),start:utcMysqlToIso(e.start_at),end:utcMysqlToIso(e.end_at),updatedAt:e.updated_at,
     ...(e.all_day?{startDate:dateOnly(e.start_date),endDate:dateOnly(e.end_date)}:{}),
     url:!summaryOnly && !e.client_id && !e.appointment_id && !e.is_private && ['TEAM_MEETING','HUDDLE'].includes(e.kind) && (Number(e.platform_video_link ?? 1)!==0 || !!e.google_meet_link)?(await personalMeetingInvitation(e,userId)).url:null})));
+  if (includeCanceled && !summaryOnly) {
+    const [canceled] = await pool.execute(`SELECT id,id AS appointmentId,status AS appointmentStatus,provider_schedule_event_id,start_at,end_at,updated_at
+      FROM appointments WHERE agency_id=? AND provider_user_id=? AND start_at<? AND end_at>?
+      AND LOWER(status) REGEXP '^(late_)?cancel(l)?ed(_|$)'`, [agencyId,userId,end,start]);
+    const visible = await applyCalendarCancellationVisibility({ appointment: canceled }, { providerId: userId });
+    for (const event of visible.appointment) {
+      const key = event.provider_schedule_event_id
+        ? `work:${agencyId}:event:${event.provider_schedule_event_id}`
+        : `work:${agencyId}:appointment:${event.id}`;
+      output.push({ key, title: 'Canceled · Client session', transparent: true,
+        start: utcMysqlToIso(event.start_at), end: utcMysqlToIso(event.end_at), updatedAt: event.updated_at });
+    }
+  }
   const [office]=await pool.execute(`SELECT o.id,o.office_location_id,o.room_id,r.room_number,r.label AS room_label,r.name AS room_name,o.clinical_session_id,o.start_at,o.end_at,o.updated_at,o.client_id,l.name,l.street_address,l.timezone,l.events_stored_utc,o.appointment_type_code,o.appointment_subtype_code,o.google_provider_event_id,o.google_provider_calendar_id,o.google_room_resource_email,o.slot_state
     FROM office_events o JOIN office_locations l ON l.id=o.office_location_id LEFT JOIN office_rooms r ON r.id=o.room_id
     WHERE COALESCE(o.booked_provider_id,o.assigned_provider_id)=? AND o.status='BOOKED'

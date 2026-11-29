@@ -5,7 +5,7 @@ import CancellationLetterEditor from './CancellationLetterEditor.vue';
 import { cancellationClientLabel, selectedCancellationLetters } from '../../utils/cancellationEmailReview';
 import ReplacementOpeningBuilder from './ReplacementOpeningBuilder.vue';
 import PlannedOutModal from '../admin/opsDashboard/PlannedOutModal.vue';
-const props = defineProps({ deferredToken: String, reviewToken: String, schoolId: Number, schoolName: String, providerId: { type: Number, required: true }, agencyId: Number, date: { type: String, required: true }, timeZone: { type: String, default: 'America/Denver' } });
+const props = defineProps({ transport: Object, basePath: String, appointmentId: Number, deferredToken: String, reviewToken: String, schoolId: Number, schoolName: String, providerId: { type: Number, required: true }, agencyId: Number, date: { type: String, required: true }, timeZone: { type: String, default: 'America/Denver' } });
 const emit = defineEmits(['close', 'saved']);
 const dialog = ref(null), busy = ref(false), error = ref(''), plan = ref(null), signed = ref(false), reviewed = ref(false);
 const resumeChecked = ref(false), applyAttempted = ref(false);
@@ -22,8 +22,8 @@ const reasons = [
 ];
 const reasonKey = ref('unforeseen');
 function chooseReason(reason) { reasonKey.value = reason.key; reasonCategory.value = reason.category; }
-const notificationMode = ref('send'), suppressionReason = ref(''), urgent = ref(true), showPlannedOut = ref(false);
-const dates = ref([props.date]), addDate = ref(''), scopeMode = ref('days'), selectedSessions = ref([]);
+const notificationMode = ref('send'), suppressionReason = ref(''), urgent = ref(!props.appointmentId || props.date <= latestUrgentDay()), showPlannedOut = ref(false);
+const dates = ref([props.date]), addDate = ref(''), scopeMode = ref(props.appointmentId ? 'sessions' : 'days'), selectedSessions = ref(props.appointmentId ? [props.appointmentId] : []);
 const draftPlan = ref(null);
 const forwardMode = ref(false);
 const forwardCount = computed(() => plan.value?.items?.length || 0);
@@ -44,7 +44,8 @@ const finalReviewIssue = computed(() => scopeMode.value === 'sessions' && !selec
   ? 'Select at least one session to continue.'
   : followUpAction.value === 'private_slots' && !offeredSlots.value.length
     ? 'Add at least one replacement time, or choose another rescheduling option.' : '');
-const base = computed(() => `/availability/providers/${props.providerId}/day-cancellation`);
+const http = computed(() => props.transport || api);
+const base = computed(() => props.basePath || `/availability/providers/${props.providerId}/day-cancellation`);
 function reviewError(error) {
   const server = error?.response?.data;
   const message = server?.error?.message || server?.message || (typeof server?.error === 'string' ? server.error : '');
@@ -58,11 +59,11 @@ onMounted(async () => {
     if (props.deferredToken) { resumeChecked.value = true; notificationMode.value = 'send'; await review(false); return; }
     const schoolOnly = props.schoolId && !props.reviewToken;
     const [allowed, previousResponse] = await Promise.all([
-      api.get(`${base.value}/agencies`, { skipGlobalLoading: true }),
-      schoolOnly ? null : api.get(base.value, { params: { date: props.date, ...(props.reviewToken ? { token: props.reviewToken } : {}) }, skipGlobalLoading: true })
+      http.value.get(`${base.value}/agencies`, { skipGlobalLoading: true }),
+      schoolOnly || props.appointmentId ? null : http.value.get(base.value, { params: { date: props.date, ...(props.reviewToken ? { token: props.reviewToken } : {}) }, skipGlobalLoading: true })
     ]);
     agencies.value = (allowed.data?.agencies || []).map(agency => ({ id: Number(agency.id), label: agency.name }))
-      .filter(agency => !props.schoolId || agency.id === props.agencyId);
+      .filter(agency => !(props.schoolId || props.appointmentId) || agency.id === props.agencyId);
     selected.value = agencies.value.map(agency => agency.id);
     const recovered = previousResponse?.data?.review;
     const previous = recovered?.scopeMode === 'forward' && !props.reviewToken ? null : recovered;
@@ -78,7 +79,11 @@ function itemNeedsAttention(item) { const r = plan.value?.results?.[item.key]; c
 function when(item) { if (['school','school_roster'].includes(item.kind)) return item.date || ''; return item.startAt ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: item.timeZone }).format(new Date(item.startAt)) : ''; }
 watch(scopeMode, mode => { for (const item of Object.values(schoolChoices)) item.message.text = mode === 'sessions' ? item.message.text.replace('has canceled their sessions', 'has canceled selected sessions') : item.message.text.replace('has canceled selected sessions', 'has canceled their sessions'); });
 function shiftDate(value, days) { const [year, month, day] = String(value).split('-').map(Number); return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10); }
-const latestCancelDate = computed(() => shiftDate(new Intl.DateTimeFormat('en-CA', { timeZone: props.timeZone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()), 2));
+function latestUrgentDay() {
+  const today = new Intl.DateTimeFormat('en-CA', {timeZone:props.timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  return shiftDate(today, 2);
+}
+const latestCancelDate = computed(latestUrgentDay);
 const dateTooFar = computed(() => urgent.value && dates.value.some(date => date > latestCancelDate.value));
 function addDay() {
   if (urgent.value && addDate.value > latestCancelDate.value) { error.value = 'Please use Planned Out.'; return; }
@@ -97,11 +102,11 @@ function initializeEditors() {
 async function review(finalReview = false) {
   busy.value = true; error.value = '';
   try {
-    const body = { schoolId: props.schoolId, agencyIds: selected.value, date: props.date, dates: dates.value, scopeMode: finalReview ? scopeMode.value : 'days', appointmentIds: selectedSessions.value,
+    const body = { schoolId: props.schoolId, agencyIds: selected.value, date: props.date, dates: dates.value, scopeMode: finalReview || props.appointmentId ? scopeMode.value : 'days', appointmentIds: selectedSessions.value,
       deferredToken: props.deferredToken,unsentToken:recoveryToken.value || undefined,urgent: urgent.value, reasonCategory: reasonCategory.value, followupOwner: followupOwner.value, internalReason: internalReason.value, notificationMode: notificationMode.value, suppressionReason: suppressionReason.value,
       followUpAction: followUpAction.value, followUpMessage: followUpMessage.value, offerDays: offerDays.value, offeredSlots: offeredSlots.value,
       messagesReviewed: finalReview, ...(finalReview ? { contactChoices, messages: reviewedMessages(), schoolChoices } : {}) };
-    plan.value = (await api.post(`${base.value}/preview`, body, { skipGlobalLoading: true })).data;
+    plan.value = (await http.value.post(`${base.value}/preview`, body, { skipGlobalLoading: true })).data;
     if (props.deferredToken || recoveryToken.value) { dates.value = plan.value.dates || [props.date]; scopeMode.value = plan.value.scopeMode || 'days'; }
     reviewed.value = finalReview; signed.value = false;
     if (!finalReview) { initializeEditors(); draftPlan.value = plan.value; }
@@ -119,7 +124,7 @@ async function reviewForward() {
   busy.value = true;
   error.value = '';
   try {
-    const { data } = await api.post(`${base.value}/preview`, {
+    const { data } = await http.value.post(`${base.value}/preview`, {
       agencyIds: selected.value, date: props.date, scopeMode: 'forward'
     }, { skipGlobalLoading: true });
     plan.value = data;
@@ -141,7 +146,7 @@ function toggleSlot(slot) {
 async function loadSlots() {
   if (!anchor.value) return;
   slotBusy.value = true; error.value = '';
-  try { const { data } = await api.get(`/appointments/${anchor.value.id}/change/replacement-options`, { params: { slots: true }, skipGlobalLoading: true }); slotOptions.value = [...new Map([...(data.alreadyOffered || []), ...(data.slots || [])].map(s => [s.key, s])).values()]; }
+  try { const { data } = await http.value.get(`/appointments/${anchor.value.id}/change/replacement-options`, { params: { slots: true }, skipGlobalLoading: true }); slotOptions.value = [...new Map([...(data.alreadyOffered || []), ...(data.slots || [])].map(s => [s.key, s])).values()]; }
   catch (e) { error.value = e.response?.data?.error?.message || 'Could not load replacement times.'; } finally { slotBusy.value = false; }
 }
 function letters(item, reviewed = false) {
@@ -165,7 +170,7 @@ async function apply(retryFailed = false) {
   busy.value = true; error.value = ''; applyAttempted.value = true;
   try {
     do {
-      plan.value = (await api.post(`${base.value}/${plan.value.token}/apply`, { signatureConfirmed: signed.value, retryFailed }, { skipGlobalLoading: true })).data;
+      plan.value = (await http.value.post(`${base.value}/${plan.value.token}/apply`, { signatureConfirmed: signed.value, retryFailed }, { skipGlobalLoading: true })).data;
       retryFailed = false;
     } while (plan.value.status === 'processing');
   } catch (e) { error.value = e.response?.data?.error?.message || 'Processing was interrupted. Use Continue to resume this reviewed cancellation safely.'; }
@@ -175,7 +180,7 @@ async function apply(retryFailed = false) {
 
 <template>
   <dialog ref="dialog" class="cancel-day-dialog" aria-labelledby="cancel-day-title" @cancel.prevent="close" @click="($event.target === dialog) && close()">
-    <header><div><h2 id="cancel-day-title">{{ forwardMode ? 'Cancel everything forward' : emailReview ? 'Review cancellation emails' : 'Cancel day' }}</h2><p>{{ dates.join(', ') }}<template v-if="schoolId"> · {{ schoolName || 'Selected school' }} only</template></p></div><button type="button" :disabled="busy" aria-label="Close" @click="close">×</button></header>
+    <header><div><h2 id="cancel-day-title">{{ forwardMode ? 'Cancel everything forward' : emailReview ? 'Review cancellation emails' : appointmentId ? 'Cancel appointment' : 'Cancel day' }}</h2><p>{{ dates.join(', ') }}<template v-if="schoolId"> · {{ schoolName || 'Selected school' }} only</template></p></div><button type="button" :disabled="busy" aria-label="Close" @click="close">×</button></header>
     <div v-if="forwardMode" class="cancel-day-body">
       <p>Cancel this provider’s upcoming client sessions from {{ date }} forward and end any affected recurring sessions. Cancellation notices won’t be sent.</p>
       <fieldset v-if="!plan"><legend>Agencies</legend><label v-for="agency in agencies" :key="agency.id"><input v-model="selected" type="checkbox" :value="agency.id"> {{ agency.label }}</label></fieldset>
@@ -198,21 +203,21 @@ async function apply(retryFailed = false) {
       </template>
     </div>
     <div v-else class="cancel-day-body">
-      <p v-if="emailReview">These sessions are already canceled. Review the recipients and email messages, then approve sending them.</p><p v-else>Use this for an urgent absence. Planned Out is for vacations and scheduled time away.</p>
+      <p v-if="emailReview">These sessions are already canceled. Review the recipients and email messages, then approve sending them.</p><p v-else-if="!transport">Use this for an urgent absence. Planned Out is for vacations and scheduled time away.</p>
       <p v-if="!emailReview && schoolId" class="day-scope-note">Only sessions and assigned families at {{ schoolName || 'this school' }} are included. Other schools, meetings, and availability stay unchanged. Review the recipients and messages before sending.</p>
-      <p v-else-if="!emailReview" class="day-scope-note">Canceling whole days marks those days unavailable across the provider’s calendars. Canceling selected sessions leaves the rest of the day available. Other recurring dates remain scheduled. School assignments remain in place. Assigned-day clients are included even without booked appointments. Review the family emails and any urgent school notice below; missing contacts and delivery restrictions need separate follow-up.</p>
+      <p v-else-if="!emailReview && !appointmentId" class="day-scope-note">Canceling whole days marks those days unavailable across the provider’s calendars. Canceling selected sessions leaves the rest of the day available. Other recurring dates remain scheduled. School assignments remain in place. Assigned-day clients are included even without booked appointments. Review the family emails and any urgent school notice below; missing contacts and delivery restrictions need separate follow-up.</p>
       <template v-if="!plan">
-        <p v-if="!emailReview" class="tone-choices">
-          <button type="button" :disabled="busy || !resumeChecked || !selected.length" @click="showPlannedOut = true">Use Planned Out instead</button>
+        <p v-if="!emailReview && !appointmentId" class="tone-choices">
+          <button v-if="!transport" type="button" :disabled="busy || !resumeChecked || !selected.length" @click="showPlannedOut = true">Use Planned Out instead</button>
           <button v-if="!schoolId" type="button" :disabled="busy || !resumeChecked || !selected.length" @click="startForward">Cancel everything forward</button>
         </p>
-        <label class="day-field">Absence type <select v-model="urgent" @change="reasonCategory = urgent ? 'provider_unavailable' : 'facility'; followUpAction = 'none'"><option :value="true">Urgent — sickness, weather, unexpected absence</option><option :value="false">Nonurgent — planned school closure or holiday</option></select></label>
+        <label class="day-field">{{ appointmentId ? 'Cancellation type' : 'Absence type' }} <select v-model="urgent" @change="reasonCategory = urgent ? 'provider_unavailable' : 'facility'; followUpAction = 'none'"><option :value="true">Urgent — sickness, weather, unexpected absence</option><option :value="false">Nonurgent — planned cancellation</option></select></label>
         <p>Each selected recipient gets the email you review below. Parents who already opted into texts also get a short text with the portal link. Replies go to support, with support and any supervisor copied. The letter does not mention rescheduling unless you add that yourself.</p>
         <p v-if="urgent && dateTooFar" class="day-error" role="alert">Please use Planned Out. Cancel Day is only for today, tomorrow, and the next day.</p>
         <div class="reason-choices" role="group" aria-label="Reason for the absence"><button v-for="reason in reasons" :key="reason.key" type="button" :aria-pressed="reasonKey === reason.key" @click="chooseReason(reason)">{{ reason.label }}</button></div>
         <p class="reason-preview">The letters will say this is {{ reasonKey === 'illness' ? 'because of illness' : reasonKey === 'family_emergency' ? 'because of a family emergency' : reasonKey === 'weather' ? 'because of weather' : reasonKey === 'personal_emergency' ? 'because of a personal emergency' : reasonKey === 'transportation' ? 'because of a transportation issue' : 'because of unforeseen circumstances' }}.</p>
         <fieldset><legend>Agencies to review</legend><label v-for="a in agencies" :key="a.id"><input v-model="selected" type="checkbox" :value="a.id"> {{ a.label }}</label></fieldset>
-        <label class="day-field">Add another date <input v-model="addDate" type="date" :max="urgent ? latestCancelDate : undefined"></label><button type="button" :disabled="!addDate || dates.length >= 14 || (urgent && addDate > latestCancelDate)" @click="addDay">Add date</button>
+        <label v-if="!appointmentId" class="day-field">Add another date <input v-model="addDate" type="date" :max="urgent ? latestCancelDate : undefined"></label><button v-if="!appointmentId" type="button" :disabled="!addDate || dates.length >= 14 || (urgent && addDate > latestCancelDate)" @click="addDay">Add date</button>
         <p v-for="date in dates" :key="date">{{ date }} <button v-if="dates.length > 1" type="button" @click="dates = dates.filter(d => d !== date)">Remove date</button></p>
         <label class="day-field">Notifications <select v-model="notificationMode"><option value="send">Review and send cancellation notifications</option><option value="none">Do not send now — create a to-do</option></select></label>
         <label v-if="notificationMode === 'none'" class="day-field">Follow-up note (internal record) <textarea v-model="suppressionReason" maxlength="500" rows="2" /></label>
@@ -224,8 +229,8 @@ async function apply(retryFailed = false) {
       <template v-else>
         <div class="day-review"><strong>Shared cancellation category</strong><p>{{ plan.clientFacingReason }}</p><p v-if="plan.followUpMessage">{{ plan.followUpMessage }}</p><p v-if="plan.notificationMode === 'none'">No email or text will be sent now. A to-do will be created to review and approve the deferred emails.</p></div>
         <template v-if="!reviewed && !changed">
-          <label v-if="!emailReview" class="day-field">Cancel <select v-model="scopeMode"><option value="days">All impacted sessions and hosted meetings on these days</option><option value="sessions">Only the sessions I select</option></select></label>
-          <fieldset v-if="!emailReview && scopeMode === 'sessions'"><legend>Sessions to cancel</legend><label v-for="item in appointmentItems" :key="item.key"><input v-model="selectedSessions" type="checkbox" :value="item.id">{{ when(item) }} · {{ item.recipients.join(', ') }}</label></fieldset>
+          <label v-if="!emailReview && !appointmentId" class="day-field">Cancel <select v-model="scopeMode"><option value="days">All impacted sessions and hosted meetings on these days</option><option value="sessions">Only the sessions I select</option></select></label>
+          <fieldset v-if="!emailReview && !appointmentId && scopeMode === 'sessions'"><legend>Sessions to cancel</legend><label v-for="item in appointmentItems" :key="item.key"><input v-model="selectedSessions" type="checkbox" :value="item.id">{{ when(item) }} · {{ item.recipients.join(', ') }}</label></fieldset>
           <template v-if="notificationMode === 'send'">
             <h3>Family recipients</h3>
             <fieldset v-for="client in clients" :key="client.clientId" class="day-contact"><legend>{{ client.clientName }}</legend>
@@ -239,7 +244,7 @@ async function apply(retryFailed = false) {
               </div>
             </fieldset>
             <p>Contact edits apply to this cancellation. Recipient permissions and email preferences are checked again before delivery. Missing contacts are flagged for separate follow-up.</p>
-            <label v-if="!emailReview && urgent" class="day-field">Rescheduling <select v-model="followUpAction"><option value="private_slots">Offer shared private replacement times</option><option value="keep_next_or_support">Keep the next appointment; contact support if none is scheduled</option><option value="client_contact_support">Ask clients to contact support</option><option value="none">No rescheduling instruction</option></select></label>
+            <label v-if="!emailReview && urgent" class="day-field">Rescheduling <select v-model="followUpAction"><option v-if="!transport" value="private_slots">Offer shared private replacement times</option><option value="keep_next_or_support">Keep the next appointment; contact support if none is scheduled</option><option value="client_contact_support">Ask clients to contact support</option><option value="none">No rescheduling instruction</option></select></label>
             <section v-if="followUpAction === 'private_slots'">
               <p class="day-review"><strong>Offer only times you can commit to.</strong> When a client or guardian reserves a time, it becomes a scheduled appointment automatically. If you later need to adjust your schedule or close gaps, change the booked appointment and notify the family through My Schedule.</p><h3>Private replacement times</h3><p>Only the clients selected above can use these times. The first completed reservation schedules the appointment immediately; no additional approval is required. Lengths must be compatible with each selected session’s service or package. Times use {{ anchor?.timeZone }}.</p>
               <label class="day-field">Offer expires after <select v-model.number="offerDays"><option v-for="days in [1,2,3,7,14]" :key="days" :value="days">{{ days }} day(s)</option></select></label>
@@ -255,12 +260,12 @@ async function apply(retryFailed = false) {
                 <div v-for="(_, i) in schoolChoices[item.key].recipients" :key="i" class="day-recipient"><label>School email <input v-model="schoolChoices[item.key].recipients[i]" type="email"></label><button type="button" @click="schoolChoices[item.key].recipients.splice(i, 1)">Remove recipient</button></div>
                 <button type="button" @click="schoolChoices[item.key].recipients.push('')">Add school recipient</button>
                 <label class="day-field">Subject <input v-model="schoolChoices[item.key].message.subject" maxlength="200"></label>
-                <CancellationLetterEditor :message="schoolChoices[item.key].message" label="School email" :base-url="base" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" audience="school" :disabled="busy" @update:text="schoolChoices[item.key].message.text = $event" @busy="busy = $event" />
+                <CancellationLetterEditor :message="schoolChoices[item.key].message" label="School email" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" audience="school" :disabled="busy" @update:text="schoolChoices[item.key].message.text = $event" @busy="busy = $event" />
               </fieldset>
               <fieldset v-else-if="item.message && (scopeMode === 'days' || selectedSessions.includes(item.id))" class="day-contact"><legend>{{ cancellationClientLabel(item) }} · {{ when(item) }}</legend>
                 <template v-if="letters(item).length">
                   <label class="day-field">Subject <input v-model="messages[item.key].subject" maxlength="200"></label>
-                  <CancellationLetterEditor v-for="letter in letters(item)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" @update:text="setLetterText(item, letter.audience, $event)" @busy="busy = $event" />
+                  <CancellationLetterEditor v-for="letter in letters(item)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" @update:text="setLetterText(item, letter.audience, $event)" @busy="busy = $event" />
                 </template>
                 <p v-else>No email recipient is selected for this client. Choose a contact above to review their email.</p>
               </fieldset>
@@ -278,7 +283,7 @@ async function apply(retryFailed = false) {
             <span>{{ emailReview ? 'Cancellation email notice' : item.kind === 'appointment' ? 'Provider absence + signed nonbillable note' : item.kind === 'school_roster' ? 'Assigned-day family email (no booked appointment)' : item.kind === 'school' ? 'School email' : ['meeting','supervision'].includes(item.kind) ? plan.notificationMode === 'none' ? 'Cancel without a notice' : 'Cancel + notify participants' : item.kind === 'office_reservation' ? 'Release this office time for other bookings' : 'Remove this opening only' }}</span></div>
             <span v-if="plan.results[item.key]" :class="{ 'day-error': plan.results[item.key].status === 'failed' }">{{ plan.results[item.key].status === 'completed' ? 'Updated' : plan.results[item.key].message }}</span>
             <p v-if="plan.results[item.key]?.notificationDelivery">Sent: {{ plan.results[item.key].notificationDelivery.sent || 0 }} · Needs follow-up: {{ (plan.results[item.key].notificationDelivery.held || 0) + (plan.results[item.key].notificationDelivery.skipped || 0) + (plan.results[item.key].notificationDelivery.failed || 0) }}</p>
-            <details v-if="item.message"><summary>Reviewed email</summary><div v-for="email in item.emailPreviews || []" :key="`${email.clientId}:${email.intendedTo}`" class="day-review day-delivery-preview"><span>Intended recipient: {{ email.intendedTo }}</span><strong v-if="email.redirected">Demo delivery to: {{ email.deliveryTo }}</strong><span v-else>Delivery to: {{ email.deliveryTo }}</span><strong>Subject at delivery: {{ email.subject }}</strong></div><strong v-if="!item.emailPreviews?.length">{{ item.message.subject }}</strong><CancellationLetterEditor v-for="letter in item.kind === 'school' ? [{audience:'school',label:'School email',message:item.message}] : letters(item, true)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" read-only @busy="busy = $event" /><p v-if="item.followUpPreview">{{ item.followUpPreview }}</p><p v-if="item.kind === 'appointment'">A secure link to the latest appointment options will be included. Urgent family notices also include a tracked receipt button.</p></details>
+            <details v-if="item.message"><summary>Reviewed email</summary><div v-for="email in item.emailPreviews || []" :key="`${email.clientId}:${email.intendedTo}`" class="day-review day-delivery-preview"><span>Intended recipient: {{ email.intendedTo }}</span><strong v-if="email.redirected">Demo delivery to: {{ email.deliveryTo }}</strong><span v-else>Delivery to: {{ email.deliveryTo }}</span><strong>Subject at delivery: {{ email.subject }}</strong></div><strong v-if="!item.emailPreviews?.length">{{ item.message.subject }}</strong><CancellationLetterEditor v-for="letter in item.kind === 'school' ? [{audience:'school',label:'School email',message:item.message}] : letters(item, true)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" read-only @busy="busy = $event" /><p v-if="item.followUpPreview">{{ item.followUpPreview }}</p><p v-if="item.kind === 'appointment'">A secure link to the latest appointment options will be included. Urgent family notices also include a tracked receipt button.</p></details>
             <details v-if="item.note"><summary>Review session note</summary><p>{{ item.note }}</p></details></li></ul>
           <p v-for="slot in plan.offeredSlots || []" :key="slot.key">Offered: {{ slot.label }}</p><p v-if="plan.followUpAction === 'private_slots'">Offers expire after {{ plan.offerDays }} day(s), or when their last offered time begins. Clients may decline; other scheduled sessions remain in place.</p>
           <section v-if="!changed && plan.contactFollowUpPreview?.length" class="day-review">
@@ -313,7 +318,7 @@ async function apply(retryFailed = false) {
         <button v-else-if="plan.status === 'processing'" type="button" :disabled="busy" @click="apply()">Continue cancellation</button>
         <button v-else-if="plan.status === 'partial'" type="button" :disabled="busy" @click="apply(true)">Retry failed sessions</button>
       </template>
-      <button v-else-if="!plan" type="button" class="day-primary"  :disabled="busy || !resumeChecked || !selected.length || !reasonCategory || dateTooFar || (notificationMode === 'none' && !suppressionReason.trim())" @click="review(false)">Review day</button>
+      <button v-else-if="!plan" type="button" class="day-primary"  :disabled="busy || !resumeChecked || !selected.length || !reasonCategory || dateTooFar || (notificationMode === 'none' && !suppressionReason.trim())" @click="review(false)">{{ appointmentId ? 'Review appointment' : 'Review day' }}</button>
       <template v-else-if="!finished">
         <button v-if="!changed" type="button" :disabled="busy" @click="reviewed ? (reviewed = false, signed = false, plan = draftPlan) : emailReview ? close() : (plan = null, followUpAction = 'none')">Back</button>
         <button v-if="!reviewed && !changed" type="button" class="day-primary" :aria-describedby="error ? 'day-cancellation-action-error' : undefined" :disabled="busy || slotBusy || !!finalReviewIssue" @click="review(true)">{{ busy ? 'Preparing final review…' : 'Review final cancellation' }}</button>

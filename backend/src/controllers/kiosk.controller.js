@@ -138,9 +138,10 @@ export const listKioskEvents = async (req, res, next) => {
       JOIN users u ON u.id=ap.provider_user_id AND u.is_active=1
       WHERE e.office_location_id=? AND e.status<>'CANCELLED' AND ap.start_at<? AND ap.end_at>?
       ORDER BY ap.start_at, ap.id`, [Number(locationId), bounds.endExclusive, bounds.startAt]);
-    const [buildingOnly] = await pool.execute(`SELECT -CAST(ap.id AS SIGNED) AS id, ap.start_at, ap.end_at, ap.provider_user_id AS booked_provider_id,
+    const [buildingOnly] = await pool.execute(`SELECT -CAST(ap.id AS SIGNED) AS id, ap.start_at, ap.end_at, ap.room_id, r.name AS room_name, ap.provider_user_id AS booked_provider_id,
       'BOOKED' AS status, u.first_name AS booked_provider_first_name, u.last_name AS booked_provider_last_name
       FROM appointments ap JOIN users u ON u.id=ap.provider_user_id AND u.is_active=1
+      LEFT JOIN office_rooms r ON r.id=ap.room_id
       WHERE ${buildingAppointmentKioskFilter} AND ap.office_location_id=? AND ap.start_at<? AND ap.end_at>?`,
     [Number(locationId),bounds.endExclusive,bounds.startAt]);
     events.push(...buildingOnly);

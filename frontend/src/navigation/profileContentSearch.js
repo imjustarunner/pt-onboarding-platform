@@ -44,11 +44,20 @@ export function adminSearchTargets(tabs, { fields = [], canPrintCards = false, c
   }
   return [...targets, ...(labels.has('provider_info') ? fieldSearchTargets(fields, { mode: 'admin', categories }) : [])];
 }
-export function accountSearchTargets({ isClub = false, canSeeKudos = false, canManageAvailability = false, canPrintCards = false, publicProfile = false, familyWelcome = false } = {}) {
+export function accountSearchTargets({ isClub = false, canSeeKudos = false, canManageAvailability = false, canPrintCards = false, publicProfile = false, familyWelcome = false, canManageAppointmentTexts = false } = {}) {
   const flags = { workforce: !isClub, kudos: canSeeKudos, availability: !isClub && canManageAvailability };
   const sections = ACCOUNT_SECTIONS.filter(s => !s.visibleKey || flags[s.visibleKey]);
   const targets = sections.map(s => ({ id: `my-${s.id}`, tabId: 'my', mySection: s.id, label: s.navLabel, kind: 'Page', breadcrumb: `My Account › ${s.navLabel}`, content: [s.description, s.title, s.statHint, s.tag].join(' ') }));
   if (!isClub) targets.push({ id: 'my-quick-view-access', sectionId: 'my-quick-view-access', tabId: 'my', mySection: 'access', label: 'Quick View — 6-digit code', aliases: ['reset six digit code', 'reset PIN', 'reset passcode'], content: 'Create or reset your Quick View passcode and unlock Quick View.', kind: 'Section', breadcrumb: 'My Account › Accounts & access' });
+  targets.push({ id: 'my-notification-preferences', tabId: 'my', mySection: 'preferences', sectionId: 'prefs-notifications',
+    label: 'Notification preferences', kind: 'Section', breadcrumb: 'My Account › Settings',
+    content: 'Choose notifications and delivery channels for reminders, email, text and app alerts.' });
+  if (canManageAppointmentTexts && !isClub) targets.push({
+    id: 'my-appointment-text-preferences', tabId: 'my', mySection: 'preferences', sectionId: 'prefs-enrollment',
+    label: 'Appointment response texts', aliases: ['appointment reminders', 'session reminders', 'NOCONFIRM', 'NOCANCEL', 'RSVP text preferences'],
+    kind: 'Section', breadcrumb: 'My Account › Settings › Enrollment preferences',
+    content: 'Manage text notifications when clients confirm or cancel appointments.'
+  });
   if (familyWelcome && !isClub) targets.push({ id: FAMILY_WELCOME_SECTION_ID, sectionId: FAMILY_WELCOME_SECTION_ID, tabId: 'my', mySection: 'account', label: FAMILY_WELCOME_NAME, aliases: FAMILY_WELCOME_SEARCH_TERMS, content: `${FAMILY_WELCOME_TAGLINE} SchoolCareBridge welcome email follow-up text final email profile link introduction PDF opt in opt out`, kind: 'Section', breadcrumb: 'My Account › Account Info' });
   if (canPrintCards) targets.push({ id: 'my-business-cards', tabId: 'my', mySection: 'account', sectionId: 'my-business-cards', label: 'My business cards', kind: 'Section', breadcrumb: 'My Account › Account Info', content: 'Print Avery 35702 square cards 2.5 x 2.5 nine per sheet or Avery 8870 rectangle cards 3.5 x 2 ten per sheet QR code agency logo general shared group department support billing people operations cards' });
   const details = [

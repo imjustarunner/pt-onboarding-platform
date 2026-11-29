@@ -1,3 +1,4 @@
+import { APPOINTMENT_REPLY_TEXTS, appointmentReplyTextPreferences, saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { configuredReminderNumberId } from './sharedCareNumber.service.js';
 import { verbalReminderProgramReady } from '../utils/staffVerbalReminderConsent.js';
 import { withStaffPollDisclosure } from './staffSmsDisclosure.service.js';
@@ -119,7 +120,7 @@ export async function isSmsSuppressed(sender, phone) {
   return staff.length > 0;
 }
 
-export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, complianceReply, agencyId, staffNotificationKind = 'notifications', senderFirstName, staffAssistantReply, hiringUserId, interviewId, interviewAgencyId, interviewSmsConfirmation = false, interviewSmsStartAt = null, companyEventId, companyEventReply = false, clientId, recipientUserId, notificationCategory, providerRelayEnrollmentId, requireConfirmedCare = false, reminderFooter = null }) {
+export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, complianceReply, agencyId, staffNotificationKind = 'notifications', senderFirstName, staffAssistantReply, hiringUserId, interviewId, interviewAgencyId, interviewSmsConfirmation = false, interviewSmsStartAt = null, companyEventId, companyEventReply = false, clientId, recipientUserId, notificationCategory, providerRelayEnrollmentId, requireConfirmedCare = false, reminderFooter = null, appointmentReplyIntent = null }) {
   const recipient = normalizeSmsPhone(to);
   if (!recipient) throw smsPolicyError('sms_invalid_recipient', 'A valid recipient number is required');
   if (mediaUrl) throw smsPolicyError('sms_mms_unsupported', 'Attachments require a configured MMS transport; nothing was sent');
@@ -248,10 +249,14 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
       && !await clientSmsStartAllowed({ sender, phone: recipient, purpose, evidence, clientId, recipientUserId })) {
     throw smsPolicyError('sms_start_not_active', 'START is saved, but a current client/guardian relationship and compatible recipient choices are required.');
   }
-  if (purpose==='reminders' && evidence?.source==='staff_verbal') {
-    if(!verbalReminderProgramReady(registration))throw smsPolicyError('sms_verbal_program_not_ready','This campaign has not enabled its approved verbal reminder script.');
-    const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    if(!await reviewedVerbalReminderGrant({evidence,agencyId:sender.agency_id,clientId,phone:recipient}))throw smsPolicyError('sms_verbal_recipient_changed','The recorded reminder consent no longer matches this client and phone.');
+  if (['reminders', 'care'].includes(purpose) && evidence?.source === 'staff_verbal') {
+    if (!verbalReminderProgramReady(registration, purpose)) {
+      throw smsPolicyError('sms_verbal_program_not_ready', 'This sending number has not enabled the approved verbal script for this type of text.');
+    }
+    const { reviewedVerbalReminderGrant } = await import('./staffVerbalReminderConsent.service.js');
+    if (!await reviewedVerbalReminderGrant({ evidence, agencyId: sender.agency_id, clientId, phone: recipient, recipientUserId, purpose, sender })) {
+      throw smsPolicyError('sms_verbal_recipient_changed', 'The recorded text consent no longer matches this client and phone.');
+    }
   }
   if (evidence?.staffCommunicationReference && staffStates.some(state => state.reference !== evidence.staffCommunicationReference)) {
     throw smsPolicyError('sms_consent_review_required', 'Updated signed choices are awaiting administrator review');
@@ -259,7 +264,14 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
   if (['workforce', 'polling'].includes(purpose) && String(evidence?.reference || '').startsWith('staff_communications:')) {
     throw smsPolicyError('sms_consent_review_required', 'Staff preferences require administrator-reviewed SMS enrollment before delivery');
   }
-  let content = purpose === 'reminders' && !/\bNOREMIND\b/i.test(body)
+  const isAppointmentReply = (purpose === 'workforce' && staffNotificationKind === 'appointmentReplies')
+    || ['care', 'reminders'].includes(purpose);
+  const replyType = isAppointmentReply && Object.hasOwn(APPOINTMENT_REPLY_TEXTS, appointmentReplyIntent)
+    ? APPOINTMENT_REPLY_TEXTS[appointmentReplyIntent] : null;
+  if (replyType && (await appointmentReplyTextPreferences(sender.agency_id, recipient))?.[appointmentReplyIntent] === false) {
+    throw smsPolicyError('sms_appointment_reply_opted_out', 'This appointment text category is disabled');
+  }
+  let content = purpose === 'reminders' && !replyType && !/\bNOREMIND\b/i.test(body)
     ? `${body} Reply NOREMIND to stop appointment reminders only.` : body;
   if (reminderFooter === 'noremind') content = withStaffReminderOptOut(content);
   if (purpose === 'workforce' && staffNotificationKind === 'exchangeMatches') content = withExchangeSmsOptOut(content);
@@ -267,7 +279,8 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
   if (checkinAlert) content = withCheckinSmsOptOut(content);
   if (purpose === 'polling' && !/\bNOPOLLS\b/i.test(content)) content += ' Reply NOPOLLS to stop poll texts only.';
   if (purpose === 'polling') content = await withStaffPollDisclosure({ sender, phone: recipient, body: content, reply: companyEventReply });
-  const includeOptOut = purpose !== 'polling' && !checkinAlert && reminderFooter !== 'noremind' && !(purpose === 'care' && (senderFirstName || providerRelayEnrollmentId));
+  if (replyType) content += ` Reply ${replyType.keyword} to stop ${replyType.label}. Manage reminders in the app.`;
+  const includeOptOut = !replyType && purpose !== 'polling' && !checkinAlert && reminderFooter !== 'noremind' && !(purpose === 'care' && (senderFirstName || providerRelayEnrollmentId));
   return { to: recipient, from: sender.phone_number, agencyId: sender.agency_id, body: formatRegisteredSms(content, registration.brandName, purpose === 'care' ? senderFirstName : null, { includeOptOut }), registration, purpose,
     ...(['polling', 'workforce'].includes(purpose) ? { noticeScope: sender.scope } : {}) };
 }
@@ -329,7 +342,7 @@ export async function recordedReminderConsent(agencyId, phone, { requireActive =
   if(evidence?.source==='staff_verbal'){
     if(!verbalReminderProgramReady(sender.registration))return null;
     const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
-    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context});
+    return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,...context,...(evidence.previousPhoneConsent ? {sender} : {})});
   }
   return evidence?.signerVerified === true && evidence?.signatureReference && evidence?.collectedAt ? evidence : null;
 }
@@ -351,11 +364,15 @@ export async function recordInboundConversation({ from, to, messageId }) {
 
 export async function processSmsKeyword({ from, to, body, messageId, receivedAt = Date.now(), sendReply }) {
   const text = String(body || '').trim().toUpperCase();
-  const keyword = ['NOREMIND', 'NOPROVIDER', 'NOEXCHANGE', 'NOCHECKIN', 'NOCLIENTS', 'NOPOLLS'].includes(text) ? text : parseSmsKeyword(body);
+  const appointmentReplyIntent = Object.keys(APPOINTMENT_REPLY_TEXTS).find(key => APPOINTMENT_REPLY_TEXTS[key].keyword === text);
+  const categoryKeywords = ['NOREMIND', 'NOPROVIDER', 'NOEXCHANGE', 'NOCHECKIN', 'NOCLIENTS', 'NOPOLLS'];
+  const categoryKeyword = Boolean(appointmentReplyIntent || categoryKeywords.includes(text));
+  const keyword = categoryKeyword ? text : parseSmsKeyword(body);
   if (!keyword) return false;
   const sender = await getSmsSender(to);
   const phone = normalizeSmsPhone(from);
   const registration = sender.registration;
+  if (appointmentReplyIntent && !registration?.purposes?.some(p => ['workforce', 'reminders', 'care'].includes(p))) return false;
   if (keyword === 'NOPROVIDER' && registration?.provider !== 'notifyre') return false;
   if (keyword === 'NOREMIND' && registration?.provider !== 'notifyre' && !registration?.purposes?.includes('workforce')) return false;
   if (keyword === 'NOCLIENTS' && registration?.provider !== 'notifyre') return false;
@@ -418,7 +435,14 @@ export async function processSmsKeyword({ from, to, body, messageId, receivedAt 
       if (!applied) return true;
     } catch (error) { await consentDb.rollback(); throw error; }
   }
-  if (keyword === 'NOPOLLS') {
+  if (appointmentReplyIntent) {
+    const changed = await saveAppointmentReplyTextPreferences({
+      agencyId: sender.agency_id, phone, choices: { [appointmentReplyIntent]: false },
+      evidence: { ...evidence, collectedAt: new Date(receivedAt).toISOString() }
+    });
+    if (!changed || await isSmsSuppressed(sender, phone)) return true;
+    reply = `${brand}: Your ${APPOINTMENT_REPLY_TEXTS[appointmentReplyIntent].label} are off. Manage your reminder choices in the app.`;
+  } else if (keyword === 'NOPOLLS') {
     const changed = await recordSmsPermission({ scope: sender.scope, phone, purpose: 'polling', status: 'opted_out',
       evidence: { ...evidence, collectedAt: new Date(receivedAt).toISOString() } });
     if (!changed || await isSmsSuppressed(sender, phone)) return true;
@@ -497,9 +521,9 @@ export async function processSmsKeyword({ from, to, body, messageId, receivedAt 
   }
   const applicationHelp = keyword === 'HELP' && registration?.helpKeywordOwner === 'application';
   const replyOwner = keyword === 'HELP' ? registration?.helpKeywordOwner || registration?.keywordOwner : registration?.keywordOwner;
-  if (applicationHelp || categoryRestart || ['NOREMIND', 'NOPROVIDER', 'NOEXCHANGE', 'NOCHECKIN', 'NOCLIENTS', 'NOPOLLS'].includes(keyword) || !['vonage', 'notifyre'].includes(replyOwner)) {
+  if (applicationHelp || categoryRestart || categoryKeyword || !['vonage', 'notifyre'].includes(replyOwner)) {
     const capability = { to: phone, from: sender.phone_number, body: reply,
-      ...((categoryRestart || ['NOREMIND', 'NOPROVIDER', 'NOEXCHANGE', 'NOCHECKIN', 'NOCLIENTS', 'NOPOLLS'].includes(keyword)) ? { categoryReply: true } : {}) };
+      ...((categoryRestart || categoryKeyword) ? { categoryReply: true } : {}) };
     controlReplies.add(capability);
     const send = () => sendReply({ ...capability, complianceReply: capability });
     if (applicationHelp) await sendApplicationHelpReply({ sender, recipient: phone, body: reply, messageId, send });

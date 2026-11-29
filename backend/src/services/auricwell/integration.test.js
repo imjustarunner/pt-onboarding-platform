@@ -27,6 +27,7 @@ Object.assign(process.env, {
   CLINICAL_DB_USER: "auricwell_test",
   CLINICAL_DB_PASSWORD: "auricwell-test-only",
   FAMILY_BILLING_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString("base64"),
+  CLIENT_CHAT_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 8).toString("base64"),
 });
 const repo = await import("./repository.js"),
   templates = await import("./templates.js"),
@@ -79,6 +80,7 @@ before(async () => {
     ),
   );
   await db.query(await fs.readFile(new URL('../../../../database/migrations/1663_auricwell_verification_sms.sql', import.meta.url),'utf8'));
+  await db.query(await fs.readFile(new URL('../../../../database/migrations/1843_inbound_fax_tickets.sql', import.meta.url),'utf8'));
   await db.end();
   const suffix = crypto.randomBytes(5).toString("hex");
   operator = await auth.createAccount({
@@ -4148,6 +4150,9 @@ test('primary fax inbox isolates practices, validates signed events, archives PD
  await post(incoming);await post(incoming);
  await assert.rejects(post({...incoming,Payload:{...incoming.Payload,ID:crypto.randomUUID(),To:route.providerNumber}}),{status:409});
  let inbox=await fax.faxInbox(c);const received=inbox.records.filter(r=>r.data.carrierId===incoming.Payload.ID);assert.equal(received.length,1);
+ assert.ok(received[0].data.supportTicketId);assert.equal(inbox.canReceive,true);
+ const [[ticket]]=await pool.execute('SELECT created_by_user_id,created_by_source_key,agency_id FROM support_tickets WHERE id=?',[received[0].data.supportTicketId]);
+ assert.equal(ticket.created_by_user_id,null);assert.equal(ticket.created_by_source_key,'inbound_fax');assert.equal(Number(ticket.agency_id),Number(practice.agencyId));
  await assert.rejects(fax.faxInbox(portal),{status:403});
  await assert.rejects(fax.downloadFax({...c,practiceId:otherCtx.practiceId},received[0].id),{status:404});
  await assert.rejects(fax.reviewFax({...c,permissions:['clinical']},received[0].id),{status:403});

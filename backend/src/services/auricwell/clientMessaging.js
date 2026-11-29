@@ -274,8 +274,21 @@ export async function dispatchSms(id, deps = {}) {
         const actor = await activeStaffContext(ctx, body.actor, db);
         await authorizedThread(actor, candidate.thread_id, db);
       }
+      let message = body.body;
+      if (candidate.category === 'reminders' && body.source?.includeJoinLink && fresh.data.categories?.links &&
+          fresh.data.accountId && latest.videoProvider !== 'disabled') {
+        const { ensureAppointmentVideo, clientVideoLink, requireTelehealthConsent } = await import('./appointmentVideo.js');
+        const appointment = await get(ctx, 'appointment', body.source.id, db);
+        if (appointment.data.modality === 'video') {
+          const videoContext = { ...ctx, settings: { ...ctx.settings, capabilities: { ...ctx.settings.capabilities, video: true } } };
+          const room = await requireTelehealthConsent(videoContext, appointment)
+            .then(() => ensureAppointmentVideo(videoContext, appointment, latest))
+            .catch(() => null);
+          if (room) message += `\nJoin: ${clientVideoLink(room)}`;
+        }
+      }
       attempted = true;
-      const receipt = await (deps.send || sendClientSmsTransport)(latest, route, { to: fresh.data.phone, body: body.body, line: body.line, category: candidate.category, id, agencyId: ctx.agencyId });
+      const receipt = await (deps.send || sendClientSmsTransport)(latest, route, { to: fresh.data.phone, body: message, line: body.line, category: candidate.category, id, agencyId: ctx.agencyId });
       await db.execute("UPDATE auricwell_sms_outbox SET status='submitted',provider_id=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?", [receipt, id]);
       // A reply only clears the unanswered indicator after the carrier accepts it.
       // Do not clear it if a newer inbound message arrived while it was queued.
@@ -295,8 +308,8 @@ async function activeStaffContext(ctx, accountId, db = pool) {
   if (!row) throw fail(403, 'Staff access is no longer active.');
   return { ...ctx, accountId, actorType: 'staff', permissions: json(row.permissions, []), profile: open(row.profile, `auricwell:account:${accountId}`) };
 }
-export async function linkedStaffMessagingContext(practiceId, accountId) {
-  return activeStaffContext(await practiceMessagingContext(practiceId), accountId);
+export async function linkedStaffMessagingContext(practiceId, accountId, db = pool) {
+  return activeStaffContext(await practiceMessagingContext(practiceId, db), accountId, db);
 }
 async function authorizedThread(ctx, id, db = pool) {
   requirePhi(ctx);
@@ -500,7 +513,9 @@ export async function acceptNotifyreWebhook(raw, header) {
 export async function acceptAuthenticatedNotifyreEvent(settings, parsed) {
   if (['fax_received', 'fax_sent'].includes(parsed.Event ?? parsed.event)) {
     const { acceptFaxEvent } = await import('./faxMessaging.js');
-    return acceptFaxEvent(settings, parsed);
+    const result = await acceptFaxEvent(settings, parsed);
+    await recordNotifyreWebhookVerified();
+    return result;
   }
   const event = normalizeNotifyreEvent(parsed);
   const { acceptVerificationEvent } = await import('./verificationSms.js');

@@ -22,11 +22,12 @@
       <label class="check"><input v-model="r.enabled" type="checkbox" /><span>Enable this agency after approval and verification</span></label>
       <button type="button" class="outline" :disabled="busy||!r.practiceId" @click="$emit('verify',r.practiceId)">Verify saved agency numbers</button>
       <div class="fax-setup">
-        <h4>Primary number faxing</h4>
-        <p>Send and receive faxes through the main number above. Incoming faxes appear in the support Communications Hub. The provider conversation number is excluded. Fax service is separate from SMS campaign approval.</p>
-        <p>{{ r.faxVerifiedAt ? 'Primary fax number verified on ' + new Date(r.faxVerifiedAt).toLocaleString() : 'Primary number has not been verified for fax.' }}</p>
-        <button type="button" class="outline" :disabled="busy||!r.practiceId" @click="$emit('verify-fax',r.practiceId)">Verify saved primary fax number</button>
-        <label class="check"><input v-model="r.faxEnabled" type="checkbox" /><span>Enable fax sending from this primary number</span></label>
+        <h4>Agency faxing</h4>
+        <label>Fax number<input v-model="r.faxNumber" type="tel" placeholder="+17195550123" /></label>
+        <p>Enter the agency’s dedicated fax number, or leave blank to use its main number. Incoming faxes create support tickets. Fax service is separate from SMS campaign approval.</p>
+        <p>{{ r.faxVerifiedAt ? 'Fax number verified on ' + new Date(r.faxVerifiedAt).toLocaleString() : 'Fax number has not been verified.' }}</p>
+        <button type="button" class="outline" :disabled="busy||!r.practiceId" @click="$emit('verify-fax',r.practiceId)">Verify saved fax number</button>
+        <label class="check"><input v-model="r.faxEnabled" type="checkbox" /><span>Enable fax sending from this number</span></label>
         <p class="muted">After verification, incoming faxes continue to arrive even when sending is off. Number ownership verification does not test delivery: send a non-patient test fax both ways before clinical use.</p>
       </div>
     </article>

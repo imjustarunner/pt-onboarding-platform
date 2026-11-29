@@ -1,3 +1,4 @@
+import { APPOINTMENT_REPLY_TEXTS, appointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { isDemoExchangeListing } from './clientExchangeDemo.service.js';
 import { resolveRegisteredSmsSender } from './smsCompliance.service.js';
 import { exchangeSmsOptedOut } from './exchangeSmsPreference.service.js';
@@ -111,7 +112,17 @@ class NotificationDispatcherService {
       return { ...notificationData, id: null, suppressed: true, reason: 'message_review_queue' };
     }
     const created = await Notification.create(notificationData);
-    await this.dispatchForNotification(created, { context }).catch(() => {});
+    const sms = await this.dispatchForNotification(created, { context }).catch(() => ({ dispatched: false, reason: 'dispatch_error' }));
+    if (created.type === 'client_appointment_reply') {
+      console.info('[appointment reply SMS]', JSON.stringify({
+        appointmentId: created.related_entity_id,
+        agencyId: created.agency_id,
+        notificationId: created.id,
+        intent: context.appointmentReply?.intent,
+        status: sms?.dispatched ? 'accepted' : sms?.reason || 'unknown',
+        policyCode: sms?.policyCode || null
+      }));
+    }
     await this.dispatchPushForNotification(created).catch(() => {});
     if (created.type === 'client_appointment_reply') {
       const { sendAppointmentReplyEmail } = await import('./appointmentReplyEmail.service.js');
@@ -252,6 +263,12 @@ class NotificationDispatcherService {
       ? `Urgent: a support request needs your attention. Sign in to claim it and reply securely: ${buildPublicPortalBaseUrl(agency)}`
       : appointmentAlert || staffNotificationBody(notification.type,notification.type==='client_exchange_match'?exchangeLink:buildPublicPortalBaseUrl(agency), { availabilityUrl: buildProviderAvailabilitySettingsUrl(agency) });
 
+    const appointmentReplyIntent = notification.type === 'client_appointment_reply' ? context.appointmentReply?.intent : null;
+    if (Object.hasOwn(APPOINTMENT_REPLY_TEXTS, appointmentReplyIntent)
+      && (await appointmentReplyTextPreferences(agencyId, to))?.[appointmentReplyIntent] === false) {
+      return { dispatched: false, reason: 'sms_appointment_reply_opted_out', decision };
+    }
+
     const log = await NotificationSmsLog.create({
       userId,
       agencyId,
@@ -265,6 +282,7 @@ class NotificationDispatcherService {
     try {
       const fromNorm = User.normalizePhone(from) || from;
       const msg = await VonageService.sendSms({ purpose: 'workforce', agencyId, staffNotificationKind: staffNotificationKind(notification.type),
+        appointmentReplyIntent,
         to,
         from: fromNorm,
         body
@@ -293,7 +311,7 @@ class NotificationDispatcherService {
       return { dispatched: true, channel: 'sms', providerRef: msg.sid, decision };
     } catch (e) {
       await NotificationSmsLog.updateStatus(log.id, { status: 'failed', errorMessage: e.message });
-      return { dispatched: false, reason: 'send_failed', error: e.message, decision };
+      return { dispatched: false, reason: 'send_failed', policyCode: e.code || null, error: e.message, decision };
     }
   }
 

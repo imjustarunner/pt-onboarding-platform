@@ -12,7 +12,7 @@ class AuricwellBridgeViewController: CAPBridgeViewController {
 @objc(AuricwellDevice)
 class AuricwellDevice: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPresentationContextProviding {
     let identifier = "AuricwellDevice", jsName = "AuricwellDevice"
-    let pluginMethods = ["status", "request", "exchange", "unlockWithBiometrics", "configureBiometrics", "signIn", "registerPush", "pendingNotification", "reveal", "shareFile"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    let pluginMethods: [CAPPluginMethod] = ["status", "request", "exchange", "unlockWithBiometrics", "configureBiometrics", "signIn", "registerPush", "pendingNotification", "reveal", "shareFile"].compactMap { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     static weak var current: AuricwellDevice?
     static var notificationURL: String?
     private var authentication: ASWebAuthenticationSession?

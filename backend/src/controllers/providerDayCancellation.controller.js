@@ -34,9 +34,17 @@ export async function authorizeDayCancellation(actor, providerId, agencyIds) {
   if (!allowed.size || agencyIds.some(id => !allowed.has(Number(id)))) throw accessDenied();
 }
 
+function cancellationAuthority(req) {
+  return async (actor, providerId, agencyIds) => {
+    if (req.mobileDayCancellationAgencyIds && agencyIds.some(id => !req.mobileDayCancellationAgencyIds.includes(Number(id)))) throw accessDenied();
+    return authorizeDayCancellation(actor, providerId, agencyIds);
+  };
+}
+
 export async function listDayCancellationAgencies(req, res, next) {
   try {
-    const agencies = await dayCancellationAgencies(req.user, Number(req.params.providerId));
+    const agencies = (await dayCancellationAgencies(req.user, Number(req.params.providerId)))
+      .filter(agency => !req.mobileDayCancellationAgencyIds || req.mobileDayCancellationAgencyIds.includes(Number(agency.id)));
     if (!agencies.length) throw accessDenied();
     res.set('Cache-Control', 'no-store');
     res.json({ agencies });
@@ -44,18 +52,18 @@ export async function listDayCancellationAgencies(req, res, next) {
 }
 const appointmentAccess = (actor, appointment) => assertAppointmentChangeAccess({ user: actor }, appointment);
 export async function resumeDayCancellation(req, res, next) {
-  try { res.json(await dayCancellation.resume({ providerId: Number(req.params.providerId), date: req.query.date, token: req.query.token }, req.user, authorizeDayCancellation)); }
+  try { res.json(await dayCancellation.resume({ providerId: Number(req.params.providerId), date: req.query.date, token: req.query.token }, req.user, cancellationAuthority(req))); }
   catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
 }
 export async function previewDayCancellation(req, res, next) {
-  try { res.json(await dayCancellation.preview({ ...req.body, absenceSource: 'cancel_day', providerId: Number(req.params.providerId) }, req.user, authorizeDayCancellation, appointmentAccess)); }
+  try { res.json(await dayCancellation.preview({ ...req.body, absenceSource: 'cancel_day', providerId: Number(req.params.providerId) }, req.user, cancellationAuthority(req), appointmentAccess)); }
   catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
 }
 export async function rewriteDayCancellation(req, res, next) {
   try {
     const agencyId = Number(req.body?.agencyId);
     if (!agencyId) throw Object.assign(new Error('Choose the agency for this letter.'), { status: 400 });
-    await authorizeDayCancellation(req.user, Number(req.params.providerId), [agencyId]);
+    await cancellationAuthority(req)(req.user, Number(req.params.providerId), [agencyId]);
     const { rewriteAbsenceLetter } = await import('../services/dayCancellationRewrite.service.js');
     res.json(await rewriteAbsenceLetter({ text: req.body?.text, tone: req.body?.tone, audience: req.body?.audience }));
   } catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
@@ -64,13 +72,13 @@ export async function previewDayCancellationEmail(req, res, next) {
   try {
     const agencyId = Number(req.body?.agencyId);
     if (!agencyId) throw Object.assign(new Error('Choose the agency for this letter.'), { status: 400 });
-    await authorizeDayCancellation(req.user, Number(req.params.providerId), [agencyId]);
+    await cancellationAuthority(req)(req.user, Number(req.params.providerId), [agencyId]);
     const { previewCancellationEmail } = await import('../services/cancellationEmailPreview.service.js');
     let school=false,clientId=null,learning=false;
     if(req.body?.reviewToken){
       // Resolve branding from the actor-owned review, never a browser-supplied
       // client ID, school flag, or company-wide school feature.
-      const {review}=await dayCancellation.resume({providerId:Number(req.params.providerId),date:req.body.date,token:req.body.reviewToken},req.user,authorizeDayCancellation);
+      const {review}=await dayCancellation.resume({providerId:Number(req.params.providerId),date:req.body.date,token:req.body.reviewToken},req.user,cancellationAuthority(req));
       const item=review?.items.find(item=>item.key===req.body.itemKey && Number(item.agencyId)===agencyId);
       if(!item)throw Object.assign(new Error('This email is not part of your cancellation review.'),{status:404});
       school=['school','school_roster'].includes(item.kind);
@@ -89,7 +97,7 @@ export async function previewDayCancellationEmail(req, res, next) {
 export async function applyDayCancellation(req, res, next) {
   try {
     // Token ownership is enforced by the service; provider path must match too.
-    const result = await dayCancellation.apply(req.params.token, { ...req.body, providerId: Number(req.params.providerId) }, req.user, authorizeDayCancellation, appointmentAccess);
+    const result = await dayCancellation.apply(req.params.token, { ...req.body, providerId: Number(req.params.providerId) }, req.user, cancellationAuthority(req), appointmentAccess);
     res.json(result);
   } catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
 }

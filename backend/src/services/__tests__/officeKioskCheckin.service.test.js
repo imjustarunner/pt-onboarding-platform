@@ -136,8 +136,8 @@ it('records a building-only arrival and provider alert without a room or client 
   const result = await recordOfficeKioskCheckin({locationId:3,eventId:-31,providerId:7});
   expect(result).toMatchObject({ok:true,eventId:-31,notification:{inApp:true}});
   const write = mocks.execute.mock.calls.find(([sql])=>sql.includes('INSERT INTO office_event_checkins'));
-  expect(write[0]).toContain('(appointment_id, office_location_id, provider_id, slot_start_at)');
-  expect(write[1]).toEqual([31,3,7,'2026-09-30 01:00:00']);
+  expect(write[0]).toContain('(appointment_id, office_location_id, room_id, provider_id, slot_start_at)');
+  expect(write[1]).toEqual([31,3,null,7,'2026-09-30 01:00:00']);
   expect(mocks.commit).toHaveBeenCalledOnce();
   expect(mocks.execute.mock.calls.find(([sql])=>sql.includes('INSERT INTO notifications'))[1][0]).toContain('North Office. Your client is waiting');
 });

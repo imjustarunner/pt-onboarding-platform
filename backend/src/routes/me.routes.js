@@ -1,6 +1,7 @@
+import { getFocus, addFocus, removeFocus } from '../controllers/taskWorkspace.controller.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
 import {getStaffSmsRequest} from '../services/staffSmsAssistant.service.js';
-import { listMyCommunicationChoices, saveMyCommunicationChoices, listMyCommunicationAgreementsController, downloadMyCommunicationAgreement } from '../controllers/staffCommunicationChoices.controller.js';
+import { listMyCommunicationChoices, saveMyCommunicationChoices, saveMyAppointmentReplyTexts, listMyCommunicationAgreementsController, downloadMyCommunicationAgreement } from '../controllers/staffCommunicationChoices.controller.js';
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { downloadCompanyEventIcsForMe, listMyCompanyEvents, listMyCompanyEventsCalendar, respondToMyCompanyEvent, listMyStaffPolls, updateMyPollResultPreference, getMyStaffEvent, scheduleMyStaffPollClosing, closeMyStaffPoll, recordMyStaffPollView } from '../controllers/companyEvents.controller.js';
@@ -43,11 +44,15 @@ import {
 } from '../controllers/clubEmployerShare.controller.js';
 
 const router = express.Router();
+router.get('/task-focus', authenticate, getFocus);
+router.put('/task-focus/:taskId', authenticate, addFocus);
+router.delete('/task-focus/:taskId', authenticate, removeFocus);
 router.get('/sms-assistant-requests/:id',authenticate,async(req,res,next)=>{try{res.set('Cache-Control','no-store');res.json(await getStaffSmsRequest(req.user,req.params.id));}catch(e){next(e);}});
 router.get('/communication-agreements', authenticate, listMyCommunicationAgreementsController);
 router.get('/communication-agreements/:reference/download', authenticate, downloadMyCommunicationAgreement);
 router.get('/communication-choices', authenticate, listMyCommunicationChoices);
 router.put('/communication-choices', authenticate, saveMyCommunicationChoices);
+router.put('/communication-choices/appointment-texts', authenticate, saveMyAppointmentReplyTexts);
 
 router.get('/clinical-notes-eligible', authenticate, getClinicalNotesEligible);
 router.get('/notes-to-sign', authenticate, excludeSupportClinicalContent, listNotesToSign);

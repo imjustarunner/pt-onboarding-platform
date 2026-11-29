@@ -47,7 +47,7 @@ const TYPES_BY_CATEGORY = {
   scheduling_office: [
     'school_closure_notice',
     'meeting_attendance_recorded',
-    'kiosk_checkin', 'client_appointment_reply', 'office_schedule_biweekly_review',
+    'kiosk_checkin', 'kiosk_feedback_ready', 'client_appointment_reply', 'office_schedule_biweekly_review',
     'office_schedule_booking_confirm_6_weeks', 'office_schedule_unbooked_forfeit',
     'office_schedule_booked_no_external_calendar_2_weeks',
     'office_schedule_booked_reverted_no_tn', 'office_schedule_slot_rescheduled',
@@ -113,6 +113,7 @@ const LABEL_OVERRIDES = {
   client_exchange_shared: 'Clients shared by your support team',
   client_exchange_claim: 'Client Exchange request',
   kiosk_checkin: 'Client arrival at office',
+  kiosk_feedback_ready: 'Office check-in responses ready',
   client_appointment_reply: 'Client appointment replies and cancellations',
   user_login: 'User logged in',
   user_logout: 'User logged out',
@@ -199,7 +200,7 @@ const LABEL_OVERRIDES = {
 
 const WORKFORCE_RELEVANT = new Set([
   'school_closure_notice',
-  'kiosk_checkin', 'client_appointment_reply', // Personal arrivals also apply to staff with provider duties.
+  'kiosk_checkin', 'kiosk_feedback_ready', 'client_appointment_reply', // Personal arrivals also apply to staff with provider duties.
   'client_exchange_match', 'client_exchange_claim', 'client_exchange_assigned', 'client_exchange_shared',
   'temp_password_expired', 'invitation_expired', 'password_changed', 'assistant_account_changed',
   'passwordless_token_expired', 'credential_expiring', 'credential_expired_blocking',
@@ -302,7 +303,7 @@ const GUARDIAN_RELEVANT = new Set([
 // Optional relevant types remain available in settings, but start off.
 const WORKFORCE_ESSENTIAL = new Set([
   'school_closure_notice',
-  'kiosk_checkin', 'client_appointment_reply',
+  'kiosk_checkin', 'kiosk_feedback_ready', 'client_appointment_reply',
   'client_exchange_match', 'client_exchange_claim', 'client_exchange_assigned', 'client_exchange_shared',
   'temp_password_expired', 'invitation_expired', 'password_changed', 'assistant_account_changed',
   'passwordless_token_expired', 'credential_expiring', 'credential_expired_blocking',
@@ -427,6 +428,7 @@ const DEFAULT_OVERRIDES_BY_TYPE = {
   client_exchange_assigned: { push: true },
   client_exchange_shared: { push: true },
   kiosk_checkin: { toast: true, sound: true },
+  kiosk_feedback_ready: { toast: true, sound: false },
   presence_user_returned: {
     toast: true,
     toastDurationMode: 'timed',

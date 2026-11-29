@@ -39,6 +39,18 @@ jobs:
       - name: Verify device security and complete Conversa notification delivery
         working-directory: backend
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.mobile.config.js
+      - name: Verify Outlign agency boundaries and session transactions on MySQL 8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.outlign-mysql.config.js
+      - name: Verify saved verbal SMS consent, purpose approvals and retries on MySQL 8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.verbal-sms-mysql.config.js
+      - name: Verify Outlign project and focus controls
+        run: |
+          cd backend
+          node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.outlign.config.js
+          cd ../frontend
+          node node_modules/vitest/vitest.mjs run --config vitest.outlign.config.js
       - name: Verify mobile sign-in, locking and Quick View integration
         working-directory: frontend
         run: node node_modules/vitest/vitest.mjs run src/mobile/__tests__ src/components/portal/__tests__ src/components/quickView/__tests__ src/components/guardian/__tests__ src/views/guardian/__tests__ src/components/__tests__/AccountSecurityPanel.test.js src/services/__tests__ src/views/__tests__/QuickViewLauncher.test.js src/components/messages/__tests__/EmailAudioAttachment.test.js src/components/messages/__tests__/EmailComposer*.test.js src/components/messages/__tests__/EmailThreadReader.test.js src/utils/__tests__/emailPresentation.test.js

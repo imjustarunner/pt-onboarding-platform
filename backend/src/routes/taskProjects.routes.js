@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
+import { getWorkspaceOptions, composeProject, getProjectSession, startProjectSession, joinProjectSession, updateProjectSession, endProjectSession } from '../controllers/taskWorkspace.controller.js';
 import {
   listProjects,
   createProject,
@@ -24,6 +25,14 @@ import {
 
 const router = express.Router();
 
+router.get('/options', authenticate, getWorkspaceOptions);
+router.post('/compose', authenticate, composeProject);
+router.put('/:id/compose', authenticate, composeProject);
+router.get('/:id/session', authenticate, getProjectSession);
+router.post('/:id/session', authenticate, startProjectSession);
+router.post('/:id/session/join', authenticate, joinProjectSession);
+router.put('/:id/session', authenticate, updateProjectSession);
+router.delete('/:id/session', authenticate, endProjectSession);
 router.get('/', authenticate, listProjects);
 router.post('/', authenticate, createProject);
 router.get('/:id', authenticate, getProject);

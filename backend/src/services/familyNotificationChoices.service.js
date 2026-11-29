@@ -1,3 +1,4 @@
+import { saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { isRequestedAccountEmail } from '../utils/accountAccessEmail.js';
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
@@ -65,7 +66,7 @@ export async function familyNotificationInvitationContext(token,db=pool) {
   return {scope,recipient,choices,revision:Number(saved?.revision)||0};
 }
 /** A POST is required. A token permits preferences only, never access to the account or chart. */
-export async function saveFamilyNotificationChoices({token,input},db=pool) {
+export async function saveFamilyNotificationChoices({token,input,allowAppointmentReplyTexts=false},db=pool) {
   if(input?.confirm!=='yes'||input?.version!==FAMILY_CHOICE_VERSION)throw fail('Please review and confirm your notification choices.');
   const selected=normalizeAccountUpdateChoices(input.choices);
   if(!Number.isSafeInteger(Number(input.revision))||Number(input.revision)<0)throw fail('Reload this page before saving.');
@@ -85,6 +86,12 @@ export async function saveFamilyNotificationChoices({token,input},db=pool) {
       school_sessions:current.recipient.client_type==='school'?selected.appointments:'off'};
     const revision=current.revision+1;
     await persistFamilyNotificationChoices({scope:s,recipient:current.recipient,choices,revision},connection);
+    if (allowAppointmentReplyTexts && input.appointmentReplyTexts != null) {
+      await saveAppointmentReplyTextPreferences({
+        agencyId: s.agency_id, phone: current.recipient.phone, choices: input.appointmentReplyTexts,
+        evidence: { source: 'family_appointment_text_preferences', userId: Number(s.guardian_user_id) }
+      }, connection);
+    }
     await connection.commit();
     return {saved:true,revision,textPreferencesPending:Object.values(selected).some(c=>choiceAllows(c,'sms'))};
   }catch(error){await connection.rollback();throw error;}
