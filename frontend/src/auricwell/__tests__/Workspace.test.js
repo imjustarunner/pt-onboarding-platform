@@ -54,3 +54,36 @@ it('keeps demo layout choices temporary',async()=>{
  await wrapper.get('.ov-customize').trigger('click');await wrapper.get('[aria-label="Move Your Clients up"]').trigger('click');
  expect(localStorage.length).toBe(0);
 });
+
+it('shows the scoped snapshot with selectable weeks, a visit alert, and links to daily work', async () => {
+  mocks.get.mockImplementation(async (path, config) => path !== '/dashboard/my-session-snapshot'
+    ? { data: { appointments: [], drafts: [], tasks: [], items: [] } }
+    : { data: {
+      timeZone: 'America/Denver',
+      weekStart: config.params.weeksAgo ? '2026-10-12' : '2026-10-19',
+      weekEnd: config.params.weeksAgo ? '2026-10-18' : '2026-10-25',
+      reportingHours: 24,
+      weekly: { scheduled: 9, completed: 6, canceled: 1, noShows: 1, providerCanceled: 0, clientCanceled: 1,
+        completionRate: 67, cancellationRate: 11, keptRate: 75, office: 6, telehealth: 3, officeEligible: 5,
+        officeUnconfirmed: 2, officeUnconfirmedRate: 40, otherSettings: 0, waitingAttendance: 0,
+        averageSigningMinutes: 100, within24Rate: 80, signedWithin24Hours: 4, signed: 5, awaitingSignature: 1, overdue: 1 },
+      comparison: { completedChange: 20, priorCompleted: 5, averageScheduled: 8, averageCompleted: 5,
+        priorOfficeUnconfirmed: 2, officeUnconfirmedChange: 0 },
+      termination: { clients: 2, averageSessions: 10, start: '2025-10-25', end: '2026-10-24' },
+      utilization: { overThreshold: 1, atThreshold: 2, clients: 9, threshold: 24,
+        start: '2026-07-01', end: '2027-06-30', today: '2026-10-24' }
+    } });
+  wrapper = mount(Overview, { props, global });
+  await flushPromises();
+  const panel = wrapper.get('[aria-label="Weekly session and documentation snapshot"]');
+  expect(panel.text()).toContain('6 of 9');
+  expect(panel.get('.snapshot-summary.is-alert').text()).toBe('1 over 24 visits');
+  expect(panel.get('nav').text()).toMatch(/ScheduleConversaMy WorkOutlign/);
+  expect(panel.get('a[href="/auricwell-qa-demo/messages"]').text()).toBe('Conversa');
+  await panel.get('select').setValue('1');
+  await flushPromises();
+  expect(mocks.get).toHaveBeenLastCalledWith('/dashboard/my-session-snapshot', expect.objectContaining({
+    params: { agencyId: 450, weeksAgo: 1, timeZone: 'America/Denver' }
+  }));
+  expect(panel.get('option[value="1"]').text()).toContain('Oct 12, 2026');
+});
