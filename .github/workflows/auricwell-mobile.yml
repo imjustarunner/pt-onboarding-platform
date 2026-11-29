@@ -45,6 +45,17 @@ jobs:
       - name: Verify saved verbal SMS consent, purpose approvals and retries on MySQL 8
         working-directory: backend
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.verbal-sms-mysql.config.js
+      - name: Verify affirmative client texting and existing opt-out boundaries
+        env:
+          NODE_OPTIONS: --experimental-sqlite
+          SKIP_DB_CONNECT: '1'
+          SKIP_CLINICAL_DB_CONNECT: '1'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.client-text-consent.config.js
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.sms-start.config.js
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.client-text-consent.config.js
+      - name: Verify dashboard card controls and branded navigation
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.dashboard-cards.config.js
       - name: Verify weekly snapshot totals and staff boundaries on MySQL 8
         working-directory: backend
         env:
