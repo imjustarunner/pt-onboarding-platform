@@ -20,6 +20,7 @@ on:
       - 'frontend/src/components/schedule/OfficeEventSessionNotePanel.vue'
       - 'database/migrations/1846_clinical_work_archives.sql'
       - '**/vitest.clinical-work-archive.config.js'
+      - '.github/ci/vitest-family-billing-assessments-release.config.mjs'
       - '.github/workflows/clinical-work-archives.yml'
   pull_request:
     paths:
@@ -33,6 +34,7 @@ on:
       - 'frontend/src/views/admin/BillingWorkspaceView.vue'
       - 'database/migrations/1846_clinical_work_archives.sql'
       - '**/vitest.clinical-work-archive.config.js'
+      - '.github/ci/vitest-family-billing-assessments-release.config.mjs'
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
 jobs:
@@ -190,7 +192,7 @@ jobs:
           SKIP_CLINICAL_DB_CONNECT: '1'
         run: node --test backend/src/services/__tests__/familyBilling.security.test.js
       - name: Billing preferences, no-show controls and assessment interfaces
-        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.family-billing-assessments-release.config.js --reporter=default --reporter=json --outputFile=/tmp/family-billing-assessments-ui.json
+        run: node frontend/node_modules/vitest/vitest.mjs run --config .github/ci/vitest-family-billing-assessments-release.config.mjs --reporter=default --reporter=json --outputFile=/tmp/family-billing-assessments-ui.json
       - name: Office series plan linkage on MySQL 8
         env:
           CI: 'true'
