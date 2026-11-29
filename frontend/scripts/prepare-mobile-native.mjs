@@ -5,5 +5,12 @@ await writeFile(new URL('index.html',out),html.replace(/<link rel="manifest"[^>]
 await mkdir(new URL('auricwell/',out),{recursive:true});
 for(const name of ['logo.png','mark.svg','mark.png'])await copyFile(new URL(`../public/auricwell/${name}`,import.meta.url),new URL(`auricwell/${name}`,out));
 
-await mkdir(new URL('assets/conversa/',out),{recursive:true});
-await copyFile(new URL('../public/assets/conversa/mark.svg',import.meta.url),new URL('assets/conversa/mark.svg',out));
+for (const path of [
+  'assets/conversa/mark.svg',
+  'assets/outlign/icon.svg',
+  'email-signatures/staff-html/nlu-plus-one-mark.png',
+]) {
+  const destination = new URL(path, out);
+  await mkdir(new URL('.', destination), { recursive: true });
+  await copyFile(new URL(`../public/${path}`, import.meta.url), destination);
+}

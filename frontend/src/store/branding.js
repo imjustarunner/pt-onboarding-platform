@@ -15,7 +15,7 @@ import { preloadImages } from '../utils/preloadImages';
 import { isSchoolOnboardingDemoActive } from '../utils/schoolOnboardingDemoContext.js';
 import { shouldApplyPortalAgencyThemeFirst as resolvePortalThemePriority } from '../utils/portalThemePriority.js';
 import { guessPortalSlugFromHostname } from '../utils/orgScopedPath.js';
-import { tenantFaviconUrl } from '../utils/tenantBrandAssets.js';
+import { nluCompactMark, tenantFaviconUrl } from '../utils/tenantBrandAssets.js';
 
 // In-flight deduplication + short TTL cache for fetchAgencyTheme.
 // Prevents duplicate HTTP requests on redirect-chain navigations (/:slug → /:slug/login).
@@ -1243,6 +1243,8 @@ export const useBrandingStore = defineStore('branding', () => {
 
   const agencyBrandAsset = (agency, compact) => {
     if (!agency) return null;
+    const nluIcon = compact && nluCompactMark(agency.slug || agency.portal_url, agency.name);
+    if (nluIcon) return nluIcon;
     const icon = agency.icon_file_path ? toUploadsUrl(agency.icon_file_path)
       : iconUrlById(agency.icon_id ?? agency.iconId);
     const rawLogo = agency.logo_url || agency.logoUrl;
@@ -1256,6 +1258,8 @@ export const useBrandingStore = defineStore('branding', () => {
   const resolvedBrandAsset = (compact) => {
     const slug = settingsTenantPickerBrandingActive.value ? '' : normalizePortalKey(activeWorkspaceSlug.value);
     if (slug) {
+      const nluIcon = compact && nluCompactMark(slug);
+      if (nluIcon) return nluIcon;
       const portal = portalAgencyMatchesSlug(slug) ? portalAgency.value : null;
       const agency = currentAgencyMatchesSlug(slug) ? agencyStore.currentAgency : null;
       const logo = _logosBySlug[slug] || portal?.logoUrl;

@@ -1,6 +1,6 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="clinicalGuardianContext" mode="clinical" :immersive="clinicalGuardianContext" hide-header>
-  <FamilyPortalShell :learning="learningOnlyPortalContext" :logo-is-symbol="auricWellPortalBrand && !schoolWorkspaceActive" :brand-name="loading ? 'Loading your portal…' : schoolWorkspaceActive ? 'SchoolCareBridge' : auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :brand-subtitle="ft(portalAccountLabel)" :test-environment="isQaPortal" :logo-url="loading ? '' : schoolWorkspaceActive ? '/assets/schoolcarebridge/wordmark.svg' : auricWellPortalBrand ? AURICWELL_MARK_URL : careAgencyLogo" :agency-name="''" :agency-logo="auricWellPortalBrand ? careAgencyLogo : ''" :primary-color="schoolWorkspaceActive ? '#176b50' : auricWellPortalBrand ? '#2467a7' : brandingStore.primaryColor" :title="ft(portalTitle)" :subtitle="ft(portalSubtitle)" :user-name="userName" :navigation="portalNavigation" :active="activePanel" :support-key="'help'" @navigate="navigatePortal">
+  <FamilyPortalShell :learning="learningOnlyPortalContext" :logo-is-symbol="!schoolWorkspaceActive && (auricWellPortalBrand || !!careAgencyMark)" :brand-name="loading ? 'Loading your portal…' : schoolWorkspaceActive ? 'SchoolCareBridge' : auricWellPortalBrand ? 'AuricWell' : careAgencyName || 'Your portal'" :brand-subtitle="ft(portalAccountLabel)" :test-environment="isQaPortal" :logo-url="loading ? '' : schoolWorkspaceActive ? '/assets/schoolcarebridge/wordmark.svg' : auricWellPortalBrand ? AURICWELL_MARK_URL : careAgencyMark || careAgencyLogo" :agency-name="''" :agency-logo="auricWellPortalBrand ? careAgencyMark || careAgencyLogo : ''" :primary-color="schoolWorkspaceActive ? '#176b50' : auricWellPortalBrand ? '#2467a7' : brandingStore.primaryColor" :title="ft(portalTitle)" :subtitle="ft(portalSubtitle)" :user-name="userName" :navigation="portalNavigation" :active="activePanel" :support-key="'help'" @navigate="navigatePortal">
     <template #context>
       <PortalMessageAlert v-if="!isSuperadminPreview && authStore.user?.id" :key="authStore.user.id" :spanish="familyLocale==='es'" @open="navigatePortal('family_messages')" />
       <label class="family-language">{{ familyLocale === 'es' ? 'Idioma' : 'Language' }}
@@ -58,7 +58,7 @@
               <GuardianSchoolReleaseNotice v-if="!isSuperadminPreview && schoolReleasePeople.length" :people="schoolReleasePeople" @open="openSchoolRelease" />
               <FamilyDashboard :profiles="allFamilyProfiles" :preview="isSuperadminPreview" @navigate="navigatePortal" @profile="chooseFamilyProfile" /><h2>{{ allFamilyProfiles.length > 1 ? ft("Your family members") : ft("Your profile") }}</h2><p>{{ ft("Choose a profile to see their appointments, documents, and next steps.") }}</p>
               <div class="family-profile-grid"><article v-for="person in allFamilyProfiles" :key="person.client_id" class="family-profile-card">
-                <div class="profile-logos"><img v-if="profileAgencyLogo(person)" :src="profileAgencyLogo(person)" :alt="person.agency_name"/><img v-if="profileSchool(person)?.logo" :src="profileSchool(person).logo" :alt="profileSchool(person).name"/></div><strong>{{ profileLabel(person) }}</strong><span>{{ displayOrganization(person.agency_name) }}<template v-if="profileSchool(person)"> · {{ profileSchool(person).name }}</template></span>
+                <div class="profile-logos"><img v-if="profileAgencyIcon(person)" :src="profileAgencyIcon(person)" :alt="person.agency_name"/><img v-if="profileSchool(person)?.logo" :src="profileSchool(person).logo" :alt="profileSchool(person).name"/></div><strong>{{ profileLabel(person) }}</strong><span>{{ displayOrganization(person.agency_name) }}<template v-if="profileSchool(person)"> · {{ profileSchool(person).name }}</template></span>
                 <p v-if="!familyProfileHasRecordAccess(person)" role="status">{{ ft('Detailed records are restricted. Open Tasks & documents to review any pending enrollment, or ask the office about your access.') }}</p>
                 <details><summary>{{ ft("Profile details") }}</summary><p>{{ ['learning','tutoring'].includes(person.client_type) ? ft("Tutoring") : ft("Counseling and care") }}</p><p v-if="person.organization_type === 'school'">{{ ft("School:") }} {{ person.organization_name }}</p><p>{{ person.relationship_type === 'self' ? ft("Your own client profile") : ft("Dependent linked to your account") }}</p></details>
                 <div v-if="person.care_contexts?.length" class="family-service-links"><template v-for="context in person.care_contexts" :key="context.agency_id"><button v-for="service in context.services" :key="service.id" type="button" @click="chooseFamilyProfile(person.client_id,null,context.agency_id,service.id)">{{displayOrganization(context.agency_name)}} · {{ft(service.label)}}<small>{{service.provider_name || ft(service.service_kind==='tutoring'?"Tutor being assigned":"Provider being assigned")}}</small></button><button v-if="!context.services.length" @click="chooseFamilyProfile(person.client_id,null,context.agency_id)">{{displayOrganization(context.agency_name)}} →</button></template></div><button v-else type="button" @click="chooseFamilyProfile(person.client_id)">{{ ft("Open profile →") }}</button>
@@ -614,6 +614,7 @@ import FamilyDashboard from '../../components/guardian/FamilyDashboard.vue';
 import GuardianEnrollmentStart from '../../components/guardian/GuardianEnrollmentStart.vue';
 import FamilyPayments from '../../components/guardian/FamilyPayments.vue';
 import { resolveFamilyPortalOrganization, familyPortalClients, familyCareAgencies, familyProfileHasRecordAccess, familyProfilesLearningOnly } from '../../utils/familyPortalContext.js';
+import { nluCompactMark } from '../../utils/tenantBrandAssets';
 import { AURICWELL_MARK_URL } from '../../constants/auricwellBrand';
 import GuardianSchoolCareBridge from '../../components/guardian/GuardianSchoolCareBridge.vue';
 import GuardianSchoolReleaseForm from '../../components/guardian/GuardianSchoolReleaseForm.vue';
@@ -956,6 +957,7 @@ const servicePickerGroups = computed(() => [
  {label:ft('Current services & providers'),past:false},{label:ft('Past providers'),past:true}
 ].map(group=>({label:group.label,options:selectedServices.value.filter(service=>(Number(service.is_active)===0)===group.past).map(service=>({value:service.id,label:ft(service.label),description:`${service.provider_name||ft('Provider being assigned')} · ${ft(service.status_label||(Number(service.is_active)===0?'Discontinued services':'Active services'))}`}))})).filter(group=>group.options.length));
 function profileAgencyLogo(profile) { return profile?.agency_logo_url || tenantLegalProfiles[profile?.agency_slug]?.logo || ''; }
+const profileAgencyIcon = profile => nluCompactMark(profile?.agency_slug, profile?.agency_name) || profileAgencyLogo(profile);
 const portalAccountLabel = computed(() => !allFamilyProfiles.value.length || allFamilyProfiles.value.some(p => p.relationship_type !== 'self') ? 'Family portal' : familyProfilesLearningOnly(allFamilyProfiles.value) ? 'Learning portal' : 'Wellness portal');
 const familyHomeLabel = computed(() => portalAccountLabel.value === 'Family portal' ? 'My family / dashboard' : 'My dashboard');
 const selectedFirstName = computed(() => String(selectedChild.value?.full_name || '').split(' — ')[0].trim().split(/\s+/)[0] || 'Client');
@@ -972,6 +974,9 @@ function openSchoolRelease(clientId) {
   if (Number(selectedChildId.value) !== Number(clientId)) return chooseFamilyProfile(clientId, 'documents');
   navigatePortal('documents');
 }
+const careAgencyMark = computed(() => nluCompactMark(
+  selectedChild.value ? selectedChild.value.agency_slug : portalAgency.value?.slug, careAgencyName.value
+));
 const careAgencyLogo = computed(() => profileAgencyLogo(selectedChild.value) || programLogoUrl.value || tenantAgencyLogoUrl.value || '');
 function profileLabel(profile) { return profile ? `${childDisplayName(profile)}${profile.relationship_type === 'self' ? ' (you)' : ''}` : 'Choose a profile'; }
 async function chooseFamilyProfile(id, panel = null, agencyId = null, serviceId = null) {

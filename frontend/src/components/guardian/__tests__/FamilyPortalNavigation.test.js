@@ -177,7 +177,10 @@ it('keeps the verified tutoring context when a membership refresh restores the o
  api.get.mockImplementation(async url=>({data:url==='/guardian-portal/overview'?{children:[linked],programs:[]}:{events:[],items:[],documents:[],grants:[],subjects:[],plans:[]}}));
  const{w}=await setup('/itsco/guardian');const picker=w.findAllComponents({name:'PortalContextPicker'}).find(p=>p.props('label')==='Agency');picker.vm.$emit('update:modelValue',6);await flushPromises();
  useAgencyStore().currentAgency=agencies[0];await flushPromises();const shell=w.findComponent(Shell);
- expect(shell.props('brandName')).toBe('Next Level Up');expect(shell.props('navigation').find(n=>n.key==='payment_methods').label).toBe('Payments');
+ expect(shell.props('brandName')).toBe('Next Level Up');
+ expect(shell.props('logoUrl')).toBe('/email-signatures/staff-html/nlu-plus-one-mark.png');
+ expect(shell.props('logoIsSymbol')).toBe(true);
+ expect(shell.props('navigation').find(n=>n.key==='payment_methods').label).toBe('Payments');
  shell.vm.$emit('navigate','billing');await flushPromises();expect(w.findComponent({name:'FamilyLedgerPanel'}).props()).toMatchObject({agencyId:6,serviceId:21});w.unmount();
 });
 it('restores a deep-linked tutoring service after loading a different saved active child',async()=>{

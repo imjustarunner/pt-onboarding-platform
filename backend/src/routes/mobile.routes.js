@@ -80,8 +80,8 @@ router.get('/profile',handle(async(req,res)=>{
 }));
 router.get('/my-session-snapshot',handle(async(req,res)=>{
   const context=await unlocked(req);
-  const snapshot=await readMobileSessionSnapshot(context, {weeksAgo:req.query.weeksAgo,timeZone:req.query.timeZone});
-  res.json(snapshot);
+  const snapshot=await readMobileSessionSnapshot(context, {selectedAgencyId:req.query.snapshotAgencyId,weeksAgo:req.query.weeksAgo,timeZone:req.query.timeZone});
+  res.set('Cache-Control','private, no-store').json(snapshot);
 }));
 router.post('/workspace',handle(async(req,res)=>{const context=await unlocked(req),result=await mobileSessions.switchWorkspace(context,req.body.agencyId);await auditMobileAction(req,'workspace_changed',{...context,workspace:result.profile?.workspace || context.workspace});res.json(result);}));
 router.post('/notifications',handle(async(req,res)=>res.json(await registerMobilePush(await unlocked(req),req.body || {}))));

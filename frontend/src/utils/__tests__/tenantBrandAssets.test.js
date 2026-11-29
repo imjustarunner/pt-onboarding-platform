@@ -7,10 +7,19 @@ import {
   pickRotatedUrl,
   pickTenantBackgroundUrl,
   pickTenantWelcomeUrl,
+  nluCompactMark,
+  tenantFaviconUrl,
   tenantSmsImage
 } from '../tenantBrandAssets.js';
 
 describe('tenantBrandAssets', () => {
+  it('uses the official +1Up asset in compact NLU brand slots', () => {
+    const mark = '/email-signatures/staff-html/nlu-plus-one-mark.png';
+    expect(tenantFaviconUrl('nextleveluplcc.com')).toBe(mark);
+    expect(nluCompactMark('nlu-qa-learning')).toBe(mark);
+    expect(nluCompactMark('', 'Next Level Up Learning and Counseling Centers')).toBe(mark);
+    expect(nluCompactMark('innerstrength')).toBe('');
+  });
   it('replaces retired backgrounds while preserving custom uploaded photos', () => {
     const date = new Date('2026-09-13T18:00:00Z');
     expect(publicEntryBackground('/assets/intake-themes/greenintakethemecounseling.jpg', 'nlu', date)).toContain('/scenic/fall');
