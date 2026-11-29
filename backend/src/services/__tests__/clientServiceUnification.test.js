@@ -1,6 +1,8 @@
 import { clientServiceKindsForAgency } from '../clientServiceCatalog.service.js';
 vi.mock('../providerServiceOfferings.service.js', () => ({requireAssignmentService:vi.fn()}));
 vi.mock('../clientServiceCatalog.service.js', () => ({ clientServiceKindsForAgency: vi.fn().mockResolvedValue(['counseling','tutoring']) }));
+vi.mock('../clientEnrollmentStatus.service.js', () => ({ reconcileClientEnrollmentStatus: vi.fn() }));
+import { reconcileClientEnrollmentStatus } from '../clientEnrollmentStatus.service.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getConnection: vi.fn() } }));
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: {} }));
@@ -14,6 +16,7 @@ const assigned = {...seed,id:12,organization_id:0,organization_name:null,provide
 let records, connection;
 beforeEach(() => {
  vi.clearAllMocks(); records=[{...seed},{...assigned}];
+ reconcileClientEnrollmentStatus.mockResolvedValue({changed:false});
  connection={execute:pool.execute,beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()};
  pool.getConnection.mockResolvedValue(connection);
  pool.execute.mockImplementation(async (sql) => {
@@ -53,6 +56,16 @@ it('fills the existing unassigned counseling service when an appointment supplie
  const changes=pool.execute.mock.calls.filter(([sql])=>/^(UPDATE|INSERT)/.test(sql));expect(changes).toHaveLength(1);
  expect(changes[0][0]).toContain('UPDATE client_service_enrollments SET provider_user_id');expect(changes[0][0]).not.toContain('organization_id=');expect(changes[0][1]).toEqual([20,9,11,4,6]);
  expect(connection.beginTransaction).toHaveBeenCalledOnce();expect(connection.commit).toHaveBeenCalledOnce();expect(pool.execute.mock.calls.some(([sql])=>sql==='SELECT id FROM clients WHERE id=? FOR UPDATE')).toBe(true);
+ expect(reconcileClientEnrollmentStatus).toHaveBeenCalledWith({clientId:4,agencyId:6,actorUserId:9},connection);
+});
+it('rolls back the service assignment when enrollment status reconciliation fails',async()=>{
+ const failure=new Error('Synthetic status reconciliation failure');
+ reconcileClientEnrollmentStatus.mockRejectedValueOnce(failure);
+ records=[seed];
+ await expect(ensureClientService({clientId:4,agencyId:6,providerUserId:20,serviceKind:'counseling',userId:9})).rejects.toBe(failure);
+ expect(connection.rollback).toHaveBeenCalledOnce();
+ expect(connection.commit).not.toHaveBeenCalled();
+ expect(connection.release).toHaveBeenCalledOnce();
 });
 it('does not add a blank counseling enrollment beside an already assigned service',async()=>{
  records=[assigned];await ensureClientService({clientId:4,agencyId:6,providerUserId:0,serviceKind:'counseling'});

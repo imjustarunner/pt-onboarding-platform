@@ -8,14 +8,18 @@ import {reconcileClientEnrollmentStatus,ensureEnrollmentStatusCatalog} from '../
 import {removeClientProgram} from '../clientProgramRemoval.service.js';
 import {listPendingOfficeClients} from '../clientExchange.service.js';
 const socketPath=process.env.ENROLLMENT_STATUS_TEST_SOCKET;
-describe.skipIf(!socketPath)('enrollment lifecycle and program removal on isolated MySQL',()=>{
+const recoveryHost=process.env.RECOVERY_TEST_MYSQL_HOST;
+const recoveryPort=Number(process.env.RECOVERY_TEST_MYSQL_PORT);
+describe.skipIf(!socketPath&&!recoveryHost)('enrollment lifecycle and program removal on isolated MySQL',()=>{
  let admin;
  const schema='enrollment_status_'+randomBytes(5).toString('hex');
  beforeAll(async()=>{
-  if(!/^\/private\/tmp\/pt-enrollment-status-mysql-20261128\/mysql.sock$/.test(socketPath))throw Error('Use the disposable task database.');
-  admin=await mysql.createConnection({socketPath,user:'root',multipleStatements:true});
+  if(socketPath ? !/^\/private\/tmp\/pt-enrollment-status-mysql-20261128\/mysql.sock$/.test(socketPath)
+    : recoveryHost!=='127.0.0.1'||recoveryPort!==33326)throw Error('Use the disposable task database or explicit loopback CI fixture on port 33326.');
+  const address=socketPath?{socketPath}:{host:recoveryHost,port:recoveryPort};
+  admin=await mysql.createConnection({...address,user:'root',password:'',multipleStatements:true});
   await admin.query(`CREATE DATABASE ${schema}`);
-  state.pool=mysql.createPool({socketPath,user:'root',database:schema,multipleStatements:true,connectionLimit:5});
+  state.pool=mysql.createPool({...address,user:'root',password:'',database:schema,multipleStatements:true,connectionLimit:5});
   await state.pool.query(`
    CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(80),organization_type VARCHAR(30));
    CREATE TABLE users(id INT PRIMARY KEY,is_active INT,email VARCHAR(80),personal_email VARCHAR(80),work_email VARCHAR(80));

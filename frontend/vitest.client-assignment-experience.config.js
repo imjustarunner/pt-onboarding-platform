@@ -4,6 +4,10 @@ export default defineConfig({
  root:new URL('.',import.meta.url).pathname,plugins:[vue()],
  resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},
  test:{environment:'jsdom',setupFiles:['./src/test/setup.js'],include:[
+  'src/components/admin/clientChart/__tests__/ClientUpdateAssignments.test.js',
+  'src/components/admin/__tests__/OfficeIntakeQueuePanel.retest.test.js',
+  'src/components/admin/__tests__/OfficeIntakeQueuePanel.termination.test.js',
+  'src/utils/__tests__/enrollmentPresentation.test.js',
   'src/components/admin/clientChart/__tests__/ClientStatusEditor.test.js','src/components/admin/clientChart/__tests__/ClientRecordsUpdateLauncher.test.js',
   'src/components/dashboard/__tests__/ProviderClientsNavigation.test.js',
   'src/utils/__tests__/clientRosterContext.test.js',

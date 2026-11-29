@@ -172,7 +172,7 @@ export async function ensureClientService({clientId,agencyId,providerUserId=0,se
     VALUES (?,?,'counseling',?,'Counseling',?,?${organizationId ? ',?' : ''})`,
    [clientId,agencyId,providerUserId||0,userId,userId,...(organizationId ? [organizationId] : [])]
   );
- });
+ },userId);
  const [[existing]]=await db.execute('SELECT id FROM client_service_enrollments WHERE client_id=? AND agency_id=? AND service_kind=? AND provider_user_id=? LIMIT 1',[clientId,agencyId,serviceKind,providerUserId||0]);
  if(existing)return;
  await db.execute('INSERT IGNORE INTO client_service_enrollments (client_id,agency_id,service_kind,provider_user_id,label) VALUES (?,?,?,?,?)',[clientId,agencyId,serviceKind,providerUserId||0,serviceKind[0].toUpperCase()+serviceKind.slice(1)]);

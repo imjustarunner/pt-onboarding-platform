@@ -81,6 +81,15 @@ concurrency:
 jobs:
   assignments:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports: ['33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -94,6 +103,14 @@ jobs:
       - run: npm ci --prefix backend
       - name: Backend assignment and service lifecycle checks
         run: frontend/node_modules/.bin/vitest run --config backend/vitest.client-assignment-clarity.config.js
+      - name: Enrollment lifecycle, concurrent retries and program retention on MySQL 8
+        env:
+          NODE_OPTIONS: --experimental-sqlite
+          SKIP_DB_CONNECT: '1'
+          SKIP_CLINICAL_DB_CONNECT: '1'
+          RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
+          RECOVERY_TEST_MYSQL_PORT: '33326'
+        run: frontend/node_modules/.bin/vitest run --config backend/vitest.chart-import.config.js clientEnrollmentStatus clientProgramRemoval --maxWorkers=1
       - name: Frontend assignment and profile checks
         run: frontend/node_modules/.bin/vitest run --config frontend/vitest.client-assignment-experience.config.js
       - name: Public navigation checks
