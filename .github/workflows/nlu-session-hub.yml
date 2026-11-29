@@ -47,4 +47,4 @@ jobs:
         env:
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33326'
-        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql --maxWorkers=1
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql --maxWorkers=1
