@@ -26,7 +26,7 @@
       <button type="button" class="tutoring-whiteboard-btn tutoring-whiteboard-btn-secondary" :disabled="disabled || !strokes.length" @click="undoLastStroke">
         Undo
       </button>
-      <button type="button" class="tutoring-whiteboard-btn tutoring-whiteboard-btn-danger" :disabled="disabled || !strokes.length" @click="clearBoard">
+      <button v-if="canModerate" type="button" class="tutoring-whiteboard-btn tutoring-whiteboard-btn-danger" :disabled="disabled || !strokes.length" @click="clearBoard">
         Clear board
       </button>
     </div>
@@ -57,6 +57,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
+  canModerate: Boolean,
   disabled: { type: Boolean, default: false }
 });
 const emit = defineEmits(['update:modelValue']);
@@ -177,6 +178,7 @@ function finishStroke(event) {
 }
 
 function clearBoard() {
+  if (!props.canModerate || props.disabled) return;
   strokes.value = [];
   syncOut();
   redrawAll();

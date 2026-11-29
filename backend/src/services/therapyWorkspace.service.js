@@ -60,7 +60,7 @@ async function authorizedWorkspace(context, operation, suppliedDb) {
   if(!session&&!(context.historical===true&&context.role==='provider'))throw fail(404,'Encounter not found.');
   if(context.historical!==true && session?.state!=='active')throw fail(410,'This encounter has ended.');
   if(context.historical && context.role!=='provider')throw fail(403,'Provider access is required.');
-  if(context.role==='client') {
+  if(context.role==='client' && !context.boardDevice) {
    const table=context.kind==='office'?'private_virtual_office_visits':context.kind==='tutoring'?'tutoring_session_visits':'counseling_session_visits';
    const office=context.kind==='office';
    const [visits]=await db.execute(`SELECT id FROM ${table} WHERE id=? AND status='admitted' AND ${office?'room_id=? AND generation=?':'session_id=? AND actor=?'}`,[context.visitId||0,context.sessionId,office?context.generation:context.actor]);
@@ -75,7 +75,9 @@ export async function readWorkspace(context, suppliedDb) {
  return authorizedWorkspace(context,async db=>{
  const afterId=Number(context.afterId)||0;
  if(!Number.isSafeInteger(afterId)||afterId<0)throw fail(400,'Invalid content cursor.');
- const [rows]=await db.execute(`SELECT id,actor,actor_role,artifact_type,payload_envelope,created_at FROM therapy_session_artifacts WHERE session_kind=? AND session_id=? AND generation=? AND agency_id=? AND id>? ORDER BY id LIMIT 100`,[...scope(context),afterId]);
+ // Paired screens can read only their tutor-selected page. Private lesson ratings and chat stay in the Hub.
+ const boardFilter=context.boardDevice?" AND board_id=? AND artifact_type IN ('drawing','board_prompt','board_lock','board_surface','board_clear','board_restore','board_tool_action','board_move','board_visibility','board_answer')":"";
+ const [rows]=await db.execute(`SELECT id,actor,actor_role,artifact_type,payload_envelope,created_at FROM therapy_session_artifacts WHERE session_kind=? AND session_id=? AND generation=? AND agency_id=? AND id>?${boardFilter} ORDER BY id LIMIT 100`,[...scope(context),afterId,...(context.boardDevice?[context.boardId]:[])]);
  if(rows.length)await clinicalAudit(context,'clinical_content_read',{artifactIds:rows.map(r=>r.id)},db);
  return {actor:context.actor,hasMore:rows.length===100,nextCursor:rows.at(-1)?.id||afterId,artifacts:rows.filter(r=>context.role==='provider'||r.artifact_type!=='board_review').map(r=>({id:r.id,actor:r.actor,role:r.actor_role,type:r.artifact_type,payload:unpack(r),createdAt:r.created_at}))};
  },suppliedDb);

@@ -226,6 +226,18 @@ class StudentLearningPlan {
     return rows.map(normalizeGoal);
   }
 
+  static async saveGoalTools({goalId,planId,subjectId,activities,version,actor}) {
+    const [result]=await pool.execute(
+      `UPDATE student_learning_plan_goals g JOIN student_learning_plans p ON p.id=g.learning_plan_id
+       SET g.metadata_json=JSON_SET(COALESCE(g.metadata_json,JSON_OBJECT()),'$.teachingActivities',CAST(? AS JSON),
+         '$.teachingRevision',?,'$.teachingReviewer',?,'$.teachingReviewedAt',UTC_TIMESTAMP())
+       WHERE g.id=? AND p.id=? AND p.student_subject_id=? AND g.student_subject_id=p.student_subject_id
+         AND p.status IN ('draft','pending_review','active')
+         AND COALESCE(JSON_EXTRACT(g.metadata_json,'$.teachingRevision'),0)=?`,
+      [JSON.stringify(activities),version+1,actor,goalId,planId,subjectId,version]);
+    return result.affectedRows===1;
+  }
+
   static async updateGoal(id, payload) {
     const map = {
       title: 'title',
@@ -252,7 +264,7 @@ class StudentLearningPlan {
       values.push(JSON.stringify(payload.standardsRefs || []));
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'metadata')) {
-      updates.push('metadata_json = ?');
+      updates.push('metadata_json = JSON_MERGE_PATCH(COALESCE(metadata_json, JSON_OBJECT()), CAST(? AS JSON))');
       values.push(JSON.stringify(payload.metadata || {}));
     }
     if (!updates.length) return this.findGoalById(id);

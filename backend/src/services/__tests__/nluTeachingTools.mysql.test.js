@@ -1,0 +1,209 @@
+import { beforeAll, afterAll, it, expect, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { isolatedWorkflowMysql, recoveryMysqlEnabled } from './fixtures/isolatedWorkflowMysql.js';
+import { splitSqlStatements, stripSqlLineComments } from '../../../../database/migrationSqlUtils.js';
+const state = vi.hoisted(() => ({ db: null }));
+vi.mock('../../config/database.js', () => ({
+  onTableWrite: () => {},
+  default: {
+    query: (...args) => state.db.query(...args),
+    execute: (...args) => state.db.execute(...args),
+    getConnection: () => state.db.getConnection(),
+  },
+}));
+import { manageBoardDevice, useBoardDevice } from '../tutoringBoardDevice.service.js';
+import { appendWorkspace } from '../therapyWorkspace.service.js';
+import StudentLearningPlan from '../../models/StudentLearningPlan.model.js';
+import { ids } from '../../../../frontend/src/config/teachingTools/catalog.js';
+let fixture, ctx, scope;
+const test = it.skipIf(!recoveryMysqlEnabled);
+async function migrate(name) {
+  const sql = await fs.readFile(new URL('../../../../database/migrations/' + name, import.meta.url), 'utf8');
+  for (const statement of splitSqlStatements(stripSqlLineComments(sql))) await state.db.query(statement);
+}
+beforeAll(async () => {
+  if (!recoveryMysqlEnabled) return;
+  fixture = await isolatedWorkflowMysql('nlu_teaching_tools');
+  state.db = fixture.db;
+  vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64', Buffer.alloc(32, 5).toString('base64'));
+  await migrate('1456_security_evidence.sql');
+  await migrate('1891_nlu_board_devices.sql');
+  for (const sql of [
+    'CREATE TABLE appointments (id INT PRIMARY KEY,agency_id INT,provider_user_id INT,start_at DATETIME,end_at DATETIME,modality VARCHAR(25),status VARCHAR(30),service_code VARCHAR(30),business_type VARCHAR(30),video_room_mode VARCHAR(20))',
+    'CREATE TABLE tutoring_session_clients(session_id BIGINT NOT NULL,client_id INT NOT NULL, PRIMARY KEY(session_id,client_id))',
+    'CREATE TABLE appointment_participants(appointment_id INT,client_id INT)',
+    'CREATE TABLE learning_program_classes(id INT PRIMARY KEY,organization_id INT)',
+    'CREATE TABLE learning_class_sessions(id INT PRIMARY KEY,learning_class_id INT,provider_user_id INT,status VARCHAR(20),actual_started_at DATETIME,actual_ended_at DATETIME)',
+    'CREATE TABLE therapy_session_artifacts(id BIGINT AUTO_INCREMENT PRIMARY KEY,session_kind VARCHAR(20),session_id BIGINT,generation INT,agency_id INT,actor VARCHAR(100),actor_role VARCHAR(16),artifact_type VARCHAR(32),payload_envelope MEDIUMTEXT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
+    'CREATE TABLE student_learning_plans(id INT PRIMARY KEY,student_subject_id INT,status VARCHAR(20))',
+    'CREATE TABLE student_learning_plan_goals(id INT PRIMARY KEY,learning_plan_id INT,student_subject_id INT,metadata_json JSON)',
+  ])
+    await state.db.query(sql);
+  for (const file of ['1684_tutoring_appointment_sessions.sql', '1855_shared_teaching_board.sql'])
+    await migrate(file);
+  await state.db.query(
+    "INSERT INTO appointments VALUES(1,453,30,UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 1 HOUR,'IN_PERSON','in_progress','TUTORING','learning','none')",
+  );
+  await state.db.query('INSERT INTO appointment_participants VALUES(1,40)');
+  await state.db.query('INSERT INTO learning_program_classes VALUES(7,453)');
+  await state.db.query("INSERT INTO learning_class_sessions VALUES(2,7,30,'live',UTC_TIMESTAMP(),NULL)");
+  await state.db.query('INSERT INTO tutoring_appointment_sessions(appointment_id,session_id) VALUES(1,2)');
+  await state.db.query('INSERT INTO tutoring_session_clients(session_id,client_id) VALUES(2,40)');
+  const [[a]] = await state.db.execute('SELECT start_at,end_at FROM appointments WHERE id=1');
+  ctx = {
+    host: true,
+    nluVideoChoice: true,
+    clientId: 40,
+    actor: 'user-30',
+    appointment: {
+      id: 1,
+      agencyId: 453,
+      providerUserId: 30,
+      status: 'in_progress',
+      modality: 'IN_PERSON',
+      serviceCode: 'TUTORING',
+      startAt: a.start_at,
+      endAt: a.end_at,
+    },
+  };
+  scope = {
+    kind: 'tutoring',
+    learningWorkspace: true,
+    teachingTools: true,
+    sessionId: 2,
+    agencyId: 453,
+    role: 'provider',
+    actor: 'user-30',
+    appointmentId: 1,
+    providerId: 30,
+    clientId: 40,
+  };
+}, 30000);
+afterAll(async () => {
+  if (fixture) await fixture.close();
+  vi.unstubAllEnvs();
+});
+const host = (type, payload) => appendWorkspace(scope, { type, payload, requestId: randomUUID() });
+const req = (proof, body = {}, query = {}) => ({ body, query, headers: {}, get: () => proof });
+test('two devices synchronize one page, enforce mode/stroke ownership, deduplicate writes and disconnect without attendance', async () => {
+  const { artifact: page } = await host('share', { mode: 'whiteboard' });
+  const shareId = page.id;
+  const { artifact: card } = await host('board_prompt', {
+    shareId,
+    format: 'example',
+    prompt: 'Fractions',
+    x: 0,
+    y: 0,
+    width: 60,
+    teachingTool: { toolId: ids.fractions },
+  });
+  const hostInk = (
+    await host('drawing', {
+      shareId,
+      color: '#123456',
+      points: [
+        [3, 5],
+        [6, 8],
+      ],
+    })
+  ).artifact.id;
+  await host('chat', { text: 'private from board-only screen' });
+  await host('board_review', { targetId: card.id, rating: 'not_observed' });
+  await expect(manageBoardDevice({ ...ctx, host: false }, shareId)).rejects.toHaveProperty('status', 403);
+  const { token } = await manageBoardDevice(ctx, shareId);
+  const { proof } = await useBoardDevice(req(null, { invite: token }), 'exchange');
+  await expect(useBoardDevice(req(null, { invite: token }), 'exchange')).rejects.toHaveProperty(
+    'status',
+    403,
+  );
+  const write = (type, payload, requestId = randomUUID()) =>
+    useBoardDevice(req(proof, { type, payload, requestId }), 'append');
+  await expect(write('board_clear', { shareId })).rejects.toHaveProperty('status', 403);
+  await expect(
+    write('drawing', {
+      shareId,
+      color: '#345678',
+      points: [
+        [0, 0],
+        [1, 1],
+      ],
+    }),
+  ).rejects.toHaveProperty('status', 403);
+  await host('board_lock', { shareId, locked: false });
+  await expect(
+    write('board_visibility', { shareId, targetId: hostInk, visible: false }),
+  ).rejects.toHaveProperty('status', 403);
+  const stroke = await write('drawing', {
+    shareId,
+    color: '#345678',
+    points: [
+      [0, 0],
+      [1, 1],
+    ],
+  });
+  await write('board_visibility', { shareId, targetId: stroke.artifact.id, visible: false });
+  const change = (action, revision, fields = {}) => ({
+    shareId,
+    targetId: card.id,
+    action,
+    revision,
+    ...fields,
+  });
+  await host('board_tool_action', change('addPiece', 0, { d: 4, x: 5, y: 5, shape: 'bar' }));
+  const move = change('movePiece', 1, { piece: 1, x: 25, y: 10, rotation: 0 });
+  await expect(write('board_tool_action', move)).rejects.toHaveProperty('status', 403);
+  await host('board_tool_action', change('mode', 1, { mode: 'practice' }));
+  const key = randomUUID();
+  const first = await write('board_tool_action', { ...move, revision: 2 }, key);
+  expect((await write('board_tool_action', { ...move, revision: 2 }, key)).artifact.id).toBe(
+    first.artifact.id,
+  );
+  await expect(write('board_tool_action', { ...move, revision: 2 })).rejects.toHaveProperty('status', 409);
+  await write('board_tool_action', change('submit', 3));
+  const read = await useBoardDevice(req(proof), 'read');
+  expect(read.artifacts.some((e) => ['chat', 'board_review'].includes(e.type))).toBe(false);
+  expect(read.artifacts.at(-1).payload.state).toMatchObject({
+    submitted: true,
+    pieces: [{ d: 4, x: 25, y: 10 }],
+  });
+  const second = await manageBoardDevice(ctx, shareId);
+  await expect(useBoardDevice(req(proof), 'read')).rejects.toHaveProperty('status', 403);
+  const device = await useBoardDevice(req(null, { invite: second.token }), 'exchange');
+  await host('share', { mode: 'whiteboard' });
+  await expect(useBoardDevice(req(device.proof), 'read')).rejects.toHaveProperty('status', 403);
+  await host('share', { mode: 'whiteboard', boardId: shareId });
+  await state.db.query(
+    'UPDATE tutoring_board_devices SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE revoked_at IS NULL',
+  );
+  await expect(useBoardDevice(req(device.proof), 'read')).rejects.toHaveProperty('status', 403);
+  const final = await manageBoardDevice(ctx, shareId);
+  const active = await useBoardDevice(req(null, { invite: final.token }), 'exchange');
+  await state.db.query("UPDATE appointments SET status='completed' WHERE id=1");
+  await expect(useBoardDevice(req(active.proof), 'read')).rejects.toHaveProperty('status', 403);
+});
+test('goal activity edits preserve family feedback, reject stale revisions, wrong subject and closed plans', async () => {
+  await state.db.query("INSERT INTO student_learning_plans VALUES(12,4,'active')");
+  await state.db.query(
+    "INSERT INTO student_learning_plan_goals VALUES(7,12,4,JSON_OBJECT('guardianRatingQuestion','Progress?'))",
+  );
+  const payload = {
+    goalId: 7,
+    planId: 12,
+    subjectId: 4,
+    activities: [{ toolId: ids.line, mode: 'practice', day: '2026-11-30' }],
+    version: 0,
+    actor: 30,
+  };
+  expect(await StudentLearningPlan.saveGoalTools(payload)).toBe(true);
+  expect(await StudentLearningPlan.saveGoalTools(payload)).toBe(false);
+  expect(await StudentLearningPlan.saveGoalTools({ ...payload, version: 1, subjectId: 99 })).toBe(false);
+  const [[row]] = await state.db.query('SELECT metadata_json FROM student_learning_plan_goals WHERE id=7');
+  expect(row.metadata_json).toMatchObject({
+    guardianRatingQuestion: 'Progress?',
+    teachingActivities: payload.activities,
+    teachingRevision: 1,
+  });
+  await state.db.query("UPDATE student_learning_plans SET status='closed' WHERE id=12");
+  expect(await StudentLearningPlan.saveGoalTools({ ...payload, version: 1 })).toBe(false);
+});

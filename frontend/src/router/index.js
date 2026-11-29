@@ -3692,6 +3692,7 @@ const routes = [
     meta: { requiresAuth: true }
   },
   ...['/:organizationSlug/tutoring-library','/tutoring-library'].map((path,i)=>({path,name:'TutoringResourceLibrary'+i,component:()=>import('../views/tutoring/TutoringLibraryView.vue'),meta:{requiresAuth:true,organizationSlug:i===0}})),
+  ...['/:organizationSlug/tutoring/student-board','/tutoring/student-board'].map((path,i)=>({path,name:'TutoringStudentBoard'+i,component:()=>import('../views/tutoring/StudentBoardDeviceView.vue'),meta:{requiresAuth:false,tutoringGuest:true,sessionHub:true}})),
   ...['/:organizationSlug/tutoring/invite','/tutoring/invite','/:organizationSlug/tutoring/invite/:token','/tutoring/invite/:token','/:organizationSlug/tutoring/guest/:guestSessionId','/tutoring/guest/:guestSessionId'].map((path,i)=>({path,name:'TutoringGuest'+i,component:()=>import('../views/tutoring/TutoringGuestView.vue'),meta:{requiresAuth:false,tutoringGuest:true,sessionHub:true}})),
   {
     path: '/tutoring-session/appointment/:appointmentId',

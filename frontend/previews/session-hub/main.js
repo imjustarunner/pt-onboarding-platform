@@ -5,7 +5,7 @@ import Hub from '../../src/components/tutoring/TutoringSessionHub.vue';
 const role=new URLSearchParams(location.search).get('view')==='learner'?'learner':'tutor';
 const host=role==='tutor';
 const phase=new URLSearchParams(location.search).get('phase');
-const state={host,sessionHubV2:true,sessionId:9000600,appointmentId:9000481,studentName:'Example Learner · synthetic',title:'Mathematics / Individual tutoring',available:true,status:'in_progress',startedAt:new Date(Date.now()-240000).toISOString(),startAt:new Date().toISOString(),endAt:new Date(Date.now()+3600000).toISOString(),visits:[],visit:{status:phase==='waiting'?'waiting':'admitted'}};
+const state={host,teachingTools:true,agencyId:453,sessionHubV2:true,sessionId:9000600,appointmentId:9000481,studentName:'Example Learner · synthetic',title:'Mathematics / Individual tutoring',available:true,status:'in_progress',startedAt:new Date(Date.now()-240000).toISOString(),startAt:new Date().toISOString(),endAt:new Date(Date.now()+3600000).toISOString(),visits:[],visit:{status:phase==='waiting'?'waiting':'admitted'}};
 const request=async(suffix,method='get',body,options={})=>{const response=await fetch('/__qa/'+role+suffix,{method:method.toUpperCase(),...(body?{body:body instanceof FormData?body:JSON.stringify(body),headers:body instanceof FormData?{}:{'Content-Type':'application/json'}}:{})});if(!response.ok)throw {response:{status:response.status,data:await response.json()}};return options.responseType==='blob'?response.blob():response.json();};
 const goals=[{id:91,title:'Compare fractions using equal-size wholes'},{id:92,title:'Add fractions and explain the common unit'}];
 const app=createApp({setup(){const message=ref('');return ()=>h('div',[

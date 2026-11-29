@@ -22,6 +22,7 @@
           </select></label
         >
         <button type="button" class="accent" @click="composing = !composing">Insert question</button>
+        <button v-if="teachingTools" type="button" :aria-expanded="picking" @click="picking=!picking">Teaching tools</button>
         <button type="button" @click="format='example';composing=true">Add text box</button>
         <button
           type="button"
@@ -35,6 +36,12 @@
         page.locked ? 'LOCKED · Tutor only' : 'OPEN · You can write now'
       }}</span>
     </div>
+    <section v-if="host && teachingTools && picking" class="composer">
+      <label v-if="goals.length">Learning goal<select v-model="goalId" @change="useGoal"><option :value="null">General practice</option><option v-for="g in goals" :key="g.id" :value="Number(g.id)">{{ g.title }}</option></select></label>
+      <label>Start in<select v-model="startMode"><option v-for="(label,key) in modes" :key="key" :value="key">{{label}}</option></select></label>
+      <div v-if="planned.length" class="wide"><strong>From the learning plan</strong><button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" @click="usePlanned(a)">{{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}</button></div>
+      <ToolPicker class="wide" :grade="grade" :skill="skill" :disabled="busy" :preference-key="agencyId && actor ? agencyId+'.'+actor : ''" action-label="Share" placeable @grade="grade=$event" @place="addTool" @choose="addTool"/>
+    </section>
     <form v-if="host && composing" class="composer" @submit.prevent="present">
       <label v-if="goals.length"
         >Learning goal<select v-model="goalId" @change="useGoal">
@@ -113,7 +120,7 @@
       >
       <button :disabled="!undoItem" @click="visibility(undoItem, false)">Undo</button
       ><button :disabled="!redoItem" @click="visibility(redoItem, true)">Redo</button>
-      <button :disabled="!ownInk.some(i=>i.visible)||busy" @click="clearOwnInk">Clear my ink</button><button v-if="host" @click="confirmClear = true">Clear page</button><button v-if="host&&lastClear&&!restored" :disabled="busy" @click="post('board_restore',{targetId:lastClear.id})">Restore last cleared page</button>
+      <button v-if="host" :disabled="!ownInk.some(i=>i.visible)||busy" @click="clearOwnInk">Clear my ink</button><button v-if="host" @click="confirmClear = true">Clear page</button><button v-if="host&&lastClear&&!restored" :disabled="busy" @click="post('board_restore',{targetId:lastClear.id})">Restore last cleared page</button>
     </div>
     <div v-if="host && confirmClear" class="board-bar" role="group" aria-label="Confirm clear">
       Clear all ink and questions on this page?<button @click="clear">Clear everything</button
@@ -130,7 +137,7 @@
           host ? 'Add a question or draw a worked example.' : 'Your tutor will share the lesson here.'
         }}
       </p>
-      <article v-for="item in prompts" :key="item.id" class="question" :style="cardStyle(item)">
+      <article v-for="item in prompts" :key="item.id" class="question" :class="{axisCard:item.payload.teachingTool?.toolId===ids.line}" :style="cardStyle(item)">
         <div class="question-top"><button v-if="host" type="button" class="remove-item" aria-label="Remove this item" @click="visibility(item,false)">×</button>
           <span>{{
             item.payload.skill || (item.payload.format === 'example' ? 'Worked example' : 'Practice')
@@ -153,6 +160,7 @@
           :alt="item.payload.excerpt.label"
         />
         <strong>{{ item.payload.prompt }}</strong>
+        <TeachingToolActivity v-if="item.payload.teachingTool && teachingTools" :s="item.payload.teachingTool" :host="host" :busy="busy" :editable="editable" :send="command=>post('board_tool_action',{targetId:item.id,...command})"/>
         <div
           v-if="item.payload.model"
           class="math-model"
@@ -271,6 +279,9 @@
 </template>
 <script setup>
 import { computed, ref, reactive, watch, defineAsyncComponent } from 'vue';
+import { ids, modes, tools as registry } from '../../config/teachingTools/catalog.js';
+const ToolPicker = defineAsyncComponent(() => import('../tutoring/tools/ToolPicker.vue'));
+const TeachingToolActivity = defineAsyncComponent(() => import('../tutoring/tools/TeachingToolActivity.vue'));
 import { teachingPage } from './teachingBoard';
 const WorksheetExcerpt = defineAsyncComponent(() => import('./WorksheetExcerpt.vue'));
 const props = defineProps({
@@ -284,6 +295,8 @@ const props = defineProps({
   learningContext: Object,
   materials: Array,
   readMaterial: Function,
+  teachingTools:Boolean,
+  agencyId:Number,
   overlay:Boolean,
   busy: Boolean
 });
@@ -308,6 +321,21 @@ const composing = ref(false),
   generating = ref(false),
   composerError = ref(''),
   responses = reactive({});
+const picking = ref(false), startMode = ref('demonstrate');
+const toolTitle = id => registry.find(item=>item.id===id)?.title;
+const planned = computed(()=>goals.value.flatMap(g=>(g.metadata_json?.teachingActivities||[]).map(a=>({...a,goalId:Number(g.id),goalTitle:g.title}))));
+async function addTool(id,point){
+  const title=toolTitle(id);
+  if(!props.host||!props.teachingTools||!title)return;
+  const rect=surface.value?.getBoundingClientRect();
+  const width=rect?.width>700?65:93;
+  const offset=3+(prompts.value.length%4)*5;
+  const x=Math.round(Math.max(0,Math.min(100-width,point&&rect?(point.x-rect.left)/rect.width*100:offset)));
+  const y=Math.round(Math.max(0,Math.min(70,point&&rect?(point.y-rect.top)/rect.height*100:offset)));
+  const ok=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,x,y,width,teachingTool:{toolId:id,mode:startMode.value}});
+  if(ok!==false){tool.value='Select';picking.value=false;}
+}
+function usePlanned(a){goalId.value=a.goalId;useGoal();startMode.value=a.mode;grade.value=String(a.instructionalGrade??track.value?.subject?.school_grade??'');addTool(a.toolId);}
 const tools = ['Select', 'Pen', 'Highlight', 'Eraser'];
 const palette=['#16314d','#2563eb','#148474','#dc2626','#7c3aed','#d97706'];
 const lastClear=computed(()=>props.events.filter(e=>e.type==='board_clear'&&e.payload.shareId===props.boardId).at(-1));
@@ -345,7 +373,8 @@ watch(
   () => track.value?.subject?.id,
   () => {
     const t = track.value;
-    grade.value = t?.subject?.school_grade || '';
+    goalId.value=null;
+    grade.value = String(t?.subject?.school_grade ?? '');
     skill.value = t?.subject?.subject_label || '';
   },
   { immediate: true }
@@ -384,7 +413,7 @@ const openPage = (id) =>
 const newPage = () =>
   props.save('share', { mode: 'whiteboard', title: props.overlay?'Screen annotations':'Shared whiteboard',...(props.overlay?{screenOverlay:true}:{}) }, crypto.randomUUID());
 const visibility = (item, visible) => item && post('board_visibility', { targetId: item.id, visible });
-async function clearOwnInk(){for(const item of ownInk.value.filter(i=>i.visible)){if(await visibility(item,false)===false){notify.value='Some ink was not cleared. Retry the saved change before leaving.';return;}}notify.value='Your ink was cleared. Questions and other people’s work are kept. Use Redo to restore your marks.';}
+async function clearOwnInk(){if(!props.host)return;for(const item of ownInk.value.filter(i=>i.visible)){if(await visibility(item,false)===false){notify.value='Some ink was not cleared. Retry the saved change before leaving.';return;}}notify.value='Your ink was cleared. Questions and other people’s work are kept. Use Redo to restore your marks.';}
 async function clear() {
   if (await post('board_clear', {})) confirmClear.value = false;
 }
@@ -635,7 +664,7 @@ button.accent {
   border-radius: 10px;
   overflow: auto;
 }
-.sheet svg {
+.sheet > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -644,7 +673,7 @@ button.accent {
   pointer-events: none;
   z-index: 2;
 }
-.sheet.inking svg {
+.sheet.inking > svg {
   pointer-events: auto;
 }
 .sheet polyline {
@@ -672,6 +701,7 @@ button.accent {
   overflow: auto;
   box-shadow: 0 4px 12px #16314d12;
 }
+.question.axisCard {background:transparent;box-shadow:none}
 .question-top {
   display: flex;
   justify-content: space-between;

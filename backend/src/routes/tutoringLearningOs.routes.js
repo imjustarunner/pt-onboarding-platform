@@ -28,6 +28,7 @@ router.get('/subjects/:subjectId/evaluations', ctrl.listEvaluations);
 router.post('/evaluations/quick', ctrl.runQuickEval);
 
 router.post('/plans', ctrl.createOrUpdatePlan);
+router.put('/plans/:planId/goals/:goalId/tools', ctrl.saveGoalTools);
 router.get('/plans/:planId', ctrl.getPlan);
 router.get('/subjects/:subjectId/plans', ctrl.listPlansForSubject);
 router.post('/plans/:planId/approve', ctrl.approvePlan);

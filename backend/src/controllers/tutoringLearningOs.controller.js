@@ -1,5 +1,7 @@
 import { listPublishedTutoringSummaries } from '../services/tutoringNotePublication.service.js';
 import {guardianTutoringOfficeStatus,startGuardianOfficeVisit,guardianTutoringOfficeEntry} from '../services/guardianTutoringOffice.service.js';
+import {nluTutoringVideoChoice} from '../services/nluTutoringVideoChoice.service.js';
+import {plannedActivities} from '../../../frontend/src/config/teachingTools/planning.js';
 import pool from '../config/database.js';
 import {assertLearningSessionAccess} from '../utils/learningClassAccess.js';
 import { requireResponsiblePayer } from '../services/familyBillingPolicy.service.js';
@@ -126,14 +128,12 @@ export async function createOrUpdatePlan(req, res, next) {
     if (!subject) return res.status(404).json({ error: { message: 'Subject not found' } });
     await assertLearningClientAccess(req, subject.client_id, subject.agency_id, subject);
 
-    const existingGoals = new Map();
     for (const goal of Array.isArray(req.body.goals) ? req.body.goals : []) {
       if (!goal.id) continue;
       const existingGoal = await los.StudentLearningPlan.findGoalById(goal.id);
       if (!req.body.id || !existingGoal || Number(existingGoal.learning_plan_id) !== Number(req.body.id) || Number(existingGoal.student_subject_id) !== Number(subject.id)) {
         return res.status(404).json({ error: { message: 'Goal not found in this plan.' } });
       }
-      existingGoals.set(Number(goal.id), existingGoal);
     }
 
     let plan;
@@ -169,11 +169,10 @@ export async function createOrUpdatePlan(req, res, next) {
       for (let i = 0; i < req.body.goals.length; i += 1) {
         const g = req.body.goals[i];
         if (g.id) {
-          const existingGoal = existingGoals.get(Number(g.id));
           const goalInput = { ...g };
           if (g.guardianRatingQuestion !== undefined) {
             const question = String(g.guardianRatingQuestion || '').trim().slice(0, 500);
-            goalInput.metadata = { ...(existingGoal.metadata_json || {}), guardianRatingQuestion: question,
+            goalInput.metadata = { guardianRatingQuestion: question,
               guardianRatingQuestionVerifiedAt: question && g.guardianRatingQuestionVerified === true ? new Date().toISOString() : null,
               guardianRatingQuestionVerifiedBy: question && g.guardianRatingQuestionVerified === true ? actorId(req) : null };
           } else delete goalInput.metadata;
@@ -198,6 +197,24 @@ export async function createOrUpdatePlan(req, res, next) {
   }
 }
 
+export async function saveGoalTools(req,res,next) {
+  try {
+    requireStaffPlanActor(req.user,{learning:true});
+    const plan=await los.StudentLearningPlan.findById(req.params.planId);
+    const subject=plan && await los.StudentSubject.findById(plan.student_subject_id);
+    if(!subject || Number(subject.agency_id)!==Number(plan.agency_id) || Number(subject.client_id)!==Number(plan.client_id))return res.status(404).json({error:{message:'Learning plan unavailable.'}});
+    await assertLearningClientAccess(req,subject.client_id,subject.agency_id,subject);
+    if(!await nluTutoringVideoChoice({agencyId:subject.agency_id}))return res.status(403).json({error:{message:'Teaching tools are available in the NLU Session Hub.'}});
+    const version=req.body?.revision;
+    if(!Number.isSafeInteger(version)||version<0)return res.status(400).json({error:{message:'A plan revision is required.'}});
+    let activities;
+    try{activities=plannedActivities(req.body.activities);}catch(e){return res.status(400).json({error:{message:e.message}});}
+    const saved=await los.StudentLearningPlan.saveGoalTools({goalId:req.params.goalId,planId:plan.id,subjectId:subject.id,activities,version,actor:actorId(req)});
+    if(!saved)return res.status(409).json({error:{message:'This goal changed or its plan is closed. Reopen the plan before editing.'}});
+    res.json({activities,revision:version+1});
+  }catch(e){next(e);}
+}
+
 async function requireLearningRecord(req, row) {
   let subject = null;
   if (req.user.role === 'tutor' && row.student_subject_id) {
@@ -216,7 +233,7 @@ export async function getPlan(req, res, next) {
     if (!bundle) return res.status(404).json({ error: { message: 'Not found' } });
     await requireLearningRecord(req, bundle.plan);
     const { learningPlanStaffFeedback } = await import('../services/guardianLearningPlan.service.js');
-    res.json({ ...bundle, guardianFeedback: await learningPlanStaffFeedback(bundle.plan) });
+    res.json({ ...bundle, teachingTools: await nluTutoringVideoChoice({agencyId:bundle.plan.agency_id}), guardianFeedback: await learningPlanStaffFeedback(bundle.plan) });
   } catch (e) {
     next(e);
   }

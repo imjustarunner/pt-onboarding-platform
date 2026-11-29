@@ -23,6 +23,9 @@ export function teachingPage(events, boardId) {
       target.changedBy = event.actor;
       target.changedAt = event.id;
     }
+    if (event.type === 'board_tool_action' && target) {
+      target.payload = { ...target.payload, teachingTool: p.state };
+    }
     if (event.type === 'board_answer') answers.set(p.targetId, event);
     if (event.type === 'board_review') reviews.set(p.targetId, p.rating);
   }
