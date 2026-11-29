@@ -217,3 +217,49 @@ it('keeps edits after failed persistence and auto-saves the next edit to the enc
     expect(wrapper.text()).toContain('Draft saved.');
   } finally { wrapper.unmount(); vi.useRealTimers(); }
 });
+
+it('keeps imported ratings, requests revised wording for unscaled objectives, and saves clinician-entered scores', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { policy: { importReviewVideoUrl: 'https://training.example.test/bring-up-to-date' } } });
+  vi.mocked(api.put).mockResolvedValue({ data: { revision: 1 } });
+  vi.mocked(api.post).mockImplementation(async url => ({ data: url.endsWith('normalize-objective')
+    ? { suggestion: { objectiveText: 'Build a study routine on a 1–10 scale where 1 = never prepared and 10 = consistently prepared.' } }
+    : { plan: { id: 55 }, providerApproval: { providerApproved: true } } }));
+  const wrapper = mount(PlanEditor, { props: {
+    open: true, fullPage: true, guidedImportReview: true, agencyId: 7, clientId: 22, planId: 55, mode: 'draft',
+    initialPlan: {
+      id: 55, status: 'draft', source_tool_id: 'client_records_import:example', chartDraft: { revision: 0 },
+      presenting_problem: 'Difficulty following routines', prescribed_frequency: 'Weekly', discharge_plan: 'Uses the routine independently.',
+      planDiagnoses: [{ icd10Code: 'F41.1', justification: 'Concerns documented in the intake.', isPrimary: true }],
+      goals: [{ goalText: 'Use a daily routine', durationMonths: 3, objectives: [
+        { objectiveText: 'Reduce worry from 8 to 4 on a 1–10 scale.', scaleCurrent: 8, scaleTarget: 4, projectedCompletion: '2099-01-01' },
+        { objectiveText: 'Build a study routine.', projectedCompletion: '2099-01-01' }
+      ] }]
+    }
+  } });
+  await flushPromises();
+  const click = label => wrapper.findAll('button').find(button => button.text() === label).trigger('click');
+  expect(wrapper.get('a[href="https://training.example.test/bring-up-to-date"]').text()).toContain('walkthrough');
+  expect(wrapper.text()).toContain('Step 1 of 2');
+  await click('Accept goal 1');
+  await click('Accept objective 1.1');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans/normalize-objective', expect.objectContaining({ anchorsOnly: true }), expect.any(Object));
+  await click('Use suggested wording');
+  const numberFields = wrapper.findAll('.na-import-obj input[type="number"]').filter(field => field.isVisible());
+  expect(numberFields.map(field => field.element.value)).toEqual(['', '']);
+  await numberFields[0].setValue('3');
+  await numberFields[1].setValue('7');
+  await click('Accept objective 1.2');
+  expect(wrapper.text()).toContain('Step 2 of 2');
+  await click('Sign plan and return to note');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans', expect.objectContaining({
+    signPlan: true, chartDraftPlanId: 55, goals: [expect.objectContaining({ objectives: [
+      expect.objectContaining({ scaleCurrent: 8, scaleTarget: 4, reviewStatus: 'accepted' }),
+      expect.objectContaining({ scaleCurrent: 3, scaleTarget: 7, reviewStatus: 'accepted',
+        objectiveText: expect.stringContaining('1 = never prepared and 10 = consistently prepared') })
+    ] })]
+  }));
+  expect(wrapper.emitted('saved')?.[0]?.[1]?.approval?.providerApproved).toBe(true);
+  wrapper.unmount();
+});

@@ -35,7 +35,7 @@ import { resolveClaimMdConnection, claimMdConnectionMeta, requireClaimMdTransmis
 import { prepareClaimReview } from './claimMdWorkflow.controller.js';
 import { assertOriginalTransmissionAllowed } from '../services/claimServiceChanges.service.js';
 import { recordClaimEvent, syncClaimMdResponses, asList } from '../services/claimMdWorkflow.service.js';
-import { loadRenewalPolicy, renewalStatus } from '../services/treatmentPlanRenewal.service.js';
+import { loadRenewalPolicy, renewalStatus, treatmentPlanImportVideoUrl } from '../services/treatmentPlanRenewal.service.js';
 import { assertEncounterTreatmentPlanEligibility } from '../services/treatmentPlanEncounterEligibility.service.js';
 import { reviseTreatmentPlanForReview } from '../services/treatmentPlanRevisionReview.service.js';
 import { queueSignedObjectiveAchievements } from '../services/treatmentPlanAchievement.service.js';
@@ -542,7 +542,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
       const ClientIntakeNoteDraft = (await import('../models/ClientIntakeNoteDraft.model.js')).default;
       const hasFinalIntake = sourceIntakeNoteId || await ClinicalNote.hasSignedIntakeForClient({ clientId, agencyId })
         || await ClientIntakeNoteDraft.hasFinalizedForClient({ clientId, agencyId })
-        || (await ClientIntakeNoteDraft.listForClient({ clientId, agencyId })).some(row => row.status !== 'failed' && intakeDraftChartSummary(row).records_import);
+        || (await ClientIntakeNoteDraft.listForClient({ clientId, agencyId })).some(row => intakeDraftChartSummary(row).available_for_care);
       if (!hasFinalIntake) {
         return res.status(409).json({
           error: {
@@ -853,7 +853,7 @@ export const normalizeTreatmentPlanObjective = async (req, res, next) => {
     const { suggestObjectiveScaleRewrite } = await import(
       '../services/treatmentPlanObjectiveNormalize.service.js'
     );
-    const suggestion = await suggestObjectiveScaleRewrite(objectiveText, { clinicianInstructions });
+    const suggestion = await suggestObjectiveScaleRewrite(objectiveText, { clinicianInstructions, anchorsOnly: req.body.anchorsOnly === true });
     if (!suggestion) {
       return res.status(502).json({ error: { message: 'Could not generate a 1–10 scale suggestion' } });
     }
@@ -4080,7 +4080,13 @@ export const saveTreatmentPlanRenewalPolicy = async (req, res, next) => {
     if (typeof p.flagEnabled !== 'boolean' || typeof p.forceUpdate !== 'boolean' || !Number.isInteger(p.flagAfterDays) || !Number.isInteger(p.renewAfterDays) || p.flagAfterDays < 1 || p.renewAfterDays < p.flagAfterDays || p.renewAfterDays > 3650 || (p.renewByDate && (!/^\d{4}-\d{2}-\d{2}$/.test(p.renewByDate) || !Number.isFinite(Date.parse(p.renewByDate))))) {
       return res.status(400).json({ error: { message: 'Use valid renewal settings: flag days must be between 1 and the renewal interval (up to 3650 days).' } });
     }
-    const policy = { flagEnabled: p.flagEnabled, forceUpdate: p.forceUpdate, flagAfterDays: p.flagAfterDays, renewAfterDays: p.renewAfterDays, renewByDate: p.renewByDate || null };
+    const videoUrl = treatmentPlanImportVideoUrl(p.importReviewVideoUrl);
+    if (p.importReviewVideoUrl != null && p.importReviewVideoUrl !== '' && !videoUrl) {
+      return res.status(400).json({ error: { message: 'Use an HTTPS link for the Bring Up to Date video.' } });
+    }
+    const importReviewVideoUrl = p.importReviewVideoUrl === undefined
+      ? (await loadRenewalPolicy(agencyId)).importReviewVideoUrl : videoUrl;
+    const policy = { importReviewVideoUrl, flagEnabled: p.flagEnabled, forceUpdate: p.forceUpdate, flagAfterDays: p.flagAfterDays, renewAfterDays: p.renewAfterDays, renewByDate: p.renewByDate || null };
     await pool.execute("UPDATE agencies SET treatment_plan_max_age_days = ?, feature_flags = JSON_SET(COALESCE(feature_flags, JSON_OBJECT()), '$.treatmentPlanRenewal', CAST(? AS JSON)) WHERE id = ?", [policy.renewAfterDays, JSON.stringify(policy), agencyId]);
     res.json({ policy });
   } catch (e) { next(e); }

@@ -44,7 +44,7 @@
         </label>
         <p v-if="status[section.key] === 'imported'" class="ehr-imported" role="status">✓ {{section.key==='insurance'&&coverageMode==='self_pay'?'Self-pay and client rate saved.':section.key==='insurance'&&coverageMode==='no_policy'?'No policy to import.':section.label+' imported and saved.'}} <button type="button" class="ehr-link" :disabled="busy" @click="unlocked[section.key]=true">Edit imported section</button></p>
         <button v-if="section.key === 'intake' && status.intake === 'imported' && !historicalImport && reviewIntakeLink"
-          type="button" class="ehr-link" @click="$emit('review-intake')">Review intake and confirm diagnosis</button>
+          type="button" class="ehr-link" @click="$emit('review-intake')">View imported intake</button>
         <button v-if="section.key === 'plan' && status.plan === 'imported' && !historicalImport && reviewPlanLink"
           type="button" class="ehr-link" :disabled="busy" @click="reviewPlan">Review treatment plan in chart</button>
         <p v-if="section.hint && (section.key!=='insurance'||coverageMode==='insurance')" class="ehr-muted">{{ section.hint }}</p>
@@ -723,7 +723,7 @@ async function importIntake() {
 
   reviewPending.intake = false;
   status.intake = 'imported';
-  log(true, `Intake ${intakeServiceCode.value} saved to the medical record as an unlinked, nonbillable imported note.`);
+  log(true, `Intake ${intakeServiceCode.value} saved to the medical record as an intake on file for the provider.`);
   return true;
 }
 

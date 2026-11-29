@@ -4,7 +4,7 @@
       <header class="na-modal-head">
         <div>
           <component :is="fullPage ? 'h1' : 'h3'" :id="planHeadingId">
-            {{ intakeDate ? 'Initial treatment plan' : (props.mode === 'generated' ? 'Review generated treatment plan' : (isUpdaterMode ? 'Update treatment plan' : (isDraftEditor ? 'Edit treatment plan draft' : 'Review imported treatment plan'))) }}
+            {{ guidedImportReview ? 'Bring Up to Date: Treatment plan' : intakeDate ? 'Initial treatment plan' : (props.mode === 'generated' ? 'Review generated treatment plan' : (isUpdaterMode ? 'Update treatment plan' : (isDraftEditor ? 'Edit treatment plan draft' : 'Review imported treatment plan'))) }}
           </component>
           <p v-if="clientLabel || intakeDate" class="na-plan-client">
             <strong v-if="clientLabel">{{ clientLabel }}</strong>
@@ -14,17 +14,25 @@
         <div class="na-plan-navigation">
           <a v-if="signedIntakeHref" :href="signedIntakeHref" target="_blank" rel="noopener" class="na-btn-outline">View signed intake (new tab)</a>
           <button v-if="returnToChart" type="button" class="na-btn-outline" :disabled="saving" @click="exitEditor('return-to-chart')">Back to client chart</button>
-          <button type="button" class="na-link-btn" :disabled="saving" @click="exitEditor('close')">{{ inPage ? (intakeDate ? 'Back to My Work' : 'Back') : 'Close' }}</button>
+          <button type="button" class="na-link-btn" :disabled="saving" @click="exitEditor('close')">{{ guidedImportReview ? 'Leave review' : inPage ? (intakeDate ? 'Back to My Work' : 'Back') : 'Close' }}</button>
         </div>
       </header>
 
-      <nav v-if="inPage && model" class="na-plan-sections-nav" aria-label="Treatment plan sections">
+      <aside v-if="guidedImportReview" class="na-guided-review" aria-label="Bring Up to Date treatment plan steps">
+        <div>
+          <strong>{{ !model || guidedItem ? 'Step 1 of 2 · Review each goal and objective' : 'Step 2 of 2 · Check plan details and sign' }}</strong>
+          <p v-if="guidedItem" aria-live="polite">{{ guidedItems.length - guidedRemaining }} of {{ guidedItems.length }} reviewed. Confirm the imported wording or update it for current care.</p>
+          <p v-else-if="model">Check the dates, diagnoses, frequency, and discharge criteria. Signing returns you to the session note.</p>
+        </div>
+        <a v-if="renewalPolicy?.importReviewVideoUrl" :href="renewalPolicy.importReviewVideoUrl" target="_blank" rel="noopener noreferrer" class="na-btn-outline" @click="playReviewVideo">Watch the treatment plan walkthrough</a>
+      </aside>
+      <nav v-if="inPage && model && !guidedItem" class="na-plan-sections-nav" aria-label="Treatment plan sections">
         <button v-for="section in planSections" :key="section.key" type="button" @click="jumpToSection(section.key)">
           {{ section.label }}
           <span v-if="issuesBySection[section.key]?.length" class="na-plan-section-count" :aria-label="`${issuesBySection[section.key].length} fields to complete`">{{ issuesBySection[section.key].length }}</span>
         </button>
       </nav>
-      <details v-if="!manualOnly && (isUpdaterMode || !isDraftEditor)" class="na-plan-assist" :open="!model">
+      <details v-if="!guidedImportReview && !manualOnly && (isUpdaterMode || !isDraftEditor)" class="na-plan-assist" :open="!model">
         <summary>{{ isUpdaterMode ? 'Suggest revisions with Narriva' : 'Import an existing plan' }}</summary>
         <template v-if="isUpdaterMode">
           <label class="na-label">Changes to consider
@@ -65,7 +73,7 @@
         {{ saving && !finalizing ? 'Saving draft…' : unsavedChanges ? 'Unsaved changes' : draftNotice === 'Draft saved.' ? 'Draft saved.' : '' }}
       </p>
       <template v-if="model">
-        <div v-if="planAuthoring && !manualOnly" class="narriva-plan-actions">
+        <div v-if="planAuthoring && !manualOnly && !guidedItem" class="narriva-plan-actions">
           <button type="button" v-if="!model.goals.some(goal => goal.goalText.trim())" class="na-btn-primary narriva-plan-button" :disabled="suggestingPlan || !!rewriteKey || saving" @click="runNarrivaPlan()">
             <img :src="NARRIVA_BRAND.icon" alt="" />
             {{ suggestingPlan ? 'Preparing suggestions…' : 'Draft goals with Narriva' }}
@@ -75,7 +83,7 @@
           <p class="hint">Keep at least two objectives on a 1–10 scale. Use your assessment to set each baseline.</p>
           <p v-if="draftNotice && draftNotice !== 'Draft saved.'" role="status">{{ draftNotice }}</p>
         </div>
-        <section class="na-plan-section" :id="sectionId('overview')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('overview')" tabindex="-1">
           <h2>Plan overview</h2>
           <p class="hint hint-block">Sign the plan before sharing it for client acknowledgment. A supervisor signs when clinical supervision is required.</p>
           <label class="na-label">
@@ -103,7 +111,7 @@
           </label>
         </section>
 
-        <section class="na-plan-section" :id="sectionId('diagnoses')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('diagnoses')" tabindex="-1">
           <h2>Diagnoses</h2>
           <ClinicalDiagnosisSearch
             v-model="diagnosisQuery"
@@ -145,7 +153,7 @@
         </section>
 
         <section class="na-plan-section" :id="sectionId('goals')" tabindex="-1">
-          <div class="na-import-block-head">
+          <div v-if="!guidedItem" class="na-import-block-head">
             <div>
               <h2>Goals, objectives and interventions</h2>
               <p class="hint hint-block">Set a target date for each objective. Link interventions under the objective they support.</p>
@@ -182,10 +190,10 @@
             <p class="hint">Based on {{ suggestion.evidence?.length || 0 }} recent signed sessions. Review clinical fit and supply the baseline, target, and timeframe.</p>
             <button type="button" class="na-btn-outline" @click="addSuggestedFocus(suggestion, index)">Add for review</button>
           </div>
-          <div v-for="(g, gi) in model.goals" :key="g.editorKey" class="na-import-card na-import-card--goal">
+          <div v-for="(g, gi) in model.goals" v-show="!guidedItem || guidedItem.goal === g" :key="g.editorKey" class="na-import-card na-import-card--goal">
             <div class="na-plan-goal-heading">
               <h3>Goal {{ gi + 1 }}</h3>
-              <div class="na-plan-navigation">
+              <div v-if="!guidedItem" class="na-plan-navigation">
                 <button v-if="planAuthoring && !manualOnly" type="button" class="na-plan-art" :aria-label="`Update goal ${gi + 1} with Narriva`" :disabled="suggestingPlan || saving" @click="startPlanAction('update_goal', g)"><img :src="updateArt" alt="" /></button>
                 <button type="button" class="na-link-btn na-btn-danger" @click="model.goals.splice(gi, 1)">Remove goal</button>
               </div>
@@ -197,12 +205,14 @@
             </label>
 
 
-            <div v-if="g.reviewStatus === 'pending'" class="na-plan-suggestion">
+            <button v-if="guidedItem?.item === g" :id="sectionId(`goal-${g.editorKey}-accept`)" type="button"
+              class="na-btn-primary" :disabled="!g.goalText.trim()" @click="acceptGuidedItem(g)">Accept goal {{ gi + 1 }}</button>
+            <div v-else-if="!guidedImportReview && g.reviewStatus === 'pending'" class="na-plan-suggestion">
               <strong>Review Narriva’s goal</strong>
               <button :id="sectionId(`goal-${g.editorKey}-accept`)" type="button" class="na-btn-outline" @click="g.reviewStatus = 'accepted'">Accept goal</button>
               <button type="button" class="na-link-btn na-btn-danger" @click="model.goals.splice(gi, 1)">Decline and remove</button>
             </div>
-            <div class="na-import-row na-import-row--goal-meta">
+            <div v-if="!guidedItem" class="na-import-row na-import-row--goal-meta">
               <label class="na-label na-label--inline">
                 Duration
                 <select v-model.number="g.durationMonths" :id="sectionId(`goal-${g.editorKey}-duration`)" :class="['na-input na-input--duration',{'na-duration-required':goalsMissingDuration.includes(gi+1)}]" :aria-invalid="goalsMissingDuration.includes(gi+1)" :aria-label="`Duration for goal ${gi+1}`" @change="onGoalDurationChange(g)">
@@ -220,10 +230,10 @@
             </div>
 
             <p v-if="!g.objectives.length" class="na-field-error">Add at least one objective to this goal.</p>
-            <div v-for="(o, oi) in g.objectives" :key="o.editorKey" class="na-import-obj">
+            <div v-for="(o, oi) in g.objectives" v-show="!guidedItem || guidedItem.item === o" :key="o.editorKey" class="na-import-obj">
               <div class="na-plan-goal-heading">
                 <h4>Objective {{ gi + 1 }}.{{ oi + 1 }}</h4>
-                <button v-if="planAuthoring && !manualOnly" type="button" class="na-plan-art" :aria-label="`Update objective ${gi + 1}.${oi + 1} with Narriva`" :disabled="suggestingPlan || saving" @click="startPlanAction('update_objective', g, o)"><img :src="updateArt" alt="" /></button>
+                <button v-if="planAuthoring && !manualOnly && !guidedItem" type="button" class="na-plan-art" :aria-label="`Update objective ${gi + 1}.${oi + 1} with Narriva`" :disabled="suggestingPlan || saving" @click="startPlanAction('update_objective', g, o)"><img :src="updateArt" alt="" /></button>
               </div>
               <label class="na-label">
                 Objective statement
@@ -237,12 +247,29 @@
                 />
               </label>
 
-              <div v-if="o.reviewStatus === 'pending'" class="na-plan-suggestion">
+              <div v-if="guidedImportReview" class="na-plan-suggestion">
+                <template v-if="o.pendingSuggestion">
+                  <strong>Suggested 1–10 wording</strong>
+                  <p>{{ o.pendingSuggestion.objectiveText }}</p>
+                  <button type="button" class="na-btn-outline" @click="useGuidedRewrite(o)">Use suggested wording</button>
+                </template>
+                <p v-else-if="o.lastRewriteNote" role="status">{{ o.lastRewriteNote }}</p>
+                <p v-else-if="o.skipScale">This objective uses an alternate measure. Confirm that it still fits.</p>
+                <p v-else-if="!objectiveNeedsRewrite(o)">The imported objective already has a 1–10 baseline and target. Check both values before accepting.</p>
+                <template v-else>
+                  <p>Enter a clinician-confirmed baseline and target. Describe what a 1 and a 10 mean in the objective.</p>
+                  <button type="button" class="na-btn-outline" :disabled="!!activeSuggestion" @click="suggestRewrite(gi, oi)">
+                    {{ rewriteKey === `${gi}-${oi}` ? 'Preparing wording…' : 'Suggest 1–10 wording' }}
+                  </button>
+                  <p v-if="error && guidedItem?.item === o" class="error" role="alert">{{ error }}</p>
+                </template>
+              </div>
+              <div v-else-if="o.reviewStatus === 'pending'" class="na-plan-suggestion">
                 <strong>Review Narriva’s objective</strong>
                 <button :id="sectionId(`objective-${o.editorKey}-accept`)" type="button" class="na-btn-outline" @click="o.reviewStatus = 'accepted'">Accept objective</button>
                 <button type="button" class="na-link-btn na-btn-danger" @click="g.objectives.splice(oi, 1)">Decline and remove</button>
               </div>
-              <div v-if="planAuthoring" class="na-objective-controls">
+              <div v-if="planAuthoring && !guidedItem" class="na-objective-controls">
                 <label class="na-label">Objective target date
                   <input v-model="o.projectedCompletion" :id="sectionId(`objective-${o.editorKey}-date`)" class="na-input" type="date" :min="model.effectiveDate" :aria-invalid="invalidObjectiveDate(o, g)" required @input="markEdited(o)" />
                   <span v-if="invalidObjectiveDate(o, g)" class="na-field-error">Enter a date on or after the plan’s effective date.</span>
@@ -269,7 +296,7 @@
                   </select>
                 </label>
               </div>
-              <div v-if="planAuthoring && !o.skipScale" class="na-objective-questions">
+              <div v-if="planAuthoring && !o.skipScale && !guidedItem" class="na-objective-questions">
                 <label class="na-label">Client rating question
                   <span class="hint hint-inline">This is what the client sees when rating this objective at check-in. Keep the question and the 1–10 anchors consistent so the client can compare progress over time.</span>
                   <textarea v-model="o.kioskPrompt" class="na-textarea" rows="2" maxlength="500" @input="markEdited(o)" />
@@ -287,7 +314,7 @@
                 <p v-if="o.suggestedInterventions.length">Suggested interventions: {{ o.suggestedInterventions.join(', ') }}</p>
                 <button v-if="o.suggestedObjective || o.suggestedInterventions.length" type="button" class="na-btn-outline" @click="applyRenewalChange(g, o)">Accept suggested changes</button>
               </div>
-              <NoteAidInterventionPicker
+              <NoteAidInterventionPicker v-if="!guidedItem"
                 v-model="o.interventions"
                 :agency-id="agencyId"
                 :options="interventionOptions"
@@ -300,12 +327,15 @@
               />
               <div class="na-import-obj-actions">
                 <span class="muted tiny na-scale-hint">{{ directionHint(o) }}</span>
-                <button type="button" class="na-link-btn" @click="g.objectives.splice(oi, 1)">Remove</button>
+                <button v-if="!guidedItem" type="button" class="na-link-btn" @click="g.objectives.splice(oi, 1)">Remove</button>
+                <button v-if="guidedItem?.item === o" :id="sectionId(`objective-${o.editorKey}-accept`)" type="button" class="na-btn-primary"
+                  :disabled="!o.objectiveText.trim() || !!activeSuggestion || (!o.skipScale && (invalidTarget(o) || !scoreEntered(o.scaleCurrent) || invalidDirection(o)))"
+                  @click="acceptGuidedItem(o)">Accept objective {{ gi + 1 }}.{{ oi + 1 }}</button>
               </div>
 
 
 
-              <div v-if="!planAuthoring && objectiveNeedsRewrite(o)" class="na-rewrite-banner">
+              <div v-if="!guidedImportReview && !planAuthoring && objectiveNeedsRewrite(o)" class="na-rewrite-banner">
                 <span>This objective is not on a clear 1–10 scale yet.</span>
                 <button
                   type="button"
@@ -350,14 +380,14 @@
 
               <p v-if="o.lastRewriteNote" class="na-rewrite-applied muted tiny">{{ o.lastRewriteNote }}</p>
             </div>
-            <div class="na-plan-navigation">
+            <div v-if="!guidedItem" class="na-plan-navigation">
               <button :id="sectionId(`goal-${g.editorKey}-add`)" type="button" class="na-btn-outline" @click="addObjective(gi)">Add objective</button>
               <button v-if="planAuthoring && !manualOnly" type="button" class="na-plan-art" :aria-label="`Add objective to goal ${gi + 1} with Narriva`" :disabled="suggestingPlan || saving" @click="startPlanAction('add_objective', g)"><img :src="addObjectiveArt" alt="" /></button>
             </div>
           </div>
         </section>
 
-        <section class="na-plan-section" :id="sectionId('care')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('care')" tabindex="-1">
           <h2>Frequency and discharge</h2>
           <NoteAidFrequencySelect v-model="model.prescribedFrequency" :agency-id="agencyId" :input-id="sectionId('frequency')" :invalid="planAuthoring && !model.prescribedFrequency.trim()" />
 
@@ -390,7 +420,8 @@
 
         </section>
 
-        <section class="na-plan-section" :id="sectionId('signature')" tabindex="-1">
+        <button v-if="guidedItem" type="button" class="na-btn-outline" :disabled="saving" @click="save({ finalize: false })">Save progress</button>
+        <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('signature')" tabindex="-1">
           <h2>Signature</h2>
         <div v-if="attemptedFinalize && finalizationIssues.length" class="error" role="alert" tabindex="-1">
           <strong>Complete these items before signing</strong>
@@ -405,7 +436,7 @@
         <div class="na-modal-actions">
           <button type="button" class="na-btn-outline" @click="exitEditor('close')">Cancel</button>
           <button
-            v-if="!embedded && isDraftEditor && Number(props.planId || 0)"
+            v-if="!guidedImportReview && !embedded && isDraftEditor && Number(props.planId || 0)"
             type="button"
             class="na-btn-outline na-btn-danger"
             :disabled="saving || discarding"
@@ -429,7 +460,7 @@
             :disabled="saving"
             @click="save({ finalize: true })"
           >
-            {{ finalizing ? (inPage ? 'Signing…' : 'Saving…') : (inPage ? 'Sign treatment plan' : 'Finalize treatment plan') }}
+            {{ finalizing ? (inPage ? 'Signing…' : 'Saving…') : (guidedImportReview ? 'Sign plan and return to note' : inPage ? 'Sign treatment plan' : 'Finalize treatment plan') }}
           </button>
         </div>
         </section>
@@ -444,6 +475,7 @@ import api from '../../services/api';
 import addGoalArt from '../../assets/narriva/plan-add-goal.png';
 import addObjectiveArt from '../../assets/narriva/plan-add-objective.png';
 import updateArt from '../../assets/narriva/plan-update.png';
+import { openTrainingVideo, youtubeVideoId } from '../../utils/trainingVideo.js';
 import { NARRIVA_BRAND } from '../../config/narrivaBrand.js';
 import { todayCalendarDate } from '../../utils/formatDate.js';
 import NoteAidInterventionPicker from './NoteAidInterventionPicker.vue';
@@ -467,6 +499,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   embedded: Boolean,
   fullPage: Boolean,
+  guidedImportReview: Boolean,
   clientLabel: String,
   intakeDate: String,
   returnToChart: Boolean,
@@ -506,6 +539,29 @@ const pasteText = ref('');
 const providerNarrative = ref('');
 const changeSummary = ref('');
 const model = ref(null);
+const guidedItems = computed(() => props.guidedImportReview ? (model.value?.goals || []).flatMap(goal => [
+  { goal, item: goal }, ...goal.objectives.map(item => ({ goal, item }))
+]) : []);
+const guidedRemaining = computed(() => guidedItems.value.filter(({ item }) => item.reviewStatus !== 'accepted').length);
+const guidedItem = computed(() => guidedItems.value.find(({ item }) => item.reviewStatus !== 'accepted'));
+
+async function acceptGuidedItem(item) {
+  item.reviewStatus = 'accepted';
+  await nextTick();
+  const next = guidedItem.value;
+  if (next) {
+    jumpToSection('goals', `${next.item === next.goal ? 'goal' : 'objective'}-${next.item.editorKey}-text`);
+  } else {
+    jumpToSection('overview');
+  }
+}
+
+function useGuidedRewrite(objective) {
+  objective.objectiveText = objective.pendingSuggestion.objectiveText;
+  objective.pendingSuggestion = null;
+  objective.scaleEdited = true;
+  objective.lastRewriteNote = 'Suggested wording applied. Check the meanings of 1 and 10, then set the baseline and target.';
+}
 const newFocusSuggestions = ref([]);
 function addSuggestedFocus(suggestion, index) {
   if (!model.value) return;
@@ -535,7 +591,7 @@ watch(goalStructure, () => { dischargeDismissed.value = false; }, { flush: 'sync
 
 const withoutReviewPreamble = value => String(value || '').replace(/^\s*(?:clinician[- ]reviewable priority|conditional on clinician review)\s*[:–—-]\s*/i, '').trim();
 function markEdited(item) {
-  if (item.reviewStatus) item.reviewStatus = 'edited';
+  if (item.reviewStatus && !props.guidedImportReview) item.reviewStatus = 'edited';
 }
 
 function startPlanAction(type, goal, objective) {
@@ -636,6 +692,14 @@ onBeforeUnmount(() => {
   cancelPlanSuggestion();
 });
 const renewalPolicy = ref(null), renewalPolicyError = ref('');
+function playReviewVideo(event) {
+  const url = renewalPolicy.value?.importReviewVideoUrl;
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !url) return;
+  if (!youtubeVideoId(url) && !/\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(url)) return;
+  event.preventDefault();
+  openTrainingVideo({ url, title: 'Bring Up to Date treatment plan walkthrough', trigger: event.currentTarget });
+}
+
 let renewalPolicyRequest = 0;
 watch(() => [props.open, props.agencyId], async ([open, agencyId]) => {
   const request = ++renewalPolicyRequest;
@@ -988,7 +1052,8 @@ async function suggestRewrite(gi, oi, { withParams = false } = {}) {
         agencyId: Number(props.agencyId),
         clientId: Number(props.clientId),
         objectiveText: o.objectiveText,
-        clinicianInstructions: instructions || undefined
+        clinicianInstructions: instructions || undefined,
+        ...(props.guidedImportReview ? { anchorsOnly: true } : {})
       });
     if (activeSuggestion.value !== request) return;
     if (snapshot !== JSON.stringify(draftPayload())) throw new Error('The plan changed while Narriva was working. Request suggestions for the updated plan.');
@@ -997,14 +1062,27 @@ async function suggestRewrite(gi, oi, { withParams = false } = {}) {
       error.value = 'Could not generate a suggestion for this objective.';
       return;
     }
-    applySuggestionToObjective(o, suggestion);
-    aiContentUsed.value = true;
+    if (props.guidedImportReview) {
+      o.pendingSuggestion = suggestion;
+    } else {
+      applySuggestionToObjective(o, suggestion);
+      aiContentUsed.value = true;
+    }
   } catch (e) {
     if (activeSuggestion.value === request) error.value = e.response?.data?.error?.message || e.message || 'AI suggestion failed';
   } finally {
     endPlanSuggestion(request);
   }
 }
+
+watch(() => guidedItem.value?.item, objective => {
+  const step = guidedItem.value;
+  if (!objective || objective === step.goal || objective.skipScale || !objective.objectiveText.trim()
+    || !objectiveNeedsRewrite(objective) || objective.pendingSuggestion || objective.lastRewriteNote) return;
+  const gi = model.value.goals.indexOf(step.goal);
+  const oi = step.goal.objectives.indexOf(objective);
+  void suggestRewrite(gi, oi);
+});
 
 function draftPayload(goals = model.value.goals) {
   return {
@@ -1336,7 +1414,10 @@ async function applyPlanAction() {
 
 
 async function loadPlan() {
-  if (props.initialPlan?.goals && (!String(props.initialPlan.source_tool_id || '').startsWith('client_records_import:') || props.initialPlan.recordsImportSource)) {
+  const initial = props.initialPlan;
+  if (initial?.goals && (props.guidedImportReview ? initial.chartDraft : (
+    !String(initial.source_tool_id || '').startsWith('client_records_import:') || initial.recordsImportSource
+  ))) {
     applyPlanRecord(props.initialPlan);
     return;
   }
@@ -1456,14 +1537,14 @@ const finalizationIssues = computed(() => {
     const row = model.value.goals[gi];
     const field = `goal-${row.editorKey}`;
     if (!goal.goalText.trim()) add('goals', `Enter the title for goal ${gi+1}.`, `${field}-text`);
-    if (goal.reviewStatus === 'pending') add('goals', `Accept, edit, or remove goal ${gi+1}.`, `${field}-accept`);
+    if (goal.reviewStatus === 'pending' || (props.guidedImportReview && goal.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove goal ${gi+1}.`, `${field}-accept`);
     if (goalsMissingDuration.value.includes(gi + 1)) add('goals', `Choose a duration for goal ${gi+1}.`, `${field}-duration`);
     if (!goal.objectives.length) add('goals', `Add an objective to goal ${gi+1}.`, `${field}-add`);
     for (const [oi, objective] of goal.objectives.entries()) {
       const label = `Objective ${gi+1}.${oi+1}`;
       const target = `objective-${row.objectives[oi].editorKey}`;
       if (!objective.objectiveText.trim()) add('goals', `${label} needs a statement.`, `${target}-text`);
-      if (objective.reviewStatus === 'pending') add('goals', `Accept, edit, or remove ${label.toLowerCase()}.`, `${target}-accept`);
+      if (objective.reviewStatus === 'pending' || (props.guidedImportReview && objective.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove ${label.toLowerCase()}.`, `${target}-accept`);
       if (planAuthoring.value && invalidObjectiveDate(objective, goal)) {
         add('goals', `${label} needs a target date on or after the effective date.`, `${target}-date`);
       }
@@ -1629,6 +1710,8 @@ async function discardDraft() {
 </script>
 
 <style scoped>
+.na-guided-review { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:16px; border:1px solid #b8d2e8; border-radius:10px; background:#edf6fa; color:#163953; margin:12px 0; }
+.na-guided-review p { margin:6px 0 0; }
 .na-plan-navigation {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .na-duration-required { border-color: #b42318; background: #fff6f5; }
 .na-required-text { color: #a1261c; font-size: .85rem; }

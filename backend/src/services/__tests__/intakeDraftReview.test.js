@@ -45,3 +45,12 @@ it('binds a single whole-note review to the source without requiring an appointm
  expect(validateIntakeDraftReview(imported,sections,evidence)).toHaveProperty('fingerprint',evidence.fingerprint);
  expect(()=>validateIntakeDraftReview(row,sections,{...evidence,fingerprint:request(row).fingerprint})).toThrow(/appointment/);
 });
+
+it.each(['client_records_import', 'client_creation_record_import'])('uses %s as an intake on file without changing its draft or billing status', source => {
+  const imported = { ...row, status: 'draft', session_context_enc: JSON.stringify({ source }) };
+  expect(intakeDraftChartSummary(imported)).toMatchObject({
+    status: 'draft', available_for_care: true, non_billable: true, clinical_session_id: null, finalized_at: null
+  });
+  expect(intakeDraftChartSummary({ ...imported, status: 'failed' }).available_for_care).toBe(false);
+  expect(intakeDraftChartSummary(row).available_for_care).toBe(false);
+});

@@ -10,6 +10,10 @@ export function intakeDraftContext(row) {
 
 export const isImportedIntake = context => ['client_records_import', 'client_creation_record_import'].includes(context?.source);
 
+export function isIntakeAvailableForCare(row, context = intakeDraftContext(row)) {
+  return row?.status === 'final' || (isImportedIntake(context) && ['draft', 'ready', 'diagnosis_pending'].includes(row?.status));
+}
+
 export function intakeDiagnoses(value) {
   let data = value;
   try { if (typeof data === 'string') data = JSON.parse(data); } catch { return []; }
@@ -28,7 +32,8 @@ export function intakeDraftChartSummary(row, sessions = []) {
     && String(s.service_code || '').toUpperCase() === String(row.service_code || '').toUpperCase());
   return {
     id: row.id, status: row.status, service_code: row.service_code,
-    records_import: imported, non_billable: imported || context.nonBillable === true,
+    records_import: imported, available_for_care: isIntakeAvailableForCare(row, context),
+    non_billable: imported || context.nonBillable === true,
     created_at: row.created_at, updated_at: row.updated_at, finalized_at: row.finalized_at || null,
     clinical_session_id: session?.id || null,
     scheduled_start_at: session?.scheduled_start_at || null,
