@@ -85,8 +85,20 @@ jobs:
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
-      - name: Night retest and previously skipped correction SQL
-        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.night-retest.config.js --maxWorkers=2
+      - name: AM retest and previously skipped correction SQL on MySQL 8
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.am-retest.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/am-retest.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/am-retest.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPendingTests, 0);
+          const correction = report.testResults.find(result => result.name.endsWith('/claimMdReviewSnapshot.test.js'));
+          assert.ok(correction);
+          assert.ok(correction.assertionResults.some(result => result.title.includes('migrated MySQL encounter schema') && result.status === 'passed'));
+          console.log(JSON.stringify({ amRetestBackendPassed: report.numPassedTests, skippedCorrectionMysql8Passed: true, skipped: 0 }));
+          NODE
       - name: Billing source queries and transactional plan approval on MySQL 8
         env:
           BILLING_FOLLOWUP_MYSQL_TEST: '1'
@@ -108,8 +120,8 @@ jobs:
           node --test backend/src/services/__tests__/serviceCodeUnits.service.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/noteAidTermination.test.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.narriva-risk.config.js --maxWorkers=2
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.narriva-session-integrity.config.js --maxWorkers=2
-      - name: Night retest interfaces
-        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.night-retest.config.js --maxWorkers=2
+      - name: AM retest interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.am-retest.config.js --maxWorkers=2
       - name: Build the integrated frontend and public sites
         working-directory: frontend
         env:
@@ -165,6 +177,19 @@ jobs:
           assert.equal(sql.assertionResults.length, 8);
           assert.ok(sql.assertionResults.every(result => result.status === 'passed'));
           console.log(JSON.stringify({ sessionRecoveryMysql8Passed: 8, sqlSkipped: 0, liveGoogleTransportUsed: false }));
+          NODE
+      - name: Building location and exact clinical supervisor SQL on MySQL 8
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.am-release-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/am-release-mysql.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/am-release-mysql.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numTotalTests, 15);
+          assert.equal(report.numPassedTests, 15);
+          assert.equal(report.numPendingTests, 0);
+          console.log(JSON.stringify({ amReleaseMysql8Passed: 15, skipped: 0 }));
           NODE
       - name: Recovery, reminder, guardian and consent interfaces
         working-directory: frontend
