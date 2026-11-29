@@ -15,7 +15,7 @@ vi.mock('../appointmentCancellationNotification.service.js',()=>({cancellationCl
 import {cancelAppointment,updateAppointment} from '../appointment.service.js';
 import {notifyAppointmentCancellation} from '../appointmentCancellationNotification.service.js';
 beforeEach(()=>{
- vi.resetAllMocks();m.find.mockResolvedValue({id:1,agencyId:2,providerUserId:7,status:'scheduled',startAt:'2027-01-01 16:00:00',endAt:'2027-01-01 17:00:00'});
+ vi.resetAllMocks();m.release.mockResolvedValue(null);m.find.mockResolvedValue({id:1,agencyId:2,providerUserId:7,status:'scheduled',startAt:'2027-01-01 16:00:00',endAt:'2027-01-01 17:00:00'});
  m.provider.mockRejectedValue(Object.assign(new Error('Pending requests require provider'),{status:403}));
  m.evaluate.mockResolvedValue({allowed:true,policy:{id:4},recommendedFeeCents:2500,recommendedPackageAction:'release',statusSuggestion:'late_canceled'});
 });
