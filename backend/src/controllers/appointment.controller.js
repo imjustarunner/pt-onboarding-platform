@@ -7,6 +7,7 @@ import { reviewGroupSupervisionOverlap } from '../services/appointmentConflict.s
 import { randomUUID } from 'node:crypto';
 import { tutoringSessionPriceBilling, canSetTutoringSessionPrice } from '../services/tutoringSessionPrice.service.js';
 import pool from '../config/database.js';
+import { appointmentCalendarCopyId } from '../services/appointmentCalendarRecovery.service.js';
 import GoogleCalendarService from '../services/googleCalendar.service.js';
 import { expandAppointmentRecurrence } from '../utils/appointmentRecurrence.js';
 import BookingPackage from '../models/BookingPackage.model.js';
@@ -282,6 +283,7 @@ export const createAppointmentHandler = async (req, res, next) => {
                 try {
                   const mirrored = await GoogleCalendarService.upsertProviderPrimaryCalendarEvent({
                     subjectEmail: provider?.email, summary: 'Client session', privateClientEvent: true,
+                    stableInsertId: appointmentCalendarCopyId(saved.id),
                     startAt: occurrence.startAt, endAt: occurrence.endAt,
                     timeZone: req.body?.timeZone || 'America/Denver',
                     sendUpdates: 'none', disableReminders: appointment.notificationMode === 'off'

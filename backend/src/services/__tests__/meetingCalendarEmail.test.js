@@ -47,3 +47,53 @@ describe('app-owned meeting notifications',()=>{
     expect(patch.mock.calls[0][0].sendUpdates).toBe('none');expect(patch.mock.calls[0][0].requestBody.attendees).toBeUndefined();expect(patch.mock.calls[0][0].requestBody.description).toContain('/join/supervision/p');
   });
 });
+
+describe('calendar recovery for saved appointments', () => {
+  const htmlLink = 'https://calendar.google.com/calendar/event?eid=test';
+  const recovery = {
+    subjectEmail: 'host@example.com', existingGoogleEventId: 'old-event', stableInsertId: 'clientff',
+    summary: 'Client session', privateClientEvent: true, recoverMissing: true,
+    startAt: new Date('2027-10-01T16:00:00Z'), endAt: new Date('2027-10-01T17:00:00Z')
+  };
+
+  it('uses the existing copy without writing to Google', async () => {
+    const getLinked = vi.spyOn(GoogleCalendarService, 'getEvent').mockResolvedValue({
+      ok: true, event: { status: 'confirmed', startAt: recovery.startAt, endAt: recovery.endAt, htmlLink }
+    });
+    const result = await GoogleCalendarService.upsertProviderPrimaryCalendarEvent(recovery);
+    expect(getLinked).toHaveBeenCalledWith({ subjectEmail: recovery.subjectEmail, eventId: 'old-event' });
+    expect(result).toMatchObject({ ok: true, existing: true, htmlLink });
+    expect(insert).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('recreates a missing private copy with a stable ID and reuses it on retry without sending guest updates', async () => {
+    const getLinked = vi.spyOn(GoogleCalendarService, 'getEvent').mockResolvedValueOnce({ ok: false, reason: 'event_not_found' });
+    insert.mockResolvedValueOnce({ data: { id: 'restored', htmlLink } });
+    await expect(GoogleCalendarService.upsertProviderPrimaryCalendarEvent(recovery)).resolves.toMatchObject({
+      ok: true, googleEventId: 'restored', htmlLink
+    });
+    const args = insert.mock.calls[0][0];
+    expect(args).toMatchObject({ sendUpdates: 'none', requestBody: { summary: 'Client session', attendees: [], visibility: 'private' } });
+    expect(args.requestBody.id).toMatch(/^clientffd[a-f0-9]{20}$/);
+    getLinked.mockResolvedValueOnce({ ok: false, reason: 'event_not_found' }).mockResolvedValueOnce({
+      ok: true, event: { status: 'confirmed', startAt: recovery.startAt, endAt: recovery.endAt, htmlLink }
+    });
+    insert.mockRejectedValueOnce({ code: 409 });
+    await expect(GoogleCalendarService.upsertProviderPrimaryCalendarEvent(recovery)).resolves.toMatchObject({
+      ok: true, googleEventId: args.requestBody.id, htmlLink
+    });
+    expect(insert.mock.calls[1][0].requestBody.id).toBe(args.requestBody.id);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('avoids insertion when verification fails or Google has a different time', async () => {
+    vi.spyOn(GoogleCalendarService, 'getEvent')
+      .mockResolvedValueOnce({ ok: false, reason: 'google_api_error' })
+      .mockResolvedValueOnce({ ok: true, event: { status: 'confirmed', startAt: '2027-10-01T15:00:00Z', endAt: recovery.endAt } });
+    await expect(GoogleCalendarService.upsertProviderPrimaryCalendarEvent(recovery)).resolves.toMatchObject({ reason: 'google_api_error' });
+    await expect(GoogleCalendarService.upsertProviderPrimaryCalendarEvent(recovery)).resolves.toMatchObject({ reason: 'google_calendar_time_mismatch' });
+    expect(insert).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+  });
+});

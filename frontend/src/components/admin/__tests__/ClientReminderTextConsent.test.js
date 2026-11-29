@@ -134,3 +134,22 @@ it('uses one disclosure and one submission for both texting numbers', async () =
   expect(w.text()).toContain('Provider texting: consent saved. Texts remain off.');
   w.unmount();
 });
+
+it('lets staff record a new agreement when the combined disclosure is approved but the saved separate scripts are pending', async () => {
+  const combinedProgram = { version: 'combined', disclosure: 'Current approved combined disclosure.' };
+  const pending = { state: 'pending', canEnroll: true, canActivateSaved: false, lastConsent: { version: 'earlier' } };
+  api.get.mockResolvedValue({ data: { ...context, combinedProgram, programs: {
+    reminders: { ...context, activationBlocked: 'Earlier script pending', combinedActivationBlocked: null },
+    care: { ...careProgram, activationBlocked: 'Earlier script pending', combinedActivationBlocked: null }
+  }, recipients: [{ ...person, textChoices: { reminders: pending, care: pending } }] } });
+  api.post.mockResolvedValue({ data: { outcomes: { reminders: { activated: true }, care: { activated: true } } } });
+  const wrapper = await selected();
+  expect(wrapper.text()).toContain('Consent is saved under an earlier script.');
+  expect(wrapper.get('form .disclosure').text()).toBe(combinedProgram.disclosure);
+  expect(api.post).not.toHaveBeenCalled();
+  for (const control of wrapper.findAll('form .check input')) await control.setValue(true);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', expect.objectContaining({ purpose: 'both', ...combinedProgram }));
+  wrapper.unmount();
+});

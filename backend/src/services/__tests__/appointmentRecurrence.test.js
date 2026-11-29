@@ -1,7 +1,7 @@
 import {expect,it,vi} from 'vitest';
 const db=vi.hoisted(()=>({execute:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:db}));
-import {appointmentRecurrence,getAppointmentRecurrence} from '../appointmentRecurrence.service.js';
+import {appointmentRecurrence,getAppointmentRecurrence,recordAppointmentCadence} from '../appointmentRecurrence.service.js';
 it('uses a session cadence independently of weekly standing office reservations',()=>{
   expect(appointmentRecurrence({session_context_json:JSON.stringify({reservedSessionBookingKey:'key',reservedSessionBookingFrequency:'MONTHLY'}),booked_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:'office-session:key',recurrenceFrequency:'MONTHLY'});
   expect(appointmentRecurrence({session_context_json:{reservedSessionBookingKey:'key',reservedSessionBookingFrequency:'ONCE'},booked_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:null,recurrenceFrequency:'ONCE'});
@@ -19,4 +19,34 @@ it('reads recurrence through the scoped canonical appointment, not an arbitrary 
   db.execute.mockResolvedValue([[{recurrence_series_id:'s',recurrence_frequency:'WEEKLY'}]]);
   expect(await getAppointmentRecurrence({id:70,agencyId:2,providerScheduleEventId:90})).toEqual({recurrenceSeriesId:'s',recurrenceFrequency:'WEEKLY'});
   expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('WHERE a.id=? AND a.agency_id=?'),[70,2]);
+});
+
+it('uses a saved client-specific legacy office plan or scoped sibling, never a different client or agency plan', () => {
+  const plan = { booking_plan_id: 4, booking_plan_frequency: 'BIWEEKLY', booking_plan_context: { clientId: 17, agencyId: 5 }, agency_id: 5 };
+  expect(appointmentRecurrence({ ...plan, client_id: 17 })).toEqual({ recurrenceSeriesId: 'office-plan:4', recurrenceFrequency: 'BIWEEKLY' });
+  expect(appointmentRecurrence({ ...plan, client_id: 12 }).recurrenceFrequency).toBe('ONCE');
+  expect(appointmentRecurrence({ ...plan, client_id: 17, agency_id: 6 }).recurrenceFrequency).toBe('ONCE');
+  expect(appointmentRecurrence({ recurrence_series_id: 's', series_frequency: 'WEEKLY' }).recurrenceFrequency).toBe('WEEKLY');
+});
+
+it('records only missing cadence inside the scoped client series and rejects conflicting saved cadence', async () => {
+  const connection = { execute: vi.fn(), beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() };
+  const adapter = { getConnection: async () => connection };
+  const appointment = { id: 15, agencyId: 6, providerUserId: 5, providerScheduleEventId: 20 };
+  connection.execute.mockResolvedValueOnce([[{ id: 20, client_id: 11, recurrence_series_id: 'series' }]])
+    .mockResolvedValueOnce([[{ id: 20 }, { id: 22, recurrence_frequency: 'WEEKLY' }]])
+    .mockResolvedValueOnce([{ affectedRows: 1 }]);
+  await expect(recordAppointmentCadence(appointment, 'WEEKLY', 9, adapter)).resolves.toEqual({
+    recurrenceSeriesId: 'series', recurrenceFrequency: 'WEEKLY'
+  });
+  expect(connection.execute.mock.calls[2][1]).toEqual(['WEEKLY', 9, 6, 5, 11, 'series']);
+  expect(connection.execute.mock.calls[2][0]).toContain("NULLIF(recurrence_frequency,'') IS NULL");
+  expect(connection.commit).toHaveBeenCalledOnce();
+
+  connection.execute.mockClear();
+  connection.execute.mockResolvedValueOnce([[{ id: 20, client_id: 11, recurrence_series_id: 'series' }]])
+    .mockResolvedValueOnce([[{ id: 20 }, { id: 22, recurrence_frequency: 'BIWEEKLY' }]]);
+  await expect(recordAppointmentCadence(appointment, 'WEEKLY', 9, adapter)).rejects.toMatchObject({ status: 409 });
+  expect(connection.execute).toHaveBeenCalledTimes(2);
+  expect(connection.rollback).toHaveBeenCalledOnce();
 });

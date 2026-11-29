@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {sessionCommunicationTimeline} from '../sessionCommunicationTimeline.js';
+import {sessionCommunicationTimeline, appointmentNotificationItems} from '../sessionCommunicationTimeline.js';
 it('shows failed, skipped and queued notification outcomes even without a successful-send log',()=>{
  const rows=sessionCommunicationTimeline(['failed','skipped','pending'].map((status,index)=>({id:index+1,status,channel:'email',scheduledFor:'2026-11-14 20:00:00',errorMessage:status==='failed'?'Mailbox rejected the email':null})),[]);
  expect(rows.map(row=>row.metadata.deliveryStatus)).toEqual(['failed','skipped','pending']);expect(rows[0].metadata.reason).toBe('Mailbox rejected the email');
@@ -15,4 +15,14 @@ it('keeps a confirmed delivery receipt when the reminder job recorded the handof
     [{ reminderId: 4, direction: 'outbound', metadata: { deliveryStatus: 'delivered', deliveredAt: '2026-11-21 16:00:03' } }]
   );
   expect(row.metadata).toMatchObject({ deliveryStatus: 'delivered', deliveredAt: '2026-11-21 16:00:03' });
+});
+
+it('shows booking delivery receipts and skipped reminders while excluding replies', () => {
+  const items = appointmentNotificationItems([{ id: 4, channel: 'sms', status: 'skipped', skipReason: 'no_consent' }], [
+    { id: 7, direction: 'outbound', channel: 'email', bodyPreview: 'Confirmation', metadata: { eventType: 'created', deliveryStatus: 'sent' } },
+    { id: 8, direction: 'inbound', channel: 'sms', metadata: { deliveryStatus: 'received' } }
+  ]);
+  expect(items).toHaveLength(2);
+  expect(items[0]).toMatchObject({ channel: 'sms', status: 'skipped', reason: 'Recorded text consent is missing or was withdrawn.' });
+  expect(items[1]).toMatchObject({ label: 'Booking confirmation', channel: 'email', status: 'sent', bodyPreview: 'Confirmation' });
 });

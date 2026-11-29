@@ -7,6 +7,16 @@ export function guardianDirectoryMatches(guardian, query) {
 }
 export const guardianAccountPath=(id,slug='')=>`${slug?`/${encodeURIComponent(slug)}`:''}/admin/users/${Number(id)}`;
 
+export function scheduleGuardianDestination({ id, slug, role, agencyId, clientId }) {
+  const query = agencyId ? { agencyId: String(agencyId) } : {};
+  if (['admin', 'support', 'super_admin'].includes(role)) {
+    return { path: guardianAccountPath(id, slug), query: { ...query, tab: 'account', section: 'workspace-security' } };
+  }
+  const prefix = slug ? `/${encodeURIComponent(slug)}` : '';
+  if (clientId) query.clientId = String(clientId);
+  return { path: `${prefix}/guardian-contacts/${Number(id)}`, query };
+}
+
 export function guardianNotificationDelivery(preferences = {}) {
   return {
     email_enabled: ![false, 0, '0', 'false'].includes(preferences.email_enabled),

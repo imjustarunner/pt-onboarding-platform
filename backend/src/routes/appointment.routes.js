@@ -1,3 +1,5 @@
+import { recordAppointmentCadence } from '../services/appointmentRecurrence.service.js';
+import { recoverAppointmentCalendarCopy } from '../services/appointmentCalendarRecovery.service.js';
 import officeReservations from '../services/appointmentOfficeReservation.service.js';
 import {previewProviderAccountConversion,captureProviderAccountConversion,prepareProviderAccountConversion,activateProviderAccountConversion} from '../controllers/providerAccountConversion.controller.js';
 import { getClientSessionBookingAccess, getClientSessionBookingRollout, putClientSessionBookingRollout } from '../controllers/clientSessionBookingRollout.controller.js';
@@ -112,6 +114,20 @@ router.post('/:id/staff-confirmation', async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+router.post('/:id/google-calendar-copy/recover', async (req, res, next) => {
+  try {
+    const appointment = await appointmentStaffTools.authorizeEdit(req.user, Number(req.params.id));
+    await assertAppointmentChangeAccess(req, appointment);
+    res.set('Cache-Control', 'private, no-store').json(await recoverAppointmentCalendarCopy(appointment, req.user.id));
+  } catch (error) { next(error); }
+});
+router.patch('/:id/recurrence-frequency', async (req, res, next) => {
+  try {
+    const appointment = await appointmentStaffTools.authorizeEdit(req.user, Number(req.params.id));
+    await assertAppointmentChangeAccess(req, appointment);
+    res.set('Cache-Control', 'private, no-store').json(await recordAppointmentCadence(appointment, req.body?.frequency, req.user.id));
+  } catch (error) { next(error); }
 });
 router.get('/:id/office-reservations', async (req,res,next) => {
   try { res.set('Cache-Control','no-store'); res.json(await officeReservations.get(req.user,Number(req.params.id))); }

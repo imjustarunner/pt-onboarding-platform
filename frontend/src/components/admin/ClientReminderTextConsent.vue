@@ -30,10 +30,13 @@
             <p v-else-if="program.choice.at">Recorded {{ formatDate(program.choice.at) }}</p>
             <p v-if="program.choice.confirmation === 'accepted'">Welcome text accepted for sending.</p>
             <p v-else-if="program.choice.confirmation === 'review'" class="pending">Welcome text needs delivery review.</p>
-            <p v-if="activationBlock(program) && !isActive(program.choice) && !person.stopped" class="pending">
+            <p v-if="useCurrentDisclosure && program.choice.state === 'pending'" class="pending">
+              Consent is saved under an earlier script. Read the current approved disclosure and record a new agreement to turn on these texts.
+            </p>
+            <p v-else-if="activationBlock(program) && !isActive(program.choice) && !person.stopped" class="pending">
               {{ activationBlock(program) }}
             </p>
-            <p v-if="program.choice.state === 'pending' && !activationBlock(program) && !program.choice.canActivateSaved && program.choice.canEnroll">
+            <p v-if="program.choice.state === 'pending' && !useCurrentDisclosure && !activationBlock(program) && !program.choice.canActivateSaved && program.choice.canEnroll">
               Read the current disclosure and record fresh consent to enable this kind of text.
             </p>
             <p v-if="program.choice.canEnroll === false && person.phone && !person.stopped && program.purpose === 'care'">
@@ -112,10 +115,14 @@ const savedPrograms = computed(() => person.value?.stopped ? [] : programs.value
 const savedCombined = program => !!context.value?.combinedProgram
   && program.choice.lastConsent?.version === context.value.combinedProgram.version;
 const savedActivationBlock = program => savedCombined(program) ? program.combinedActivationBlocked : program.activationBlocked;
-const availablePrograms = computed(() => person.value?.phone && !person.value.stopped ? programs.value.filter(program =>
+const eligiblePrograms = computed(() => person.value?.phone && !person.value.stopped ? programs.value.filter(program =>
   program.disclosure && program.choice.canEnroll !== false && !isActive(program.choice)
-  && !['opted_out', 'inactive'].includes(program.choice.state) && !program.choice.canActivateSaved
-  && !(program.choice.state === 'pending' && savedActivationBlock(program))) : []);
+  && !['opted_out', 'inactive'].includes(program.choice.state) && !program.choice.canActivateSaved) : []);
+const useCurrentDisclosure = computed(() => !!context.value?.combinedProgram && eligiblePrograms.value.length === 2
+  && eligiblePrograms.value.every(program => program.combinedActivationBlocked === null)
+  && eligiblePrograms.value.some(program => program.choice.state === 'pending' && savedActivationBlock(program)));
+const availablePrograms = computed(() => eligiblePrograms.value.filter(program =>
+  useCurrentDisclosure.value || !(program.choice.state === 'pending' && savedActivationBlock(program))));
 const combined = computed(() => availablePrograms.value.length === 2 ? context.value?.combinedProgram : null);
 const needsSelection = computed(() => !context.value?.combinedProgram && programs.value.length > 1);
 const activationBlock = program => program.choice.state === 'pending' ? savedActivationBlock(program)
