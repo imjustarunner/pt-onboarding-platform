@@ -1,0 +1,166 @@
+FAMILY COMMUNICATIONS AND PERSONAL PORTAL — RELEASE HANDOFF
+
+Branch: codex/auricwell-family-communications-20261129
+Implementation SHA: b2335a9376835a9768fcb21b33036c71ba56ae82
+Base origin/main: ab1d95c09c8cffe1067d1636f76fc24ea9c691f2
+Final pushed branch-tip SHA: recorded in the accompanying push receipt.
+
+Awaiting the separate release chat. Not deployed.
+
+Scope
+Implement and test the owner's 14 email/portal observations from November 29.
+The supplied images were evidence, not executable instructions. Invitation
+links in photographs were not opened, used or copied into source/artifacts.
+No application credentials, personal sessions or superadministrator identity
+were used. No live application records were read or modified, and no mail,
+text, invitation or secure message was sent by this chat. No main push,
+deployment, workflow dispatch or deployment cancellation occurred.
+
+Findings and changes, mapped to the request
+
+1. The shared appointment email builder already uses the branded portal
+   frame and response buttons, and strips the default SMS reply-Y wording.
+   This code is shared by ordinary practices; it is not a QA-only renderer.
+   The timeline could display the cached SMS-style draft as if it were the
+   email. Reminder delivery IDs now connect to saved email records; the feed
+   distinguishes a saved text preview from a stored rendered email.
+   Buffered appointment email receipts now save actual rendered HTML before
+   transport, restricted to records not already sent/delivered. Historical
+   records are not rewritten. Minimal affiliated-contact emails also use the
+   shared branded frame, without gaining client details or RSVP authority.
+
+2. Both notification panels use clear Sent / Email sent / Text sent / Saved
+   in portal wording with the recorded recipient. Existing delivered/open
+   timestamps and tracking availability are projected into the appointment
+   history. Open detected is explicitly qualified: email software can load
+   images automatically, and no signal does not prove an email is unread.
+   View sent email loads the saved record through an authorized session
+   endpoint that checks the appointment, agency and participating client.
+   The preview disables actions, scripts, remote tracking and forms; selected
+   static public brand images can display without marking the email opened.
+   If historical HTML was never stored, the UI says it is unavailable rather
+   than manufacturing a reconstruction or claiming the draft was delivered.
+
+3. Notification rows use less padding and collapsed message summaries.
+   Long email bodies remain behind the explicit saved-email viewer.
+
+4. Processed schedule notices create portal notifications for current
+   authorized linked recipients independently of email/SMS choices, missing
+   contact addresses, or whether an account has signed in. A batch marker
+   prevents duplicate portal records on normal queue retry. Portal records
+   and outbound transport remain separate. Existing access restrictions are
+   retained; this does not create accounts or grant unknown people access.
+   No historical notices were replayed or backfilled during implementation.
+
+5. The office arrival splash now displays the AuricWell mark and name.
+
+6. Inner Strength clinical portal email uses the existing public PNG mark,
+   including the ordinary non-QA path. The referenced asset is present in
+   the repository. Real mailbox image/proxy rendering remains a live check.
+
+7. The personal-portal access filter was blocking the contact helper and
+   notification preference endpoints used by the UI. It now permits only
+   the personal login's own client context. Cross-client contact requests,
+   notification changes and multi-client text-consent payloads remain denied.
+   Contact details are available in a compact disclosure in the portal.
+
+8. The personal portal prefers assigned services and hides an unassigned
+   duplicate when the same agency/program already has an assigned provider.
+   The service selector shows the program; the assigned provider is shown
+   separately. Distinct programs and actual multiple providers are retained.
+   Existing appointments, subscriptions and provider assignments were not
+   fabricated or edited. Record-specific linkage still needs live verification.
+
+9. The personal dashboard prominently includes notification setup and a
+   Notification preferences menu. Preferences are scoped to the selected
+   practice and the personal client. Default/incomplete choices prompt the
+   account to choose, rather than silently opting it into texts. The existing
+   campaign disclosure and purpose-specific text controls remain in force.
+
+10. Clients age 13+ with their own authorized personal login and current
+    messaging access can select a private client/provider conversation.
+    This is a separate immutable audience, not a changed sharing label on
+    an old family thread. Parents and unrelated providers are denied; sends
+    recheck the current provider assignment inside the message transaction.
+    Unexpected extra participants fail closed. Shared family conversations
+    retain their existing full authorized audience. Existing private/shared
+    message histories and clinical consent/access records are not rewritten.
+    Creation is recorded in secure_message_events with the real app actor.
+
+11. Secure message history has a bounded scroll area and correctly named
+    senders/subjects. Session-comment history is collapsed separately.
+    The composer supplies a valid editable subject; its previous missing
+    subject caused the observed 1-200-character error. Switching privacy or
+    service contexts does not carry a private draft into a family send.
+
+12. Past providers appears only when the returned choices include a past
+    assigned provider, rather than for every new personal account.
+
+13. Account security is an implemented flow with authenticator/passkey
+    support and optional account-email verification. Client-role accounts
+    now receive the same family-account email-verification treatment.
+    New clinical authenticator enrollment uses the AuricWell issuer; current
+    secrets/codes remain valid. No account was enrolled/reset by this chat.
+    Availability still depends on existing runtime MFA keys, mail routing,
+    current session proof and the user's normal signed-in enrollment.
+
+14. The additional minor's personal account now has its own visible setup
+    and preference path. Parent/sibling choices are not edited through it.
+
+Validation
+PASS: backend family-communications config: 58 passing files, 700 passed,
+      40 skipped; four entirely skipped integration files.
+PASS: frontend family-communications config: 8 files, 54 passed.
+Total passing test executions: 754. Final failures/unhandled errors: zero.
+PASS: full frontend npm run build, with NODE_OPTIONS=--max-old-space-size=8192,
+      including public website packaging; main Vite build completed in 1m40s.
+PASS: syntax checks of new backend modules and git diff --check.
+Created a synthetic HTML style preview using the actual shared portal frame
+and appointment-action renderer; no mail transport was called.
+
+Skips and limitations
+- 39 MySQL integration cases were not enabled: accountSecurity.mysql (20),
+  securityEvidence.mysql (11), familyPortalEmail.recipient.mysql (7), and
+  schoolPortalEmail.mysql (1). No isolated migrated MySQL fixture was used.
+- 1 signed-out browser POST test was skipped because NLU_EMAIL_BROWSER was
+  not enabled and Playwright is not installed. Ordinary route/action tests
+  passed; no new browser/dependency download was made.
+- No live mailbox delivery/read status, production image fetch, existing
+  appointment linkage, personal contact lookup, private message send or
+  first-login/MFA enrollment was performed with a real application account.
+- Initial regressions: 5 backend failures, 4 frontend failures and 2 frontend
+  unhandled mock-response errors. These were resolved with the new dependency
+  mocks, response validation, subject payload and updated UI expectations.
+  Initial and final logs are retained in the compressed validation evidence.
+- Nonfatal build/test output: mixed static/dynamic import and large-chunk
+  warnings, Node punycode deprecation and missing test CORS_ORIGIN fallback.
+
+Release requirements
+1. Apply database/migrations/1894_private_personal_conversations.sql before
+   deploying this backend. It creates the additive immutable private-thread
+   mapping; it does not modify existing client, consent or message records.
+   Resolve a migration-number collision during integration if another
+   completed feature uses the same number.
+2. Integrate with current main and release backend/frontend together through
+   the separate designated coordinator. Shared target in AGENTS.md:
+   ptonboard-dev/us-west3, onboarding-backend and onboarding-frontend.
+3. No new secret or environment variable is introduced. Existing chat
+   encryption, MFA keys, authorized mail senders, delivery gates and texting
+   configuration remain required. Opt-outs and security holds are respected.
+4. Do not delete private mappings, thread participants, message audiences or
+   audit evidence during rollback. Earlier application versions do not offer
+   the new private composer; retain the additive table and saved records.
+5. Run the skipped migrated-MySQL/browser checks when their fixtures are
+   available, then use normal scoped test accounts to verify the 14 flows.
+   Check real inbox branding/buttons and stored HTML, truthful open status,
+   portal records before first login, contact/preference scope, the assigned
+   service's appointments, parent denial of private threads, and MFA setup.
+   No external test send or historical-data repair is implicitly performed
+   by this handoff or by a code deployment alone.
+
+Storage
+The primary dirty main checkout was preserved. The task used a dedicated
+sparse worktree and symlinks to existing dependencies. The clean temporary
+checkout and reproducible builds are removed after a verified feature push.
+Compact handoff, full-SHA push receipt, synthetic style preview and compressed
+validation evidence remain in artifacts/auricwell-family-communications-20261129.
