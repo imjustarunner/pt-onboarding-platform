@@ -2188,7 +2188,6 @@
                               Set primary
                             </button>
                             <button
-                              v-if="!row.is_primary"
                               type="button"
                               class="btn btn-danger btn-sm"
                               :disabled="savingAffiliation"
@@ -5970,11 +5969,16 @@ const removeAffiliation = async (orgId) => {
   if (!canEditAccount.value) return;
   const id = Number(orgId);
   if (!id) return;
-  if (!window.confirm('Remove this affiliation? This will also remove any provider assignments for it.')) return;
+  const program = affiliations.value.find(row => Number(row.organization_id) === id)?.organization_type === 'program';
+  const message = program ? 'Remove this program? The client will keep their agency services and provider.' :
+    'Remove this affiliation? This will also remove any provider assignments for it.';
+  if (!window.confirm(message)) return;
   try {
     savingAffiliation.value = true;
     assignmentsError.value = '';
-    await api.delete(`/clients/${props.client.id}/affiliations/${id}`);
+    await api.delete(`/clients/${props.client.id}/affiliations/${id}`, program ? {
+      headers: {'X-Agency-Id':String(props.client.agency_id)}, params:{removeProgram:'true'}
+    } : undefined);
     if (String(selectedAssignmentOrgId.value) === String(id)) selectedAssignmentOrgId.value = '';
     await Promise.all([fetchClientAffiliations(), loadChartTypes()]);
     emit('updated', { keepOpen: true });

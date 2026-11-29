@@ -2338,6 +2338,10 @@ export const signClinicalNote = async (req, res, next) => {
     const intakePlanTodo = await createIntakePlanTodo({ ...persisted, ...intakeWorkSession });
     if (!nonBillable) await draftClaimAfterSignature(req, note);
     try { const {onSignedNoteCopay}=await import('../services/familyLedger/copayAttendance.js'); await onSignedNoteCopay({agencyId:note.agency_id,noteId:note.id,providerUserId:req.user.id}); } catch { console.warn('[signClinicalNote] Copay attendance needs billing review'); }
+    try {
+      const {reconcileClientEnrollmentStatus}=await import('../services/clientEnrollmentStatus.service.js');
+      await reconcileClientEnrollmentStatus({clientId:note.client_id,agencyId:note.agency_id,actorUserId:req.user.id});
+    } catch (error) { console.warn('[signClinicalNote] enrollment status needs reconciliation', error.code || 'RECONCILIATION_PENDING'); }
     await reviewSubmittedNote(req,persisted);
     return res.json({ ok: true, noteId, contentHash: hash, signedAt: persisted.provider_signed_at, needsSupervisorCosign: !!supervisor, providerSignature:{actorUserId:req.user.id,signerLabel:signerLabel || `Account ${req.user.id}`,signedAt:persisted.provider_signed_at,revisionId:originalRevision.id,contentHash:originalRevision.content_hash,evidence:{ipAddressRecorded:!!meta.attestation.ipAddress,userAgentRecorded:!!meta.attestation.userAgent}}, revisionId: originalRevision.id, revisionContentHash: originalRevision.content_hash, queueSynchronizationPending: !queueSynchronized, terminationTodo, intakePlanTodo, achievementTasks });
   } catch (e) {

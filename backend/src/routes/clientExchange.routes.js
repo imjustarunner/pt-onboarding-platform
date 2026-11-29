@@ -32,6 +32,7 @@ router.post('/requests/:id/withdraw', ctrl.withdrawMyRequest);
 
 router.get('/pending-office-clients', ctrl.listPendingOfficeClients);
 router.get('/recently-referred', ctrl.listRecentlyReferredClients);
+router.post('/reconcile-enrollment-statuses', ctrl.reconcileEnrollmentStatuses);
 router.get('/acceptance-metrics', ctrl.getAcceptanceMetrics);
 router.post('/adaptive-convert', async (req, res, next) => {
   const { convertProspective } = await import('../controllers/adaptiveIntake.controller.js');

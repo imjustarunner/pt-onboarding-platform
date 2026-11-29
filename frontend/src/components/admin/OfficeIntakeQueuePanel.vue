@@ -5,11 +5,14 @@
       <div class="oiq-header-copy">
         <AuricWellBrand context="Enrollment review" /><h1 class="oiq-title">New Enrollments</h1>
         <p class="oiq-subtitle">
-          New requests for office, school, or program services. Once a provider accepts the enrollment and marks it current, it leaves this queue.
+          New requests for office, school, or program services. This list shows clients who still need a provider. Current service assignments are checked automatically.
         </p>
       </div>
       <div class="oiq-header-actions">
         <ClientDisplayModeToggle />
+        <button v-if="canReconcileStatuses" class="oiq-btn oiq-btn--ghost" type="button" :disabled="loading || reconciling" @click="reconcileStatuses">
+          {{ reconciling ? 'Updating statuses…' : 'Update statuses from current records' }}
+        </button>
         <button class="oiq-btn oiq-btn--ghost" type="button" @click="loadAll" :disabled="loading">
           {{ loading ? 'Loading…' : '↺ Refresh' }}
         </button>
@@ -101,12 +104,13 @@
     </div>
 
     <div class="oiq-enrollment-filters">
-      <label>Source<select v-model="sourceFilter" aria-label="Enrollment source"><option value="">All sources</option><option v-for="source in sourceOptions" :key="source" :value="source">{{ enrollmentSourceLabel(source) }}</option></select></label>
+      <label>Enrollment source<select v-model="sourceFilter" aria-label="Enrollment source"><option value="">All sources</option><option v-for="source in sourceOptions" :key="source" :value="source">{{ enrollmentSourceLabel(source) }}</option></select></label>
       <label>Organization<select v-model="organizationFilter" aria-label="Enrollment organization"><option value="">All organizations</option><option v-for="organization in organizationOptions" :key="organization.id" :value="organization.id">{{ organization.name }}</option></select></label>
       <label>Care setting<select v-model="settingFilter" aria-label="Enrollment care setting"><option value="">All care settings</option><option value="office">Office</option><option value="school">School</option><option value="program">Program</option><option value="learning">Learning</option></select></label>
       <label>QA / demos<select v-model="demoFilter" aria-label="Enrollment demos"><option value="exclude">Live enrollments</option><option value="all">Include QA / demos</option><option value="only">QA / demos only</option></select></label>
       <span>{{ filtered.length }} matching enrollments</span>
     </div>
+    <p class="oiq-subtitle">Enrollment source records how the request arrived. Care setting follows the client’s current school or program link and service type.</p>
     <!-- Error / empty -->
     <div v-if="successMessage" class="oiq-banner" role="status">{{ successMessage }}</div>
     <div v-if="error" class="oiq-banner oiq-banner--warn">{{ error }}</div>
@@ -431,7 +435,7 @@ import {useAuthStore} from '../../store/auth';
 import LearningEnrollmentSummary from '../learning/LearningEnrollmentSummary.vue';
 import AuricWellBrand from '../auricwell/AuricWellBrand.vue';
 import '../../styles/auricwellClients.css';
-import {enrollmentSourceLabel,enrollmentCareSetting,filterEnrollments,loadEnrollmentRows} from '../../utils/enrollmentPresentation.js';
+import {enrollmentSourceKey,enrollmentSourceLabel,enrollmentCareSetting,filterEnrollments,loadEnrollmentRows} from '../../utils/enrollmentPresentation.js';
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
@@ -501,7 +505,7 @@ const demoFilter = computed({
 const enrollmentFilters = computed(() => ({
   source: sourceFilter.value, organization: organizationFilter.value, setting: settingFilter.value, demo: demoFilter.value
 }));
-const sourceOptions=computed(()=>[...new Set([...clients.value, ...referredRows.value].map(client=>client.source).filter(Boolean))].sort());
+const sourceOptions=computed(()=>[...new Set([...clients.value, ...referredRows.value].map(client=>enrollmentSourceKey(client.source)).filter(Boolean))].sort());
 const organizationOptions=computed(()=>[...new Map([...clients.value, ...referredRows.value].filter(client=>client.organizationId).map(client=>[client.organizationId,{id:client.organizationId,name:client.organizationName || `Organization ${client.organizationId}`}])).values()].sort((a,b)=>a.name.localeCompare(b.name)));
 const showReferred = ref(false);
 
@@ -682,6 +686,27 @@ async function loadProviders(agency) {
   } catch {
     // Keep assignment unavailable until this agency's provider list can be loaded.
   }
+}
+
+const reconciling=ref(false);
+const canReconcileStatuses=computed(()=>['admin','super_admin','support','staff'].includes(authStore.user?.role));
+async function reconcileStatuses(){
+ reconciling.value=true;error.value='';successMessage.value='';
+ let changed=0,needsReview=0;
+ try{
+  for(const agencyId of scopedAgencyIds.value){
+   let afterId=0;
+   do{
+    const {data}=await api.post('/client-exchange/reconcile-enrollment-statuses',{agencyId,afterId},{
+     headers:{'X-Agency-Id':String(agencyId)},skipGlobalLoading:true
+    });
+    changed+=data.changed||0;needsReview+=data.needsReview||0;afterId=data.nextCursor;
+   }while(afterId);
+  }
+  await loadAll();
+  successMessage.value=`${changed} client statuses updated from current records.${needsReview ? ` ${needsReview} need a configured status before they can update.` : ''}`;
+ }catch(e){error.value=e.response?.data?.error?.message||'Status updates stopped. Refresh and retry to continue.';}
+ finally{reconciling.value=false;}
 }
 
 let queueRequest = 0;

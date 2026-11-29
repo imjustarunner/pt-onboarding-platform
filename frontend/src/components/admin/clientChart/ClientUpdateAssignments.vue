@@ -26,6 +26,8 @@
         <ul v-if="rowsFor(bucket.type).length" class="assignment-school-list">
           <li v-for="row in rowsFor(bucket.type)" :key="row.organization_id">
             <span>{{ row.organization_name || row.name }}{{ Number(row.is_primary)===1 ? ' · Primary' : '' }}</span>
+            <button v-if="bucket.type==='program' && canEditSchools" type="button"
+              :aria-label="'Remove '+(row.organization_name || row.name)" :disabled="busy" @click="removeProgram(row)">Remove program</button>
             <button v-if="bucket.type==='school' && canEditSchools" type="button"
               :aria-label="'Remove '+(row.organization_name || row.name)" :disabled="busy" @click="selectSchoolRemoval(row)">Remove school</button>
           </li>
@@ -144,6 +146,24 @@ function selectSchoolRemoval(row) {
   error.value='Save or reset your assignment changes before removing the school.';return;
  }
  error.value='';schoolToRemove.value=row;replacementSchoolId.value='';
+}
+async function removeProgram(row) {
+ if(busy.value)return;
+ if(dirty.value || servicesPanel.value?.hasWorkingDraft?.()){
+  error.value='Save or reset your assignment changes before removing the program.';return;
+ }
+ if(!window.confirm('Remove this program? The client will keep their agency services and provider.'))return;
+ const own=generation;saving.value=true;error.value='';
+ try{
+  await api.delete(`/clients/${props.clientId}/affiliations/${Number(row.organization_id)}`,{
+   ...request(),params:{removeProgram:'true'}
+  });
+  if(own!==generation)return;
+  await load();
+  if(loaded.value)await servicesPanel.value?.refresh?.();
+  emit('updated');
+ }catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'The program could not be removed.';}
+ finally{if(own===generation)saving.value=false;}
 }
 async function removeSchool(){
  if(busy.value||!schoolToRemove.value)return;

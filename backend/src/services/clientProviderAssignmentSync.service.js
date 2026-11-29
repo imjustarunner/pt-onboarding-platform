@@ -199,11 +199,17 @@ export async function afterLegacyProviderFieldsChanged(
     await deactivateClientProviderAssignments(connection, { clientId: cid, userId });
     await queueSchoolClientStatusEmails(connection, { clientId: cid, actorUserId: userId });
     await cancelPendingFamilyIntroductions(connection, cid);
+    const { reconcileClientEnrollmentStatus } = await import('./clientEnrollmentStatus.service.js');
+    const [[chart]] = await connection.execute('SELECT agency_id FROM clients WHERE id=?', [cid]);
+    if (chart) await reconcileClientEnrollmentStatus({clientId:cid,agencyId:chart.agency_id,actorUserId:userId},connection);
     return;
   }
 
   const pid = parseInt(providerUserId, 10);
   if (!pid) return;
+  const { reconcileClientEnrollmentStatus } = await import('./clientEnrollmentStatus.service.js');
+  const [[chart]] = await connection.execute('SELECT agency_id FROM clients WHERE id=?', [cid]);
+  if (chart) await reconcileClientEnrollmentStatus({ clientId:cid, agencyId:chart.agency_id, actorUserId:userId }, connection);
 
   await resolveClientProviderHolds(connection,{clientId:cid,userId});
   await resolveAssignedEnrollmentWaitlist(connection, cid);

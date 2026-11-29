@@ -69,7 +69,9 @@ export async function ensureAppointmentClinicalLink(appointmentId, actorUserId =
   if (!appointment) throw Object.assign(new Error('Appointment not found'), { status: 404 });
   if (appointment.productOrigin === 'auricwell_ehr') return [];
   const participants = await Appointment.listParticipants(appointmentId);
+  const { reconcileAppointmentEnrollmentStatuses } = await import('./clientEnrollmentStatus.service.js');
   await assertAppointmentClients(appointment.agencyId, participants, { allowTerminated: true });
+  await reconcileAppointmentEnrollmentStatuses(appointmentId,{actorUserId});
   if ((appointment.packageEntitlementId && !['mental_health', 'healthcare'].includes(appointment.businessType)) || ['tutoring', 'learning', 'coaching', 'consulting', 'mentorship', 'skills_development'].includes(appointment.businessType)) return [];
   const billing = await Appointment.getBilling(appointmentId);
   const sourceTimezone=Object.hasOwn(appointment,'persistedSourceTimezone')?appointment.persistedSourceTimezone:appointment.sourceTimezone||null;

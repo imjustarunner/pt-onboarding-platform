@@ -46,3 +46,17 @@ it('reactivates from the Inactive badge using the staff reactivation action and 
  expect(w.emitted('saved')).toEqual([[updated]]);
  w.unmount();
 });
+
+it('offers office and school lifecycle choices for their own care setting',async()=>{
+ m.get.mockResolvedValue({data:[
+  {id:1,label:'Received',status_key:'received'},
+  {id:2,label:'Current',status_key:'current'},
+  {id:3,label:'Needs Day Assignment',status_key:'needs_day_assignment'},
+  {id:4,label:'Being Seen',status_key:'being_seen'},
+  {id:5,label:'Confirmation Pending',status_key:'confirmation_pending'}
+ ]});
+ const office=mount(Editor,{props:{client:{...client,client_status_id:1,client_type:'clinical'}},global:{stubs:{Teleport:true}}});
+ await flushPromises();expect(office.findAll('option').map(o=>o.element.value)).toEqual(['','1','2']);office.unmount();
+ const school=mount(Editor,{props:{client:{...client,client_status_id:1,client_type:'school',organization_type:'school'}},global:{stubs:{Teleport:true}}});
+ await flushPromises();expect(school.findAll('option').map(o=>o.element.value)).toEqual(['','1','3','4','5']);school.unmount();
+});

@@ -527,6 +527,10 @@ class Appointment {
       const {reactivateConfirmedAppointmentClients}=await import('../services/appointmentClientReactivation.service.js');
       await reactivateConfirmedAppointmentClients(id,{executor,actorUserId:patch.updatedByUserId});
     }
+    if (patch.status !== undefined || patch.startAt !== undefined || patch.endAt !== undefined) {
+      const {reconcileAppointmentEnrollmentStatuses}=await import('../services/clientEnrollmentStatus.service.js');
+      await reconcileAppointmentEnrollmentStatuses(id,{db:executor,actorUserId:patch.updatedByUserId || null});
+    }
     return this.findById(id, { executor });
   }
 

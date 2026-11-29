@@ -3311,6 +3311,10 @@ export const updateClient = async (req, res, next) => {
       );
       const newStatusRow = (statusRows || []).find((r) => parseInt(r?.id, 10) === requestedStatusId) || null;
       if (!newStatusRow) return res.status(400).json({error:{message:'Choose a status configured for this client’s agency.'}});
+      const { clientStatusApplies } = await import('../../../frontend/src/utils/clientCareStatus.js');
+      if (!clientStatusApplies(newStatusRow, currentClient)) {
+        return res.status(400).json({ error: { message: 'Choose a status for this client’s care setting.' } });
+      }
       const newKey = String(newStatusRow?.status_key || '').toLowerCase();
       const newLabel = String(newStatusRow?.label || '').toLowerCase();
       if(isClosureStatus(newStatusRow) && requestedStatusId!==Number(currentClient.client_status_id)) return res.status(400).json({error:{message:'Use Terminate client or Mark inactive at the bottom of the profile to review documentation and confirm.'}});
@@ -8302,6 +8306,18 @@ export const removeClientAffiliation = async (req, res, next) => {
 
     const access = await ensureAgencyAccessToClient({ userId, role, clientId });
     if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
+
+    if (req.query.removeProgram === 'true') {
+      const agencyId = Number(req.get('X-Agency-Id'));
+      if (!Number.isSafeInteger(agencyId) || agencyId !== Number(access.client.agency_id)) {
+        return res.status(400).json({error:{message:'Open the program from this client’s agency.'}});
+      }
+      const { removeClientProgram } = await import('../services/clientProgramRemoval.service.js');
+      const result = await removeClientProgram({clientId,agencyId,organizationId:orgId,actorUserId:userId});
+      await logAuditEvent(req,{actionType:'client_program_affiliation_removed',agencyId,targetType:'client',targetId:clientId,
+        metadata:{organizationId:orgId,servicesRetained:result.servicesRetained || 0}});
+      return res.json(result);
+    }
 
     const importAgencyId = Number(req.query?.importAgencyId || 0);
     const replacementSchoolId = Number(req.query?.replacementSchoolId || 0);
