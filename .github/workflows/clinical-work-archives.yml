@@ -36,6 +36,84 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
 jobs:
+  auricwell-night-retest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic-root-only
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: family_billing_test
+          MYSQL_USER: family_billing_test
+          MYSQL_PASSWORD: synthetic-only
+        ports: ['33316:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      TZ: America/Denver
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: '127.0.0.1'
+      DB_PORT: '33316'
+      DB_NAME: family_billing_test
+      DB_USER: family_billing_test
+      DB_PASSWORD: synthetic-only
+      CLINICAL_DB_HOST: '127.0.0.1'
+      CLINICAL_DB_PORT: '33316'
+      CLINICAL_DB_NAME: family_billing_test
+      CLINICAL_DB_USER: family_billing_test
+      CLINICAL_DB_PASSWORD: synthetic-only
+      CLINICAL_REVIEW_MYSQL_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install test dependencies without duplicate builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Night retest and previously skipped correction SQL
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.night-retest.config.js --maxWorkers=2
+      - name: Billing source queries and transactional plan approval on MySQL 8
+        env:
+          BILLING_FOLLOWUP_MYSQL_TEST: '1'
+          NIGHT_RELEASE_MYSQL_TEST: '1'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.night-release-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/night-release-mysql.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/night-release-mysql.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numTotalTests, 5);
+          assert.equal(report.numPassedTests, 5);
+          assert.equal(report.numPendingTests, 0);
+          console.log(JSON.stringify({ nightReleaseMysql8Passed: 5, skipped: 0 }));
+          NODE
+      - name: Plan lifecycle, risk, session integrity and termination regressions
+        run: |
+          node --test backend/src/services/__tests__/serviceCodeUnits.service.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/noteAidTermination.test.js
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.narriva-risk.config.js --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.narriva-session-integrity.config.js --maxWorkers=2
+      - name: Night retest interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.night-retest.config.js --maxWorkers=2
+      - name: Build the integrated frontend and public sites
+        working-directory: frontend
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npm run build
   archive-and-restore:
     runs-on: ubuntu-latest
     services:

@@ -33,6 +33,8 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
    `CREATE TABLE users(id INT,first_name VARCHAR(40),last_name VARCHAR(40))`,
    `CREATE TABLE test_events(agency_id INT,claim_id INT,event_type VARCHAR(40))`
   ])await db.query(ddl);
+  const addendaSql=await fs.readFile(new URL('../../../../database/clinical_migrations/013_addenda_interventions_billing_audit.sql',import.meta.url),'utf8');
+  await db.query(addendaSql.match(/CREATE TABLE IF NOT EXISTS clinical_note_addenda\b[\s\S]*?;/)[0]);
   const referencesSql=await fs.readFile(new URL('../../../../database/clinical_migrations/029_claim_display_references.sql',import.meta.url),'utf8');
   for(const statement of splitSqlStatements(stripSqlLineComments(referencesSql)))await db.query(statement);
   await db.query(`INSERT INTO clients(id,agency_id,full_name) VALUES(10,1,'DEMO One'),(20,2,'DEMO Other')`);
@@ -40,10 +42,12 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
   await db.query(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,scheduled_start_at,scheduled_end_at,encounter_status) VALUES(1,1,10,90,'H0002','2025-01-02','2025-01-02 01:00','completed'),(2,1,10,90,'90834','2025-01-03','2025-01-03 01:00','completed'),(3,1,10,90,'90834','2099-01-03','2099-01-03 01:00','scheduled'),(4,2,20,90,'H0002','2025-01-02','2025-01-02 01:00','completed')`);
   await db.query(`INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,supervisor_cosigned_at,supervisor_cosigned_by_user_id,is_billable) VALUES(11,1,10,1,'2025-01-02','2025-01-02',91,1),(14,2,20,4,'2025-01-02','2025-01-02',91,1)`);
   await db.query(`INSERT INTO clinical_note_revision_heads VALUES(11,1,101,NULL),(14,2,104,NULL)`);
-  await db.query(`INSERT INTO clinical_note_revisions VALUES(101,1,1,91,'{"isBillable":true,"encounterContext":{"dateOfService":"2025-01-02","serviceCode":"H0002","placeOfService":"10","billingPrimaryUnits":1}}','original'),(104,2,1,91,'{}','original')`);
+  await db.query(`INSERT INTO clinical_note_revisions VALUES(101,1,1,91,'{"isBillable":true,"encounterContext":{"dateOfService":"2025-01-02","serviceCode":"H0002","placeOfService":"10","billingPrimaryUnits":1,"durationMinutes":60,"serviceLocationId":12},"metadataJson":{"structuredChart":{"diagnoses":[{"icd10_code":"R69"}]}}}','original'),(104,2,1,91,'{}','original')`);
+  await db.query(`INSERT INTO clinical_note_addenda(clinical_note_id,agency_id,client_id,body,created_by_user_id) VALUES(11,1,10,'Synthetic signed-note addendum',90),(11,2,20,'Other-practice fixture',90)`);
   await db.query(`INSERT INTO clinical_note_drafts(id,agency_id,client_id,user_id,clinical_session_id,service_code,date_of_service) VALUES(21,1,10,90,2,'90834','2025-01-03'),(22,1,10,90,NULL,'90791','2025-01-04')`);
   const deps={clinical:db,main:db};let result=await loadBillingWorkItems([1],deps);
   expect(result.items).toHaveLength(2);expect(result.items.find(r=>r.clinical_note_id===11)).toMatchObject({stage:'ready_to_submit',canPrepareClaim:true,client_name:'DEMO One',supervisor_name:'DEMO Supervisor',place_of_service:'10'});
+  expect(result.items.find(r=>r.clinical_note_id===11)).toMatchObject({note_addendum_count:1,diagnosis_codes:['R69'],duration_minutes:60,service_location_id:12,clinical_place_of_service:'10'});
   expect(result.items.filter(r=>r.stage==='draft')).toHaveLength(1);expect(result.items.some(r=>r.clinical_session_id===3)).toBe(false);expect(result.items.some(r=>r.draft_id===22)).toBe(false);
   // Recovery and the queue must agree on a legacy-observed, author-only H0002.
   await db.query(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,encounter_status) VALUES(5,1,10,90,'H0002','completed')`);
@@ -58,6 +62,11 @@ it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP
   result=await loadBillingWorkItems([1],deps);
   expect(result.items.find(r=>r.clinical_note_id===15)).toMatchObject({stage:'ready_to_submit',canPrepareClaim:true});
   expect(await loadClinicalBillingApproval({noteId:15,agencyId:1},db)).toMatchObject({stage:'ready_to_submit',approved:true});
+  await db.query(`INSERT INTO clinical_sessions(id,agency_id,client_id,provider_user_id,service_code,encounter_status) VALUES(6,1,10,90,'H0002','completed'),(7,1,10,90,'H0002','completed')`);
+  await db.query(`INSERT INTO clinical_notes(id,agency_id,client_id,clinical_session_id,provider_signed_at,is_billable,metadata_json) VALUES(16,1,10,6,'2025-01-03',1,'{"structuredChart":{"diagnoses":[{"icd10_code":"F41.9"}]}}'),(17,1,10,7,NULL,1,'{"structuredChart":{"diagnoses":[{"icd10_code":"F41.9"}]}}')`);
+  result=await loadBillingWorkItems([1],deps);
+  expect(result.items.find(r=>r.clinical_note_id===16)).toMatchObject({diagnosis_codes:['F41.9'],note_addendum_count:0});
+  expect(result.items.find(r=>r.clinical_note_id===17)).toMatchObject({diagnosis_codes:[]});
   await db.query(`INSERT INTO clinical_claims(id,clinical_session_id,agency_id,client_id,clinical_note_id,claim_lifecycle,billing_revision,amount_cents,payer_name,metadata_json,diagnosis_codes_json,date_of_service) VALUES(30,1,1,10,11,'paid',2,1000,'Synthetic payer','{"clinicalVersion":{"revisionId":101,"contentHash":"saved"}}','["R69"]','2025-01-02')`);
   await db.query(`INSERT INTO clinical_claim_lines(clinical_claim_id,line_number,procedure_code,units,charge_cents,diagnosis_pointers,clinical_note_id,service_date) VALUES(30,1,'H0002',1,1000,'[1]',11,'2025-01-02')`);
   const [[before]]=await db.query('SELECT * FROM clinical_claims WHERE id=30');
