@@ -1,5 +1,6 @@
 vi.mock('../noteAidIntakeSources.service.js',()=>({buildClinicalIntakeSourceContext:m.intake}));
 vi.mock('../narrivaAccess.service.js',async original=>({...await original(),requireNarrivaClient:vi.fn()}));
+vi.mock('../noteAidTermination.service.js',async original=>({...await original(),loadTerminationHistory:vi.fn(async()=>({text:'Protected Identity appears in the historical chart.',counts:{notes:1,plans:0,ratings:0}}))}));
 vi.mock('../narrivaPlatformSettings.service.js',()=>({loadNarrivaSettings:async()=>({version:1,configuration:{mappings:{'97535':'clinical_code_decider'},generators:{}}}),applyNarrivaWritingGuidance:async({prompt})=>({prompt,settingsVersion:1})}));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -70,6 +71,15 @@ beforeEach(()=>{
 afterEach(()=>vi.unstubAllEnvs());
 
 describe('actual clinical generator shared service guidance boundary',()=>{
+ it('does not mistake chart-loaded identifiers for newly typed termination narrative',async()=>{
+  saved={...saved,clinical_session_id:null,service_code:null,output_json:JSON.stringify({sections:{},meta:{toolId:'clinical_termination'}})};
+  m.client.mockResolvedValue({id:10,provider_id:7,first_name:'Protected',last_name:'Identity'});
+  m.model.mockResolvedValue({text:'Reason for Termination:\nTreatment goals achieved.\nTreatment Modality and Interventions:\nCoping skills practice.\nTreatment Goals and Outcome:\nProvider reviewed the documented progress.\nRecommendations:\nContinue the practiced coping skills.',finishReason:'STOP'});
+  const {res,next}=await invoke({clinicalSessionId:null,serviceCode:null,toolId:'clinical_termination',termination:{reason:'goals_achieved',details:'Agreed goals completed.',recommendation:'Continue coping skills.'}});
+  expect(next).not.toHaveBeenCalled();
+  expect(res.status).not.toHaveBeenCalledWith(422);
+  expect(m.model).toHaveBeenCalledTimes(1);
+ });
  it('preserves a newer autosave when the generation snapshot no longer matches and never creates a replacement draft',async()=>{
   const before=structuredClone(saved);m.updateDraft.mockResolvedValueOnce(null);
   const {res,next}=await invoke();expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(409);

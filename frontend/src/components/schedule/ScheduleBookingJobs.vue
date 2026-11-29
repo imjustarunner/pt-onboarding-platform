@@ -8,6 +8,8 @@ const props = defineProps({ actorUserId: { type: Number, default: 0 } });
 const emit = defineEmits(['completed', 'appointments-saved', 'write-note']);
 const jobs = ref([]), error = ref('');
 const active = computed(() => jobs.value.filter(job => ['queued','processing'].includes(job.status)));
+const currentJobs = computed(() => jobs.value.filter(job => !job.recoveredFailure));
+const previousFailures = computed(() => jobs.value.filter(job => job.recoveredFailure));
 let generation = 0, timer, busy = false;
 const completed = new Set(), dismissed = new Set(), receiptTimers = new Set(), projected = new Set(), labels = new Map();
 function canWriteNote(job) {
@@ -21,7 +23,7 @@ function dismiss(id) {
   dismissed.add(id); jobs.value = jobs.value.filter(job => job.id !== id);
   try { localStorage.setItem(`schedule.booking-jobs.dismissed:${props.actorUserId}`, JSON.stringify([...dismissed].slice(-100))); } catch { /* optional persistence */ }
 }
-function track(job, { notify = true, restore = false, clientLabel } = {}) {
+function track(job, { notify = true, restore = false, recovered = false, clientLabel } = {}) {
   if (restore) { dismissed.delete(job?.id); completed.delete(job?.id); }
   if (!job?.id || dismissed.has(job.id)) return;
   if (clientLabel) labels.set(job.id, clientLabel);
@@ -30,7 +32,7 @@ function track(job, { notify = true, restore = false, clientLabel } = {}) {
   const newAppointments = appointments.filter(appointment => !projected.has(`${job.id}:${appointment.id}`));
   for (const appointment of newAppointments) projected.add(`${job.id}:${appointment.id}`);
   if (newAppointments.length) emit('appointments-saved', newAppointments, labels.get(job.id));
-  jobs.value = [...jobs.value.filter(item => item.id !== job.id), job];
+  jobs.value = [...jobs.value.filter(item => item.id !== job.id), { ...job, recoveredFailure: recovered && job.status === 'failed' }];
   if (job.status === 'completed' && !completed.has(job.id)) {
     completed.add(job.id); if (notify) emit('completed', job);
     if (!canWriteNote(job) && !job.result?.skippedDates?.length) {
@@ -58,7 +60,7 @@ watch(() => props.actorUserId, async id => {
   try {
     const { data } = await api.get('/office-schedule/booking-jobs', { skipGlobalLoading: true, timeout: 15000 });
     if (current !== generation) return;
-    for (const job of data.jobs || []) track(job, { notify: false });
+    for (const job of data.jobs || []) track(job, { notify: false, recovered: true });
   } catch { /* A newly accepted booking is still tracked immediately. */ }
   if (current === generation) timer = setInterval(check, 1500);
 }, { immediate: true });
@@ -67,7 +69,7 @@ defineExpose({ track });
 </script>
 <template>
  <section v-if="jobs.length" class="schedule-booking-jobs" aria-label="Session booking progress">
-  <article v-for="job in jobs" :key="job.id" :class="['booking-job',`booking-job--${job.status}`]">
+  <article v-for="job in currentJobs" :key="job.id" :class="['booking-job',`booking-job--${job.status}`]">
    <div role="status" aria-live="polite">
     <strong>{{ job.status === 'completed' ? `${job.completed || job.total} sessions scheduled` : job.status === 'failed' ? 'Session booking needs attention' : `Scheduling ${job.total} session${job.total === 1 ? '' : 's'}` }}</strong>
     <p v-if="job.status === 'failed'">{{ job.error || 'Scheduling paused. Refresh the schedule and retry the same booking to continue safely.' }}</p>
@@ -80,6 +82,10 @@ defineExpose({ track });
    <button v-if="canWriteNote(job)" class="booking-job-note" type="button" @click="emit('write-note', job.result.appointment)"><img :src="AURICWELL_MARK_URL" alt="" /> Write note</button>
    <button v-if="!['queued','processing'].includes(job.status)" type="button" @click="dismiss(job.id)" aria-label="Dismiss booking result">×</button>
   </article>
+  <details v-if="previousFailures.length" class="booking-job booking-job--failed">
+    <summary>{{ previousFailures.length }} earlier booking {{ previousFailures.length === 1 ? 'request needs' : 'requests need' }} review</summary>
+    <div v-for="job in previousFailures" :key="job.id"><p>{{ job.error }}</p><button type="button" @click="dismiss(job.id)" aria-label="Dismiss earlier booking result">Dismiss</button></div>
+  </details>
   <p v-if="error" role="status" class="booking-job-error">{{ error }} <button type="button" @click="check">Check progress</button></p>
  </section>
 </template>

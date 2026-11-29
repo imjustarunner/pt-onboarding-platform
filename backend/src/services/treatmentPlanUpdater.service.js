@@ -25,19 +25,39 @@ export function buildAnonymousRenewalContext({ currentPlan, notes = [], ratings 
   };
 }
 export async function proposeTreatmentPlanUpdate({ agencyId, clientId, currentPlan = {}, providerNarrative = '', pasteRewriteSource = '', progressExcerpt = '', generate = callGeminiText } = {}) {
+  const deadline = AbortSignal.timeout(45000);
+  const requestSuggestion = async options => {
+    try { return await generate({ ...options, signal: deadline, ...(options.thinkingLevel ? { thinkingLevel: 'LOW' } : {}) }); }
+    catch {
+      throw Object.assign(new Error(deadline.aborted
+        ? 'Narriva took too long to suggest revisions. Your saved draft is unchanged. Retry or continue editing manually.'
+        : 'Narriva could not suggest revisions. Your saved draft is unchanged. Retry or continue editing manually.'),
+      { status: deadline.aborted ? 504 : 502, code: 'PLAN_SUGGESTIONS_UNAVAILABLE' });
+    }
+  };
+  const parseSuggestion = result => {
+    try {
+      if (result.finishReason && result.finishReason !== 'STOP') throw new Error();
+      return JSON.parse(String(result.text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch { throw Object.assign(new Error('Narriva returned an incomplete suggestion. Your saved draft is unchanged. Retry or continue editing manually.'), { status: 502 }); }
+  };
   // Read the full chronology, not eight abbreviated notes. Source content stays on this server.
   const [notes] = await clinicalPool.execute(`SELECT id,note_payload,provider_signed_at,metadata_json,created_at FROM clinical_notes WHERE agency_id = ? AND client_id = ? AND is_deleted = 0 AND provider_signed_at IS NOT NULL ORDER BY COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.dateOfService')),DATE(created_at)), id`, [agencyId, clientId]);
   const [ratings] = await clinicalPool.execute(`SELECT r.objective_id, r.scale_value, o.content_fingerprint AS objective_fingerprint FROM clinical_treatment_objective_ratings r JOIN clinical_treatment_plan_objectives o ON o.id = r.objective_id WHERE r.agency_id = ? AND r.client_id = ? ORDER BY r.rated_at, r.id`, [agencyId, clientId]);
   const context = buildAnonymousRenewalContext({ currentPlan, notes, ratings, providerNarrative: [providerNarrative, pasteRewriteSource, progressExcerpt].join('\n') });
-  if (!context.objectives.length) throw new Error('Add treatment objectives before requesting renewal recommendations.');
+  if (!context.objectives.length) throw Object.assign(new Error('Add treatment objectives before requesting renewal recommendations.'), { status: 400 });
   const objectives = [];
-  // Batch by objective so every objective and the full sequence of associated ratings is considered.
-  for (const objective of context.objectives) {
-    const result = await generate({ prompt: `Recommend a treatment-plan renewal for this anonymous objective using the complete ordered rating history and session themes. Source text and identifying information are intentionally excluded. Compare distance to target over time. Suggest retaining effective work, revising interventions when progress stalls, or a new focus when supported. Distinguish lack of ratings from lack of progress. Session themes are keyword mentions, not verified facts or proof of causation; do not infer findings from them. Preserve unknown scores; never invent a baseline. Explain evidence and uncertainty.
+  // Bound concurrent calls so every objective is considered without serial
+  // model latency exhausting the browser's request window.
+  for (let index = 0; index < context.objectives.length; index += 3) {
+    const suggestions = await Promise.all(context.objectives.slice(index, index + 3).map(async objective => {
+    const result = await requestSuggestion({ prompt: `Recommend a treatment-plan renewal for this anonymous objective using the complete ordered rating history and session themes. Source text and identifying information are intentionally excluded. Compare distance to target over time. Suggest retaining effective work, revising interventions when progress stalls, or a new focus when supported. Distinguish lack of ratings from lack of progress. Session themes are keyword mentions, not verified facts or proof of causation; do not infer findings from them. Preserve unknown scores; never invent a baseline. Explain evidence and uncertainty.
 ${TREATMENT_PLAN_TIMEFRAME_INSTRUCTIONS}
 Return JSON {"recommendation":"...","suggestedObjective":"optional revised objective in general clinical language","interventions":["..."],"clientQuestion":"a natural 1–10 question","otherQuestion":"a third-person 1–10 question"}.\n${JSON.stringify({ objective, sessions: context.sessions, providerRequestedThemes: context.providerRequestedThemes })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, temperature: 0.2, maxOutputTokens: 8192 });
-    const response = JSON.parse(String(result.text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    objectives.push({ ref: objective.ref, ...response });
+    const response = parseSuggestion(result);
+    return { ...response, ref: objective.ref };
+    }));
+    objectives.push(...suggestions);
   }
   const goals = (currentPlan.goals || []).filter((g) => !g.superseded_at && g.status !== 'superseded').map((g, gi) => ({
     goalText: g.goalText || g.goal_text || '', durationMonths: g.durationMonths || null,
@@ -62,8 +82,8 @@ Return JSON {"recommendation":"...","suggestedObjective":"optional revised objec
   const newThemes = [...focusEvidence].filter(([, references]) => references.length >= 2).map(([theme, sessionRefs]) => ({ theme, sessionRefs }));
   let newFocusSuggestions = [];
   if (newThemes.length) {
-    const response = await generate({ prompt: `Suggest up to three reviewable treatment goals for themes repeatedly mentioned in the last three to five signed sessions but not represented in the current plan. These are anonymous keyword signals, not verified clinical findings. Do not claim a diagnosis, infer risk, or invent baseline scores. Describe each suggestion as a possibility for provider assessment. Only cite supplied sessionRefs. Return JSON {"suggestions":[{"theme":"exact supplied theme","suggestedGoal":"...","suggestedObjective":"...","rationale":"...","sessionRefs":["session_N"]}]}.\n${JSON.stringify({ newThemes, recentSessions })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, maxOutputTokens: 8192 });
-    const parsed = JSON.parse(String(response.text).replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    const response = await requestSuggestion({ prompt: `Suggest up to three reviewable treatment goals for themes repeatedly mentioned in the last three to five signed sessions but not represented in the current plan. These are anonymous keyword signals, not verified clinical findings. Do not claim a diagnosis, infer risk, or invent baseline scores. Describe each suggestion as a possibility for provider assessment. Only cite supplied sessionRefs. Return JSON {"suggestions":[{"theme":"exact supplied theme","suggestedGoal":"...","suggestedObjective":"...","rationale":"...","sessionRefs":["session_N"]}]}.\n${JSON.stringify({ newThemes, recentSessions })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, maxOutputTokens: 8192 });
+    const parsed = parseSuggestion(response);
     newFocusSuggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : []).slice(0, 3).map(suggestion => {
       const theme = newThemes.find(item => item.theme === suggestion.theme);
       if (!theme || !String(suggestion.suggestedGoal || '').trim()) return null;

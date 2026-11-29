@@ -8,6 +8,14 @@ beforeEach(() => {
   api.get.mockResolvedValue({ data: { approval: { contentHash: 'current-hash', providerApproved: false, supervisorApproved: false, ready: false }, canProviderSign: true } });
   api.post.mockResolvedValue({ data: { approval: { contentHash: 'current-hash', providerApproved: true, supervisorApproved: false, ready: false } } });
 });
+it('shows the supervisor change request to the plan author with the recorded feedback', async () => {
+  api.get.mockResolvedValue({data:{approval:{providerApproved:true,changesRequested:true,changeRequest:{feedback:'Clarify the measurable frequency for objective 1.'}},canProviderSign:true}});
+  const wrapper=mount(Panel,{props:{agencyId:4,clientId:50,planId:10}});
+  await flushPromises();
+  expect(wrapper.get('[aria-label="Treatment plan changes requested"]').text()).toContain('Clarify the measurable frequency');
+  expect(wrapper.text()).not.toContain('Clinical approval is complete');
+  wrapper.unmount();
+});
 it('requires an explicit provider attestation and preserves the supervisor review step', async () => {
   const wrapper = mount(Panel, { props: { agencyId: 4, clientId: 50, planId: 10 } });
   await flushPromises();

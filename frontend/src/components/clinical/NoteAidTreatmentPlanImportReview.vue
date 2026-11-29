@@ -889,7 +889,7 @@ function applyPlanRecord(plan) {
   model.value = reactive({
     effectiveDate: String(plan.source_tool_id||'').startsWith('client_records_import:') ? todayIsoDate() : (plan.effective_date || plan.effectiveDate || '').toString().slice(0, 10) || todayIsoDate(),
     presentingProblem: plan.presenting_problem || presentMatch?.[1]?.trim() || plan.presentingProblem || '',
-    prescribedFrequency: freqMatch?.[1]?.trim() || plan.prescribedFrequency || plan.prescribed_frequency || '',
+    prescribedFrequency: plan.prescribedFrequency ?? plan.prescribed_frequency ?? freqMatch?.[1]?.trim() ?? '',
     dischargePlan: withoutReviewPreamble(discMatch?.[1]?.trim() || plan.dischargePlan || (!presentMatch && !freqMatch ? discharge : '')),
     ...planDiagnosisFields(linkedDiagnoses.length ? linkedDiagnoses : sourceDiagnoses, sharedJustification, { imported: !linkedDiagnoses.length && !!plan.recordsImportSource }),
     goals: (plan.goals || []).map((g) => mapGoal({ ...g, aiGenerated: plan.aiGenerated || g.aiGenerated }, (plan.effective_date || plan.effectiveDate || '').toString().slice(0,10)))
@@ -1340,7 +1340,9 @@ async function runUpdaterPropose() {
       aiContentUsed.value = true;
       }
   } catch (e) {
-    if (activeSuggestion.value === request) error.value = e.response?.data?.error?.message || e.message || 'Could not propose treatment plan update';
+    if (activeSuggestion.value === request) error.value = e.response?.data?.error?.message
+      || (e.message === 'Network Error' ? 'The connection closed before Narriva returned suggestions. Your saved draft is unchanged. Retry or continue editing manually.' : e.message)
+      || 'Could not propose treatment plan update';
   } finally {
     endPlanSuggestion(request);
   }

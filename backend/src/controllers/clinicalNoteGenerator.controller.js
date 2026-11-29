@@ -1521,7 +1521,11 @@ export const generateClinicalNote = async (req, res, next) => {
       }
     }
     const privacyContext = createSessionPrivacyContext({identifiers:scrubExtraNames,clientNames:sessionClientNames,providerNames:[req.user.first_name,req.user.last_name,req.user.firstName,req.user.lastName]});
-    if(narrivaWorkflow)requireNarrivaIdentifierCorrection(inputText,scrubExtraNames);
+    // Chart history is trusted source material that still passes through privacy
+    // inspection. Only newly entered text should require manual correction.
+    if(narrivaWorkflow)requireNarrivaIdentifierCorrection(terminationRequested
+      ? [providerInputText, termination.details, termination.recommendation].filter(Boolean).join('\n')
+      : inputText,scrubExtraNames);
     inputText = await privacyContext.redact(inputText);
     const scrubbedRevision = revisionInstruction
       ? revisionInstruction

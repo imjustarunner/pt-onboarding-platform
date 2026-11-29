@@ -1,6 +1,6 @@
 export function splitTreatmentPlanSections(plan = {}) {
-  const raw = String(plan.discharge_plan || plan.dischargePlan || '').trim();
-  const result = { presentingProblem: plan.presenting_problem || plan.presentingProblem || '', prescribedFrequency: plan.prescribed_frequency || plan.prescribedFrequency || '', dischargePlan: '' };
+  const raw = String(plan.dischargePlan ?? plan.discharge_plan ?? '').trim();
+  const result = { presentingProblem: plan.presentingProblem ?? plan.presenting_problem ?? '', prescribedFrequency: plan.prescribedFrequency ?? plan.prescribed_frequency ?? '', dischargePlan: '' };
   let key = 'dischargePlan';
   const parts = { presentingProblem: [], prescribedFrequency: [], dischargePlan: [] };
   for (const line of raw.split(/\r?\n/)) {

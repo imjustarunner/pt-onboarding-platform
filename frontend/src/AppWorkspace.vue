@@ -752,6 +752,7 @@
                       class="nav-dropdown-sep"
                       v-if="showManagementBillingLinks && showManagementContentAboveBilling"
                     />
+                    <router-link :to="orgTo('/admin/medical-billing')" v-if="canSeeMedicalBilling" @click="closeAllNavMenus">Billing &amp; Claims</router-link>
                     <router-link :to="orgTo('/admin/learning-billing')" v-if="canSeePayrollManagement && learningBillingNavEnabled" >Learning Billing</router-link>
                     <router-link :to="orgTo('/admin/budget-management')" v-if="canSeeBudgetManagement" >Budget Management</router-link>
 
@@ -1834,6 +1835,7 @@
                     v-if="showManagementBillingLinks && showManagementContentAboveBilling"
                     class="mobile-nav-sep"
                   />
+                  <router-link :to="orgTo('/admin/medical-billing')" v-if="canSeeMedicalBilling" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Billing &amp; Claims</router-link>
                   <router-link :to="orgTo('/admin/learning-billing')" v-if="canSeePayrollManagement && learningBillingNavEnabled" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Learning Billing</router-link>
                   <router-link :to="orgTo('/admin/budget-management')" v-if="canSeeBudgetManagement" @click="closeMobileMenu" class="mobile-nav-link mobile-nav-sublink">Budget Management</router-link>
                   <div
@@ -5223,7 +5225,7 @@ const showManagementHubLinks = computed(
 );
 
 const showManagementBillingLinks = computed(
-  () => (canSeePayrollManagement.value && learningBillingNavEnabled.value) || canSeeBudgetManagement.value
+  () => canSeeMedicalBilling.value || (canSeePayrollManagement.value && learningBillingNavEnabled.value) || canSeeBudgetManagement.value
 );
 
 const showManagementDigitalFormsLink = computed(

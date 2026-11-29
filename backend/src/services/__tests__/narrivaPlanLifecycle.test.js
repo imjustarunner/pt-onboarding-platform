@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateTreatmentPlanForEncounter, projectedGoalDeadline } from '../../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { objectiveTargetReached, ensureTreatmentPlanAchievementTask, queueSignedObjectiveAchievements } from '../treatmentPlanAchievement.service.js';
@@ -7,6 +7,8 @@ import { treatmentPlanApprovalState, treatmentPlanContentHash, attestTreatmentPl
 import { loadEncounterTreatmentPlanEligibility, assertEncounterTreatmentPlanEligibility } from '../treatmentPlanEncounterEligibility.service.js';
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
+import pool from '../../config/database.js';
+after(async () => { await Promise.all([pool.end(), clinicalPool.end()]); });
 import { loadTreatmentPlanReview } from '../narrivaTreatmentPlanReview.service.js';
 import { loadClinicalMseHistory } from '../clinicalMseHistory.service.js';
 

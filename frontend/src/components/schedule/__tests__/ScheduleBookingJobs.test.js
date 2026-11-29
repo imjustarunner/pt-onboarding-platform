@@ -6,6 +6,14 @@ import Jobs from '../ScheduleBookingJobs.vue';
 let wrapper;const job={id:'job-1',status:'processing',phase:'saving',completed:7,total:26};
 beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();localStorage.clear();m.get.mockImplementation(async url=>({data:url.endsWith('/booking-jobs')?{jobs:[job]}:{job:{...job,status:'completed',completed:26,result:{appointmentIds:[1,2]}}}}));});
 afterEach(()=>{wrapper?.unmount();vi.useRealTimers();});
+it('keeps recovered failures in prior request history without presenting them as a current booking error', async()=>{
+ m.get.mockResolvedValue({data:{jobs:[{...job,status:'failed',error:'Your room reservation does not cover an earlier date.'}]}});
+ wrapper=mount(Jobs,{props:{actorUserId:501}});await flushPromises();
+ expect(wrapper.find('details').text()).toContain('earlier booking request needs review');
+ expect(wrapper.findAll('article')).toHaveLength(0);
+ await wrapper.get('[aria-label="Dismiss earlier booking result"]').trigger('click');
+ expect(wrapper.find('section').exists()).toBe(false);
+});
 it('recovers an actor’s active booking after a reload and reports completion outside the modal',async()=>{
  wrapper=mount(Jobs,{props:{actorUserId:501}});await flushPromises();expect(wrapper.text()).toContain('7 of 26');expect(wrapper.text()).toContain('keep using your schedule');
  await vi.advanceTimersByTimeAsync(2000);await flushPromises();expect(wrapper.text()).toContain('26 sessions scheduled');expect(wrapper.emitted('completed')).toHaveLength(1);

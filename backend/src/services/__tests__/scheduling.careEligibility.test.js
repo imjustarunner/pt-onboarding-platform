@@ -7,6 +7,7 @@ vi.mock('../providerServiceOfferings.service.js',()=>({readProviderServices:mock
 vi.mock('../../models/TenantService.model.js',()=>({default:{listForAgency:mocks.tutoringServices}}));
 vi.mock('../billingPolicy.service.js', () => ({ isServiceCodeEnabledForAgency: async () => true, resolvePolicyRuleForServiceCode: async () => null }));
 import { getSchedulingBookingMetadata, validateSchedulingSelection } from '../schedulingTaxonomy.service.js';
+import StaffServiceAssignment from '../../models/StaffServiceAssignment.model.js';
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.rollout.mockResolvedValue({enabled:true});
@@ -20,6 +21,17 @@ beforeEach(() => {
   });
 });
 describe('scheduling requires a care assignment as well as credentials', () => {
+  it('excludes services outside explicit staff assignments without widening credentials', async () => {
+    mocks.read.mockResolvedValue({canProvideCare:true,credentialTier:'bachelors'});
+    mocks.tutoringServices.mockResolvedValue([{id:22,serviceCode:'H0004',isActive:true}]);
+    const assignment=vi.spyOn(StaffServiceAssignment,'listServiceIdsForUser').mockResolvedValue([33]);
+    try {
+      expect((await getSchedulingBookingMetadata({agencyId:6,providerId:8})).eligibleServiceCodes).toEqual([]);
+      assignment.mockResolvedValue([22]);
+      expect((await getSchedulingBookingMetadata({agencyId:6,providerId:8})).eligibleServiceCodes.map(row=>row.code)).toContain('H0004');
+      expect((await getSchedulingBookingMetadata({agencyId:6,providerId:8})).eligibleServiceCodes.map(row=>row.code)).not.toContain('90791');
+    } finally { assignment.mockRestore(); }
+  });
   it('loads only the configured tutoring code for an agency tutor and keeps clinical codes unavailable',async()=>{
     mocks.read.mockResolvedValue({canProvideCare:false,canProvideTutoring:true,credentialTier:'unknown'});
     mocks.offered.mockResolvedValue({careEligibility:{canProvideCare:false,canProvideTutoring:true},services:[{serviceType:'tutoring',offered:true}]});

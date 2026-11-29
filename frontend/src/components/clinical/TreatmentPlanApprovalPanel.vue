@@ -4,6 +4,10 @@
     <p>Review the plan before signing. After clinical approval, it can be shared with the client or guardian.</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="approval">
+      <section v-if="approval.changesRequested" role="status" aria-label="Treatment plan changes requested">
+        <strong>Supervisor requested changes</strong>
+        <p>{{ approval.changeRequest?.feedback || 'Open the plan revision to address the requested changes before signing again.' }}</p>
+      </section>
       <p v-if="!approval.legacyRecordOnFile"><strong>Provider:</strong> {{ approval.providerApproved ? 'Signed and reviewed' : 'Review required' }}<template v-if="approval.supervisorRequired !== false"> · <strong>Supervisor:</strong> {{ approval.supervisorApproved ? 'Approved' : 'Review required' }}</template></p>
       <p v-if="approval.legacyRecordOnFile">This historical finalized plan remains on file. Review and sign this version before sharing it.</p>
       <template v-if="canProviderSign && !readOnly && (!approval.providerApproved || needsFinalization)">

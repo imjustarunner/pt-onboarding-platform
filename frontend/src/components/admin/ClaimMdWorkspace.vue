@@ -153,6 +153,7 @@
       <p>Session #{{ review.clinicalSessionId }} · Signed note #{{ review.clinicalNoteId }} · {{ review.lifecycle }}</p>
       <p v-if="review.payload"><strong>{{ review.payload.pat_name_f }} {{ review.payload.pat_name_l }}</strong> · {{ review.payload.payer_name }} · Member {{ review.payload.ins_number }}</p>
       <p v-if="review.payload">Billing NPI {{ review.payload.bill_npi }} · Rendering NPI {{ review.payload.prov_npi }}</p>
+      <details v-if="review.payload"><summary>Claim-form preview</summary><ClaimSubmissionSnapshot :payload="review.payload" :supervision="review.supervision" /></details>
       <div v-if="review.payload?.facility_npi" class="facility-identity" aria-label="Service facility on claim">
         <strong>Service facility: {{ review.payload.facility_name }}</strong>
         <div>{{ review.payload.facility_addr_1 }}<template v-if="review.payload.facility_addr_2"> · {{ review.payload.facility_addr_2 }}</template></div>

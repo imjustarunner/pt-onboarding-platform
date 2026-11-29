@@ -18201,7 +18201,7 @@ const loadBookingMetadataForProvider = async () => {
   } else if (!showRequestModal.value) {
     return;
   }
-  const providerId = Number(scheduleActorUserId.value || props.userId || authStore.user?.id || 0);
+  const providerId = Number(bookingTargetUserId.value || scheduleActorUserId.value || props.userId || authStore.user?.id || 0);
   if (!providerId) {
     resetBookingMetadataState();
     return;
@@ -25446,6 +25446,13 @@ watch(
     }, 250);
   }
 );
+
+watch([bookingServiceCode, editorDateYmd, editorStartTime, editorEndTime], () => {
+  modalError.value = '';
+});
+watch(bookingTargetUserId, () => {
+  if (showRequestModal.value && showClinicalBookingFields.value) void loadBookingMetadataForProvider();
+});
 
 watch([bookingModality, () => bookingServiceLocationOptions.value.length], () => {
   preferDefaultServiceLocation();

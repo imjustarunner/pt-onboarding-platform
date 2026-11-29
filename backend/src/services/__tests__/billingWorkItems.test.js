@@ -2,6 +2,12 @@ import { describe,it,expect,vi } from 'vitest';
 import { billingWorkStage,normalizeBillingWorkItem,filterBillingWorkItems,loadBillingWorkItems } from '../billingWorkItems.service.js';
 
 describe('unified billing work stages',()=>{
+ it('shows diagnosis codes and keeps claim and approved clinical locations distinct without inventing financial fields',()=>{
+  const item=normalizeBillingWorkItem({claimId:8,place_of_service:'11',service_location_id:42,duration_minutes:60,
+   diagnosis_codes_json:[{icd10_code:'F41.1'},{icd10Code:'F32.1'}],encounter_context_json:{placeOfService:'10'},note_addendum_count:1});
+  expect(item).toMatchObject({diagnosis_codes:['F41.1','F32.1'],place_of_service:'11',clinical_place_of_service:'10',service_location_id:42,duration_minutes:60,note_addendum_count:1,amount_cents:null});
+  expect(item.billing_npi).toBeUndefined();
+ });
  it.each([
   [{},'note_needed'],[{draft_id:3},'draft'],[{clinical_note_id:4},'draft'],
   [{clinical_note_id:4,provider_signed_at:'2026-11-01'},'pending_review'],

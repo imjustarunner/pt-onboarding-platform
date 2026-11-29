@@ -52,6 +52,15 @@ async function readPair() {
   expect(next).not.toHaveBeenCalled();
   return { chart: chart.json.mock.calls[0][0].note, review: review.json.mock.calls[0][0] };
 }
+it('shows an author the recorded submission review and resolves the actual reviewer name',async()=>{
+ note.metadata_json.reviewRequests=[{id:'review-1',createdByUserId:9,action:'changes_needed',message:'Clarify the encounter location.'}];
+ m.main.mockImplementation(async sql=>sql.startsWith('SELECT id,first_name,last_name FROM users')?[[{id:9,first_name:'Synthetic',last_name:'Supervisor'}]]:[[]]);
+ const req={user:{id:7,role:'provider'},params:{noteId:'444'},query:{agencyId:'450'}},res=response(),next=vi.fn();
+ await getClinicalNoteById(req,res,next);
+ expect(next).not.toHaveBeenCalled();
+ expect(res.json.mock.calls[0][0].note.submissionReview).toMatchObject({status:expect.any(String),score:null});
+ expect(res.json.mock.calls[0][0].note.reviewRequests[0].createdByName).toBe('Synthetic Supervisor');
+});
 it('opens an existing signed H0002 with missing service times using matching endpoint snapshots', async () => {
   const pair = await readPair();
   expect(pair.chart.reviewSnapshotToken).toBe(pair.review.reviewSnapshotToken);
