@@ -4,7 +4,7 @@
     <div v-if="arrival && !sessionBlocked" class="arrival-shade" @keydown="trapFocus">
       <section ref="panel" class="arrival-panel" role="alertdialog" aria-modal="true" aria-labelledby="arrival-title" aria-describedby="arrival-message" tabindex="-1">
         <span class="arrival-icon" aria-hidden="true">✓</span>
-        <p class="arrival-eyebrow">OFFICE CHECK-IN</p>
+        <p class="arrival-eyebrow"><img src="/auricwell/logo.png" alt="" width="28" height="28" style="vertical-align:middle;margin-right:8px" />AuricWell · Office check-in</p>
         <h2 id="arrival-title">Your client is here.</h2>
         <p id="arrival-message">{{ arrival.message }}</p>
         <div v-if="arrival.feedback" class="feedback-summary">

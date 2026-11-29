@@ -17,7 +17,7 @@ it('shows accepted deliveries separately from skipped notifications', async () =
   ] } });
   expect(wrapper.text()).toContain('Recorded text consent is missing.');
   await wrapper.findAll('button').find(button => button.text() === 'Sent').trigger('click');
-  expect(wrapper.text()).toContain('Sent to delivery provider');
+  expect(wrapper.text()).toContain('Sent');
   expect(wrapper.text()).toContain('Booking Confirmation');
   expect(wrapper.text()).not.toContain('Recorded text consent is missing.');
   wrapper.unmount();

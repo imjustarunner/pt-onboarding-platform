@@ -24,12 +24,12 @@ export function sessionCommunicationTimeline(reminders = [], communications = []
     return { id: `reminder-${row.id}`, reminderId: row.id, category: 'notifications', direction: 'outbound',
       channel: String(row.kind || '').includes(':in_app') ? 'in_app' : row.channel,
       kind: row.ruleKey === 'manual_extra' ? 'Manual reminder' : 'Scheduled reminder',
-      bodyPreview: log?.metadata?.bodyRendered ? row.messageBody || log.bodyPreview : log?.bodyPreview || row.messageBody || '', metadata,
+      bodyPreview: log?.metadata?.emailRecordAvailable ? 'Saved email · open the rendered message to see its content.' : log?.metadata?.bodyRendered ? row.messageBody || log.bodyPreview : log?.bodyPreview || row.messageBody || '', metadata,
       createdAt: row.sentAt || row.createdAt || row.scheduledFor };
   });
   const activity = communications.filter(row => !(row.direction === 'outbound' && remindersById.has(Number(row.reminderId))))
     .filter(row => !(row.kind === 'additional_reminder' && row.metadata?.deliveryStatus === 'queued' && reminders.length))
-    .map(row => ({ ...row, id: `communication-${row.id}`, category: row.direction === 'inbound' ? 'replies' : 'notifications' }));
+    .map(row => ({ ...row, kind:row.metadata?.portalNotice?'Portal schedule update':row.kind, id: `communication-${row.id}`, category: row.direction === 'inbound' ? 'replies' : 'notifications' }));
   return [...deliveries, ...activity];
 }
 
@@ -52,6 +52,10 @@ export function appointmentNotificationItems(reminders, communications) {
     at: utcMysqlToIso(row.createdAt),
     recipientName: row.metadata.recipient || '',
     bodyPreview: row.bodyPreview || '',
-    reason: row.metadata.reason || ''
+    reason: row.metadata.reason || '',
+    openedAt: utcMysqlToIso(row.metadata.openedAt),
+    openTrackingAvailable:row.metadata.openTrackingAvailable===true,
+    emailRecordAvailable:row.metadata.emailRecordAvailable===true,
+    communicationId:row.metadata.communicationId || null
   }));
 }

@@ -967,7 +967,7 @@ export const listMyThreads = async (req, res, next) => {
               t.thread_type${teamCol}${channelCols},
               t.message_channel,
               t.client_id,
-              EXISTS(SELECT 1 FROM dependent_portal_threads dp WHERE dp.thread_id=t.id) AS personal_portal,
+              (EXISTS(SELECT 1 FROM dependent_portal_threads dp WHERE dp.thread_id=t.id) OR EXISTS(SELECT 1 FROM dependent_private_conversations pc WHERE pc.thread_id=t.id)) AS personal_portal,
               t.updated_at,
               lm.id AS last_message_id${previewColumns},
               CASE WHEN t.message_channel = 'secure' THEN 'Secure message — open to read' ELSE lm.body END AS last_message_body,
@@ -1687,6 +1687,8 @@ export const sendMessage = async (req, res, next) => {
       if(isSecureMessage){
         const {familySharedConversations,assertReviewedFamilyRecipients}=await import('../services/familySharedConversations.service.js');
         const shared=await familySharedConversations.requireAccess(req.user.id,threadId,{forSend:true,db:messageDb});
+        const {privateThreadAccess}=await import('../services/dependentPrivateConversation.service.js');
+        if(!shared)await privateThreadAccess(req.user.id,threadId,{forSend:true,db:messageDb});
         if(shared){assertReviewedFamilyRecipients({shared,userId:req.user.id,expectedRecipientUserIds:req.body?.expectedRecipientUserIds});const {requireSharedFamilyAck}=await import('../services/sharedFamilyNotice.service.js');await requireSharedFamilyAck({userId:req.user.id,agencyId:shared.agencyId},messageDb);}
       }
       const [ins] = await messageDb.execute(`INSERT INTO chat_messages (${columns.join(', ')}) VALUES (${values.map(() => '?').join(', ')})`, values);

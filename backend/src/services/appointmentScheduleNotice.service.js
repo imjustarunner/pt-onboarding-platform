@@ -24,6 +24,7 @@ async function textOptedInParent(d, { agencyId, clientId, target, facts, portalU
 const active = a => ['scheduled', 'confirmed', 'client_confirmed'].includes(a?.status);
 const canceled = a => ['canceled','cancelled','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','canceled_by_agency','late_canceled','rescheduled','no_show'].includes(a?.status);
 const defaults = {
+  portalNotify:async input=>(await import('./appointmentPortalNotice.service.js')).publishAppointmentPortalNotice(input),
   database: pool, now: () => new Date(), encrypt: maybeEncryptNotePayload, decrypt: maybeDecryptNotePayload,
   receipts:cancellationEmailReceipts,
   appointment: async id => (await import('../models/Appointment.model.js')).default.findById(id),
@@ -287,11 +288,13 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
       const sentTargets = new Set();
       const copyProvider=entries.every(entry=>entry.payload.facts?.copyProvider===true&&entry.payload.facts?.noShowReviewFinalized===true);
       const providerTarget=copyProvider?await d.providerRecipient({providerId:seed.provider_id,agencyId:seed.agency_id}):null;
+      const portalReceipt=await d.portalNotify({batchId,appointmentId:entries[0].appointment.id,agencyId:seed.agency_id,clientId:seed.client_id,recipients:family.recipients,message});
       for (const e of entries) {
         await db.execute("UPDATE appointment_schedule_notices SET status='sending',batch_id=? WHERE id=? AND status='pending'", [batchId,e.row.id]);
         await audit(e.row,'sending','Final schedule update prepared for delivery. Verify delivery status before resending.');
       }
-      for (const channel of channels.length ? channels : ['in_app']) for (const target of [...(channel==='email' && individualReview ? individualTargets : targets),...(channel==='email'&&copyProvider?[providerTarget||{key:`provider:${seed.provider_id}`,role:'provider',userId:seed.provider_id,email:'',authorized:false}]:[])]) {
+      if(portalReceipt.created)for(const target of family.recipients)await d.log({appointmentId:entries[0].appointment.id,agencyId:seed.agency_id,channel:'in_app',direction:'outbound',kind:'other',bodyPreview:message.text,metadata:{deliveryStatus:'sent',portalNotice:true,guardianUserId:target.userId,clientId:seed.client_id,recipient:target.role==='client'?'Client portal':'Guardian portal'}});
+      for (const channel of channels.filter(channel=>channel!=='in_app')) for (const target of [...(channel==='email' && individualReview ? individualTargets : targets),...(channel==='email'&&copyProvider?[providerTarget||{key:`provider:${seed.provider_id}`,role:'provider',userId:seed.provider_id,email:'',authorized:false}]:[])]) {
         const providerCopy=target?.role==='provider';
         let attempted = false, communication = null, recipient = null, externalId = null, status = 'failed', reason = null, receipt = null;
         let recipientMessage = buildScheduleNoticeMessage(entries,portalUrl,{recipientUserId:target?.userId || null});

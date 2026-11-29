@@ -72,3 +72,5 @@ it('offers a first password to a new guardian in the packet language',()=>{
  expect(message.text).toContain('SchoolCareBridge');
  expect(message.linkUrl).toBe(url);
 });
+
+it('uses the same public Inner Strength PNG mark in ordinary clinical email without QA-only configuration',()=>{const brand=enrollmentMailBrand({agency:{name:'The Inner Strength Institute',slug:'tisi'},domain:'innerstrengthin.com',clinicalOverride:true});const html=renderPortalEmail({brand,text:'Your appointment is ready.'});expect(html).toContain('https://auricwell.com/assets/branding/innerstrength-mark.png');expect(html).toContain('AuricWell');expect(html).toContain('The Inner Strength Institute');});

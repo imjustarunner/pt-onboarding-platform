@@ -29,3 +29,7 @@ describe('single-client personal portal boundaries',()=>{
   }
  });
 });
+
+it.each([['GET','notification-setup'],['GET','reminder-preferences'],['PUT','reminder-preferences'],['POST','notification-setup/sms-consent'],['POST','notification-setup/sms-category']])('allows %s only for the own-client preference endpoint %s',(method,suffix)=>{expect(dependentRouteAllowed(method,`/api/guardian-portal/clients/8/${suffix}`,8)).toBe(true);expect(dependentRouteAllowed(method,`/api/guardian-portal/clients/9/${suffix}`,8)).toBe(false);});
+it.each([{method:'GET',url:'/api/guardian-portal/help-context',query:{clientId:9}},{method:'POST',url:'/api/guardian-portal/clients/8/notification-setup/sms-consent',body:{clientIds:[8,9]}}])('rejects another client in contact/setup payloads',async value=>{execute.mockResolvedValue([[{client_id:8}]]);const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();await enforceDependentPortalScope({user:{id:3,role:'client_guardian'},originalUrl:value.url,...value},res,next);expect(res.status).toHaveBeenCalledWith(403);expect(next).not.toHaveBeenCalled();});
+it('allows own-client contact context before the first portal login',async()=>{execute.mockResolvedValue([[{client_id:8}]]);const next=vi.fn();await enforceDependentPortalScope({user:{id:3,role:'client_guardian'},originalUrl:'/api/guardian-portal/help-context',method:'GET',query:{clientId:8,agencyId:2}},{},next);expect(next).toHaveBeenCalledOnce();});

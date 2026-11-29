@@ -16,7 +16,7 @@ vi.mock('../appointmentEmailActions.service.js',()=>({sendAppointmentEmail:m.app
 vi.mock('../appointmentReminder.service.js',()=>({logCommunication:m.log,cancelPendingReminders:vi.fn()}));
 vi.mock('../appointmentReply.service.js',()=>({buildReminderMessage:vi.fn(()=> 'Clinical title and action token that must stay out of contact reminders'),buildConfirmationMessage:vi.fn(),interpretAppointmentReply:vi.fn()}));
 vi.mock('../intakeCommunicationChoices.service.js',()=>({latestIntakeCommunicationChoices:vi.fn(async()=>null),INTAKE_COMMUNICATION_VERSION:'test'}));
-vi.mock('../unifiedEmail/unifiedEmailSender.service.js',()=>({sendNotificationEmail:m.sendEmail}));
+vi.mock('../clientPortalEmail.service.js',()=>({sendClientPortalEmail:m.sendEmail}));
 vi.mock('../familyNotificationChoices.service.js',()=>({familyNotificationDeliveryGate:m.gate,latestFamilyEmailSchedulingChoice:vi.fn(async()=>null)}));
 vi.mock('../appointmentCancellationNotification.service.js',()=>({processDueCancellationNotifications:vi.fn(async()=>({processed:0}))}));
 vi.mock('../appointmentReplacementOffer.service.js',()=>({replacementOffers:{processBookings:vi.fn(async()=>({processed:0}))}}));

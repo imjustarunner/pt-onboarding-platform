@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
+import SavedAppointmentEmail from './SavedAppointmentEmail.vue';
 import OfferedTimeDialog from './OfferedTimeDialog.vue';
 const props = defineProps({ appointmentId: { type: Number, required: true }, clientId: {type:Number,default:0}, inlineOfferHistory: Boolean });
 const rows = ref([]); const loading = ref(false); const busy = ref(0); const error = ref(''); const notice = ref(''); let request = 0;
@@ -47,6 +48,7 @@ const visibleCommunications = computed(() => {
 watch(filter, () => { typeFilter.value = 'all'; });
 const isActivityEntry = row => isReminderQueueActivity(row) || (row.metadata.scheduleNotice && row.channel === 'in_app' && !row.metadata.scheduleNoticeDeliveryId);
 function detailsLabel(row) {
+  if(row.channel==='email' && row.direction!=='inbound' && !row.metadata.emailRecordAvailable)return 'Saved text preview · sent HTML unavailable';
   if (isActivityEntry(row)) return 'View scheduling activity';
   if (row.metadata.body || row.metadata.bodyRendered || row.category === 'comments') return 'View message';
   return 'View saved preview';
@@ -69,7 +71,7 @@ function statusLabel(row) {
   const status = deliveryStatus(row);
   if (isReminderQueueActivity(row)) return 'Reminders scheduled';
   if (row.category === 'comments') return 'Saved securely';
-  return ({ received:'Reply received', recorded:'Activity logged', canceled:'Canceled — not sent', sent: 'Sent to delivery provider', delivered: 'Delivery confirmed', pending: 'Queued', queued: 'Queued', queued_earlier: 'Queued earlier · see later status', scheduled: 'Scheduled', superseded: 'Replaced by a later edit', suppressed: 'Sending skipped', processed: 'Processed — see delivery results', failed: 'Failed — review details', skipped: 'Not sent', sending: 'Delivery in progress — verify before resending', review: 'Delivery uncertain — manual review required', held: 'Held — manual review required' })[status] || (status ? status.replaceAll('_', ' ') : 'Activity logged');
+  return ({ received:'Reply received', recorded:'Activity logged', canceled:'Canceled — not sent', sent: row.channel==='email'?'Email sent':row.channel==='sms'?'Text sent':'Saved in portal', delivered: 'Delivery confirmed', pending: 'Queued', queued: 'Queued', queued_earlier: 'Queued earlier · see later status', scheduled: 'Scheduled', superseded: 'Replaced by a later edit', suppressed: 'Sending skipped', processed: 'Processed — see delivery results', failed: 'Failed — review details', skipped: 'Not sent', sending: 'Delivery in progress — verify before resending', review: 'Delivery uncertain — manual review required', held: 'Held — manual review required' })[status] || (status ? status.replaceAll('_', ' ') : 'Activity logged');
 }
 function when(value) { const raw = String(value || ''); const date = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T') + 'Z'); return Number.isFinite(+date) ? date.toLocaleString() : ''; }
 async function load() {
@@ -132,24 +134,26 @@ watch(() => [props.appointmentId,props.clientId], () => { rows.value = [];commen
         <p class="communication-meta">{{ when(row.createdAt) }}<template v-if="row.metadata.author"> · By: {{row.metadata.author}}</template><template v-if="row.metadata.recipient"> · {{row.direction==='inbound'?'From':'To'}}: {{ row.metadata.recipient }}</template><template v-if="row.metadata.clientId"> · Client #{{ row.metadata.clientId }}</template></p>
         <p v-if="row.category==='replies' && row.metadata.actionStatus" class="communication-meta">{{['applied','completed'].includes(row.metadata.actionStatus)?'RSVP response applied to this session.':'Reply saved for staff review.'}}</p>
         <p v-if="row.metadata.scheduledFor && ['pending','queued'].includes(deliveryStatus(row))" class="communication-meta">Planned send: {{ when(row.metadata.scheduledFor) }}. Later edits may change this time.</p>
+        <p v-if="row.channel==='email' && ['sent','delivered'].includes(deliveryStatus(row))" class="communication-meta">{{row.metadata.openedAt ? `Open detected: ${when(row.metadata.openedAt)} · email apps may load images automatically` : row.metadata.openTrackingAvailable ? 'No open detected · this does not prove the email is unread' : 'Open tracking unavailable for this email'}}</p>
+        <SavedAppointmentEmail v-if="row.metadata.emailRecordAvailable" :appointment-id="appointmentId" :communication-id="Number(row.metadata.communicationId)" />
         <p v-if="row.metadata.sentAt" class="communication-meta">Sent: {{ when(row.metadata.sentAt) }}</p>
         <p v-if="row.metadata.deliveredAt" class="communication-meta">Delivered: {{ when(row.metadata.deliveredAt) }}</p>
         <p v-if="row.metadata.receiptRequired" class="communication-meta">{{ row.metadata.receiptConfirmedAt ? `Recipient confirmed receipt: ${when(row.metadata.receiptConfirmedAt)}` : 'Awaiting recipient confirmation — sending or opening the email does not confirm receipt.' }}</p>
         <p v-if="row.metadata.subject"><strong>Subject:</strong> {{ row.metadata.subject }}</p>
         <p v-if="row.metadata.reason" class="attention">{{ row.metadata.reason }}</p>
-        <details v-if="row.metadata.body || row.bodyPreview"><summary>{{ detailsLabel(row) }}</summary><p class="communication-body">{{ row.metadata.body || row.bodyPreview }}</p></details>
+        <details v-if="!row.metadata.emailRecordAvailable && (row.metadata.body || row.bodyPreview)"><summary>{{ detailsLabel(row) }}</summary><p class="communication-body">{{ row.metadata.body || row.bodyPreview }}</p></details>
         <p v-else-if="row.channel !== 'in_app' && deliveryStatus(row) === 'pending'" class="communication-meta">The message will be prepared at send time.</p>
         <p v-else-if="['sent','delivered'].includes(deliveryStatus(row))" class="communication-meta">Message text is unavailable for this delivery.</p>
         <p v-if="row.metadata.clientFacingReason"><strong>Reason shared with the client:</strong> {{ row.metadata.clientFacingReason }}</p>
         <button v-if="canRetry(row)" type="button" :disabled="!!busy || loading" @click="retry(row)">{{ busy === Number(row.metadata.cancellationDeliveryId) ? 'Rechecking…' : 'Retry unsent notification' }}</button>
-        <p v-if="['review','held','sending'].includes(deliveryStatus(row))" class="communication-meta">Check the provider’s delivery record or contact support before sending another notice.</p>
+        <p v-if="['review','held','sending'].includes(deliveryStatus(row))" class="communication-meta">Check the email or text delivery record or contact support before sending another notice.</p>
       </li>
     </ol>
     <button v-if="commentsHaveMore && ['all','comments'].includes(filter)" type="button" :disabled="olderCommentsLoading" @click="loadOlderComments">{{olderCommentsLoading?'Loading…':'Load older secure comments'}}</button>
   </section>
 </template>
 <style scoped>
-.appointment-communications{padding:16px;min-width:0}header,.communication-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}h3{margin:0}p{font-size:13px;line-height:1.5}header p{max-width:650px;color:var(--text-secondary,#64748b)}ol{list-style:none;padding:0}li{border:1px solid var(--border,#dbe4ed);border-radius:10px;padding:14px;margin:12px 0}.communication-heading strong{text-transform:capitalize}.communication-meta{color:var(--text-secondary,#64748b);font-size:12px}.communication-body{white-space:pre-wrap;overflow-wrap:anywhere}.attention,p[role=alert]{color:#9a3412}summary{cursor:pointer;font-size:13px}button{font:inherit;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:var(--bg-card,#fff);color:inherit;cursor:pointer}button:disabled{opacity:.6;cursor:default}
+.appointment-communications{padding:16px;min-width:0}header,.communication-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}h3{margin:0}p{font-size:13px;line-height:1.5}header p{max-width:650px;color:var(--text-secondary,#64748b)}ol{list-style:none;padding:0}li{border:1px solid var(--border,#dbe4ed);border-radius:10px;padding:9px 12px;margin:6px 0}.communication-heading strong{text-transform:capitalize}.communication-meta{margin:3px 0;color:var(--text-secondary,#64748b);font-size:12px}.communication-body{white-space:pre-wrap;overflow-wrap:anywhere}.attention,p[role=alert]{color:#9a3412}summary{cursor:pointer;font-size:13px}button{font:inherit;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:var(--bg-card,#fff);color:inherit;cursor:pointer}button:disabled{opacity:.6;cursor:default}
 .communication-filters{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.communication-filters button[aria-pressed=true]{background:#eef2ff;border-color:#6366f1}.communication-comments{border-left:4px solid #244ba5}.communication-replies{border-left:4px solid #bd720e}.communication-notifications{border-left:4px solid #087c78}
 .communication-filters label{display:flex;align-items:center;gap:6px;font-size:13px}.communication-filters select{font:inherit;padding:5px;color:inherit;background:var(--bg-card,#fff)}
 </style>

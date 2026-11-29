@@ -39,7 +39,7 @@ it('distinguishes notification outcomes, free-text replies and authorized secure
 });
 it('preserves delivery history while withholding comments when clinical access is denied',async()=>{
  api.get.mockImplementation(async url=>{if(url.includes('secure-session-comments'))throw {response:{status:403}};return {data:{timeline:[row(1,12,'sent')]}};});
- const wrapper=mount(Panel,{props:{appointmentId:5,clientId:21}});await flushPromises();expect(wrapper.text()).toContain('Sent');expect(wrapper.text()).toContain('current clinical access');expect(wrapper.findAll('.communication-comments')).toHaveLength(0);wrapper.unmount();
+ const wrapper=mount(Panel,{props:{appointmentId:5,clientId:21}});await flushPromises();expect(wrapper.text()).toContain('Email sent');expect(wrapper.text()).toContain('current clinical access');expect(wrapper.findAll('.communication-comments')).toHaveLength(0);wrapper.unmount();
 });
 
 it('filters actual reminders separately from scheduling activity and displays confirmed delivery',async()=>{

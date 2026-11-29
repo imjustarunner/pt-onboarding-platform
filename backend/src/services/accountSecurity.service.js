@@ -40,7 +40,7 @@ export async function accountSecurityState(req) {
     }
   }
   const ssoAuthenticated = req.authClaims?.authMethod === 'google';
-  const guardianAccount = row.role === 'client_guardian';
+  const guardianAccount = ['client_guardian','client'].includes(row.role);
   let emailEnabled = false;
   if (guardianAccount) {
     const [[preference]] = await pool.execute('SELECT enabled_at FROM account_email_preferences WHERE user_id=?', [req.user.id]);
@@ -110,6 +110,7 @@ export async function beginAuthenticator(req) {
   await primaryProof(req, req.body?.password);
   const security = await accountSecurityState(req);
   if((security.passkeyEnabled || (security.guardianAccount && security.required)) && !security.verified)throw securityError('MFA_REQUIRED','Verify your existing sign-in protection before adding an authenticator.',403);
+  const brand=security.guardianAccount ? await (await import('./guardianPortalSecurityBrand.service.js')).guardianPortalSecurityBrand(req) : null;
   const secret = newAuthenticatorSecret();
   const cipher = sealMfaSecret(secret, req.user.id);
   await transaction(async db => {
@@ -120,7 +121,7 @@ export async function beginAuthenticator(req) {
     await db.execute('UPDATE account_mfa SET pending_cipher=?,pending_session=?,pending_expires_at=? WHERE user_id=?', [cipher, req.sessionSecurity.key, new Date(Date.now() + 10 * 60000), req.user.id]);
     return { mirror: await recordSecurityAction(db, req, 'mfa_setup_started') };
   });
-  return { secret, uri: authenticator(secret, req.user.email || `Account ${req.user.id}`).toString(), expiresInSeconds: 600 };
+  return { secret, uri: authenticator(secret, req.user.email || `Account ${req.user.id}`,brand?.clinical?'AuricWell':brand?.name || 'PlotTwistHQ').toString(), expiresInSeconds: 600 };
 }
 
 export async function verifyAuthenticator(req, enroll = false, reset = false) {

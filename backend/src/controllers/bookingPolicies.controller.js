@@ -165,6 +165,24 @@ export const resolvePolicyPreview = async (req, res, next) => {
   }
 };
 
+export async function getAppointmentEmailRecord(req,res,next){
+ try{
+  const appointmentId=Number(req.params.id),communicationId=Number(req.params.communicationId);
+  const appointment=await appointmentStaffTools.authorize(req.user,appointmentId);
+  const entries=await listCommunications(appointmentId);
+  if(!entries.some(row=>Number(row.metadata?.communicationId)===communicationId && row.channel==='email'))
+    return res.status(404).json({error:{message:'No saved email is linked to this session.'}});
+  const {default:UserCommunication}=await import('../models/UserCommunication.model.js');
+  const record=await UserCommunication.findById(communicationId);
+  if(!record || Number(record.agency_id)!==Number(appointment.agencyId) || record.channel!=='email')
+    return res.status(404).json({error:{message:'Saved email unavailable.'}});
+  const participants=await Appointment.listParticipants(appointmentId);
+  if(!record.client_id || !participants.some(person=>Number(person.clientId || person.client_id)===Number(record.client_id)))
+    return res.status(404).json({error:{message:'This saved email is not linked to a client in this session.'}});
+  res.set('Cache-Control','private, no-store').json({subject:record.subject,html:record.body || '',openedAt:record.opened_at || null});
+ }catch(error){next(error);}
+}
+
 export const getAppointmentTimeline = async (req, res, next) => {
   try {
     const appointmentId = parseInt(req.params.id, 10);

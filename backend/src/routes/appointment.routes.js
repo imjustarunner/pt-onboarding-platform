@@ -34,6 +34,7 @@ import {
 import {
   evaluateAppointmentCancel,
   getAppointmentTimeline,
+  getAppointmentEmailRecord,
   rescheduleAppointmentReminders,
   ingestAppointmentReply
 } from '../controllers/bookingPolicies.controller.js';
@@ -166,6 +167,7 @@ router.post('/:id/no-show-review/undo',async(req,res,next)=>{try{const appointme
 router.post('/:id/cancellation-notifications/:deliveryId/retry', retryCancellationNotificationHandler);
 router.post('/:id/evaluate-cancel', evaluateAppointmentCancel);
 router.get('/:id/timeline', getAppointmentTimeline);
+router.get('/:id/communications/:communicationId/email',getAppointmentEmailRecord);
 router.post('/:id/reminders/reschedule', rescheduleAppointmentReminders);
 router.post('/:id/session-notifications/reschedule', rescheduleSessionNotifications);
 router.get('/:id/notification-plan', getAppointmentNotificationPlan);

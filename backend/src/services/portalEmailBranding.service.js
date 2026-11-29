@@ -22,6 +22,7 @@ export function enrollmentMailBrand({ agency, domain, school = false, channel = 
   let agencyLogo = publicUrl(rawLogo) || publicUrl(rawLogo ? publicUploadsUrlFromStoredPath(rawLogo) : '');
   const slug = String(agency.slug || agency.portal_url || '').toLowerCase();
   if (slug === 'itsco' || name === 'ITSCO') agencyLogo = 'https://itsco.health/assets/plotline/careers/itsco-logo.png';
+  if (['tisi','innerstrength','inner-strength','the-inner-strength-institute'].includes(slug) || /inner strength institute/i.test(name)) agencyLogo = 'https://auricwell.com/assets/branding/innerstrength-mark.png';
   if (slug === 'nlu' || name === 'Next Level Up') agencyLogo = 'https://nextleveluplcc.com/assets/nlu/logo.png';
   return {
     clinical, learning: !clinical && ['tutoring','learning'].includes(channel), name, agencyLogo,

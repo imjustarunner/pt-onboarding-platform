@@ -36,3 +36,5 @@ describe('authenticator security', () => {
     expect(requiresStaffMfa('admin')).toBe(false);
   });
 });
+
+it('labels a newly enrolled AuricWell authenticator without changing the OTP verification algorithm',()=>{const secret=newAuthenticatorSecret(),time=1789580000000,token=authenticator(secret,'Synthetic account','AuricWell');expect(token.toString()).toContain('issuer=AuricWell');expect(verifiedCounter(secret,token.generate({timestamp:time}),-1,time)).toBe(Math.floor(time/30000));});

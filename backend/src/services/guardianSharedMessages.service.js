@@ -36,6 +36,8 @@ export async function assertSharedGuardianSend(userId, threadId, {expectedRecipi
     await requireSharedFamilyAck({userId,agencyId:shared.agencyId});
     return shared;
   }
+  const {privateThreadAccess}=await import('./dependentPrivateConversation.service.js');
+  const personal=await privateThreadAccess(userId,threadId,{forSend:true});if(personal)return personal;
   const [[family]] = await pool.execute(`SELECT p.user_id FROM chat_thread_participants p JOIN users u ON u.id = p.user_id
     WHERE p.thread_id = ? AND LOWER(u.role) IN ('client', 'client_guardian') LIMIT 1`, [threadId]);
   if (family) throw Object.assign(new Error('This earlier conversation is read-only. Open the client’s shared family conversation and review its current recipients before sending.'), { status: 409,code:'FAMILY_SHARED_THREAD_REQUIRED' });

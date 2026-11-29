@@ -2,6 +2,8 @@ import pool from '../config/database.js';
 import {dependentError as fail,dependentAccess} from './dependentPortalPolicy.service.js';
 
 export async function assertDependentThreadAccess(userId,threadId){
+ const {privateThreadAccess}=await import('./dependentPrivateConversation.service.js');
+ const privateThread=await privateThreadAccess(userId,threadId);if(privateThread)return privateThread;
  const [[t]]=await pool.execute('SELECT * FROM dependent_portal_threads WHERE thread_id=?',[threadId]);
  if(!t)return null;
  const {requireClinicalScope}=await import('./guardianClinicalAccess.service.js');
@@ -23,6 +25,7 @@ export async function assertDependentThreadAccess(userId,threadId){
  return t;
 }
 export async function personalConversation(userId,input){
+ if(input.audience==='private')return (await import('./dependentPrivateConversation.service.js')).openPrivateConversation(userId,input);
  const {personalContext}=await import('./dependentPortal.service.js');
  const context=await personalContext(userId,input),service=context.selected.service;
  if(!service?.provider_user_id)throw fail(409,'Your team will assign a provider before messaging is available.');

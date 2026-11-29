@@ -3,7 +3,7 @@ import { TOTP, Secret } from 'otpauth';
 
 export const hashSecurityToken = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 export const securityError = (code, message, status = 400) => Object.assign(new Error(message), { code, status });
-export const authenticator = (secret, label = 'Your account') => new TOTP({ issuer: 'PlotTwistHQ', label, algorithm: 'SHA1', digits: 6, period: 30, secret });
+export const authenticator = (secret, label = 'Your account', issuer = 'PlotTwistHQ') => new TOTP({ issuer, label, algorithm: 'SHA1', digits: 6, period: 30, secret });
 export const newAuthenticatorSecret = () => new Secret({ size: 20 }).base32;
 export function verifiedCounter(secret, code, lastCounter = -1, now = Date.now()) {
   if (!/^\d{6}$/.test(String(code))) return null;

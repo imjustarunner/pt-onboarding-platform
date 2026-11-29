@@ -29,7 +29,7 @@
               <span class="arp-channel-ico" :class="channelTone(item)">{{ channelGlyph(item) }}</span>
               <div class="arp-item-body">
                 <div class="arp-item-title">{{ item.title }}</div>
-                <div v-if="item.subtitle" class="arp-item-sub">{{ item.subtitle }}</div>
+                <details v-if="item.subtitle" class="arp-item-sub"><summary>{{item.channel==='email' && !item.emailRecordAvailable ? 'Saved text preview' : 'Message summary'}}</summary>{{item.subtitle}}</details><SavedAppointmentEmail v-if="item.emailRecordAvailable && appointmentId" :appointment-id="Number(appointmentId)" :communication-id="Number(item.communicationId)" /><small v-if="item.channel==='email' && ['sent','delivered'].includes(item.status.toLowerCase())">{{item.openedAt ? `Open detected: ${formatWhenLocal(item.openedAt)}` : item.openTrackingAvailable ? 'No open detected (not proof of unread)' : 'Open tracking unavailable'}}</small>
                 <div v-if="item.reason" class="arp-item-sub">{{ item.reason }}</div>
                 <div class="arp-item-meta muted">{{ item.meta }}</div>
               </div>
@@ -109,6 +109,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import SavedAppointmentEmail from './SavedAppointmentEmail.vue';
 
 const props = defineProps({
   appointmentId: { type: [Number, String], default: 0 },
@@ -169,7 +170,7 @@ const normalizedItems = computed(() => {
   const rows = Array.isArray(props.planItems) ? props.planItems : [];
   return rows.map((item, idx) => {
     const status = String(item.status || item.state || '').trim() || 'Scheduled';
-    const statusLabel = { sent: 'Sent to delivery provider', delivered: 'Delivery confirmed', skipped: 'Skipped',
+    const statusLabel = { sent: 'Sent', delivered: 'Delivery confirmed', skipped: 'Skipped',
       pending: 'Queued', failed: 'Failed', suppressed: 'Sending skipped', canceled: 'Canceled', review: 'Delivery needs review' }[status.toLowerCase()] || status;
     const kind = String(item.label || item.kind || item.type || 'Reminder').trim();
     const channel = String(item.channel || item.channels?.[0] || 'email').toLowerCase();
@@ -182,6 +183,7 @@ const normalizedItems = computed(() => {
       reason: item.reason || '',
       status,
       statusLabel,
+      openedAt:item.openedAt,openTrackingAvailable:item.openTrackingAvailable,emailRecordAvailable:item.emailRecordAvailable,communicationId:item.communicationId,
       channel,
       when: formatWhenLocal(whenRaw),
       meta: [channel.replace(/_/g, ' '), recipient ? `To: ${recipient}` : '', formatWhenLocal(whenRaw)]
@@ -247,7 +249,7 @@ function statusClass(status) {
   border: 1px solid #e8eef5;
   border-radius: 12px;
   background: #fff;
-  padding: 12px 14px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 12px;

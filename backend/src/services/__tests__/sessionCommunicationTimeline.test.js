@@ -26,3 +26,7 @@ it('shows booking delivery receipts and skipped reminders while excluding replie
   expect(items[0]).toMatchObject({ channel: 'sms', status: 'skipped', reason: 'Recorded text consent is missing or was withdrawn.' });
   expect(items[1]).toMatchObject({ label: 'Booking confirmation', channel: 'email', status: 'sent', bodyPreview: 'Confirmation' });
 });
+
+it('shows saved email availability and open evidence instead of the old text-message draft',()=>{const [row]=sessionCommunicationTimeline([{id:4,status:'sent',channel:'email',messageBody:'Reply Y to confirm.'}],[{reminderId:4,direction:'outbound',bodyPreview:'Reply Y to confirm.',metadata:{bodyRendered:true,emailRecordAvailable:true,communicationId:10,openedAt:'2026-11-29 10:00:00',openTrackingAvailable:true}}]);expect(row.bodyPreview).not.toContain('Reply Y');expect(row.metadata).toMatchObject({communicationId:10,openedAt:'2026-11-29 10:00:00',openTrackingAvailable:true});});
+
+it('presents a saved portal notice distinctly from scheduling activity while using the existing storage kind',()=>{const [row]=sessionCommunicationTimeline([],[{id:3,kind:'other',channel:'in_app',direction:'outbound',metadata:{portalNotice:true,deliveryStatus:'sent'}}]);expect(row).toMatchObject({kind:'Portal schedule update',channel:'in_app',metadata:{deliveryStatus:'sent'}});});

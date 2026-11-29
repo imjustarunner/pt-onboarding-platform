@@ -114,14 +114,30 @@ export async function listCommunications(appointmentId) {
     const raw = typeof row.metadata_json === 'string' ? row.metadata_json : JSON.stringify(row.metadata_json);
     return { row, metadata: parseJson(maybeDecryptNotePayload(raw), null) };
   });
+  const [reminderEmails] = rows?.some(row=>row.reminder_id) ? await pool.execute(
+    'SELECT reminder_id,communication_id FROM session_notification_email_deliveries WHERE appointment_id=?',[Number(appointmentId)]) : [[]];
+  for(const entry of entries){
+    entry.metadata ||= {};
+    if(entry.row.channel==='email' && !entry.metadata.communicationId){
+      const saved=reminderEmails.find(email=>Number(email.reminder_id)===Number(entry.row.reminder_id));
+      if(saved?.communication_id)entry.metadata.communicationId=Number(saved.communication_id);
+    }
+  }
   const communicationIds = [...new Set(entries.map(({ metadata }) => Number(metadata?.communicationId)).filter(id => id > 0))];
   const [deliveries] = communicationIds.length ? await pool.execute(
-    'SELECT id,agency_id,delivered_at FROM user_communications WHERE id IN (' + communicationIds.map(() => '?').join(',') + ')',
+    'SELECT id,agency_id,subject,sent_at,delivered_at,opened_at,tracking_token FROM user_communications WHERE id IN (' + communicationIds.map(() => '?').join(',') + ')',
     communicationIds
   ) : [[]];
   const deliveryById = new Map(deliveries.map(delivery => [Number(delivery.id), delivery]));
   return entries.map(({ row: r, metadata }) => {
     const delivery = deliveryById.get(Number(metadata?.communicationId));
+    if (delivery && Number(delivery.agency_id) === Number(r.agency_id)) {
+      metadata.subject=delivery.subject;
+      metadata.sentAt=delivery.sent_at;
+      metadata.openedAt=delivery.opened_at;
+      metadata.openTrackingAvailable=!!delivery.tracking_token;
+      metadata.emailRecordAvailable=true;
+    }
     if (delivery && Number(delivery.agency_id) === Number(r.agency_id) && delivery.delivered_at) {
       metadata.deliveryStatus = 'delivered';
       metadata.deliveredAt = delivery.delivered_at;

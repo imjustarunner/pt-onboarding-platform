@@ -1351,10 +1351,10 @@ export async function sendEmailFromIdentity({
       metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=?`,
     [templateType,JSON.stringify({...operationalMetadata,source:'manual',senderIdentityId:identity.id,
       fromEmail:identity.from_email,fromDisplayName:effectiveDisplayName,replyTo,...(cc?{cc}:{})}),comm.id,identity.agency_id]);
-    if (preloggedReceipt) {
+    if (preloggedReceipt || ['session_change','session_cancellation','session_confirmation','session_reminder'].includes(templateType)) {
       await pool.execute(`UPDATE user_communications SET subject=?,body=?,
-        metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=?`,
-      [redirected.subject || subject, (isPrivateDocument?privateBody:htmlWithPixel || signedContent.text || ''), JSON.stringify({senderIdentityId:identity.id,
+        metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=? AND sent_at IS NULL AND delivered_at IS NULL`,
+      [redirected.subject || subject, (isPrivateDocument?privateBody:templateType==='session_cancellation'?encryptPrivateRequest(htmlWithPixel || signedContent.text || ''):htmlWithPixel || signedContent.text || ''), JSON.stringify({senderIdentityId:identity.id,
         fromEmail:identity.from_email,fromDisplayName:effectiveDisplayName,replyTo,source,
         ...(cc ? {cc} : {}),...(schoolSessionScopeKey ? {schoolSessionScopeKey} : {}),
         ...(hasAttachments ? {hadAttachments:true,attachmentCount:attachments.length} : {}),...fallbackMeta,...redirectMeta}), comm.id,identity.agency_id]);

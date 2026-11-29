@@ -805,9 +805,9 @@ async function sendContactSessionEmail({ contact, appointment, clientId }) {
     return sendSessionEmail({ to: contact.contact_email, agencyId: appointment.agencyId,
       clientId, appointment });
   }
-  const { sendNotificationEmail } = await import('./unifiedEmail/unifiedEmailSender.service.js');
+  const { sendClientPortalEmail } = await import('./clientPortalEmail.service.js');
   const text = minimalContactSessionReminder(appointment);
-  const result = await sendNotificationEmail({ agencyId: appointment.agencyId, clientId, to: contact.contact_email,
+  const result = await sendClientPortalEmail({ agencyId: appointment.agencyId, clientId, appointments:true, to: contact.contact_email,
     triggerKey: 'appointment_affiliated_contact_reminder', templateType: 'appointment_affiliated_contact_reminder',
     subject: 'Upcoming appointment reminder', text, html: `<p>${escapeHtml(text)}</p>`, source: 'auto' });
   if (!notificationTransportReceipt(result, appointment.agencyId).accepted) throw new Error('Contact reminder email needs delivery review.');
@@ -1233,7 +1233,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       continue;
     }
     try {
-      let emailSent=false,emailSkipReason='school_session_email_opted_out';
+      let emailSent=false,emailDelivery=null,emailSkipReason='school_session_email_opted_out';
       if (consent.emailAddress) {
         const delivery=await sendSessionEmail({
           to: consent.emailAddress,
@@ -1247,7 +1247,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
           reminderId: row.id, guardianUserId: row.recipient_guardian_user_id || null,
           includeJoinLink: await includeReminderJoinLink(appt, row, currentSettings, prefs)
         });
-        emailSent=!delivery?.skipped;
+        emailDelivery=delivery;emailSent=!delivery?.skipped;
         if(emailSent)await trackReminderEmail({appointment:appt,row,clientId,to:consent.emailAddress,result:delivery});
         if(delivery?.reason)emailSkipReason=delivery.reason;
       }
@@ -1260,7 +1260,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
         kind: 'reminder',
         bodyPreview: body.slice(0, 500),
         reminderId: row.id,
-          metadata: { deliveryStatus: 'sent', bodyRendered:true, guardianUserId: row.recipient_guardian_user_id || null, recipient: channel === 'sms' ? consent.phoneNumber : consent.emailAddress }
+          metadata: { deliveryStatus: 'sent', bodyRendered:true, guardianUserId: row.recipient_guardian_user_id || null, recipient: consent.emailAddress,communicationId:emailDelivery?.communicationId || null }
       });
       }
 

@@ -18,6 +18,10 @@ export function personalBillingRouteAllowed(method,path,clientId){
  return method==='POST'&&/^\/api\/family-billing\/(allocations\/\d+\/pay|plans\/\d+\/(accept|cancel)|balances\/\d+\/split|splits\/\d+\/respond)$/.test(path);
 }
 export function dependentRouteAllowed(method,path,clientId){
+ if(method==='GET' && path==='/api/guardian-portal/help-context')return true;
+ if(method==='GET' && new RegExp(`^/api/guardian-portal/clients/${Number(clientId)}/(notification-setup|reminder-preferences)$`).test(path))return true;
+ if(method==='PUT' && path===`/api/guardian-portal/clients/${Number(clientId)}/reminder-preferences`)return true;
+ if(method==='POST' && new RegExp(`^/api/guardian-portal/clients/${Number(clientId)}/notification-setup/(sms-consent|sms-category)$`).test(path))return true;
  if(method==='GET'&&new RegExp(`^/api/guardian-portal/clients/${Number(clientId)}/(past-providers|reenrollment|service-access|session-history(?:/download)?|intake-documents(?:/[^/]+/download-url)?|enrollment-copies/[^/]+/download|services/\\d+/return-request|cancellations/[^/]+(?:/feedback)?)$`).test(path))return true;
  if(method==='POST'&&new RegExp(`^/api/guardian-portal/clients/${Number(clientId)}/(services/\\d+/return-request|cancellations/[^/]+/feedback)$`).test(path))return true;
  // Public address assistance has no client-record scope; normal personal-login checks remain in force.
@@ -66,6 +70,9 @@ export async function enforceDependentPortalScope(req,res,next){
     return next();
    }
   }
+  if((path==='/api/guardian-portal/help-context' && Number(req.query?.clientId)!==Number(access.client_id))
+    || (/notification-setup/.test(path) && Array.isArray(req.body?.clientIds) && req.body.clientIds.some(id=>Number(id)!==Number(access.client_id))))
+    return res.status(403).json({error:{message:'This login only opens your own account.'}});
   if(!dependentRouteAllowed(req.method,path,access.client_id))return res.status(403).json({error:{code:'PERSONAL_PORTAL_ONLY',message:'This login only opens your personal portal.'}});
   return next();
  }catch(e){next(e);}

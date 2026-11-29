@@ -45,7 +45,7 @@ import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
 import ConversaEnrollmentHeader from '../conversa/ConversaEnrollmentHeader.vue';
 import ConversaIcon from '../conversa/ConversaIcon.vue';
-const props = defineProps({ clientId: [Number, String], preview: Boolean, organizationName: String });
+const props = defineProps({ clientId: [Number, String], preview: Boolean, organizationName: String, agencyId: [Number,String] });
 defineEmits(['contact']);
 const setup = ref(null), preferences = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), expanded = ref(false), requestKey = ref(crypto.randomUUID());
 let sequence = 0;
@@ -58,7 +58,8 @@ const smsMessage = computed(() => ({
   enrolled: 'Your text reminder consent is recorded. Delivery follows your saved choices.'
 }[setup.value?.smsStatus] || 'Checking text enrollment…'));
 async function refresh(own) {
-  const { data } = await api.get(`/guardian-portal/clients/${props.clientId}/notification-setup`, { skipGlobalLoading: true });
+  const { data } = await api.get(`/guardian-portal/clients/${props.clientId}/notification-setup`, { ...(props.agencyId?{params:{agencyId:props.agencyId}}:{}),skipGlobalLoading: true });
+  if(!data?.preferences?.channels)throw new Error('Notification setup response is unavailable.');
   if (own === sequence) { setup.value = data; preferences.value = structuredClone(data.preferences); }
 }
 async function load() {
@@ -70,7 +71,7 @@ async function load() {
   finally { if (own === sequence) loading.value = false; }
 }
 async function saveChoices(own, clientId) {
-  await api.put(`/guardian-portal/clients/${clientId}/reminder-preferences`, preferences.value);
+  await api.put(`/guardian-portal/clients/${clientId}/reminder-preferences`, {...preferences.value,...(props.agencyId?{agencyId:props.agencyId}:{})});
   if (own !== sequence) return false;
   await refresh(own);
   return own === sequence;
@@ -89,7 +90,7 @@ async function beginConsent() {
     if (!await saveChoices(own, clientId)) return;
     const consent = setup.value.textConsent;
     const { data } = await api.post(`/guardian-portal/clients/${clientId}/notification-setup/sms-consent`, {
-      confirm: 'yes', version: consent.version, disclosure: consent.disclosure, phone: consent.phone, requestKey: requestKey.value
+      ...(props.agencyId?{agencyId:props.agencyId}:{}),confirm: 'yes', version: consent.version, disclosure: consent.disclosure, phone: consent.phone, requestKey: requestKey.value
     });
     if (own === sequence) {
       await refresh(own);
@@ -101,7 +102,7 @@ async function beginConsent() {
   } catch (e) { if (own === sequence) error.value = e.response?.data?.error?.message || 'Text consent could not be confirmed.'; }
   finally { busy.value = false; }
 }
-watch(() => [props.clientId, props.preview], () => { requestKey.value = crypto.randomUUID(); expanded.value = false; load(); }, { immediate: true });
+watch(() => [props.clientId, props.agencyId, props.preview], () => { requestKey.value = crypto.randomUUID(); expanded.value = false; load(); }, { immediate: true });
 </script>
 <style scoped>
 .notification-setup{border:1px solid #cedded;background:white;border-radius:18px;overflow:hidden;margin-bottom:24px;color:#233653;box-shadow:0 8px 30px #183c7010}.notification-setup-body{padding:24px 30px}.notification-setup p{line-height:1.65}.notification-setup fieldset{border:0;padding:0;display:grid;gap:13px;margin:0}.notification-setup legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.notification-setup label{display:flex;align-items:center;gap:10px;font-size:14px}.notification-setup input{accent-color:#155abb;width:18px;height:18px;flex-shrink:0}.setup-intro{display:flex;align-items:flex-start;gap:13px;margin:0 0 20px}.setup-intro h3{margin:0;font-size:17px;letter-spacing:-.02em}.setup-intro p{margin:6px 0 0;font-size:13px;color:#596d85}.setup-step{display:grid;place-items:center;flex:0 0 32px;height:32px;background:#edf3fc;color:#275187;font-size:11px;font-weight:700;border-radius:10px}.channel-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}.notification-setup .channel-choice{padding:17px 15px;border:1px solid #d6e0ed;border-radius:12px;cursor:pointer;transition:border-color .15s,background .15s;min-width:0}.channel-choice.selected{border-color:#5b8bc7;background:#f5f9ff}.channel-choice>span:nth-child(2){flex:1;min-width:0}.channel-choice strong,.channel-choice small{display:block}.channel-choice strong{font-size:14px}.channel-choice small{font-size:11px;color:#63758c;line-height:1.5;margin-top:4px}.update-label{font-size:11px;color:#60728a;letter-spacing:.07em;text-transform:uppercase;font-weight:650;margin:9px 0 0}.notification-setup button,.notification-setup a{display:inline-block;width:fit-content;max-width:100%;padding:11px 16px;border-radius:9px;border:1px solid #c1d1e6;background:white;color:#244a78;cursor:pointer;margin:4px 8px 4px 0;font:inherit;font-size:13px;text-decoration:none}.notification-setup button[type=submit]{background:#0f3977;border-color:#0f3977;color:white;margin-top:12px;box-shadow:0 3px 8px #143d7620}.notification-setup :is(button,a,input):focus-visible{outline:3px solid #6d9ed6;outline-offset:3px}.notification-setup button:disabled{opacity:.55;cursor:wait}.sms-next-step{border-top:1px solid #e0e8f2;margin-top:24px;padding-top:24px}.sms-next-step>p{font-size:13px;color:#536680}.setup-footer{display:flex;align-items:center;gap:8px;border-top:1px solid #e4ebf4;margin-top:24px;padding-top:16px;color:#62738a;font-size:11px;line-height:1.6}.setup-notice,.setup-complete{padding:14px 16px;background:#f0f7f4;border-radius:9px;color:#295d49;font-size:13px}.review-settings{float:right}.complete .notification-setup-body{padding-top:16px}@media(max-width:600px){.channel-choices{grid-template-columns:1fr}.notification-setup-body{padding:22px 20px}.review-settings{float:none}.notification-setup .channel-choice{padding:16px 13px}}
