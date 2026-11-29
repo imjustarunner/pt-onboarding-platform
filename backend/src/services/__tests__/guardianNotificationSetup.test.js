@@ -2,17 +2,21 @@ import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listForClient: vi.fn() } }));
 vi.mock('../guardianAppointments.service.js', () => ({ guardianReminderPreferences: vi.fn() }));
-vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: vi.fn(), isSmsSuppressed: vi.fn(), recordedReminderConsent: vi.fn(), resolveRegisteredSmsSender: vi.fn() }));
-vi.mock('../smsConsentRequest.service.js', () => ({ createSmsConsentRequest: vi.fn() }));
+vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: vi.fn(), isSmsSuppressed: vi.fn(), recordedReminderConsent: vi.fn(), recordedProviderTextConsent: vi.fn(), resolveRegisteredSmsSender: vi.fn() }));
+vi.mock('../vonage.service.js',()=>({default:{sendSms:vi.fn(async()=>({sid:'synthetic-shared-confirmation'}))}}));
+vi.mock('../clientTextConsent.service.js', () => ({ CLIENT_TEXT_CONSENT_VERSION:'test-version', clientTextPrograms:vi.fn(),clientTextDisclosure:vi.fn(()=> 'Both services disclosure'),recordAffirmativeClientTexts:vi.fn() }));
+import transport from '../vonage.service.js';
 import pool from '../../config/database.js';
 import ClientGuardian from '../../models/ClientGuardian.model.js';
 import { guardianReminderPreferences } from '../guardianAppointments.service.js';
-import { getSmsSender, isSmsSuppressed, recordedReminderConsent, resolveRegisteredSmsSender } from '../smsCompliance.service.js';
-import { createSmsConsentRequest } from '../smsConsentRequest.service.js';
+import { getSmsSender, isSmsSuppressed, recordedReminderConsent, recordedProviderTextConsent, resolveRegisteredSmsSender } from '../smsCompliance.service.js';
+import {clientTextPrograms,recordAffirmativeClientTexts} from '../clientTextConsent.service.js';
 import { guardianNotificationSetup, beginGuardianSmsConsent } from '../guardianNotificationSetup.service.js';
-const args = { userId: 10, clientId: 1 };
+const args = { userId: 10, clientId: 1, input:{confirm:'yes',version:'test-version',disclosure:'Both services disclosure',phone:'+13035550101',requestKey:'9c80eaa0-9019-4882-8a76-0e5561640905'} };
 beforeEach(() => {
-  vi.resetAllMocks();
+  vi.clearAllMocks();recordAffirmativeClientTexts.mockReset();recordAffirmativeClientTexts.mockResolvedValue({activated:true,outcomes:{}});
+  recordedReminderConsent.mockResolvedValue(null);recordedProviderTextConsent.mockResolvedValue({source:'provider'});isSmsSuppressed.mockResolvedValue(false);
+  clientTextPrograms.mockResolvedValue({reminders:{phone_number:'+13035550100'},care:{phone_number:'+13035550102'}});
   guardianReminderPreferences.mockResolvedValue({ agencyId: 2, isDefault: false, channels: { sms: true } });
   ClientGuardian.listForClient.mockResolvedValue([{ guardian_user_id: 10, phone: '+13035550101', relationship_type: 'guardian' }]);
   resolveRegisteredSmsSender.mockResolvedValue('+13035550100');
@@ -25,7 +29,7 @@ it('keeps SMS setup pending until consent is recorded, and honors STOP even afte
   isSmsSuppressed.mockResolvedValue(true);
   expect(await guardianNotificationSetup(args)).toMatchObject({ complete: false, smsStatus: 'stopped' });
   await expect(beginGuardianSmsConsent(args)).rejects.toMatchObject({ status: 409 });
-  expect(createSmsConsentRequest).not.toHaveBeenCalled();
+  expect(recordAffirmativeClientTexts).not.toHaveBeenCalled();
 });
 it('allows completion with texts declined, but requires preferences to be saved', async () => {
   guardianReminderPreferences.mockResolvedValue({ agencyId: 2, isDefault: false, channels: { sms: false } });
@@ -35,12 +39,12 @@ it('allows completion with texts declined, but requires preferences to be saved'
 });
 it('creates consent only for the authenticated recipient’s stored phone and agency', async () => {
   await beginGuardianSmsConsent(args);
-  expect(createSmsConsentRequest).toHaveBeenCalledWith({ agencyId: 2, numberId: 4, phone: '+13035550101', signerRole: 'guardian', actorUserId: 10 });
+  expect(recordAffirmativeClientTexts).toHaveBeenCalledWith(expect.objectContaining({ agencyId:2,clientId:1,recipientUserId:10,phone:'+13035550101',source:'portal_preferences',version:'test-version',disclosure:'Both services disclosure' }));
 });
 it('does not read contacts or create consent after authorization fails', async () => {
   guardianReminderPreferences.mockRejectedValue(Object.assign(new Error('Denied'), { status: 403 }));
   await expect(beginGuardianSmsConsent(args)).rejects.toMatchObject({ status: 403 });
-  expect(ClientGuardian.listForClient).not.toHaveBeenCalled(); expect(createSmsConsentRequest).not.toHaveBeenCalled();
+  expect(ClientGuardian.listForClient).not.toHaveBeenCalled(); expect(recordAffirmativeClientTexts).not.toHaveBeenCalled();
 });
 it('shows signed consent awaiting review as pending', async () => {
   pool.execute.mockImplementation(async sql=>[sql.includes('family_notification_choices')?[]:[{id:3}]]);
@@ -52,10 +56,38 @@ it('allows explicit document texts without enabling appointment texts', async ()
   pool.execute.mockImplementation(async sql => [sql.includes('family_notification_choices') ? [{choices_json:{documents:'both',appointments:'email'}}] : []]);
   expect(await guardianNotificationSetup(args)).toMatchObject({complete:false,smsStatus:'needs_consent'});
   await beginGuardianSmsConsent(args);
-  expect(createSmsConsentRequest).toHaveBeenCalledTimes(1);
+  expect(recordAffirmativeClientTexts).toHaveBeenCalledTimes(1);
 });
 it('does not use old reminder preference when all saved text choices are declined', async () => {
   pool.execute.mockResolvedValue([[{choices_json:{documents:'email',appointments:'off'}}]]);
   await expect(beginGuardianSmsConsent(args)).rejects.toMatchObject({status:409});
-  expect(createSmsConsentRequest).not.toHaveBeenCalled();
+  expect(recordAffirmativeClientTexts).not.toHaveBeenCalled();
+});
+
+it.each([{confirm:'no'},{version:'old'},{phone:'+13035550199'},{disclosure:'changed'},{requestKey:''}])('requires an affirmative current disclosure and unchanged phone: %j',async patch=>{
+ await expect(beginGuardianSmsConsent({...args,input:{...args.input,...patch}})).rejects.toMatchObject({status:409});
+ expect(recordAffirmativeClientTexts).not.toHaveBeenCalled();
+});
+it('keeps setup incomplete when reminders are active but provider texting is not',async()=>{
+ recordedReminderConsent.mockResolvedValue({source:'reminders'});recordedProviderTextConsent.mockResolvedValue(null);
+ expect(await guardianNotificationSetup(args)).toMatchObject({complete:false,smsStatus:'needs_consent'});
+});
+
+it('authorizes every displayed profile and shares one confirmation per configured number',async()=>{
+ recordAffirmativeClientTexts.mockImplementation(async(evidence,{send})=>{
+  for(const [purpose,from] of [['reminders','+13035550100'],['care','+13035550102']])await send({purpose,from,to:evidence.phone,clientId:evidence.clientId});
+  return {activated:true,outcomes:{reminders:{confirmation:'accepted'},care:{confirmation:'accepted'}}};
+ });
+ expect(await beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).toMatchObject({activated:true,clients:[{clientId:1,activated:true},{clientId:2,activated:true}]});
+ expect(guardianReminderPreferences.mock.calls.map(([a])=>a.clientId)).toEqual([1,2]);expect(recordAffirmativeClientTexts).toHaveBeenCalledTimes(2);expect(transport.sendSms).toHaveBeenCalledTimes(2);
+});
+it('does not activate any profile if a displayed profile fails authorization during preflight',async()=>{
+ guardianReminderPreferences.mockResolvedValueOnce({agencyId:2,channels:{sms:true}}).mockRejectedValueOnce(Object.assign(new Error('Denied'),{status:403}));
+ await expect(beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).rejects.toMatchObject({status:403});
+ expect(recordAffirmativeClientTexts).not.toHaveBeenCalled();
+});
+
+it('retains a confirmation review result when another profile completes successfully',async()=>{
+ recordAffirmativeClientTexts.mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'review'}}}).mockResolvedValueOnce({activated:true,outcomes:{care:{confirmation:'accepted'}}});
+ expect(await beginGuardianSmsConsent({...args,input:{...args.input,clientIds:[1,2]}})).toMatchObject({outcomes:{care:{confirmation:'review'}}});
 });

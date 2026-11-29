@@ -1,46 +1,45 @@
-import { randomBytes, createHash } from 'node:crypto';
 import pool from '../config/database.js';
 import { familyNotificationInvitationContext, familyContactHash, currentRecipient, persistFamilyNotificationChoices } from './familyNotificationChoices.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { encryptChatText, decryptChatText } from './chatEncryption.service.js';
-import { clientStartPurposes } from './clientSmsStartConsent.service.js';
-import { getSmsSender, resolveRegisteredSmsSender } from './smsCompliance.service.js';
 
-export const QUICK_TEXT_VERSION = '2026-11-18.1';
-export const QUICK_TEXT_DISCLOSURE = 'I request email and text updates about forms, secure messages, schedule changes and appointment reminders for this client from this agency. I control the phone number entered here. Texting is optional and does not affect care. No marketing is included. Frequency varies; message and data rates may apply. Reply STOP to stop or HELP for help. Send START from this phone to confirm and activate this agency’s appointment-reminder and care texting program across my current authorized guardian relationships. My account phone is updated only after that confirmation. Email choices change only for the displayed client. Other guardians’ accounts are separate. I can change each client’s notification choices in the portal.';
+import { CLIENT_TEXT_CONSENT_VERSION, clientTextPrograms, clientTextDisclosure, recordAffirmativeClientTexts } from './clientTextConsent.service.js';
+export const QUICK_TEXT_VERSION = CLIENT_TEXT_CONSENT_VERSION;
+export const QUICK_TEXT_DISCLOSURE = 'I request email updates for this client and agree to appointment reminders and direct provider texting at my saved phone. One configured number sends reminders; the other connects me with my provider for non-urgent matters. Frequency varies; message and data rates may apply. NOREMIND stops reminders, NOPROVIDER stops provider texts, STOP stops all texts, and HELP provides help. Texting is optional and does not affect care. No marketing is included. Private clinical information belongs in the secure portal. This confirmation does not change my phone or another recipient’s choices.';
+const LEGACY_QUICK_TEXT_VERSION = '2026-11-18.1';
+const LEGACY_QUICK_TEXT_DISCLOSURE = 'I request email and text updates about forms, secure messages, schedule changes and appointment reminders for this client from this agency. I control the phone number entered here. Texting is optional and does not affect care. No marketing is included. Frequency varies; message and data rates may apply. Reply STOP to stop or HELP for help. Send START from this phone to confirm and activate this agency’s appointment-reminder and care texting program across my current authorized guardian relationships. My account phone is updated only after that confirmation. Email choices change only for the displayed client. Other guardians’ accounts are separate. I can change each client’s notification choices in the portal.';
 const fail = (message, status=400) => Object.assign(new Error(message),{status});
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
-const hash = text => createHash('sha256').update(text).digest('hex');
 
-export async function quickTextContext(token, {loadContext=familyNotificationInvitationContext,resolveSender=resolveRegisteredSmsSender,loadSender=getSmsSender}={}) {
+export async function quickTextContext(token, {loadContext=familyNotificationInvitationContext,loadPrograms=clientTextPrograms}={}) {
   const context=await loadContext(token);
-  const from=await resolveSender({agencyId:context.scope.agency_id,purpose:'reminders',requiredPurpose:'care'});
-  const sender=from ? await loadSender(from) : null;
-  if (!sender || Number(sender.agency_id)!==Number(context.scope.agency_id) || clientStartPurposes(sender).length!==2) {
-    throw fail('Text enrollment is not currently available. You can still complete your school release and use your portal.',409);
+  const programs=await loadPrograms(context.scope.agency_id);
+  if (!programs.reminders || !programs.care || !normalizeSmsPhone(context.recipient.phone)) {
+    throw fail('Text enrollment requires your saved phone and the agency’s configured texting numbers. Your care team can help.',409);
   }
-  return {...context,sender};
+  return {...context,sender:programs.reminders,programs,disclosure:clientTextDisclosure(programs.reminders)};
 }
 
-// The email capability can request preferences, but cannot activate a phone or
-// change account contact details. Only a later authenticated carrier START can.
-export async function requestQuickFamilyTexts({token,input,ip,userAgent}, {db=pool,loadContext=quickTextContext}={}) {
+// GET is read-only. Only this affirmative POST enrolls the exact recipient at
+// their saved phone; the email capability never changes account contact details.
+export async function requestQuickFamilyTexts({token,input}, {db=pool,loadContext=quickTextContext,record=recordAffirmativeClientTexts}={}) {
   if (input?.confirm!=='yes' || input.version!==QUICK_TEXT_VERSION) throw fail('Review and confirm the opt-in disclosure.');
-  const phone=normalizeSmsPhone(input.phone);
-  if (!phone) throw fail('Enter a valid mobile phone number.');
   const current=await loadContext(token),s=current.scope;
-  if (Number(input.revision)!==current.revision) throw fail('Your choices changed. Open the email link again before continuing.',409);
-  const payload={scope:s,choices:current.choices,revision:current.revision,priorPhoneHash:familyContactHash(normalizeSmsPhone(current.recipient.phone)),
-    phone,requestedAt:new Date().toISOString(),ip,userAgent:String(userAgent||'').slice(0,500)};
-  const disclosure={enrollmentCategory:'family_quick_start',version:QUICK_TEXT_VERSION,text:QUICK_TEXT_DISCLOSURE,
-    brandName:current.sender.registration.brandName,termsUrl:current.sender.registration.termsUrl,privacyUrl:current.sender.registration.privacyUrl,
-    purposes:[{purpose:'care'},{purpose:'reminders'}]};
-  const serialized=JSON.stringify(disclosure),sealed=JSON.stringify(encryptChatText(JSON.stringify(payload)));
-  await db.execute(`INSERT INTO sms_consent_requests (agency_id,number_id,phone,signer_role,token_hash,disclosure_json,disclosure_hash,
-    created_by_user_id,expires_at,signed_at,signed_payload_json) VALUES (?,?,?,'guardian',?,?,?,NULL,LEAST(?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 14 DAY)),UTC_TIMESTAMP(),?)`,
-    [s.agency_id,current.sender.id,phone,hash(randomBytes(32).toString('hex')),serialized,hash(serialized),s.expires_at,sealed]);
-  return {pendingStart:true,phoneLastFour:phone.slice(-4),senderNumber:current.sender.phone_number,
-    smsUrl:`sms:${current.sender.phone_number}?body=START`};
+  const phone=normalizeSmsPhone(current.recipient.phone);
+  if (!phone || normalizeSmsPhone(input.phone)!==phone || Number(input.revision)!==current.revision) throw fail('Your phone or choices changed. Open your email link again.',409);
+  return record({agencyId:s.agency_id,clientId:s.client_id,recipientUserId:s.guardian_user_id,phone,
+    source:'email_confirmation',reference:`invitation:${s.id}:revision:${current.revision}`,version:QUICK_TEXT_VERSION,
+    disclosure:`${QUICK_TEXT_DISCLOSURE}\n${current.disclosure}`,collectedAt:new Date().toISOString()}, {
+    db, loadPrograms:async()=>current.programs,
+    beforeRecord:async connection=>{
+      await connection.execute('SELECT id FROM family_notification_invitations WHERE id=? FOR UPDATE',[s.id]);
+      await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE',[s.guardian_user_id]);
+      const fresh=await familyNotificationInvitationContext(token,connection);
+      if (fresh.revision!==current.revision || normalizeSmsPhone(fresh.recipient.phone)!==phone) throw fail('Your phone or choices changed. Open your email link again.',409);
+      const choices={...fresh.choices,appointments:'both',schedule_changes:'both',messages:'both',documents:'both',school_sessions:fresh.recipient.client_type==='school'?'both':'off'};
+      await persistFamilyNotificationChoices({scope:s,recipient:fresh.recipient,choices,revision:fresh.revision+1,version:QUICK_TEXT_VERSION,disclosure:QUICK_TEXT_DISCLOSURE},connection);
+    }
+  });
 }
 
 // Runs inside the authenticated START transaction and phone consent lock.
@@ -67,7 +66,7 @@ export async function activateQuickFamilyTexts({sender,phone,messageId,receivedA
       school_sessions:recipient.client_type==='school'?'both':'off'};
     await db.execute('UPDATE users SET phone_number=? WHERE id=?',[phone,s.guardian_user_id]);
     await persistFamilyNotificationChoices({scope:s,recipient:{...recipient,phone},choices,revision:payload.revision+1,
-      version:QUICK_TEXT_VERSION,disclosure:QUICK_TEXT_DISCLOSURE},db);
+      version:LEGACY_QUICK_TEXT_VERSION,disclosure:LEGACY_QUICK_TEXT_DISCLOSURE},db);
     await db.execute('UPDATE sms_consent_requests SET activation_json=? WHERE id=? AND activation_json IS NULL',
       [JSON.stringify({activated:true,actor:'carrier-confirmed family opt-in automation',messageId,activatedAt:new Date(receivedAt).toISOString(),guardianUserId:s.guardian_user_id,clientId:s.client_id}),row.id]);
     await db.execute(`INSERT INTO user_activity_log (action_type,user_id,user_agent,agency_id,metadata)

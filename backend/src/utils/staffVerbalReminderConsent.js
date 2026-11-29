@@ -33,7 +33,10 @@ export function verbalProviderDisclosure(agency, registration = {}) {
   return `${brand} offers optional texts with your provider or care team for care coordination, scheduling questions, and other service-related messages, using the phone number shown. Message frequency varies. Message and data rates may apply. Reply NOPROVIDER to stop provider texts, STOP to stop all texts, or HELP for help. Declining does not affect care. Standard texts may appear on a lock screen and are not end-to-end encrypted. Use the secure portal for private clinical information. Texting is not monitored for emergencies. This consent does not include marketing, billing, or anyone else’s phone number. Terms: ${registration.termsUrl || 'Ask the agency for its SMS terms'}. Privacy: ${registration.privacyUrl || 'Ask the agency for its privacy policy'}. Do you control this phone and agree to receive provider texts?`;
 }
 
-export function verbalTextConfirmation(purpose, brand) {
+export function verbalTextConfirmation(purpose, brand, locale = 'en') {
+  if (locale === 'es') return purpose === 'care'
+    ? `${brand}: Gracias por aceptar mensajes de su proveedor. Use este número para comunicarse con su proveedor sobre asuntos no urgentes. Use el portal seguro para información privada. La frecuencia varía. Pueden aplicarse tarifas de mensajes y datos. Responda NOPROVIDER para detener mensajes del proveedor, HELP para ayuda o STOP para detener todos los mensajes.`
+    : `${brand}: Gracias por aceptar recordatorios de citas. Sus recordatorios, confirmaciones y cambios de citas llegan desde este número. La frecuencia varía. Pueden aplicarse tarifas de mensajes y datos. Responda NOREMIND para detener recordatorios, HELP para ayuda o STOP para detener todos los mensajes.`;
   if (purpose === 'care') {
     return `${brand}: Thanks for opting into provider texting. Text your provider directly at this number for non-urgent matters. Use your secure portal for private information. Frequency varies. Msg & data rates may apply. Reply NOPROVIDER to stop provider texts or HELP for help. Reply STOP to stop all texts.`;
   }

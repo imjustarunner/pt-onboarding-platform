@@ -8,7 +8,7 @@ export const CONTACT_PASTE_FIELDS = {
   'First Name': 'firstName', First: 'firstName', 'Middle Name': 'middleName', Middle: 'middleName', 'Last Name': 'lastName', Last: 'lastName',
   Suffix: 'suffix', Title: 'title', Company: 'company', 'Contact Type': 'contactType', Relationship: 'relationshipType',
   'ROI Signed': 'roiSigned', 'Date of Birth': 'dateOfBirth', 'Appt Reminders': 'appointmentReminders',
-  'Appointment Reminders': 'appointmentReminders', Comments: 'comments',
+  'Appointment Reminders': 'appointmentReminders', 'Provider Texting Consent': 'providerTextingConsent', 'Provider SMS Consent': 'providerTextingConsent', Comments: 'comments',
   'Mobile Phone': 'mobilePhone', 'Work Phone': 'workPhone', 'Home Phone': 'homePhone', 'Phone Number': 'phone', Phone: 'phone',
   Fax: 'fax', Email: 'email', 'Email Address': 'email', 'Address 1': 'address1', 'Address 2': 'address2', Address: 'address',
   Country: 'country', 'Zip Code': 'zip', Zip: 'zip', 'City/State': 'cityState', City: 'city', State: 'state', 'Time Zone': 'timezone'

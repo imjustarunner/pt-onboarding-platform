@@ -19,8 +19,13 @@
     <section v-if="saved && wantsTexts" class="text-disclosure"><h3>{{ ft("Text enrollment") }}</h3>
       <article v-for="entry in smsEntries" :key="entry.agencyId"><h4>{{ entry.name }}</h4><p>{{ smsMessage(entry.setup?.smsStatus) }}</p>
         <button v-if="entry.setup?.smsStatus==='needs_phone'" type="button" @click="editContact=!editContact">{{ ft("Update my phone number") }}</button>
-        <button v-if="entry.setup?.smsStatus==='needs_consent' && !entry.path" type="button" :disabled="busy" @click="beginConsent(entry)">{{ ft("Review text consent") }}</button>
-        <a v-if="entry.path" :href="entry.path" target="_blank" rel="noopener noreferrer">{{ ft("Open text consent form →") }}</a>
+        <template v-if="entry.setup?.textConsent && ['needs_consent','awaiting_review'].includes(entry.setup.smsStatus)">
+          <p>{{ entry.setup.textConsent.disclosure }}</p>
+          <p>{{ ft('This agreement applies to your displayed profiles with this agency.') }}</p>
+          <p>{{ ft('Appointment reminders') }}: {{ entry.setup.textConsent.senderNumbers.reminders }}<br />{{ ft('Provider texting') }}: {{ entry.setup.textConsent.senderNumbers.care }}</p>
+          <button type="button" :disabled="busy" @click="beginConsent(entry)">{{ ft('I agree — activate both text services') }}</button>
+        </template>
+        <p v-if="entry.notice" role="status">{{ ft(entry.notice) }}</p>
       </article>
       <FamilyAccountSettings v-if="editContact" :agency-id="agencyId || targets[0]?.agencyId" @notifications="editContact=false;checkSms()"/>
       <button type="button" :disabled="busy" @click="checkSms">{{ ft("Check text enrollment") }}</button><button type="button" @click="$emit('saved')">{{ ft("Continue") }}</button>
@@ -43,9 +48,37 @@ const visibleCategories=computed(()=>props.learning?(data.value?.categories||[])
 const appointmentTextAgencies = computed(() => [...new Map(entries.value.filter(entry => entry.appointmentReplyTexts)
   .map(entry => [Number(entry.agencyId), entry])).values()]);
 const wantsTexts=computed(()=>Object.values(choices.value).some(v=>['sms','both'].includes(v)));
-const smsMessage=status=>({needs_phone:'Add your phone number in Settings, then return here to enroll.',needs_consent:'Review and sign the text consent form for this agency.',enrolled:'Text enrollment is active. Your saved choices control the updates you receive.',awaiting_review:'Your signed text consent is waiting for care-team review.',stopped:'Texts are stopped for this number. Your care team can help you restart them.',unavailable:'Text enrollment is not available for this agency yet. Your email choices are saved.'}[status]||'Text enrollment could not be checked.');
-async function checkSms(){const own=seq;const unique=[...new Map(targets.value.map(t=>[Number(t.agencyId),t])).values()];const results=await Promise.allSettled(unique.map(t=>api.get(`/guardian-portal/clients/${t.clientId}/notification-setup`,{params:{agencyId:t.agencyId}})));if(own!==seq)return;smsEntries.value=unique.map((t,i)=>({...t,setup:results[i].status==='fulfilled'?results[i].value.data:null,path:smsEntries.value.find(e=>e.agencyId===t.agencyId)?.path||''}));}
-async function beginConsent(entry){busy.value=true;error.value='';try{const r=await api.post(`/guardian-portal/clients/${entry.clientId}/notification-setup/sms-consent`,{agencyId:entry.agencyId});entry.path=r.data.path;}catch(e){error.value=e.response?.status<500?e.response?.data?.error?.message:'Text consent could not be opened.';}finally{busy.value=false;}}
+const smsMessage=status=>({needs_phone:'Add your phone number in Settings, then return here to enroll.',needs_consent:'Review and confirm the disclosure to activate appointment reminders and direct provider texting at your saved phone.',enrolled:'Text enrollment is active. Your saved choices control the updates you receive.',awaiting_review:'You can confirm the current disclosure here to activate both text services.',stopped:'Texts are stopped for this number. Your care team can help you restart them.',unavailable:'Text enrollment is not available for this agency yet. Your email choices are saved.'}[status]||'Text enrollment could not be checked.');
+async function checkSms(){
+ const own=seq;const selected=targets.value;
+ const results=await Promise.allSettled(selected.map(t=>api.get(`/guardian-portal/clients/${t.clientId}/notification-setup`,{params:{agencyId:t.agencyId}})));
+ if(own!==seq)return;
+ const agencies=[...new Set(selected.map(t=>Number(t.agencyId)))];
+ smsEntries.value=agencies.map(agencyId=>{
+  const indexes=selected.flatMap((t,i)=>Number(t.agencyId)===agencyId?[i]:[]),target=selected[indexes[0]];
+  const setups=indexes.map(i=>results[i].status==='fulfilled'?results[i].value.data:null);
+  const priority=['stopped','needs_phone','unavailable','needs_consent','awaiting_review','enrolled'];
+  const smsStatus=priority.find(status=>setups.some(s=>s?.smsStatus===status));
+  return {...target,clientIds:indexes.map(i=>Number(selected[i].clientId)),
+   setup:setups.every(Boolean)?{...setups[0],smsStatus}:null,
+   requestKey:smsEntries.value.find(e=>Number(e.agencyId)===agencyId)?.requestKey||crypto.randomUUID(),notice:''};
+ });
+}
+async function beginConsent(entry){
+ if(busy.value)return;const own=seq;busy.value=true;error.value='';
+ try{
+  const consent=entry.setup.textConsent;
+  const {data:result}=await api.post(`/guardian-portal/clients/${entry.clientId}/notification-setup/sms-consent`,{
+   agencyId:entry.agencyId,clientIds:entry.clientIds,confirm:'yes',version:consent.version,disclosure:consent.disclosure,phone:consent.phone,requestKey:entry.requestKey
+  });
+  if(own!==seq)return;
+  await checkSms();
+  if(own!==seq)return;
+  const current=smsEntries.value.find(e=>Number(e.agencyId)===Number(entry.agencyId));
+  if(current){current.notice=!result.activated||Object.values(result.outcomes||{}).some(o=>o.confirmation==='review')?'Your consent is saved. A profile or confirmation needs care-team review.':'Text consent is saved. Check each texting number for its confirmation.';current.requestKey=crypto.randomUUID();}
+ }catch(e){if(own===seq)error.value=e.response?.status<500?e.response?.data?.error?.message:'Text consent could not be confirmed.';}
+ finally{busy.value=false;}
+}
 async function load(){const own=++seq;data.value=null;entries.value=[];error.value='';confirmed.value=false;saved.value=false;editContact.value=false;smsEntries.value=[];if(!targets.value.length)return;loading.value=true;
  try{const rows=await Promise.all(targets.value.map(async t=>({...t,...(await api.get(`/portal-migration/clients/${t.clientId}/notification-choices`,{params:{agencyId:t.agencyId}})).data})));if(own!==seq)return;
  entries.value=rows.map(entry=>({...entry,draft:{...entry.appointmentReplyTexts}}));data.value=rows[0];choices.value={};mixed.value=false;

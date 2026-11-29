@@ -1914,16 +1914,16 @@
           <EnrollmentContactOptions v-if="!isWorkforceAudience" :choices="communications" :es="intakeLocale === 'es'" @change="Object.assign(communications, $event)" />
 
           <section class="communications-campaign-card">
-            <h4>{{ communicationsSmsTitle }} <span class="required-indicator">*</span></h4>
+            <h4>{{ communicationsCombinedText ? tx('Appointment reminders and provider texting') : communicationsSmsTitle }} <span class="required-indicator">*</span></h4>
             <p class="communications-disclosure">
-              {{ communicationsSmsDisclosure }}
+              {{ communicationsCombinedText || communicationsSmsDisclosure }}
               {{ tx('Terms:') }} <a :href="platformTermsHref" target="_blank" rel="noopener noreferrer">{{ platformTermsHref }}</a>.
               {{ tx('Privacy:') }} <a :href="platformPrivacyHref" target="_blank" rel="noopener noreferrer">{{ platformPrivacyHref }}</a>.
             </p>
             <div class="radio-group">
               <label class="radio-row">
                 <input type="radio" name="communications_sms_preference" value="scheduling_only" v-model="communications.smsPreference" />
-                <span>{{ communicationsSmsYesLabel }}</span>
+                <span>{{ communicationsCombinedText ? tx('Yes - I agree to both text services') : communicationsSmsYesLabel }}</span>
               </label>
               <label class="radio-row">
                 <input type="radio" name="communications_sms_preference" value="no" v-model="communications.smsPreference" />
@@ -1945,7 +1945,7 @@
             <label class="checkbox-row"><input v-model="communications.signatureAccepted" type="checkbox" />{{ tx('I electronically sign my communication choices, including any No choices.') }}</label>
           </section>
 
-          <section v-if="currentFlowStep?.campaigns?.providerTexting || isOfficeInDepthIntake" class="communications-campaign-card">
+          <section v-if="!communicationsCombinedText && (currentFlowStep?.campaigns?.providerTexting || isOfficeInDepthIntake)" class="communications-campaign-card">
             <h4>{{ communicationsProviderTextingTitle }} <span class="required-indicator">*</span></h4>
             <!-- Custom intro override replaces the default intro paragraph -->
             <p v-if="communicationsProviderTextingIntro" class="communications-disclosure">
@@ -5605,6 +5605,7 @@ const communicationsSmsDisclosure = computed(() => {
     { tenant: name }
   );
 });
+const communicationsCombinedText = computed(() => !isWorkforceAudience.value && (intakeLocale.value === 'es' ? communicationConsent.value?.combinedTextEs : communicationConsent.value?.combinedText));
 const communicationsTextActivationNotice = computed(() => tx(isSchoolScopedIntake.value
   ? 'A Yes saves your request. Texts start only after your phone, signed permission and the agency’s parent texting program are verified. A saved form does not override an earlier STOP.'
   : 'A Yes saves your request. Texts start only after your phone, signed permission and the agency’s texting program are verified. A saved form does not override an earlier STOP.'));
@@ -12192,7 +12193,7 @@ const completeCommunicationsStep = () => {
     stepError.value = tx('Please choose an SMS communication preference.');
     return;
   }
-  if ((step?.campaigns?.providerTexting || isOfficeInDepthIntake.value) && !communications.providerTextingOptIn) {
+  if (!communicationsCombinedText.value && (step?.campaigns?.providerTexting || isOfficeInDepthIntake.value) && !communications.providerTextingOptIn) {
     stepError.value = tx('Please choose whether to enable provider/care-team texting.');
     return;
   }
@@ -12214,11 +12215,12 @@ const completeCommunicationsStep = () => {
   }
   intakeResponses.submission.communicationPreferences = {
     version: communicationConsent.value?.version,
-    disclosure: isSchoolScopedIntake.value
+    combinedTextVersion: communicationsCombinedText.value ? communicationConsent.value?.combinedTextVersion : undefined,
+    disclosure: (communicationsCombinedText.value ? communicationConsent.value?.combinedText : null) || (isSchoolScopedIntake.value
       ? communicationConsent.value?.text
-      : (communicationConsent.value?.officeText || communicationConsent.value?.text),
+      : (communicationConsent.value?.officeText || communicationConsent.value?.text)),
     schoolDisclosure: isSchoolScopedIntake.value ? schoolCommunicationNotice.value : undefined,
-    displayedDisclosure: communicationsSmsDisclosure.value,
+    displayedDisclosure: communicationsCombinedText.value || communicationsSmsDisclosure.value,
     emailDisclosure: isSchoolScopedIntake.value
       ? communicationConsent.value?.emailText
       : (communicationConsent.value?.officeEmailText || communicationConsent.value?.emailText),
@@ -12232,7 +12234,7 @@ const completeCommunicationsStep = () => {
     signatureAccepted: communications.signatureAccepted,
     emailPreference: communications.emailPreference,
     smsPreference: communications.smsPreference,
-    providerTextingOptIn: (step?.campaigns?.providerTexting || isOfficeInDepthIntake.value) ? communications.providerTextingOptIn : null,
+    providerTextingOptIn: communicationsCombinedText.value ? (communications.smsPreference === 'scheduling_only' ? 'yes' : 'no') : (step?.campaigns?.providerTexting || isOfficeInDepthIntake.value) ? communications.providerTextingOptIn : null,
     programUpdatesOptIn: step?.campaigns?.programUpdates ? communications.programUpdatesOptIn : null,
     internalWorkforceOptIn: step?.campaigns?.internalWorkforce ? communications.internalWorkforceOptIn : null,
     termsUrl: platformTermsHref.value,

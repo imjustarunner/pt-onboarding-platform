@@ -57,3 +57,14 @@ it('keeps the school account-updates badge free of fundraising links',async()=>{
   expect(delivered.html.match(/data-schoolcarebridge=/g)).toHaveLength(1);
   expect(delivered.html).not.toContain('/donate');expect(delivered.text).not.toContain('/donate');
 });
+
+it('renders the email texting link as a read-only review with one explicit POST confirmation',async()=>{
+ const {quickTextPage}=await import('../../routes/publicFamilyNotifications.routes.js');
+ const sender={phone_number:'+13035550101',registration:{termsUrl:'https://example.test/terms',privacyUrl:'https://example.test/privacy'}};
+ const html=quickTextPage({context:{...context,recipient:{...context.recipient,phone:'+13035550100'},sender,programs:{reminders:sender,care:{phone_number:'+13035550102'}},disclosure:'Both services disclosed'},brand,path:'/test/text'});
+ expect(html).toContain('method="post"');expect(html).toContain('name="confirm" value="yes"');
+ expect(html).toContain('Opening this link does not change your preferences');
+ expect(html).toContain('Both services disclosed');expect(html).toContain('+13035550102');
+ expect(html).not.toContain('Continue to phone confirmation');expect(html).not.toContain('Send START to finish');
+ expect(html.match(/<button/g)).toHaveLength(1);
+});

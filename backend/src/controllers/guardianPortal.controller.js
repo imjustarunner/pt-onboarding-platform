@@ -160,6 +160,14 @@ export const getGuardianPortalOverview = async (req, res, next) => {
       ClientGuardian.listClientsForGuardian({guardianUserId:uid,requiredClinicalScope:'session_frequency'}),
       ClientGuardian.listClientsForGuardian({guardianUserId:uid,requiredClinicalScope:'clinical_documents'})
     ]);
+    if (['client_guardian','guardian','client'].includes(String(req.user.role || '').toLowerCase())) {
+      try {
+        const { activateEnrollmentClientTexts } = await import('../services/clientTextConsent.service.js');
+        for (const client of linkedClients || []) {
+          await activateEnrollmentClientTexts({ agencyId: client.agency_id, clientIds: [client.client_id], recipientUserId: uid });
+        }
+      } catch (error) { console.warn('Enrollment texting activation deferred', { code: error.code || 'consent_review_required' }); }
+    }
     const guardianClients = await attachGuardianSchoolAffiliations((linkedClients || []).map(enrichGuardianClientRow), { guardianUserId: uid, providerClientIds: eventVisibleClients.map(c => Number(c.client_id)), documentClientIds: documentVisibleClients.map(c => Number(c.client_id)) });
     await Promise.all(guardianClients.map(async client=>{client.care_contexts=await guardianCareContexts(client,uid);}));
     const meRaw = guardianClients.find((c) => String(c?.relationship_type || '').toLowerCase() === 'self') || null;
