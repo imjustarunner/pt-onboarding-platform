@@ -26,6 +26,8 @@ describe.skipIf(!port)('native MySQL transition workspace',()=>{
    CREATE TABLE payroll_import_rows(id INT PRIMARY KEY,payroll_import_id INT,payroll_period_id INT,agency_id INT,user_id INT,unit_count DECIMAL(10,2),service_date DATE,row_fingerprint VARCHAR(64));
    CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,full_name VARCHAR(120),initials VARCHAR(20),status VARCHAR(30));
    CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active TINYINT);
+   CREATE TABLE client_service_enrollments(client_id INT,agency_id INT,provider_user_id INT,is_active TINYINT,service_status VARCHAR(30));
+   CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active TINYINT);
    CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,start_at DATETIME,status VARCHAR(30));
    CREATE TABLE appointment_participants(appointment_id INT,client_id INT);
    CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,kind VARCHAR(32),meeting_subtype VARCHAR(32),status VARCHAR(24),meeting_completed_at DATETIME,title VARCHAR(200),start_at DATETIME,end_at DATETIME,event_timezone VARCHAR(80));

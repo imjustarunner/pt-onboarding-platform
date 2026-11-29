@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import { TRANSITION_PRACTICES } from '../content/transitionWeek.js';
 import { rankPayrollProviders, PAYROLL_RANKING_SOURCE } from '../utils/transitionPayrollRanking.js';
+import { clientProviderCaseloadSql } from '../utils/clientProviderCaseloadSql.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const TRANSITION_MANAGER_ROLES = new Set(['admin','super_admin','provider','provider_plus','intern','intern_plus','staff','support','assistant_admin','supervisor','facilitator','qbha','tutor','clinical_director']);
@@ -68,19 +69,19 @@ export async function transitionWorkspaceRoster(agencyId, db = pool) {
 }
 export async function transitionClients(agencyId, providerId, db = pool) {
   if (!(await transitionStaff(agencyId, db)).some(p => p.id === Number(providerId))) fail(404, 'Choose an active employee in this practice.');
+  const assignment = clientProviderCaseloadSql({ agencyId, providerId });
   const [rows] = await db.execute(`SELECT c.id,COALESCE(NULLIF(c.full_name,''),c.initials,CONCAT('Chart #',c.id)) name,c.status,
     (SELECT MIN(a.start_at) FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id
-      WHERE ap.client_id=c.id AND a.agency_id=c.agency_id AND a.provider_user_id=? AND a.start_at>=UTC_TIMESTAMP()
+      WHERE ap.client_id=c.id AND a.agency_id=? AND a.provider_user_id=? AND a.start_at>=UTC_TIMESTAMP()
       AND LOWER(COALESCE(a.status,'')) NOT REGEXP 'cancel|void|rescheduled') nextAppointmentAt
-    FROM clients c WHERE c.agency_id=? AND (c.provider_id=? OR EXISTS (
-      SELECT 1 FROM client_provider_assignments ca WHERE ca.client_id=c.id AND ca.provider_user_id=? AND ca.is_active=1))
-    ORDER BY COALESCE(NULLIF(c.full_name,''),c.initials),c.id LIMIT 2001`, [providerId,agencyId,providerId,providerId]);
+    FROM clients c WHERE ${assignment.sql}
+    ORDER BY COALESCE(NULLIF(c.full_name,''),c.initials),c.id LIMIT 2001`, [agencyId,providerId,...assignment.params]);
   if (rows.length > 2000) fail(409, 'This caseload needs a paginated records review. Open Client Management to review all charts.');
   return rows.map(row => ({ ...row, id: Number(row.id) }));
 }
 export async function assertTransitionClient(agencyId, providerId, clientId, db = pool) {
-  const [[client]] = await db.execute(`SELECT c.id FROM clients c WHERE c.id=? AND c.agency_id=? AND
-    (c.provider_id=? OR EXISTS (SELECT 1 FROM client_provider_assignments ca WHERE ca.client_id=c.id AND ca.provider_user_id=? AND ca.is_active=1))`, [clientId,agencyId,providerId,providerId]);
+  const assignment = clientProviderCaseloadSql({ agencyId, providerId });
+  const [[client]] = await db.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${assignment.sql}`, [clientId,...assignment.params]);
   if (!client) fail(404, 'This chart is not assigned to this employee in this practice.');
 }
 export async function transitionMeetings(agencyId, actorId, db = pool) {

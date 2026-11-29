@@ -66,6 +66,8 @@ function readAgendaDate(remaining, week, weekday) {
 }
 
 function agendaRow(raw, index, date, times, remaining, parseErrors = []) {
+  const sourceCanceled = /\(cancel(?:ed|led)\)/i.test(raw);
+  remaining = remaining.replace(/\(cancel(?:ed|led)\)\s*/gi, '');
   const duration = remaining.match(/\b(\d{1,3})\s*(?:minutes?|mins?)\b/i);
   if (duration) remaining = remaining.replace(duration[0], '');
   remaining = remaining.replace(/[|\t]+/g, ' ').replace(/^[\s:–—-]+|[\s:–—-]+$/g, '').replace(/^(?:client|patient)\s*:\s*/i, '').trim();
@@ -75,7 +77,7 @@ function agendaRow(raw, index, date, times, remaining, parseErrors = []) {
   if (times.length > 2) parseErrors.push('More than two times were found. Enter one appointment per row.');
   if (times.length === 2 && !startTime) parseErrors.push('Check the time range and enter a start and end time.');
   return {
-    rowId: `line-${index + 1}`, sourceLine: raw.slice(0, 500), clientInput,
+    rowId: `line-${index + 1}`, sourceLine: raw.slice(0, 500), clientInput, sourceCanceled,
     clientId: Number(clientInput.match(/^(?:client\s*)?#(\d+)$/i)?.[1]) || null,
     date, startTime, endTime, durationMinutes: duration ? Number(duration[1]) : null,
     serviceCodeInput: service?.[2].toUpperCase() || '',
@@ -99,6 +101,9 @@ export function parseAuricwellAgendaPaste(text, weekStart, { multipleWeeks = fal
   }
   for (const [index, raw] of lines.entries()) {
     if (/^(?:date|day)\s*[|\t]\s*(?:start|time)/i.test(raw) || (!index && /^\d+$/.test(raw))) continue;
+    // Copying the whole agenda page includes navigation. Do not consume a pending
+    // appointment time or change the current date for these known page labels.
+    if (/^(?:print|agenda|day|week|month|today|tomorrow|yesterday|previous|next|currently displaying(?:\s+agenda view for(?:\s+.+)?)?)$/i.test(raw)) continue;
     let remaining = raw.replace(/^[-•*]\s*/, '');
     const weekday = remaining.match(weekdayPattern);
     const heading = readAgendaDate(remaining, week, weekday);
@@ -183,7 +188,7 @@ export function inferAgendaRecurrence(rows) {
   const groups = new Map();
   const lastDate = rows.reduce((latest, row) => agendaDate(row.date) && row.date > latest ? row.date : latest, '');
   for (const row of rows) {
-    if (!row.clientId || !row.date || !row.startTime || (!row.endTime && !row.durationMinutes) || row.parseErrors?.length) continue;
+    if (row.sourceCanceled || !row.clientId || !row.date || !row.startTime || (!row.endTime && !row.durationMinutes) || row.parseErrors?.length) continue;
     const key = JSON.stringify([row.clientId, row.startTime, row.endTime, row.durationMinutes, row.serviceCodeInput, compact(row.locationInput),
       new Date(`${row.date}T12:00:00Z`).getUTCDay()]);
     const group = groups.get(key) || [];

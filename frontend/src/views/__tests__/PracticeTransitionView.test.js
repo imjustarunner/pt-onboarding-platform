@@ -1,14 +1,14 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 import {flushPromises,mount} from '@vue/test-utils';
 import {createMemoryHistory,createRouter} from 'vue-router';
-const m=vi.hoisted(()=>({get:vi.fn(),allowed:true,role:'admin'}));
+const m=vi.hoisted(()=>({get:vi.fn(),refreshClients:vi.fn(),allowed:true,toolsAllowed:true,role:'admin'}));
 vi.mock('../../services/api',()=>({default:{get:m.get}}));
 vi.mock('../../store/auth',()=>({useAuthStore:()=>({user:{id:91,role:m.role}})}));
-vi.mock('../../components/admin/AuricWellTransitionWorkbench.vue',()=>({default:{template:'<div>Import tools</div>'}}));
-vi.mock('../../components/admin/TransitionWeekBoard.vue',()=>({default:{props:['agencyId','actorId'],template:'<div data-testid="board">{{agencyId}}</div>',setup(_, {expose}){expose({beforeNavigate:()=>m.allowed});}}}));
+vi.mock('../../components/admin/AuricWellTransitionWorkbench.vue',()=>({default:{template:'<div>Import tools</div>',setup(_, {expose}){expose({beforeNavigate:()=>m.toolsAllowed});}}}));
+vi.mock('../../components/admin/TransitionWeekBoard.vue',()=>({default:{props:['agencyId','actorId'],template:'<div data-testid="board">{{agencyId}}</div>',setup(_, {expose}){expose({beforeNavigate:()=>m.allowed,refreshClients:m.refreshClients});}}}));
 import View from '../PracticeTransitionView.vue';
 const practices=[{id:6,slug:'nlu',name:'Next Level Up'},{id:2,slug:'itsco',name:'ITSCO'},{id:377,slug:'tisi',name:'Inner Strength'}];
-beforeEach(()=>{vi.clearAllMocks();m.allowed=true;m.role='admin';m.get.mockResolvedValue({data:{practices}});});
+beforeEach(()=>{vi.clearAllMocks();m.allowed=true;m.toolsAllowed=true;m.role='admin';m.get.mockResolvedValue({data:{practices}});});
 async function open(path='/practice-transition'){const router=createRouter({history:createMemoryHistory(),routes:[{path:'/practice-transition',component:View},{path:'/dashboard',component:{template:'<div />'}}]});await router.push(path);await router.isReady();const w=mount(View,{global:{plugins:[router]}});await flushPromises();return {w,router};}
 it('defaults to ITSCO regardless of prior selected agency and switches within its own three-practice interface',async()=>{
  localStorage.setItem('currentAgency',JSON.stringify({id:6}));const {w,router}=await open();expect(w.get('[data-testid=board]').text()).toBe('2');
@@ -32,4 +32,11 @@ it('lets a delegated provider use authorized practices and shows access errors w
 it('opens EHR import tools from Quick Nav both directly and when already on the rollout page',async()=>{
  const direct=await open('/practice-transition?tools=ehr');expect(direct.w.text()).toContain('Import tools');direct.w.unmount();
  const current=await open();expect(current.w.text()).not.toContain('Import tools');await current.router.push('/practice-transition?tools=ehr');await flushPromises();expect(current.w.text()).toContain('Import tools');current.w.unmount();
+});
+
+it('refreshes assigned clients after closing import tools and preserves unsaved tool edits',async()=>{
+ const {w}=await open('/practice-transition?tools=ehr');
+ const close=()=>w.findAll('button').find(button=>button.text()==='Close').trigger('click');
+ m.toolsAllowed=false;await close();expect(w.text()).toContain('Import tools');expect(m.refreshClients).not.toHaveBeenCalled();
+ m.toolsAllowed=true;await close();await flushPromises();expect(w.text()).not.toContain('Import tools');expect(m.refreshClients).toHaveBeenCalledTimes(1);w.unmount();
 });
