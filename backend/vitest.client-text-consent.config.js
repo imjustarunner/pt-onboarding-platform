@@ -3,6 +3,9 @@ export default {
   resolve: { alias: { vitest: new URL('../frontend/node_modules/vitest/dist/index.js', import.meta.url).pathname } },
   test: { environment: 'node', maxWorkers: 2, include: [
     'src/services/__tests__/clientTextConsent.test.js',
+    'src/services/__tests__/guardianHelpContext.test.js',
+    'src/services/__tests__/faxInboundReferral.test.js',
+    'src/services/__tests__/importedGuardianAccount.test.js',
     'src/services/__tests__/smsAffirmativeConsentGate.test.js',
     'src/services/__tests__/notifyreSharedPreferences.test.js',
     'src/services/__tests__/schoolIntakeCommunications.test.js',

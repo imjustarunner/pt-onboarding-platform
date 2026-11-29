@@ -28,7 +28,7 @@ export async function requestQuickFamilyTexts({token,input}, {db=pool,loadContex
   const phone=normalizeSmsPhone(current.recipient.phone);
   if (!phone || normalizeSmsPhone(input.phone)!==phone || Number(input.revision)!==current.revision) throw fail('Your phone or choices changed. Open your email link again.',409);
   return record({agencyId:s.agency_id,clientId:s.client_id,recipientUserId:s.guardian_user_id,phone,
-    source:'email_confirmation',reference:`invitation:${s.id}:revision:${current.revision}`,version:QUICK_TEXT_VERSION,
+    source:'email_confirmation',restoreCategories:true,reference:`invitation:${s.id}:revision:${current.revision}`,version:QUICK_TEXT_VERSION,
     disclosure:`${QUICK_TEXT_DISCLOSURE}\n${current.disclosure}`,collectedAt:new Date().toISOString()}, {
     db, loadPrograms:async()=>current.programs,
     beforeRecord:async connection=>{

@@ -10,7 +10,7 @@ import { isSmsSuppressed, getSmsSender, resolveRegisteredSmsSender } from '../sm
 import { clientSmsStartRecipients, clientSmsStartAllowed } from '../clientSmsStartConsent.service.js';
 import { latestIntakeCommunicationChoices } from '../intakeCommunicationChoices.service.js';
 import { getSharedCareNumber, configuredReminderNumberId } from '../sharedCareNumber.service.js';
-import { recordAffirmativeClientTexts, affirmativeClientTextGrant, clientTextPrograms, activateEnrollmentClientTexts, confirmClientStartPrograms } from '../clientTextConsent.service.js';
+import { recordAffirmativeClientTexts, affirmativeClientTextGrant, clientTextPrograms, activateEnrollmentClientTexts, confirmClientStartPrograms, enableCampaignReminderPreferences } from '../clientTextConsent.service.js';
 
 const phone = '+13035550100';
 const registration = { provider:'notifyre',brandId:'brand',campaignId:'campaign',brandName:'Practice',legalName:'Practice LLC',resellerId:'reseller',supportContact:'help@example.test',website:'https://example.test',termsUrl:'https://example.test/terms',privacyUrl:'https://example.test/privacy',evidenceUrl:'https://example.test/consent',purposes:['reminders','care'],keywordOwner:'notifyre',approved:true,numberLinked:true };
@@ -145,4 +145,32 @@ it('allows a registered category restart to restore previously evidenced affirma
  expect(await restartNotifyrePurpose({scope:'campaign:campaign',phone,purpose:'care',evidence:{source:'inbound_start'}},connection)).toBe(true);
  const update=connection.execute.mock.calls.find(([sql])=>sql.startsWith('UPDATE sms_recipient_permissions'));
  expect(JSON.parse(update[1][0])).toMatchObject({source:'client_affirmative',grants:permission.grants,restart:{source:'inbound_start'}});
+});
+
+it('restores both categories after a fresh explicit campaign agreement while retaining account STOP',async()=>{
+ permissions.set(`campaign:campaign:${phone}:care`,{status:'opted_out',evidence_json:{source:'portal_text_category_off',collectedAt:new Date(Date.now()-5000).toISOString()}});
+ input.restoreCategories=true;
+ expect(await record()).toMatchObject({activated:true,outcomes:{care:{confirmation:'accepted'}}});
+ isSmsSuppressed.mockResolvedValue(true);input.reference='new-request-after-stop';
+ await expect(record()).rejects.toMatchObject({status:409});
+});
+it('a campaign click changes SMS reminder choices while preserving the recipient’s email and billing choices',async()=>{
+ const before={appointments:'email',schedule_changes:'off',school_sessions:'off',billing:'email',insurance:'email',documents:'off'};
+ const db={execute:vi.fn(async sql=>sql.startsWith('SELECT id FROM sms_permission_events')?[[]]:sql.startsWith('SELECT channels_json')?[[{channels_json:{email:false,sms:false}}]]:sql.startsWith('SELECT choices_json')?[[{choices_json:before,revision:3}]]:sql.startsWith('SELECT client_type')?[[{client_type:'school'}]]:[{}])};
+ await enableCampaignReminderPreferences(input,db);
+ const channels=db.execute.mock.calls.find(([sql])=>sql.startsWith('INSERT INTO client_session_notification_preferences'))[1][3];
+ expect(JSON.parse(channels)).toMatchObject({sms:true,email:false});
+ const choices=JSON.parse(db.execute.mock.calls.find(([sql])=>sql.startsWith('UPDATE family_notification_choices'))[1][0]);
+ expect(choices).toMatchObject({appointments:'both',schedule_changes:'sms',school_sessions:'sms',billing:'email',insurance:'email',documents:'off'});
+});
+it('a repeated campaign request never overwrites newer reminder preferences',async()=>{
+ const db={execute:vi.fn(async()=>[[{id:10}]])};
+ await enableCampaignReminderPreferences(input,db);expect(db.execute).toHaveBeenCalledOnce();
+});
+
+it('preserves an intake email decline when the contact-card click creates the first reminder preference row',async()=>{
+ const db={execute:vi.fn(async()=>[[]])};
+ await enableCampaignReminderPreferences({...input,defaultEmail:false},db);
+ const channels=JSON.parse(db.execute.mock.calls.find(([sql])=>sql.startsWith('INSERT INTO client_session_notification_preferences'))[1][3]);
+ expect(channels).toMatchObject({email:false,sms:true});
 });
