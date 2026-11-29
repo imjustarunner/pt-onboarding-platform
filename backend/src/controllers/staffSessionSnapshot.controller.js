@@ -14,6 +14,11 @@ export async function readMySessionSnapshot({ userId, agencyId, weeksAgo, timeZo
   return load({ userId: Number(userId), agencyId: Number(agencyId), weeksAgo, timeZone: timeZone || agency.timezone });
 }
 
+export async function readMobileSessionSnapshot(context, { weeksAgo, timeZone } = {}, db = pool, load = loadStaffSessionSnapshot) {
+  if (context?.surface !== 'staff' || !isStaffAccount(context.user)) throw fail(403, 'The session snapshot is for staff accounts.');
+  return readMySessionSnapshot({ userId: context.user.id, agencyId: context.workspace?.id, weeksAgo, timeZone }, db, load);
+}
+
 export async function getMySessionSnapshot(req, res, next) {
   try {
     const user = req.user;

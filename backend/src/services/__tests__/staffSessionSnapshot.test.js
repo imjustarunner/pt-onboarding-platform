@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { readMySessionSnapshot, getMySessionSnapshot } from '../../controllers/staffSessionSnapshot.controller.js';
+import test, { after } from 'node:test';
+import pool from '../../config/database.js';
+import clinicalPool from '../../config/clinicalDatabase.js';
+import { readMySessionSnapshot, readMobileSessionSnapshot, getMySessionSnapshot } from '../../controllers/staffSessionSnapshot.controller.js';
 import { dashboardPeriods, loadStaffSessionSnapshot, summarizeStaffWeek } from '../staffSessionSnapshot.service.js';
 
 const zone = 'America/Denver';
 const now = new Date('2026-11-28T18:00:00Z');
 const signed = value => Date.parse(value);
+after(async () => { await Promise.all([pool.end(), clinicalPool.end()]); });
+
+test('mobile snapshots reject family contexts and keep the authenticated staff identity and workspace', async () => {
+  let reads = 0;
+  const db = { execute: async (_sql, params) => { reads++; assert.deepEqual(params, [21, 7]); return [[{ timezone: zone }]]; } };
+  const load = async identity => identity;
+  await assert.rejects(readMobileSessionSnapshot({ surface: 'family', user: { id: 7, role: 'guardian' }, workspace: { id: 21 } }, {}, db, load), { status: 403 });
+  await assert.rejects(readMobileSessionSnapshot({ surface: 'staff', user: { id: 7, role: 'guardian' }, workspace: { id: 21 } }, {}, db, load), { status: 403 });
+  assert.equal(reads, 0);
+  const result = await readMobileSessionSnapshot({ surface: 'staff', user: { id: 7, role: 'provider' }, workspace: { id: 21 } }, { userId: 31, agencyId: 22, weeksAgo: '1' }, db, load);
+  assert.deepEqual(result, { userId: 7, agencyId: 21, weeksAgo: '1', timeZone: zone });
+});
 const row = (id, status, settings = {}) => ({
   id, status, end_at: '2026-11-26 19:00:00', setting: 'office', is_clinical: 1, ...settings
 });

@@ -7,7 +7,7 @@ import { MOBILE_COOKIE, failure } from '../services/mobile/policy.js';
 import { touchSession } from '../services/quickViewAuth.service.js';
 import { registerMobilePush, pushConfiguration, createMobilePushWorker } from '../services/mobile/push.service.js';
 
-import { readMySessionSnapshot } from '../controllers/staffSessionSnapshot.controller.js';
+import { readMobileSessionSnapshot } from '../controllers/staffSessionSnapshot.controller.js';
 
 const router=express.Router();
 const secureCookie={httpOnly:true,secure:true,sameSite:'strict',path:'/api/mobile',maxAge:90*86400000};
@@ -80,9 +80,7 @@ router.get('/profile',handle(async(req,res)=>{
 }));
 router.get('/my-session-snapshot',handle(async(req,res)=>{
   const context=await unlocked(req);
-  const snapshot=await readMySessionSnapshot({
-    userId:context.user.id,agencyId:context.workspace.id,weeksAgo:req.query.weeksAgo,timeZone:req.query.timeZone
-  });
+  const snapshot=await readMobileSessionSnapshot(context, {weeksAgo:req.query.weeksAgo,timeZone:req.query.timeZone});
   res.json(snapshot);
 }));
 router.post('/workspace',handle(async(req,res)=>{const context=await unlocked(req),result=await mobileSessions.switchWorkspace(context,req.body.agencyId);await auditMobileAction(req,'workspace_changed',{...context,workspace:result.profile?.workspace || context.workspace});res.json(result);}));
