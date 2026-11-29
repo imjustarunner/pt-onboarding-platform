@@ -221,8 +221,10 @@ jobs:
           const skippedSql = ['accountSecurity.mysql.test.js', 'securityEvidence.mysql.test.js', 'familyPortalEmail.recipient.mysql.test.js', 'schoolPortalEmail.mysql.test.js'].map(suite);
           assert.equal(skippedSql.reduce((sum, result) => sum + result.assertionResults.length, 0), 39);
           assert.equal(suite('familyCommunicationsRelease.mysql.test.js').assertionResults.length, 20);
+          assert.ok(suite('chat.secureSubjects.mysql.test.js').assertionResults.length > 0);
+          assert.ok(suite('guardianAccess.sharedMessages.test.js').assertionResults.length >= 8);
           assert.ok(suite('familyPortalEmail.route.test.js').assertionResults.some(test => test.title.includes('actual signed-out browser POST') && test.status === 'passed'));
-          console.log(JSON.stringify({ familyCommunicationsPassed: report.numPassedTests, previouslySkippedMysql8Passed: 39, privateMigrationMysql8Passed: 20, signedOutBrowserPassed: true, skipped: 0 }));
+          console.log(JSON.stringify({ familyCommunicationsPassed: report.numPassedTests, previouslySkippedMysql8Passed: 39, privateMigrationMysql8Passed: 20, signedOutBrowserPassed: true, widerMessageBoundariesPassed: true, skipped: 0 }));
           NODE
       - name: Family communications and personal portal interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.family-communications.config.js --maxWorkers=2

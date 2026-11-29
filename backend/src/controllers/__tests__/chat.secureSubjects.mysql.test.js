@@ -74,6 +74,7 @@ describe.skipIf(!recoveryMysqlEnabled)('encrypted subject conversations on actua
     const boundary = await readFile(migration('1556_secure_message_boundaries.sql'), 'utf8');
     for (const table of ['secure_message_events', 'client_secure_message_records']) await db.query(boundary.match(new RegExp(`CREATE TABLE ${table}[\\s\\S]*?;`))[0]);
     await db.query(await readFile(migration('1794_family_shared_conversations.sql'), 'utf8'));
+    await db.query(await readFile(migration('1894_private_personal_conversations.sql'), 'utf8'));
     await db.query('CREATE TABLE chat_message_deletes(message_id INT, user_id INT)');
     await db.query('CREATE TABLE chat_message_attachments(id INT PRIMARY KEY,message_id INT,file_path VARCHAR(255),mime_type VARCHAR(100),file_kind VARCHAR(30),width INT,height INT,byte_size INT,original_filename VARCHAR(100),created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)');
     await db.query('CREATE TABLE secure_message_notifications(chat_thread_id INT,recipient_user_id INT,message_id INT,first_read_at TIMESTAMP NULL,first_read_via VARCHAR(50))');
@@ -93,7 +94,7 @@ describe.skipIf(!recoveryMysqlEnabled)('encrypted subject conversations on actua
     ensureClientSecureConversation.mockResolvedValue({ threadId: 100, audienceUserIds: [1, 2] });
     resolveClientForSecureRecipients.mockResolvedValue(10);
     await db.query('SET FOREIGN_KEY_CHECKS=0');
-    for (const table of ['chat_messages', 'chat_topics', 'chat_thread_participants', 'chat_threads', 'chat_thread_reads', 'chat_message_mentions', 'chat_message_deletes', 'client_secure_message_records', 'secure_message_events', 'secure_message_notifications', 'family_shared_conversations', 'hub_message_queue', 'client_guardians']) await db.query(`TRUNCATE ${table}`);
+    for (const table of ['chat_messages', 'chat_topics', 'chat_thread_participants', 'chat_threads', 'chat_thread_reads', 'chat_message_mentions', 'chat_message_deletes', 'client_secure_message_records', 'secure_message_events', 'secure_message_notifications', 'family_shared_conversations', 'dependent_private_conversations', 'hub_message_queue', 'client_guardians']) await db.query(`TRUNCATE ${table}`);
     await db.query('SET FOREIGN_KEY_CHECKS=1');
     await db.query("INSERT INTO chat_threads(id,agency_id,thread_type,client_id,message_channel) VALUES(100,450,'client_secure',10,'secure'),(200,450,'client_secure',11,'secure')");
     await db.query('INSERT INTO chat_thread_participants(thread_id,user_id) VALUES(100,1),(100,2),(200,1),(200,2)');

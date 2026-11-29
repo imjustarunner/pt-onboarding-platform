@@ -35,8 +35,15 @@ it('rechecks the full reviewed audience and first-send acknowledgment before a g
  await expect(assertSharedGuardianSend(9,4,{expectedRecipientUserIds:[1]})).rejects.toMatchObject({status:409,code:'FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED'});
 });
 it('keeps earlier private family conversations read-only and never silently copies their history',async()=>{
- familySharedConversations.requireAccess.mockResolvedValue(null);pool.execute.mockResolvedValue([[{user_id:1}]]);
+ familySharedConversations.requireAccess.mockResolvedValue(null);
+ pool.execute.mockImplementation(async sql=>sql.includes('FROM dependent_private_conversations')?[[]]:[[{user_id:1}]]);
  await expect(assertSharedGuardianSend(9,4)).rejects.toMatchObject({status:409,code:'FAMILY_SHARED_THREAD_REQUIRED'});
+ expect(familySharedConversations.open).not.toHaveBeenCalled();expect(requireSharedFamilyAck).not.toHaveBeenCalled();
+});
+it('denies a parent on a new private client/provider mapping before legacy-family fallback',async()=>{
+ familySharedConversations.requireAccess.mockResolvedValue(null);
+ pool.execute.mockImplementation(async sql=>sql.includes('FROM dependent_private_conversations')?[[{thread_id:4,user_id:4,provider_user_id:9}]]:[[{user_id:1}]]);
+ await expect(assertSharedGuardianSend(1,4)).rejects.toMatchObject({status:403});
  expect(familySharedConversations.open).not.toHaveBeenCalled();expect(requireSharedFamilyAck).not.toHaveBeenCalled();
 });
 it('does not apply the family notice to an internal staff-only conversation',async()=>{
