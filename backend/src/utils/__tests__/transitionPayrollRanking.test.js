@@ -33,3 +33,39 @@ it('retains acceptance for unchanged provider groups and archives it when payrol
  const changed=applyPayrollTransitionRanking(first,data(rankPayrollProviders(providers,[summary(2,1),summary(1,2)],[])));
  expect(changed.cohorts).toEqual({});expect(changed.rankingHistory).toHaveLength(1);expect(changed.ranking.key).not.toBe(first.ranking.key);
 });
+it('adds closeout staff to Group 8 without shifting the existing 37 payroll providers or inventing activity',()=>{
+ const roster=Array.from({length:37},(_,i)=>({id:i+1,name:`Provider ${i+1}`}));
+ const summaries=roster.map(p=>summary(p.id,p.id));
+ const members=[{id:91,name:'Megan Geil-Crader'},{id:92,name:'Rachel Finch'}];
+ const original=rankPayrollProviders(roster,summaries,[]);
+ const rows=rankPayrollProviders(roster,summaries,[],{groupEightMembers:members});
+ expect(rows.slice(0,37)).toEqual(original);
+ expect(rows.filter(p=>p.cohort===8).map(p=>p.id)).toEqual([36,37,91,92]);
+ expect(rows.slice(37)).toEqual(members.map((p,i)=>expect.objectContaining({...p,cohort:8,rank:38+i,groupAssignment:'explicit',directCreditHours:0,totalCreditHours:0,serviceEntries:0})));
+});
+it('includes each explicitly assigned member once and preserves their actual payroll totals',()=>{
+ const megan={id:91,name:'Megan Geil-Crader'};
+ const rows=rankPayrollProviders([...providers,megan],[summary(1,2),summary(91,3.25,4)],[],{groupEightMembers:[megan,megan]});
+ expect(rows.filter(p=>p.id===91)).toHaveLength(1);expect(rows.find(p=>p.id===91)).toMatchObject({cohort:8,directCreditHours:3.25,totalCreditHours:4});
+});
+it('preserves Groups 1–7 acceptance when only Group 8 membership expands and archives its prior evidence',()=>{
+ const roster=Array.from({length:37},(_,i)=>({id:i+1,name:`Provider ${i+1}`}));
+ const summaries=roster.map(p=>summary(p.id,p.id));
+ const oldRows=rankPayrollProviders(roster,summaries,[]);
+ const first=applyPayrollTransitionRanking(emptyTransitionState(),data(oldRows));
+ first.workspace.groups={1:{note:'Keep Group 1'},7:{checks:{training:{done:true}}},8:{checks:{training:{done:true}}}};
+ first.cohorts={7:{clinical_ready:{evidence:'Verified'}},8:{clinical_ready:{evidence:'Old membership'}}};
+ first.workspace.people={36:{note:'Individual work'}};first.workspace.clients={'36:41':{note:'Chart work'}};
+ const rows=rankPayrollProviders(roster,summaries,[],{groupEightMembers:[{id:91,name:'Megan'},{id:92,name:'Rachel'}]});
+ const next=applyPayrollTransitionRanking(first,data(rows));
+ expect(next.workspace.groups).toEqual({1:first.workspace.groups[1],7:first.workspace.groups[7]});
+ expect(next.cohorts).toEqual({7:first.cohorts[7]});expect(next.rankingHistory[0].groups[8]).toEqual(first.workspace.groups[8]);
+ expect(next.workspace.people).toEqual(first.workspace.people);expect(next.workspace.clients).toEqual(first.workspace.clients);
+ expect(next.ranking.key).not.toBe(first.ranking.key);
+ const unchanged=applyPayrollTransitionRanking(next,data(rows));expect(unchanged.rankingHistory).toHaveLength(1);
+});
+it('changes the ranking key when the same people are assigned to a different group',()=>{
+ const first=applyPayrollTransitionRanking(emptyTransitionState(),data([{providerId:1,cohort:1}]));
+ const next=applyPayrollTransitionRanking(first,data([{providerId:1,cohort:8}]));
+ expect(next.ranking.key).not.toBe(first.ranking.key);
+});
