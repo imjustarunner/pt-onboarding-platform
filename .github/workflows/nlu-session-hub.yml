@@ -41,7 +41,7 @@ jobs:
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js --maxWorkers=2
       - name: Hub, worksheets, mobile layout contracts and navigation regressions
         working-directory: frontend
-        run: node node_modules/vitest/vitest.mjs run --config vitest.nlu-rollout.config.js --maxWorkers=2
+        run: node node_modules/vitest/vitest.mjs run --config vitest.nlu-canvas-review.config.js --maxWorkers=2
       - name: Isolated additive migration, concurrency, immutable answers and access revocation
         working-directory: backend
         env:

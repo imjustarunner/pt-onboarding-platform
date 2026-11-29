@@ -12,11 +12,13 @@ import {clearScheduleSummaryCache} from '../../../utils/scheduleSummaryCache.js'
 import {notifyCompanyEventRsvpChanged} from '../../../utils/companyEventRsvpEvents.js';
 let wrapper;
 const invite=()=>({id:-7001,companyEventId:70,kind:'COMPANY_EVENT_INVITATION',agencyId:9,title:'Our second anniversary',startAt:'2026-10-13T15:00:00Z',endAt:'2026-10-13T17:00:00Z',canEdit:false,canReschedule:false,isInvitedCompanyEvent:true,myRsvp:'maybe',canRsvp:true,mandatory:false,staffPageUrl:'/company-events/70/staff/private'});
-beforeEach(()=>{vi.useFakeTimers({toFake:['Date']});vi.setSystemTime('2026-10-13T18:00:00Z');setActivePinia(createPinia());localStorage.clear();clearScheduleSummaryCache();vi.clearAllMocks();
+beforeEach(()=>{vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']});vi.setSystemTime('2026-10-13T18:00:00Z');setActivePinia(createPinia());localStorage.clear();clearScheduleSummaryCache();vi.clearAllMocks();
   m.route=reactive({path:'/dashboard',params:{},query:{}});m.summary={providerId:7,weekStart:'2026-10-12',scheduleAgencyIds:[2],scheduleEvents:[invite()]};
   m.get.mockImplementation(async url=>({data:url.includes('/schedule-summary')?m.summary:{}}));});
-afterEach(()=>{wrapper?.unmount();clearScheduleSummaryCache();vi.useRealTimers();});
-async function render(){wrapper=shallowMount(Grid,{props:{userId:7,agencyId:2,mode:'self',weekStartYmd:'2026-10-12'},global:{stubs:{Teleport:false,RouterLink:true,ClinicalWorkspaceFrame:{template:'<div><slot /></div>'}}}});await flushPromises();const state=wrapper.vm.$.setupState;await state.load({forceRefresh:true});await flushPromises();return state;}
+afterEach(()=>{wrapper?.unmount();clearScheduleSummaryCache();vi.clearAllTimers();vi.useRealTimers();});
+async function render(){wrapper=shallowMount(Grid,{props:{userId:7,agencyId:2,mode:'self',weekStartYmd:'2026-10-12'},global:{stubs:{Teleport:false,RouterLink:true,ClinicalWorkspaceFrame:{template:'<div><slot /></div>'}}}});await flushPromises();const state=wrapper.vm.$.setupState;await state.load({forceRefresh:true});await flushPromises();
+  // Settle the initial debounced preference save before measuring event writes.
+  await vi.runOnlyPendingTimersAsync();await flushPromises();return state;}
 const hour=state=>state.parseGridEventDate(invite().startAt).getHours();
 it('renders Yes/Maybe company invitations as actual timed schedule blocks with their own RSVP identity',async()=>{
   const state=await render();const block=state.cellBlocks('Tuesday',hour(state)).find(item=>item.eventKind==='COMPANY_EVENT_INVITATION');
@@ -35,11 +37,12 @@ it('opens a projected invitation in read-only event details without selecting or
 it('removes No immediately and restores Yes after cross-agency RSVP changes, bypassing the cached summary',async()=>{
   const state=await render();expect(state.scheduleEventsInCell('Tuesday',hour(state))).toHaveLength(1);
   const initialScope=structuredClone(m.get.mock.calls.find(([url])=>url.includes('/schedule-summary'))[1].params);
-  m.summary={...m.summary,scheduleEvents:[]};notifyCompanyEventRsvpChanged({eventId:70,agencyId:9,response:'no'});await flushPromises();
+  m.summary={...m.summary,scheduleEvents:[]};notifyCompanyEventRsvpChanged({eventId:70,agencyId:9,response:'no'});await vi.runOnlyPendingTimersAsync();await flushPromises();
   expect(state.scheduleEventsInCell('Tuesday',hour(state))).toHaveLength(0);
-  m.summary={...m.summary,scheduleEvents:[{...invite(),myRsvp:'yes'}]};notifyCompanyEventRsvpChanged({eventId:70,agencyId:9,response:'yes'});await flushPromises();
+  m.summary={...m.summary,scheduleEvents:[{...invite(),myRsvp:'yes'}]};notifyCompanyEventRsvpChanged({eventId:70,agencyId:9,response:'yes'});await vi.runOnlyPendingTimersAsync();await flushPromises();
   expect(state.scheduleEventsInCell('Tuesday',hour(state))).toMatchObject([{myRsvp:'yes',companyEventId:70}]);
-  const requests=m.get.mock.calls.filter(([url])=>url.includes('/schedule-summary'));expect(requests.length).toBeGreaterThanOrEqual(3);expect(requests.at(-1)[1].params).toEqual(initialScope);expect(requests.at(-1)[1].params.agencyId).not.toBe(9);
+  // Adjacent-week prefetches are independent of the visible week's RSVP refresh.
+  const requests=m.get.mock.calls.filter(([url,options])=>url.includes('/schedule-summary')&&options?.params?.weekStart===initialScope.weekStart);expect(requests.length).toBeGreaterThanOrEqual(3);expect(requests.at(-1)[1].params).toEqual(initialScope);expect(requests.at(-1)[1].params.agencyId).not.toBe(9);
 });
 it('opens a masked negative-id Busy projection without falling back to the first real appointment or showing RSVP details',async()=>{
   const timing={startAt:invite().startAt,endAt:invite().endAt};
