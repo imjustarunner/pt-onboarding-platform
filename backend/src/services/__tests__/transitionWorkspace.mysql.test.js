@@ -79,6 +79,24 @@ describe.skipIf(!port)('native MySQL transition workspace',()=>{
   expect(saved.state.ranking.sourceType).toBe('payroll-last-three-v1');expect(saved.state.workspace.groups[1].ownerUserId).toBe(99);
   const [[agency]]=await m.pool.execute('SELECT feature_flags FROM agencies WHERE id=2');expect(agency.feature_flags.transitionWeek.enforceCohorts).toBe(true);expect(agency.feature_flags.clientSessionBookingRollout).toBeUndefined();
  });
+ it('adds the named active closeout staff to Group 8 and persists their normal checklists without resetting Group 1',async()=>{
+  const initial=await readTransitionWeek(2);
+  await save({action:'workspace_item',kind:'groups',key:'1',rankingKey:initial.state.ranking.key,patch:{ownerUserId:99,checks:{training:true}}});
+  await m.pool.query(`INSERT INTO users VALUES(91,'Megan','Geil-Crader','Meg','staff',1,0,0,'ACTIVE',0),(92,'Rachel','Finch',NULL,'admin',1,0,0,'ACTIVE',0),(93,'Megan','Other',NULL,'staff',1,0,0,'ACTIVE',0),(94,'Rachel','Finch',NULL,'admin',0,0,0,'INACTIVE',0);
+   INSERT INTO user_agencies VALUES(91,2,1,NULL),(92,2,1,NULL),(93,2,1,NULL),(94,2,1,NULL);`);
+  try {
+   const board=await readTransitionWeek(2);
+   expect(board.state.ranking.rows.map(p=>[p.providerId,p.cohort])).toEqual([[1,1],[91,8],[92,8]]);
+   expect(board.state.workspace.groups[1].checks.training).toMatchObject({done:true,by:99});
+   const saved=await saveTransitionWeek({agencyId:2,actorUserId:99,input:{revision:1,action:'workspace_item',kind:'groups',key:'8',rankingKey:board.state.ranking.key,patch:{ownerUserId:92}}});
+   expect(saved.state.workspace.groups[8].ownerUserId).toBe(92);
+   await saveTransitionWeek({agencyId:2,actorUserId:99,input:{revision:2,action:'workspace_item',kind:'people',key:'91',patch:{ownerUserId:92,checks:{clients_current:true}}}});
+   const reloaded=await readTransitionWeek(2);
+   expect(reloaded.state.workspace.people[91].checks.clients_current).toMatchObject({done:true,by:99});
+   expect(reloaded.state.workspace.groups[1].checks.training.done).toBe(true);
+   const [[count]]=await m.pool.execute('SELECT COUNT(*) n FROM practice_transition_week_events');expect(count.n).toBe(3);
+  } finally { await m.pool.query('DELETE FROM user_agencies WHERE user_id IN (91,92,93,94); DELETE FROM users WHERE id IN (91,92,93,94);'); }
+ });
  it('rejects stale group membership and manual appointment rankings without writing evidence',async()=>{
   await expect(save({action:'workspace_item',kind:'groups',key:'1',rankingKey:'old-group',patch:{ownerUserId:99}})).rejects.toMatchObject({status:409});
   await expect(save({action:'freeze_workspace_ranking',rows:[]})).rejects.toMatchObject({status:409});

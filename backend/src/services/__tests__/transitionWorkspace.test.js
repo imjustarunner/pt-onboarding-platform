@@ -2,7 +2,7 @@ import {beforeEach,expect,it,vi} from 'vitest';
 const m=vi.hoisted(()=>({execute:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:m}));
 vi.mock('../clientSessionBookingRollout.service.js',()=>({sessionBookingProviders:async()=>[{id:1,name:'Example'}]}));
-import {transitionPractices,isTransitionProvider,transitionWorkspaceRoster,transitionClients,assertTransitionClient,transitionMeetings,assertTransitionMeeting} from '../transitionWorkspace.service.js';
+import {transitionPractices,isTransitionProvider,transitionWorkspaceData,transitionWorkspaceRoster,transitionClients,assertTransitionClient,transitionMeetings,assertTransitionMeeting} from '../transitionWorkspace.service.js';
 beforeEach(()=>{vi.clearAllMocks();m.execute.mockResolvedValue([[]]);});
 it('only offers three practices with current membership and puts ITSCO first',async()=>{
  m.execute.mockResolvedValue([[{agency_id:6,role:'admin'},{agency_id:2,role:'admin'},{agency_id:377,role:'admin'},{agency_id:999,role:'admin'}]]);
@@ -59,4 +59,22 @@ it('allows only explicit per-practice manager grants and uses the current databa
  m.execute.mockResolvedValue([[{agency_id:2,role:'provider_plus',transition_manager:0}]]);
  expect(await transitionPractices({id:9,role:'super_admin'})).toEqual([]);
  for(const role of ['client_guardian','school_staff','prehire'])await expect(transitionPractices({id:9,role})).rejects.toMatchObject({status:403});
+});
+it('adds only the named active ITSCO staff to Group 8 regardless of role, preferred name or payroll activity',async()=>{
+ const users=[{id:91,first_name:'Megan',last_name:'Geil-Crader',name:'Meg Geil-Crader',role:'staff'},
+  {id:92,first_name:'Rachel',last_name:'Finch',name:'Rachel Finch',role:'admin'},
+  {id:93,first_name:'Megan',last_name:'Other',name:'Megan Other',role:'staff'},
+  {id:94,first_name:'Rachel',last_name:'Other',name:'Rachel Other',role:'staff'},
+  {id:1,first_name:'Example',last_name:'Provider',name:'Example Provider',role:'provider'}];
+ m.execute.mockImplementation(async sql=>sql.includes('FROM users')?[users]:[[]]);
+ const data=await transitionWorkspaceData(2);
+ expect(data.people.map(p=>p.id)).toEqual([91,92]);expect(data.people.every(p=>p.cohort===8)).toBe(true);
+ expect(data.payroll).toMatchObject({excludedWithoutActivity:1,explicitGroupMembers:2});
+ expect((await transitionWorkspaceData(6)).people).toEqual([]);expect((await transitionWorkspaceData(377)).people).toEqual([]);
+ const staffSql=m.execute.mock.calls[0][0];for(const clause of ['ua.is_active=1','u.is_active=1','COALESCE(u.is_archived,0)=0','COALESCE(u.is_demo,0)=0'])expect(staffSql).toContain(clause);
+});
+it('fails closed if the named Group 8 staff account is ambiguous',async()=>{
+ const person={first_name:'Rachel',last_name:'Finch',name:'Rachel Finch',role:'admin'};
+ m.execute.mockResolvedValue([[{...person,id:91},{...person,id:92}]]);
+ await expect(transitionWorkspaceData(2)).rejects.toMatchObject({status:409});
 });

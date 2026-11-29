@@ -4,6 +4,7 @@ import { rankPayrollProviders, PAYROLL_RANKING_SOURCE } from '../utils/transitio
 import { clientProviderCaseloadSql } from '../utils/clientProviderCaseloadSql.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const ITSCO_GROUP_EIGHT_MEMBERS = new Set(['megan geil-crader', 'rachel finch']);
 const TRANSITION_MANAGER_ROLES = new Set(['admin','super_admin','provider','provider_plus','intern','intern_plus','staff','support','assistant_admin','supervisor','facilitator','qbha','tutor','clinical_director']);
 export async function transitionPractices(actor, db = pool) {
   if (!TRANSITION_MANAGER_ROLES.has(actor?.role)) fail(403, 'Transition manager access is required.');
@@ -21,13 +22,18 @@ export async function transitionPractices(actor, db = pool) {
   return [2,6,377].filter(id => authorized.some(row => Number(row.agency_id) === id)).map(id => TRANSITION_PRACTICES.find(p => p.id === id));
 }
 export async function transitionStaff(agencyId, db = pool) {
-  const [rows] = await db.execute(`SELECT DISTINCT u.id,CONCAT_WS(' ',COALESCE(NULLIF(TRIM(u.preferred_name),''),u.first_name),u.last_name) name,u.role,u.has_provider_access,ua.agency_role
+  const [rows] = await db.execute(`SELECT DISTINCT u.id,u.first_name,u.last_name,CONCAT_WS(' ',COALESCE(NULLIF(TRIM(u.preferred_name),''),u.first_name),u.last_name) name,u.role,u.has_provider_access,ua.agency_role
     FROM users u JOIN user_agencies ua ON ua.user_id=u.id
     WHERE ua.agency_id=? AND ua.is_active=1 AND u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND COALESCE(u.is_demo,0)=0
     AND UPPER(COALESCE(u.status,'')) IN ('ACTIVE','ACTIVE_EMPLOYEE','ONBOARDING')
     AND u.role NOT IN ('client','client_guardian','guardian','parent','family_member','school_staff','school_support','school_admin','school','kiosk','prehire','candidate')
     ORDER BY name,u.id`, [agencyId]);
-  return rows.map(row => ({ id: Number(row.id), name: row.name, role: row.role, agencyRole:row.agency_role||null, hasProviderAccess:Number(row.has_provider_access)===1 }));
+  const groupName = row => `${String(row.first_name || '').trim()} ${String(row.last_name || '').trim()}`.toLowerCase();
+  if (Number(agencyId) === 2) for (const name of ITSCO_GROUP_EIGHT_MEMBERS) {
+    if (rows.filter(row=>groupName(row)===name).length > 1) fail(409, 'Resolve the duplicate active Group 8 staff account before loading the transition roster.');
+  }
+  return rows.map(row => ({ id: Number(row.id), name: row.name, role: row.role, agencyRole:row.agency_role||null, hasProviderAccess:Number(row.has_provider_access)===1,
+    ...(Number(agencyId) === 2 && ITSCO_GROUP_EIGHT_MEMBERS.has(groupName(row)) ? { transitionGroup:8 } : {}) }));
 }
 export function isTransitionProvider(person) {
   const role=String(person.agencyRole||person.role||'').toLowerCase();
@@ -59,9 +65,11 @@ export async function transitionWorkspaceData(agencyId, db = pool, now = new Dat
       AND pir.payroll_import_id=(SELECT pi.id FROM payroll_imports pi WHERE pi.agency_id=pir.agency_id AND pi.payroll_period_id=pir.payroll_period_id ORDER BY pi.created_at DESC,pi.id DESC LIMIT 1)
       GROUP BY pir.user_id`,[agencyId,...ids]);
   }
-  const people=rankPayrollProviders(providers,summaries,entries);
+  const groupEightMembers = staff.filter(person => person.transitionGroup === 8);
+  const people=rankPayrollProviders(providers,summaries,entries,{groupEightMembers});
   return {people,staff,payroll:{sourceType:PAYROLL_RANKING_SOURCE,periods:periods.map(p=>({...p,id:Number(p.id)})),
-    excludedWithoutActivity:providers.length-people.length,
+    excludedWithoutActivity:providers.filter(provider=>!people.some(person=>person.id===provider.id)).length,
+    explicitGroupMembers:people.filter(person=>person.groupAssignment==='explicit').length,
     description:periods.length?`Payroll workload from ${periods.length} completed pay periods: ${periods.map(p=>`${p.periodStart}–${p.periodEnd}`).join(', ')}`:'No completed payroll periods with calculated activity are available.'}};
 }
 export async function transitionWorkspaceRoster(agencyId, db = pool) {

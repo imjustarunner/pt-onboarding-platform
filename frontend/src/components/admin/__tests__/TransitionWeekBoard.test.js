@@ -101,3 +101,21 @@ it('opens a provider’s clients directly inside that provider card, above the s
  expect(first.get('.tw-person-detail').text()).toContain('Clients for Example Provider 1');expect(first.get('.tw-person-detail').text()).toContain('Fictional client');expect(w.find('.tw-group-checks .tw-person-detail').exists()).toBe(false);
  await button(first,'Hide clients').trigger('click');await flushPromises();expect(first.find('.tw-person-detail').exists()).toBe(false);w.unmount();
 });
+it('shows Megan and Rachel with Liz and Tracy in Group 8 and opens their normal client checklists',async()=>{
+ const roster=Array.from({length:37},(_,i)=>({...people[0],id:i+1,providerId:i+1,rank:i+1,cohort:Math.floor(i/5)+1,name:i===35?'Liz Example':i===36?'Tracy Example':`Example Provider ${i+1}`}));
+ const additions=[{id:91,providerId:91,name:'Megan Geil-Crader'},{id:92,providerId:92,name:'Rachel Finch'}].map((p,i)=>({...p,rank:38+i,cohort:8,directCreditHours:0,totalCreditHours:0,serviceEntries:0,groupAssignment:'explicit'}));
+ const all=[...roster,...additions];
+ const original=m.get.getMockImplementation();m.get.mockImplementation(async(url,...args)=>{
+  if(url.endsWith('/roster'))return {data:{people:all,staff:all,payroll:{periods:[],explicitGroupMembers:2,excludedWithoutActivity:0}}};
+  if(url.endsWith('/transition-week'))return {data:{...current,state:{...current.state,ranking:{key:'expanded-group-eight',rows:all}}}};
+  return original(url,...args);
+ });
+ const w=await open();const nav=w.findAll('.tw-group-nav button');expect(nav).toHaveLength(8);
+ const last=nav[7];expect(last.text()).toContain('4 people');expect(last.text()).toContain('Liz, Tracy, Megan, Rachel');
+ await last.trigger('click');expect(w.findAll('.tw-person')).toHaveLength(4);expect(w.text()).toContain('Explicitly assigned to Group 8');
+ const megan=w.findAll('.tw-person').find(p=>p.attributes('aria-label')==='Megan Geil-Crader');
+ await megan.get('.tw-person-open').trigger('click');await flushPromises();
+ expect(m.get).toHaveBeenCalledWith('/provider-scheduling/transition-workspace/clients',{params:{agencyId:2,providerId:91}});
+ const form=megan.get('form.tw-checklist-compact');await form.get('select').setValue('92');await form.trigger('submit');await flushPromises();
+ expect(m.put).toHaveBeenLastCalledWith('/provider-scheduling/transition-week',expect.objectContaining({kind:'people',key:'91',patch:expect.objectContaining({ownerUserId:92})}));w.unmount();
+});
