@@ -505,6 +505,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
+import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
 import { useNotificationStore } from '../../store/notifications';
 import { useBrandingStore } from '../../store/branding';
 import {
@@ -2403,6 +2404,10 @@ async function loadQuickActionFrequencies() {
 }
 
 onMounted(() => {
+  if (isSupport.value && canAccessMedicalBilling(currentUser.value, currentAgencyId.value)) {
+    router.replace(`${prefix.value}/admin/medical-billing`);
+    return;
+  }
   nowTimer = setInterval(() => { nowTick.value = Date.now(); }, 30000);
   loadDashboard();
   loadQuickActionFrequencies();

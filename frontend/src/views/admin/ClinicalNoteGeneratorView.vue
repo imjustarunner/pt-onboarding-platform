@@ -922,7 +922,7 @@
         <p v-if="generateError===objectiveReviewMessage" role="alert" class="error">{{objectiveReviewMessage}}</p>
         <NoteAidObjectiveRatings
           data-note-section="Treatment plan"
-          v-if="showObjectiveRatings && notePathway !== 'csNoteBuild' && !signedNoteViewerId"
+          v-if="showObjectiveRatings && (isTerminationAid || notePathway !== 'csNoteBuild') && !signedNoteViewerId"
           :goals="activeTreatmentGoals"
           :previous-ratings="chartObjectiveRatings"
           :session-ratings="sessionObjectiveRatings"
@@ -2154,7 +2154,9 @@ async function openRequiredRenewal() {
   await openTreatmentPlanUpdater({ renewalReason: `Required renewal: this treatment plan is ${planRenewalStatus.value.ageDays} days old. Review progress on every goal and objective.`, preserveSession: true });
 }
 const showObjectiveRatings = computed(() => {
-  if (!effectiveClientId.value || !activeTreatmentGoals.value.length || !clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals) return false;
+  if (!effectiveClientId.value || !activeTreatmentGoals.value.length) return false;
+  if (isTerminationAid.value) return true;
+  if (!clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals) return false;
   const kind = aidKind(selectedAid.value);
   // Progress notes require ratings; also show before an aid is chosen so clinicians can rate first.
   return !selectedAid.value || kind === 'progress' || kind === 'crisis';

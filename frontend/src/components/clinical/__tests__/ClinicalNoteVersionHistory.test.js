@@ -13,6 +13,18 @@ const field = (w, id) => w.get(`[data-testid="${id}"]`);
 beforeEach(() => { vi.resetAllMocks(); response = summary(); api.get.mockImplementation(async url => ({ data: url.includes('service-locations') ? { items: [{ id: 5, name: 'DEMO QA Office', place_of_service: '11', is_active: 1 }, { id: 6, name: 'DEMO QA School', place_of_service: '03', is_active: 1 }, { id: 7, name: 'DEMO QA Inactive', place_of_service: '11', is_active: 0 }] } : response })); });
 
 describe('immutable signed note version history', () => {
+  it('uses the verified raw telehealth location name when saving a correction', async () => {
+    response=summary(null,{canCreateProvider:true});
+    api.get.mockImplementation(async url=>({data:url.includes('service-locations')?{items:[{id:5,name:'Online - client at home',place_of_service:'10',is_active:1}]}:response}));
+    const w=mountHistory();await flushPromises();
+    await field(w,'create-amendment').trigger('click');await flushPromises();
+    await field(w,'version-reason').setValue('Correct the recorded encounter setting.');
+    await field(w,'revision-serviceLocationId').setValue('5');
+    api.post.mockResolvedValue({data:{...summary(revision()),revision:revision()}});
+    await field(w,'save-version-draft').trigger('submit');await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/medical-billing/notes/71/versions',expect.objectContaining({encounterContext:expect.objectContaining({serviceLocationId:5,locationLabel:'Online - client at home',placeOfService:'10'})}),expect.any(Object));
+    w.unmount();
+  });
   it('keeps the original narrative and exact signature fingerprint read only while an amendment is pending', async () => {
     response = summary(revision()); const w = mountHistory(); await flushPromises();
     expect(w.text()).toContain('Latest approved: version 1'); expect(w.text()).toContain('Pending: version 2');

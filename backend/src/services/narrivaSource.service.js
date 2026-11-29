@@ -48,7 +48,8 @@ function confirmedClinicalContext(meta,chartDiagnoses=[]) {
  const authored=[chart.diagnoses,chart.intakeDiagnoses,meta.diagnoses].find(value=>Array.isArray(value) && value.some(diagnosisCode)) || [];
  const diagnoses=(authored.length?authored:chartDiagnoses).filter(diagnosisCode).map(item=>{
   const code=diagnosisCode(item),match=chartDiagnoses.find(row=>diagnosisCode(row).toUpperCase()===code.toUpperCase());
-  return {code,description:(typeof item==='string'?'':item.description || item.diagnosis) || match?.description || '',justification:typeof item==='string'?match?.justification || '':item.justification || match?.justification || ''};
+  return {code,description:(typeof item==='string'?'':item.description || item.diagnosis) || match?.description || '',justification:typeof item==='string'?match?.justification || '':item.justification || match?.justification || '',
+   ...(typeof item === 'object' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(item.onsetMonth || '') ? {onsetMonth:item.onsetMonth} : {})};
  });
  const diagnosticJustification=chart.diagnosticJustification || meta.diagnosticJustification || diagnoses.filter(item=>textPresent(item.justification)).map(item=>`${item.code}: ${item.justification}`).join('\n');
  return {presentingProblem:context.presentingProblem || meta.presentingProblem || chart.presentingProblem || '',diagnosticJustification,diagnoses,

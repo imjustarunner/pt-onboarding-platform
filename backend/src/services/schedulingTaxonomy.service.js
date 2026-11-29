@@ -5,6 +5,7 @@ import {requiresTestingRole,testingServiceDefinition} from '../content/testingSe
 import { requireClientSessionBooking } from './clientSessionBookingRollout.service.js';
 import { readProviderServices } from './providerServiceOfferings.service.js';
 import TenantService from '../models/TenantService.model.js';
+import StaffServiceAssignment from '../models/StaffServiceAssignment.model.js';
 import { resolveAgencySchedulingCatalog } from './agencySchedulingCatalog.service.js';
 import { readStaffCareEligibility } from './staffCareEligibility.service.js';
 import pool from '../config/database.js';
@@ -284,6 +285,16 @@ export async function getSchedulingBookingMetadata({ userRole, providerCredentia
       visibleServiceCodes=visibleServiceCodes.filter(row=>{const definition=testingServiceDefinition(row.code);return !requiresTestingRole(row.code)||allowed.has(definition.baseCode||definition.code);});
     }
     catch(error) { if(error.status!==403)throw error;visibleServiceCodes=visibleServiceCodes.filter(row=>!requiresTestingRole(row.code)); }
+  }
+  if (providerId && agencyId && visibleServiceCodes.length) {
+    const assigned = await StaffServiceAssignment.listServiceIdsForUser(agencyId, providerId);
+    if (assigned.length) {
+      const services = await TenantService.listForAgency(agencyId);
+      visibleServiceCodes = visibleServiceCodes.filter(row => {
+        const matching = services.filter(service => service.serviceCode === row.code);
+        return !matching.length || matching.some(service => service.isActive && assigned.includes(Number(service.id)));
+      });
+    }
   }
   return {
     credentialTier,

@@ -1322,6 +1322,19 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(state.canConfirmAndSign).toBe(false);
     wrapper.unmount();
   });
+  it('lets termination rate objectives even when the previous session used the structured note pathway',async()=>{
+    const {wrapper,state}=await workspace('termination');
+    state.selectedClientId=22;
+    state.selectedClient={id:22,agency_id:7,client_type:'clinical'};
+    await flushPromises();
+    state.seedManualEmptySections();
+    state.notePathway='csNoteBuild';
+    state.latestTreatmentPlan={id:30,status:'active',goals:[{id:31,goal_text:'Use coping skills',objectives:[{id:32,objective_text:'Practice a coping strategy',scale_start:3,scale_target:8}]}]};
+    await nextTick();
+    expect(state.showObjectiveRatings).toBe(true);
+    expect(wrapper.findComponent({name:'NoteAidObjectiveRatings'}).exists()).toBe(true);
+    wrapper.unmount();
+  });
 
   it('marks only edited saved progress content as attendance, not a loaded draft or an unchanged autosave', async () => {
     const { wrapper, state } = await workspace();

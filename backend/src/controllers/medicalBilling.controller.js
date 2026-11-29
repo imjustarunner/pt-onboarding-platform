@@ -1777,7 +1777,7 @@ export const getClinicalNoteById = async (req, res, next) => {
     let canSuperviseReview = false;
     try { canSuperviseReview = Number((await resolveNoteDocumentationPolicy(note)).supervisorUserId) === Number(req.user.id) && Number(note.provider_signed_by_user_id || note.created_by_user_id) !== Number(req.user.id); } catch { /* Authorization fails closed. */ }
     let submissionReview = null;
-    if (canSuperviseReview && note.provider_signed_at) {
+    if ((canSuperviseReview || Number(note.provider_signed_by_user_id || note.created_by_user_id) === Number(req.user.id)) && note.provider_signed_at) {
       const { recordedSubmissionReview, submissionReviewDisplay } = await import('../services/narrivaReview.service.js');
       try {
         submissionReview = submissionReviewDisplay(await recordedSubmissionReview({
@@ -1785,6 +1785,16 @@ export const getClinicalNoteById = async (req, res, next) => {
         })).submissionReview;
       } catch {
         submissionReview = submissionReviewDisplay(null).submissionReview;
+      }
+    }
+    const displayedReviewRequests = reviewRequestsForDisplay(metadata);
+    const reviewerIds = [...new Set(displayedReviewRequests.filter(request => !request.createdByName)
+      .map(request => Number(request.createdByUserId)).filter(id => Number.isSafeInteger(id) && id > 0))];
+    if (reviewerIds.length) {
+      const [reviewers] = await pool.execute(`SELECT id,first_name,last_name FROM users WHERE id IN (${reviewerIds.map(() => '?').join(',')})`, reviewerIds);
+      for (const request of displayedReviewRequests) {
+        const reviewer = reviewers.find(row => Number(row.id) === Number(request.createdByUserId));
+        if (reviewer) request.createdByName = [reviewer.first_name, reviewer.last_name].filter(Boolean).join(' ');
       }
     }
     const clinicalSigner = CLINICAL_SIGNER_ROLES.has(String(req.user.role || req.user.effectiveRole || '').toLowerCase());
@@ -1810,7 +1820,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         versions,
         reviewSnapshotToken: reviewSnapshotToken(note,serviceDetailSession),
         isBillable: !isNonBillableDocument(note),
-        reviewRequests: reviewRequestsForDisplay(metadata),
+        reviewRequests: displayedReviewRequests,
         serviceDetailAmendments: metadata.serviceDetailAmendments || [],
         serviceTimeZone: sessionTiming?.timeZone || 'America/Denver',
         effectiveServiceDetails: serviceDetailView,

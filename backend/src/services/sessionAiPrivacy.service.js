@@ -37,6 +37,18 @@ const INFO_TYPES = ['PERSON_NAME','EMAIL_ADDRESS','PHONE_NUMBER','STREET_ADDRESS
   'US_HEALTHCARE_NPI','US_DRIVERS_LICENSE_NUMBER','US_PASSPORT','CREDIT_CARD_NUMBER','IBAN_CODE'];
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 
+// A clinical month and year carries useful onset/duration evidence. Full dates
+// and any date explicitly linked to birth remain subject to redaction.
+function clinicalMonthYear(bytes, start, end, finding) {
+  if (finding.infoType?.name !== 'DATE') return false;
+  const value = bytes.subarray(start, end).toString('utf8');
+  const prefix = bytes.subarray(Math.max(0, start - 100), start).toString('utf8');
+  const namedMonth = /^(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{4}$/i.test(value);
+  const onsetField = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value) && /"onsetMonth"\s*:\s*"$/.test(prefix);
+  if (!namedMonth && !onsetField) return false;
+  return !/\b(?:DOB|birth(?:\s*date)?|born|date\s+of\s+birth)\b[^.!?\n]*$/i.test(prefix);
+}
+
 // The replacement map exists only in memory, never in model requests or logs.
 // It supports consistent speaker attribution throughout multi-stage summarization.
 export function createSessionPrivacyContext({ contentType = 'session', identifiers = [], clientNames = [], providerNames = [], fetchImpl = fetch, tokenProvider, signal } = {}) {
@@ -105,6 +117,7 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
             const range = finding.location?.byteRange;
             const first = Number(range?.start ?? 0), last = Number(range?.end);
             if (!range || !Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last <= first || last > end-start) throw fail();
+            if (clinical && clinicalMonthYear(bytes, start + first, start + last, finding)) continue;
             ranges.push({start:start+first,end:start+last});
           }
           if (end === bytes.length) break;

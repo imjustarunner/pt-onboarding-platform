@@ -5,6 +5,7 @@ import ClinicalTreatmentPlan from '../models/clinical/ClinicalTreatmentPlan.mode
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
 import { readStaffCareEligibility, requireStaffCareEligibility } from './staffCareEligibility.service.js';
 import { isFullyLicensedCredentialText } from '../utils/credentialNormalization.js';
+import { decryptFamilyBilling } from './familyBillingEncryption.service.js';
 
 const fail = (message, status = 409, code = 'TREATMENT_PLAN_REVIEW_REQUIRED') => Object.assign(new Error(message), { status, code });
 const SIGNING_ROLES = new Set(['provider', 'provider_plus', 'intern', 'intern_plus', 'supervisor', 'admin', 'super_admin']);
@@ -25,6 +26,7 @@ export function treatmentPlanApprovalState({ plan, contentHash, providerSignoff 
     && [contentHash, legacyHash].filter(Boolean).includes(supervisorReview.content_hash);
   const supervisorRequired = !independent || !!supervisorUserId;
   return { contentHash, providerApproved, supervisorApproved, supervisorRequired, ready: providerApproved && (!supervisorRequired || supervisorApproved),
+    changesRequested: supervisorReview?.outcome === 'changes_requested' && [contentHash, legacyHash].filter(Boolean).includes(supervisorReview.content_hash),
     providerSignedAt: providerApproved ? providerSignoff.signed_at : null,
     providerSignoff: providerApproved ? { providerUserId: Number(providerSignoff.provider_user_id), signedAt: providerSignoff.signed_at, statement: providerSignoff.statement || null, contentHash: providerSignoff.content_hash } : null,
     supervisorApprovedAt: supervisorApproved ? supervisorReview.created_at : null,
@@ -51,8 +53,14 @@ export async function getTreatmentPlanApproval(plan, dependencies = {}) {
     database.execute("SELECT * FROM clinical_document_reviews WHERE agency_id=? AND document_type='treatment_plan' AND document_id=? ORDER BY id DESC LIMIT 1", [plan.agency_id, plan.id]),
     approvalAuthority(plan, dependencies)
   ]);
-  return treatmentPlanApprovalState({ plan, contentHash, providerSignoff: providerResult[0]?.[0], supervisorReview: supervisorResult[0]?.[0], ...authority,
+  const approval = treatmentPlanApprovalState({ plan, contentHash, providerSignoff: providerResult[0]?.[0], supervisorReview: supervisorResult[0]?.[0], ...authority,
     legacyHash: crypto.createHash('sha256').update(JSON.stringify(plan)).digest('hex') });
+  const review = supervisorResult[0]?.[0];
+  if (approval.changesRequested) approval.changeRequest = {
+    feedback: decryptFamilyBilling(review.feedback_encrypted, `document-review:${plan.agency_id}:treatment_plan:${plan.id}`)?.feedback || '',
+    requestedAt: review.created_at, supervisorUserId: Number(review.supervisor_user_id)
+  };
+  return approval;
 }
 export async function annotateProviderSignedDrafts(plans, dependencies = {}) {
   const { database = pool, model = ClinicalTreatmentPlan } = dependencies;
@@ -118,11 +126,16 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
   const connection = await database.getConnection();
   try {
     await connection.beginTransaction();
-    await connection.execute('SELECT id FROM clinical_treatment_plans WHERE id=? AND agency_id=? AND client_id=? FOR UPDATE', [plan.id, plan.agency_id, plan.client_id]);
+    await connection.execute('SELECT id FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? AND created_by_user_id=? ORDER BY id FOR UPDATE', [plan.agency_id, plan.client_id, plan.created_by_user_id]);
     const latest = await ClinicalTreatmentPlan.findById(plan.id, connection);
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
+    await connection.execute(`UPDATE clinical_treatment_plans SET status='superseded',updated_at=NOW()
+      WHERE agency_id=? AND client_id=? AND created_by_user_id=? AND id<>?
+        AND status IN ('active','final','finalized')
+        AND COALESCE(effective_date,DATE(created_at))<=COALESCE(?,DATE(?))`,
+      [plan.agency_id, plan.client_id, plan.created_by_user_id, plan.id, latest.effective_date || null, latest.created_at]);
     await connection.execute("UPDATE clinical_treatment_plans SET status='active',client_ack_status='awaiting_portal',updated_at=NOW() WHERE id=? AND agency_id=? AND client_id=? AND status='draft'", [plan.id, plan.agency_id, plan.client_id]);
     await connection.commit();
     return ClinicalTreatmentPlan.findById(plan.id);

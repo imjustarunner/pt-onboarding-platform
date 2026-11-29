@@ -7,6 +7,15 @@ const ok=findings=>({ok:true,json:async()=>({result:{findings}})});
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv('GCP_PROJECT_ID','synthetic-project');vi.stubEnv('CLINICAL_AI_PRIVACY_APPROVED','true');vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,7).toString('base64'));m.call.mockResolvedValue({text:'Summary',finishReason:'STOP'});});
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
 describe('session AI privacy boundary',()=>{
+ it('keeps clinical onset month/year while redacting full dates, birth month/year, and other identifiers',async()=>{
+  const text='Symptoms began in March 2025. DOB: April 2001. Seen May 12, 2025. Contact Pat Smith. {"onsetMonth":"2025-03"}';
+  const fetchImpl=async(_url,options)=>{
+   const bytes=Buffer.from(JSON.parse(options.body).item.value);
+   return ok([['March 2025','DATE'],['April 2001','DATE'],['May 12, 2025','DATE'],['Pat Smith','PERSON_NAME'],['2025-03','DATE']].map(([value,name])=>({infoType:{name},location:{byteRange:{start:bytes.indexOf(value),end:bytes.indexOf(value)+Buffer.byteLength(value)}}})));
+  };
+  const context=createSessionPrivacyContext({fetchImpl,tokenProvider:async()=> 'test'});
+  expect(await context.redact(text)).toBe('Symptoms began in March 2025. DOB: [REDACTED]. Seen [REDACTED]. Contact [REDACTED]. {"onsetMonth":"2025-03"}');
+ });
  it('removes known names locally and detected Unicode identifiers before the model, retaining stable local attribution',async()=>{
   const fetchImpl=vi.fn(async(_url,options)=>{
    const text=JSON.parse(options.body).item.value;

@@ -3,6 +3,7 @@ import { getClinicalServiceReference } from './clinicalServiceReference.service.
 import { resolvePolicyRuleForServiceCode, isServiceCodeEnabledForAgency } from './billingPolicy.service.js';
 import { isServiceCodeDeniedForTier } from '../utils/clinicalServiceCodeEligibility.js';
 import { defaultClinicalNoteType, isClinicalAddon } from '../utils/clinicalServiceCodeCatalog.js';
+import { normalizeH0004DurationLimit } from './serviceCodeUnits.service.js';
 
 function tiersFor(row) {
   const raw = row.allowed_credential_tiers_json;
@@ -52,11 +53,14 @@ export async function resolveAgencySchedulingCatalog({ agencyId, credentialTier,
       maxDurationMinutes: policy?.maxMinutes || Number(medical.max_minutes) || null,
       unitMinutes: policy?.unitMinutes || Number(medical.unit_minutes) || null,
       unitCalcMode: policy?.unitCalcMode || medical.unit_calc_mode || null,
+      maxUnitsPerSession: Number(medical.max_units_per_session) || null,
       maxUnitsPerDay: policy?.maxUnitsPerDay || Number(medical.max_units_per_day) || null,
       policyProfileId: policy?.policyProfileId || null,
       sessionMode: medical.session_mode || 'either',
       serviceInfo: getClinicalServiceReference(code)
     };
+    row.maxDurationMinutes = normalizeH0004DurationLimit({ serviceCode: code, unitCalcMode: row.unitCalcMode,
+      maxMinutes: row.maxDurationMinutes, unitMinutes: row.unitMinutes });
     all.set(code, row);
     const tiers = tiersFor(medical);
     const explicitPolicy = policy?.eligibilityRows?.some(r => r.credential_tier === credentialTier && Number(r.allowed) === 1);

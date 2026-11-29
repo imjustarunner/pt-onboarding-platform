@@ -398,6 +398,7 @@
     </template>
     <p v-if="error" class="mb-error">{{ error }}</p>
   </div>
+  <p v-else role="status" class="mb-access-message">{{ serviceCodesOnly ? 'Service code setup' : 'Medical billing' }} requires billing access for this practice. Ask a practice administrator to assign the billing role for this organization.</p>
 </template>
 
 <script setup>

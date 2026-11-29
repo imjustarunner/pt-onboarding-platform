@@ -216,6 +216,7 @@
             </div>
             <div class="na-wq-item-meta">
               {{ item.providerName || 'Provider' }}
+              <template v-if="item.clinicalNoteId"> · Note #{{ item.clinicalNoteId }}</template>
               <template v-if="item.date"> · {{ formatQueueDate(item.date) }}</template>
               <template v-if="item.serviceCode"> · {{ item.serviceCode }}</template>
               <span> · {{ item.revisionNumber ? `Version ${item.revisionNumber}` : 'Version not recorded' }}</span>

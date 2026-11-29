@@ -4,6 +4,9 @@
       <header class="diagnosis-heading"><strong>{{ index === 0 ? 'Primary' : `Diagnosis ${index + 1}` }}: {{ diagnosis.icd10_code || diagnosis.icd10Code || diagnosis.code }} {{ diagnosis.description }}</strong>
       <NarrivaDiagnosticCriteria v-if="criteriaContext" :diagnosis="diagnosis" :agency-id="criteriaContext.agencyId" :draft-id="criteriaContext.draftId" :transport="criteriaContext.transport" :ensure-saved="criteriaContext.ensureSaved" />
       </header>
+      <label v-if="!disabled || diagnosis.onsetMonth" class="diagnosis-timing"><span>Symptom onset month and year (if known)</span>
+        <input :value="diagnosis.onsetMonth || ''" :max="dateOfService?.slice(0,7)" :disabled="disabled" type="month" @input="update(index,'onsetMonth',$event.target.value)" />
+      </label>
       <label v-if="/^F43\.2/.test(diagnosisCode(diagnosis)) && (!disabled || diagnosisEventMonth(diagnosis))" class="diagnosis-timing"><span>Precipitating event month and year</span>
         <input :value="diagnosisEventMonth(diagnosis)" :max="dateOfService?.slice(0,7)" :disabled="disabled" :aria-invalid="!disabled && needsMonth(diagnosis)" type="month" @input="update(index,'stressorEventMonth',$event.target.value)" />
         <small v-if="!disabled && needsMonth(diagnosis)" class="diagnosis-field-error">Enter the documented event month and year before signing.</small>

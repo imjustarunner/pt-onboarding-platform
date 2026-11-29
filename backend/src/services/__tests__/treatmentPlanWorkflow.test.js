@@ -1,6 +1,8 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import clinicalPool from '../../config/clinicalDatabase.js';
+import pool from '../../config/database.js';
+after(async () => { await Promise.all([pool.end(), clinicalPool.end()]); });
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
 import { normalizeRenewalPolicy, renewalStatus } from '../treatmentPlanRenewal.service.js';
 import { suggestObjectiveScaleRewrite } from '../treatmentPlanObjectiveNormalize.service.js';
@@ -67,6 +69,19 @@ test('AI renewal request preserves local plan and attaches reviewable recommenda
   assert.equal(result.proposed.goals[0].objectives[0].scaleCurrent, 7);
   assert.match(result.proposed.goals[0].objectives[0].renewalRecommendation, /Review barriers/);
   assert.deepEqual(result.proposed.goals[0].objectives[0].interventions, ['Role play']);
+});
+
+test('renewal returns an actionable upstream failure and never mutates the saved source', async t => {
+ t.mock.method(clinicalPool,'execute',async()=>[[]]);
+ const source=structuredClone(privatePlan);
+ await assert.rejects(proposeTreatmentPlanUpdate({agencyId:9,clientId:783456,currentPlan:source,generate:async()=>{throw new Error('Synthetic upstream error');}}),error=>error.status===502 && /saved draft is unchanged/.test(error.message));
+ assert.deepEqual(source,privatePlan);
+});
+
+test('edited plan frequency wins over the old database and combined discharge fields', () => {
+ const result=splitTreatmentPlanSections({prescribedFrequency:'Twice per week',prescribed_frequency:'Weekly',discharge_plan:'Prescribed Frequency\nWeekly\n\nDischarge Criteria / Planning\nSustained progress.'});
+ assert.equal(result.prescribedFrequency,'Twice per week');
+ assert.equal(result.dischargePlan,'Sustained progress.');
 });
 
 test('question generation excludes source text and identifiers, and questions require separate verification', async () => {

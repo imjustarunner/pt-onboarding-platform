@@ -81,8 +81,9 @@ export function normalizeBillingWorkItem(row) {
     closure: metadata.claimClosure || null,
     closed_by_user_id: id(metadata.claimClosure?.actorUserId),
     place_of_service: row.place_of_service || context.placeOfService || null,
-    duration_minutes: context.durationMinutes ?? null, service_location_id: id(context.serviceLocationId),
-    diagnosis_codes: Array.isArray(codes) ? codes : [], service_lines: Array.isArray(lines) ? lines : [],
+    duration_minutes: context.durationMinutes ?? row.duration_minutes ?? null,
+    clinical_place_of_service: context.placeOfService || null,
+    diagnosis_codes: Array.isArray(codes) ? codes.map(code => typeof code === 'string' ? code : code.code || code.icd10_code || code.icd10Code || code.diagnosisCode).filter(Boolean) : [], service_lines: Array.isArray(lines) ? lines : [],
     provider_user_id: id(row.provider_user_id),
     billing_provider_user_id: id(metadata.billingUserId || row.billing_provider_user_id || row.provider_user_id),
     rendering_provider_user_id: id(metadata.renderingUserId || row.provider_user_id),
@@ -106,6 +107,7 @@ export function normalizeBillingWorkItem(row) {
 }
 
 const noteFields = `${clinicalApprovalFields},
+  (SELECT COUNT(*) FROM clinical_note_addenda a WHERE a.clinical_note_id=n.id AND a.agency_id=n.agency_id) AS note_addendum_count,
   COALESCE(r.responsible_supervisor_user_id,n.supervisor_cosigned_by_user_id,JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.supervisionPolicyAtSignature.supervisorUserId'))) AS supervisor_user_id,
   JSON_EXTRACT(r.snapshot_json,'$.encounterContext') AS encounter_context_json`;
 const versionJoins = clinicalApprovalJoins;
@@ -125,7 +127,11 @@ export async function loadBillingWorkItems(agencyIds, deps) {
     WHERE c.agency_id IN (${scope}) AND c.is_deleted=0 AND c.client_id IS NOT NULL`, agencyIds);
   const [sessions] = await deps.clinical.execute(`SELECT s.id AS clinical_session_id,s.agency_id,s.client_id,s.appointment_id,s.office_event_id,s.provider_user_id,s.service_code,s.place_of_service,s.duration_minutes,s.service_location_id,s.updated_at,s.scheduled_start_at,s.source_timezone,
     COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json,'$.encounterContext.dateOfService')),JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.dateOfService')),JSON_UNQUOTE(JSON_EXTRACT(s.metadata_json,'$.serviceDate'))) AS date_of_service,
-    JSON_EXTRACT(r.snapshot_json,'$.metadataJson.diagnosisCodes') AS diagnosis_codes_json,${noteFields}
+    COALESCE(JSON_EXTRACT(r.snapshot_json,'$.metadataJson.diagnosisCodes'),
+      JSON_EXTRACT(r.snapshot_json,'$.encounterContext.diagnosisCodes'),
+      JSON_EXTRACT(r.snapshot_json,'$.metadataJson.structuredChart.diagnoses'),
+      IF(r.id IS NULL AND n.provider_signed_at IS NOT NULL,COALESCE(JSON_EXTRACT(n.metadata_json,'$.diagnosisCodes'),
+        JSON_EXTRACT(n.metadata_json,'$.structuredChart.diagnoses')),NULL)) AS diagnosis_codes_json,${noteFields}
     FROM clinical_sessions s LEFT JOIN clinical_notes n ON n.id=(SELECT n2.id FROM clinical_notes n2 WHERE n2.clinical_session_id=s.id AND n2.agency_id=s.agency_id AND n2.is_deleted=0 ORDER BY n2.id DESC LIMIT 1)
     ${versionJoins}
     WHERE s.agency_id IN (${scope}) AND s.service_code IS NOT NULL AND s.client_id IS NOT NULL

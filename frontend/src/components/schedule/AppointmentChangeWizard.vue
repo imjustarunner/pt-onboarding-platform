@@ -577,7 +577,7 @@ const events = [
   { id: 'canceled', label: 'Canceled', hint: 'Client or provider canceled the appointment.', icon: '✕', tone: 'red' },
   { id: 'rescheduled', label: 'Rescheduled', hint: 'Move this appointment to a new date and time.', icon: '↻', tone: 'teal' },
   { id: 'no_show', label: 'No-show', hint: 'Client did not attend and did not cancel.', icon: '⊘', tone: 'amber' },
-  { id: 'void', label: 'Void / Delete Appointment', hint: 'Remove this appointment (completed in error, duplicate, etc).', icon: '🗑', tone: 'gray' }
+  { id: 'void', label: 'Void appointment record', hint: 'Record an entry error or duplicate. The original appointment and audit history remain on file.', icon: '🗑', tone: 'gray' }
 ];
 
 const initials = computed(() => {

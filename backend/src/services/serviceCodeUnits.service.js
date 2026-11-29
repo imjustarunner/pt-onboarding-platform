@@ -70,12 +70,12 @@ export function parseLadderBands(raw) {
  *   maxMinutes: number|null
  * }}
  */
-// The legacy Colorado seed stored H0004's 15-minute unit length as
+// The legacy Colorado seed stored these services' 15-minute unit length as
 // the encounter maximum. An 8-minute ladder must span its configured units;
 // this narrow correction does not waive a different explicit duration limit.
 export function normalizeH0004DurationLimit({serviceCode,unitCalcMode,maxMinutes,unitMinutes}={}) {
   const max=toInt(maxMinutes,null),unit=toInt(unitMinutes,15)||15;
-  return normalizeCode(serviceCode)==='H0004' && String(unitCalcMode||'').toUpperCase()==='MEDICAID_8_MINUTE_LADDER'
+  return ['H0004', 'H0023', 'H2014'].includes(normalizeCode(serviceCode)) && String(unitCalcMode||'').toUpperCase()==='MEDICAID_8_MINUTE_LADDER'
     && max===15 && unit===15 ? null : max;
 }
 

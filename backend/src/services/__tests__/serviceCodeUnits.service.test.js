@@ -96,7 +96,14 @@ for(const minutes of [68,90])test(`H0004 ${minutes} minutes is flagged with actu
 });
 test('an explicit nonlegacy H0004 maximum and other codes keep their configured duration gates',()=>{
  const h=resolveSessionBilling({minutes:60,serviceCode:'H0004',unitCalcMode:'MEDICAID_8_MINUTE_LADDER',minMinutes:8,maxMinutes:45,maxUnitsPerSession:4});assert.equal(h.claimable,false);assert.match(h.reason,/maximum45|maximum 45/);
- const other=resolveSessionBilling({minutes:30,serviceCode:'H2014',unitCalcMode:'MEDICAID_8_MINUTE_LADDER',minMinutes:8,maxMinutes:15});assert.equal(other.claimable,false);assert.equal(other.maxMinutes,15);
+ const other=resolveSessionBilling({minutes:30,serviceCode:'97110',unitCalcMode:'MEDICAID_8_MINUTE_LADDER',minMinutes:8,maxMinutes:15});assert.equal(other.claimable,false);assert.equal(other.maxMinutes,15);
+});
+
+for (const serviceCode of ['H0023', 'H2014']) test(`${serviceCode} counts four units for a 60-minute session instead of applying the stale single-unit cap`, () => {
+ const result = resolveSessionBilling({serviceCode,minutes:60,unitCalcMode:'MEDICAID_8_MINUTE_LADDER',unitMinutes:15,minMinutes:8,maxMinutes:15,maxUnitsPerSession:4});
+ assert.equal(result.claimable,true); assert.equal(result.units,4);
+ const limited = resolveSessionBilling({serviceCode,minutes:60,unitCalcMode:'MEDICAID_8_MINUTE_LADDER',unitMinutes:15,minMinutes:8,maxMinutes:45,maxUnitsPerSession:4});
+ assert.equal(limited.claimable,false); assert.equal(limited.maxMinutes,45);
 });
 
 test('H0004 billing review never overrides an explicit higher minimum',()=>{const result=resolveSessionBilling({minutes:90,serviceCode:'H0004',unitCalcMode:'MEDICAID_8_MINUTE_LADDER',unitMinutes:15,minMinutes:100,maxUnitsPerSession:4});assert.equal(result.claimable,false);assert.equal(result.requiresReview,undefined);assert.match(result.reason,/below minimum100|below minimum 100/);});
