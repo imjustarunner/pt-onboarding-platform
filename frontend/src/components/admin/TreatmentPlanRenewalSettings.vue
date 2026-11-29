@@ -7,6 +7,10 @@
     <label>Renew after days <input v-model.number="policy.renewAfterDays" type="number" min="1" max="3650" /></label>
     <label>Optional renewal deadline <input v-model="policy.renewByDate" type="date" /></label>
     <label><input v-model="policy.forceUpdate" type="checkbox" /> Require an updated plan before continuing progress notes</label>
+    <label>Bring Up to Date treatment plan video
+      <input v-model.trim="policy.importReviewVideoUrl" type="url" maxlength="2000" placeholder="https://…" />
+    </label>
+    <p>This link appears during the provider’s imported treatment plan review.</p>
     <p v-if="message" role="status">{{ message }}</p>
     <button type="button" :disabled="busy" @click="save">{{ busy ? 'Saving…' : 'Save renewal settings' }}</button>
   </section>

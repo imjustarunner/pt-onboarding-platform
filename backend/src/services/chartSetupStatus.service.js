@@ -7,7 +7,7 @@ import { clientHasDemographicsOnFile } from './demographicsImport.service.js';
 import { isAppNativeOfficeClient, isPaperPacketClient, isSchoolRegistrationClient } from '../utils/paperPacketClient.js';
 import { readPaperPacketDemographicCandidate } from './paperPacketDemographics.service.js';
 import { isIntakeAutoTreatmentPlan } from './treatmentPlanPrecedence.service.js';
-import { intakeDraftContext } from './intakeDraftReview.service.js';
+import { isIntakeAvailableForCare } from './intakeDraftReview.service.js';
 import {
   getLatestPaperPacketVisionEval,
   schedulePaperPacketVisionEval
@@ -20,7 +20,7 @@ async function intakeOnFile(clientId, agencyId) {
        WHERE client_id = ? AND agency_id = ? AND status IN ('final','draft','ready','diagnosis_pending')`,
       [clientId,agencyId]
     );
-    return rows.some(row => !row.status || row.status === 'final' || intakeDraftContext(row).source === 'client_records_import');
+    return rows.some(row => !row.status || isIntakeAvailableForCare(row));
   } catch (error) {
     if (error?.code === 'ER_NO_SUCH_TABLE') return false;
     throw error;

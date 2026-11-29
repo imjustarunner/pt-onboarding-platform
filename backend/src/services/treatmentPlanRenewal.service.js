@@ -1,5 +1,15 @@
 import pool from '../config/database.js';
 
+export function treatmentPlanImportVideoUrl(value) {
+  if (typeof value !== 'string' || value.length > 2000) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeRenewalPolicy(agency = {}) {
   let flags = agency.feature_flags || {};
   if (typeof flags === 'string') { try { flags = JSON.parse(flags); } catch { flags = {}; } }
@@ -11,6 +21,7 @@ export function normalizeRenewalPolicy(agency = {}) {
     forceUpdate: saved.forceUpdate ?? healthcare,
     flagAfterDays: Number(saved.flagAfterDays || 75),
     renewAfterDays: days > 0 ? days : 90,
+    importReviewVideoUrl: treatmentPlanImportVideoUrl(saved.importReviewVideoUrl),
     renewByDate: /^\d{4}-\d{2}-\d{2}$/.test(saved.renewByDate || '') ? saved.renewByDate : null
   };
 }

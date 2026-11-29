@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import clinicalPool from '../../config/clinicalDatabase.js';
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
 import { normalizeRenewalPolicy, renewalStatus } from '../treatmentPlanRenewal.service.js';
+import { suggestObjectiveScaleRewrite } from '../treatmentPlanObjectiveNormalize.service.js';
 import { splitTreatmentPlanSections } from '../treatmentPlanSections.service.js';
 import { buildAnonymousRenewalContext, proposeTreatmentPlanUpdate } from '../treatmentPlanUpdater.service.js';
 import { fillEmptyKioskPrompts, verifiedObjectiveQuestion } from '../kioskObjectivePrompt.service.js';
@@ -18,6 +19,20 @@ test('healthcare defaults require renewal on day 90, with configurable flags, de
   assert.equal(renewalStatus({ effective_date: '2026-09-01' }, { ...policy, renewByDate: '2026-09-14' }, '2026-09-14').required, true);
   assert.equal(renewalStatus({ effective_date: '2026-09-14' }, { ...policy, renewByDate: '2026-09-14' }, '2026-09-14').required, false);
   assert.equal(normalizeRenewalPolicy({ organization_type: 'learning' }).forceUpdate, false);
+});
+
+test('the import walkthrough accepts an HTTPS video link without embedded credentials', () => {
+  const policy = url => normalizeRenewalPolicy({ feature_flags: { treatmentPlanRenewal: { importReviewVideoUrl: url } } });
+  assert.equal(policy('https://example.test/video.mp4').importReviewVideoUrl, 'https://example.test/video.mp4');
+  assert.equal(policy('javascript:alert(1)').importReviewVideoUrl, null);
+  assert.equal(policy('https://abc:def@example.test/video.mp4').importReviewVideoUrl, null);
+});
+
+test('the imported objective rewrite proposes anchors and leaves both scores to the clinician', async () => {
+  const suggestion = await suggestObjectiveScaleRewrite('Reduce anxiety before class.', { anchorsOnly: true });
+  assert.equal(suggestion.objectiveText, 'Reduce anxiety before class. Measure progress on a 1–10 scale where 1 = no / infrequent anxiety and 10 = constant severe anxiety.');
+  assert.equal(suggestion.scaleCurrent, undefined);
+  assert.equal(suggestion.scaleTarget, undefined);
 });
 
 test('legacy combined discharge content separates without losing narrative', () => {

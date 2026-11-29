@@ -600,6 +600,38 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('opens the imported plan before writing a session note and returns to that session after signing', async () => {
+    const { wrapper, state } = await workspace('');
+    let plan = { id: 45, agency_id: 7, client_id: 2104, status: 'draft', source_tool_id: 'client_records_import:sample', goals: [] };
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/medical-billing/clients/2104/chart'
+      ? { plans: [plan], latestPlan: plan, intakeNotes: [{ status: 'draft', available_for_care: true, records_import: true }] }
+      : {} }));
+    try {
+      await state.onDocumentationQueueSelect({
+        clinicalSessionId: 214, officeEventId: 40, agencyId: 7, clientId: 2104, providerUserId: 501,
+        clientName: 'Synthetic Client', serviceCode: '90834', dateOfService: '2026-11-30', noteStatus: 'none'
+      });
+      await flushPromises();
+      const editor = wrapper.getComponent({ name: 'NoteAidTreatmentPlanImportReview' });
+      expect(editor.props()).toMatchObject({ fullPage: true, guidedImportReview: true, planId: 45, clientId: 2104 });
+      expect(state.intakeOnFile).toBe(true);
+      expect(state.sessionClinicalSessionId).toBe(214);
+      editor.vm.$emit('close');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Review the imported treatment plan first');
+      expect(wrapper.findComponent({ name: 'NoteAidTreatmentPlanImportReview' }).exists()).toBe(false);
+      await wrapper.get('section[aria-label="Imported treatment plan review"] button').trigger('click');
+      plan = { ...plan, status: 'active', providerApproved: true };
+      wrapper.getComponent({ name: 'NoteAidTreatmentPlanImportReview' }).vm.$emit('saved', plan, {
+        finalized: true, approval: { providerApproved: true, ready: true, supervisorRequired: false }
+      });
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'NoteAidTreatmentPlanImportReview' }).exists()).toBe(false);
+      expect(state.sessionClinicalSessionId).toBe(214);
+      expect(state.pendingTransitionPlan).toBeNull();
+    } finally { wrapper.unmount(); }
+  });
+
   it('resolves a profile session URL with appointment backing into the actual editor and saved source timezone', async () => {
     const row = { clinicalSessionId: 214, appointmentId: 132, agencyId: 7, clientId: 2104, clientName: 'Synthetic client', providerUserId: 501,
       serviceCode: 'H0004', dateOfService: '2026-11-16', noteStatus: 'none', sourceTimezone: 'Asia/Tokyo',

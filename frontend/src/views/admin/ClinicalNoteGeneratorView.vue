@@ -165,12 +165,19 @@
           :initial-plan="planDraftInitialPlan"
           :renewal-reason="planUpdaterRenewalReason"
           :progress-excerpt="planUpdaterProgressExcerpt"
-          :return-to-chart="!!clientProfileHref && !embedded"
+          :return-to-chart="!!clientProfileHref && !embedded && !reviewingTransitionPlan"
+          :guided-import-review="reviewingTransitionPlan"
           @return-to-chart="returnToTreatmentPlanChart"
           @close="intakePlanWork ? closeNoteWorkspace() : closePlanDraftEditor()"
           @saved="onPlanImportSaved"
         />
-        <div v-show="!supervisorReviewItem && !showTreatmentPlanWorkspace">
+        <p v-if="checkingTransitionPlan && !showTreatmentPlanWorkspace" role="status">Checking the client’s treatment plan…</p>
+        <section v-if="pendingTransitionPlan && !showTreatmentPlanWorkspace" class="na-empty-card" aria-label="Imported treatment plan review">
+          <h2>Review the imported treatment plan first</h2>
+          <p>Confirm the goals and objectives, then sign the plan to return to this session note.</p>
+          <button type="button" class="na-btn-primary" @click="openTransitionPlanReview">Review treatment plan</button>
+        </section>
+        <div v-show="!supervisorReviewItem && !showTreatmentPlanWorkspace && !pendingTransitionPlan && !checkingTransitionPlan">
         <ClinicalNoteReviewRequests
           v-if="signedNoteViewerId && activeNoteReviewRequests.length"
           :requests="activeNoteReviewRequests"
@@ -2058,7 +2065,7 @@ const intakeOnFile = computed(() => {
   const intakeNotes = chartIntakeNotes.value || [];
   if (intakeNotes.some((n) => {
     const st = String(n.status || '').toLowerCase();
-    return st === 'final' || !!n.finalized_at || !!n.finalizedAt;
+    return n.available_for_care === true || st === 'final' || !!n.finalized_at || !!n.finalizedAt;
   })) return true;
   const clinical = chartNotesMeta.value || [];
   if (clinical.some((n) => {
@@ -2078,6 +2085,35 @@ const planOnFile = computed(() =>
   })
 );
 const treatmentPlanMaxAgeDays = ref(90);
+const reviewingTransitionPlan = ref(false);
+const canReviewTransitionPlan = computed(() => !props.demoPresentation && !!effectiveClientId.value && isProgressAid.value
+  && !chartNoteReadOnly.value && !supervisorReviewItem.value && !intakePlanWork.value
+  && clinicalServiceRequirements({ serviceCode: actualServiceCode.value, assessmentKind: assessmentKind.value }).requireExistingGoals);
+const checkingTransitionPlan = computed(() => canReviewTransitionPlan.value && loadingClientPlan.value
+  && !!(sessionClinicalSessionId.value || sessionOfficeEventId.value || bookingContext.value.clinicalSessionId));
+const pendingTransitionPlan = computed(() => {
+  if (!canReviewTransitionPlan.value) return null;
+  const scopedPlans = chartTreatmentPlans.value.filter(plan =>
+    Number(plan.agency_id) === Number(chartAgencyIdForSave.value)
+    && Number(plan.client_id) === Number(effectiveClientId.value));
+  const imported = scopedPlans.filter(plan => plan.status === 'draft'
+    && !plan.providerApproved
+    && (String(plan.source_tool_id || '').startsWith('client_records_import:') || plan.source_tool_id === 'client_creation_record_import'))
+    .sort((a, b) => Number(b.id) - Number(a.id))[0];
+  return imported && !scopedPlans.some(plan => (['active', 'final'].includes(plan.status) || plan.providerApproved)
+    && Number(plan.id) >= Number(imported.id)) ? imported : null;
+});
+
+function openTransitionPlanReview() {
+  const plan = pendingTransitionPlan.value;
+  if (!plan || loadingClientPlan.value || showPlanImportReview.value) return;
+  reviewingTransitionPlan.value = true;
+  planDraftEditorId.value = plan.id;
+  planDraftEditorMode.value = 'draft';
+  planDraftInitialPlan.value = plan;
+  pastedPlanText.value = '';
+  showPlanImportReview.value = true;
+}
 const treatmentPlanRenewalPolicy = ref({ ...DEFAULT_RENEWAL_POLICY });
 const chartTreatmentPlans = ref([]);
 const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: chartTreatmentPlans.value.length ? chartTreatmentPlans.value : latestTreatmentPlan.value ? [latestTreatmentPlan.value] : [], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
@@ -2113,7 +2149,17 @@ let draftLoadSeq = 0;
 let chartPlanLoadSeq = 0;
 let intakeLoadSeq = 0;
 let lastRenewalPrompt = '';
+let lastTransitionPrompt = '';
 async function openRequiredRenewal() {
+  if (pendingTransitionPlan.value) {
+    const key = [chartAgencyIdForSave.value, effectiveClientId.value, sessionClinicalSessionId.value,
+      draftId.value || activeWorkQueueItemId.value, pendingTransitionPlan.value.id].join(':');
+    if (!loadingClientPlan.value && !showPlanImportReview.value && key !== lastTransitionPrompt) {
+      lastTransitionPrompt = key;
+      openTransitionPlanReview();
+    }
+    return;
+  }
   if (!effectiveClientId.value || !planRenewalStatus.value.required || aidKind(selectedAid.value) !== 'progress' || chartNoteReadOnly.value) return;
   const key = `${effectiveClientId.value}:${draftId.value || activeWorkQueueItemId.value}:${latestTreatmentPlan.value?.id}`;
   if (key === lastRenewalPrompt || showPlanImportReview.value) return;
@@ -2217,6 +2263,9 @@ const progressEntryMode = ref('appointment'); // appointment | client | unlinked
 const showCreateClientModal = ref(false);
 const showPlanImportReview = ref(false);
 const showTreatmentPlanWorkspace = computed(() => showPlanImportReview.value && !!effectiveClientId.value && !!chartAgencyIdForSave.value);
+watch(showPlanImportReview, open => {
+  if (!open) reviewingTransitionPlan.value = false;
+}, { flush: 'sync' });
 const planDraftEditorId = ref(null);
 const planDraftEditorMode = ref('import');
 const planDraftInitialPlan = ref(null);
@@ -7838,7 +7887,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     await Promise.all(needed.filter(plan => !Array.isArray(plan.goals)).map(async plan => {
       try {
         const { data } = await api.get(`/medical-billing/treatment-plans/${plan.id}`, { params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true });
-        if (data?.plan) allPlans.set(`${plan.agency_id}:${plan.client_id}:${plan.id}`, data.plan);
+        if (data?.plan) allPlans.set(`${plan.agency_id}:${plan.client_id}:${plan.id}`, { ...plan, ...data.plan });
       } catch { /* The server remains authoritative when an older full plan is unavailable. */ }
     }));
     if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
@@ -10705,7 +10754,7 @@ watch([terminationReason, terminationDetails, terminationRecommendation], () => 
   attestAiContentReviewed.value = false;
 });
 
-watch([loadingClientPlan, selectedAidId, draftId, activeWorkQueueItemId], async () => {
+watch([loadingClientPlan, selectedAidId, draftId, activeWorkQueueItemId, pendingTransitionPlan], async () => {
   await nextTick();
   if (!isWorkspaceHydrating() && !loadingClientPlan.value) await openRequiredRenewal();
 });
