@@ -1,10 +1,10 @@
 name: NLU Session Hub
 on:
   pull_request:
-    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', '.github/workflows/nlu-session-hub.yml']
+    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', 'database/migrations/1893_tutoring_room_addresses.sql', '.github/workflows/nlu-session-hub.yml']
   push:
     branches: [main]
-    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', '.github/workflows/nlu-session-hub.yml']
+    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', 'database/migrations/1893_tutoring_room_addresses.sql', '.github/workflows/nlu-session-hub.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,4 +47,4 @@ jobs:
         env:
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33326'
-        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql --maxWorkers=1
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql tutoringRoomAddress --maxWorkers=1
