@@ -15038,7 +15038,7 @@ const showAppointmentEditorShell = computed(() => {
 });
 
 const modalEditorTitle = computed(() => {
-  if (virtualSessionBookingResult.value) return virtualSessionBookingResult.value.uncertain ? 'Check booking status' : virtualSessionBookingResult.value.partial ? 'Booking needs review' : 'Session scheduled';
+  if (virtualSessionBookingResult.value) return virtualSessionBookingResult.value.uncertain ? 'Check booking status' : virtualSessionBookingResult.value.partial ? 'Booking needs review' : `Session scheduled${virtualSessionBookingResult.value.appointments?.length===1 ? ' · #'+virtualSessionBookingResult.value.appointments[0].id : ''}`;
   if (showActionChooser.value || !String(requestType.value || '').trim()) return 'Schedule';
   if (isSupervisionEditMode.value || String(requestType.value || '') === 'supervision') {
     const fromSession = String(selectedSupvSession.value?.sessionType || '').trim().toLowerCase();

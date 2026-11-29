@@ -1,0 +1,74 @@
+NLU SESSION HUB ROLLOUT RETEST — SELF-CONTAINED BOT BRIEF
+November 28, 2026 · America/Denver
+
+RELEASE GATE
+This chat implements/tests only. Await the separate release chat’s paired backend/frontend build and migration receipt. Do not assume the branch is live. This brief, the engineering tests and previews are not a live PASS or rollout approval.
+
+SCOPE AND ACCOUNTS
+NLU QA agency 453 / nlu-qa-demo and program 454 / nlu-qa-learning only. Use the retained automated QA accounts: Finley 1496, Morgan 1759, Rene 1785, Riley 1807 and scoped support Jordan 1434, using their normal approved vault sign-ins. Do not use the owner, Haley, administrator 1435, a human account or an application superadministrator. Never forge sessions or widen roles.
+Entry: https://app.nextleveluplcc.com/nlu-qa-demo/login . Use normal schedule / appointment navigation. The family uses its exact current delivered session invitation without account sign-in. Keep bearer invitations and passwords in the vault, outside screenshots and reports.
+Preserve clients, appointments 834/862, old evidence, signed notes and existing consent choices. No re-enrollment, fabricated attendance, backdating, payment collection, live payroll, external messages, or credential grants. Recount before creating records and retain the earlier combined QA caps. Existing physical QA email destination is testing@itsco.health; distinguish each logical recipient. Do not resend an already received message.
+
+ENGINEERING / RELEASE SETUP FIRST
+Apply additive migration 1890_tutoring_participant_identity.sql before the new backend reads visits. Pair backend/frontend; current sessions must reload so families can identify who is joining. Existing invitation ownership and authorization remain unchanged.
+This branch includes the prior 3977608c12cb1d57271a1d6d2dc7c71ab9682062 service-independent NLU Hub work. H0004 is not enabled simply by choosing Hub. The release operator must identify an existing eligible QA provider/client/service pair and give the bot those exact IDs. Do not turn Finley into a clinical provider or invent qualifications. Leave RB03 BLOCKED until that setup is documented.
+For missing Morgan mail, first inspect the current link, address, signed choices, notification preferences and delivery ledger for EACH parent. An intentional decline remains effective. This chat did not recover historical mail or change preferences. The release operator may investigate through its authorized scoped path; do not send merely to create evidence.
+
+RUN ORDER
+1. Capture visible paired build and actual local Denver time/offset. Preserve the source report’s 11 PASS / 15 FAIL / 1 BLOCKED / 6 NOT RUN as historical results, not results on this build.
+2. Login / booking / current family receipts, then signed-out invitation and participant choice. The selection is self-reported participation, not verified identity and not new authorization. An unidentified waiting participant cannot be admitted. Presence/admission alone must not create attended completion.
+3. Two real devices: tutor and family. Test real camera and audible speech both directions, mute, grant/revoke screen sharing, full-screen changes, reconnect and the normal inactivity interval. Synthetic video mocks, a timer, an Admitted label or two empty tabs do not pass media.
+4. Whiteboard and screen annotations. Use text: “Multiply the ones first. Explain your model.” Add text box, drag, resize with pointer/keyboard, then remove it. Text and protected questions stay tutor-controlled. On a shared screen choose Add screen text / drawing. Tutor unlocks editing deliberately; learners may erase ONLY their own ink.
+5. Repeated eraser contacts, drawing failure/retry plus an independent chat message. All successful work must persist after reload and remain on this exact appointment/page. Clear my ink must retain questions and peer ink. Clear page requires confirmation; Restore last cleared page restores its exact visible snapshot. Do not replace a failed write with an invented success.
+6. AI: ask for Grade 5 fraction practice with denominators no larger than 12. Review/edit the wide draft before sharing. The output is practice content, not a validated assessment. Observe and rate each presented activity; do not invent mastery or historical trends.
+7. End: exact room closes, saved activity stays readable, and Review, sign and share leads to Session notes. Review unrated activities, save a factual family summary, confirm only the current actor’s signature, then Sign and share. End alone neither signs the note nor sends a summary. Check actual receipt only after the proper signing workflow.
+8. Independently wait genuinely for the pre-end, scheduled end and +30-minute closure cases. Earlier manual ends did not test auto-close. No system-clock or database aging. SMS remains NOT RUN/BLOCKED without approved access and consent.
+
+REQUIRED ATTACHMENTS
+Only this brief is needed for these repairs. No new worksheet/source file is required to test a text box, pen stroke or chat. Reuse a retained, authorized worksheet for the exact student if testing material sharing. Do not upload this internal brief or answer keys as family material.
+
+RESULTS AND HANDOFF
+Use PASS / FAIL / BLOCKED / NOT RUN with build, actor, exact appointment/session/visit/material IDs, local Denver timestamp/offset, screenshots, audit references and actual inbox receipt IDs/times. Keep a contemporaneous action-to-audit ledger. An email Sent label is insufficient. Protect other family/service/agency data and do not use a missing permission as a reason to broaden access.
+E01 login, E06 Morgan delivery, E11/E12/E13 real media/session locking, E15/E17/E18/E19 student controls, E21/M05/M06 end/recovery and M04 auto-close remain open until fresh live evidence. No readiness declaration from engineering validation alone.
+
+EMBEDDED BLANK CHECKLIST
+case_id,original_cases,scenario,status,build,actor,appointment_id,session_id,other_object_ids,time_denver,utc_offset,screenshot,audit_ids,receipt_ids,finding
+RB00,E00,Record paired deployed build and migration; preserve source findings,NOT RUN,,,,,,,,,,,
+RB01,E01,Finley signs in without a reload; interrupted login recovers without duplicate submissions,NOT RUN,,,,,,,,,,,
+RB02,E02 E03 E04,Book native Hub and Google Meet independently of the authorized service; confirmation shows appointment ID,NOT RUN,,,,,,,,,,,
+RB03,E07,Use a preconfigured eligible H0004 provider/client; verify actual code and pay unchanged,NOT RUN,,,,,,,,,,,
+RB04,E05 E06 M02,"Reconcile primary and co-guardian current address, consent, per-recipient queue and actual receipts",NOT RUN,,,,,,,,,,,
+RB05,E08 E09,Signed-out invitation reaches waiting room; identify student/guardian/both; keep invitation owner audit,NOT RUN,,,,,,,,,,,
+RB06,E09 E10,No admission before participant choice or current presence; no attendance without monitored media,NOT RUN,,,,,,,,,,,
+RB07,Owner 2 3 4,Waiting-room local scratch pad and optional tones; stop tones after admission; no lesson evidence,NOT RUN,,,,,,,,,,,
+RB08,E11,Two real devices exchange audio and camera video in both directions,NOT RUN,,,,,,,,,,,
+RB09,E12 E13,Live media plus whiteboard remains active across inactivity interval; deliberate lock still protects; unlock resumes without stale banners,NOT RUN,,,,,,,,,,,
+RB10,E14 E20 Owner 5 9,OPEN and LOCKED editing badges agree across participants and pages,NOT RUN,,,,,,,,,,,
+RB11,Owner 6,Visible ink swatches and usable custom picker on desktop and tablet,NOT RUN,,,,,,,,,,,
+RB12,E15 E19,Student drawing saves after repeated own eraser contact; independent chat still sends after failed ink; retry creates no duplicate,NOT RUN,,,,,,,,,,,
+RB13,E16 Owner 8,"Student cannot erase, clear, move, edit, remove or restore tutor content",NOT RUN,,,,,,,,,,,
+RB14,Owner 12,Clear my ink preserves others and questions; full Clear page confirms; restore exact last visible snapshot,NOT RUN,,,,,,,,,,,
+RB15,Owner 10 13; new request,Add a text box to whiteboard; move/resize by pointer and keyboard; remove only as tutor,NOT RUN,,,,,,,,,,,
+RB16,new request Owner 14,Tutor shares screen and adds movable/resizable text and pen annotations; learner sees same annotations only after sharing,NOT RUN,,,,,,,,,,,
+RB17,E17,Student cannot share before tutor grant; grant permits; revoke/reconnect removes permission; forged peer grants ignored,NOT RUN,,,,,,,,,,,
+RB18,E18,Enter/exit screen-share full screen repeatedly; preserve actual media element and stop share cleanly,NOT RUN,,,,,,,,,,,
+RB19,E19,Both sides send chat; peer refresh arrives promptly; retry same request has one message,NOT RUN,,,,,,,,,,,
+RB20,Owner 11,AI draft appears in wide preview; tutor edits and reviews before Share; no automatic mastery,NOT RUN,,,,,,,,,,,
+RB21,Owner 18 19 20,Edit Today focus; reload both clients; Prepare materials destination; Share again retains old work and requires new observation,NOT RUN,,,,,,,,,,,
+RB22,E21 E22 M05 M06,End closes exact room; review summary appears; saved ended lesson readable; sign/share explicit; tools load or recover after timeout,NOT RUN,,,,,,,,,,,
+RB23,E23 M03 M04,Warning at minus5 and scheduled end; real elapsed plus30 worker closure; no fabricated attendance,NOT RUN,,,,,,,,,,,
+RB24,N01,Exact appointment SMS link with current consent only; otherwise BLOCKED or NOT RUN,NOT RUN,,,,,,,,,,,
+RB25,N02,"Signed-out Confirm success, Cancel review and Request-new-time review; no email-scanner mutation",NOT RUN,,,,,,,,,,,
+RB26,N03,"Actual due reminders and correct recipient receipts, no duplicate resend",NOT RUN,,,,,,,,,,,
+RB27,cross scope,"Wrong family, revoked invite, other appointment and agency denied",NOT RUN,,,,,,,,,,,
+RB28,in person,Same board/text/summary in person; explicit attendance; own pricing/pay permissions unchanged,NOT RUN,,,,,,,,,,,
+RB29,all,Final source-case/owner-feedback reconciliation and retained evidence; no readiness claim from preview alone,NOT RUN,,,,,,,,,,,
+
+BLANK EMAIL LEDGER
+case_id,logical_recipient,physical_inbox,appointment_id,action,due_at,actual_from,actual_reply_to,transport_id,inbox_id,received_at_denver,utc_offset,status,finding
+
+BLANK ACTION / AUDIT LEDGER
+case_id,actor,agency_id,object_type,object_id,action,time_denver,utc_offset,audit_row_id,screenshot,status,finding
+
+STOP / CONTINUE
+Stop a branch on an unexpected identity, privacy exposure, missing prerequisite or unverified payment mode; preserve the state and continue independent safe cases. Keep this report’s untested items untested until actually exercised. Retain the synthetic records for the owner.

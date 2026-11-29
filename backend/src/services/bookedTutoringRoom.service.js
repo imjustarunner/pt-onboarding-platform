@@ -143,12 +143,14 @@ export async function tutoringRoomStatus(ctx) {
   return {...safe,meetingUrl,visits:[],visit:null};
  }
  if (!session||closed)return {...safe,visits:[],visit:null};
- const [visits]=await pool.execute(`SELECT v.id,v.user_id AS userId,v.actor,v.status,v.last_seen_at AS lastSeenAt,v.admitted_at AS admittedAt,v.ended_at AS endedAt,v.duration_seconds AS durationSeconds,CONCAT_WS(' ',u.first_name,u.last_name) AS displayName FROM tutoring_session_visits v JOIN users u ON u.id=v.user_id WHERE v.session_id=? ${ctx.host?'':ctx.guestSessionId?'AND v.actor=?':'AND v.user_id=?'} ORDER BY v.id`,ctx.host?[session.id]:[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id]);
+ const [visits]=await pool.execute(`SELECT v.id,v.user_id AS userId,v.actor,v.participant_kind AS participantKind,v.status,v.last_seen_at AS lastSeenAt,v.admitted_at AS admittedAt,v.ended_at AS endedAt,v.duration_seconds AS durationSeconds,CONCAT_WS(' ',u.first_name,u.last_name) AS displayName FROM tutoring_session_visits v JOIN users u ON u.id=v.user_id WHERE v.session_id=? ${ctx.host?'':ctx.guestSessionId?'AND v.actor=?':'AND v.user_id=?'} ORDER BY v.id`,ctx.host?[session.id]:[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id]);
+ for(const visit of visits){visit.invitationOwner=visit.displayName;visit.displayName=tutoringParticipantLabel(visit.participantKind,ctx.studentName,visit.displayName);}
  const room=session.booked_media_id?await media.clinicalMedia(session.booked_media_id):null;
  if(ctx.host){const durations=await media.clinicalAttendance('tutoring',session.id);return {...safe,roomState:room?.state||'idle',visits:visits.map(v=>({...v,present:Date.now()-Date.parse(utcMysqlToIso(v.lastSeenAt))<=20000,mediaDurationSeconds:durations.get(Number(v.id))??null}))};}
  const visit=visits.at(-1)||null;
  return {...safe,roomState:room?.state||'idle',visit};
 }
+export function tutoringParticipantLabel(kind,studentName,guardianName){const student=studentName||'Student';return kind==='student'?student+' · Student (self-reported)':kind==='guardian'?(guardianName||'Guardian')+' · Guardian (self-reported)':kind==='student_and_guardian'?student+' and guardian (self-reported)':student+'’s family · Participant not identified';}
 export async function heartbeatBookedTutoringRoom(ctx) {
  if(ctx.host)return {ok:true};
  requireOpen(ctx);
@@ -198,7 +200,7 @@ export async function openBookedTutoringRoom(ctx) {
   return {sessionId:mediaId,applicationId:process.env.VONAGE_APPLICATION_ID,token:await media.clinicalVideoToken(mediaId,{actor:ctx.actor,role:'provider',req:ctx.req,displayName:[ctx.req.user.first_name,ctx.req.user.last_name].filter(Boolean).join(' ')||'Tutor'},db),participantRole:'provider'};
  });
 }
-export async function joinBookedTutoringRoom(ctx) {
+export async function joinBookedTutoringRoom(ctx,input={}) {
  if(ctx.host)return openBookedTutoringRoom(ctx);
  return transact(async db=>{
   await lockAppointment(ctx,db);requireOpen(ctx);
@@ -206,9 +208,18 @@ export async function joinBookedTutoringRoom(ctx) {
   if(!session)return {waitingForTutor:true};
   if(session.status==='ended')throw fail(410,'This tutoring session has ended.');
   const [[existing]]=await db.execute(`SELECT id,status FROM tutoring_session_visits WHERE session_id=? AND ${ctx.guestSessionId?'actor':'user_id'}=? AND status IN ('waiting','admitted') ORDER BY id DESC LIMIT 1`,[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id]);
-  if(existing)return {visit:existing};
-  const [result]=await db.execute('INSERT INTO tutoring_session_visits(session_id,user_id,client_id,actor) VALUES(?,?,?,?)',[session.id,ctx.participantUserId||ctx.req.user.id,ctx.clientId,ctx.actor]);
-  await audit(ctx,session,'tutoring_waiting_room_joined',{visitId:result.insertId},db);
+  if(existing){
+   if(input.participantKind&&existing.status==='waiting'){
+    if(!['student','guardian','student_and_guardian'].includes(input.participantKind))throw fail(400,'Choose the student, guardian, or both.');
+    await db.execute('UPDATE tutoring_session_visits SET participant_kind=? WHERE id=?',[input.participantKind,existing.id]);
+    await audit(ctx,session,'tutoring_participant_identified',{visitId:existing.id,participantKind:input.participantKind},db);
+   }
+   return {visit:existing};
+  }
+  const participantKind=input.participantKind||'unspecified';
+  if(!['unspecified','student','guardian','student_and_guardian'].includes(participantKind))throw fail(400,'Choose who is joining this session: the student, guardian, or both.');
+  const [result]=await db.execute('INSERT INTO tutoring_session_visits(session_id,user_id,client_id,actor,participant_kind) VALUES(?,?,?,?,?)',[session.id,ctx.participantUserId||ctx.req.user.id,ctx.clientId,ctx.actor,participantKind]);
+  await audit(ctx,session,'tutoring_waiting_room_joined',{visitId:result.insertId,participantKind},db);
   return {visit:{id:result.insertId,status:'waiting'}};
  });
 }
@@ -222,6 +233,7 @@ export async function admitBookedTutoringParticipant(ctx,visitId) {
   await media.requireMonitoredProvider(session.booked_media_id,db);
   const [[visit]]=await db.execute("SELECT * FROM tutoring_session_visits WHERE id=? AND session_id=? AND client_id=? AND status='waiting' AND last_seen_at>=UTC_TIMESTAMP()-INTERVAL 20 SECOND FOR UPDATE",[Number(visitId),session.id,ctx.clientId]);
   if(!visit)throw fail(409,'This participant is no longer waiting for this appointment.');
+  if(visit.participant_kind==='unspecified')throw fail(409,'Ask the family to confirm who is joining in the waiting room before admission.');
   // Recheck family authorization at admission, not only when entering the lobby.
   const [[person]]=await db.execute('SELECT id,role,is_active,is_archived FROM users WHERE id=?',[visit.user_id]);
   if(Number(person?.is_active)!==1||Number(person?.is_archived)===1)throw fail(403,'This participant no longer has an active account.');
@@ -238,9 +250,9 @@ export async function bookedTutoringToken(ctx) {
   await lockAppointment(ctx,db);requireOpen(ctx);
   const session=await linkedSession(ctx,db,true);
   if(!session?.booked_media_id||session.status==='ended')throw fail(409,'Wait for your tutor to open this session.');
-  const [[visit]]=await db.execute(`SELECT id FROM tutoring_session_visits WHERE session_id=? AND ${ctx.guestSessionId?'actor':'user_id'}=? AND client_id=? AND status='admitted' ORDER BY id DESC LIMIT 1`,[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id,ctx.clientId]);
+  const [[visit]]=await db.execute(`SELECT id,participant_kind AS participantKind FROM tutoring_session_visits WHERE session_id=? AND ${ctx.guestSessionId?'actor':'user_id'}=? AND client_id=? AND status='admitted' ORDER BY id DESC LIMIT 1`,[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id,ctx.clientId]);
   if(!visit)throw fail(403,'Wait for your tutor to admit you to this appointment.');
-  return {sessionId:session.booked_media_id,applicationId:process.env.VONAGE_APPLICATION_ID,token:await media.clinicalVideoToken(session.booked_media_id,{actor:ctx.actor,role:'client',visitId:visit.id,req:ctx.req,displayName:ctx.studentName ? `${ctx.studentName}’s family` : 'Family participant'},db),participantRole:'client'};
+  return {sessionId:session.booked_media_id,applicationId:process.env.VONAGE_APPLICATION_ID,token:await media.clinicalVideoToken(session.booked_media_id,{actor:ctx.actor,role:'client',visitId:visit.id,req:ctx.req,displayName:tutoringParticipantLabel(visit.participantKind,ctx.studentName,ctx.guestDisplayName||'Guardian')},db),participantRole:'client'};
  });
 }
 export async function leaveBookedTutoringRoom(ctx) {
@@ -277,7 +289,7 @@ export async function bookedTutoringWorkspace(ctx,operation,input={}) {
  const session=await linkedSession(ctx);if(!session)throw fail(409,'The tutor has not opened this appointment yet.');
  const [[visit]]=ctx.host?[[null]]:await pool.execute(`SELECT id FROM tutoring_session_visits WHERE session_id=? AND ${ctx.guestSessionId?'actor':'user_id'}=? AND status='admitted' ORDER BY id DESC LIMIT 1`,[session.id,ctx.guestSessionId?ctx.actor:ctx.req.user.id]);
  if(!ctx.host&&!visit)throw fail(403,'Admission to this appointment is required.');
- const scope={kind:'tutoring',sessionId:session.id,agencyId:ctx.appointment.agencyId,role:ctx.host?'provider':'client',actor:ctx.actor,clientId:ctx.clientId,visitId:visit?.id,req:ctx.req,learningWorkspace:!!ctx.hubV2,appointmentId:ctx.appointment.id,providerId:ctx.appointment.providerUserId,historical:ctx.host&&session.status==='ended',afterId:input.afterId};
+ const scope={kind:'tutoring',sessionId:session.id,agencyId:ctx.appointment.agencyId,role:ctx.host?'provider':'client',actor:ctx.actor,clientId:ctx.clientId,visitId:visit?.id,req:ctx.req,learningWorkspace:!!ctx.hubV2,appointmentId:ctx.appointment.id,providerId:ctx.appointment.providerUserId,historical:ctx.host&&!!(session.actual_ended_at||['ended','completed'].includes(session.status)),afterId:input.afterId};
  if(operation==='read')return workspace.readWorkspace(scope);
  if(input.type==='share'&&input.payload?.mode==='worksheet'){
   const [[v]]=await pool.execute("SELECT v.id FROM tutoring_material_versions v JOIN tutoring_material_shares sh ON sh.material_version_id=v.id AND sh.session_id=v.session_id WHERE v.id=? AND v.session_id=? AND v.client_id=? AND v.status='approved' AND sh.revoked_at IS NULL",[Number(input.payload.versionId),session.id,ctx.clientId]);

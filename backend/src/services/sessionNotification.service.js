@@ -412,7 +412,7 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     const laterReviewedConsent = recorded && declinedAt && Date.parse(recorded.collectedAt) > new Date(declinedAt).getTime();
     const matchingGuardians = guardians.filter(g => Number(g.access_enabled) === 1 && PhoneNumber.normalizePhone(g.phone)
       && PhoneNumber.normalizePhone(g.phone) === PhoneNumber.normalizePhone(phoneNumber));
-    const emailAddress = signed && cp.recipientEmail ? cp.recipientEmail : recipientGuardianUserId ? recipientGuardian.email : c.email || c.guardian_email || null;
+    const emailAddress = recipientGuardianUserId ? recipientGuardian.email || (signed ? cp.recipientEmail : null) : signed && cp.recipientEmail ? cp.recipientEmail : c.email || c.guardian_email || null;
     const {latestFamilyEmailSchedulingChoice}=await import('./familyNotificationChoices.service.js');
     const emailChoice=await latestFamilyEmailSchedulingChoice({agencyId,clientId,to:emailAddress,after:cp?.signedAt||cp?.submittedAt});
     const {importedGuardianEmailChoice}=await import('./importedGuardianNotifications.service.js');

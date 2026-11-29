@@ -16,7 +16,7 @@ router.use('/:guestSessionId',async(req,res,next)=>{try{req.tutoringContext=awai
 const handle=fn=>async(req,res,next)=>{try{res.json(await fn(req.tutoringContext,req));}catch(error){next(error);}};
 router.use('/:guestSessionId/studio',materials);
 router.get('/:guestSessionId',handle(room.tutoringRoomStatus));
-router.post('/:guestSessionId/join',handle(room.joinBookedTutoringRoom));
+router.post('/:guestSessionId/join',handle((ctx,req)=>room.joinBookedTutoringRoom(ctx,req.body)));
 router.post('/:guestSessionId/presence',handle(room.heartbeatBookedTutoringRoom));
 router.post('/:guestSessionId/token',handle(room.bookedTutoringToken));
 router.post('/:guestSessionId/leave',handle(room.leaveBookedTutoringRoom));

@@ -1,7 +1,7 @@
 // Rebuild a page from authoritative, append-only events. Board coordinates are
 // percentages for cards and 1000 × 700 for strokes, independent of device size.
 export function teachingPage(events, boardId) {
-  const items = new Map(),
+  const items = new Map(), archived=new Map(),
     answers = new Map(),
     reviews = new Map();
   let locked = true,
@@ -11,7 +11,8 @@ export function teachingPage(events, boardId) {
     if (p.shareId !== boardId) continue;
     if (event.type === 'board_surface') surface = p.surface;
     if (event.type === 'board_lock') locked = p.locked;
-    if (event.type === 'board_clear') items.clear();
+    if (event.type === 'board_clear') {for(const [id,item] of items)archived.set(id,item);items.clear();}
+    if(event.type==='board_restore')for(const id of p.targetIds||[]){const item=items.get(Number(id))||archived.get(Number(id));if(item){items.set(Number(id),{...item,visible:true,changedBy:event.actor,changedAt:event.id});}}
     if (event.type === 'drawing' || event.type === 'board_prompt')
       items.set(event.id, { ...event, visible: true });
     const target = items.get(p.targetId);
