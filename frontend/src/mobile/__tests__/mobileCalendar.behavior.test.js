@@ -57,3 +57,22 @@ it('positions the visible day at its earliest 5am event after a delayed response
 it('keeps controls outside both the day and office scrolling surfaces',async()=>{await start();const controls=w.get('.calendar-sticky');expect(controls.element.closest('.calendar-content')).toBe(null);expect(w.get('.day-scroll').element.closest('.calendar-content')).not.toBe(null);await w.get('.calendar-toolbar button[aria-pressed]').trigger('click');await flushPromises();expect(w.get('.calendar-content-office').exists()).toBe(true);expect(controls.element.closest('.calendar-content-office')).toBe(null);});
 
 it('shows current time and rolls the current hour forward without overriding manual browsing',async()=>{vi.useFakeTimers({toFake:['Date','setInterval','clearInterval']});vi.setSystemTime(new Date('2026-11-11T18:59:45Z'));await start();expect(w.get('.day-scroll').element.scrollTop).toBe(792);expect(w.get('.current-time').attributes('aria-label')).toContain('11:59');await vi.advanceTimersByTimeAsync(30000);await flushPromises();expect(w.get('.day-scroll').element.scrollTop).toBe(864);const scroll=w.get('.day-scroll');await scroll.trigger('wheel');scroll.element.scrollTop=500;await scroll.trigger('scroll');await vi.advanceTimersByTimeAsync(3600000);expect(scroll.element.scrollTop).toBe(500);});
+
+it('swipes across dates and keeps vertical scrolling and time grips independent', async () => {
+  await start();
+  const swipe = async (element, endX, endY) => {
+    const makeTouch = (clientX, clientY) => ({ identifier: 1, clientX, clientY });
+    await element.trigger('touchstart', { touches: [makeTouch(160, 90)] });
+    await element.trigger('touchend', { touches: [], changedTouches: [makeTouch(endX, endY)] });
+    await flushPromises();
+  };
+  const date = () => w.get('.calendar-toolbar input[type="date"]').element.value;
+  expect(date()).toBe('2026-11-11');
+  await swipe(w.get('.day-grid'), 65, 100);
+  expect(date()).toBe('2026-11-12');
+  await swipe(w.get('.day-grid'), 250, 100);
+  expect(date()).toBe('2026-11-11');
+  await swipe(w.get('.day-grid'), 145, 240);
+  await swipe(w.get('.range-grip'), 65, 100);
+  expect(date()).toBe('2026-11-11');
+});

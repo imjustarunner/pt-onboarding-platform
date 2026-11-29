@@ -1,4 +1,4 @@
-import { VERBAL_TEXT_PROGRAMS, verbalReminderProgramReady } from '../utils/staffVerbalReminderConsent.js';
+import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, VERBAL_TEXT_PROGRAMS, verbalReminderProgramReady } from '../utils/staffVerbalReminderConsent.js';
 import pool from '../config/database.js';
 import { getSmsSender, recordSmsPermission, isSmsSuppressed } from './smsCompliance.service.js';
 import { smsPolicyError, validateSmsRegistration, validateSmsConsentEvidence } from '../utils/smsCompliancePolicy.js';
@@ -100,9 +100,13 @@ export async function saveSmsRegistration({ numberId, registration, actorUserId 
   // Saving a disabled registration is how an operator immediately stops traffic
   // after a carrier suspension. Delivery still requires both flags to be true.
   for (const [purpose, program] of Object.entries(VERBAL_TEXT_PROGRAMS)) {
-    if (registration[program.approval + 'Approved'] === true && !verbalReminderProgramReady(registration, purpose)) {
+    if (registration[program.approval + 'Approved'] === true && !verbalReminderProgramReady(registration, purpose, program.version)) {
       throw smsPolicyError('sms_verbal_program_invalid', `Verify the current verbal opt-in script for ${program.label} on this Notifyre number.`);
     }
+  }
+  if (registration.verbalClientTextConsentApproved === true
+    && !Object.keys(VERBAL_TEXT_PROGRAMS).some(purpose => verbalReminderProgramReady(registration, purpose, VERBAL_CLIENT_TEXT_CONSENT_VERSION))) {
+    throw smsPolicyError('sms_verbal_program_invalid', 'Verify the current combined verbal texting script on this Notifyre number.');
   }
   const errors = validateSmsRegistration(registration).filter((error) => error !== 'Carrier approval and number linking must be verified');
   if (errors.length) throw smsPolicyError('sms_registration_invalid', errors.join('; '));

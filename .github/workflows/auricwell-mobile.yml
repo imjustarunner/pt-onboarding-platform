@@ -45,6 +45,14 @@ jobs:
       - name: Verify saved verbal SMS consent, purpose approvals and retries on MySQL 8
         working-directory: backend
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.verbal-sms-mysql.config.js
+      - name: Verify weekly snapshot totals and staff boundaries on MySQL 8
+        working-directory: backend
+        env:
+          SKIP_DB_CONNECT: '1'
+          SKIP_CLINICAL_DB_CONNECT: '1'
+        run: |
+          node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.staff-snapshot-mysql.config.js
+          node --test src/services/__tests__/staffSessionSnapshot.test.js
       - name: Verify Outlign project and focus controls
         run: |
           cd backend

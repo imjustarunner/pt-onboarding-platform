@@ -137,10 +137,15 @@ function heuristicScaleRewrite(objectiveText, clinicianInstructions = '') {
  * Use AI to rewrite an objective with explicit 1–10 current → target scales.
  * Falls back to a deterministic heuristic if Gemini fails or returns unusable JSON.
  */
-export async function suggestObjectiveScaleRewrite(objectiveText, { clinicianInstructions = '' } = {}) {
+export async function suggestObjectiveScaleRewrite(objectiveText, { clinicianInstructions = '', anchorsOnly = false } = {}) {
   const text = stripPlanBoilerplateLabels(objectiveText);
   if (!text) return null;
   const instructions = String(clinicianInstructions || '').trim();
+  if (anchorsOnly) {
+    const { scaleDirection } = heuristicScaleRewrite(text, instructions);
+    const { one, ten } = scaleAnchorLabels(text, scaleDirection);
+    return { objectiveText: `${text.replace(/\.\s*$/, '')}. Measure progress on a 1–10 scale where 1 = ${one} and 10 = ${ten}.` };
+  }
 
   const prompt = `You are a clinical treatment plan editor. Rewrite the treatment plan objective below so progress is measured on a 1–10 scale only, with explicit integer current and target ratings (each between 1 and 10, and they must differ).
 

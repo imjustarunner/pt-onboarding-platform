@@ -30,10 +30,10 @@
             <p v-else-if="program.choice.at">Recorded {{ formatDate(program.choice.at) }}</p>
             <p v-if="program.choice.confirmation === 'accepted'">Welcome text accepted for sending.</p>
             <p v-else-if="program.choice.confirmation === 'review'" class="pending">Welcome text needs delivery review.</p>
-            <p v-if="program.activationBlocked && !isActive(program.choice) && !person.stopped" class="pending">
-              {{ program.activationBlocked }}
+            <p v-if="activationBlock(program) && !isActive(program.choice) && !person.stopped" class="pending">
+              {{ activationBlock(program) }}
             </p>
-            <p v-if="program.choice.state === 'pending' && !program.activationBlocked && !program.choice.canActivateSaved && program.choice.canEnroll">
+            <p v-if="program.choice.state === 'pending' && !activationBlock(program) && !program.choice.canActivateSaved && program.choice.canEnroll">
               Read the current disclosure and record fresh consent to enable this kind of text.
             </p>
             <p v-if="program.choice.canEnroll === false && person.phone && !person.stopped && program.purpose === 'care'">
@@ -43,26 +43,32 @@
               <template v-if="program.canStart && program.senderNumber && !isActive(program.choice)">The recipient can text START to {{ program.senderNumber }} to enroll or restart. </template>
               {{ program.purpose === 'reminders' ? 'NOREMIND stops appointment reminders.' : 'NOPROVIDER stops provider texts.' }} STOP turns off all texts.
             </p>
-            <button v-if="program.choice.canActivateSaved && !person.stopped" class="btn btn-primary" type="button" :disabled="busy" @click="save([program], true)">Activate saved consent</button>
           </article>
+          <button v-if="savedPrograms.length" class="btn btn-primary" type="button" :disabled="busy" @click="save(savedPrograms, true)">Activate saved consent</button>
           <form v-if="availablePrograms.length" @submit.prevent="save(selectedPrograms)">
             <h4>Record verbal consent</h4>
-            <p v-if="programs.length > 1">Select the types of text the recipient agreed to receive.</p>
-            <div v-for="program in availablePrograms" :key="program.purpose" class="consent-program">
-              <label v-if="programs.length > 1" class="check">
-                <input v-model="selectedPurposes" type="checkbox" :value="program.purpose" :disabled="busy" /> {{ program.label }}
-              </label>
-              <details v-if="selectedPrograms.includes(program)" open>
-                <summary>Read the {{ program.label.toLowerCase() }} disclosure to the recipient</summary>
-                <p class="disclosure">{{ program.disclosure }}</p>
-              </details>
-            </div>
+            <details v-if="combined" open>
+              <summary>Read the appointment reminders and provider texting disclosure</summary>
+              <p class="disclosure">{{ combined.disclosure }}</p>
+            </details>
+            <p v-else-if="needsSelection">Select the types of text the recipient agreed to receive.</p>
+            <template v-if="!combined">
+              <div v-for="program in availablePrograms" :key="program.purpose" class="consent-program">
+                <label v-if="needsSelection" class="check">
+                  <input v-model="selectedPurposes" type="checkbox" :value="program.purpose" :disabled="busy" /> {{ program.label }}
+                </label>
+                <details v-if="selectedPrograms.includes(program)" open>
+                  <summary>Read the {{ program.label.toLowerCase() }} disclosure to the recipient</summary>
+                  <p class="disclosure">{{ program.disclosure }}</p>
+                </details>
+              </div>
+            </template>
             <template v-if="selectedPrograms.length">
               <label>How consent was obtained<select v-model="method" :disabled="busy"><option value="phone">Phone call</option><option value="in_person">In person</option></select></label>
               <label>When they agreed<input v-model="collectedAt" type="datetime-local" required :disabled="busy" /><small>Use the actual conversation time in your local time zone.</small></label>
               <label class="check"><input v-model="phoneConfirmed" type="checkbox" :disabled="busy" /> I verified that the recipient controls this phone.</label>
-              <label class="check"><input v-model="authorityConfirmed" type="checkbox" :disabled="busy" /> I verified the recipient’s identity and authority to receive the selected texts for this client.</label>
-              <label class="check"><input v-model="attested" type="checkbox" :disabled="busy" /> I read each selected disclosure and the recipient verbally agreed to receive those texts.</label>
+              <label class="check"><input v-model="authorityConfirmed" type="checkbox" :disabled="busy" /> I verified the recipient’s identity and authority to receive these texts for this client.</label>
+              <label class="check"><input v-model="attested" type="checkbox" :disabled="busy" /> I read the displayed consent language and the recipient verbally agreed to receive these texts.</label>
               <button class="btn btn-primary" :disabled="busy || !attested || !phoneConfirmed || !authorityConfirmed">{{ saveLabel }}</button>
             </template>
           </form>
@@ -102,12 +108,25 @@ const programs = computed(() => {
 });
 const isActive = choice => ['on', 'verbal', 'on_other'].includes(choice.state);
 const textState = choice => textConsentStateLabel(choice);
+const savedPrograms = computed(() => person.value?.stopped ? [] : programs.value.filter(program => program.choice.canActivateSaved));
+const savedCombined = program => !!context.value?.combinedProgram
+  && program.choice.lastConsent?.version === context.value.combinedProgram.version;
+const savedActivationBlock = program => savedCombined(program) ? program.combinedActivationBlocked : program.activationBlocked;
 const availablePrograms = computed(() => person.value?.phone && !person.value.stopped ? programs.value.filter(program =>
   program.disclosure && program.choice.canEnroll !== false && !isActive(program.choice)
   && !['opted_out', 'inactive'].includes(program.choice.state) && !program.choice.canActivateSaved
-  && !(program.choice.state === 'pending' && program.activationBlocked)) : []);
-const selectedPrograms = computed(() => programs.value.length === 1 ? availablePrograms.value
-  : availablePrograms.value.filter(program => selectedPurposes.value.includes(program.purpose)));
+  && !(program.choice.state === 'pending' && savedActivationBlock(program))) : []);
+const combined = computed(() => availablePrograms.value.length === 2 ? context.value?.combinedProgram : null);
+const needsSelection = computed(() => !context.value?.combinedProgram && programs.value.length > 1);
+const activationBlock = program => program.choice.state === 'pending' ? savedActivationBlock(program)
+  : combined.value ? program.combinedActivationBlocked : program.activationBlocked;
+const selectedPrograms = computed(() => {
+  if (combined.value) return availablePrograms.value.map(program => ({
+    ...program, ...combined.value, activationBlocked: program.combinedActivationBlocked
+  }));
+  if (!needsSelection.value) return availablePrograms.value;
+  return availablePrograms.value.filter(program => selectedPurposes.value.includes(program.purpose));
+});
 const saveLabel = computed(() => busy.value ? 'Saving…' : selectedPrograms.value.some(program => !program.activationBlocked)
   ? 'Record consent and enable texts' : 'Record verbal consent');
 
@@ -124,7 +143,7 @@ function resetAttestation() {
   requestKeys = {};
 }
 const formatDate = value => new Date(value).toLocaleString();
-watch(selectedPurposes, resetChecks);
+watch(() => selectedPrograms.value.map(program => `${program.purpose}:${program.version}`).join(','), resetChecks);
 watch([method, collectedAt], () => { requestKeys = {}; });
 
 async function load(token = generation) {
@@ -154,25 +173,40 @@ async function save(programsToSave, resume = false) {
   if (busy.value || !person.value || !programsToSave.length || (!resume && (!attested.value || !phoneConfirmed.value || !authorityConfirmed.value))) return;
   const token = generation, clientId = props.clientId, recipient = person.value;
   const base = { recipientId: recipient.id === 0 ? 'client' : recipient.id, phone: recipient.phone };
-  const consentAt = new Date(collectedAt.value);
+  const consentAt = new Date(collectedAt.value), consentMethod = method.value;
   if (!resume && !Number.isFinite(+consentAt)) { error.value = 'Enter the actual consent date and time.'; return; }
   busy.value = true;
   error.value = '';
   notice.value = '';
   const saved = [], failures = [];
   try {
-    for (const program of programsToSave) {
-      if (token !== generation) return;
+    const endpoint = `/clients/${clientId}/reminder-text-consent`;
+    const attestation = (program, key) => ({
+      method: consentMethod, collectedAt: consentAt.toISOString(), attested: true, authorityConfirmed: true, phoneConfirmed: true,
+      version: program.version, disclosure: program.disclosure, requestKey: requestKeys[key] ||= crypto.randomUUID()
+    });
+    const failureMessage = 'The request could not be confirmed. Check its status before retrying.';
+    if (!resume && combined.value && programsToSave.length === 2) {
       try {
-        requestKeys[program.purpose] ||= crypto.randomUUID();
-        const input = resume ? { resumeConsentEventId: program.choice.lastConsent.id } : {
-          method: method.value, collectedAt: consentAt.toISOString(), attested: true, authorityConfirmed: true, phoneConfirmed: true,
-          version: program.version, disclosure: program.disclosure, requestKey: requestKeys[program.purpose]
-        };
-        const { data } = await api.post(`/clients/${clientId}/reminder-text-consent`, { ...base, purpose: program.purpose, ...input });
-        saved.push(outcome(program, data));
+        const { data } = await api.post(endpoint, { ...base, purpose: 'both', ...attestation(programsToSave[0], 'both') });
+        for (const program of programsToSave) {
+          const result = data.outcomes?.[program.purpose];
+          if (!result || result.error) failures.push(`${program.label}: ${result?.error || failureMessage}`);
+          else saved.push(outcome(program, result));
+        }
       } catch (e) {
-        failures.push(`${program.label}: ${e.response?.data?.error?.message || 'The request could not be confirmed. Check its status before retrying.'}`);
+        failures.push(e.response?.data?.error?.message || failureMessage);
+      }
+    } else {
+      for (const program of programsToSave) {
+        if (token !== generation) return;
+        try {
+          const input = resume ? { resumeConsentEventId: program.choice.lastConsent.id } : attestation(program, program.purpose);
+          const { data } = await api.post(endpoint, { ...base, purpose: program.purpose, ...input });
+          saved.push(outcome(program, data));
+        } catch (e) {
+          failures.push(`${program.label}: ${e.response?.data?.error?.message || failureMessage}`);
+        }
       }
     }
     if (token !== generation) return;

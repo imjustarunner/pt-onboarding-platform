@@ -1,16 +1,27 @@
 export const VERBAL_REMINDER_CONSENT_VERSION = '2026-11-01.1';
 export const VERBAL_PROVIDER_CONSENT_VERSION = '2026-11-28.1';
+export const VERBAL_CLIENT_TEXT_CONSENT_VERSION = '2026-11-28.2';
 export const VERBAL_TEXT_PROGRAMS = {
   reminders: { label: 'appointment reminders', version: VERBAL_REMINDER_CONSENT_VERSION, approval: 'verbalReminderConsent' },
   care: { label: 'provider texting', version: VERBAL_PROVIDER_CONSENT_VERSION, approval: 'verbalProviderConsent' }
 };
 
-export function verbalReminderProgramReady(registration, purpose = 'reminders') {
+export function verbalReminderProgramReady(registration, purpose = 'reminders', version = null) {
   const program = VERBAL_TEXT_PROGRAMS[purpose];
-  return !!program && registration?.provider === 'notifyre'
-    && registration.purposes?.includes(purpose)
-    && registration[program.approval + 'Approved'] === true
+  if (!program || registration?.provider !== 'notifyre' || !registration.purposes?.includes(purpose)) return false;
+  const separateApproved = registration[program.approval + 'Approved'] === true
     && registration[program.approval + 'Version'] === program.version;
+  const combinedApproved = registration.verbalClientTextConsentApproved === true
+    && registration.verbalClientTextConsentVersion === VERBAL_CLIENT_TEXT_CONSENT_VERSION;
+  if (version === null) return separateApproved || combinedApproved;
+  if (version === program.version) return separateApproved;
+  return version === VERBAL_CLIENT_TEXT_CONSENT_VERSION && combinedApproved;
+}
+
+export function verbalClientTextDisclosure(agency, registration = {}) {
+  const registeredBrand = registration.brandName || agency.official_name || agency.name;
+  const brand = /^tisi$/i.test(registeredBrand) ? 'The Inner Strength Institute (TISI)' : registeredBrand;
+  return `${brand} offers optional texts from two numbers. One sends scheduled appointment reminders, confirmations, schedule changes, cancellations and session-access links. The other lets you text your provider or care team directly about non-urgent care and scheduling. Message frequency varies. Message and data rates may apply. Reply NOREMIND to stop appointment texts, NOPROVIDER to stop provider texts, STOP to stop all texts, or HELP for help. Declining does not affect care. Texts can appear on a lock screen and are not end-to-end encrypted. Use the secure portal for private clinical information. Texting is not monitored for emergencies. This consent does not cover marketing, billing or other phone numbers. Terms: ${registration.termsUrl || 'Ask the agency for its SMS terms'}. Privacy: ${registration.privacyUrl || 'Ask the agency for its SMS privacy policy'}. Do you control the phone shown and agree to receive both types of text from ${brand}?`;
 }
 export function verbalReminderDisclosure(agency, registration = {}) {
   const brand = registration.brandName || agency.official_name || agency.name;
