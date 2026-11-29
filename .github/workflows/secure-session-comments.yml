@@ -48,6 +48,31 @@ jobs:
           npm ci --prefix backend --ignore-scripts
           npm ci --prefix frontend --ignore-scripts
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Verify scoped caseload assignments and transition regressions
+        env:
+          TRANSITION_WEEK_TEST_MYSQL_PORT: '33316'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.transition-provider-caseload.config.js --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.transition-week.config.js --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.transition-week-mysql.config.js --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/transition-caseload-mysql.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const report = JSON.parse(fs.readFileSync('/tmp/transition-caseload-mysql.json', 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numPendingTests, 0);
+          assert.equal(report.numPassedTests, report.numTotalTests);
+          assert.ok(report.numPassedTests >= 18);
+          const assignment = report.testResults.find(result => result.name.endsWith('/transitionProviderCaseload.mysql.test.js'));
+          assert.ok(assignment);
+          assert.equal(assignment.assertionResults.length, 4);
+          assert.ok(assignment.assertionResults.every(result => result.status === 'passed'));
+          console.log(JSON.stringify({ mysql8TestsPassed: report.numPassedTests, scopedAssignmentTestsPassed: 4, skipped: 0 }));
+          NODE
+      - name: Verify transition checklist and agenda import interfaces
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.transition-week.config.js --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.auricwell-transition.config.js --maxWorkers=2
       - name: Encrypted comments, outbox and actual MySQL audience and revision checks
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.session-comments.config.js
