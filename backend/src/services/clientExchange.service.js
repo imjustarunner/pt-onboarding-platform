@@ -543,7 +543,11 @@ export async function listPendingAcceptanceClients({ agencyId, windowDays = 30 }
        LEFT JOIN agencies a ON a.id=c.agency_id
        WHERE e.agency_id = ?
          AND c.agency_id = e.agency_id
-         AND c.provider_id = e.provider_user_id
+         AND (EXISTS(SELECT 1 FROM client_service_enrollments service
+           WHERE service.client_id=c.id AND service.agency_id=e.agency_id AND service.provider_user_id=e.provider_user_id
+             AND service.is_active=1 AND COALESCE(service.service_status,'active')='active')
+           OR (NOT EXISTS(SELECT 1 FROM client_service_enrollments service WHERE service.client_id=c.id AND service.agency_id=e.agency_id)
+             AND c.provider_id=e.provider_user_id))
          AND e.ended_at IS NULL
          AND e.exchanged_at IS NULL
          AND e.marked_current_at IS NULL
@@ -588,7 +592,14 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
   const typePlaceholders = clientTypes.map(() => '?').join(',');
   const baseWhere = `WHERE c.agency_id = ?
        AND c.client_type IN (${typePlaceholders})
-       AND c.provider_id IS NULL
+       AND NOT EXISTS(SELECT 1 FROM client_service_enrollments enrollment
+         JOIN users assigned ON assigned.id=enrollment.provider_user_id AND assigned.is_active=1
+         JOIN user_agencies membership ON membership.user_id=assigned.id AND membership.agency_id=enrollment.agency_id AND membership.is_active=1
+         WHERE enrollment.client_id=c.id AND enrollment.agency_id=c.agency_id
+           AND enrollment.is_active=1 AND COALESCE(enrollment.service_status,'active')='active')
+       AND (EXISTS(SELECT 1 FROM client_service_enrollments history WHERE history.client_id=c.id AND history.agency_id=c.agency_id)
+         OR (c.provider_id IS NULL AND NOT EXISTS(SELECT 1 FROM client_provider_assignments roster
+           WHERE roster.client_id=c.id AND roster.is_active=1 AND (roster.organization_id=c.agency_id OR roster.organization_id=c.organization_id))))
        AND ${awaitingEnrollment}
        AND NOT EXISTS (SELECT 1 FROM client_statuses terminal_status WHERE terminal_status.id=c.client_status_id
          AND (LOWER(terminal_status.status_key) IN ('terminated','archived','dead') OR LOWER(terminal_status.label) LIKE '%terminated%'))

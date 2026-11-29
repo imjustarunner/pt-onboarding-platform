@@ -102,3 +102,25 @@ it('replaces and removes a wrong primary school without retaining it in Assignme
  expect(w.emitted('school-removed')).toEqual([[{ok:true,organizationId:10,wasPrimary:true}]]);
  w.unmount();
 });
+
+it('lets staff remove a primary program while retaining the agency provider',async()=>{
+ member={...member,default_office_location_id:21,default_place_of_service:'11',default_service_location_id:41};
+ clients[7].organization_id=30;
+ const original=m.get.getMockImplementation();
+ m.get.mockImplementation(async(url,...args)=>{
+  if(url.endsWith('/affiliations'))return {data:[{organization_id:30,organization_name:'Synthetic Program',organization_type:'program',is_primary:1}]};
+  if(url.endsWith('/affiliated-organizations'))return {data:[{id:30,name:'Synthetic Program',organization_type:'program'}]};
+  return original(url,...args);
+ });
+ m.delete.mockResolvedValue({data:{ok:true,servicesRetained:1}});
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+ const wrapper=await render();
+ const button=wrapper.get('[aria-label="Remove Synthetic Program"]');
+ expect(button.text()).toBe('Remove program');
+ await button.trigger('click');await flushPromises();
+ expect(m.delete).toHaveBeenCalledWith('/clients/7/affiliations/30',expect.objectContaining({
+  params:{removeProgram:'true'},headers:{'X-Agency-Id':'2'}
+ }));
+ expect(wrapper.emitted('updated')).toBeTruthy();
+ wrapper.unmount();confirm.mockRestore();
+});

@@ -11,12 +11,14 @@
   <template v-else>
   <p>To end services, use Terminate client or Mark inactive at the bottom of the profile.</p>
   <form @submit.prevent="save"><label>Client status<select v-model="selected" :disabled="loading||saving" required><option value="" disabled>Select a status…</option><option v-if="selected && !statuses.some(row=>String(row.id)===selected)" :value="selected" disabled>{{client.client_status_label || 'Saved legacy status'}} (current)</option><option v-for="status in statuses" :key="status.id" :value="String(status.id)">{{status.label}}</option></select></label>
+   <p v-if="chosen" role="status">{{clientStatusHelp(chosen, client)}}</p>
    <div><button type="submit" :disabled="!canSave">{{saving?'Saving…':'Save status'}}</button><button type="button" :disabled="saving" @click="close">Cancel</button><button v-if="!loading&&error" type="button" :disabled="saving" @click="load">Reload statuses</button></div>
   </form>
   </template>
  </section></div></Teleport>
 </template>
 <script setup>
+import {clientStatusApplies,clientStatusHelp} from '../../../utils/clientCareStatus.js';
 import {canOpenClientReactivation,isClientClosureStatus} from '../../../utils/clientClosure.js';
 import {computed,onMounted,onBeforeUnmount,ref} from 'vue';
 import api from '../../../services/api';
@@ -28,7 +30,7 @@ const reactivating = computed(() => canOpenClientReactivation(props.client));
 const canSave=computed(()=>!loading.value&&!saving.value&&(reactivating.value ? !!reason.value.trim() : !!chosen.value));
 let requestId;
 const config=()=>({skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.client.agency_id)}});
-async function load(){const own=++generation;loading.value=true;error.value='';try{const {data}=await api.get('/client-settings/client-statuses',{...config(),params:{agencyId:props.client.agency_id}});if(own===generation)statuses.value=(Array.isArray(data)?data:[]).filter(row=>![false,0,'0'].includes(row.is_active) && !isClientClosureStatus(row));}catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'Statuses could not be loaded. Please retry.';}finally{if(own===generation)loading.value=false;}}
+async function load(){const own=++generation;loading.value=true;error.value='';try{const {data}=await api.get('/client-settings/client-statuses',{...config(),params:{agencyId:props.client.agency_id}});if(own===generation)statuses.value=(Array.isArray(data)?data:[]).filter(row=>![false,0,'0'].includes(row.is_active) && !isClientClosureStatus(row) && clientStatusApplies(row, props.client));}catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'Statuses could not be loaded. Please retry.';}finally{if(own===generation)loading.value=false;}}
 function close(){if(!saving.value)emit('close');}
 async function save(){if(!canSave.value)return;const own=generation;saving.value=true;error.value='';try{
  if (reactivating.value) {

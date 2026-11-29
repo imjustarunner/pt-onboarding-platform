@@ -418,6 +418,31 @@ export async function listPendingOfficeClients(req, res, next) {
   }
 }
 
+/** Explicit staff reconciliation for existing enrollments, in bounded batches. */
+export async function reconcileEnrollmentStatuses(req, res, next) {
+  try {
+    const agencyId = safeInt(req.body.agencyId);
+    const afterId = Number(req.body.afterId || 0);
+    if (!agencyId || !Number.isSafeInteger(afterId) || afterId < 0) return res.status(400).json({error:{message:'Choose an agency and valid batch cursor.'}});
+    if (!isBackoffice(req.user.role) || !await assertAgencyAccess(req, agencyId)) return res.status(403).json({error:{message:'Agency administration access required.'}});
+    const [clients] = await pool.execute(`SELECT c.id FROM clients c LEFT JOIN client_statuses s ON s.id=c.client_status_id
+      WHERE c.agency_id=? AND c.id>? AND c.terminated_at IS NULL AND c.status NOT IN ('ARCHIVED','DECLINED','ON_HOLD')
+        AND COALESCE(s.status_key,'') IN ('','prospective','received','packet','pending','in_process','onboarded','ready_to_schedule','scheduled','needs_day_assignment')
+      ORDER BY c.id LIMIT 100`, [agencyId, afterId]);
+    const {reconcileClientEnrollmentStatus,ensureEnrollmentStatusCatalog}=await import('../services/clientEnrollmentStatus.service.js');
+    if (!afterId) await ensureEnrollmentStatusCatalog(agencyId);
+    const counts={reviewed:0,changed:0,needsReview:0};
+    for (const client of clients) {
+      const result=await reconcileClientEnrollmentStatus({clientId:client.id,agencyId,actorUserId:req.user.id});
+      counts.reviewed++;
+      if(result.changed)counts.changed++;
+      if(result.skipped)counts.needsReview++;
+    }
+    await logAuditEvent(req,{agencyId,actionType:'client_enrollment_statuses_reconciled',targetType:'agency',targetId:agencyId,metadata:counts});
+    res.json({...counts,nextCursor:clients.length===100?Number(clients.at(-1).id):null});
+  } catch(error){next(error);}
+}
+
 /**
  * GET /api/client-exchange/acceptance-metrics?agencyId=&providerUserId=
  * Office referral acceptance: declined if posted to Client Exchange within 30 days of assignment.

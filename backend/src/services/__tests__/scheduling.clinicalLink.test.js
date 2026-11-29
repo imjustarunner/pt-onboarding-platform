@@ -1,3 +1,4 @@
+vi.mock('../clientEnrollmentStatus.service.js',()=>({reconcileClientEnrollmentStatus:vi.fn(async()=>({changed:false})),reconcileAppointmentEnrollmentStatuses:vi.fn()}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn() } }));

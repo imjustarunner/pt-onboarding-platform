@@ -318,6 +318,8 @@ async function ensureLockedAppointmentContext({
   });
 
   await syncCanonicalAppointment(clinicalSessionId);
+  const { reconcileClientEnrollmentStatus } = await import('./clientEnrollmentStatus.service.js');
+  await reconcileClientEnrollmentStatus({clientId:resolvedClientId,agencyId:resolvedAgencyId,actorUserId});
 
   return {
     ok: true,

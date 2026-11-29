@@ -12,7 +12,7 @@ import { clientServiceKindsForAgency } from './clientServiceCatalog.service.js';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 export const SERVICE_KINDS=['counseling','tutoring','coaching','consultation'];
 
-async function withClientServiceLock(clientId, db, action) {
+async function withClientServiceLock(clientId, db, action, actorUserId = null) {
  const ownConnection=db===pool&&typeof db.getConnection==='function';
  const connection=ownConnection?await db.getConnection():db;
  try {
@@ -20,7 +20,14 @@ async function withClientServiceLock(clientId, db, action) {
   // The client row serializes first enrollment creation as well as later edits.
   await connection.execute('SELECT id FROM clients WHERE id=? FOR UPDATE',[clientId]);
   const result=await action(connection);
-  if(ownConnection)await connection.commit();
+  if(ownConnection) {
+   const [[chart]]=await connection.execute('SELECT agency_id FROM clients WHERE id=?',[clientId]);
+   if(chart) {
+    const {reconcileClientEnrollmentStatus}=await import('./clientEnrollmentStatus.service.js');
+    await reconcileClientEnrollmentStatus({clientId,agencyId:chart.agency_id,actorUserId},connection);
+   }
+   await connection.commit();
+  }
   return result;
  }catch(error){if(ownConnection)await connection.rollback();throw error;}
  finally{if(ownConnection)connection.release();}
@@ -80,7 +87,7 @@ export async function guardianServiceContext({userId,clientId,agencyId,serviceId
  return {...client,agency_id:aid,portal_access:portalAccess,services,client_type:service?.service_kind==='tutoring'||(restriction&&restriction.kinds.every(kind=>kind==='tutoring'))?'learning':service?.service_kind==='counseling'?'clinical':client.client_type,service,...(restriction?{authorizedServices:services.filter(service=>service.is_active||allowEndedServices)}:{})};
 }
 export async function saveClientService(context,db=pool){
- if(context.input.serviceKind==='counseling'||context.input.addProvider===true||Number(context.input.providerUserId)>0)return withClientServiceLock(context.clientId,db,connection=>saveClientServiceRow(context,connection));
+ if(context.input.serviceKind==='counseling'||context.input.addProvider===true||Number(context.input.providerUserId)>0)return withClientServiceLock(context.clientId,db,connection=>saveClientServiceRow(context,connection),context.userId);
  return saveClientServiceRow(context,db);
 }
 async function saveClientServiceRow({clientId,agencyId,input,userId},db){
