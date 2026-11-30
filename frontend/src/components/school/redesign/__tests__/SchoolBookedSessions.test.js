@@ -48,3 +48,9 @@ it('shows actual EHR times and standing 5-of-6 capacity even for a canceled visi
  expect(wrapper.findAll('button').some(button=>button.text()==='Print classroom slip')).toBe(false);
  expect(wrapper.emitted('transition').at(-1)).toEqual([true]);
 });
+
+it('labels an imported new day with unconfigured capacity without advertising an opening',async()=>{
+ m.get.mockResolvedValue({data:{...state(),capacity:[{weekday:'Wednesday',total:0,used:1,available:0}]}});
+ wrapper=mount(SchoolBookedSessions,{props:{schoolOrganizationId:451,providerUserId:7}});await flushPromises();
+ expect(wrapper.text()).toContain('1 assigned · capacity needs review');expect(wrapper.text()).toContain('0 openings');expect(wrapper.text()).not.toContain('1 of 0');
+});

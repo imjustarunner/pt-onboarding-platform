@@ -11,7 +11,7 @@
       <p class="hint">Import the provider’s agenda to reserve school days automatically. Old planning times do not need to match the appointments.</p>
     </form>
     <template v-if="context?.transition">
-      <ul v-if="context.capacity?.length" class="school-capacity" aria-label="Standing school places"><li v-for="day in context.capacity" :key="day.weekday"><strong>{{ day.weekday }}</strong> · {{ day.used }} of {{ day.total ?? 'unspecified' }} places used<template v-if="day.available != null"> · {{ day.available }} {{ day.available === 1 ? 'opening' : 'openings' }}</template></li></ul>
+      <ul v-if="context.capacity?.length" class="school-capacity" aria-label="Standing school places"><li v-for="day in context.capacity" :key="day.weekday"><strong>{{ day.weekday }}</strong><template v-if="day.total === 0 && day.used > 0"> · {{ day.used }} assigned · capacity needs review</template><template v-else> · {{ day.used }} of {{ day.total ?? 'unspecified' }} places used</template><template v-if="day.available != null"> · {{ day.available }} {{ day.available === 1 ? 'opening' : 'openings' }}</template></li></ul>
       <p class="hint">Canceled visits keep their school place. Remove or transfer the standing assignment to release it.</p>
       <p class="hint">Effective {{ context.transition.effectiveDate }} · {{ context.timeZone }}</p>
       <div class="week-controls">

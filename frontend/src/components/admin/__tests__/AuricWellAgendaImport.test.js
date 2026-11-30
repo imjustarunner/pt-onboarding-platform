@@ -20,6 +20,29 @@ beforeEach(() => {
   api.post.mockImplementation(async url => ({ data: url.endsWith('/preview') ? structuredClone(preview) : { ok: true, complete: true, createdCount: 1, existingCount: 0, appointments: [{ id: 100 }] } }));
 });
 
+it('focuses the scheduling result beside the button and reports saved/duplicate counts after a partial failure',async()=>{
+  const originalScroll=HTMLElement.prototype.scrollIntoView,scroll=vi.fn();HTMLElement.prototype.scrollIntoView=scroll;
+  const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+  api.post.mockResolvedValueOnce({data:{complete:false,error:'Synthetic code restriction',message:'Recheck this same agenda; saved visits are skipped.',appointments:[{id:100,existing:false}],savedAppointmentIds:[100,101]}});
+  await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);
+  await button(wrapper,'Create reviewed').trigger('click');await flushPromises();
+  const feedback=wrapper.get('.aw-agenda-result');expect(feedback.attributes('role')).toBe('alert');
+  expect(feedback.text()).toContain('Synthetic code restriction');expect(feedback.text()).toContain('2 appointments confirmed in the app');
+  expect(feedback.text()).toContain('100, 101');expect(scroll).toHaveBeenCalledWith({block:'center',behavior:'smooth'});
+  expect(button(wrapper,'Create reviewed').element.disabled).toBe(true);
+  wrapper.unmount();if(originalScroll)HTMLElement.prototype.scrollIntoView=originalScroll;else delete HTMLElement.prototype.scrollIntoView;
+});
+
+it('preserves confirmed batches and labels an interrupted request as unconfirmed instead of claiming nothing saved',async()=>{
+  const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+  api.post.mockResolvedValueOnce({data:{hasMore:true,completedCount:1,totalCount:2,appointments:[{id:100,existing:false}],continuationToken:'next-batch'}})
+    .mockRejectedValueOnce(new Error('Network interrupted'));
+  await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);await button(wrapper,'Create reviewed').trigger('click');await flushPromises();
+  expect(wrapper.get('.aw-agenda-result').text()).toContain('1 appointments confirmed in the app');
+  expect(wrapper.text()).toContain('outcome could not be confirmed');expect(wrapper.text()).toContain('skip them automatically');
+  expect(wrapper.get('.aw-agenda-result').text()).toContain('100');wrapper.unmount();
+});
+
 describe('AuricWell agenda review', () => {
   it('continues long imports with signed batches and reports every saved appointment together',async()=>{
     const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();

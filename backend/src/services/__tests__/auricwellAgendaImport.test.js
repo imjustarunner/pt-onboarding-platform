@@ -4,6 +4,7 @@ vi.mock('../../controllers/appointment.controller.js', () => ({ createAppointmen
 import { createAuricwellAgendaImporter } from '../auricwellAgendaImport.service.js';
 import { agendaClock, inferAgendaRecurrence, parseAuricwellAgendaPaste, suggestAgendaLocation } from '../../utils/auricwellAgendaPaste.js';
 import { createAppointmentHandler } from '../../controllers/appointment.controller.js';
+import {isTransitionSchedulingSelection} from '../transitionSchedulingContext.service.js';
 
 const actor = { id: 7, role: 'admin' };
 const context = () => ({ agencyId: 2, providerId: 19, timeZone: 'America/Denver', provider: { id: 19, status: 'active' },
@@ -76,6 +77,39 @@ Lunch break`, '2026-11-30');
 });
 
 describe('reviewed agenda creation', () => {
+  it.each(['2026-11-30','2026-11-23'])('allows staff to import the %s 8:05 AM appointment after that time has passed',async date=>{
+    service=createAuricwellAgendaImporter({...deps,now:()=>Date.parse('2026-11-30T15:45:00Z')});
+    const input={...base(),weekStart:date,scheduleMode:'as_sent',rows:[{clientId:41,date,startTime:'08:05',endTime:'08:52',tenantServiceId:3,serviceLocationId:5,modality:'IN_PERSON',recurrence:'ONCE'}]};
+    const preview=await service.preview({actor,input});expect(preview.summary.blockedRows).toBe(0);expect(preview.rows[0].warnings.join(' ')).toContain('earlier appointment');
+    expect(await service.commit({actor,input:{...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true}})).toMatchObject({complete:true,createdCount:1});
+    expect(deps.book.mock.calls[0][0].row.startAt).toBe(`${date} 15:05:00`);
+  });
+  it('adds missing school setup from a reviewed recurring import and continues after the setup changes its own context',async()=>{
+    const ctx={...context(),locations:[{id:8,name:'Synthetic School',place_of_service:'03',school_organization_id:70}],schoolAssignments:[],schoolSlots:[]};
+    let connected=false;deps.loadContext.mockResolvedValue(ctx);
+    deps.checkSchool.mockImplementation(async input=>({...input,slotId:connected?13:null,planningWeekday:'Monday',effectiveDate:connected?'2026-11-30':input.date,needsTransitionSetup:!connected,needsProviderDaySetup:!connected,needsSchoolAffiliation:!connected}));
+    deps.linkSchool.mockImplementation(async()=>{connected=true;ctx.schoolAssignments=[{client_id:41,organization_id:70}];});
+    const input={...base(),weekStart:'2026-11-30',scheduleMode:'recurring',untilDate:'2027-01-04',rows:[{clientId:41,date:'2026-11-30',startTime:'09:00',endTime:'09:50',tenantServiceId:3,serviceLocationId:8,modality:'IN_PERSON',recurrence:'WEEKLY',recurrenceSource:'manual'}]};
+    const preview=await service.preview({actor,input});expect(preview.summary.blockedRows).toBe(0);expect(connected).toBe(false);
+    expect(preview.rows[0].warnings.join(' ')).toContain('assignment at this school will be added');
+    const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+    const first=await service.commit({actor,input:request});expect(first).toMatchObject({hasMore:true,completedCount:4});
+    expect(await service.commit({actor,input:{...request,previewToken:first.continuationToken}})).toMatchObject({complete:true,completedCount:6});
+    expect(deps.linkSchool.mock.calls.every(([input])=>input.allowImportSetup===true)).toBe(true);expect(saved.size).toBe(6);
+  });
+  it('skips identical pasted visits and already scheduled visits on a partial-failure retry',async()=>{
+    const input={...base(),text:'Monday | 09:00 | 09:50 | Avery Hart\nMonday | 09:00 | 09:50 | Avery Hart\nTuesday | 09:00 | 09:50 | Jamie Quinn'};
+    let failOnce=true;const book=deps.book.getMockImplementation();
+    deps.book.mockImplementation(async input=>{if(input.row.clientId===42&&failOnce){failOnce=false;throw Error('Synthetic second-visit failure');}return {...await book(input),providerScheduleEventId:500};});
+    const preview=await service.preview({actor,input});
+    expect(preview.summary).toMatchObject({blockedRows:0,newAppointments:2,duplicatePastedAppointments:1});
+    const first=await service.commit({actor,input:{...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true}});
+    expect(first).toMatchObject({complete:false,createdCount:1,completedCount:1,savedAppointmentIds:[100]});
+    const retry=await service.preview({actor,input:{...input,rows:preview.rows}});
+    expect(retry.summary).toMatchObject({blockedRows:0,newAppointments:1,existingAppointments:1,duplicatePastedAppointments:1});
+    expect(await service.commit({actor,input:{...input,rows:retry.rows,previewToken:retry.previewToken,confirm:true}})).toMatchObject({complete:true,createdCount:1,existingCount:1,duplicatePastedAppointments:1});
+    expect(saved.size).toBe(2);expect(deps.book.mock.calls.filter(([input])=>input.row.clientId===41)).toHaveLength(1);
+  });
   it('infers, reviews, books and retries an every-four-week series at the same local time through DST',async()=>{
     deps.loadContext.mockResolvedValue({...context(),services:[{id:3,name:'Individual psychotherapy',serviceCode:'90837',modality:'EITHER'}]});
     const input={...base(),weekStart:'2026-11-30',scheduleMode:'recurring',untilDate:'2027-03-31',defaults:{},text:'Wednesday 12/2\n3:30 - 4:30PM\nAvery Hart: Therapy Session (90837) - Telehealth\nWednesday 12/30\n3:30 - 4:30PM\nAvery Hart: Therapy Session (90837) - Telehealth'};
@@ -144,7 +178,11 @@ Monday 10/26/2026
 
   it('delegates real booking to the shared appointment controller with canonical identities and explicit instants', async () => {
     const { book: ignored, ...otherDeps } = deps;
-    createAppointmentHandler.mockImplementation(async (req, res) => res.status(201).json({ appointment: { id: 201, source: req.body.source } }));
+    createAppointmentHandler.mockImplementation(async (req, res) => {
+      expect(isTransitionSchedulingSelection({actorUserId:actor.id,agencyId:2,providerId:19,tenantServiceId:3,serviceCode:'90834'})).toBe(true);
+      expect(req.user).toBe(actor);expect(req.body.transitionImport).toBeUndefined();
+      return res.status(201).json({ appointment: { id: 201, source: req.body.source } });
+    });
     const canonical = createAuricwellAgendaImporter(otherDeps), input = base();
     const preview = await canonical.preview({ actor, input });
     const result = await canonical.commit({ actor, input: { ...input, rows: preview.rows, confirm: true, previewToken: preview.previewToken } });

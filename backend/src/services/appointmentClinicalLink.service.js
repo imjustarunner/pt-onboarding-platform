@@ -1,6 +1,7 @@
 import { assertClientNotTerminated } from './clientSchedulingGuard.service.js';
 import AgencyServiceLocation from '../models/AgencyServiceLocation.model.js';
 import pool from '../config/database.js';
+import { isTransitionSchoolPlacement } from './transitionSchedulingContext.service.js';
 import { assertClinicalWorkActive } from './clinicalWorkArchiveRead.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import Appointment from '../models/Appointment.model.js';
@@ -56,7 +57,7 @@ export async function assertAppointmentClients(agencyId, participants, { allowTe
         `SELECT 1 FROM client_organization_assignments WHERE client_id = ? AND organization_id = ? AND is_active = TRUE LIMIT 1`,
         [clientId, schoolId]
       );
-      if (!assignments.length) throw Object.assign(new Error('Client is not assigned to this school'), { status: 403 });
+      if (!assignments.length && !isTransitionSchoolPlacement({agencyId,providerId:providerUserId,clientId,schoolId,serviceLocationId})) throw Object.assign(new Error('Client is not assigned to this school'), { status: 403 });
     }
   }
   return clients;

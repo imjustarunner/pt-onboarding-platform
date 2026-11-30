@@ -61,6 +61,16 @@ beforeEach(() => {
 });
 
 describe('agenda calendar recovery through the real shared appointment handler', () => {
+  it('skips an exact existing visit even when more than one saved appointment matches, without creating another',async()=>{
+    state.failLink=false;
+    const data=input(),preview=await importer.preview({actor,input:data});
+    expect(await importer.commit({actor,input:{...data,rows:preview.rows,previewToken:preview.previewToken,confirm:true}})).toMatchObject({complete:true,createdCount:1});
+    state.appointments.push({...state.appointments[0],id:102,provider_schedule_event_id:502});
+    state.participants.push({...state.participants[0],id:2,appointment_id:102});
+    const retry=await importer.preview({actor,input:data});expect(retry.summary).toMatchObject({blockedRows:0,newAppointments:0,existingAppointments:1});
+    expect(await importer.commit({actor,input:{...data,rows:retry.rows,previewToken:retry.previewToken,confirm:true}})).toMatchObject({complete:true,createdCount:0,existingCount:1});
+    expect(state.appointments).toHaveLength(2);expect(ProviderScheduleEvent.create).toHaveBeenCalledTimes(1);
+  });
   it('recovers an event inserted before linkage failed without creating another appointment or event', async () => {
     const data = input(), preview = await importer.preview({ actor, input: data });
     const commit = { ...data, rows: preview.rows, confirm: true, previewToken: preview.previewToken };

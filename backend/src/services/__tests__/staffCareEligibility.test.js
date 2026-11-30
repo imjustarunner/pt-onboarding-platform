@@ -1,10 +1,17 @@
 import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: {} }));
 import { staffCareEligibility, requireStaffCareEligibility } from '../staffCareEligibility.service.js';
+import {classifyPayAndHcbsCategories} from '../../utils/credentialNormalization.js';
 
 const person = { role: 'staff', credential: 'BA', status: 'ACTIVE_EMPLOYEE', is_active: 1,
   membership_active: 1, sees_clients: 1, has_provider_access: 0 };
 describe('agency care assignment is independent of academic credentials', () => {
+  it.each(['intern','intern_plus'])('uses HCBS Category 2 for %s even with a generic agency role and BA credential, retaining Pay Category 1',role=>{
+    const provider={...person,role,agency_role:'provider'};
+    expect(classifyPayAndHcbsCategories(provider)).toMatchObject({payCategory:1,hcbsCategory:2});
+    expect(staffCareEligibility(provider,2)).toMatchObject({hcbsCategory:2,credentialTier:'intern_plus',canProvideCare:true});
+    expect(staffCareEligibility({...provider,agency_role:'support'},2)).toMatchObject({hcbsCategory:2,canProvideCare:false});
+  });
   it('recognizes an active agency tutor without granting counseling access',async()=>{
     const tutor={...person,role:'super_admin',agency_role:'tutor'};
     expect(staffCareEligibility(tutor,6)).toMatchObject({canProvideTutoring:true,canProvideCare:false});

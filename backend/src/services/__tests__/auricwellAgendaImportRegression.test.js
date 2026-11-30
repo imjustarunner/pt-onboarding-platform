@@ -123,7 +123,7 @@ describe('client and service-location identity', () => {
     expect(suggestAgendaLocation(row, [{ id: 1, place_of_service: '02', name: 'Telehealth' }], [])).toBeNull();
     expect(suggestAgendaLocation({ locationInput: 'Telehealth - Away from home' }, [{ id: 1, place_of_service: '02' }], []).id).toBe(1);
   });
-  it('allows a reviewed location correction while enforcing the client’s assigned school', async () => {
+  it('allows a reviewed school correction and delegates missing affiliations to the confirmed import setup', async () => {
     const ctx = context();
     deps.loadContext.mockResolvedValue({ ...ctx, services: [{ id: 8, serviceCode: '90837', modality: 'EITHER' }],
       locations: [...ctx.locations, { id: 10, name: 'QA School', place_of_service: '03', school_organization_id: 70 }],
@@ -139,6 +139,7 @@ describe('client and service-location identity', () => {
     expect(notReviewed.previewToken).toBeNull();
     deps.loadContext.mockResolvedValue({ ...await deps.loadContext(), schoolAssignments: [] });
     const unassigned = await service.preview({ actor, input: { ...input, rows: [row] } });
-    expect(unassigned.rows[0].errors.join(' ')).toContain('school assigned to this client');
+    expect(unassigned.rows[0].errors).toEqual([]);
+    expect(deps.checkSchool).toHaveBeenLastCalledWith(expect.objectContaining({clientId:41,schoolId:70,allowImportSetup:true}));
   });
 });
