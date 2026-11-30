@@ -37,3 +37,4 @@ export function createSchedulingWorkerGate({ env = process.env, fetchImpl = glob
 
 export const canRunSchedulingMaintenance = createSchedulingWorkerGate();
 export const canRunMeetingPhoneMaintenance = createSchedulingWorkerGate({requireRevisionMatch:true});
+export const canRunClientTerminationMaintenance = createSchedulingWorkerGate({requireRevisionMatch:true});

@@ -673,3 +673,24 @@ jobs:
           gcloud run revisions list --service="$SERVICE_NAME" --region "$REGION" --format=json \
             | jq '[.[] | {metadata:{name:.metadata.name,annotations:.metadata.annotations},status:{conditions:.status.conditions}}]' > /tmp/scheduling-revisions.json
           node scripts/check-scheduling-revisions.mjs /tmp/scheduling-service.json /tmp/scheduling-revisions.json
+
+  scoped-worker-drain:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Authenticate to existing Cloud identity for worker drain verification
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: '${{ secrets.GCP_SA_KEY }}'
+          project_id: '${{ secrets.GCP_PROJECT_ID }}'
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Verify backend100percent and old termination workers retired
+        run: node scripts/check-scoped-termination-release.mjs backend "$GITHUB_SHA"

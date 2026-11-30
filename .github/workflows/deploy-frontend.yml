@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       id-token: write
 
     steps:
@@ -131,6 +132,8 @@ jobs:
           docker push $IMAGE_NAME:latest
 
       - name: Deploy to Cloud Run
+        env:
+          SCOPED_RELEASE_ACTIONS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           CANDIDATE_SUFFIX="g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
@@ -153,7 +156,7 @@ jobs:
             --max-instances=10 \
             --min-instances=0
 
-          node scripts/check-paired-release.mjs backend-live "$GITHUB_SHA"
+          node scripts/check-scoped-termination-release.mjs frontend "$GITHUB_SHA"
           # Verify again after the build; a concurrent release must never be overwritten.
           node scripts/check-production-release.mjs "$GITHUB_SHA"
           gcloud run services update-traffic $SERVICE_NAME \

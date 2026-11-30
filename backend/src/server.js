@@ -1,3 +1,4 @@
+import {createClientTerminationWorkerTick} from './services/clientTerminationWorkerTick.js';
 import { clinicalImportedPlanFrequencyReadiness, clinicalTreatmentObjectiveDateReadiness } from './services/clinicalImportedPlanFrequencySchema.service.js';
 import addressAutocompleteRoutes from './routes/addressAutocomplete.routes.js';
 import { publicErrorMessage } from './utils/publicErrorMessage.js';
@@ -3035,10 +3036,10 @@ if (shouldStartServerBackgroundJobs()) {
   // Drain old calendar-copy removals in bounded batches, independently of the
   // daily materialization sweep. A failed copy never holds up app scheduling.
   setInterval(recurringCalendarTick,5*60*1000).unref();
-  const clientTerminationTick = async () => {
-    try { await (await import('./services/clientScheduleTermination.service.js')).processPendingClientScheduleTerminations(); }
-    catch (error) { console.warn('[client termination schedule] Worker failed', error.code || 'CLEANUP_FAILED'); }
-  };
+  const clientTerminationTick = createClientTerminationWorkerTick({
+    canRun: async () => (await import('./services/schedulingWorkerGate.js')).canRunClientTerminationMaintenance(),
+    processPending: async () => (await import('./services/clientScheduleTermination.service.js')).processPendingClientScheduleTerminations()
+  });
   void clientTerminationTick();
   setInterval(clientTerminationTick, 60 * 1000).unref();
   let providerOffboardingRunning = false;

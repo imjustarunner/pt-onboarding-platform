@@ -54,6 +54,9 @@ on:
         required: false
         default: false
 jobs:
+  agenda-learning-transfer:
+    if: ${{ !inputs.archive_only }}
+    uses: ./.github/workflows/agenda-learning-transfer-release.yml
   fax-appointment:
     if: ${{ !inputs.archive_only }}
     uses: ./.github/workflows/fax-appointment-workspace-release.yml
