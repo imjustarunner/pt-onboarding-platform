@@ -65,6 +65,10 @@ jobs:
         run: node --test backend/src/services/__tests__/clinical042ReleaseGuards.mysql.test.js
       - name: EARLY revision, objective and migrated claim backend on actual MySQL8
         working-directory: backend
+        env:
+          # Use the existing CI TCP fixture for its password-authenticated user.
+          # The socket forwarder remains for the separate root-only fixtures.
+          EARLY_RETEST_MYSQL_SOCKET: ''
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/early-backend.json
       - name: Encrypted Unicode observations on actual MySQL8
         working-directory: backend
