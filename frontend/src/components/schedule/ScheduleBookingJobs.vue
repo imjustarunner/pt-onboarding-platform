@@ -45,7 +45,7 @@ async function check() {
   if (busy || !props.actorUserId || !active.value.length) return;
   const current = generation; busy = true;
   try {
-    const results = await Promise.all(active.value.map(job => api.get(`/office-schedule/booking-jobs/${encodeURIComponent(job.id)}`, { skipGlobalLoading: true, timeout: 15000 })));
+    const results = await Promise.all(active.value.map(job => api.get(`${job.kind==='appointment_booking'?'/appointments':'/office-schedule'}/booking-jobs/${encodeURIComponent(job.id)}`, { skipGlobalLoading: true, timeout: 15000 })));
     if (current !== generation) return;
     for (const response of results) track(response.data.job);
     error.value = '';
@@ -58,9 +58,9 @@ watch(() => props.actorUserId, async id => {
   if (!id) return;
   try { for (const key of JSON.parse(localStorage.getItem(`schedule.booking-jobs.dismissed:${id}`) || '[]')) dismissed.add(key); } catch { /* optional persistence */ }
   try {
-    const { data } = await api.get('/office-schedule/booking-jobs', { skipGlobalLoading: true, timeout: 15000 });
-    if (current !== generation) return;
-    for (const job of data.jobs || []) track(job, { notify: false, recovered: true });
+    const responses=await Promise.allSettled(['/office-schedule/booking-jobs','/appointments/booking-jobs'].map(path=>api.get(path,{skipGlobalLoading:true,timeout:15000})));
+    if(current!==generation)return;
+    for(const result of responses)if(result.status==='fulfilled')for(const job of result.value.data.jobs||[])track(job,{notify:false,recovered:true});
   } catch { /* A newly accepted booking is still tracked immediately. */ }
   if (current === generation) timer = setInterval(check, 1500);
 }, { immediate: true });
@@ -72,12 +72,14 @@ defineExpose({ track });
   <article v-for="job in currentJobs" :key="job.id" :class="['booking-job',`booking-job--${job.status}`]">
    <div role="status" aria-live="polite">
     <strong>{{ job.status === 'completed' ? `${job.completed || job.total} sessions scheduled` : job.status === 'failed' ? 'Session booking needs attention' : `Scheduling ${job.total} session${job.total === 1 ? '' : 's'}` }}</strong>
-    <p v-if="job.status === 'failed'">{{ job.error || 'Scheduling paused. Refresh the schedule and retry the same booking to continue safely.' }}</p>
+    <p v-if="job.status === 'failed'">{{ job.error || (job.kind==='appointment_booking'?'Scheduling paused. Review saved sessions before submitting the remaining dates.':'Scheduling paused. Refresh the schedule and retry the same booking to continue safely.') }}</p>
     <p v-else-if="job.status !== 'completed'">{{ officeBookingProgressText(job) }} You can keep using your schedule.</p>
    </div>
    <details v-if="job.result?.skippedDates?.length"><summary>{{ job.result.skippedDates.length }} dates skipped</summary>
     <ul><li v-for="item in job.result.skippedDates" :key="item.date">{{ item.date }} · {{ item.reasons.join(', ') }}</li></ul>
    </details>
+   <p v-if="job.result?.incompleteAppointmentIds?.length" class="booking-job-error">Partially saved appointments need review: {{job.result.incompleteAppointmentIds.map(id=>`#${id}`).join(', ')}}. Do not rebook those visits.</p>
+   <p v-if="job.result?.officeRequestError" class="booking-job-error">{{job.result.officeRequestError}}</p>
    <progress v-if="['queued','processing'].includes(job.status)" :value="job.completed" :max="job.total || 1" :aria-label="officeBookingProgressText(job)" />
    <button v-if="canWriteNote(job)" class="booking-job-note" type="button" @click="emit('write-note', job.result.appointment)"><img :src="AURICWELL_MARK_URL" alt="" /> Write note</button>
    <button v-if="!['queued','processing'].includes(job.status)" type="button" @click="dismiss(job.id)" aria-label="Dismiss booking result">×</button>

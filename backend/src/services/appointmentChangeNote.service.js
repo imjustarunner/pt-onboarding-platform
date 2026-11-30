@@ -28,7 +28,7 @@ export async function blockAppointmentChangeClaims(appointment, eventType) {
 
 // Caller holds the appointment workflow lock. Clinical transaction makes signature,
 // nonbillable flag and content inseparable; retry looks up the original signed note.
-export async function attachAppointmentChangeNotes({ appointment, narrative, eventType, actorUserId, signedAt, kind = 'change', declarationId = null }) {
+export async function attachAppointmentChangeNotes({ appointment, narrative, eventType, actorUserId, signedAt, kind = 'change', declarationId = null, seriesCancellationOperationId = null }) {
   const noteType = kind === 'waiver' ? 'APPOINTMENT_WAIVER' : 'APPOINTMENT_CHANGE';
   const conn = await clinicalPool.getConnection();
   try {
@@ -48,7 +48,7 @@ export async function attachAppointmentChangeNotes({ appointment, narrative, eve
       let id = existing[0]?.id;
       if (!id) {
         const payload = maybeEncryptNotePayload(narrative);
-        const metadata = { payloadEncrypted: payload !== narrative, source: 'appointment_change', appointmentId: appointment.id, eventType,
+        const metadata = { payloadEncrypted: payload !== narrative, source: 'appointment_change', ...(seriesCancellationOperationId ? {seriesCancellationOperationId} : {}), appointmentId: appointment.id, eventType,
           noteType, nonBillable: true, requiresSupervisorCosign: false,
           signedByUserId: actorUserId, signedAt, ...(declarationId?{noShowReviewId:declarationId}:{}) };
         const title = kind === 'waiver' ? 'Appointment waiver addendum'

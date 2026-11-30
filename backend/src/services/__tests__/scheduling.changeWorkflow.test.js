@@ -1,6 +1,8 @@
+vi.mock('../appointmentSeriesSummaryNote.service.js',()=>({seriesSummaryDocumentation:vi.fn(async()=>null)}));
+import {seriesSummaryDocumentation} from '../appointmentSeriesSummaryNote.service.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../familyLedger/copayAttendance.js',()=>({suppressAppointmentAttendanceCopays:vi.fn(),completeAppointmentAttendanceDocumentation:vi.fn()}));
-import {suppressAppointmentAttendanceCopays} from '../familyLedger/copayAttendance.js';
+import {suppressAppointmentAttendanceCopays,completeAppointmentAttendanceDocumentation} from '../familyLedger/copayAttendance.js';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getConnection: vi.fn() } }));
 vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: vi.fn() } }));
 vi.mock('../../models/ClinicalRecordRef.model.js', () => ({ default: { upsert: vi.fn() } }));
@@ -12,14 +14,14 @@ import {requireAppointmentRequestProvider,recordGuardianAppointmentApproval} fro
 import pool from '../../config/database.js';
 import Appointment from '../../models/Appointment.model.js';
 import { queueAppointmentWaiver } from '../appointmentWaiver.service.js';
-import { attachAppointmentChangeNotes } from '../appointmentChangeNote.service.js';
+import { attachAppointmentChangeNotes,blockAppointmentChangeClaims } from '../appointmentChangeNote.service.js';
 import { runSignedAppointmentChange, saveAppointmentChangeDraft } from '../appointmentChangeWorkflow.service.js';
 let row, conn, previewChange, applyChange;
 const facts = { eventType: 'canceled', signatureConfirmed: true };
 const actor = { actorUserId: 8, actorRole: 'provider' };
 const run = () => runSignedAppointmentChange(1, facts, actor, { previewChange, applyChange });
 beforeEach(() => {
-  vi.clearAllMocks(); row = null;
+  vi.clearAllMocks();seriesSummaryDocumentation.mockResolvedValue(null); row = null;
   Appointment.findById.mockResolvedValue({ id: 1, agencyId: 2, status: 'confirmed' });
   previewChange = vi.fn().mockResolvedValue({ eventType: 'canceled' });
   applyChange = vi.fn().mockResolvedValue({ ok: true, narrative: 'Canceled.' });
@@ -117,4 +119,16 @@ it('reserves the support request once alongside signing, including note-storage 
   await runSignedAppointmentChange(1, facts, actor, options);
   expect(prepareChange).toHaveBeenCalledOnce(); expect(conn.commit).toHaveBeenCalledOnce();
   expect(applyChange).toHaveBeenCalledOnce();
+});
+
+it('attaches the reviewed series summary only to the first canceled visit',async()=>{
+ seriesSummaryDocumentation.mockResolvedValue({narrative:'All 3 future recurring visits canceled.',operationId:'operation-1'});
+ await runSignedAppointmentChange(1,{...facts,staffSeriesOperationId:'operation-1'},{...actor,seriesSummaryOperationId:'operation-1'},{previewChange,applyChange});
+ expect(attachAppointmentChangeNotes).toHaveBeenCalledOnce();expect(attachAppointmentChangeNotes).toHaveBeenCalledWith(expect.objectContaining({narrative:'Canceled.\n\nAll 3 future recurring visits canceled.',seriesCancellationOperationId:'operation-1'}));
+});
+it('keeps each later visit’s billing and attendance cleanup without creating another chart note',async()=>{
+ const reference={appointmentId:99,noteId:100,operationId:'operation-1'},attendanceNotes=[{id:100,clinicalSessionId:4,clientId:5}];
+ seriesSummaryDocumentation.mockResolvedValue({reference,attendanceNotes});
+ const result=await runSignedAppointmentChange(1,{...facts,staffSeriesOperationId:'operation-1'},{...actor,seriesSummaryOperationId:'operation-1'},{previewChange,applyChange});
+ expect(attachAppointmentChangeNotes).not.toHaveBeenCalled();expect(blockAppointmentChangeClaims).toHaveBeenCalledOnce();expect(suppressAppointmentAttendanceCopays).toHaveBeenCalledWith(expect.objectContaining({id:1}),8);expect(completeAppointmentAttendanceDocumentation).toHaveBeenCalledWith(expect.objectContaining({id:1}),attendanceNotes);expect(result).toMatchObject({seriesSummaryNote:reference,sessionNotes:[],sessionNote:null});
 });

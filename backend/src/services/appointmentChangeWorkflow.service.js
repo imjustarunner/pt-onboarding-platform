@@ -1,3 +1,4 @@
+import {seriesSummaryDocumentation} from './appointmentSeriesSummaryNote.service.js';
 import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
 import { queueAppointmentWaiver } from './appointmentWaiver.service.js';
@@ -117,16 +118,18 @@ export async function runSignedAppointmentChange(appointmentId, facts, actor, { 
       await conn.execute('UPDATE appointment_change_workflows SET result_json = ?, narrative = ? WHERE appointment_id = ?',
         [JSON.stringify(result), result.narrative, appointmentId]);
     }
-    const notes = await attachAppointmentChangeNotes({ appointment: linked, narrative: result.narrative,
+    const summary=await seriesSummaryDocumentation(linked,workflow.facts,actor,conn);
+    const notes = summary?.reference ? [] : await attachAppointmentChangeNotes({ appointment: linked, narrative: summary?.narrative ? `${result.narrative}\n\n${summary.narrative}` : result.narrative,
+      seriesCancellationOperationId:summary?.operationId || null,
       eventType: workflow.facts.eventType, actorUserId: workflow.signed_by_user_id, signedAt: workflow.signed_at, declarationId: result.noShowReview?.id || null });
     const {completeAppointmentAttendanceDocumentation}=await import('./familyLedger/copayAttendance.js');
-    if(workflow.facts.noShowReviewActive!==true)await completeAppointmentAttendanceDocumentation(linked,notes);
+    if(workflow.facts.noShowReviewActive!==true)await completeAppointmentAttendanceDocumentation(linked,summary?.attendanceNotes || notes);
     if (linked.officeEventId) {
       for (const note of notes) await ClinicalRecordRef.upsert({ agencyId: linked.agencyId, clientId: note.clientId,
         officeEventId: linked.officeEventId, clinicalSessionId: note.clinicalSessionId, recordType: 'note', clinicalRecordId: note.id });
     }
-    result = { ...result, ok: true, noteId: notes[0]?.id || null, sessionNotes: notes,
-      sessionNote: { appointmentId, narrative: result.narrative, signedAt: workflow.signed_at,
+    result = { ...result, ...(summary?.reference ? {seriesSummaryNote:summary.reference} : {}), ok: true, noteId: notes[0]?.id || null, sessionNotes: notes,
+      sessionNote: summary?.reference ? null : { appointmentId, narrative: result.narrative, signedAt: workflow.signed_at,
         signedByUserId: workflow.signed_by_user_id, isBillable: false } };
     if(workflow.facts.noShowReviewActive!==true)await queueAppointmentWaiver({ appointmentId, agencyId: linked.agencyId, facts: workflow.facts, actorUserId: workflow.signed_by_user_id }, conn);
     if (notifyChange) result.notificationDelivery = await notifyChange(appointmentId, workflow.facts, workflow.signed_by_user_id);

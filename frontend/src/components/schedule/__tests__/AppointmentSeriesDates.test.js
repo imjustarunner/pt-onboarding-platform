@@ -5,7 +5,7 @@ import Header from '../AppointmentHeaderFields.vue';
 import api from '../../../services/api';
 vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn()}}));
 const current={available:true,frequency:'BIWEEKLY',untilDate:'2027-11-29',lastBookedDate:'2027-11-29',futureCount:26};
-const review={...current,untilDate:'2027-01-01',removedCount:22,addedCount:0,datesToRemove:['2027-01-04'],datesToAdd:[],cancellationNotes:[{id:3,when:'January 4',narrative:'Reviewed provider schedule cancellation.'}],reviewToken:'signed-review'};
+const review={...current,untilDate:'2027-01-01',removedCount:22,addedCount:0,datesToRemove:['2027-01-04'],datesToAdd:[],cancellationNotes:[{id:3,when:'January 4',narrative:'Reviewed provider schedule cancellation.'}],cancellationSummaryNote:'All 22 future recurring sessions canceled in one summary note.',reviewToken:'signed-review'};
 const button=(w,text)=>w.findAll('button').find(b=>b.text().includes(text));
 let wrappers=[];
 const render=()=>{const w=mount(Panel,{props:{appointmentId:3}});wrappers.push(w);return w;};
@@ -15,7 +15,7 @@ it('shows the saved frequency and end date, and requires reviewed dates and sign
  const w=render();await flushPromises();expect(w.text()).toMatch(/Every 2 weeks/i);expect(w.text()).toContain('2027-11-29');
  await w.find('input[type=date]').setValue('2027-01-01');await button(w,'Review end-date').trigger('click');await flushPromises();
  expect(api.post).toHaveBeenCalledWith('/appointments/3/recurrence-dates/preview',{untilDate:'2027-01-01'},{timeout:180000});
- expect(w.text()).toContain('22 future visits');expect(w.text()).toContain('Reviewed provider schedule cancellation');
+ expect(w.text()).toContain('22 future visits');expect(w.text()).toContain('All 22 future recurring sessions canceled in one summary note.');expect(w.text()).not.toContain('Reviewed provider schedule cancellation');
  expect(button(w,'Save recurring').attributes('disabled')).toBeDefined();expect(api.post).toHaveBeenCalledTimes(1);
  await w.find('input[type=checkbox]').setValue(true);api.post.mockResolvedValueOnce({data:{complete:true}});
  await button(w,'Save recurring').trigger('click');await flushPromises();

@@ -143,6 +143,11 @@ export const createAppointmentHandler = async (req, res, next) => {
     }
 
     await assertBillingMutationAccess(req, agencyId);
+    if(req.body?.backgroundBooking===true){
+      const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
+      const prior=await appointmentBookingJobs.existing(req.user,req.body);
+      if(prior)return res.status(202).json(prior);
+    }
     const createPse = req.body?.createProviderScheduleEvent !== false;
     const providerUserId = Number(req.body?.providerUserId || req.user?.id || 0) || null;
     if (req.body?.buildingOnly === true) {
@@ -197,7 +202,14 @@ export const createAppointmentHandler = async (req, res, next) => {
       providerId: providerUserId, occurrences, timeZone: req.body?.timeZone || 'America/Denver'
     });
     if (acknowledgedGroupSupervision === null) return;
-    const recurrenceSeriesId = requestedOccurrences.length > 1 ? randomUUID() : null;
+    if(req.body?.backgroundBooking===true){
+      // Runtime delegation of this authenticated request; no application login or
+      // signature is fabricated for the worker. It rechecks access before saving.
+      const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
+      return res.status(202).json(await appointmentBookingJobs.queue(req.user,req.body,occurrences.length));
+    }
+
+    const recurrenceSeriesId = req.appointmentCalendarSeries?.seriesId || (requestedOccurrences.length > 1 ? randomUUID() : null);
     const createdAppointments = [];
     const calendarWarnings = [];
     const provider = providerUserId ? await User.findById(providerUserId) : null;
@@ -256,9 +268,9 @@ export const createAppointmentHandler = async (req, res, next) => {
               clientId: appointment.participants?.find((p) => p.role === 'client')?.clientId || null,
               eventTimezone: req.body?.timeZone || 'America/Denver',
               recurrenceSeriesId,
-              recurrenceFrequency: recurrenceSeriesId ? req.body.recurrence : null,
+              recurrenceFrequency: recurrenceSeriesId ? (req.appointmentCalendarSeries?.frequency || req.body.recurrence) : null,
               recurrencePolicy: recurrenceSeriesId ? 'future_only' : null,
-              recurrenceIndex,
+              recurrenceIndex: req.appointmentCalendarSeries?.index ?? recurrenceIndex,
               kind: 'PERSONAL_EVENT',
               // Trusted server callers can persist retry identity before the event is linked.
               // A similarly named field in req.body is never consulted.
@@ -282,7 +294,7 @@ export const createAppointmentHandler = async (req, res, next) => {
                   const mirrored = await GoogleCalendarService.upsertProviderPrimaryCalendarEvent({
                     subjectEmail: provider?.email, summary: 'Client session', privateClientEvent: true,
                     stableInsertId: appointmentCalendarCopyId(saved.id),
-                    startAt: occurrence.startAt, endAt: occurrence.endAt,
+                    startAt: appointment.startAt, endAt: appointment.endAt,
                     timeZone: req.body?.timeZone || 'America/Denver',
                     sendUpdates: 'none', disableReminders: appointment.notificationMode === 'off'
                   });
@@ -311,7 +323,9 @@ export const createAppointmentHandler = async (req, res, next) => {
             calendarWarnings.push(`Session ${appointment.id} was saved. Retry its Google Meet link from the appointment.`);
           }
         }
-        createdAppointments.push(await getAppointmentBundle(appointment.id));
+        const savedBundle=await getAppointmentBundle(appointment.id);
+        createdAppointments.push(savedBundle);
+        if(typeof req.onAppointmentBooked==='function')await req.onAppointmentBooked({...savedBundle,recurrenceSeriesId,recurrenceFrequency:recurrenceSeriesId?req.body.recurrence:'ONCE'});
       }
     } catch (error) {
       return res.status(error.status || 500).json({ error: { message: error.message,

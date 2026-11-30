@@ -1,3 +1,4 @@
+import {seriesCancellationSummary} from './appointmentSeriesSummaryNote.service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
@@ -121,6 +122,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
   async function preview(user,id,input) {
     const p=await plan(user,id,input);
     return {...p.root,seriesChange:{count:p.items.length,officeReservationDisposition:p.facts.officeReservationDisposition,reviewToken:p.reviewToken,
+      summaryNote:seriesCancellationSummary(p.items),
       totalFeeCents:p.items.reduce((n,row)=>n+row.feeCents,0),appointments:p.items.map(({id,when,narrative,classification,feeCents})=>({id,when,narrative,classification,feeCents}))}};
   }
   async function status(user,id,operationId) {
@@ -152,7 +154,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
       const ids=new Set(p.items.map(a=>a.id));
       if(pending.some(row=>[...(parse(row.review_json)?.items||[]),...(parse(row.review_json)?.fees||[])].some(item=>ids.has(Number(item.id||item.appointmentId)))))throw fail('These visits already have a cancellation in progress.');
       const row={id:input.cancellationRequestId,agency_id:anchor.agencyId};
-      const review={staffAppointmentChange:true,items:p.items.map(({narrative,when,...item})=>item),officeReservationDisposition:p.facts.officeReservationDisposition};
+      const review={staffAppointmentChange:true,documentationMode:'series_summary',summaryNarrative:seriesCancellationSummary(p.items),items:p.items.map(({narrative,when,...item})=>item),officeReservationDisposition:p.facts.officeReservationDisposition};
       const conn=await d.db.getConnection();
       try {
         await conn.beginTransaction();
@@ -209,7 +211,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
               if(stamp(a,await clients(a.id),current)!==item.hash)throw fail('A visit or consequence changed after signing. Review the remaining visits before canceling them.');
               await d.officeCheck(a,facts.officeReservationDisposition);
             }
-            if(workflow?.status!=='completed')await d.complete(item.id,{...facts,staffSeriesOperationId:row.id,signatureConfirmed:true},{actorUserId:user.id,actorRole:user.role,cancellationAt:row.confirmed_at});
+            if(workflow?.status!=='completed')await d.complete(item.id,{...facts,staffSeriesOperationId:row.id,signatureConfirmed:true},{actorUserId:user.id,actorRole:user.role,cancellationAt:row.confirmed_at,...(review.documentationMode==='series_summary'?{seriesSummaryOperationId:row.id}:{})});
             const [updated]=await d.db.execute('UPDATE guardian_service_cancellations SET completed_count=?,lease_until=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 15 MINUTE) WHERE id=? AND lease_token=?',[index+1,row.id,token]);
             if(!updated.affectedRows)throw new Error('Cancellation worker lease changed.');
           }

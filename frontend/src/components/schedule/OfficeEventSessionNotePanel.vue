@@ -321,7 +321,13 @@ async function saveNarrative() {
   try { await savePendingDraft(); } catch { /* persistDraft keeps the recoverable error beside the text */ }
   finally { savingDraft.value = false; }
 }
-defineExpose({ savePendingDraft, openSessionRecorder });
+// A future appointment has no editable draft. Closing its read-only note tab
+// must not attempt a prohibited note save.
+async function flushDraftForClose() {
+  if (documentationBlocked.value) return;
+  return savePendingDraft();
+}
+defineExpose({ savePendingDraft, flushDraftForClose, openSessionRecorder });
 
 async function openInNoteAid() {
   if (openingWorkspace.value) return;

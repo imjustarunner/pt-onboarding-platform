@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
 import { recurrenceLabel } from '../../utils/scheduleRecurrence';
-const props=defineProps({appointmentId:{type:Number,required:true}});
+const props=defineProps({appointmentId:{type:Number,required:true},embedded:Boolean});
 const emit=defineEmits(['changed']);
 const current=ref(null),untilDate=ref(''),review=ref(null),error=ref(''),busy=ref(false),confirmed=ref(false),acknowledgeSameDay=ref(false),message=ref('');
 let generation=0,pollTimer=null;
@@ -54,7 +54,7 @@ watch(()=>props.appointmentId,()=>{generation++;clearTimeout(pollTimer);busy.val
 onBeforeUnmount(()=>{generation++;clearTimeout(pollTimer);});
 </script>
 <template>
-  <section v-if="current?.available||error" class="series-dates" aria-label="Recurring appointment dates">
+  <section v-if="current?.available||error" class="series-dates" :class="{'series-dates--embedded':embedded}" aria-label="Recurring appointment dates">
     <h3>Recurring schedule</h3>
     <template v-if="current?.available">
       <p><strong>{{frequency}}</strong> · Ends {{current.untilDate}} · Last booked session {{current.lastBookedDate}} · {{current.futureCount}} upcoming visits</p>
@@ -67,9 +67,9 @@ onBeforeUnmount(()=>{generation++;clearTimeout(pollTimer);});
         <p v-if="review.removedCount">The provider’s standing office reservation is kept so that another client can use its freed session time.</p>
         <details v-if="review.datesToRemove.length"><summary>Dates being removed</summary><p>{{review.datesToRemove.join(', ')}}</p></details>
         <details v-if="review.datesToAdd.length"><summary>Dates being added</summary><p>{{review.datesToAdd.join(', ')}}</p></details>
-        <details v-for="note in review.cancellationNotes" :key="note.id"><summary>{{note.when}} · Review cancellation note</summary><p>{{note.narrative}}</p></details>
+        <details v-if="review.cancellationSummaryNote"><summary>One series cancellation note · saved on the first canceled visit</summary><p>{{review.cancellationSummaryNote}}</p></details>
         <label v-if="review.sameDayWarning" class="series-confirm"><input v-model="acknowledgeSameDay" type="checkbox" :disabled="busy" />I reviewed the other services already scheduled on these dates.</label>
-        <label class="series-confirm"><input v-model="confirmed" type="checkbox" :disabled="busy" />I reviewed these dates and cancellation notes. Confirm my changes and signature. Normal scheduling notices will be sent for affected future visits.</label>
+        <label class="series-confirm"><input v-model="confirmed" type="checkbox" :disabled="busy" />I reviewed these dates and the series cancellation note. Confirm my changes and signature. Normal scheduling notices will be sent for affected future visits.</label>
         <button type="button" :disabled="busy||!confirmed||(review.sameDayWarning&&!acknowledgeSameDay)" @click="save">Save recurring end date</button>
       </div>
     </template>
@@ -78,5 +78,5 @@ onBeforeUnmount(()=>{generation++;clearTimeout(pollTimer);});
   </section>
 </template>
 <style scoped>
-.series-dates{padding:16px;border:1px solid #c8d8e8;border-radius:12px;margin:12px 0;background:var(--bg-card,#fff)}h3{margin:0 0 8px}label{display:flex;gap:10px;align-items:center;margin:12px 0}input[type=date],button{font:inherit;padding:9px 12px;border:1px solid #b8cadd;border-radius:7px;background:var(--bg-card,#fff);color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}details{margin:10px 0}details p{white-space:pre-wrap;overflow-wrap:anywhere}.series-confirm{align-items:flex-start;line-height:1.5}.series-review{border-top:1px solid #dbe3ec;margin-top:12px;padding-top:8px}p[role=alert]{color:#a32626}
+.series-dates--embedded{padding:0!important;border:0!important;margin:10px 0 0!important;background:transparent!important}.series-dates h3{font-size:14px}.series-dates{padding:16px;border:1px solid #c8d8e8;border-radius:12px;margin:12px 0;background:var(--bg-card,#fff)}h3{margin:0 0 8px}label{display:flex;gap:10px;align-items:center;margin:12px 0}input[type=date],button{font:inherit;padding:9px 12px;border:1px solid #b8cadd;border-radius:7px;background:var(--bg-card,#fff);color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}details{margin:10px 0}details p{white-space:pre-wrap;overflow-wrap:anywhere}.series-confirm{align-items:flex-start;line-height:1.5}.series-review{border-top:1px solid #dbe3ec;margin-top:12px;padding-top:8px}p[role=alert]{color:#a32626}
 </style>

@@ -23,7 +23,7 @@ describe('scheduled quick notes and Note Workspace handoff', () => {
     const start=Date.now()+3600000;const w=await open({scheduledStartMs:start});
     expect(w.text()).toContain('This session has not started');expect(w.find('textarea').exists()).toBe(false);expect(w.find('.oesn-save-draft').exists()).toBe(false);
     w.vm.openSessionRecorder();await w.setProps({inputText:'Premature session narrative'});await vi.advanceTimersByTimeAsync(1000);
-    await expect(w.vm.savePendingDraft()).rejects.toThrow('has not started');expect(mocks.post).not.toHaveBeenCalled();expect(mocks.patch).not.toHaveBeenCalled();
+    await expect(w.vm.savePendingDraft()).rejects.toThrow('has not started');await expect(w.vm.flushDraftForClose()).resolves.toBeUndefined();expect(mocks.post).not.toHaveBeenCalled();expect(mocks.patch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3600000);expect(w.find('textarea').exists()).toBe(true);
   });
   it('opens an intake from its exact appointment without creating an empty draft', async () => {

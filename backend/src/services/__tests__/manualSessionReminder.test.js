@@ -60,3 +60,14 @@ it('queues only the selected channel and rejects an unavailable text option',asy
  await service.queue(appointment,build,7,{channels:['sms']});expect(conn.execute.mock.calls.filter(([sql])=>sql.includes('INSERT INTO appointment_reminders'))).toHaveLength(1);
  build.mockResolvedValue({appointment,deliveries:[{kind:'standard_reminder',channel:'email'}]});await expect(service.queue(appointment,build,7,{channels:['sms']})).rejects.toMatchObject({status:409});
 });
+it('sends a selected virtual link during an ongoing session without the ordinary 24-hour reminder cooldown',async()=>{
+ const ongoing={...appointment,status:'in_progress',startAt:'2026-11-13 19:30:00',endAt:'2026-11-13 20:30:00'};
+ rows=[{rule_key:'manual_extra',status:'sent',created_at:'2026-11-13 19:00:00'}];
+ const execute=conn.execute.getMockImplementation();conn.execute.mockImplementation((sql,args)=>sql.includes("rule_key='virtual_link'")?[[]]:execute(sql,args));
+ build.mockResolvedValue({appointment:ongoing,clientId:9,deliveries:[{kind:'additional_reminder',channel:'sms',recipientGuardianUserId:5,recipientClientId:9},{kind:'additional_reminder',channel:'email',recipientGuardianUserId:5,recipientClientId:9},{kind:'additional_reminder',channel:'sms',recipientGuardianUserId:6,recipientClientId:9}]});
+ expect(await service.queue(ongoing,build,7,{channels:['sms'],virtualLink:{userId:5,clientId:9,channel:'sms'}})).toMatchObject({queued:1});
+ const inserts=conn.execute.mock.calls.filter(([sql])=>sql.includes('INSERT INTO appointment_reminders'));expect(inserts).toHaveLength(1);expect(inserts[0][1]).toMatchObject({2:'sms',4:'virtual_link',12:5,13:9});
+});
+it('does not let a virtual-link request address an unrelated guardian or use an unavailable channel',async()=>{
+ await expect(service.queue({...appointment,endAt:'2026-11-15 19:00:00'},build,7,{channels:['sms'],virtualLink:{userId:99,clientId:9,channel:'sms'}})).rejects.toHaveProperty('status',409);expect(conn.execute.mock.calls.some(([sql])=>sql.startsWith('INSERT'))).toBe(false);
+});

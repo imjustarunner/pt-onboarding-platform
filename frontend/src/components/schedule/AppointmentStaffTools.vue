@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import AppointmentSessionActions from './AppointmentSessionActions.vue';
 import AppointmentConversa from './AppointmentConversa.vue';
+import SessionPinIcon from './SessionPinIcon.vue';
 import api from '../../services/api';
 import {useRoute} from 'vue-router';
 import { CONVERSA_LOGO_URL } from '../../constants/conversa';
@@ -56,7 +57,7 @@ watch(() => props.appointmentId, load, { immediate: true });
       <p v-else-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Learning Hub' }}</button></p></Teleport>
       <div class="staff-tools-row">
       <div class="staff-alert" :class="{ 'staff-alert--active': !!data.alert.text }">
-        <div class="staff-alert__heading">
+        <div v-if="data.alert.text || editing" class="staff-alert__heading">
           <strong>Session pin</strong>
           <div v-if="data.canEdit && !editing && data.alert.text" class="staff-alert__actions">
             <button type="button" class="pin-icon-action" aria-label="Edit session pin" title="Edit session pin" @click="editing = true; draft = data.alert.text; showOnSchedule = !!data.alert.showOnSchedule">✎</button>
@@ -64,7 +65,7 @@ watch(() => props.appointmentId, load, { immediate: true });
           </div>
         </div>
         <button v-if="data.canEdit && !editing && !data.alert.text" type="button" class="session-pin-add" title="Add a session pin: a staff-only reminder for this appointment, optionally shown on the schedule. Never sent to clients." @click="editing = true; draft = ''; showOnSchedule = false">
-          <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m19 3 10 10-4 2-4 8-5-1-8 8 4-12-3-4 8-6z" stroke-linejoin="round"/><circle cx="25" cy="25" r="6" fill="#fff" stroke="#fff"/><path d="M25 21v8m-4-4h8" stroke="#06325b"/></svg>
+          <SessionPinIcon :size="30" plus />
           <span>Add Session Pin</span>
         </button>
         <p class="hint">Visible to providers, support, and admin on this appointment. Choose where the pin appears before saving. The note author must acknowledge a current pin before starting or continuing this session note. Never sent to clients.</p>

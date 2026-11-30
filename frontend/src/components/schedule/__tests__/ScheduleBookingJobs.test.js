@@ -37,3 +37,10 @@ it('publishes saved occurrences once while a series is still processing', async 
   wrapper.vm.track({...job,status:'completed',result:{appointments:[first,second]}});
   expect(wrapper.emitted('appointments-saved')).toEqual([[[first],'Test client'],[[second],'Test client']]);
 });
+
+it('polls virtual and non-office appointment jobs through their canonical progress API',async()=>{
+ wrapper=mount(Jobs,{props:{actorUserId:7}});await flushPromises();
+ wrapper.vm.track({id:'canonical-1',kind:'appointment_booking',status:'queued',phase:'preparing',completed:0,total:3});
+ await vi.advanceTimersByTimeAsync(1500);await flushPromises();
+ expect(m.get).toHaveBeenCalledWith('/appointments/booking-jobs/canonical-1',expect.objectContaining({skipGlobalLoading:true}));
+});

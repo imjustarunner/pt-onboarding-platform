@@ -17,3 +17,7 @@ it('falls back from a broken uploaded logo to the bundled Inner Strength mark',a
   expect(wrapper.get('img').attributes('src')).toBe('/assets/branding/innerstrength-favicon-v2.png');
   expect(wrapper.get('img').attributes('alt')).toContain('Inner Strength');wrapper.unmount();
 });
+
+it('uses the compact +1 Up mark for Next Level Up even when the schedule has no uploaded icon',()=>{
+ const wrapper=mount(Logo,{props:{agencyId:3,label:'Next Level Up'}});expect(wrapper.get('img').attributes('src')).toBe('/email-signatures/staff-html/nlu-plus-one-mark.png');wrapper.unmount();
+});

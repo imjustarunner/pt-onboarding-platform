@@ -29,9 +29,9 @@ export function appointmentRecurrence(row = {}) {
   return { recurrenceSeriesId: series, recurrenceFrequency: frequency || (series ? null : 'ONCE') };
 }
 
-export async function getAppointmentRecurrence(appointment) {
+export async function getAppointmentRecurrence(appointment, db = pool) {
   if (!appointment.providerScheduleEventId && !appointment.officeEventId) return appointmentRecurrence();
-  const [[row]] = await pool.execute(`SELECT p.recurrence_series_id, p.recurrence_frequency, e.session_context_json,
+  const [[row]] = await db.execute(`SELECT p.recurrence_series_id, p.recurrence_frequency, e.session_context_json,
       plan.id AS booking_plan_id, plan.booked_frequency AS booking_plan_frequency, plan.session_context_json AS booking_plan_context,
       e.client_id, a.agency_id,
       (SELECT IF(COUNT(DISTINCT sibling.recurrence_frequency)=1, MIN(sibling.recurrence_frequency), NULL)
