@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HOGWARTS_TEST_INBOX,
@@ -10,6 +10,11 @@ import {
   formatHogwartsTestSubject,
   rewriteHogwartsOutboundRecipient
 } from '../hogwartsTestEmail.js';
+
+after(async () => {
+  const { default: pool } = await import('../../config/database.js');
+  await pool.end();
+});
 
 describe('hogwartsTestEmail', () => {
   it('extracts emails from display-name headers', () => {
