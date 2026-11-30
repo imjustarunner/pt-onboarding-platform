@@ -1,0 +1,25 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import {mount,flushPromises} from '@vue/test-utils';
+import Workflow from '../ClientTerminationWorkflow.vue';
+const h=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),push:vi.fn(),actor:{id:8,role:'provider'}}));
+vi.mock('../../../services/api',()=>({default:{get:h.get,post:h.post}}));
+vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:h.actor})}));
+vi.mock('vue-router',()=>({useRouter:()=>({push:h.push}),useRoute:()=>({params:{organizationSlug:'synthetic'}})}));
+const context={canManageOthers:false,school:{id:3,name:'Synthetic school'},providers:[{id:8,first_name:'Assigned',last_name:'Provider',assigned:true,is_active:1},{id:9,first_name:'Coassigned',last_name:'Provider',assigned:true,is_active:1}],workflows:[]};
+const mountForm=()=>mount(Workflow,{props:{clientId:4,agencyId:2,clientName:'Synthetic client'},global:{stubs:{Teleport:true}}});
+beforeEach(()=>{vi.clearAllMocks();h.get.mockResolvedValue({data:structuredClone(context)});h.post.mockResolvedValue({data:{providerId:8,destination:'school',workQueueKey:'termination_workflow_4'}});h.actor.id=8;h.actor.role='provider';});
+it('shows school continuation without office matching questions and makes the choice visible',async()=>{const w=mountForm();await flushPromises();await w.find('input[value=school]').setValue();expect(w.text()).toContain('stays on Synthetic school');expect(w.text()).not.toContain('Office referral preferences');expect(w.find('label.selected').text()).toContain('school');w.unmount();});
+it('shows required matching questions only for office transfers',async()=>{const w=mountForm();await flushPromises();await w.find('input[value=office_exchange]').setValue();expect(w.text()).toContain('Office referral preferences');expect(w.text()).toContain('Insurance plan or self-pay');w.unmount();});
+it('uses the actual actor’s provider assignment and sends the reviewed continuation choice',async()=>{const w=mountForm();await flushPromises();await w.find('textarea').setValue('Provider leaving');await w.find('input[value=school]').setValue();const checks=w.findAll('input[type=checkbox]');await checks.at(-1).setValue(true);await w.find('form').trigger('submit');await flushPromises();expect(h.post).toHaveBeenCalledWith('/clients/4/termination-workflow',expect.objectContaining({providerId:8,destination:'school',reason:'Provider leaving',confirmed:true}),expect.any(Object));expect(w.text()).toContain('Write termination note');w.unmount();});
+it('lets support choose either currently assigned provider, including a coassigned provider',async()=>{h.get.mockResolvedValue({data:{...structuredClone(context),canManageOthers:true}});const w=mountForm();await flushPromises();expect(w.findAll('select')[0].text()).toContain('Coassigned Provider');w.unmount();});
+it('names the responsible provider for an unfinished termination task',async()=>{h.get.mockResolvedValue({data:{...structuredClone(context),workflows:[{id:7,providerId:9,destination:'school',reason:'Leaving',noteRequired:true,workQueueKey:'termination_workflow_7'}]}});const w=mountForm();await flushPromises();expect(w.text()).toContain('Termination note assigned to Coassigned Provider');expect(w.text()).not.toContain('Write termination note');w.unmount();});
+it('keeps backend errors visible and preserves the entered reason',async()=>{h.post.mockRejectedValue({response:{data:{error:{message:'Provider changed; reopen review.'}}}});const w=mountForm();await flushPromises();await w.find('textarea').setValue('Keep this reason');await w.find('form').trigger('submit');await flushPromises();expect(w.find('[role=alert]').text()).toContain('Provider changed');expect(w.find('textarea').element.value).toBe('Keep this reason');w.unmount();});
+
+it('continues a termination task that existed before the new workflow',async()=>{
+ h.get.mockResolvedValue({data:{...structuredClone(context),legacyTasks:[{providerId:8,workQueueKey:'client_closure_4',status:'started'}],legacyNotes:[]}});
+ const w=mountForm();await flushPromises();expect(w.text()).toContain('Continue termination note');const button=w.findAll('button').find(b=>b.text()==='Continue termination note');await button.trigger('click');await flushPromises();expect(h.push).toHaveBeenCalledWith(expect.objectContaining({query:expect.objectContaining({workQueueId:'client_closure_4'})}));w.unmount();
+});
+it('opens an existing completed termination note and brings it into view',async()=>{
+ h.get.mockImplementation(url=>Promise.resolve({data:url.includes('/termination-notes/')?{authorName:'Assigned Provider',sections:{Recommendations:'Continue care'}}:{...structuredClone(context),legacyTasks:[],legacyNotes:[{providerId:8,noteId:91}]}}));
+ const w=mountForm();await flushPromises();await w.findAll('button').find(b=>b.text()==='Open provider’s termination note').trigger('click');await flushPromises();expect(w.find('.note-preview').text()).toContain('Continue care');expect(h.get).toHaveBeenCalledWith('/clients/4/termination-notes/91',expect.any(Object));w.unmount();
+});

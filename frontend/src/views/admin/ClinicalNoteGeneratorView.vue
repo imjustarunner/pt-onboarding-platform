@@ -9051,6 +9051,13 @@ async function activateWorkQueueItem(item) {
     }
     showPlanImportReview.value = false;
   } else if (item.noteKind === 'termination') {
+    { // Reuse a pre-existing termination task as well as newly initiated work.
+      try {
+        const {data}=await api.get(`/clients/${clientId}/termination-workflow`,{headers:{'X-Agency-Id':String(item.agencyId || currentAgencyId.value)}});
+        const transition=data.workflows.find(w=>w.workQueueKey===String(item.clientKey || item.id));
+        if(transition){terminationReason.value=transition.destination==='end_care'?'other':'transfer';terminationDetails.value=[transition.reason,transition.transferNote ? 'Advisory transfer comment: '+transition.transferNote : ''].filter(Boolean).join('\n');}
+      } catch { approvalError.value='The saved termination details could not be loaded. Retry this termination task before generating the note.';return; }
+    }
     const hit = findNoteAidById('termination')
       || findNoteAidByToolOrCode({ toolId: 'clinical_termination' });
     if (hit) {

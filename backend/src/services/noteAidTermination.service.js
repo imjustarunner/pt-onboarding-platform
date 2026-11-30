@@ -1,3 +1,4 @@
+import { completeInitiatedTermination } from './clientTerminationWorkflow.service.js';
 import pool from '../config/database.js';
 import {endProviderCounselingService} from './clientServiceEnrollment.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -202,7 +203,9 @@ export async function recordSignedTermination(note, { database = pool, clinicalD
       [note.agency_id, note.created_by_user_id, message]);
     }
     if (result.affectedRows && !meta.amendmentOfNoteId) {
-      if (termination.reason === 'client_exchange') {
+      if (await completeInitiatedTermination(note,conn)) {
+        // Initiated workflow already applied the reviewed discharge/transfer scope.
+      } else if (termination.reason === 'client_exchange') {
         await referToExchange(note);
       } else {
       const services=await endProviderCounselingService({clientId:note.client_id,agencyId:note.agency_id,providerUserId:note.created_by_user_id,terminationReason:termination.reason},conn);

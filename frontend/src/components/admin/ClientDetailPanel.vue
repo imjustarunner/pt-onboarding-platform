@@ -178,6 +178,12 @@
           <ClientServiceEnrollments :key="`${client.id}:${selectedAgencyId || client.agency_id}`" :client-id="client.id" :agency-id="selectedAgencyId || client.agency_id" :organizations="affiliationsForActiveAgency" start-assigning @loaded="onAgencyServicesLoaded(selectedAgencyId || client.agency_id, $event)" @updated="onAgencyServicesUpdated(selectedAgencyId || client.agency_id, $event)" />
         </section>
 
+        <section v-if="(canTerminate || canMarkInactive) && ['overview','records','account'].includes(chartHub)" class="client-care-closure" aria-label="Termination and transfer">
+          <div><strong>AuricWell · Termination &amp; transfer</strong><p>Continue a provider’s termination task, review history, or arrange continuing care.</p></div>
+          <button v-if="!isClientArchived" type="button" class="cdp-btn-primary" @click="openTerminateModal">Terminate client / transfer care</button>
+          <button v-if="isClientArchived" type="button" class="cdp-btn-soft" @click="closureMode='terminate';terminateModalOpen=true">Termination history</button>
+          <button v-if="canMarkInactive && isClientArchived" type="button" class="cdp-btn-soft" @click="unarchiveClient">Reopen enrollment</button>
+        </section>
         <section v-if="chartHub==='schedule' && canScheduleClient" class="detail-section"><ClientSchedulePanel :key="`${client.id}:${activeChartAgencyId}`" :client="{...client,agency_id:activeChartAgencyId}" /></section>
         <section v-if="chartHub==='bring-up-to-date' && showRecordsImportTab" class="detail-section">
           <p v-if="!canFinishChartSetup || !recordsImportSetup" role="status">Loading this client’s saved import…</p>
@@ -2725,15 +2731,6 @@
           @client-actions="openClientActions"
         />
 
-      <section v-if="(showPanel('overview') || showPanel('account')) && (canTerminate || canMarkInactive)" class="client-care-closure" aria-label="End active services">
-        <h3>End active services</h3>
-        <p>Review termination documentation and confirm before ending assignments or canceling future sessions.</p>
-        <div class="actions-grid">
-          <button v-if="canTerminate && !isClientArchived" type="button" class="btn btn-danger" @click="openTerminateModal">Terminate client</button>
-          <button v-if="canMarkInactive && !isClientArchived" type="button" class="btn btn-secondary" @click="closureMode = 'inactive'; terminateModalOpen = true">Mark inactive</button>
-          <button v-if="canMarkInactive && isClientArchived" type="button" class="btn btn-secondary" @click="unarchiveClient">Reopen enrollment</button>
-        </div>
-      </section>
 
     <template v-if="!props.fullPage" #footer>
       <footer class="cdp-footer">
@@ -3309,7 +3306,7 @@ const canTerminate = computed(() => {
   if (isClientTerminated.value) return false;
   const r = roleNorm.value;
   return ['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant'].includes(r)
-    || (['provider','provider_plus','intern','intern_plus'].includes(r) && (Number(props.client?.provider_id)===Number(authStore.user?.id) || providerAssignments.value.some(a=>Number(a.provider_user_id)===Number(authStore.user?.id) && ![false,0,'0'].includes(a.is_active))));
+    || (['provider','provider_plus','intern','intern_plus','supervisor'].includes(r) && (Number(props.client?.provider_id)===Number(authStore.user?.id) || providerAssignments.value.some(a=>Number(a.provider_user_id)===Number(authStore.user?.id) && ![false,0,'0'].includes(a.is_active))));
 });
 const learningBillingEnabledForClient = computed(() => {
   const orgType = String(props.client?.organization_type || '').toLowerCase();
@@ -9910,4 +9907,8 @@ watch(
 .cdp-more-actions p {font-size:12px;color:#64748b;margin:8px 0}
 @media(max-width:750px){.cdp-header-actions{width:100%;justify-content:flex-start}.cdp-header-main{flex-basis:100%}}
 
+</style>
+
+<style scoped>
+.client-care-closure{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;padding:14px 18px;border:1px solid #d9e3f0;border-radius:12px;background:#f5f8fd}.client-care-closure p{margin:5px 0 0;font-size:.875rem}.client-care-closure .cdp-btn-primary{background:#173e75;color:white;border:1px solid #173e75}
 </style>

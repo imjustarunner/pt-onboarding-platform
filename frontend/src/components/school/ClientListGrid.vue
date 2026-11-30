@@ -405,7 +405,8 @@
               <div class="status-cell">
                 <span v-if="isSchoolStaff && client.school_staff_effective_access_state === 'denied'" class="roi-expired-badge" :title="schoolStaffRoiHover('denied')">Clinical ROI denied</span>
                 <span v-else-if="isSchoolStaff && client.school_staff_effective_access_state === 'expired'" class="roi-expired-badge">ROI expired</span>
-                <span
+                <ClientTransferStatus v-if="!isSchoolStaff && String(client.client_status_key || '').toLowerCase()==='other_transfer'" :key="`${client.id}:${client.updated_at || client.client_status_key}`" :client-id="Number(client.id)" :agency-id="Number(client.agency_id || props.agencyId)" />
+                <span v-else
                   :class="[
                     'status-badge',
                     `status-${String(client.client_status_key || 'unknown').toLowerCase().replace('_', '-')}`,
@@ -439,7 +440,7 @@
                 >
                   <span v-for="step in providerMilestonesLabel(client).split(' · ')" :key="step">{{ step }}</span>
                 </div>
-                <ParentContactAttempts v-if="isSchoolStaff && !showProviderMilestonesReadonly(client)" :count="client.parent_contact_attempt_count" />
+                <ParentContactAttempts v-if="isSchoolStaff && String(client.client_status_key || '').toLowerCase() !== 'being_seen' && !showProviderMilestonesReadonly(client)" :count="client.parent_contact_attempt_count" />
               </div>
             </td>
             <td v-if="showAgencyColumn">{{ client.agency_name || '—' }}</td>
@@ -553,8 +554,8 @@
                 <button
                   v-if="showTerminateButton && client.user_is_assigned_provider && !isClientTerminated(client)"
                   type="button"
-                  class="roster-action-btn roster-action-btn--danger"
-                  title="Mark this client as terminated"
+                  class="roster-action-btn roster-action-btn--accent"
+                  title="Terminate client or arrange continuing care"
                   @click.stop="openTerminateModal(client)"
                 >
                   Terminate
@@ -727,6 +728,8 @@
 
 <script setup>
 import ClientTerminationDialog from '../admin/ClientTerminationDialog.vue';
+import ClientTransferStatus from './ClientTransferStatus.vue';
+import {formatClientInitials} from '../../utils/clientInitials';
 import {sessionSnapshotKey,sessionDateLabel} from '../../composables/useClientSessionSnapshots.js';
 import {portalCalendarDate} from '../../utils/portalDates';
 import ParentContactAttempts from '../clients/ParentContactAttempts.vue';
@@ -1725,7 +1728,7 @@ const openTerminateModal = (client) => {
   terminateReasonDraft.value = '';
 };
 
-const onTerminationSaved = async ({client:updated}) => {
+const onTerminationSaved = async ({client:updated,transition}) => {
   const client=terminateModalClient.value;
   if(!client)return;
   terminateModalClient.value=null;
@@ -1735,11 +1738,11 @@ const onTerminationSaved = async ({client:updated}) => {
       if (!Array.isArray(rows)) return;
       const row = rows.find((c) => Number(c?.id) === Number(client.id));
       if (!row) return;
-      row.client_status_key = 'terminated';
-      row.client_status_label = updated.client_status_label || 'Terminated';
-      row.termination_reason = updated.termination_reason || null;
-      row.service_day = null;
-      row.provider_day_pairs = null;
+      row.client_status_key = updated?.client_status_key || (transition ? 'other_transfer' : 'terminated');
+      row.client_status_label = updated?.client_status_label || (transition ? 'Other / transfer needed' : 'Terminated');
+      row.termination_reason = updated?.termination_reason || null;
+      if(updated)Object.assign(row,updated);
+      else {row.service_day=null;row.provider_day_pairs=null;}
     };
     patchRow(clients.value);
     if (Array.isArray(props.clientsOverride)) patchRow(props.clientsOverride);
@@ -2012,8 +2015,8 @@ const formatDateTime = (value) => {
 };
 
 const formatRosterLabel = (client) => {
-  const initials = String(client?.initials || '').replace(/\s+/g, '');
-  const code = String(client?.identifier_code || '').replace(/\s+/g, '').toUpperCase();
+  const initials = formatClientInitials(client?.initials).replace(/\s+/g, '');
+  const code = formatClientInitials(client?.identifier_code).replace(/\s+/g, '');
   const fullName = String(client?.full_name || '').trim();
   const mode = String(props.clientLabelMode || 'initials');
   const isLocked = isSchoolScheduleClientLocked(client);
@@ -2021,7 +2024,7 @@ const formatRosterLabel = (client) => {
     // Locked rows never reveal the full name — fall back to initials/codes label mode.
     const src = mode === 'codes' ? (client?.identifier_code || client?.initials) : (client?.initials || client?.identifier_code);
     let preferred = String(src || '').replace(/\s+/g, '');
-    if (mode === 'codes') preferred = preferred.toUpperCase();
+    preferred = formatClientInitials(preferred);
     return preferred || String(client?.school_portal_locked_label || 'NO ROI').trim() || 'NO ROI';
   }
   if (client?.school_portal_force_code) return code || initials || '—';
@@ -2101,7 +2104,7 @@ const rosterLabelTitle = (client) => {
     // Already showing the full name as the label — a duplicate tooltip would be redundant.
     return props.clientLabelMode === 'full_name' ? '' : fullName;
   }
-  const initials = String(client?.initials || '').replace(/\s+/g, '');
+  const initials = formatClientInitials(client?.initials).replace(/\s+/g, '');
   return initials || '';
 };
 
@@ -3531,5 +3534,5 @@ defineExpose({openOverview});
 </style>
 
 <style scoped>
-.clients-table .roster-actions-col{width:1%;min-width:240px;white-space:nowrap}.roster-row-actions{flex-direction:row}.roster-row-actions .roster-action-btn{flex:0 0 auto;white-space:nowrap}
+.clients-table{table-layout:auto;min-width:1000px}.clients-table .roster-actions-col{width:auto;min-width:180px;max-width:320px;white-space:normal}.clients-table .col-submitted{width:112px;min-width:112px;white-space:nowrap}.roster-row-actions{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.roster-row-actions .roster-action-btn{flex:0 1 auto;white-space:normal}.clients-table .col-client{width:auto;min-width:140px}.clients-table .col-status{width:auto;min-width:180px}
 </style>

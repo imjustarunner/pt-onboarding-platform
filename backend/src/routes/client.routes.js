@@ -50,6 +50,7 @@ import {
   terminateClient,
   markClientInactive,
   getClientClosureReview,
+  getClientTerminationWorkflow, postClientTerminationWorkflow, getClientTerminationWorkflowNote,
   getClientTerminationProviders,
   getEnrollmentFollowup,
   previewEnrollmentFollowup,
@@ -257,6 +258,10 @@ router.put('/:id/chart-types', requireActiveStatus, putClientChartTypes);
 router.post('/:id/unarchive', unarchiveClient);
 
 // Terminate client (support staff or assigned provider; requires termination_reason)
+router.get('/:id/termination-notes/:noteId', getClientTerminationWorkflowNote);
+router.get('/:id/termination-workflow/:workflowId/note', getClientTerminationWorkflowNote);
+router.get('/:id/termination-workflow', getClientTerminationWorkflow);
+router.post('/:id/termination-workflow', postClientTerminationWorkflow);
 router.get('/:id/termination-providers', getClientTerminationProviders);
 router.get('/:id/enrollment-followup', getEnrollmentFollowup);
 router.post('/:id/enrollment-followup/preview', previewEnrollmentFollowup);

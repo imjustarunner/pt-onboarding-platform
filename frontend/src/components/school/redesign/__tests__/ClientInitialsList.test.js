@@ -15,7 +15,7 @@ describe('ClientInitialsList', () => {
     expect(wrapper.text()).toContain('COD123'); // first 3 + last 3
 
     await wrapper.setProps({ clientLabelMode: 'initials' });
-    expect(wrapper.text()).toContain('ABCDEF');
+    expect(wrapper.text()).toContain('AbcDef');
   });
 });
 

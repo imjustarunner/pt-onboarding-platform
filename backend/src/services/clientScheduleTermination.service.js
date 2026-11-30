@@ -6,6 +6,15 @@ import OfficeEvent from '../models/OfficeEvent.model.js';
 import BookingPackage from '../models/BookingPackage.model.js';
 import OfficeScheduleMaterializer from './officeScheduleMaterializer.service.js';
 
+// Null scope preserves the established whole-client cleanup. Transitions scope
+// every renewal, appointment, calendar row and clinical copy to one agency/provider.
+export function terminationScheduleScope(job, agencyColumn, providerColumn) {
+  const params=[];let sql='';
+  if(job.scope_agency_id){sql+=` AND ${agencyColumn}=?`;params.push(job.scope_agency_id);}
+  if(job.scope_provider_user_id){sql+=` AND ${providerColumn}=?`;params.push(job.scope_provider_user_id);}
+  return {sql,params};
+}
+
 export const isTerminatedClient = client => ['inactive','terminated'].includes(String(client?.client_status_key || client?.status_key || '').toLowerCase())
   || String(client?.client_status_label || '').toLowerCase().includes('terminated');
 
@@ -130,11 +139,12 @@ async function processLockedTermination(jobId) {
     await db.execute('UPDATE client_schedule_termination_jobs SET attempts=attempts+1 WHERE id=?', [jobId]);
     // Stop plan renewal before touching occurrences; serialize with explicit
     // series creation so its last occurrence cannot arrive after cleanup.
-    const [plans] = await db.execute(`SELECT p.id,p.standing_assignment_id FROM office_booking_plans p WHERE p.is_active=1
+    const planScope=terminationScheduleScope(job,"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.session_context_json,'$.agencyId')),sa.booking_agency_id,(SELECT c.agency_id FROM clients c WHERE c.id=JSON_UNQUOTE(JSON_EXTRACT(p.session_context_json,'$.clientId'))))",'sa.provider_id');
+    const [plans] = await db.execute(`SELECT p.id,p.standing_assignment_id FROM office_booking_plans p JOIN office_standing_assignments sa ON sa.id=p.standing_assignment_id WHERE p.is_active=1
       AND (JSON_UNQUOTE(JSON_EXTRACT(p.session_context_json,'$.clientId'))=?
         OR (JSON_EXTRACT(p.session_context_json,'$.clientId') IS NULL AND EXISTS
-          (SELECT 1 FROM office_events e WHERE e.booking_plan_id=p.id AND e.client_id=? AND e.start_at>=? AND e.status='BOOKED')))`,
-    [String(job.client_id),job.client_id,job.cutoff_at]);
+          (SELECT 1 FROM office_events e WHERE e.booking_plan_id=p.id AND e.client_id=? AND e.start_at>=? AND e.status='BOOKED')))${planScope.sql}`,
+    [String(job.client_id),job.client_id,job.cutoff_at,...planScope.params]);
     for (const plan of plans) {
       const lockName = `office_session_plan:${plan.id}`;
       const [[planLock]] = await db.execute('SELECT GET_LOCK(?,8) AS acquired', [lockName]);
@@ -144,8 +154,9 @@ async function processLockedTermination(jobId) {
         await db.execute('UPDATE office_standing_assignments SET client_booking_released_at=COALESCE(client_booking_released_at,?) WHERE id=?', [job.cutoff_at,plan.standing_assignment_id]);
       } finally { await db.execute('SELECT RELEASE_LOCK(?)', [lockName]); }
     }
+    const appointmentScope=terminationScheduleScope(job,'a.agency_id','a.provider_user_id');
     const [appointments] = await db.execute(`SELECT DISTINCT a.* FROM appointments a LEFT JOIN appointment_participants p ON p.appointment_id=a.id
-      LEFT JOIN office_events e ON e.id=a.office_event_id WHERE (p.client_id=? OR e.client_id=?) AND a.start_at>=? AND a.status IN ('scheduled','confirmed','draft')`, [job.client_id,job.client_id,job.cutoff_at]);
+      LEFT JOIN office_events e ON e.id=a.office_event_id WHERE (p.client_id=? OR e.client_id=?) AND a.start_at>=? AND a.status IN ('scheduled','confirmed','draft')${appointmentScope.sql}`, [job.client_id,job.client_id,job.cutoff_at,...appointmentScope.params]);
     for (const appointment of appointments) {
       const [participants] = await db.execute('SELECT * FROM appointment_participants WHERE appointment_id=?', [appointment.id]);
       const snapshot = {
@@ -160,17 +171,20 @@ async function processLockedTermination(jobId) {
       await db.execute('UPDATE client_schedule_termination_items SET completed_at=CURRENT_TIMESTAMP WHERE job_id=? AND appointment_id=?', [jobId,item.appointment_id]);
     }
     // Also release reservations not yet linked to a canonical appointment.
-    const [rooms] = await db.execute(`SELECT e.id FROM office_events e LEFT JOIN office_booking_plans p ON p.id=e.booking_plan_id
+    const roomScope=terminationScheduleScope(job,"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.agencyId')),sa.booking_agency_id,(SELECT c.agency_id FROM clients c WHERE c.id=e.client_id))",'COALESCE(e.booked_provider_id,e.assigned_provider_id,sa.provider_id)');
+    const [rooms] = await db.execute(`SELECT e.id FROM office_events e LEFT JOIN office_booking_plans p ON p.id=e.booking_plan_id LEFT JOIN office_standing_assignments sa ON sa.id=e.standing_assignment_id
       WHERE (e.client_id=? OR (e.client_id IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(p.session_context_json,'$.clientId'))=?))
-        AND e.start_at>=? AND (e.status='BOOKED' OR (e.status='CANCELLED' AND e.google_provider_event_id IS NOT NULL))`, [job.client_id,String(job.client_id),job.cutoff_at]);
+        AND e.start_at>=? AND (e.status='BOOKED' OR (e.status='CANCELLED' AND e.google_provider_event_id IS NOT NULL))${roomScope.sql}`, [job.client_id,String(job.client_id),job.cutoff_at,...roomScope.params]);
     for (const room of rooms) await restoreTerminatedClientRoom(room.id,job.client_id,job.actor_user_id,job.cutoff_at);
+    const eventScope=terminationScheduleScope(job,'e.agency_id','e.provider_id');
     await db.execute(`UPDATE provider_schedule_events e SET status='CANCELLED',recurrence_stopped=1,
       recurrence_calendar_pending=1,updated_by_user_id=? WHERE e.client_id=? AND e.start_at>=? AND e.status='ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM appointments a JOIN appointment_participants p ON p.appointment_id=a.id
-        WHERE a.provider_schedule_event_id=e.id AND p.client_id<>? AND a.status IN ('scheduled','confirmed'))`,
-    [job.actor_user_id,job.client_id,job.cutoff_at,job.client_id]);
+        WHERE a.provider_schedule_event_id=e.id AND p.client_id<>? AND a.status IN ('scheduled','confirmed'))${eventScope.sql}`,
+    [job.actor_user_id,job.client_id,job.cutoff_at,job.client_id,...eventScope.params]);
+    const clinicalScope=terminationScheduleScope(job,'agency_id','provider_user_id');
     await clinicalPool.execute(`UPDATE clinical_sessions SET encounter_status='cancelled',claim_blocked_reason=?,updated_at=CURRENT_TIMESTAMP
-      WHERE client_id=? AND scheduled_start_at>=? AND encounter_status IN ('scheduled','confirmed','cancelled') AND billing_encounter_id IS NULL`, [`${job.closure_reason || 'Client terminated'}; future session cancelled`,job.client_id,job.cutoff_at]);
+      WHERE client_id=? AND scheduled_start_at>=? AND encounter_status IN ('scheduled','confirmed','cancelled') AND billing_encounter_id IS NULL${clinicalScope.sql}`, [`${job.closure_reason || 'Client terminated'}; future session cancelled`,job.client_id,job.cutoff_at,...clinicalScope.params]);
     await db.execute('UPDATE client_schedule_termination_jobs SET completed_at=CURRENT_TIMESTAMP,last_error_code=NULL WHERE id=?', [jobId]);
     return { completed:true,cancelled:items.length };
   } catch (error) {

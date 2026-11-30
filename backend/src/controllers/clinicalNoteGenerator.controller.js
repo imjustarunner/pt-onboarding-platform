@@ -89,10 +89,13 @@ async function assertTerminationClientAccess(req, agencyId, clientId) {
   if (!client || !(await listClientAgencyMembershipIds(clientId)).includes(Number(agencyId))) {
     throw Object.assign(new Error('Select a client in this agency before loading treatment history.'), { status: 403 });
   }
-  if (['provider', 'provider_plus'].includes(String(req.user.role).toLowerCase()) && Number(client.provider_id) !== Number(req.user.id)) {
+  if (['provider', 'provider_plus','intern','intern_plus'].includes(String(req.user.role).toLowerCase()) && Number(client.provider_id) !== Number(req.user.id)) {
     const [rows] = await pool.execute(`SELECT 1 FROM client_provider_assignments
       WHERE client_id = ? AND provider_user_id = ? AND is_active = TRUE LIMIT 1`, [clientId, req.user.id]);
-    if (!rows.length) throw Object.assign(new Error('Access denied to this client.'), { status: 403 });
+    if (!rows.length) {
+      const [transition]=await pool.execute("SELECT id FROM client_termination_workflows WHERE client_id=? AND agency_id=? AND provider_user_id=? AND note_required=1 AND completed_at IS NULL UNION SELECT id FROM note_aid_work_queue_items WHERE client_id=? AND agency_id=? AND user_id=? AND note_kind='termination' AND status IN ('not_started','started','completed') LIMIT 1",[clientId,agencyId,req.user.id,clientId,agencyId,req.user.id]);
+      if(!transition.length)throw Object.assign(new Error('Access denied to this client.'),{status:403});
+    }
   }
   return client;
 }
