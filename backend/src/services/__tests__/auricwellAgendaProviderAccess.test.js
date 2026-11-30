@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ person: null, rollout: true }));
+const state = vi.hoisted(() => ({ person: null, rollout: true, tutoring: vi.fn() }));
+vi.mock('../providerServiceOfferings.service.js',()=>({readProviderServices:state.tutoring}));
 vi.mock('../../config/database.js', () => ({ onTableWrite: vi.fn(), default: { execute: vi.fn(async sql => {
   if (sql.includes('SELECT u.id,u.first_name')) return [[state.person]];
   if (sql === 'SELECT feature_flags, slug FROM agencies WHERE id = ?') return [[{ feature_flags: { clientSessionBookingRollout: { revision: 1, entries: [{ providerUserId: 19, enabled: state.rollout }] } } }]];
@@ -24,6 +25,7 @@ const options = () => createAuricwellAgendaImporter().options({ actor, agencyId:
 beforeEach(() => {
   hasTransitionClientImportAccess.mockResolvedValue(false);
   state.rollout = true;
+  state.tutoring.mockResolvedValue({careEligibility:{canProvideTutoring:true},services:[{serviceType:'tutoring',offered:true}]});
   state.person = { id: 19, first_name: 'DEMO', last_name: 'Dual role', role: 'admin', credential: 'LPC', status: 'ACTIVE_EMPLOYEE', is_active: 1, is_archived: 0,
     membership_active: 1, sees_clients: 1, has_provider_access: 1, agency_role: null, public_details_json: null };
 });
@@ -63,4 +65,12 @@ it('does not allow one provider to read or plan a different provider’s schedul
   const actor = { id: 19, role: 'provider' };
   await expect(createAuricwellAgendaImporter().options({ actor, agencyId: 2, providerId: 20, planner: true }))
     .rejects.toMatchObject({ status: 403, message: 'You can only plan your own schedule.' });
+});
+
+it('lets an agency-qualified tutor use EHR transition for their offered learning service without granting clinical care',async()=>{
+ state.person.role='staff';state.person.agency_role='tutor';
+ await expect(createAuricwellAgendaImporter().options({actor,agencyId:6,providerId:19})).resolves.toMatchObject({providerId:19,agencyId:6});
+ expect(state.tutoring).toHaveBeenCalledWith(19,6,expect.anything());
+ state.tutoring.mockResolvedValue({careEligibility:{canProvideTutoring:true},services:[{serviceType:'tutoring',offered:false}]});
+ await expect(createAuricwellAgendaImporter().options({actor,agencyId:6,providerId:19})).rejects.toMatchObject({status:403});
 });

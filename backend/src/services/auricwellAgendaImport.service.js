@@ -49,14 +49,14 @@ export async function authorizeAgendaProvider({ actor, agencyId, providerId, pla
   if (!administrator && planner && Number(actor?.id) !== providerId) throw fail(403, 'You can only plan your own schedule.');
   if (!validId(agencyId) || !validId(providerId)) throw fail(400, 'Select a practice and provider.');
   if (!['super_admin','superadmin'].includes(String(actor.role).toLowerCase()) && !(await User.getAgencies(actor.id)).some(agency => Number(agency.id) === agencyId && ![false, 0, '0'].includes(agency.is_active))) throw fail(403, planner ? 'You do not have access to this practice.' : 'You do not administer this practice.');
-  const [providers] = await pool.execute(`SELECT u.id,u.first_name,u.last_name,u.role,u.status,u.is_active,u.is_archived
+  const [providers] = await pool.execute(`SELECT u.id,u.first_name,u.last_name,u.role,u.status,u.is_active,u.is_archived,ua.agency_role
     FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1
     WHERE u.id=? LIMIT 1`, [agencyId, providerId]);
   const provider = providers[0];
   if (!provider || !Number(provider.is_active) || Number(provider.is_archived) || ['terminated', 'inactive'].includes(provider.status)) throw fail(403, 'Select an active provider assigned to this practice.');
   // The shared rollout gate also checks active tenant membership, the assigned
   // care role/provider access, and Sees clients. It supports staff with dual roles.
-  await requireClientSessionBooking(agencyId, providerId, undefined, { actorUserId: actor.id, ...(planner ? { businessType: 'any' } : {}) });
+  await requireClientSessionBooking(agencyId, providerId, undefined, { actorUserId: actor.id, ...((planner || String(provider.agency_role || provider.role).trim().toLowerCase() === 'tutor') ? { businessType: 'any' } : {}) });
   return provider;
 }
 

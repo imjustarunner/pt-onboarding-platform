@@ -78,3 +78,24 @@ it('fails closed if the named Group 8 staff account is ambiguous',async()=>{
  m.execute.mockResolvedValue([[{...person,id:91},{...person,id:92}]]);
  await expect(transitionWorkspaceData(2)).rejects.toMatchObject({status:409});
 });
+
+it('includes the owner-requested NLU tutor with no payroll activity without changing ITSCO ranking or inventing activity',async()=>{
+ const melissa={id:71,first_name:'Melissa',last_name:'Mendez',name:'Melissa Mendez',role:'staff',agency_role:'tutor'};
+ m.execute.mockImplementation(async sql=>sql.includes('FROM users')?[[melissa,{id:72,first_name:'Other',last_name:'Tutor',name:'Other Tutor',role:'tutor'}]]:[[]]);
+ const data=await transitionWorkspaceData(6);
+ expect(data.people).toHaveLength(1);expect(data.people[0]).toMatchObject({id:71,cohort:1,groupAssignment:'explicit_provider',directCreditHours:0,serviceEntries:0});
+ expect(data.people[0].rankingReason).toContain('no activity');
+ expect((await transitionWorkspaceData(2)).people).toEqual([]);expect((await transitionWorkspaceData(377)).people).toEqual([]);
+});
+it('does not duplicate Melissa or move her payroll rank when activity exists',async()=>{
+ const melissa={id:71,first_name:'Melissa',last_name:'Mendez',name:'Melissa Mendez',role:'staff',agency_role:'tutor'};
+ m.execute.mockImplementation(async sql=>sql.includes('FROM users')?[[melissa]]:sql.includes('FROM payroll_periods pp')?[[{id:8,periodStart:'2026-10-24',periodEnd:'2026-11-06',status:'posted'}]]:sql.includes('FROM payroll_summaries WHERE')?[[{user_id:71,direct_hours:3,total_hours:4}]]:[[]]);
+ const data=await transitionWorkspaceData(6);expect(data.people).toHaveLength(1);expect(data.people[0]).toMatchObject({id:71,rank:1,directCreditHours:3});expect(data.people[0]).not.toHaveProperty('groupAssignment');
+});
+it('does not override a non-provider role and rejects an ambiguous active Melissa identity',async()=>{
+ const person={first_name:'Melissa',last_name:'Mendez',name:'Melissa Mendez',role:'staff',agency_role:'staff'};
+ m.execute.mockImplementation(async sql=>sql.includes('FROM users')?[[{...person,id:71}]]:[[]]);
+ expect((await transitionWorkspaceData(6)).people).toEqual([]);
+ m.execute.mockImplementation(async sql=>sql.includes('FROM users')?[[{...person,id:71,agency_role:'tutor'},{...person,id:72,agency_role:'tutor'}]]:[[]]);
+ await expect(transitionWorkspaceData(6)).rejects.toMatchObject({status:409});
+});

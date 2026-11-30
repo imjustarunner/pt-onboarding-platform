@@ -4,6 +4,7 @@ import { rankPayrollProviders, PAYROLL_RANKING_SOURCE } from '../utils/transitio
 import { clientProviderCaseloadSql } from '../utils/clientProviderCaseloadSql.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const NLU_EXPLICIT_TRANSITION_PROVIDERS = new Set(['melissa mendez']);
 const ITSCO_GROUP_EIGHT_MEMBERS = new Set(['megan geil-crader', 'rachel finch']);
 const TRANSITION_MANAGER_ROLES = new Set(['admin','super_admin','provider','provider_plus','intern','intern_plus','staff','support','assistant_admin','supervisor','facilitator','qbha','tutor','clinical_director']);
 export async function transitionPractices(actor, db = pool) {
@@ -33,7 +34,8 @@ export async function transitionStaff(agencyId, db = pool) {
     if (rows.filter(row=>groupName(row)===name).length > 1) fail(409, 'Resolve the duplicate active Group 8 staff account before loading the transition roster.');
   }
   return rows.map(row => ({ id: Number(row.id), name: row.name, role: row.role, agencyRole:row.agency_role||null, hasProviderAccess:Number(row.has_provider_access)===1,
-    ...(Number(agencyId) === 2 && ITSCO_GROUP_EIGHT_MEMBERS.has(groupName(row)) ? { transitionGroup:8 } : {}) }));
+    ...(Number(agencyId) === 2 && ITSCO_GROUP_EIGHT_MEMBERS.has(groupName(row)) ? { transitionGroup:8 } : {}),
+    ...(Number(agencyId) === 6 && NLU_EXPLICIT_TRANSITION_PROVIDERS.has(groupName(row)) ? { explicitTransitionProvider:true } : {}) }));
 }
 export function isTransitionProvider(person) {
   const role=String(person.agencyRole||person.role||'').toLowerCase();
@@ -65,8 +67,18 @@ export async function transitionWorkspaceData(agencyId, db = pool, now = new Dat
       AND pir.payroll_import_id=(SELECT pi.id FROM payroll_imports pi WHERE pi.agency_id=pir.agency_id AND pi.payroll_period_id=pir.payroll_period_id ORDER BY pi.created_at DESC,pi.id DESC LIMIT 1)
       GROUP BY pir.user_id`,[agencyId,...ids]);
   }
+  const explicitProviders = providers.filter(person => person.explicitTransitionProvider);
+  if (explicitProviders.length > 1) fail(409, 'Resolve the duplicate active Next Level Up transition provider account before loading the roster.');
   const groupEightMembers = staff.filter(person => person.transitionGroup === 8);
   const people=rankPayrollProviders(providers,summaries,entries,{groupEightMembers});
+  // The owner explicitly requested this provider's transition even without payroll
+  // in the three-period window. Keep real payroll ordering and totals unchanged.
+  for (const person of explicitProviders.filter(person => !people.some(row => row.id === person.id))) {
+    const index=people.length;
+    people.push({...person,providerId:person.id,rank:index+1,cohort:Math.floor(index/5)+1,
+      directCreditHours:0,totalCreditHours:0,currentTierCredits:0,payrollUnits:0,serviceEntries:0,periodsWithActivity:0,
+      groupAssignment:'explicit_provider',rankingReason:'Owner-requested transition provider; no activity in the selected payroll periods.'});
+  }
   return {people,staff,payroll:{sourceType:PAYROLL_RANKING_SOURCE,periods:periods.map(p=>({...p,id:Number(p.id)})),
     excludedWithoutActivity:providers.filter(provider=>!people.some(person=>person.id===provider.id)).length,
     explicitGroupMembers:people.filter(person=>person.groupAssignment==='explicit').length,
