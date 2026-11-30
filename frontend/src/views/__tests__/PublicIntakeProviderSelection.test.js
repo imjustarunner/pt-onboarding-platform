@@ -49,6 +49,13 @@ it('asks matching preferences before showing compact providers in general full e
  await wrapper.findAll('button').find(b=>b.text()==='Show matching providers').trigger('click');await flushPromises();
  expect(wrapper.find('.cpd--intake').exists()).toBe(true);expect(wrapper.text()).toContain('does not guarantee placement');
 });
+it('offers distinct appointment preferences when provider availability is empty',async()=>{
+ await render();wrapper.vm.officeProviders=[];await showProviderStep();
+ expect(wrapper.findAll('#enrollment-provider-format option').map(option=>option.element.value)).toEqual(['ALL','VIRTUAL','IN_PERSON']);
+ await wrapper.find('#enrollment-provider-format').setValue('IN_PERSON');await flushPromises();
+ expect(wrapper.vm.enrollmentModality).toBe('IN_PERSON');
+ expect(wrapper.vm.intakeResponses.submission.preferred_service_format).toBe('IN_PERSON');
+});
 it('skips a profile provider without silently restoring the selection',async()=>{
  route.query={enrollmentSource:'provider',providerId:'9',format:'VIRTUAL'};await render();await showProviderStep();
  await wrapper.vm.skipEnrollmentProvider();await flushPromises();

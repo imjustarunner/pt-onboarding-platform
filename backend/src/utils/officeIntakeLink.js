@@ -24,6 +24,7 @@ export function isNonClientIntakeFormType(formType) {
 }
 
 export function isCoachingIntakeLink(link) {
+  if (String(link?.master_channel || link?.masterChannel || '').trim().toLowerCase() === 'coaching') return true;
   let messages = link?.custom_messages || link?.customMessages || {};
   if (typeof messages === 'string') { try { messages = JSON.parse(messages); } catch { return false; } }
   return messages?.serviceScope === 'coaching';

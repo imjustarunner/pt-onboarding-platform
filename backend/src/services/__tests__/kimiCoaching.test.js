@@ -7,6 +7,7 @@ import {isIndependentPracticeOwner} from '../../utils/independentPracticeOwner.j
 import {isCoachingIntakeLink,linkLooksLikeOfficeIntake} from '../../utils/officeIntakeLink.js';
 import {hydrateOfficeQuestionnaireSteps} from '../../utils/officeQuestionnaireSteps.js';
 import {kimiDocuments,kimiPackages} from '../../seeds/kimiContent.js';
+import AgencyOfficeIntakeMaster from '../../models/AgencyOfficeIntakeMaster.model.js';
 const originalExecute=pool.execute,originalList=BookingPackage.listForAgency;
 after(async()=>{
  pool.execute=originalExecute;BookingPackage.listForAgency=originalList;
@@ -20,6 +21,17 @@ test('coaching intake does not inherit office clinical questionnaires',()=>{
  assert.deepEqual(hydrateOfficeQuestionnaireSteps(steps,{isOffice:linkLooksLikeOfficeIntake(link)}),steps);
  assert.equal(linkLooksLikeOfficeIntake({...link,custom_messages:{}}),true);
  assert.equal(isCoachingIntakeLink({...link,custom_messages:JSON.stringify(link.custom_messages)}),true);
+});
+test('an explicit coaching channel survives a stale office inheritance flag without loading a clinical master',async()=>{
+ const original=AgencyOfficeIntakeMaster.getOrCreateForAgency;
+ AgencyOfficeIntakeMaster.getOrCreateForAgency=async()=>assert.fail('Coaching must not load or create a clinical master');
+ try {
+  for(const marker of [{custom_messages:{serviceScope:'coaching'}},{master_channel:'coaching'}]) {
+   const link={...marker,organization_id:432,inherits_office_master:1,intake_steps:[{type:'document',templateId:187}]};
+   assert.equal(await AgencyOfficeIntakeMaster.applyMasterToLink(link),link);
+   assert.equal(linkLooksLikeOfficeIntake(link),false);
+  }
+ } finally {AgencyOfficeIntakeMaster.getOrCreateForAgency=original;}
 });
 test('public package catalog requires exactly one published coaching source',async()=>{
  for(const rows of [[],[{id:432},{id:6}]]){pool.execute=async()=>[rows];BookingPackage.listForAgency=async()=>{throw Error('must not read packages');};assert.equal(await publicCoachingCatalog('kimi'),null);}
