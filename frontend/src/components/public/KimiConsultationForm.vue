@@ -13,15 +13,16 @@
      <label>Package interest<select v-model="form.packageId"><option value="">Help me choose / no preference</option><option v-for="p in packages" :key="p.id" :value="String(p.id)">{{p.name}}</option></select></label>
      <label>What would you like to focus on? (optional)<textarea v-model.trim="form.goals" rows="3" maxlength="2000" placeholder="A goal, transition, or next step you’d like to discuss."/></label>
      <label>Preferred format<select v-model="format"><option value="VIRTUAL">Video consultation</option><option value="PHONE">Phone consultation request</option><option value="IN_PERSON">In-person consultation request</option></select></label>
-     <p class="consult-note">Video appointments use published openings. For phone or in-person preferences, send a request so Kimi can confirm arrangements.</p>
+     <p class="consult-note">Video appointments use published openings. You can also send your preferred times for Kimi to arrange a consultation.</p>
      <label class="consult-check"><input v-model="form.adult" type="checkbox" required/><span>I am 18 or older and understand that this is life coaching, not mental-health treatment.</span></label>
      <label class="consult-check"><input v-model="form.contactConsent" type="checkbox" required/><span>Kimi may contact me about this request. I have read the <router-link to="/p/kimi/privacy" target="_blank">privacy information</router-link>. This is not marketing consent.</span></label>
-     <button v-if="format==='VIRTUAL'" class="consult-button" type="submit">Continue to Choose a Time →</button><a v-else class="consult-button" href="/intake/kimi-coaching-inquiry">Request a {{format==='PHONE'?'Phone':'Local'}} Consultation →</a>
+     <button v-if="format==='VIRTUAL'" class="consult-button" type="submit">Continue to Choose a Time →</button>
+     <p><a href="/intake/kimi-coaching-inquiry">{{format==='VIRTUAL'?'Send preferred times instead':format==='PHONE'?'Request a phone consultation':'Request an in-person consultation'}} →</a></p>
     </template>
    </form>
    <div v-if="step===2">
     <h3>Choose a requested time</h3><p>Times are shown in America/Denver. Kimi confirms appointment requests before you attend.</p><label>Week starting<input v-model="weekStart" type="date" :min="today" @change="loadSlots"/></label>
-    <p v-if="busy" role="status">Looking for openings…</p><p v-else-if="error" role="alert">{{error}}</p>
+    <p v-if="busy" role="status">Looking for openings…</p><p v-else-if="error" role="alert">{{error}} <a href="/intake/kimi-coaching-inquiry">Send preferred times →</a></p>
     <div v-else-if="slots.length" class="consult-slots"><button v-for="slot in slots" :key="slot.startAt" class="consult-slot" :aria-pressed="selected?.startAt===slot.startAt" @click="selected=slot">{{formatTime(slot.startAt)}}</button></div>
     <div v-else class="consult-note"><p>No published consultation times are available for this week. You can check another week or send your preferred times to Kimi.</p><a href="/intake/kimi-coaching-inquiry">Send a consultation request →</a></div>
     <div class="consult-actions"><button class="consult-back" @click="step=1">← Your info</button><button v-if="error" class="consult-back" @click="loadSlots">Retry</button><button class="consult-button" :disabled="!selected||busy" @click="step=3">Review Request →</button></div>

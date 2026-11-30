@@ -7,6 +7,8 @@ const SMS_ROOT = '/assets/SMSAssets';
 const WELCOME_ROOT = '/assets/WelcomeImages';
 
 export const TENANT_BRAND_ALIASES = {
+  kimi: 'kimi',
+  kimicain: 'kimi',
   range: 'mentalrange',
   mentalrange: 'mentalrange',
   rise: 'riserevive',
@@ -190,6 +192,7 @@ export function nluCompactMark(slugOrHost = '', name = '') {
 
 /** Browser tab / apple-touch favicons (compact marks from printing assets). */
 export const TENANT_FAVICONS = {
+  kimi: '/assets/kimi/icon.svg',
   itsco: '/assets/itsco/logo.png?v=20260918',
   nlu: NLU_PLUS_ONE_MARK_URL,
   plottwistco: '/assets/ptco/logo-flat.png?v=20260918',
@@ -214,6 +217,7 @@ export function normalizeTenantBrandKey(slugOrHost = '') {
   if (!raw) return '';
   if (HOST_TO_TENANT[raw]) return HOST_TO_TENANT[raw];
   const publicHosts = { 'itsco.health': 'itsco', 'nextleveluplcc.com': 'nlu', 'plottwistco.com': 'plottwistco', 'theinnerstrengthinstitute.com': 'innerstrength', 'mh4kidz.org': 'mh4kidz', 'mentalrange.org': 'mentalrange', 'risereviveco.com': 'riserevive' };
+  publicHosts['kimicain.com'] = 'kimi';
   const publicKey = publicHosts[raw.replace(/^www\./, '')];
   if (publicKey) return publicKey;
   const slug = raw.replace(/[^a-z0-9-]/g, '');

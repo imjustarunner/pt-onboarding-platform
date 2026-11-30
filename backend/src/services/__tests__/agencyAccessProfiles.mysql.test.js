@@ -16,7 +16,7 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
     const scoped=new Set(['has_payroll_access','has_billing_access','has_department_access','can_manage_credentialing','is_marketing_contact']);
     const global=AGENCY_ACCESS_FIELDS.filter(f=>!scoped.has(f.key)).map(f=>`${f.key} BOOLEAN DEFAULT 0`).join(',');
     await setup.query(`CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40),email VARCHAR(100),role VARCHAR(64),status VARCHAR(40) DEFAULT 'ACTIVE_EMPLOYEE',is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,is_assistant_account BOOLEAN DEFAULT 0,has_platform_support BOOLEAN DEFAULT 0,has_platform_gear_access BOOLEAN DEFAULT 0,${global})`);
-    await setup.query("CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(100),slug VARCHAR(100),portal_url VARCHAR(100),organization_type VARCHAR(30) DEFAULT 'agency',is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,color_palette JSON,feature_flags JSON,icon_id INT,logo_url VARCHAR(255),logo_path VARCHAR(255))");
+    await setup.query("CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(100),slug VARCHAR(100),portal_url VARCHAR(100),organization_type VARCHAR(30) DEFAULT 'agency',account_owner_user_id INT NULL,is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,color_palette JSON,feature_flags JSON,icon_id INT,logo_url VARCHAR(255),logo_path VARCHAR(255))");
     await setup.query('CREATE TABLE organization_affiliations(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,organization_id INT,is_active BOOLEAN DEFAULT 1)');
     await setup.query('CREATE TABLE icons(id INT PRIMARY KEY,file_path VARCHAR(255))');
     await setup.query('CREATE TABLE agency_billing_management(agency_id INT,manager_agency_id INT,is_active BOOLEAN DEFAULT 1,PRIMARY KEY(agency_id,manager_agency_id))');
@@ -117,6 +117,16 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
       current=await service.saveAgencyAccess({actorUserId:1,userId:3,agencyId:8,input:{revision:current.revision,permissions:{has_billing_access:false}}},pool);
       assert.equal(current.permissions.has_billing_access,false);
       assert.deepEqual(await service.filterBillingAgencyOverrides(3,[2,8],pool),[2]);
+    });
+    await t.test('independent practice ownership grants local admin without changing employment roles',async()=>{
+      await setup.query("INSERT INTO agencies(id,name,slug,organization_type,account_owner_user_id) VALUES(432,'Synthetic practice','synthetic-coach','life_coach',4)");
+      await setup.query('INSERT INTO user_agencies(user_id,agency_id,is_active) VALUES(4,432,1)');
+      const owner=await service.readAgencyAccess(4,432,pool);
+      assert.equal(owner.role,'admin');assert.equal(owner.roleSource,'practice_owner');
+      assert.equal((await setup.query('SELECT role FROM users WHERE id=4'))[0][0].role,'provider');
+      await setup.query('UPDATE agencies SET account_owner_user_id=3 WHERE id=432');
+      assert.equal((await service.readAgencyAccess(4,432,pool)).role,'provider');
+      assert.equal(await service.readAgencyAccess(3,432,pool),null);
     });
   } finally {if(pool)await pool.end();await setup.end();await (await import('../../config/database.js')).default.end();}
 });

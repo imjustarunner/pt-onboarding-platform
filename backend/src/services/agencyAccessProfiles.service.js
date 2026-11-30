@@ -28,7 +28,7 @@ async function baseline(userId, agencyId, db) {
   const columns = AGENCY_ACCESS_FIELDS.map(({ key }) => `${membershipFields.has(key) ? 'ua' : 'u'}.${key}`).join(',');
   const [[row]] = await db.execute(`SELECT u.role AS platform_role,u.status,u.is_active,u.is_archived,
     ua.user_id AS membership_user_id,ua.is_active AS membership_active,ua.agency_role,
-    a.id AS agency_id,a.organization_type,a.is_active AS agency_active,a.is_archived AS agency_archived,${columns}
+    a.id AS agency_id,a.organization_type,a.account_owner_user_id,a.is_active AS agency_active,a.is_archived AS agency_archived,${columns}
     FROM users u JOIN agencies a ON a.id=?
     LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=a.id WHERE u.id=? LIMIT 1`, [agencyId, userId]);
   if (!row) return null;
@@ -70,6 +70,13 @@ export async function readAgencyAccess(userId, agencyId, db = pool, cached = {})
     }
     const profile = saved || base;
     const resolved = resolveAgencyAccess(profile, inherited);
+    // An active independent-practice owner administers that practice. Keep the
+    // employee's global role and every other tenant's saved access untouched.
+    if (activeMember && ['life_coach', 'consultant'].includes(base.organization_type)
+      && Number(base.account_owner_user_id) === Number(userId)) {
+      resolved.role = 'admin';
+      resolved.roleSource = 'practice_owner';
+    }
     if (managed && resolved.sources.has_billing_access === 'preserved_agency_access') {
       resolved.permissions.has_billing_access = true;
       resolved.sources.has_billing_access = 'managed_billing';

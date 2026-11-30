@@ -5,6 +5,10 @@ import { buildShareMeta, injectShareMetaIntoHtml } from '../sharePreview.js';
 import { PUBLIC_SITE_DOMAINS } from '../publicDomainRouting.js';
 
 describe('public browser branding', () => {
+  it('uses the KC icon on the custom domain and shared Kimi pages',()=>{
+    for(const [host,path] of [['kimicain.com','/consultation'],['www.kimicain.com','/intake/kimi-coaching-enrollment'],['plottwisthq.com','/p/kimi']])expect(publicBrowserBranding(host,path).favicon).toBe('/assets/kimi/icon.svg');
+    expect(injectPublicFavicon('<link id="app-favicon" href="/plot-twist.svg">','kimicain.com')).toContain('/assets/kimi/icon.svg');
+  });
   it('keeps event pages and their sign-in branded as Conversa before and after app startup', () => {
     for (const host of ['auricwell.com', 'plottwisthq.com', 'app.itsco.health']) {
       for (const path of ['/conversa/events/itsco/potluck-353', '/conversa/login/itsco']) {
@@ -27,7 +31,7 @@ describe('public browser branding', () => {
         const brand = publicBrowserBranding(domain, path);
         expect(brand.slug).toBe(slug);
         expect(brand.title).not.toBe('Portal');
-        if (slug !== 'kimi') expect(brand.favicon).toMatch(/^\/assets\//);
+        expect(brand.favicon).toMatch(/^\/(?:assets|email-signatures)\//);
       }
     }
   });

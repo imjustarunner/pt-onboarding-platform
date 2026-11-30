@@ -785,7 +785,7 @@
               </option>
             </select>
             <small>
-              Available types follow affiliated organizations. Basic (non-clinical) appears only for agencies using the Employee (non-provider) portal variant.
+              Choose the workspace and client type for the service this client will receive.
             </small>
             <small v-if="!(allowedCreateClientTypes || []).length" style="color: var(--danger, #d92d20);">
               No client types are enabled for this agency. Configure affiliations and portal variant first.
@@ -2349,7 +2349,7 @@ const allowedCreateClientTypes = computed(() => {
   if (currentPortalVariant.value === 'employee') set.add('basic_nonclinical');
   const order = ['school', 'learning', 'clinical', 'basic_nonclinical'];
   const labels = {
-    basic_nonclinical: 'Basic (Non-Clinical)',
+    basic_nonclinical: availableOrganizations.value.some(org => org.organization_type === 'life_coach') ? 'Coaching' : 'Basic (Non-Clinical)',
     school: 'School',
     learning: 'Learning',
     clinical: 'Clinical'
@@ -3576,6 +3576,8 @@ watch(
     const allowed = new Set((allowedCreateClientTypes.value || []).map((o) => String(o.value || '').toLowerCase()));
     if (selectedOrgType === 'learning' && allowed.has('learning')) {
       newClient.value.client_type = 'learning';
+    } else if (selectedOrgType === 'life_coach' && allowed.has('basic_nonclinical')) {
+      newClient.value.client_type = 'basic_nonclinical';
     } else if ((selectedOrgType === 'program' || selectedOrgType === 'clinical') && allowed.has('clinical')) {
       newClient.value.client_type = 'clinical';
     } else if (selectedOrgType === 'school' && allowed.has('school')) {

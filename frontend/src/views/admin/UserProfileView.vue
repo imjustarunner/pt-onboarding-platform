@@ -2562,6 +2562,7 @@
 </template>
 
 <script setup>
+import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import { agencyCardStyle } from '../../utils/agencyCardScope.js';
 import GuardianContactCard from '../../components/admin/GuardianContactCard.vue';
 import { guardianNotificationDelivery } from '../../utils/guardianDirectory.js';
@@ -4605,7 +4606,7 @@ const selectedProviderProfileAgency = computed(() => {
   const agencies = Array.isArray(userAgencies.value) ? userAgencies.value : [];
   const requested = agencies.find(a=>Number(a.id)===Number(route.query.agencyId));
   if(requested)return requested;
-  const agencyOrg = agencies.find((a) => String(a?.organization_type || (a?.affiliated_agency_id ? 'school' : 'agency')).trim().toLowerCase() === 'agency');
+  const agencyOrg = agencies.find(isAgencyOrganization);
   if (agencyOrg?.id) return agencyOrg;
   if (agencies?.[0]?.id) return agencies[0];
   return null;
@@ -4618,7 +4619,7 @@ watch(selectedProviderProfileAgencyId, async () => {
 });
 
 const orgTypeFor = (org) => String(org?.organization_type || (org?.affiliated_agency_id ? 'school' : 'agency')).trim().toLowerCase();
-const isAgencyOrg = (org) => orgTypeFor(org) === 'agency';
+const isAgencyOrg = isAgencyOrganization;
 const isAffiliationOrg = (org) => !isAgencyOrg(org);
 
 const profileOverviewAgencyId = computed(() => {
@@ -6382,7 +6383,7 @@ const agenciesEligibleAsDefault = computed(() => {
   const tenantPick = parseInt(String(selectedTenantAgencyId.value || ''), 10);
   if (Number.isFinite(tenantPick) && tenantPick > 0) selected.add(tenantPick);
   const fromUser = (userAgencies.value || []).filter(
-    (a) => String(a?.organization_type || 'agency').toLowerCase() === 'agency' || !a?.organization_type
+    isAgencyOrganization
   );
   const fromAvailable = (availableAgencies.value || []).filter((a) => selected.has(Number(a.id)));
   const byId = new Map();

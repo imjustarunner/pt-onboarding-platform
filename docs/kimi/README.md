@@ -2,6 +2,8 @@
 
 Public site: https://plottwisthq.com/p/kimi
 
+November 29 readiness implementation and release requirements: [launch readiness handoff](launch-readiness-20261129.md). That feature branch has not been deployed. It makes this independent practice appear with root agencies, enables Clinical/Learning/Coaching service categories, adds owner administration and agency setup, repairs unscheduled consultation inquiries, and fixes shared numeric-keyboard birthdate entry.
+
 Seeded practice: agency 432, owner existing user 532. Her global employee role and NLU membership stay intact. Coaching enrollment and documents belong to her practice; NLU counseling and learning enrollment remain under NLU. No real consultation request or client enrollment was submitted during verification.
 
 ## Editing

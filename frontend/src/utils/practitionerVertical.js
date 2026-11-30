@@ -103,6 +103,7 @@ export function practitionerNavForRole({ orgType, isClient, isOwner = true, perm
       ]
     : [
         { id: 'dashboard', label: 'Dashboard', path: 'dashboard' },
+        { id: 'practice-setup', label: 'Agency setup', path: 'admin/business-account', ownerOnly: true },
         { id: 'clients', label: 'Clients', path: 'admin/clients', capability: 'clients' },
         {
           id: 'prospectives',

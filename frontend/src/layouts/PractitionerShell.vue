@@ -3,7 +3,8 @@
   <div v-else class="practitioner-shell" :class="[theme.cssClass, { 'is-client': isClient }]">
     <aside class="ps-sidebar" aria-label="Primary">
       <div class="ps-brand">
-        <div class="ps-brand-mark" aria-hidden="true">{{ brandMark }}</div>
+        <img v-if="organizationSlug === 'kimi'" src="/assets/kimi/icon.svg" width="44" height="44" alt="Kimi Cain" />
+        <div v-else class="ps-brand-mark" aria-hidden="true">{{ brandMark }}</div>
         <div class="ps-brand-text">
           <div class="ps-brand-title">{{ brandTitle }}</div>
           <div v-if="brandSubtitle" class="ps-brand-sub">{{ brandSubtitle }}</div>

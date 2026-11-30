@@ -1,3 +1,4 @@
+import { ownsIndependentBusiness } from '../utils/independentBusinessAccess.js';
 import { safeLoginDestination } from '../utils/loginHandoff';
 import { myScheduleDestination } from '../utils/myScheduleDestination.js';
 import { canAccessTicketDesk } from '../utils/ticketAccess.js';
@@ -6359,6 +6360,8 @@ router.beforeEach(async (to, from, next) => {
       // Club members fall back to their global role for general route access.
       return currentUserRoleNorm;
     }
+    const agency = agencyStore.currentAgency;
+    if (currentUserRoleNorm !== 'super_admin' && ownsIndependentBusiness(authStore.user, agency?.id, [agency])) return 'admin';
     // In a work-tenant context a global club_manager/assistant_manager should navigate as a provider.
     if (currentUserRoleNorm === 'club_manager' || currentUserRoleNorm === 'assistant_manager') return 'provider';
     return currentUserRoleNorm;

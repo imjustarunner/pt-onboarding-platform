@@ -13,6 +13,12 @@ export function notificationDestination(notification, { organizationSlug = null,
   }
   if (n.type === 'employee_award_eligible') return `${base}/admin/employee-relations?agencyId=${Number(n.agency_id)}&status=owed`;
   const entityType = String(n.related_entity_type || '').toLowerCase();
+  if (entityType === 'coaching_inquiry') {
+    let audience = n.audience_json || {};
+    if (typeof audience === 'string') { try { audience = JSON.parse(audience); } catch { audience = {}; } }
+    const slug = /^[a-z0-9-]+$/.test(audience.practiceSlug || '') ? audience.practiceSlug : organizationSlug;
+    return `${slug ? `/${slug}` : base}/admin/business-account#consultation-requests`;
+  }
   if (['credentialing_reminder','credentialing_email'].includes(n.type)) {
     const kind = entityType.replace('credentialing_', '');
     return `${base}/admin/credentialing?agencyId=${Number(n.agency_id)}&kind=${encodeURIComponent(kind)}&recordId=${Number(n.related_entity_id)}`;

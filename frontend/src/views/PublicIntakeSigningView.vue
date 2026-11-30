@@ -521,7 +521,7 @@
               <input id="guardianLastName" v-model="guardianLastName" type="text" autocomplete="section-enrollment-contact family-name" :class="{ 'input-error': !!consentErrors.guardianLastName }" />
             </div>
             <div class="form-group form-group--phone">
-              <label for="guardianPhone">{{ t('yourPhone') }} <span v-if="!isTutoringEnrollment" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span></label>
+              <label for="guardianPhone">{{ t('yourPhone') }} <span v-if="!isTutoringEnrollment && !isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span></label>
               <input
                 id="guardianPhone"
                 :value="guardianPhone"
@@ -979,7 +979,7 @@
                   ? 'Applicant phone'
                   : ((intakeForSelf || isMedicalRecordsRequest) ? t('yourPhone') : t('guardianPhone'))
               }}
-              <span v-if="!isTutoringEnrollment" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span>
+              <span v-if="!isTutoringEnrollment && !isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span>
             </label>
             <input
               id="guardianPhone"
@@ -1475,6 +1475,11 @@
         </div>
 
       <div v-else-if="step === 2" class="step" :class="{ 'intake-interview-page': isOfficeInDepthIntake }" :inert="finalizingPacket" :aria-busy="finalizingPacket">
+        <section v-if="isInformationOnlyPublicForm" class="inquiry-review">
+          <h2>Review your request</h2>
+          <p>{{ guardianDisplayName }} · {{ guardianEmail }}</p>
+          <p>Your contact details and preferences will be sent to the practice. This does not confirm an appointment or authorize payment.</p>
+        </section>
         <div :class="{ 'ai-layout': isOfficeInDepthIntake, 'ai-layout--help': officeHelpColumnVisible }">
         <div :class="{ 'ai-layout-main': isOfficeInDepthIntake, 'ai-layout-main--full': isOfficeInDepthIntake && !officeHelpColumnVisible }">
         <div v-if="isOfficeInDepthIntake" class="ai-pathway-badge">{{ publicPacketBadge }}</div>
@@ -2676,6 +2681,12 @@
         </div>
       </div>
 
+      <div v-else-if="step === 3 && isInformationOnlyPublicForm" class="step" role="status">
+        <h2>Your consultation request has been received.</h2>
+        <p>Your contact details, goals, and preferred times are saved for the practice to review. Kimi will follow up about arrangements. No appointment or payment is confirmed.</p>
+        <p v-if="confirmedSubmissionId">Reference number: {{ confirmedSubmissionId }}</p>
+        <a href="/p/kimi">Return to Kimi’s website</a>
+      </div>
       <div v-else-if="step === 3 && isOfficeInDepthIntake" class="step office-complete">
         <p v-if="confirmedSubmissionId" class="intake-thankyou-reference">{{ intakeLocale === 'es' ? 'Número de referencia' : 'Reference number' }}: {{ confirmedSubmissionId }}</p>
         <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
@@ -4957,6 +4968,9 @@ const t = (key) => {
 };
 
 const formTypeKey = computed(() => String(link.value?.form_type || '').toLowerCase());
+const isInformationOnlyPublicForm = computed(() => formTypeKey.value === 'public_form'
+  && isCoachingIntakeLink(link.value) && !Number(link.value?.create_client) && !Number(link.value?.create_guardian)
+  && intakeFields.value.length > 0 && templates.value.length === 0 && intakeSteps.value.length === 0);
 /** Intake link scoped to a learning class enrollment (not a company event). */
 const isProgramEnrollmentIntake = computed(() => {
   const lc = Number(link.value?.learning_class_id || 0);
@@ -8164,7 +8178,7 @@ async function continueWhoFor() {
   consentErrors.guardianFirstName = guardianFirstName.value.trim() ? '' : t('required');
   consentErrors.guardianLastName = guardianLastName.value.trim() ? '' : t('required');
   consentErrors.guardianEmail = !guardianEmail.value.trim() ? t('required') : isValidEmailAddress(guardianEmail.value) ? '' : tx('Please enter a valid email address.');
-  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
+  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value || isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
   consentErrors.guardianRelationship = (() => {
     const subject = serviceSubject.value
       || (intakeForSelf.value === true ? 'self' : intakeForSelf.value === false ? 'dependent' : '');
@@ -9673,6 +9687,7 @@ const visibleSubmissionFields = computed(() =>
 const reservedClientKeys = new Set(['client_first', 'client_last', 'client_full_name', 'client_name']);
 const visibleClientFields = (idx) =>
   clientFields.value
+    .filter((f) => !isCoachingIntakeLink(link.value) || !['first_name','last_name','email','phone'].includes(f.key))
     .filter((f) => !reservedClientKeys.has(normalizeKey(f?.key)))
     .filter((f) => !isPagedInterviewField(f))
     .filter((f) => isIntakeFieldVisible(f, intakeResponses.clients[idx] || {}));
@@ -10078,6 +10093,7 @@ const loadLink = async ({ background = false } = {}) => {
     if (
       !templates.value.length
       && !intakeSteps.value.length
+      && !isInformationOnlyPublicForm.value
       && String(link.value?.form_type || '').toLowerCase() !== 'smart_school_roi'
       && String(link.value?.form_type || '').toLowerCase() !== 'smart_disclosure'
       && String(link.value?.form_type || '').toLowerCase() !== 'smart_registration'
@@ -10948,6 +10964,9 @@ const syncClientNamesToResponses = () => {
     if (lastName && (!response.client_last || !String(response.client_last).trim())) {
       response.client_last = lastName;
     }
+    if (isCoachingIntakeLink(link.value) && intakeForSelf.value) {
+      Object.assign(response, {first_name:firstName,last_name:lastName,email:guardianEmail.value,phone:guardianPhone.value});
+    }
     intakeResponses.clients[idx] = response;
   });
 };
@@ -10957,6 +10976,12 @@ const ensureSessionToken = async () => {
 };
 
 const submitConsent = async () => {
+  if (isCoachingIntakeLink(link.value)) {
+    const missing = visibleSubmissionFields.value.find(field => field.required && (field.type === 'checkbox'
+      ? intakeResponses.submission[field.key] !== true
+      : intakeResponses.submission[field.key] == null || String(intakeResponses.submission[field.key]).trim() === ''));
+    if (missing) { stepError.value = `Please complete: ${txField(missing)}`; return; }
+  }
   if (!validateSchoolChildDetails()) {
     error.value = intakeLocale.value === 'es' ? 'Complete los datos de cada niño.' : 'Please complete the highlighted details for each child.';
     await nextTick();
@@ -10977,7 +11002,7 @@ const submitConsent = async () => {
   consentErrors.guardianFirstName = guardianFirstName.value.trim() ? '' : t('required');
   consentErrors.guardianEmail = !guardianEmail.value.trim() ? t('required') : isValidEmailAddress(guardianEmail.value) ? '' : tx('Please enter a valid email address.');
   consentErrors.guardianLastName = !guardianLastName.value.trim() ? t('required') : '';
-  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
+  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value || isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
   const clientFirst = intakeForSelf.value ? guardianFirstName.value : clients.value?.[0]?.firstName;
   const clientLast = intakeForSelf.value ? guardianLastName.value : clients.value?.[0]?.lastName;
   const clientNamesLater = step.value === WHO_FOR_STEP && intakeForSelf.value === false && !isOfficeInDepthIntake.value;
@@ -12376,6 +12401,7 @@ const completeClinicalQuestionsStep = async () => {
 };
 
 const handleCurrentFlowContinue = () => {
+  if (isInformationOnlyPublicForm.value) return finalizePacket();
   if (usesSchoolChildDetails.value && schoolChildDetailsOpen.value) return saveSchoolChildDetails();
   const type = String(currentFlowStep.value?.type || '');
   if (type === 'smart_disclosure' || type === 'disclosure') {
@@ -12411,6 +12437,7 @@ const handleCurrentFlowContinue = () => {
   return completeQuestionStep();
 };
 const currentFlowContinueLabel = computed(() => {
+  if (isInformationOnlyPublicForm.value) return 'Send request';
   const next = flowSteps.value[currentFlowIndex.value + 1];
   if (!next && currentFlowStep.value && !isJobApplication.value && !isMedicalRecordsRequest.value
     && !isPacketSectionStepType(currentFlowStep.value.type) && !['smart_disclosure', 'disclosure'].includes(currentFlowStep.value.type)) return t('submitEnrollment');
@@ -12692,7 +12719,7 @@ const finalizePacket = async () => {
     step.value = 3;
     clearPersistedDraft();
     void maybeCreateOfficeCoGuardianInvite(resp.data);
-    if (!downloadUrl.value && !jobApplicationSubmitted.value && readyDownloads < expectedKids) {
+    if (!resp.data?.documentFreeSubmission && !downloadUrl.value && !jobApplicationSubmitted.value && readyDownloads < expectedKids) {
       if (!isOfficeInDepthIntake.value) {
         pollForDownloadUrl();
       } else if (!coGuardianInviteResult.value) {

@@ -54,6 +54,8 @@ import PublicIntakeSigningService from '../services/publicIntakeSigning.service.
 import { buildRegistrationTicketPdf } from '../services/registrationTicketPdf.service.js';
 import DocumentSigningService from '../services/documentSigning.service.js';
 import PublicIntakeClientService, { deriveInitials } from '../services/publicIntakeClient.service.js';
+import { assertCoachingIntakeResponses, isDocumentFreeCoachingInquiry } from '../utils/coachingIntakeValidation.js';
+import { notifyCoachingInquiry } from '../services/coachingInquiry.service.js';
 import { isOfficeEarlyAccountProvisionLink } from '../utils/officeIntakeLink.js';
 import * as CoGuardianInvite from '../services/coGuardianInvite.service.js';
 import { resolveIntakeLegalFromTheme } from '../content/intakeLegalCopy.js';
@@ -7199,6 +7201,7 @@ export const createPublicConsent = async (req, res, next) => {
       if (!emails.length || emails.some(email => !isValidEnrollmentEmail(email))) throw Object.assign(new Error('Enter a valid guardian email address.'), { status: 400 });
     }
     const intakeData = req.body?.intakeData ? { ...req.body.intakeData } : null;
+    assertCoachingIntakeResponses(link, intakeData);
     if (intakeData) delete intakeData.guardianSubmission;
     validateIntakeMatchingPreferences(intakeData);
     stripIneligibleProviderPreference(link, intakeData);
@@ -8000,6 +8003,10 @@ export const finalizePublicIntake = async (req, res, next) => {
     }
 
     const allAllowedTemplates = await loadAllowedTemplates(link);
+    if (isDocumentFreeCoachingInquiry(link, allAllowedTemplates)
+      && !matchesIntakeSession(String(req.body?.sessionToken || req.headers['x-intake-session'] || ''), submission.session_token)) {
+      return res.status(403).json({error:{message:'A valid intake session is required'}});
+    }
     const isEmbeddedSmartRoiFinalize = Boolean(
       hasProgrammedSchoolRoiStep(link)
       && req.body?.intakeData?.smartSchoolRoi
@@ -8013,6 +8020,9 @@ export const finalizePublicIntake = async (req, res, next) => {
     // Idempotent retry: if already submitted, return existing result (no duplicate work, no data loss)
     const isJobApplication = String(link.form_type || '').toLowerCase() === 'job_application';
     if (String(submission.status || '').toLowerCase() === 'submitted') {
+      if (isDocumentFreeCoachingInquiry(link, allAllowedTemplates)) {
+        return res.json({success:true,status:'submitted',submissionId,documentFreeSubmission:true});
+      }
       if (isJobApplication && submission.guardian_user_id) {
         let downloadUrl = null;
         if (submission.combined_pdf_path) {
@@ -8157,6 +8167,7 @@ export const finalizePublicIntake = async (req, res, next) => {
 
     const now = new Date();
     let intakeData = req.body?.intakeData ? { ...req.body.intakeData } : null;
+    assertCoachingIntakeResponses(link, intakeData);
     if (intakeData) delete intakeData.guardianSubmission;
     let assignedDisclosureMarker=link.custom_messages||{};if(typeof assignedDisclosureMarker==='string'){try{assignedDisclosureMarker=JSON.parse(assignedDisclosureMarker);}catch{assignedDisclosureMarker={};}}
     const assignedSmartDisclosure=!!(boundClientUpdate&&isStandaloneSmartDisclosure&&assignedDisclosureMarker.disclosureContentHash);
@@ -8220,6 +8231,12 @@ export const finalizePublicIntake = async (req, res, next) => {
       retention_expires_at: retentionExpiresAt,
       session_token: String(req.body?.sessionToken || '').trim() || null
     });
+
+    if (isDocumentFreeCoachingInquiry(link, allAllowedTemplates)) {
+      try { await notifyCoachingInquiry(link, updatedSubmission); }
+      catch (error) { console.warn('[coaching inquiry] Owner notification failed; request remains in agency setup.', {submissionId,code:error.code || null}); }
+      return res.json({success:true,status:'submitted',submissionId,documentFreeSubmission:true});
+    }
 
     // Job application: create candidate, migrate uploads, return success (no client, no document validation)
     if (isJobApplication) {
@@ -10829,6 +10846,7 @@ export const submitPublicIntake = async (req, res, next) => {
 
     const now = new Date();
     let intakeData = req.body?.intakeData ? { ...req.body.intakeData } : null;
+    assertCoachingIntakeResponses(link, intakeData);
     if (intakeData) delete intakeData.guardianSubmission;
     validateIntakeMatchingPreferences(intakeData);
     await validateAndStampIntakeCommunications({ link, agencyId: await resolveAgencyIdForLink(link), intakeData, submittedAt: now });

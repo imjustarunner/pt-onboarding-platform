@@ -4,6 +4,7 @@
     <p v-if="loading" role="status">Loading your business account…</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <template v-if="profile">
+      <CoachingPracticeSetup v-if="agencyStore.currentAgency?.organization_type === 'life_coach'" :agency-id="agencyId" :slug="agencyStore.currentAgency.slug" />
       <section class="profile-card"><h2>Business details</h2><form @submit.prevent="saveProfile">
         <div class="fields">
           <label>Business name<input v-model="profile.name" maxlength="255" required /></label>
@@ -30,6 +31,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import CoachingPracticeSetup from '../../components/admin/CoachingPracticeSetup.vue';
 import { useAgencyStore } from '../../store/agency';
 import api from '../../services/api';
 import AgencyStripeConnectSection from '../../components/admin/AgencyStripeConnectSection.vue';

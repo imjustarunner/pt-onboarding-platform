@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { notificationDestination, notificationDismissPayload } from '../notificationActions';
 
 describe('notificationActions', () => {
+  it('opens the coaching agency’s request list even when another agency is selected',()=>{
+    expect(notificationDestination({type:'new_prospective_inquiry',related_entity_type:'coaching_inquiry',agency_id:432,audience_json:'{"practiceSlug":"kimi"}'},{organizationSlug:'nlu'})).toBe('/kimi/admin/business-account#consultation-requests');
+  });
   it('opens the completed reference with candidate and company scope', () => {
     expect(notificationDestination({type:'hiring_reference_received',related_entity_type:'hiring_candidate',related_entity_id:1849,agency_id:463,audience_json:{referenceIndex:1,referenceRequestId:47}},{organizationSlug:'juniper-qa'})).toEqual({path:'/juniper-qa/admin/hiring/applicants',query:{agencyId:'463',candidateId:'1849',tab:'references',referenceIndex:'1',referenceRequestId:'47'}});
   });

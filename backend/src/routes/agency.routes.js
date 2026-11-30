@@ -2,6 +2,8 @@ import { openCompanyEventConversation } from '../controllers/companyEventConvers
 import { excludeSupportSettings } from '../middleware/supportContentAccess.middleware.js';
 import { updateDashboardIcon } from '../controllers/dashboardIcons.controller.js';
 import express from 'express';
+import { requireAgencyAdmin } from '../middleware/auth.middleware.js';
+import { getCoachingPracticeSetup } from '../controllers/coachingPracticeSetup.controller.js';
 import { body } from 'express-validator';
 import { getAllAgencies, getAgencyById, getAgencyBySlug, createAgency, updateAgency, archiveAgency, restoreAgency, deleteAgencyHard, getArchivedAgencies, getAgencyByPortalUrl, getThemeByPortalUrl, getLoginThemeByPortalUrl, listAffiliatedOrganizations, resolvePortalByHost, getAgencyNotificationSender, putAgencyNotificationSender } from '../controllers/agency.controller.js';
 import { getTenantPeopleSnapshot } from '../controllers/agencyTenantPeopleSnapshot.controller.js';
@@ -562,6 +564,7 @@ router.get('/management-team/eligible-users', authenticate, requireSuperAdmin, l
 router.get('/management-team/role-types', authenticate, getRoleTypes);
 // Providers creating clients (e.g. Documentation Hub) need this list; controller still enforces agency membership.
 router.get('/:id/affiliated-organizations', authenticate, listAffiliatedOrganizations);
+router.get('/:agencyId/coaching-setup', authenticate, requireAgencyAdmin, getCoachingPracticeSetup);
 router.get('/:id/business-cards', authenticate, getBusinessCardTemplate);
 router.put('/:id/business-cards', authenticate, putBusinessCardTemplate);
 router.get('/:id/business-cards/people/:userId', authenticate, getEmployeeBusinessCard);

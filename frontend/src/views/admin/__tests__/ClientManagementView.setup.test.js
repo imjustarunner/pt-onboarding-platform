@@ -27,6 +27,20 @@ vi.mock('vue-router',()=>({onBeforeRouteLeave:vi.fn(),useRoute:()=>({params:{org
 import ClientManagement from '../ClientManagementView.vue';
 import { useAgencyStore } from '../../../store/agency';
 import { clearClientManagementWorkspaces } from '../../../utils/clientManagementWorkspace';
+it('offers separate Clinical, Learning, and Coaching client creation in a coaching agency',async()=>{
+ localStorage.clear();sessionStorage.clear();clearClientManagementWorkspaces();vi.clearAllMocks();authMock.user.role='admin';
+ const root={id:432,name:'Synthetic coaching practice',slug:'synthetic',organization_type:'life_coach',account_owner_user_id:10};
+ const children=[{id:433,name:'Clinical workspace',organization_type:'clinical'},{id:434,name:'Learning workspace',organization_type:'learning'}];
+ apiMock.get.mockImplementation(async url=>({data:String(url).startsWith('/clients?')?{items:[],total:0}:url==='/agencies/432'?root:url==='/agencies/432/affiliated-organizations'?children:[]}));
+ const pinia=createPinia();setActivePinia(pinia);const agency=useAgencyStore(pinia);agency.userAgencies=[root];agency.agencies=[root];agency.currentAgency=root;
+ const wrapper=shallowMount(ClientManagement,{global:{plugins:[pinia],stubs:{RouterLink:true,Teleport:true}}});
+ try{
+  await flushPromises();await wrapper.vm.fetchLinkedOrganizations();await flushPromises();
+  expect(wrapper.vm.allowedCreateClientTypes.map(type=>type.label)).toEqual(['Learning','Clinical','Coaching']);
+  wrapper.vm.newClient.organization_id=434;await flushPromises();expect(wrapper.vm.newClient.client_type).toBe('learning');
+  wrapper.vm.newClient.organization_id=432;await flushPromises();expect(wrapper.vm.newClient.client_type).toBe('basic_nonclinical');
+ }finally{wrapper.unmount();clearClientManagementWorkspaces();authMock.user.role='support';}
+});
 const creationLaunchCases=['admin','support','super_admin'].flatMap(role=>
  ['All Clients','New Enrollments','Client Exchange','Possible duplicates','Inactive'].map(tab=>({role,tab})));
 it.each(creationLaunchCases)('opens the office records dialog for $role from $tab',async({role,tab})=>{

@@ -1770,6 +1770,7 @@
 </template>
 
 <script setup>
+import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import BusinessCardsDialog from '../../components/admin/BusinessCardsDialog.vue';
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -2048,7 +2049,7 @@ const resetUserFilters = () => {
 const agencyOptions = computed(() => {
   const list = Array.isArray(agencies.value) ? agencies.value : [];
   return list
-    .filter((o) => String(o?.organization_type || 'agency').toLowerCase() === 'agency')
+    .filter(isAgencyOrganization)
     .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
 });
 
@@ -2555,7 +2556,7 @@ watch(
 const parentAgenciesForUserCreate = computed(() => {
   const list = Array.isArray(agencies.value) ? agencies.value : [];
   return list
-    .filter((o) => String(o?.organization_type || 'agency').toLowerCase() === 'agency')
+    .filter(isAgencyOrganization)
     .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
 });
 

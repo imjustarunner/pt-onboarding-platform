@@ -13,6 +13,7 @@
     <ContractSchedulingNotice v-if="canManageOwnAvailability && ['account', 'availability', 'compensation'].includes(activeSection)" :provider-id="userId" :agency-id="agencyId" @open="$emit('select-section','availability')" />
     <div data-profile-my-section="account" v-show="activeSection === 'account'" class="acct-hub__pane">
       <AccountInfoView />
+      <router-link v-if="canSetOwnRates && Number(agencyStore.currentAgency?.account_owner_user_id) === Number(userId)" class="btn btn-secondary" :to="`/${agencyStore.currentAgency.slug}/admin/business-account`">Set up and manage my agency</router-link>
       <ProviderBillingSettings v-if="canSetOwnRates" :agency-id="agencyId" :provider-id="userId" />
       <router-link v-if="canSetOwnRates && Number(agencyStore.currentAgency?.account_owner_user_id) === Number(userId)" class="btn btn-secondary" :to="`/${agencyStore.currentAgency.slug}/admin/package-catalog`">Manage coaching packages and cancellation policies</router-link>
       <FamilyLedgerPanel v-if="agencyId && ['client','client_guardian'].includes(authStore.user?.role)" :agency-id="agencyId" />

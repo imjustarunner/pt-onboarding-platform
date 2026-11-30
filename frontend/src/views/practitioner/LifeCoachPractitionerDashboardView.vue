@@ -14,6 +14,7 @@
     :unread-messages="unreadMessages"
   >
     <template #top-actions>
+      <router-link class="ps-btn primary" :to="`/${slug}/admin/business-account`">Set up my agency</router-link>
       <button type="button" class="ps-btn ghost" :disabled="startingLbw" @click="startSelfLifeBalance">
         {{ startingLbw ? 'Starting…' : 'My Life Balance' }}
       </button>
