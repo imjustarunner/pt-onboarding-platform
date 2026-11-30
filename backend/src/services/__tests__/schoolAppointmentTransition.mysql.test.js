@@ -30,15 +30,19 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   db=mysql.createPool({...options,database:schema,connectionLimit:10});m.execute.mockImplementation((...args)=>db.execute(...args));m.query.mockImplementation((...args)=>db.query(...args));m.getConnection.mockImplementation(()=>db.getConnection());
   for(const sql of [
    'CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(60),organization_type VARCHAR(20),timezone VARCHAR(60))',
-   'CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(60),last_name VARCHAR(60))',
+   'CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(60),last_name VARCHAR(60),is_active BOOLEAN DEFAULT TRUE)',
    'CREATE TABLE tenant_services(id INT UNSIGNED PRIMARY KEY)',
    'CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,organization_id INT,provider_id INT,initials VARCHAR(20),identifier_code VARCHAR(30),status VARCHAR(30) DEFAULT \'ACTIVE\',client_status_id INT,is_demo BOOLEAN,created_via_dev_fill BOOLEAN,compliance_archived_at DATETIME,termination_reason VARCHAR(100),terminated_at DATETIME,terminated_by_user_id INT,termination_last_provider_id INT,termination_last_provider_name VARCHAR(100),termination_effective_date DATE,updated_at DATETIME)',
-   'CREATE TABLE client_statuses(id INT PRIMARY KEY,status_key VARCHAR(30))',
+   'CREATE TABLE client_statuses(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,status_key VARCHAR(30),label VARCHAR(80),is_active BOOLEAN DEFAULT TRUE,UNIQUE(agency_id,status_key))',
    'CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN)',
+   'CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN)',
+   'CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,is_active BOOLEAN,service_status VARCHAR(30))',
+   'CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT)',
+   'CREATE TABLE client_status_history(id INT AUTO_INCREMENT PRIMARY KEY,client_id INT,changed_by_user_id INT,field_changed VARCHAR(80),from_value TEXT,to_value TEXT,note TEXT)',
    'CREATE TABLE provider_school_assignments(id INT PRIMARY KEY,school_organization_id INT,provider_user_id INT,day_of_week VARCHAR(20),is_active BOOLEAN,start_time TIME,end_time TIME)',
    'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,school_organization_id INT)',
    'CREATE TABLE client_organization_assignments(client_id INT,organization_id INT,is_active BOOLEAN)',
-   'CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN)',
+   'CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN,service_day VARCHAR(20))',
    'CREATE TABLE organization_affiliations(agency_id INT,organization_id INT,is_active BOOLEAN)',
    'CREATE TABLE school_profiles(school_organization_id INT,district_name VARCHAR(60))',
    'CREATE TABLE company_events(id INT,agency_id INT,organization_id INT,district_name VARCHAR(60),event_type VARCHAR(60),title VARCHAR(60),description TEXT,starts_at DATETIME,ends_at DATETIME,timezone VARCHAR(60),created_at DATETIME,created_by_user_id INT,is_active BOOLEAN,school_event_status VARCHAR(30))',
@@ -53,18 +57,24 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   for(const file of ['979_unified_appointments.sql','238_school_portal_soft_schedule_slots.sql','1786_school_appointment_transition.sql']){
    const contents=await readFile(new URL(`../../../../database/migrations/${file}`,import.meta.url),'utf8');for(const sql of splitSqlStatements(contents)){await db.query(sql);if(/CREATE TRIGGER school_schedule_slot_identity_detach/.test(sql))createSafetyTrigger=sql;}
   }
+  // Complete the normal enrollment lifecycle schema used by the appointment domain.
+  // Keep real reconciliation enabled rather than mocking away its client/status writes.
+  await db.query(`ALTER TABLE clients ADD client_type VARCHAR(30),ADD service_day VARCHAR(20),ADD staff_onboarding_completed_at DATETIME,ADD agency_intake_json JSON,ADD onboarding_docs_json JSON,ADD updated_by_user_id INT,ADD last_activity_at DATETIME,ADD services_started_at DATE`);
+  await db.query('ALTER TABLE office_events ADD office_location_id INT');
+  await db.query('ALTER TABLE clinical_sessions ADD agency_id INT,ADD client_id INT,ADD encounter_status VARCHAR(30),ADD scheduled_start_at DATETIME,ADD office_event_id INT');
+  await db.query('ALTER TABLE clinical_notes ADD agency_id INT,ADD client_id INT,ADD note_type VARCHAR(40)');
   await db.query(`ALTER TABLE appointments ADD service_location_id INT,ADD source_timezone VARCHAR(60),ADD product_origin VARCHAR(30),ADD location_label VARCHAR(100),ADD service_code VARCHAR(30),ADD addon_service_codes_json JSON,ADD office_booking_request_id INT,ADD cancellation_policy_id INT,ADD cancel_deadline_at DATETIME,ADD cancellation_reason TEXT,ADD cancellation_fee_cents INT,ADD cancellation_recommendation_json JSON,ADD canceled_at DATETIME,ADD canceled_by_user_id INT,ADD others_present_names VARCHAR(500),ADD video_room_mode VARCHAR(30),ADD notification_mode VARCHAR(30)`);
   await db.query("INSERT INTO agencies VALUES(450,'Synthetic practice','agency','America/Denver'),(451,'Synthetic school','school','America/Denver'),(452,'Other school','school','America/Denver')");
-  await db.query("INSERT INTO users VALUES(7,'Synthetic','Provider'),(12,'Synthetic','School staff'),(99,'Synthetic','Admin')");
+  await db.query("INSERT INTO users(id,first_name,last_name) VALUES(7,'Synthetic','Provider'),(12,'Synthetic','School staff'),(99,'Synthetic','Admin')");
   await db.query('INSERT INTO agency_service_locations VALUES(10,450,451),(20,450,452)');
   await db.query('INSERT INTO organization_affiliations VALUES(450,451,1)');
   await db.query("INSERT INTO school_profiles VALUES(451,'Synthetic district')");
   await db.query("INSERT INTO provider_school_assignments VALUES(1,451,7,'Monday',1,'08:00','15:00'),(2,451,7,'Tuesday',1,'08:00','15:00')");
  });
  beforeEach(async()=>{
-  for(const table of ['school_schedule_appointment_links','school_schedule_transitions','appointment_participants','appointment_billing','appointments','soft_schedule_slots','clients','client_provider_assignments','client_organization_assignments','clinical_notes','clinical_sessions','provider_schedule_events','company_events'])await db.query(`DELETE FROM ${table}`);
+  for(const table of ['school_schedule_appointment_links','school_schedule_transitions','appointment_participants','appointment_billing','appointments','soft_schedule_slots','clients','client_provider_assignments','client_organization_assignments','clinical_notes','clinical_sessions','provider_schedule_events','company_events','client_status_history'])await db.query(`DELETE FROM ${table}`);
   await db.query("INSERT INTO clients(id,agency_id,organization_id,provider_id,initials,identifier_code) VALUES(1,450,451,7,'AA','SYN-AA'),(2,450,451,7,'BB','SYN-BB'),(3,999,451,7,'XX','OTHER-PRACTICE')");
-  await db.query('INSERT INTO client_organization_assignments VALUES(1,451,1),(2,451,1),(3,451,1)');await db.query('INSERT INTO client_provider_assignments VALUES(1,451,7,1),(2,451,7,1)');
+  await db.query('INSERT INTO client_organization_assignments VALUES(1,451,1),(2,451,1),(3,451,1)');await db.query('INSERT INTO client_provider_assignments(client_id,organization_id,provider_user_id,is_active) VALUES(1,451,7,1),(2,451,7,1)');
   await db.query("INSERT INTO soft_schedule_slots(id,school_organization_id,weekday,provider_user_id,slot_index,start_time,end_time,client_id,created_by_user_id,updated_by_user_id) VALUES(10,451,'Monday',7,1,'09:00','10:00',1,99,99),(11,451,'Monday',7,2,NULL,NULL,2,99,99)");
   await db.query("INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,status,source,service_location_id,source_timezone,product_origin,service_code,provider_schedule_event_id) VALUES(100,450,7,'2028-11-06 16:00:00','2028-11-06 17:00:00','scheduled','school_weekly',10,'America/Denver','full_suite','90837',77)");
   await db.query("INSERT INTO appointment_participants(appointment_id,client_id,role) VALUES(100,1,'client')");await db.query("INSERT INTO provider_schedule_events(id,provider_id,agency_id,start_at,end_at,status,updated_by_user_id) VALUES(77,7,450,'2028-11-06 16:00:00','2028-11-06 17:00:00','ACTIVE',99)");
@@ -124,7 +134,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   await expect(move({})).rejects.toThrow('closed');await db.query('DELETE FROM company_events');
   await db.query("INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,status) VALUES(101,450,7,'2028-11-07 17:00:00','2028-11-07 18:00:00','scheduled')");
   await expect(move({})).rejects.toMatchObject({status:409});await db.query('DELETE FROM appointments WHERE id=101');
-  await db.query('INSERT INTO clinical_sessions VALUES(1,100)');await db.query("INSERT INTO clinical_notes VALUES(1,1,0,'2028-11-05 17:00:00')");await db.query('UPDATE appointments SET clinical_session_id=1 WHERE id=100');
+  await db.query('INSERT INTO clinical_sessions(id,appointment_id) VALUES(1,100)');await db.query("INSERT INTO clinical_notes(id,clinical_session_id,is_deleted,provider_signed_at) VALUES(1,1,0,'2028-11-05 17:00:00')");await db.query('UPDATE appointments SET clinical_session_id=1 WHERE id=100');
   appointment=(await list()).appointments[0];await expect(move({})).rejects.toThrow('signed note');
   expect((await db.query('SELECT start_at FROM appointments WHERE id=100'))[0][0].start_at).toBe('2028-11-06 16:00:00');
  });
