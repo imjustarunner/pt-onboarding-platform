@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const transaction=vi.hoisted(()=>({beginTransaction:vi.fn(),execute:vi.fn(async()=>[[]]),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:{getConnection:vi.fn(async()=>transaction)}}));
+vi.mock('../../config/database.js',()=>({default:{getConnection:vi.fn(async()=>transaction),execute:vi.fn()},onTableWrite:vi.fn()}));
 vi.mock('../familyBillingPolicy.service.js', () => ({ requireResponsiblePayer: vi.fn() }));
 vi.mock('../../utils/learningAccess.js', () => ({ assertLearningClientAccess: vi.fn() }));
 vi.mock('../tutoringLearningOs.service.js', () => ({ StudentSubject: { findById: vi.fn() }, StudentLearningPlan: { findById: vi.fn(), findGoalById: vi.fn(), listObjectives:vi.fn(async()=>[]), update: vi.fn(), create: vi.fn(), updateGoal: vi.fn(), getPlanBundle: vi.fn() } }));
