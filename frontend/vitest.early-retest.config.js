@@ -1,0 +1,3 @@
+import vue from '@vitejs/plugin-vue';
+import regression from './vitest.nov30-retest.config.js';
+export default {plugins:[vue()],resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},test:{environment:'jsdom',restoreMocks:true,maxWorkers:2,include:[...regression.test.include,'src/components/clinical/__tests__/NoteAidGeneratedPlan.test.js','src/components/clinical/__tests__/NoteAidObjectiveRatings.test.js','src/components/school/__tests__/SchoolContactPlanSplash.test.js','src/components/schedule/__tests__/officeSessionBookingFlow.test.js','src/components/schedule/__tests__/reservationLocationHeader.test.js']}};

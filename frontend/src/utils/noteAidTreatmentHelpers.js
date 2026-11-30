@@ -213,7 +213,7 @@ export function buildObjectiveRatingsContextText(entries = []) {
         ? `Objective: ${e.objective_text}`
         : '';
     if (e.disposition && e.disposition !== 'rated') {
-      lines.push(`${goalBit} | ${objBit} | ${String(e.disposition).replace(/_/g, ' ')}`);
+      lines.push(`${goalBit} | ${objBit} | ${e.disposition === 'measured' ? `Observation using objective measure: ${e.notes || ''}` : String(e.disposition).replace(/_/g, ' ')}`);
     } else if (e.scaleValue != null || e.scale_value != null) {
       const scale = e.scaleValue ?? e.scale_value;
       const target = e.scaleTarget ?? e.scale_target_at_rating ?? e.scale_target;

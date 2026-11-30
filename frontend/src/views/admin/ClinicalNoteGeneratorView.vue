@@ -9520,6 +9520,7 @@ const persistSessionObjectiveRatings = async ({beforeCheck=false}={}) => {
           agencyId: aid,
           clientId: cid,
           disposition: r.disposition || 'rated',
+          notes: r.notes || null,
           scaleValue: r.scaleValue,
           scaleTarget: r.scaleTarget,
           previousScaleValue: r.previousScaleValue,

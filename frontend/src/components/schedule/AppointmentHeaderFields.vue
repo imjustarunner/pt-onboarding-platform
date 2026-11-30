@@ -163,13 +163,9 @@
           >
             <option value="">Select service code…</option>
             <option v-if="primaryServiceCode && !primaryServiceCodeOptions.some(option => option.code === primaryServiceCode)" :value="primaryServiceCode">{{ primaryServiceCode }}</option>
-            <option
-              v-for="opt in visiblePrimaryServiceCodeOptions"
-              :key="`ahf-psc-${opt.code}`"
-              :value="opt.code"
-            >
-              {{ formatCodeLabel(opt) }}
-            </option>
+            <optgroup v-for="group in primaryServiceCodeGroups" :key="group.label" :label="group.label">
+              <option v-for="opt in group.options" :key="`ahf-psc-${opt.code}`" :value="opt.code">{{ formatCodeLabel(opt) }}</option>
+            </optgroup>
           </select>
             <ServiceInformation presentation="button" :service-code="primaryServiceCode" :agency-id="agencyId" :service-info="primaryServiceCodeOptions.find(option => String(option.code).toUpperCase() === String(primaryServiceCode).toUpperCase())?.serviceInfo || null" />
           </div>
@@ -186,7 +182,7 @@
           class="ahf-field ahf-field--client"
           :class="{ 'ahf-field--participant-open': participantTrayOpen, 'ahf-field--grow': bookSessionLayout }"
         >
-          <span class="ahf-label">{{ participantLabel }} <span v-if="bookSessionLayout" class="ahf-req">*</span></span>
+          <label class="ahf-label" for="appointment-primary-client">{{ participantLabel }} <span v-if="bookSessionLayout" class="ahf-req">*</span></label>
           <slot name="participant">
             <span class="ahf-value">{{ participantSummary || '—' }}</span>
           </slot>
@@ -664,6 +660,16 @@ function selectDelivery(modality, audioOnly) {
   emit('update:modality', modality);
 }
 const moreServices = ref(false);
+const primaryServiceCodeGroups = computed(() => {
+  const groups = [
+    { label: 'Common services', options: [] },
+    { label: 'Additional eligible services', options: [] }
+  ];
+  for (const option of visiblePrimaryServiceCodeOptions.value) {
+    groups[commonServiceCodes.value.has(String(option.code).toUpperCase()) ? 0 : 1].options.push(option);
+  }
+  return groups.filter(group => group.options.length);
+});
 const actualDurationMinutes=computed(()=>{const minutes=time=>/^\d{2}:\d{2}$/.test(time)?Number(time.slice(0,2))*60+Number(time.slice(3)):NaN;const duration=minutes(props.endTime)-minutes(props.startTime);return duration>0?duration:null;});
 const commonServiceCodes = computed(() => new Set(['90837','90791',String(props.primaryServiceCode || '').toUpperCase()]));
 const hasMorePrimaryServices = computed(() => props.primaryServiceCodeOptions.some(option=>['90837','90791'].includes(String(option.code).toUpperCase())) && props.primaryServiceCodeOptions.some(option=>!commonServiceCodes.value.has(String(option.code).toUpperCase())));

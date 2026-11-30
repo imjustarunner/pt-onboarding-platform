@@ -1,6 +1,8 @@
 import { it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import Ratings from '../NoteAidObjectiveRatings.vue';
+import { planObjectiveReview, formatObjectiveRatings } from '../../../utils/narrivaObjectiveReview.js';
+import { formatObjectiveRatingLine } from '../../../utils/noteAidUiHelpers.js';
 import { priorObjectiveRating, buildObjectiveRatingsContextText } from '../../../utils/noteAidTreatmentHelpers.js';
 const history = [
   { id: 1, objective_id: 11, date_of_service: '2026-08-01', rated_at: '2026-09-25', scale_value: 8 },
@@ -56,4 +58,32 @@ it('highlights reached objective and goal targets and includes the verified achi
   expect(entries[0].targetAchieved).toBe(true);
   expect(buildObjectiveRatingsContextText(entries)).toContain('Objective target achieved in this session');
   wrapper.unmount();
+});
+
+it('records the alternate measure without inventing a numeric scale or marking it deferred', async () => {
+ const w = mount(Ratings, { props: { goals: [{ id: 1, goal_text: 'Goal', objectives: [{ id: 9, objective_text: 'Practice three times each week', measurement_method: 'Alternate measure: weekly practice count' }] }] } });
+ expect(w.findAll('.na-scale-btn')).toHaveLength(0);
+ const button = w.findAll('button').find(b => b.text() === 'Record observation');
+ expect(button.element.disabled).toBe(true);
+ await w.get('textarea').setValue('Practiced four times this week.'); await button.trigger('click');
+ const entry = w.vm.getRatings()[0];
+ expect(entry).toMatchObject({ disposition: 'measured', notes: 'Practiced four times this week.', scaleValue: null, progressLabel: null });
+ expect(buildObjectiveRatingsContextText([entry])).toContain('Observation using objective measure: Practiced four times this week.');
+ w.unmount();
+});
+
+it('keeps alternate observations in generation review and chart copy without scoring them', () => {
+ const row={objectiveId:9,objectiveText:'Practice count',disposition:'measured',notes:'Four practices',raterKind:'clinician'};
+ const goals=[{goal_text:'Goal',objectives:[{id:9,objective_text:'Practice count',measurement_method:'Alternate measure: practice count'}]}];
+ const review=planObjectiveReview(goals,[row]); expect(review.missing).toEqual([]);
+ expect(formatObjectiveRatings(review.objectives)).toContain('Observation using objective measure: Four practices');
+ expect(formatObjectiveRatingLine(row)).toContain('Four practices');
+ expect(planObjectiveReview([{objectives:[{id:9,scale_start:3,scale_target:7}]}],[row]).missing).toEqual([9]);
+ expect(planObjectiveReview(goals,[{...row,notes:''}]).missing).toEqual([9]);
+});
+
+it('keeps alternate-measure typing locked when the parent requires spoken input', async () => {
+ const w=mount(Ratings,{props:{readOnlyText:true,goals:[{id:1,objectives:[{id:9,skipScale:true}]}]}});
+ expect(w.get('textarea').element.readOnly).toBe(true); await w.get('textarea').trigger('focus');
+ expect(w.emitted('text-entry-attempt')).toHaveLength(1); expect(w.vm.getRatings()).toEqual([]); w.unmount();
 });

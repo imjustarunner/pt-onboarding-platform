@@ -172,14 +172,15 @@ it('lists provider-signed plans for their assigned supervisor when discretionary
 it.skipIf(process.env.CLINICAL_REVIEW_MYSQL_TEST !== '1')('reads and approves corrections against the migrated MySQL encounter schema', async () => {
   // Only the disposable CI database is allowed. A connection-local temporary
   // table shadows the fixture table; no retained database records are changed.
-  expect(process.env.DB_HOST).toBe('127.0.0.1');
-  expect(process.env.DB_PORT).toBe('33316');
+  const socket = process.env.EARLY_RETEST_MYSQL_SOCKET;
+  if (socket) expect(socket).toMatch(/^\/private\/tmp\/pt-early-retest-mysql-\d{8}\/mysql\.sock$/);
+  else { expect(process.env.DB_HOST).toBe('127.0.0.1'); expect(process.env.DB_PORT).toBe('33316'); }
   expect(process.env.DB_NAME).toBe('family_billing_test');
   expect(process.env.DB_USER).toBe('family_billing_test');
   const { readFile } = await import('node:fs/promises');
   const { default: mysql } = await import('mysql2/promise');
   const { applyApprovedServiceDetails } = await import('../../services/clinicalSupervisorReview.service.js');
-  const connection = await mysql.createConnection({ host: '127.0.0.1', port: 33316, database: 'family_billing_test', user: 'family_billing_test', password: process.env.DB_PASSWORD, timezone: 'Z' });
+  const connection = await mysql.createConnection({ ...(socket ? { socketPath: socket } : { host: '127.0.0.1', port: 33316 }), database: 'family_billing_test', user: 'family_billing_test', password: process.env.DB_PASSWORD, timezone: 'Z' });
   try {
     const readMigration = name => readFile(new URL(`../../../../database/clinical_migrations/${name}`, import.meta.url), 'utf8');
     const initial = await readMigration('001_create_clinical_data_plane.sql');

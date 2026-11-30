@@ -13,6 +13,7 @@
       :provider-name="[user.firstName || user.first_name, user.lastName || user.last_name].filter(Boolean).join(' ')"
       :messages-path="orgTo('/messages')"
       :locked="sessionLockStore.isLocked || sessionLockStore.warningActive"
+      @logout="handleLogout"
     />
     <router-view v-if="route.meta?.familyCommandCenter" />
     <div v-else class="preview-root" :data-preview-viewport="effectivePreviewViewport">

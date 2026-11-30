@@ -618,6 +618,7 @@ export function formatObjectiveRatingLine(r) {
   const prefix = [goal, obj].filter(Boolean).join(' · ');
   const text = r.objectiveText || r.goalText || 'Objective';
   const disp = String(r.disposition || 'rated').replace(/_/g, ' ');
+  if (r.disposition === 'measured') return `${prefix ? `${prefix} ` : ''}${text}: Observation using objective measure: ${r.notes || ''}`;
   if (r.disposition && r.disposition !== 'rated') {
     return `${prefix ? `${prefix} ` : ''}${text}: ${disp}`;
   }

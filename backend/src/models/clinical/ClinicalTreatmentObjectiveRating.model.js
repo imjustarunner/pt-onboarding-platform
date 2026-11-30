@@ -104,7 +104,7 @@ class ClinicalTreatmentObjectiveRating {
           safeInt(clinicalNoteId),
           safeInt(draftId),
           dateOfService ? String(dateOfService).slice(0, 10) : null,
-          notes ? clampText(notes, 500) : null,
+          notes ? String(notes) : null,
           safeKind,
           label
         ]
@@ -132,7 +132,7 @@ class ClinicalTreatmentObjectiveRating {
           safeInt(clinicalNoteId),
           safeInt(draftId),
           dateOfService ? String(dateOfService).slice(0, 10) : null,
-          notes ? clampText(notes, 500) : null
+          notes ? String(notes) : null
         ]
       );
       insertId = result.insertId;

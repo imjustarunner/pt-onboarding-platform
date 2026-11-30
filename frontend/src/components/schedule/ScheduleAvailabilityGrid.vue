@@ -2261,6 +2261,7 @@
           <template #participant>
             <div v-if="editorIsClinical && isScheduleEventEditMode" class="aes-clinical-participant" :class="{ 'aes-clinical-participant--book': editorUseBookSessionLayout }">
               <select
+                id="appointment-primary-client"
                 v-model.number="scheduleEventEditForm.clientId"
                 class="ahf-input"
                 :disabled="virtualSessionClientsLoading && !virtualSessionClients.length"
@@ -2292,6 +2293,7 @@
             <div v-else-if="editorIsClinical && !isAppointmentEditMode" class="aes-clinical-participant" :class="{ 'aes-clinical-participant--book': editorUseBookSessionLayout }">
               <select
                 class="ahf-input"
+                id="appointment-primary-client"
                 :value="primarySessionClientId || 0"
                 :disabled="virtualSessionClientsLoading && !virtualSessionClients.length"
                 @change="onEditorClinicalClientChange"
