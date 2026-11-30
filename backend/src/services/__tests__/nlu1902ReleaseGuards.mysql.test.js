@@ -30,7 +30,7 @@ async function fixture(work){
    CREATE TABLE migrations_log(id INT AUTO_INCREMENT PRIMARY KEY,migration_name VARCHAR(255)NOT NULL UNIQUE,executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,execution_time_ms INT,success TINYINT,error_message TEXT)ENGINE=InnoDB;
    INSERT INTO migrations_log(migration_name,success)VALUES('1901_itsco_open_session_booking',1);
    INSERT INTO users VALUES(7,'Melissa','Mendez','staff','LPC','ACTIVE_EMPLOYEE',1,0,0,'preserve'),(8,'Other','Provider','provider','LCSW','ACTIVE',1,0,0,'preserve-other');
-   INSERT INTO agencies VALUES(2,'itsco',JSON_OBJECT('keep',1)),(6,'nextlevelup',JSON_OBJECT('keep',2,'providerCareCorrections',JSON_OBJECT('old',JSON_OBJECT('retained',true))));
+   INSERT INTO agencies VALUES(2,'itsco',JSON_OBJECT('keep',1)),(6,'nextlevelup',JSON_OBJECT('keep',2,'providerCareCorrections',JSON_OBJECT('old',JSON_OBJECT('retained',JSON_EXTRACT('true','$')))));
    INSERT INTO user_agencies VALUES(7,2,1,'admin','Credentialing',0),(7,6,1,'tutor','Tutor',1),(8,6,1,'provider','Other',1);`);
   await db.execute('INSERT INTO provider_public_profiles VALUES(7,?),(8,?)',[JSON.stringify({keep:true,serviceOfferingsByAgency:{'2':['coaching'],'6':['tutoring']},availabilityByAgency:{'2':{seesClients:false},'6':{seesClients:false,acceptingNewClients:false,virtual:true}},onlineScheduling:{enabled:false}}),JSON.stringify({keep:'other'})]);
   await work(db);
