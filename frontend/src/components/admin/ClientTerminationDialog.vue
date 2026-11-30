@@ -1,5 +1,6 @@
 <template>
-  <Teleport to="body">
+  <ClientTerminationWorkflow v-if="mode === 'terminate'" :client-id="clientId" :client-name="clientName" :agency-id="agencyId" @close="$emit('close')" @saved="$emit('saved',$event)" />
+  <Teleport v-else to="body">
     <div class="termination-overlay" @keydown="handleKeydown">
       <form ref="dialog" class="termination-dialog" role="dialog" aria-modal="true" aria-labelledby="termination-title" aria-describedby="termination-help" @submit.prevent="save">
         <h2 id="termination-title">{{ mode === 'terminate' ? 'Terminate services for' : 'Make inactive:' }} {{ clientName }}</h2>
@@ -66,6 +67,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '../../services/api';
+import ClientTerminationWorkflow from './ClientTerminationWorkflow.vue';
 import EnrollmentFollowupComposer from './EnrollmentFollowupComposer.vue';
 
 const props = defineProps({ clientId: { type: Number, required: true }, clientName: { type: String, required: true }, agencyId: Number, mode: {type:String,default:'inactive'} });
@@ -176,6 +178,7 @@ function handleKeydown(event) {
 }
 
 onMounted(async () => {
+  if(props.mode==='terminate')return;
   loadProviders();
   loadReview();
   await nextTick();

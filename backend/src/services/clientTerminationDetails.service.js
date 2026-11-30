@@ -12,7 +12,8 @@ export async function listClientTerminationProviders(client, db = pool) {
     ) OR u.id=? OR EXISTS (
       SELECT 1 FROM client_provider_assignments a WHERE a.client_id=? AND a.provider_user_id=u.id
     )
-    ORDER BY u.last_name, u.first_name, u.id`, [client.agency_id, client.provider_id || null, client.id]);
+    OR EXISTS (SELECT 1 FROM client_service_enrollments se WHERE se.client_id=? AND se.agency_id=? AND se.provider_user_id=u.id)
+    ORDER BY u.last_name, u.first_name, u.id`, [client.agency_id, client.provider_id || null, client.id, client.id, client.agency_id]);
   return rows;
 }
 

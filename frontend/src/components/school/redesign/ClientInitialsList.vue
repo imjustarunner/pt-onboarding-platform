@@ -19,6 +19,7 @@
 </template>
 
 <script setup>
+import {formatClientInitials} from '../../../utils/clientInitials.js';
 import { formatSchoolPortalClientLabel } from '../../../utils/schoolPortalClientLabel.js';
 import { isSchoolScheduleClientLocked } from '../../../utils/schoolStaffRoiLabels.js';
 
@@ -46,7 +47,8 @@ const displayId = (c) => {
   const mode = String(props.clientLabelMode || 'codes');
   if (isLocked(c) || mode !== 'full_name') {
     const src = mode === 'initials' ? (c?.initials || c?.identifier_code) : (c?.identifier_code || c?.initials);
-    let raw = String(src || '').replace(/\s+/g, '');
+    let raw = formatClientInitials(src).replace(/\s+/g, '');
+    if(mode==='initials' && raw)return raw;
     if (mode !== 'initials') raw = raw.toUpperCase();
     if (isLocked(c)) {
       if (raw) {

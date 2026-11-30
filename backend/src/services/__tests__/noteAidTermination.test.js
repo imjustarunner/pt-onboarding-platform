@@ -48,13 +48,14 @@ describe('termination history and provider decisions', () => {
   });
 });
 
-function fixture({ reason = 'goals_achieved', affectedRows = 1, failure = null, signed = true, amendment = false, enrollments=[] } = {}) {
+function fixture({ reason = 'goals_achieved', affectedRows = 1, failure = null, signed = true, amendment = false, initiated = false, enrollments=[] } = {}) {
   const calls = [];
   const connection = {
     beginTransaction: async () => calls.push('begin'),
     execute: async (sql, params) => {
       calls.push({ sql, params });
       if (failure && sql.includes(failure)) throw new Error('database failure');
+      if (sql.includes('FROM client_termination_workflows'))return [initiated ? [{id:44,destination:'school'}] : []];
       if (sql.includes('SELECT * FROM client_service_enrollments'))return [enrollments];
       if (sql.includes('INSERT IGNORE')) return [{ affectedRows }];
       if (sql.includes('SELECT first_name')) return [[{ first_name: 'Taylor', last_name: 'Morgan' }]];
@@ -150,4 +151,10 @@ describe('reviewed termination and continuity of care',()=>{
   const f=fixture({signed:false});f.note.content_review_source='provider_review';f.note.content_review_json={reviewedAt:'2026-10-21',reviewedByUserId:99};
   await recordSignedTermination(f.note,f.deps);assert.deepEqual(f.calls,[]);
  });
+});
+
+it('completing an initiated school transfer never discharges continuing agency care',async()=>{
+ const f=fixture({reason:'transfer',initiated:true});await recordSignedTermination(f.note,f.deps);
+ assert.ok(f.calls.some(c=>c?.sql?.includes('UPDATE client_termination_workflows SET clinical_note_id')));
+ assert.ok(!f.calls.some(c=>c?.lifecycle));assert.ok(f.calls.includes('commit'));
 });

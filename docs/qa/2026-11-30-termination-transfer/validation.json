@@ -1,0 +1,55 @@
+{
+  "syntheticDataOnly": true,
+  "tests": {
+    "backendVitest": 133,
+    "mysqlIntegrationIncludedInBackend": 12,
+    "frontendVitest": 23,
+    "signedTerminationNodeTests": 16,
+    "total": 172,
+    "failed": 0,
+    "skipped": 0
+  },
+  "productionBuild": "passed",
+  "browserLayouts": [
+    {
+      "view": "staff",
+      "width": 1024,
+      "bodyWidth": 1024,
+      "dialogWidth": null,
+      "tableWidth": 1000,
+      "transferButtons": 1,
+      "actionButtonOverlaps": 0,
+      "beingSeenContactAttemptsVisible": false
+    },
+    {
+      "view": "school",
+      "width": 1024,
+      "bodyWidth": 1024,
+      "dialogWidth": null,
+      "tableWidth": 1000,
+      "transferButtons": 0,
+      "actionButtonOverlaps": 0,
+      "beingSeenContactAttemptsVisible": false
+    },
+    {
+      "view": "form",
+      "width": 390,
+      "bodyWidth": 390,
+      "dialogWidth": 358,
+      "tableWidth": null,
+      "transferButtons": 0,
+      "actionButtonOverlaps": 0,
+      "beingSeenContactAttemptsVisible": false
+    },
+    {
+      "view": "form",
+      "width": 1440,
+      "bodyWidth": 1440,
+      "dialogWidth": 900,
+      "tableWidth": null,
+      "transferButtons": 0,
+      "actionButtonOverlaps": 0,
+      "beingSeenContactAttemptsVisible": false
+    }
+  ]
+}

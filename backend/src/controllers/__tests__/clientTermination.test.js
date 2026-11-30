@@ -14,7 +14,7 @@ vi.mock('../../services/clientAccessLog.service.js', () => ({ logClientAccess: h
 vi.mock('../../services/clientSchedulingGuard.service.js',()=>({withClientSchedulingLock:async(ids,work)=>work()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:h.clinical}}));
 import {clientClosureReview} from '../../services/clientClosureReview.service.js';
-import { markClientInactive, getClientTerminationProviders, terminateClient, updateClient,reactivateClient } from '../client.controller.js';
+import { getClientTerminationWorkflow, getClientTerminationWorkflowNote, postClientTerminationWorkflow, markClientInactive, getClientTerminationProviders, terminateClient, updateClient,reactivateClient } from '../client.controller.js';
 
 let req, res, next;
 describe('manual reactivation access and attribution',()=>{
@@ -75,7 +75,7 @@ describe('termination action', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it.each([terminateClient, getClientTerminationProviders])('rejects access outside the actor’s agency', async action => {
+  it.each([terminateClient, getClientTerminationProviders,getClientTerminationWorkflow,getClientTerminationWorkflowNote,postClientTerminationWorkflow])('rejects access outside the actor’s agency', async action => {
     h.agencies.mockResolvedValue([{ id: 99 }]);
     await action(req, res, next);
     expect(res.status).toHaveBeenCalledWith(403);
@@ -83,7 +83,7 @@ describe('termination action', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it.each([terminateClient, getClientTerminationProviders])('rejects school users even with agency membership', async action => {
+  it.each([terminateClient, getClientTerminationProviders,getClientTerminationWorkflow,getClientTerminationWorkflowNote,postClientTerminationWorkflow])('rejects school users even with agency membership', async action => {
     req.user.role = 'school_staff';
     await action(req, res, next);
     expect(res.status).toHaveBeenCalledWith(403);

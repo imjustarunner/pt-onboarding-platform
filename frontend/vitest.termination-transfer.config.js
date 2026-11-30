@@ -1,0 +1,3 @@
+import {defineConfig} from 'vitest/config';
+import vue from '@vitejs/plugin-vue';
+export default defineConfig({root:new URL('.',import.meta.url).pathname,plugins:[vue()],test:{environment:'jsdom',include:['src/components/admin/__tests__/ClientTerminationWorkflow.test.js','src/components/admin/__tests__/ClientTerminationSummary.test.js','src/components/school/__tests__/ClientTransferStatus.test.js','src/components/school/redesign/__tests__/ClientInitialsList.test.js','src/utils/__tests__/schoolPortalClientLabel.test.js','src/utils/__tests__/clientInitials.test.js'],maxWorkers:2,restoreMocks:true}});

@@ -1,3 +1,4 @@
+import {terminationReferralContext} from './clientTerminationReferral.service.js';
 import { canViewDemoExchange } from '../utils/clientExchangeDemo.js';
 import { hasClientDemoIdentity } from '../utils/clientExchangeDemo.js';
 import { isDemoExchangeClient, viewerMayOpenDemoExchange } from './clientExchangeDemo.service.js';
@@ -313,6 +314,7 @@ export async function createListing({
   referralKind = 'transfer',
   serviceType = 'individual',
   targetProviderUserId = null,
+  terminationWorkflowId = null,
   viewerRole = null
 }) {
   const aid = Number(agencyId);
@@ -329,7 +331,8 @@ export async function createListing({
 
   if (!['transfer', 'additional_service'].includes(referralKind)) throw Object.assign(new Error('Invalid referral purpose'), { status: 400 });
   if (!['individual', 'family', 'couples', 'group', 'other'].includes(serviceType)) throw Object.assign(new Error('Invalid service type'), { status: 400 });
-  if (!['admin', 'super_admin', 'support', 'staff'].includes(String(viewerRole || '').toLowerCase())
+  const transition=await terminationReferralContext({workflowId:terminationWorkflowId,agencyId:aid,clientId:cid,actorId:posterId});
+  if (!transition && !['admin', 'super_admin', 'support', 'staff'].includes(String(viewerRole || '').toLowerCase())
     && Number(client.provider_id) !== posterId && !(await providerHasAssignedClientAccess({ userId: posterId, clientId: cid, client }))) {
     throw Object.assign(new Error('Only the assigned provider or office staff can refer this client'), { status: 403 });
   }
@@ -337,7 +340,7 @@ export async function createListing({
   if (targetProviderUserId != null) {
     if (!Number.isInteger(Number(targetProviderUserId)) || Number(targetProviderUserId) <= 0) throw Object.assign(new Error('Invalid target provider'), { status: 400 });
     await assertReferralProvider(aid, Number(targetProviderUserId));
-    if (Number(targetProviderUserId) === Number(client.provider_id)) throw Object.assign(new Error('Select a different provider'), { status: 400 });
+    if (Number(targetProviderUserId) === Number(transition?.provider_user_id || client.provider_id)) throw Object.assign(new Error('Select a different provider'), { status: 400 });
   }
   preferences = safeJson(preferences);
   if (preferences?.providerQualification != null) preferences = {...preferences,providerQualification:normalizeExchangeQualification(preferences.providerQualification)};
@@ -360,7 +363,7 @@ export async function createListing({
   ({ demographics, preferences, presentingProblems, diagnoses } = sharedSummary);
 
   const inserted = await insertExchangeListing({ agencyId: aid, clientId: cid, postedByUserId: posterId,
-    summary: sharedSummary, notes, onlyUnassigned, referralKind, serviceType, targetProviderUserId });
+    summary: sharedSummary, notes, onlyUnassigned, referralKind, serviceType, targetProviderUserId, currentProviderUserId:transition?.provider_user_id });
   const result = { insertId: inserted.listingId };
   const resolvedCurrentProvider = inserted.currentProviderId;
   if (!inserted.created) {

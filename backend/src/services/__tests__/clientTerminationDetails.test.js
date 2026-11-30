@@ -21,7 +21,7 @@ describe('optional historical termination details', () => {
       termination_reason: 'Family requested closure', termination_effective_date: '2024-02-29',
       termination_last_provider_id: 37, termination_last_provider_name: 'Former Provider'
     });
-    expect(db.execute.mock.calls[0][1]).toEqual([2, null, 51]);
+    expect(db.execute.mock.calls[0][1]).toEqual([2, null, 51, 51, 2]);
   });
 
   it('allows an explicit unknown provider even when a current provider exists', async () => {

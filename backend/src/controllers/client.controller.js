@@ -1,3 +1,4 @@
+import { terminationWorkflowContext, initiateClientTermination, terminationStaff, readTerminationWorkflowNote, readCompletedTerminationNote } from '../services/clientTerminationWorkflow.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
 import { isRealInactiveClient } from '../utils/clientInactivePolicy.js';
 import {withClientSchedulingLock} from '../services/clientSchedulingGuard.service.js';
@@ -2928,7 +2929,7 @@ export const unarchiveClient = async (req, res, next) => {
   }
 };
 
-async function clientForTermination(req) {
+async function clientForTermination(req, {allowTransitionHistory=false} = {}) {
     const { id } = req.params;
     const userId = req.user.id;
     const userRole = req.user.role;
@@ -2940,7 +2941,7 @@ async function clientForTermination(req) {
     const roleNorm = String(userRole || '').toLowerCase();
     const isSupportStaff = ['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant'].includes(roleNorm);
     let isAssignedProvider = false;
-    if (['provider', 'provider_plus', 'intern', 'intern_plus'].includes(roleNorm)) {
+    if (['provider', 'provider_plus', 'intern', 'intern_plus','supervisor'].includes(roleNorm)) {
       try {
         const [rows] = await pool.execute(
           `SELECT 1 FROM client_provider_assignments
@@ -2949,7 +2950,7 @@ async function clientForTermination(req) {
         );
         isAssignedProvider = !!rows?.[0];
         if (!isAssignedProvider) {
-          isAssignedProvider = parseInt(currentClient.provider_id || 0, 10) === parseInt(userId, 10);
+          isAssignedProvider = await providerHasAssignedClientAccess({userId,clientId:id,client:currentClient});
         }
       } catch (e) {
         const msg = String(e?.message || '');
@@ -2958,6 +2959,10 @@ async function clientForTermination(req) {
       }
     }
 
+    if (!isSupportStaff && !isAssignedProvider && allowTransitionHistory && ['provider','provider_plus','intern','intern_plus','supervisor'].includes(roleNorm)) {
+      const [work]=await pool.execute("SELECT id FROM client_termination_workflows WHERE client_id=? AND agency_id=? AND provider_user_id=? UNION SELECT id FROM note_aid_work_queue_items WHERE client_id=? AND agency_id=? AND user_id=? AND note_kind='termination' LIMIT 1",[currentClient.id,currentClient.agency_id,userId,currentClient.id,currentClient.agency_id,userId]);
+      isAssignedProvider=work.length>0;
+    }
     if (!isSupportStaff && !isAssignedProvider) {
       throw Object.assign(new Error('Only support staff or the assigned provider can terminate a client.'), { status: 403 });
     }
@@ -2971,6 +2976,44 @@ async function clientForTermination(req) {
     }
     return currentClient;
 }
+
+export const getClientTerminationWorkflow = async (req,res,next) => {
+  try {
+    const client=await clientForTermination(req,{allowTransitionHistory:true});
+    const context=await terminationWorkflowContext(client);
+    logClientAccess(req,client.id,'view_termination_workflow').catch(()=>{});
+    res.json({...context,canManageOthers:terminationStaff(req.user)});
+  } catch(error) {
+    if(error.status)return res.status(error.status).json({error:{message:error.message}});
+    next(error);
+  }
+};
+export const getClientTerminationWorkflowNote = async (req,res,next) => {
+  try {
+    const client=await clientForTermination(req,{allowTransitionHistory:true});
+    const note=req.params.noteId
+      ? await readCompletedTerminationNote({clientId:client.id,agencyId:client.agency_id,noteId:Number(req.params.noteId)})
+      : await readTerminationWorkflowNote({clientId:client.id,agencyId:client.agency_id,workflowId:Number(req.params.workflowId)});
+    logClientAccess(req,client.id,'view_termination_note').catch(()=>{});
+    res.json(note);
+  } catch(error) {
+    if(error.status)return res.status(error.status).json({error:{message:error.message}});
+    next(error);
+  }
+};
+export const postClientTerminationWorkflow = async (req,res,next) => {
+  try {
+    const client=await clientForTermination(req,{allowTransitionHistory:true});
+    const result=await initiateClientTermination({client,actor:req.user,input:req.body||{}});
+    const updated=await Client.findById(client.id);
+    const fields=['id','agency_id','organization_id','status','client_status_id','client_status_key','client_status_label','provider_id','provider_name','provider_ids','provider_day_pairs','service_day','updated_at'];
+    logClientAccess(req,client.id,'client_provider_transition').catch(()=>{});
+    res.json({...result,client:Object.fromEntries(fields.map(key=>[key,updated?.[key]??null]))});
+  } catch(error) {
+    if(error.status)return res.status(error.status).json({error:{message:error.message}});
+    next(error);
+  }
+};
 
 export const getClientClosureReview = async (req,res,next) => {
   try { const client=await clientForTermination(req); res.json({...await clientClosureReview(client),canMarkInactive:canMarkClientInactive(req.user.role)}); }
