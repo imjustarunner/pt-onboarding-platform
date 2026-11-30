@@ -1,11 +1,11 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const m=vi.hoisted(()=>({access:vi.fn(),dashboard:vi.fn(),subjects:vi.fn(),query:vi.fn(),status:vi.fn(),entry:vi.fn()}));
-vi.mock('../../config/database.js',()=>({default:{query:m.query},onTableWrite:vi.fn()}));
-vi.mock('../../utils/learningAccess.js',()=>({assertLearningClientAccess:m.access}));
+const m=vi.hoisted(()=>({access:vi.fn(),dashboard:vi.fn(),subjects:vi.fn(),query:vi.fn(),execute:vi.fn(),overview:vi.fn(),enroll:vi.fn(),status:vi.fn(),entry:vi.fn()}));
+vi.mock('../../config/database.js',()=>({default:{query:m.query,execute:m.execute},onTableWrite:vi.fn()}));
+vi.mock('../../utils/learningAccess.js',async importOriginal=>({...await importOriginal(),assertLearningClientAccess:m.access}));
 vi.mock('../../utils/learningClassAccess.js',()=>({assertLearningSessionAccess:vi.fn()}));
-vi.mock('../../services/tutoringLearningOs.service.js',()=>({getGuardianTutoringDashboard:m.dashboard,StudentSubject:{listByClient:m.subjects}}));
+vi.mock('../../services/tutoringLearningOs.service.js',()=>({getGuardianTutoringDashboard:m.dashboard,getLearningOverview:m.overview,enrollStudentSubject:m.enroll,StudentSubject:{listByClient:m.subjects}}));
 vi.mock('../../services/guardianTutoringOffice.service.js',()=>({guardianTutoringOfficeStatus:m.status,guardianTutoringOfficeEntry:m.entry,startGuardianOfficeVisit:vi.fn()}));
-import {getGuardianDashboard,listSubjects,getGuardianOfficeStatus,getGuardianOfficeEntry} from '../tutoringLearningOs.controller.js';
+import {getOverview,enrollSubject,getGuardianDashboard,listSubjects,getGuardianOfficeStatus,getGuardianOfficeEntry} from '../tutoringLearningOs.controller.js';
 import {getStudentTutoringSessions} from '../learningProgress.controller.js';
 const req={user:{id:1759,role:'guardian'},params:{clientId:2545},query:{agencyId:453,serviceId:1042,source:'appointment',appointmentId:324}};
 const res=()=>({json:vi.fn(),set:vi.fn()});
@@ -40,4 +40,30 @@ it('uses the exact enrolled service and omits expired or missed visits from the 
     session_url: '/nlu-qa-demo/tutoring-session/appointment/419?agencyId=453&clientId=2545&serviceId=1038',
     ai_summary_json: null, subject_label: 'Mathematics'
   })] });
+});
+
+it('requests the overview of the tutor’s directly assigned and appointment-bound tracks', async () => {
+ const user = {id: 1496, role: 'provider'};
+ m.access.mockResolvedValue({clientId: 2545, agencyId: 453});
+ m.subjects.mockResolvedValue([
+  {id: 10, status: 'active_tutoring', primary_tutor_user_id: 1496},
+  {id: 11, status: 'active_tutoring', primary_tutor_user_id: null},
+  {id: 12, status: 'baseline_needed', primary_tutor_user_id: 864},
+ ]);
+ m.execute.mockImplementation(async sql => [sql.includes('appointment_participants') ? [{subject_id: '11'}] : []]);
+ const response = res(), next = vi.fn();
+ await getOverview({...req, user}, response, next);
+ expect(next).not.toHaveBeenCalled();
+ expect(m.overview).toHaveBeenCalledWith(2545, {agencyId: 453, providerId: 1496, subjectIds: [10, 11]});
+});
+
+it.each(['provider', 'provider_plus', 'intern', 'intern_plus', 'tutor'])('enrolls a %s track in the authorized agency under the signed-in instructor', async role => {
+ m.access.mockResolvedValue({clientId: 2545, agencyId: 453, client: {agency_id: 888}});
+ m.enroll.mockResolvedValue({id: 11, primary_tutor_user_id: 1496});
+ const response = res(), next = vi.fn();
+ response.status = vi.fn(() => response);
+ await enrollSubject({user: {id: 1496, role}, body: {clientId: 2545, subjectKey: 'math', primaryTutorUserId: 864}}, response, next);
+ expect(next).not.toHaveBeenCalled();
+ expect(m.enroll).toHaveBeenCalledWith(expect.objectContaining({clientId: 2545, agencyId: 453, subjectKey: 'math', primaryTutorUserId: 1496}), 1496);
+ expect(response.status).toHaveBeenCalledWith(201);
 });

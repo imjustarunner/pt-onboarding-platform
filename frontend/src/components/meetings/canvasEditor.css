@@ -72,3 +72,7 @@
 .canvas-editor .panning .ink-layer{pointer-events:auto;}
 
 .fraction-placeholder{pointer-events:auto;}
+
+.planned-tools{display:grid;gap:6px;padding:0 0 12px;}
+.planned-tools summary{cursor:pointer;font-weight:650;color:#17665c;}
+.planned-tools button{display:block;width:100%;text-align:left;margin-top:6px;}

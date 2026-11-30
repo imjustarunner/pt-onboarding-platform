@@ -6,7 +6,8 @@ import pool from '../config/database.js';
 import {assertLearningSessionAccess} from '../utils/learningClassAccess.js';
 import { requireResponsiblePayer } from '../services/familyBillingPolicy.service.js';
 import { comfortTaxonomyPayload } from '../constants/tutoringLearningOs.js';
-import { assertLearningClientAccess } from '../utils/learningAccess.js';
+import { assertLearningClientAccess, assignedLearningRoles } from '../utils/learningAccess.js';
+import { providerLearningSubjectIds } from '../services/tutoringBookingContext.service.js';
 import * as los from '../services/tutoringLearningOs.service.js';
 import { requireStaffPlanActor } from '../utils/planStaffAccess.js';
 import { saveLearningPlanEdit, validateLearningPlanEdit } from '../services/learningPlanEditing.service.js';
@@ -29,7 +30,11 @@ export async function getTaxonomy(_req, res) {
 export async function getOverview(req, res, next) {
   try {
     const { clientId,agencyId,service } = await assertLearningClientAccess(req, req.params.clientId, null, null, {assignedStudent:true});
-    const data = await los.getLearningOverview(clientId,{agencyId,providerId:service ? Number(service.provider_user_id) || 0 : ['provider','provider_plus','intern','intern_plus','tutor'].includes(req.user.role)?Number(req.user.id):null});
+    const providerId = service ? Number(service.provider_user_id) || 0 : assignedLearningRoles.has(req.user.role) ? Number(req.user.id) : null;
+    const subjectIds = !service && providerId
+      ? await providerLearningSubjectIds({agencyId, providerId, clientId}, await los.StudentSubject.listByClient(clientId, {agencyId}))
+      : null;
+    const data = await los.getLearningOverview(clientId, {agencyId, providerId, subjectIds});
     res.json(data);
   } catch (e) {
     next(e);
@@ -40,7 +45,11 @@ export async function listSubjects(req, res, next) {
   try {
     const { clientId,agencyId,service } = await assertLearningClientAccess(req, req.params.clientId, null, null, {assignedStudent:true});
     const subjects = await los.StudentSubject.listByClient(clientId,{agencyId});
-    res.json({ subjects:req.user.role==='tutor' ? subjects.filter(s=>Number(s.primary_tutor_user_id)===Number(req.user.id)) : service?subjects.filter(s=>Number(service.provider_user_id)>0&&Number(s.primary_tutor_user_id)===Number(service.provider_user_id)):subjects });
+    if (req.user.role === 'tutor') {
+      const eligible = await providerLearningSubjectIds({agencyId, providerId:req.user.id, clientId}, subjects);
+      return res.json({subjects: subjects.filter(s => eligible.includes(Number(s.id)))});
+    }
+    res.json({subjects: service ? subjects.filter(s => Number(service.provider_user_id)>0 && Number(s.primary_tutor_user_id)===Number(service.provider_user_id)) : subjects});
   } catch (e) {
     next(e);
   }
@@ -49,15 +58,7 @@ export async function listSubjects(req, res, next) {
 export async function enrollSubject(req, res, next) {
   try {
     const access = await assertLearningClientAccess(req, req.body.clientId, null, null, {assignedStudent:true});
-    const clientId = access.clientId;
-    const agencyId =
-      Number(req.body.agencyId) ||
-      Number(access.client?.agency_id) ||
-      Number(access.client?.organization_id) ||
-      agencyIdFromReq(req);
-    if (!agencyId) {
-      return res.status(400).json({ error: { message: 'agencyId is required' } });
-    }
+    const { clientId, agencyId } = access;
     if (!req.body.subjectKey) {
       return res.status(400).json({ error: { message: 'subjectKey is required' } });
     }
@@ -71,7 +72,7 @@ export async function enrollSubject(req, res, next) {
         instructionalLevel: req.body.instructionalLevel,
         reasonForTutoring: req.body.reasonForTutoring,
         enrollmentGoal: req.body.enrollmentGoal,
-        primaryTutorUserId: req.user.role === 'tutor' ? req.user.id : req.body.primaryTutorUserId,
+        primaryTutorUserId: assignedLearningRoles.has(req.user.role) ? req.user.id : req.body.primaryTutorUserId,
         standardsVersionKey: req.body.standardsVersionKey,
         status: req.body.status
       },

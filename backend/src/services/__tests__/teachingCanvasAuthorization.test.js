@@ -118,3 +118,41 @@ it('keeps the current lesson page writable under NLU screen annotations and reje
   await expect(authorizeBoard(db, student, 'drawing', { ...drawing, shareId: overlay.id })).rejects.toHaveProperty('status', 403);
   await expect(authorizeBoard(db, host, 'drawing', { ...drawing, shareId: 1 })).rejects.toHaveProperty('status', 409);
 });
+
+it('inserts and resets only the reviewed Sound Boxes mapping', async () => {
+  const {db, append} = fixture();
+  const soundWord = {word: 'rain', segments: ['r', 'ai', 'n'], slots: [1]};
+  const payload = {
+    shareId: 1, format: 'example', prompt: 'Sound boxes', x: 4, y: 12, width: 64, height: 30,
+    teachingTool: {toolId: ids.sounds, soundWord}
+  };
+  const inserted = await authorizeBoard(db, host, 'board_prompt', payload);
+  expect(inserted.teachingTool).toMatchObject({
+    word: 'rain', segments: ['r', 'ai', 'n'], slots: [null, null, null], revision: 0
+  });
+  const item = append('board_prompt', inserted);
+  const restored = await authorizeBoard(db, host, 'board_tool_action', {
+    shareId: 1, targetId: item.id, revision: 0, action: 'restoreTool', expectedEventId: item.id, restoreEventId: null
+  });
+  expect(restored.state).toMatchObject({word: 'rain', segments: ['r', 'ai', 'n'], revision: 1});
+  for (const teachingTool of [
+    {toolId: ids.line, soundWord}, {toolId: ids.sounds, soundWord: {word: 'rain', segments: ['']}}
+  ]) {
+    await expect(authorizeBoard(db, host, 'board_prompt', {...payload, teachingTool})).rejects.toHaveProperty('status', 400);
+  }
+});
+
+it('applies a tutor lock without reversing a concurrent move or subsequent layering', async () => {
+  const {db, append} = fixture();
+  append('board_lock', {shareId: 1, locked: false, collaborateTools: true});
+  append('board_move', await authorizeBoard(db, host, 'board_move', {shareId: 1, targetId: 3, x: 20, y: 5, width: 64, height: 40}));
+  const locked = await authorizeBoard(db, host, 'board_move', {shareId: 1, targetId: 3, locked: true});
+  expect(locked).toMatchObject({x: 20, y: 5, width: 64, height: 40, locked: true});
+  append('board_move', locked);
+  const layer = await authorizeBoard(db, host, 'board_move', {shareId: 1, targetId: 3, layer: 32});
+  expect(layer).toMatchObject({x: 20, locked: true, layer: 32});
+  append('board_move', layer);
+  await expect(authorizeBoard(db, student, 'board_tool_action', {
+    shareId: 1, targetId: 3, action: 'marker', value: 2, revision: 0
+  })).rejects.toHaveProperty('status', 403);
+});

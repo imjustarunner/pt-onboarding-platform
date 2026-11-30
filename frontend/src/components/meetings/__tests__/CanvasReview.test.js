@@ -163,3 +163,77 @@ it('saves a tool action when the board event comes from Vue reactive workspace s
   shareId: 1, targetId: 2, revision: 0, action: 'flip', piece: 0
  }, expect.any(String));
 });
+
+it('inserts an activity from the linked approved goal with its saved grade and mode', async () => {
+ const events = [{id: 1, type: 'share', payload: {mode: 'whiteboard'}}];
+ const learningContext = {tracks: [{
+  subject: {id: 12, subject_label: 'Mathematics', school_grade: '5'},
+  bundle: {goals: [{id: 18, title: 'Multiply fractions accurately', metadata_json: {
+   teachingActivities: [{day: 'Tuesday', toolId: ids.fractions, mode: 'practice', instructionalGrade: 4}]
+  }}]}
+ }]};
+ const save = vi.fn();
+ const refreshLearningContext = vi.fn();
+ const wrapper = mount(Board, {props: {boardId: 1, events, host: true, teachingTools: true, save, learningContext, refreshLearningContext}});
+ mounted.push(wrapper);
+ await wrapper.get('[aria-label="Teaching tools"]').trigger('click');
+ await flushPromises();
+ expect(refreshLearningContext).toHaveBeenCalledOnce();
+ await wrapper.get('.planned-tools button').trigger('click');
+ expect(save).toHaveBeenCalledWith('board_prompt', expect.objectContaining({
+  goalId: 18, grade: '4', skill: 'Multiply fractions accurately', teachingTool: expect.objectContaining({toolId: ids.fractions, mode: 'practice'})
+ }), expect.any(String));
+});
+
+it('shows the tutor’s object lock immediately and leaves geometry out of the lock write', async () => {
+ const events = [
+  {id: 1, type: 'share', payload: {mode: 'whiteboard'}},
+  {id: 2, type: 'board_prompt', payload: {shareId: 1, format: 'example', prompt: 'Text', x: 8, y: 10, width: 65, height: 25}}
+ ];
+ let rejectSave;
+ const save = vi.fn(() => new Promise((resolve, reject) => { rejectSave = reject; }));
+ const wrapper = mount(Board, {props: {boardId: 1, events, host: true, teachingTools: true, save}});
+ mounted.push(wrapper);
+ wrapper.get('article').element.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 2}));
+ await wrapper.vm.$nextTick();
+ await wrapper.get('[title="Lock object"]').trigger('click');
+ expect(save).toHaveBeenCalledWith('board_move', {shareId: 1, targetId: 2, locked: true}, expect.any(String));
+ expect(wrapper.get('[title="Unlock object"]').attributes('aria-pressed')).toBe('true');
+ expect(wrapper.find('[aria-label="Resize selected object"]').exists()).toBe(false);
+ rejectSave(new Error('Request failed'));
+ await flushPromises();
+ expect(wrapper.get('[title="Lock object"]').attributes('aria-pressed')).toBe('false');
+ expect(wrapper.find('[aria-label="Resize selected object"]').exists()).toBe(true);
+});
+
+it('erases several of the learner’s strokes with one drag and leaves the tutor’s ink', async () => {
+ const drawing = (id, actor) => ({
+  id, actor, type: 'drawing', payload: {shareId: 1, points: [[0, 0], [100, 100]], color: '#123456'}
+ });
+ const events = [
+  {id: 1, type: 'share', payload: {mode: 'whiteboard'}},
+  {id: 2, type: 'board_lock', payload: {shareId: 1, locked: false}},
+  drawing(3, 'learner'), drawing(4, 'tutor'), drawing(5, 'learner')
+ ];
+ const save = vi.fn();
+ const wrapper = mount(Board, {props: {boardId: 1, actor: 'learner', events, teachingTools: true, save}});
+ mounted.push(wrapper);
+ const layer = wrapper.get('.ink-layer');
+ const strokes = layer.findAll('[data-stroke-id]').map(stroke => stroke.element);
+ const descriptor = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+ Object.defineProperty(document, 'elementsFromPoint', {
+  configurable: true, value: x => x === 10 ? strokes.slice(0, 2) : x === 20 ? strokes.slice(1) : []
+ });
+ try {
+  await wrapper.get('[aria-label="Eraser"]').trigger('click');
+  layer.element.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 1, clientX: 0, clientY: 30}));
+  layer.element.dispatchEvent(new PointerEvent('pointermove', {pointerId: 1, clientX: 20, clientY: 30}));
+  layer.element.dispatchEvent(new PointerEvent('pointerup', {pointerId: 1, clientX: 20, clientY: 30}));
+  expect(save.mock.calls.map(([type, payload]) => [type, payload.targetId])).toEqual([
+   ['board_visibility', 3], ['board_visibility', 5]
+  ]);
+ } finally {
+  if (descriptor) Object.defineProperty(document, 'elementsFromPoint', descriptor);
+  else delete document.elementsFromPoint;
+ }
+});

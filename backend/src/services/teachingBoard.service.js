@@ -1,5 +1,6 @@
 import { decryptChatText } from './chatEncryption.service.js';
 
+import { ids } from '../../../frontend/src/config/teachingTools/catalog.js';
 import { applyToolAction, createInstance } from '../../../frontend/src/config/teachingTools/instances.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -210,6 +211,16 @@ export async function authorizeBoard(db, ctx, type, p) {
       if (!ctx.teachingTools || ctx.kind !== 'tutoring') throw fail(403, 'Teaching tools require an NLU Learning Hub.');
       if (p.format !== 'example') throw fail(400, 'Use a teaching tool activity.');
       teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode, p.teachingTool?.template);
+      if (p.teachingTool.soundWord !== undefined) {
+        if (teachingTool.toolId !== ids.sounds || !p.teachingTool.soundWord) {
+          throw fail(400, 'Choose a reviewed Sound Boxes word.');
+        }
+        const { word, segments } = p.teachingTool.soundWord;
+        teachingTool = {
+          ...applyToolAction(teachingTool, {revision: 0, action: 'setWord', word, segments}, {host: true}),
+          revision: 0
+        };
+      }
       if (p.duplicateOf !== undefined) {
         const source = id(p.duplicateOf) && await latest(db, ctx, "id=? AND artifact_type='board_prompt'", [p.duplicateOf]);
         const sourcePayload = source && unpack(source);
@@ -291,7 +302,9 @@ export async function authorizeBoard(db, ctx, type, p) {
     if(p.layer!==undefined){if(!Number.isSafeInteger(p.layer)||Math.abs(p.layer)>1000000000)throw fail(400,'Invalid object layer.');properties.layer=p.layer;}
     if(p.locked!==undefined){if(typeof p.locked!=='boolean')throw fail(400,'Choose an object lock.');properties.locked=p.locked;}
     if(p.groupId!==undefined){if(p.groupId!==null && (typeof p.groupId!=='string'||! /^[a-f0-9-]{36}$/i.test(p.groupId)))throw fail(400,'Invalid group.');properties.groupId=p.groupId;}
-    return { ...target, ...bounds(p), ...Object.fromEntries(['layer','locked','groupId'].filter(k=>properties[k]!==undefined).map(k=>[k,properties[k]])) };
+    const changesGeometry = ['x', 'y', 'width', 'height'].some(key => p[key] !== undefined);
+    const geometry = bounds(changesGeometry ? p : placement ? unpack(placement) : original);
+    return { ...target, ...geometry, ...Object.fromEntries(['layer','locked','groupId'].filter(k=>properties[k]!==undefined).map(k=>[k,properties[k]])) };
   }
   if (type === 'drawing') return p;
   if (type === 'board_answer') {

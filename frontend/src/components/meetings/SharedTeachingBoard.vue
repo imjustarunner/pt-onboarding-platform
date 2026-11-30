@@ -7,12 +7,12 @@
       <template v-if="host">
         <button title="Insert text box" aria-label="Add text box" :aria-pressed="composingText" @click="toggleComposer('text')"><Type :size="19" aria-hidden="true"/><small>Text</small></button>
         <button title="Insert a question" :aria-pressed="composing" @click="toggleComposer('question')"><Plus :size="19" aria-hidden="true"/><small>Question</small></button>
-        <button title="Browse teaching tools" aria-label="Teaching tools" :aria-expanded="picking" :aria-pressed="picking && !settingsOpen" @click="togglePicker"><Grid2X2 :size="19" aria-hidden="true"/><small>Tools</small></button>
+        <button ref="toolsButton" title="Browse teaching tools" aria-label="Teaching tools" :aria-expanded="picking" :aria-pressed="picking && !settingsOpen" @click="togglePicker"><Grid2X2 :size="19" aria-hidden="true"/><small>Tools</small></button>
         <button v-if="teachingTools" type="button" title="Insert a sand timer on the shared whiteboard" aria-label="Insert sand timer" :disabled="busy" @click="addTool(ids.timer)"><Hourglass :size="19" aria-hidden="true"/><small>Timer</small></button>
         <button title="Clear this page" aria-label="Clear page" :aria-pressed="confirmClear" @click="confirmClear=!confirmClear"><Trash2 :size="19" aria-hidden="true"/><small>Clear</small></button>
       </template>
       <button title="Undo last change" aria-label="Undo" :disabled="host?!undoStack.length:!undoItem" @click="host?undoObject():visibility(undoItem,false)"><Undo2 :size="19" aria-hidden="true"/></button><button title="Redo last change" aria-label="Redo" :disabled="host?!redoStack.length:!redoItem" @click="host?redoObject():visibility(redoItem,true)"><Redo2 :size="19" aria-hidden="true"/></button>
-      <button v-if="host" class="editing-lock" :aria-pressed="page.locked" :title="page.locked?'Unlock student editing':'Lock student editing'" @click="toggleEditing" :disabled="busy"><component :is="page.locked?LockKeyhole:LockKeyholeOpen" :size="19" aria-hidden="true"/><small>{{page.locked?'Unlock student editing':'Lock student editing'}}</small></button>
+      <button v-if="host" class="editing-lock" :aria-pressed="displayedPageLock" :title="displayedPageLock?'Unlock student editing':'Lock student editing'" @click="toggleEditing" :disabled="busy || pendingPageLock !== null"><component :is="displayedPageLock?LockKeyhole:LockKeyholeOpen" :size="19" aria-hidden="true"/><small>{{displayedPageLock?'Unlock student editing':'Lock student editing'}}</small></button>
       <details v-if="host" class="canvas-menu"><summary title="Page options">•••</summary><div><label>Background<select :value="page.surface" @change="post('board_surface',{surface:$event.target.value})"><option v-for="v in ['dots','blank','lined','grid']" :key="v">{{v}}</option></select></label><button :disabled="!ownInk.some(i=>i.visible)||busy" @click="clearOwnInk">Clear my ink</button><button v-if="lastClear&&!restored" @click="post('board_restore',{targetId:lastClear.id})">Restore last cleared page</button></div></details>
     </div>
     <div v-if="canvasMode && editable && ['Pen','Highlight','Eraser'].includes(tool)" class="pen-options" role="group" aria-label="Pen settings"><div class="ink-palette" role="group" aria-label="Ink color"><button v-for="color in palette" :key="color" :style="{background:color}" :aria-label="'Ink '+color" :aria-pressed="ink===color" @click="ink=color"/><input type="color" v-model="ink" aria-label="Custom ink color"/></div><label>Width<select v-model.number="width"><option v-for="w in [2,4,8,14]" :key="w">{{w}}</option></select></label><label>Shape<select v-model="shape"><option v-for="v in ['freehand','line','rectangle','ellipse']" :key="v">{{v}}</option></select></label></div>
@@ -158,7 +158,7 @@
         }}
       </p>
       <article v-for="item in prompts" :key="item.id" class="question" :class="{axisCard:item.payload.teachingTool?.toolId===ids.line,'canvas-object':canvasMode,selected:canvasMode&&host&&selection.includes(item.id),'tool-object':canvasMode&&item.payload.teachingTool,'fraction-palette-object':canvasMode&&item.payload.teachingTool?.template==='free-board'}" :style="cardStyle(item)" :tabindex="canvasMode?0:undefined" :aria-label="canvasMode?item.payload.prompt:undefined" @pointerdown.capture="selectObject($event,item)" @keydown="canvasMode&&keyMove($event,item,'move')">
-        <template v-if="canvasMode && selection.includes(item.id) && host && item.payload.teachingTool?.template!=='free-board'"><div class="object-actions" :style="objectActionsStyle(item)" @pointerdown.stop><button title="Drag selected object" aria-label="Move selected object" @pointerdown="beginMove($event,item,'move')"><Move :size="17" aria-hidden="true"/></button><button title="Object settings" aria-label="Object settings" @click="showObjectSettings(item)"><Settings2 :size="17" aria-hidden="true"/></button><button :title="item.payload.locked?'Unlock object':'Lock object'" @click="setObject(item,{locked:!item.payload.locked})"><component :is="item.payload.locked?LockKeyholeOpen:LockKeyhole" :size="17" aria-hidden="true"/></button><button v-if="item.payload.teachingTool && item.payload.teachingTool.toolId !== ids.timer" :title="'Switch instruction mode · '+modes[modeFor(item)]" aria-label="Switch instruction mode" @click="cycleMode(item)" :disabled="busy || !!toolStates[item.id]"><Users :size="17" aria-hidden="true"/></button><button v-if="item.payload.teachingTool" title="Reset tool to its inserted state; Undo is available" aria-label="Reset selected tool" @click="resetTool(item)"><RotateCcw :size="17" aria-hidden="true"/></button><button title="Duplicate selected object" @click="duplicate(item)"><Copy :size="17" aria-hidden="true"/></button><button title="Bring to front" @click="setObject(item,{layer:topLayer+1})"><ArrowUpToLine :size="17" aria-hidden="true"/></button><button title="Send to back" @click="setObject(item,{layer:bottomLayer-1})"><ArrowDownToLine :size="17" aria-hidden="true"/></button><button title="Remove selected object" @click="visibility(item,false)"><Trash2 :size="17" aria-hidden="true"/></button></div><button v-if="!item.payload.locked" class="object-resize" aria-label="Resize selected object" title="Drag to resize, or use arrow keys" @pointerdown.stop="beginMove($event,item,'resize')" @keydown.stop="keyMove($event,item,'resize')"/></template>
+        <template v-if="canvasMode && selection.includes(item.id) && host && item.payload.teachingTool?.template!=='free-board'"><div class="object-actions" :style="objectActionsStyle(item)" @pointerdown.stop><button title="Drag selected object" aria-label="Move selected object" @pointerdown="beginMove($event,item,'move')"><Move :size="17" aria-hidden="true"/></button><button title="Object settings" aria-label="Object settings" @click="showObjectSettings(item)"><Settings2 :size="17" aria-hidden="true"/></button><button :title="objectLocked(item)?'Unlock object':'Lock object'" :aria-pressed="objectLocked(item)" :disabled="hasPendingLock(item)" @click="lockObject(item,!objectLocked(item))"><component :is="objectLocked(item)?LockKeyhole:LockKeyholeOpen" :size="17" aria-hidden="true"/></button><button v-if="item.payload.teachingTool && item.payload.teachingTool.toolId !== ids.timer" :title="'Switch instruction mode · '+modes[modeFor(item)]" aria-label="Switch instruction mode" @click="cycleMode(item)" :disabled="busy || !!toolStates[item.id]"><Users :size="17" aria-hidden="true"/></button><button v-if="item.payload.teachingTool" title="Reset tool to its inserted state; Undo is available" aria-label="Reset selected tool" @click="resetTool(item)"><RotateCcw :size="17" aria-hidden="true"/></button><button title="Duplicate selected object" @click="duplicate(item)"><Copy :size="17" aria-hidden="true"/></button><button title="Bring to front" @click="setObject(item,{layer:topLayer+1})"><ArrowUpToLine :size="17" aria-hidden="true"/></button><button title="Send to back" @click="setObject(item,{layer:bottomLayer-1})"><ArrowDownToLine :size="17" aria-hidden="true"/></button><button title="Remove selected object" @click="visibility(item,false)"><Trash2 :size="17" aria-hidden="true"/></button></div><button v-if="!objectLocked(item)" class="object-resize" aria-label="Resize selected object" title="Drag to resize, or use arrow keys" @pointerdown.stop="beginMove($event,item,'resize')" @keydown.stop="keyMove($event,item,'resize')"/></template>
         <div v-if="!canvasMode" class="question-top"><button v-if="host" type="button" class="remove-item" aria-label="Remove this item" @click="visibility(item,false)">×</button>
           <span>{{
             item.payload.skill || (item.payload.format === 'example' ? 'Worked example' : 'Practice')
@@ -286,7 +286,7 @@
           :stroke-width="item.payload.width || 4"
           :opacity="item.payload.highlight ? 0.35 : 1"
           :class="{ erasable: editable && tool === 'Eraser' && (host || item.actor === actor) }"
-          @pointerdown.stop="eraseOrDraw($event, item)"
+          :data-stroke-id="item.id"
         />
         <polyline
           v-for="pending in pageInk"
@@ -307,23 +307,28 @@
     </div>
     </div></div>
     <div v-if="canvasMode" ref="tray" class="manipulative-tray" :class="{empty:!selected}" aria-label="Selected tool tray"/>
-    <footer v-if="canvasMode" class="canvas-footer"><button v-if="host" aria-label="Previous page" :disabled="busy || pageIndex<=0" @click="openPage(pages[pageIndex-1].id)">‹</button><span>Page {{pageIndex+1}} of {{pages.length}}</span><button v-if="host" aria-label="Next page" :disabled="busy || pageIndex>=pages.length-1" @click="openPage(pages[pageIndex+1].id)">›</button><button v-if="host" :disabled="busy" @click="newPage">＋ New page</button><span class="footer-spacer"/><span class="student-state">{{page.locked?'Tutor demonstrating':'Student editing open'}}</span><button v-if="panOffset.x || panOffset.y" @click="resetPan">Recenter</button><button @click="zoom=Math.max(1,zoom-.25)" aria-label="Zoom out">−</button><select aria-label="Board zoom" v-model.number="zoom"><option :value="1">Fit</option><option v-for="v in [1.25,1.5,1.75,2,2.5,3]" :key="v" :value="v">{{v*100}}%</option></select><button @click="zoom=Math.min(3,zoom+.25)" aria-label="Zoom in">＋</button></footer>
+    <footer v-if="canvasMode" class="canvas-footer"><button v-if="host" aria-label="Previous page" :disabled="busy || pageIndex<=0" @click="openPage(pages[pageIndex-1].id)">‹</button><span>Page {{pageIndex+1}} of {{pages.length}}</span><button v-if="host" aria-label="Next page" :disabled="busy || pageIndex>=pages.length-1" @click="openPage(pages[pageIndex+1].id)">›</button><button v-if="host" :disabled="busy" @click="newPage">＋ New page</button><span class="footer-spacer"/><span class="student-state">{{displayedPageLock?'Tutor demonstrating':'Student editing open'}}</span><button v-if="panOffset.x || panOffset.y" @click="resetPan">Recenter</button><button @click="zoom=Math.max(1,zoom-.25)" aria-label="Zoom out">−</button><select aria-label="Board zoom" v-model.number="zoom"><option :value="1">Fit</option><option v-for="v in [1.25,1.5,1.75,2,2.5,3]" :key="v" :value="v">{{v*100}}%</option></select><button @click="zoom=Math.min(3,zoom+.25)" aria-label="Zoom in">＋</button></footer>
     </div>
-    <aside v-if="canvasMode && host && (picking || (settingsOpen && selected))" class="canvas-inspector" aria-label="Object properties and tools">
+    <aside v-if="canvasMode && host && (picking || (settingsOpen && selected))" class="canvas-inspector" aria-label="Object properties and tools" @keydown.esc="escapePanel">
       <header>
-        <strong>{{ settingsOpen && selected ? selected.payload.prompt : 'Teaching tools' }}</strong>
+        <strong ref="panelHeading" tabindex="-1">{{ settingsOpen && selected ? selected.payload.prompt : 'Teaching tools' }}</strong>
         <button :aria-label="settingsOpen && selected ? 'Close object settings' : 'Close teaching tools'" @click="closePanel">×</button>
       </header>
       <section v-if="picking" v-show="!settingsOpen || !selected" class="library-panel">
-        <ToolPicker compact :grade="grade" :skill="skill" :disabled="busy" :preference-key="agencyId && actor ? agencyId+'.'+actor : ''" action-label="Insert" placeable @grade="grade=$event" @place="addTool" @choose="addTool"/>
-        <details v-if="planned.length"><summary>From the learning plan</summary><button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" @click="usePlanned(a)">{{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}</button></details>
+        <details class="planned-tools">
+          <summary>From the learning plan</summary>
+          <p v-if="loadingPlanned" role="status">Loading planned activities…</p>
+          <p v-if="!planned.length && !loadingPlanned">{{ track?.bundle ? 'No teaching activities have been saved for this plan yet.' : 'No approved learning plan is linked to this session yet.' }}</p>
+          <button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" type="button" :disabled="busy || loadingPlanned" @click="usePlanned(a)">{{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}</button>
+        </details>
+        <ToolPicker compact :grade="grade" :skill="skill" :disabled="busy" :preference-key="agencyId && actor ? agencyId+'.'+actor : ''" action-label="Insert" placeable @grade="grade=$event" @place="insertTool" @choose="(id, word) => insertTool(id, null, word)"/>
       </section>
       <template v-if="settingsOpen && selected">
         <div ref="inspector" class="tool-properties"/>
         <details class="object-options">
           <summary>Object settings</summary>
           <div>
-            <label><input type="checkbox" :checked="selected.payload.locked" @change="setObject(selected,{locked:$event.target.checked})"/>Lock object</label>
+            <label><input type="checkbox" :checked="objectLocked(selected)" :disabled="hasPendingLock(selected)" @change="lockObject(selected,$event.target.checked)"/>Lock object</label>
             <button @click="restoreSize(selected)">Restore size</button>
             <button v-if="selected.payload.teachingTool" @click="resetTool(selected)">Reset tool</button>
             <button @click="stepLayer(selected,1)">Bring forward</button>
@@ -356,6 +361,7 @@ const props = defineProps({
   generate: Function,
   rateActivity: Function,
   learningContext: Object,
+  refreshLearningContext: Function,
   materials: Array,
   readMaterial: Function,
   teachingTools:Boolean,
@@ -411,13 +417,41 @@ function clearSelection() {
   selection.value = [];
   settingsOpen.value = false;
 }
-function closePanel() {
-  if (settingsOpen.value && selected.value) settingsOpen.value = false;
-  else picking.value = false;
+const toolsButton = ref(null), panelHeading = ref(null), loadingPlanned = ref(false);
+async function closePanel() {
+  if (settingsOpen.value && selected.value) {
+    settingsOpen.value = false;
+    if (picking.value) {
+      await nextTick();
+      panelHeading.value?.focus();
+    }
+  } else if (picking.value) {
+    picking.value = false;
+    await nextTick();
+    toolsButton.value?.focus();
+  }
 }
-function togglePicker() {
-  picking.value = settingsOpen.value || !picking.value;
+function escapePanel(event) {
+  if (event.target.closest('dialog[open]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void closePanel();
+}
+async function togglePicker() {
+  if (picking.value && !settingsOpen.value) return closePanel();
+  picking.value = true;
   settingsOpen.value = false;
+  await nextTick();
+  if (!picking.value || settingsOpen.value) return;
+  panelHeading.value?.focus();
+  if (props.refreshLearningContext) {
+    loadingPlanned.value = true;
+    try {
+      await props.refreshLearningContext();
+    } finally {
+      loadingPlanned.value = false;
+    }
+  }
 }
 async function toggleComposer(which) {
   if (which === 'text') {
@@ -437,19 +471,41 @@ function chooseTool(name, stroke = 'freehand') {
   tool.value = name;
   if (name === 'Pen') shape.value = stroke;
 }
-function toggleEditing() {
-  const locked = !page.value.locked;
-  return post('board_lock', { locked, ...(!locked && props.teachingTools ? { collaborateTools: true } : {}) });
+const pendingPageLock = ref(null), pendingObjectLocks = reactive({});
+const displayedPageLock = computed(() => pendingPageLock.value?.locked ?? page.value.locked);
+const hasPendingLock = item => Object.hasOwn(pendingObjectLocks, item.id);
+const objectLocked = item => pendingObjectLocks[item.id] ?? !!item.payload.locked;
+async function toggleEditing() {
+  if (pendingPageLock.value) return;
+  const locked = !page.value.locked, boardId = props.boardId;
+  pendingPageLock.value = {locked, boardId};
+  try {
+    return await post('board_lock', {locked, ...(!locked && props.teachingTools ? {collaborateTools: true} : {})});
+  } finally {
+    if (pendingPageLock.value?.boardId === boardId) pendingPageLock.value = null;
+  }
+}
+async function lockObject(item, locked) {
+  if (hasPendingLock(item)) return;
+  pendingObjectLocks[item.id] = locked;
+  try {
+    await setObject(item, {locked});
+  } finally {
+    delete pendingObjectLocks[item.id];
+  }
 }
 const toolTitle = id => registry.find(item=>item.id===id)?.title;
 const planned = computed(()=>goals.value.flatMap(g=>(g.metadata_json?.teachingActivities||[]).map(a=>({...a,goalId:Number(g.id),goalTitle:g.title}))));
-async function addTool(id,point,mode='demonstrate'){
+function insertTool(id, point, soundWord) {
+  return addTool(id, point, 'demonstrate', soundWord);
+}
+async function addTool(id,point,mode='demonstrate',soundWord){
   const title=toolTitle(id);
   if(!props.host||!props.teachingTools||!title)return;
   const boardId = props.boardId;
   const rect=surface.value?.getBoundingClientRect();
   const geometry=canvasMode.value?placeObject(prompts.value,toolSize(id),point&&rect?{x:(point.x-rect.left)/rect.width*100,y:(point.y-rect.top)/rect.height*100}:null):{x:4,y:4,width:65};
-  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,template:id===ids.labels?'universal-diagram':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
+  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,...(soundWord ? {soundWord} : {}),template:id===ids.labels?'universal-diagram':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
   if(result!==false && props.boardId===boardId){tool.value='Select';const id=result?.artifact?.id;if(id)selection.value=[id];}
 
 }
@@ -497,6 +553,12 @@ watch(
   },
   { immediate: true }
 );
+watch(goals, records => {
+  if (goalId.value && !records.some(goal => Number(goal.id) === goalId.value)) {
+    goalId.value = null;
+    useGoal();
+  }
+});
 function useGoal() {
   skill.value =
     goals.value.find((g) => Number(g.id) === goalId.value)?.title ||
@@ -663,7 +725,7 @@ async function present() {
     tool.value = 'Select';
   }
 }
-let pen = null;
+let pen = null, eraser = null;
 let finishedInkId = 0;
 function pt(e) {
   const box = svg.value.getBoundingClientRect();
@@ -676,7 +738,15 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 function beginInk(e) {
-  if (!editable.value || !['Pen', 'Highlight'].includes(tool.value) || pen || e.button !== 0) return;
+  if (!editable.value || pen || eraser || e.button !== 0) return;
+  if (tool.value === 'Eraser') {
+    e.preventDefault();
+    eraser = {pointerId: e.pointerId, x: e.clientX, y: e.clientY, erased: new Set()};
+    svg.value.setPointerCapture?.(e.pointerId);
+    eraseInk(e);
+    return;
+  }
+  if (!['Pen', 'Highlight'].includes(tool.value)) return;
   e.preventDefault();
   const origin = pt(e);
   pen = {
@@ -688,6 +758,10 @@ function beginInk(e) {
   line.value = [origin, origin];
 }
 function moveInk(e) {
+  if (eraser?.pointerId === e.pointerId) {
+    eraseInk(e);
+    return;
+  }
   if (pen?.pointerId !== e.pointerId) return;
   const finish = pt(e), start = pen.origin;
   if (pen.shape === 'freehand') {
@@ -707,15 +781,21 @@ function moveInk(e) {
   }
 }
 function cancelInk(e) {
-  if (e && pen?.pointerId !== e.pointerId) return;
-  const pointerId = pen?.pointerId;
+  const pointerId = pen?.pointerId ?? eraser?.pointerId;
+  if (e && pointerId !== e.pointerId) return;
   pen = null;
+  eraser = null;
   line.value = [];
   if (pointerId !== undefined && svg.value?.hasPointerCapture?.(pointerId)) {
     svg.value.releasePointerCapture(pointerId);
   }
 }
 async function endInk(e) {
+  if (eraser?.pointerId === e.pointerId) {
+    eraseInk(e);
+    cancelInk();
+    return;
+  }
   if (!pen || pen.pointerId !== e.pointerId) return;
   moveInk(e);
   const { color, width, highlight, targetId } = pen;
@@ -727,10 +807,26 @@ async function endInk(e) {
   await nextTick();
   pendingInk.value = pendingInk.value.filter(stroke => stroke.id !== id);
 }
-function eraseOrDraw(e, item) {
-  if (tool.value === 'Eraser' && editable.value && (props.host || item.actor === props.actor))
-    visibility(item, false);
-  else beginInk(e);
+function eraseInk(event) {
+  if (!editable.value) return;
+  const {x, y, erased} = eraser;
+  const dx = event.clientX - x, dy = event.clientY - y;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 2));
+  // Pointer capture keeps the gesture active off a stroke. Hit-test the path
+  // between events so crossing thin or overlapping strokes works as well.
+  for (let step = 1; step <= steps; step++) {
+    for (const element of document.elementsFromPoint(x + dx * step / steps, y + dy * step / steps)) {
+      if (element.parentElement !== svg.value || !element.classList.contains('erasable')) continue;
+      const id = Number(element.dataset.strokeId);
+      if (erased.has(id)) continue;
+      const stroke = strokes.value.find(item => item.id === id);
+      if (!stroke || (!props.host && stroke.actor !== props.actor)) continue;
+      erased.add(id);
+      void visibility(stroke, false);
+    }
+  }
+  eraser.x = event.clientX;
+  eraser.y = event.clientY;
 }
 const preview = ref(null),groupPreview=ref({});
 function cardStyle(item) {
@@ -746,20 +842,20 @@ function moved(item, mode, dx, dy) {
 }
 function keyMove(e, item, mode) {
   const d = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] }[e.key];
-  if (!d || !props.host || item.payload.locked || !['BUTTON','ARTICLE'].includes(e.target.tagName)) return;
+  if (!d || !props.host || objectLocked(item) || !['BUTTON','ARTICLE'].includes(e.target.tagName)) return;
   if (e.currentTarget.tagName==='ARTICLE' && e.target!==e.currentTarget) return;
   e.preventDefault();
   post('board_move', { targetId: item.id, ...moved(item, mode, ...d) });
 }
 function beginMove(e, item, mode) {
   const boardId = props.boardId;
-  if (!props.host || item.payload.locked || e.button !== 0) return;
+  if (!props.host || objectLocked(item) || e.button !== 0) return;
   const el = e.currentTarget,
     b = surface.value.getBoundingClientRect(),
     x = e.clientX,
     y = e.clientY;
   el.setPointerCapture?.(e.pointerId);
-  const moving=mode==='move'&&selection.value.includes(item.id)?prompts.value.filter(i=>selection.value.includes(i.id)&&!i.payload.locked):[item];
+  const moving=mode==='move'&&selection.value.includes(item.id)?prompts.value.filter(i=>selection.value.includes(i.id)&&!objectLocked(i)):[item];
   const drag = (ev) => {
     if (ev.pointerId !== e.pointerId || boardId !== props.boardId) return;
     const dx=clamp(100*(ev.clientX-x)/b.width,-Math.min(...moving.map(i=>i.payload.x)),100-Math.max(...moving.map(i=>i.payload.x+i.payload.width)));
@@ -809,6 +905,7 @@ watch(() => props.boardId, () => {
   composing.value = false;
   composingText.value = false;
   confirmClear.value = false;
+  pendingPageLock.value = null;
   activePrompt.value = null;
   notify.value = '';
   undoStack.value = [];
@@ -844,7 +941,7 @@ function selectObject(e,item){if(!canvasMode.value||tool.value!=='Select')return
  if(e.target===e.currentTarget || (e.target.tagName==='STRONG' && e.target.parentElement===e.currentTarget))beginMove(e,item,'move');
 }
 function canvasShortcut(e){
- if(!canvasMode.value || e.defaultPrevented || e.target.closest('input,textarea,select,[contenteditable=true]'))return;
+ if(!canvasMode.value || e.defaultPrevented || e.target.closest('input,textarea,select,[contenteditable=true],dialog[open]'))return;
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
   e.preventDefault();if(props.host){e.shiftKey?redoObject():undoObject();}else if(editable.value){e.shiftKey?visibility(redoItem.value,true):visibility(undoItem.value,false);}return;
  }
@@ -876,7 +973,7 @@ function restoreSize(item) {
   });
 }
 function resetTool(item){const prior=props.events.filter(e=>e.type==='board_tool_action'&&e.payload.targetId===item.id).at(-1);return post('board_tool_action',{targetId:item.id,action:'restoreTool',revision:item.payload.teachingTool.revision,restoreEventId:null,expectedEventId:prior?.id||item.id});}
-function setObject(item,patch){return post('board_move',{targetId:item.id,...geometryOf(item.payload),...patch});}
+function setObject(item,patch){return post('board_move',{targetId:item.id,...patch});}
 async function duplicate(item){const p=item.payload;return post('board_prompt',{...p,...placeObject(prompts.value,{width:p.width,height:p.height||30}),duplicateOf:item.id});}
 async function groupSelection(){const groupId=crypto.randomUUID();for(const id of selection.value){const item=prompts.value.find(i=>i.id===id);if(item)await setObject(item,{groupId});}}
 async function ungroupSelection(){for(const item of prompts.value.filter(i=>i.payload.groupId===selected.value?.payload.groupId))await setObject(item,{groupId:null});}
