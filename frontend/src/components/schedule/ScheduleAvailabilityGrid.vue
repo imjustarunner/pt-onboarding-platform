@@ -29619,12 +29619,12 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 </script>
 
 <style scoped>
-.bulk-scheduler-backdrop { position:fixed; inset:0; z-index:10020; background:#0f172a80; display:flex; align-items:flex-start; justify-content:center; padding:20px; overflow:auto; }
-.bulk-scheduler-dialog { width:min(1400px,100%); background:var(--bg-card,#fff); color:var(--text-primary,#172b40); border-radius:16px; padding:18px; box-sizing:border-box; }
-.bulk-scheduler-dialog > header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+.bulk-scheduler-backdrop { position:fixed; inset:0; height:100dvh; box-sizing:border-box; z-index:21000; background:#0f172a80; display:flex; align-items:flex-start; justify-content:center; padding:20px; overflow:hidden; }
+.bulk-scheduler-dialog { width:min(1400px,100%); max-height:calc(100dvh - 40px); overflow:auto; overscroll-behavior:contain; min-height:0; background:var(--bg-card,#fff); color:var(--text-primary,#172b40); border-radius:16px; padding:18px; box-sizing:border-box; }
+.bulk-scheduler-dialog > header { position:sticky; top:0; z-index:2; background:var(--bg-card,#fff); padding:10px 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
 .bulk-scheduler-dialog > label { display:grid; gap:5px; max-width:420px; margin:14px 0; }
 .bulk-scheduler-dialog select { font:inherit; padding:8px; width:100%; }
-@media(max-width:600px) { .bulk-scheduler-backdrop { padding:8px; } .bulk-scheduler-dialog { padding:10px; } }
+@media(max-width:600px) { .bulk-scheduler-backdrop { padding:8px; } .bulk-scheduler-dialog { padding:10px; max-height:calc(100dvh - 16px); } }
 
 .tutoring-booking-details{padding:8px 14px;margin:4px 0;background:var(--bg-card,#fff);display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
 .tutoring-booking-details>label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.82rem;font-weight:600}

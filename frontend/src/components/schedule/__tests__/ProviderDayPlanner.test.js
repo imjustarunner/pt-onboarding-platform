@@ -42,13 +42,14 @@ async function open() {
 describe('provider day planner', () => {
   it('shows the assigned school weekday, places a client by drag, and updates the end when the code changes', async () => {
     await open();
-    expect(wrapper.text()).toContain('Monday school roster');
-    expect(wrapper.text()).toContain('Office clients');
+    expect(wrapper.text()).toContain('Oak School');
+    expect(wrapper.text()).toContain('Office / community clients');
     expect(wrapper.get('button[aria-label="8:00 AM, occupied"]').element.disabled).toBe(true);
     await button(wrapper, 'Alex Example').trigger('dragstart', { dataTransfer: { setData: vi.fn() } });
     await wrapper.get('button[aria-label="9:00 AM"]').trigger('drop');
     const row = wrapper.get('.draft-row');
-    expect(row.findAll('select').map(field => field.element.value)).toEqual(['2', '6']);
+    expect(row.findAll('select').map(field => field.element.value)).toEqual(['2', 'ONCE']);
+    expect(row.get('[role=combobox]').element.value).toBe('Oak School');
     expect(row.findAll('input[type=time]').map(field => field.element.value)).toEqual(['09:00', '09:45']);
     await row.get('select').setValue('1');
     expect(row.findAll('input[type=time]')[1].element.value).toBe('09:30');
@@ -56,7 +57,7 @@ describe('provider day planner', () => {
     expect(row.findAll('input[type=time]')[1].element.value).toBe('10:00');
     await wrapper.get('input[type=date]').setValue('2026-12-01');
     await flushPromises();
-    expect(wrapper.text()).not.toContain('Tuesday school roster');
+    expect(wrapper.text()).toContain('Oak School');
     expect(wrapper.find('.draft-row').exists()).toBe(false);
     await wrapper.get('input[type=date]').setValue('2026-11-30');
     expect(wrapper.get('.draft-row').text()).toContain('Alex Example');
@@ -90,4 +91,64 @@ describe('provider day planner', () => {
       '/auricwell-agenda-import/planner/preview', '/auricwell-agenda-import/planner/commit']);
     expect(wrapper.emitted('saved')).toHaveLength(1);
   });
+});
+
+it('shows and searches full client names and their school, including on other weekdays', async () => {
+  await open();
+  await wrapper.get('input[type=search]').setValue('Oak');
+  expect(button(wrapper, 'Alex Example')).toBeTruthy();
+  expect(button(wrapper, 'Casey Example')).toBeUndefined();
+  await wrapper.get('input[type=date]').setValue('2026-12-01');
+  await flushPromises();
+  expect(wrapper.get('.client-group h4').text()).toBe('Oak School');
+});
+it('defaults attendance and service, changes the psychotherapy code with actual minutes and preserves duration on a time move', async () => {
+  await open(); await button(wrapper, 'Casey Example').trigger('click');
+  await wrapper.get('button[aria-label="9:15 AM"]').trigger('click');
+  const row = wrapper.get('.draft-row');
+  expect(row.text()).toContain('45 minutes');
+  expect(row.get('input[readonly]').element.value).toBe('Client Only');
+  await row.get('input[type=number]').setValue('60');
+  expect(row.get('select').element.value).toBe('3');
+  expect(row.findAll('input[type=time]')[1].element.value).toBe('10:15');
+  await row.findAll('input[type=time]')[0].setValue('10:00');
+  expect(row.findAll('input[type=time]')[1].element.value).toBe('11:00');
+  await row.findAll('input[type=time]')[1].setValue('10:30');
+  expect(row.get('select').element.value).toBe('1');
+  expect(row.get('input[type=number]').element.value).toBe('30');
+});
+it('offers all repeat frequencies and sends a bounded 30-day series to preview', async () => {
+  await open(); await button(wrapper, 'Casey Example').trigger('click');
+  await wrapper.get('button[aria-label="9:15 AM"]').trigger('click');
+  const row = wrapper.get('.draft-row');
+  const recurrence = row.findAll('select')[1];
+  expect(recurrence.findAll('option').map(o=>o.element.value)).toEqual(['ONCE','WEEKLY','BIWEEKLY','EVERY_3_WEEKS','EVERY_4_WEEKS','MONTHLY']);
+  await recurrence.setValue('BIWEEKLY');
+  expect(row.get('input[type=date]').attributes('max')).toBe('2026-12-29');
+  expect(row.text()).toContain('3 visits');
+  expect(wrapper.text()).toContain('3 visits · 2h 15m total');
+  expect(row.text()).toContain('Extend this series');
+  await button(wrapper, 'Check appointments').trigger('click'); await flushPromises();
+  expect(api.post.mock.calls[0][1].rows[0]).toMatchObject({recurrence:'BIWEEKLY',untilDate:'2026-12-29',attendance:'CLIENT_ONLY'});
+});
+it('uses a searchable app location list and keeps required school defaults', async () => {
+  await open(); await button(wrapper, 'Alex Example').trigger('click');
+  await wrapper.get('button[aria-label="9:15 AM"]').trigger('click');
+  const input = wrapper.get('.draft-row [role=combobox]');
+  await input.trigger('focus'); await input.setValue('Oak');
+  expect(document.body.querySelector('[role=listbox]').textContent).toContain('Oak School');
+  expect(document.body.querySelector('[role=listbox]').textContent).not.toContain('Main office');
+});
+it('continues signed batches until the full series is saved, with progress and without rebooking completed visits', async () => {
+  await open(); await button(wrapper, 'Casey Example').trigger('click');
+  await wrapper.get('button[aria-label="9:15 AM"]').trigger('click');
+  await wrapper.get('.draft-row').findAll('select')[1].setValue('WEEKLY');
+  await button(wrapper, 'Check appointments').trigger('click'); await flushPromises();
+  api.post.mockResolvedValueOnce({data:{complete:false,hasMore:true,continuationToken:'next-batch',completedCount:4,totalCount:5,appointments:[1,2,3,4].map(id=>({id,existing:false}))}})
+    .mockResolvedValueOnce({data:{complete:true,completedCount:5,totalCount:5,appointments:[{id:5,existing:false}],createdCount:1,existingCount:0}});
+  await button(wrapper, 'Book appointments').trigger('click'); await flushPromises();
+  expect(api.post.mock.calls.at(-1)[1].previewToken).toBe('next-batch');
+  expect(wrapper.text()).toContain('Booked 5 new appointments');
+  expect(wrapper.text()).toContain('Extend each series from an appointment');
+  expect(wrapper.emitted('saved')[0][0].appointments).toHaveLength(5);
 });

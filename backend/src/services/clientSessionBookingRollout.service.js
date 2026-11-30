@@ -67,8 +67,11 @@ export async function clientSessionBookingAccess(agencyId, providerUserId, db = 
     const enabled = Boolean(offered.careEligibility.canProvideCare||offered.careEligibility.canProvideTutoring) && offered.services.some(service => service.serviceType === 'tutoring' && service.offered);
     return { enabled, businessType: 'tutoring', reason: enabled ? null : 'An active tutoring assignment is required in this organization.' };
   }
-  const review = evaluateClientSessionBooking(await readClientSessionBookingRollout(agencyId, db), providerUserId);
-  if(review.enabled && (!(await providerHasGroupPasswordAccess(agencyId,providerUserId,db)) || await providerConversionPending(agencyId,providerUserId,db))){review.enabled=false;review.reason='This provider’s individual account transition is awaiting Group password access, personal recovery and mail verification.';}
+  const policy = await readClientSessionBookingRollout(agencyId, db);
+  const review = evaluateClientSessionBooking(policy, providerUserId);
+  // Booking readiness is independent of account conversion once the practice opens.
+  // Authentication, active membership, care eligibility and explicit later pauses still apply.
+  if(policy.providerActivationRequired !== false && review.enabled && (!(await providerHasGroupPasswordAccess(agencyId,providerUserId,db)) || await providerConversionPending(agencyId,providerUserId,db))){review.enabled=false;review.reason='This provider’s individual account transition is awaiting Group password access, personal recovery and mail verification.';}
   if (!review.enabled) {
     if (!(await canStaffScheduleBeforeProviderActivation(agencyId,providerUserId,actorUserId,db))) return review;
     const care = await readStaffCareEligibility(providerUserId,agencyId,db);
@@ -119,8 +122,8 @@ export async function saveClientSessionBookingRollout({ agencyId, actorUserId, i
     const providers = await sessionBookingProviders(agencyId, db);
     if (providerUserIds.some(providerId => !providers.some(provider => provider.id === providerId)))
       throw fail(403, 'Only active client-facing providers in this practice can be selected.');
-    if(input.enabled)for(const providerId of providerUserIds){const pending=await providerConversionPending(agencyId,providerId,db);if(pending && (pending.id!==conversionId || pending.state!=='ready'))throw fail(409,'Finish verified individual account conversion before enabling self-scheduling.');if(!(await providerHasGroupPasswordAccess(agencyId,providerId,db)))throw fail(409,'Use this provider’s Individual account conversion before enabling ITSCO self-scheduling.');if(Number(agencyId)===2 && !pending){const [[person]]=await db.execute('SELECT work_email,login_is_group_email FROM users WHERE id=?',[providerId]);await(await import('./hireGroupEmail.service.js')).ensureHireGroupEmailForActivation(person);}}
-    if (Number(agencyId) === 2 && input.enabled && flags.transitionWeek?.enforceCohorts === true) {
+    if(input.enabled && current.providerActivationRequired !== false)for(const providerId of providerUserIds){const pending=await providerConversionPending(agencyId,providerId,db);if(pending && (pending.id!==conversionId || pending.state!=='ready'))throw fail(409,'Finish verified individual account conversion before enabling self-scheduling.');if(!(await providerHasGroupPasswordAccess(agencyId,providerId,db)))throw fail(409,'Use this provider’s Individual account conversion before enabling ITSCO self-scheduling.');if(Number(agencyId)===2 && !pending){const [[person]]=await db.execute('SELECT work_email,login_is_group_email FROM users WHERE id=?',[providerId]);await(await import('./hireGroupEmail.service.js')).ensureHireGroupEmailForActivation(person);}}
+    if (Number(agencyId) === 2 && input.enabled && current.providerActivationRequired !== false && flags.transitionWeek?.enforceCohorts === true) {
       const { readTransitionWeek } = await import('./transitionWeek.service.js');
       const { assertTransitionBookingCohort } = await import('../utils/transitionWeekPolicy.js');
       assertTransitionBookingCohort((await readTransitionWeek(agencyId, db)).state, providerUserIds);

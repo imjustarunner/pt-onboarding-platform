@@ -284,4 +284,21 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   await expect(schoolAgendaLinkContext({db,agencyId:450,schoolId:452,providerId:7,clientId:1,date:'2028-11-06',actorUserId:99,allowImportSetup:true})).rejects.toMatchObject({status:403});
  });
 
+ it('allows own-caseload bulk booking to establish a missing connection without exact legacy times',async()=>{
+  const input={db,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2028-11-06',actorUserId:7,allowImportSetup:true,requireExistingSchoolAffiliation:true,startTime:'08:05',endTime:'08:52'};
+  expect(await schoolAgendaLinkContext(input)).toMatchObject({needsTransitionSetup:true});
+  await linkSchoolAppointment({agencyId:450,schoolId:451,appointmentId:100,actorUserId:7,allowImportSetup:true,requireExistingSchoolAffiliation:true});
+  expect(await readSchoolTransition({...context,db})).toMatchObject({effectiveDate:'2028-11-06'});
+  expect((await db.query('SELECT * FROM school_schedule_appointment_links WHERE appointment_id=100'))[0]).toHaveLength(1);
+ });
+ it('never creates a new school affiliation through a provider bulk booking, even on a retry',async()=>{
+  await db.query('DELETE FROM client_organization_assignments WHERE client_id=1');
+  await db.query('UPDATE clients SET organization_id=NULL WHERE id=1');
+  const input={db,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2028-11-06',actorUserId:7,allowImportSetup:true,requireExistingSchoolAffiliation:true};
+  await expect(schoolAgendaLinkContext(input)).rejects.toMatchObject({status:409});
+  await expect(linkSchoolAppointment({agencyId:450,schoolId:451,appointmentId:100,actorUserId:7,allowImportSetup:true,requireExistingSchoolAffiliation:true})).rejects.toMatchObject({status:409});
+  expect((await db.query('SELECT * FROM school_schedule_transitions'))[0]).toHaveLength(0);
+  expect((await db.query('SELECT * FROM client_organization_assignments WHERE client_id=1'))[0]).toHaveLength(0);
+ });
+
 });

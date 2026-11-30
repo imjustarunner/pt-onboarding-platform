@@ -22,6 +22,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const sqlTime = value => value instanceof Date ? value.toISOString().slice(0, 19).replace('T', ' ') : String(value || '').replace('T', ' ').replace(/Z$/, '').slice(0, 19);
 const validId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 const recurrences = new Set(['ONCE', 'WEEKLY', 'BIWEEKLY', 'EVERY_4_WEEKS']);
+const plannerRecurrences = new Set([...recurrences, 'EVERY_3_WEEKS', 'MONTHLY']);
 const sourceFor = row => `aw_agenda:${digest([row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt, row.tenantServiceId, row.serviceLocationId, row.modality]).slice(0, 50)}`;
 function calendarIdentity(appointment, row) {
   const signature = createHmac('sha256', config.jwt.secret).update(JSON.stringify(['aw-agenda-calendar-v1', Number(appointment.id), row.source, row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt])).digest('hex').slice(0, 32);
@@ -31,6 +32,15 @@ const seriesFor = row => {
   const hex = digest([row.agencyId, row.providerId, row.clientId, row.date, row.startTime, row.tenantServiceId, row.serviceLocationId, row.recurrence]);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
+
+function clientSchoolIds(context, client) {
+  const explicit = (context.schoolAssignments || []).filter(link => Number(link.client_id) === Number(client?.id)).map(link => Number(link.organization_id));
+  // Legacy primary-school assignments are still real affiliations. Include them
+  // only when the selected practice has that school's service location.
+  const primary = Number(client?.organization_id);
+  if (primary && context.locations.some(location => Number(location.school_organization_id) === primary)) explicit.push(primary);
+  return [...new Set(explicit)];
+}
 
 export async function authorizeAgendaProvider({ actor, agencyId, providerId, planner = false }) {
   const administrator = transitionSchedulingAdministrator(actor);
@@ -223,20 +233,21 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     return { agencyId: context.agencyId, providerId: context.providerId, timeZone: context.timeZone,
       clients: context.clients.filter(client => !planner || !/archived|terminated|inactive/i.test(String(client.status || ''))).map(client => ({
         id: Number(client.id), label: client.full_name || client.initials || `Client #${client.id}`,
-        schoolIds: (context.schoolAssignments || []).filter(link => Number(link.client_id) === Number(client.id)).map(link => Number(link.organization_id)),
+        schoolIds: clientSchoolIds(context, client),
         ...(planner ? {
           defaultLocationId: validId(client.default_service_location_id),
           defaultOfficeId: validId(client.default_office_location_id),
-          schools: (context.schoolAssignments || []).filter(link => Number(link.client_id) === Number(client.id)).map(link => {
-            const schoolId = Number(link.organization_id);
+          schools: clientSchoolIds(context, client).map(schoolId => {
             const days = (context.schoolDays || []).filter(day => Number(day.client_id) === Number(client.id) && Number(day.organization_id) === schoolId).map(day => day.service_day);
             if (Number(client.provider_id) === context.providerId && Number(client.organization_id) === schoolId && client.service_day) days.push(client.service_day);
-            return { id: schoolId, days: [...new Set(days)] };
+            return { id: schoolId, name: context.locations.find(location => Number(location.school_organization_id) === schoolId)?.name || `School #${schoolId}`, days: [...new Set(days)] };
           })
         } : {})
       })),
       services: context.services.map(service => ({ id: service.id, name: service.name, serviceCode: service.serviceCode, modality: service.modality, ...(planner ? { defaultDurationMinutes: service.defaultDurationMinutes } : {}) })),
-      locations: context.locations.map(location => ({ id: Number(location.id), name: location.name, placeOfService: location.place_of_service, schoolId: Number(location.school_organization_id) || null, officeId: validId(location.physical_office_location_id), billing_office_name: location.billing_office_name, street_address: location.street_address, city: location.city })),
+      locations: context.locations.map(location => ({ id: Number(location.id), name: location.name, placeOfService: location.place_of_service, schoolId: Number(location.school_organization_id) || null, officeId: validId(location.physical_office_location_id), billing_office_name: location.billing_office_name, street_address: location.street_address, city: location.city,
+        ...(planner ? { billingOfficeId: validId(location.billing_office_location_id), state: location.state, postalCode: location.postal_code,
+          defaultModifiers: location.default_modifiers, requiresCredentialing: !!Number(location.requires_credentialing), locationKind: location.location_kind } : {}) })),
       schoolSlots: (context.schoolSlots || []).map(slot => ({ id: Number(slot.id), schoolId: Number(slot.school_organization_id), clientId: Number(slot.client_id), weekday: slot.weekday,
         label: `${slot.weekday} ${String(slot.start_time || '').slice(0, 5)}–${String(slot.end_time || '').slice(0, 5)} · slot #${slot.id}` })) };
   }
@@ -277,8 +288,9 @@ export function createAuricwellAgendaImporter(overrides = {}) {
         clientId: validId(suppliedRow.clientId), date: suppliedRow.date || '', startTime: agendaClock(suppliedRow.startTime) || '', endTime: agendaClock(suppliedRow.endTime) || '',
         durationMinutes: Number(suppliedRow.durationMinutes || defaults.durationMinutes) || null,
         tenantServiceId: validId(suppliedRow.tenantServiceId || defaults.tenantServiceId), serviceLocationId: validId(suppliedRow.serviceLocationId || defaults.serviceLocationId),
-        modality: '', recurrence: mode === 'as_sent' ? 'ONCE' : String(suppliedRow.recurrence || (mode === 'recurring' ? 'ONCE' : defaults.recurrence) || '').toUpperCase(),
+        modality: '', recurrence: mode === 'as_sent' && !planner ? 'ONCE' : String(suppliedRow.recurrence || (mode === 'recurring' ? 'ONCE' : defaults.recurrence) || '').toUpperCase(),
         recurrenceSource: suppliedRow.recurrenceSource || 'default',
+        ...(planner ? { attendance: 'CLIENT_ONLY', untilDate: agendaDate(suppliedRow.untilDate) || addAgendaDays(plannedDate, 29) } : {}),
         serviceOverride: !!input.rows && suppliedRow.serviceOverride === true,
         locationOverride: !planner && !!input.rows && suppliedRow.locationOverride === true && !!validId(suppliedRow.serviceLocationId),
         occurrenceCount: Number(suppliedRow.occurrenceCount || defaults.occurrenceCount) || 1, schoolSlotId: validId(suppliedRow.schoolSlotId), errors: [], warnings: []
@@ -288,7 +300,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
       row.clientId = clientId;
       row.clientCandidateIds = candidates.map(client => Number(client.id));
       const client = context.clients.find(client => Number(client.id) === clientId);
-      const schoolIds = (context.schoolAssignments || []).filter(link => Number(link.client_id) === clientId).map(link => Number(link.organization_id));
+      const schoolIds = clientSchoolIds(context, client);
       const locationKind = agendaLocationKind(row.locationInput);
       const schoolWeekday = agendaDate(row.date) ? new Date(`${row.date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }) : '';
       const matchingSchoolIds = [...new Set((context.schoolSlots || []).filter(slot => Number(slot.client_id) === clientId
@@ -351,25 +363,25 @@ export function createAuricwellAgendaImporter(overrides = {}) {
         if (row.locationOverride && ((locationKind === 'remote' && !remoteLocation) || (locationKind === 'school' && !row.schoolId) || (locationKind === 'office' && pos !== '11'))) {
           row.warnings.push(`Reviewed location replaces the pasted ${row.locationInput} location. Confirm the actual visit setting.`);
         }
-        row.occurrenceCount = row.recurrence === 'ONCE' ? 1 : mode === 'recurring' ? 53 : Number(suppliedRow.occurrenceCount || defaults.occurrenceCount);
-        if (!recurrences.has(row.recurrence) || !Number.isInteger(row.occurrenceCount) || row.occurrenceCount < 1 || row.occurrenceCount > (mode === 'recurring' ? 53 : 52)) throw fail(400, 'Choose once, weekly, every two weeks, or every four weeks and an explicit count from 1 to 52.');
+        const rowUntilDate = planner ? row.untilDate : untilDate;
+        if (planner && (rowUntilDate < plannedDate || rowUntilDate > addAgendaDays(plannedDate, 29))) {
+          throw fail(400, 'Bulk scheduling is limited to 30 days from the selected schedule date. Extend the recurring schedule later.');
+        }
+        row.occurrenceCount = row.recurrence === 'ONCE' ? 1 : planner ? 30 : mode === 'recurring' ? 53 : Number(suppliedRow.occurrenceCount || defaults.occurrenceCount);
+        if (!(planner ? plannerRecurrences : recurrences).has(row.recurrence) || !Number.isInteger(row.occurrenceCount) || row.occurrenceCount < 1 || row.occurrenceCount > (mode === 'recurring' ? 53 : 52)) throw fail(400, planner ? 'Choose once, weekly, every 2, 3 or 4 weeks, or monthly.' : 'Choose once, weekly, every two weeks, or every four weeks and an explicit count from 1 to 52.');
         strictInstant(row.date, row.startTime, timeZone);
         strictInstant(row.date, row.endTime, timeZone);
         const expanded = expandAppointmentRecurrence({ startAt: `${row.date} ${row.startTime}:00`, endAt: `${row.date} ${row.endTime}:00`, timeZone,
-          recurrence: row.recurrence, occurrenceCount: row.occurrenceCount, untilDate });
+          recurrence: row.recurrence, occurrenceCount: row.occurrenceCount, untilDate: rowUntilDate });
         row.occurrenceDates = expanded.map(occurrence => occurrence.startAt.slice(0, 10));
         if (row.pastedDates.some(date => !row.occurrenceDates.includes(date))) throw fail(400, 'This series leaves out a pasted visit. Review the frequency and last date, or switch to Schedule as pasted.');
         // Importing a confirmed school visit reserves the standing day itself.
         // Ignore cached legacy grid IDs returned by an older preview/UI.
-        row.schoolSlotId = planner ? validId(suppliedRow.schoolSlotId) : null;
-        if (planner && row.schoolSlotId && !(context.schoolSlots || []).some(slot => Number(slot.id) === row.schoolSlotId
-          && Number(slot.school_organization_id) === row.schoolId && Number(slot.client_id) === clientId && slot.weekday === schoolWeekday)) {
-          throw fail(400, 'Choose this client’s school slot for the selected weekday.');
-        }
+        row.schoolSlotId = null;
         if (occurrences.length + expanded.length > 200) throw fail(400, 'Import at most 200 appointment occurrences at a time.');
         row.newCount = 0; row.existingCount = 0; row.duplicateCount=0;
         row.officeRooms = [];
-        const seriesKey = expanded.length > 1 ? seriesFor({ ...row, agencyId, providerId }) : null;
+        const seriesKey = (expanded.length > 1 || (planner && row.recurrence !== 'ONCE')) ? seriesFor({ ...row, agencyId, providerId }) : null;
         const rowOccurrences = [];
         for (const [recurrenceIndex, occurrence] of expanded.entries()) {
           const candidate = { ...row, agencyId, providerId, timeZone, seriesKey, recurrenceIndex, date: occurrence.startAt.slice(0, 10),
@@ -381,10 +393,10 @@ export function createAuricwellAgendaImporter(overrides = {}) {
           for (const prior of occurrences) if (prior.startAt < candidate.endAt && prior.endAt > candidate.startAt) throw fail(409, `This time overlaps another imported appointment in row ${prior.rowNumber}.`);
           if (candidate.schoolId) {
             if (timeZone !== context.timeZone) throw fail(400, 'Use the practice time zone for school agenda appointments.');
-            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, startTime: row.startTime, endTime: row.endTime, actorUserId: actor.id,allowImportSetup:!planner });
-            candidate.schoolSlotId = planner ? validId(school.slotId) : null;
+            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, startTime: row.startTime, endTime: row.endTime, actorUserId: actor.id,allowImportSetup:true,requireExistingSchoolAffiliation:planner });
+            candidate.schoolSlotId = null;
             candidate.schoolTransitionState = digest({schoolId:school.schoolId,agencyId:school.agencyId,providerId:school.providerId,clientId:school.clientId,
-              planningWeekday:school.planningWeekday,effectiveDate:planner?school.effectiveDate:undefined});
+              planningWeekday:school.planningWeekday,effectiveDate:undefined});
             row.schoolSlotWillBeAssigned = school.needsAssignment === true;
             if(school.capacityWarning) row.warnings.push(school.capacityWarning);
             if(recurrenceIndex===0) {
@@ -488,7 +500,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
                 : await deps.book({ actor, row, transitionImport:!planner, acknowledgeSameDayServices: input.acknowledgeSameDayServices === true });
             }
             appointment = await deps.completeFacets({ actor, row, appointment });
-            if (row.schoolId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey,allowImportSetup:!planner });
+            if (row.schoolId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey,allowImportSetup:true,requireExistingSchoolAffiliation:planner });
             appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId), ...(appointment.schedulingWarnings?.length?{schedulingWarnings:appointment.schedulingWarnings}:{}) });
             completedSources.add(row.source);
             processed += 1;
