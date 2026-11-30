@@ -48,6 +48,7 @@ function scheduler() {
     props: { userId: 10 }, authStore: { user: { id: 10 } },
     agencyStore: { currentAgency: { id: 2 }, fetchAgencies: vi.fn().mockResolvedValue() },
     ensureOfficeAgencyIds: vi.fn().mockResolvedValue(),
+    refreshClientSessionBookingAccess: vi.fn().mockResolvedValue(true),
     buildModalContext: ({ dayName, hour }) => ({ dayName, hour, agencyId: 2 }),
     addDaysYmd: () => '2026-10-30', dayIdxFromWeekStartMonday: () => 4,
     actionSlotKey: () => '2026-10-30|10|0', selectedActionSignature: () => 'selected',
@@ -96,7 +97,7 @@ describe('quarter-hour selection through the scheduling form', () => {
       expect(s.showRequestModal.value).toBe(true);
       expect(s.modalStartTimeValue.value).toBe(`10:${String(minute).padStart(2, '0')}`);
       expect(s.modalEndTimeValue.value).toBe(`11:${String(minute).padStart(2, '0')}`);
-      s.onQuickActionSelect({ id: 'schedule_hold' });
+      await s.onQuickActionSelect({ id: 'schedule_hold' });
       await nextTick();
       expect(s.modalStartTimeValue.value).toBe(`10:${String(minute).padStart(2, '0')}`);
       expect(s.modalEndTimeValue.value).toBe(`11:${String(minute).padStart(2, '0')}`);
@@ -108,7 +109,7 @@ describe('quarter-hour selection through the scheduling form', () => {
     try {
       await s.openSlotActionModal({ dayName: 'Friday', hour: 10, minute: 45 });
       await nextTick();
-      s.onQuickActionSelect({ id: type });
+      await s.onQuickActionSelect({ id: type });
       await nextTick();
       expect(s.modalStartTimeValue.value).toBe('10:45');
       expect(s.modalEndTimeValue.value).toBe('11:45');
@@ -120,13 +121,13 @@ describe('quarter-hour selection through the scheduling form', () => {
     try {
       await s.openSlotActionModal({ dayName: 'Friday', hour: 10, minute: 30 });
       await nextTick();
-      s.onQuickActionSelect({ id: 'schedule_hold' });
+      await s.onQuickActionSelect({ id: 'schedule_hold' });
       await nextTick();
       s.goBackToActionChooser();
       await nextTick();
       expect(s.modalStartTimeValue.value).toBe('10:30');
       expect(s.modalEndTimeValue.value).toBe('11:30');
-      s.onQuickActionSelect({ id: 'personal_event' });
+      await s.onQuickActionSelect({ id: 'personal_event' });
       await nextTick();
       expect(s.modalStartTimeValue.value).toBe('10:30');
     } finally { s.stop(); }
@@ -153,7 +154,7 @@ describe('quarter-hour selection through the scheduling form', () => {
     try {
       await s.openSlotActionModal({ dayName: 'Friday', hour: 10, minute: 30 });
       await nextTick();
-      s.onQuickActionSelect({ id: type });
+      await s.onQuickActionSelect({ id: type });
       await nextTick();
       expect(s.modalStartMinute.value).toBe(0);
       expect(s.modalEndMinute.value).toBe(0);
