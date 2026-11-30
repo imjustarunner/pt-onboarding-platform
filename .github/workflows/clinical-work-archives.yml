@@ -54,6 +54,9 @@ on:
         required: false
         default: false
 jobs:
+  early-chart-school:
+    if: ${{ !inputs.archive_only }}
+    uses: ./.github/workflows/early-chart-school-release.yml
   agenda-learning-transfer:
     if: ${{ !inputs.archive_only }}
     uses: ./.github/workflows/agenda-learning-transfer-release.yml

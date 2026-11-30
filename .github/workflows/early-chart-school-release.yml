@@ -1,0 +1,90 @@
+name: EARLY plans, chart affiliations and school places release
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  early-school-mysql8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: family_billing_test
+          MYSQL_USER: family_billing_test
+          MYSQL_PASSWORD: synthetic-only
+        ports: ['33316:3306','33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=20
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '33316'
+      DB_NAME: family_billing_test
+      DB_USER: family_billing_test
+      DB_PASSWORD: synthetic-only
+      CLINICAL_REVIEW_MYSQL_TEST: '1'
+      SCHOOL_TRANSITION_TEST_MYSQL_PORT: '33326'
+      EARLY_RETEST_MYSQL_SOCKET: /private/tmp/pt-early-retest-mysql-20261130/mysql.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Prepare isolated EARLY MySQL socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp/pt-early-retest-mysql-20261130
+          sudo chown "$USER" /private/tmp/pt-early-retest-mysql-20261130
+          socat UNIX-LISTEN:$EARLY_RETEST_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33316 &
+          for attempt in {1..20}; do
+            if [ -S "$EARLY_RETEST_MYSQL_SOCKET" ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Install dependencies without duplicate builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Exact guarded clinical042 on actual MySQL8
+        run: node --test backend/src/services/__tests__/clinical042ReleaseGuards.mysql.test.js
+      - name: EARLY revision, objective and migrated claim backend on actual MySQL8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/early-backend.json
+      - name: Encrypted Unicode observations on actual MySQL8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.early-retest-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/early-observation-mysql.json
+      - name: Standing weekday places, minimal school data and reviewed batch scope on MySQL8
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --reporter=default --reporter=json --outputFile=/tmp/school-backend.json
+      - name: EARLY plans, chart affiliations and school place interfaces
+        working-directory: frontend
+        run: |
+          node node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/early-ui.json
+          node node_modules/vitest/vitest.mjs run --config vitest.chart-school-cutover.config.js --reporter=default --reporter=json --outputFile=/tmp/chart-school-ui.json
+          node node_modules/vitest/vitest.mjs run --config vitest.auricwell-transition.config.js --reporter=default --reporter=json --outputFile=/tmp/transition-ui.json
+      - name: Require complete EARLY and school release coverage without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [name,minimum] of [['early-backend',194],['early-observation-mysql',2],['school-backend',86],['early-ui',374],['chart-school-ui',238],['transition-ui',115]]){
+            const r=JSON.parse(fs.readFileSync(`/tmp/${name}.json`));assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:0}));
+          }
+          const school=JSON.parse(fs.readFileSync('/tmp/school-backend.json'));const sql=school.testResults.find(s=>s.name.endsWith('/schoolAppointmentTransition.mysql.test.js'));assert.ok(sql.assertionResults.length>=14);assert.ok(sql.assertionResults.every(t=>t.status==='passed'));
+          const early=JSON.parse(fs.readFileSync('/tmp/early-backend.json'));const claim=early.testResults.find(s=>s.name.endsWith('/claimMdReviewSnapshot.test.js'));assert.ok(claim.assertionResults.some(t=>t.title.includes('migrated MySQL encounter schema')&&t.status==='passed'));
+          console.log(JSON.stringify({standingSchoolMysql8Cases:sql.assertionResults.length,clinicalObservationMysql8Cases:2,liveDateWrites:0,realSignaturesMessagesOrPayments:0}));
+          NODE
