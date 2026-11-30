@@ -16,6 +16,8 @@
       </template>
       <p v-if="approval.supervisorRequired !== false && approval.providerApproved && !approval.supervisorApproved && approval.supervisorUserId === null">No clinical supervisor is assigned to the plan author. Supervisor review will be available once the practice assigns one.</p>
       <p v-else-if="approval.supervisorRequired !== false && !approval.ready && !approval.legacyRecordOnFile">The assigned supervisor can open this plan under the author’s Clinical documentation review.</p>
+      <p v-if="needsFinalization" role="status"><strong>Next: {{ canProviderSign ? 'you, as the plan author,' : 'the plan author' }} must complete plan approval.</strong> {{ canProviderSign ? 'Select Complete plan approval below to activate this reviewed version.' : 'Ask the author to open this plan and select Complete plan approval. An administrator cannot sign on the author’s behalf.' }}</p>
+      <p v-else-if="approval.providerApproved && !approval.supervisorApproved && approval.supervisorRequired !== false && approval.supervisorUserId" role="status"><strong>Next: {{ approval.supervisorName || `assigned clinical supervisor (staff #${approval.supervisorUserId})` }} must review this plan.</strong> Open the author’s Clinical documentation review to approve it or request changes.</p>
       <TreatmentPlanDocumentationReview v-if="approval.providerApproved" :review="documentationReview" />
       <p v-if="approval.ready && !needsFinalization">Clinical approval is complete. Use Share in the client chart to request acknowledgment.</p>
     </template>

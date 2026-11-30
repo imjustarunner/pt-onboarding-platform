@@ -85,3 +85,9 @@ describe('signed-note amendment flow',()=>{
     expect(w.text()).not.toContain('Previous note entry');expect(w.text()).not.toContain('Entry signed;');w.unmount();
   });
 });
+
+it('shows encounter corrections instead of a misleading perfect score without rewriting the signed review',async()=>{
+ const note={...props.note,submissionReview:{score:100,encounterCorrectionsRequired:true,findings:['Place of service does not match the encounter.']}};
+ const w=mount(ClinicalNoteReadOnlyView,{props:{note}});expect(w.text()).toContain('Encounter corrections required');expect(w.text()).toContain('Place of service');expect(w.text()).not.toContain('100%');expect(note.submissionReview.score).toBe(100);
+ await w.setProps({note:{...note,submissionReview:{score:84,findings:[]}}});expect(w.text()).toContain('84%');w.unmount();
+});

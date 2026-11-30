@@ -113,3 +113,9 @@ it('requires a weekday and a date range containing an occurrence before creating
  s.editorRecurrenceWeekdays=['Thu'];s.scheduleEventRecurrenceEndMode='until';s.editorRecurrenceUntilDate='2026-10-13';
  await s.submitRequest();expect(s.modalError).toContain('No block dates');expect(m.post).not.toHaveBeenCalled();
 });
+
+it('labels group supervision in the expanded calendar and hides voided session tiles',async()=>{
+ const s=await open();s.summary={weekStart:'2026-10-12',supervisionSessions:[{id:71,sessionType:'group',agencyId:2,startAt:'2026-10-13T19:00:00Z',endAt:'2026-10-13T20:00:00Z'}],scheduleEvents:[{id:72,appointmentId:12,appointmentStatus:'voided',kind:'PERSONAL_EVENT',startAt:'2026-10-13T19:00:00Z',endAt:'2026-10-13T20:00:00Z'}],officeEvents:[]};await flushPromises();
+ const blocks=s.buildCellBlocks('Tuesday',13,0,true);expect(blocks.find(b=>b.kind==='supv')?.shortLabel).toContain('Group supervision');expect(s.scheduleEventsInCell('Tuesday',13)).toEqual([]);expect(s.summary.scheduleEvents).toHaveLength(1);
+ s.showDeletedCalendarItems=true;expect(s.scheduleEventsInCell('Tuesday',13)).toEqual([]);
+});

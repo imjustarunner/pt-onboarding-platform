@@ -82,3 +82,14 @@ it('allows an independent provider to activate their previously signed draft and
   expect(wrapper.text()).toContain('Clinical approval is complete');
   wrapper.unmount();
 });
+
+it.each([true,false])('explains who must finalize independent author approval (author=%s)',async canProviderSign=>{
+ api.get.mockResolvedValue({data:{approval:{providerApproved:true,supervisorRequired:false,ready:true},planStatus:'draft',canProviderSign}});
+ const wrapper=mount(Panel,{props:{agencyId:4,clientId:50,planId:10}});await flushPromises();
+ expect(wrapper.text()).toContain('must complete plan approval');expect(wrapper.text()).toContain(canProviderSign?'you, as the plan author':'the plan author');
+ expect(wrapper.findAll('button').some(b=>b.text()==='Complete plan approval')).toBe(canProviderSign);wrapper.unmount();
+});
+it('names the assigned clinical supervisor waiting to approve the plan',async()=>{
+ api.get.mockResolvedValue({data:{approval:{providerApproved:true,supervisorApproved:false,supervisorRequired:true,supervisorUserId:8,supervisorName:'QA Supervisor'},planStatus:'draft',canProviderSign:false}});
+ const wrapper=mount(Panel,{props:{agencyId:4,clientId:50,planId:10}});await flushPromises();expect(wrapper.text()).toContain('QA Supervisor must review');wrapper.unmount();
+});

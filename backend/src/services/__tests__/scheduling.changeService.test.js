@@ -11,6 +11,7 @@ vi.mock('../familyLedger/copayAttendance.js',()=>({suppressAppointmentAttendance
 vi.mock('../appointmentChangeNote.service.js',()=>({blockAppointmentChangeClaims:vi.fn()}));
 vi.mock('../appointmentWaiver.service.js',()=>({queueAppointmentWaiver:vi.fn()}));
 vi.mock('../appointmentCancellationNotification.service.js',async original=>({...await original(),notifyAppointmentCancellation:vi.fn(async()=>({sent:0,pending:1}))}));
+vi.mock('../appointmentOfficeDisposition.service.js',()=>({appointmentOfficeDisposition:{check:vi.fn(async()=>null)}}));
 vi.mock('../appointmentCalendarMaintenance.service.js', () => ({ releaseAppointmentCalendar: vi.fn() }));
 vi.mock('../appointmentReminder.service.js', () => ({ cancelPendingReminders: vi.fn() }));
 vi.mock('../bookingCancellationPolicy.service.js', () => ({ evaluateCancel: vi.fn() }));
@@ -22,6 +23,7 @@ import Appointment from '../../models/Appointment.model.js';
 import BookingPackage from '../../models/BookingPackage.model.js';
 import { getAppointmentBundle, updateAppointment } from '../appointment.service.js';
 import { runSignedAppointmentChange } from '../appointmentChangeWorkflow.service.js';
+import { appointmentOfficeDisposition } from '../appointmentOfficeDisposition.service.js';
 import { releaseAppointmentCalendar } from '../appointmentCalendarMaintenance.service.js';
 import { evaluateCancel } from '../bookingCancellationPolicy.service.js';
 import { applyMissedSessionPolicy } from '../practitionerPackage.service.js';
@@ -190,4 +192,18 @@ it('requires explicit confirmation when a new no-show takes effect immediately',
   await expect(completeAppointmentChange(1,{...canceled,eventType:'no_show',reasonKnown:false,outreach:['called']},actor)).rejects.toMatchObject({code:'EXPIRED_NO_SHOW_CONFIRMATION_REQUIRED'});
   expect(updateAppointment).not.toHaveBeenCalled();
   expect(Appointment.upsertBilling).not.toHaveBeenCalled();
+});
+
+it('voids only the selected occurrence and keeps its office reservation for reuse',async()=>{
+ const before={...appointment};
+ const result=await completeAppointmentChange(1,{eventType:'void',clientId:3,reasonOther:'Duplicate booking.',signatureConfirmed:true},actor);
+ expect(updateAppointment).toHaveBeenCalledExactlyOnceWith(1,expect.objectContaining({status:'voided'}),expect.anything());
+ expect(releaseAppointmentCalendar).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:1}),actor.actorUserId,{officeDisposition:'keep'});
+ expect(appointment).toEqual(before);
+});
+
+it('keeps the appointment unchanged when the retained office reservation fails its preflight',async()=>{
+ appointmentOfficeDisposition.check.mockRejectedValueOnce(Object.assign(new Error('Shared office needs review'),{status:409}));
+ await expect(completeAppointmentChange(1,{eventType:'void',clientId:3,reasonOther:'Duplicate booking.',signatureConfirmed:true},actor)).rejects.toMatchObject({status:409});
+ expect(updateAppointment).not.toHaveBeenCalled();expect(releaseAppointmentCalendar).not.toHaveBeenCalled();expect(appointment.status).toBe('confirmed');
 });

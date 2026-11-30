@@ -289,6 +289,25 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally {wrapper.unmount();}
   });
 
+
+  it('fetches a saved working revision even when the active plan is cached',async()=>{
+    const {wrapper,state,router}=await workspace();
+    const plan={id:54,status:'active',client_id:22,agency_id:7,frequency:'Weekly',goals:[]};
+    state.latestTreatmentPlan=plan;
+    await router.replace({path:'/note-aid',query:{noteAid:'psychotherapy_plan',planId:'54',clientId:'22',agencyId:'7',revision:'1'}});await flushPromises();
+    vi.mocked(api.get).mockImplementation(async url=>({data:url==='/medical-billing/treatment-plans/54'?{plan:{...plan,workingRevision:{id:55,status:'draft',frequency:'Monthly',goals:[]}}}:url==='/clients/22'?{id:22,agency_id:7}:{}}));
+    state.showPlanImportReview=false;vi.mocked(api.get).mockClear();
+    await state.openRoutedTreatmentPlan();await flushPromises();
+    expect(api.get).toHaveBeenCalledWith('/medical-billing/treatment-plans/54',expect.anything());
+    expect(state.planDraftInitialPlan.workingRevision.frequency).toBe('Monthly');expect(state.showPlanImportReview).toBe(true);wrapper.unmount();
+  });
+  it('keeps an explanatory regeneration state after a generated draft is restored',async()=>{
+    const {wrapper,state}=await workspace();state.selectedClientId=22;state.selectedClient={id:22,agency_id:7};await flushPromises();state.noteWriterMode='narriva';state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.draftId=501;state.showActualSessionPicker=false;
+    state.outputObj={sections:{Subjective:'Saved session',Objective:'Saved observation',Assessment:'Reviewed risk',Plan:'Follow up'},meta:{generationReceipt:'saved',model:'synthetic-test'}};await nextTick();
+    expect(wrapper.text()).toContain('Your saved risk assessment remains attached');
+    const button=wrapper.findAll('button').find(b=>b.text()==='Generation complete');expect(button?.attributes('disabled')).toBeDefined();
+    vi.mocked(api.post).mockClear();await button.trigger('click');expect(api.post).not.toHaveBeenCalled();wrapper.unmount();
+  });
   it('reopens the saved plan version after a draft save instead of following the old launch ID', async () => {
     const {wrapper,state,router}=await workspace();
     await router.replace({path:'/note-aid',query:{noteAid:'psychotherapy_plan',planId:'54',clientId:'22',agencyId:'7'}});

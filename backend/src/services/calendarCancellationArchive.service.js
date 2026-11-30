@@ -101,6 +101,10 @@ export async function applyCalendarCancellationVisibility(groups, { showDeleted,
     for (const state of states) byKey.set(`${type}:${state.id}`, state);
   }));
   return Object.fromEntries(Object.entries(groups).map(([type, rows]) => [type, rows.flatMap(row => {
+    // Voided visits retain their clinical/audit record, but no longer occupy the
+    // working calendar. Independent office reservations remain visible.
+    const voided = type !== 'office_event' && (row.isVoided || String(row.appointmentStatus || row.status || '').toLowerCase() === 'voided');
+    if (voided && !showDeleted) return [];
     const resource = calendarResource(row, type);
     const state = resource && byKey.get(resource.join(':'));
     if (!state) return [row];

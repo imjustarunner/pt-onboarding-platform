@@ -910,7 +910,7 @@ async function applyAppointmentChange(
     });
   }
   await cancelPendingReminders(appointmentId);
-  const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {officeDisposition:facts.officeReservationDisposition || null});
+  const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {officeDisposition: eventType === 'void' ? 'keep' : facts.officeReservationDisposition || null});
 
   if (preview.consequence.model === 'medicaid_strike' && clientId && preview.isMissed) {
     const waiveStrike = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(facts.waiver?.action);
@@ -1020,6 +1020,10 @@ export async function completeAppointmentChange(appointmentId, facts = {}, actor
   const result = await runSignedAppointmentChange(appointmentId, facts, actor, {
     previewChange: async (...args) => {
       const preview = await previewAppointmentChange(...args);
+      if (facts.eventType === 'void' && original) {
+        const { appointmentOfficeDisposition } = await import('./appointmentOfficeDisposition.service.js');
+        await appointmentOfficeDisposition.check(original, 'keep');
+      }
       if (['private_slots', 'portal_booking'].includes(facts.followUpAction)) {
         await cancellationFollowUp.validateOffer(await Appointment.findById(appointmentId), facts);
       }

@@ -1,3 +1,5 @@
+import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
+import { userHasClientScopeMembership } from '../services/clientRecordAccess.service.js';
 import {handleSchoolChartAttachment} from '../services/schoolChartAttachment.service.js';
 import { hasScreeningDocumentRead } from '../services/h0002DocumentAccess.service.js';
 import Client from '../models/Client.model.js';
@@ -139,7 +141,7 @@ async function providerHasAssignedClientAccess({ requestingUserId, client }) {
   return Number(client?.provider_id || 0) === uid;
 }
 
-async function userCanAccessClient({ requestingUserId, requestingUserRole, client, requireDocumentAccess = false }) {
+async function userCanAccessClient({ requestingUserId, requestingUserRole, client, requireDocumentAccess = false, supervisorRead = false }) {
   const normalizedRole = String(requestingUserRole || '').toLowerCase();
   if (normalizedRole === 'super_admin') return true;
   if (normalizedRole === 'client_guardian') {
@@ -154,12 +156,16 @@ async function userCanAccessClient({ requestingUserId, requestingUserRole, clien
       requireDocumentAccess
     });
   }
+  if (normalizedRole === 'supervisor') {
+    return supervisorRead && await userHasClientScopeMembership({ userId: requestingUserId, client })
+      && await supervisorCanAccessClient({ supervisorUserId: requestingUserId, client });
+  }
   if (normalizedRole === 'provider' || normalizedRole === 'provider_plus') {
     return providerHasAssignedClientAccess({ requestingUserId, client });
   }
   const userAgencies = await User.getAgencies(requestingUserId);
-  const userAgencyIds = userAgencies.map(a => a.id);
-  return userAgencyIds.includes(client.agency_id) || userAgencyIds.includes(client.organization_id);
+  const userAgencyIds = userAgencies.map(a => Number(a.id));
+  return userAgencyIds.includes(Number(client.agency_id)) || userAgencyIds.includes(Number(client.organization_id));
 }
 
 async function resolveSchoolStaffAccessStateForClient({ requestingUserId, requestingUserRole, client }) {
@@ -364,7 +370,7 @@ export const listClientPhiDocuments = async (req, res, next) => {
       : await userCanAccessClient({
           requestingUserId: req.user.id,
           requestingUserRole: req.user.role,
-          client,
+          client, supervisorRead: true,
           requireDocumentAccess: true
         });
     if (!allowed && !hasScreeningDocumentRead(req, client)) return res.status(403).json({ error: { message: 'Access denied' } });
@@ -414,7 +420,7 @@ async function assertPhiClientAccess(req, clientId) {
     : await userCanAccessClient({
       requestingUserId: req.user.id,
       requestingUserRole: req.user.role,
-      client,
+      client, supervisorRead: true,
       requireDocumentAccess: true
     });
   if (!allowed) {
@@ -502,7 +508,7 @@ export const listClientIntakeResponses = async (req, res, next) => {
       : await userCanAccessClient({
           requestingUserId: req.user.id,
           requestingUserRole: req.user.role,
-          client,
+          client, supervisorRead: true,
           requireDocumentAccess: true
         });
     if (!allowed) return res.status(403).json({ error: { message: 'Access denied' } });
@@ -763,7 +769,7 @@ export const viewPhiDocument = async (req, res, next) => {
         : await userCanAccessClient({
             requestingUserId: req.user.id,
             requestingUserRole: req.user.role,
-            client,
+            client, supervisorRead: true,
             requireDocumentAccess: true
           });
       if (!allowed && !hasScreeningDocumentRead(req, client)) return res.status(403).json({ error: { message: 'Access denied' } });
@@ -1019,7 +1025,7 @@ export const listClientPhiDocumentAudit = async (req, res, next) => {
       : await userCanAccessClient({
           requestingUserId: req.user.id,
           requestingUserRole: req.user.role,
-          client,
+          client, supervisorRead: true,
           requireDocumentAccess: true
         });
     if (!allowed) return res.status(403).json({ error: { message: 'Access denied' } });
@@ -1230,7 +1236,7 @@ export const listEnrollmentReceipts = async (req, res, next) => {
     const allowed = await userCanAccessClient({
       requestingUserId: req.user.id,
       requestingUserRole: req.user.role,
-      client
+      client, supervisorRead: true
     });
     if (!allowed) return res.status(403).json({ error: { message: 'Access denied' } });
     const docs = await ClientPhiDocument.findByClientId(clientId);

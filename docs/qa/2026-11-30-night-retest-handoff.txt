@@ -1,0 +1,94 @@
+Implementation handoff - November 30, 2026
+
+Branch: codex/night-retest-supervision-20261130
+Base: ffba19797817272453cc91ec1236a4367f307f00 (origin/main at checkout creation)
+Release owner: the separate release chat. No integration, main push, deployment,
+workflow dispatch, production reads/writes, or application impersonation performed.
+The final chat handoff supplies the exact feature commit SHA.
+
+Changes
+- Group supervision is named in expanded/side-by-side calendar tiles and titles.
+- Voided visits disappear from the ordinary working calendar. Administrative
+  history can still show their preserved records. Independent office bookings
+  remain visible. Voiding keeps the office reservation for reuse and preflights
+  that choice before changing the appointment. The operation remains one visit;
+  stale future-scope void requests are rejected by the series cancellation path.
+- The routed plan editor fetches the full record even if an active-plan summary
+  is cached. This includes the author's existing working revision and its saved
+  frequency. Intake summary loading no longer holds up opening the editor; a
+  loading message replaces the misleading empty workspace during initial load.
+- Provider-signed plans identify the outstanding author completion or assigned
+  clinical supervisor review. Approval/signature requirements remain enforced.
+- Assigned supervisors with current scope membership can read chart affiliation
+  metadata, files, chart artifacts, intake responses and enrollment receipts.
+  Unrelated supervisors are denied. This adds no upload, export-marking or removal
+  authority. File security pauses and ordinary authentication remain enforced.
+- Signed-note encounter corrections take priority over a misleading numeric
+  documentation score. Signed review evidence remains unchanged.
+- Payer/setup errors are presented in a styled status panel. A generated Narriva
+  draft explains why generation is complete instead of hiding the button. Existing
+  edits and risk assessment remain on the draft; generation is still locked after
+  its receipt. This is not permission to regenerate or sign reviewed records.
+
+Important limits and remaining work
+- The owner's live recurring visits were not inspected or repaired. This branch
+  cannot establish which live dates were voided, whether a historical request
+  changed later visits, or restore those visits. Any live repair needs its exact
+  affected-date list, retained audit evidence and authorized scoped automation.
+  Do not bulk-delete appointments, notes, claims, or office reservations.
+- The bot's request to prohibit voiding an uncanceled accidental session conflicts
+  with the owner's explicit request permitting it; the owner's behavior is kept.
+- Existing signed/returned encounter errors (office/telehealth mismatch, attendance
+  narrative) still require the normal author correction and supervisor review.
+  A UI score change does not repair the original encounter or prepare a claim.
+- Security-paused File View/PDF access must follow the existing Security workflow;
+  do not bypass the pause for a bot or use the owner's signed-in session.
+- Existing generated intake text with a redaction placeholder is not silently
+  rewritten. A recorded onset does not authorize replacing historical narrative.
+- Alternative objective measurement, the additional-assessment review criteria,
+  missing legacy queue/co-sign items, missing optional diagnostic references,
+  unlabeled common/expanded service lists, and tenant tutoring offering selection
+  are not resolved by this branch. These require focused follow-up, not a blanket
+  assertion that all 34 NIGHT items are fixed.
+- A not-yet-prepared claim has not passed claim preparation/final checks. This
+  branch neither submits claims nor changes existing payments or balances.
+- Native Learning Hub transport remains limited to the existing NLU rollout.
+  An ITSCO bot seeing Google Meet is not proof of a broken NLU transport option.
+- The bot's retained session, task and risk draft were not changed via the app.
+- No H0004/H2014 plan format, authored training, billing policy or consent policy
+  was rewritten. Earlier completed branches are dependencies of the fetched base.
+
+Validation
+Frontend: NODE_ENV=test node node_modules/vitest/vitest.mjs run
+  --config vitest.nov30-retest.config.js
+  17 suites, 298 tests passed, no skips.
+Backend: SKIP_DB_CONNECT=1 NODE_ENV=test node
+  ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nov30-retest.config.js
+  16 suites, 187 tests passed, one existing MySQL integration test skipped.
+Plan lifecycle: SKIP_DB_CONNECT=1 NODE_ENV=test node --test
+  src/services/__tests__/narrivaPlanLifecycle.test.js
+  19 passed, no skips.
+The backend skip is the existing migrated-MySQL encounter integration case in
+  claimMdReviewSnapshot.test.js. It requires CLINICAL_REVIEW_MYSQL_TEST=1 plus the
+  disposable CI database at 127.0.0.1:33316/family_billing_test. That fixture was
+  unavailable/not used here. Unit and mocked-controller tests do not replace it.
+Failures during validation: the first frontend test configuration lacked the @
+  alias; fixed. The new generated-draft test initially omitted its actual-session
+  and model receipt fixture; corrected and passed. No unresolved unit test failure.
+The first standard production build exhausted Node's default ~4 GiB heap. Retried
+  using NODE_OPTIONS=--max-old-space-size=8192; the complete build passed, including
+  all public-site packaging steps. Existing warnings concern mixed static/dynamic
+  imports, large chunks, and a Plotline font resolved at runtime.
+External browser/bot regression, live data repair, paired release and production
+  readiness verification were not performed in this implementation chat.
+
+Release requirements
+Deploy the paired backend/frontend through the separate release process after
+integration checks. No new migration, secret, environment setting or backfill.
+The build may require NODE_OPTIONS=--max-old-space-size=8192 in this environment.
+Re-test one-occurrence void with retained office time, unrelated future visits,
+rebooking the freed time, group labels, saved plan frequency and approval routing,
+and assigned/unrelated supervisor reads using authorized test identities. Confirm
+Security-paused files remain paused. Run the skipped MySQL case in disposable CI.
+
+Awaiting the separate release chat. Not deployed.
