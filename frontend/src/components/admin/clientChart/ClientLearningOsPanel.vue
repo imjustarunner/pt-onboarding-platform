@@ -2,7 +2,7 @@
   <div class="los-panel">
     <div class="los-header">
       <div>
-        <h3 class="los-title">Learning</h3>
+        <h3 class="los-title">AuricWell Learning record</h3>
         <p class="los-sub">Subject tracks, skill map, evaluations, plans, evidence, and family reports.</p>
       </div>
       <div class="los-tabs">
@@ -18,9 +18,9 @@
     </div>
 
     <p v-if="loading" class="los-muted">Loading learning record…</p>
-    <p v-else-if="error" class="los-error">{{ error }}</p>
+    <p v-if="error" class="los-error" role="alert">{{ error }}</p>
 
-    <template v-else>
+    <template v-if="!loading">
       <!-- Overview -->
       <div v-if="tab === 'overview'" class="los-section"><LearningAttendanceHistory :data="attendanceHistory" />
         <div v-if="!overview.length" class="los-empty">
@@ -54,7 +54,7 @@
           </div>
           <div class="los-actions">
             <button type="button" class="los-btn primary" @click="openWorkspace(row.subject)">Open workspace</button>
-            <button type="button" class="los-btn" @click="selectSubject(row.subject); tab = 'plan'">Plan</button>
+            <button type="button" class="los-btn" @click="openSubjectPlan(row.subject)">Plan</button>
           </div>
         </div>
       </div>
@@ -269,6 +269,7 @@
         <p v-if="!selectedSubject" class="los-muted">Select a subject first.</p>
         <template v-else>
           <div class="los-actions">
+            <button type="button" class="los-btn primary" :disabled="saving" @click="newLearningPlan">Create learning plan</button>
             <button type="button" class="los-btn" @click="loadPlans">Refresh plans</button>
           </div>
           <div v-for="p in plans" :key="p.id" class="los-card">
@@ -282,7 +283,31 @@
             <button type="button" class="los-link" @click="openPlanBundle(p.id)">View goals</button>
           </div>
           <div v-if="planBundle" class="los-card">
-            <h4>{{ planBundle.plan.title }}</h4>
+            <form class="los-form learning-plan-editor" @submit.prevent="saveLearningPlan">
+              <h4>AuricWell Learning plan</h4>
+              <label>Plan title<input v-model="planBundle.plan.title" required maxlength="255" /></label>
+              <label>Family summary<textarea v-model="planBundle.plan.parent_summary" rows="3" /></label>
+              <label>Strengths<textarea :value="(planBundle.plan.strengths_json || []).join('\n')" rows="3" @input="planBundle.plan.strengths_json=$event.target.value.split('\n')" /></label>
+              <label>Learning needs<textarea :value="(planBundle.plan.priority_needs_json || []).join('\n')" rows="3" @input="planBundle.plan.priority_needs_json=$event.target.value.split('\n')" /></label>
+              <label>Teaching strategies<textarea :value="(planBundle.plan.instructional_strategies_json || []).join('\n')" rows="3" @input="planBundle.plan.instructional_strategies_json=$event.target.value.split('\n')" /></label>
+              <fieldset v-for="(goal,index) in planBundle.goals" :key="goal.id || `new-${index}`">
+                <legend>Learning goal {{ index+1 }}</legend>
+                <label>Goal<input v-model="goal.title" required maxlength="255" /></label>
+                <label>Description<textarea v-model="goal.description" rows="2" /></label>
+                <label>Starting skills<textarea v-model="goal.baseline_text" rows="2" /></label>
+                <label>Success criteria<textarea v-model="goal.success_criteria" rows="2" /></label>
+                <label>Progress measurement<input v-model="goal.measurement_method" /></label>
+                <label v-for="(objective,oi) in goal.editObjectives" :key="objective.id || `new-${oi}`">Objective {{ oi+1 }}
+                  <input v-model="objective.title" required maxlength="255" />
+                  <textarea v-model="objective.description" rows="2" aria-label="Objective details" />
+                </label>
+                <button type="button" class="los-btn" @click="goal.editObjectives.push({title:'',description:''})">Add objective</button>
+              </fieldset>
+              <button type="button" class="los-btn" @click="planBundle.goals.push({title:'',description:'',editObjectives:[]})">Add learning goal</button>
+              <button type="submit" class="los-btn primary" :disabled="saving">{{ saving ? 'Saving…' : 'Save learning plan' }}</button>
+              <p v-if="planSaveNotice" role="status">{{ planSaveNotice }}</p>
+            </form>
+            <h4>Family feedback</h4>
             <ul>
               <li v-for="g in planBundle.goals" :key="g.id">
                 {{ g.title }} — <em>{{ statusLabel(g.status) }}</em>
@@ -543,6 +568,7 @@ const subjectKeys = STUDENT_SUBJECT_KEYS;
 const showBaseline = ref(false);
 const plans = ref([]);
 const planBundle = ref(null);
+const planSaveNotice = ref('');
 const evidence = ref([]);
 const evidenceChart = ref([]);
 const reports = ref([]);
@@ -597,6 +623,7 @@ function formatDate(d) {
   }
 }
 function selectSubject(s) {
+  if (Number(selectedSubject.value?.id) !== Number(s.id)) { planBundle.value = null; plans.value = []; }
   selectedSubject.value = s;
 }
 function masteryLabel(goalId) {
@@ -715,15 +742,24 @@ async function doBaseline() {
   }
 }
 
+async function openSubjectPlan(subject) {
+  selectSubject(subject);
+  tab.value = 'plan';
+  await loadPlans();
+}
 async function loadPlans() {
   if (!selectedSubject.value) return;
-  const data = await los.listSubjectPlans(selectedSubject.value.id);
-  plans.value = data.plans || [];
+  const subjectId = selectedSubject.value.id;
+  try {
+    const data = await los.listSubjectPlans(subjectId);
+    if (Number(selectedSubject.value?.id) === Number(subjectId)) plans.value = data.plans || [];
+  } catch (e) { error.value = e.response?.data?.error?.message || e.message || 'Learning plans could not be loaded.'; }
 }
 
 async function openPlanBundle(planId) {
   planBundle.value = await los.getLearningPlan(planId);
   for (const goal of planBundle.value.goals || []) {
+    goal.editObjectives=(planBundle.value.objectives || []).filter(objective=>Number(objective.plan_goal_id)===Number(goal.id));
     goal.familyQuestionDraft = goal.metadata_json?.guardianRatingQuestion || '';
     goal.familyQuestionVerified = !!(goal.metadata_json?.guardianRatingQuestionVerifiedAt && goal.metadata_json?.guardianRatingQuestionVerifiedBy);
   }
@@ -732,6 +768,30 @@ async function openPlanBundle(planId) {
 async function saveGoalTools(goal,activities){
   const saved=await los.saveGoalTools(planBundle.value.plan.id,goal.id,{activities,revision:goal.metadata_json?.teachingRevision||0});
   goal.metadata_json={...goal.metadata_json,teachingActivities:saved.activities,teachingRevision:saved.revision};
+}
+
+function newLearningPlan() {
+  planSaveNotice.value='';
+  planBundle.value={plan:{student_subject_id:selectedSubject.value.id,title:`${selectedSubject.value.subject_label} Learning plan`,status:'draft',strengths_json:[],priority_needs_json:[],instructional_strategies_json:[],parent_summary:''},goals:[{title:'',description:'',editObjectives:[]}],objectives:[]};
+}
+
+async function saveLearningPlan() {
+  if(saving.value || !planBundle.value)return;
+  const bundle=planBundle.value;
+  saving.value=true;error.value='';planSaveNotice.value='';
+  try {
+    const {plan,guardianSharing}=await los.saveLearningPlan({id:bundle.plan.id,studentSubjectId:bundle.plan.student_subject_id,
+      title:bundle.plan.title,parentSummary:bundle.plan.parent_summary,
+      strengths:bundle.plan.strengths_json,priorityNeeds:bundle.plan.priority_needs_json,
+      instructionalStrategies:bundle.plan.instructional_strategies_json,
+      goals:bundle.goals.map(goal=>({id:goal.id,title:goal.title,description:goal.description,
+        baselineText:goal.baseline_text,successCriteria:goal.success_criteria,measurementMethod:goal.measurement_method,
+        objectives:goal.editObjectives || []}))});
+    await openPlanBundle(plan.plan.id);
+    await loadPlans();
+    planSaveNotice.value=guardianSharing?.needsRetry ? 'Learning plan saved. Family sharing needs a retry.' : plan.plan.status === 'active' ? 'Learning plan saved and family sharing refreshed.' : 'Learning plan saved. Review and approve it to share the current version with the family.';
+  } catch(e){error.value=e.response?.data?.error?.message || e.message || 'Learning plan could not be saved.';}
+  finally{saving.value=false;}
 }
 
 async function saveFamilyQuestion(goal) {
@@ -1126,4 +1186,8 @@ onMounted(refresh);
 .los-preview-body :deep(h1) { font-size: 1.1rem; margin: 0 0 0.35rem; }
 .los-preview-body :deep(h2) { font-size: 0.95rem; margin: 0.75rem 0 0.25rem; }
 .los-preview-body :deep(.disclaimer) { color: #64748b; font-size: 0.8rem; margin-top: 1rem; }
+.learning-plan-editor { display:grid; gap:12px; }
+.learning-plan-editor label { display:grid; gap:6px; min-width:0; }
+.learning-plan-editor input,.learning-plan-editor textarea { box-sizing:border-box; width:100%; font:inherit; }
+.learning-plan-editor fieldset { min-width:0; display:grid; gap:10px; border:1px solid #ccd8df; border-radius:8px; padding:16px; }
 </style>

@@ -108,7 +108,7 @@ it('lets staff remove a primary program while retaining the agency provider',asy
  clients[7].organization_id=30;
  const original=m.get.getMockImplementation();
  m.get.mockImplementation(async(url,...args)=>{
-  if(url.endsWith('/affiliations'))return {data:[{organization_id:30,organization_name:'Synthetic Program',organization_type:'program',is_primary:1}]};
+  if(url.endsWith('/affiliations'))return {data:m.delete.mock.calls.length?[]:[{organization_id:30,organization_name:'Synthetic Program',organization_type:'program',is_primary:1}]};
   if(url.endsWith('/affiliated-organizations'))return {data:[{id:30,name:'Synthetic Program',organization_type:'program'}]};
   return original(url,...args);
  });
@@ -118,6 +118,9 @@ it('lets staff remove a primary program while retaining the agency provider',asy
  const button=wrapper.get('[aria-label="Remove Synthetic Program"]');
  expect(button.text()).toBe('Remove program');
  await button.trigger('click');await flushPromises();
+ expect(m.delete).not.toHaveBeenCalled();
+ await wrapper.findAll('button').find(button=>button.text()==='Confirm removal').trigger('click');
+ await flushPromises();
  expect(m.delete).toHaveBeenCalledWith('/clients/7/affiliations/30',expect.objectContaining({
   params:{removeProgram:'true'},headers:{'X-Agency-Id':'2'}
  }));

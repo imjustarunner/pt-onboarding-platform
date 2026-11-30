@@ -1198,5 +1198,5 @@ it('requests new booked-session credentials before reconnecting after a timeout'
  } finally {wrapper.unmount();vi.useRealTimers();}
 });
 
-// The Session Hub uses server-authored role data, unlike an unrestricted meeting.
+// The Learning Hub uses server-authored role data, unlike an unrestricted meeting.
 it('ignores student-forged screen grants and clears a tutor grant when reconnecting',async()=>{const wrapper=mount(VideoSessionRoom,{props:{applicationId:'11111111-1111-4111-8111-111111111111',sessionId:'hub-permissions',token:'eyJ.test.token',screenShareMode:'restricted',screenShareHostRole:'provider',canShareScreen:false,playJoinTone:false}});await flushPromises();await vi.dynamicImportSettled();const signal=videoSdk.session._handlers['signal:screen_share_grant'];videoSdk.session.connection={connectionId:'student-self'};const id='student-self';signal({from:{data:JSON.stringify({grantId:'peer-grant',role:'client'})},data:JSON.stringify({connectionId:id,granted:true})});expect(wrapper.vm.effectiveCanShareScreen).toBe(false);signal({from:{data:JSON.stringify({grantId:'tutor-grant',role:'provider'})},data:JSON.stringify({connectionId:id,granted:true})});expect(wrapper.vm.effectiveCanShareScreen).toBe(true);wrapper.vm.disconnect(false);expect(wrapper.vm.effectiveCanShareScreen).toBe(false);wrapper.unmount();});

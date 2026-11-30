@@ -18,6 +18,7 @@
         </div>
       </header>
 
+      <TreatmentPlanPathwaySelect v-if="model" v-model="model.planAidId" :client-id="clientId" :agency-id="agencyId" :credential-tier="credentialTier" :source-tool-id="initialPlan?.source_tool_id || initialPlan?.sourceToolId" :disabled="saving || !!activeSuggestion" />
       <aside v-if="guidedImportReview" class="na-guided-review" aria-label="Bring Up to Date treatment plan steps">
         <div>
           <strong>{{ !model || guidedItem ? 'Step 1 of 2 · Review each goal and objective' : 'Step 2 of 2 · Check plan details and sign' }}</strong>
@@ -495,7 +496,11 @@ import {
   setObjectiveCompletionTime
 } from '../../utils/treatmentPlanDuration.js';
 
+import TreatmentPlanPathwaySelect from './TreatmentPlanPathwaySelect.vue';
+import { treatmentPlanPathway } from '../../utils/treatmentPlanPathway.js';
+
 const props = defineProps({
+  credentialTier: String,
   open: { type: Boolean, default: false },
   embedded: Boolean,
   fullPage: Boolean,
@@ -888,6 +893,7 @@ function applyPlanRecord(plan) {
   const discMatch = discharge.match(/Discharge Criteria\s*\/\s*Planning\n([\s\S]*)$/i)
     || discharge.match(/Discharge Plan\n([\s\S]*)$/i);
   model.value = reactive({
+    planAidId: plan.plan_aid_id || plan.planAidId || treatmentPlanPathway({ sourceToolId: plan.source_tool_id || plan.sourceToolId || '', credentialTier: props.credentialTier }).id,
     effectiveDate: String(plan.source_tool_id||'').startsWith('client_records_import:') ? todayIsoDate() : (plan.effective_date || plan.effectiveDate || '').toString().slice(0, 10) || todayIsoDate(),
     presentingProblem: plan.presenting_problem || presentMatch?.[1]?.trim() || plan.presentingProblem || '',
     prescribedFrequency: plan.prescribedFrequency ?? plan.prescribed_frequency ?? freqMatch?.[1]?.trim() ?? '',
@@ -1088,6 +1094,7 @@ watch(() => guidedItem.value?.item, objective => {
 function draftPayload(goals = model.value.goals) {
   return {
     ...Object.fromEntries(['effectiveDate','presentingProblem','prescribedFrequency','dischargePlan','diagnoses','legacyDiagnosisNarrative'].map(field=>[field,model.value[field]])),
+    planAidId: model.value.planAidId,
     diagnosticJustification: primaryJustification(),
     manualOnly: manualOnly.value,
     aiContentUsed: aiContentUsed.value,
@@ -1248,6 +1255,7 @@ async function parseText(text) {
     const diagnosisFields = diagnoses.length ? planDiagnosisFields(diagnoses, parsed.diagnosticJustification, { imported: true }) :
       { diagnoses: model.value?.diagnoses || [], legacyDiagnosisNarrative: parsed.diagnosticJustification || model.value?.legacyDiagnosisNarrative || '' };
     model.value = reactive({
+      planAidId: model.value?.planAidId,
       effectiveDate: parsed.effectiveDate || model.value?.effectiveDate || todayIsoDate(),
       sourceReviewSchedule: parsed.sourceReviewSchedule || null,
       presentingProblem: parsed.presentingProblem || model.value?.presentingProblem || '',
@@ -1308,7 +1316,8 @@ async function runUpdaterPropose() {
           presentingProblem: model.value.presentingProblem,
           prescribedFrequency: model.value.prescribedFrequency,
           dischargePlan: model.value.dischargePlan,
-          diagnosticJustification: primaryJustification(),
+          planAidId: model.value.planAidId,
+    diagnosticJustification: primaryJustification(),
           diagnoses: model.value.diagnoses,
           goals: model.value.goals,
           effectiveDate: model.value.effectiveDate
@@ -1631,6 +1640,7 @@ async function save({ finalize = true, autosave = false } = {}) {
       dischargePlan: model.value.dischargePlan || null,
       presentingProblem: model.value.presentingProblem || null,
       prescribedFrequency: model.value.prescribedFrequency || null,
+      planAidId: model.value.planAidId,
       sourceToolId: props.allowImportedDraft ? 'client_creation_record_import' : props.mode === 'generated' ? (props.initialPlan?.sourceToolId || 'note_aid_generated_plan') : (asDraft ? 'intake_packet_bootstrap' : 'note_aid_plan_import'),
       icd10Code: primary?.icd10Code || null,
       diagnosisDescription: primary?.description || null,

@@ -51,3 +51,15 @@ it('makes retries safe after the affiliation has already been removed',async()=>
  expect(await run()).toEqual({ok:true,alreadyRemoved:true});
  expect(connection.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
 });
+
+it('reconciles services still tied to an already detached program instead of returning a no-op',async()=>{
+ connection.execute.mockImplementation(async sql=>{
+  if(sql.startsWith('SELECT id,agency_id'))return [[{id:5,agency_id:2,organization_id:2,provider_id:7}]];
+  if(sql.startsWith('SELECT a.id'))return [[{id:30}]];
+  if(sql.startsWith('SELECT id,service_kind'))return [services];
+  return [[]];
+ });
+ expect(await run()).toEqual({ok:true,servicesRetained:1});
+ expect(connection.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE client_service_enrollments'))).toBe(true);
+ expect(connection.commit).toHaveBeenCalled();
+});

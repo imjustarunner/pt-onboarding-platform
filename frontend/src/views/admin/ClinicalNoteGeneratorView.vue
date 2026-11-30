@@ -157,6 +157,7 @@
           :open="showPlanImportReview"
           :agency-id="intakePlanWork?.agencyId || chartAgencyIdForSave"
           :client-id="effectiveClientId"
+          :credential-tier="derivedTier"
           :source-intake-note-id="intakePlanWork?.sourceIntakeNoteId || null"
           :signed-intake-href="signedPlanIntakeHref"
           :initial-text="pastedPlanText"
@@ -1594,6 +1595,7 @@
       :open="true"
       :agency-id="noteAidAgencyId || currentAgencyId"
       :clients="standaloneModalClients"
+      :credential-tier="derivedTier"
       @close="showTreatmentPlanWriterModal = false"
       @saved="onStandaloneDraftSaved"
       @applied="onStandalonePlanApplied"
@@ -2193,6 +2195,7 @@ const loadingContext = ref(false);
 const contextError = ref('');
 const providerCredentialText = ref('');
 const derivedTier = ref('unknown');
+const planPathways = ref(null);
 const hcbsCategory = ref(null);
 const eligibleServiceCodes = ref(null); // array|null
 const restrictedServiceCodes = ref(['H0002']);
@@ -4477,6 +4480,8 @@ const actualServiceCode = computed(() => {
 
 function aidIsEligible(aid) {
   if (!aid || RETIRED_NOTE_AID_IDS.has(aid.id)) return false;
+  if (Array.isArray(planPathways.value) && ['psychotherapy_plan','h0004_plan','tpt_plan'].includes(aid.id)
+    && !planPathways.value.some(pathway => pathway.id === aid.id)) return false;
   if (!aidIsVisibleForTiers(aid, derivedTier.value)) return false;
   const available = new Set(rawEligibleServiceCodes.value);
   const code = String(aid.serviceCode || '').toUpperCase();
@@ -5817,6 +5822,7 @@ const loadContext = async () => {
     individualSchedulingEnabled.value = res?.data?.individualSchedulingEnabled === true;
     providerCredentialText.value = String(res?.data?.providerCredentialText || '');
     derivedTier.value = String(res?.data?.derivedTier || 'unknown');
+    planPathways.value = res?.data?.treatmentPlanPathways || null;
     hcbsCategory.value = res?.data?.hcbsCategory ?? null;
     credentialContextCodes=res?.data?.eligibleServiceCodes ?? null;
     eligibleServiceCodes.value=credentialContextCodes;
@@ -5831,6 +5837,7 @@ const loadContext = async () => {
     contextError.value = e.response?.data?.error?.message || 'Failed to load user context';
     providerCredentialText.value = '';
     derivedTier.value = 'unknown';
+    planPathways.value = null;
     hcbsCategory.value = null;
     eligibleServiceCodes.value = clientId ? [] : null;
     restrictedServiceCodes.value = ['H0002'];
@@ -7688,6 +7695,7 @@ const bootstrapWorkspace = async ({ resetForm = false } = {}) => {
   if (resetForm) {
     providerCredentialText.value = '';
     derivedTier.value = 'unknown';
+    planPathways.value = null;
     hcbsCategory.value = null;
     eligibleServiceCodes.value = null;
     restrictedServiceCodes.value = ['H0002'];
@@ -10506,7 +10514,10 @@ async function openActualSessionRoute() {
 }
 
 async function openRoutedTreatmentPlan() {
-  const request = route.query;
+  const request = { ...route.query };
+  const selectionKey = query => [query.clientId || query.client_id, query.planId || query.plan_id, query.launchIntent || query.launch_intent, query.noteAid || query.note_aid, query.revision].join('|');
+  const requestedSelection = selectionKey(request);
+  const selectionChanged = () => selectionKey(route.query) !== requestedSelection;
   const launchIntentQ = String(request.launchIntent || request.launch_intent || '').trim().toLowerCase();
   const qClient = Number(request.clientId || request.client_id || 0);
   const qPlanId = Number(request.planId || request.plan_id || 0);
@@ -10522,10 +10533,10 @@ async function openRoutedTreatmentPlan() {
     selectedClient.value = { id: qClient };
     await hydrateSelectedClient(qClient);
     await loadClientTreatmentPlan(qClient);
-    if (route.query !== request) return;
+    if (selectionChanged()) return;
     await loadClientIntakeSummary(qClient);
   }
-  if (route.query !== request) return;
+  if (selectionChanged()) return;
   const selectedPlanId = qPlanId || Number(latestTreatmentPlan.value?.id || 0);
   if (selectedPlanId) {
     const knownPlan = Number(latestTreatmentPlan.value?.id) === selectedPlanId ? latestTreatmentPlan.value : null;
@@ -10539,7 +10550,7 @@ async function openRoutedTreatmentPlan() {
         selectedPlan = response.data?.plan || knownPlan;
       } catch { /* The plan editor will display a load error if the record remains unavailable. */ }
     }
-    if (route.query !== request) return;
+    if (selectionChanged()) return;
     const isRevision = request.revision === '1' || (selectedPlan && (selectedPlan.status !== 'draft' || selectedPlan.providerApproved));
     planDraftEditorId.value = selectedPlanId;
     planDraftEditorMode.value = isRevision ? 'update' : 'draft';

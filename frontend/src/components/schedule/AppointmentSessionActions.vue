@@ -68,7 +68,7 @@ function join() {
       {},
       { params: { agencyId: props.agencyId }, skipGlobalLoading: true },
     );
-    if (!data.roomRef) throw Error('The Session Hub address is unavailable.');
+    if (!data.roomRef) throw Error('The Learning Hub address is unavailable.');
     await router.push({
       name: slug ? 'OrganizationBookedSessionHub' : 'BookedSessionHub',
       params: { ...(slug ? { organizationSlug: slug } : {}), roomRef: data.roomRef },

@@ -1,3 +1,4 @@
+import { treatmentPlanPathways } from '../../../frontend/src/utils/treatmentPlanPathway.js';
 import { intakeObjectiveFirst } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
 import {clinicalClientPresent,clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import {assertH0031DiagnosisScope} from '../services/clinicalNoteWriter.service.js';
@@ -541,6 +542,8 @@ export const getClinicalNotesContext = async (req, res, next) => {
     res.json({
       providerCredentialText: providerCredentialText || '',
       derivedTier: tier,
+      organizationSlug: agency?.slug || '',
+      treatmentPlanPathways: treatmentPlanPathways({ organizationSlug: agency?.slug, credentialTier: tier }),
       hcbsCategory: hcbs.category || null,
       careEligibility,
       ...writerPolicy,

@@ -118,7 +118,7 @@ export const NOTE_AID_CATEGORIES = [
       },
       {
         id: 'h0004_plan',
-        label: 'H0004 Treatment Plan Writer (Bachelor’s Level and Up)',
+        label: 'Facilitator Treatment Plan Writer (H0004)',
         toolId: 'clinical_h0004_plan',
         serviceCode: 'H0004',
         guidance:
@@ -578,6 +578,7 @@ export function resolveTreatmentPlanAidId({
   const code = String(serviceCode || '').trim().toUpperCase();
   const blob = `${noteAidId || ''} ${toolId || ''} ${categoryId || ''}`.toLowerCase();
 
+  if (/tpt|therapy.tutor|therapy \+ tutor/.test(blob)) return 'tpt_plan';
   if (code === 'H0004' || blob.includes('h0004')) return 'h0004_plan';
   if (
     code === 'H2014'

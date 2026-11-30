@@ -8,9 +8,9 @@ export async function ensureTutoringAppointmentWorkspace(room, visit, db, { allo
   const id = visit.tutoringAppointmentId;
   const source=visit.sessionHubSource;
   if(source){
-    if(!await nluTutoringVideoChoice({agencyId:room.agencyId}))throw Object.assign(new Error('This Session Hub is available only in NLU.'),{status:403});
+    if(!await nluTutoringVideoChoice({agencyId:room.agencyId}))throw Object.assign(new Error('This Learning Hub is available only in NLU.'),{status:403});
     const [[actual]]=await db.execute('SELECT service_code,business_type FROM appointments WHERE id=? AND agency_id=? AND provider_user_id=? FOR UPDATE',[id,room.agencyId,room.userId]);
-    if(!actual||String(actual.service_code||'')!==String(source.code||'')||String(actual.business_type||'')!==String(source.businessType||''))throw Object.assign(new Error('This appointment’s selected service changed. Reopen its Session Hub.'),{status:409});
+    if(!actual||String(actual.service_code||'')!==String(source.code||'')||String(actual.business_type||'')!==String(source.businessType||''))throw Object.assign(new Error('This appointment’s selected service changed. Reopen its Learning Hub.'),{status:409});
   }
   const serviceCode = source?String(source.code||''):selectedLearningServiceCode(visit.learning_service_code);
   const sourceMetadata=source?{sessionHubActivitiesOnly:true,sourceServiceCode:source.code,sourceBusinessType:source.businessType}:{};

@@ -19,10 +19,10 @@ it.each([
   [false, 'VIRTUAL', 'Virtual'],
   [true, 'IN_PERSON', 'In person'],
   [false, 'IN_PERSON', 'In person']
-])('keeps the Session Hub title for host=%s in %s', async (host, modality, label) => {
+])('keeps the Learning Hub title for host=%s in %s', async (host, modality, label) => {
   Object.assign(m.state, { host, modality });
   const hub = await render();
-  expect(hub.get('header h1').text()).toBe('Session Hub');
+  expect(hub.get('header h1').text()).toBe('Learning Hub');
   expect(hub.get('header').text()).toContain(`Reading tutoring · ${label}`);
   expect(hub.find('button.primary').exists()).toBe(modality === 'VIRTUAL');
   expect(hub.text().includes('Start in-person session')).toBe(host && modality === 'IN_PERSON');
@@ -43,10 +43,10 @@ it('clears the prior appointment and private note when renewed authorization is 
 
 it('opens a guest room without requesting staff cancellation recovery or a normal login',async()=>{m.route.params={organizationSlug:'nlu-qa-demo'};m.state={...m.state,host:false,visit:{id:9,status:'waiting'},sessionHubV2:true};wrapper=mount(Entry,{props:{guestSessionId:'11111111-2222-4333-8444-555555555555'},global:{stubs:{TutoringSessionHub:{template:'<div>Family waiting room</div>'},RouterLink:{template:'<a><slot/></a>'},TherapySessionWorkspace:Workspace}}});await flushPromises();expect(m.get).not.toHaveBeenCalled();expect(m.request.mock.calls.some(([c])=>c.url.includes('/tutoring-guest/')&&c.url.endsWith('/join'))).toBe(true);expect(wrapper.text()).toContain('waiting room');});
 
-it('opens Meet alongside the exact Session Hub record and records no native attendance merely from its link',async()=>{
+it('opens Meet alongside the exact Learning Hub record and records no native attendance merely from its link',async()=>{
  m.state={...m.state,videoRoomMode:'google_meet',meetingUrl:'https://meet.google.com/abc-defg-hij'};
  const w=await render();
- expect(w.get('header h1').text()).toBe('Session Hub');expect(w.get('a.external-join').attributes('href')).toBe(m.state.meetingUrl);
+ expect(w.get('header h1').text()).toBe('Learning Hub');expect(w.get('a.external-join').attributes('href')).toBe(m.state.meetingUrl);
  expect(w.findComponent(Workspace).exists()).toBe(false);expect(w.text()).not.toContain('Waiting room');
  expect(m.request.mock.calls.some(([c])=>c.url.endsWith('/join')||c.url.endsWith('/token')||c.url.endsWith('/start-external'))).toBe(false);
  const start=w.findAll('button').find(b=>b.text()==='Record session start');expect(start.attributes('disabled')).toBeDefined();

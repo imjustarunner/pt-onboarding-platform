@@ -267,6 +267,28 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally {confirm.mockRestore();wrapper.unmount();}
   });
 
+  it('keeps a requested plan open when unrelated route query normalization occurs during loading', async () => {
+    const {wrapper,state,router}=await workspace();
+    const query={noteAid:'psychotherapy_plan',planId:'54',clientId:'22',agencyId:'7',launchIntent:'treatment_plan'};
+    await router.replace({path:'/note-aid',query});
+    state.selectedClientId=22;
+    state.latestTreatmentPlan=null;
+    vi.mocked(api.get).mockImplementation(async url=>{
+      if(url==='/medical-billing/treatment-plans/54') {
+        await router.replace({path:'/note-aid',query:{...query,tab:'clinical'}});
+        return {data:{plan:{id:54,status:'active',agency_id:7,client_id:22,goals:[]}}};
+      }
+      return {data:{}};
+    });
+    try {
+      await state.openRoutedTreatmentPlan();
+      await flushPromises();
+      expect(state.showPlanImportReview).toBe(true);
+      expect(state.planDraftEditorId).toBe(54);
+      expect(state.planDraftEditorMode).toBe('update');
+    } finally {wrapper.unmount();}
+  });
+
   it('reopens the saved plan version after a draft save instead of following the old launch ID', async () => {
     const {wrapper,state,router}=await workspace();
     await router.replace({path:'/note-aid',query:{noteAid:'psychotherapy_plan',planId:'54',clientId:'22',agencyId:'7'}});

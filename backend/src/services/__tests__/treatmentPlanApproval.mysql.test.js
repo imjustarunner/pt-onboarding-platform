@@ -68,11 +68,11 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1')('treatment-plan ap
     const [rows] = await state.connection.execute('SELECT id,status FROM clinical_treatment_plans ORDER BY id');
     return Object.fromEntries(rows.map(row => [row.id, row.status]));
   };
-  it('activates the approved draft and supersedes only earlier approved plans in its author/chart/practice scope', async () => {
+  it('activates the approved draft and supersedes other approved plans in its client/practice scope across authors and effective dates', async () => {
     const result = await completeTreatmentPlanSupervisorApproval(plan, dependencies());
     expect(result).toMatchObject({ id: 20, status: 'active', client_ack_status: 'awaiting_portal' });
     expect(await statuses()).toEqual({ 10: 'superseded', 11: 'superseded', 12: 'superseded',
-      13: 'draft', 14: 'active', 15: 'active', 16: 'active', 17: 'active', 20: 'active' });
+      13: 'draft', 14: 'superseded', 15: 'active', 16: 'active', 17: 'superseded', 20: 'active' });
     const [[historical]] = await state.connection.execute('SELECT title,effective_date FROM clinical_treatment_plans WHERE id=10');
     expect(historical.title).toBe('Older active plan');
     expect(historical.effective_date.toISOString().slice(0, 10)).toBe('2026-01-01');

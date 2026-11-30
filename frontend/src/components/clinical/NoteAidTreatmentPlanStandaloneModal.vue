@@ -13,6 +13,7 @@
           <button type="button" class="na-link-btn" @click="emit('close')">Close</button>
         </header>
 
+        <TreatmentPlanPathwaySelect v-model="planAidId" :agency-id="agencyId" :client-id="applyClientId" :credential-tier="credentialTier" :disabled="busy" />
         <div class="na-tp-modes" role="tablist">
           <button type="button" class="na-tp-mode" :class="{ on: mode === 'write' }" @click="mode = 'write'">
             Write from information
@@ -169,9 +170,12 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api.js';
+import TreatmentPlanPathwaySelect from './TreatmentPlanPathwaySelect.vue';
+import { TREATMENT_PLAN_PATHWAYS, treatmentPlanPathway } from '../../utils/treatmentPlanPathway.js';
 import { extractSections } from '../../utils/noteAidUiHelpers.js';
 
 const props = defineProps({
+  credentialTier: String,
   open: { type: Boolean, default: false },
   agencyId: { type: [Number, String], default: null },
   clients: { type: Array, default: () => [] }
@@ -180,6 +184,8 @@ const props = defineProps({
 const emit = defineEmits(['close', 'saved', 'applied']);
 
 const mode = ref('write');
+const planAidId = ref('');
+const planPathway = computed(() => TREATMENT_PLAN_PATHWAYS.find(pathway => pathway.id === planAidId.value) || treatmentPlanPathway({ credentialTier: props.credentialTier }));
 const writeText = ref('');
 const oldPlanText = ref('');
 const changeInstructions = ref('');
@@ -197,8 +203,8 @@ const error = ref('');
 const message = ref('');
 const appliedFingerprint = ref('');
 const savedLibraryFingerprint = ref('');
-const chartFingerprint = computed(() => JSON.stringify({ agencyId: props.agencyId, clientId: applyClientId.value, model: model.value, starterReviewed: starterReviewed.value, starterClientGoals: starterClientGoals.value }));
-const libraryFingerprint = computed(() => JSON.stringify({ agencyId: props.agencyId, initials: draftInitials.value, model: model.value }));
+const chartFingerprint = computed(() => JSON.stringify({ agencyId: props.agencyId, clientId: applyClientId.value, model: model.value, planAidId: planPathway.value.id, starterReviewed: starterReviewed.value, starterClientGoals: starterClientGoals.value }));
+const libraryFingerprint = computed(() => JSON.stringify({ agencyId: props.agencyId, initials: draftInitials.value, model: model.value, planAidId: planPathway.value.id }));
 const chartApplied = computed(() => appliedFingerprint.value === chartFingerprint.value);
 const librarySaved = computed(() => savedLibraryFingerprint.value === libraryFingerprint.value);
 
@@ -297,7 +303,7 @@ async function generatePlan() {
   message.value = '';
   try {
     const fd = new FormData();
-    fd.append('toolId', 'clinical_psychotherapy_plan');
+    fd.append('toolId', planPathway.value.toolId);
     fd.append('inputText', text);
     if (props.agencyId) fd.append('agencyId', String(props.agencyId));
     if (draftInitials.value) fd.append('initials', String(draftInitials.value).trim());
@@ -321,7 +327,7 @@ async function generateUpdate() {
   message.value = '';
   try {
     const fd = new FormData();
-    fd.append('toolId', 'clinical_psychotherapy_plan');
+    fd.append('toolId', planPathway.value.toolId);
     fd.append(
       'inputText',
       [
@@ -388,6 +394,7 @@ async function saveToClient() {
       dischargePlan: model.value.dischargePlan || null,
       presentingProblem: model.value.presentingProblem || null,
       prescribedFrequency: model.value.prescribedFrequency || null,
+      planAidId: planPathway.value.id,
       sourceToolId: starterPlan.value ? 'note_aid_starter_plan' : 'note_aid_plan_standalone',
       starterPlanReviewed: starterPlan.value && starterReviewed.value,
       clientIdentifiedGoals: starterPlan.value ? starterClientGoals.value.trim() : undefined,
@@ -437,7 +444,7 @@ async function saveLibraryDraft() {
       sections: { 'Treatment Plan': summary },
       panels: [{ title: 'Treatment Plan', content: summary }],
       meta: {
-        toolId: 'clinical_psychotherapy_plan',
+        toolId: planPathway.value.toolId,
         source: 'treatment_plan_standalone_modal',
         structuredPlan: model.value,
         professionalReviewRequired: true

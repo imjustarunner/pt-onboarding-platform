@@ -110,7 +110,7 @@ class StudentLearningPlan {
     return normalizePlan(rows[0] || null);
   }
 
-  static async update(id, payload, actorUserId) {
+  static async update(id, payload, actorUserId, db = pool) {
     const map = {
       title: 'title',
       status: 'status',
@@ -142,31 +142,28 @@ class StudentLearningPlan {
         values.push(payload[key] != null ? JSON.stringify(payload[key]) : null);
       }
     }
-    if (!updates.length) return this.findById(id);
+    if (!updates.length) return this.findById(id, db);
     updates.push('updated_by_user_id = ?');
     values.push(actorUserId || null);
     values.push(id);
-    await pool.execute(`UPDATE student_learning_plans SET ${updates.join(', ')} WHERE id = ?`, values);
-    return this.findById(id);
+    await db.execute(`UPDATE student_learning_plans SET ${updates.join(', ')} WHERE id = ?`, values);
+    return this.findById(id, db);
   }
 
   static async approve(id, actorUserId) {
-    await pool.execute(
-      `UPDATE student_learning_plans
-       SET status = 'active', approved_at = NOW(), approved_by_user_id = ?, updated_by_user_id = ?
-       WHERE id = ?`,
-      [actorUserId || null, actorUserId || null, id]
-    );
-    // Supersede other active plans for the same subject
-    const plan = await this.findById(id);
-    if (plan) {
-      await pool.execute(
-        `UPDATE student_learning_plans
-         SET status = 'superseded', updated_by_user_id = ?
-         WHERE student_subject_id = ? AND id <> ? AND status = 'active'`,
-        [actorUserId || null, plan.student_subject_id, id]
-      );
-    }
+    const db = await pool.getConnection();
+    try {
+      await db.beginTransaction();
+      const [[initial]] = await db.execute('SELECT student_subject_id FROM student_learning_plans WHERE id=?', [id]);
+      if (!initial) throw Object.assign(new Error('Learning plan not found.'), { status: 404 });
+      await db.execute('SELECT id FROM student_subjects WHERE id=? FOR UPDATE', [initial.student_subject_id]);
+      const [[plan]] = await db.execute('SELECT id,student_subject_id FROM student_learning_plans WHERE id=? FOR UPDATE', [id]);
+      if (!plan) throw Object.assign(new Error('Learning plan not found.'), { status: 404 });
+      await db.execute("UPDATE student_learning_plans SET status='superseded',updated_by_user_id=? WHERE student_subject_id=? AND id<>? AND status='active'", [actorUserId, plan.student_subject_id, id]);
+      await db.execute("UPDATE student_learning_plans SET status='active',approved_at=NOW(),approved_by_user_id=?,updated_by_user_id=? WHERE id=?", [actorUserId, actorUserId, id]);
+      await db.commit();
+    } catch (error) { await db.rollback(); throw error; }
+    finally { db.release(); }
     return this.findById(id);
   }
 
@@ -238,7 +235,7 @@ class StudentLearningPlan {
     return result.affectedRows===1;
   }
 
-  static async updateGoal(id, payload) {
+  static async updateGoal(id, payload, db = pool) {
     const map = {
       title: 'title',
       description: 'description',
@@ -267,13 +264,13 @@ class StudentLearningPlan {
       updates.push('metadata_json = JSON_MERGE_PATCH(COALESCE(metadata_json, JSON_OBJECT()), CAST(? AS JSON))');
       values.push(JSON.stringify(payload.metadata || {}));
     }
-    if (!updates.length) return this.findGoalById(id);
+    if (!updates.length) return this.findGoalById(id, db);
     values.push(id);
-    await pool.execute(`UPDATE student_learning_plan_goals SET ${updates.join(', ')} WHERE id = ?`, values);
-    return this.findGoalById(id);
+    await db.execute(`UPDATE student_learning_plan_goals SET ${updates.join(', ')} WHERE id = ?`, values);
+    return this.findGoalById(id, db);
   }
 
-  static async addObjective(payload) {
+  static async addObjective(payload, db = pool) {
     const {
       planGoalId,
       learningPlanId,
@@ -284,7 +281,7 @@ class StudentLearningPlan {
       targetDate = null,
       metadata = null
     } = payload;
-    const [result] = await pool.execute(
+    const [result] = await db.execute(
       `INSERT INTO student_learning_plan_objectives
        (plan_goal_id, learning_plan_id, title, description, status, sort_order, target_date, metadata_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -299,11 +296,15 @@ class StudentLearningPlan {
         metadata ? JSON.stringify(metadata) : null
       ]
     );
-    const [rows] = await pool.execute(
+    const [rows] = await db.execute(
       `SELECT * FROM student_learning_plan_objectives WHERE id = ? LIMIT 1`,
       [result.insertId]
     );
     return normalizeObjective(rows[0] || null);
+  }
+
+  static async updateObjective(id, { title, description }, db = pool) {
+    await db.execute('UPDATE student_learning_plan_objectives SET title=?,description=? WHERE id=?', [title, description || null, id]);
   }
 
   static async listObjectives(learningPlanId, db = pool) {

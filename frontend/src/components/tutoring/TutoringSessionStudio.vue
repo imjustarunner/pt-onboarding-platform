@@ -1,7 +1,7 @@
 <template>
 <div class="studio" :class="{'focus-mode':focus,'canvas-controls-open':canvasControls}">
  <section class="lesson">
-  <nav class="lesson-tabs" aria-label="Session Hub tools">
+  <nav class="lesson-tabs" aria-label="Learning Hub tools">
    <button v-if="host" :class="{active:active?.payload.mode==='whiteboard'}" @click="whiteboard">Whiteboard</button>
    <button @click="selectPanel('materials')">Worksheets &amp; resources</button><button v-if="host" @click="selectPanel('activity')">Activities &amp; progress</button>
    <span>{{host?'Tutor view':'Learner view'}}</span><button :aria-pressed="focus" @click="focus=!focus">{{focus?'Show panels':'Focus lesson'}}</button>

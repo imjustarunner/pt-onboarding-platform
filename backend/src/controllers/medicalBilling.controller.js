@@ -1,3 +1,6 @@
+import { treatmentPlanPathway } from '../../../frontend/src/utils/treatmentPlanPathway.js';
+import { readStaffCareEligibility } from '../services/staffCareEligibility.service.js';
+import { deriveCredentialTierFromText } from '../utils/credentialNormalization.js';
 import { normalizeTreatmentPlanDiagnoses } from '../services/treatmentPlanPrecedence.service.js';
 import {clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { visibleClinicalWork } from '../services/clinicalWorkArchiveRead.service.js';
@@ -378,7 +381,11 @@ export async function proposeNarrivaChartDraft(req,res,next) {
     const { getNoteAidToolById } = await import('../config/noteAidTools.js');
     const { applyNarrivaWritingGuidance } = await import('../services/narrivaPlatformSettings.service.js');
     const { getKnowledgeBaseContext } = await import('../services/clinicalKnowledgeBase.service.js');
-    const tool = getNoteAidToolById('clinical_psychotherapy_plan');
+    const care = await readStaffCareEligibility(req.user.id, agencyId);
+    const credentialTier = deriveCredentialTierFromText({ userRole: care.agencyRole, providerCredentialText: care.credential });
+    const agency = await Agency.findById(agencyId);
+    const pathway = treatmentPlanPathway({ selected: req.body.draft?.planAidId || '', credentialTier, organizationSlug: agency?.slug });
+    const tool = getNoteAidToolById(pathway.toolId);
     const [guidance, examples] = await Promise.all([
       applyNarrivaWritingGuidance({ prompt: tool.systemPrompt, toolId: tool.id }),
       getKnowledgeBaseContext({
@@ -635,6 +642,11 @@ async function saveTreatmentPlanRequest(req,res,next) {
       }
       revisionSourceTool = `note_aid_revision:${parent.id}`;
     }
+    let planPathway = null;
+    if (req.body.planAidId) {
+      const [care, agency] = await Promise.all([readStaffCareEligibility(req.user.id, agencyId), Agency.findById(agencyId)]);
+      planPathway = treatmentPlanPathway({ selected: req.body.planAidId, credentialTier: care.credentialTier, organizationSlug: agency?.slug });
+    }
     let plan = await ClinicalTreatmentPlan.create({
       agencyId,
       clientId,
@@ -647,6 +659,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
       presentingProblem: req.body.presentingProblem || null,
       prescribedFrequency: req.body.prescribedFrequency || null,
       sourceToolId: revisionSourceTool || (req.body.sourceToolId ? String(req.body.sourceToolId) : null),
+      planAidId: planPathway?.id || null,
       createdByUserId: req.user.id,
       primaryDiagnosisId,
       diagnosticJustification,

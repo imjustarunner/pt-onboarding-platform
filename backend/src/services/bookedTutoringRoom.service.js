@@ -83,7 +83,7 @@ export async function linkedSession(ctx,db=pool,lock=false) {
  return row||null;
 }
 function requireOpen(ctx) {
- if(ctx.nluVideoChoice&&['google_meet','external'].includes(ctx.appointment.videoRoomMode))throw fail(409,'This appointment uses an external meeting. Open its saved meeting link; the Session Hub keeps its documentation.');
+ if(ctx.nluVideoChoice&&['google_meet','external'].includes(ctx.appointment.videoRoomMode))throw fail(409,'This appointment uses an external meeting. Open its saved meeting link; the Learning Hub keeps its documentation.');
  if(ctx.appointment.videoRoomMode==='none')throw fail(409,'This appointment has no video room.');
  if(!['VIRTUAL','ONLINE','VIDEO','TELEHEALTH'].includes(String(ctx.appointment.modality).toUpperCase()))throw fail(409,'This is an in-person appointment. Open its learning workspace from your calendar.');
  if (ctx.appointment.status==='completed') throw fail(410,'This tutoring session has ended.');
@@ -404,7 +404,7 @@ export async function bookedTutoringNote(ctx, input = null) {
 }
 
 export async function prepareBookedTutoringHub(ctx){
- if(!ctx.host)throw fail(403,'Only the assigned tutor can prepare this Session Hub.');
+ if(!ctx.host)throw fail(403,'Only the assigned tutor can prepare this Learning Hub.');
  return transact(async db=>{await lockAppointment(ctx,db);if(terminal.has(ctx.appointment.status)||ctx.appointment.status==='no_show_pending')throw fail(409,'This appointment has an attendance outcome. Its saved history remains available.');const session=await prepareSession(ctx,db,{workspaceOnly:true});return {sessionId:Number(session.id)};});
 }
 export async function startBookedExternalTutoring(ctx,req){

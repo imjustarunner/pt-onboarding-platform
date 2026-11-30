@@ -7,7 +7,7 @@ import { learningServiceMetadata } from './learningServiceCompensation.js';
 import { createTutoringPayrollDraft } from './tutoringPayroll.service.js';
 import { withClientSchedulingLock } from './clientSchedulingGuard.service.js';
 
-const fail=()=>Object.assign(new Error('The Session Hub and its selected appointment service must match.'),{status:409});
+const fail=()=>Object.assign(new Error('The Learning Hub and its selected appointment service must match.'),{status:409});
 // Activity tools never select a billing code or a tutoring pay schedule.
 export async function finishNluHubActivities(ctx,sessionId) {
  if(!ctx.host||!await nluTutoringVideoChoice(ctx.appointment))throw fail();

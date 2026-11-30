@@ -1,4 +1,4 @@
-<template><VirtualTutoringSessionView v-if="sessionId" :key="sessionId" :guest-session-id="sessionId"/><main v-else class="guest-entry"><h1>Next Level Up · Session Hub</h1><p v-if="busy" role="status">Opening your session invitation…</p><template v-else><p role="alert">{{error}}</p><p>Ask your tutor or the office for the current appointment invitation.</p><button @click="exchange">Try again</button></template></main></template>
+<template><VirtualTutoringSessionView v-if="sessionId" :key="sessionId" :guest-session-id="sessionId"/><main v-else class="guest-entry"><h1>Next Level Up · Learning Hub</h1><p v-if="busy" role="status">Opening your session invitation…</p><template v-else><p role="alert">{{error}}</p><p>Ask your tutor or the office for the current appointment invitation.</p><button @click="exchange">Try again</button></template></main></template>
 <script setup>
 import {ref,onMounted} from 'vue';
 import {useRoute,useRouter} from 'vue-router';

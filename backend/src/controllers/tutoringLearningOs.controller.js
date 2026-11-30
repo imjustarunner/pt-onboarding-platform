@@ -136,58 +136,100 @@ export async function createOrUpdatePlan(req, res, next) {
       }
     }
 
-    let plan;
-    if (req.body.id) {
-      const existing = await los.StudentLearningPlan.findById(req.body.id);
-      if (!existing || Number(existing.client_id) !== Number(subject.client_id) || Number(existing.agency_id) !== Number(subject.agency_id) || Number(existing.student_subject_id) !== Number(subject.id)) {
-        return res.status(404).json({ error: { message: 'Plan not found for this subject.' } });
+    const incomingGoals = Array.isArray(req.body.goals) ? req.body.goals : [];
+    for (const goal of incomingGoals) {
+      if (goal.title !== undefined && (!String(goal.title).trim() || String(goal.title).length > 255)) {
+        return res.status(400).json({error:{message:'Enter a learning goal of up to 255 characters.'}});
       }
-      plan = await los.StudentLearningPlan.update(req.body.id, {
-        ...req.body, ...(req.body.status === 'active' && !existing.approved_at ? { status: 'pending_review' } : {})
-      }, actorId(req));
-    } else {
-      plan = await los.StudentLearningPlan.create(
-        {
-          agencyId: subject.agency_id,
-          clientId: subject.client_id,
-          studentSubjectId: subject.id,
-          evaluationSummaryId: req.body.evaluationSummaryId,
-          title: req.body.title || `${subject.subject_label} Learning Plan`,
-          status: req.body.status === 'active' ? 'pending_review' : (req.body.status || 'draft'),
-          strengths: req.body.strengths,
-          priorityNeeds: req.body.priorityNeeds,
-          instructionalStrategies: req.body.instructionalStrategies,
-          progressMonitoringPlan: req.body.progressMonitoringPlan,
-          standardsVersionKey: req.body.standardsVersionKey,
-          parentSummary: req.body.parentSummary
-        },
-        actorId(req)
-      );
-    }
-
-    if (Array.isArray(req.body.goals)) {
-      for (let i = 0; i < req.body.goals.length; i += 1) {
-        const g = req.body.goals[i];
-        if (g.id) {
-          const goalInput = { ...g };
-          if (g.guardianRatingQuestion !== undefined) {
-            const question = String(g.guardianRatingQuestion || '').trim().slice(0, 500);
-            goalInput.metadata = { guardianRatingQuestion: question,
-              guardianRatingQuestionVerifiedAt: question && g.guardianRatingQuestionVerified === true ? new Date().toISOString() : null,
-              guardianRatingQuestionVerifiedBy: question && g.guardianRatingQuestionVerified === true ? actorId(req) : null };
-          } else delete goalInput.metadata;
-          await los.StudentLearningPlan.updateGoal(g.id, goalInput);
-        } else {
-          await los.StudentLearningPlan.addGoal({
-            ...g,
-            learningPlanId: plan.id,
-            studentSubjectId: subject.id,
-            metadata: null,
-            sortOrder: g.sortOrder ?? i
-          });
+      if (goal.objectives !== undefined && !Array.isArray(goal.objectives)) {
+        return res.status(400).json({error:{message:'Learning objectives must be a list.'}});
+      }
+      for (const objective of goal.objectives || []) {
+        if (!String(objective.title || '').trim() || String(objective.title).length > 255) {
+          return res.status(400).json({error:{message:'Enter an objective of up to 255 characters.'}});
         }
       }
     }
+
+    const existingObjectives = req.body.id ? await los.StudentLearningPlan.listObjectives(req.body.id) : [];
+    for (const goal of incomingGoals) {
+      for (const objective of goal.objectives || []) {
+        if (objective.id && !existingObjectives.some(row => Number(row.id) === Number(objective.id) && Number(row.plan_goal_id) === Number(goal.id))) {
+          return res.status(404).json({ error: { message: 'Objective not found in this learning goal.' } });
+        }
+      }
+    }
+    let plan;
+    const db = await pool.getConnection();
+    try {
+      await db.beginTransaction();
+      await db.execute('SELECT id FROM student_subjects WHERE id=? FOR UPDATE', [subject.id]);
+      if (req.body.id) {
+        const existing = await los.StudentLearningPlan.findById(req.body.id, db);
+        if (!existing || Number(existing.client_id) !== Number(subject.client_id) || Number(existing.agency_id) !== Number(subject.agency_id) || Number(existing.student_subject_id) !== Number(subject.id)) {
+          throw Object.assign(new Error('Plan not found for this subject.'), {status:404});
+        }
+        plan = await los.StudentLearningPlan.update(req.body.id, {
+          ...req.body, status: existing.status
+        }, actorId(req), db);
+      } else {
+        plan = await los.StudentLearningPlan.create(
+          {
+            agencyId: subject.agency_id,
+            clientId: subject.client_id,
+            studentSubjectId: subject.id,
+            evaluationSummaryId: req.body.evaluationSummaryId,
+            title: req.body.title || `${subject.subject_label} Learning Plan`,
+            status: ['active','pending_review'].includes(req.body.status) ? 'pending_review' : 'draft',
+            strengths: req.body.strengths,
+            priorityNeeds: req.body.priorityNeeds,
+            instructionalStrategies: req.body.instructionalStrategies,
+            progressMonitoringPlan: req.body.progressMonitoringPlan,
+            standardsVersionKey: req.body.standardsVersionKey,
+            parentSummary: req.body.parentSummary
+          },
+          actorId(req), db
+        );
+      }
+
+      if (Array.isArray(req.body.goals)) {
+        for (let i = 0; i < req.body.goals.length; i += 1) {
+          const g = req.body.goals[i];
+          let savedGoal;
+          if (g.id) {
+            const goalInput = { ...g };
+            if (g.guardianRatingQuestion !== undefined) {
+              const question = String(g.guardianRatingQuestion || '').trim().slice(0, 500);
+              goalInput.metadata = { guardianRatingQuestion: question,
+                guardianRatingQuestionVerifiedAt: question && g.guardianRatingQuestionVerified === true ? new Date().toISOString() : null,
+                guardianRatingQuestionVerifiedBy: question && g.guardianRatingQuestionVerified === true ? actorId(req) : null };
+            } else delete goalInput.metadata;
+            savedGoal = await los.StudentLearningPlan.updateGoal(g.id, goalInput, db);
+          } else {
+            savedGoal = await los.StudentLearningPlan.addGoal({
+              ...g,
+              learningPlanId: plan.id,
+              studentSubjectId: subject.id,
+              metadata: null,
+              sortOrder: g.sortOrder ?? i
+            }, db);
+          }
+          for (const [index, objective] of (g.objectives || []).entries()) {
+            if (objective.id) {
+              await los.StudentLearningPlan.updateObjective(objective.id, {
+                title: objective.title, description: objective.description
+              }, db);
+            } else {
+              await los.StudentLearningPlan.addObjective({ learningPlanId: plan.id, planGoalId: savedGoal.id,
+                title: objective.title, description: objective.description, sortOrder: index }, db);
+            }
+          }
+        }
+      }
+
+      await db.commit();
+    } catch (error) { await db.rollback(); throw error; }
+    finally { db.release(); }
 
     const bundle = await los.StudentLearningPlan.getPlanBundle(plan.id);
     const guardianSharing = await shareSavedLearningPlan(bundle, actorId(req));
@@ -204,7 +246,7 @@ export async function saveGoalTools(req,res,next) {
     const subject=plan && await los.StudentSubject.findById(plan.student_subject_id);
     if(!subject || Number(subject.agency_id)!==Number(plan.agency_id) || Number(subject.client_id)!==Number(plan.client_id))return res.status(404).json({error:{message:'Learning plan unavailable.'}});
     await assertLearningClientAccess(req,subject.client_id,subject.agency_id,subject);
-    if(!await nluTutoringVideoChoice({agencyId:subject.agency_id}))return res.status(403).json({error:{message:'Teaching tools are available in the NLU Session Hub.'}});
+    if(!await nluTutoringVideoChoice({agencyId:subject.agency_id}))return res.status(403).json({error:{message:'Teaching tools are available in the NLU Learning Hub.'}});
     const version=req.body?.revision;
     if(!Number.isSafeInteger(version)||version<0)return res.status(400).json({error:{message:'A plan revision is required.'}});
     let activities;

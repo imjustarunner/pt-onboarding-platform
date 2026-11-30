@@ -4611,7 +4611,7 @@
               </div>
               <dl class="nr-summary-grid">
                 <div><dt>Type</dt><dd>{{ virtualSessionSummaryTypeLabel }}</dd></div>
-                <div v-if="isVirtualTelehealthSession && linkPlatformVideoRoom"><dt>Video</dt><dd>{{editorIsLearning?'Session Hub':'Platform counseling room'}}</dd></div>
+                <div v-if="isVirtualTelehealthSession && linkPlatformVideoRoom"><dt>Video</dt><dd>{{editorIsLearning?'Learning Hub':'Platform counseling room'}}</dd></div>
                 <div v-if="primarySessionClientLabel"><dt>Client</dt><dd>{{ primarySessionClientLabel }}</dd></div>
                 <div v-else-if="requestType === 'individual_session'"><dt>Client</dt><dd>—</dd></div>
                 <div><dt>Organization</dt><dd>{{ requestSummaryOrganizationLabel }}</dd></div>
@@ -17591,7 +17591,7 @@ function onAppointmentChangeCompleted(result) {
   if (editorIsLearning.value || ['tutoring','learning'].includes(result?.appointment?.businessType)) {
     flashScheduleToast(result?.preview?.waiverRequested
       ? 'The signed attendance record is saved. The waiver request is awaiting review.'
-      : 'Appointment change saved. The signed attendance record is available in the Session Hub.', 7000);
+      : 'Appointment change saved. The signed attendance record is available in the Learning Hub.', 7000);
     return;
   }
   flashScheduleToast(result?.preview?.waiverRequested
