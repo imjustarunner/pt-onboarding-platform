@@ -93,15 +93,15 @@ it('leaves legacy nontransition planning and reads available when migration 1786
  const service=createSchoolSoftScheduleCalendar({database:legacyDb,roster,history});
  expect((await service.list({agencyId:450,providerId:7,startDate:'2026-11-16',endDate:'2026-11-17',timeZone:'America/Denver',appointments:[]}))[0]).toMatchObject({clientId:2,slots:[]});
 });
-it('replaces only explicitly linked planning slots after cutover, preserving untimed and other-school entries',async()=>{
+it('hides every transitioned school calendar placeholder while preserving other schools and historical planning',async()=>{
  const database={execute:vi.fn(async()=>[[{provider_user_id:7,school_organization_id:451,effective_date:'2026-11-16',slot_id:10,client_id:1}]])};
  const rows=[{provider_id:7,client_id:1,school_id:451,slots:[{id:10,startTime:'09:00:00',endTime:'10:00:00'},{id:11,startTime:'11:00:00',endTime:'12:00:00'}]},
   {provider_id:7,client_id:2,school_id:451,slots:[]},{provider_id:7,client_id:1,school_id:452,slots:[{id:20,startTime:'13:00:00',endTime:'14:00:00'}]}];
  const roster={readMany:vi.fn(async()=>rows)},history={list:vi.fn(async()=>[])};
  const service=createSchoolSoftScheduleCalendar({database,roster,history});
  const result=await service.listMany({agencyId:450,providerIds:[7],startDate:'2026-11-16',endDate:'2026-11-17',timeZone:'America/Denver',appointments:[]});
- expect(result.find(row=>row.schoolId===451&&row.clientId===1).slots.map(slot=>slot.id)).toEqual([11]);
- expect(result.find(row=>row.clientId===2).slots).toEqual([]);expect(result.find(row=>row.schoolId===452).slots[0].id).toBe(20);
+ expect(result.some(row=>row.schoolId===451)).toBe(false);
+ expect(result.find(row=>row.schoolId===452).slots[0].id).toBe(20);
  const prior=await service.listMany({agencyId:450,providerIds:[7],startDate:'2026-11-09',endDate:'2026-11-10',timeZone:'America/Denver',appointments:[]});
  expect(prior.find(row=>row.schoolId===451&&row.clientId===1).slots.map(slot=>slot.id)).toEqual([10,11]);
 });
@@ -138,4 +138,13 @@ it('holds a different standing weekday for review but does not require a legacy 
  db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[]]:execute(sql,args));
  await expect(schoolAgendaLinkContext(input)).resolves.toMatchObject({slotId:null,planningWeekday:'Monday',needsAssignment:true});
  expect(db.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
+});
+
+it('does not redraw transitioned cancellation placeholders, and leaves historical evidence and capacity data on file',async()=>{
+ const database={execute:vi.fn(async()=>[[{provider_user_id:7,school_organization_id:451,effective_date:'2026-11-16'}]])};
+ const history={list:vi.fn(async()=>[{providerId:7,clientId:1,schoolId:451,date:'2026-11-16'},{providerId:7,clientId:1,schoolId:451,date:'2026-11-09'}])};
+ const roster={readMany:vi.fn(async()=>[])};const service=createSchoolSoftScheduleCalendar({database,roster,history});
+ const rows=await service.listMany({agencyId:450,providerIds:[7],startDate:'2026-11-09',endDate:'2026-11-17',timeZone:'America/Denver'});
+ expect(rows.map(row=>row.date)).toEqual(['2026-11-09']);expect(rows[0].canceled).toBe(true);
+ expect(database.execute.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
 });

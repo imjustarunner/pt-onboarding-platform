@@ -2,6 +2,7 @@
   <section class="aw-agenda-import" aria-labelledby="aw-agenda-title">
     <h3 id="aw-agenda-title">Import {{ providerLabel || 'the provider' }}’s schedule</h3>
     <p>Paste the schedule, review client matches and locations, then book the appointments.</p>
+    <p role="status" class="draft-status">{{ draft.label.value }} <button type="button" :disabled="draft.saving.value" @click="draft.ready.value ? draft.save() : draft.load()">Save draft</button></p>
     <p v-if="loading" role="status">Loading this provider’s caseload and booking options…</p>
     <p v-if="error && !rows.length" class="aw-error" role="alert">{{ error }}</p>
     <template v-if="options">
@@ -61,7 +62,7 @@
               <tr v-for="{ row, index } in visibleRows" :key="row.rowId" :class="{ 'aw-row-excluded': row.include === false }">
                 <td><input v-model="selectedRowIds" type="checkbox" :value="row.rowId" :aria-label="`Select row ${index + 1} for bulk changes`" :disabled="busy" /></td>
                 <td><input v-model="row.include" type="checkbox" :aria-label="`Include row ${index + 1}`" :disabled="busy" @change="invalidate" /></td>
-                <td><span class="aw-source">{{ row.clientInput || row.sourceLine || `Row ${index + 1}` }}</span><AgendaSearchSelect v-model="row.clientId" :label="`Client for row ${index + 1}`" placeholder="Search existing clients" :options="clientsFor(row)" :disabled="busy" @change="onClientChange(row)" /></td>
+                <td><span class="aw-source">{{ row.clientInput || row.sourceLine || `Row ${index + 1}` }}</span><AgendaSearchSelect v-model="row.clientId" :label="`Client for row ${index + 1}`" placeholder="Search existing clients" :options="clientsFor(row)" :disabled="busy" @change="onClientChange(row)" /><small>{{ schoolGrade(options.clients.find(client => Number(client.id) === Number(row.clientId))) }}</small></td>
                 <td><input v-model="row.date" type="date" :aria-label="`Date for row ${index + 1}`" :disabled="busy" @input="invalidate" /></td>
                 <td><input v-model="row.startTime" type="time" :aria-label="`Start for row ${index + 1}`" :disabled="busy" @input="invalidate" /><input v-model="row.endTime" type="time" :aria-label="`End for row ${index + 1}`" :disabled="busy" @input="invalidate" /><small v-if="row.durationMinutes">{{ row.durationMinutes }} minutes in last preview</small></td>
                 <td><small v-if="row.serviceCodeInput || row.locationInput">{{ [row.serviceCodeInput, row.locationInput].filter(Boolean).join(' · ') }}</small><AgendaSearchSelect v-model="row.tenantServiceId" :label="`Service for row ${index + 1}`" placeholder="Search services" :options="serviceChoices" :disabled="busy" @change="onServiceChange(row)" /><AgendaSearchSelect v-model="row.serviceLocationId" :label="`Location for row ${index + 1}`" placeholder="Search locations" :options="locationChoices" :disabled="busy" @change="onLocationChange(row)" /><small v-if="schoolFor(row)">School place is assigned automatically. The appointment determines the time.</small></td>
@@ -105,6 +106,8 @@
 <script setup>
 import AgendaSearchSelect from './AuricWellAgendaSearchSelect.vue';
 import {serviceLocationDisplay} from '../../utils/serviceLocationDisplay.js';
+import {useSchedulingDraft} from '../../composables/useSchedulingDraft.js';
+import {normalizeGradeToStandard} from '../../utils/clientGrade.js';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import sharedApi from '../../services/api';
 import { transitionRequestScope } from '../../utils/transitionRequestScope.js';
@@ -155,9 +158,14 @@ watch(busy, value => emit('busy', value), { flush: 'sync' });
 let requestId = 0;
 const contextKey = () => `${Number(props.agencyId)}:${Number(props.providerId)}`;
 const schoolFor = row => options.value?.locations.find(location => Number(location.id) === Number(row.serviceLocationId))?.schoolId || null;
+function schoolGrade(client) {
+  const schools=client?.schoolLabels || (client?.schools || []).map(s=>s.name).filter(Boolean);
+  const grade=normalizeGradeToStandard(client?.grade)||client?.grade;
+  return [...schools,grade!=null&&grade!==''?`Grade ${grade}`:''].filter(Boolean).join(' · ');
+}
 function clientsFor(row) {
   const ids = row.clientCandidateIds || [];
-  return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id))).map(client => ({ ...client, label: `${client.label} · #${client.id}` }));
+  return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id))).map(client => ({ ...client, label: [client.label,schoolGrade(client),`#${client.id}`].filter(Boolean).join(' · ') }));
 }
 function onClientChange(row) {
   row.schoolSlotId = null;
@@ -182,7 +190,13 @@ function payload(reviewed) {
     ...(reviewed ? { rows: rows.value.filter(row => row.include !== false).map(row => ({ ...row, schoolSlotId: null })) } : { text: text.value }) };
 }
 function showError(exception) { error.value = exception?.response?.data?.error?.message || exception?.message || 'The agenda could not be checked.'; }
+const draft=useSchedulingDraft({
+ context:()=>({agencyId:Number(props.agencyId),providerId:Number(props.providerId),url:'/auricwell-agenda-import/draft'}),
+ snapshot:()=>({text:text.value,rows:rows.value,weekStart:weekStart.value,untilDate:untilDate.value,scheduleMode:scheduleMode.value,timeZone:timeZone.value,defaults:defaults.value,result:result.value}),
+ restore:value=>{text.value=value.text||'';rows.value=Array.isArray(value.rows)?value.rows:[];weekStart.value=value.weekStart||'';untilDate.value=value.untilDate||'';scheduleMode.value=value.scheduleMode||'as_sent';timeZone.value=value.timeZone||timeZone.value;defaults.value={...defaults.value,...value.defaults};result.value=value.result||null;summary.value=null;invalidate();}
+});
 async function loadOptions(preserveInput = false) {
+  await draft.save();
   const preserve = preserveInput === true;
   const id = ++requestId, key = contextKey();
   error.value = ''; invalidate();
@@ -198,6 +212,7 @@ async function loadOptions(preserveInput = false) {
     const { data } = await api.get('/auricwell-agenda-import/options', { params: { agencyId: Number(props.agencyId), providerId: Number(props.providerId) } });
     if (id !== requestId || key !== contextKey()) return;
     options.value = data; if (!preserve || !timeZone.value) timeZone.value = data.timeZone || '';
+    if(!preserve) await draft.load();
   } catch (exception) { if (id === requestId) showError(exception); }
   finally { if (id === requestId) loading.value = false; }
 }

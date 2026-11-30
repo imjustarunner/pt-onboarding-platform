@@ -8,22 +8,20 @@ import pool from '../config/database.js';
 export function createSchoolSoftScheduleCalendar({ roster = cancellationSchoolRoster, history = schoolAbsenceHistory, database = pool } = {}) {
   async function replacements(agencyId,providerIds) {
     try {
-      const [rows]=await database.execute(`SELECT t.provider_user_id,t.school_organization_id,t.effective_date,l.slot_id,l.client_id
-        FROM school_schedule_transitions t LEFT JOIN school_schedule_appointment_links l
-          ON l.agency_id=t.agency_id AND l.school_organization_id=t.school_organization_id AND l.provider_user_id=t.provider_user_id
+      const [rows]=await database.execute(`SELECT t.provider_user_id,t.school_organization_id,t.effective_date
+        FROM school_schedule_transitions t
         WHERE t.agency_id=? AND t.provider_user_id IN (${providerIds.map(()=>'?').join(',')})`,[agencyId,...providerIds]);
       return rows;
     }catch(error){if(error.code==='ER_NO_SUCH_TABLE'&&/school_schedule_(transitions|appointment_links)/.test(error.message||''))return [];throw error;}
   }
-  function planning(row,date,providerId,links,hasLegacyAppointment) {
-    const school=links.filter(link=>Number(link.provider_user_id)===Number(providerId)&&Number(link.school_organization_id)===Number(row.school_id)
+  function afterCutover(row,date,providerId,links) {
+    return links.some(link=>Number(link.provider_user_id)===Number(providerId)&&Number(link.school_organization_id)===Number(row.school_id||row.schoolId)
       && (link.effective_date instanceof Date?link.effective_date.toISOString().slice(0,10):String(link.effective_date).slice(0,10))<=date);
-    if(!school.length)return hasLegacyAppointment?null:(row.slots||[]);
-    const ids=new Set(school.filter(link=>link.slot_id&&Number(link.client_id)===Number(row.client_id)).map(link=>Number(link.slot_id)));
-    const slots=(row.slots||[]).filter(slot=>!ids.has(Number(slot.id)));
-    if((row.slots||[]).length&&!slots.length)return null;
-    if(!slots.length&&school.some(link=>Number(link.client_id)===Number(row.client_id)))return null;
-    return slots;
+  }
+  function planning(row,date,providerId,links,hasLegacyAppointment) {
+    // Standing assignments and slots remain on file for capacity. After cutover
+    // the real EHR calendar owns times, so no placeholder may reappear beside it.
+    return afterCutover(row,date,providerId,links)||hasLegacyAppointment?null:row.slots||[];
   }
   const weekdayOf = date => ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(`${date}T12:00:00Z`).getUTCDay()];
   async function list({ agencyId, providerId, startDate, endDate, timeZone, appointments = null }) {
@@ -55,6 +53,7 @@ export function createSchoolSoftScheduleCalendar({ roster = cancellationSchoolRo
     }
     // Preserve canceled occurrences after later assignment/slot edits.
     for (const record of saved) {
+      if(afterCutover(record,record.date,providerId,linked))continue;
       const k = key(record.date,record.clientId,record.schoolId);
       results.set(k, { ...results.get(k), ...record, key: k, timeZone, explanation: DAY_ABSENCE_EXPLANATION, canceled: true });
     }
@@ -83,6 +82,7 @@ export function createSchoolSoftScheduleCalendar({ roster = cancellationSchoolRo
       }
     }
     for (const record of await history.list({agencyId,providerIds,startDate,endDate})) {
+      if(afterCutover(record,record.date,record.providerId,linked))continue;
       const k=key(record.providerId,record.date,record.clientId,record.schoolId);
       results.set(k,{...results.get(k),...record,key:k,timeZone,explanation:DAY_ABSENCE_EXPLANATION,canceled:true});
     }

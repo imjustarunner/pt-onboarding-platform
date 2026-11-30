@@ -449,3 +449,8 @@ it('includes legacy primary school names and day assignments in bulk client grou
  deps.loadContext.mockResolvedValue({...context(),clients:[{id:41,full_name:'Avery Hart',status:'active',organization_id:70,provider_id:19,service_day:'Monday'}],schoolAssignments:[],locations:[{id:8,name:'Example School',place_of_service:'03',school_organization_id:70}]});
  expect((await service.options({actor,agencyId:2,providerId:19,planner:true})).clients).toMatchObject([{id:41,schoolIds:[70],schools:[{id:70,name:'Example School',days:['Monday']}]}]);
 });
+
+it('returns the recorded grade alongside school names for both bulk tools',async()=>{
+ deps.loadContext.mockResolvedValue({...context(),clients:[{id:41,full_name:'Synthetic Student',grade:'8th',organization_id:70}],locations:[{id:8,name:'Example School',school_organization_id:70}],schoolAssignments:[]});
+ for(const planner of [true,false])expect((await service.options({actor,agencyId:2,providerId:19,planner})).clients[0]).toMatchObject({grade:'8th',schoolLabels:['Example School']});
+});
