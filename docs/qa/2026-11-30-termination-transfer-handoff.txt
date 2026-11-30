@@ -1,0 +1,58 @@
+Termination / transfer / school roster handoff — November 30, 2026
+
+Feature branch: codex/termination-transfer-roster-20261130
+Implementation commit: 72f9cfcc96b328b2eb6b719d0a9b5b6f50965ae7
+Base: ca3de5cdbab61370459e0da7010d122e8b2e07ac (origin/main at task start)
+The branch tip also contains this handoff receipt; use the full tip SHA supplied in chat.
+
+Awaiting the separate release chat. Not deployed.
+
+Scope and resulting behavior
+- A branded Terminate client / transfer care entry is shared by Overview, Account and Records, including its medical record, notes, documents and treatment-plan views. The duplicate Mark inactive chart button is removed; the separate administrative enrollment follow-up workflow remains available in the directory.
+- Provider selection includes current and historical service-enrollment coassignments, including assigned users whose role title is not simply Provider. Initiation validates the actual outgoing assignment and agency server-side. Assigned providers manage their own transitions; authorized support/admin can initiate for them with the recorded reason.
+- Initiation saves an encrypted, attributed provider-transition record, ends the outgoing provider's agency services/assignments, cancels their future sessions through the durable scheduling worker and queues their termination note. Another provider's services and another agency's assignments/sessions remain intact. A shared appointment retains the other client. Existing office reservations and historical records are retained.
+- Continue at school retains the school affiliation and roster, sets Other / transfer needed, and removes the outgoing provider/day. It does not archive the client or post a Client Exchange referral. Other active providers remain assigned.
+- Continue at an office collects the existing Exchange matching essentials and posts either an open referral or a referral to a selected provider. Advisory approach/continuity comments remain free text, not hard matching exclusions. A failed referral remains durably pending with a visible retry action; the retry reuses the original transition and note task.
+- The provider can write/continue the termination note directly. Existing unfinished termination drafts/tasks are reused rather than replaced. Existing completed termination notes are also available. The established Note Workspace longitudinal history generator (all signed notes, plans and objective/rater evidence) remains in use. Completing an initiated transfer links the note without discharging continuing school care.
+- Transfer comments are stored separately from admin notes, encrypted using the existing clinical-note key. Existing admin notes are untouched. Provider/support/admin roster users can hover Other / transfer needed for the advisory comment and previous day, then click to open the provider's completed termination note and recent scheduled times. School users cannot access the workflow/note endpoints or the private hover control. Note reads are client/agency/type/signature scoped and access logged.
+- School roster action buttons wrap within their column; submitted dates have their own minimum width. Being Seen school-staff rows hide contact attempts. Existing uppercase three-letter name codes display as title-case chunks; stored identifiers and numeric codes are unchanged.
+
+Validation — final results
+- Backend Vitest: 133 passed across 9 files; zero failures or skips. Includes 12 integration tests on an isolated, networking-disabled MySQL 9.5 instance with synthetic records and migration 1900 actually applied. These exercise real transactions, rollback, provider/agency scope, canonical appointments, reminders, recurring-plan shutdown, clinical copies, shared appointments, task/draft reuse, encrypted comments, admin-note preservation, school continuation and durable office-referral retries.
+- Signed termination Node tests: 16 passed, zero failures/skips. Includes full historical evidence retention and the initiated-school-transfer completion path.
+- Frontend Vitest: 23 passed across 6 files, zero failures/skips. Includes route choices, visible required fields, actor/provider selection, existing task/note continuation, private status hover/note opening and initials formatting.
+- Total: 172 passed. No failing or skipped tests in these final executed suites.
+- Production frontend npm run build passed with NODE_OPTIONS=--max-old-space-size=8192. Existing mixed static/dynamic import and bundle-size warnings remain; they did not fail the build. The build ran again after compatibility code changed; generated program-guide PDF changes were restored.
+- git diff checks passed after removing one trailing whitespace line.
+- Synthetic headless Chrome: 1440px desktop form, 1024px iPad roster, 390px phone form. Body widths matched viewport widths. Dialog widths: 900px desktop, 358px phone. No action-button/date overlap. The synthetic roster included both Comments and Profile actions for layout measurement. School role showed zero private transfer controls and no contact attempts on Being Seen. Evidence: docs/qa/2026-11-30-termination-transfer/{validation.json,roster-ipad.png,form-phone.png,form-desktop.png}.
+
+Failures encountered and resolved during development
+- Initial sandboxed MySQL initialization crashed before creating a usable server. Initialization succeeded outside the sandbox; the isolated server then ran with TCP networking disabled.
+- An existing SQL-parameter expectation needed the added coassignment parameters. Updated and passed.
+- An early integration-fixture run restored its connection spy too early and attempted the unused local development port; connections were refused. The fixture now binds explicitly to its own temporary socket for every test and guards against other socket locations. All 12 database cases then passed.
+- Two helper edits initially used the wrong working directory and stopped before changing a file. Corrected using absolute task paths.
+- The first synthetic Vite preview lacked the @ source alias. Added that preview-only alias and completed browser checks.
+- The final staged diff check found one whitespace-only line in a test fixture; removed before the final implementation commit.
+
+Not exercised / practical limits
+- No production application account, personal session, superadmin identity, production record or live client email was used. No live termination, message, referral notification, signing or client cancellation was performed.
+- Hosted LLM generation, live delivery, real identity sign-in and the combined deployed release require the release chat's normal readiness verification and authorized signed-in testing. Local tests use deterministic synthetic data; the MySQL integration fixture is deliberately minimal, not a clone of production.
+- The isolated suite does not execute external Google Calendar/Stripe/email services. Existing scheduling retry/room-restoration behavior is reused; integration checks cover internal appointment/calendar-row/plan/clinical state. Office referral tests simulate transient delivery/posting failure; Exchange posting/transfer regression tests also passed.
+- There is no bulk data backfill or retrospective reassignment. Existing queued tasks and completed termination notes are read compatibly; existing client records are not silently transitioned.
+
+Release requirements — separate release chat only
+1. Apply database/migrations/1900_client_termination_transfers.sql to the primary application database before starting the new backend. It creates client_termination_workflows and adds nullable agency/provider scope columns to client_schedule_termination_jobs. No clinical-database migration, existing-row rewrite or new production data operation is required.
+2. Keep the existing clinical/chat encryption key configuration available (Secret Manager references); encrypted clinical writes fail closed when key material is unavailable. No new secret value or feature flag is introduced.
+3. Deploy the paired backend/frontend through the established release process. Fully promote the new backend and drain old scheduling workers before enabling the new frontend: old workers do not understand provider-scoped cleanup jobs. Preserve the normal pending-termination-job retry mechanism. Do not run the old worker binary against new scoped jobs during rollback; finish/review those jobs with scope-aware code first.
+4. Verify with scoped test identities: provider initiation and note continuation, support initiation for another provider, school continuation remaining on the roster, guardian/school denial of private comments/notes, office Exchange referral and target-provider path, future-session cleanup and retained room availability. Live production work/approval remains with the separate release chat.
+5. Integrate this branch with other supplied feature handoffs; no other branch was merged or rebased here. No deployment workflow was dispatched. The deployment workflows inspected are main-only or explicit dispatch; this feature push does not deploy.
+
+Reproduce local checks
+- frontend/: NODE_ENV=test node node_modules/vitest/vitest.mjs run --config vitest.termination-transfer.config.js
+- backend/: TERMINATION_TEST_MYSQL_SOCKET=<isolated /private/tmp/pt-termination-mysql-.../mysql.sock> SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.termination-transfer.config.js
+- repo root: SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test node --test backend/src/services/__tests__/noteAidTermination.test.js
+- frontend/: NODE_OPTIONS=--max-old-space-size=8192 npm run build
+The optional MySQL file skips its integration cases when the explicit temporary socket variable is absent. The reported 133-result run supplied that variable; it had zero skips. Never point the destructive synthetic fixture at a shared database.
+
+Storage / isolation
+Work used a dedicated sparse checkout with shared dependency symlinks, not dependency copies or installs. The original main checkout and unrelated changes were preserved. Temporary preview files, build outputs, browser profile, synthetic MySQL data and the task checkout will be removed after push verification and shutdown; named commits and this evidence remain on the feature branch. Final cleanup/free-space receipt is supplied in chat.
