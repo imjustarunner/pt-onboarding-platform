@@ -175,7 +175,7 @@
             v-if="showStageEmpty"
             class="vsr__tile vsr__tile--remote vsr__tile--empty"
           >
-            <span class="vsr__waiting">Waiting for others to join…</span>
+            <span class="vsr__waiting" role="status">{{ stageEmptyMessage }}</span>
           </div>
 
           <div
@@ -565,7 +565,7 @@ const INTERVIEW_MIC_REJOIN_HINT = 'Allow microphone access in your browser, then
 
 import { createMeetingWaitPolicy, participantIdentity } from './meetingWaitPolicy';
 import { startLiveMeetingPresence } from '../../utils/liveMeetingPresence';
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject, shallowReactive } from 'vue';
 import { meetingViewportKey } from '../../utils/meetingMiniMode';
 import { updateRemoteVideoState } from './remoteVideoState.js';
 import { mediaElement, tileGrid, createSpeakerTracker } from './meetingPresentation.js';
@@ -619,6 +619,7 @@ onBeforeUnmount(() => {
 
 const props = defineProps({
   deferAloneWarning: Boolean,
+  stageWaitingLabel: String,
   trainingPolicy: { type: Object, default: null },
   /** Vonage Application ID (preferred) or legacy OpenTok project API key */
   apiKey: { type: String, default: '' },
@@ -866,7 +867,7 @@ const transportConnected = ref(false);
 const aloneTimedOut = ref(false);
 const aloneWait = ref({ phase: 'inactive' });
 const waitPolicy = createMeetingWaitPolicy();
-const roomConnections = new Map();
+const roomConnections = shallowReactive(new Map());
 let waitTimer = null;
 function otherParticipantCount() {
   const own = participantIdentity(session?.connection).key;
@@ -1077,6 +1078,10 @@ const stageVideoCount = computed(() => {
   let count = stageRemotes.value.length;
   if (showLocalOnStage.value) count += 1;
   return count;
+});
+const stageEmptyMessage = computed(() => {
+  if (props.stageWaitingLabel && otherParticipantCount()) return 'Learner connected · camera off or connecting';
+  return props.stageWaitingLabel || 'Waiting for others to join…';
 });
 const showStageEmpty = computed(() => (
   !screenFocused.value

@@ -7,7 +7,7 @@
       <template v-if="host">
         <button title="Insert text box" aria-label="Add text box" :aria-pressed="composingText" @click="toggleComposer('text')"><Type :size="19" aria-hidden="true"/><small>Text</small></button>
         <button title="Insert a question" :aria-pressed="composing" @click="toggleComposer('question')"><Plus :size="19" aria-hidden="true"/><small>Question</small></button>
-        <button ref="toolsButton" title="Browse teaching tools" aria-label="Teaching tools" :aria-expanded="picking" :aria-pressed="picking && !settingsOpen" @click="togglePicker"><Grid2X2 :size="19" aria-hidden="true"/><small>Tools</small></button>
+        <button ref="toolsButton" title="Browse teaching tools" aria-label="Teaching tools" :aria-expanded="picking && !settingsOpen" :aria-pressed="picking && !settingsOpen" @click="togglePicker"><Grid2X2 :size="19" aria-hidden="true"/><small>Tools</small></button>
         <button v-if="teachingTools" type="button" title="Insert a sand timer on the shared whiteboard" aria-label="Insert sand timer" :disabled="busy" @click="addTool(ids.timer)"><Hourglass :size="19" aria-hidden="true"/><small>Timer</small></button>
         <button title="Clear this page" aria-label="Clear page" :aria-pressed="confirmClear" @click="confirmClear=!confirmClear"><Trash2 :size="19" aria-hidden="true"/><small>Clear</small></button>
       </template>
@@ -315,10 +315,19 @@
         <button :aria-label="settingsOpen && selected ? 'Close object settings' : 'Close teaching tools'" @click="closePanel">×</button>
       </header>
       <section v-if="picking" v-show="!settingsOpen || !selected" class="library-panel">
-        <details class="planned-tools">
+        <details ref="plannedSection" class="planned-tools">
           <summary>From the learning plan</summary>
           <p v-if="loadingPlanned" role="status">Loading planned activities…</p>
-          <p v-if="!planned.length && !loadingPlanned">{{ track?.bundle ? 'No teaching activities have been saved for this plan yet.' : 'No approved learning plan is linked to this session yet.' }}</p>
+          <p v-if="track?.bundle"><strong>{{ track.bundle.plan?.title || track.subject?.subject_label }}</strong></p>
+          <p v-if="!planned.length && !loadingPlanned">{{ track?.bundle ? 'No teaching activities have been saved for this plan yet.' : track ? 'The linked subject is awaiting an approved learning plan.' : 'No approved learning plan is linked to this session yet.' }}</p>
+          <form v-if="!track && linkLearningPlan && learningContext?.planChoices?.length" class="plan-link-form" @submit.prevent="linkSelectedPlan">
+            <label>Approved plan<select v-model.number="selectedPlan" :disabled="linkingPlan" required>
+              <option disabled value="">Choose a plan</option>
+              <option v-for="option in learningContext.planChoices" :key="option.subjectId" :value="option.subjectId">{{ option.subjectLabel }} · {{ option.planTitle }}</option>
+            </select></label>
+            <button type="submit" :disabled="!selectedPlan || busy || loadingPlanned || linkingPlan">{{ linkingPlan ? 'Linking…' : 'Link plan to this session' }}</button>
+          </form>
+          <p v-if="planLinkError" role="alert">{{ planLinkError }}</p>
           <button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" type="button" :disabled="busy || loadingPlanned" @click="usePlanned(a)">{{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}</button>
         </details>
         <ToolPicker compact :grade="grade" :skill="skill" :disabled="busy" :preference-key="agencyId && actor ? agencyId+'.'+actor : ''" action-label="Insert" placeable @grade="grade=$event" @place="insertTool" @choose="(id, word) => insertTool(id, null, word)"/>
@@ -362,6 +371,7 @@ const props = defineProps({
   rateActivity: Function,
   learningContext: Object,
   refreshLearningContext: Function,
+  linkLearningPlan: Function,
   materials: Array,
   readMaterial: Function,
   teachingTools:Boolean,
@@ -431,6 +441,23 @@ async function closePanel() {
     toolsButton.value?.focus();
   }
 }
+const selectedPlan = ref(''), linkingPlan = ref(false), planLinkError = ref('');
+async function linkSelectedPlan() {
+  if (!selectedPlan.value || linkingPlan.value || !props.linkLearningPlan) return;
+  linkingPlan.value = true;
+  planLinkError.value = '';
+  try {
+    await props.linkLearningPlan(selectedPlan.value);
+    selectedPlan.value = '';
+    await nextTick();
+    plannedSection.value?.querySelector('summary')?.focus();
+  } catch (failure) {
+    planLinkError.value = failure.response?.data?.error?.message || 'The plan could not be linked. Try again.';
+  } finally {
+    linkingPlan.value = false;
+  }
+}
+const plannedSection = ref(null);
 function escapePanel(event) {
   if (event.target.closest('dialog[open]')) return;
   event.preventDefault();

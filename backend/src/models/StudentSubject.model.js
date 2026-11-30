@@ -69,7 +69,7 @@ class StudentSubject {
     return normalize(rows[0] || null);
   }
 
-  static async listByClient(clientId, { agencyId = null } = {}) {
+  static async listByClient(clientId, { agencyId = null } = {}, db = pool) {
     const params = [clientId];
     let sql = `SELECT * FROM student_subjects WHERE client_id = ?`;
     if (agencyId) {
@@ -80,7 +80,7 @@ class StudentSubject {
       'active_tutoring','learning_plan_review','learning_plan_draft','baseline_in_progress','baseline_needed',
       'plan_review_due','reassessment','enrollment_started','goals_met','maintenance','completed','discharged'
     ), created_at DESC`;
-    const [rows] = await pool.execute(sql, params);
+    const [rows] = await db.execute(sql, params);
     return rows.map(normalize);
   }
 

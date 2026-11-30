@@ -190,7 +190,7 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
     .replace(/^Please confirm your appointment\b/i, ask && actionUrl ? 'Please confirm your appointment' : 'Reminder for your appointment');
   const intro=setting.isSchool?`${schoolAppointmentReminderText} Scheduled session: ${when}.`:(emailMessage || `${confirmed?'A friendly reminder: your':'Your'} ${context.learning?'tutoring session':'appointment'} with ${name} is scheduled for ${when}.${confirmed?' We look forward to seeing you.':''}`)+(tutorName?` Your tutor: ${tutorName}.`:'');
   const actions=appointmentEmailActions(setting.isSchool).filter(action=>action!=='confirm'||ask);
-  const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:'Open your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}`)}];
+  const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],action,url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:'Open your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}`)}];
   const join=includeJoinLink ? await appointmentJoinEmail({appointment,clientId,to,context,recipientUserId:guardianUserId}) : null;
   if(requireJoinLink&&!join)throw Object.assign(new Error('The recipient no longer has access to this virtual room.'),{status:409});
   const portalLink = context.clinical && context.client
@@ -199,7 +199,7 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   const displayedLinks=appointmentEmailLinks(appointment,portalLink ? [...(actionUrl ? links : []), portalLink] : links,join);
   const footer=setting.isSchool?`${actionUrl?'If your dependent cannot attend, use the cancel button.':'This is an informational notice. Contact the guardian or care team about a cancellation.'} Please report school absences directly to the school as usual.`:actionUrl?context.learning?'Use the buttons to respond. No sign-in is needed to respond. Any cancellation policy still applies. For help, reply to this email to contact Support.':`${ask?'Confirm directly from this email. ':''}Cancellation and new-time requests open a review page. No sign-in is needed. Any cancellation policy will still apply.`:'Sign in to view your appointment or contact your team about a change.';
   return {context,subject,...(setting.isSchool?{templateType:SCHOOL_EMAIL_TEMPLATE,schoolSessionScopeKey:schoolOptOut?.scopeKey}:{}),text:`${intro}\n\n${displayedLinks.map(l=>`${l.label}:\n${l.url}`).join('\n\n')}${join?.detailsText?`\n\n${join.detailsText}`:''}\n\n${footer}${optOut.text}`,
-    html:`<h2 style="font-size:22px">${setting.isSchool?'School session notice':'Your upcoming appointment'}</h2><p>${e(intro)}</p>${appointmentActionsHtml(displayedLinks)}${join?.detailsHtml||''}<p>${e(footer)}</p>${optOut.html}`};
+    html:`<h2 style="font-size:22px">${setting.isSchool?'School session notice':'Your upcoming appointment'}</h2><p>${e(intro)}</p>${appointmentActionsHtml(displayedLinks,{tutoring:context.learning&&!setting.isSchool})}${join?.detailsHtml||''}<p>${e(footer)}</p>${optOut.html}`};
 }
 
 export async function sendAppointmentEmail(input) {

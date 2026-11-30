@@ -237,3 +237,24 @@ it('erases several of the learner’s strokes with one drag and leaves the tutor
   else delete document.elementsFromPoint;
  }
 });
+
+it('reads a new timer event immediately after an in-flight workspace refresh', async () => {
+ let finishFirstRead;
+ const workspaceRequest = vi.fn()
+  .mockImplementationOnce(() => new Promise(resolve => { finishFirstRead = resolve; }))
+  .mockResolvedValueOnce({actor:'student',artifacts:[{
+    id:2,type:'board_tool_action',payload:{targetId:1,action:'start',state:{startedAt:1000}}
+  }],nextCursor:2});
+ const router = createRouter({history:createMemoryHistory(),routes:[]});
+ const wrapper = mount(Studio, {
+  props:{host:false,request:vi.fn().mockResolvedValue({materials:[]}),workspaceRequest},
+  global:{plugins:[router]}
+ });
+ mounted.push(wrapper);
+ await wrapper.vm.refresh();
+ expect(workspaceRequest).toHaveBeenCalledTimes(1);
+ finishFirstRead({actor:'student',artifacts:[],nextCursor:1});
+ await flushPromises();
+ expect(workspaceRequest).toHaveBeenLastCalledWith('?afterId=1');
+ expect(wrapper.vm.events[0].payload.action).toBe('start');
+});

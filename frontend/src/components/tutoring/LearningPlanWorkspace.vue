@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import PlanTools from './tools/PlanTools.vue';
+import { keepDialogFocus } from '../../utils/keepDialogFocus.js';
 import { activitiesForGoal, evidenceForGoal, filterPlanGoals, formatPlanDate, goalEditorPayload, goalEditorValues, planMetrics, stateForGoal } from '../../config/learningPlanWorkspace.js';
 
 const props = defineProps({
@@ -28,6 +29,7 @@ const planDetailFields = [['strengths', 'strengths_json'], ['priorityNeeds', 'pr
 const planDetailText = field => (plan.value?.[field] || []).join('\n');
 const familyDraft = reactive({ question: '', verified: false });
 const initialDraft = ref('');
+let editorTrigger;
 const approved = computed(() => plan.value?.status === 'active' && !!plan.value?.approved_at);
 const familyUpdateText = computed(() => approved.value ? 'Saving updates this approved plan and its family view.' : 'Saving keeps this plan in its current review state. Use Approve & share when it is ready.');
 const activeDraft = computed(() => drawerKind.value === 'goal' ? goalDraft : drawerKind.value === 'plan' ? planDraft : drawerKind.value === 'family' ? familyDraft : null);
@@ -41,6 +43,10 @@ watch(goals, value => {
 }, { immediate: true });
 watch(() => plan.value?.id, () => { query.value = ''; filter.value = ''; section.value = 'teach'; notice.value = ''; error.value = ''; });
 const human = value => String(value || '').replaceAll('_', ' ');
+const planTitle = record => record?.approved_at ? record.title?.replace(/\s*\(AI draft\)/gi, '').trim() : record?.title;
+const planVersion = record => record.status === 'active'
+  ? record.approved_at ? `Approved ${formatPlanDate(record.approved_at)}` : 'Pending tutor review'
+  : record.approved_at ? `Earlier approved version · ${formatPlanDate(record.approved_at)}` : human(record.status || 'draft');
 const goalState = goal => stateForGoal(goal?.status);
 function selectGoal(id) { selectedId.value = id; notice.value = ''; }
 function guardLeave() {
@@ -50,7 +56,8 @@ function guardLeave() {
 function beforeUnload(event) { if (dirty.value || anySaving.value) { event.preventDefault(); event.returnValue = ''; } }
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', beforeUnload);
 onBeforeUnmount(() => { window.removeEventListener('beforeunload', beforeUnload); emit('dirty-change', false); });
-async function openEditor(kind, goal = selected.value) {
+async function openEditor(kind, goal, trigger) {
+  editorTrigger = trigger;
   formError.value = ''; drawerKind.value = kind; editGoalId.value = kind === 'goal' ? goal?.id ?? null : null;
   if (kind === 'goal') Object.assign(goalDraft, goalEditorValues(goal || {}), { objectives: (props.bundle?.objectives || []).filter(row => String(row.plan_goal_id) === String(goal?.id)).map(row => ({ id: row.id, title: row.title, description: row.description || '' })) });
   if (kind === 'plan') {
@@ -61,11 +68,22 @@ async function openEditor(kind, goal = selected.value) {
   initialDraft.value = JSON.stringify(activeDraft.value);
   await nextTick();
   drawer.value?.showModal();
+  const firstField = drawer.value?.querySelector('[autofocus]') || drawer.value?.querySelector('header button');
+  firstField?.focus();
 }
 function closeEditor(event) {
   if (saving.value) { event?.preventDefault(); return; }
   if (editorDirty.value && !window.confirm('Discard these unsaved edits?')) { event?.preventDefault(); return; }
-  drawer.value?.close(); drawerKind.value = ''; initialDraft.value = '';
+  drawer.value?.close();
+  onEditorClosed();
+}
+function onEditorClosed() {
+  if (drawer.value?.open) return;
+  drawerKind.value = '';
+  initialDraft.value = '';
+  const trigger = editorTrigger;
+  editorTrigger = null;
+  if (trigger) void nextTick(() => trigger.focus());
 }
 async function saveEditor() {
   saving.value = true; formError.value = ''; notice.value = '';
@@ -97,7 +115,8 @@ async function saveEditor() {
       const saved = await props.approvePlan(plan.value.id);
       notice.value = saved?.guardianSharing?.needsRetry ? saved.guardianSharing.message : 'Plan review saved. Family sharing has been requested.';
     }
-    initialDraft.value = ''; drawerKind.value = ''; drawer.value?.close();
+    drawer.value?.close();
+    onEditorClosed();
   } catch (failure) { formError.value = failure.response?.data?.error?.message || failure.message || 'Could not save. Your edits are still here.'; }
   finally { saving.value = false; }
 }
@@ -116,14 +135,14 @@ defineExpose({ dirty, guardLeave });
     <header class="lp-hero">
       <div class="lp-hero-copy">
         <div class="lp-eyebrow"><span class="lp-subject-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5c3-1 5-1 8 1 3-2 5-2 8-1v14c-3-1-5-1-8 1-3-2-5-2-8-1V5Z M12 6v14"/></svg></span>{{ subject.subject_label }} <span class="lp-small-dot">·</span> {{ subject.school_grade === 'K' || subject.school_grade === '0' ? 'Kindergarten' : subject.school_grade ? `Grade ${subject.school_grade}` : 'Instructional plan' }}</div>
-        <h2>{{ plan?.title || 'Build a path for learning' }}</h2>
+        <h2>{{ planTitle(plan) || 'Build a path for learning' }}</h2>
         <p>{{ plan?.parent_summary || 'Bring goals, teaching activities, and evidence together in one place.' }}</p>
-        <div v-if="plan" class="lp-plan-meta"><span class="lp-status" :class="approved ? 'tone-green' : 'tone-warm'"><i />{{ approved ? 'Approved plan' : human(plan.status || 'draft') }}</span><span v-if="plan.approved_at">Approved {{ formatPlanDate(plan.approved_at) }}</span><span v-else>Tutor review required</span></div>
+        <div v-if="plan" class="lp-plan-meta"><span class="lp-status" :class="approved ? 'tone-green' : 'tone-warm'"><i />{{ approved ? 'Approved plan' : plan.status === 'active' ? 'Pending tutor review' : human(plan.status || 'draft') }}</span><span v-if="plan.approved_at">{{ planVersion(plan) }}</span><span v-else>Tutor review required</span></div>
       </div>
       <div class="lp-hero-actions">
-        <label v-if="plans.length > 1" class="lp-switch-label">Plan version<select :value="plan?.id || ''" aria-label="Plan version" :disabled="busy || saving" @change="changePlan"><option v-for="item in plans" :value="item.id" :key="item.id">{{ item.title }} · {{ human(item.status) }}</option></select></label>
-        <button type="button" class="lp-button lp-primary" :disabled="busy || saving || !plan" @click="openEditor('goal', null)"><span aria-hidden="true">＋</span> Add goal</button>
-        <button type="button" class="lp-button" :disabled="busy || saving" @click="openEditor('plan')">{{ plan ? 'Edit plan details' : 'Create plan' }}</button>
+        <label v-if="plans.length > 1" class="lp-switch-label">Plan version<select :value="plan?.id || ''" aria-label="Plan version" :disabled="busy || saving" @change="changePlan"><option v-for="item in plans" :value="item.id" :key="item.id">{{ planTitle(item) }} · {{ planVersion(item) }}</option></select></label>
+        <button type="button" class="lp-button lp-primary" :disabled="busy || saving || !plan" @click="openEditor('goal', null, $event.currentTarget)"><span aria-hidden="true">＋</span> Add goal</button>
+        <button type="button" class="lp-button" :disabled="busy || saving" @click="openEditor('plan', selected, $event.currentTarget)">{{ plan ? 'Edit plan details' : 'Create plan' }}</button>
       </div>
     </header>
 
@@ -137,7 +156,7 @@ defineExpose({ dirty, guardLeave });
 
       <div class="lp-layout">
         <aside class="lp-goal-nav" aria-label="Learning goals">
-          <div class="lp-nav-title"><h3>Learning goals <span>{{ goals.length }}</span></h3><button type="button" class="lp-icon-button" aria-label="Refresh plan" :disabled="busy" @click="reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5 M4 17v-5h5 M6 8a7 7 0 0 1 12-2l2 6 M18 16a7 7 0 0 1-12 2l-2-6"/></svg></button></div>
+          <div class="lp-nav-title"><h3>Learning goals <span>{{ visibleGoals.length }}</span></h3><button type="button" class="lp-icon-button" aria-label="Refresh plan" :disabled="busy" @click="reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5 M4 17v-5h5 M6 8a7 7 0 0 1 12-2l2 6 M18 16a7 7 0 0 1-12 2l-2-6"/></svg></button></div>
           <label class="lp-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input v-model="query" type="search" aria-label="Search learning goals" placeholder="Find a goal or skill…" /></label>
           <div class="lp-goal-filters"><select v-model="filter" aria-label="Filter goals by status"><option value="">All statuses</option><option value="not_assessed">Not yet assessed</option><option value="needs_review">Needs review</option><option value="emerging">Emerging</option><option value="developing">Developing</option><option value="nearly_secure">Nearly secure</option><option value="secure">Secure or beyond</option></select><select v-model="sort" aria-label="Sort learning goals"><option value="plan">Plan order</option><option value="az">A–Z</option><option value="status">Status</option></select></div>
           <div class="lp-goal-list">
@@ -145,14 +164,14 @@ defineExpose({ dirty, guardLeave });
               <span class="lp-goal-item-top"><span class="lp-status" :class="`tone-${goalState(goal).tone}`"><i/>{{ goalState(goal).label }}</span><span v-if="dirtyTools[goal.id]" class="lp-unsaved-dot" title="Unsaved activity edits" aria-label="Unsaved activity edits" /></span>
               <strong>{{ goal.title }}</strong><span class="lp-goal-item-foot">{{ activitiesForGoal(goal).length }} activities <span>·</span> {{ evidenceForGoal(evidence, goal.id).length }} evidence records <b aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></b></span>
             </button>
-            <div v-if="!visibleGoals.length" class="lp-empty-mini"><p>{{ goals.length ? 'No goals match your filters.' : 'Start with one meaningful goal.' }}</p><button v-if="goals.length" type="button" class="lp-text-button" @click="query = ''; filter = ''">Clear filters</button><button v-else type="button" class="lp-text-button" @click="openEditor('goal', null)">Add the first goal</button></div>
+            <div v-if="!visibleGoals.length" class="lp-empty-mini"><p>{{ goals.length ? 'No goals match your filters.' : 'Start with one meaningful goal.' }}</p><button v-if="goals.length" type="button" class="lp-text-button" @click="query = ''; filter = ''">Clear filters</button><button v-else type="button" class="lp-text-button" @click="openEditor('goal', null, $event.currentTarget)">Add the first goal</button></div>
           </div>
-          <div class="lp-nav-footer"><span class="lp-eyebrow">Plan review</span><p>{{ approved ? 'Keep the family connected to the learning ahead.' : 'Review the goals and family summary before sharing.' }}</p><button type="button" class="lp-button" :disabled="!goals.length || busy || saving || dirty" @click="openEditor('approve')">{{ approved ? 'Review family sharing' : 'Review & share plan' }} <span aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></span></button><small v-if="dirty">Save activity edits before sharing.</small></div>
+          <div class="lp-nav-footer"><span class="lp-eyebrow">Plan review</span><p>{{ approved ? 'Keep the family connected to the learning ahead.' : 'Review the goals and family summary before sharing.' }}</p><button type="button" class="lp-button" :disabled="!goals.length || busy || saving || dirty" @click="openEditor('approve', selected, $event.currentTarget)">{{ approved ? 'Review family sharing' : 'Review & share plan' }} <span aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></span></button><small v-if="dirty">Save activity edits before sharing.</small></div>
         </aside>
 
         <main class="lp-goal-detail">
           <template v-if="selected">
-            <header class="lp-detail-header"><div><div class="lp-eyebrow">Goal {{ goals.findIndex(goal => goal.id === selected.id) + 1 }} of {{ goals.length }}</div><h3>{{ selected.title }}</h3><span class="lp-status" :class="`tone-${goalState(selected).tone}`"><i/>{{ goalState(selected).label }}</span></div><button type="button" class="lp-button lp-edit-button" @click="openEditor('goal')" :disabled="busy || saving"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 5 5-11 11H4v-5L15 4Z M12 7l5 5"/></svg>Edit goal</button></header>
+            <header class="lp-detail-header"><div><div class="lp-eyebrow">Goal {{ goals.findIndex(goal => goal.id === selected.id) + 1 }} of {{ goals.length }}</div><h3>{{ selected.title }}</h3><span class="lp-status" :class="`tone-${goalState(selected).tone}`"><i/>{{ goalState(selected).label }}</span></div><button type="button" class="lp-button lp-edit-button" @click="openEditor('goal', selected, $event.currentTarget)" :disabled="busy || saving"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 5 5-11 11H4v-5L15 4Z M12 7l5 5"/></svg>Edit goal</button></header>
             <nav class="lp-detail-tabs" aria-label="Goal workspace sections"><button type="button" :aria-pressed="section === 'teach'" @click="section = 'teach'">Goal & activities</button><button type="button" :aria-pressed="section === 'evidence'" @click="section = 'evidence'">Evidence <span>{{ selectedEvidence.length }}</span></button><button type="button" :aria-pressed="section === 'family'" @click="section = 'family'">Family connection</button></nav>
             <section v-show="section === 'teach'" class="lp-teach-panel" aria-label="Goal and teaching activities">
               <div class="lp-goal-summary"><article><span class="lp-section-kicker">Starting point</span><p>{{ selected.baseline_text || 'Add a baseline to describe what the learner can do today.' }}</p></article><article class="lp-success"><span class="lp-section-kicker"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>What success looks like</span><p>{{ selected.success_criteria || 'Define an observable success criterion for this goal.' }}</p></article></div>
@@ -174,8 +193,8 @@ defineExpose({ dirty, guardLeave });
 
             <section v-show="section === 'family'" class="lp-family-panel" aria-label="Family connection for selected goal">
               <div class="lp-section-heading"><div><h4>Keep the family part of the progress</h4><p>A clear summary and a question they can answer at home.</p></div></div>
-              <article class="lp-family-summary"><span class="lp-section-kicker">Plan summary for the family</span><p>{{ plan.parent_summary || 'Add a short family summary in Edit plan details.' }}</p><button type="button" class="lp-text-button" @click="openEditor('plan')">Edit summary</button></article>
-              <article class="lp-family-question"><div class="lp-section-heading"><h4>Confidence check-in</h4><button type="button" class="lp-button" @click="openEditor('family')">{{ selected.metadata_json?.guardianRatingQuestion ? 'Edit question' : 'Add question' }}</button></div><p>{{ selected.metadata_json?.guardianRatingQuestion || 'Create a tutor-reviewed 1–10 question about this goal for the family.' }}</p><div class="lp-rating-scale" aria-hidden="true"><span v-for="n in 10" :key="n">{{ n }}</span></div><small>Question preview · family responses appear below when submitted.</small><div v-if="ratings.length" class="lp-family-responses"><p v-for="rating in ratings" :key="rating.id"><strong>{{ rating.observer_name }}</strong><span>{{ rating.scale_value }}/10 · {{ formatPlanDate(rating.rated_at) }}</span></p></div></article>
+              <article class="lp-family-summary"><span class="lp-section-kicker">Plan summary for the family</span><p>{{ plan.parent_summary || 'Add a short family summary in Edit plan details.' }}</p><button type="button" class="lp-text-button" @click="openEditor('plan', selected, $event.currentTarget)">Edit summary</button></article>
+              <article class="lp-family-question"><div class="lp-section-heading"><h4>Confidence check-in</h4><button type="button" class="lp-button" @click="openEditor('family', selected, $event.currentTarget)">{{ selected.metadata_json?.guardianRatingQuestion ? 'Edit question' : 'Add question' }}</button></div><p>{{ selected.metadata_json?.guardianRatingQuestion || 'Create a tutor-reviewed 1–10 question about this goal for the family.' }}</p><div class="lp-rating-scale" aria-hidden="true"><span v-for="n in 10" :key="n">{{ n }}</span></div><small>Question preview · family responses appear below when submitted.</small><div v-if="ratings.length" class="lp-family-responses"><p v-for="rating in ratings" :key="rating.id"><strong>{{ rating.observer_name }}</strong><span>{{ rating.scale_value }}/10 · {{ formatPlanDate(rating.rated_at) }}</span></p></div></article>
               <article v-if="bundle.guardianFeedback?.acknowledgments?.length" class="lp-acknowledgments"><h4>Plan acknowledgments</h4><p v-for="review in bundle.guardianFeedback.acknowledgments" :key="review.id"><strong>{{ review.observer_name }}</strong><span>{{ review.retired_at ? 'Earlier version' : review.signed_at ? 'Acknowledged' : 'Awaiting acknowledgment' }}</span></p></article>
               <button type="button" class="lp-text-button" @click="emit('reports')">Open family progress reports <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></button>
             </section>
@@ -184,9 +203,9 @@ defineExpose({ dirty, guardLeave });
         </main>
       </div>
     </template>
-    <div v-else class="lp-empty-state"><h3>A thoughtful plan starts here</h3><p>Create a plan to add goals, or use an evaluation to prepare a draft for review.</p><div><button type="button" class="lp-button lp-primary" @click="openEditor('plan')">Create learning plan</button><button type="button" class="lp-button" @click="emit('evaluate')">Open evaluations</button></div></div>
+    <div v-else class="lp-empty-state"><h3>A thoughtful plan starts here</h3><p>Create a plan to add goals, or use an evaluation to prepare a draft for review.</p><div><button type="button" class="lp-button lp-primary" @click="openEditor('plan', selected, $event.currentTarget)">Create learning plan</button><button type="button" class="lp-button" @click="emit('evaluate')">Open evaluations</button></div></div>
 
-    <dialog ref="drawer" class="lp-editor" aria-labelledby="lp-editor-title" @cancel="closeEditor" @close="drawerKind = ''">
+    <dialog ref="drawer" class="lp-editor" aria-labelledby="lp-editor-title" @cancel.prevent="closeEditor" @close="onEditorClosed" @keydown.tab="keepDialogFocus">
       <form @submit.prevent="saveEditor">
         <header><div><span class="lp-eyebrow">{{ subject.subject_label }} · Learning plan</span><h2 id="lp-editor-title">{{ drawerKind === 'goal' ? editGoalId ? 'Edit learning goal' : 'Add learning goal' : drawerKind === 'family' ? 'Family confidence question' : drawerKind === 'approve' ? 'Review before sharing' : plan ? 'Edit plan details' : 'Create learning plan' }}</h2></div><button type="button" class="lp-icon-button" aria-label="Close editor" :disabled="saving" @click="closeEditor">×</button></header>
         <div class="lp-editor-body">

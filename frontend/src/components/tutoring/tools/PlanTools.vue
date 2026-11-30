@@ -45,9 +45,9 @@
     </footer>
     <p class="pa-note">Saved activities appear in the session’s learning-plan tools. The tutor chooses when to add each one to the whiteboard.</p>
     <Teleport to="body">
-      <dialog ref="pickerDialog" class="pa-picker-dialog" aria-label="Plan a teaching activity" @close="onPickerClosed" @cancel="onPickerClosed">
+      <dialog ref="pickerDialog" class="pa-picker-dialog" aria-label="Plan a teaching activity" @close="onPickerClosed" @cancel.prevent="closePicker" @keydown.tab="keepDialogFocus">
         <template v-if="pickerOpen">
-          <header class="pa-drawer-header"><div><p class="pa-eyebrow">TEACHING TOOL LIBRARY</p><h3>Plan an activity</h3><p>{{ goal.title }}</p></div><button class="pa-icon-button" type="button" aria-label="Close activity library" @click="closePicker"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg></button></header>
+          <header class="pa-drawer-header"><div><p class="pa-eyebrow">TEACHING TOOL LIBRARY</p><h3 ref="pickerHeading" tabindex="-1">Plan an activity</h3><p>{{ goal.title }}</p></div><button class="pa-icon-button" type="button" aria-label="Close activity library" @click="closePicker"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg></button></header>
           <div class="pa-drawer-body">
             <div class="pa-activity-setup"><label>Lesson date<input v-model="day" type="date" :disabled="busy" required /></label><label>Teaching approach<select v-model="mode" :disabled="busy" @change="modeTouched = true"><option v-for="(label, key) in modes" :key="key" :value="key">{{ label }}</option></select></label></div>
             <p v-if="lastRating" class="pa-mode-hint">Suggested from the latest tutor rating: <strong>{{ lastRating.replaceAll('_', ' ') }}</strong>. Choose the approach that fits this lesson.</p>
@@ -63,6 +63,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import ToolPicker from './ToolPicker.vue';
+import { keepDialogFocus } from '../../../utils/keepDialogFocus.js';
 import ToolIllustration from './ToolIllustration.vue';
 import { tools, modes } from '../../../config/teachingTools/catalog.js';
 import { plannedActivities, suggestedMode } from '../../../config/teachingTools/planning.js';
@@ -73,7 +74,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const serialize = value => JSON.stringify(value);
 const draft = ref([]), savedBase = ref([]), baseRevision = ref(0), currentGoalId = ref(null);
 const error = ref(''), busy = ref(false), conflict = ref(false), needsReload = ref(false), savedMessage = ref('');
-const pickerDialog = ref(null), pickerOpen = ref(false), addButton = ref(null), addedMessage = ref('');
+const pickerDialog = ref(null), pickerHeading = ref(null), pickerOpen = ref(false), addButton = ref(null), addedMessage = ref('');
 const editingIndex = ref(null), editing = ref({});
 const instructionalGrade = ref(''), mode = ref('demonstrate'), modeTouched = ref(false);
 const now = new Date();
@@ -113,8 +114,13 @@ watch(dirty, value => emit('dirty-change', value), { immediate: true });
 async function openPicker() {
   addedMessage.value = ''; error.value = ''; pickerOpen.value = true; await nextTick();
   if (pickerDialog.value?.showModal) pickerDialog.value.showModal(); else pickerDialog.value?.setAttribute('open', '');
+  pickerHeading.value?.focus();
 }
-function onPickerClosed() { pickerOpen.value = false; addButton.value?.focus(); }
+function onPickerClosed() {
+  if (pickerDialog.value?.open || !pickerOpen.value) return;
+  pickerOpen.value = false;
+  void nextTick(() => addButton.value?.focus());
+}
 function closePicker() {
   if (pickerDialog.value?.close) pickerDialog.value.close(); else pickerDialog.value?.removeAttribute('open');
   onPickerClosed();

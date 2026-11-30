@@ -87,13 +87,13 @@
           type="button"
           class="preview-action" :aria-expanded="preview?.toolId === tool.id"
           :aria-label="'Preview ' + tool.title"
-          @click="togglePreview(tool.id)"
+          @click="togglePreview(tool.id, $event.currentTarget)"
         >
           Preview
         </button>
       </article>
     </div>
-    <dialog ref="dialog" class="preview-dialog" aria-labelledby="tool-preview-title" @close="preview = null">
+    <dialog ref="dialog" class="preview-dialog" aria-labelledby="tool-preview-title" @close="closePreview" @keydown.tab="keepDialogFocus">
       <template v-if="preview">
         <header>
           <div>
@@ -126,6 +126,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import ToolIllustration from './ToolIllustration.vue';
+import { keepDialogFocus } from '../../../utils/keepDialogFocus.js';
 import TeachingToolActivity from './TeachingToolActivity.vue';
 import { createInstance, applyToolAction } from '../../../config/teachingTools/instances.js';
 import { gradeNumber, ids, searchTools, tools } from '../../../config/teachingTools/catalog.js';
@@ -167,9 +168,11 @@ const skillOptions=computed(()=>[...new Set(tools.flatMap(t=>t.aliases.split(','
 const preview = ref(null),
   previewError = ref('');
 const dialog = ref(null);
+let previewTrigger;
 const reviewedSoundWord = ref(null);
 const selectedTool = computed(() => tools.find((t) => t.id === preview.value?.toolId));
-async function togglePreview(id) {
+async function togglePreview(id, trigger) {
+  previewTrigger = trigger;
   previewError.value = '';
   preview.value = createInstance(id, 'demonstrate', id==='universal.activity.labels'?'universal-diagram':undefined);
   if (id === ids.sounds && reviewedSoundWord.value) {
@@ -177,6 +180,13 @@ async function togglePreview(id) {
   }
   await nextTick();
   dialog.value?.showModal?.();
+}
+function closePreview() {
+  if (dialog.value?.open) return;
+  preview.value = null;
+  const trigger = previewTrigger;
+  previewTrigger = null;
+  void nextTick(() => trigger?.focus());
 }
 function previewAction(cmd) {
   try {

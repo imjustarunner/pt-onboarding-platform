@@ -11,7 +11,7 @@ function setup(previous=null,permissions={}){
 }
 it('sends only a secure summary link using the exact publication and booked QA agency',async()=>{
  const {deps,db}=setup();expect(await notifyTutoringSummary(ctx,{id:44},deps)).toEqual([{id:55,status:'sent'}]);
- expect(deps.send).toHaveBeenCalledWith(expect.objectContaining({existingCommunicationId:55,templateType:'tutoring_summary_shared',to:'qa.nlu.parent@example.com',ctaUrl:expect.stringContaining('/nlu-qa-demo/tutoring/appointment/479?clientId=2545')}));
+ expect(deps.send).toHaveBeenCalledWith(expect.objectContaining({existingCommunicationId:55,templateType:'tutoring_summary_shared',to:'qa.nlu.parent@example.com',html:expect.stringMatching(/data-appointment-action="primary" href="[^"]+\/nlu-qa-demo\/tutoring\/appointment\/479\?clientId=2545[^"]*"[^>]*>Read session summary<\/a>/)}));
  expect(deps.send.mock.calls[0][0].text).not.toContain('Equivalent fractions');
  expect(db.release).toHaveBeenCalled();
 });
