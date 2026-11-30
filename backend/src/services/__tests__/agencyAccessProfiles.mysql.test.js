@@ -50,6 +50,14 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
       assert.equal(await service.readAgencyAccess(2,6,pool),null);
       assert.equal(await service.accessProfileSchemaReady(pool),true);
     });
+    await t.test('fax review uses stored superadmin/scoped staff roles without requiring employment elsewhere',async()=>{
+      const {assertInboundFaxIntakeAccess}=await import('../faxIntakeAccess.service.js');
+      await assert.doesNotReject(assertInboundFaxIntakeAccess(1,2,pool));
+      await assert.doesNotReject(assertInboundFaxIntakeAccess(3,2,pool));
+      await assert.doesNotReject(assertInboundFaxIntakeAccess(4,2,pool));
+      await assert.rejects(assertInboundFaxIntakeAccess(3,6,pool),{status:403});
+      await assert.rejects(assertInboundFaxIntakeAccess(2,2,pool),{status:403});
+    });
     await t.test('a support employee cannot grant finance or hiring permissions',async()=>{
       await assert.rejects(service.saveAgencyAccess({actorUserId:3,userId:2,agencyId:2,input:{revision:1,permissions:{has_billing_access:true}}},pool),{status:403});
     });

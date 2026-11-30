@@ -54,6 +54,9 @@ on:
         required: false
         default: false
 jobs:
+  fax-appointment:
+    if: ${{ !inputs.archive_only }}
+    uses: ./.github/workflows/fax-appointment-workspace-release.yml
   rooms-night-learning:
     if: ${{ !inputs.archive_only }}
     uses: ./.github/workflows/rooms-night-learning-release.yml

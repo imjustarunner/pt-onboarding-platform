@@ -1,0 +1,79 @@
+name: Fax and appointment workspace release
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  features-mysql8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: family_billing_test
+          MYSQL_USER: family_billing_test
+          MYSQL_PASSWORD: synthetic-only
+        ports: ['33316:3306','33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=20
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '33316'
+      DB_NAME: family_billing_test
+      DB_USER: family_billing_test
+      DB_PASSWORD: synthetic-only
+      CLINICAL_REVIEW_MYSQL_TEST: '1'
+      FAX_APPOINTMENT_RELEASE_MYSQL_TEST: '1'
+      AGENCY_ACCESS_TEST_MYSQL_PORT: '33326'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Fax access and platform grants on actual MySQL8
+        run: node --test backend/src/services/__tests__/agencyAccessProfiles.mysql.test.js
+      - name: Stored queue ordering, tenant-safe signatures and immutable booking history on MySQL8
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.fax-appointment-release.config.js --reporter=default --reporter=json --outputFile=/tmp/fax-appointment-mysql.json
+      - name: Fax intake and ticket routing security regressions
+        working-directory: backend
+        run: |
+          node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.fax-intake.config.js --reporter=default --reporter=json --outputFile=/tmp/fax-backend.json
+          node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.ticket-routing.config.js --reporter=default --reporter=json --outputFile=/tmp/ticket-backend.json
+      - name: Appointment workspace and migrated claim correction backend
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.appointment-workspace.config.js --reporter=default --reporter=json --outputFile=/tmp/appointment-backend.json
+      - name: Fax queue and appointment workspace interfaces
+        working-directory: frontend
+        run: |
+          node node_modules/vitest/vitest.mjs run --config vitest.fax-access-ticket-sort.config.js --reporter=default --reporter=json --outputFile=/tmp/fax-ui.json
+          node node_modules/vitest/vitest.mjs run --config vitest.appointment-workspace.config.js --reporter=default --reporter=json --outputFile=/tmp/appointment-ui.json
+      - name: Require focused fax and appointment validations without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          for(const [name,minimum] of [['fax-appointment-mysql',7],['fax-backend',74],['ticket-backend',25],['appointment-backend',411],['fax-ui',39],['appointment-ui',350]]) {
+            const r=JSON.parse(fs.readFileSync(`/tmp/${name}.json`));assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:r.numPendingTests}));
+          }
+          const report=JSON.parse(fs.readFileSync('/tmp/appointment-backend.json'));const sql=report.testResults.find(s=>s.name.endsWith('/claimMdReviewSnapshot.test.js'));
+          assert.ok(sql.assertionResults.some(t=>t.title.includes('migrated MySQL encounter schema')&&t.status==='passed'));
+          console.log(JSON.stringify({previouslySkippedClaimCorrectionMysql8Passed:true,realMicrophoneTranscriptionFaxMessagesOrPaymentsUsed:false}));
+          NODE
