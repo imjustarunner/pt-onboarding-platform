@@ -44,6 +44,9 @@ on:
         required: false
         default: false
 jobs:
+  pm-learning-kimi-support:
+    if: ${{ !inputs.kimi_only }}
+    uses: ./.github/workflows/pm-learning-kimi-support-release.yml
   kimi-launch-readiness:
     runs-on: ubuntu-latest
     timeout-minutes: 20

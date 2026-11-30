@@ -1,6 +1,7 @@
 name: PM learning and Kimi support release
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
