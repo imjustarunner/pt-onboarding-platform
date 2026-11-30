@@ -35,7 +35,11 @@ export async function waitScopedWorkerGate({read,candidate,now=Date.now,sleep=ms
  }while(now()<=deadline);
  throw Error('Scope-aware backend/drained-worker barrier not satisfied. Frontend traffic must not be promoted.');
 }
-function cloud(args,fields){return JSON.parse(execFileSync('gcloud',[...args,'--project=ptonboard-dev','--region=us-west3','--format=json('+fields+')'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}));}
+export function cloud(args,fields,{command='gcloud'}={}){
+ // A mature service retains more than1000 revisions. Selected condition metadata
+ // already exceeds Node's default1MiB child-process buffer; retain the full list.
+ return JSON.parse(execFileSync(command,[...args,'--project=ptonboard-dev','--region=us-west3','--format=json('+fields+')'],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16*1024*1024}));
+}
 async function readVersion(){const response=await fetch('https://app.itsco.health/api/app-version',{signal:AbortSignal.timeout(10000),headers:{'Cache-Control':'no-cache'}});if(!response.ok)throw Error('Backend readiness unavailable');return response.json();}
 async function readBackendRun(candidate){
  const token=process.env.SCOPED_RELEASE_ACTIONS_TOKEN;if(!token)throw Error('Actions read token required.');

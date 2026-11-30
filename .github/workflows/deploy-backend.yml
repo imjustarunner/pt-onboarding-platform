@@ -16,6 +16,7 @@ on:
       - 'scripts/build-backend-image*'
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
+      - 'scripts/check-scoped-termination-release*.mjs'
       - 'scripts/check-plotline-support-release*.mjs'
       - '.github/workflows/deploy-backend.yml'
       - '.github/workflows/deploy-frontend.yml'
@@ -693,4 +694,6 @@ jobs:
           project_id: '${{ secrets.GCP_PROJECT_ID }}'
       - uses: google-github-actions/setup-gcloud@v2
       - name: Verify backend100percent and old termination workers retired
-        run: node scripts/check-scoped-termination-release.mjs backend "$GITHUB_SHA"
+        run: |
+          node --test scripts/check-scoped-termination-release.test.mjs backend/src/services/__tests__/clientTerminationWorkerTick.test.js
+          node scripts/check-scoped-termination-release.mjs backend "$GITHUB_SHA"

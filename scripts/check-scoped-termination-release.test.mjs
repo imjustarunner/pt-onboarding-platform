@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scopedWorkerProblems,waitScopedWorkerGate} from './check-scoped-termination-release.mjs';
+import {cloud,scopedWorkerProblems,waitScopedWorkerGate} from './check-scoped-termination-release.mjs';
 const candidate='a'.repeat(40), now=Date.parse('2026-11-30T12:00:00Z');
 const current='onboarding-backend-g42a1';
+test('reads every historical revision when selected metadata exceeds1MiB',()=>{
+ const rows=cloud(['-e',"process.stdout.write(JSON.stringify(Array.from({length:1075},(_,i)=>({name:'revision-'+i,conditions:'x'.repeat(2200)}))))",'--'],'metadata.name,status.conditions',{command:process.execPath});
+ assert.equal(rows.length,1075);assert.equal(rows[1074].name,'revision-1074');assert.equal(rows[1074].conditions.length,2200);
+});
 function state(){return {candidate,now,service:{status:{traffic:[{revisionName:current,percent:100}],latestReadyRevisionName:current}},version:{ready:true,buildId:candidate,revision:current},revisions:[{metadata:{name:current},status:{conditions:[{type:'Ready',status:'True'},{type:'Active',status:'True'}]}},{metadata:{name:'old'},status:{conditions:[{type:'Ready',status:'True'},{type:'Active',status:'False',reason:'Retired',lastTransitionTime:new Date(now-61000).toISOString()}]}}],backendRun:{id:42,head_sha:candidate,status:'completed',conclusion:'success'}};}
 test('passes only after current backend owns all traffic and prior workers retired',()=>assert.deepEqual(scopedWorkerProblems(state()),[]));
 test('missing or unready current revision inventory cannot authorize promotion',()=>{const s=state();s.revisions.shift();assert.ok(scopedWorkerProblems(s).length);});
