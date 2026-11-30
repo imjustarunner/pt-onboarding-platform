@@ -230,6 +230,7 @@ jobs:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
       RECOVERY_TEST_MYSQL_PORT: '33326'
+      SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.archive-ci.sock
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -239,6 +240,18 @@ jobs:
           cache-dependency-path: |
             backend/package-lock.json
             frontend/package-lock.json
+      - name: Prepare isolated series-date fixture socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          socat UNIX-LISTEN:$SERIES_DATES_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33326 &
+          for attempt in {1..20}; do
+            if [ -S "$SERIES_DATES_MYSQL_SOCKET" ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
       - name: Install test dependencies once
         run: |
           npm ci --prefix backend --no-audit --no-fund
