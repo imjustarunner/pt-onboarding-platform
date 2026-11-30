@@ -1,0 +1,106 @@
+Appointment workspace / recording / letters — release handoff
+Prepared 2026-11-30, 02:34 America/Denver
+
+Implementation branch: codex/appointment-workspace-recording-20261130
+Implementation commit: 0c038f5d59274f7840da911dbe46de59a71ba2c9
+Base: ca3de5cdbab61370459e0da7010d122e8b2e07ac (origin/main at task start)
+The subsequent handoff commit adds this receipt only. The final branch-head SHA
+is included in the chat handoff and can be verified with git ls-remote.
+
+Awaiting the separate release chat. Not deployed.
+
+Scope completed
+- Info cards use the available width, matching heights within each row and a
+  self-hosted Montserrat font. Session-room details and recurrence details expand
+  on request. Recurrence has its own icon. End-date editing and Doxy replacement
+  are in Edit, not Info. Duplicate end-date/last-booked text is condensed.
+- One-time bookings explicitly say they do not recur. Booking frequency opens
+  recorded creation/update actors, timestamps, source, authorized audit changes
+  and communications. Missing historical metadata is labeled as not recorded;
+  original audit events are neither fabricated nor rewritten.
+- Past unsigned clinical visits can be moved/corrected without creating another
+  appointment. Signed clinical notes disable calendar dragging and remain blocked
+  by backend move guards, including when a cached clinical-session ID is missing.
+  Completed learning attendance and canceled/voided sessions remain protected.
+  Moving an entire future series into the past is rejected.
+- Notes and the branded AuricWell Session Recorder can open before the booked
+  start, including for early arrivals. Recording can continue beyond the booked
+  end until explicitly stopped. Existing provider/client/agency authorization,
+  feature enablement, participant confirmation and recording consent are retained.
+  Signed-note recording locks cover both clinical-session and office-only paths.
+  Merely opening documentation does not confirm attendance or collect a copay.
+- Talk My Note appends transcribed segments to Session Narrative approximately
+  every six seconds plus transcription latency. Concurrent typed edits survive;
+  overflow is retained for review. The separate transcript/Add to note interface
+  is omitted for normal streaming. Full-session recording is hidden during active
+  dictation; ending dictation preserves inserted narrative. During full-session
+  recording the separate typing/dictation editor is hidden. A reviewed recording
+  narrative can be appended/replaced explicitly without losing authored content.
+- Attendance letters use the canonical appointment when a display-only calendar
+  event ID is absent. Issuing name and agency phone are prefilled from saved
+  records, with role/title and professional credentials as separate fields.
+  Attendance verification is the default and requires staff confirmation before
+  signature. Signer preparation submits the visible issuing name rather than
+  relying on a token to contain profile names. Save errors scroll into view.
+- Request future absences offers this client's future booked visits with the
+  selected provider, dates and times. The letter shows durations. Additional dates
+  are explicitly Proposed, not booked; this document never schedules visits.
+  Booked dates are read-only in the form and rechecked when saved. Existing signed
+  letter versions are preserved; revisions use attendance template 2026-11-30.1.
+- Selecting a cancellation/no-show/void event immediately opens its details.
+  The required void reason is explicit. Completed steps show completion, and a
+  successful void closes the appointment editor and refreshes the schedule.
+- Open for booking is restored to the chooser even when service offerings have
+  not loaded. Opening it refreshes access. Missing offerings show an explanation
+  and refresh control; publication still enforces provider service eligibility
+  and office reservation checks rather than silently enabling services.
+
+Validation
+- Frontend: 350 passed across 25 files; zero failed or skipped.
+  cd frontend
+  NODE_ENV=test node node_modules/vitest/vitest.mjs run --config vitest.appointment-workspace.config.js
+- Backend: 410 passed, one skipped across 33 files; zero failures.
+  cd backend
+  SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.appointment-workspace.config.js
+- Skipped: existing claimMdReviewSnapshot test, "reads and approves corrections
+  against the migrated MySQL encounter schema". It requires
+  CLINICAL_REVIEW_MYSQL_TEST=1 and an isolated migrated MySQL fixture, unavailable
+  here. Database contract tests use mocks; live MySQL integration was not run.
+- Production frontend build passed with NODE_OPTIONS=--max-old-space-size=8192
+  npm run build. Existing dynamic/static import and >500 kB chunk warnings remain.
+  No build failure remains. Generated program-guide PDF was restored; build
+  outputs were removed after validation.
+- Local headless Chrome with a separate temporary profile and synthetic data:
+  1440 px desktop, 1024 px tablet and true 390 px phone viewport all had no
+  horizontal page overflow. Tablet/desktop paired cards had matching heights.
+  Info had no Doxy replacement control or date input. Synthetic screenshots and
+  measured results: docs/qa/2026-11-30-appointment-workspace/.
+- Changed backend JavaScript syntax and git diff --check passed.
+- Earlier targeted tests failed on old future-time restrictions, controls moved
+  into Edit, and incomplete mocks. Those were corrected and final suites passed.
+
+Not run / release verification still required
+- Physical iPad/Safari, real microphone permissions and real transcription-provider
+  calls; full authenticated browser journeys with the deployed paired services.
+- Live MySQL integration for the new history/lock reads; production application
+  access, real notices, live recordings or Stripe operations were not used.
+- Verify in the release sandbox with authorized test identities: early recording
+  with consent; streaming dictation with typed edits; signed/unsigned drag cases;
+  one-time and recurring Info/Edit; future-absence letter PDF/signature; void
+  return-to-schedule; and Open for booking on an eligible reserved office hour.
+- This branch does not inspect or repair existing production client appointments,
+  voided series, bookings, billing records or missing historical audit metadata.
+  It does not certify every older retest item or change training/billing rules.
+
+Migration/configuration/deployment requirements
+- No new migration, environment variable, IAM identity or feature flag.
+- Existing recording enablement, valid consent templates, provider service
+  offerings and reservation/publication permissions still apply. A missing
+  service configuration is explained in the editor, not bypassed.
+- Release the paired backend/frontend through the separate release chat's normal
+  process. That chat integrates branches, checks the combined release, deploys
+  and verifies live readiness. No deployment workflow was dispatched here.
+- Unrelated main work was preserved in place. Work used an isolated sparse
+  checkout with shared dependencies, without dependency copies. Temporary
+  preview/build/browser artifacts and the clean checkout are removed after
+  remote branch verification; synthetic evidence is retained in the branch.
