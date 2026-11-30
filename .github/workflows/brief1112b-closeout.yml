@@ -60,8 +60,7 @@ jobs:
         run: node --test backend/src/services/__tests__/companyEventDeliveryHistory.mysql.test.js
       - name: Company event behavior and existing communication authorization
         run: |
-          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.events.config.js --maxWorkers=2
-          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.messaging.config.js messaging.conversaTeamAccess --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config .github/ci/vitest-company-events-release.config.mjs --maxWorkers=2
       - name: Clinical scanner, host recovery and actual SQL leases
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.brief1112b-clinical.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/brief1112b-clinical.json"
       - name: Invitation origin, selected recipients and actual SQL retries
