@@ -85,10 +85,10 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';import assert from 'node:assert/strict';
-          for(const [name,minimum] of [['early-backend',194],['early-observation-mysql',2],['school-backend',86],['early-ui',374],['chart-school-ui',238],['transition-ui',115]]){
+          for(const [name,minimum] of [['early-backend',194],['early-observation-mysql',2],['school-backend',89],['early-ui',374],['chart-school-ui',238],['transition-ui',116]]){
             const r=JSON.parse(fs.readFileSync(`/tmp/${name}.json`));assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:0}));
           }
-          const school=JSON.parse(fs.readFileSync('/tmp/school-backend.json'));const sql=school.testResults.find(s=>s.name.endsWith('/schoolAppointmentTransition.mysql.test.js'));assert.ok(sql.assertionResults.length>=14);assert.ok(sql.assertionResults.every(t=>t.status==='passed'));
+          const school=JSON.parse(fs.readFileSync('/tmp/school-backend.json'));const sql=school.testResults.find(s=>s.name.endsWith('/schoolAppointmentTransition.mysql.test.js'));assert.ok(sql.assertionResults.length>=17);assert.ok(sql.assertionResults.every(t=>t.status==='passed'));
           const early=JSON.parse(fs.readFileSync('/tmp/early-backend.json'));const claim=early.testResults.find(s=>s.name.endsWith('/claimMdReviewSnapshot.test.js'));assert.ok(claim.assertionResults.some(t=>t.title.includes('migrated MySQL encounter schema')&&t.status==='passed'));
           console.log(JSON.stringify({standingSchoolMysql8Cases:sql.assertionResults.length,clinicalObservationMysql8Cases:2,liveDateWrites:0,realSignaturesMessagesOrPayments:0}));
           NODE
