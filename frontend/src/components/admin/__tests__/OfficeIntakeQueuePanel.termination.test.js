@@ -3,7 +3,7 @@ import {mount,flushPromises} from '@vue/test-utils';
 const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}));
 vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:8,role:'support'}})}));
 vi.mock('../../../services/api',()=>({default:api}));
-vi.mock('vue-router',()=>({useRoute:()=>({params:{organizationSlug:'demo'}})}));
+vi.mock('vue-router',()=>({useRoute:()=>({params:{organizationSlug:'demo'}}),useRouter:()=>({push:vi.fn()})}));
 vi.mock('../../../store/agency',()=>({useAgencyStore:()=>({currentAgency:{id:2}})}));
 vi.mock('../../../composables/useClientDisplayMode',()=>({useClientDisplayMode:()=>({getClientLabel:c=>c.fullName,getAvatarLetters:()=> 'QA'})}));
 import Panel from '../OfficeIntakeQueuePanel.vue';
@@ -33,7 +33,7 @@ it('prevents duplicate submissions while the confirmed request is pending',async
 });
 
 it('allows provider termination while keeping direct inactive changes restricted',async()=>{
- const get=api.get.getMockImplementation();api.get.mockImplementation(async url=>url.endsWith('closure-review')?{data:{reviewToken:'review',canMarkInactive:false,terminationNote:{id:91}}}:get(url));
- wrapper=mount(Dialog,{props:{clientId:51,clientName:'Example Client',agencyId:2,mode:'terminate'},global:{stubs:{Teleport:true}}});await flushPromises();await wrapper.get('#termination-reason').setValue('Services completed');await review();await review();expect(api.post).toHaveBeenCalledWith('/clients/51/terminate',expect.objectContaining({confirmClientClosure:true}),{headers:{'X-Agency-Id':'2'}});
+ const get=api.get.getMockImplementation();api.get.mockImplementation(async url=>url.endsWith('termination-workflow')?{data:{canManageOthers:false,providers:[{id:8,first_name:'Assigned',last_name:'Provider',assigned:true,is_active:1}],workflows:[]}}:url.endsWith('closure-review')?{data:{reviewToken:'review',canMarkInactive:false,terminationNote:{id:91}}}:get(url));
+ wrapper=mount(Dialog,{props:{clientId:51,clientName:'Example Client',agencyId:2,mode:'terminate'},global:{stubs:{Teleport:true}}});await flushPromises();await wrapper.get('textarea').setValue('Services completed');await wrapper.get('input[value=end_care]').setValue();await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);await wrapper.get('form').trigger('submit');await flushPromises();expect(api.post).toHaveBeenCalledWith('/clients/51/termination-workflow',expect.objectContaining({providerId:8,reason:'Services completed',destination:'end_care',confirmed:true}),{headers:{'X-Agency-Id':'2'}});
  wrapper.unmount();wrapper=mount(Dialog,{props:{clientId:51,clientName:'Example Client',agencyId:2},global:{stubs:{Teleport:true}}});await flushPromises();expect(wrapper.get('.termination-submit').element.disabled).toBe(true);expect(wrapper.text()).toContain('Providers must use Terminate client');
 });
