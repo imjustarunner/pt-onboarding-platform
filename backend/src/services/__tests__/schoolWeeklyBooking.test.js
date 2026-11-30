@@ -71,7 +71,7 @@ describe('school weekly booking',()=>{
   const result=await schoolWeeklyContext({...request,actor});
   expect(result).toMatchObject({enabled:true,actorUserId:actor.id});
   const schemaTrigger={EVENT_MANIPULATION:'UPDATE',ACTION_TIMING:'BEFORE',EVENT_OBJECT_TABLE:'soft_schedule_slots',ACTION_STATEMENT:'UPDATE school_schedule_appointment_links SET slot_id=NULL WHERE slot_id=OLD.id AND (NOT (OLD.client_id <=> NEW.client_id) OR OLD.school_organization_id<>NEW.school_organization_id OR OLD.provider_user_id<>NEW.provider_user_id OR OLD.weekday<>NEW.weekday)'};
-  pool.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[schemaTrigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[slot]]);
+  pool.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[schemaTrigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:sql.includes('SELECT c.id,c.service_day')?[[{id:slot.client_id}]]:sql.includes('SELECT day_of_week,slots_total')?[[{day_of_week:context.weekday,slots_total:6}]]:sql.includes('SELECT service_day')?[[]]:[[{...slot,weekday:context.weekday}]]);
   const body=schoolWeeklyPayload({context:result,input,today:'2026-10-30'});
   await expect(reviewSchoolWeeklyLink({...result,transition:{effectiveDate:'2026-11-01'}},body,slot.id)).resolves.toMatchObject({slotId:slot.id});
   expect(clientSessionBookingAccess).toHaveBeenLastCalledWith(450,1433,pool,{actorUserId:actor.id});

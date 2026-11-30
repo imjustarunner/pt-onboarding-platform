@@ -102,6 +102,22 @@ async function choose(wrapper, label, query) {
   await input.trigger('keydown', { key: 'ArrowDown' }); await input.trigger('keydown', { key: 'Enter' });
   await flushPromises();
 }
+
+it('keeps school overrides editable without asking for a legacy timed slot, and carries four-week recurrence into booking',async()=>{
+  api.get.mockResolvedValue({data:{...options,locations:[{id:7,name:'Synthetic North School',placeOfService:'03',schoolId:70}]}});
+  api.post.mockResolvedValueOnce({data:{...preview,rows:[{...preview.rows[0],serviceLocationId:7,schoolSlotId:999,recurrence:'EVERY_4_WEEKS',recurrenceSource:'inferred',schoolSlotWillBeAssigned:true,pastedDates:['2026-12-04','2027-01-01']}]}});
+  const wrapper=await setup();
+  await wrapper.get('select').setValue('recurring');await wrapper.findAll('input[type=date]')[1].setValue('2027-02-01');
+  await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+  expect(wrapper.get('select[aria-label="Repeat for row 1"]').element.value).toBe('EVERY_4_WEEKS');
+  expect(wrapper.find('[aria-label="School slot for row 1"]').exists()).toBe(false);
+  expect(wrapper.text()).toContain('School place is assigned automatically');
+  expect(wrapper.text()).not.toContain('23:59');
+  await choose(wrapper,'Location for row 1','North');
+  await button(wrapper,'Check reviewed appointments').trigger('click');await flushPromises();
+  expect(api.post.mock.calls.at(-1)[1].rows[0]).toMatchObject({serviceLocationId:7,schoolSlotId:null,modality:'IN_PERSON',locationOverride:true,recurrence:'EVERY_4_WEEKS'});
+  wrapper.unmount();
+});
 const multiOptions = () => ({ ...options, clients: [...options.clients.map(client => ({ ...client, schoolIds: [70] })), { id: 42, label: 'Jamie Quinn', schoolIds: [71] }],
   services: [{ ...options.services[0], modality: 'EITHER' }], locations: [...options.locations,
     { id: 6, name: "Telehealth - In Patient's Home", placeOfService: '10', billing_office_name: 'QA North Office' },

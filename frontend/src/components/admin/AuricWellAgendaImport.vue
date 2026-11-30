@@ -28,8 +28,8 @@
       <label class="aw-paste-label">Schedule paste
         <textarea v-model="text" rows="7" :disabled="busy" placeholder="Monday | 09:00 | 09:50 | Client name&#10;Tuesday | 1:00 PM | 1:50 PM | Another client" @input="onPasteChange" />
       </label>
-      <p class="aw-agenda-hint">Paste dates, times, client names or initials, service codes, and locations. For school visits, we’ll look up the client’s school and link its planning hold after the school appointment connection is active. Office visits use an available room already assigned to the provider when one covers the visit.</p>
-      <p v-if="scheduleMode === 'recurring'" class="aw-agenda-hint">Consistent weekly or biweekly patterns become series through the last appointment date. Review each frequency and the dates it will book.</p>
+      <p class="aw-agenda-hint">Paste dates, times, client names or initials, service codes, and locations. School visits use the client’s school and assigned day. Booking reserves the school place automatically; old planning times do not need to match. Office visits use an available room already assigned to the provider when one covers the visit.</p>
+      <p v-if="scheduleMode === 'recurring'" class="aw-agenda-hint">Consistent weekly, two-week, or four-week patterns become series through the last appointment date. Review each frequency and the dates it will book.</p>
       <button type="button" :disabled="busy || !text.trim() || !weekStart || (scheduleMode === 'recurring' && !untilDate)" @click="previewPaste">{{ previewing ? 'Reading agenda…' : 'Read pasted agenda' }}</button>
       <button type="button" :disabled="busy" @click="loadOptions(true)">Refresh provider options</button>
 
@@ -64,16 +64,16 @@
                 <td><span class="aw-source">{{ row.clientInput || row.sourceLine || `Row ${index + 1}` }}</span><AgendaSearchSelect v-model="row.clientId" :label="`Client for row ${index + 1}`" placeholder="Search existing clients" :options="clientsFor(row)" :disabled="busy" @change="onClientChange(row)" /></td>
                 <td><input v-model="row.date" type="date" :aria-label="`Date for row ${index + 1}`" :disabled="busy" @input="invalidate" /></td>
                 <td><input v-model="row.startTime" type="time" :aria-label="`Start for row ${index + 1}`" :disabled="busy" @input="invalidate" /><input v-model="row.endTime" type="time" :aria-label="`End for row ${index + 1}`" :disabled="busy" @input="invalidate" /><small v-if="row.durationMinutes">{{ row.durationMinutes }} minutes in last preview</small></td>
-                <td><small v-if="row.serviceCodeInput || row.locationInput">{{ [row.serviceCodeInput, row.locationInput].filter(Boolean).join(' · ') }}</small><AgendaSearchSelect v-model="row.tenantServiceId" :label="`Service for row ${index + 1}`" placeholder="Search services" :options="serviceChoices" :disabled="busy" @change="onServiceChange(row)" /><AgendaSearchSelect v-model="row.serviceLocationId" :label="`Location for row ${index + 1}`" placeholder="Search locations" :options="locationChoices" :disabled="busy" @change="onLocationChange(row)" /><select v-if="schoolFor(row)" v-model="row.schoolSlotId" :aria-label="`School slot for row ${index + 1}`" :disabled="busy" @change="invalidate"><option :value="null">Match a single saved school slot</option><option v-for="slot in availableSlots(row)" :key="slot.id" :value="slot.id">{{ slot.label }}</option></select></td>
+                <td><small v-if="row.serviceCodeInput || row.locationInput">{{ [row.serviceCodeInput, row.locationInput].filter(Boolean).join(' · ') }}</small><AgendaSearchSelect v-model="row.tenantServiceId" :label="`Service for row ${index + 1}`" placeholder="Search services" :options="serviceChoices" :disabled="busy" @change="onServiceChange(row)" /><AgendaSearchSelect v-model="row.serviceLocationId" :label="`Location for row ${index + 1}`" placeholder="Search locations" :options="locationChoices" :disabled="busy" @change="onLocationChange(row)" /><small v-if="schoolFor(row)">School place is assigned automatically. The appointment determines the time.</small></td>
                 <td><select v-model="row.modality" :aria-label="`Setting for row ${index + 1}`" :disabled="busy" @change="invalidate"><option value="">Choose</option><option value="IN_PERSON">In person</option><option value="TELEHEALTH">Telehealth</option></select></td>
                 <td>
-                  <select v-if="scheduleMode === 'recurring'" v-model="row.recurrence" :aria-label="`Repeat for row ${index + 1}`" :disabled="busy" @change="onRecurrenceChange(row)"><option value="">Choose repeat</option><option value="ONCE">Once</option><option value="WEEKLY">Weekly</option><option value="BIWEEKLY">Every two weeks</option></select>
+                  <select v-if="scheduleMode === 'recurring'" v-model="row.recurrence" :aria-label="`Repeat for row ${index + 1}`" :disabled="busy" @change="onRecurrenceChange(row)"><option value="">Choose repeat</option><option value="ONCE">Once</option><option value="WEEKLY">Weekly</option><option value="BIWEEKLY">Every two weeks</option><option value="EVERY_4_WEEKS">Every four weeks</option></select>
                   <span v-else>Once</span>
                   <small v-if="scheduleMode === 'recurring' && row.recurrence === 'ONCE' && row.recurrenceSource === 'default'">No repeating pattern found in the paste.</small>
                   <details v-if="row.occurrenceDates?.length > 1"><summary>{{ row.occurrenceDates.length }} dates</summary><small v-for="date in row.occurrenceDates" :key="date">{{ date }}</small></details>
                   <small v-if="row.pastedDates?.length > 1">{{ row.pastedDates.length }} visits in the paste</small>
                 </td>
-                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Uses this client’s standing school place. The booked time appears in SchoolCareBridge.</small><small v-if="row.schoolSlotWillBeAssigned">An open school place will be reserved for this client. Canceling a visit keeps that place.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
+                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Uses this client’s standing school place. The booked time appears in SchoolCareBridge.</small><small v-if="row.schoolSlotWillBeAssigned">A standing school place will be reserved for this client on the booked weekday. Canceling a visit keeps that place.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
               </tr>
             </tbody>
           </table>
@@ -147,7 +147,6 @@ watch(busy, value => emit('busy', value), { flush: 'sync' });
 let requestId = 0;
 const contextKey = () => `${Number(props.agencyId)}:${Number(props.providerId)}`;
 const schoolFor = row => options.value?.locations.find(location => Number(location.id) === Number(row.serviceLocationId))?.schoolId || null;
-const availableSlots = row => (options.value?.schoolSlots || []).filter(slot => Number(slot.schoolId) === Number(schoolFor(row)) && (Number(slot.clientId) === Number(row.clientId) || !slot.clientId));
 function clientsFor(row) {
   const ids = row.clientCandidateIds || [];
   return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id))).map(client => ({ ...client, label: `${client.label} · #${client.id}` }));
@@ -172,7 +171,7 @@ function invalidate() { previewToken.value = null; confirmed.value = false; ackn
 function onPasteChange() { clearSelection(); rowQuery.value = ''; dateFilter.value = ''; schoolFilter.value = null; settingFilter.value = ''; invalidate(); rows.value = []; summary.value = null; result.value = null; }
 function payload(reviewed) {
   return { agencyId: Number(props.agencyId), providerId: Number(props.providerId), weekStart: weekStart.value, scheduleMode: scheduleMode.value, untilDate: untilDate.value || undefined, timeZone: timeZone.value.trim(), defaults: { ...defaults.value },
-    ...(reviewed ? { rows: rows.value.filter(row => row.include !== false).map(row => ({ ...row })) } : { text: text.value }) };
+    ...(reviewed ? { rows: rows.value.filter(row => row.include !== false).map(row => ({ ...row, schoolSlotId: null })) } : { text: text.value }) };
 }
 function showError(exception) { error.value = exception?.response?.data?.error?.message || exception?.message || 'The agenda could not be checked.'; }
 async function loadOptions(preserveInput = false) {

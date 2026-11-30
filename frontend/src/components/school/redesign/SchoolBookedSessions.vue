@@ -8,7 +8,7 @@
       <label>School appointment transition date<input v-model="effectiveDate" type="date" required :disabled="busy" /></label>
       <label class="review"><input v-model="transitionReviewed" type="checkbox" required :disabled="busy" /> I reviewed the provider, school, and date. Linked appointments replace their planning entries.</label>
       <button :disabled="busy || !transitionReviewed" type="submit">Save transition date</button>
-      <p class="hint">Provider session booking must already be enabled. Untimed entries remain planning until a real appointment is booked and linked.</p>
+      <p class="hint">Import the provider’s agenda to reserve school days automatically. Old planning times do not need to match the appointments.</p>
     </form>
     <template v-if="context?.transition">
       <ul v-if="context.capacity?.length" class="school-capacity" aria-label="Standing school places"><li v-for="day in context.capacity" :key="day.weekday"><strong>{{ day.weekday }}</strong> · {{ day.used }} of {{ day.total ?? 'unspecified' }} places used<template v-if="day.available != null"> · {{ day.available }} {{ day.available === 1 ? 'opening' : 'openings' }}</template></li></ul>
@@ -20,7 +20,7 @@
         <button type="button" :disabled="busy" @click="shift(7)">Next week</button>
         <button type="button" :disabled="busy" @click="load">Refresh appointments</button>
       </div>
-      <p v-if="!context.appointments.length" class="hint">No linked appointments in this week. Save a client and time in school planning, then use Book weekly sessions or link an existing appointment below.</p>
+      <p v-if="!context.appointments.length" class="hint">No school appointments in this week. Import the provider’s agenda or book appointments on the EHR schedule. Their actual times appear here automatically.</p>
       <ul v-else class="sessions">
         <li v-for="appointment in context.appointments" :key="appointment.id">
           <div><strong>{{ appointment.clientLabel }}</strong><p>{{ display(appointment.startAt) }}–{{ clock(appointment.endAt) }} · {{ duration(appointment) }} minutes<span v-if="isCanceled(appointment)"> · Canceled — place reserved</span></p></div>
@@ -38,14 +38,14 @@
         <button :disabled="busy" type="submit">Save actual appointment</button>
         <button :disabled="busy" type="button" @click="editing=null">Cancel</button>
       </form>
-      <form v-if="allowSetup && context.canManage" class="links" @submit.prevent="link">
-        <h5>Connect existing appointments to a school slot</h5>
-        <label>Saved school slot<select v-model="slotId" :disabled="busy" required><option value="">Choose a client and slot</option><option v-for="slot in context.slots.filter(s=>s.client_id)" :key="slot.id" :value="slot.id">{{ slot.identifier_code || slot.initials || `Client ${slot.client_id}` }} · {{ slot.weekday }} · {{ clock(slot.start_time) }}–{{ clock(slot.end_time) }}</option></select></label>
+      <details v-if="allowSetup && context.canManage" class="advanced-links"><summary>Advanced: repair an older appointment link (optional)</summary><p class="hint">Agenda imports connect school places automatically. Use this only to repair an older booking.</p><form class="links" @submit.prevent="link">
+        <h5>Connect an older appointment to a standing school day</h5>
+        <label>Standing school day<select v-model="slotId" :disabled="busy" required><option value="">Choose a client and day</option><option v-for="slot in context.slots.filter(s=>s.client_id)" :key="slot.id" :value="slot.id">{{ slot.identifier_code || slot.initials || `Client ${slot.client_id}` }} · {{ slot.weekday }}</option></select></label>
         <p v-if="slotId && !candidateAppointments.length" class="hint">No unlinked appointments for this client in the selected week. Select the correct week or import the provider’s agenda first.</p>
         <label v-for="appointment in candidateAppointments" :key="appointment.id" class="review"><input v-model="appointmentIds" type="checkbox" :value="Number(appointment.id)" :disabled="busy" /> Appointment {{ appointment.id }} · {{ display(appointment.start_at) }}–{{ clock(appointment.end_at) }}</label>
-        <label class="review"><input v-model="linksReviewed" type="checkbox" :disabled="busy" required /> I verified that these appointments belong to this client and school slot.</label>
+        <label class="review"><input v-model="linksReviewed" type="checkbox" :disabled="busy" required /> I verified that these appointments belong to this client and school day.</label>
         <button :disabled="busy || !appointmentIds.length || !linksReviewed" type="submit">Link reviewed appointments</button>
-      </form>
+      </form></details>
     </template>
     <p v-else-if="context" class="hint">Choose the transition date to connect actual appointments with the school schedule.</p>
   </section>
@@ -62,7 +62,7 @@ const slotId=ref(''),appointmentIds=ref([]),linksReviewed=ref(false),editing=ref
 const base=()=>`/school-appointment-transition/${props.schoolOrganizationId}/providers/${props.providerUserId}`;
 const dateObject=value=>value instanceof Date?value:new Date(String(value).includes('T')?value:String(value).replace(' ','T')+'Z');
 const parts=value=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:context.value?.timeZone||'America/Denver',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(dateObject(value)).map(part=>[part.type,part.value]));
-const clock=value=>/^\d{2}:\d{2}/.test(String(value||''))?String(value).slice(0,5):value?`${parts(value).hour}:${parts(value).minute}`:'Time not set';
+const clock=value=>value?new Intl.DateTimeFormat('en-US',{timeZone:context.value?.timeZone||'America/Denver',hour:'numeric',minute:'2-digit',hour12:true}).format(dateObject(value)):'Time not set';
 const isCanceled=appointment=>/cancel|missed|no_show/.test(appointment.status||'');
 const duration=appointment=>appointment.durationMinutes??Math.max(0,Math.round((new Date(appointment.endAt)-new Date(appointment.startAt))/60000));
 function printSlip(appointment){
@@ -90,7 +90,7 @@ const shift=count=>{startDate.value=addDays(startDate.value,count);load();};
 async function saveTransition(){await run(async()=>{await api.put(base(),{effectiveDate:effectiveDate.value,revision:context.value?.transition?.revision||0,reviewed:transitionReviewed.value});return 'School transition date saved.';});}
 const candidateAppointments=computed(()=>{const slot=context.value?.slots.find(s=>Number(s.id)===Number(slotId.value));return slot?(context.value?.candidates||[]).filter(a=>Number(a.client_id)===Number(slot.client_id)&&!a.linked_slot_id):[];});
 async function link(){await run(async()=>{await api.post(`${base()}/links`,{slotId:Number(slotId.value),appointmentIds:appointmentIds.value,reviewed:linksReviewed.value});return 'Appointments linked. Their actual times now appear in the school schedule.';});}
-function edit(appointment){editing.value=appointment;const p=parts(appointment.startAt);moveDate.value=`${p.year}-${p.month}-${p.day}`;moveStart.value=`${p.hour}:${p.minute}`;moveEnd.value=clock(appointment.endAt);}
+function edit(appointment){editing.value=appointment;const p=parts(appointment.startAt);moveDate.value=`${p.year}-${p.month}-${p.day}`;moveStart.value=`${p.hour}:${p.minute}`;const end=parts(appointment.endAt);moveEnd.value=`${end.hour}:${end.minute}`;}
 async function move(){const appointment=editing.value;await run(async()=>{await api.put(`${base()}/appointments/${appointment.id}`,{date:moveDate.value,startTime:moveStart.value,endTime:moveEnd.value,fingerprint:appointment.fingerprint});return 'The actual appointment time changed. The provider and school now see the same booking.';});}
 watch(slotId,()=>{appointmentIds.value=[];linksReviewed.value=false;});
 watch(()=>[props.schoolOrganizationId,props.providerUserId,props.revision],()=>{startDate.value='';context.value=null;editing.value=null;success.value='';slotId.value='';load();},{immediate:true});

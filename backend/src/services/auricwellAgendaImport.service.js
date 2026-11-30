@@ -20,7 +20,7 @@ const fail = (status, message, code = 'AGENDA_IMPORT_REVIEW') => Object.assign(n
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const sqlTime = value => value instanceof Date ? value.toISOString().slice(0, 19).replace('T', ' ') : String(value || '').replace('T', ' ').replace(/Z$/, '').slice(0, 19);
 const validId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
-const recurrences = new Set(['ONCE', 'WEEKLY', 'BIWEEKLY']);
+const recurrences = new Set(['ONCE', 'WEEKLY', 'BIWEEKLY', 'EVERY_4_WEEKS']);
 const sourceFor = row => `aw_agenda:${digest([row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt, row.tenantServiceId, row.serviceLocationId, row.modality]).slice(0, 50)}`;
 function calendarIdentity(appointment, row) {
   const signature = createHmac('sha256', config.jwt.secret).update(JSON.stringify(['aw-agenda-calendar-v1', Number(appointment.id), row.source, row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt])).digest('hex').slice(0, 32);
@@ -345,14 +345,16 @@ export function createAuricwellAgendaImporter(overrides = {}) {
           row.warnings.push(`Reviewed location replaces the pasted ${row.locationInput} location. Confirm the actual visit setting.`);
         }
         row.occurrenceCount = row.recurrence === 'ONCE' ? 1 : mode === 'recurring' ? 53 : Number(suppliedRow.occurrenceCount || defaults.occurrenceCount);
-        if (!recurrences.has(row.recurrence) || !Number.isInteger(row.occurrenceCount) || row.occurrenceCount < 1 || row.occurrenceCount > (mode === 'recurring' ? 53 : 52)) throw fail(400, 'Choose once, weekly, or every two weeks and an explicit count from 1 to 52.');
+        if (!recurrences.has(row.recurrence) || !Number.isInteger(row.occurrenceCount) || row.occurrenceCount < 1 || row.occurrenceCount > (mode === 'recurring' ? 53 : 52)) throw fail(400, 'Choose once, weekly, every two weeks, or every four weeks and an explicit count from 1 to 52.');
         strictInstant(row.date, row.startTime, timeZone);
         strictInstant(row.date, row.endTime, timeZone);
         const expanded = expandAppointmentRecurrence({ startAt: `${row.date} ${row.startTime}:00`, endAt: `${row.date} ${row.endTime}:00`, timeZone,
           recurrence: row.recurrence, occurrenceCount: row.occurrenceCount, untilDate });
         row.occurrenceDates = expanded.map(occurrence => occurrence.startAt.slice(0, 10));
         if (row.pastedDates.some(date => !row.occurrenceDates.includes(date))) throw fail(400, 'This series leaves out a pasted visit. Review the frequency and last date, or switch to Schedule as pasted.');
-        row.schoolSlotId = validId(suppliedRow.schoolSlotId);
+        // Importing a confirmed school visit reserves the standing day itself.
+        // Ignore cached legacy grid IDs returned by an older preview/UI.
+        row.schoolSlotId = planner ? validId(suppliedRow.schoolSlotId) : null;
         if (planner && row.schoolSlotId && !(context.schoolSlots || []).some(slot => Number(slot.id) === row.schoolSlotId
           && Number(slot.school_organization_id) === row.schoolId && Number(slot.client_id) === clientId && slot.weekday === schoolWeekday)) {
           throw fail(400, 'Choose this client’s school slot for the selected weekday.');
@@ -372,9 +374,11 @@ export function createAuricwellAgendaImporter(overrides = {}) {
           if (candidate.schoolId) {
             if (timeZone !== context.timeZone) throw fail(400, 'Use the practice time zone for school agenda appointments.');
             const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, startTime: row.startTime, endTime: row.endTime, actorUserId: actor.id });
-            candidate.schoolSlotId = Number(school.slotId); row.schoolSlotId = Number(school.slotId);
-            candidate.schoolTransitionState = digest({...school,needsAssignment:undefined});
+            candidate.schoolSlotId = planner ? validId(school.slotId) : null;
+            candidate.schoolTransitionState = digest({schoolId:school.schoolId,agencyId:school.agencyId,providerId:school.providerId,clientId:school.clientId,
+              planningWeekday:school.planningWeekday,effectiveDate:school.effectiveDate});
             row.schoolSlotWillBeAssigned = school.needsAssignment === true;
+            if(school.capacityWarning) row.warnings.push(school.capacityWarning);
             row.replacesSchoolHold = true;
           }
           const existing = await deps.findExisting(candidate);
@@ -470,7 +474,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
                 : await deps.book({ actor, row, acknowledgeSameDayServices: input.acknowledgeSameDayServices === true });
             }
             appointment = await deps.completeFacets({ actor, row, appointment });
-            if (row.schoolSlotId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey });
+            if (row.schoolId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey });
             appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId), ...(appointment.schedulingWarnings?.length?{schedulingWarnings:appointment.schedulingWarnings}:{}) });
             completedSources.add(row.source);
             processed += 1;

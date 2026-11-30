@@ -10,6 +10,7 @@ afterEach(()=>wrapper?.unmount());
 it('edits the dated canonical appointment through the scoped endpoint, using the reviewed fingerprint',async()=>{
  wrapper=mount(SchoolBookedSessions,{props:{schoolOrganizationId:451,providerUserId:7}});await flushPromises();
  expect(wrapper.text()).toContain('SYN-AA');expect(wrapper.text()).toContain('Mon, Nov 6');
+ expect(wrapper.text()).toContain('9:00 AM–10:00 AM');
  await wrapper.findAll('button').find(button=>button.text()==='Change appointment time').trigger('click');
  await wrapper.find('.move input[type=date]').setValue('2028-11-07');const clocks=wrapper.findAll('.move input[type=time]');await clocks[0].setValue('10:00');await clocks[1].setValue('11:00');
  await wrapper.find('.move').trigger('submit');await flushPromises();
@@ -20,6 +21,9 @@ it('requires explicit reviewed setup and matching-client links, and never includ
  wrapper=mount(SchoolBookedSessions,{props:{schoolOrganizationId:451,providerUserId:7,allowSetup:true}});await flushPromises();
  expect(wrapper.find('.setup button').attributes('disabled')).toBeDefined();await wrapper.find('.setup input[type=checkbox]').setValue(true);await wrapper.find('.setup').trigger('submit');await flushPromises();
  expect(m.put).toHaveBeenCalledWith('/school-appointment-transition/451/providers/7',{effectiveDate:'2028-11-01',revision:2,reviewed:true});
+ expect(wrapper.find('.advanced-links').attributes('open')).toBeUndefined();
+ expect(wrapper.find('.advanced-links summary').text()).toContain('optional');
+ expect(wrapper.find('.links select').text()).not.toContain('09:00');
  await wrapper.find('.links select').setValue('10');await flushPromises();const boxes=wrapper.findAll('.links input[type=checkbox]');expect(boxes).toHaveLength(2);await boxes[0].setValue(true);await boxes[1].setValue(true);await wrapper.find('.links').trigger('submit');await flushPromises();
  expect(m.post).toHaveBeenCalledWith('/school-appointment-transition/451/providers/7/links',{slotId:10,appointmentIds:[102],reviewed:true});
 });

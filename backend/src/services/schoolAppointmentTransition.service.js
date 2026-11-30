@@ -10,6 +10,7 @@ import { readAppointmentRecord } from './appointmentRecord.service.js';
 import { occurrenceTime } from './auricwell/schedulingTime.js';
 import { createSchoolDayClosures } from './schoolDayClosures.service.js';
 import { addDaysYmd } from '../utils/scheduleRecurrence.js';
+import { clientProviderCaseloadSql } from '../utils/clientProviderCaseloadSql.js';
 import { utcDateToZonedYmd, utcMysqlToIso, utcMysqlToZonedWallMysql, wallMysqlToUtcMysql, isValidTimeZone } from '../utils/zonedWallTime.util.js';
 
 const fail = (status,message) => Object.assign(new Error(message),{status});
@@ -125,31 +126,48 @@ export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clien
   if(!transition || date<transition.effectiveDate) throw fail(409,'This provider’s school schedule is not connected on this date. In EHR Transition, review and save the school transition date for this provider and school.');
   const rollout=await clientSessionBookingAccess(aid,pid,db,{actorUserId});
   if(!rollout.enabled) throw fail(409,rollout.reason);
-  const [slots]=await db.execute(`SELECT s.id,s.weekday,s.client_id,s.start_time,s.end_time,s.slot_index,CASE WHEN c.organization_id=s.school_organization_id AND c.provider_id=s.provider_user_id THEN c.service_day ELSE NULL END AS legacy_day,
-      (SELECT cpa.service_day FROM client_provider_assignments cpa WHERE cpa.client_id=c.id AND cpa.organization_id=s.school_organization_id AND cpa.provider_user_id=s.provider_user_id AND cpa.is_active=TRUE AND cpa.service_day IS NOT NULL ORDER BY cpa.service_day LIMIT 1) AS assigned_day
-    FROM soft_schedule_slots s JOIN clients c ON c.id=? AND c.agency_id=?
-    WHERE s.school_organization_id=? AND s.provider_user_id=? AND UPPER(COALESCE(c.status,'')) NOT IN ('ARCHIVED','INACTIVE','TERMINATED') AND (s.client_id=? OR s.client_id IS NULL) ${slotId?'AND s.id=?':''}
-    AND EXISTS(SELECT 1 FROM provider_school_assignments psa WHERE psa.school_organization_id=s.school_organization_id AND psa.provider_user_id=s.provider_user_id AND psa.day_of_week COLLATE utf8mb4_unicode_ci=s.weekday COLLATE utf8mb4_unicode_ci AND psa.is_active=TRUE)
-    AND (EXISTS (SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=s.school_organization_id AND coa.is_active=TRUE)
-      OR c.organization_id=s.school_organization_id)
-    AND (EXISTS (SELECT 1 FROM client_provider_assignments cpa WHERE cpa.client_id=c.id AND cpa.organization_id=s.school_organization_id AND cpa.provider_user_id=s.provider_user_id AND cpa.is_active=TRUE)
-      OR (c.organization_id=s.school_organization_id AND c.provider_id=s.provider_user_id)) ORDER BY s.slot_index,s.id${lock?' FOR UPDATE':''}`,[cid,aid,sid,pid,cid,...(slotId?[positive(slotId,'school slot')]:[])]);
+  // Verify identity and affiliations independently of the optional planning grid.
+  // Service-enrollment assignments must work exactly as they do in the caseload.
+  const caseload=clientProviderCaseloadSql({agencyId:aid,providerId:pid});
+  const [[client]]=await db.execute(`SELECT c.id,c.service_day,c.organization_id,c.provider_id FROM clients c
+    WHERE c.id=? AND ${caseload.sql} AND c.compliance_archived_at IS NULL
+    AND UPPER(COALESCE(c.status,'')) NOT IN ('ARCHIVED','INACTIVE','TERMINATED')
+    AND (EXISTS(SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=? AND coa.is_active=TRUE) OR c.organization_id=?)`,[cid,...caseload.params,sid,sid]);
+  if(!client) throw fail(409,'Confirm that this active client is assigned to this provider and school before booking.');
+  const [days]=await db.execute(`SELECT day_of_week,slots_total FROM provider_school_assignments
+    WHERE school_organization_id=? AND provider_user_id=? AND is_active=TRUE${lock?' FOR UPDATE':''}`,[sid,pid]);
+  const [slots]=await db.execute(`SELECT s.id,s.weekday,s.client_id,s.start_time,s.end_time,s.slot_index
+    FROM soft_schedule_slots s WHERE s.school_organization_id=? AND s.provider_user_id=?
+    AND (s.client_id=? OR s.client_id IS NULL) ${slotId?'AND s.id=?':''} ORDER BY s.slot_index,s.id${lock?' FOR UPDATE':''}`,[sid,pid,cid,...(slotId?[positive(slotId,'school place')]:[])]);
   const weekday=new Intl.DateTimeFormat('en-US',{weekday:'long',timeZone:'UTC'}).format(new Date(`${date}T12:00:00Z`));
+  const requestedSlot=slotId?slots.find(slot=>Number(slot.id)===positive(slotId,'school place')):null;
+  if(slotId&&!requestedSlot) throw fail(409,'The selected school place belongs to another client or school, or was removed. Refresh before linking.');
+  const planningWeekday=requestedSlot?.weekday||weekday;
+  const day=days.find(day=>day.day_of_week===planningWeekday);
+  if(!day) throw fail(409,`This provider is not assigned to this school on ${planningWeekday}. Review the provider’s school day assignment.`);
   const sameDay=slots.filter(slot=>slot.weekday===weekday);
   const assigned=sameDay.filter(slot=>Number(slot.client_id)===cid);
   const otherDay=slots.some(slot=>Number(slot.client_id)===cid&&slot.weekday!==weekday);
   // A one-off time change does not change a standing school placement. A day
   // reassignment remains an explicit roster action, never an inferred move.
   if(!slotId && !assigned.length && otherDay) throw fail(409,'This client has a standing place on another school day. Review that day assignment, or select its existing slot for a one-off visit.');
-  const candidates=slotId?slots.filter(slot=>Number(slot.id)===Number(slotId)):
+  const [assignments]=await db.execute(`SELECT service_day FROM client_provider_assignments WHERE client_id=? AND organization_id=? AND provider_user_id=? AND is_active=TRUE AND service_day IS NOT NULL`,[cid,sid,pid]);
+  const assignedDays=assignments.map(row=>row.service_day).filter(Boolean);
+  const hasDayAssignment=assignedDays.includes(planningWeekday);
+  if(!assignedDays.length&&Number(client.organization_id)===sid&&Number(client.provider_id)===pid&&client.service_day) assignedDays.push(client.service_day);
+  if(!slotId&&!assigned.length&&assignedDays.length&&!assignedDays.includes(weekday)) throw fail(409,'Review this client’s standing day assignment before reserving a different school day.');
+  const candidates=slotId?[requestedSlot]:
     assigned.length?assigned:sameDay.filter(slot=>!slot.client_id);
-  if(!slotId && !assigned.length && candidates.some(slot=>(slot.assigned_day||slot.legacy_day) && (slot.assigned_day||slot.legacy_day)!==weekday)) throw fail(409,'Review this client’s standing day assignment before reserving a different school day.');
-  if(!candidates.length) throw fail(409,'No school place is available for this client on this day. Review the day assignment or add a school place before linking.');
   const clock=value=>String(value||'').slice(0,5);
   const exact=candidates.filter(slot=>startTime&&endTime&&clock(slot.start_time)===clock(startTime)&&clock(slot.end_time)===clock(endTime));
   const selected=[...(exact.length?exact:candidates)].sort((a,b)=>Number(a.slot_index||0)-Number(b.slot_index||0)||Number(a.id)-Number(b.id))[0];
-  return {slotId:Number(selected.id),planningWeekday:selected.weekday,needsAssignment:!selected.client_id,
-    schoolId:sid,agencyId:aid,providerId:pid,clientId:cid,effectiveDate:transition.effectiveDate};
+  const capacity=(!selected?.client_id&&!assignedDays.includes(planningWeekday))
+    ?(await readSchoolStandingCapacity({context:{schoolId:sid,providerId:pid},db})).find(day=>day.weekday===planningWeekday):null;
+  // A missing legacy row is not a missing school affiliation. Materialize an
+  // untimed day placement on commit; actual appointment times are never copied.
+  return {slotId:selected?Number(selected.id):null,planningWeekday,needsAssignment:!selected?.client_id,hasDayAssignment,
+    schoolId:sid,agencyId:aid,providerId:pid,clientId:cid,effectiveDate:transition.effectiveDate,
+    capacityWarning:capacity?.available===0?'This assigned client can be booked, but this school day has no recorded openings. Review the school’s capacity; no other client’s place will be removed.':null};
 }
 
 export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,appointmentId,actorUserId,seriesKey=null}) {
@@ -172,28 +190,38 @@ export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,ap
     date:utcDateToZonedYmd(new Date(iso(appointment.start_at)),appointment.source_timezone||'America/Denver'),
     startTime:utcMysqlToZonedWallMysql(appointment.start_at,appointment.source_timezone||'America/Denver')?.slice(11,16),
     endTime:utcMysqlToZonedWallMysql(appointment.end_at,appointment.source_timezone||'America/Denver')?.slice(11,16)});
-  const [[existing]]=await db.execute('SELECT slot_id,agency_id,school_organization_id,provider_user_id,client_id FROM school_schedule_appointment_links WHERE appointment_id=? FOR UPDATE',[id]);
+  const [[existing]]=await db.execute('SELECT slot_id,planning_weekday,agency_id,school_organization_id,provider_user_id,client_id FROM school_schedule_appointment_links WHERE appointment_id=? FOR UPDATE',[id]);
   if(existing) {
-    if(Number(existing.slot_id)!==context.slotId || Number(existing.agency_id)!==context.agencyId || Number(existing.school_organization_id)!==context.schoolId || Number(existing.provider_user_id)!==context.providerId || Number(existing.client_id)!==context.clientId)
+    if((slotId&&Number(existing.slot_id)!==Number(slotId)) || Number(existing.agency_id)!==context.agencyId || Number(existing.school_organization_id)!==context.schoolId || Number(existing.provider_user_id)!==context.providerId || Number(existing.client_id)!==context.clientId)
       throw fail(409,'This appointment is already linked to a different school slot.');
-    return {appointmentId:id,slotId:context.slotId,alreadyLinked:true};
+    return {appointmentId:id,slotId:existing.slot_id?Number(existing.slot_id):null,alreadyLinked:true};
   }
   if(context.needsAssignment) {
-    const [claimed]=await db.execute(`UPDATE soft_schedule_slots SET client_id=?,updated_by_user_id=? WHERE id=? AND school_organization_id=? AND provider_user_id=? AND client_id IS NULL`,
-      [context.clientId,actorUserId,context.slotId,context.schoolId,context.providerId]);
-    if(Number(claimed.affectedRows)!==1) throw fail(409,'The school place changed. Refresh before linking.');
+    if(context.slotId) {
+      const [claimed]=await db.execute(`UPDATE soft_schedule_slots SET client_id=?,updated_by_user_id=? WHERE id=? AND school_organization_id=? AND provider_user_id=? AND client_id IS NULL`,
+        [context.clientId,actorUserId,context.slotId,context.schoolId,context.providerId]);
+      if(Number(claimed.affectedRows)!==1) throw fail(409,'The school place changed. Refresh before linking.');
+    } else {
+      const [[last]]=await db.execute(`SELECT COALESCE(MAX(slot_index),0) AS last_index FROM soft_schedule_slots WHERE school_organization_id=? AND provider_user_id=? AND weekday=?`,[context.schoolId,context.providerId,context.planningWeekday]);
+      const [created]=await db.execute(`INSERT INTO soft_schedule_slots (school_organization_id,provider_user_id,weekday,slot_index,client_id,created_by_user_id,updated_by_user_id)
+        VALUES (?,?,?,?,?,?,?)`,[context.schoolId,context.providerId,context.planningWeekday,Number(last.last_index)+1,context.clientId,actorUserId,actorUserId]);
+      context.slotId=Number(created.insertId);
+    }
     await db.execute(`INSERT INTO client_status_history (client_id,changed_by_user_id,field_changed,from_value,to_value,note)
       VALUES (?,?,'school_day_place',NULL,?,'Standing school place reserved from a booked appointment; cancellations retain this place')`,
       [context.clientId,actorUserId,`${context.schoolId}:${context.providerId}:${context.planningWeekday}:${context.slotId}`]);
   }
-  await db.execute(`UPDATE client_provider_assignments SET service_day=? WHERE client_id=? AND organization_id=? AND provider_user_id=? AND is_active=TRUE AND (service_day IS NULL OR service_day='')`,
-    [context.planningWeekday,context.clientId,context.schoolId,context.providerId]);
+  if(!context.hasDayAssignment) await db.execute(`UPDATE client_provider_assignments SET service_day=?,updated_by_user_id=? WHERE client_id=? AND organization_id=? AND provider_user_id=? AND is_active=TRUE AND (service_day IS NULL OR service_day='') LIMIT 1`,
+    [context.planningWeekday,actorUserId,context.clientId,context.schoolId,context.providerId]);
+  await db.execute(`INSERT INTO client_provider_assignments (client_id,organization_id,provider_user_id,service_day,is_active,created_by_user_id,updated_by_user_id)
+    SELECT ?,?,?,?,TRUE,?,? WHERE NOT EXISTS(SELECT 1 FROM client_provider_assignments WHERE client_id=? AND organization_id=? AND provider_user_id=? AND service_day=? AND is_active=TRUE)
+    ON DUPLICATE KEY UPDATE is_active=TRUE,updated_by_user_id=VALUES(updated_by_user_id)`,
+    [context.clientId,context.schoolId,context.providerId,context.planningWeekday,actorUserId,actorUserId,context.clientId,context.schoolId,context.providerId,context.planningWeekday]);
   await db.execute(`UPDATE clients SET service_day=?,updated_by_user_id=? WHERE id=? AND organization_id=? AND provider_id=? AND (service_day IS NULL OR service_day='')`,
     [context.planningWeekday,actorUserId,context.clientId,context.schoolId,context.providerId]);
-  await db.execute(`UPDATE provider_school_assignments SET slots_available=GREATEST(0,slots_total-(SELECT COUNT(DISTINCT ss.client_id) FROM soft_schedule_slots ss
-      WHERE ss.school_organization_id=? AND ss.provider_user_id=? AND ss.weekday COLLATE utf8mb4_unicode_ci=? COLLATE utf8mb4_unicode_ci))
-    WHERE school_organization_id=? AND provider_user_id=? AND day_of_week COLLATE utf8mb4_unicode_ci=? COLLATE utf8mb4_unicode_ci AND is_active=TRUE`,
-    [context.schoolId,context.providerId,context.planningWeekday,context.schoolId,context.providerId,context.planningWeekday]);
+  const capacity=(await readSchoolStandingCapacity({context,db})).find(day=>day.weekday===context.planningWeekday);
+  await db.execute(`UPDATE provider_school_assignments SET slots_available=? WHERE school_organization_id=? AND provider_user_id=? AND day_of_week COLLATE utf8mb4_unicode_ci=? COLLATE utf8mb4_unicode_ci AND is_active=TRUE`,
+    [capacity?.available??0,context.schoolId,context.providerId,context.planningWeekday]);
   await db.execute(`INSERT INTO school_schedule_appointment_links (appointment_id,slot_id,planning_weekday,agency_id,school_organization_id,provider_user_id,client_id,series_key,created_by_user_id)
     VALUES (?,?,?,?,?,?,?,?,?)`,[id,context.slotId,context.planningWeekday,context.agencyId,context.schoolId,context.providerId,context.clientId,seriesKey?String(seriesKey).slice(0,100):null,actorUserId]);
   return {appointmentId:id,slotId:context.slotId,alreadyLinked:false};
@@ -203,7 +231,11 @@ export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,ap
 export async function readSchoolStandingCapacity({context,db=pool}) {
   const [rows]=await db.execute(`SELECT psa.day_of_week AS weekday,MAX(psa.slots_total) AS total,
       COUNT(DISTINCT ss.client_id) AS used
-    FROM provider_school_assignments psa LEFT JOIN soft_schedule_slots ss
+    FROM provider_school_assignments psa LEFT JOIN (
+      SELECT school_organization_id,provider_user_id,weekday COLLATE utf8mb4_unicode_ci AS weekday,client_id FROM soft_schedule_slots WHERE client_id IS NOT NULL
+      UNION
+      SELECT organization_id,provider_user_id,service_day COLLATE utf8mb4_unicode_ci,client_id FROM client_provider_assignments WHERE is_active=TRUE AND service_day IS NOT NULL
+    ) ss
       ON ss.provider_user_id=psa.provider_user_id AND ss.school_organization_id=psa.school_organization_id AND ss.weekday COLLATE utf8mb4_unicode_ci=psa.day_of_week COLLATE utf8mb4_unicode_ci
     WHERE psa.school_organization_id=? AND psa.provider_user_id=? AND psa.is_active=TRUE
     GROUP BY psa.day_of_week ORDER BY FIELD(psa.day_of_week,'Monday','Tuesday','Wednesday','Thursday','Friday')`,[context.schoolId,context.providerId]);
@@ -216,19 +248,20 @@ export async function listSchoolBookedSessions({context,startDate,endDate,db=poo
   if(endDate<=startDate || (Date.parse(`${endDate}T12:00Z`)-Date.parse(`${startDate}T12:00Z`))/86400000>32) throw fail(400,'Choose a date range of up to 32 days.');
   const transition=await readSchoolTransition({...context,db});
   if(!transition) return {transition:null,appointments:[],timeZone:context.timeZone};
+  const caseload=clientProviderCaseloadSql({agencyId:context.agencyId,providerId:context.providerId});
   const [rows]=await db.execute(`SELECT a.id,a.provider_user_id,a.start_at,a.end_at,a.status,a.product_origin,a.source_timezone,
     l.slot_id,ap.client_id,l.series_key,l.planning_weekday,c.full_name,c.initials
     FROM appointments a
     JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id IS NOT NULL
-    JOIN clients c ON c.id=ap.client_id AND c.agency_id=a.agency_id
+    JOIN clients c ON c.id=ap.client_id
     JOIN agency_service_locations sl ON sl.id=a.service_location_id AND sl.agency_id=a.agency_id
     LEFT JOIN school_schedule_appointment_links l ON l.appointment_id=a.id
       AND l.agency_id=a.agency_id AND l.provider_user_id=a.provider_user_id AND l.client_id=ap.client_id
     WHERE a.agency_id=? AND sl.school_organization_id=? AND a.provider_user_id=? AND a.start_at<? AND a.end_at>? AND a.start_at>=?
       AND a.status NOT IN ('draft','voided','rescheduled')
       AND (EXISTS (SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=sl.school_organization_id AND coa.is_active=TRUE) OR c.organization_id=sl.school_organization_id)
-      AND (EXISTS (SELECT 1 FROM client_provider_assignments cpa WHERE cpa.client_id=c.id AND cpa.organization_id=sl.school_organization_id AND cpa.provider_user_id=a.provider_user_id AND cpa.is_active=TRUE) OR (c.organization_id=sl.school_organization_id AND c.provider_id=a.provider_user_id))
-    ORDER BY a.start_at,a.id LIMIT 1001`,[context.agencyId,context.schoolId,context.providerId,wallMysqlToUtcMysql(`${endDate} 00:00:00`,context.timeZone),wallMysqlToUtcMysql(`${startDate} 00:00:00`,context.timeZone),wallMysqlToUtcMysql(`${transition.effectiveDate} 00:00:00`,context.timeZone)]);
+      AND ${caseload.sql}
+    ORDER BY a.start_at,a.id LIMIT 1001`,[context.agencyId,context.schoolId,context.providerId,wallMysqlToUtcMysql(`${endDate} 00:00:00`,context.timeZone),wallMysqlToUtcMysql(`${startDate} 00:00:00`,context.timeZone),wallMysqlToUtcMysql(`${transition.effectiveDate} 00:00:00`,context.timeZone),...caseload.params]);
   if(rows.length>1000) throw fail(422,'Choose a shorter school schedule range.');
   return {transition,timeZone:context.timeZone,appointments:rows.map(row=>({id:Number(row.id),slotId:row.slot_id?Number(row.slot_id):null,clientId:Number(row.client_id),
     clientLabel:row.full_name||row.initials||'Student',startAt:iso(row.start_at),endAt:iso(row.end_at),durationMinutes:Math.max(0,Math.round((Date.parse(iso(row.end_at))-Date.parse(iso(row.start_at)))/60000)),status:row.status,
@@ -250,13 +283,15 @@ export async function moveSchoolBookedSession({context,appointmentId,actorUserId
   if(closures.some(row=>Number(row.schoolOrgId)===Number(context.schoolId)&&row.date===date)) throw fail(409,'School is closed or sessions are prohibited on this date.');
   const [hours]=await db.execute(`SELECT start_time,end_time FROM provider_school_assignments WHERE school_organization_id=? AND provider_user_id=? AND day_of_week=? AND is_active=TRUE`,[context.schoolId,context.providerId,day]);
   if(!hours.some(row=>(!row.start_time||start>=String(row.start_time).slice(0,5))&&(!row.end_time||end<=String(row.end_time).slice(0,5)))) throw fail(409,'Choose a time within the provider’s assigned school hours.');
+  const caseload=clientProviderCaseloadSql({agencyId:context.agencyId,providerId:context.providerId});
   const [[row]]=await db.execute(`SELECT a.*,l.client_id school_link_client_id FROM school_schedule_appointment_links l JOIN appointments a ON a.id=l.appointment_id
     JOIN agency_service_locations sl ON sl.id=a.service_location_id AND sl.agency_id=a.agency_id AND sl.school_organization_id=l.school_organization_id
     JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id=l.client_id
-    JOIN clients c ON c.id=l.client_id AND c.agency_id=l.agency_id
+    JOIN clients c ON c.id=l.client_id
     WHERE l.appointment_id=? AND l.agency_id=? AND l.school_organization_id=? AND l.provider_user_id=? AND a.agency_id=l.agency_id AND a.provider_user_id=l.provider_user_id
-      AND (EXISTS(SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=l.school_organization_id AND coa.is_active=TRUE) OR c.organization_id=l.school_organization_id)`,
-    [positive(appointmentId,'appointment'),context.agencyId,context.schoolId,context.providerId]);
+      AND (EXISTS(SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=l.school_organization_id AND coa.is_active=TRUE) OR c.organization_id=l.school_organization_id)
+      AND ${caseload.sql}`,
+    [positive(appointmentId,'appointment'),context.agencyId,context.schoolId,context.providerId,...caseload.params]);
   if(!row) throw fail(404,'Linked school appointment not found.');
   if(schoolAppointmentFingerprint(row)!==input.fingerprint) throw fail(409,'The appointment changed. Refresh the school schedule before saving.');
   if(!['scheduled','confirmed','client_confirmed'].includes(row.status)||Date.parse(iso(row.start_at))<=Date.now()) throw fail(409,'Preserve past, completed and canceled school appointments.');

@@ -44,7 +44,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
    'CREATE TABLE provider_school_assignments(id INT PRIMARY KEY,school_organization_id INT,provider_user_id INT,day_of_week VARCHAR(20),is_active BOOLEAN,start_time TIME,end_time TIME,slots_total INT DEFAULT 6,slots_available INT DEFAULT 6)',
    'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,school_organization_id INT)',
    'CREATE TABLE client_organization_assignments(client_id INT,organization_id INT,is_active BOOLEAN)',
-   'CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN,service_day VARCHAR(20))',
+   'CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN,service_day VARCHAR(20),created_by_user_id INT,updated_by_user_id INT,UNIQUE(client_id,organization_id,provider_user_id,service_day))',
    'CREATE TABLE organization_affiliations(agency_id INT,organization_id INT,is_active BOOLEAN)',
    'CREATE TABLE school_profiles(school_organization_id INT,district_name VARCHAR(60))',
    'CREATE TABLE company_events(id INT,agency_id INT,organization_id INT,district_name VARCHAR(60),event_type VARCHAR(60),title VARCHAR(60),description TEXT,starts_at DATETIME,ends_at DATETIME,timezone VARCHAR(60),created_at DATETIME,created_by_user_id INT,is_active BOOLEAN,school_event_status VARCHAR(30))',
@@ -75,7 +75,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   await db.query("INSERT INTO provider_school_assignments(id,school_organization_id,provider_user_id,day_of_week,is_active,start_time,end_time) VALUES(1,451,7,'Monday',1,'08:00','15:00'),(2,451,7,'Tuesday',1,'08:00','15:00')");
  });
  beforeEach(async()=>{
-  for(const table of ['school_schedule_appointment_links','school_schedule_transitions','appointment_participants','appointment_billing','appointments','soft_schedule_slots','clients','client_provider_assignments','client_organization_assignments','clinical_notes','clinical_sessions','provider_schedule_events','company_events','client_status_history'])await db.query(`DELETE FROM ${table}`);
+  for(const table of ['school_schedule_appointment_links','school_schedule_transitions','appointment_participants','appointment_billing','appointments','soft_schedule_slots','clients','client_provider_assignments','client_organization_assignments','clinical_notes','clinical_sessions','provider_schedule_events','company_events','client_status_history','client_service_enrollments','user_agencies','client_agency_assignments'])await db.query(`DELETE FROM ${table}`);
   await db.query("INSERT INTO clients(id,agency_id,organization_id,provider_id,initials,identifier_code) VALUES(1,450,451,7,'AA','SYN-AA'),(2,450,451,7,'BB','SYN-BB'),(3,999,451,7,'XX','OTHER-PRACTICE')");
   await db.query("UPDATE clients SET full_name=CASE id WHEN 1 THEN 'QA Student A' WHEN 2 THEN 'QA Student B' ELSE 'Outside scope' END");
   await db.query('INSERT INTO client_organization_assignments VALUES(1,451,1),(2,451,1),(3,451,1)');await db.query('INSERT INTO client_provider_assignments(client_id,organization_id,provider_user_id,is_active) VALUES(1,451,7,1),(2,451,7,1)');
@@ -196,6 +196,53 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   const [[assignment]]=await db.query('SELECT service_day FROM client_provider_assignments WHERE client_id=1');expect(assignment.service_day).toBe('Monday');
   const [[availability]]=await db.query("SELECT slots_available FROM provider_school_assignments WHERE provider_user_id=7 AND day_of_week='Monday'");expect(availability.slots_available).toBe(4);
   expect((await list()).appointments[0]).toMatchObject({slotId:10,startAt:'2028-11-06T16:00:00.000Z',durationMinutes:60});
+ });
+
+ it('books a service-assigned school client without any legacy grid row, then retains one day place on retry and cancellation',async()=>{
+  await activate();
+  await db.query('DELETE FROM soft_schedule_slots WHERE client_id=1');
+  await db.query('DELETE FROM client_provider_assignments WHERE client_id=1');
+  await db.query('UPDATE clients SET provider_id=NULL,organization_id=NULL WHERE id=1');
+  await db.query("INSERT INTO user_agencies VALUES(7,450,1)");
+  await db.query("INSERT INTO client_service_enrollments VALUES(1,1,450,7,1,'active')");
+  const input={db,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2028-11-06',actorUserId:99,startTime:'12:36',endTime:'13:21'};
+  expect(await schoolAgendaLinkContext(input)).toMatchObject({slotId:null,planningWeekday:'Monday',needsAssignment:true});
+  expect((await db.query('SELECT * FROM soft_schedule_slots WHERE client_id=1'))[0]).toHaveLength(0);
+  await db.query("UPDATE appointments SET start_at='2028-11-06 19:36:00',end_at='2028-11-06 20:21:00' WHERE id=100");
+  const booking={agencyId:450,schoolId:451,appointmentId:100,actorUserId:99};
+  const first=await linkSchoolAppointment(booking);
+  expect(first.alreadyLinked).toBe(false);expect(first.slotId).toBeGreaterThan(0);
+  expect(await linkSchoolAppointment(booking)).toMatchObject({alreadyLinked:true,slotId:first.slotId});
+  const [[place]]=await db.query('SELECT start_time,end_time,client_id FROM soft_schedule_slots WHERE id=?',[first.slotId]);
+  expect(place).toEqual({start_time:null,end_time:null,client_id:1});
+  expect((await list()).appointments[0]).toMatchObject({startAt:'2028-11-06T19:36:00.000Z',durationMinutes:45});
+  const [[assignment]]=await db.query('SELECT service_day,created_by_user_id FROM client_provider_assignments WHERE client_id=1');
+  expect(assignment).toEqual({service_day:'Monday',created_by_user_id:99});
+  await updateAppointment(100,{status:'canceled_by_provider'},{actorUserId:99});
+  expect((await readSchoolStandingCapacity({context,db})).find(day=>day.weekday==='Monday')).toMatchObject({used:2,available:4});
+  expect((await db.query('SELECT * FROM soft_schedule_slots WHERE client_id=1'))[0]).toHaveLength(1);
+  expect((await db.query("SELECT * FROM client_status_history WHERE field_changed='school_day_place' AND client_id=1"))[0]).toHaveLength(1);
+ });
+
+ it('keeps school capacity visible without stealing an occupied place or changing its configured total',async()=>{
+  await activate();await db.query('DELETE FROM soft_schedule_slots WHERE client_id=1');
+  await db.query("UPDATE provider_school_assignments SET slots_total=1 WHERE day_of_week='Monday'");
+  const input={db,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2028-11-06',actorUserId:99};
+  expect(await schoolAgendaLinkContext(input)).toMatchObject({slotId:null,capacityWarning:expect.stringContaining('no recorded openings')});
+  await linkSchoolAppointment({agencyId:450,schoolId:451,appointmentId:100,actorUserId:99});
+  const [[other]]=await db.query('SELECT client_id FROM soft_schedule_slots WHERE id=11');expect(other.client_id).toBe(2);
+  expect((await readSchoolStandingCapacity({context,db})).find(day=>day.weekday==='Monday')).toEqual({weekday:'Monday',total:1,used:2,available:0});
+ });
+
+ it('still rejects a missing provider assignment, school affiliation, or provider school weekday',async()=>{
+  await activate();await db.query('DELETE FROM soft_schedule_slots WHERE client_id=1');
+  const input={db,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2028-11-06',actorUserId:99};
+  await db.query('DELETE FROM client_provider_assignments WHERE client_id=1');await db.query('UPDATE clients SET provider_id=NULL WHERE id=1');
+  await expect(schoolAgendaLinkContext(input)).rejects.toThrow('assigned to this provider and school');
+  await db.query('UPDATE clients SET provider_id=7,organization_id=NULL WHERE id=1');await db.query('DELETE FROM client_organization_assignments WHERE client_id=1');
+  await expect(schoolAgendaLinkContext(input)).rejects.toThrow('assigned to this provider and school');
+  await db.query('INSERT INTO client_organization_assignments VALUES(1,451,1)');
+  await expect(schoolAgendaLinkContext({...input,date:'2028-11-08'})).rejects.toThrow('not assigned to this school on Wednesday');
  });
 
 });

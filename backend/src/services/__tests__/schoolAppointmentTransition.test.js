@@ -37,7 +37,7 @@ it('does not activate anything when a migration is missing and validates real da
  const unrelated={code:'ER_NO_SUCH_TABLE',message:'another table'};expect(schoolTransitionSchemaError(unrelated)).toBe(unrelated);
 });
 it('automatically chooses a stable standing place when the same client has duplicate planning entries',async()=>{
- database.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[trigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[{id:1,weekday:'Monday',client_id:1},{id:2,weekday:'Monday',client_id:1}]]);
+ database.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[trigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:sql.includes('SELECT c.id,c.service_day')?[[{id:1}]]:sql.includes('SELECT day_of_week,slots_total')?[[{day_of_week:'Monday',slots_total:6}]]:sql.includes('SELECT service_day')?[[]]:[[{id:1,weekday:'Monday',client_id:1},{id:2,weekday:'Monday',client_id:1}]]);
  await expect(schoolAgendaLinkContext({db:database,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2026-11-16'})).resolves.toMatchObject({slotId:1,needsAssignment:false});
 });
 function pendingProviderDb() {
@@ -48,6 +48,10 @@ function pendingProviderDb() {
   if(sql.includes('MIN(a.start_at)'))return [[{first_start:null}]];
   if(sql.includes('FROM appointments a'))return [[{id:100,provider_user_id:7,school_organization_id:451,start_at:'2026-11-16 16:00:00',source_timezone:'America/Denver'}]];
   if(sql.includes('FROM appointment_participants'))return [[{client_id:1}]];
+  if(sql.includes('SELECT c.id,c.service_day'))return [[{id:1}]];
+  if(sql.includes('SELECT day_of_week,slots_total'))return [[{day_of_week:'Monday',slots_total:6}]];
+  if(sql.includes('SELECT service_day'))return [[]];
+  if(sql.includes('SELECT psa.day_of_week'))return [[{weekday:'Monday',total:6,used:2}]];
   if(sql.includes('FROM soft_schedule_slots'))return [[{id:11,weekday:'Monday',client_id:1}]];
   if(sql.includes('FROM school_schedule_appointment_links'))return [[]];
   return [{affectedRows:1}];
@@ -126,12 +130,12 @@ it('reserves one empty standing place from a booked school appointment without c
  expect(db.execute.mock.calls.some(([sql])=>sql.includes("'school_day_place'"))).toBe(true);
  expect(db.execute.mock.calls.some(([sql])=>/UPDATE appointments/.test(sql))).toBe(false);
 });
-it('holds a different standing weekday for review and reports full capacity instead of stealing another client’s place',async()=>{
+it('holds a different standing weekday for review but does not require a legacy grid row',async()=>{
  const db=pendingProviderDb();const execute=db.execute.getMockImplementation();
  db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[{id:11,weekday:'Tuesday',client_id:1},{id:12,weekday:'Monday',client_id:null}]]:execute(sql,args));
  const input={db,agencyId:2,schoolId:451,providerId:7,clientId:1,date:'2026-11-16',actorUserId:9};
  await expect(schoolAgendaLinkContext(input)).rejects.toThrow('standing place on another school day');
  db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[]]:execute(sql,args));
- await expect(schoolAgendaLinkContext(input)).rejects.toThrow('No school place is available');
+ await expect(schoolAgendaLinkContext(input)).resolves.toMatchObject({slotId:null,planningWeekday:'Monday',needsAssignment:true});
  expect(db.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
 });

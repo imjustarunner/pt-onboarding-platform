@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getConnection: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../../controllers/appointment.controller.js', () => ({ createAppointmentHandler: vi.fn() }));
 import { createAuricwellAgendaImporter } from '../auricwellAgendaImport.service.js';
-import { agendaClock, parseAuricwellAgendaPaste, suggestAgendaLocation } from '../../utils/auricwellAgendaPaste.js';
+import { agendaClock, inferAgendaRecurrence, parseAuricwellAgendaPaste, suggestAgendaLocation } from '../../utils/auricwellAgendaPaste.js';
 import { createAppointmentHandler } from '../../controllers/appointment.controller.js';
 
 const actor = { id: 7, role: 'admin' };
@@ -23,6 +23,13 @@ beforeEach(() => {
 });
 
 describe('weekly agenda paste suggestions', () => {
+  it('groups repeated unmatched names every four weeks without assuming a calendar-month cadence',()=>{
+    const rows=parseAuricwellAgendaPaste('Wednesday 12/2\n3:30 - 4:30PM\nUnknown (Unknown) Student: Therapy Session (90837) - Telehealth\nWednesday 12/30\n3:30 - 4:30PM\nUnknown (Unknown) Student: Therapy Session (90837) - Telehealth','2026-11-30');
+    expect(inferAgendaRecurrence(rows)).toHaveLength(1);
+    expect(rows[0]).toMatchObject({recurrence:'EVERY_4_WEEKS',recurrenceSource:'inferred',pastedDates:['2026-12-02','2026-12-30']});
+    const changed=rows.map(row=>({...row,recurrenceSource:'default',date:row.date==='2026-12-30'?'2026-12-23':row.date}));
+    expect(inferAgendaRecurrence(changed)).toHaveLength(2);
+  });
   it('ignores the copied provider heading and relative date suffix while resolving plain telehealth to the client at home',async()=>{
     const text='Agenda for Jordan Provider\nPrint\nMonday 11/30 Tomorrow\n4:30 - 5:00PM\nAvHa: Therapy Session (90832) - Telehealth';
     const parsed=parseAuricwellAgendaPaste(text,'2026-11-30');expect(parsed).toHaveLength(1);
@@ -69,6 +76,32 @@ Lunch break`, '2026-11-30');
 });
 
 describe('reviewed agenda creation', () => {
+  it('infers, reviews, books and retries an every-four-week series at the same local time through DST',async()=>{
+    deps.loadContext.mockResolvedValue({...context(),services:[{id:3,name:'Individual psychotherapy',serviceCode:'90837',modality:'EITHER'}]});
+    const input={...base(),weekStart:'2026-11-30',scheduleMode:'recurring',untilDate:'2027-03-31',defaults:{},text:'Wednesday 12/2\n3:30 - 4:30PM\nAvery Hart: Therapy Session (90837) - Telehealth\nWednesday 12/30\n3:30 - 4:30PM\nAvery Hart: Therapy Session (90837) - Telehealth'};
+    const preview=await service.preview({actor,input});
+    expect(preview.rows).toHaveLength(1);expect(preview.rows[0]).toMatchObject({recurrence:'EVERY_4_WEEKS',clientId:41,modality:'TELEHEALTH',serviceLocationId:6,errors:[],occurrenceDates:['2026-12-02','2026-12-30','2027-01-27','2027-02-24','2027-03-24']});
+    const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+    const first=await service.commit({actor,input:request});
+    expect(first).toMatchObject({hasMore:true,completedCount:4});
+    expect(await service.commit({actor,input:{...request,previewToken:first.continuationToken}})).toMatchObject({complete:true,completedCount:5});
+    expect(deps.book.mock.calls.map(([{row}])=>row.startAt)).toEqual(['2026-12-02 22:30:00','2026-12-30 22:30:00','2027-01-27 22:30:00','2027-02-24 22:30:00','2027-03-24 21:30:00']);
+    const retry=await service.preview({actor,input:{...input,rows:preview.rows}});expect(retry.summary).toMatchObject({newAppointments:0,existingAppointments:5});
+  });
+
+  it('preserves manual service/location overrides and ignores a stale old-grid ID across a school import’s continuation',async()=>{
+    const ctx={...context(),locations:[...context().locations,{id:8,name:'Synthetic North School',place_of_service:'03',school_organization_id:70}],schoolAssignments:[{client_id:41,organization_id:70}]};
+    deps.loadContext.mockResolvedValue(ctx);
+    deps.checkSchool.mockImplementation(async input=>({...input,slotId:saved.size?13:null,planningWeekday:'Friday',effectiveDate:'2026-11-30',needsAssignment:!saved.size}));
+    const input={...base(),weekStart:'2026-11-30',scheduleMode:'recurring',untilDate:'2027-01-08',rows:[{rowId:'north',clientId:41,clientInput:'Avery Hart',date:'2026-12-04',startTime:'12:36',endTime:'13:21',serviceCodeInput:'90834',locationInput:'Wrong old location',tenantServiceId:3,serviceLocationId:8,serviceOverride:true,locationOverride:true,modality:'IN_PERSON',schoolSlotId:999,recurrence:'WEEKLY',recurrenceSource:'manual'}]};
+    const preview=await service.preview({actor,input});expect(preview.summary.blockedRows).toBe(0);expect(preview.rows[0]).toMatchObject({tenantServiceId:3,serviceLocationId:8,schoolSlotId:null,schoolSlotWillBeAssigned:true});
+    const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+    const first=await service.commit({actor,input:request});expect(first).toMatchObject({hasMore:true,completedCount:4});
+    expect(await service.commit({actor,input:{...request,previewToken:first.continuationToken}})).toMatchObject({complete:true,completedCount:6});
+    expect(deps.checkSchool.mock.calls.every(([row])=>row.slotId===null)).toBe(true);
+    expect(deps.linkSchool).toHaveBeenCalledTimes(6);expect(deps.linkSchool.mock.calls.every(([row])=>row.schoolId===70&&row.slotId===null)).toBe(true);
+    expect(deps.book.mock.calls.every(([{row}])=>row.startTime==='12:36'&&row.endTime==='13:21'&&row.tenantServiceId===3&&row.serviceLocationId===8)).toBe(true);
+  });
   it('resumes a long import in signed batches without repeating completed booking work',async()=>{
     const input={...base(),defaults:{...base().defaults,recurrence:'WEEKLY',occurrenceCount:6}};
     const preview=await service.preview({actor,input});
@@ -212,7 +245,7 @@ Monday 10/26/2026
     expect(result.complete).toBe(true);
     expect(deps.checkSchool.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(deps.checkSchool.mock.calls.every(([input]) => input.actorUserId === actor.id)).toBe(true);
-    expect(deps.linkSchool).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: actor.id, slotId: 11, schoolId: 70 }));
+    expect(deps.linkSchool).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: actor.id, slotId: null, schoolId: 70 }));
   });
 });
 
@@ -278,11 +311,11 @@ CaPo: Therapy Session (90837) - District 11`;
     const preview = await service.preview({ actor, input: request });
     expect(preview.summary).toMatchObject({ newAppointments: 9, blockedRows: 0 });
     expect(preview.rows[0]).toMatchObject({ clientId: 41, startTime: '08:45', endTime: '09:45', durationMinutes: 60,
-      serviceCode: '90837', serviceLocationId: 7, schoolSlotId: 11, replacesSchoolHold: true });
+      serviceCode: '90837', serviceLocationId: 7, schoolSlotId: null, replacesSchoolHold: true });
     expect(preview.rows[1]).toMatchObject({ clientId: 42, startTime: '12:30', endTime: '13:15', officeLocationId: 90,
       officeRooms: [{ date: '2026-11-30', label: 'Room 91' }] });
     expect(preview.rows[2]).toMatchObject({ clientId: 43, date: '2026-12-03', serviceLocationId: 6, modality: 'TELEHEALTH' });
-    expect(preview.rows.at(-1)).toMatchObject({ clientId: 44, date: '2026-12-17', schoolSlotId: 12, schoolSlotWillBeAssigned: true });
+    expect(preview.rows.at(-1)).toMatchObject({ clientId: 44, date: '2026-12-17', schoolSlotId: null, schoolSlotWillBeAssigned: true });
     expect(deps.book).not.toHaveBeenCalled();
     expect(deps.findOffice.mock.calls.every(([call]) => !call.materialize)).toBe(true);
     const result = await commit(request, preview);
