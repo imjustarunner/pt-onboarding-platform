@@ -419,7 +419,9 @@
           class="ahf-info-banner"
           role="status"
         >
-          The video link will be available after booking.
+          <template v-if="!bookedAppointment">The video link will be available after booking.</template>
+          <template v-else-if="videoLinkReady">The video link is ready. The assigned provider can open it from this appointment’s Info tab.</template>
+          <template v-else>This appointment is saved. Its video link still needs to be prepared from the Info tab.</template>
         </p>
 
         <div v-if="showLocation || showRoom || showOfficeRequestCta || officeRequestActive" class="ahf-location-stack">
@@ -770,6 +772,8 @@ const props = defineProps({
   externalMeetingsEnabled:Boolean,externalMeetingUrl:{type:String,default:''},serviceCodeMessage:{type:String,default:''},
   includeGoogleDialIn:Boolean,googleDialInStatus:{type:String,default:''},
   historicalBooking: Boolean,
+  bookedAppointment: Boolean,
+  videoLinkReady: Boolean,
   seriesStarted: Boolean,
   bookingNotice: { type: Boolean, default: true },
   showBookingNotice: Boolean,

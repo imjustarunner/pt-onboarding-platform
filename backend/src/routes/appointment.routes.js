@@ -1,4 +1,5 @@
 import { recordAppointmentCadence } from '../services/appointmentRecurrence.service.js';
+import { appointmentSeriesDates } from '../services/appointmentSeriesDates.service.js';
 import { recoverAppointmentCalendarCopy } from '../services/appointmentCalendarRecovery.service.js';
 import officeReservations from '../services/appointmentOfficeReservation.service.js';
 import {previewProviderAccountConversion,captureProviderAccountConversion,prepareProviderAccountConversion,activateProviderAccountConversion} from '../controllers/providerAccountConversion.controller.js';
@@ -130,6 +131,15 @@ router.patch('/:id/recurrence-frequency', async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store').json(await recordAppointmentCadence(appointment, req.body?.frequency, req.user.id));
   } catch (error) { next(error); }
 });
+for (const [method,path,action] of [['get','recurrence-dates','get'],['post','recurrence-dates/preview','preview'],['post','recurrence-dates/complete','commit']]) {
+  router[method](`/:id/${path}`,async(req,res,next)=>{
+    try {
+      const appointment=await appointmentStaffTools.authorizeEdit(req.user,Number(req.params.id));
+      await assertAppointmentChangeAccess(req,appointment);
+      res.set('Cache-Control','private, no-store').json(await appointmentSeriesDates[action](req.user,Number(req.params.id),req.body||{}));
+    }catch(error){if(error.status)return res.status(error.status).json({error:{message:error.message}});next(error);}
+  });
+}
 router.get('/:id/office-reservations', async (req,res,next) => {
   try { res.set('Cache-Control','no-store'); res.json(await officeReservations.get(req.user,Number(req.params.id))); }
   catch(error) { if(error.status)return res.status(error.status).json({error:{message:error.message}}); next(error); }

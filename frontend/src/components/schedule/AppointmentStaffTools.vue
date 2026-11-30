@@ -54,6 +54,7 @@ watch(() => props.appointmentId, load, { immediate: true });
     <template v-if="data">
       <Teleport :to="actionsTarget || 'body'" :disabled="!actionsTarget"><AppointmentSessionActions v-if="data.sessionJoinMode" :key="appointmentId" :mode="data.sessionJoinMode" :agency-id="Number(data.agencyId)" :appointment-id="appointmentId" />
       <p v-else-if="data.canOpenLearningWorkspace"><button type="button" :disabled="openingLearning" @click="openLearningWorkspace">{{ openingLearning ? 'Opening…' : 'Open Learning Hub' }}</button></p></Teleport>
+      <div class="staff-tools-row">
       <div class="staff-alert" :class="{ 'staff-alert--active': !!data.alert.text }">
         <div class="staff-alert__heading">
           <strong>Session pin</strong>
@@ -75,17 +76,19 @@ watch(() => props.appointmentId, load, { immediate: true });
           <div class="staff-alert__actions"><button type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save pin' }}</button><button type="button" :disabled="saving" @click="editing = false">Discard changes</button><button v-if="data.alert.text" type="button" :disabled="saving" @click="draft = ''; showOnSchedule = false; save()">Remove pin</button></div>
         </form>
       </div>
-      <div v-for="alert in data.diagnosisAlerts || []" :key="`${alert.clientId}:${alert.diagnosisId}:${alert.code}`" class="staff-alert staff-alert--active" role="status"><strong>Diagnosis review</strong><p>{{ alert.message }}</p><a :href="`/admin/clients/${alert.clientId}?tab=clinical`">Review clinical record</a></div>
       <div v-if="data.clients.length" class="staff-contact">
         <label v-if="data.clients.length > 1">Client<select v-model="selectedClientId" @change="messaging = false"><option v-for="client in data.clients" :key="client.id" :value="client.id">{{ client.name }}</option></select></label>
         <button type="button" class="conversa-launch" :aria-expanded="messaging" @click="messaging = !messaging"><img :src="CONVERSA_LOGO_URL" alt="Conversa" /><span><strong>{{ messaging ? 'Close conversation' : 'Contact client' }}</strong><small>Secure message, email, or text</small></span><span aria-hidden="true">{{ messaging ? '⌃' : '→' }}</span></button>
         <AppointmentConversa v-if="messaging && selectedClient" :key="selectedClient.id" :appointment-id="appointmentId" :agency-id="data.agencyId" :client-id="selectedClient.id" :client-name="selectedClient.name" @close="messaging = false" />
       </div>
+      </div>
+      <div v-for="alert in data.diagnosisAlerts || []" :key="`${alert.clientId}:${alert.diagnosisId}:${alert.code}`" class="staff-alert staff-alert--active" role="status"><strong>Diagnosis review</strong><p>{{ alert.message }}</p><a :href="`/admin/clients/${alert.clientId}?tab=clinical`">Review clinical record</a></div>
     </template>
     <p v-if="saved" role="status">{{ saved }}</p>
   </section>
 </template>
 <style scoped>
+.staff-tools-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}.staff-tools-row>.staff-contact{margin:0;padding:12px;border:1px solid #cbd5e1;border-radius:10px;min-width:0}.staff-tools-row>.staff-alert{min-width:0}@media(max-width:600px){.staff-tools-row{grid-template-columns:minmax(0,1fr)}}
 .conversa-launch{display:flex;align-items:center;gap:16px;width:100%;padding:16px!important;border:1px solid #ccdae8!important;border-radius:14px!important;background:linear-gradient(120deg,#f2f7fc,#fff)!important;text-align:left;color:#17385e!important}.conversa-launch img{width:132px;max-width:32%;height:40px;object-fit:contain}.conversa-launch>span:nth-child(2){display:grid;gap:4px;flex:1}.conversa-launch small{font-size:12px;color:#526b88}.conversa-launch>span:last-child{font-size:22px}.staff-contact{padding-top:12px;border-top:1px solid #e1e8f0}
 
 .session-pin-add{display:inline-flex;align-items:center;gap:12px;background:linear-gradient(110deg,#031d50,#008b9a);color:#fff;border:0;border-radius:999px;padding:10px 22px;margin:10px 0;font-weight:700;font-size:18px;box-shadow:0 2px 5px #002c4940}.session-pin-add span{border-left:1px solid #ffffffa0;padding-left:14px}.pin-icon-action{padding:5px 8px;min-width:32px;min-height:32px}.clip-visibility{border:0;padding:0;margin:12px 0}.clip-visibility legend{font-size:13px;font-weight:600}.clip-visibility label{display:flex;align-items:center;gap:8px;margin:8px 0}.clip-visibility input{width:auto;margin:0;flex:none}

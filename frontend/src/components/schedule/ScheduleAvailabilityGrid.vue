@@ -1972,6 +1972,10 @@
               @open-note="editorWorkspaceTab = 'note'"
               @join="startTrackedSupvMeet"
             />
+            <p v-if="editorIsClinical && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" role="status">
+              <template v-if="editorAppointmentBaseline.googleMeetReady || editorMeetLink">The Google Meet link is ready. The assigned provider can open it here in Info.</template>
+              <template v-else>This appointment is saved. Its Google Meet link still needs to be prepared.</template>
+            </p>
             <div v-if="editorCanPrepareMeet" class="nr-reservation-actions">
               <button type="button" class="btn btn-secondary btn-sm" :disabled="editorPreparingMeet" @click="retrySavedAppointmentMeet">
                 {{ editorPreparingMeet ? 'Preparing link…' : 'Create Google Meet link' }}
@@ -2056,8 +2060,11 @@
               <button type="submit" class="btn btn-secondary btn-sm" :disabled="!editorCadence.frequency || editorCadence.busy">Save frequency</button>
             </form>
             <p v-if="['info','edit'].includes(editorWorkspaceTab) && editorCadence.message" class="appt-workspace-panel" :role="editorCadence.error ? 'alert' : 'status'">{{ editorCadence.message }}</p>
+        <AppointmentSeriesDates v-if="['info','edit'].includes(editorWorkspaceTab) && editorIsClinical && Number(editorAppointmentId)>0" :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" />
         <AppointmentEditorShell
           v-show="editorWorkspaceTab === 'edit'"
+          :booked-appointment="Number(editorAppointmentId) > 0"
+          :video-link-ready="editorAppointmentBaseline?.googleMeetReady === true"
           :title="modalEditorTitle"
           :learning="editorIsLearning"
           :subtitle="modalScheduleSubtitle"
@@ -6262,6 +6269,7 @@ import SupervisionPresenterCasePanel from './SupervisionPresenterCasePanel.vue';
 import { availabilityOccursOn } from '../../utils/availabilityRecurrence.js';
 import AvailabilityPublicationEdit from '../availability/AvailabilityPublicationEdit.vue';
 import RecurrenceControls from './RecurrenceControls.vue';
+import AppointmentSeriesDates from './AppointmentSeriesDates.vue';
 import OpenSlotPlusOfficeRequestBody from './OpenSlotPlusOfficeRequestBody.vue';
 import { useAppointmentChange } from '../../composables/useAppointmentChange.js';
 import AppointmentRemindersPanel from './AppointmentRemindersPanel.vue';
@@ -15419,7 +15427,8 @@ const editorMeetError = ref('');
 const editorCanPrepareMeet = computed(() => {
   const saved = editorAppointmentBaseline.value;
   return saved?.videoRoomMode === 'google_meet' && !saved.googleMeetUrl
-    && Number(saved.providerUserId) === Number(authStore.user?.id)
+    && !saved.googleMeetReady
+    && (Number(saved.providerUserId) === Number(authStore.user?.id) || ['super_admin','admin','staff','support','clinical_practice_assistant'].includes(authStore.user?.role))
     && ['scheduled', 'confirmed', 'client_confirmed', 'in_progress'].includes(saved.status)
     && Number(parseScheduleInstant(saved.endAt)) > Date.now();
 });
@@ -15431,8 +15440,8 @@ async function retrySavedAppointmentMeet() {
   editorPreparingMeet.value = true;
   try {
     const result = await openCounselingFromAppointment({ agencyId, appointmentId: id });
-    if (Number(editorAppointmentId.value) === id && result.meetUrl) {
-      editorAppointmentBaseline.value = { ...editorAppointmentBaseline.value, googleMeetUrl: result.meetUrl };
+    if (Number(editorAppointmentId.value) === id && result.meetingReady) {
+      editorAppointmentBaseline.value = { ...editorAppointmentBaseline.value, googleMeetReady: true, ...(result.meetUrl ? {googleMeetUrl: result.meetUrl} : {}) };
     }
   } catch (error) {
     if (Number(editorAppointmentId.value) === id) {
@@ -17295,7 +17304,7 @@ async function loadEditorReminders() {
         );
         if (editorStatus.value === editorStatusBaseline.value) editorStatus.value=String(appointment.attendanceStatus || appointment.status || 'scheduled');
         editorStatusBaseline.value=String(appointment.attendanceStatus || appointment.status || 'scheduled');
-        editorAppointmentBaseline.value={id:apptId,hydrated:true,serviceCode:String(appointment.serviceCode || appointment.billing?.serviceCode || ''),tenantServiceId:Number(appointment.tenantServiceId || 0),serviceLocationId:Number(appointment.serviceLocationId || 0),modality:String(appointment.modality || ''),audioOnly:appointment.audioOnly===true,googleMeetUrl:appointment.googleMeetUrl || '',providerUserId:appointment.providerUserId,status:appointment.status,startAt:appointment.startAt,endAt:appointment.endAt,videoRoomMode:appointment.videoRoomMode || 'unique_session',externalMeetingUrl:appointment.externalMeetingUrl || '',includeGoogleDialIn:appointment.includeGoogleDialIn===true,notificationMode:appointment.notificationMode || 'default',customReminders:JSON.stringify(appointment.customReminders || [])};
+        editorAppointmentBaseline.value={id:apptId,hydrated:true,serviceCode:String(appointment.serviceCode || appointment.billing?.serviceCode || ''),tenantServiceId:Number(appointment.tenantServiceId || 0),serviceLocationId:Number(appointment.serviceLocationId || 0),modality:String(appointment.modality || ''),audioOnly:appointment.audioOnly===true,googleMeetReady:appointment.googleMeetReady===true,googleMeetUrl:appointment.googleMeetUrl || '',providerUserId:appointment.providerUserId,status:appointment.status,startAt:appointment.startAt,endAt:appointment.endAt,videoRoomMode:appointment.videoRoomMode || 'unique_session',externalMeetingUrl:appointment.externalMeetingUrl || '',includeGoogleDialIn:appointment.includeGoogleDialIn===true,notificationMode:appointment.notificationMode || 'default',customReminders:JSON.stringify(appointment.customReminders || [])};
         if (!edited) {
           if (appointment.modality) {editorModality.value=String(appointment.modality);bookingModality.value=String(appointment.modality);}
           if (appointment.serviceCode || appointment.billing?.serviceCode) bookingServiceCode.value=String(appointment.serviceCode || appointment.billing.serviceCode);

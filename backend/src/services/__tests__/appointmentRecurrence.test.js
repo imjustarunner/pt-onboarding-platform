@@ -2,6 +2,13 @@ import {expect,it,vi} from 'vitest';
 const db=vi.hoisted(()=>({execute:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:db}));
 import {appointmentRecurrence,getAppointmentRecurrence,recordAppointmentCadence} from '../appointmentRecurrence.service.js';
+import {cancellationSeries} from '../../utils/guardianCancellationScope.js';
+it('retains a client series when added dates use a separate reserved office occurrence',()=>{
+ expect(appointmentRecurrence({session_context_json:{appointmentClientSeriesKey:'original-client-series',reservedSessionBookingFrequency:'BIWEEKLY'}})).toEqual({recurrenceSeriesId:'original-client-series',recurrenceFrequency:'BIWEEKLY'});
+ expect(cancellationSeries({recurrenceSeriesId:'office-session:original'})).toEqual(cancellationSeries({source:'reserved_office_session:original'}));
+ expect(cancellationSeries({recurrenceSeriesId:'office-plan:7'})).toEqual(cancellationSeries({officeBookingPlanId:7}));
+ expect(appointmentRecurrence({session_context_json:{appointmentClientSeriesKey:'original',appointmentMoveDetached:true,reservedSessionBookingFrequency:'BIWEEKLY'}})).toEqual({recurrenceSeriesId:null,recurrenceFrequency:'ONCE'});
+});
 it('uses a session cadence independently of weekly standing office reservations',()=>{
   expect(appointmentRecurrence({session_context_json:JSON.stringify({reservedSessionBookingKey:'key',reservedSessionBookingFrequency:'MONTHLY'}),booked_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:'office-session:key',recurrenceFrequency:'MONTHLY'});
   expect(appointmentRecurrence({session_context_json:{reservedSessionBookingKey:'key',reservedSessionBookingFrequency:'ONCE'},booked_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:null,recurrenceFrequency:'ONCE'});

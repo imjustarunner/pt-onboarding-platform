@@ -5,7 +5,7 @@ import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 import { utcDateToZonedYmd, utcMysqlToIso } from '../utils/zonedWallTime.util.js';
 
 async function availableRooms(row, officeId, { executor = pool, eventId = null } = {}) {
-  const [rooms] = await executor.execute(`SELECT e.id,e.room_id,r.label,r.name FROM office_events e JOIN office_rooms r ON r.id=e.room_id
+  const [rooms] = await executor.execute(`SELECT e.id,e.room_id,e.booking_plan_id,r.label,r.name FROM office_events e JOIN office_rooms r ON r.id=e.room_id
     WHERE e.office_location_id=? AND r.location_id=e.office_location_id AND r.is_active=1
       AND COALESCE(e.booked_provider_id,e.assigned_provider_id)=?
       AND e.start_at<=? AND e.end_at>=? AND (e.status='BOOKED' OR (e.status='RELEASED' AND e.slot_state IN ('ASSIGNED_AVAILABLE','ASSIGNED_TEMPORARY')))
@@ -57,7 +57,7 @@ export async function agendaOfficeReservation({ actor, row, materialize = false 
       room = await availableRooms(row, office.id);
     }
   }
-  return room ? { office, eventId: Number(room.id), roomId: Number(room.room_id), label: room.label || room.name || `Room #${room.room_id}` } : null;
+  return room ? { office, eventId: Number(room.id), roomId: Number(room.room_id), bookingPlanId:Number(room.booking_plan_id)||null, label: room.label || room.name || `Room #${room.room_id}` } : null;
 }
 
 export async function bookAgendaOfficeReservation({ actor, row, reservation, existing }) {

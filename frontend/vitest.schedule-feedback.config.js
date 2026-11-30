@@ -17,6 +17,7 @@ export default {
     'src/components/schedule/__tests__/ScheduleBookingJobs.test.js',
     'src/utils/__tests__/ownedOfficeBooking.test.js',
     'src/components/schedule/__tests__/AppointmentStaffTools.test.js',
+    'src/components/schedule/__tests__/AppointmentSeriesDates.test.js',
     'src/components/schedule/__tests__/AppointmentOfficeReservation.test.js',
     'src/components/schedule/__tests__/ScheduleAgencyLogo.test.js',
     'src/components/schedule/__tests__/AppointmentReminderSettings.test.js',

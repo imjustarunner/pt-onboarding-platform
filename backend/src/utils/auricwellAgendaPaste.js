@@ -103,7 +103,7 @@ export function parseAuricwellAgendaPaste(text, weekStart, { multipleWeeks = fal
     if (/^(?:date|day)\s*[|\t]\s*(?:start|time)/i.test(raw) || (!index && /^\d+$/.test(raw))) continue;
     // Copying the whole agenda page includes navigation. Do not consume a pending
     // appointment time or change the current date for these known page labels.
-    if (/^(?:print|agenda|day|week|month|today|tomorrow|yesterday|previous|next|currently displaying(?:\s+agenda view for(?:\s+.+)?)?)$/i.test(raw)) continue;
+    if (/^(?:print|agenda(?:\s+for\s+.+)?|day|week|month|today|tomorrow|yesterday|previous|next|currently displaying(?:\s+agenda view for(?:\s+.+)?)?)$/i.test(raw)) continue;
     let remaining = raw.replace(/^[-•*]\s*/, '');
     const weekday = remaining.match(weekdayPattern);
     const heading = readAgendaDate(remaining, week, weekday);
@@ -117,6 +117,8 @@ export function parseAuricwellAgendaPaste(text, weekStart, { multipleWeeks = fal
       currentDate = date;
       if (heading.text) remaining = remaining.replace(heading.text, '');
       if (weekday) remaining = remaining.replace(weekday[0], '');
+      // TherapyNotes appends a relative-day label to dated headings.
+      if (/^\s*(?:today|tomorrow|yesterday)\s*$/i.test(remaining)) remaining = '';
     }
     const range = remaining.trim().match(/^(\d{1,2}(?::[0-5]\d)?\s*(?:[ap]\.?m\.?)?)\s*[-–—]\s*(\d{1,2}(?::[0-5]\d)?\s*(?:[ap]\.?m\.?)?)\s*$/i);
     if (range) {
@@ -173,7 +175,9 @@ export function suggestAgendaLocation(row, locations, schoolIds) {
   const candidates = locations.filter(location => {
     const pos = String(location.place_of_service);
     if (kind === 'school') return pos === '03' && schoolIds.includes(Number(location.school_organization_id));
-    if (kind === 'remote' && /^telehealth$|^telemedicine$|^virtual$|^video$/i.test(label)) return ['02', '10'].includes(pos);
+    // A plain remote label represents the client at home. An explicitly
+    // away-from-home label must never be silently mapped to POS 10.
+    if (kind === 'remote' && /^(?:telehealth|telemedicine|virtual|video)$/i.test(label)) return pos === '10';
     if (kind === 'office' && /^office$|^main office$/i.test(label)) return pos === '11';
     return [location.name, location.billing_office_name, location.street_address, location.billing_office_street].some(value => {
       const token = compact(value);

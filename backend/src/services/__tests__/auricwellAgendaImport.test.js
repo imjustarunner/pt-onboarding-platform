@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn(), getConnection: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../../controllers/appointment.controller.js', () => ({ createAppointmentHandler: vi.fn() }));
 import { createAuricwellAgendaImporter } from '../auricwellAgendaImport.service.js';
-import { agendaClock, parseAuricwellAgendaPaste } from '../../utils/auricwellAgendaPaste.js';
+import { agendaClock, parseAuricwellAgendaPaste, suggestAgendaLocation } from '../../utils/auricwellAgendaPaste.js';
 import { createAppointmentHandler } from '../../controllers/appointment.controller.js';
 
 const actor = { id: 7, role: 'admin' };
@@ -23,6 +23,19 @@ beforeEach(() => {
 });
 
 describe('weekly agenda paste suggestions', () => {
+  it('ignores the copied provider heading and relative date suffix while resolving plain telehealth to the client at home',async()=>{
+    const text='Agenda for Jordan Provider\nPrint\nMonday 11/30 Tomorrow\n4:30 - 5:00PM\nAvHa: Therapy Session (90832) - Telehealth';
+    const parsed=parseAuricwellAgendaPaste(text,'2026-11-30');expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({clientInput:'AvHa',locationInput:'Telehealth',date:'2026-11-30',startTime:'16:30'});
+    const locations=[{id:6,name:"Telehealth - In Patient's Home",place_of_service:'10'},{id:7,name:'Telehealth - Away from home',place_of_service:'02'}];
+    expect(suggestAgendaLocation(parsed[0],locations,[])).toMatchObject({id:6});
+    expect(suggestAgendaLocation({...parsed[0],locationInput:'Telehealth - Away from home'},locations,[])).toMatchObject({id:7});
+    expect(suggestAgendaLocation(parsed[0],[locations[1]],[])).toBeNull();
+    expect(suggestAgendaLocation(parsed[0],[locations[0],{...locations[0],id:8}],[])).toBeNull();
+    deps.loadContext.mockResolvedValue({...context(),locations,services:context().services.map(s=>({...s,serviceCode:'90832'}))});
+    const result=await service.preview({actor,input:{...base(),weekStart:'2026-11-30',text,defaults:{...base().defaults,tenantServiceId:3}}});
+    expect(result.rows[0]).toMatchObject({serviceLocationId:6,modality:'TELEHEALTH',errors:[]});
+  });
   it('ignores copied navigation while preserving appointment blocks and unknown lines for review', () => {
     const rows = parseAuricwellAgendaPaste(`Print
 Currently Displaying agenda view for
@@ -56,6 +69,15 @@ Lunch break`, '2026-11-30');
 });
 
 describe('reviewed agenda creation', () => {
+  it('resumes a long import in signed batches without repeating completed booking work',async()=>{
+    const input={...base(),defaults:{...base().defaults,recurrence:'WEEKLY',occurrenceCount:6}};
+    const preview=await service.preview({actor,input});
+    const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+    const first=await service.commit({actor,input:request});
+    expect(first).toMatchObject({hasMore:true,complete:false,completedCount:4,totalCount:6});expect(deps.book).toHaveBeenCalledTimes(4);
+    const second=await service.commit({actor,input:{...request,previewToken:first.continuationToken}});
+    expect(second).toMatchObject({complete:true,completedCount:6});expect(deps.book).toHaveBeenCalledTimes(6);
+  });
   it('keeps a canceled source visit blocked across reviews and recurrence inference', async () => {
     const input = { ...base(), scheduleMode: 'recurring', untilDate: '2026-11-02', text: `Monday 10/19/2026
 09:00 - 09:50
@@ -231,7 +253,12 @@ CaPo: Therapy Session (90837) - District 11`;
     schoolSlots: [{ id: 11, client_id: 41, school_organization_id: 70, weekday: 'Monday' }]
   });
   const input = () => ({ ...base(), weekStart: '2026-11-30', text, scheduleMode: 'as_sent', defaults: {} });
-  const commit = (input, preview) => service.commit({ actor, input: { ...input, rows: preview.rows, previewToken: preview.previewToken, confirm: true } });
+  const commit = async (input, preview) => {
+    const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+    let result;const appointments=[];
+    do{result=await service.commit({actor,input:request});appointments.push(...result.appointments);request.previewToken=result.continuationToken;}while(result.hasMore);
+    return {...result,appointments,createdCount:appointments.filter(a=>!a.existing).length,existingCount:appointments.filter(a=>a.existing).length,officeRoomsBooked:appointments.filter(a=>a.officeVisit&&a.roomReserved).length,officeVisitsWithoutRoom:appointments.filter(a=>a.officeVisit&&!a.roomReserved).length};
+  };
 
   beforeEach(() => {
     deps.loadContext.mockImplementation(async () => scopedContext());

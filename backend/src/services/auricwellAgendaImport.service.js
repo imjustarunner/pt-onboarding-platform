@@ -122,7 +122,7 @@ async function findOwnedCalendarEvent(row, appointment) {
   return { id: Number(event.id) };
 }
 
-async function checkConflict(row, existing) {
+export async function checkConflict(row, existing) {
   await assertAppointmentWindowAvailable(pool, { agencyId: row.agencyId, providerUserId: row.providerId, status: 'scheduled', startAt: row.startAt, endAt: row.endAt,
     sourceTimezone: row.timeZone, providerScheduleEventId: existing?.providerScheduleEventId || existing?.agendaRecoverableEventId || null, officeEventId: existing?.officeEventId || null }, existing?.id || null);
   const [clientBookings] = await pool.execute(`SELECT a.id FROM appointments a JOIN appointment_participants p ON p.appointment_id=a.id
@@ -132,7 +132,7 @@ async function checkConflict(row, existing) {
   if (clientBookings.length) throw fail(409, 'This client already has an overlapping appointment.');
 }
 
-async function canonicalBook({ actor, row, acknowledgeSameDayServices }) {
+export async function canonicalBook({ actor, row, acknowledgeSameDayServices }) {
   const { createAppointmentHandler } = await import('../controllers/appointment.controller.js');
   let status = 200, body;
   const response = { status(value) { status = value; return this; }, json(value) { body = value; return this; } };
@@ -140,15 +140,17 @@ async function canonicalBook({ actor, row, acknowledgeSameDayServices }) {
     agencyId: row.agencyId, providerUserId: row.providerId, tenantServiceId: row.tenantServiceId,
     serviceCode: row.serviceCode, startAt: `${row.startAt.replace(' ', 'T')}Z`, endAt: `${row.endAt.replace(' ', 'T')}Z`,
     timeZone: row.timeZone, modality: row.modality, serviceLocationId: row.serviceLocationId,
+    ...(row.audioOnly !== undefined ? {audioOnly:row.audioOnly} : {}),
+    ...(row.videoRoomMode ? {videoRoomMode:row.videoRoomMode} : {}),
     ...(row.officeLocationId ? { officeLocationId: row.officeLocationId } : {}),
     participants: [{ clientId: row.clientId, role: 'client' }], recurrence: 'ONCE', occurrenceCount: 1,
     source: row.source, title: 'Session', createProviderScheduleEvent: true, acknowledgeSameDayServices
   } }, response, error => { throw error; });
   if (status >= 400 || !body?.appointment?.id) throw Object.assign(fail(status >= 400 ? status : 500, body?.error?.message || 'The appointment could not be completed.', body?.error?.code), { createdAppointmentIds: body?.createdAppointmentIds || [] });
-  return body.appointment;
+  return body.googleCalendarWarning ? {...body.appointment,schedulingWarnings:[body.googleCalendarWarning]} : body.appointment;
 }
 
-async function completeFacets({ actor, row, appointment }) {
+export async function completeFacets({ actor, row, appointment }) {
   const { ensureAppointmentClinicalLink } = await import('./appointmentClinicalLink.service.js');
   const requiredClientId = ['clinical', 'school'].includes(row.clientType) ? row.clientId : null;
   const sessions = await ensureAppointmentClinicalLink(appointment.id, actor.id, { requiredClientId });
@@ -206,7 +208,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     linkSchool: async input => (await import('./schoolAppointmentTransition.service.js')).linkSchoolAppointment(input),
     sign: claims => jwt.sign(claims, config.jwt.secret, { expiresIn: '15m', audience: 'auricwell-agenda-import' }),
     verify: token => jwt.verify(token, config.jwt.secret, { audience: 'auricwell-agenda-import' }),
-    now: () => Date.now(), ...overrides
+    now: () => Date.now(), batchSize: 4, batchBudgetMs: 60000, ...overrides
   };
 
   async function options({ actor, agencyId, providerId, planner = false }) {
@@ -418,7 +420,21 @@ export function createAuricwellAgendaImporter(overrides = {}) {
       }
       if (prepared.summary.sameDayWarning && input.acknowledgeSameDayServices !== true) throw fail(409, 'Review and acknowledge the same-day service warning before scheduling.', 'SAME_DAY_SERVICE_WARNING');
       const appointments = [];
+      const completedSources = new Set(claims.completedSources || []);
+      const startedAt = deps.now();
+      let processed = 0;
       for (const row of prepared.occurrences) {
+        if (completedSources.has(row.source)) continue;
+        if (processed && (processed >= deps.batchSize || deps.now() - startedAt >= deps.batchBudgetMs)) {
+          const next = await prepare({ actor, input, issueToken: false, planner });
+          if (next.summary.blockedRows || next.claims.planHash !== claims.planHash) {
+            return { ok: false, complete: false, appointments, savedAppointmentIds: appointments.map(item => item.id),
+              message: 'Saved appointments are retained. The remaining dates need a fresh review before continuing.' };
+          }
+          return { ok: true, complete: false, hasMore: true, appointments,
+            completedCount: completedSources.size, totalCount: prepared.occurrences.length,
+            continuationToken: deps.sign({ ...next.claims, completedSources: [...completedSources] }) };
+        }
         let appointment;
         try {
           await deps.clientLock(row, async () => {
@@ -433,7 +449,9 @@ export function createAuricwellAgendaImporter(overrides = {}) {
             }
             appointment = await deps.completeFacets({ actor, row, appointment });
             if (row.schoolSlotId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey });
-            appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId) });
+            appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId), ...(appointment.schedulingWarnings?.length?{schedulingWarnings:appointment.schedulingWarnings}:{}) });
+            completedSources.add(row.source);
+            processed += 1;
           });
         } catch (error) {
           return { ok: false, complete: false, appointments, failedRowId: row.rowId, error: error.message,
@@ -441,7 +459,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
             message: 'Some appointments may already be saved. Preview and retry this same agenda; matching appointments will be reused.' };
         }
       }
-      return { ok: true, complete: true, appointments, createdCount: appointments.filter(item => !item.existing).length, existingCount: appointments.filter(item => item.existing).length,
+      return { ok: true, complete: true, appointments, completedCount: completedSources.size, totalCount: prepared.occurrences.length, createdCount: appointments.filter(item => !item.existing).length, existingCount: appointments.filter(item => item.existing).length,
         officeRoomsBooked: appointments.filter(item => item.officeVisit && item.roomReserved).length,
         officeVisitsWithoutRoom: appointments.filter(item => item.officeVisit && !item.roomReserved).length };
     });

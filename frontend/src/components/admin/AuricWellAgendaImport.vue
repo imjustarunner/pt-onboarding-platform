@@ -64,10 +64,12 @@
         <label v-if="summary?.sameDayWarning" class="aw-agenda-check"><input v-model="acknowledgeSameDay" type="checkbox" :disabled="busy" />I reviewed the same-day services. No billing modifier will be applied automatically.</label>
         <label class="aw-agenda-check"><input v-model="confirmed" type="checkbox" :disabled="busy || !previewToken" />I reviewed the client identities, time zone, times, locations, and recurrence. Create these appointments and use normal scheduling notifications.</label>
         <button type="button" class="aw-create" :disabled="busy || !previewToken || !confirmed || (summary?.sameDayWarning && !acknowledgeSameDay)" @click="commit">{{ saving ? 'Scheduling appointments…' : `Create reviewed appointments${summary ? ` (${summary.newAppointments} new)` : ''}` }}</button>
+        <p v-if="saving && progress" role="status">{{ progress }}</p>
       </template>
       <div v-if="result" class="aw-agenda-result" :class="{ 'aw-warning': !result.complete }" role="status">
         <p v-if="result.complete">Scheduled {{ result.createdCount }} new appointments; kept {{ result.existingCount }} existing appointments.</p>
         <p v-if="result.complete && (result.officeRoomsBooked || result.officeVisitsWithoutRoom)">Office visits · {{ result.officeRoomsBooked }} with a room · {{ result.officeVisitsWithoutRoom }} at the building without a room.</p>
+        <template v-if="result.appointments?.some(appointment=>appointment.schedulingWarnings?.length)"><p>Saved appointments with tasks needing attention:</p><ul><li v-for="warning in [...new Set(result.appointments.flatMap(appointment=>appointment.schedulingWarnings||[]))]" :key="warning">{{warning}}</li></ul></template>
         <template v-if="!result.complete"><p>{{ result.error }}</p><p>{{ result.message }}</p><p v-if="result.savedAppointmentIds?.length">Saved appointment IDs: {{ result.savedAppointmentIds.join(', ') }}</p></template>
       </div>
     </template>
@@ -82,7 +84,7 @@ import { transitionRequestScope } from '../../utils/transitionRequestScope.js';
 const props = defineProps({ agencyId: { type: [Number, String], required: true }, providerId: { type: [Number, String], required: true }, providerLabel: { type: String, default: '' } });
 const emit = defineEmits(['saved', 'busy']);
 const api = transitionRequestScope(sharedApi, () => props.agencyId);
-const options = ref(null), loading = ref(false), previewing = ref(false), saving = ref(false), error = ref('');
+const options = ref(null), loading = ref(false), previewing = ref(false), saving = ref(false), error = ref(''), progress = ref('');
 const weekStart = ref(''), scheduleMode = ref('as_sent'), untilDate = ref(''), timeZone = ref(''), text = ref(''), rows = ref([]), summary = ref(null), previewToken = ref(null), confirmed = ref(false), acknowledgeSameDay = ref(false), result = ref(null);
 const defaults = ref({ durationMinutes: '', tenantServiceId: '', serviceLocationId: '', modality: '', recurrence: 'ONCE' });
 const busy = computed(() => loading.value || previewing.value || saving.value);
@@ -147,12 +149,24 @@ async function commit() {
   const key = contextKey(), input = { ...payload(true), previewToken: previewToken.value, confirm: true, acknowledgeSameDayServices: acknowledgeSameDay.value };
   error.value = ''; result.value = null; saving.value = true;
   try {
-    const { data } = await api.post('/auricwell-agenda-import/commit', input, { timeout: 300000 });
-    emit('saved', { ...data, agencyId: input.agencyId, providerId: input.providerId });
-    if (key !== contextKey()) return;
-    result.value = data; invalidate();
-  } catch (exception) { if (key === contextKey()) { showError(exception); invalidate(); } }
-  finally { saving.value = false; }
+    const appointments = new Map();
+    let data;
+    do {
+      ({ data } = await api.post('/auricwell-agenda-import/commit', input, { timeout: 300000 }));
+      for (const appointment of data.appointments || []) appointments.set(appointment.id, appointment);
+      if (key !== contextKey()) return;
+      progress.value = `${data.completedCount || appointments.size} of ${data.totalCount || summary.value?.appointments || 0} appointments processed. Keep this page open.`;
+      if (data.hasMore && !data.continuationToken) throw new Error('The next batch needs a fresh preview. Saved appointments are retained.');
+      if (data.hasMore) input.previewToken = data.continuationToken;
+    } while (data.hasMore);
+    const all = [...appointments.values()];
+    result.value = { ...data, appointments: all, createdCount: all.filter(item => !item.existing).length, existingCount: all.filter(item => item.existing).length,
+      officeRoomsBooked: all.filter(item => item.officeVisit && item.roomReserved).length,
+      officeVisitsWithoutRoom: all.filter(item => item.officeVisit && !item.roomReserved).length };
+    emit('saved', { ...result.value, agencyId: input.agencyId, providerId: input.providerId });
+    invalidate();
+  } catch (exception) { if (key === contextKey()) { showError(exception); error.value += ' Saved appointments are retained. Preview and retry this same agenda to continue without duplicates.'; invalidate(); } }
+  finally { saving.value = false; progress.value = ''; }
 }
 watch(() => [props.agencyId, props.providerId], loadOptions, { immediate: true });
 onBeforeUnmount(() => { requestId += 1; emit('busy', false); });
