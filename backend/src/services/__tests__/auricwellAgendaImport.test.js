@@ -31,7 +31,7 @@ describe('weekly agenda paste suggestions', () => {
     expect(suggestAgendaLocation(parsed[0],locations,[])).toMatchObject({id:6});
     expect(suggestAgendaLocation({...parsed[0],locationInput:'Telehealth - Away from home'},locations,[])).toMatchObject({id:7});
     expect(suggestAgendaLocation(parsed[0],[locations[1]],[])).toBeNull();
-    expect(suggestAgendaLocation(parsed[0],[locations[0],{...locations[0],id:8}],[])).toBeNull();
+    expect(suggestAgendaLocation(parsed[0],[locations[0],{...locations[0],id:8}],[])).toMatchObject({id:6});
     deps.loadContext.mockResolvedValue({...context(),locations,services:context().services.map(s=>({...s,serviceCode:'90832'}))});
     const result=await service.preview({actor,input:{...base(),weekStart:'2026-11-30',text,defaults:{...base().defaults,tenantServiceId:3}}});
     expect(result.rows[0]).toMatchObject({serviceLocationId:6,modality:'TELEHEALTH',errors:[]});
@@ -292,12 +292,12 @@ CaPo: Therapy Session (90837) - District 11`;
     expect((await commit(request, preview)).existingCount).toBe(9);
   });
 
-  it('suggests weekly and biweekly recurrence, honors the end date and keeps an observed gap', async () => {
+  it('suggests weekly and biweekly recurrence through the end date independently for each client', async () => {
     const request = { ...input(), scheduleMode: 'recurring', untilDate: '2026-12-17' };
     const preview = await service.preview({ actor, input: request });
-    expect(preview.summary).toMatchObject({ newAppointments: 9, blockedRows: 0, rows: 5 });
+    expect(preview.summary).toMatchObject({ newAppointments: 10, blockedRows: 0, rows: 4 });
     expect(preview.rows.find(row => row.clientId === 41)).toMatchObject({ recurrence: 'WEEKLY', occurrenceDates: ['2026-11-30', '2026-12-07', '2026-12-14'] });
-    expect(preview.rows.filter(row => row.clientId === 43).map(row => [row.date, row.recurrence])).toEqual([['2026-12-03', 'ONCE'], ['2026-12-10', 'ONCE']]);
+    expect(preview.rows.filter(row => row.clientId === 43).map(row => [row.date, row.recurrence])).toEqual([['2026-12-03', 'WEEKLY']]);
     const biweekly = await service.preview({ actor, input: { ...request, untilDate: '2027-01-06',
       text: 'Monday 11/30 | 08:45 | 09:45 | Avery Hart\nMonday 12/14 | 08:45 | 09:45 | Avery Hart',
       defaults: { tenantServiceId: 4, serviceLocationId: 7 } } });
