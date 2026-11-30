@@ -138,8 +138,11 @@
             >
               Billing tickets
             </button>
-            <select v-model="schoolSort">
-              <option value="">School order</option>
+            <select v-model="ticketSort" aria-label="Sort tickets">
+              <option value="newest">Newest received</option>
+              <option value="activity">Most recent activity</option>
+              <option value="oldest">Oldest received</option>
+              <option value="priority">Open and priority first</option>
               <option value="school_asc">School A→Z</option>
               <option value="school_desc">School Z→A</option>
             </select>
@@ -192,7 +195,7 @@
               <span v-if="t.client_identifier_code || t.client_initials">
                 · {{ t.client_identifier_code || t.client_initials }}
               </span>
-              <span class="updated">{{ formatRelative(t.updated_at || t.created_at) }}</span>
+              <span class="updated" :title="ticketSort === 'activity' ? 'Most recent activity' : 'Received'">{{ formatRelative(ticketSort === 'activity' ? (t.last_activity_at || t.updated_at || t.created_at) : t.created_at) }}</span>
             </div>
             <div v-if="assigneeName(t)" class="assignee">{{ assigneeName(t) }}</div>
           </li>
@@ -1079,6 +1082,7 @@
 </template>
 
 <script setup>
+import { sortTicketQueue } from '../../utils/ticketQueueSort.js';
 import PublicCareReferralLink from './PublicCareReferralLink.vue';
 import MessageLinkText from '../messages/MessageLinkText.vue';
 import MessageLinkControl from '../messages/MessageLinkControl.vue';
@@ -1310,7 +1314,7 @@ const priorityFilter = ref('');
 const sourceChannel = ref('');
 const creatorRoleFilter = ref('');
 const topicFilter = ref('');
-const schoolSort = ref(''); // '' | 'school_asc' | 'school_desc'
+const ticketSort = ref('newest');
 const ticketTopics = TICKET_TOPICS;
 const hasBillingAccess = computed(() =>
   !!(authStore.user?.hasBillingAccess || authStore.user?.has_billing_access)
@@ -1324,6 +1328,7 @@ function toggleBillingFocus() {
 }
 function sortTicketsForViewer(list) {
   const rows = Array.isArray(list) ? [...list] : [];
+  if (ticketSort.value !== 'priority') return sortTicketQueue(rows, ticketSort.value);
   if (!hasBillingAccess.value || topicFilter.value) return rows;
   return rows.sort((a, b) => {
     const ab = String(a.topic || '') === 'billing' ? 0 : 1;
@@ -1928,8 +1933,11 @@ async function loadMetrics() {
   }
 }
 
+let ticketLoadSequence = 0;
 async function loadTickets() {
   if (props.embedded) return;
+  const sequence = ++ticketLoadSequence;
+  const current = () => !disposed && sequence === ticketLoadSequence;
   loading.value = true;
   error.value = '';
   try {
@@ -1938,6 +1946,7 @@ async function loadTickets() {
     const hasAgency = !isPlatform && Number.isFinite(selectedAgencyId) && selectedAgencyId > 0;
     if (useSubmittedTickets.value) {
       const r = await api.get('/support-tickets/mine', { skipGlobalLoading: true });
+      if (!current()) return;
       let list = Array.isArray(r.data) ? r.data : [];
       if (isPlatform) {
         list = list.filter((t) => String(t.target_scope || 'tenant').toLowerCase() === 'platform');
@@ -1962,7 +1971,7 @@ async function loadTickets() {
       }
       tickets.value = sortTicketsForViewer(list);
     } else {
-      const params = { limit: 80 };
+      const params = { limit: 80, sort: ticketSort.value };
       if (searchInput.value.trim()) params.q = searchInput.value.trim();
       if (priorityFilter.value) params.priority = priorityFilter.value;
       if (sourceChannel.value) params.sourceChannel = sourceChannel.value;
@@ -1973,25 +1982,19 @@ async function loadTickets() {
       if (displayStatus.value) params.displayStatus = displayStatus.value;
       if (viewMode.value === 'mine') params.mine = true;
       const r = await api.get('/support-tickets', { params, skipGlobalLoading: true });
+      if (!current()) return;
       tickets.value = sortTicketsForViewer(Array.isArray(r.data) ? r.data : []);
-    }
-    // Apply school sort if active.
-    if (schoolSort.value) {
-      tickets.value = [...tickets.value].sort((a, b) => {
-        const na = String(a.school_name || '').toLowerCase();
-        const nb = String(b.school_name || '').toLowerCase();
-        return schoolSort.value === 'school_asc' ? na.localeCompare(nb) : nb.localeCompare(na);
-      });
     }
     if (selectedId.value) {
       const found = tickets.value.find((t) => t.id === selectedId.value);
       if (found) selected.value = found;
     }
   } catch (e) {
+    if (!current()) return;
     error.value = e?.response?.data?.error?.message || e?.message || 'Failed to load tickets';
     tickets.value = [];
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -2878,19 +2881,8 @@ watch(searchInput, () => {
   searchDebounceTimer = setTimeout(() => loadTickets(), 350);
 });
 
-// Apply school sort whenever the sort selection changes (client-side only, no reload).
-watch(schoolSort, () => {
-  if (!tickets.value.length) return;
-  if (!schoolSort.value) {
-    loadTickets(); // restore default backend order
-    return;
-  }
-  tickets.value = [...tickets.value].sort((a, b) => {
-    const na = String(a.school_name || '').toLowerCase();
-    const nb = String(b.school_name || '').toLowerCase();
-    return schoolSort.value === 'school_asc' ? na.localeCompare(nb) : nb.localeCompare(na);
-  });
-});
+// Sort before the backend limit, so recent tickets outside the current page appear.
+watch(ticketSort, () => loadTickets());
 
 watch(
   () => route.query?.ticketId,

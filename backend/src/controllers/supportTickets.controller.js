@@ -22,6 +22,7 @@ import { sendTicketAssignmentEmail } from '../services/ticketAssignmentEmail.ser
 import { ticketMailVisibilitySql } from '../services/messageInboxPolicy.js';
 import {sendWebsiteTicketReply} from '../services/publicWebsiteTicketReply.service.js';
 import pool from '../config/database.js';
+import { normalizeTicketQueueSort, ticketActivitySql, ticketQueueOrderSql } from '../utils/supportTicketQueueSort.js';
 import {canWorkPlotlineSupport} from '../services/plotlineSupportAccess.service.js';
 import {PLOTLINE_SUPPORT_SOURCE} from '../utils/plotlineSupport.js';
 import { markSupportTicketRead, ticketUnreadSql } from '../services/supportTicketRead.service.js';
@@ -1367,8 +1368,9 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       return res.json({ total: Number(counts?.total || 0), mine: Number(counts?.mine || 0) });
     }
 
+    const queueSort = normalizeTicketQueueSort(req.query?.sort);
     const sql = `
-      SELECT t.*,${includeReadState ? ` (${ticketUnreadSql(req.user.id)}) AS is_unread,` : ''}
+      SELECT t.*,${queueSort === 'activity' ? ` ${ticketActivitySql} AS last_activity_at,` : ''}${includeReadState ? ` (${ticketUnreadSql(req.user.id)}) AS is_unread,` : ''}
              cb.first_name AS created_by_first_name,
              cb.last_name AS created_by_last_name,
              cb.email AS created_by_email,
@@ -1394,10 +1396,7 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       LEFT JOIN public_website_support_sites ws ON ws.slug = t.source_website_slug
       LEFT JOIN clients c ON c.id = t.client_id
       ${whereSql}
-      ORDER BY
-        CASE WHEN LOWER(t.status) = 'open' THEN 0 ELSE 1 END,
-        ${await hasSupportTicketPriorityColumn() ? "CASE WHEN t.priority = 'high' THEN 0 WHEN t.priority = 'medium' THEN 1 ELSE 2 END," : ''}
-        t.created_at DESC
+      ORDER BY ${ticketQueueOrderSql(queueSort, queueSort === 'priority' && await hasSupportTicketPriorityColumn())}
       LIMIT ${limit}
     `;
 

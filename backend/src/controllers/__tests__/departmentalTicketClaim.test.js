@@ -16,6 +16,7 @@ import User from '../../models/User.model.js';
 import Agency from '../../models/Agency.model.js';
 import { claimSupportTicket } from '../supportTickets.controller.js';
 import { closeSupportTicket } from '../supportTickets.controller.js';
+import { listSupportTicketsQueue } from '../supportTickets.controller.js';
 vi.mock('../../services/closeTicketWithoutReply.service.js', () => ({ closeTicketWithoutReply: vi.fn() }));
 vi.mock('../../services/peopleOperationsAccess.service.js',()=>({canAccessPeopleOperations:vi.fn(async()=>false),appendPeopleOperationsTicketVisibility:vi.fn(),peopleOperationsRecipients:vi.fn(async()=>[]),peopleOperationsAgencyIds:vi.fn(async()=>[])}));
 import {canAccessPeopleOperations,appendPeopleOperationsTicketVisibility} from '../../services/peopleOperationsAccess.service.js';
@@ -34,6 +35,33 @@ beforeEach(() => {
   User.getAgencies.mockResolvedValue([{ id: 2 }]);
   Agency.findById.mockResolvedValue({ id: 2, organization_type: 'agency' });
   pool.execute.mockImplementation(async sql => sql.startsWith('UPDATE support_tickets') ? [{ affectedRows }] : [[ticket]]);
+});
+
+it.each([
+  ['newest','t.created_at DESC, t.id DESC'],
+  ['oldest','t.created_at ASC, t.id ASC'],
+  ['activity','last_activity_at DESC, t.id DESC'],
+  ['school_asc',"COALESCE(s.name,'') ASC"],
+  ['school_desc',"COALESCE(s.name,'') DESC"]
+])('sorts %s in SQL before limiting the authorized tenant queue', async (sort, order) => {
+  pool.execute.mockImplementation(async sql => sql.includes('information_schema') ? [[{ cnt: 1 }]] : [[]]);
+  const req = { user: { id: 5, role: 'super_admin' }, query: { agencyId: '2', sort, limit: '1' } };
+  const res = response(), next = vi.fn();
+  await listSupportTicketsQueue(req,res,next);
+  expect(next).not.toHaveBeenCalled();
+  const call = pool.execute.mock.calls.find(([sql]) => sql.includes('SELECT t.*') && sql.includes('FROM support_tickets t'));
+  expect(call).toBeDefined();
+  expect(call[0]).toContain(`ORDER BY ${order}`); expect(call[0].indexOf('ORDER BY')).toBeLessThan(call[0].indexOf('LIMIT 1'));
+  expect(call[0]).toContain('t.agency_id = ?'); expect(call[1]).toContain(2);
+  if (sort === 'activity') expect(call[0]).toContain('SELECT MAX(sm.created_at)');
+});
+
+it('rejects raw sort SQL by falling back to the existing safe priority order', async () => {
+  pool.execute.mockImplementation(async sql => sql.includes('information_schema') ? [[{ cnt: 1 }]] : [[]]);
+  const req = { user: { id: 5, role: 'super_admin' }, query: { sort: 't.created_at; DROP TABLE support_tickets' } };
+  const res = response(), next = vi.fn(); await listSupportTicketsQueue(req,res,next); expect(next).not.toHaveBeenCalled();
+  const query = pool.execute.mock.calls.find(([sql]) => sql.includes('SELECT t.*') && sql.includes('FROM support_tickets t'))[0];
+  expect(query).not.toContain('DROP TABLE'); expect(query).toContain("CASE WHEN LOWER(t.status) = 'open'");
 });
 
 it('does not give providers ownership even when they have a departmental grant',async()=>{
