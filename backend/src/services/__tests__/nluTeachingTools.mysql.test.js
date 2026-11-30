@@ -13,6 +13,7 @@ vi.mock('../../config/database.js', () => ({
   },
 }));
 import { manageBoardDevice, useBoardDevice } from '../tutoringBoardDevice.service.js';
+import { providerLearningSubjectIds } from '../tutoringBookingContext.service.js';
 import { appendWorkspace } from '../therapyWorkspace.service.js';
 import StudentLearningPlan from '../../models/StudentLearningPlan.model.js';
 import { ids } from '../../../../frontend/src/config/teachingTools/catalog.js';
@@ -230,4 +231,32 @@ test('canvas geometry and state undo append history and reject stale or cross-ob
   await expect(host('board_tool_action',{shareId,targetId:other.id,action:'restoreTool',revision:0,expectedEventId:other.id,restoreEventId:unit.id})).rejects.toHaveProperty('status',404);
   const [[original]]=await state.db.execute('SELECT id FROM therapy_session_artifacts WHERE id=?',[unit.id]);
   expect(Number(original.id)).toBe(unit.id);
+});
+
+test('finds the existing Math track across My students and its appointment, even with a duplicate unassigned track', async () => {
+  await state.db.query('ALTER TABLE appointments ADD learning_context_json JSON');
+  await state.db.query('ALTER TABLE learning_class_sessions ADD student_subject_id INT');
+  await state.db.query(`CREATE TABLE client_service_enrollments (
+    id INT PRIMARY KEY, agency_id INT, client_id INT, provider_user_id INT, label VARCHAR(80), service_kind VARCHAR(40), is_active BOOLEAN
+  )`);
+  await state.db.query(`CREATE TABLE student_subjects (
+    id INT PRIMARY KEY, agency_id INT, client_id INT, subject_label VARCHAR(80), primary_tutor_user_id INT NULL, status VARCHAR(40)
+  )`);
+  await state.db.query(`INSERT INTO client_service_enrollments VALUES
+    (1,453,40,30,'Tutoring Mathematics','tutoring',1), (2,453,40,30,'Tutoring Reading','tutoring',1)`);
+  await state.db.query(`INSERT INTO student_subjects VALUES
+    (41,453,40,'Math',NULL,'active_tutoring'), (42,453,40,'Mathematics',NULL,'baseline_needed'),
+    (43,453,40,'Writing',31,'active_tutoring'), (44,453,40,'Science',30,'active_tutoring'),
+    (45,453,40,'Reading',NULL,'active_tutoring'), (46,453,40,'Writing',NULL,'active_tutoring'),
+    (47,454,40,'Math',NULL,'active_tutoring'), (48,453,49,'Math',NULL,'active_tutoring')`);
+  await state.db.query('UPDATE learning_class_sessions SET student_subject_id=41 WHERE id=2');
+  const [subjects] = await state.db.query('SELECT * FROM student_subjects WHERE agency_id=453 AND client_id=40');
+  const assignment = {agencyId:453, clientId:40, providerId:30};
+  expect(await providerLearningSubjectIds(assignment, subjects)).toEqual([44, 41, 45]);
+  expect(await providerLearningSubjectIds({...assignment, providerId:31}, subjects)).toEqual([43]);
+
+  await state.db.query("UPDATE appointments SET learning_context_json=JSON_OBJECT('studentSubjectId',46) WHERE id=1");
+  expect(await providerLearningSubjectIds(assignment, subjects)).toEqual([44, 41, 45]);
+  await state.db.query('INSERT INTO tutoring_session_clients(session_id,client_id) VALUES(2,49)');
+  expect(await providerLearningSubjectIds(assignment, subjects)).toEqual([44, 45]);
 });

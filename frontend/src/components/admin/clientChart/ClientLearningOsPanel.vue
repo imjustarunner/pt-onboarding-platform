@@ -658,9 +658,10 @@ async function refresh() {
 }
 
 async function doEnroll() {
+  if (!guardLeave()) return;
   saving.value = true;
   try {
-    await los.enrollSubject({
+    const {subject} = await los.enrollSubject({
       clientId: Number(props.clientId),
       agencyId: props.agencyId ? Number(props.agencyId) : undefined,
       subjectKey: enroll.subjectKey,
@@ -672,7 +673,14 @@ async function doEnroll() {
     enroll.schoolGrade = '';
     enroll.reasonForTutoring = '';enroll.enrollmentGoal='';
     await refresh();
-    tab.value = 'overview';
+    const enrolled = subject && overview.value.find(row => Number(row.subject.id) === Number(subject.id))?.subject;
+    if (enrolled) {
+      selectSubject(enrolled);
+      tab.value = 'plan';
+      await loadCurrentTab();
+    } else {
+      tab.value = 'overview';
+    }
   } catch (e) {
     error.value = e.response?.data?.error?.message || e.message;
   } finally {

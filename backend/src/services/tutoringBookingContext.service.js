@@ -21,6 +21,33 @@ export async function resolveTutoringBookingContext(input,db=pool){
  return {version:1,subjectLabel:String(choice.label).slice(0,150),serviceEnrollmentId:choice.serviceEnrollmentId||null,studentSubjectId:choice.studentSubjectId||null,generalSupport:key==='general'};
 }
 
+// My students and the booked room can both open an unassigned track when the
+// tutor's own booking identifies it, or their active tutoring service matches it.
+export async function providerLearningSubjectIds({agencyId, providerId, clientId}, subjects, db = pool) {
+ const owned = subjects.filter(s => Number(s.primary_tutor_user_id) === Number(providerId)).map(s => Number(s.id));
+ const unassigned = subjects.filter(s => !s.primary_tutor_user_id && !['completed','discharged','archived'].includes(s.status));
+ if (!unassigned.length) return owned;
+
+ const [bookings] = await db.execute(`
+   SELECT DISTINCT COALESCE(s.student_subject_id, JSON_UNQUOTE(JSON_EXTRACT(a.learning_context_json, '$.studentSubjectId'))) AS subject_id
+   FROM appointment_participants p
+   JOIN appointments a ON a.id=p.appointment_id
+   LEFT JOIN tutoring_appointment_sessions b ON b.appointment_id=a.id
+   LEFT JOIN learning_class_sessions s ON s.id=b.session_id
+   LEFT JOIN learning_program_classes c ON c.id=s.learning_class_id
+   WHERE p.client_id=? AND a.agency_id=? AND a.provider_user_id=?
+     AND (SELECT COUNT(*) FROM appointment_participants roster WHERE roster.appointment_id=a.id AND roster.client_id IS NOT NULL)=1
+     AND (b.session_id IS NULL OR (
+       s.provider_user_id=a.provider_user_id AND c.organization_id=a.agency_id
+       AND EXISTS (SELECT 1 FROM tutoring_session_clients t WHERE t.session_id=s.id AND t.client_id=p.client_id)
+       AND NOT EXISTS (SELECT 1 FROM tutoring_session_clients t WHERE t.session_id=s.id AND t.client_id<>p.client_id)
+     )) AND (b.session_id IS NOT NULL OR a.business_type='tutoring' OR (a.business_type='learning' AND a.service_code='TUTORING'))
+ `, [clientId, agencyId, providerId]);
+ const choices = await tutoringBookingSubjects({agencyId, providerId, clientId}, db);
+ const linked = new Set([...bookings.map(b => Number(b.subject_id)), ...choices.map(choice => choice.studentSubjectId)]);
+ return [...owned, ...unassigned.map(s => Number(s.id)).filter(id => linked.has(id))];
+}
+
 // An existing bound track wins. For a legacy unbound session, a unique label
 // match is allowed only within the current assigned tutoring service.
 export async function resolveTutoringTrack(appointment, clientId, sessionSubjectId) {

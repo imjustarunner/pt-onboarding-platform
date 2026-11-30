@@ -182,7 +182,7 @@ async function changeWord() {
     if(result===false || result===null) { formError.value='The word was not saved. Try again.'; return; }
     const entry=wordList.value[approvedIndex];
     if(entry?.word===approvedWord.toLowerCase()) wordList.value[approvedIndex]={...entry,segments:parts,reviewed:true};
-    suggestionStatus.value='Reviewed word is on the whiteboard.';
+    suggestionStatus.value='Reviewed word is ready.';
   }
   catch (failure) { formError.value = failure?.message || 'The word could not be saved. Try again.'; }
 }

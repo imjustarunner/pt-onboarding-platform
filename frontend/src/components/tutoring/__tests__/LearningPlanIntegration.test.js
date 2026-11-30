@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
-const api = vi.hoisted(() => ({ fetchLearningOverview: vi.fn(), listSubjectPlans: vi.fn(), getLearningPlan: vi.fn(), fetchEvidence: vi.fn(), saveLearningPlan: vi.fn(), approveLearningPlan: vi.fn(), saveGoalTools: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchLearningOverview: vi.fn(), listSubjectPlans: vi.fn(), getLearningPlan: vi.fn(), fetchEvidence: vi.fn(), saveLearningPlan: vi.fn(), approveLearningPlan: vi.fn(), saveGoalTools: vi.fn(), enrollSubject: vi.fn() }));
 vi.mock('../../../services/tutoringLearningOs.js', () => api);
 import Panel from '../../admin/clientChart/ClientLearningOsPanel.vue';
 let wrapper, bundle;
@@ -45,4 +45,22 @@ it('blocks parent navigation while an activity mutation is in flight and uses th
   expect(api.saveGoalTools).toHaveBeenCalledWith(8, 11, { activities: [], revision: 2 });
   resolve({ activities: [], revision: 3 }); await pending; await flushPromises();
   expect(child.props('bundle').goals[0].metadata_json.teachingRevision).toBe(3);
+});
+
+it('opens the enrolled subject plan after the refreshed overview includes the track', async () => {
+  api.fetchLearningOverview.mockResolvedValueOnce({subjects: []});
+  api.enrollSubject.mockResolvedValue({subject: {id: 18, subject_label: 'Mathematics'}});
+  wrapper = mount(Panel, {
+    props: {clientId: 4, agencyId: 3, initialTab: 'subjects'},
+    global: {stubs: {LearningPlanWorkspace: workspaceStub}}
+  });
+  await flushPromises();
+  const subject = wrapper.get('.los-form select');
+  await subject.setValue(subject.findAll('option').find(option => option.text() === 'Mathematics').element.value);
+  await wrapper.get('.los-form').trigger('submit');
+  await flushPromises();
+  expect(api.enrollSubject).toHaveBeenCalledWith(expect.objectContaining({clientId: 4, agencyId: 3}));
+  expect(api.fetchLearningOverview).toHaveBeenCalledTimes(2);
+  expect(wrapper.findComponent(workspaceStub).props('bundle').plan.id).toBe(8);
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
 });

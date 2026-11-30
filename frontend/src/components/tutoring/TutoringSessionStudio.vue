@@ -10,7 +10,7 @@
   <p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div v-if="editorId||viewingSharedId" class="stage"><button class="return" @click="editorId=null;viewingSharedId=null">Return to shared lesson</button><TutoringWorksheet :key="'edit-'+(editorId||viewingSharedId)" :version-id="editorId||viewingSharedId" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="editorId=null;refresh()"/></div>
   <div v-else-if="active?.payload.mode==='whiteboard'" class="stage board-stage" :inert="closed||undefined">
-   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :materials="materials" :read-material="readMaterial"/>
+   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :refresh-learning-context="refreshLearningContext" :materials="materials" :read-material="readMaterial"/>
   </div>
   <div v-else-if="active?.payload.mode==='worksheet'" class="stage"><TutoringWorksheet :key="'shared-'+active.payload.versionId" :version-id="Number(active.payload.versionId)" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="refresh"/></div>
   <div v-else class="ready-stage"><div class="ready-icon">▤</div><h2>{{host?'Ready for today’s learning':'You’re in the right place'}}</h2><p>{{host?'Open a whiteboard, prepare a worksheet, or choose a reviewed activity. Your lesson stays with this appointment.':'Your tutor will share a whiteboard or worksheet here. Your learning stays together in this session.'}}</p><button v-if="host&&!closed" class="primary" @click="whiteboard">Open shared whiteboard</button><span v-else>{{closed?'This session has ended.':'Waiting for your tutor to share'}}</span></div>
@@ -40,7 +40,7 @@ import {useRoute} from 'vue-router';
 import SharedTeachingBoard from '../meetings/SharedTeachingBoard.vue';
 import TutoringWorksheet from './TutoringWorksheet.vue';
 const route=useRoute(),library=ref([]),suggestions=ref([]);
-const props=defineProps({teachingTools:Boolean,agencyId:Number,host:Boolean,closed:Boolean,pollAllowed:{type:Function,default:()=>true},request:Function,workspaceRequest:Function,learningContext:Object,rateActivity:Function,generateQuestion:Function,readMaterial:Function});
+const props=defineProps({teachingTools:Boolean,agencyId:Number,host:Boolean,closed:Boolean,pollAllowed:{type:Function,default:()=>true},request:Function,workspaceRequest:Function,learningContext:Object,refreshLearningContext:Function,rateActivity:Function,generateQuestion:Function,readMaterial:Function});
 const events=ref([]),actor=ref(''),panel=ref('learning'),focus=ref(false),error=ref(''),notice=ref(''),saving=ref(false),failed=ref(null),materials=ref([]),editorId=ref(null),viewingSharedId=ref(null),uploading=ref(false),drafting=ref(null),chat=ref('');
 const emit=defineEmits(['changed','session-focus']);
 const board=ref(null);

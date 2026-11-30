@@ -4,6 +4,10 @@ import Client from '../models/Client.model.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import User from '../models/User.model.js';
 import pool from '../config/database.js';
+import StudentSubject from '../models/StudentSubject.model.js';
+import { providerLearningSubjectIds } from '../services/tutoringBookingContext.service.js';
+
+export const assignedLearningRoles = new Set(['provider', 'provider_plus', 'intern', 'intern_plus', 'tutor']);
 
 const ROLE_ALLOWLIST_BY_AGENCY = new Set([
   'admin',
@@ -67,7 +71,7 @@ export async function assertLearningClientAccess(req, clientId, resourceAgencyId
     err.status = 403;
     throw err;
   }
-  if(['provider','provider_plus','intern','intern_plus','tutor'].includes(role)){
+  if (assignedLearningRoles.has(role)) {
     if (role === 'tutor') {
       if (!assignedStudent && !subject) throw Object.assign(new Error('Choose an assigned learning subject.'),{status:403});
       const offerings = await readProviderServices(req.user.id,agencyId);
@@ -76,8 +80,14 @@ export async function assertLearningClientAccess(req, clientId, resourceAgencyId
     const [[assigned]]=await pool.execute(`SELECT 1 FROM client_service_enrollments
       WHERE client_id=? AND agency_id=? AND provider_user_id=? AND service_kind='tutoring' AND is_active=1
       UNION SELECT 1 FROM student_subjects WHERE client_id=? AND agency_id=? AND primary_tutor_user_id=? AND status NOT IN ('completed','discharged','archived') LIMIT 1`,[cid,agencyId,req.user.id,cid,agencyId,req.user.id]);
-    if (role === 'tutor' && subject && Number(subject.primary_tutor_user_id) !== Number(req.user.id)) throw Object.assign(new Error('This subject belongs to a different tutor.'),{status:403});
     if(!assigned)throw Object.assign(new Error('Assigned tutoring access is required for this student.'),{status:403});
+    if (role === 'tutor' && subject && Number(subject.primary_tutor_user_id) !== Number(req.user.id)) {
+      const tracks = subject.primary_tutor_user_id ? [] : await StudentSubject.listByClient(cid, { agencyId });
+      const eligible = await providerLearningSubjectIds({agencyId, providerId:req.user.id, clientId:cid}, tracks);
+      if (!eligible.includes(Number(subject.id))) {
+        throw Object.assign(new Error('This subject belongs to a different tutor.'),{status:403});
+      }
+    }
   }
 
   return { clientId: cid, client, agencyId };

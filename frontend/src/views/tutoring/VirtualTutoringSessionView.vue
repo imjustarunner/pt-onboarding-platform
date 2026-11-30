@@ -26,7 +26,7 @@
   <AppointmentChangeWizard v-if="state.host" :change="appointmentChange" @completed="refresh" />
  </main>
  <template v-else-if="state?.sessionHubV2">
- <TutoringSessionHub :poll-allowed="()=>!!guestSessionId||canPollWorkspace()" :review-on-end="reviewOnEnd" :participant-kind="participantKind" @select-participant="participantKind=$event" :state="state" :video="video" :connected="connected" :closed="closed" :in-person="inPerson" :busy="busy" :wants-join="wantsJoin" :guest="!!guestSessionId" :brand="brand" :logo="logo" :back-path="backPath" :error="error||reconnectError" :window-message="windowMessage" :link-notice="linkNotice" :manual-join-link="manualJoinLink" :join-recipients="joinRecipients" :selected-recipient="selectedRecipient" @select-recipient="selectedRecipient=$event;manualJoinLink='';linkNotice=''" :goals="allGoals" :learning-context="learningContext" :request="request" :workspace-request="workspaceRequest" :rate-activity="state.host?rateActivity:undefined" :generate-question="state.host?generateQuestion:undefined" :read-material="readMaterial" :renew-video="renewVideo" @join="join" @start="startInPerson" @end="confirmingEnd=true" @leave="leave" @admit="admit" @refresh="retryHubConnection" @connected="onMediaConnected" @media-status="onMediaStatus" @disconnected="reconnect" @copy-link="copyJoinLink" @revoke-link="revokeLink">
+ <TutoringSessionHub :poll-allowed="()=>!!guestSessionId||canPollWorkspace()" :review-on-end="reviewOnEnd" :participant-kind="participantKind" @select-participant="participantKind=$event" :state="state" :video="video" :connected="connected" :closed="closed" :in-person="inPerson" :busy="busy" :wants-join="wantsJoin" :guest="!!guestSessionId" :brand="brand" :logo="logo" :back-path="backPath" :error="error||reconnectError" :window-message="windowMessage" :link-notice="linkNotice" :manual-join-link="manualJoinLink" :join-recipients="joinRecipients" :selected-recipient="selectedRecipient" @select-recipient="selectedRecipient=$event;manualJoinLink='';linkNotice=''" :goals="allGoals" :learning-context="learningContext" :refresh-learning-context="refreshLearningContext" :request="request" :workspace-request="workspaceRequest" :rate-activity="state.host?rateActivity:undefined" :generate-question="state.host?generateQuestion:undefined" :read-material="readMaterial" :renew-video="renewVideo" @join="join" @start="startInPerson" @end="confirmingEnd=true" @leave="leave" @admit="admit" @refresh="retryHubConnection" @connected="onMediaConnected" @media-status="onMediaStatus" @disconnected="reconnect" @copy-link="copyJoinLink" @revoke-link="revokeLink">
   <template #attendance><AppointmentNoShowStatus v-if="state.host" :appointment-id="Number(state.appointmentId)" :resolved-attendance="ended&&!!state.startedAt" :time-zone="state.timeZone" @undone="refresh" @changed="refresh" /></template>
   <template #learning><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h3>{{entry.subject.subject_label}}</h3><p>{{entry.activePlan?.title||'Learning plan awaiting review'}}</p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p></section><p v-if="!state.host">Your tutor chooses practice for your learning goals. Only reviewed work is shared here.</p></template>
   <template #notes><p v-if="state.activitiesOnly" class="session-service-context">Tutoring activities for {{state.title}}. The selected service keeps its own rates and required documentation.</p><TutoringSessionNoteEditor :key="appointmentId" :appointment-id="appointmentId" :params="params()" :request="request" :ended="ended&&!!state.startedAt" :goals="allGoals" @shared="noteVersion++" /></template>
@@ -190,6 +190,23 @@ function previouslyJoined() {
  try { const key = joinMarker(); return key && sessionStorage.getItem(key) === '1'; }
  catch { return false; }
 }
+let pendingLearningContext;
+function refreshLearningContext() {
+ if (!state.value?.host) return;
+ const key = contextKey();
+ if (pendingLearningContext?.key === key) return pendingLearningContext.promise;
+ const operation = {key, promise: null};
+ operation.promise = request('/learning-context').then(context => {
+  learningContext.value = context;
+  contextError.value = '';
+ }).catch(error => {
+  if (!error.stale) contextError.value = 'Learning context could not be loaded. Retry from this appointment.';
+ }).finally(() => {
+  if (pendingLearningContext === operation) pendingLearningContext = null;
+ });
+ pendingLearningContext = operation;
+ return operation.promise;
+}
 async function refresh(){if(stopped||(!appointmentId&&!props.guestSessionId)||(!props.guestSessionId&&!canPollWorkspace()))return;if(polling){refreshQueued=true;return;}const key=contextKey();polling=true;try{if(wantsJoin.value&&!state.value?.host)await request('/presence','post');state.value=await request('');error.value='';if(offPlatform.value || closed.value || (video.value && !state.value.host && state.value.visit?.status !== 'admitted')){clearPresence();rememberJoin(false);video.value=null;connected.value=false;wantsJoin.value=false;}else if(!wantsJoin.value && previouslyJoined() && state.value.available &&
  (state.value.host ? state.value.roomState==='active' : state.value.visit?.status==='admitted')){
  wantsJoin.value=true;
@@ -197,7 +214,7 @@ async function refresh(){if(stopped||(!appointmentId&&!props.guestSessionId)||(!
  }else if(wantsJoin.value&&!state.value.host&&!video.value){if(state.value.visit?.status==='ended'){wantsJoin.value=false;rememberJoin(false);}else if(state.value.visit?.status==='admitted')await renewVideo();else if(state.value.sessionId&&!state.value.visit&&state.value.available){await request('/join','post',{participantKind:participantKind.value});refreshQueued=true;}}
  updatePresence();
  if(closed.value)reconnectError.value='';
- if(state.value.host&&!learningContext.value){try{learningContext.value=await request('/learning-context');contextError.value='';}catch{contextError.value='Learning context could not be loaded. Retry from this appointment.';}}
+ if(state.value.host&&!learningContext.value)await refreshLearningContext();
  }catch(e){if(e.stale||key!==contextKey())return;if([401,403,404,410].includes(e.response?.status)){clearPresence();state.value=null;learningContext.value=null;video.value=null;connected.value=false;wantsJoin.value=false;}error.value=e.response?.data?.error?.message||e.message;}finally{polling=false;if(refreshQueued){refreshQueued=false;void refresh();}}}
 async function action(fn){if(busy.value)return;const key=contextKey();busy.value=true;error.value='';try{await fn();}catch(e){if(!e.stale&&key===contextKey())error.value=e.response?.data?.error?.message||e.message;}finally{if(key===contextKey())busy.value=false;}}
 async function join(){if(offPlatform.value)return;await action(async()=>{const data=await request('/join','post',state.value?.host?undefined:{participantKind:participantKind.value});wantsJoin.value=true;rememberJoin(true);if(data.token)video.value=data;await refresh();});}

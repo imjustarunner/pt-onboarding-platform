@@ -128,7 +128,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import ToolIllustration from './ToolIllustration.vue';
 import TeachingToolActivity from './TeachingToolActivity.vue';
 import { createInstance, applyToolAction } from '../../../config/teachingTools/instances.js';
-import { gradeNumber, searchTools, tools } from '../../../config/teachingTools/catalog.js';
+import { gradeNumber, ids, searchTools, tools } from '../../../config/teachingTools/catalog.js';
 const props = defineProps({
   compact: Boolean,
   grade: [Number, String],
@@ -167,19 +167,27 @@ const skillOptions=computed(()=>[...new Set(tools.flatMap(t=>t.aliases.split(','
 const preview = ref(null),
   previewError = ref('');
 const dialog = ref(null);
+const reviewedSoundWord = ref(null);
 const selectedTool = computed(() => tools.find((t) => t.id === preview.value?.toolId));
 async function togglePreview(id) {
   previewError.value = '';
   preview.value = createInstance(id, 'demonstrate', id==='universal.activity.labels'?'universal-diagram':undefined);
+  if (id === ids.sounds && reviewedSoundWord.value) {
+    previewAction({revision: 0, action: 'setWord', ...reviewedSoundWord.value});
+  }
   await nextTick();
   dialog.value?.showModal?.();
 }
 function previewAction(cmd) {
   try {
     preview.value = applyToolAction(JSON.parse(JSON.stringify(preview.value)), cmd, { host: true });
+    if (preview.value.toolId === ids.sounds && cmd.action === 'setWord') {
+      reviewedSoundWord.value = {word: preview.value.word, segments: [...preview.value.segments]};
+    }
     previewError.value = '';
   } catch (e) {
     previewError.value = e.message;
+    return false;
   }
 }
 const prefs = ref({ favorites: [], recent: [] });
@@ -232,7 +240,10 @@ function finishPlacement(e) {
   const sheet = document.elementFromPoint(e.clientX, e.clientY)?.closest('.teaching-board .sheet');
   if (!sheet || sheet.closest('.teaching-board') !== e.currentTarget.closest('.teaching-board')) return;
   remember(start.id);
-  emit('place', start.id, { x: e.clientX, y: e.clientY });
+  const point = { x: e.clientX, y: e.clientY };
+  const soundWord = start.id === ids.sounds && reviewedSoundWord.value;
+  if (soundWord) emit('place', start.id, point, soundWord);
+  else emit('place', start.id, point);
 }
 function remember(id) {
   prefs.value.recent = [...prefs.value.recent.filter((v) => v !== id), id];
@@ -244,7 +255,8 @@ function choose(id) {
     return;
   }
   remember(id);
-  emit('choose', id);
+  if (id === ids.sounds && reviewedSoundWord.value) emit('choose', id, reviewedSoundWord.value);
+  else emit('choose', id);
 }
 const categories = computed(() =>
   [
