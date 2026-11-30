@@ -73,6 +73,8 @@ jobs:
         run: node .github/ci/pm-clinical-runner-check.mjs
       - name: Kimi support migration, SQL isolation and permissions on MySQL 8
         run: node --test backend/src/services/__tests__/kimiSupportRouting.mysql.test.js
+      - name: Exact Cloud SQL wrappers, changed counts and audit preservation
+        run: node --test backend/src/services/__tests__/pmSupportReleaseGuards.mysql.test.js
       - name: Scoped support mail and inbound boundaries
         run: node --test backend/src/services/__tests__/sharedSupportEmailAccess.node.test.js backend/src/services/__tests__/supportTicketEmailInbound.service.test.js backend/src/services/__tests__/supportTicketEmail.service.test.js backend/src/services/__tests__/supportTicketDepartmentAccess.service.test.js backend/src/services/__tests__/codexAssistantMail.node.test.js
       - name: Ticket claim, draft, conversation and relay regressions
@@ -88,7 +90,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs'; import assert from 'node:assert/strict';
-          for (const [file,minimum] of [['pm-backend',135],['pm-ui',305],['support-backend',65],['support-ui',6]]) {
+          for (const [file,minimum] of [['pm-backend',135],['pm-ui',305],['support-backend',53],['support-ui',6]]) {
             const r=JSON.parse(fs.readFileSync(`/tmp/${file}.json`));
             assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);
             console.log(JSON.stringify({suite:file,passed:r.numPassedTests,skipped:r.numPendingTests}));

@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+const transaction=vi.hoisted(()=>({beginTransaction:vi.fn(),execute:vi.fn(async()=>[[]]),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()}));
+vi.mock('../../config/database.js',()=>({default:{getConnection:vi.fn(async()=>transaction)}}));
 vi.mock('../familyBillingPolicy.service.js', () => ({ requireResponsiblePayer: vi.fn() }));
 vi.mock('../../utils/learningAccess.js', () => ({ assertLearningClientAccess: vi.fn() }));
-vi.mock('../tutoringLearningOs.service.js', () => ({ StudentSubject: { findById: vi.fn() }, StudentLearningPlan: { findById: vi.fn(), findGoalById: vi.fn(), update: vi.fn(), create: vi.fn(), updateGoal: vi.fn(), getPlanBundle: vi.fn() } }));
+vi.mock('../tutoringLearningOs.service.js', () => ({ StudentSubject: { findById: vi.fn() }, StudentLearningPlan: { findById: vi.fn(), findGoalById: vi.fn(), listObjectives:vi.fn(async()=>[]), update: vi.fn(), create: vi.fn(), updateGoal: vi.fn(), getPlanBundle: vi.fn() } }));
 import { requireStaffPlanActor, guardianLearningRouteAllowed } from '../../utils/planStaffAccess.js';
 import { createOrUpdatePlan, getPlan, approvePlan } from '../../controllers/tutoringLearningOs.controller.js';
 import { StudentSubject, StudentLearningPlan } from '../tutoringLearningOs.service.js';
@@ -43,6 +45,9 @@ it('validates the existing plan belongs to the selected subject and agency', asy
   req.body.goals = [];
   StudentLearningPlan.findById.mockResolvedValue({ id: 3, client_id: 5, agency_id: 99, student_subject_id: 7 });
   await createOrUpdatePlan(req, res, next);
-  expect(res.status).toHaveBeenCalledWith(404);
+  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:404}));
+  expect(transaction.rollback).toHaveBeenCalled();
+  expect(transaction.commit).not.toHaveBeenCalled();
+  expect(transaction.release).toHaveBeenCalled();
   expect(StudentLearningPlan.update).not.toHaveBeenCalled();
 });

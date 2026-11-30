@@ -38,6 +38,11 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
     inputs:
+      pm_only:
+        description: 'Run PM/support MySQL gates and retain completed unchanged shared checks and frontend build'
+        type: boolean
+        required: false
+        default: false
       kimi_only:
         description: 'Run Kimi checks while retaining verified unchanged shared checks and build'
         type: boolean
@@ -48,6 +53,7 @@ jobs:
     if: ${{ !inputs.kimi_only }}
     uses: ./.github/workflows/pm-learning-kimi-support-release.yml
   kimi-launch-readiness:
+    if: ${{ !inputs.pm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -104,10 +110,10 @@ jobs:
       - name: Kimi seed and example-address delivery routing boundaries
         run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
-    if: ${{ !inputs.kimi_only }}
+    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
-    if: ${{ !inputs.kimi_only }}
+    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -198,7 +204,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build
   archive-and-restore:
-    if: ${{ !inputs.kimi_only }}
+    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
     runs-on: ubuntu-latest
     services:
       mysql:
