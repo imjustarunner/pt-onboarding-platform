@@ -595,8 +595,8 @@ export const listDayProviders = async (req, res, next) => {
       [parseInt(schoolId, 10), weekday, providerOnlyUserId, providerOnlyUserId]
     );
 
-    // Occupancy is who is placed on the soft-schedule grid, not caseload size.
-    // A provider can have 7 Tuesday clients and only 4 of 8 time slots filled.
+    // School places are assigned weekdays, including clients without an old
+    // timed grid row. A canceled appointment does not release that assignment.
     const providerIds = (rows || []).map((r) => parseInt(r.provider_user_id, 10)).filter(Boolean);
     const filledByProvider = new Map();
     if (providerIds.length > 0) {
@@ -604,7 +604,11 @@ export const listDayProviders = async (req, res, next) => {
         const placeholders = providerIds.map(() => '?').join(',');
         const [cntRows] = await pool.execute(
           `SELECT s.provider_user_id, COUNT(DISTINCT s.client_id) AS cnt
-           FROM soft_schedule_slots s
+           FROM (
+             SELECT school_organization_id,provider_user_id,weekday COLLATE utf8mb4_unicode_ci AS weekday,client_id FROM soft_schedule_slots
+             UNION
+             SELECT organization_id,provider_user_id,service_day COLLATE utf8mb4_unicode_ci,client_id FROM client_provider_assignments WHERE is_active=TRUE AND service_day IS NOT NULL
+           ) s
            WHERE s.school_organization_id = ?
              AND s.weekday = ?
              AND s.provider_user_id IN (${placeholders})

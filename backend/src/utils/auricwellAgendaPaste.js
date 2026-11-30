@@ -258,11 +258,11 @@ export function inferAgendaRecurrence(rows) {
     group.sort((a, b) => a.date.localeCompare(b.date));
     const [first, second] = group;
     const interval = (Date.parse(second.date) - Date.parse(first.date)) / 86400000;
-    if (![7, 14].includes(interval) || group.some((row, index) => row.date !== addAgendaDays(first.date, interval * index))) continue;
+    if (![7, 14, 28].includes(interval) || group.some((row, index) => row.date !== addAgendaDays(first.date, interval * index))) continue;
     // Later appointments for a different client do not negate this pattern.
     // A cancellation or changed time for this client on the same weekday does.
     if (addAgendaDays(group.at(-1).date, interval) <= observedThrough.get(observationKey(first))) continue;
-    first.recurrence = interval === 7 ? 'WEEKLY' : 'BIWEEKLY';
+    first.recurrence = interval === 7 ? 'WEEKLY' : interval === 14 ? 'BIWEEKLY' : 'EVERY_4_WEEKS';
     first.recurrenceSource = 'inferred';
     first.pastedDates = group.map(row => row.date);
     for (const row of group.slice(1)) duplicateRows.add(row);
