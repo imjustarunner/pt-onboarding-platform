@@ -42,7 +42,7 @@ export async function declareAppointmentNoShow(appointment,facts,preview,actorUs
     await assertClinicalWorkActive({id:appointment.id,archiveResourceType:'appointment'},{db,currentRead:true});
     const [[current]]=await db.execute('SELECT status,start_at,end_at,provider_user_id,agency_id FROM appointments WHERE id=? FOR UPDATE',[appointment.id]);
     if(!current||Number(current.agency_id)!==Number(appointment.agencyId)||Number(current.provider_user_id)!==Number(appointment.providerUserId))throw fail('This appointment changed. Review its current attendance.');
-    if(isLearningAppointment(appointment)&&await hasLearningAttendanceEvidence(db,appointment.id))throw fail('This tutoring session has recorded attendance or a signed summary. Open its Session Hub; it cannot be marked as a no-show.',409,'ATTENDED_SESSION_LOCKED');
+    if(isLearningAppointment(appointment)&&await hasLearningAttendanceEvidence(db,appointment.id))throw fail('This tutoring session has recorded attendance or a signed summary. Open its Learning Hub; it cannot be marked as a no-show.',409,'ATTENDED_SESSION_LOCKED');
     const [[existing]]=await db.execute('SELECT * FROM appointment_no_show_reviews WHERE appointment_id=? ORDER BY id DESC LIMIT 1',[appointment.id]);
     if(existing&&existing.state!=='undone'){await db.commit();return present(existing);}
     if(!['draft','scheduled','confirmed','client_confirmed','checked_in'].includes(current.status))throw fail('Review the current attendance before recording a no-show. An attended or completed session is not a no-show.');

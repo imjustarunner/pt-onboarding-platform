@@ -15,7 +15,7 @@ export function appointmentVideoRoomMode({ modality, businessType, videoRoomMode
 export function assertNluVideoSelection({ nluVideoChoice, modality, videoRoomMode, audioOnly, endAt }) {
   if (!nluVideoChoice || !virtual.has(String(modality).toUpperCase()) || audioOnly || appointmentHasStarted(endAt)) return;
   if (videoRoomMode != null && !['unique_session', 'google_meet'].includes(videoRoomMode)) {
-    throw Object.assign(new Error('Choose Session Hub or Google Meet for this virtual appointment.'), { status: 400 });
+    throw Object.assign(new Error('Choose Learning Hub or Google Meet for this virtual appointment.'), { status: 400 });
   }
 }
 

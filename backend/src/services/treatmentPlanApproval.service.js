@@ -126,16 +126,15 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
   const connection = await database.getConnection();
   try {
     await connection.beginTransaction();
-    await connection.execute('SELECT id FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? AND created_by_user_id=? ORDER BY id FOR UPDATE', [plan.agency_id, plan.client_id, plan.created_by_user_id]);
+    await connection.execute('SELECT id FROM clinical_treatment_plans WHERE agency_id=? AND client_id=? ORDER BY id FOR UPDATE', [plan.agency_id, plan.client_id]);
     const latest = await ClinicalTreatmentPlan.findById(plan.id, connection);
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
     await connection.execute(`UPDATE clinical_treatment_plans SET status='superseded',updated_at=NOW()
-      WHERE agency_id=? AND client_id=? AND created_by_user_id=? AND id<>?
-        AND status IN ('active','final','finalized')
-        AND COALESCE(effective_date,DATE(created_at))<=COALESCE(?,DATE(?))`,
-      [plan.agency_id, plan.client_id, plan.created_by_user_id, plan.id, latest.effective_date || null, latest.created_at]);
+      WHERE agency_id=? AND client_id=? AND id<>?
+        AND status IN ('active','final','finalized')`,
+      [plan.agency_id, plan.client_id, plan.id]);
     await connection.execute("UPDATE clinical_treatment_plans SET status='active',client_ack_status='awaiting_portal',updated_at=NOW() WHERE id=? AND agency_id=? AND client_id=? AND status='draft'", [plan.id, plan.agency_id, plan.client_id]);
     await connection.commit();
     return ClinicalTreatmentPlan.findById(plan.id);

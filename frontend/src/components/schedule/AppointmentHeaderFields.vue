@@ -393,7 +393,7 @@
           >
             <option v-if="!nluVideoChoice || videoRoomMode === 'none'" :disabled="nluVideoChoice" value="none">No video room</option>
             <template v-if="nluVideoChoice">
-            <option value="unique_session">Session Hub</option>
+            <option value="unique_session">Learning Hub</option>
             <option value="google_meet">Google Meet</option>
             <option v-if="videoRoomMode==='my_room'" value="my_room" disabled>Previously saved personal room</option>
             <option v-if="videoRoomMode==='external'" value="external" disabled>Previously saved external meeting</option>
@@ -403,7 +403,7 @@
               <template v-else><option v-if="videoRoomMode==='external'" value="external" disabled>Previously saved external meeting</option><option value="unique_session">Unique link for this session</option></template>
             </template>
           </select>
-          <p v-if="nluVideoChoice && videoRoomMode==='unique_session'" class="ahf-hint">Meet in the Session Hub with shared learning tools and this appointment’s own waiting room.</p>
+          <p v-if="nluVideoChoice && videoRoomMode==='unique_session'" class="ahf-hint">Meet in the Learning Hub with shared learning tools and this appointment’s own waiting room.</p>
           <p v-if="nluVideoChoice && videoRoomMode==='google_meet'" class="ahf-hint">Create a unique Google Meet link using the tutor’s connected work account. Video opens in a separate tab; session notes stay with this appointment.</p>
           <p v-if="nluVideoChoice && videoRoomMode==='google_meet' && recurrenceFrequency!=='ONCE'" class="ahf-hint">Each upcoming session gets its own link.</p>
           <label v-if="externalMeetingsEnabled && videoRoomMode==='external'">External meeting URL (optional)<input class="ahf-input" type="url" maxlength="2048" placeholder="https://…" :value="externalMeetingUrl" :disabled="disabled" @input="emit('update:externalMeetingUrl',$event.target.value)" /></label>

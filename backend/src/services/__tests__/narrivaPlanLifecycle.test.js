@@ -1,3 +1,4 @@
+import { normalizeNarrivaPlanDraft } from '../narrivaPlanDraft.service.js';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateTreatmentPlanForEncounter, projectedGoalDeadline } from '../../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
@@ -179,4 +180,11 @@ test('reads scoped documentation results for the signed plan version only', asyn
   });
   assert.equal(await loadTreatmentPlanReview({ ...plan, client_id: 51 }, contentHash, database), null);
   assert.equal(await loadTreatmentPlanReview(plan, contentHash, { execute: async () => [[]] }), null);
+});
+
+test('working draft normalization preserves each existing template selection without applying an organization default', () => {
+  for (const planAidId of ['psychotherapy_plan','h0004_plan','tpt_plan']) {
+    assert.equal(normalizeNarrivaPlanDraft({planAidId,goals:[]}).planAidId,planAidId);
+  }
+  assert.equal(normalizeNarrivaPlanDraft({planAidId:'unrecognized',goals:[]}).planAidId,undefined);
 });

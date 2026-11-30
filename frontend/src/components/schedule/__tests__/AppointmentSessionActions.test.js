@@ -20,7 +20,7 @@ const joinable = {
   modality: 'VIRTUAL',
   endAt: '2030-04-19 20:00:00',
 };
-describe('scheduled Session Hub links', () => {
+describe('scheduled Learning Hub links', () => {
   beforeEach(() => vi.clearAllMocks());
   it('opens the assigned appointment using its protected room address', async () => {
     api.post.mockResolvedValue({ data: { roomRef: 'a'.repeat(48) } });

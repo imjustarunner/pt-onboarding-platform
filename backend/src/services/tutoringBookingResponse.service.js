@@ -5,7 +5,7 @@ import {resolveAppointmentServiceSetting} from './appointmentServiceSetting.serv
 import {sessionRsvpState} from './sessionReminderPolicy.js';
 export async function tutoringBookingResponseEmail({appointment,clientId,to,guardianUserId}){
  if(!['learning','tutoring'].includes(appointment.businessType)||!['scheduled','confirmed','client_confirmed'].includes(appointment.status))return null;
- // RSVP capability is independent of the Session Hub/video rollout, including
+ // RSVP capability is independent of the Learning Hub/video rollout, including
  // in-person tutoring. Recipient and current service authorization still apply.
  const setting=await resolveAppointmentServiceSetting(appointment);
  const url=await createAppointmentEmailLink({appointment,clientId,to,guardianUserId,isSchool:setting.isSchool});

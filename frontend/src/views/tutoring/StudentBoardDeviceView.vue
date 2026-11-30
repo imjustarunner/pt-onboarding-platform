@@ -1,7 +1,7 @@
 <template>
   <main class="student-device">
     <header>
-      <div>Next Level Up · Session Hub</div>
+      <div>Next Level Up · Learning Hub</div>
       <h1>Student board</h1>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>

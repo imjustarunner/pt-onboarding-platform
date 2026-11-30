@@ -27,12 +27,19 @@
           <li v-for="row in rowsFor(bucket.type)" :key="row.organization_id">
             <span>{{ row.organization_name || row.name }}{{ Number(row.is_primary)===1 ? ' · Primary' : '' }}</span>
             <button v-if="bucket.type==='program' && canEditSchools" type="button"
-              :aria-label="'Remove '+(row.organization_name || row.name)" :disabled="busy" @click="removeProgram(row)">Remove program</button>
+              :aria-label="'Remove '+(row.organization_name || row.name)" :disabled="busy" @click="programToRemove=row; error=''">Remove program</button>
             <button v-if="bucket.type==='school' && canEditSchools" type="button"
               :aria-label="'Remove '+(row.organization_name || row.name)" :disabled="busy" @click="selectSchoolRemoval(row)">Remove school</button>
           </li>
         </ul>
         <p v-else>No {{ bucket.label.toLowerCase() }} linked for this agency.</p>
+        <div v-if="bucket.type==='program' && programToRemove" class="school-removal" role="group" aria-label="Confirm program removal">
+          <p>Remove {{ programToRemove.organization_name || programToRemove.name }} from this client’s programs?</p>
+          <p>Agency services and the assigned provider are retained.</p>
+          <button type="button" :disabled="busy" @click="removeProgram(programToRemove)">Confirm removal</button>
+          <button type="button" :disabled="busy" @click="programToRemove=null">Keep program</button>
+        </div>
+        <p v-if="bucket.type==='program' && programRemovalNotice" role="status">{{ programRemovalNotice }}</p>
         <form v-if="bucket.type==='school' && schoolToRemove" class="school-removal" @submit.prevent="removeSchool">
           <p>Remove {{ schoolToRemove.organization_name || schoolToRemove.name }} and its roster assignments from this chart?</p>
           <label v-if="removingPrimarySchool">Primary school after removal
@@ -78,6 +85,7 @@ const isSchool=computed(()=>client.value?.organization_type==='school'
 const schoolSetupApplies=computed(()=>isSchool.value || props.initialAssignment.school===true);
 const schoolLocationLabel=ref(''),schoolSetupPending=ref(false);
 const schoolToRemove=ref(null),replacementSchoolId=ref('');
+const programToRemove=ref(null),programRemovalNotice=ref('');
 const removingPrimarySchool=computed(()=>Number(schoolToRemove.value?.is_primary)===1
   || Number(schoolToRemove.value?.organization_id)===Number(client.value?.organization_id));
 const replacementSchools=computed(()=>rowsFor('school').filter(row=>row.organization_id!==schoolToRemove.value?.organization_id));
@@ -152,15 +160,19 @@ async function removeProgram(row) {
  if(dirty.value || servicesPanel.value?.hasWorkingDraft?.()){
   error.value='Save or reset your assignment changes before removing the program.';return;
  }
- if(!window.confirm('Remove this program? The client will keep their agency services and provider.'))return;
+
  const own=generation;saving.value=true;error.value='';
  try{
-  await api.delete(`/clients/${props.clientId}/affiliations/${Number(row.organization_id)}`,{
+  const removedId=Number(row.organization_id);
+  await api.delete(`/clients/${props.clientId}/affiliations/${removedId}`,{
    ...request(),params:{removeProgram:'true'}
   });
   if(own!==generation)return;
+  programToRemove.value=null;
   await load();
   if(loaded.value)await servicesPanel.value?.refresh?.();
+  if(affiliations.value.some(item=>Number(item.organization_id)===removedId && Number(item.is_active)!==0))throw Error('The program is still linked. Refresh and retry removal.');
+  programRemovalNotice.value='Program removed.';
   emit('updated');
  }catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'The program could not be removed.';}
  finally{if(own===generation)saving.value=false;}

@@ -444,10 +444,10 @@ async function nluEditor(){
  m.get.mockImplementation(async(url,...args)=>url.includes('/practice-categories')?{data:{categories:['tutoring'],allowedCategories:['tutoring']}}:url.includes('/booking-options')?{data:{services:[{id:11,businessType:'tutoring',serviceCode:'TUTORING',isActive:true}],tutoringSubjects:[{key:'math',label:'Math'},{key:'reading',label:'Reading'}]}}:base(url,...args));
  const s=await editor();await flushPromises();expect(s.editorIsLearning).toBe(true);expect(s.editorNluVideoChoice).toBe(true);return s;
 }
-it.each([true,false])('offers both Session Hub and Google Meet for tutoring with external-link policy=%s',async externalMeetingsEnabled=>{
+it.each([true,false])('offers both Learning Hub and Google Meet for tutoring with external-link policy=%s',async externalMeetingsEnabled=>{
  wrapper=mount(Header,{props:{showModality:true,modality:'TELEHEALTH',appointmentType:'tutoring',nluVideoChoice:true,videoRoomMode:'unique_session',externalMeetingsEnabled,recurrenceFrequency:'WEEKLY'}});
  const options=wrapper.findAll('#tutoring-video-option option').map(option=>({value:option.attributes('value'),label:option.text()}));
- expect(options).toEqual(expect.arrayContaining([{value:'unique_session',label:'Session Hub'},{value:'google_meet',label:'Google Meet'}]));
+ expect(options).toEqual(expect.arrayContaining([{value:'unique_session',label:'Learning Hub'},{value:'google_meet',label:'Google Meet'}]));
  expect(options.map(option=>option.value)).toEqual(['unique_session','google_meet']);
  await wrapper.get('#tutoring-video-option').setValue('google_meet');
  expect(wrapper.emitted('update:videoRoomMode').at(-1)).toEqual(['google_meet']);
@@ -494,7 +494,7 @@ it('keeps the NLU meeting option separate from the tutoring subject selection',a
  expect(s.editorPracticeCategory).toBe('tutoring');
 });
 
-it('retains the actual NLU service code when choosing the full Session Hub',async()=>{
+it('retains the actual NLU service code when choosing the full Learning Hub',async()=>{
  m.agency.slug='nlu';const s=await editor();expect(s.editorIsLearning).toBe(false);expect(s.editorNluVideoChoice).toBe(true);
  s.editorVideoRoomMode='unique_session';s.bookingServiceCode='H2014';await flushPromises();
  expect(s.editorBookingVideoMode).toBe('unique_session');expect(s.bookingServiceCode).toBe('H2014');

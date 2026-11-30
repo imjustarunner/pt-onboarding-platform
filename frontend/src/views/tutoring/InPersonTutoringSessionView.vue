@@ -1,6 +1,6 @@
 <template>
   <div class="ipts-page" :class="{'ipts-page--embedded':embedded}" :style="themeVars">
-    <p v-if="loading" role="status">Loading this student’s Session Hub…</p>
+    <p v-if="loading" role="status">Loading this student’s Learning Hub…</p>
     <p v-if="errorMessage && !payload.session" role="alert">{{errorMessage}} <button @click="loadPayload">Try again</button></p>
     <div v-if="payload.session && !loading" class="ipts-shell">
       <header v-if="!embedded" class="ipts-topbar">
@@ -10,7 +10,7 @@
             <span v-else>{{ brandInitials }}</span>
           </div>
           <div class="ipts-brand-copy">
-            <h1>Session Hub</h1>
+            <h1>Learning Hub</h1>
             <p class="ipts-session-label">In-person tutoring<span v-if="payload.session.title"> · {{ payload.session.title }}</span></p>
             <div class="ipts-meta-row">
               <span class="ipts-pill ipts-pill-student">{{ payload.student?.name || 'Student pending' }}</span>

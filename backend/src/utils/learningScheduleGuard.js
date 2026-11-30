@@ -7,5 +7,5 @@ export async function hasLearningAttendanceEvidence(db,appointmentId){
 export async function assertLearningScheduleEditable(db,appointment,patch){
  if(!isLearningAppointment(appointment))return;
  if(!appointmentScheduleChanged(appointment,patch))return;
- if(await hasLearningAttendanceEvidence(db,appointment.id))throw Object.assign(new Error('This session has recorded attendance or a signed summary. Its schedule is read-only. Open its Session Hub to review the record, or book a new appointment.'),{status:409,code:'ATTENDED_SESSION_LOCKED'});
+ if(await hasLearningAttendanceEvidence(db,appointment.id))throw Object.assign(new Error('This session has recorded attendance or a signed summary. Its schedule is read-only. Open its Learning Hub to review the record, or book a new appointment.'),{status:409,code:'ATTENDED_SESSION_LOCKED'});
 }

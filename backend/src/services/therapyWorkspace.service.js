@@ -48,7 +48,7 @@ async function authorizedWorkspace(context, operation, suppliedDb) {
   let session;
   if(context.kind==='tutoring'&&context.learningWorkspace===true) {
    const [[appointment]]=await db.execute('SELECT status,provider_user_id,agency_id FROM appointments WHERE id=? FOR UPDATE',[context.appointmentId]);
-   if(!appointment||Number(appointment.agency_id)!==Number(context.agencyId)||Number(appointment.provider_user_id)!==Number(context.providerId))throw fail(403,'This Session Hub assignment changed. Reopen the current appointment.');
+   if(!appointment||Number(appointment.agency_id)!==Number(context.agencyId)||Number(appointment.provider_user_id)!==Number(context.providerId))throw fail(403,'This Learning Hub assignment changed. Reopen the current appointment.');
    if(context.historical!==true&&!['scheduled','confirmed','client_confirmed','in_progress'].includes(appointment.status))throw fail(410,'This appointment is closed.');
    const [[lesson]]=await db.execute('SELECT s.status,s.actual_ended_at FROM learning_class_sessions s JOIN learning_program_classes p ON p.id=s.learning_class_id WHERE s.id=? AND p.organization_id=? FOR UPDATE',[context.sessionId,context.agencyId]);
    if(!lesson)throw fail(404,'Learning session not found.');

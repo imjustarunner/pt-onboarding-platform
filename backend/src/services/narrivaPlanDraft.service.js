@@ -1,3 +1,4 @@
+import { TREATMENT_PLAN_PATHWAYS } from '../../../frontend/src/utils/treatmentPlanPathway.js';
 import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
 import { clinicalNoteModelOptions } from '../config/clinicalNoteModel.js';
 import { callGeminiText } from './geminiText.service.js';
@@ -26,6 +27,7 @@ export function normalizeNarrivaPlanDraft(input, { finalize = false } = {}) {
   const effectiveDate = date(input.effectiveDate);
   const draft = {
     effectiveDate,
+    planAidId: TREATMENT_PLAN_PATHWAYS.find(pathway => pathway.id === input.planAidId)?.id,
     manualOnly: input.manualOnly === true,
     aiContentUsed: input.aiContentUsed === true,
     dischargeNeedsReview: input.dischargeNeedsReview === true,

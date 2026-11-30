@@ -5966,7 +5966,7 @@ const setPrimaryAffiliation = async (orgId) => {
 };
 
 const removeAffiliation = async (orgId) => {
-  if (!canEditAccount.value) return;
+  if (!canEditAccount.value) { assignmentsError.value = 'Your account cannot edit program assignments for this agency.'; return; }
   const id = Number(orgId);
   if (!id) return;
   const program = affiliations.value.find(row => Number(row.organization_id) === id)?.organization_type === 'program';

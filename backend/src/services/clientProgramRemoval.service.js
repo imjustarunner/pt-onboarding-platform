@@ -15,14 +15,14 @@ export async function removeClientProgram({ clientId, agencyId, organizationId, 
     [organizationId, agencyId, agencyId]);
     if (!program) throw fail(404, 'Program not found in this agency.');
     const [[affiliation]] = await connection.execute('SELECT is_active,is_primary FROM client_organization_assignments WHERE client_id=? AND organization_id=? FOR UPDATE', [clientId, organizationId]);
-    const primary = Number(chart.organization_id) === organizationId;
-    if (!primary && Number(affiliation?.is_active) !== 1) {
-      await connection.commit();
-      return { ok: true, alreadyRemoved: true };
-    }
+    const primary = Number(chart.organization_id) === Number(organizationId);
     // Unique keys include organization_id. Retain both existing service IDs
     // when an agency-level service also exists, so appointments keep their links.
     const [services] = await connection.execute('SELECT id,service_kind,provider_user_id FROM client_service_enrollments WHERE client_id=? AND agency_id=? AND organization_id=? AND is_active=1 FOR UPDATE', [clientId, agencyId, organizationId]);
+    if (!primary && Number(affiliation?.is_active) !== 1 && !services.length) {
+      await connection.commit();
+      return { ok: true, alreadyRemoved: true };
+    }
     for (const service of services) {
       const [existing] = await connection.execute(`SELECT organization_id FROM client_service_enrollments
         WHERE client_id=? AND agency_id=? AND service_kind=? AND provider_user_id=? AND organization_id IN (0,?) FOR UPDATE`,

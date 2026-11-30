@@ -16,11 +16,11 @@ const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 const tx=async fn=>{for(let attempt=0;;attempt++){const db=await pool.getConnection();try{await db.beginTransaction();const r=await fn(db);await db.commit();return r;}catch(e){await db.rollback();if(attempt<2&&['ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT','ER_DUP_ENTRY'].includes(e.code))continue;throw e;}finally{db.release();}}};
 const audit=(ctx,s,action,details,db)=>clinicalAudit({kind:'tutoring',sessionId:s.id,agencyId:ctx.appointment.agencyId,role:ctx.host?'provider':'client',actor:ctx.actor,req:ctx.req},action,details,db);
 export async function materialSession(ctx,{write=false,hostOnly=false,lock=false}={},db=pool){
- if(!ctx.hubV2)throw fail(404,'This Session Hub is not enabled for this organization.');
+ if(!ctx.hubV2)throw fail(404,'This Learning Hub is not enabled for this organization.');
  if(hostOnly&&!ctx.host)throw fail(403,'Only the assigned tutor can prepare or review materials.');
  if(write||lock)await lockAppointment(ctx,db);
  const s=await linkedSession(ctx,db,write||lock);
- if(!s)throw fail(409,'Prepare this Session Hub first.');
+ if(!s)throw fail(409,'Prepare this Learning Hub first.');
  if(!ctx.host){
   const [[v]]=await db.execute("SELECT id FROM tutoring_session_visits WHERE session_id=? AND actor=? AND client_id=? AND status='admitted'",[s.id,ctx.actor,ctx.clientId]);
   if(!v)throw fail(403,'Your tutor must admit you before shared materials can open.');

@@ -76,6 +76,7 @@ class ClinicalTreatmentPlan {
     presentingProblem = null,
     prescribedFrequency = null,
     sourceToolId = null,
+    planAidId = null,
     createdByUserId,
     goals = [],
     primaryDiagnosisId = null,
@@ -172,6 +173,7 @@ class ClinicalTreatmentPlan {
           planId = result.insertId;
         }
       }
+      if (planAidId) await conn.execute('UPDATE clinical_treatment_plans SET plan_aid_id=? WHERE id=?', [planAidId, planId]);
       for (const [index, diagnosis] of linkedDiagnoses.entries()) {
         await conn.execute(
           `INSERT INTO clinical_treatment_plan_diagnoses
