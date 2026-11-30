@@ -8,6 +8,7 @@
         <label>Provider <select v-model="providerId"><option value="">Choose provider…</option><option v-for="provider in providers" :key="provider.id" :value="String(provider.id)">{{ [provider.first_name, provider.last_name].filter(Boolean).join(' ') || provider.email }} · #{{ provider.id }}</option></select></label>
         <label>Previous EHR <input v-model="sourceEhr" maxlength="100" /></label>
         <button type="button" class="btn btn-secondary" @click="loadContext">Refresh providers and caseload</button>
+        <button type="button" class="btn btn-secondary" :disabled="!providerId || busy" @click="linkReservedOffices">Link existing office reservations</button>
       </fieldset>
       <p v-if="loading" role="status">Loading practice records…</p>
       <p v-if="error" class="aw-error" role="alert">{{ error }}</p>
@@ -106,6 +107,18 @@ async function loadContext() {
   const id = generation, agencyId = Number(agency.value.id); loading.value = true; error.value = '';
   try { const [providerResult, orgResult] = await Promise.all([api.get('/provider-scheduling/providers', { params: { agencyId, includeTutoring: true }, skipGlobalLoading: true }), api.get(`/agencies/${agencyId}/affiliated-organizations`, { skipGlobalLoading: true })]); guard(id); providers.value = Array.isArray(providerResult.data) ? providerResult.data : []; organizations.value = (Array.isArray(orgResult.data) ? orgResult.data : []).filter(org => ['school', 'clinical', 'program'].includes(String(org.organization_type).toLowerCase())); if (providerId.value) await loadCaseload(); else if (props.initialProviderId && providers.value.some(p => Number(p.id) === props.initialProviderId)) providerId.value = String(props.initialProviderId); }
   catch (e) { if (id === generation) error.value = message(e); } finally { if (id === generation) loading.value = false; }
+}
+async function linkReservedOffices() {
+ if(busy.value||!providerId.value)return;
+ writing.value=true;error.value='';let afterId=0,linked=0,checked=0;
+ try {
+  let data;do {
+   ({data}=await api.post('/auricwell-agenda-import/office-reservations/reconcile',{agencyId:Number(agency.value.id),providerId:Number(providerId.value),afterId,confirm:true},{timeout:120000}));
+   linked+=data.linked;checked+=data.checked;afterId=data.afterId;
+   notice.value=`${linked} sessions linked to matching reserved offices; ${checked} reviewed.`;
+  }while(data.hasMore);
+  notice.value+=` Sessions without one matching available reservation remain for review.`;
+ }catch(e){error.value=message(e);notice.value=`${linked} sessions linked before the check stopped. Matching saved links are safe to recheck.`;}finally{writing.value=false;}
 }
 async function loadCaseload() {
   if (!canManage.value || !providerId.value) return;

@@ -13,3 +13,8 @@ it('links a monthly series using the existing appointment IDs and selected reser
 it('shows when no reserved room covers the session instead of making another session',async()=>{
  api.get.mockResolvedValue({data:{options:[]}});const wrapper=mount(Panel,{props:{appointmentId:12}});await wrapper.get('button').trigger('click');await flushPromises();expect(wrapper.text()).toContain('Book the office first');expect(api.post).not.toHaveBeenCalled();wrapper.unmount();
 });
+it('shows an automatically linked room even when coverage uses adjacent hourly reservations',async()=>{
+ api.get.mockResolvedValue({data:{options:[],linkedRoomId:1234}});
+ const wrapper=mount(Panel,{props:{appointmentId:12}});await wrapper.get('button').trigger('click');await flushPromises();
+ expect(wrapper.text()).toContain('Office reservation linked');expect(wrapper.text()).not.toContain('Book the office first');expect(wrapper.text()).not.toContain('Room 1234');wrapper.unmount();
+});

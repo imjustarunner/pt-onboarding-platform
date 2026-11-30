@@ -8,6 +8,7 @@
       <label>Schedule date <input v-model.lazy="date" type="date" :min="today" :disabled="busy" /></label>
     </header>
 
+    <p role="status">{{ draft.label.value }} <button type="button" :disabled="draft.saving.value" @click="draft.ready.value ? draft.save() : draft.load()">Save draft</button></p>
     <p v-if="loading" role="status">Loading booking options…</p>
     <p v-if="optionError" class="error" role="alert">{{ optionError }}</p>
 
@@ -33,7 +34,7 @@
               :aria-pressed="selectedClient === client.id" :disabled="busy"
               @click="selectedClient = selectedClient === client.id ? null : client.id"
               @dragstart="startDrag($event, client.id)" @dragend="endDrag">
-              {{ client.label }}<small v-if="client.schools.length">{{ schoolNames(client) }}</small>
+              {{ client.label }}<small v-if="client.schools.length">{{ schoolGrade(client) }}</small>
             </button>
           </div>
         </div>
@@ -67,7 +68,7 @@
           <p v-if="!rows.length" class="empty-draft">Add a client to the timeline to plan this day.</p>
           <article v-for="row in orderedRows" :key="row.rowId" class="draft-row">
             <div class="roster-heading">
-              <strong>{{ clientFor(row.clientId)?.label }}</strong>
+              <strong>{{ clientFor(row.clientId)?.label }}<small>{{ schoolGrade(clientFor(row.clientId)) }}</small></strong>
               <button type="button" class="quiet" :disabled="busy" @click="remove(row)">Remove</button>
             </div>
             <div class="draft-fields">
@@ -149,6 +150,8 @@
 </template>
 
 <script setup>
+import {useSchedulingDraft} from '../../composables/useSchedulingDraft.js';
+import {normalizeGradeToStandard} from '../../utils/clientGrade.js';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import sharedApi from '../../services/api';
 import { transitionRequestScope } from '../../utils/transitionRequestScope.js';
@@ -213,7 +216,8 @@ function schoolIdsToday(client) {
   return client.schools.filter(school => slotSchools.includes(school.id) || school.days.includes(weekdayName.value)).map(school => school.id);
 }
 const schoolName = school => school.name || options.value.locations.find(location => location.schoolId === school.id)?.name || `School #${school.id}`;
-const schoolNames = client => client.schools.map(schoolName).join(' · ');
+const schoolNames = client => (client?.schools||[]).map(schoolName).join(' · ');
+const schoolGrade = client => [schoolNames(client),client?.grade!=null&&client.grade!==''?`Grade ${normalizeGradeToStandard(client.grade)||client.grade}`:''].filter(Boolean).join(' · ');
 const roster = computed(() => {
   const term = search.value.trim().toLocaleLowerCase();
   const source = options.value?.clients.filter(client => `${client.label} ${schoolNames(client)}`.toLocaleLowerCase().includes(term)) || [];
@@ -365,12 +369,18 @@ async function loadDay() {
 }
 watch(date, () => { invalidate(); selectedClient.value = null; void loadDay(); }, { flush: 'sync' });
 onBeforeUnmount(() => { dayRequest++; emit('busy', false); });
+const draft=useSchedulingDraft({
+ context:()=>({...requestScope(),url:`${base}/draft`}),
+ snapshot:()=>({date:date.value,drafts:drafts.value,requestedDays:requestedDays.value,result:result.value}),
+ restore:value=>{drafts.value=value.drafts&&typeof value.drafts==='object'?value.drafts:{};requestedDays.value=value.requestedDays||{};if(/^\d{4}-\d{2}-\d{2}$/.test(value.date))date.value=value.date;invalidate();result.value=value.result||'';}
+});
 async function loadOptions() {
   loading.value = true;
   try {
     const response = await api.get(`${base}/options`, { params: requestScope(), skipGlobalLoading: true });
     options.value = response.data;
     date.value = /^\d{4}-\d{2}-\d{2}$/.test(props.initialDate) && props.initialDate >= today.value ? props.initialDate : today.value;
+    await draft.load();
   } catch (failure) { optionError.value = message(failure); }
   finally { loading.value = false; }
 }

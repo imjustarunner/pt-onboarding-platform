@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ProviderDayPlanner from '../ProviderDayPlanner.vue';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(async()=>({data:{revision:1}})) }));
 vi.mock('../../../services/api', () => ({ default: api }));
 const options = {
   timeZone: 'America/Denver',
@@ -151,4 +151,12 @@ it('continues signed batches until the full series is saved, with progress and w
   expect(wrapper.text()).toContain('Booked 5 new appointments');
   expect(wrapper.text()).toContain('Extend each series from an appointment');
   expect(wrapper.emitted('saved')[0][0].appointments).toHaveLength(5);
+});
+
+it('shows each school client grade and restores unfinished plans on re-entry',async()=>{
+ const enriched={...options,clients:options.clients.map(c=>c.id===41?{...c,grade:'5'}:c)};
+ api.get.mockImplementation(async url=>({data:url.endsWith('/options')?enriched:url.endsWith('/draft')?{revision:2,draft:{date:'2026-11-30',drafts:{'2026-11-30':[{rowId:'restored',clientId:41,date:'2026-11-30',startTime:'09:00',endTime:'09:45',tenantServiceId:2,serviceLocationId:6,recurrence:'BIWEEKLY',untilDate:'2026-12-29',durationMinutes:45}]}}}:{busy:[],reservations:[]}}));
+ await open();expect(wrapper.text()).toContain('Oak School · Grade 5th');
+ expect(wrapper.get('.draft-row').text()).toContain('Alex Example');expect(wrapper.get('.draft-row').findAll('select')[1].element.value).toBe('BIWEEKLY');
+ expect(button(wrapper,'Book appointments')).toBeUndefined();
 });

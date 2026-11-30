@@ -63,7 +63,7 @@ export async function authorizeAgendaProvider({ actor, agencyId, providerId, pla
 async function loadContext({ actor, agencyId, providerId, planner }) {
   const provider = await authorizeAgendaProvider({ actor, agencyId, providerId, planner });
   const assignment = clientProviderCaseloadSql({ agencyId, providerId });
-  const [clients] = await pool.execute(`SELECT DISTINCT c.id,c.full_name,c.initials,c.client_type,c.status,c.client_status_id,c.organization_id,c.provider_id,c.updated_at,
+  const [clients] = await pool.execute(`SELECT DISTINCT c.id,c.full_name,c.initials,c.grade,c.client_type,c.status,c.client_status_id,c.organization_id,c.provider_id,c.updated_at,
     c.service_day,CASE WHEN c.agency_id=? THEN c.default_service_location_id ELSE caa.default_service_location_id END AS default_service_location_id,
     CASE WHEN c.agency_id=? THEN c.default_office_location_id ELSE caa.default_office_location_id END AS default_office_location_id
     FROM clients c LEFT JOIN client_agency_assignments caa ON caa.client_id=c.id AND caa.agency_id=? AND caa.is_active=1
@@ -187,6 +187,10 @@ export async function completeFacets({ actor, row, appointment }) {
     await pool.execute(`UPDATE provider_schedule_events SET recurrence_series_id=?,recurrence_frequency=?,recurrence_policy='future_only',recurrence_index=? WHERE id=? AND provider_id=? AND agency_id=?`,
       [row.seriesKey, row.recurrence, row.recurrenceIndex, appointment.providerScheduleEventId, row.providerId, row.agencyId]);
   }
+  if (!appointment.officeEventId && !appointment.roomId && row.officeLocationId) {
+    const linked=await (await import('./automaticOfficeReservation.service.js')).automaticOfficeReservations.assign(appointment.id,actor.id,{agencyId:row.agencyId,providerId:row.providerId});
+    if(linked.linked){appointment.roomId=linked.roomId;appointment.officeLocationId=linked.officeLocationId;}
+  }
   return appointment;
 }
 
@@ -232,7 +236,8 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     const context = await deps.loadContext({ actor, agencyId: Number(agencyId), providerId: Number(providerId), planner });
     return { agencyId: context.agencyId, providerId: context.providerId, timeZone: context.timeZone,
       clients: context.clients.filter(client => !planner || !/archived|terminated|inactive/i.test(String(client.status || ''))).map(client => ({
-        id: Number(client.id), label: client.full_name || client.initials || `Client #${client.id}`,
+        id: Number(client.id), label: client.full_name || client.initials || `Client #${client.id}`,grade:client.grade??null,
+        schoolLabels:clientSchoolIds(context,client).map(id=>context.locations.find(location=>Number(location.school_organization_id)===id)?.name).filter(Boolean),
         schoolIds: clientSchoolIds(context, client),
         ...(planner ? {
           defaultLocationId: validId(client.default_service_location_id),

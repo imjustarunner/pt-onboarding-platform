@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import AuricWellAgendaImport from '../AuricWellAgendaImport.vue';
 import api from '../../../services/api';
-vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(async()=>({data:{revision:1}})) } }));
 
 const options = { timeZone: 'America/Denver', clients: [{ id: 41, label: 'Avery Hart' }], services: [{ id: 3, name: 'Therapy', serviceCode: '90834' }], locations: [{ id: 5, name: 'Office', placeOfService: '11' }] };
 const preview = { rows: [{ rowId: 'line-1', clientInput: 'Avery Hart', clientId: 41, date: '2026-11-16', startTime: '09:00', endTime: '09:50', tenantServiceId: 3, serviceLocationId: 5, modality: 'IN_PERSON', recurrence: 'ONCE', occurrenceCount: 1, errors: [], warnings: [], status: 'ready' }], summary: { newAppointments: 1, existingAppointments: 0, blockedRows: 0, sameDayWarning: false }, previewToken: 'reviewed-token' };
@@ -87,7 +87,7 @@ describe('AuricWell agenda review', () => {
     await wrapper.setProps({ providerId: 20 }); await flushPromises();
     expect(wrapper.get('textarea').element.value).toBe('');
     expect(button(wrapper, 'Create reviewed')).toBeUndefined();
-    expect(api.get).toHaveBeenLastCalledWith('/auricwell-agenda-import/options', { params: { agencyId: 2, providerId: 20 }, headers: { 'X-Agency-Id': '2' } });
+    expect(api.get).toHaveBeenCalledWith('/auricwell-agenda-import/options', { params: { agencyId: 2, providerId: 20 }, headers: { 'X-Agency-Id': '2' } });
     wrapper.unmount();
   });
 });
@@ -216,4 +216,20 @@ it('links an unmatched repeating source once without changing its inferred weekl
   expect(api.post.mock.calls.at(-1)[1].rows).toEqual([expect.objectContaining({ clientId: 41, recurrence: 'WEEKLY', recurrenceSource: 'inferred' })]);
   expect(api.post.mock.calls.some(([url]) => url.endsWith('/commit'))).toBe(false);
   wrapper.unmount();
+});
+
+it('shows the saved school and normalized grade next to the matched client',async()=>{
+ const enriched={...options,clients:[{id:41,label:'Avery Hart',grade:'8',schoolLabels:['Example School']}]};
+ api.get.mockImplementation(async url=>({data:url.endsWith('/draft')?{revision:0,draft:null}:enriched}));
+ const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+ expect(wrapper.text()).toContain('Example School · Grade 8th');wrapper.unmount();
+});
+it('restores pasted work and overrides after reopening but requires a fresh preview and confirmation',async()=>{
+ const saved={text:'Saved synthetic paste',weekStart:'2026-11-30',scheduleMode:'recurring',untilDate:'2026-12-29',timeZone:'America/Denver',defaults:{recurrence:'ONCE'},rows:[{...preview.rows[0],include:true,serviceOverride:true,locationOverride:true,recurrence:'BIWEEKLY'}]};
+ api.get.mockImplementation(async url=>({data:url.endsWith('/draft')?{revision:4,draft:saved}:options}));
+ const wrapper=mount(AuricWellAgendaImport,{props:{agencyId:2,providerId:19}});await flushPromises();
+ expect(wrapper.get('textarea').element.value).toBe(saved.text);expect(wrapper.text()).toContain('Saved draft restored');
+ expect(button(wrapper,'Create reviewed').element.disabled).toBe(true);
+ await button(wrapper,'Check reviewed appointments').trigger('click');await flushPromises();
+ expect(api.post.mock.calls.at(-1)[1].rows[0]).toMatchObject({recurrence:'BIWEEKLY',locationOverride:true});wrapper.unmount();
 });

@@ -99,3 +99,10 @@ it('requests agency-qualified tutors in the EHR provider selector',async()=>{
  expect(mocks.api.get).toHaveBeenCalledWith('/provider-scheduling/providers',expect.objectContaining({params:{agencyId:2,includeTutoring:true}}));
  wrapper.unmount();
 });
+
+it('repairs only the selected provider existing office visits and displays the result',async()=>{
+ const wrapper=await open();mocks.api.post.mockResolvedValueOnce({data:{linked:3,checked:4,hasMore:false,afterId:123}});
+ await click(wrapper,'Link existing office reservations');
+ expect(mocks.api.post).toHaveBeenCalledWith('/auricwell-agenda-import/office-reservations/reconcile',{agencyId:2,providerId:7,afterId:0,confirm:true},expect.anything());
+ expect(wrapper.text()).toContain('3 sessions linked');wrapper.unmount();
+});

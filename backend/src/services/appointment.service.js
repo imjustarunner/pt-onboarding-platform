@@ -523,6 +523,13 @@ async function createLockedAppointment({
   if (customReminders.length) await saveAppointmentNotificationRules(appt.id, aid, customReminders, createdByUserId);
   await recordQaAttendanceTerms(appt, bookedAttendancePolicy, createdByUserId);
 
+  if (!replacementOfferId && !appt.officeEventId && !appt.roomId && modality === 'IN_PERSON' && String(actualPlaceOfService) === '11') {
+    try {
+      const linked=await (await import('./automaticOfficeReservation.service.js')).automaticOfficeReservations.assign(appt.id,createdByUserId,{agencyId:aid,providerId:providerUserId});
+      if(linked.linked){appt.roomId=linked.roomId;appt.officeLocationId=linked.officeLocationId;}
+    } catch(error) {error.appointmentId=appt.id;error.createdAppointmentIds=[appt.id];throw error;}
+  }
+
   // Replacement approval links its calendar occurrence before finalizing any
   // outbound messages or reminders. An interrupted approval must stay quiet.
   if (!deferScheduleNotice) {
@@ -823,6 +830,9 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
     await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointmentId, { eventType: moved ? 'moved' : 'updated', before: existing, actorUserId });
   }
   if (!moved && (patch.customReminders !== undefined || patch.notificationMode !== undefined)) await scheduleSessionNotifications(appointmentId, { replace: true });
+  if (!existing.officeEventId && (moved || patch.serviceLocationId !== undefined || patch.modality !== undefined)) {
+    await (await import('./automaticOfficeReservation.service.js')).automaticOfficeReservations.assign(appointmentId,actorUserId,{agencyId:existing.agencyId,providerId:patch.providerUserId||existing.providerUserId});
+  }
   const bundle = await getAppointmentBundle(appointmentId);
   return settlement ? { ...bundle, settlement } : bundle;
 }

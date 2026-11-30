@@ -1,6 +1,8 @@
 import express from 'express';
+import {schedulingWorkDrafts} from '../services/schedulingWorkDraft.service.js';
 import { authenticate, requireActiveStatus } from '../middleware/auth.middleware.js';
-import { auricwellAgendaImporter } from '../services/auricwellAgendaImport.service.js';
+import {automaticOfficeReservations} from '../services/automaticOfficeReservation.service.js';
+import { auricwellAgendaImporter,authorizeAgendaProvider } from '../services/auricwellAgendaImport.service.js';
 import { canUseTransitionScheduleImport } from '../services/transitionSchedulingContext.service.js';
 
 import { providerPlannerDay, providerPlannerOfficeOptions } from '../services/providerDayPlanner.service.js';
@@ -18,6 +20,8 @@ const run = operation => async (req, res, next) => {
     next(error);
   }
 };
+router.get('/planner/draft',run(req=>schedulingWorkDrafts.get(req.user,{...req.query,tool:'planner'})));
+router.put('/planner/draft',run(req=>schedulingWorkDrafts.put(req.user,{...req.body,tool:'planner'})));
 router.get('/planner/options', run(req => auricwellAgendaImporter.options({
   actor: req.user, agencyId: req.query.agencyId, providerId: req.query.providerId, planner: true
 })));
@@ -32,6 +36,9 @@ router.use(async (req, res, next) => {
     next();
   } catch(error) { next(error); }
 });
+router.post('/office-reservations/reconcile',run(req=>automaticOfficeReservations.reconcile({actor:req.user,input:req.body||{},authorize:authorizeAgendaProvider})));
+router.get('/draft',run(req=>schedulingWorkDrafts.get(req.user,{...req.query,tool:'agenda'})));
+router.put('/draft',run(req=>schedulingWorkDrafts.put(req.user,{...req.body,tool:'agenda'})));
 router.get('/options', run(req => auricwellAgendaImporter.options({ actor: req.user, agencyId: req.query.agencyId, providerId: req.query.providerId })));
 router.post('/preview', run(req => auricwellAgendaImporter.preview({ actor: req.user, input: req.body || {} })));
 router.post('/commit', run(req => auricwellAgendaImporter.commit({ actor: req.user, input: req.body || {} })));
