@@ -6,7 +6,8 @@ import DocumentEncryptionService from './documentEncryption.service.js';
 import { encryptDemographicsPayload } from './demographicsImport.service.js';
 import { encryptGuardianIntake } from './guardianIntakeEncryption.service.js';
 import { validateFaxFields } from './faxExtraction.service.js';
-import { readAgencyAccess } from './agencyAccessProfiles.service.js';
+import { assertInboundFaxIntakeAccess } from './faxIntakeAccess.service.js';
+export { assertInboundFaxIntakeAccess };
 import { getFaxReferral, recordFaxReferralLink } from './inboundFaxReferral.service.js';
 import { lockFaxIntakeSource, completeFaxIntakeSource } from './faxWorkflow.service.js';
 
@@ -38,13 +39,6 @@ export async function assertReferralEntry(executor, entryId, agencyId) {
   const [rows] = await executor.execute(`SELECT id FROM referral_directory_entries
     WHERE id = ? AND agency_id = ? AND is_active = TRUE AND approval_status = 'approved'`, [entryId, agencyId]);
   if (!rows[0]) throw fail('Choose an active, approved referral entry from this agency.');
-}
-
-export async function assertInboundFaxIntakeAccess(userId, agencyId, db = pool) {
-  const access = await readAgencyAccess(userId, agencyId, db);
-  if (!access?.membership || !['admin','support','super_admin'].includes(access.role)) {
-    throw fail('Agency intake staff access required.', 403);
-  }
 }
 
 async function lockReferralForFiling(db, draft, userId) {

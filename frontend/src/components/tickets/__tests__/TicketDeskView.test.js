@@ -18,10 +18,11 @@ vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => moc
 
 const assignedTicket = {
   id: 101, agency_id: 2, subject: 'Assigned support request',
+  created_at: '2026-11-30T07:00:00Z',
   created_by_user_id: 99, claimed_by_user_id: 7,
   status: 'open', display_status: 'in_progress', source_channel: 'portal'
 };
-const otherTicket = { ...assignedTicket, id: 102, subject: 'Another request', claimed_by_user_id: 8 };
+const otherTicket = { ...assignedTicket, id: 102, subject: 'Another request', claimed_by_user_id: 8, created_at: '2026-11-29T07:00:00Z' };
 let wrapper;
 const button = (label) => wrapper.findAll('button').find((b) => b.text() === label);
 const queueCalls = () => mocks.api.get.mock.calls.filter(([url]) => url === '/support-tickets');
@@ -155,7 +156,7 @@ describe('TicketDeskView queue navigation', () => {
     await render();
     await button('Clear filters').trigger('click');
     await flushPromises();
-    expect(queueCalls().at(-1)[1].params).toEqual({ limit: 80, agencyId: 2, mine: true });
+    expect(queueCalls().at(-1)[1].params).toEqual({ limit: 80, sort: 'newest', agencyId: 2, mine: true });
     expect(wrapper.findAll('.ticket-row')).toHaveLength(1);
   });
 
@@ -171,6 +172,47 @@ describe('TicketDeskView queue navigation', () => {
 });
 
 const emailTicket = { ...assignedTicket, source_channel: 'email', source_email_from: 'school@example.org', subject: 'School email' };
+describe('Fax review visibility and ticket sorting', () => {
+  it('keeps the latest sorted result when an earlier queue request finishes late', async () => {
+    const original = mocks.api.get.getMockImplementation();
+    let finishOldSort;
+    mocks.api.get.mockImplementation(async (url, options) => {
+      if (url !== '/support-tickets') return original(url, options);
+      if (options.params.sort === 'oldest') return new Promise(resolve => { finishOldSort = resolve; });
+      return { data: [otherTicket] };
+    });
+    await render();
+    await wrapper.get('select[aria-label="Sort tickets"]').setValue('oldest'); await flushPromises();
+    await wrapper.get('select[aria-label="Sort tickets"]').setValue('activity'); await flushPromises();
+    finishOldSort({ data: [assignedTicket] }); await flushPromises();
+    expect(wrapper.get('.ticket-row .ticket-id').text()).toBe('#102');
+    expect(wrapper.get('select[aria-label="Sort tickets"]').element.value).toBe('activity');
+  });
+  it.each(['super_admin','admin','support'])('shows fax triage for %s in the selected tenant', async role => {
+    mocks.auth.user.role = role; await render();
+    const queue = wrapper.findComponent({ name: 'FaxTriageQueue' });
+    expect(queue.exists()).toBe(true); expect(queue.props('agencyId')).toBe(2);
+  });
+  it('defaults to newest and reloads the entire sorted queue without moving older billing tickets first', async () => {
+    mocks.auth.user.hasBillingAccess = true;
+    const rows = [
+      { ...assignedTicket, id: 101, topic: 'billing', created_at: '2026-11-01T10:00:00Z', last_activity_at: '2026-11-30T10:00:00Z' },
+      { ...otherTicket, id: 102, created_at: '2026-11-29T10:00:00Z', last_activity_at: '2026-11-29T10:00:00Z' }
+    ];
+    const original = mocks.api.get.getMockImplementation();
+    mocks.api.get.mockImplementation(async (url, options) => url === '/support-tickets' ? { data: rows } : original(url, options));
+    await render();
+    const ids = () => wrapper.findAll('.ticket-row .ticket-id').map(row => row.text());
+    expect(queueCalls().at(-1)[1].params.sort).toBe('newest'); expect(ids()).toEqual(['#102','#101']);
+    await wrapper.get('select[aria-label="Sort tickets"]').setValue('activity'); await flushPromises();
+    expect(queueCalls().at(-1)[1].params).toMatchObject({ sort: 'activity', agencyId: 2 }); expect(ids()).toEqual(['#101','#102']);
+    await wrapper.get('select[aria-label="Sort tickets"]').setValue('oldest'); await flushPromises(); expect(ids()).toEqual(['#101','#102']);
+    await button('My tickets').trigger('click'); await flushPromises();
+    expect(queueCalls().at(-1)[1].params).toMatchObject({ sort: 'oldest', mine: true, agencyId: 2 });
+    await wrapper.get('select[aria-label="Sort tickets"]').setValue('priority'); await flushPromises();
+    expect(queueCalls().at(-1)[1].params.sort).toBe('priority');
+  });
+});
 const emailOptions = [{ id: 12, identityKey: 'schools', fromEmail: 'schools@itsco.health', teamDisplayName: 'ITSCO Schools', staffDisplayName: 'Hannah · ITSCO' }];
 function emailFixture() {
   const originalGet = mocks.api.get.getMockImplementation();
