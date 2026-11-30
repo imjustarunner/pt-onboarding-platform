@@ -36,9 +36,9 @@ it('does not activate anything when a migration is missing and validates real da
  expect(schoolTransitionSchemaError({code:'ER_NO_SUCH_TABLE',message:"Table 'x.school_schedule_transitions' doesn't exist"})).toMatchObject({status:503,message:expect.stringContaining('1786')});
  const unrelated={code:'ER_NO_SUCH_TABLE',message:'another table'};expect(schoolTransitionSchemaError(unrelated)).toBe(unrelated);
 });
-it('requires an explicit slot when the same school client has multiple matching slots',async()=>{
- database.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[trigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[{id:1,weekday:'Monday'},{id:2,weekday:'Monday'}]]);
- await expect(schoolAgendaLinkContext({db:database,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2026-11-16'})).rejects.toThrow('exact school slot');
+it('automatically chooses a stable standing place when the same client has duplicate planning entries',async()=>{
+ database.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[trigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[{id:1,weekday:'Monday',client_id:1},{id:2,weekday:'Monday',client_id:1}]]);
+ await expect(schoolAgendaLinkContext({db:database,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2026-11-16'})).resolves.toMatchObject({slotId:1,needsAssignment:false});
 });
 function pendingProviderDb() {
  return {beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async sql=>{
@@ -106,4 +106,32 @@ it('does not resurrect an old planning time after a linked appointment changes w
  const roster={list:vi.fn(async()=>[{client_id:1,school_id:451,slots:[{id:10,startTime:'09:00:00',endTime:'10:00:00'}]}])},history={list:vi.fn(async()=>[])};
  const service=createSchoolSoftScheduleCalendar({database,roster,history});
  expect(await service.list({agencyId:450,providerId:7,startDate:'2026-11-16',endDate:'2026-11-17',timeZone:'America/Denver',appointments:[]})).toEqual([]);
+});
+
+it('prefers an exact planning time but lets the actual appointment replace a different old time',async()=>{
+ const db=pendingProviderDb();const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[
+  {id:11,weekday:'Monday',client_id:1,start_time:'08:00:00',end_time:'09:00:00',slot_index:1},
+  {id:12,weekday:'Monday',client_id:1,start_time:'10:00:00',end_time:'10:45:00',slot_index:2}]]:execute(sql,args));
+ const input={db,agencyId:2,schoolId:451,providerId:7,clientId:1,date:'2026-11-16',actorUserId:9};
+ expect(await schoolAgendaLinkContext({...input,startTime:'10:00',endTime:'10:45'})).toMatchObject({slotId:12,needsAssignment:false});
+ expect(await schoolAgendaLinkContext({...input,startTime:'13:00',endTime:'13:45'})).toMatchObject({slotId:11,needsAssignment:false});
+});
+it('reserves one empty standing place from a booked school appointment without changing its actual time',async()=>{
+ const db=pendingProviderDb();const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[{id:11,weekday:'Monday',client_id:null,start_time:null,end_time:null}]]:execute(sql,args));
+ await expect(linkSchoolAppointment({db,agencyId:2,schoolId:451,appointmentId:100,actorUserId:9})).resolves.toMatchObject({slotId:11});
+ const claim=db.execute.mock.calls.find(([sql])=>sql.startsWith('UPDATE soft_schedule_slots'));
+ expect(claim[1]).toEqual([1,9,11,451,7]);
+ expect(db.execute.mock.calls.some(([sql])=>sql.includes("'school_day_place'"))).toBe(true);
+ expect(db.execute.mock.calls.some(([sql])=>/UPDATE appointments/.test(sql))).toBe(false);
+});
+it('holds a different standing weekday for review and reports full capacity instead of stealing another client’s place',async()=>{
+ const db=pendingProviderDb();const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[{id:11,weekday:'Tuesday',client_id:1},{id:12,weekday:'Monday',client_id:null}]]:execute(sql,args));
+ const input={db,agencyId:2,schoolId:451,providerId:7,clientId:1,date:'2026-11-16',actorUserId:9};
+ await expect(schoolAgendaLinkContext(input)).rejects.toThrow('standing place on another school day');
+ db.execute.mockImplementation(async(sql,args)=>sql.includes('FROM soft_schedule_slots')?[[]]:execute(sql,args));
+ await expect(schoolAgendaLinkContext(input)).rejects.toThrow('No school place is available');
+ expect(db.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
 });

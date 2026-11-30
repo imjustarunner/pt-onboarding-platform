@@ -5,11 +5,7 @@
         <span aria-hidden="true">←</span> Back to workspace
       </button>
     </div>
-    <nav v-if="!loading && linkedCharts.length" class="cpv-linked-charts" aria-label="Agency charts for this client">
-      <strong>Agency charts</strong>
-      <span aria-current="page">{{ currentChartAgency }}</span>
-      <RouterLink v-for="chart in linkedCharts" :key="chart.id" :to="linkedChartRoute(chart)">{{ chart.agencyName }}</RouterLink>
-    </nav>
+    <ClientChartSwitcher v-if="!loading && linkedCharts.length" :charts="chartChoices" :current-id="clientId" @select="chart => router.push(linkedChartRoute(chart))" />
 
     <div v-if="loading" class="cpv-loading">Loading client profile…</div>
     <div v-else-if="error" class="cpv-error">{{ error }}</div>
@@ -37,6 +33,7 @@ import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import { clinicalReturnPath } from '../../utils/clinicalWorkspace';
 import ClientDetailPanel from '../../components/admin/ClientDetailPanel.vue';
+import ClientChartSwitcher from '../../components/clients/ClientChartSwitcher.vue';
 import AuricWellBrand from '../../components/auricwell/AuricWellBrand.vue';
 import '../../styles/auricwellClients.css';
 
@@ -67,7 +64,10 @@ const loading = ref(false);
 const error = ref('');
 const linkedCharts = ref([]);
 let profileLoad = 0;
-const currentChartAgency = computed(() => client.value?.agency_name || 'Current chart');
+const chartChoices = computed(() => [{ id: clientId.value, agencyId: client.value?.agency_id,
+  agencyName: client.value?.agency_name || 'Current agency', agencySlug: client.value?.agency_slug,
+  logo_path: client.value?.agency_logo_path, icon_file_path: client.value?.agency_icon_file_path }, ...linkedCharts.value]
+  .sort((a, b) => String(a.agencyName).localeCompare(String(b.agencyName)) || Number(a.id) - Number(b.id)));
 
 function linkedChartRoute(chart) {
   return chart.agencySlug && route.params.organizationSlug
@@ -150,17 +150,6 @@ watch(clientId, (id, prev) => {
 }
 .cpv-breadcrumb {
   padding: 14px 24px 0;
-}
-.cpv-linked-charts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 24px;
-}
-.cpv-linked-charts [aria-current="page"] {
-  font-weight: 600;
-  color: var(--primary, #15803d);
 }
 .cpv-back-btn {
   background: none;

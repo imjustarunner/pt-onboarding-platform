@@ -1,7 +1,7 @@
 <template>
   <section v-if="context?.transition || allowSetup" class="booked-school" aria-label="Booked school sessions">
     <h4>Booked school sessions</h4>
-    <p>This shows the provider’s full booked school week, including appointments moved to a different day. Provider changes appear when you refresh. School time changes update the same appointment.</p>
+    <p>This shows the provider’s full booked school week, including appointments moved to a different day. These are actual EHR appointment times. A standing school place stays reserved when a visit is canceled.</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="success" role="status">{{ success }}</p>
     <form v-if="allowSetup && context?.canManage" class="setup" @submit.prevent="saveTransition">
@@ -11,6 +11,8 @@
       <p class="hint">Provider session booking must already be enabled. Untimed entries remain planning until a real appointment is booked and linked.</p>
     </form>
     <template v-if="context?.transition">
+      <ul v-if="context.capacity?.length" class="school-capacity" aria-label="Standing school places"><li v-for="day in context.capacity" :key="day.weekday"><strong>{{ day.weekday }}</strong> · {{ day.used }} of {{ day.total ?? 'unspecified' }} places used<template v-if="day.available != null"> · {{ day.available }} {{ day.available === 1 ? 'opening' : 'openings' }}</template></li></ul>
+      <p class="hint">Canceled visits keep their school place. Remove or transfer the standing assignment to release it.</p>
       <p class="hint">Effective {{ context.transition.effectiveDate }} · {{ context.timeZone }}</p>
       <div class="week-controls">
         <button type="button" :disabled="busy" @click="shift(-7)">Previous week</button>
@@ -21,7 +23,8 @@
       <p v-if="!context.appointments.length" class="hint">No linked appointments in this week. Save a client and time in school planning, then use Book weekly sessions or link an existing appointment below.</p>
       <ul v-else class="sessions">
         <li v-for="appointment in context.appointments" :key="appointment.id">
-          <div><strong>{{ appointment.clientLabel }}</strong><p>{{ display(appointment.startAt) }}–{{ clock(appointment.endAt) }} · {{ appointment.status }}</p></div>
+          <div><strong>{{ appointment.clientLabel }}</strong><p>{{ display(appointment.startAt) }}–{{ clock(appointment.endAt) }} · {{ duration(appointment) }} minutes<span v-if="isCanceled(appointment)"> · Canceled — place reserved</span></p></div>
+          <button v-if="!isCanceled(appointment)" type="button" :disabled="busy" @click="printSlip(appointment)">Print classroom slip</button>
           <button v-if="appointment.canMove" type="button" :disabled="busy" @click="edit(appointment)">Change appointment time</button>
           <p v-else class="hint">This appointment is retained. Its history is not changed here.</p>
         </li>
@@ -51,14 +54,22 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../../services/api';
+import { schoolSessionSlip } from '../../../utils/schoolSessionSlip.js';
 const props=defineProps({schoolOrganizationId:{type:[Number,String],required:true},providerUserId:{type:[Number,String],required:true},allowSetup:Boolean,revision:{default:null}});
-const emit=defineEmits(['busy']);
+const emit=defineEmits(['busy','transition']);
 const context=ref(null),error=ref(''),success=ref(''),busy=ref(false),startDate=ref(''),effectiveDate=ref(''),transitionReviewed=ref(false);
 const slotId=ref(''),appointmentIds=ref([]),linksReviewed=ref(false),editing=ref(null),moveDate=ref(''),moveStart=ref(''),moveEnd=ref('');
 const base=()=>`/school-appointment-transition/${props.schoolOrganizationId}/providers/${props.providerUserId}`;
 const dateObject=value=>value instanceof Date?value:new Date(String(value).includes('T')?value:String(value).replace(' ','T')+'Z');
 const parts=value=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:context.value?.timeZone||'America/Denver',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(dateObject(value)).map(part=>[part.type,part.value]));
 const clock=value=>/^\d{2}:\d{2}/.test(String(value||''))?String(value).slice(0,5):value?`${parts(value).hour}:${parts(value).minute}`:'Time not set';
+const isCanceled=appointment=>/cancel|missed|no_show/.test(appointment.status||'');
+const duration=appointment=>appointment.durationMinutes??Math.max(0,Math.round((new Date(appointment.endAt)-new Date(appointment.startAt))/60000));
+function printSlip(appointment){
+ const popup=window.open('','_blank','width=640,height=700');
+ if(!popup){error.value='Allow the classroom slip window, then try again.';return;}
+ popup.opener=null;popup.document.open();popup.document.write(schoolSessionSlip(appointment,{schoolName:context.value?.schoolName,providerName:context.value?.providerName,timeZone:context.value?.timeZone}));popup.document.close();popup.focus();popup.print();
+}
 const display=value=>new Intl.DateTimeFormat('en-US',{timeZone:context.value?.timeZone||'America/Denver',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(dateObject(value));
 const addDays=(date,count)=>{const next=new Date(`${date}T12:00:00Z`);next.setUTCDate(next.getUTCDate()+count);return next.toISOString().slice(0,10);};
 let version=0,alive=true;
@@ -70,7 +81,7 @@ async function load(){
     const params=startDate.value?{startDate:startDate.value,endDate:addDays(startDate.value,7)}:{};
     const response=await api.get(base(),{params});
     if(!alive||token!==version)return;
-    context.value=response.data;startDate.value=response.data.startDate;effectiveDate.value=response.data.transition?.effectiveDate||response.data.today;
+    context.value=response.data;emit('transition',!!response.data.transition);startDate.value=response.data.startDate;effectiveDate.value=response.data.transition?.effectiveDate||response.data.today;
     editing.value=null;error.value='';
   }catch(e){if(alive&&token===version){context.value=null;error.value=e.response?.data?.error?.message||'School appointments could not be loaded.';}}
 }

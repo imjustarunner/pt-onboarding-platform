@@ -80,3 +80,17 @@ export function familyProfilesLearningOnly(profiles) {
   });
  });
 }
+
+// Group only identities explicitly reviewed on the server, never names, phones
+// or birth dates. Chart permissions and actions remain on the original row.
+export function familyPeople(profiles, selectedClientId = null) {
+  const groups = new Map();
+  for (const profile of profiles || []) {
+    const key = profile.caseload_identity ? `identity:${profile.caseload_identity}` : `chart:${profile.client_id}`;
+    if (!groups.has(key)) groups.set(key, { key, charts: [], person: profile });
+    const group = groups.get(key);
+    if (!group.charts.some(row => Number(row.client_id) === Number(profile.client_id))) group.charts.push(profile);
+    if (Number(profile.client_id) === Number(selectedClientId)) group.person = profile;
+  }
+  return [...groups.values()];
+}

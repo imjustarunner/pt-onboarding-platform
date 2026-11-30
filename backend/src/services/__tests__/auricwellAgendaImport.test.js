@@ -250,7 +250,7 @@ CaPo: Therapy Session (90837) - District 11`;
       { ...location, physical_office_location_id: 90, billing_office_street: '437 Sample Place' }),
     { id: 7, name: 'Assigned School', place_of_service: '03', school_organization_id: 70 }],
     schoolAssignments: [{ client_id: 41, organization_id: 70 }, { client_id: 44, organization_id: 70 }],
-    schoolSlots: [{ id: 11, client_id: 41, school_organization_id: 70, weekday: 'Monday' }]
+    schoolSlots: [{ id: 11, client_id: 41, school_organization_id: 70, weekday: 'Monday' }, { id: 12, client_id: null, school_organization_id: 70, weekday: 'Thursday' }]
   });
   const input = () => ({ ...base(), weekStart: '2026-11-30', text, scheduleMode: 'as_sent', defaults: {} });
   const commit = async (input, preview) => {
@@ -262,6 +262,7 @@ CaPo: Therapy Session (90837) - District 11`;
 
   beforeEach(() => {
     deps.loadContext.mockImplementation(async () => scopedContext());
+    deps.checkSchool.mockImplementation(async ({ clientId }) => ({ slotId: clientId === 44 ? 12 : 11, needsAssignment: clientId === 44 }));
     deps.findOffice = vi.fn(async ({ row }) => row.date === '2026-11-30' ? { office: { id: 90 }, roomId: 91, label: 'Room 91' } : null);
     deps.bookOffice = vi.fn(async ({ row, existing }) => {
       if (existing) return existing;
@@ -281,14 +282,14 @@ CaPo: Therapy Session (90837) - District 11`;
     expect(preview.rows[1]).toMatchObject({ clientId: 42, startTime: '12:30', endTime: '13:15', officeLocationId: 90,
       officeRooms: [{ date: '2026-11-30', label: 'Room 91' }] });
     expect(preview.rows[2]).toMatchObject({ clientId: 43, date: '2026-12-03', serviceLocationId: 6, modality: 'TELEHEALTH' });
-    expect(preview.rows.at(-1)).toMatchObject({ clientId: 44, date: '2026-12-17', schoolSlotId: null });
+    expect(preview.rows.at(-1)).toMatchObject({ clientId: 44, date: '2026-12-17', schoolSlotId: 12, schoolSlotWillBeAssigned: true });
     expect(deps.book).not.toHaveBeenCalled();
     expect(deps.findOffice.mock.calls.every(([call]) => !call.materialize)).toBe(true);
     const result = await commit(request, preview);
     expect(result).toMatchObject({ complete: true, createdCount: 9, officeRoomsBooked: 1, officeVisitsWithoutRoom: 2 });
     expect(deps.bookOffice).toHaveBeenCalledTimes(1);
     expect(deps.book.mock.calls.filter(([{ row }]) => row.officeLocationId === 90)).toHaveLength(2);
-    expect(deps.linkSchool).toHaveBeenCalledTimes(3);
+    expect(deps.linkSchool).toHaveBeenCalledTimes(4);
     expect((await commit(request, preview)).existingCount).toBe(9);
   });
 

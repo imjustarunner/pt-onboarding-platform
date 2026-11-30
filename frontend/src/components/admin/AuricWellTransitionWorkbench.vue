@@ -3,6 +3,7 @@
     <header class="aw-heading"><div><p class="aw-eyebrow">AuricWell · {{ agency?.name || 'Select a practice' }}</p><h2 id="aw-transition-title">EHR Transition</h2><p>Choose a provider, move clients into the same shared charts, preserve their records, then bring over the provider’s appointments.</p></div><a v-if="agency" class="btn btn-secondary" :href="providerDirectoryHref">Import providers</a></header>
     <p v-if="!canManage" role="status">Select a practice you administer to begin.</p>
     <template v-else>
+      <SchoolTransitionBatchSetup :agency-id="agency.id" :providers="providers" @busy="childBusy.schoolBatch = $event" />
       <fieldset class="aw-context" :disabled="busy">
         <label>Provider <select v-model="providerId"><option value="">Choose provider…</option><option v-for="provider in providers" :key="provider.id" :value="String(provider.id)">{{ [provider.first_name, provider.last_name].filter(Boolean).join(' ') || provider.email }} · #{{ provider.id }}</option></select></label>
         <label>Previous EHR <input v-model="sourceEhr" maxlength="100" /></label>
@@ -68,6 +69,7 @@ import { assignTransitionClient, sameTransitionClientName, transitionClientRows 
 import AuricWellClientImportPanel from './AuricWellClientImportPanel.vue';
 import AuricWellMedicalArchive from './AuricWellMedicalArchive.vue';
 import AuricWellAgendaImport from './AuricWellAgendaImport.vue';
+import SchoolTransitionBatchSetup from './SchoolTransitionBatchSetup.vue';
 import AuricWellSchoolTransition from './AuricWellSchoolTransition.vue';
 const props = defineProps({ scopedAgencyId: { type: [Number, String], default: null }, contextAgency: { type: Object, default: null }, initialProviderId: { type: Number, default: null }, initialTab: { type: String, default: 'clients' } });
 const agencyStore = useAgencyStore(), authStore = useAuthStore();
@@ -78,7 +80,7 @@ const providers = ref([]), organizations = ref([]), providerId = ref(''), caselo
 const identity = reactive({ fullName: '', dateOfBirth: '', phone: '' }), progress = reactive({});
 const ProviderDayPlanner = defineAsyncComponent(() => import('../schedule/ProviderDayPlanner.vue'));
 const agendaOpened = ref(false), plannerOpened = ref(false);
-const childBusy = reactive({ chart: false, archive: false, agenda: false, school: false, planner: false });
+const childBusy = reactive({ chart: false, archive: false, agenda: false, school: false, schoolBatch: false, planner: false });
 const busy = computed(() => loading.value || writing.value || Object.values(childBusy).some(Boolean));
 defineExpose({ beforeNavigate: () => { if (!busy.value) return true; error.value = 'Wait for the current transition step to finish before leaving.'; return false; } });
 onBeforeUnmount(() => { generation++; });

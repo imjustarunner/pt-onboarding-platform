@@ -89,7 +89,7 @@
         />
       </div>
 
-      <SoftScheduleEditor
+      <SoftScheduleEditor :day-only="schoolAppointmentsConnected"
         v-if="!hideSoftSchedule"
         class="schedule"
         :slots="slots"
@@ -100,8 +100,8 @@
         :error="error"
         @save="$emit('save-slots', $event)"
       />
-      <SchoolWeeklyBooking v-if="canBookWeekly && !hideSoftSchedule" :school-organization-id="schoolOrganizationId" :provider-user-id="provider.provider_user_id" :weekday="weekday" :revision="slots" />
-      <SchoolBookedSessions v-if="!hideSoftSchedule" :school-organization-id="schoolOrganizationId" :provider-user-id="provider.provider_user_id" :revision="slots" />
+      <SchoolWeeklyBooking v-if="canBookWeekly && !hideSoftSchedule && !schoolAppointmentsConnected" :school-organization-id="schoolOrganizationId" :provider-user-id="provider.provider_user_id" :weekday="weekday" :revision="slots" />
+      <SchoolBookedSessions @transition="schoolAppointmentsConnected = $event" v-if="!hideSoftSchedule" :school-organization-id="schoolOrganizationId" :provider-user-id="provider.provider_user_id" :revision="slots" />
     </div>
   </div>
 </template>
@@ -142,6 +142,9 @@ const props = defineProps({
   /** Demo / view-only: hide non-functional soft schedule editor */
   hideSoftSchedule: { type: Boolean, default: false }
 });
+const schoolAppointmentsConnected = ref(false);
+watch(()=>[props.schoolOrganizationId,props.provider?.provider_user_id],()=>{schoolAppointmentsConnected.value=false;});
+
 
 const isHighlightedProvider = computed(() => {
   const hid = Number(props.highlightProviderUserId || 0);
