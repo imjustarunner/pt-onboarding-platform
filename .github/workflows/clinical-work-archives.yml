@@ -38,6 +38,11 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
     inputs:
+      archive_only:
+        description: Run only the archive, clinical scheduling and migrated-family database gate; retain other unchanged completed validations
+        type: boolean
+        required: false
+        default: false
       pm_only:
         description: 'Run PM/support MySQL gates and retain completed unchanged shared checks and frontend build'
         type: boolean
@@ -50,12 +55,13 @@ on:
         default: false
 jobs:
   rooms-night-learning:
+    if: ${{ !inputs.archive_only }}
     uses: ./.github/workflows/rooms-night-learning-release.yml
   pm-learning-kimi-support:
-    if: ${{ !inputs.kimi_only }}
+    if: ${{ !inputs.kimi_only && !inputs.archive_only }}
     uses: ./.github/workflows/pm-learning-kimi-support-release.yml
   kimi-launch-readiness:
-    if: ${{ !inputs.pm_only }}
+    if: ${{ !inputs.pm_only && !inputs.archive_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -112,10 +118,10 @@ jobs:
       - name: Kimi seed and example-address delivery routing boundaries
         run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
-    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
+    if: ${{ !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
-    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
+    if: ${{ !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

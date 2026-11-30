@@ -40,7 +40,7 @@ suite('agenda fingerprints and import locks against disposable MySQL', () => {
       'CREATE TABLE office_rooms (id INT PRIMARY KEY,location_id INT,name VARCHAR(50),label VARCHAR(50),sort_order INT,is_active BOOLEAN)',
       `CREATE TABLE office_events (id INT PRIMARY KEY,office_location_id INT,room_id INT,assigned_provider_id INT,booked_provider_id INT,
         start_at DATETIME,end_at DATETIME,status VARCHAR(20),slot_state VARCHAR(24),client_id INT,clinical_session_id INT,
-        note_context_id INT,billing_context_id INT,session_context_json JSON)`,
+        note_context_id INT,billing_context_id INT,booking_plan_id INT NULL,session_context_json JSON)`,
       "INSERT INTO clients VALUES (41,'DEMO QA Avery')"
     ]) await state.db.query(sql);
   }, 20000);
