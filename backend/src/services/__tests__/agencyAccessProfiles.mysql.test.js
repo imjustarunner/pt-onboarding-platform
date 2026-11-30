@@ -4,10 +4,10 @@ import fs from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 import { splitSqlStatements } from '../../../../database/migrationSqlUtils.js';
 import { AGENCY_ACCESS_FIELDS } from '../../utils/agencyAccessPolicy.js';
+import { agencyAccessMysqlEnabled, agencyAccessMysqlOptions } from './agencyAccessMysqlFixture.js';
 
-test('agency access migration and platform/company boundaries on isolated MySQL', {skip:!process.env.AGENCY_ACCESS_TEST_SOCKET}, async t=>{
-  assert.match(process.env.AGENCY_ACCESS_TEST_SOCKET,/^\/private\/tmp\/agency-access-[\w-]+\.sock$/);
-  const options={socketPath:process.env.AGENCY_ACCESS_TEST_SOCKET,user:'root'};
+test('agency access migration and platform/company boundaries on isolated MySQL', {skip:!agencyAccessMysqlEnabled}, async t=>{
+  const options=agencyAccessMysqlOptions();
   const setup=await mysql.createConnection(options);
   let pool;
   try {
@@ -31,7 +31,7 @@ test('agency access migration and platform/company boundaries on isolated MySQL'
     const migration=await fs.readFile(new URL('../../../../database/migrations/1771_user_agency_access_profiles.sql',import.meta.url),'utf8');
     for(const sql of splitSqlStatements(migration)) await setup.query(sql);
     pool=mysql.createPool({...options,database:'agency_access_test',connectionLimit:2});
-    Object.assign(process.env,{SKIP_DB_CONNECT:'1',DB_HOST:options.socketPath,DB_USER:'root',DB_PASSWORD:'',DB_NAME:'agency_access_test'});
+    Object.assign(process.env,{SKIP_DB_CONNECT:'1',DB_HOST:options.socketPath || options.host,DB_PORT:String(options.port || 3306),DB_USER:'root',DB_PASSWORD:'',DB_NAME:'agency_access_test'});
     const service=await import('../agencyAccessProfiles.service.js');
     const {hiringAssigneesForAgency}=await import('../hiringAssignees.service.js');
     const {activateAgencyAccessProfiles}=await import('../agencyAccessTransitionAudit.service.js');

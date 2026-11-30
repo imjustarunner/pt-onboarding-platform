@@ -38,6 +38,62 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
 jobs:
+  kimi-launch-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: isolated_kimi_tests
+      DB_USER: isolated_tests_only
+      DB_PASSWORD: unused
+      AGENCY_ACCESS_TEST_MYSQL_PORT: '33326'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install test dependencies without duplicate builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Kimi owner boundaries, inquiry finalization and shared interfaces
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.kimi-readiness.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/kimi-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.kimi-readiness.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/kimi-frontend.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const backend=JSON.parse(fs.readFileSync('/tmp/kimi-backend.json','utf8'));
+          const frontend=JSON.parse(fs.readFileSync('/tmp/kimi-frontend.json','utf8'));
+          for(const report of [backend,frontend]) { assert.equal(report.success,true); assert.equal(report.numPendingTests,0); }
+          assert.ok(backend.numPassedTests>=76); assert.ok(frontend.numPassedTests>=100);
+          console.log(JSON.stringify({kimiBackendPassed:backend.numPassedTests,kimiFrontendPassed:frontend.numPassedTests,skipped:0}));
+          NODE
+      - name: Exact guarded migration and ownership resolver on actual MySQL 8
+        run: node --test backend/src/services/__tests__/kimiReadiness.mysql.test.js backend/src/services/__tests__/agencyAccessProfiles.mysql.test.js backend/src/services/__tests__/kimiReleaseGuards.mysql.test.js
+      - name: Kimi seed and example-address delivery routing boundaries
+        run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:

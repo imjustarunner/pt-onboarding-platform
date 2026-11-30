@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 import { splitSqlStatements } from '../../../../database/migrationSqlUtils.js';
+import { agencyAccessMysqlEnabled, agencyAccessMysqlOptions } from './agencyAccessMysqlFixture.js';
 
-test('Kimi category migration is idempotent and preserves NLU, client records, and practice ownership', {skip:!process.env.AGENCY_ACCESS_TEST_SOCKET}, async()=>{
-  assert.match(process.env.AGENCY_ACCESS_TEST_SOCKET,/^\/private\/tmp\/agency-access-[\w-]+\.sock$/);
-  const db=await mysql.createConnection({socketPath:process.env.AGENCY_ACCESS_TEST_SOCKET,user:'root'});
+test('Kimi category migration is idempotent and preserves NLU, client records, and practice ownership', {skip:!agencyAccessMysqlEnabled}, async()=>{
+  const db=await mysql.createConnection(agencyAccessMysqlOptions());
   try {
     await db.query('CREATE DATABASE kimi_readiness_test');await db.query('USE kimi_readiness_test');
     await db.query(`CREATE TABLE agencies(id INT AUTO_INCREMENT PRIMARY KEY,name VARCHAR(255),slug VARCHAR(100) UNIQUE,organization_type VARCHAR(30),
