@@ -75,7 +75,7 @@ export async function schoolWeeklyContext({ actor, schoolId, providerUserId, wee
   const [assigned] = await pool.execute(`SELECT id FROM provider_school_assignments
     WHERE school_organization_id = ? AND provider_user_id = ? AND day_of_week = ? AND is_active = TRUE LIMIT 1`, [sid, pid, weekday]);
   if (!assigned.length) throw fail(403, 'This provider is not assigned to the selected school day.');
-  const rollout = await clientSessionBookingAccess(agencyId, pid);
+  const rollout = await clientSessionBookingAccess(agencyId, pid, undefined, { actorUserId: actor.id });
   if (!rollout.enabled) return { enabled: false, reason: rollout.reason, slots: [], services: [] };
   const location = await AgencyServiceLocation.findByAgencyAndSchool(agencyId, sid);
   if (!location) return { enabled: false, reason: 'An administrator must connect this school to an active service location before booking.', slots: [], services: [] };
@@ -105,12 +105,12 @@ export async function schoolWeeklyContext({ actor, schoolId, providerUserId, wee
   let transition=null;
   try { transition=await readSchoolTransition({agencyId,schoolId:sid,providerId:pid}); }
   catch(error) { if(error.status!==503) throw error; }
-  return { enabled: true, agencyId, schoolId:sid, providerUserId:pid, weekday, serviceLocationId:Number(location.id),
+  return { enabled: true, agencyId, actorUserId:actor.id, schoolId:sid, providerUserId:pid, weekday, serviceLocationId:Number(location.id),
     schoolName:school.name, timeZone, today, transition, slots, services:eligible.map(({id,name,serviceCode}) => ({id,name,serviceCode})) };
 }
 
 export async function reviewSchoolWeeklyLink(context,body,slotId) {
   if(!context.transition) return null;
-  return schoolAgendaLinkContext({agencyId:context.agencyId,schoolId:context.schoolId,providerId:context.providerUserId,
+  return schoolAgendaLinkContext({agencyId:context.agencyId,schoolId:context.schoolId,providerId:context.providerUserId,actorUserId:context.actorUserId,
     clientId:body.participants[0].clientId,date:body.startAt.slice(0,10),slotId});
 }

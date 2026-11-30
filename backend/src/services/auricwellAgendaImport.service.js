@@ -359,7 +359,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
             && Number(slot.school_organization_id) === candidate.schoolId && slot.weekday === schoolWeekday);
           if (candidate.schoolId && (mode === 'legacy' || row.schoolSlotId || hasMatchingHold)) {
             if (timeZone !== context.timeZone) throw fail(400, 'Use the practice time zone for school agenda appointments.');
-            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date });
+            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, actorUserId: actor.id });
             candidate.schoolSlotId = Number(school.slotId); row.schoolSlotId = Number(school.slotId);
             candidate.schoolTransitionState = digest(school);
             row.replacesSchoolHold = true;

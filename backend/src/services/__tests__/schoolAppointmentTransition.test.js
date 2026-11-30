@@ -10,11 +10,12 @@ import database from '../../config/database.js';
 import Agency from '../../models/Agency.model.js';
 import User from '../../models/User.model.js';
 import OrganizationAffiliation from '../../models/OrganizationAffiliation.model.js';
-import {schoolTransitionAccess,schoolTransitionDate,schoolTransitionSchemaError,schoolAgendaLinkContext,requireSchoolTransitionSchema,annotateSchoolSlotLinks} from '../schoolAppointmentTransition.service.js';
+import {schoolTransitionAccess,schoolTransitionDate,schoolTransitionSchemaError,schoolAgendaLinkContext,requireSchoolTransitionSchema,annotateSchoolSlotLinks,saveSchoolTransition,linkSchoolAppointment} from '../schoolAppointmentTransition.service.js';
+import {clientSessionBookingAccess} from '../clientSessionBookingRollout.service.js';
 import {createSchoolSoftScheduleCalendar} from '../schoolSoftScheduleCalendar.service.js';
 const trigger={EVENT_MANIPULATION:'UPDATE',ACTION_TIMING:'BEFORE',EVENT_OBJECT_TABLE:'soft_schedule_slots',ACTION_STATEMENT:'UPDATE school_schedule_appointment_links SET slot_id=NULL WHERE slot_id=OLD.id AND (NOT (OLD.client_id <=> NEW.client_id) OR OLD.school_organization_id<>NEW.school_organization_id OR OLD.provider_user_id<>NEW.provider_user_id OR OLD.weekday<>NEW.weekday)'};
 beforeEach(()=>{
- vi.clearAllMocks();database.execute.mockResolvedValue([[{id:1}]]);
+ vi.clearAllMocks();database.execute.mockResolvedValue([[{id:1}]]);clientSessionBookingAccess.mockResolvedValue({enabled:true});
  Agency.findById.mockImplementation(async id=>id===451?{id,organization_type:'school',name:'Synthetic school'}:{id,timezone:'America/Denver'});
  OrganizationAffiliation.getActiveAgencyIdForOrganization.mockResolvedValue(450);User.getAgencies.mockResolvedValue([{id:450}]);
 });
@@ -38,6 +39,41 @@ it('does not activate anything when a migration is missing and validates real da
 it('requires an explicit slot when the same school client has multiple matching slots',async()=>{
  database.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[trigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[{id:1,weekday:'Monday'},{id:2,weekday:'Monday'}]]);
  await expect(schoolAgendaLinkContext({db:database,agencyId:450,schoolId:451,providerId:7,clientId:1,date:'2026-11-16'})).rejects.toThrow('exact school slot');
+});
+function pendingProviderDb() {
+ return {beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),execute:vi.fn(async sql=>{
+  if(sql.includes('information_schema.TRIGGERS'))return [[trigger]];
+  if(sql.includes('LIMIT 0'))return [[]];
+  if(sql.includes('FROM school_schedule_transitions'))return [[{effective_date:'2026-11-01',revision:1}]];
+  if(sql.includes('MIN(a.start_at)'))return [[{first_start:null}]];
+  if(sql.includes('FROM appointments a'))return [[{id:100,provider_user_id:7,school_organization_id:451,start_at:'2026-11-16 16:00:00',source_timezone:'America/Denver'}]];
+  if(sql.includes('FROM appointment_participants'))return [[{client_id:1}]];
+  if(sql.includes('FROM soft_schedule_slots'))return [[{id:11,weekday:'Monday',client_id:1}]];
+  if(sql.includes('FROM school_schedule_appointment_links'))return [[]];
+  return [{affectedRows:1}];
+ })};
+}
+it('allows staff to save a school handoff date without activating the provider account',async()=>{
+ const db=pendingProviderDb();
+ clientSessionBookingAccess.mockImplementation(async(_aid,_pid,_db,{actorUserId}={})=>({enabled:actorUserId===9,reason:'Provider transition pending'}));
+ const context={agencyId:2,schoolId:451,providerId:7,timeZone:'America/Denver'};
+ const input={effectiveDate:'2026-11-16',reviewed:true,revision:1};
+ await expect(saveSchoolTransition({context,actorUserId:9,input,dbPool:{getConnection:async()=>db}})).resolves.toMatchObject({revision:2});
+ expect(db.commit).toHaveBeenCalledOnce();
+ expect(db.execute.mock.calls.find(([sql])=>sql.startsWith('INSERT INTO school_schedule_transitions'))[1]).toEqual([2,451,7,'2026-11-16',9,9]);
+ await expect(saveSchoolTransition({context,actorUserId:7,input,dbPool:{getConnection:async()=>db}})).rejects.toThrow('Provider transition pending');
+ expect(db.rollback).toHaveBeenCalledOnce();
+});
+it('retains staff access and attribution when linking a booked appointment to its school slot',async()=>{
+ const db=pendingProviderDb();
+ clientSessionBookingAccess.mockImplementation(async(_aid,_pid,_db,{actorUserId}={})=>({enabled:actorUserId===9,reason:'Provider transition pending'}));
+ const input={db,agencyId:2,schoolId:451,slotId:11,appointmentId:100};
+ await expect(linkSchoolAppointment({...input,actorUserId:9})).resolves.toMatchObject({appointmentId:100,slotId:11,alreadyLinked:false});
+ const writes=db.execute.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO school_schedule_appointment_links'));
+ expect(writes).toHaveLength(1);expect(writes[0][1]).toEqual([100,11,'Monday',2,451,7,1,null,9]);
+ await expect(linkSchoolAppointment({...input,actorUserId:7})).rejects.toThrow('Provider transition pending');
+ await expect(linkSchoolAppointment(input)).rejects.toThrow('Provider transition pending');
+ expect(db.execute.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO school_schedule_appointment_links'))).toHaveLength(1);
 });
 it('requires both table columns and the reviewed safety trigger before transition activation',async()=>{
  database.execute.mockResolvedValue([[]]);await expect(requireSchoolTransitionSchema({db:database})).rejects.toMatchObject({status:503});
