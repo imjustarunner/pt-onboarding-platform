@@ -1,3 +1,4 @@
+import { appointmentCta } from '../utils/appointmentEmailContent.js';
 import pool from '../config/database.js';
 import UserCommunication from '../models/UserCommunication.model.js';
 import { appointmentFamilyRecipients } from './appointmentFamilyRecipients.service.js';
@@ -47,7 +48,8 @@ export async function notifyTutoringSummary(ctx, publication, overrides = {}) {
    });
    try {
     const sent = await d.send({ agencyId:appointment.agencyId,clientId,context,to:recipient.email,subject,text,
-     title:'Session summary',ctaText:'Read session summary',ctaUrl:url,
+     title:'Session summary',html:'<p>Your tutor shared a session summary. Sign in to read it securely.</p>'
+      + appointmentCta({label:'Read session summary',url,action:'summary'},{primary:true}),
      existingCommunicationId:communication.id,templateType:'tutoring_summary_shared',generatedByUserId:ctx.req.user.id });
     const receipt = notificationTransportReceipt(sent, appointment.agencyId);
     const status = receipt.accepted ? 'sent' : sent?.pendingApproval || sent?.queued ? 'pending' : sent?.skipped || sent?.blocked ? 'skipped' : 'flagged';

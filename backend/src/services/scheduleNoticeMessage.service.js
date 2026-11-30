@@ -1,3 +1,4 @@
+import { appointmentCta } from '../utils/appointmentEmailContent.js';
 import { batchAppointmentNoticeKind } from '../utils/appointmentNoticeKind.js';
 import { FAMILY_APPOINTMENT_LOGIN, familyCancellationAttribution } from './appointmentCancellationCopy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
@@ -72,7 +73,7 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
     const minutes=(parseUtcDate(a.endAt)-parseUtcDate(a.startAt))/60000;
     const format=['VIRTUAL','TELEHEALTH'].includes(String(a.modality).toUpperCase())?'Virtual':'In person';
     const details=tutoring?[appointmentServiceLabel(a),`Appointment #${a.id}`,when,entry?.tutorName?`Tutor: ${entry.tutorName}`:null,`${format}${Number.isFinite(minutes)&&minutes>0?` · ${minutes} minutes`:''}`].filter(Boolean):[];
-    const summary=details.length?`<h2 style="margin:0 0 18px;font-size:22px">${escapeNoticeHtml(heading)}</h2><div style="padding:16px 20px;border:1px solid #d1e6e2;border-radius:10px;background:#f1faf8">${details.map((line,index)=>`<p style="margin:${index?'8px 0 0':'0'};${index?'':'font-size:18px;font-weight:700'}">${escapeNoticeHtml(line)}</p>`).join('')}</div>`:'';
+    const summary=details.length?`<h2 style="margin:0 0 18px;font-size:22px">${escapeNoticeHtml(heading)}</h2><div style="padding:16px 20px;border:1px solid #ccdce9;border-radius:10px;background:#f2f7fb">${details.map((line,index)=>`<p style="margin:${index?'8px 0 0':'0'};${index?'':'font-size:18px;font-weight:700'}">${escapeNoticeHtml(line)}</p>`).join('')}</div>`:'';
     return { text:`${text}${details.length?'\n\n'+details.join('\n'):''}${entry?.actionText?'\n\n'+entry.actionText:''}`, html: `${summary}<p>${escapeNoticeHtml(text)}</p>${entry?.actionHtml||''}`, subject:heading };
   });
   const linkedSections = sections.map((section, index) => {
@@ -90,10 +91,13 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
   const portalHref = tutoringReview || portalLink?.url || visibleEntries.at(-1)?.portalUrl || portalUrl;
   const remindersText = textReminderUrl ? `\n\nWant appointment reminders by text? Set up text reminders: ${textReminderUrl}` : '';
   const remindersHtml = textReminderUrl ? `<p style="margin-top:24px"><a href="${escapeNoticeHtml(textReminderUrl)}" style="display:inline-block;padding:10px 15px;border:1px solid #163b65;border-radius:8px;color:#163b65;text-decoration:none;font-weight:bold">Set up text reminders</a></p>` : '';
+  const reviewHtml = tutoring
+    ? appointmentCta({label:portalLabel,url:portalHref})
+    : `<p><a href="${escapeNoticeHtml(portalHref)}">${escapeNoticeHtml(portalLabel)}</a></p>`;
   return {
     subject: sections.length === 1 ? sections[0].subject : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? 'Your appointments are scheduled' : 'Your appointment schedule has been updated',
     text: `${linkedSections.map(s => s.text).join('\n\n')}\n\n${scheduleLabel}: ${portalHref}\n\n${footer}${remindersText}`,
-    html: `${linkedSections.map(s => s.html).join('<hr>')}<p><a href="${escapeNoticeHtml(portalHref)}">${escapeNoticeHtml(portalLabel)}</a></p>${footer ? `<p>${footer}</p>` : ''}${remindersHtml}`,
+    html: `${linkedSections.map(s => s.html).join('<hr>')}${reviewHtml}${footer ? `<p>${footer}</p>` : ''}${remindersHtml}`,
     sms: sections.length === 1 && batchAppointmentNoticeKind(entries) === 'appointment_scheduled'
       ? `Your ${visibleEntries[0].payload.facts?.recurringBooking ? 'next recurring ' : ''}appointment is scheduled. Review the details in your secure portal: ${portalUrl}`
       : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? `Your appointments are scheduled. Review the details in your secure portal: ${portalUrl}`

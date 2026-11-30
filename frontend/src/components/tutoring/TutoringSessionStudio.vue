@@ -10,7 +10,7 @@
   <p v-if="notice" class="notice" role="status">{{notice}}</p>
   <div v-if="editorId||viewingSharedId" class="stage"><button class="return" @click="editorId=null;viewingSharedId=null">Return to shared lesson</button><TutoringWorksheet :key="'edit-'+(editorId||viewingSharedId)" :version-id="editorId||viewingSharedId" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="editorId=null;refresh()"/></div>
   <div v-else-if="active?.payload.mode==='whiteboard'" class="stage board-stage" :inert="closed||undefined">
-   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :refresh-learning-context="refreshLearningContext" :materials="materials" :read-material="readMaterial"/>
+   <SharedTeachingBoard ref="board" @panel-change="canvasControls=$event" :teaching-tools="teachingTools" :agency-id="agencyId" :board-id="Number(active.payload.boardId||active.id)" :events="events" :host="host" :actor="actor" :save="save" :busy="saving||closed" :rate-activity="rateActivity" :generate="generateQuestion" :learning-context="learningContext" :refresh-learning-context="refreshLearningContext" :link-learning-plan="linkLearningPlan" :materials="materials" :read-material="readMaterial"/>
   </div>
   <div v-else-if="active?.payload.mode==='worksheet'" class="stage"><TutoringWorksheet :key="'shared-'+active.payload.versionId" :version-id="Number(active.payload.versionId)" :host="host" :closed="closed" :request="request" :learning-context="learningContext" @changed="loadMaterials" @shared="refresh"/></div>
   <div v-else class="ready-stage"><div class="ready-icon">▤</div><h2>{{host?'Ready for today’s learning':'You’re in the right place'}}</h2><p>{{host?'Open a whiteboard, prepare a worksheet, or choose a reviewed activity. Your lesson stays with this appointment.':'Your tutor will share a whiteboard or worksheet here. Your learning stays together in this session.'}}</p><button v-if="host&&!closed" class="primary" @click="whiteboard">Open shared whiteboard</button><span v-else>{{closed?'This session has ended.':'Waiting for your tutor to share'}}</span></div>
@@ -40,7 +40,7 @@ import {useRoute} from 'vue-router';
 import SharedTeachingBoard from '../meetings/SharedTeachingBoard.vue';
 import TutoringWorksheet from './TutoringWorksheet.vue';
 const route=useRoute(),library=ref([]),suggestions=ref([]);
-const props=defineProps({teachingTools:Boolean,agencyId:Number,host:Boolean,closed:Boolean,pollAllowed:{type:Function,default:()=>true},request:Function,workspaceRequest:Function,learningContext:Object,refreshLearningContext:Function,rateActivity:Function,generateQuestion:Function,readMaterial:Function});
+const props=defineProps({teachingTools:Boolean,agencyId:Number,host:Boolean,closed:Boolean,pollAllowed:{type:Function,default:()=>true},request:Function,workspaceRequest:Function,learningContext:Object,refreshLearningContext:Function,linkLearningPlan:Function,rateActivity:Function,generateQuestion:Function,readMaterial:Function});
 const events=ref([]),actor=ref(''),panel=ref('learning'),focus=ref(false),error=ref(''),notice=ref(''),saving=ref(false),failed=ref(null),materials=ref([]),editorId=ref(null),viewingSharedId=ref(null),uploading=ref(false),drafting=ref(null),chat=ref('');
 const emit=defineEmits(['changed','session-focus']);
 const board=ref(null);
@@ -56,7 +56,30 @@ const chats=computed(()=>events.value.filter(e=>e.type==='chat'));
 const activities=computed(()=>events.value.filter(e=>e.type==='board_prompt'&&!e.payload.teachingTool||e.type==='share'&&!e.payload.boardId&&!['video','whiteboard'].includes(e.payload.mode)));
 const reviewed=id=>events.value.filter(e=>e.type==='board_review'&&Number(e.payload.targetId)===id).at(-1)?.payload.rating;
 function merge(items){const focusItem=items.filter(e=>e.type==='session_focus').at(-1);if(focusItem)emit('session-focus',focusItem.payload.text);const map=new Map(events.value.map(e=>[e.id,e]));for(const e of items)map.set(e.id,e);events.value=[...map.values()].sort((a,b)=>a.id-b.id);}
-async function refresh(){if(disposed||reading||!props.pollAllowed())return;reading=true;try{let more=true;while(more&&!disposed){const d=await props.workspaceRequest('?afterId='+cursor);if(disposed)return;actor.value=d.actor;merge(d.artifacts||[]);cursor=d.nextCursor||cursor;more=d.hasMore===true;}if(!failed.value)error.value='';}catch(e){if(!disposed&&e.response?.status!==423)error.value=e.response?.data?.error?.message||'The lesson connection was interrupted. Your local changes are retained.';}finally{reading=false;}}
+let refreshQueued = false;
+async function refresh() {
+ if (disposed || !props.pollAllowed()) return;
+ if (reading) { refreshQueued = true; return; }
+ reading = true;
+ try {
+  let more = true;
+  while (more && !disposed) {
+   const data = await props.workspaceRequest('?afterId=' + cursor);
+   if (disposed) return;
+   actor.value = data.actor;
+   merge(data.artifacts || []);
+   cursor = data.nextCursor || cursor;
+   more = data.hasMore === true;
+  }
+  if (!failed.value) error.value = '';
+ } catch (failure) {
+  if (!disposed && failure.response?.status !== 423) error.value = failure.response?.data?.error?.message
+   || 'The lesson connection was interrupted. Your local changes are retained.';
+ } finally {
+  reading = false;
+  if (refreshQueued) { refreshQueued = false; void refresh(); }
+ }
+}
 function save(type, payload, requestId = crypto.randomUUID()) {
  const body = { type, payload, requestId };
  const operation = writes.catch(() => {}).then(async () => {

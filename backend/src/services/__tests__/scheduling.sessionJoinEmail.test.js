@@ -2,6 +2,7 @@ vi.mock('../../models/Agency.model.js',()=>({default:{findById:vi.fn(async id=>(
 import {it,expect,vi} from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:vi.fn()}));
 import {appointmentJoinEmail,appointmentGoogleConference} from '../appointmentJoinEmail.service.js';
+import {buildScheduleNoticeMessage} from '../scheduleNoticeMessage.service.js';
 import {guardianAppointmentJoin} from '../guardianVirtualJoin.js';
 const appointment={id:1,agencyId:6,providerUserId:20,status:'scheduled',modality:'TELEHEALTH',businessType:'tutoring',videoRoomMode:'external',externalMeetingUrl:'https://video.example.test/session'};
 const client={client_id:22,agency_id:6};
@@ -99,4 +100,16 @@ it('preserves another agency’s system-created Google calendar join and phone i
  const result=await appointmentJoinEmail({appointment:a,clientId:22,to:'guardian@example.test',context},d);
  expect(result.url).toBe(google);expect(result.text).toContain('Google Meet PIN: 123456789');
  expect(d.guestLink).not.toHaveBeenCalled();
+});
+
+it('renders the authorized Join online appointment as a button in a moved appointment email', async () => {
+ const d = fixture();
+ const moved = {...appointment,businessType:'consulting',startAt:'2026-11-30 19:00:00',endAt:'2026-11-30 20:00:00'};
+ d.join = vi.fn(async () => 'https://video.example.test/session?from=email&view=family');
+ const join = await appointmentJoinEmail({appointment:moved,clientId:22,to:'guardian@example.test',context},d);
+ const payload = {eventType:'moved',originalStartAt:'2026-11-30 18:00:00',facts:{}};
+ const message = buildScheduleNoticeMessage([{appointment:moved,payload,actionHtml:join.html,actionText:join.text}],'https://tenant.example/appointments');
+ expect(message.subject).toBe('Your appointment has moved');
+ expect(message.html).toMatch(/data-appointment-join="true" href="https:\/\/video\.example\.test\/session\?from=email&amp;view=family"[^>]*background:#16457c[^>]*>Join online appointment<\/a>/);
+ expect(message.text).toContain('https://video.example.test/session?from=email&view=family');
 });

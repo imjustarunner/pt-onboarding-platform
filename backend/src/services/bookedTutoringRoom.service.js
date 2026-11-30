@@ -25,7 +25,7 @@ import { validExternalMeetingUrl } from './appointmentExternalMeeting.service.js
 import { buildPublicFormBrandingForAgencyId } from './publicFormBranding.service.js';
 import {publishTutoringNote,getPublishedTutoringNote,getAppointmentFamilySummary,tutoringFamilyDraft,tutoringFamilyDraftMetadata} from './tutoringNotePublication.service.js';
 import {appointmentServiceLabel,appointmentAttendanceView} from '../utils/appointmentPresentation.js';
-import {resolveTutoringTrack} from './tutoringBookingContext.service.js';
+import {providerLearningSubjectIds,resolveTutoringTrack} from './tutoringBookingContext.service.js';
 import {getLearningOverview} from './tutoringLearningOs.service.js';
 import { AcademicSkillEvidence, TutoringSessionNote, TutoringSessionBrief } from '../models/TutoringSessionLearning.model.js';
 import {assertClinicalWorkActive} from './clinicalWorkArchiveRead.service.js';
@@ -490,6 +490,55 @@ export async function tutoringLessonRecord(ctx){
  await audit(ctx,session,'tutoring_lesson_activity_read',{activityCount:data.items.length},pool);
  return data;
 }
+const canLinkPlan = (ctx, session) => ctx.nluVideoChoice && session && !session.actual_ended_at
+ && !['ended','cancelled'].includes(session.status) && ctx.appointment.status !== 'completed'
+ && !terminal.has(ctx.appointment.status) && !session.student_subject_id && !ctx.appointment.learningContext?.studentSubjectId;
+
+async function approvedTrackPlan(ctx, subjectId, db = pool) {
+ const plan = await StudentLearningPlan.findActiveBySubject(subjectId,db);
+ return plan?.approved_at && Number(plan.client_id) === ctx.clientId
+  && Number(plan.agency_id) === Number(ctx.appointment.agencyId) ? plan : null;
+}
+
+async function linkablePlans(ctx, db = pool) {
+ const {agencyId, providerUserId:providerId} = ctx.appointment;
+ const clientId = ctx.clientId;
+ const subjects = (await StudentSubject.listByClient(clientId,{agencyId},db))
+  .filter(subject => !['completed','discharged','archived'].includes(subject.status));
+ const allowed = await providerLearningSubjectIds({agencyId,providerId,clientId},subjects,db);
+ const options = [];
+ for (const subject of subjects) {
+  if (!allowed.includes(Number(subject.id))) continue;
+  const plan = await approvedTrackPlan(ctx,subject.id,db);
+  if (plan) options.push({subjectId:Number(subject.id),subjectLabel:subject.subject_label,planTitle:plan.title});
+ }
+ return options;
+}
+
+export async function linkBookedTutoringPlan(ctx, input) {
+ const studentSubjectId = input?.studentSubjectId;
+ if (!ctx.host || !ctx.nluVideoChoice) throw fail(403,'Only the assigned Learning Hub tutor can link a plan.');
+ if (!Number.isSafeInteger(studentSubjectId) || studentSubjectId <= 0) throw fail(400,'Choose an approved learning plan.');
+ await transact(async db => {
+  await lockAppointment(ctx,db);
+  const clients = (await Appointment.listParticipants(ctx.appointment.id,{executor:db})).filter(person => person.clientId);
+  if (clients.length !== 1 || Number(clients[0].clientId) !== ctx.clientId) throw fail(409,'The student assignment changed. Reopen the appointment.');
+  const appointment = await Appointment.findById(ctx.appointment.id,{executor:db});
+  const current = {...ctx,appointment};
+  const session = await linkedSession(current,db,true);
+  const existing = Number(session?.student_subject_id || appointment.learningContext?.studentSubjectId);
+  if (existing === studentSubjectId) return; // Safe retry after a saved link.
+  if (!canLinkPlan(current,session) || await resolveTutoringTrack(appointment,ctx.clientId,null,db)) {
+   throw fail(409,'This session already has a subject track or is closed. Refresh the session to see its current plan.');
+  }
+  const options = await linkablePlans(current,db);
+  if (!options.some(option => option.subjectId === studentSubjectId)) throw fail(404,'Choose an approved plan assigned to you for this student.');
+  await db.execute('UPDATE learning_class_sessions SET student_subject_id=? WHERE id=?',[studentSubjectId,session.id]);
+  await audit(current,session,'tutoring_learning_plan_linked',{studentSubjectId},db);
+ });
+ return bookedTutoringLearningContext(ctx);
+}
+
 export async function bookedTutoringLearningContext(ctx) {
  if(!ctx.host)throw fail(403,'Learning-session documentation is private to the assigned tutor.');
  const session=await linkedSession(ctx);
@@ -500,12 +549,13 @@ export async function bookedTutoringLearningContext(ctx) {
  const tracks=[];
  for (const subject of subjects) {
   const plans = await StudentLearningPlan.listBySubject(subject.id);
-  const active = plans.find(plan => plan.status === 'active' && plan.approved_at);
+  const active = await approvedTrackPlan(ctx,subject.id);
   const draft = plans.find(plan => ['draft','pending_review','active'].includes(plan.status) && !plan.approved_at);
   tracks.push({subject, bundle:active ? await StudentLearningPlan.getPlanBundle(active.id) : null,
    draftTitle:draft?.title || null});
  }
+ const planChoices = !subject && canLinkPlan(ctx, session) ? await linkablePlans(ctx) : [];
  const savedBrief=session?await TutoringSessionBrief.findBySession(session.id):null;
  const brief=savedBrief&&Number(savedBrief.client_id)===ctx.clientId&&Number(savedBrief.agency_id)===Number(ctx.appointment.agencyId)?savedBrief:null;
- return {appointmentId:ctx.appointment.id,clientId:ctx.clientId,tracks,note,brief,...await getLearningOverview(ctx.clientId,{agencyId:ctx.appointment.agencyId,providerId:ctx.appointment.providerUserId,subjectIds:subjects.map(s=>Number(s.id))})};
+ return {appointmentId:ctx.appointment.id,clientId:ctx.clientId,tracks,planChoices,note,brief,...await getLearningOverview(ctx.clientId,{agencyId:ctx.appointment.agencyId,providerId:ctx.appointment.providerUserId,subjectIds:subjects.map(s=>Number(s.id))})};
 }

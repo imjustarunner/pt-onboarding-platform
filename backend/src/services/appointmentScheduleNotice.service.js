@@ -354,7 +354,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
                 const links=appointmentEmailLinks(entry.appointment,response.links,join,+d.now());
                 recipientEntries.push({...entry,portalUrl:response.reviewUrl,tutorName:response.tutorName,hasResponseActions:true,
                   actionText:links.map(link=>`${link.label}: ${link.url}`).join('\n')+(join?.detailsText?'\n'+join.detailsText:''),
-                  actionHtml:appointmentActionsHtml(links)+(join?.detailsHtml||'')});
+                  actionHtml:appointmentActionsHtml(links,{tutoring:['learning','tutoring'].includes(entry.appointment.businessType)})+(join?.detailsHtml||'')});
               }else recipientEntries.push({...entry,actionText:[response?.text,join?.text].filter(Boolean).join('\n\n'),actionHtml:(response?.html||'')+(join?.html||'')});
               if(response||join)addedJoin=true;
             }

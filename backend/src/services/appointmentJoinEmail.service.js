@@ -1,3 +1,4 @@
+import { appointmentCta } from '../utils/appointmentEmailContent.js';
 import { nluTutoringVideoChoice } from './nluTutoringVideoChoice.service.js';
 import pool from '../config/database.js';
 import {buildPublicAppUrl} from '../utils/publicPortalUrl.js';
@@ -8,7 +9,6 @@ import { prepareStaffAppointmentMeet, readStaffAppointmentMeetConference, savedS
 import {currentGoogleConference,googleDialInContent} from './googleMeetingConference.service.js';
 
 const active=appointment=>['VIRTUAL','TELEHEALTH','VIDEO','ONLINE'].includes(String(appointment.modality||'').toUpperCase())&&['scheduled','confirmed','client_confirmed','in_progress'].includes(appointment.status);
-const esc=value=>String(value||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export async function appointmentGoogleConference(appointment,{db=pool,conference=currentGoogleConference}={}) {
  if(!active(appointment)||['external', 'none'].includes(appointment.videoRoomMode))return {status:'not_available',phones:[]};
  try{
@@ -55,8 +55,8 @@ export async function appointmentJoinEmail({appointment,clientId,to,context,reci
   if(bookedTutoring){const guest=await (dependencies.guestLink|| (await import('./tutoringGuest.service.js')).issueTutoringGuestLink)(appointment,clientId,recipient.id,d.db);if(guest)url=guest;}
   const learning=['learning','tutoring'].includes(appointment.businessType);
   const phone=includeDialIn&&(appointment.videoRoomMode === 'google_meet' || (appointment.includeGoogleDialIn === true&&!await nluTutoringVideoChoice(appointment)))?googleDialInContent(await d.conference(appointment)):null;
-  const label=['learning','tutoring'].includes(appointment.businessType)?'Join tutoring session':'Join online appointment';
-  return {url,label,detailsHtml:phone?.html||'',detailsText:phone?.text||'',text:`${label}:\n${url}${phone?`\n\n${phone.text}`:''}`,html:`<p><a href="${esc(url)}">${esc(label)}</a></p>${phone?.html||''}`};
+  const label=learning?'Join tutoring session':'Join online appointment';
+  return {url,label,detailsHtml:phone?.html||'',detailsText:phone?.text||'',text:`${label}:\n${url}${phone?`\n\n${phone.text}`:''}`,html:appointmentCta({label,url,action:'join'},{primary:true,tutoring:learning})+(phone?.html||'')};
  }catch(error){
   if(![403,404,410].includes(error.status))console.warn('[appointment email join] Details unavailable',{appointmentId:appointment.id,code:error.code||'join_lookup_failed'});
   return null;

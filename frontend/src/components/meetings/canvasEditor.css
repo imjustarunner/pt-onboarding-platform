@@ -76,3 +76,7 @@
 .planned-tools{display:grid;gap:6px;padding:0 0 12px;}
 .planned-tools summary{cursor:pointer;font-weight:650;color:#17665c;}
 .planned-tools button{display:block;width:100%;text-align:left;margin-top:6px;}
+
+.plan-link-form{display:grid;gap:7px;min-width:0;}
+.plan-link-form label{display:grid;gap:4px;min-width:0;}
+.plan-link-form select{width:100%;min-width:0;}

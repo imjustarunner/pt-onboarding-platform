@@ -1,7 +1,7 @@
 import {it,expect,vi,afterEach} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {defineComponent} from 'vue';
-vi.mock('../../video/VideoSessionRoom.vue',()=>({default:{name:'VideoSessionRoom',props:['screenShareMode','screenShareHostRole','canShareScreen','canGrantScreenShare'],template:'<div data-media>Video</div>'}}));
+vi.mock('../../video/VideoSessionRoom.vue',()=>({default:{name:'VideoSessionRoom',props:['screenShareMode','screenShareHostRole','canShareScreen','canGrantScreenShare','stageWaitingLabel'],template:'<div data-media>Video</div>'}}));
 vi.mock('../TutoringSessionStudio.vue',()=>({default:{name:'TutoringSessionStudio',template:'<div data-studio>Shared lesson<slot name="notes"/></div>'}}));
 import Hub from '../TutoringSessionHub.vue';
 const state={host:true,sessionId:600,appointmentId:481,studentName:'Parker QA',title:'Math tutoring',startAt:'2099-11-21T18:00:00Z',endAt:'2099-11-21T19:00:00Z',available:true,visits:[]};
@@ -35,5 +35,19 @@ it('confirms who is joining after the waiting-room visit reflects the saved choi
     expect(confirm().element.disabled).toBe(false);
   } finally {
     w.unmount();
+  }
+});
+
+it('reports admitted learners as connecting and keeps their attendance pending video', async () => {
+  const visit = {id:5,status:'admitted',present:true,displayName:'Synthetic learner',mediaDurationSeconds:null};
+  const wrapper = render({state:{...state,visits:[visit]},video:{sessionId:'synthetic-media'}});
+  try {
+    const media = wrapper.findComponent({name:'VideoSessionRoom'});
+    expect(media.props('stageWaitingLabel')).toBe('Learner admitted · connecting to video…');
+    expect(wrapper.text()).toContain('Admission permitted · no connected attendance yet');
+    await wrapper.setProps({state:{...state,visits:[{...visit,present:false}]}});
+    expect(media.props('stageWaitingLabel')).toBeUndefined();
+  } finally {
+    wrapper.unmount();
   }
 });

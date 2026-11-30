@@ -27,6 +27,7 @@ router.post('/:appointmentId/prepare',handle(room.prepareBookedTutoringHub));
 router.post('/:appointmentId/start-in-person',handle(room.startBookedInPersonTutoring));
 router.post('/:appointmentId/start-external',handle(room.startBookedExternalTutoring));
 router.get('/:appointmentId/learning-context',handle(room.bookedTutoringLearningContext));
+router.put('/:appointmentId/learning-context/plan',handle((ctx,req)=>room.linkBookedTutoringPlan(ctx,req.body)));
 router.get('/:appointmentId/materials',handle(room.tutoringBoardMaterials));
 router.get('/:appointmentId/join-link',handle(room.tutoringJoinLink));
 router.post('/:appointmentId/invitation/revoke',handle(async(ctx,req)=>(await import('../services/tutoringGuest.service.js')).revokeTutoringInvitation(ctx,req.body.recipientUserId)));
