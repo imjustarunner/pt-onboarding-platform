@@ -4,8 +4,11 @@ vi.mock('../../models/User.model.js',()=>({default:{findById:vi.fn(async id=>({i
 vi.mock('../../models/Appointment.model.js',()=>({default:{findById:vi.fn()}}));
 vi.mock('../scheduleCalendarPolicy.service.js',()=>({usesGoogleSchedule:vi.fn(async()=>true)}));
 vi.mock('../auricwell/sessionTransports.js',()=>({createGoogleSession:vi.fn(),retireGoogleSession:vi.fn(async()=>{}),allowGoogleSessionGuests:vi.fn(),readGoogleSession:vi.fn()}));
+vi.mock('../auricwell/platformIntegrations.js',()=>({platformIntegrations:vi.fn(async()=>({settings:{videoProvider:'google_meet',googleOrganizer:'automation@example.com'}}))}));
 import pool from '../../config/database.js';
 import Appointment from '../../models/Appointment.model.js';
+import User from '../../models/User.model.js';
+import {platformIntegrations} from '../auricwell/platformIntegrations.js';
 import {usesGoogleSchedule} from '../scheduleCalendarPolicy.service.js';
 import {createGoogleSession,retireGoogleSession} from '../auricwell/sessionTransports.js';
 import {prepareStaffAppointmentMeet,staffAppointmentMeetDetails} from '../staffAppointmentMeet.service.js';
@@ -38,6 +41,15 @@ it('reports missing workspace setup instead of fabricating a Meet link or substi
  usesGoogleSchedule.mockResolvedValue(false);
  await expect(prepareStaffAppointmentMeet(appointment)).rejects.toMatchObject({status:409,message:expect.stringContaining('workspace')});
  expect(createGoogleSession).not.toHaveBeenCalled();expect(links.size).toBe(0);
+});
+it('uses the configured app organizer after a managed provider has converted to Group login',async()=>{
+ usesGoogleSchedule.mockResolvedValue(false);
+ User.findById.mockResolvedValueOnce({id:1496,email:'provider@itsco.health',work_email:'provider@itsco.health',login_is_group_email:1});
+ Appointment.findById.mockResolvedValueOnce({...appointment,agencyId:2});
+ const execute=db.execute.getMockImplementation();db.execute.mockImplementation((sql,args)=>sql.includes('FROM agencies')?[[{id:2,slug:'itsco',organization_type:'agency',is_active:1}]]:execute(sql,args));
+ await expect(prepareStaffAppointmentMeet({...appointment,agencyId:2})).resolves.toBe('https://meet.google.com/abc-defg-hij');
+ expect(createGoogleSession).toHaveBeenCalledWith('automation@example.com',{privateAccess:true,guestAccess:true});
+ expect(platformIntegrations).toHaveBeenCalledOnce();
 });
 it('rejects a changed provider or canceled appointment before creating a room',async()=>{
  for(const change of [{providerUserId:999},{status:'canceled_by_client'},{videoRoomMode:'unique_session'}]){

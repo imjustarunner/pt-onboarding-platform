@@ -118,12 +118,9 @@ export const getAppointment = async (req, res, next) => {
     const {appointmentGoogleConference}=await import('../services/appointmentJoinEmail.service.js');
     const conference=await appointmentGoogleConference(bundle);
     bundle.googleDialInStatus=conference.status;
-    if (bundle.videoRoomMode === 'google_meet' && await nluTutoringVideoChoice(bundle)) {
+    if (bundle.videoRoomMode === 'google_meet') {
       const { staffAppointmentMeetDetails } = await import('../services/staffAppointmentMeet.service.js');
       Object.assign(bundle, await staffAppointmentMeetDetails(bundle, req.user.id));
-    } else if (bundle.videoRoomMode === 'google_meet' && Number(req.user.id) === Number(bundle.providerUserId)) {
-      const { savedStaffAppointmentMeet } = await import('../services/staffAppointmentMeet.service.js');
-      bundle.googleMeetUrl = await savedStaffAppointmentMeet(bundle);
     }
     const {default:scheduleReferences}=await import('../services/scheduleRecordReference.service.js');
     const references=await scheduleReferences.ensure([{type:'appointment',id}]);

@@ -21,6 +21,17 @@ beforeEach(() => {
 });
 
 describe('AuricWell agenda review', () => {
+  it('continues long imports with signed batches and reports every saved appointment together',async()=>{
+    const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+    await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);
+    api.post.mockResolvedValueOnce({data:{complete:false,hasMore:true,continuationToken:'continue-safely',completedCount:4,totalCount:5,appointments:[{id:100},{id:101},{id:102},{id:103}]}})
+      .mockResolvedValueOnce({data:{complete:true,completedCount:5,totalCount:5,appointments:[{id:104}]}});
+    await button(wrapper,'Create reviewed').trigger('click');await flushPromises();
+    const requests=api.post.mock.calls.filter(([url])=>url.endsWith('/commit'));
+    expect(requests).toHaveLength(2);expect(requests[1][1].previewToken).toBe('continue-safely');
+    expect(wrapper.emitted('saved')[0][0]).toMatchObject({createdCount:5,appointments:[{id:100},{id:101},{id:102},{id:103},{id:104}]});
+    expect(wrapper.emitted('busy').at(-1)).toEqual([false]);wrapper.unmount();
+  });
   it('reads without booking, invalidates a checked preview on edits, and locks the parent while requests run', async () => {
     const wrapper = await setup();
     await button(wrapper, 'Read pasted agenda').trigger('click'); await flushPromises();

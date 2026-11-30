@@ -18,6 +18,7 @@ export function appointmentRecurrence(row = {}) {
   if (context.appointmentMoveDetached) return { recurrenceSeriesId: null, recurrenceFrequency: 'ONCE' };
   const planMatches = clientOfficePlan(row);
   const series = row.recurrence_series_id
+    || context.appointmentClientSeriesKey
     || (context.reservedSessionBookingKey ? `office-session:${String(context.reservedSessionBookingKey).slice(0, 32)}` : null)
     || (planMatches ? `office-plan:${row.booking_plan_id}` : null);
   const recorded = String(row.recurrence_frequency || context.reservedSessionBookingFrequency || '').toUpperCase();

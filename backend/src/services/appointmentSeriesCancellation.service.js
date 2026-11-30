@@ -35,6 +35,10 @@ export function createAppointmentSeriesCancellation(overrides={}) {
     if(context.appointmentMoveDetached || context.reservedSessionBookingFrequency==='ONCE') {
       return {...row,source:null,recurrenceSeriesId:null,officeBookingPlanId:null};
     }
+    if(context.appointmentClientSeriesKey) {
+      const series=String(context.appointmentClientSeriesKey);
+      return {...row,source:null,recurrenceSeriesId:series,officeBookingPlanId:null};
+    }
     const key=String(context.reservedSessionBookingKey || '');
     if(!cancellationSeries(row)?.key?.startsWith('reserved_office_session:') && /^[a-f0-9]{32,64}$/i.test(key)) {
       return {...row,source:`reserved_office_session:${key.slice(0,32)}`};
@@ -131,7 +135,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
     const jobs=[];for(const row of rows){try{await d.access(user,row.appointment_id);jobs.push({...describe(row),appointmentId:Number(row.appointment_id)});}catch(error){if(![403,404].includes(error.status))throw error;}}
     return {operations:jobs};
   }
-  async function submit(user,id,input) {
+  async function submit(user,id,input,{onQueued}={}) {
     const confirmedAt=d.now();
     if(input.signatureConfirmed!==true)throw fail('Review every cancellation note and confirm your signature.',400);
     if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.cancellationRequestId||''))throw fail('A cancellation request reference is required.',400);
@@ -169,6 +173,7 @@ export function createAppointmentSeriesCancellation(overrides={}) {
         const marks=p.items.map(()=>'?').join(',');
         await conn.execute(`UPDATE appointment_reminders SET status='canceled' WHERE appointment_id IN (${marks}) AND status='pending'`,p.items.map(a=>a.id));
         await conn.execute(`UPDATE appointment_schedule_notices SET status='superseded' WHERE appointment_id IN (${marks}) AND status='pending' AND event_type IN ('created','updated','moved')`,p.items.map(a=>a.id));
+        if(onQueued)await onQueued(conn,{id:row.id,appointmentId:Number(id)});
         await conn.commit();
       }catch(error){await conn.rollback();throw error;}finally{conn.release();}
       return {id:row.id,status:'queued',count:p.items.length,completed:0,officeReservationDisposition:p.facts.officeReservationDisposition};

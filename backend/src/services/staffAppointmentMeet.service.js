@@ -19,6 +19,13 @@ async function providerMeetOrganizer(providerUserId, agencyId, db) {
     'SELECT id, slug, is_active, organization_type, feature_flags FROM agencies WHERE id = ?', [agencyId]);
   const domain = agency && managedDomain(agency);
   const workEmail = String(provider.work_email || '').trim().toLowerCase();
+  // Converted providers no longer own a licensed Google Workspace mailbox.
+  // Use the app's configured organizer, as the practice EHR already does.
+  if (domain && Number(provider.login_is_group_email) === 1 && workEmail.endsWith(`@${domain}`)) {
+    const { platformIntegrations } = await import('./auricwell/platformIntegrations.js');
+    const { settings } = await platformIntegrations();
+    return settings.videoProvider === 'google_meet' ? settings.googleOrganizer : null;
+  }
   return domain && !Number(provider.login_is_group_email) && workEmail.endsWith(`@${domain}`) ? workEmail : null;
 }
 

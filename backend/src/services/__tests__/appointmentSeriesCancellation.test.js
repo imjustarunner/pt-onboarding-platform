@@ -40,6 +40,13 @@ it('offers the next saved visit when a past occurrence is opened for correction'
 it('reviews only this client’s series and keeps every date’s note available before signing',async()=>{
  const preview=await service.preview(user,1,input);expect(preview.seriesChange.count).toBe(3);expect(preview.seriesChange.appointments.map(a=>a.id)).toEqual([1,2,3]);expect(preview.seriesChange.appointments.every(a=>a.narrative==='Reviewed cancellation note.')).toBe(true);expect(d.complete).not.toHaveBeenCalled();expect(operation).toBeNull();
 });
+it('rolls back a queued series change when its linked metadata callback cannot be saved',async()=>{
+ const preview=await service.preview(user,1,input);
+ const onQueued=vi.fn(async()=>{throw new Error('Boundary revision changed');});
+ await expect(service.submit(user,1,{...input,cancellationReviewToken:preview.seriesChange.reviewToken,cancellationRequestId:requestId,signatureConfirmed:true},{onQueued})).rejects.toThrow('Boundary revision changed');
+ expect(onQueued).toHaveBeenCalledWith(d,{id:requestId,appointmentId:1});
+ expect(d.rollback).toHaveBeenCalledOnce();expect(d.commit).not.toHaveBeenCalled();expect(d.complete).not.toHaveBeenCalled();
+});
 it('freezes a reviewed request, stops its reminders, preserves enrollment and queues durable progress',async()=>{
  expect(await submit()).toMatchObject({status:'queued',count:3,completed:0,officeReservationDisposition:'keep'});
  expect(JSON.parse(operation.review_json).staffAppointmentChange).toBe(true);expect(d.complete).not.toHaveBeenCalled();

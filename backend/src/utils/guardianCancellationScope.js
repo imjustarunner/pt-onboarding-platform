@@ -4,6 +4,9 @@ export function appointmentServiceKind(a, client = {}) {
   return ({ mental_health:'counseling', healthcare:'counseling', learning:'tutoring', tutoring:'tutoring', consulting:'consultation' })[kind] || kind;
 }
 export function cancellationSeries(a = {}) {
+  const series=String(a.recurrenceSeriesId || a.recurrence_series_id || '');
+  if(series.startsWith('office-session:'))return {kind:'source',key:`reserved_office_session:${series.slice('office-session:'.length)}`};
+  if(series.startsWith('office-plan:'))return {kind:'office_plan',key:series.slice('office-plan:'.length)};
   if (String(a.source || '').startsWith('reserved_office_session:')) return { kind:'source', key:a.source };
   if (a.recurrenceSeriesId || a.recurrence_series_id) return { kind:'provider', key:String(a.recurrenceSeriesId || a.recurrence_series_id) };
   if (a.officeBookingPlanId || a.booking_plan_id) return { kind:'office_plan', key:String(a.officeBookingPlanId || a.booking_plan_id) };

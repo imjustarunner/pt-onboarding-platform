@@ -9,6 +9,7 @@ export default {
       'src/**/__tests__/auricwellAgendaImport*.test.js',
       'src/**/__tests__/appointmentSeriesCancellation.test.js',
       'src/**/__tests__/appointmentRecurrence.test.js',
+      'src/**/__tests__/appointmentSeriesDates*.test.js',
       'src/**/__tests__/clinicalSessionServiceChange*.test.js',
       'src/**/__tests__/claimMdClinicalVersionBilling.test.js',
       'src/**/__tests__/scheduling.clinicalLink.test.js',
