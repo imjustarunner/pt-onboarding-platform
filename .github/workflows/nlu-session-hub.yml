@@ -12,6 +12,7 @@ jobs:
   session-hub:
     runs-on: ubuntu-latest
     env:
+      CI: 'true'
       SKIP_DB_CONNECT: '1'
       PUPPETEER_SKIP_DOWNLOAD: 'true'
     services:
@@ -36,11 +37,28 @@ jobs:
         run: |
           npm ci --prefix backend
           npm ci --prefix frontend --ignore-scripts
+      - name: Prepare isolated series metadata fixture socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          socat UNIX-LISTEN:/private/tmp/pt-series-dates-mysql.release-1897.sock,fork,mode=0600 TCP:127.0.0.1:33316 &
+          for attempt in {1..20}; do
+            if [ -S /private/tmp/pt-series-dates-mysql.release-1897.sock ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Exact guarded migration1897 on actual MySQL8
+        env:
+          SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.release-1897.sock
+        run: node --test backend/src/services/__tests__/seriesDatesReleaseGuards.mysql.test.js
       - name: Authorized staff scheduling and school linkage with actual MySQL 8
         env:
           SCHOOL_TRANSITION_TEST_MYSQL_PORT: '33316'
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33316'
+          SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.release-1897.sock
         run: |
           node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --maxWorkers=2
           node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
