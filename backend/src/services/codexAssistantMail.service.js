@@ -63,7 +63,7 @@ async function activeSharedAlias(db, agencyId, email) {
       (LOWER(e.identity_key)=SUBSTRING_INDEX(LOWER(e.from_email),'@',1)) AS canonical
     FROM email_sender_identities e JOIN agencies a ON a.id=e.agency_id
     WHERE e.agency_id=? AND LOWER(e.from_email)=? AND e.is_active=1
-      AND a.organization_type='agency' AND a.is_active=1 AND COALESCE(a.is_archived,0)=0
+      AND a.organization_type IN ('agency','life_coach','consultant') AND a.is_active=1 AND COALESCE(a.is_archived,0)=0
       AND EXISTS (SELECT 1 FROM communication_inboxes i WHERE i.sender_identity_id=e.id
         AND i.agency_id=e.agency_id AND i.kind='shared' AND i.is_active=1
         AND i.owner_user_id IS NULL AND LOWER(i.from_email)=LOWER(e.from_email))

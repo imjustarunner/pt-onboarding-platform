@@ -265,6 +265,38 @@ const base = { agencyId: 2, fromEmail: 'school@district.test', messageId: '<foll
   bodyText: 'Please check the attachment.', subject: 'Re: Referral', gmailMessageId: 'gmail1', payload: {},
   receivedAt: new Date('2026-10-26T10:00:00Z') };
 
+test('new support mail shares only an explicitly stored platform route and repeated intake remains one ticket',async()=>withKey(async()=>{
+  for(const routeScope of ['platform','tenant']) {
+    const f=fixture();
+    const db=await f.dependencies.database.getConnection(),execute=db.execute.bind(db);
+    let created=false,insertCount=0;
+    f.dependencies.notifySupport=async()=>{};
+    f.dependencies.notifySchoolReply=async()=>{};
+    db.execute=async(sql,values=[])=>{
+      assert.equal((sql.match(/\?/g)||[]).length,values.length,sql);
+      if(sql.startsWith('SELECT t.* FROM support_tickets') && !created) return [[]];
+      if(sql.includes('FROM email_inbound_routes')) return [[{inbound_target_scope:routeScope}]];
+      if(sql.startsWith('INSERT INTO support_tickets')) {
+        created=true; insertCount++;
+        assert.match(sql,/topic,target_scope,status/);
+        assert.equal(values.at(-1),routeScope);
+        Object.assign(f.ticket,{target_scope:routeScope,source_channel:'email',source_email_thread_id:base.threadId,
+          source_email_recipients:'["support@kimicain.com"]',source_email_message_id:base.messageId});
+        return [{insertId:7}];
+      }
+      if(sql.startsWith('SELECT t.id,t.claimed_by_user_id')) return [[{id:7}]];
+      return execute(sql,values);
+    };
+    const input={...base,targetScope:'platform',recipients:['support@kimicain.com'],generateDraft:false};
+    const first=await ingestSupportTicketEmail(input,f.dependencies);
+    const retry=await ingestSupportTicketEmail(input,f.dependencies);
+    assert.equal(first.ticketId,7);
+    assert.equal(retry.ticketId,7);
+    assert.equal(retry.duplicate,true);
+    assert.equal(insertCount,1);
+  }
+}));
+
 async function withKey(run) {
   const old = process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;
   process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64 = Buffer.alloc(32, 4).toString('base64');

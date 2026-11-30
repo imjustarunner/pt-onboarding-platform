@@ -265,7 +265,7 @@ async function routeSenderIdentityFromHeaders(hdrs) {
       identity = await EmailSenderIdentity.findByFromEmail(addr);
     }
     if (identity?.id) {
-      const route = { senderIdentityId: identity.id, matchedAddress: addr, to, cc, deliveredTo, technology: isTechnologyIdentity(identity) };
+      const route = { senderIdentityId: identity.id, matchedAddress: addr, to, cc, deliveredTo, technology: isTechnologyIdentity(identity), targetScope: identity.inbound_target_scope === 'platform' ? 'platform' : 'tenant' };
       // Personal copies are persisted separately. An explicitly addressed team
       // must still receive its ticket when a person's mailbox appears first.
       if (groupKeyForIdentity(identity) || isTechnologyIdentity(identity)) return route;
@@ -1254,7 +1254,7 @@ export async function runInboundEmailAgentOnce({ maxMessages = 10 } = {}) {
         const staffCopy = departmentKey ? isDepartmentalStaffCopy({ identity, departmentResponder, replying,
           sharedSender: sharedStaffSender, schoolSender, recipients: [...routed.to, ...routed.cc] })
           : isSupportEmailResponderRole(staffSender?.role) || sharedStaffSender || schoolSender;
-        const saved = await ingestSupportTicketEmail({ agencyId,
+        const saved = await ingestSupportTicketEmail({ agencyId, targetScope:routed.targetScope,
           topic: DEPARTMENTAL_GROUPS[departmentKey]?.topic || 'general',
           schoolOrganizationId: schoolContext?.schoolOrganizationId || null,
           fromEmail, fromDisplayName, subject, bodyText,

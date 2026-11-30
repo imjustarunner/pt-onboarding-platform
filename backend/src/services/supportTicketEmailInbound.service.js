@@ -1,5 +1,6 @@
 import { applySchoolGmailOwnership } from './schoolGmailOwnership.service.js';
 import pool from '../config/database.js';
+import { inboundSupportTargetScope } from './sharedSupportEmailAccess.service.js';
 import { decryptTicketRow, decryptTicketMessageRow } from '../utils/supportTicketCrypto.js';
 import { encryptSupportEmailText as prepareEncryptedTicketText } from './supportEmailEncryption.js';
 import { replyMessageIds } from '../utils/emailThreading.js';
@@ -136,16 +137,28 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
       } else {
         const enc = prepareEncryptedTicketText(String(input.bodyText || '').slice(0, 60000));
         if (!ticket) {
+          // Resolve from the stored route, never from sender-controlled headers.
+          let targetScope='tenant';
+          if (input.targetScope === 'platform' && ['general','support'].includes(input.topic || 'general')) {
+            const addresses=[...new Set((input.recipients || []).map(value=>String(value).toLowerCase()))];
+            if (addresses.length) {
+              const [routes]=await db.execute(`SELECT r.target_scope AS inbound_target_scope FROM email_inbound_routes r
+                JOIN email_sender_identities e ON e.id=r.sender_identity_id AND e.agency_id=?
+                WHERE r.is_active=1 AND e.is_active=1 AND e.identity_key='support'
+                  AND LOWER(r.email_address) IN (${addresses.map(()=>'?').join(',')})`,[agencyId,...addresses]);
+              if (routes.some(route=>inboundSupportTargetScope(route,input.targetScope)==='platform')) targetScope='platform';
+            }
+          }
           const [created] = await db.execute(`INSERT INTO support_tickets
             (agency_id,school_organization_id,created_by_user_id,created_by_source_key,source_channel,
              source_email_from,source_email_subject,source_email_message_id,source_email_thread_id,source_email_received_at,
              email_ingested_at,source_email_recipients,subject,question,question_ciphertext,question_iv,question_auth_tag,
-             question_encryption_key_id,topic,status,ai_draft_status,ai_draft_review_state)
-            VALUES (?,?,?,'inbound_email','email',?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?,?,?,'open','needs_review','pending')`,
+             question_encryption_key_id,topic,target_scope,status,ai_draft_status,ai_draft_review_state)
+            VALUES (?,?,?,'inbound_email','email',?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,?,?,?,?,?,?,'open','needs_review','pending')`,
           [agencyId, schoolOrganizationId || agencyId, input.createdByUserId || null, from,
             String(input.subject || '').slice(0, 255), messageId.slice(0, 255), threadId, receivedAt,
             JSON.stringify(input.recipients || []), String(input.subject || 'School message').slice(0, 255),
-            enc.plain, enc.ciphertext, enc.iv, enc.authTag, enc.keyId, input.topic || 'general']);
+            enc.plain, enc.ciphertext, enc.iv, enc.authTag, enc.keyId, input.topic || 'general',targetScope]);
           [[ticket]] = await db.execute('SELECT * FROM support_tickets WHERE id=?', [created.insertId]);
           if (input.credentialingCaseEmailId) await db.execute('INSERT INTO credentialing_email_tickets (case_email_id,ticket_id) VALUES (?,?)', [input.credentialingCaseEmailId, ticket.id]);
         } else if (ticket.source_email_message_id === messageId) {
@@ -257,7 +270,7 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
   if (!staffCopy && !duplicate && !appOriginReceipt && !preserveTicketState
       && (input.recipients || []).some(address => /^support@/i.test(String(address || '')))) {
     const notify = dependencies.notifySupport || (await import('./referralSupportNotifications.service.js')).notifyReferralSupport;
-    await notify({agencyId,ticketId:ticket.id,title:'Support email received'}).catch(error =>
+    await notify({agencyId,ticketId:ticket.id,title:'Support email received',shareWithPlatform:ticket.target_scope==='platform'}).catch(error =>
       console.warn('[support email] notification pending:',error?.code || 'notification_failed'));
   }
   return { handled: true, ticketId: ticket.id, ticketMessageId, duplicate, staffCopy };

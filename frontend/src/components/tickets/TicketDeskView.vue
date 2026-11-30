@@ -1090,6 +1090,7 @@ import TicketAttachmentComposer from './TicketAttachmentComposer.vue';
 import { openPrivateAttachment } from '../../utils/openPrivateAttachment.js';
 import { faxClientLocation } from '../../utils/faxWorkflowLinks.js';
 import { canAccessTicketDesk } from '../../utils/ticketAccess.js';
+import { ownsIndependentBusiness } from '../../utils/independentBusinessAccess.js';
 import ConversaBrand from '../../components/conversa/ConversaBrand.vue';
 import { recordsRequestQueueUrl } from '../../utils/recordsRequestTicket.js';
 import TicketAttachmentFiling from './TicketAttachmentFiling.vue';
@@ -1136,7 +1137,10 @@ const route = useRoute();
 const router = useRouter();
 
 const myUserId = computed(() => authStore.user?.id || null);
-const role = computed(() => String(authStore.user?.role || '').toLowerCase());
+const role = computed(() => ownsIndependentBusiness(authStore.user,
+  selected.value?.agency_id || props.agencyId || agencyStore.currentAgency?.id,
+  [...(agencyStore.userAgencies || []), agencyStore.currentAgency])
+  ? 'admin' : String(authStore.user?.role || '').toLowerCase());
 const isSchoolStaff = computed(() => role.value === 'school_staff');
 const isSuperAdmin = computed(() => role.value === 'super_admin');
 const peopleOpsCanWork = computed(() => String(selected.value?.topic || '').toLowerCase()==='people_operations'
@@ -1145,10 +1149,10 @@ const canClaim = computed(() =>
   peopleOpsCanWork.value ?? ['admin','support','super_admin'].includes(role.value)
 );
 const canClose = computed(() =>
-  peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id)
+  peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id, role.value)
 );
 const canInternal = computed(() =>
-  peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id)
+  peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || agencyStore.currentAgency?.id, role.value)
 );
 const canSetPriority = computed(() =>
   peopleOpsCanWork.value ?? ['admin', 'support', 'super_admin', 'clinical_practice_assistant'].includes(role.value)
@@ -1156,7 +1160,7 @@ const canSetPriority = computed(() =>
 const canAnswer = computed(() =>
   peopleOpsCanWork.value ?? ['admin', 'support', 'super_admin'].includes(role.value)
 );
-const canSelectSharedSender = computed(() => peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || props.agencyId || agencyStore.currentAgency?.id));
+const canSelectSharedSender = computed(() => peopleOpsCanWork.value ?? canAccessTicketDesk(authStore.user, selected.value?.agency_id || props.agencyId || agencyStore.currentAgency?.id, role.value));
 const isEmailTicket = computed(() =>
   (selected.value?.source_channel==='email'||selected.value?.source_channel==='public_web'&&!!selected.value?.source_email_from) && selected.value?.created_by_source_key !== 'office_kiosk_support'
 );

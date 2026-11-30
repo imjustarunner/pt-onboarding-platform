@@ -203,7 +203,7 @@ class EmailSenderIdentity {
     const addr = String(address || '').trim();
     if (!addr) return null;
     const [rows] = await pool.execute(
-      `SELECT e.*
+      `SELECT e.*, r.target_scope AS inbound_target_scope
        FROM email_inbound_routes r
        INNER JOIN email_sender_identities e ON e.id = r.sender_identity_id
        WHERE r.is_active = TRUE AND e.is_active = TRUE AND LOWER(r.email_address) = LOWER(?)
