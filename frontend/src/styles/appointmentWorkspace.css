@@ -1,0 +1,4 @@
+@font-face{font-family:AppointmentMontserrat;src:url('../assets/fonts/brand/Montserrat-Variable.ttf') format('truetype');font-weight:100 900;font-display:swap}
+.appt-workspace,.attendance-letter-dialog,.oesn{font-family:AppointmentMontserrat,Montserrat,sans-serif;font-size:14px;line-height:1.5}
+.appt-workspace button,.appt-workspace input,.appt-workspace textarea,.appt-workspace select,.attendance-letter-dialog input,.attendance-letter-dialog textarea{font-family:inherit}
+.attendance-letter-dialog .safety-document{font-family:inherit!important}

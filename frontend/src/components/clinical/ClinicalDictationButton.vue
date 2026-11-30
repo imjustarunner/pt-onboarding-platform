@@ -13,8 +13,11 @@ const props = defineProps({
   endpoint: { type: String, default: '/clinical-notes/dictation' },
   disabled: Boolean,
   compact: Boolean,
+  autoInsert: Boolean,
   limit: { type: Number, default: 12000 }
 });
+const emit=defineEmits(['active-change']);
+const finishAfter=ref(false);
 const text = defineModel({ type: String, default: '' });
 const supported = typeof MediaRecorder !== 'undefined' && !!globalThis.navigator?.mediaDevices?.getUserMedia;
 const state = ref('idle');
@@ -25,7 +28,7 @@ const processing = ref(false);
 const finishing = ref(false);
 const retryNeeded = ref(false);
 const signal = ref(null);
-const segmentDuration = 12000;
+const segmentDuration = props.autoInsert ? 6000 : 12000;
 const bufferedClipLimit = 5;
 let recorder, stream, timeout, request, meterTimer, audioContext;
 let generation = 0, microphoneRequest = 0;
@@ -43,6 +46,7 @@ function releaseMicrophone() {
 }
 
 function discard() {
+  finishAfter.value=false;
   generation++;
   request?.abort();
   request = null;
@@ -102,7 +106,11 @@ async function processClips() {
       const words = await transcribe(clips[0], task);
       if (task !== generation) return;
       clips.shift();
-      if (words) review.value = [review.value, words].filter(Boolean).join(' ');
+      if (words) {
+        const updated=[text.value,words].filter(Boolean).join(' ');
+        if(props.autoInsert && !review.value && updated.length<=props.limit)text.value=updated;
+        else {review.value=[review.value,words].filter(Boolean).join(' ');if(props.autoInsert){pause();error.value='The narrative has reached its length limit. Remaining words are kept below.';}}
+      }
     }
   } catch (exception) {
     if (task !== generation) return;
@@ -113,9 +121,11 @@ async function processClips() {
     if (task === generation) {
       request = null;
       processing.value = false;
+      if(finishAfter.value && !clips.length && !review.value && !finishing.value)state.value='idle';
     }
   }
 }
+function finish(){finishAfter.value=true;pause();if(!processing.value&&!finishing.value&&!clips.length&&!review.value)state.value='idle';}
 
 function retry() {
   retryNeeded.value = false;
@@ -169,6 +179,7 @@ function captureClip(task) {
 }
 
 async function start() {
+  finishAfter.value=false;
   if (!supported || props.disabled || !Number(props.agencyId) || recorder || retryNeeded.value
     || !['idle', 'paused'].includes(state.value)) return;
   error.value = '';
@@ -228,6 +239,7 @@ function onVisibility() {
   }
 }
 
+watch(state,value=>emit('active-change',value!=='idle'));
 watch(() => [props.agencyId, props.disabled], discard);
 onMounted(() => document.addEventListener('visibilitychange', onVisibility));
 onBeforeUnmount(() => {
@@ -248,16 +260,17 @@ onBeforeUnmount(() => {
         <button v-if="state === 'recording'" type="button" class="dictation-launch" @click="pause">Pause dictation</button>
         <button v-if="state === 'paused'" type="button" class="dictation-launch" :disabled="finishing || processing || retryNeeded" @click="start">Resume dictation</button>
         <button v-if="retryNeeded" type="button" class="btn btn-secondary" @click="retry">Retry transcription</button>
-        <button type="button" class="btn btn-secondary" @click="discard">Discard dictation</button>
+        <button type="button" class="btn btn-secondary" @click="discard">{{autoInsert ? 'End dictation · keep narrative' : 'Discard dictation'}}</button>
       </div>
       <p v-if="state === 'recording'" role="status">Microphone on. Speak your own note when you’re alone.</p>
       <progress v-if="state === 'recording' && signal !== null" :value="signal" max="100" aria-label="Microphone input level" />
       <p v-if="state === 'starting'" role="status">Opening microphone…</p>
       <p v-if="processing" role="status">Transcribing the latest audio…</p>
-      <label v-if="state !== 'starting' || review">Dictation transcript
+      <p v-if="autoInsert" role="status">Words are added to Session Narrative as each audio segment is transcribed. You can edit them there.</p><button v-if="autoInsert" type="button" @click="finish">Finish dictation</button>
+      <label v-if="(!autoInsert || review) && (state !== 'starting' || review)">Dictation transcript
         <textarea v-model="review" rows="4" placeholder="Words appear here as audio is transcribed. You can edit the text." />
       </label>
-      <button v-if="state === 'paused'" type="button" class="btn btn-primary"
+      <button v-if="state === 'paused' && (!autoInsert || review)" type="button" class="btn btn-primary"
         :disabled="finishing || processing || !review.trim()" @click="apply">{{ retryNeeded ? 'Add transcribed text' : 'Add to note' }}</button>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -276,6 +289,6 @@ onBeforeUnmount(() => {
 .dictation-launch small { display: block; color: #e0e9f8; }
 .dictation-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .dictation progress { display: block; max-width: 100%; margin: .35rem 0; accent-color: #2463a8; }
-.dictation textarea { display: block; width: 100%; }
+.dictation textarea { display:block;width:100%;box-sizing:border-box;font:inherit;line-height:1.6;padding:12px;border:1px solid #b8cadd;border-radius:10px; } .dictation button{font:inherit}
 .dictation-hint, .dictation p { margin: .3rem 0; font-size: .85rem; }
 </style>

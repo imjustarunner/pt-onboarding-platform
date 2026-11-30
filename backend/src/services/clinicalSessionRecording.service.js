@@ -2,6 +2,7 @@ import {parseUtcDate} from '../utils/officeEventDateTime.util.js';
 import {createHash,randomUUID} from 'node:crypto';
 import sanitizeHtml from 'sanitize-html';
 import pool from '../config/database.js';
+import clinicalPool from '../config/clinicalDatabase.js';
 import Client from '../models/Client.model.js';
 import ClinicalSession from '../models/clinical/ClinicalSession.model.js';
 import Appointment from '../models/Appointment.model.js';
@@ -30,11 +31,10 @@ const name=client=>client.full_name||[client.first_name,client.last_name].filter
 // Only the completed-narrative reader below can use this private mode. Request
 // flags never change capture or consent authorization.
 const COMPLETED_NARRATIVE_READ=Symbol('completed narrative read');
-const SESSION_AUDIO_DRAIN_MS = 30_000;
-export function recordingWindowOpen({ startAt, endAt }, now = Date.now(), drain = false) {
+export function recordingWindowOpen({ startAt, endAt, hasSignedNote = false }) {
   const start = parseUtcDate(startAt);
   const end = parseUtcDate(endAt);
-  return !!start && !!end && +start <= now && now < +end + (drain ? SESSION_AUDIO_DRAIN_MS : 0);
+  return !hasSignedNote && !!start && !!end && +end > +start;
 }
 
 export function consentProof(participant,onFile=null,verbalAllowed=false) {
@@ -82,7 +82,7 @@ async function resolveRecordingContext(user,input,accessMode=null) {
   }else if(clinical?.appointment_id)appointment=await Appointment.findById(clinical.appointment_id);
   if(!clinical&&!office)throw fail('Open an actual scheduled clinical or office session before recording.',400);
   if(clinical&&!clinical.office_event_id&&!clinical.appointment_id&&!clinical.billing_encounter_id)throw fail('This note draft is not a scheduled session. Open its appointment.',400);
-  if(['cancelled','canceled','voided','no_show','missed'].includes(String(clinical?.encounter_status||office?.status||'').toLowerCase()))throw fail('This session is not available for recording.');
+  if([clinical?.encounter_status,office?.status,appointment?.status].some(status=>['cancelled','canceled','late_canceled','voided','no_show','no_show_pending','missed','rescheduled'].includes(String(status||'').toLowerCase())))throw fail('This session is not available for recording.');
   const scheduled=appointment?await Appointment.listParticipants(appointment.id):[];
   if(appointment&&(Number(appointment.agencyId)!==agencyId||Number(appointment.providerUserId)!==userId||!scheduled.some(p=>Number(p.clientId)===clientId)))throw fail('The appointment client, workspace or provider changed. Reopen the current session.',403);
   if(!clinical&&Number(office.client_id)!==clientId&&!scheduled.some(p=>Number(p.clientId)===clientId))throw fail('This client is not in that office appointment.',403);
@@ -93,7 +93,10 @@ async function resolveRecordingContext(user,input,accessMode=null) {
     if(p.clientId){const c=await Client.findById(p.clientId,{includeSensitive:true});if(!c||!(await listClientAgencyMembershipIds(c.id)).includes(agencyId))throw fail('A scheduled participant’s workspace relationship needs review.',403);required.push({key:`client:${c.id}`,clientId:c.id,type:'client',displayName:name(c)});}
     else required.push({key:`appointment:${p.id}`,type:'adult',displayName:p.displayName||'Scheduled participant',userId:p.userId||null});
   }
-  return {agencyId,clientId,userId,key,client,clinical,office,appointment,required,
+  const [signedNotes]=await clinicalPool.execute(`SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id=n.clinical_session_id
+    WHERE s.agency_id=? AND s.client_id=? AND (s.id=? OR s.appointment_id=? OR s.office_event_id=?)
+      AND n.is_deleted=0 AND n.provider_signed_at IS NOT NULL LIMIT 1`,[agencyId,clientId,clinical?.id||null,appointment?.id||null,office?.id||null]);
+  return {agencyId,clientId,userId,key,client,clinical,office,appointment,required,hasSignedNote:!!signedNotes.length,
     serviceCode:clinical?.service_code||appointment?.serviceCode||office?.service_code||null,
     startAt: appointment?.startAt || clinical?.scheduled_start_at || office?.start_at || null,
     endAt: appointment?.endAt || clinical?.scheduled_end_at || office?.end_at || null,
@@ -298,7 +301,7 @@ export async function controlSessionRecording(user,recordingId,input) {
   const {recording,context}=await recordingForUser(user,recordingId);
   if(!['start','pause','resume','stop'].includes(input.action))throw fail('Choose start, pause, resume or stop.',400);
   if(['start','resume'].includes(input.action)){
-    if (!recordingWindowOpen(context)) throw fail('Recording is available during the scheduled session.');
+    if (!recordingWindowOpen(context)) throw fail('Recording is unavailable for this signed or closed session.');
     requireSessionPrivacyConfiguration();const participants=await currentParticipants(recording,context);
     if(context.required.some(p=>!participants.some(r=>r.participant_key===p.key)))throw fail('The appointment participants changed. Refresh required waivers and confirm this session.');
     assertRecordingReady({...recording,status:'recording',capture_paused:0},participants);
@@ -391,7 +394,7 @@ export async function appendSessionRecordingAudio(user,recordingId,input,file) {
   if(!file?.buffer?.length||file.buffer.length>10*1024*1024||!/^audio\/(webm|ogg|wav|mpeg|mp4)(;.*)?$/i.test(file.mimetype||'')||!/^[-\w]{8,80}$/.test(input.chunkKey||''))throw fail('Send a supported audio segment up to 10 MB with its unique segment id.',400);
   const loaded=await recordingForUser(user,recordingId),recording=loaded.recording;let context=loaded.context;const revision=Number(input.revision);
   const ensure=async(db=pool)=>{const [[current]]=await db.execute('SELECT * FROM session_recordings WHERE id=?',[recording.id]);if(Number(current.recording_revision)!==revision)throw fail('Recording was paused or its consent changed.');const participants=await currentParticipants(current,context,{syncPortal:false});assertRecordingReady(current,participants);if(context.required.some(p=>!participants.some(r=>r.participant_key===p.key)))throw fail('The recorded participants changed. Reconfirm this session.');return current;};
-  if (!recordingWindowOpen(context, Date.now(), true)) throw fail('The appointment recording window has ended.');
+  if (!recordingWindowOpen(context, Date.now(), true)) throw fail('Recording is unavailable for this signed or closed session.');
   await ensure();const [old]=await pool.execute('SELECT id FROM session_recording_audio_chunks WHERE session_recording_id=? AND chunk_key=?',[recording.id,input.chunkKey]);if(old.length)return {saved:true,duplicate:true};
   const text=await transcribeLongAudio({buffer:file.buffer,mimeType:file.mimetype,userId:context.userId,enableSpeakerDiarization:true});
   // Session ownership and appointment participants may have changed during STT.

@@ -1,0 +1,140 @@
+{
+  "desktop": {
+    "viewport": 1440,
+    "body": 1440,
+    "overflow": false,
+    "font": "AppointmentMontserrat, Montserrat, sans-serif",
+    "cards": [
+      {
+        "width": 522,
+        "height": 81
+      },
+      {
+        "width": 522,
+        "height": 81
+      },
+      {
+        "width": 522,
+        "height": 101
+      },
+      {
+        "width": 522,
+        "height": 101
+      },
+      {
+        "width": 522,
+        "height": 68
+      },
+      {
+        "width": 522,
+        "height": 68
+      },
+      {
+        "width": 522,
+        "height": 68
+      },
+      {
+        "width": 522,
+        "height": 68
+      },
+      {
+        "width": 522,
+        "height": 68
+      }
+    ],
+    "doxyInInfo": false,
+    "dateInputs": 0
+  },
+  "tablet": {
+    "viewport": 1024,
+    "body": 1024,
+    "overflow": false,
+    "font": "AppointmentMontserrat, Montserrat, sans-serif",
+    "cards": [
+      {
+        "width": 464,
+        "height": 81
+      },
+      {
+        "width": 464,
+        "height": 81
+      },
+      {
+        "width": 464,
+        "height": 101
+      },
+      {
+        "width": 464,
+        "height": 101
+      },
+      {
+        "width": 464,
+        "height": 68
+      },
+      {
+        "width": 464,
+        "height": 68
+      },
+      {
+        "width": 464,
+        "height": 68
+      },
+      {
+        "width": 464,
+        "height": 68
+      },
+      {
+        "width": 464,
+        "height": 68
+      }
+    ],
+    "doxyInInfo": false,
+    "dateInputs": 0
+  },
+  "phone390": {
+    "viewport": 390,
+    "body": 390,
+    "overflow": false,
+    "font": "AppointmentMontserrat, Montserrat, sans-serif",
+    "cards": [
+      {
+        "width": 302,
+        "height": 81
+      },
+      {
+        "width": 302,
+        "height": 68
+      },
+      {
+        "width": 302,
+        "height": 79
+      },
+      {
+        "width": 302,
+        "height": 148
+      },
+      {
+        "width": 302,
+        "height": 68
+      },
+      {
+        "width": 302,
+        "height": 68
+      },
+      {
+        "width": 302,
+        "height": 79
+      },
+      {
+        "width": 302,
+        "height": 68
+      },
+      {
+        "width": 302,
+        "height": 68
+      }
+    ],
+    "doxyInInfo": false,
+    "dateInputs": 0
+  }
+}

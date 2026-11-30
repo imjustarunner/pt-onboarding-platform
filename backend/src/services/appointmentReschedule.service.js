@@ -13,7 +13,7 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 const fail = message => Object.assign(new Error(message), { status: 409 });
 
 // Rescheduling is independent of cancellation offers: an undocumented past
-// occurrence may move to a future time without creating a second appointment.
+// occurrence may have its time corrected without creating a second appointment.
 export function createAppointmentRescheduleService({ appointments = Appointment, events = ProviderScheduleEvent,
   offices = OfficeEvent, availability = ProviderAvailabilityService, assertMovable = assertAppointmentCanMove,
   roomOptions = oneTimeReplacementRoomOptions,
@@ -44,8 +44,8 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const startAt = clientScheduleInstantToUtcMysql(localStart, timeZone);
     const endAt = clientScheduleInstantToUtcMysql(localEnd, timeZone);
     const start = parseUtcDate(startAt), end = parseUtcDate(endAt);
-    if (!start || !end || !Number.isFinite(+start) || !Number.isFinite(+end) || !(+start > +now()) || !(end > start)) {
-      throw fail('Choose a valid future start and end time.');
+    if (!start || !end || !Number.isFinite(+start) || !Number.isFinite(+end) || !(end > start)) {
+      throw fail('Choose a valid start and an end after the start.');
     }
     await assertAvailable(appointment, { startAt, endAt });
     if (!info.inPerson) return { ...info, startAt, endAt, rooms: [], selectedRoomId: null };

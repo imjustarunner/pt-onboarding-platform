@@ -45,7 +45,7 @@ export async function officeSeriesFromAppointment(eventId, db = pool, { lock = f
 
 export async function moveOfficeSessionOccurrence({ eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false,
   actorUserId, reason = '', approvalRequestId = null, futureAppointments = false, expectedEventIds = null }) {
-  if (!(utc(startAt).getTime() > Date.now()) || !(utc(endAt) > utc(startAt))) throw fail('Choose a valid future session time');
+  if (!Number.isFinite(+utc(startAt)) || !(utc(endAt) > utc(startAt))) throw fail('Choose a valid session start and end time');
   const conn = await pool.getConnection();
   let moves;
   try {
@@ -90,9 +90,9 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
   if (!event || !['BOOKED', 'RELEASED'].includes(event.status)) throw fail('Only active office reservations can be moved');
   const sameRoomContained = Number(newRoomId) === Number(event.room_id)
     && utc(startAt) >= utc(event.start_at) && utc(endAt) <= utc(event.end_at);
-  if (['COMPLETED', 'NO_SHOW', 'CANCELLED', 'CANCELED'].includes(String(event.status_outcome || '').toUpperCase())) throw fail('Completed and canceled sessions cannot be moved');
-  const [appointments] = await conn.execute('SELECT id, status FROM appointments WHERE office_event_id = ? FOR UPDATE', [eventId]);
-  if (appointments.some((a) => !['scheduled', 'confirmed', 'client_confirmed'].includes(a.status))) throw fail('Completed and canceled sessions cannot be moved');
+  if (['NO_SHOW', 'CANCELLED', 'CANCELED'].includes(String(event.status_outcome || '').toUpperCase())) throw fail('The linked session cannot be moved in its current status.');
+  const [appointments] = await conn.execute('SELECT id, status, business_type FROM appointments WHERE office_event_id = ? FOR UPDATE', [eventId]);
+  if (appointments.some((a) => !['scheduled', 'confirmed', 'client_confirmed','checked_in','completed'].includes(a.status)||a.status==='completed'&&['learning','tutoring'].includes(a.business_type))) throw fail('The linked session cannot be moved in its current status.');
   const [notes] = await clinicalPool.execute(`SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
     WHERE s.office_event_id = ? AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL LIMIT 1`, [eventId]);
   if (notes.length) throw fail('A signed note is attached to this session. Preserve that record and book a new session.');

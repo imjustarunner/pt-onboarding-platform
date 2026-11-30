@@ -8,7 +8,7 @@ const current={available:true,frequency:'BIWEEKLY',untilDate:'2027-11-29',lastBo
 const review={...current,untilDate:'2027-01-01',removedCount:22,addedCount:0,datesToRemove:['2027-01-04'],datesToAdd:[],cancellationNotes:[{id:3,when:'January 4',narrative:'Reviewed provider schedule cancellation.'}],cancellationSummaryNote:'All 22 future recurring sessions canceled in one summary note.',reviewToken:'signed-review'};
 const button=(w,text)=>w.findAll('button').find(b=>b.text().includes(text));
 let wrappers=[];
-const render=()=>{const w=mount(Panel,{props:{appointmentId:3}});wrappers.push(w);return w;};
+const render=()=>{const w=mount(Panel,{props:{appointmentId:3,editable:true}});wrappers.push(w);return w;};
 beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:current});api.post.mockResolvedValue({data:review});});
 afterEach(()=>{wrappers.forEach(w=>w.unmount());wrappers=[];vi.useRealTimers();});
 it('shows the saved frequency and end date, and requires reviewed dates and signature',async()=>{
@@ -48,4 +48,8 @@ it('discards an old response when another appointment is selected',async()=>{
 it('reports saved video readiness instead of telling a booked appointment to book again',()=>{
  const w=mount(Header,{props:{showModality:true,modality:'TELEHEALTH',videoRoomMode:'google_meet',bookedAppointment:true,videoLinkReady:true}});wrappers.push(w);
  expect(w.text()).toContain('The video link is ready');expect(w.text()).not.toContain('available after booking');
+});
+it('keeps recurring details read-only in Info and explicitly labels one-time bookings',async()=>{
+ const w=mount(Panel,{props:{appointmentId:3}});wrappers.push(w);await flushPromises();expect(w.find('input[type=date]').exists()).toBe(false);expect(button(w,'Review end-date')).toBeUndefined();expect(w.find('.series-frequency').exists()).toBe(true);
+ api.get.mockResolvedValue({data:{available:false}});await w.setProps({appointmentId:4});await flushPromises();expect(w.text()).toContain('One-time appointment');expect(w.text()).toContain('Does not recur');expect(w.find('input').exists()).toBe(false);
 });

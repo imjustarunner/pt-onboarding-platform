@@ -102,3 +102,16 @@ it('routes edits of a display-only session through its appointment instead of PA
   expect(s.appointmentMoveDraft).toMatchObject({ appointmentId: 18141, newStartAt: '2026-11-19T17:00:00' });
   expect(m.patch.mock.calls.some(([url]) => url.includes('schedule-events/-'))).toBe(false);
 });
+it('does not permit dragging a signed clinical visit even when its old projection says editable',async()=>{
+ const {s,event}=await grid();s.summary={weekStart:'2026-11-16',scheduleEvents:[{...event,hasSignedNote:true}]};await flushPromises();
+ const block=s.cellBlocks('Tuesday',17,0).find(b=>b.kind==='sevt');expect(s.isAppointmentBlockDraggable(block)).toBe(false);
+});
+it('returns to the refreshed calendar after voiding instead of reopening the voided editor',async()=>{
+ const {s}=await grid();s.showRequestModal=true;s.appointmentChange.open.value=true;
+ s.onAppointmentChangeCompleted({appointment:{id:18141,status:'voided'},noteId:45});await flushPromises();expect(s.showRequestModal).toBe(false);expect(s.appointmentChange.open.value).toBe(false);
+});
+it('keeps Open for booking visible when services have not loaded, then opens the publication editor',async()=>{
+ const {s}=await grid();s.modalContext={slotState:'ASSIGNED_AVAILABLE',officeEventId:91,assignedProviderId:501,bookedProviderId:501,roomId:10,officeLocationId:3};s.modalActionSource='office_block';s.selectedProviderOfferings=[];
+ const action=s.chooserCardActions.find(a=>a.id==='portal_intake');expect(action?.label).toBe('Open for booking');expect(action.disabledReason).toBe('');
+ await s.onQuickActionSelect(action);await flushPromises();expect(s.requestType).toBe('portal_intake');expect(s.editorOpenInPerson).toBe(true);expect(s.editorOpenVirtual).toBe(false);
+});

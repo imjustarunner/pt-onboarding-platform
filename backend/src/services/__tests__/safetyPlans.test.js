@@ -288,3 +288,8 @@ describe('portal assignment batches',()=>{
   await expect(assignPortalDocuments(staff,41,batch([{foundationKey:'privacy'}]))).rejects.toMatchObject({status:403});expect(state.plans).toHaveLength(0);expect(state.signers).toHaveLength(0);
  });
 });
+
+it('signs an explicitly proposed future absence request without claiming future attendance or creating bookings',async()=>{
+ const p=await records.savePlan(staff,{...input(),documentKey:'attendance-verification',data:{personLabel:'Synthetic Client',planDate:'2026-11-30',appointmentDate:'2099-01-01',startTime:'09:00',endTime:'10:00',timezone:'America/Denver',location:'Virtual',issuerName:'Avery Lane',issuerTitle:'Counselor',issuerCredentials:'LPC',attendanceStatus:'Not yet confirmed',letterType:'Future absence request',futureVisits:[{date:'2099-01-01',startTime:'09:00',endTime:'10:00',status:'Proposed',timezone:'America/Denver'}]}});
+ expect(p.data.issuerCredentials).toBe('LPC');expect(p.data.futureVisits[0].status).toBe('Proposed');await expect(records.addSigner(staff,p.id,{version:1,kind:'clinician',name:'Avery Lane'})).resolves.toMatchObject({id:p.id});expect(main.execute.mock.calls.some(([sql])=>/INSERT INTO appointments|UPDATE appointments/.test(sql))).toBe(false);
+});

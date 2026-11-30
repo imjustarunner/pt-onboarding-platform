@@ -29,6 +29,7 @@ export async function rescheduleAppointment(req, res, next) {
     }
     const plan = await appointmentReschedule.options(appointment, req.body || {});
     const scope = req.body?.scope;
+    if(scope==='future' && +parseUtcDate(plan.startAt)<=Date.now())return res.status(409).json({error:{message:'Choose Just this session to correct an unsigned visit in the past. Recurring future dates require a future starting time.'}});
     if (!['single', 'future'].includes(scope) || scope === 'future' && !plan.canMoveSeries) {
       return res.status(400).json({ error: { message: 'Choose just this session or this and all future sessions.' } });
     }

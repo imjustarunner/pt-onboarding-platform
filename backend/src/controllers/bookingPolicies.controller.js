@@ -1,3 +1,4 @@
+import {appointmentBookingHistory} from '../services/appointmentBookingHistory.service.js';
 import BookingCancellationPolicy from '../models/BookingCancellationPolicy.model.js';
 import User from '../models/User.model.js';
 import pool from '../config/database.js';
@@ -194,7 +195,7 @@ export const getAppointmentTimeline = async (req, res, next) => {
     const cancellation = await canceledSessionSummary(appointment);
     const links = cancellation ? await canceledSessionLinks(appointment, req.user) : null;
     res.set('Cache-Control','private, no-store').json({ ok: true, reminders, communications,
-      timeline:sessionCommunicationTimeline(reminders,communications), cancellation: cancellation && { ...cancellation, ...links } });
+      ...await appointmentBookingHistory(appointment),timeline:sessionCommunicationTimeline(reminders,communications), cancellation: cancellation && { ...cancellation, ...links } });
   } catch (e) {
     next(e);
   }

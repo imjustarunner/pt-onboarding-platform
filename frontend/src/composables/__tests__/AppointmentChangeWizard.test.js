@@ -88,3 +88,8 @@ it('shows school benefit hours as a separate cancellation step with the actual b
  await wrapper.findAll('button').find(button=>button.text().startsWith('Continue')).trigger('click');await flushPromises();
  expect(change.step.value).toBe(3);expect(wrapper.text()).toContain('Step 4 of 5: Calculated consequence');expect(wrapper.find('.school-support').exists()).toBe(false);wrapper.unmount();
 });
+it('advances immediately on an event choice and explains the required void reason',async()=>{
+ const {wrapper,change}=await setup();await wrapper.findAll('.acw-event-card').find(b=>b.text().includes('Void')).trigger('click');await flushPromises();
+ expect(change.step.value).toBe(2);expect(wrapper.text()).toContain('Enter a short reason');expect(wrapper.get('#void-reason').attributes('aria-required')).toBe('true');
+ expect(change.canContinueFromStep(2)).toBe(false);await wrapper.get('#void-reason').setValue('Duplicate booking');expect(change.canContinueFromStep(2)).toBe(true);wrapper.unmount();
+});

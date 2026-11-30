@@ -54,13 +54,13 @@ describe('canonical appointment moves', () => {
     h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(7, { hasAppointment: true })] });
     expect((await createAppointmentRescheduleService(h).options(appointment, input)).rooms).toEqual([]);
   });
-  it('rejects signed or completed records before looking for rooms', async () => {
+  it('rejects signed records before looking for rooms', async () => {
     h.assertMovable.mockRejectedValue(new Error('A signed note is attached.'));
     await expect(createAppointmentRescheduleService(h).options(appointment, input)).rejects.toThrow('signed note');
     expect(h.availability.computeWeekAvailability).not.toHaveBeenCalled();
   });
-  it.each([{ startAt: '2026-11-17T17:00:00', endAt: '2026-11-17T18:00:00' }, { startAt: input.startAt, endAt: '2026-11-19T16:00:00' }])('rejects invalid destinations', async times => {
-    await expect(createAppointmentRescheduleService(h).options(appointment, times)).rejects.toThrow('future');
+  it.each([{ startAt: 'invalid', endAt: input.endAt }, { startAt: input.startAt, endAt: '2026-11-19T16:00:00' }])('rejects invalid destinations', async times => {
+    await expect(createAppointmentRescheduleService(h).options(appointment, times)).rejects.toThrow('valid start');
   });
 });
 

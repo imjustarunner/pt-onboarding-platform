@@ -12,11 +12,14 @@ it('gives support preparation status and Notifications instructions without prov
  api.get.mockResolvedValue({data:{...details,canReveal:false,canReplace:false}});wrapper=mount(Room,{props:{appointmentId:1}});await flushPromises();expect(button('Reveal')).toBeUndefined();expect(button('Doxy')).toBeUndefined();expect(wrapper.text()).toContain('Notifications');expect(wrapper.find('a').exists()).toBe(false);
 });
 it('requires confirmation and the current room revision before replacing future links',async()=>{
- api.put.mockResolvedValue({data:{...details,type:'doxy',revision:2}});wrapper=mount(Room,{props:{appointmentId:1}});await flushPromises();await button('Use my Doxy').trigger('click');await wrapper.get('input[type=url]').setValue('https://doxy.me/provider');expect(button('Save future').attributes('disabled')).toBeDefined();await wrapper.get('input[type=checkbox]').setValue(true);await wrapper.get('form').trigger('submit');await flushPromises();expect(api.put).toHaveBeenCalledWith('/appointments/1/virtual-room',{url:'https://doxy.me/provider',revision:1,confirmFuture:true});expect(wrapper.text()).toContain('Earlier visits retain');
+ api.put.mockResolvedValue({data:{...details,type:'doxy',revision:2}});wrapper=mount(Room,{props:{appointmentId:1,editable:true}});await flushPromises();await button('Use my Doxy').trigger('click');await wrapper.get('input[type=url]').setValue('https://doxy.me/provider');expect(button('Save future').attributes('disabled')).toBeDefined();await wrapper.get('input[type=checkbox]').setValue(true);await wrapper.get('form').trigger('submit');await flushPromises();expect(api.put).toHaveBeenCalledWith('/appointments/1/virtual-room',{url:'https://doxy.me/provider',revision:1,confirmFuture:true});expect(wrapper.text()).toContain('Earlier visits retain');
 });
 it('does not show a late room response after selecting another appointment',async()=>{
  let resolve;api.get.mockImplementationOnce(()=>new Promise(r=>resolve=r));wrapper=mount(Room,{props:{appointmentId:1}});await wrapper.setProps({appointmentId:2});await flushPromises();resolve({data:{...details,scopeLabel:'OLD APPOINTMENT'}});await flushPromises();expect(wrapper.text()).not.toContain('OLD APPOINTMENT');
 });
 it('can prepare missing rooms without altering appointments',async()=>{
  api.get.mockResolvedValue({data:{...details,ready:false}});api.post.mockResolvedValue({data:details});wrapper=mount(Room,{props:{appointmentId:1}});await flushPromises();await button('Prepare room').trigger('click');await flushPromises();expect(api.post).toHaveBeenCalledWith('/appointments/1/virtual-room/prepare',{}, {timeout:60000});expect(api.put).not.toHaveBeenCalled();
+});
+it('keeps Doxy replacement out of Info while preserving link reveal',async()=>{
+ wrapper=mount(Room,{props:{appointmentId:1}});await flushPromises();expect(button('Use my Doxy')).toBeUndefined();expect(button('Reveal')).toBeDefined();
 });

@@ -21,9 +21,9 @@ async function event(db,row,user,action,version=row.current_version){await db.ex
 async function snapshot(db,row,user,payload){const serialized=JSON.stringify(payload);await db.execute('INSERT INTO clinical_form_versions(plan_id,version,payload_encrypted,content_hash,created_by_user_id) VALUES(?,?,?,?,?)',[row.id,row.current_version,encrypt(serialized),hash(payload),user.id]);}
 function expectVersion(row,version){if(Number(version)!==Number(row.current_version))fail(409,'This plan has changed. Reload the current version before continuing.');}
 export async function templateFor(user,{agencyId,clientId,documentKey='safety-plan',eventType,eventId,appointmentId}={}){
- const appointment=documentKey==='attendance-verification'&&eventId?await appointmentPrefill(user,{eventType,eventId,appointmentId,agencyId,clientId}):null;
+ const appointment=documentKey==='attendance-verification'&&(eventId||appointmentId)?await appointmentPrefill(user,{eventType,eventId,appointmentId,agencyId,clientId}):null;
  const client=clientId?await clientAccess(user,clientId,{documentKey}):null;const id=appointment?.client.agencyId||client?.agency_id||positiveId(agencyId);if(!client&&!appointment)await agencyAccess(user,id);
- return {prefill:appointment?.data||null,source:appointment?.source||null,catalog:clinicalFormCatalog,template:await getClinicalTemplate(documentKey,id),branding:await agencyBrand(id),...(client&&documentKey==='release-of-information'?{recipients:await recipientOptions(user,{client_id:client.id,agency_id:id,document_key:documentKey})}:{}),client:appointment?.client||(client?{id:client.id,name:client.full_name||client.initials||'',agencyId:client.agency_id}:null)};
+ return {upcomingVisits:appointment?.upcomingVisits||[],prefill:appointment?.data||null,source:appointment?.source||null,catalog:clinicalFormCatalog,template:await getClinicalTemplate(documentKey,id),branding:await agencyBrand(id),...(client&&documentKey==='release-of-information'?{recipients:await recipientOptions(user,{client_id:client.id,agency_id:id,document_key:documentKey})}:{}),client:appointment?.client||(client?{id:client.id,name:client.full_name||client.initials||'',agencyId:client.agency_id}:null)};
 }
 export async function savePlan(user,input,id=null,{database=null,returnReference=false,preparedTemplate=null}={}){
  if(user?.role!=='support'||input.documentKey!=='release-of-information'||!input.clientId)staffRole(user);
@@ -42,13 +42,19 @@ export async function savePlan(user,input,id=null,{database=null,returnReference
   if(previous?.revocation)fail(409,'This authorization was revoked. Create a new authorization instead.');
   const documentKey=row?.document_key||input.documentKey||'safety-plan';
   if(row&&input.documentKey&&input.documentKey!==documentKey)fail(400,'The document type cannot be changed.');
-  const template=previous?.template||preparedTemplate||(documentKey==='enrollment-document'?await resolveEnrollmentFoundation(user,{...(input.enrollmentContext||{}),clientId,agencyId,foundationKey:input.foundationKey}):await getClinicalTemplate(documentKey,agencyId));
+  const template=(documentKey==='attendance-verification'?await getClinicalTemplate(documentKey,agencyId):null)||previous?.template||preparedTemplate||(documentKey==='enrollment-document'?await resolveEnrollmentFoundation(user,{...(input.enrollmentContext||{}),clientId,agencyId,foundationKey:input.foundationKey}):await getClinicalTemplate(documentKey,agencyId));
   const data=normalizeClinicalData(input?.data,template);
   const unlinked=client?null:previous?.unlinked||{reason:typeof input.overrideReason==='string'?input.overrideReason.trim():''};
   if(!client&&(!data.personLabel||(!previous&&input.allowUnlinked!==true)||!unlinked.reason||unlinked.reason.length>2000))fail(400,'Select a client, or explicitly choose an unlinked draft and record the person’s name and reason.');
   if(!row){const [insert]=await db.execute('INSERT INTO clinical_form_records(agency_id,client_id,created_by_user_id,document_key) VALUES(?,?,?,?)',[agencyId,clientId,user.id,documentKey]);row={id:insert.insertId,agency_id:agencyId,client_id:clientId,created_by_user_id:user.id,document_key:documentKey,current_version:1};}
   else{row.current_version+=1;await db.execute('UPDATE clinical_form_records SET current_version=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[row.current_version,row.id]);}
-  const appointment=documentKey==='attendance-verification'&&input.eventId?await appointmentPrefill(user,{eventType:input.eventType,eventId:input.eventId,appointmentId:input.appointmentId,agencyId,clientId}):null;
+  const appointment=documentKey==='attendance-verification'&&(input.eventId||input.appointmentId)?await appointmentPrefill(user,{eventType:input.eventType,eventId:input.eventId,appointmentId:input.appointmentId,agencyId,clientId}):null;
+  if(appointment && data.letterType==='Future absence request'){
+   for(const visit of data.futureVisits.filter(v=>v.status==='Scheduled')){
+    const actual=appointment.upcomingVisits.find(v=>v.appointmentId===visit.appointmentId);
+    if(!actual||['date','startTime','endTime','timezone'].some(key=>actual[key]!==visit[key]))fail(409,'A requested booked visit changed. Reload its dates, or add the date as proposed.');
+   }
+  }
   const payload={data,template,appointment:previous?.appointment||appointment?.source||null,reviewStatus:documentKey==='client-information-update'?'pending':null,branding:previous?.branding||await agencyBrand(agencyId),unlinked};
   await snapshot(db,row,user,payload);await event(db,row,user,id?'revised':'created');return {id:row.id,version:row.current_version};
  },database);

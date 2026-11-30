@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: vi.fn() } }));
 vi.mock('../appointment.controller.js', () => ({ assertAppointmentChangeAccess: vi.fn(), updateAppointmentHandler: vi.fn() }));
 vi.mock('../../services/appointmentReschedule.service.js', () => ({ appointmentReschedule: { context: vi.fn(), options: vi.fn() } }));
@@ -16,7 +16,7 @@ import { rescheduleAppointment } from '../appointmentReschedule.controller.js';
 
 let req, res, next, appointment, plan;
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-18T15:00:00Z'));
   appointment = { id: 18, agencyId: 2, providerUserId: 501, startAt: '2026-11-18 00:00:00', endAt: '2026-11-18 01:00:00', officeLocationId: 3, officeEventId: 20 };
   plan = { inPerson: true, canMoveSeries: true, timeZone: 'America/Denver', startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', rooms: [{ id: 10, buildingId: 3, needsRequest: false }] };
   Appointment.findById.mockImplementation(async () => appointment);
@@ -72,4 +72,10 @@ it('moves a school-origin appointment to the selected destination reservation', 
   expect(res.json).toHaveBeenCalledWith({ ok: true, appointment: { id: 18, roomId: 10 } });
   expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
   expect(next).not.toHaveBeenCalled();
+});
+
+afterEach(()=>vi.useRealTimers());
+it('does not shift an entire future series into the past while permitting a single correction',async()=>{
+ plan.startAt='2026-11-17 17:00:00';plan.endAt='2026-11-17 18:00:00';req.body.scope='future';await rescheduleAppointment(req,res,next);expect(res.status).toHaveBeenCalledWith(409);expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
+ req.body.scope='single';await rescheduleAppointment(req,res,next);expect(rescheduleOfficeEvent).toHaveBeenCalledOnce();
 });
