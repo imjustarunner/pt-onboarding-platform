@@ -15,6 +15,7 @@ beforeEach(() => {
   state.memberships.mockResolvedValue([{ id: 2, is_active: 1 }]);
   state.care.mockResolvedValue({ canProvideCare: true });
   state.execute.mockImplementation(async sql => {
+    if (sql.includes('practiceTransitionClientImportUserIds')) return [[]];
     if (sql.includes('FROM agencies')) return [[{ slug: 'itsco', feature_flags: { clientSessionBookingRollout: { revision: 1, entries: [{ providerUserId: 19, enabled: false }] } } }]];
     if (sql.includes('SELECT u.role,u.is_active')) return [[state.actor]];
     if (sql.includes('SELECT u.id,u.first_name')) return [[state.provider]];
