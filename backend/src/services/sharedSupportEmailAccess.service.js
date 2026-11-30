@@ -14,16 +14,22 @@ export async function isActivePlatformSupportUser(userId, db = pool) {
 
 // Only an explicitly configured support route shares a conversation with the
 // platform team. Gmail membership alone never confers application/data access.
-export async function isSharedPlatformSupportTicket(ticket, db = pool) {
+export async function sharedPlatformSupportSenderIds(ticket, db = pool) {
   if (ticket?.target_scope !== 'platform' || ticket.source_channel !== 'email'
-    || !['general','support'].includes(String(ticket.topic || 'general').toLowerCase())) return false;
+    || !['general','support'].includes(String(ticket.topic || 'general').toLowerCase())) return [];
   const addresses=recipients(ticket);
-  if (!addresses.length) return false;
-  const [routes]=await db.execute(`SELECT r.id FROM email_inbound_routes r
+  if (!addresses.length) return [];
+  const [routes]=await db.execute(`SELECT DISTINCT r.sender_identity_id AS id FROM email_inbound_routes r
     JOIN email_sender_identities e ON e.id=r.sender_identity_id AND e.agency_id=?
-    WHERE r.is_active=1 AND e.is_active=1 AND e.identity_key='support' AND r.target_scope='platform'
-      AND LOWER(r.email_address) IN (${addresses.map(()=>'?').join(',')}) LIMIT 1`, [ticket.agency_id,...addresses]);
-  return routes.length === 1;
+    JOIN communication_inboxes i ON i.sender_identity_id=e.id AND i.agency_id=e.agency_id
+    WHERE r.is_active=1 AND e.is_active=1 AND e.identity_key IN ('support','support_group') AND r.target_scope='platform'
+      AND i.kind='shared' AND i.is_active=1 AND i.owner_user_id IS NULL AND LOWER(i.from_email)=LOWER(e.from_email)
+      AND LOWER(r.email_address) IN (${addresses.map(()=>'?').join(',')})`, [ticket.agency_id,...addresses]);
+  return routes.map(row=>Number(row.id)).filter(id=>Number.isSafeInteger(id)&&id>0);
+}
+
+export async function isSharedPlatformSupportTicket(ticket, db = pool) {
+  return (await sharedPlatformSupportSenderIds(ticket,db)).length>0;
 }
 
 export async function canWorkSharedPlatformSupportTicket({ticket,userId,db=pool}) {
@@ -35,8 +41,10 @@ export function sharedPlatformSupportVisibilitySql(alias='t') {
   return `(${alias}.target_scope='platform' AND ${alias}.source_channel='email'
     AND LOWER(COALESCE(${alias}.topic,'general')) IN ('general','support')
     AND EXISTS (SELECT 1 FROM email_inbound_routes sr JOIN email_sender_identities se ON se.id=sr.sender_identity_id
+      JOIN communication_inboxes si ON si.sender_identity_id=se.id AND si.agency_id=se.agency_id
       WHERE sr.is_active=1 AND se.is_active=1 AND sr.target_scope='platform'
-        AND se.identity_key='support' AND se.agency_id=${alias}.agency_id
+        AND se.identity_key IN ('support','support_group') AND se.agency_id=${alias}.agency_id
+        AND si.kind='shared' AND si.is_active=1 AND si.owner_user_id IS NULL AND LOWER(si.from_email)=LOWER(se.from_email)
         AND LOWER(COALESCE(${alias}.source_email_recipients,'')) LIKE CONCAT('%"',LOWER(sr.email_address),'"%')))`;
 }
 

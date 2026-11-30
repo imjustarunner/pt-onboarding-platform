@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pool from '../../config/database.js';
 import { canWorkSharedPlatformSupportTicket, inboundSupportTargetScope, sharedPlatformSupportVisibilitySql } from '../sharedSupportEmailAccess.service.js';
 import { listSupportTicketSenderOptions, supportTicketReplyRole } from '../supportTicketEmail.service.js';
-import { listUserDepartmentalGroupKeys } from '../departmentalGroupAccess.service.js';
+import { listUserDepartmentalGroupKeys, groupKeyForIdentity } from '../departmentalGroupAccess.service.js';
 test.after(() => pool.end());
 
 const ticket = { id:9, agency_id:432, source_channel:'email', target_scope:'platform', topic:'general',
@@ -11,9 +11,10 @@ const ticket = { id:9, agency_id:432, source_channel:'email', target_scope:'plat
 function fixture({ route=true, platform=true, owner=false }={}) {
   const calls=[];
   const identities=[
-    {id:1,agency_id:432,identity_key:'support',from_email:'support@kimicain.com',kind:'shared',is_active:1},
+    {id:1,agency_id:432,identity_key:'support_group',from_email:'support@kimicain.com',kind:'shared',is_active:1},
     {id:2,agency_id:432,identity_key:'payroll',from_email:'payroll@kimicain.com',kind:'shared'},
-    {id:3,agency_id:432,identity_key:'personal_5',from_email:'someone@kimicain.com',owner_user_id:5}
+    {id:3,agency_id:432,identity_key:'personal_5',from_email:'someone@kimicain.com',owner_user_id:5},
+    {id:4,agency_id:432,identity_key:'support',from_email:'legacy@kimicain.test',kind:'shared',is_active:1}
   ];
   const db={async execute(sql,params=[]) {
     calls.push({sql,params});
@@ -46,6 +47,13 @@ test('platform responders receive only the owning support sender, excluding pers
   const options=await listSupportTicketSenderOptions({ticket,actorUserId:5},fixture().db);
   assert.deepEqual(options.map(o=>o.fromEmail),['support@kimicain.com']);
   assert.equal(options[0].senderKind,'group');
+});
+
+test('the shared support Group key never converts a personal inbox into department access',()=>{
+  const identity={identity_key:'support_group',kind:'shared',owner_user_id:null,from_email:'support@kimicain.com'};
+  assert.equal(groupKeyForIdentity(identity),'support');
+  assert.equal(groupKeyForIdentity({...identity,kind:'personal'}),null);
+  assert.equal(groupKeyForIdentity({...identity,owner_user_id:532}),null);
 });
 
 test('independent owner reply permission is local; an unrelated provider stays a provider',async()=>{

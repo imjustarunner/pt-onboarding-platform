@@ -36,7 +36,13 @@ test('Kimi support migration, isolation, grants, notifications and automation pr
     INSERT INTO users (id,role,has_platform_support) VALUES (532,'provider',0),(5,'support',1),(6,'admin',0),(7,'support',1);
     UPDATE users SET is_active=0 WHERE id=7;
     INSERT INTO user_agencies (agency_id,user_id,agency_role) VALUES (432,532,'provider'),(2,6,'admin');
-    INSERT INTO agency_email_settings (agency_id,notifications_enabled,template_sender_identity_json) VALUES(2,0,JSON_OBJECT('other',99));`);
+    INSERT INTO agency_email_settings (agency_id,notifications_enabled,template_sender_identity_json) VALUES(2,0,JSON_OBJECT('other',99));
+    INSERT INTO email_sender_identities(agency_id,identity_key,display_name,from_email,reply_to,is_active) VALUES(432,'support','Legacy support','legacy@kimicain.test','legacy@kimicain.test',1);
+    INSERT INTO communication_inboxes(agency_id,sender_identity_id,kind,identity_key,from_email,is_active,owner_user_id) VALUES(432,1,'personal','support','legacy@kimicain.test',1,532);
+    INSERT INTO agency_email_settings(agency_id,default_sender_identity_id,notifications_enabled,template_sender_identity_json) VALUES(432,1,0,JSON_OBJECT('prior',88));`);
+  const [legacySender]=await db.query('SELECT * FROM email_sender_identities WHERE id=1');
+  const [legacyInbox]=await db.query('SELECT * FROM communication_inboxes WHERE id=1');
+  let supportSenderId;
   const migration=await readFile(new URL('../../../../database/migrations/1896_kimi_support_group_routing.sql',import.meta.url),'utf8');
   await t.test('migration is repeatable and preserves unrelated settings',async()=>{
     await db.query(migration); await db.query(migration);
@@ -44,9 +50,13 @@ test('Kimi support migration, isolation, grants, notifications and automation pr
       (SELECT COUNT(*) FROM email_inbound_routes WHERE target_scope='platform') routes,
       (SELECT COUNT(*) FROM communication_inboxes WHERE agency_id=432 AND kind='shared' AND owner_user_id IS NULL) inboxes,
       (SELECT notifications_enabled FROM agency_email_settings WHERE agency_id=2) other_notifications`);
-    assert.deepEqual(state,{identities:1,routes:1,inboxes:1,other_notifications:0});
-    const [[settings]]=await db.query('SELECT default_sender_identity_id,updated_by_user_id FROM agency_email_settings WHERE agency_id=432');
-    assert.equal(settings.default_sender_identity_id,1); assert.equal(settings.updated_by_user_id,null);
+    assert.deepEqual(state,{identities:2,routes:1,inboxes:1,other_notifications:0});
+    [[{id:supportSenderId}]]=await db.query("SELECT id FROM email_sender_identities WHERE agency_id=432 AND identity_key='support_group'");
+    const [[settings]]=await db.query('SELECT default_sender_identity_id,updated_by_user_id,notifications_enabled,template_sender_identity_json FROM agency_email_settings WHERE agency_id=432');
+    assert.equal(settings.default_sender_identity_id,supportSenderId); assert.equal(settings.updated_by_user_id,null);
+    assert.equal(settings.notifications_enabled,0);assert.deepEqual(settings.template_sender_identity_json,{prior:88});
+    assert.deepEqual((await db.query('SELECT * FROM email_sender_identities WHERE id=1'))[0],legacySender);
+    assert.deepEqual((await db.query('SELECT * FROM communication_inboxes WHERE id=1'))[0],legacyInbox);
   });
   const recipient=JSON.stringify(['support@kimicain.com']);
   await db.query(`INSERT INTO support_tickets VALUES
@@ -71,6 +81,10 @@ test('Kimi support migration, isolation, grants, notifications and automation pr
     await db.query('UPDATE email_inbound_routes SET is_active=0');
     assert.equal(await canWorkSharedPlatformSupportTicket({ticket,userId:5,db}),false);
     await db.query('UPDATE email_inbound_routes SET is_active=1');
+    await db.query('UPDATE communication_inboxes SET owner_user_id=532 WHERE sender_identity_id=?',[supportSenderId]);
+    assert.equal(await canWorkSharedPlatformSupportTicket({ticket,userId:5,db}),false);
+    assert.deepEqual((await db.query(`SELECT t.id FROM support_tickets t WHERE ${sharedPlatformSupportVisibilitySql()}`))[0],[]);
+    await db.query('UPDATE communication_inboxes SET owner_user_id=NULL WHERE sender_identity_id=?',[supportSenderId]);
   });
   await t.test('owner can reply only in the owned practice without a global role change',async()=>{
     assert.equal(await supportTicketReplyRole({id:532,role:'provider'},ticket,db),'admin');
@@ -104,7 +118,8 @@ test('Kimi support migration, isolation, grants, notifications and automation pr
     const [[route]]=await db.query('SELECT sender_identity_id FROM email_inbound_routes');
     const [[foreign]]=await db.query('SELECT id FROM email_sender_identities WHERE agency_id=2');
     assert.equal(route.sender_identity_id,foreign.id);
-    await db.query('UPDATE email_inbound_routes SET sender_identity_id=1; UPDATE agencies SET account_owner_user_id=6 WHERE id=432');
+    await db.query('UPDATE email_inbound_routes SET sender_identity_id=?',[supportSenderId]);
+    await db.query('UPDATE agencies SET account_owner_user_id=6 WHERE id=432');
     await assert.rejects(db.query(migration),e=>e.code==='ER_CHECK_CONSTRAINT_VIOLATED');
   });
 });

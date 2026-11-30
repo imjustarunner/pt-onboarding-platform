@@ -144,7 +144,9 @@ export async function ingestSupportTicketEmail(input, dependencies = {}) {
             if (addresses.length) {
               const [routes]=await db.execute(`SELECT r.target_scope AS inbound_target_scope FROM email_inbound_routes r
                 JOIN email_sender_identities e ON e.id=r.sender_identity_id AND e.agency_id=?
-                WHERE r.is_active=1 AND e.is_active=1 AND e.identity_key='support'
+                JOIN communication_inboxes i ON i.sender_identity_id=e.id AND i.agency_id=e.agency_id
+                WHERE r.is_active=1 AND e.is_active=1 AND e.identity_key IN ('support','support_group')
+                  AND i.kind='shared' AND i.is_active=1 AND i.owner_user_id IS NULL AND LOWER(i.from_email)=LOWER(e.from_email)
                   AND LOWER(r.email_address) IN (${addresses.map(()=>'?').join(',')})`,[agencyId,...addresses]);
               if (routes.some(route=>inboundSupportTargetScope(route,input.targetScope)==='platform')) targetScope='platform';
             }

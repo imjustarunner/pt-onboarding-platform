@@ -29,7 +29,9 @@ async function fixture(kind){
  CREATE TABLE support_tickets(id INT PRIMARY KEY,agency_id INT,target_scope VARCHAR(20),history TEXT) ENGINE=InnoDB;
  INSERT INTO agencies VALUES(432,'kimi','life_coach',532,1,0,NULL),(6,'nlu','agency',1,1,0,'prior@nlu.test');
  INSERT INTO user_agencies VALUES(432,532,1);INSERT INTO migrations_log(migration_name,success) VALUES('1895_kimi_agency_client_categories',1);
- INSERT INTO agency_email_settings VALUES(6,NULL,NULL,0);INSERT INTO support_tickets VALUES(1,6,'tenant','Original audit history');`);
+ INSERT INTO email_sender_identities(agency_id,identity_key,from_email,reply_to,is_active) VALUES(432,'support','legacy@kimicain.test','legacy@kimicain.test',1);
+ INSERT INTO communication_inboxes(agency_id,sender_identity_id,kind,identity_key,from_email,is_active,owner_user_id) VALUES(432,1,'personal','support','legacy@kimicain.test',1,532);
+ INSERT INTO agency_email_settings VALUES(6,NULL,NULL,0),(432,1,NULL,0);INSERT INTO support_tickets VALUES(1,6,'tenant','Original audit history');`);
  return{db,database};
 }
 async function clean(db,database){await db.query(`DROP DATABASE ${database}`);await db.end();}
@@ -52,21 +54,27 @@ for(const[name,sql,error]of[
 });
 test('support wrapper records one canonical migration and preserves unrelated settings and original ticket history',{skip:!enabled},async()=>{
  const{db,database}=await fixture('main');try{
-  const [tickets]=await db.query('SELECT * FROM support_tickets');await apply(db,'1896_kimi_support_group_routing_guarded.sql');
+  const [tickets]=await db.query('SELECT * FROM support_tickets');
+  const [legacySender]=await db.query('SELECT * FROM email_sender_identities WHERE id=1');
+  const [legacyInbox]=await db.query('SELECT * FROM communication_inboxes WHERE id=1');
+  await apply(db,'1896_kimi_support_group_routing_guarded.sql');
   const [[route]]=await db.query('SELECT target_scope FROM email_inbound_routes');assert.equal(route.target_scope,'platform');
   const [logs]=await db.query('SELECT * FROM migrations_log ORDER BY id');assert.equal(logs.length,2);
   await apply(db,'1896_kimi_support_group_routing_guarded.sql');assert.deepEqual((await db.query('SELECT * FROM migrations_log ORDER BY id'))[0],logs);
   assert.deepEqual((await db.query('SELECT * FROM support_tickets'))[0],tickets);
+  assert.deepEqual((await db.query('SELECT * FROM email_sender_identities WHERE id=1'))[0],legacySender);
+  assert.deepEqual((await db.query('SELECT * FROM communication_inboxes WHERE id=1'))[0],legacyInbox);
+  assert.equal((await db.query('SELECT notifications_enabled FROM agency_email_settings WHERE agency_id=432'))[0][0].notifications_enabled,0);
   assert.equal((await db.query('SELECT notifications_enabled FROM agency_email_settings WHERE agency_id=6'))[0][0].notifications_enabled,0);
   assert.equal((await db.query("SELECT COUNT(*) count FROM information_schema.routines WHERE routine_schema=DATABASE()"))[0][0].count,0);
  }finally{await clean(db,database);}
 });
 for(const[name,sql,error]of[
  ['missing dependency receipt',"DELETE FROM migrations_log WHERE migration_name='1895_kimi_agency_client_categories'",/1895_RECEIPT_REQUIRED/],
- ['disabled sender',"INSERT INTO email_sender_identities(agency_id,identity_key,from_email,is_active) VALUES(432,'support','support@kimicain.com',0)",/DISABLED_SENDER_OR_ROUTE/],
+ ['disabled sender',"INSERT INTO email_sender_identities(agency_id,identity_key,from_email,is_active) VALUES(432,'support_group','support@kimicain.com',0)",/DISABLED_SENDER_OR_ROUTE/],
  ['changed owner','UPDATE agencies SET account_owner_user_id=999 WHERE id=432',/check constraint|violated/i],
  ['foreign inbound route',"INSERT INTO email_sender_identities(agency_id,identity_key,from_email,is_active) VALUES(6,'support','foreign@nlu.test',1);INSERT INTO email_inbound_routes(sender_identity_id,email_address,is_active) VALUES(LAST_INSERT_ID(),'support@kimicain.com',1)",/check constraint|violated/i],
- ['late configuration failure','ALTER TABLE agency_email_settings ADD CONSTRAINT reject_sender CHECK(default_sender_identity_id IS NULL)',/check constraint|violated/i]
+ ['late configuration failure','ALTER TABLE agency_email_settings ADD CONSTRAINT reject_sender CHECK(default_sender_identity_id IS NULL OR default_sender_identity_id=1)',/check constraint|violated/i]
 ])test('support guard rejects '+name+' without rewriting tenant configuration or audit history',{skip:!enabled},async()=>{
  const{db,database}=await fixture('main');try{
   await db.query(sql);const tables=['agencies','user_agencies','email_sender_identities','communication_inboxes','agency_email_settings','migrations_log','support_tickets'];const before={};for(const table of tables)before[table]=(await db.query(`SELECT * FROM ${table}`))[0];

@@ -4,7 +4,7 @@ import {plotlineSupportEmail} from './plotlineSupportEmail.service.js';
 import { recordTicketAssignment } from './ticketAssignment.service.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
-import { canWorkSharedPlatformSupportTicket } from './sharedSupportEmailAccess.service.js';
+import { canWorkSharedPlatformSupportTicket, sharedPlatformSupportSenderIds } from './sharedSupportEmailAccess.service.js';
 import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js';
 import { groupKeyForIdentity, canAccessDepartmentalGroup } from './departmentalGroupAccess.service.js';
 import { RACHEL_SCHOOL_EMAIL } from './messageInboxPolicy.js';
@@ -15,6 +15,7 @@ import { chooseCanonicalSupportTicket, classifySupportEmailResult, emailHash, em
 
 async function senderOptions({ ticket, actorUserId }, db) {
   const sharedSupport=await canWorkSharedPlatformSupportTicket({ticket,userId:actorUserId,db});
+  const sharedSenderIds=sharedSupport?new Set(await sharedPlatformSupportSenderIds(ticket,db)):new Set();
   const platform=ticket.created_by_source_key===PLOTLINE_SUPPORT_SOURCE;
   if(platform&&!await canWorkPlotlineSupport(actorUserId,db))throw supportEmailError('Platform support access is required.',403);
   let [identities] = await db.execute(`SELECT e.*, i.owner_user_id
@@ -47,7 +48,7 @@ async function senderOptions({ ticket, actorUserId }, db) {
     || Number(identity.owner_user_id)===Number(actorUserId) && emailKey(identity.from_email)===emailKey(actor.work_email);
   for (const identity of identities) {
     if (sharedSupport) {
-      if (Number(identity.agency_id)===Number(ticket.agency_id) && identity.identity_key==='support' && identity.owner_user_id==null) permitted.push(identity);
+      if (Number(identity.agency_id)===Number(ticket.agency_id) && sharedSenderIds.has(Number(identity.id)) && identity.owner_user_id==null) permitted.push(identity);
       continue;
     }
     if(ownWork(identity)||identity.sender_agency_name){permitted.push(identity);continue;}

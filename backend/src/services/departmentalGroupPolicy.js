@@ -27,6 +27,7 @@ export function groupKeyForIdentity(identity) {
   if (!identity || norm(identity.kind) === 'personal' || identity.owner_user_id != null) return null;
   const identityKey = norm(identity.identity_key);
   if (/^(personal_|login_|hire_)/.test(identityKey)) return null;
+  if (identityKey === 'support_group') return 'support';
   if (['schoolreply', 'school_reply', 'schools', 'school_support', 'school_groups'].includes(identityKey)) return 'schools';
   const explicit = normalizeDepartmentalGroupKey(identity.group_key || identityKey);
   if (explicit) return explicit;
