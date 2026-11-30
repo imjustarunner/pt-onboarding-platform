@@ -2,6 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({ execute: vi.fn(async () => [[]]), query: vi.fn(async () => [[]]) }));
 vi.mock('../../config/database.js', () => ({ default: db, onTableWrite: () => {} }));
+// Calendar privacy fixture has no signed clinical notes; keep the new signature
+// lookup isolated just like the existing main-database reads.
+vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: vi.fn(async () => [[]]) } }));
 vi.mock('../../services/companyEventPersonalAgenda.service.js', () => ({
   acceptedCompanyEventCalendar: vi.fn(async () => []), companyEventScheduleVisibility: vi.fn()
 }));
