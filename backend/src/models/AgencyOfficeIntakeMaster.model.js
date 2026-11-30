@@ -4,6 +4,7 @@ import IntakeLink from './IntakeLink.model.js';
 import { flattenIntakeFields } from '../data/counselingIntakeSelfEn.js';
 import { mergeCounselingOfficeEnIntoSteps } from '../data/counselingIntakeDependentEn.js';
 import { ensureOfficeProviderStep } from '../utils/intakeProviderPreference.js';
+import { isCoachingIntakeLink } from '../utils/officeIntakeLink.js';
 
 function normalizeLang(languageCode) {
   const raw = String(languageCode || 'en').trim().toLowerCase();
@@ -516,6 +517,7 @@ class AgencyOfficeIntakeMaster {
 
   static async applyMasterToLink(link, { agencyId = null } = {}) {
     if (!link) return link;
+    if (isCoachingIntakeLink(link)) return link;
     const inherits = Number(link.inherits_office_master || 0) === 1;
     if (!inherits) return link;
     const aid = Number(agencyId || link.organization_id || 0);

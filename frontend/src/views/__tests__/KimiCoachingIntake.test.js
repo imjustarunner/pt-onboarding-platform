@@ -10,7 +10,7 @@ vi.mock('../../components/documents/PDFPreview.vue',()=>({default:{template:'<di
 let wrapper;
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();setPublicLocale('en');window.scrollTo=vi.fn();Element.prototype.scrollIntoView=vi.fn();post.mockReset().mockResolvedValue({data:{submission:{id:100},downloadUrl:'/synthetic-receipt.pdf'}});});
 afterEach(()=>{wrapper?.unmount();setPublicLocale('en');});
-async function render(enrollment=false,fields=true){
+async function render(enrollment=false,fields=true,mutate=()=>{}){
   route.params.publicKey=enrollment?'kimi-coaching-enrollment':'kimi-coaching-inquiry';
   const templates=enrollment?[1,2,3].map(id=>({id,name:`Coaching agreement ${id}`,template_type:'html',document_action_type:'signature',html_content:'<p>Coaching agreement for test</p>'})):[];
   const data={link:{id:9,form_type:enrollment?'intake':'public_form',scope_type:'agency',organization_id:432,create_client:enrollment?1:0,create_guardian:0,custom_messages:{serviceScope:'coaching'},
@@ -19,6 +19,7 @@ async function render(enrollment=false,fields=true){
       {key:'coaching_scope',label:'Life coaching scope',type:'checkbox',scope:'submission',required:true}]:[],
     intake_steps:templates.map(t=>({id:`doc-${t.id}`,type:'document',templateId:t.id}))},templates,
     organization:{id:432,name:'Kimi Cain Life Coaching',organization_type:'life_coach'},agency:{id:432,name:'Kimi Cain Life Coaching'}};
+  mutate(data);
   get.mockReset().mockImplementation(async url=>({data:url===`/public-intake/${route.params.publicKey}`?data:{}}));
   wrapper=mount(Intake,{global:{plugins:[createPinia()],stubs:{DigitalFormShell:{template:'<main><slot /></main>'},SignaturePad:true,SecureCardSetup:true}}});
   await flushPromises();
@@ -52,4 +53,53 @@ it('keeps coaching enrollment separate from clinical questions and requires all 
   wrapper.vm.sessionToken='synthetic-session';wrapper.vm.submissionId=100;wrapper.vm.step=2;
   await wrapper.vm.finalizePacket();await flushPromises();
   expect(wrapper.vm.stepError).toContain('review and sign');expect(post.mock.calls.some(([url])=>url.endsWith('/finalize'))).toBe(false);
+});
+it('resolves legacy document references and walks each required agreement without an empty document page',async()=>{
+  await render(true,true,data=>{data.link.intake_steps=data.templates.map(t=>({id:`doc-${t.id}`,type:'document',template_id:String(t.id)}));});
+  wrapper.vm.sessionToken='synthetic-session';wrapper.vm.submissionId=100;wrapper.vm.step=2;
+  await flushPromises();
+  for(const id of [1,2,3]) {
+    expect(wrapper.vm.currentDoc.id).toBe(id);
+    expect(wrapper.vm.currentDocumentUnavailable).toBe(false);
+    expect(wrapper.find('.html-preview').text()).toContain('Coaching agreement for test');
+    wrapper.vm.signatureData='data:image/png;base64,c3ludGhldGlj';
+    await wrapper.vm.completeCurrentDocument();await flushPromises();
+    expect(post).toHaveBeenCalledWith(`/public-intake/kimi-coaching-enrollment/100/document/${id}/sign`,expect.objectContaining({signatureData:expect.stringContaining('data:image/png')}));
+    expect(wrapper.vm.stepError).toBe('');
+  }
+  expect([1,2,3].every(id=>wrapper.vm.docStatus[id])).toBe(true);
+  expect(wrapper.text()).not.toContain('No document selected');
+});
+it('offers document recovery without losing answers or bypassing a required signature',async()=>{
+  await render(true,true,data=>{data.templates.splice(1,1);});
+  wrapper.vm.step=2;wrapper.vm.currentFlowIndex=1;
+  wrapper.vm.intakeResponses.submission.goals='My saved coaching goal';
+  await flushPromises();
+  expect(wrapper.text()).toContain('Document unavailable');
+  expect(wrapper.text()).not.toContain('Untitled');
+  expect(wrapper.find('.doc-nav button').element.disabled).toBe(false);
+  await wrapper.vm.completeCurrentDocument();expect(post).not.toHaveBeenCalled();
+  get.mockImplementation(async url=>({data:url.endsWith('/kimi-coaching-enrollment')?{link:{id:9},templates:[1,2,3].map(id=>({id,name:`Coaching agreement ${id}`,template_type:'html',document_action_type:'signature',html_content:'<p>Recovered agreement</p>'}))}:{}}));
+  await wrapper.findAll('button').find(b=>b.text()==='Try loading the agreement again').trigger('click');await flushPromises();
+  expect(wrapper.vm.currentDoc.id).toBe(2);expect(wrapper.vm.currentFlowIndex).toBe(1);
+  expect(wrapper.vm.intakeResponses.submission.goals).toBe('My saved coaching goal');
+  expect(wrapper.vm.currentDocumentUnavailable).toBe(false);
+  await wrapper.vm.completeCurrentDocument();expect(wrapper.vm.stepError).toMatch(/signature/i);
+  expect(post).not.toHaveBeenCalled();
+});
+it('refuses to sign an HTML agreement whose text failed to load',async()=>{
+  await render(true,true,data=>{data.templates[0].html_content='';});
+  wrapper.vm.step=2;await flushPromises();wrapper.vm.signatureData='data:image/png;base64,c3ludGhldGlj';
+  await wrapper.vm.completeCurrentDocument();
+  expect(wrapper.vm.stepError).toContain('could not be loaded');
+  expect(post).not.toHaveBeenCalled();expect(wrapper.vm.currentFlowIndex).toBe(0);
+});
+it('a coaching channel without custom messages still has no clinical provider, insurance or gender flow',async()=>{
+ await render(true,true,data=>{data.link.master_channel='coaching';data.link.custom_messages=null;data.link.inherits_office_master=1;});
+ expect(wrapper.vm.looksLikeOfficeIntake).toBe(false);
+ expect(wrapper.vm.flowSteps.map(s=>s.type)).toEqual(['document','document','document']);
+ wrapper.vm.step=2;await flushPromises();
+ expect(wrapper.find('#enrollment-therapist-gender').exists()).toBe(false);
+ expect(wrapper.find('#enrollment-service-location').exists()).toBe(false);
+ expect(wrapper.text()).not.toContain('Use Insurance');
 });

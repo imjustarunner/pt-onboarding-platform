@@ -2492,12 +2492,19 @@
           </div>
         </div>
 
+        <div v-if="currentDocumentUnavailable" class="df-notice df-notice--error" role="alert">
+          <h3>{{ t('documentUnavailableTitle') }}</h3>
+          <p>{{ t('documentUnavailableBody') }}</p>
+          <button type="button" class="btn btn-outline" :disabled="documentReloading" @click="retryCurrentDocument">
+            {{ documentReloading ? t('loadingDocument') : t('retryDocument') }}
+          </button>
+        </div>
         <div class="doc-nav" v-if="currentFlowStep?.type === 'document'">
-          <button class="btn btn-secondary btn-sm" type="button" :disabled="currentDocIndex === 0" @click="goToPrevious">
+          <button class="btn btn-secondary btn-sm" type="button" :disabled="currentFlowIndex === 0" @click="goToPrevious">
             {{ t('previous') }}
           </button>
           <div class="doc-meta">
-            {{ tx(currentDoc?.name) || t('untitled') }}
+            {{ tx(currentDoc?.name || currentFlowStep?.label) || t('documentUnavailableTitle') }}
             <span v-if="docStatus[currentDoc?.id]" class="badge badge-success" style="margin-left: 8px;">{{ t('completed') }}</span>
           </div>
           <button
@@ -2528,7 +2535,7 @@
           <span v-if="clientDisplayNames.length && !isJobApplication"> · Client{{ clientDisplayNames.length > 1 ? 's' : '' }}: {{ clientDisplayNames.join(', ') }}</span>
         </div>
 
-        <div class="doc-preview" v-if="currentFlowStep?.type === 'document'">
+        <div class="doc-preview" v-if="currentFlowStep?.type === 'document' && !currentDocumentUnavailable">
           <div v-if="currentDoc?.template_type === 'html'" v-html="currentDoc.html_content" class="html-preview"></div>
           <div v-else-if="pdfUrl" class="pdf-preview-container">
             <PDFPreview
@@ -2664,7 +2671,7 @@
           <button
             class="btn btn-primary"
             type="button"
-            :disabled="submitLoading || isUploadStepBlockingContinue"
+            :disabled="submitLoading || isUploadStepBlockingContinue || currentDocumentUnavailable"
             @click="handleCurrentFlowContinue"
           >
             {{ submitLoading ? t('submitting') : currentFlowContinueLabel }}
@@ -3265,6 +3272,7 @@ import {
   IntakeQuestionField
 } from '../components/digital-form';
 import { toUploadsUrl } from '../utils/uploadsUrl';
+import { resolveIntakeDocumentStep } from '../utils/intakeDocumentStep.js';
 import {
   copyAddressInto,
   copyShareableFields,
@@ -3791,6 +3799,10 @@ const INTAKE_TRANSLATIONS = {
     completeCaptcha: 'Please complete the captcha verification.',
     captchaFailed: 'Captcha verification failed. Please complete the captcha again and try again.',
     noDocumentSelected: 'No document selected.',
+    documentUnavailableTitle: 'Document unavailable',
+    documentUnavailableBody: 'This agreement could not be loaded. Try again or contact the practice for help. You must review and sign the agreement before continuing.',
+    retryDocument: 'Try loading the agreement again',
+    loadingDocument: 'Loading agreement…',
     reviewAllPages: 'Please review all pages before continuing.',
     reviewAllPagesSkip: 'Please review all pages before continuing. You can skip to the signature page if needed.',
     skipToSignaturePage: 'Go to last page',
@@ -4205,6 +4217,10 @@ const INTAKE_TRANSLATIONS = {
     completeCaptcha: 'Por favor complete la verificación de captcha.',
     captchaFailed: 'La verificación de captcha falló. Por favor complete el captcha nuevamente e intente de nuevo.',
     noDocumentSelected: 'No se seleccionó ningún documento.',
+    documentUnavailableTitle: 'Documento no disponible',
+    documentUnavailableBody: 'No se pudo cargar este acuerdo. Intente de nuevo o contacte a la práctica para obtener ayuda. Debe revisar y firmar el acuerdo antes de continuar.',
+    retryDocument: 'Intentar cargar el acuerdo de nuevo',
+    loadingDocument: 'Cargando el acuerdo…',
     reviewAllPages: 'Por favor revise todas las páginas antes de continuar.',
     reviewAllPagesSkip: 'Por favor revise todas las páginas antes de continuar. Puede saltar a la página de firma si es necesario.',
     skipToSignaturePage: 'Ir a la última página',
@@ -5154,7 +5170,9 @@ const enrollmentTherapistGender = computed({
   get: () => intakeResponses.submission.preferred_provider_gender || '',
   set: value => { intakeResponses.submission.preferred_provider_gender = value; }
 });
-const enrollmentModalityOptions=computed(()=>['VIRTUAL','IN_PERSON'].filter(f=>officeProviders.value.some(p=>enrollmentProviderStatus(p,f)!=='unavailable')));
+// These are optional meeting preferences, including when no provider is open.
+// A matching profile or appointment is confirmed separately.
+const enrollmentModalityOptions=['VIRTUAL','IN_PERSON'];
 const matchingPreferenceOptions=computed(()=>enrollmentMatchingOptions(officeProviders.value,enrollmentModality.value));
 const presentingProblemsForMatching=computed(()=>[intakeResponses.submission,...intakeResponses.clients].flatMap(b=>
  ['presenting_concerns','main_reason_and_concerns','main_reason_seeking','biggest_concern_now','three_important_help'].flatMap(key=>Array.isArray(b?.[key])?b[key]:b?.[key]?[b[key]]:[])));
@@ -6594,16 +6612,10 @@ const flowSteps = computed(() => {
           return { ...s, fields };
         }
         if (s.type === 'child_review') return { ...s };
-        // Swap to the Spanish document template when the user has toggled Spanish
-        // and an en→es mapping exists for this step's document.
-        let resolvedTemplateId = s.templateId;
-        if (intakeLocale.value === 'es' && hasDocumentTranslationMap.value) {
-          const map = link.value?.document_translation_map || {};
-          const esId = map[String(Number(s.templateId))];
-          if (esId) resolvedTemplateId = Number(esId);
-        }
-        const template = templates.value.find((t) => Number(t.id) === Number(resolvedTemplateId));
-        return { ...s, template, resolvedTemplateId };
+        return resolveIntakeDocumentStep(s, templates.value, {
+          locale: intakeLocale.value,
+          translations: hasDocumentTranslationMap.value ? link.value?.document_translation_map : {}
+        });
       }).filter(Boolean), { school: isSchoolScopedIntake.value, standalone: isSmartSchoolRoi.value || isSmartDisclosure.value, locale: intakeLocale.value });
   }
   return templates.value.map((t) => ({ id: `doc_${t.id}`, type: 'document', template: t }));
@@ -9127,6 +9139,28 @@ const currentDoc = computed(() => {
   }
   return templates.value[currentDocIndex.value] || null;
 });
+const documentReloading = ref(false);
+const currentDocumentUnavailable = computed(() => currentFlowStep.value?.type === 'document'
+  && (!currentDoc.value || (currentDoc.value.template_type === 'html' && !String(currentDoc.value.html_content || '').trim())));
+
+async function retryCurrentDocument() {
+  documentReloading.value = true;
+  stepError.value = '';
+  try {
+    const { data } = await api.get(`/public-intake/${publicKey}`, { skipGlobalLoading: true });
+    // Refresh only the same public packet's document inventory, preserving answers,
+    // signatures, session, and position. No submission or signature is sent here.
+    if (Number(data?.link?.id) !== Number(link.value?.id)) throw new Error('Packet changed');
+    templates.value = data.templates || [];
+    await ensureTemplateHtml(currentDoc.value);
+    await loadPdfPreview();
+    if (currentDocumentUnavailable.value) stepError.value = t('documentUnavailableBody');
+  } catch {
+    stepError.value = t('documentUnavailableBody');
+  } finally {
+    documentReloading.value = false;
+  }
+}
 const currentFieldDefinitions = computed(() => {
   const raw = currentDoc.value?.field_definitions || [];
   try {
@@ -11237,8 +11271,8 @@ const completeCurrentDocument = async () => {
     submitLoading.value = true;
     error.value = '';
     stepError.value = '';
-    if (!currentDoc.value) {
-      stepError.value = t('noDocumentSelected');
+    if (currentDocumentUnavailable.value) {
+      stepError.value = t('documentUnavailableBody');
       return;
     }
     if (currentDoc.value.template_type === 'pdf' && !canProceed.value) {

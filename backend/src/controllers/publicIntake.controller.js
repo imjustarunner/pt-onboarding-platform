@@ -123,7 +123,7 @@ import {
   requestBaseUrl
 } from '../services/publicFormBranding.service.js';
 import { hydrateOfficeQuestionnaireSteps } from '../utils/officeQuestionnaireSteps.js';
-import { linkLooksLikeOfficeIntake, isNonClientIntakeFormType } from '../utils/officeIntakeLink.js';
+import { linkLooksLikeOfficeIntake, isNonClientIntakeFormType, isCoachingIntakeLink } from '../utils/officeIntakeLink.js';
 import {
   applyReminderConsent,
   purgeByDeletionToken,
@@ -5772,7 +5772,7 @@ const hydrateEmptyOfficeQuestionnaireSteps = (steps, link = null) => (
 );
 
 const applyOfficeMasterReadOnly = async (link, agency) => {
-  if(isClientUpdatePacket(link))return link;
+  if(isClientUpdatePacket(link) || isCoachingIntakeLink(link))return link;
   if (
     String(link?.scope_type || '').toLowerCase() !== 'agency'
     || String(link?.form_type || 'intake').toLowerCase() !== 'intake'
@@ -5880,7 +5880,7 @@ const isIntakeStepVisibleForClientMatch = (step, registrationClientMatch, link) 
 };
 
 /** Document templates the signer must have completed for this submission (matches public flowSteps documents). */
-const filterPacketDocumentTemplates = (link, allAllowedTemplates, intakeData) => {
+export const filterPacketDocumentTemplates = (link, allAllowedTemplates, intakeData) => {
   const steps = Array.isArray(link?.intake_steps) ? link.intake_steps : [];
   const byId = new Map((allAllowedTemplates || []).filter(Boolean).map((t) => [Number(t.id), t]));
   if (!steps.length) {
@@ -5892,7 +5892,7 @@ const filterPacketDocumentTemplates = (link, allAllowedTemplates, intakeData) =>
   for (const step of steps) {
     if (String(step?.type || '').trim().toLowerCase() !== 'document') continue;
     if (!isIntakeStepVisibleForClientMatch(step, match, link)) continue;
-    const tid = Number(step.templateId);
+    const tid = Number(step.templateId ?? step.template_id ?? step.template?.id);
     if (!Number.isFinite(tid) || tid <= 0 || !byId.has(tid)) continue;
     if (seen.has(tid)) continue;
     const template = byId.get(tid);
@@ -7938,6 +7938,7 @@ export const finalizePublicIntake = async (req, res, next) => {
         String(link.scope_type || '').toLowerCase() === 'agency'
         && String(link.form_type || 'intake').toLowerCase() === 'intake'
         && Number(link.inherits_office_master || 0) === 1
+        && !isCoachingIntakeLink(link)
       ) {
         const agencyIdForOffice = Number(link.organization_id || 0);
         if (agencyIdForOffice) {
