@@ -15,3 +15,11 @@ it('permits only the exact reviewed client-school placement inside a staff impor
  for(const patch of [{clientId:42},{schoolId:71},{serviceLocationId:9},{agencyId:6},{providerId:20}])
   await expect(withTransitionSchedulingContext({actor,row:{...row,...patch},transitionImport:true},request)).rejects.toThrow('not assigned to this school');
 });
+it('accepts the existing primary-school affiliation through canonical booking without an import exception',async()=>{
+ m.client.mockResolvedValue({id:41,agency_id:2,provider_id:19,status:'ACTIVE',organization_id:70});
+ await expect(request()).resolves.toHaveLength(1);
+});
+it('does not treat a different primary school as the requested school affiliation',async()=>{
+ m.client.mockResolvedValue({id:41,agency_id:2,provider_id:19,status:'ACTIVE',organization_id:71});
+ await expect(request()).rejects.toThrow('not assigned to this school');
+});

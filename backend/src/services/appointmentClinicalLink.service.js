@@ -52,7 +52,9 @@ export async function assertAppointmentClients(agencyId, participants, { allowTe
         if (!services.length) throw Object.assign(new Error('Client is not assigned to this provider'), { status: 403 });
       }
     }
-    if (schoolId) {
+    // Legacy primary-school affiliation is the same verified relationship used
+    // by agenda preview; it does not grant access to a different school.
+    if (schoolId && Number(client.organization_id) !== schoolId) {
       const [assignments] = await pool.execute(
         `SELECT 1 FROM client_organization_assignments WHERE client_id = ? AND organization_id = ? AND is_active = TRUE LIMIT 1`,
         [clientId, schoolId]

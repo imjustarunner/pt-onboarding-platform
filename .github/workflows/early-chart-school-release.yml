@@ -63,6 +63,12 @@ jobs:
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
       - name: Exact guarded clinical042 on actual MySQL8
         run: node --test backend/src/services/__tests__/clinical042ReleaseGuards.mysql.test.js
+      - name: Backend first, migration1901, then frontend promotion barrier
+        run: node --test scripts/check-bulk-scheduler-migration.test.mjs
+      - name: Exact guarded1901 on actual MySQL8
+        env:
+          BULK_GUARD_TEST_MYSQL_PORT: '33326'
+        run: node --test backend/src/services/__tests__/bulkScheduler1901ReleaseGuards.mysql.test.js
       - name: EARLY revision, objective and migrated claim backend on actual MySQL8
         working-directory: backend
         env:
@@ -78,20 +84,34 @@ jobs:
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.transition-scheduling-access.config.js --reporter=default --reporter=json --outputFile=/tmp/transition-access.json
       - name: Standing weekday places, minimal school data and reviewed batch scope on MySQL8
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --reporter=default --reporter=json --outputFile=/tmp/school-backend.json
+      - name: Bulk scheduler rollout, access, school setup and retries on actual MySQL8
+        working-directory: backend
+        env:
+          BULK_SCHEDULER_TEST_MYSQL_PORT: '33326'
+          AURICWELL_AGENDA_MYSQL_TEST: '1'
+          AURICWELL_AGENDA_TEST_MYSQL_PORT: '33326'
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.bulk-scheduler.config.js --reporter=default --reporter=json --outputFile=/tmp/bulk-backend.json
       - name: EARLY plans, chart affiliations and school place interfaces
         working-directory: frontend
         run: |
           node node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/early-ui.json
           node node_modules/vitest/vitest.mjs run --config vitest.chart-school-cutover.config.js --reporter=default --reporter=json --outputFile=/tmp/chart-school-ui.json
           node node_modules/vitest/vitest.mjs run --config vitest.auricwell-transition.config.js --reporter=default --reporter=json --outputFile=/tmp/transition-ui.json
+          node node_modules/vitest/vitest.mjs run --config vitest.bulk-scheduler.config.js --reporter=default --reporter=json --outputFile=/tmp/bulk-ui.json
       - name: Require complete EARLY and school release coverage without skips
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';import assert from 'node:assert/strict';
-          for(const [name,minimum] of [['early-backend',194],['early-observation-mysql',2],['transition-access',93],['school-backend',92],['early-ui',374],['chart-school-ui',239],['transition-ui',119]]){
+          for(const [name,minimum] of [['early-backend',194],['early-observation-mysql',2],['transition-access',95],['school-backend',94],['early-ui',374],['chart-school-ui',239],['transition-ui',119],['bulk-backend',224],['bulk-ui',86]]){
             const r=JSON.parse(fs.readFileSync(`/tmp/${name}.json`));assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:0}));
           }
-          const school=JSON.parse(fs.readFileSync('/tmp/school-backend.json'));const sql=school.testResults.find(s=>s.name.endsWith('/schoolAppointmentTransition.mysql.test.js'));assert.ok(sql.assertionResults.length>=20);assert.ok(sql.assertionResults.every(t=>t.status==='passed'));
+          const school=JSON.parse(fs.readFileSync('/tmp/school-backend.json'));const sql=school.testResults.find(s=>s.name.endsWith('/schoolAppointmentTransition.mysql.test.js'));assert.ok(sql.assertionResults.length>=22);assert.ok(sql.assertionResults.every(t=>t.status==='passed'));
+          const bulk=JSON.parse(fs.readFileSync('/tmp/bulk-backend.json'));
+          for(const [suffix,minimum]of [['bulkSchedulerRollout.mysql.test.js',5],['schoolAppointmentTransition.mysql.test.js',22],['auricwellAgendaImport.mysql.test.js',4]]){
+            const result=bulk.testResults.find(s=>s.name.endsWith('/'+suffix));assert.ok(result.assertionResults.length>=minimum);assert.ok(result.assertionResults.every(t=>t.status==='passed'));
+          }
+          const bulkUI=JSON.parse(fs.readFileSync('/tmp/bulk-ui.json'));
+          console.log(JSON.stringify({bulkMigrationMysql8Cases:5,bulkSchoolMysql8Cases:22,bulkAgendaMysql8Cases:4,bulkUiCases:bulkUI.numPassedTests}));
           const early=JSON.parse(fs.readFileSync('/tmp/early-backend.json'));const claim=early.testResults.find(s=>s.name.endsWith('/claimMdReviewSnapshot.test.js'));assert.ok(claim.assertionResults.some(t=>t.title.includes('migrated MySQL encounter schema')&&t.status==='passed'));
           console.log(JSON.stringify({standingSchoolMysql8Cases:sql.assertionResults.length,clinicalObservationMysql8Cases:2,liveDateWrites:0,realSignaturesMessagesOrPayments:0}));
           NODE

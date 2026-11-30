@@ -15,6 +15,7 @@ on:
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'
+      - 'scripts/check-bulk-scheduler-migration*.mjs'
       - 'scripts/check-plotline-support-release*.mjs'
       - '.github/workflows/deploy-frontend.yml'
       - '.github/workflows/deploy-backend.yml'
@@ -39,6 +40,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
       id-token: write
 
     steps:
@@ -158,6 +160,9 @@ jobs:
             --min-instances=0
 
           node scripts/check-scoped-termination-release.mjs frontend "$GITHUB_SHA"
+          # The new backend must be live before1901. Keep the staged frontend
+          # unpromoted until the coordinator verifies the guarded SQL operation.
+          node scripts/check-bulk-scheduler-migration.mjs
           # Verify again after the build; a concurrent release must never be overwritten.
           node scripts/check-production-release.mjs "$GITHUB_SHA"
           gcloud run services update-traffic $SERVICE_NAME \

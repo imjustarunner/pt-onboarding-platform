@@ -17,6 +17,7 @@ on:
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'
+      - 'scripts/check-bulk-scheduler-migration*.mjs'
       - 'scripts/check-plotline-support-release*.mjs'
       - '.github/workflows/deploy-backend.yml'
       - '.github/workflows/deploy-frontend.yml'
