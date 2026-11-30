@@ -291,3 +291,12 @@ it('inserts school details without typing syntax and keeps the chosen example sc
   await click('Send me an example');
   expect(api.post).toHaveBeenCalledWith('/school-contact-plan/example',expect.objectContaining({schoolId:452,includePdf:false,template:expect.stringContaining('{{school_name}}')}),expect.anything());
 });
+
+it('offers keyboard reachable sign out inside the welcome dialog without saving or enabling outreach', async () => {
+ await open();
+ const signout = [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Sign out');
+ expect(signout).toBeTruthy(); signout.focus(); expect(document.activeElement).toBe(signout);
+ signout.click(); await flushPromises();
+ expect(wrapper.emitted('logout')).toHaveLength(1);
+ expect(api.put).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
+});

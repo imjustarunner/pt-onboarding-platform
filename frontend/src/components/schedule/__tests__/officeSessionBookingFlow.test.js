@@ -109,7 +109,8 @@ it('keeps appointment cadence separate and detects dates outside a biweekly rese
   s.modalContext = { agencyId: 2, dateYmd: '2026-11-26', hour: 15, officeLocationId: 8, roomId: 10, assignedProviderId: 7, slotState: 'ASSIGNED_BOOKED', bookedFrequency: 'BIWEEKLY', frequencyLabel: 'Every 2 weeks', bookingActiveUntilDate: '2027-02-18', standingAssignmentId: 19 };
   s.showRequestModal = true;
   await flushPromises();
-  s.bookingStripFrequency = 'BIWEEKLY'; s.bookingStripUntil = '2027-02-18'; s.clientSessionBookingEnabled = true;
+  s.bookingStripFrequency = 'BIWEEKLY'; s.bookingStripUntil = '2027-02-18'; s.bookingAccess = { enabled: true };
+ expect(s.canBookFromGrid).toBe(true);
   s.scheduleEventOccurrenceCount = 2;
   s.onQuickActionSelect({ id: 'individual_session' });
   await flushPromises();
@@ -646,4 +647,23 @@ it('recovers the existing Google copy from Info and opens the scoped guardian ac
     path: '/innerstrength/admin/users/52',
     query: { agencyId: '2', tab: 'account', section: 'workspace-security' }
   });
+});
+
+it('shows an assigned-client selector when Book session opens directly from the schedule', async () => {
+ mocks.user = { id: 7, role: 'provider' };
+ const base = mocks.get.getMockImplementation();
+ mocks.get.mockImplementation((url, ...args) => url.includes('/virtual-session-clients')
+  ? Promise.resolve({ data: { clients: [{ id: 81, displayName: 'Synthetic assigned client' }] } }) : base(url, ...args));
+ wrapper = shallowMount(Grid, { props: { userId: 7, agencyId: 2 }, global: { stubs: { Teleport: false, RouterLink: true, ClinicalWorkspaceFrame: { template: '<div><slot /></div>' }, AppointmentEditorShell: false, AppointmentHeaderFields: false } } });
+ await flushPromises();
+ const s = wrapper.vm.$.setupState;
+ s.bookingAccess = { enabled: true };
+ expect(s.canBookFromGrid).toBe(true);
+ s.openUnifiedBookingPanel(); await flushPromises();
+ expect(s.showRequestModal).toBe(true); expect(s.requestType).toBe('individual_session'); expect(s.editorShowParticipant).toBe(true);
+ const selector = document.querySelector('#appointment-primary-client') || wrapper.find('#appointment-primary-client').element;
+ expect(selector).toBeTruthy(); expect(selector.textContent).toContain('Synthetic assigned client');
+ selector.value = '81'; selector.dispatchEvent(new Event('change', { bubbles: true })); await flushPromises();
+ expect(s.primarySessionClientId).toBe(81);
+ expect(mocks.post).not.toHaveBeenCalled();
 });

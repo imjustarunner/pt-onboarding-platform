@@ -1252,11 +1252,17 @@ export const createObjectiveRating = async (req, res, next) => {
     }
 
     const disposition = String(req.body.disposition || 'rated').trim().toLowerCase();
-    const allowed = new Set(['rated', 'deferred', 'on_hold', 'not_addressed']);
+    const allowed = new Set(['rated', 'measured', 'deferred', 'on_hold', 'not_addressed']);
     if (!allowed.has(disposition)) {
       return res.status(400).json({ error: { message: 'Invalid disposition' } });
     }
 
+    const observation = String(req.body.notes || '').trim();
+    if (observation.length > 1000) return res.status(400).json({ error: { message: 'Observation must be no longer than 1000 characters.' } });
+    if (disposition === 'measured') {
+      if (!/^alternate measure:/i.test(objective.measurement_method || '')) return res.status(400).json({ error: { message: 'Use the defined 1–10 scale for this objective.' } });
+      if (!observation || observation.length > 1000) return res.status(400).json({ error: { message: 'Enter an observation of 1–1000 characters using the objective’s measure.' } });
+    }
     let scaleValue = null;
     if (disposition === 'rated') {
       scaleValue = Number(req.body.scaleValue);
@@ -1289,7 +1295,8 @@ export const createObjectiveRating = async (req, res, next) => {
       const sameScale =
         disposition !== 'rated'
           || Number(existing.scale_value) === Number(scaleValue);
-      if (sameDisposition && sameScale) {
+      const sameObservation = disposition !== 'measured' || maybeDecryptNotePayload(existing.notes) === observation;
+      if (sameDisposition && sameScale && sameObservation) {
         return res.status(200).json({
           rating: existing,
           progressLabel: existing.progress_label || progressLabel,
@@ -1929,6 +1936,7 @@ export const getClinicalNoteById = async (req, res, next) => {
           scaleValue: r.scale_value,
           scaleTarget: r.scale_target_at_rating ?? r.scale_target,
           disposition: r.disposition,
+          notes: r.disposition === 'measured' && r.notes ? maybeDecryptNotePayload(r.notes) : null,
           progressLabel: r.progress_label,
           raterKind: r.rater_kind || 'clinician',
           raterLabel: r.rater_label || null,

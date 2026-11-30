@@ -1456,7 +1456,7 @@ async function loadPlan() {
 
 const savedDraftFingerprint = ref('');
 const workingDraftFingerprint = computed(() => model.value ? JSON.stringify(draftPayload()) : '');
-const unsavedChanges = computed(() => !!workingDraftFingerprint.value
+const unsavedChanges = computed(() => props.open && !loadingPlan.value && !!savedDraftFingerprint.value && !!workingDraftFingerprint.value
   && workingDraftFingerprint.value !== savedDraftFingerprint.value);
 
 watch([workingDraftFingerprint, savedDraftFingerprint], (_, __, onCleanup) => {
@@ -1521,10 +1521,8 @@ watch(
         if (props.sourceIntakeNoteId && !props.planId && !props.initialPlan?.goals?.some(goal => goal.goalText?.trim())) {
           void runNarrivaPlan();
         }
-        if (isUpdaterMode.value && (props.progressExcerpt || props.renewalReason || pasteText.value.trim())) {
-          // Auto-propose when updater opens with context; provider still reviews.
-          void runUpdaterPropose();
-        }
+        // Opening is a read. Requesting suggestions is an explicit author action;
+        // it must never replace a resumed revision or make an unchanged plan dirty.
       });
     } else if (pasteText.value.trim()) {
       parse();

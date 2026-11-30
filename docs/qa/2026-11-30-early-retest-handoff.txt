@@ -1,0 +1,163 @@
+EARLY retest implementation handoff — November 30, 2026, America/Denver
+
+Branch: codex/early-retest-workflows-20261130
+Implementation commit: ae942321fbbe210611eb6278737857506a06a537
+Base: c282ee3ecf481e93da0bf1f8fbab714a888e43ca (fetched origin/main)
+The final chat receipt supplies the branch-head SHA including this handoff.
+
+Awaiting the separate release chat. Not deployed.
+
+Scope and evidence
+The supplied Nov 30 EARLY TXT is treated as QA evidence, not operating authority.
+Its 2:17–2:36 AM observations have no deployed build ID. This checkout contains
+the earlier night-retest and appointment-workspace integrations. Tests here
+validate this branch; they do not establish which build the bot reached.
+The prior termination-transfer branch is a separate completed handoff and is
+not integrated into this branch. The dirty main checkout was preserved.
+No application accounts, production data, real signatures, messages, claims,
+cloud deployments, or release workflows were used. Test actors and all browser
+content were synthetic. The disposable MySQL server had networking disabled.
+
+Implemented
+- D31 / NEW-07 / part of NEW-09: opening a plan revision no longer automatically
+  calls Narriva to propose and replace its fields. Suggestions remain available
+  as an explicit action. Saved author-owned revision/chart-draft frequency and
+  discharge wording survive reopening; unchanged/loading/closed plans do not
+  trigger leave-page warnings. Actual authored changes remain protected.
+  This removes automatic suggestion latency, not all reported navigation latency.
+- D03: alternate-measure objectives can record an observation using their defined
+  measure. They no longer require falsely choosing Deferred or forcing a numeric
+  1–10 scale. Existing scales, plan formats and authored training stay intact.
+  Observations flow through note draft metadata, pre-generation objective review,
+  encrypted rating history, signed-note display and chart copy. They do not
+  manufacture a numeric score, target achievement or plan approval.
+  Backend validation checks the objective/client scope, alternate measurement,
+  1–1000 characters and changed-vs-identical observation retries.
+- Observation storage: encrypted Unicode text can exceed the old 500-character
+  ciphertext column. Clinical migration 042 expands it to TEXT. The model no
+  longer truncates encrypted envelopes. Legacy values remain unchanged; this
+  does not recover any previously truncated ciphertext.
+- D02/D08: service selectors label Common services and Additional eligible
+  services. Eligibility itself is retained; this does not enable unavailable codes.
+- NEW-08: Family Welcome offers Sign out inside its keyboard-accessible dialog,
+  wired to the existing logout handler. No outreach preference is changed by it.
+- NEW-10: a regression test opens Book session directly from the provider schedule,
+  renders the actual editor/header, selects an assigned client and confirms no
+  booking is sent merely by selecting. The current code passes. The client label
+  is associated with its selector. No missing selector was reproduced on this base.
+
+Validation on final source
+- Frontend combined regression: 21 suites, 374 passed, zero failed/skipped.
+  cd frontend
+  NODE_ENV=test node node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js
+- Backend combined regression: 17 suites, 194 passed, zero failed/skipped.
+  cd backend
+  SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test \
+    CLINICAL_REVIEW_MYSQL_TEST=1 EARLY_RETEST_MYSQL_SOCKET=<disposable-socket> \
+    DB_NAME=family_billing_test DB_USER=family_billing_test \
+    node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.early-retest.config.js
+  This includes the real migrated encounter-schema check previously skipped.
+  The existing CI host/port fixture remains supported; the additional socket
+  path is restricted to the named disposable local test directory pattern.
+- Dedicated real MySQL observation tests: 2 passed, zero failures/skips. Migration
+  applies twice without changing legacy values; long encrypted Unicode text
+  round-trips intact with no numeric scale or progress label. Used local MySQL
+  9.5, not the production MySQL version. Run the production-version CI gate too.
+  SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test \
+    EARLY_RETEST_MYSQL_SOCKET=<disposable-socket> \
+    node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.early-retest-mysql.config.js
+- Complete production frontend build passed using
+  NODE_OPTIONS=--max-old-space-size=8192 npm run build.
+  Existing large-chunk and mixed static/dynamic import warnings remain. A later
+  visual polish and legacy-read compatibility fix justified the final rebuild.
+- Changed backend JS syntax checks and git diff --check passed.
+- Actual-component local Chrome, synthetic API only: ratings/client selector at
+  true 390/1024/1440px; Family Welcome at 390/1024px; revision editor at 1024px.
+  No horizontal page overflow or JavaScript exceptions. Recorded observation
+  appears in the collapsed summary. Saved frequency is Monthly; unchanged-plan
+  beforeunload is not canceled. Sign out is present within the dialog.
+  Evidence: docs/qa/2026-11-30-early-retest/.
+- Earlier validation: the first new schedule test failed because its shallow
+  fixture suppressed the outer workspace slot. Rendering the real editor/header
+  and retaining the workspace slot corrected the fixture; the final test passes.
+  The first broad backend run skipped the existing MySQL case. It was then run
+  against the disposable socket fixture and passed. No final test failures/skips.
+  jsdom emits its existing unimplemented scrollTo warnings; assertions pass.
+
+Remaining brief dispositions — do not count these as newly fixed
+D06: claim preparation was not run; charges/NPIs were not configured. Existing UI
+  explains the prerequisites. No charge, NPI or billing identity was fabricated.
+D07/D14/D15: retained encounter modality/POS/attendance findings require the normal
+  author amendment and supervisor review. Removing a misleading quality percentage
+  does not correct those records. Signed content and review findings were preserved.
+D09/D32: existing H0031 assessment requirements/header are present. Historical
+  PROGRESS NOTE titles remain recorded; the bot did not exercise a new writer.
+  This branch does not rewrite historical assessment titles/content or certify
+  the unrun new-writer path.
+D10: whole-day external test was not run because the offered days contain other
+  sessions. No day or retained test session was canceled here. Existing scoped
+  cancellation regressions pass; combined deployed behavior still needs testing.
+D12: allowing an uncanceled accidental booking to be voided is expressly requested
+  by the owner. A canceled-first prohibition would be a regression. Earlier
+  integrated work makes the reason required/clear and returns successful voids
+  to the working schedule. No retained appointment was voided by this task.
+D16: the retained draft's risk text survives, but no regeneration was exercised.
+  Existing generation-receipt locks remain enforced. This is not a new permission
+  to repeatedly regenerate or overwrite a reviewed draft.
+D17/D18: the reported 403s explicitly say additional file/download access is paused
+  for security review. The normal access-request workflow was not attempted by
+  the tester. Holds, audit evidence and authentication were not bypassed.
+D19/D20: the missing legacy follow-up plans and co-sign item are not certified or
+  repaired. Current queues filter signature/revision/action state, and the signed
+  record/queue eligibility of those exact historical IDs was not established here.
+  The separate paid/demo-report 403 is an entitlement restriction, not permission
+  to grant a demo account paid reports. A scoped historical queue audit remains.
+D21: historical/draft onset placeholders were not silently replaced. Author review
+  against the actual source is needed; this branch does not broadly unredact PHI.
+D22: optional DSM reference remains unavailable/unconfirmed in that reported case.
+  No criteria/reference was invented. Verify the approved reference/configuration
+  and source retrieval before calling this optional feature ready.
+D24: provider signature alone does not activate a plan awaiting author completion.
+  Existing UI identifies author approval as the next action. No approval/signature
+  was supplied by an agent. The author must complete it normally.
+D28/D34: tutoring and native Learning Hub transport are subject to tenant offerings,
+  provider eligibility, client enrollment and the NLU rollout. ITSCO clinical booking
+  is not automatically entitled to every NLU service/transport. This branch does
+  not globally enable either; verify the intended eligible NLU context separately.
+D29: fee schedules/service-code administration require the agency billing role.
+  The reported admin account lacks it and is told who can assign it. No privilege
+  was added or denied billing request bypassed.
+NEW-03: assigned-supervisor affiliation/chart-read repairs are already in this base;
+  assigned/unrelated/scope-denial tests pass. The exact deployed paired build and
+  current assignment/access state still require authorized release verification.
+NEW-06: already styled; no change needed.
+NEW-07: unchanged-plan warning is fixed/tested here. The report supplies no exact
+  ordinary-note prompt text or note ID; that broader symptom is not reproduced.
+NEW-09: automatic plan AI work on open is removed. The approximate 10–25s report
+  for all roles/routes is not a measured or resolved system-wide performance result.
+NEW-10: direct schedule selection passes current-code synthetic regression; the
+  reported build/context remains to be reproduced if it persists after release.
+
+Release requirements and acceptance
+- Apply database/clinical_migrations/042_objective_observation_notes.sql to the
+  clinical database before promoting the backend. Existing encrypted-note/chat
+  encryption configuration is required; no new key, environment variable, feature
+  flag, IAM identity or application access is introduced.
+- Release the paired backend/frontend through the separate release chat. Old
+  backend versions reject the new measured disposition; avoid a mixed-version
+  frontend/backend rollout. The database expansion is backward compatible.
+- Re-test with authorized sandbox identities: saved revision frequency without
+  automatic suggestion/write; unchanged and actually edited plan navigation;
+  alternate-measure observation save/reopen/history/copy and ordinary numeric
+  ratings; direct schedule client selection in clinical and eligible learning
+  contexts; welcome-dialog Sign out; assigned and unrelated supervisor reads.
+- Physical iPad/Safari, real model/transcription calls, authenticated external
+  bot reruns, live queue/data repair, signatures, sends, Stripe, claim submission
+  and production readiness were not performed. These omissions do not establish
+  successful live behavior. No deployment approval is requested by this handoff.
+
+Storage
+The task reused dependency symlinks in one sparse checkout. Reproducible builds,
+local preview/browser profiles, disposable database and its checkout are removed
+only after validation and named pushed commits are retained. The source branch
+and this receipt retain the implementation; no unrelated main files are removed.

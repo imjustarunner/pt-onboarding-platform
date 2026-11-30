@@ -153,6 +153,7 @@
                 <template v-if="row.disposition === 'rated' && row.scaleValue != null">
                   <strong class="ccn-scale-val">{{ row.scaleValue }}</strong><span class="ccn-scale-denom">/10</span>
                 </template>
+                <span v-else-if="row.disposition === 'measured'">Observation: {{ row.notes }}</span>
                 <span v-else class="ccn-muted">{{ dispositionLabel(row.disposition) }}</span>
               </td>
               <td>{{ row.scaleTarget != null ? row.scaleTarget : '—' }}</td>

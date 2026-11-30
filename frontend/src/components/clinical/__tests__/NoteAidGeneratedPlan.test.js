@@ -226,3 +226,21 @@ it('opens the full page with separate diagnoses, objective controls and care pla
   }), { skipGlobalLoading: true });
   wrapper.unmount();
 });
+
+it('resumes a saved revision without generating, writing or warning until the author changes it', async () => {
+ const working = { id: 553, status: 'draft', prescribed_frequency: 'Biweekly', discharge_plan: 'Saved revision discharge.', goals: [{ goalText: 'Saved goal', durationMonths: 6, objectives: [{ objectiveText: 'Practice coping', scaleCurrent: 3, scaleTarget: 7 }] }], chartDraft: { revision: 3, value: { prescribedFrequency: 'Monthly', dischargePlan: 'Authored discharge.', goals: [{ goalText: 'Saved goal', durationMonths: 6, objectives: [{ objectiveText: 'Practice coping', scaleCurrent: 3, scaleTarget: 7 }] }] } } };
+ const approved = { id: 546, status: 'active', prescribed_frequency: 'Weekly', workingRevision: working };
+ api.get.mockImplementation(async url => ({ data: url.endsWith('/546') ? { plan: approved } : {} }));
+ const w = shallowMount(Review, { props: { open: false, agencyId: 2, clientId: 17, mode: 'update', planId: 546, renewalReason: 'Review progress' } });
+ await w.setProps({ open: true }); await flushPromises();
+ const state = w.vm.$.setupState;
+ expect(state.model.prescribedFrequency).toBe('Monthly');
+ expect(state.model.dischargePlan).toBe('Authored discharge.');
+ expect(api.post).not.toHaveBeenCalled(); expect(api.put).not.toHaveBeenCalled();
+ const clean = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(clean); expect(clean.defaultPrevented).toBe(false);
+ state.model.prescribedFrequency = 'Twice per week'; await flushPromises();
+ const edited = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(edited); expect(edited.defaultPrevented).toBe(true);
+ await w.setProps({ open: false });
+ const closed = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(closed); expect(closed.defaultPrevented).toBe(false);
+ w.unmount();
+});

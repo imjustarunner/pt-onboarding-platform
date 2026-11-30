@@ -1,0 +1,82 @@
+[
+  {
+    "screen": "ratings",
+    "width": 390,
+    "scrollWidth": 390,
+    "clientSelector": true,
+    "observation": true,
+    "signout": false,
+    "leaveWarning": false,
+    "options": [
+      "90837",
+      "Select a client…"
+    ],
+    "errors": []
+  },
+  {
+    "screen": "ratings",
+    "width": 1024,
+    "scrollWidth": 1024,
+    "clientSelector": true,
+    "observation": true,
+    "signout": false,
+    "leaveWarning": false,
+    "options": [
+      "90837",
+      "Select a client…"
+    ],
+    "errors": []
+  },
+  {
+    "screen": "ratings",
+    "width": 1440,
+    "scrollWidth": 1440,
+    "clientSelector": true,
+    "observation": true,
+    "signout": false,
+    "leaveWarning": false,
+    "options": [
+      "90837",
+      "Select a client…"
+    ],
+    "errors": []
+  },
+  {
+    "screen": "welcome",
+    "width": 390,
+    "scrollWidth": 390,
+    "clientSelector": false,
+    "observation": false,
+    "signout": true,
+    "leaveWarning": false,
+    "options": [],
+    "errors": []
+  },
+  {
+    "screen": "welcome",
+    "width": 1024,
+    "scrollWidth": 1024,
+    "clientSelector": false,
+    "observation": false,
+    "signout": true,
+    "leaveWarning": false,
+    "options": [],
+    "errors": []
+  },
+  {
+    "screen": "plan",
+    "width": 1024,
+    "scrollWidth": 1024,
+    "clientSelector": false,
+    "observation": false,
+    "signout": false,
+    "frequency": "Monthly",
+    "leaveWarning": false,
+    "options": [
+      "0",
+      "6",
+      "Monthly"
+    ],
+    "errors": []
+  }
+]

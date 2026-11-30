@@ -90,7 +90,12 @@
           <span class="na-obj-marker na-obj-marker--prev">Previous {{ previousRated(obj) ?? 'none' }}</span>
           <span class="na-obj-marker na-obj-marker--goal">Goal {{ targetScaleValue(obj) ?? 'not recorded' }}</span>
         </p>
-        <p v-else class="na-field-hint">This objective uses a different measure.</p>
+        <div v-else class="na-alternate-measure">
+          <p class="na-field-hint">{{ obj.measurement_method || obj.measurementMethod || 'Use the measure defined in this objective.' }}</p>
+          <label :for="`objective-observation-${obj.id}`">Observation using this measure</label>
+          <textarea :id="`objective-observation-${obj.id}`" :value="alternateObservations[entryKey(obj.id)] ?? entry(obj.id)?.notes ?? ''" :disabled="disabled" :readonly="readOnlyText" @focus="readOnlyText && $emit('text-entry-attempt')" maxlength="1000" rows="3" @input="alternateObservations[entryKey(obj.id)] = $event.target.value" />
+          <button type="button" class="na-disp-btn" :disabled="disabled || !String(alternateObservations[entryKey(obj.id)] ?? entry(obj.id)?.notes ?? '').trim()" @click="recordObservation(obj, goal)">Record observation</button>
+        </div>
         <div v-if="hasObjectiveScale(obj)" class="na-scale-row" role="group" :aria-label="`Scale for objective ${obj.id}`">
           <button
             v-for="n in 10"
@@ -221,7 +226,7 @@ function collapsedParts(obj, goal) {
     return {
       prefix: prefix ? `${prefix} ` : '',
       text: `${text}: `,
-      rating: String(e.disposition).replace(/_/g, ' '),
+      rating: e.disposition === 'measured' ? `Observation: ${e.notes || ''}` : String(e.disposition).replace(/_/g, ' '),
       progress: '',
       progressClass: ''
     };
@@ -327,6 +332,7 @@ function isNonNumeric(objectiveId) {
 }
 
 function dispositionCopy(d) {
+  if (d === 'measured') return 'Observation recorded using the objective’s measure.';
   if (d === 'deferred') return 'Deferred — scale not used this session.';
   if (d === 'on_hold') return 'On hold — scale not used this session.';
   if (d === 'not_addressed') return 'Not addressed — logged without a scale.';
@@ -339,6 +345,19 @@ function emitAll() {
   if (list.some((e) => e.progressLabel === 'improved')) {
     emit('improved', true);
   }
+}
+
+const alternateObservations = reactive({});
+function recordObservation(obj, goal) {
+  const notes = String(alternateObservations[entryKey(obj.id)] ?? entry(obj.id)?.notes ?? '').trim();
+  if (!notes || !usesAlternateObjectiveMeasure(obj)) return;
+  byObjective[entryKey(obj.id)] = {
+    objectiveId: Number(obj.id), goalId: Number(goal.id), goalText: goal.goal_text || '',
+    objectiveText: obj.objective_text || '', disposition: 'measured', notes,
+    scaleValue: null, scaleTarget: null, progressLabel: null,
+    raterKind: raterKind.value, raterLabel: raterKind.value === 'clinician' ? 'clinical observation' : raterKind.value === 'other' ? otherLabel.value : 'client'
+  };
+  emitAll(); collapseObjective(obj.id); bounceToNextObjective(obj.id);
 }
 
 function rate(obj, goal, n) {
@@ -455,6 +474,7 @@ watch([() => props.previousRatings, () => props.dateOfService], () => {
 defineExpose({
   getRatings: () => Object.values(byObjective).filter(Boolean),
   reset: () => {
+    for (const key of Object.keys(alternateObservations)) delete alternateObservations[key];
     for (const key of Object.keys(byObjective)) delete byObjective[key];
     emitAll();
   }
@@ -462,6 +482,9 @@ defineExpose({
 </script>
 
 <style scoped>
+.na-alternate-measure { display: grid; gap: 8px; margin: 12px 0; }
+.na-alternate-measure textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; }
+.na-alternate-measure button { justify-self: start; }
 .na-obj-scale-key{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0;font-size:.78rem}
 .na-obj-marker{padding:2px 6px;border-radius:4px}
 .na-obj-marker--start{background:#596b82;color:#fff}

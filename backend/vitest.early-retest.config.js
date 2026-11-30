@@ -1,0 +1,2 @@
+import regression from './vitest.nov30-retest.config.js';
+export default {test:{environment:'node',restoreMocks:true,maxWorkers:2,include:[...regression.test.include,'src/controllers/__tests__/objectiveObservation.test.js','src/controllers/__tests__/treatmentPlanRevisionResume.test.js','src/controllers/__tests__/supervisorChartReadAccess.test.js','src/services/__tests__/sessionAiPrivacy.test.js','src/services/__tests__/narrivaGenerationGuidance.test.js']}};
