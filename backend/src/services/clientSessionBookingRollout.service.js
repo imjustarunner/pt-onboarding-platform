@@ -47,8 +47,10 @@ export async function canStaffScheduleBeforeProviderActivation(agencyId, provide
   const superAdmin = ['super_admin', 'superadmin'].includes(role);
   const active = [true,1,'1'].includes(actor?.is_active) && ![true,1,'1'].includes(actor?.is_archived)
     && ['ACTIVE','ACTIVE_EMPLOYEE'].includes(String(actor?.status || '').toUpperCase());
-  return active && (superAdmin || (Number(actorUserId) !== Number(providerUserId)
-    && ['support', 'admin'].includes(role) && [true, 1, '1'].includes(actor?.membership_active)));
+  // Staff may prepare any eligible caseload, including their own, without
+  // activating the provider's personal account or changing rollout entries.
+  return active && (superAdmin || (['support', 'admin'].includes(role)
+    && [true, 1, '1'].includes(actor?.membership_active)));
 }
 export async function clientSessionBookingAccess(agencyId, providerUserId, db = pool, { businessType, actorUserId } = {}) {
   if (businessType === 'any') {

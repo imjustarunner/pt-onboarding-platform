@@ -177,6 +177,21 @@ Monday 10/26/2026
     expect(retry).toMatchObject({ complete: true, existingCount: 1 });
     expect(deps.book).toHaveBeenCalledTimes(1);
   });
+
+  it('uses the signed-in staff member for school preview, commit rechecks, and saved-slot linkage', async () => {
+    deps.loadContext.mockResolvedValue({ ...context(), locations: [{ id: 5, name: 'School', school_organization_id: 70, place_of_service: '03' }] });
+    deps.checkSchool.mockImplementation(async input => {
+      if (input.actorUserId !== actor.id) throw new Error('Provider transition pending');
+      return { slotId: 11 };
+    });
+    const input = base(), preview = await service.preview({ actor, input });
+    expect(preview.rows[0].errors).toEqual([]);
+    const result = await service.commit({ actor, input: { ...input, rows: preview.rows, previewToken: preview.previewToken, confirm: true } });
+    expect(result.complete).toBe(true);
+    expect(deps.checkSchool.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(deps.checkSchool.mock.calls.every(([input]) => input.actorUserId === actor.id)).toBe(true);
+    expect(deps.linkSchool).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: actor.id, slotId: 11, schoolId: 70 }));
+  });
 });
 
 describe('pasted schedule modes', () => {

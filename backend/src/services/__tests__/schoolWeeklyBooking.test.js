@@ -18,7 +18,7 @@ import TenantService from '../../models/TenantService.model.js';
 import StaffServiceAssignment from '../../models/StaffServiceAssignment.model.js';
 import AgencyMedicalServiceCode from '../../models/AgencyMedicalServiceCode.model.js';
 import { clientSessionBookingAccess } from '../clientSessionBookingRollout.service.js';
-import { schoolWeeklyContext, schoolWeeklyStart, schoolWeeklyPayload } from '../schoolWeeklyBooking.service.js';
+import { schoolWeeklyContext, schoolWeeklyStart, schoolWeeklyPayload, reviewSchoolWeeklyLink } from '../schoolWeeklyBooking.service.js';
 import { expandAppointmentRecurrence } from '../../utils/appointmentRecurrence.js';
 const slot={id:10,client_id:11,start_time:'08:30:00',end_time:'09:15:00',initials:'AB'};
 const context={agencyId:450,providerUserId:1433,weekday:'Monday',serviceLocationId:99,timeZone:'America/Denver',slots:[slot],services:[{id:8,serviceCode:'90834'}]};
@@ -64,6 +64,18 @@ describe('school weekly booking',()=>{
   const slotSql=pool.execute.mock.calls.find(([sql])=>sql.includes('FROM soft_schedule_slots'));
   expect(slotSql[1]).toEqual([451,1433,'Monday']);
   expect(slotSql[0]).toContain('cpa.service_day=s.weekday');
+ });
+ it('retains staff scheduling access through weekly preview and school-slot review for a pending provider',async()=>{
+  const actor={id:9,role:'admin'};
+  clientSessionBookingAccess.mockImplementation(async(_agencyId,_providerId,_db,options)=>({enabled:options?.actorUserId===actor.id,reason:'Provider transition pending'}));
+  const result=await schoolWeeklyContext({...request,actor});
+  expect(result).toMatchObject({enabled:true,actorUserId:actor.id});
+  const schemaTrigger={EVENT_MANIPULATION:'UPDATE',ACTION_TIMING:'BEFORE',EVENT_OBJECT_TABLE:'soft_schedule_slots',ACTION_STATEMENT:'UPDATE school_schedule_appointment_links SET slot_id=NULL WHERE slot_id=OLD.id AND (NOT (OLD.client_id <=> NEW.client_id) OR OLD.school_organization_id<>NEW.school_organization_id OR OLD.provider_user_id<>NEW.provider_user_id OR OLD.weekday<>NEW.weekday)'};
+  pool.execute.mockImplementation(async sql=>sql.includes('information_schema.TRIGGERS')?[[schemaTrigger]]:sql.includes('LIMIT 0')?[[]]:sql.includes('FROM school_schedule_transitions')?[[{effective_date:'2026-11-01',revision:1}]]:[[slot]]);
+  const body=schoolWeeklyPayload({context:result,input,today:'2026-10-30'});
+  await expect(reviewSchoolWeeklyLink({...result,transition:{effectiveDate:'2026-11-01'}},body,slot.id)).resolves.toMatchObject({slotId:slot.id});
+  expect(clientSessionBookingAccess).toHaveBeenLastCalledWith(450,1433,pool,{actorUserId:actor.id});
+  expect(await schoolWeeklyContext(request)).toMatchObject({enabled:false,reason:'Provider transition pending'});
  });
  it.each([{actor:{id:1465,role:'school_staff'}},{providerUserId:1439}])('denies school staff and another provider’s schedule',async patch=>{
   await expect(schoolWeeklyContext({...request,...patch})).rejects.toMatchObject({status:403});

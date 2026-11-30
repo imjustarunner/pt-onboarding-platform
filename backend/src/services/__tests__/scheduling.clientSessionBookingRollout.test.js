@@ -97,7 +97,7 @@ it.each([{role:'provider'},{role:'intern'},{role:'support',membership_active:0},
  const db=staffBookingDatabase({...activeStaff,...actor});
  await expect(requireClientSessionBooking(2,13,db,{actorUserId:5})).rejects.toMatchObject({code:'CLIENT_SESSION_BOOKING_NOT_ENABLED'});
 });
-it.each(['super_admin', 'superadmin'])('allows an eligible ITSCO %s to book their own sessions without changing the rollout', async role => {
+it.each(['admin', 'support', 'super_admin', 'superadmin'])('allows eligible ITSCO %s staff to prepare their own caseload without changing the rollout', async role => {
  const db = staffBookingDatabase({ ...activeStaff, role });
  await expect(requireClientSessionBooking(2, 13, db, { actorUserId: 13 })).resolves.toMatchObject({ enabled: true, staffScheduling: true, providerSelfSchedulingEnabled: false });
  await expect(requireClientSessionBooking(7, 13, db, { actorUserId: 13 })).rejects.toMatchObject({ code: 'CLIENT_SESSION_BOOKING_NOT_ENABLED' });
@@ -105,9 +105,20 @@ it.each(['super_admin', 'superadmin'])('allows an eligible ITSCO %s to book thei
  await expect(requireClientSessionBooking(2, 13, db, { actorUserId: 13 })).rejects.toThrow('Sees clients is off');
  expect(evaluateClientSessionBooking(policy, 13).enabled).toBe(false);
 });
-it.each(['provider', 'admin', 'support'])('keeps ordinary ITSCO %s self-scheduling closed until transition', async role => {
+it.each(['provider', 'provider_plus', 'intern', 'intern_plus'])('keeps ordinary ITSCO %s self-scheduling closed until transition', async role => {
  const db = staffBookingDatabase({ ...activeStaff, role });
  await expect(requireClientSessionBooking(2, 13, db, { actorUserId: 13 })).rejects.toMatchObject({ code: 'CLIENT_SESSION_BOOKING_NOT_ENABLED' });
+});
+it.each([{membership_active:0},{is_active:0},{status:'TERMINATED'},{is_archived:1}])('denies an ineligible administrator preparing their own caseload: %j', async patch => {
+ const db=staffBookingDatabase({...activeStaff,role:'admin',...patch});
+ await expect(requireClientSessionBooking(2,13,db,{actorUserId:13})).rejects.toMatchObject({code:'CLIENT_SESSION_BOOKING_NOT_ENABLED'});
+});
+it('keeps a pending account closed to the provider after staff prepare its schedule', async () => {
+ const base=m.execute.getMockImplementation();
+ m.execute.mockImplementation(async(sql,args)=>sql.includes('FROM provider_account_conversions')?[[{id:'conversion-12',state:'password_pending'}]]:sql.includes('SELECT u.role,u.is_active')?[[{...activeStaff,role:'admin'}]]:base(sql,args));
+ expect(await clientSessionBookingAccess(2,12,undefined,{actorUserId:5})).toMatchObject({enabled:true,staffScheduling:true,providerSelfSchedulingEnabled:false});
+ await expect(requireClientSessionBooking(2,12)).rejects.toMatchObject({code:'CLIENT_SESSION_BOOKING_NOT_ENABLED'});
+ expect(m.execute.mock.calls.some(([sql])=>/^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
 });
 it('does not let staff schedule for a person who is not eligible to provide care',async()=>{
  const db=staffBookingDatabase(activeStaff);m.care.mockResolvedValue({canProvideCare:false,reason:'Active client-facing assignment required'});

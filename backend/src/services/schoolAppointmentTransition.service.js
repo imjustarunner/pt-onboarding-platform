@@ -102,7 +102,7 @@ export async function saveSchoolTransition({context,actorUserId,input,dbPool=poo
     await db.execute('SELECT id FROM agencies WHERE id=? FOR UPDATE',[context.agencyId]);
     const current=await readSchoolTransition({...context,db});
     if(Number(input.revision)!==Number(current?.revision||0)) throw fail(409,'The transition changed. Refresh before saving.');
-    const rollout=await clientSessionBookingAccess(context.agencyId,context.providerId,db);
+    const rollout=await clientSessionBookingAccess(context.agencyId,context.providerId,db,{actorUserId});
     if(!rollout.enabled) throw fail(409,rollout.reason);
     const [[earliest]]=await db.execute(`SELECT MIN(a.start_at) first_start FROM school_schedule_appointment_links l JOIN appointments a ON a.id=l.appointment_id
       WHERE l.agency_id=? AND l.school_organization_id=? AND l.provider_user_id=?`,[context.agencyId,context.schoolId,context.providerId]);
@@ -117,13 +117,13 @@ export async function saveSchoolTransition({context,actorUserId,input,dbPool=poo
 }
 
 /** Source identity is explicit: names and same-day appointments never establish a link. */
-export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clientId,date,schoolId,slotId=null,lock=false}) {
+export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clientId,date,schoolId,slotId=null,lock=false,actorUserId}) {
   const aid=positive(agencyId,'practice'),sid=positive(schoolId,'school'),pid=positive(providerId,'provider'),cid=positive(clientId,'client');
   schoolTransitionDate(date);
   await requireSchoolTransitionSchema({db});
   const transition=await readSchoolTransition({agencyId:aid,schoolId:sid,providerId:pid,db});
   if(!transition || date<transition.effectiveDate) throw fail(409,'Review the school transition effective date before linking this appointment.');
-  const rollout=await clientSessionBookingAccess(aid,pid,db);
+  const rollout=await clientSessionBookingAccess(aid,pid,db,{actorUserId});
   if(!rollout.enabled) throw fail(409,rollout.reason);
   const [slots]=await db.execute(`SELECT s.id,s.weekday,s.client_id FROM soft_schedule_slots s JOIN clients c ON c.id=s.client_id AND c.agency_id=?
     WHERE s.school_organization_id=? AND s.provider_user_id=? AND s.client_id=? ${slotId?'AND s.id=?':''}
@@ -153,7 +153,7 @@ export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,ap
   if(!appointment || Number(appointment.school_organization_id)!==Number(schoolId)) throw fail(409,'The appointment must use this school’s service location.');
   const [participants]=await db.execute('SELECT client_id FROM appointment_participants WHERE appointment_id=? AND client_id IS NOT NULL FOR UPDATE',[id]);
   if(participants.length!==1) throw fail(409,'Link individual school appointments with exactly one client.');
-  const context=await schoolAgendaLinkContext({db,agencyId,schoolId,slotId,lock:true,providerId:appointment.provider_user_id,clientId:participants[0].client_id,
+  const context=await schoolAgendaLinkContext({db,agencyId,schoolId,slotId,actorUserId,lock:true,providerId:appointment.provider_user_id,clientId:participants[0].client_id,
     date:utcDateToZonedYmd(new Date(iso(appointment.start_at)),appointment.source_timezone||'America/Denver')});
   const [[existing]]=await db.execute('SELECT slot_id,agency_id,school_organization_id,provider_user_id,client_id FROM school_schedule_appointment_links WHERE appointment_id=? FOR UPDATE',[id]);
   if(existing) {
