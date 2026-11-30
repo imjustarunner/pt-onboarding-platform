@@ -14,6 +14,7 @@ beforeAll(async()=>{
  fixture=await isolatedWorkflowMysql('nlu_video_choice');runtime.db=fixture.db;
  for(const sql of [
  "CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,status VARCHAR(30),start_at DATETIME,end_at DATETIME,modality VARCHAR(20),service_code VARCHAR(30),business_type VARCHAR(30),video_room_mode VARCHAR(30),updated_by_user_id INT,private_meet_url VARCHAR(255))",
+ "CREATE TABLE appointment_participants(appointment_id INT,client_id INT)",
  "CREATE TABLE learning_program_classes(id INT PRIMARY KEY,organization_id INT)",
  "CREATE TABLE learning_class_sessions(id INT PRIMARY KEY,learning_class_id INT,provider_user_id INT,status VARCHAR(30),actual_started_at DATETIME,actual_ended_at DATETIME,started_by_user_id INT)",
  "CREATE TABLE tutoring_appointment_sessions(appointment_id INT PRIMARY KEY,session_id INT)",
@@ -22,14 +23,17 @@ beforeAll(async()=>{
  ])await runtime.db.query(sql);
  const migration=await fs.readFile(new URL('../../../../database/migrations/1890_tutoring_participant_identity.sql',import.meta.url),'utf8');
  await runtime.db.query(migration);
+ // The real room lookup runs before the legacy appointment-specific fallback.
+ await runtime.db.query(await fs.readFile(new URL('../../../../database/migrations/1898_appointment_virtual_rooms.sql',import.meta.url),'utf8'));
 },30000);
 beforeEach(async()=>{
  if(!recoveryMysqlEnabled)return;
  vi.clearAllMocks();
- for(const table of ['tutoring_session_visits','tutoring_session_clients','tutoring_appointment_sessions','learning_class_sessions','learning_program_classes','appointments'])await runtime.db.query(`DELETE FROM ${table}`);
+ for(const table of ['appointment_virtual_rooms','appointment_participants','tutoring_session_visits','tutoring_session_clients','tutoring_appointment_sessions','learning_class_sessions','learning_program_classes','appointments'])await runtime.db.query(`DELETE FROM ${table}`);
  const sqlTime=value=>new Date(value).toISOString().slice(0,19).replace('T',' ');
  appointment={id:901,agencyId:453,providerUserId:1496,status:'scheduled',startAt:sqlTime(Date.now()-600000),endAt:sqlTime(Date.now()+3000000),modality:'TELEHEALTH',businessType:'tutoring',serviceCode:'TUTORING',videoRoomMode:'google_meet'};
  await runtime.db.execute("INSERT INTO appointments VALUES(901,453,1496,'scheduled',?,?,'TELEHEALTH','TUTORING','tutoring','google_meet',NULL,'https://meet.google.com/abc-defg-hij')",[appointment.startAt,appointment.endAt]);
+ await runtime.db.query("INSERT INTO appointment_participants VALUES(901,903)");
  await runtime.db.query("INSERT INTO learning_program_classes VALUES(1,453)");
  await runtime.db.query("INSERT INTO learning_class_sessions VALUES(902,1,1496,'scheduled',NULL,NULL,NULL)");
  await runtime.db.query('INSERT INTO tutoring_appointment_sessions VALUES(901,902)');
