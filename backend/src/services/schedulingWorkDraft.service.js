@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import {authorizeAgendaProvider} from './auricwellAgendaImport.service.js';
 import {encryptChatText,decryptChatText,isChatEncryptionConfigured} from './chatEncryption.service.js';
+import {schedulingDraftPayload} from '../utils/schedulingDraftPayload.js';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const keys={agenda:['text','rows','weekStart','untilDate','scheduleMode','timeZone','defaults','result'],planner:['date','drafts','requestedDays','result']};
 export function createSchedulingWorkDrafts({db=pool,authorize=authorizeAgendaProvider,encrypt=encryptChatText,decrypt=decryptChatText,configured=isChatEncryptionConfigured}={}) {
@@ -36,7 +37,7 @@ export function createSchedulingWorkDrafts({db=pool,authorize=authorizeAgendaPro
    const [[row]]=await conn.execute('SELECT revision FROM scheduling_work_drafts WHERE actor_user_id=? AND agency_id=? AND provider_user_id=? AND tool=? FOR UPDATE',params(c));
    if(Number(row.revision)!==input.revision)throw fail(409,'This draft changed in another window. Your work is still on this screen; reload the saved draft before replacing it.');
    const revision=input.revision+1;
-   const sealed=input.draft===null?null:JSON.stringify(encrypt(JSON.stringify({...c,revision,draft:input.draft})));
+   const sealed=input.draft===null?null:JSON.stringify(encrypt(JSON.stringify({...c,revision,draft:schedulingDraftPayload(input.draft)})));
    await conn.execute('UPDATE scheduling_work_drafts SET revision=?,payload_json=? WHERE actor_user_id=? AND agency_id=? AND provider_user_id=? AND tool=?',[revision,sealed,...params(c)]);
    await conn.commit();return {revision,saved:true};
   }catch(error){await conn.rollback();throw error;}finally{conn.release();}

@@ -6,6 +6,7 @@ vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
 vi.mock('../auricwellAgendaImport.service.js',()=>({authorizeAgendaProvider:vi.fn()}));
 import {createAutomaticOfficeReservations} from '../automaticOfficeReservation.service.js';
 import {createSchedulingWorkDrafts} from '../schedulingWorkDraft.service.js';
+import {createSchedulingDraftReadiness} from '../schedulingDraftReadiness.service.js';
 const port=Number(process.env.SCHEDULING_LINKS_DRAFTS_MYSQL_PORT);
 const schema=`links_drafts_test_${process.pid}`;
 (port?describe:describe.skip)('native office coverage and encrypted scheduling drafts',()=>{
@@ -79,6 +80,24 @@ const schema=`links_drafts_test_${process.pid}`;
   const results=await Promise.allSettled([drafts.put(actor,{...scope,revision:0,draft:{text:'first'}}),drafts.put(actor,{...scope,revision:0,draft:{text:'second'}})]);
   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(results.find(r=>r.status==='rejected').reason.status).toBe(409);
   expect((await drafts.get(actor,scope)).revision).toBe(1);
+ });
+ it('removes nested preview capabilities and confirmations from persisted review data',async()=>{
+  await drafts.put(actor,{...scope,revision:0,draft:{text:'Synthetic',rows:[{clientId:41,confirm:true}],result:{createdCount:1,previewToken:'not-stored',continuationToken:'not-stored',nested:{confirmed:true,acknowledgeSameDayServices:true,keep:'retained'}}}});
+  expect((await drafts.get(actor,scope)).draft).toEqual({text:'Synthetic',rows:[{clientId:41}],result:{createdCount:1,nested:{keep:'retained'}}});
+ });
+ it('reports only non-secret readiness for the real draft schema and configured encryption',async()=>{
+  expect(await createSchedulingDraftReadiness({db})()).toEqual({migration:'1903_scheduling_work_drafts',tableReady:true,encryptionReady:true,ready:true});
+ });
+ it('fails readiness closed when existing encryption is unavailable',async()=>{
+  expect(await createSchedulingDraftReadiness({db,configured:()=>false})()).toMatchObject({tableReady:true,encryptionReady:false,ready:false});
+ });
+ it('fails readiness closed for an incompatible payload column',async()=>{
+  try{await db.query('ALTER TABLE scheduling_work_drafts MODIFY payload_json TEXT NULL');expect((await createSchedulingDraftReadiness({db})()).ready).toBe(false);}
+  finally{await db.query('ALTER TABLE scheduling_work_drafts MODIFY payload_json JSON NULL');}
+ });
+ it('fails readiness closed for a missing table without exposing database errors',async()=>{
+  try{await db.query('DROP TABLE scheduling_work_drafts');expect(await createSchedulingDraftReadiness({db})()).toEqual({migration:'1903_scheduling_work_drafts',tableReady:false,encryptionReady:true,ready:false});}
+  finally{await db.query(readFileSync(new URL('../../../../database/migrations/1903_scheduling_work_drafts.sql',import.meta.url),'utf8'));}
  });
  it('rejects transplanted ciphertext, unsafe approvals, unavailable encryption and unauthorized access',async()=>{
   await drafts.put(actor,{...scope,revision:0,draft:{text:'synthetic'}});
