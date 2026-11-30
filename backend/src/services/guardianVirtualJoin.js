@@ -1,3 +1,4 @@
+import {effectiveAppointmentVirtualRoom} from './appointmentVirtualRoom.service.js';
 import { nluTutoringVideoChoice } from './nluTutoringVideoChoice.service.js';
 import {parseUtcDate} from '../utils/officeEventDateTime.util.js';
 // Only expose a real room attached to this appointment. Never construct a
@@ -25,6 +26,7 @@ export async function guardianAppointmentJoin(row,client,db,{includeFutureDestin
   if(permissions.billingOnly||permissions.noView||permissions.noViewOtherGuardian||permissions.coGuardianInviteRestricted||permissions.canViewAppointments===false)return null;
   if(client.portal_access?.limited)return null;
   if((client.services||[]).some(s=>Number(s.provider_user_id)===Number(row.providerUserId)&&(Number(s.is_active)!==1||s.portal_limited)&&serviceMatchesAppointment(s,{...row,agencyId:row.agencyId||client.agency_id})))return null;
+  row=await effectiveAppointmentVirtualRoom(row,db);
   if(row.videoRoomMode==='external')return guardianVirtualJoin(row);
   // A stale calendar conference must not override an explicit Learning Hub choice.
   const nativeNlu=row.videoRoomMode!=='google_meet'&&await nluTutoringVideoChoice({...row,agencyId:row.agencyId||client.agency_id});

@@ -14,6 +14,9 @@ vi.mock('../../services/appointment.service.js',()=>({createAppointment:m.create
 vi.mock('../../services/appointmentScheduleNotice.service.js',()=>({appointmentScheduleNotices:{queue:m.queue}}));
 vi.mock('../../services/sessionNotification.service.js',()=>({scheduleSessionNotifications:m.reminders}));
 import {createAppointmentHandler} from '../appointment.controller.js';
+import GoogleCalendar from '../../services/googleCalendar.service.js';
+import {clientScheduleInstantToUtcMysql} from '../../utils/zonedWallTime.util.js';
+import {utcToRfc3339Wall} from '../../utils/officeEventDateTime.util.js';
 let saved;
 beforeEach(()=>{vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2029-12-01T00:00:00Z'));saved=[];
  m.review.mockImplementation(async(_req,_res,{occurrences})=>({occurrences,acknowledgedTimeConflicts:[],skippedDates:[]}));
@@ -54,4 +57,14 @@ it('carries the booking-confirmation choice through a fully saved series indepen
  expect(m.queue).toHaveBeenCalledTimes(3);
  expect(m.queue.mock.calls.every(([, options]) => options.facts.notificationMode === 'none')).toBe(true);
  expect(m.reminders).toHaveBeenCalledTimes(3);
+});
+
+it.each([1,3])('mirrors saved UTC instants for %i virtual occurrences without shifting 8 AM to 1 AM',async count=>{
+ vi.setSystemTime(new Date('2026-10-01T00:00:00Z'));
+ m.create.mockImplementation(async data=>{const row={...data,id:saved.length+1,startAt:clientScheduleInstantToUtcMysql(data.startAt,data.timeZone),endAt:clientScheduleInstantToUtcMysql(data.endAt,data.timeZone),status:'scheduled'};saved.push(row);return row;});
+ const req=request();Object.assign(req.body,{startAt:'2026-10-30T08:00:00',endAt:'2026-10-30T09:00:00',timeZone:'America/Denver',recurrence:count===1?'ONCE':'WEEKLY',occurrenceCount:count,modality:'TELEHEALTH'});
+ const res=response(),next=vi.fn();await createAppointmentHandler(req,res,next);expect(next).not.toHaveBeenCalled();
+ expect(GoogleCalendar.upsertProviderPrimaryCalendarEvent).toHaveBeenCalledTimes(count);
+ GoogleCalendar.upsertProviderPrimaryCalendarEvent.mock.calls.forEach(([copy],index)=>{expect(copy.startAt).toBe(saved[index].startAt);expect(utcToRfc3339Wall(copy.startAt,'America/Denver').slice(11,16)).toBe('08:00');});
+ expect(saved[0].startAt).toBe('2026-10-30 14:00:00');if(count>1)expect(saved[1].startAt).toBe('2026-11-06 15:00:00');
 });

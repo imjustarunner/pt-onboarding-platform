@@ -1,3 +1,4 @@
+import {getVirtualRoom,prepareVirtualRoom,replaceVirtualRoom,virtualLinkRecipients,sendVirtualLink} from '../controllers/appointmentVirtualRoom.controller.js';
 import { recordAppointmentCadence } from '../services/appointmentRecurrence.service.js';
 import { appointmentSeriesDates } from '../services/appointmentSeriesDates.service.js';
 import { recoverAppointmentCalendarCopy } from '../services/appointmentCalendarRecovery.service.js';
@@ -54,6 +55,8 @@ const router = express.Router();
 
 router.use(authenticate, requireActiveStatus);
 router.use((req,res,next)=>{if(req.method!=='GET'&&['client_guardian','guardian'].includes(req.user?.role))return res.status(403).json({error:{message:'Please request appointment changes through your guardian portal for provider approval.'}});next();});
+router.get('/booking-jobs',async(req,res,next)=>{try{const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');res.json({jobs:await appointmentBookingJobs.list(req.user)});}catch(e){next(e);}});
+router.get('/booking-jobs/:jobId',async(req,res,next)=>{try{const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');const job=await appointmentBookingJobs.list(req.user,req.params.jobId);if(!job)return res.status(404).json({error:{message:'Booking progress not found.'}});res.json({job});}catch(e){next(e);}});
 router.get('/booking-access', getClientSessionBookingAccess);
 router.get('/booking-rollout', getClientSessionBookingRollout);
 router.put('/booking-rollout', putClientSessionBookingRollout);
@@ -70,6 +73,11 @@ router.get('/replacement-slots/:slotId', replacementSlotDetails);
 // This endpoint exposes only the authenticated provider's own benefit balance,
 // with agency and assignment checks in the handler; client billing redaction does not apply.
 router.get('/:id/change/school-support', getAppointmentSchoolSupportHandler);
+router.get('/:id/virtual-room',getVirtualRoom);
+router.post('/:id/virtual-room/prepare',prepareVirtualRoom);
+router.put('/:id/virtual-room',replaceVirtualRoom);
+router.get('/:id/virtual-room/recipients',virtualLinkRecipients);
+router.post('/:id/virtual-room/send',sendVirtualLink);
 router.post('/:id/qa-billing-reconcile', async(req,res,next)=>{
   try{
     const appointment=await Appointment.findById(Number(req.params.id));

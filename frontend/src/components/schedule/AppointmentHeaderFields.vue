@@ -99,6 +99,7 @@
       <div v-if="bookSessionLayout && showInlineRecurrence && recurrenceFrequency !== 'ONCE'" class="ahf-recurrence-extra">
         <slot name="recurrence-extra" />
       </div>
+      <slot name="saved-recurrence" />
     </section>
 
     <p v-if="seriesStarted" class="ahf-past-date" role="status">

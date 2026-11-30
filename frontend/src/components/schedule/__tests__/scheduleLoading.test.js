@@ -500,7 +500,7 @@ it('persists the updated palette once and preserves a later custom choice that m
   expect(state.scheduleColors.interview).toBe('#123456');
   expect(preferences.schedule_display_prefs).toMatchObject({schedulePaletteVersion:2,customFuturePreference:'keep'});
   expect(state.scheduleSpanMode).toBe('day');expect(state.focusedDays).toEqual(['Tuesday']);
-  expect(state.scheduleSideBySide).toBe(true);expect(state.hideWeekend).toBe(false);
+  expect(state.scheduleSideBySide).toBe(true);expect(state.hideWeekend).toBe(true);
   // This is now an intentional personal choice, not the unmigrated default.
   state.scheduleColors.client_session='#059669';await state.saveScheduleColors();
   expect(preferences.schedule_display_prefs.schedulePaletteVersion).toBe(2);
@@ -522,7 +522,7 @@ it('does not mark palette migration complete when its atomic save fails', async 
 
 it('restores the selected day view while preserving a deliberate current-version layout choice', async () => {
   const original=m.get.getMockImplementation();
-  m.get.mockImplementation(async(url,options)=>url==='/users/7/preferences'?{data:{schedule_display_prefs:{layoutDefaultsVersion:2,schedulePaletteVersion:2,spanMode:'day',scheduleSideBySide:false,hideWeekend:false}}}:original(url,options));
+  m.get.mockImplementation(async(url,options)=>url==='/users/7/preferences'?{data:{schedule_display_prefs:{layoutDefaultsVersion:2,scheduleDefaultsVersion:1,schedulePaletteVersion:2,spanMode:'day',scheduleSideBySide:false,hideWeekend:false}}}:original(url,options));
   const state=await mount();
   expect(state.scheduleSpanMode).toBe('day');expect(state.focusedDays).toEqual(['Tuesday']);
   expect(state.scheduleSideBySide).toBe(false);expect(state.hideWeekend).toBe(false);
@@ -604,7 +604,7 @@ it('saves explicitly changed clinical fields to the canonical appointment before
 
 
 it('keeps the linked appointment context through a real calendar cell and cancel button', async () => {
- const state = await mount({realChangeWizard:true});
+ const state = await mount({realChangeWizard:true});state.clientNameDisplay='full';
  // Keep the real 9:15 AM Mountain calendar-cell click, including on UTC CI hosts.
  const raw = {id:442,appointmentId:104,clinicalSessionId:166,officeEventId:null,clientId:2273,tenantServiceId:34,serviceCode:'90834',serviceLocationId:125,modality:'TELEHEALTH',agencyId:450,kind:'PERSONAL_EVENT',title:'Virtual session · Blake QA-SchoolEN-1027',description:'Client id: 2273',startAt:'2026-10-12T15:15:00Z',endAt:'2026-10-12T16:00:00Z'};
  state.summary={...summary,scheduleEvents:[raw]};
@@ -949,4 +949,10 @@ it('retains day view on reload and uses the calendar timezone when Today crosses
  expect(state.scheduleSpanMode).toBe('day');expect(state.focusedDays).toEqual(['Sunday']);expect(state.weekStart).toBe('2026-11-23');
  wrapper.unmount();wrapper=undefined;
  const again=await mount();again.goToTodayWeek();await flushPromises();expect(again.focusedDays).toEqual(['Sunday']);
+});
+
+it('submits every canonical appointment through durable background booking with a unique request ID',async()=>{
+ const state=await mount();m.post.mockResolvedValueOnce({data:{kind:'booking_job',job:{id:'job-1',kind:'appointment_booking',status:'queued'}}});
+ const result=await state.postScheduledAppointments({agencyId:2,providerUserId:7,modality:'TELEHEALTH',startAt:'2027-01-04T08:00:00',endAt:'2027-01-04T09:00:00',timeZone:'America/Denver'});
+ expect(result.data.job.status).toBe('queued');expect(m.post).toHaveBeenCalledWith('/appointments',expect.objectContaining({backgroundBooking:true,clientRequestId:expect.stringMatching(/^[a-f0-9-]{36}$/i),reviewBookingConflicts:true}),{skipGlobalLoading:true});
 });

@@ -25,5 +25,5 @@ it('shows a linked account without an unauthorized profile link',async()=>{
 });
 
 it('keeps the canonical full location and cadence without a conflicting Room card',async()=>{
- const w=mount(Panel,{props:{...props,locationLabel:'Windchime · Office #10',roomLabel:'Office #1',recurrenceLabel:'Repeats · Every 2 weeks'}});await flushPromises();expect(w.text()).toContain('Windchime · Office #10');expect(w.text()).not.toContain('Office #1 ');expect(w.findAll('.aip-k').map(item=>item.text())).not.toContain('Room');expect(w.get('[data-testid="appointment-recurrence"]').text()).toBe('Repeats · Every 2 weeks');w.unmount();
+ const w=mount(Panel,{props:{...props,locationLabel:'Windchime · Office #10',roomLabel:'Office #1',recurrenceLabel:'Repeats · Every 2 weeks'}});await flushPromises();expect(w.text()).toContain('Windchime · Office #10');expect(w.text()).not.toContain('Office #1 ');expect(w.findAll('.aip-k').map(item=>item.text())).not.toContain('Room');expect(w.find('[data-testid="appointment-recurrence"]').exists()).toBe(false);w.unmount();
 });

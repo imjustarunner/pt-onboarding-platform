@@ -74,7 +74,8 @@ it('loads internal alert badges separately and clears them when switching provid
     : get(url, options));
   const state = await mount();
   expect(state.staffAlertForBlock({ kind: 'sevt', eventId: 72 })).toBe('Prepare intake forms');
-  expect(state.staffAlertForBlock({ kind: 'ob', isOfficeBlock: true, eventId: 83 })).toBe('Prepare intake forms');
+  expect(state.staffAlertForBlock({ kind: 'ob', isOfficeBlock: true, eventId: 83 })).toBe('Open appointment for staff reminder');
+  state.clientNameDisplay='full';expect(state.staffAlertForBlock({kind:'ob',isOfficeBlock:true,eventId:83})).toBe('Prepare intake forms');
   expect(m.get).toHaveBeenCalledWith('/appointments/staff-alerts', expect.objectContaining({ params: expect.objectContaining({ providerId: 7, agencyId: 2 }) }));
   m.get.mockImplementation((url, options) => url === '/appointments/staff-alerts' ? new Promise(() => {}) : get(url, options));
   await wrapper.setProps({ userId: 8 });

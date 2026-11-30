@@ -1,3 +1,4 @@
+import {staffKioskArrivalSetup} from '../utils/staffKioskArrivalSetup.js';
 import { appointmentReplyTextPreferences, saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { queueStaffSmsEnrollment } from './staffSmsEnrollmentBridge.service.js';
 import { checkinSmsOptedOut, setCheckinSmsPreference } from './checkinSmsPreference.service.js';
@@ -91,6 +92,7 @@ export async function getStaffCommunicationChoices({userId,agencyId}) {
     accessRequests:c.state?.accessRequests||Object.fromEntries(STAFF_COMMUNICATION_REQUESTS.map(x=>[x.key,false])),
     reviewedAt:c.state?.reviewedAt||null,activation,
     needsReview:!c.state||c.state.disclosureHash!==c.disclosureHash||(Object.values(c.state.choices||{}).some(v=>v===true)&&c.state.phoneHash!==phoneFingerprint(c.phone)),
+    kioskArrivalSetup:staffKioskArrivalSetup({programs:c.programs,choices:c.state?.choices,activation,phone:c.phone,paused:c.checkinSmsPaused,needsReview:!c.state||c.state.disclosureHash!==c.disclosureHash||c.state.phoneHash!==phoneFingerprint(c.phone),emailChoice:c.arrivalEmail}),
     capabilities:{clientRelay:false,callBridge:false,voicemail:false,recording:false,transcription:false}};
 }
 export async function updateStaffAppointmentReplyTexts({ userId, agencyId, choices }) {

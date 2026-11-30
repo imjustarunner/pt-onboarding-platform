@@ -1,9 +1,10 @@
+vi.mock('../../config/database.js',()=>({default:{execute:m.execute},onTableWrite:vi.fn()}));
 vi.mock('../clientExchangeDemo.service.js',()=>({isDemoExchangeListing:vi.fn(async()=>false)}));
 import {isDemoExchangeListing} from '../clientExchangeDemo.service.js';
 import {beforeEach, afterEach, it, expect, vi} from 'vitest';
 vi.mock('../exchangeSmsPreference.service.js',()=>({exchangeSmsOptedOut:vi.fn(async()=>false)}));
 import {exchangeSmsOptedOut} from '../exchangeSmsPreference.service.js';
-const m=vi.hoisted(()=>({prefs:vi.fn(),send:vi.fn(),channel:vi.fn(),gate:vi.fn(),sender:vi.fn(),agency:vi.fn()}));
+const m=vi.hoisted(()=>({prefs:vi.fn(),send:vi.fn(),channel:vi.fn(),gate:vi.fn(),sender:vi.fn(),agency:vi.fn(),execute:vi.fn()}));
 vi.mock('../../models/User.model.js',()=>({default:{findById:vi.fn(async()=>({id:7,role:'provider',personal_phone:'+17195550100'})),normalizePhone:v=>v}}));
 vi.mock('../../models/UserPreferences.model.js',()=>({default:{findByUserId:m.prefs}}));
 vi.mock('../../models/Notification.model.js',()=>({default:{}}));
@@ -62,4 +63,13 @@ it('blocks a previously created demo match notification at SMS and push dispatch
  await expect(Dispatcher.dispatchForNotification(demo)).resolves.toMatchObject({dispatched:false,reason:'demo_exchange_provider_notifications_suppressed'});
  await expect(Dispatcher.dispatchPushForNotification(demo)).resolves.toMatchObject({dispatched:false,reason:'demo_exchange_provider_notifications_suppressed'});
  expect(m.send).not.toHaveBeenCalled();
+});
+
+it.each([{id:3,slug:'nlu',senderId:4},{id:377,slug:'tisi',senderId:5}])('routes $slug kiosk texts through its approved workforce sender without requiring polling enrollment',async agency=>{
+ m.agency.mockResolvedValue({id:agency.id,slug:agency.slug,feature_flags:{companyEventsSenderNumberId:agency.senderId}});
+ m.prefs.mockResolvedValue({notification_categories:{[`staff_communications_${agency.id}`]:{choices:{kioskArrivals:true}}}});
+ m.execute.mockResolvedValue([[{start_at:'2026-12-04 15:00:00',timezone:'America/Denver'}]]);
+ const result=await Dispatcher.dispatchForNotification({...notification,type:'kiosk_checkin',agency_id:agency.id});
+ expect(result.dispatched).toBe(true);expect(m.sender).toHaveBeenCalledWith({agencyId:agency.id,purpose:'workforce',numberId:agency.senderId,requiredPurpose:null});
+ expect(m.send).toHaveBeenCalledWith(expect.objectContaining({purpose:'workforce',agencyId:agency.id,staffNotificationKind:'kioskArrivals',body:expect.stringContaining('appointment')}));
 });

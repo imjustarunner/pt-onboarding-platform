@@ -31,7 +31,7 @@ async function mount() {
 const student = (overrides = {}) => ({ agencyId: 2, providerId: 7, schoolId: 20, clientId: 100, date: '2026-10-13', timeZone: 'America/Denver', clientName: 'Synthetic student', schoolName: 'Demo school', canceled: false, slots: [{ startTime: '10:28', endTime: '11:21' }], ...overrides });
 it('renders one client block at the exact minutes in the grid, with no separate roster above it', async () => {
   m.summary.schoolSoftSessions = [student()];
-  const s = await mount();
+  const s = await mount();s.clientNameDisplay='full';await flushPromises();
   const blocks = wrapper.findAll('.cell-block-school-soft');
   expect(blocks).toHaveLength(1); expect(blocks[0].text()).toContain('Synthetic student');
   expect(blocks[0].text()).toContain('10:28 AM–11:21 AM');
@@ -62,7 +62,7 @@ it('keeps untimed children inside the day without making a midnight appointment,
 it('keeps timed children in quarter-hour agenda and phone lists, and packs overlapping booked sessions beside them', async () => {
   m.summary.schoolSoftSessions = [student()];
   m.summary.scheduleEvents = [{ id: 72, kind: 'SESSION', agencyId: 2, clientId: 200, title: 'Synthetic office session', startAt: '2026-10-13T16:45:00Z', endAt: '2026-10-13T17:30:00Z' }];
-  const s = await mount(); s.focusedDays = ['Tuesday']; s.scheduleSpanMode = 'day';
+  const s = await mount();s.clientNameDisplay='full'; s.focusedDays = ['Tuesday']; s.scheduleSpanMode = 'day';
   await flushPromises();
   const soft = s.cellBlocks('Tuesday', 10).find(b => b.kind === 'school-soft');
   expect(soft.laneCols || soft.sideBySideLane?.cols).toBe(2);

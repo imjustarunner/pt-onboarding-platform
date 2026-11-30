@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import {appointmentVirtualRooms} from './appointmentVirtualRoom.service.js';
 import User from '../models/User.model.js';
 import Appointment from '../models/Appointment.model.js';
 import { appointmentHasStarted } from '../utils/appointmentVideoPolicy.js';
@@ -48,6 +49,17 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
       || !activeStatuses.includes(current.status) || appointmentHasStarted(current.endAt)) {
       throw conflict('This appointment cannot open a Google Meet link.');
     }
+    const [[saved]] = await db.execute('SELECT private_meet_url FROM appointments WHERE id=? AND agency_id=? AND provider_user_id=?', [current.id,current.agencyId,current.providerUserId]);
+    const shared = await appointmentVirtualRooms.prepare(current, db, async()=>{
+      const organizer = await providerMeetOrganizer(current.providerUserId,current.agencyId,db);
+      if(!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.');
+      const room = await createGoogleSession(organizer,{privateAccess:true,guestAccess:true});
+      return {type:'google_meet',url:room.url,spaceName:room.spaceName || room.name,organizer,retire:()=>retireGoogleSession(room)};
+    }, meetingCode(saved?.private_meet_url) ? {type:'google_meet',url:saved.private_meet_url,organizer:await providerMeetOrganizer(current.providerUserId,current.agencyId,db)} : null);
+    if(shared){
+      if(allowGuests && shared.type==='google_meet')await allowGoogleSessionGuests({organizer:shared.organizer || await providerMeetOrganizer(current.providerUserId,current.agencyId,db),meetingCode:meetingCode(shared.url),expectedLink:shared.url});
+      return shared.url;
+    }
     const existingUrl = await savedStaffAppointmentMeet(current, db);
     if (existingUrl) {
       if (allowGuests) {
@@ -86,6 +98,8 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
 
 export async function savedStaffAppointmentMeet(appointment, db = pool) {
   if (appointment?.videoRoomMode !== 'google_meet' || !activeStatuses.includes(appointment.status)) return null;
+  const room=await appointmentVirtualRooms.read(appointment,db);
+  if(room)return room.url;
   const [[row]] = await db.execute(
     `SELECT private_meet_url FROM appointments WHERE id = ? AND agency_id = ? AND provider_user_id = ?
      AND video_room_mode = 'google_meet' AND status IN ('scheduled', 'confirmed', 'client_confirmed', 'in_progress')`,
@@ -104,7 +118,8 @@ export async function readStaffAppointmentMeetConference(appointment, meetLink) 
   const code = meetingCode(meetLink);
   if (!code) return { status: 'not_verified', phones: [] };
   try {
-    const organizer = await providerMeetOrganizer(appointment.providerUserId, appointment.agencyId, pool);
+    const room=await appointmentVirtualRooms.read(appointment);
+    const organizer = room?.organizer || await providerMeetOrganizer(appointment.providerUserId, appointment.agencyId, pool);
     if (!organizer) return { status: 'not_verified', phones: [] };
     const data = await readGoogleSession({ organizer, meetingCode: code });
     return googleSpaceConference(data, meetLink);

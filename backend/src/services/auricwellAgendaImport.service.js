@@ -136,7 +136,7 @@ export async function canonicalBook({ actor, row, acknowledgeSameDayServices }) 
   const { createAppointmentHandler } = await import('../controllers/appointment.controller.js');
   let status = 200, body;
   const response = { status(value) { status = value; return this; }, json(value) { body = value; return this; } };
-  await createAppointmentHandler({ user: actor, params: {}, appointmentCalendarIdentity: appointment => calendarIdentity(appointment, row), body: {
+  await createAppointmentHandler({ user: actor, params: {}, appointmentCalendarSeries: row.seriesKey ? {seriesId:row.seriesKey,frequency:row.recurrence,index:row.recurrenceIndex || 0} : null, appointmentCalendarIdentity: appointment => calendarIdentity(appointment, row), body: {
     agencyId: row.agencyId, providerUserId: row.providerId, tenantServiceId: row.tenantServiceId,
     serviceCode: row.serviceCode, startAt: `${row.startAt.replace(' ', 'T')}Z`, endAt: `${row.endAt.replace(' ', 'T')}Z`,
     timeZone: row.timeZone, modality: row.modality, serviceLocationId: row.serviceLocationId,

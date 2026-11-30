@@ -101,20 +101,7 @@
                 </button>
               </div>
             </div>
-            <span class="sched-command__rule" aria-hidden="true" />
-            <div class="sched-command__dates">
-              <button type="button" class="sched-command__range sched-date-trigger" aria-label="Choose schedule date" @click="openWeekDatePicker">
-                {{ weekRangePrimaryLabel }} <span aria-hidden="true">▾</span>
-              </button>
-              <input ref="weekDateInput" class="sched-command__date-input" type="date" :value="weekJumpDateValue"
-                aria-label="Jump to date" data-tour="my-schedule-week-jump" @change="onWeekJumpDateChange" />
-              <span class="sched-command__today-label" :class="{ 'sched-today-label--away': !viewingCurrentWeek }">{{ viewingCurrentWeek ? `Today ${todayMmdd}` : `Viewing another week · Today ${todayMmdd}` }}</span>
-            </div>
-          </div>
-
-          <ProviderEnrollmentWaitlist v-if="mode === 'self' && Number(userId) === Number(authStore.user?.id) && !hideOfficeAndCalendarIntegration" compact hide-unless-enabled :provider-id="Number(userId)" :agency-ids="providerWaitlistAgencyIds" :initially-expanded="String(route.query.waitlist || '') === '1'" />
-
-          <div class="sched-command__nav" role="group" aria-label="Week navigation" data-tour="my-schedule-week-nav">
+            <div class="sched-command__date-nav" role="group" aria-label="Date navigation">
             <button
               class="sched-nav-btn"
               :class="{ 'sched-today-jump--away': !viewingCurrentWeek }"
@@ -134,6 +121,21 @@
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
             </div>
+            </div>
+            <span class="sched-command__rule" aria-hidden="true" />
+            <div class="sched-command__dates">
+              <button type="button" class="sched-command__range sched-date-trigger" aria-label="Choose schedule date" @click="openWeekDatePicker">
+                {{ weekRangePrimaryLabel }} <span aria-hidden="true">▾</span>
+              </button>
+              <input ref="weekDateInput" class="sched-command__date-input" type="date" :value="weekJumpDateValue"
+                aria-label="Jump to date" data-tour="my-schedule-week-jump" @change="onWeekJumpDateChange" />
+              <span class="sched-command__today-label" :class="{ 'sched-today-label--away': !viewingCurrentWeek }">{{ viewingCurrentWeek ? `Today ${todayMmdd}` : `Viewing another week · Today ${todayMmdd}` }}</span>
+            </div>
+          </div>
+
+          <ProviderEnrollmentWaitlist v-if="mode === 'self' && Number(userId) === Number(authStore.user?.id) && !hideOfficeAndCalendarIntegration" compact hide-unless-enabled :provider-id="Number(userId)" :agency-ids="providerWaitlistAgencyIds" :initially-expanded="String(route.query.waitlist || '') === '1'" />
+
+          <div class="sched-command__nav" role="group" aria-label="Week navigation" data-tour="my-schedule-week-nav">
             <button v-if="showScheduleShortcuts" type="button" class="sched-command__outline sched-command--utility" @click="emit('open-schedule-window')">New window ↗</button>
             <button type="button" class="sched-command__outline sched-command--utility" data-tour="my-schedule-fullscreen"
               :aria-pressed="fullscreenActive" :title="fullscreenActive ? 'Exit full screen (Escape)' : 'Expand the calendar to full screen'" @click="toggleFullscreen">
@@ -668,13 +670,13 @@
           <button
             type="button"
             class="sched-pill"
-            :class="{ on: hideWeekend && !weekendDaysWithScheduleItems.length }"
+            :class="{ on: hideWeekend }"
             role="switch"
-            :aria-checked="String(!!hideWeekend && !weekendDaysWithScheduleItems.length)"
+            :aria-checked="String(!!hideWeekend)"
             :disabled="loading"
             @click="toggleHideWeekends"
             :title="weekendDaysWithScheduleItems.length
-              ? 'Weekends are shown because you have Saturday/Sunday appointments this week.'
+              ? 'Scheduled weekend days are shown automatically; empty weekend days stay hidden.'
               : 'Hide Saturday and Sunday columns to focus on weekdays.'"
             data-tour="my-schedule-hide-weekends-toggle"
           >
@@ -1131,7 +1133,7 @@
                   :src="agendaItemLogo(item)"
                   alt=""
                 />
-                <span v-if="staffAlertForBlock(item)" class="cell-staff-alert cell-staff-alert--inline" role="img" :aria-label="staffAlertFaceLabel(item)" :title="staffAlertFaceLabel(item)">📌</span>
+                <span v-if="staffAlertForBlock(item)" class="cell-staff-alert cell-staff-alert--inline" role="img" :aria-label="staffAlertFaceLabel(item)" :title="staffAlertFaceLabel(item)"><SessionPinIcon /></span>
                 <SecureSessionCommentButton v-if="item.appointmentId && canUseSessionComments(authStore.user?.role)" icon-only :appointment-id="item.appointmentId" :client-id="parseClientIdFromScheduleEvent(item)" :learning="tutoringWorkspaceOnly" />
                 <button type="button" class="sched-agenda__title sched-agenda__open" @click.stop="item.allDay ? openAllDayBlock($event, item, agendaDayName) : onCellBlockClick($event, item, agendaDayName, item.hour, item.cellMinute || 0)">
                   <span
@@ -1251,11 +1253,11 @@
                   :style="{ background: peerColorById(b.peerUserId) }"
                 >{{ peerInitials(b.peerUserId) }}</span>
                 <ScheduleAgencyLogo
-                  v-if="b.agencyId && blockAgencyIconUrl(b)"
+                  v-if="b.agencyId"
                   class="cell-block-agency-icon"
-                  :agency-id="Number(b.agencyId)" :icon-url="blockAgencyIconUrl(b) || ''"
+                  :agency-id="Number(b.agencyId)" :label="agencyLabel(b.agencyId) || ''" :icon-url="blockAgencyIconUrl(b) || ''"
                 />
-                <span v-if="staffAlertForBlock(b)" class="cell-staff-alert cell-staff-alert--inline" role="img" :aria-label="staffAlertFaceLabel(b)" :title="staffAlertFaceLabel(b)">📌</span>
+                <span v-if="staffAlertForBlock(b)" class="cell-staff-alert cell-staff-alert--inline" role="img" :aria-label="staffAlertFaceLabel(b)" :title="staffAlertFaceLabel(b)"><SessionPinIcon /></span>
                 <div class="sched-day-card__body">
                   <div class="sched-day-card__title">
                     <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" />
@@ -1549,7 +1551,7 @@
               >
                 <SecureSessionCommentButton v-if="b.appointmentId && canUseSessionComments(authStore.user?.role)" icon-only :appointment-id="b.appointmentId" :client-id="parseClientIdFromScheduleEvent(b)" />
                 <span v-if="b.recurrenceSeriesId" class="cell-recurrence-marker" role="img" :aria-label="sessionRecurrenceLabel(b)" :title="sessionRecurrenceLabel(b)">↻</span>
-                <span v-if="staffAlertForBlock(b)" class="cell-staff-alert" role="img" :aria-label="staffAlertFaceLabel(b)" :title="staffAlertFaceLabel(b)">📌</span>
+                <span v-if="staffAlertForBlock(b)" class="cell-staff-alert" role="img" :aria-label="staffAlertFaceLabel(b)" :title="staffAlertFaceLabel(b)"><SessionPinIcon /></span>
                 <!-- Top resize handle — any draggable block -->
                 <div
                   v-if="isAppointmentBlockDraggable(b)"
@@ -1576,9 +1578,9 @@
                   aria-hidden="true"
                 >{{ peerInitials(b.peerUserId) }}</span>
                 <ScheduleAgencyLogo
-                  v-if="hasAgencyBadge(b) && !b.hideAgencyDot && blockAgencyIconUrl(b)"
+                  v-if="hasAgencyBadge(b) && !b.hideAgencyDot"
                   class="cell-block-agency-icon"
-                  :agency-id="Number(b.agencyId)" :icon-url="blockAgencyIconUrl(b) || ''"
+                  :agency-id="Number(b.agencyId)" :label="agencyLabel(b.agencyId) || ''" :icon-url="blockAgencyIconUrl(b) || ''"
                   :aria-label="agencyBadgeTitle(b)"
                 />
                 <span
@@ -1971,17 +1973,10 @@
               @open-clinical="editorWorkspaceTab = 'clinical'"
               @open-note="editorWorkspaceTab = 'note'"
               @join="startTrackedSupvMeet"
-            />
-            <p v-if="editorIsClinical && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" role="status">
-              <template v-if="editorAppointmentBaseline.googleMeetReady || editorMeetLink">The Google Meet link is ready. The assigned provider can open it here in Info.</template>
-              <template v-else>This appointment is saved. Its Google Meet link still needs to be prepared.</template>
-            </p>
-            <div v-if="editorCanPrepareMeet" class="nr-reservation-actions">
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="editorPreparingMeet" @click="retrySavedAppointmentMeet">
-                {{ editorPreparingMeet ? 'Preparing link…' : 'Create Google Meet link' }}
-              </button>
-              <p v-if="editorMeetError" role="alert">{{ editorMeetError }}</p>
-            </div>
+            >
+              <template v-if="editorIsClinical && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" #virtual-room><AppointmentVirtualRoom :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+              <template v-if="editorIsClinical && Number(editorAppointmentId)>0 && sessionRecurrenceLabel(editorSavedSchedule || editorCalendarSchedule)" #recurrence><AppointmentSeriesDates embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+            </AppointmentInfoPanel>
             <AppointmentOfficeReservation v-if="Number(editorAppointmentId || 0) > 0 && !editorOfficeEventId && !editorIsMeeting && !editorIsSupervision && (!editorIsLearning || editorInfoModalityLabel === 'In-person')" :appointment-id="Number(editorAppointmentId)" />
             <ProviderCopayAttendance v-if="editorIsClinical && !editorIsLearning && Number(editorAppointmentId) > 0" :agency-id="editorAgencyId" :appointment-id="editorAppointmentId" />
             <AppointmentStaffTools v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" :actions-target="appointmentFooterActions" @details="editorLearningDetails=$event" />
@@ -2060,7 +2055,6 @@
               <button type="submit" class="btn btn-secondary btn-sm" :disabled="!editorCadence.frequency || editorCadence.busy">Save frequency</button>
             </form>
             <p v-if="['info','edit'].includes(editorWorkspaceTab) && editorCadence.message" class="appt-workspace-panel" :role="editorCadence.error ? 'alert' : 'status'">{{ editorCadence.message }}</p>
-        <AppointmentSeriesDates v-if="['info','edit'].includes(editorWorkspaceTab) && editorIsClinical && Number(editorAppointmentId)>0" :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" />
         <AppointmentEditorShell
           v-show="editorWorkspaceTab === 'edit'"
           :booked-appointment="Number(editorAppointmentId) > 0"
@@ -2252,6 +2246,7 @@
         </label>
           </template>
 
+          <template #saved-recurrence><AppointmentSeriesDates v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
           <template #provider>
             <PersonSearchSelect
               v-if="canSelectBookingProvider && !isAppointmentEditMode"
@@ -2873,6 +2868,7 @@
                 Push session update…
               </button>
             </AppointmentRemindersPanel>
+            <AppointmentVirtualLinkShare v-if="editorWorkspaceTab === 'notifications' && Number(editorAppointmentId)>0 && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" :appointment-id="Number(editorAppointmentId)" />
             <AppointmentReminderSettings :learning="editorIsLearning" v-if="editorWorkspaceTab === 'notifications' && Number(editorAppointmentId || 0)>0" :agency-id="Number(editorAgencyId || 0)" v-model:mode="editorNotificationMode" v-model:rules="editorCustomReminders" :busy="editorReminderBusy || editorRemindersLoading" @save="saveEditorReminderSettings" />
           </div>
         </div>
@@ -4881,7 +4877,7 @@
         </template>
         <div v-if="virtualSessionBookingResult" class="nr-footer">
           <button type="button" class="btn btn-secondary" :disabled="submitting" @click="dismissVirtualSessionBooking">Done</button>
-          <button v-if="!virtualSessionBookingResult.nluVideoChoice && virtualSessionScheduledSessionKey && virtualSessionShareUrl" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="openBookedVirtualRoom">Open video room</button>
+          <button v-if="!virtualSessionBookingResult.nluVideoChoice && virtualSessionScheduledSessionKey && virtualSessionShareUrl && canOpenBookedRoomNow" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="openBookedVirtualRoom">Open video room</button>
           <button v-else-if="!virtualSessionBookingResult.uncertain && !virtualSessionBookingResult.linked" type="button" class="btn nr-btn-submit" :disabled="submitting" @click="retryVirtualSessionVideo">{{ submitting ? 'Linking video rooms…' : 'Retry video links' }}</button>
         </div>
         <div
@@ -5034,8 +5030,11 @@
             class="btn nr-btn-submit"
             type="button"
             v-if="!editorOutcomeReadOnly"
-            @click="submitRequest"
-            :disabled="requestSubmitDisabled"
+            @click="requestSubmitDisabled ? (bookingSubmitAttempted = true) : submitRequest()"
+            :disabled="submitting"
+            :aria-disabled="requestSubmitDisabled"
+            aria-describedby="appointment-booking-requirement"
+            :class="{'nr-submit-needs-review':requestSubmitDisabled&&!submitting}"
             :title="requestSubmitBlockedReason || submitActionLabel"
           >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -5043,6 +5042,7 @@
             </svg>
             {{ submitting ? submitBusyLabel : submitActionLabel }}
           </button>
+          <p v-if="requestSubmitBlockedReason && !submitting" id="appointment-booking-requirement" class="nr-booking-requirement" :class="{'nr-booking-requirement--error':bookingSubmitAttempted}" :role="bookingSubmitAttempted?'alert':'status'">Before scheduling: {{requestSubmitBlockedReason}}</p>
         </div>
         <footer v-if="editorVisibleReference" class="schedule-record-footer"><span>Reference</span><button type="button" @click="copyScheduleReference(editorVisibleReference)">{{ editorVisibleReference }}</button><span>Click to copy</span></footer>
       </ClinicalWorkspaceFrame>
@@ -6270,6 +6270,10 @@ import { availabilityOccursOn } from '../../utils/availabilityRecurrence.js';
 import AvailabilityPublicationEdit from '../availability/AvailabilityPublicationEdit.vue';
 import RecurrenceControls from './RecurrenceControls.vue';
 import AppointmentSeriesDates from './AppointmentSeriesDates.vue';
+import SessionPinIcon from './SessionPinIcon.vue';
+import {scheduleDisplayDefaults,SCHEDULE_DEFAULTS_VERSION,scheduleVisibleDays} from '../../utils/scheduleDisplayDefaults.js';
+import AppointmentVirtualRoom from './AppointmentVirtualRoom.vue';
+import AppointmentVirtualLinkShare from './AppointmentVirtualLinkShare.vue';
 import OpenSlotPlusOfficeRequestBody from './OpenSlotPlusOfficeRequestBody.vue';
 import { useAppointmentChange } from '../../composables/useAppointmentChange.js';
 import AppointmentRemindersPanel from './AppointmentRemindersPanel.vue';
@@ -6484,10 +6488,13 @@ const loadMyScheduleColors = async () => {
     if (!myId) return;
     const resp = await api.get(`/users/${myId}/preferences`);
     const colors = parseJsonMaybe(resp.data?.schedule_color_overrides);
-    const display = parseJsonMaybe(resp.data?.schedule_display_prefs);
+    const originalDisplay = parseJsonMaybe(resp.data?.schedule_display_prefs);
+    const display = {...(loadDisplayPrefsLocal()||{}),...scheduleDisplayDefaults(originalDisplay,loadDisplayPrefsLocal())};
+    if(originalDisplay?.scheduleSideBySide!==undefined && originalDisplay.layoutDefaultsVersion!==2)display.layoutDefaultsVersion=originalDisplay.layoutDefaultsVersion;
     if (!calendarDisplayTimezoneEdited) calendarDisplayTimezone.value = normalizeCalendarDisplayTimeZone(display?.calendarDisplayTimezone ?? loadDisplayPrefsLocal()?.calendarDisplayTimezone);
     schedulePaletteVersion.value = Number(display?.schedulePaletteVersion || 0);
     scheduleColors.value = resolveScheduleColors(colors, schedulePaletteVersion.value);
+    let defaultsSaved=false;
     if (schedulePaletteVersion.value < 2) {
       try {
         await api.put(`/users/${myId}/preferences`, {
@@ -6495,7 +6502,11 @@ const loadMyScheduleColors = async () => {
           schedule_display_prefs: { ...display, schedulePaletteVersion: 2 }
         }, { skipGlobalLoading: true });
         schedulePaletteVersion.value = 2;
+        defaultsSaved=true;
       } catch { /* Keep the old version so a later visit retries the migration. */ }
+    }
+    if(!defaultsSaved&&schedulePaletteVersion.value>=2&&originalDisplay?.scheduleDefaultsVersion!==SCHEDULE_DEFAULTS_VERSION){
+      try { await api.put(`/users/${myId}/preferences`,{schedule_display_prefs:{...display,schedulePaletteVersion:schedulePaletteVersion.value}},{skipGlobalLoading:true}); } catch { /* Retry the preference rollout on a later visit. */ }
     }
     loadCustomHoldReasonsFromPrefs(display);
     if (!clientNameDisplayEdited) { clientNameDisplay.value = normalizeClientNameDisplay(display?.clientNameDisplay ?? loadDisplayPrefsLocal()?.clientNameDisplay); scheduleTimeFormat.value = (display?.timeFormat ?? loadDisplayPrefsLocal()?.timeFormat) === '24h' ? '24h' : '12h'; }
@@ -7065,7 +7076,7 @@ let schedMouseUpHandler = null;
 let schedScheduleRefreshHandler = null;
 let schedSoftRefreshTimer = null;
 useSessionPolling(() => { void load({ forceRefresh: true }); void loadSelectedOfficeGrid(); });
-const hideWeekend = ref(props.mode === 'self');
+const hideWeekend = ref(true);
 const focusedDays = ref([]);
 /** day | agenda | week — day/agenda focus one day; week = full multi-day grid */
 const scheduleSpanMode = ref('week');
@@ -7149,9 +7160,9 @@ const openMobileDayHour = (hour) => {
     actionSource: 'plus_or_blank'
   });
 };
-const rowHeightMode = ref('normal');
+const rowHeightMode = ref('xl');
 const scheduleSideBySide = ref(true);
-const clientNameDisplay = ref('full');
+const clientNameDisplay = ref('initials');
 const scheduleTimeFormat = ref('12h');
 const calendarDisplayTimezone = ref('');
 let calendarDisplayTimezoneEdited = false;
@@ -7185,7 +7196,7 @@ const hiddenHoldReasonCodes = ref([]);
 const showOfficeQuickGlance = ref(false);
 
 const applyDisplayPrefs = (prefs = {}, { focusDay = true } = {}) => {
-  if (!prefs || typeof prefs !== 'object') return;
+  prefs=scheduleDisplayDefaults(prefs,loadDisplayPrefsLocal());
   if (!calendarDisplayTimezoneEdited) calendarDisplayTimezone.value = normalizeCalendarDisplayTimeZone(prefs.calendarDisplayTimezone);
   scheduleSideBySide.value = prefs.layoutDefaultsVersion === 2 ? prefs.scheduleSideBySide !== false : true;
   if (prefs.rowHeightMode != null) rowHeightMode.value = normalizeRowHeightMode(prefs.rowHeightMode);
@@ -7196,7 +7207,10 @@ const applyDisplayPrefs = (prefs = {}, { focusDay = true } = {}) => {
   if (prefs.weekStartsOn != null && props.mode === 'self') {
     weekStartsOnLocal.value = String(prefs.weekStartsOn).toLowerCase() === 'sunday' ? 'sunday' : 'monday';
   }
-  hideWeekend.value = prefs.layoutDefaultsVersion === 2 ? !!prefs.hideWeekend : false;
+  hideWeekend.value = !!prefs.hideWeekend;
+  showMyRooms.value = prefs.showMyRooms !== false;
+  clientNameDisplay.value = normalizeClientNameDisplay(prefs.clientNameDisplay);
+  scheduleTimeFormat.value = prefs.timeFormat === '24h' ? '24h' : '12h';
   if (prefs.showAllHours != null) showAllHours.value = !!prefs.showAllHours;
   if (prefs.showOfficeQuickGlance != null) showOfficeQuickGlance.value = !!prefs.showOfficeQuickGlance;
   if (focusDay && isDayOrAgendaSpan.value) ensureSingleDayFocus();
@@ -7204,6 +7218,8 @@ const applyDisplayPrefs = (prefs = {}, { focusDay = true } = {}) => {
 
 const collectDisplayPrefs = () => ({
   layoutDefaultsVersion: 2,
+  scheduleDefaultsVersion:SCHEDULE_DEFAULTS_VERSION,
+  showMyRooms:!!showMyRooms.value,
   schedulePaletteVersion: schedulePaletteVersion.value,
   scheduleSideBySide: scheduleSideBySide.value,
   clientNameDisplay: clientNameDisplay.value,
@@ -7293,7 +7309,7 @@ const saveDisplayPrefs = () => {
 
 // Restore display prefs immediately from localStorage (skip day focus until focusableDays exists).
 try {
-  const ownLocal = loadDisplayPrefsLocal();
+  const ownLocal = scheduleDisplayDefaults(loadDisplayPrefsLocal());
   calendarDisplayTimezone.value = normalizeCalendarDisplayTimeZone(ownLocal?.calendarDisplayTimezone);
   clientNameDisplay.value = normalizeClientNameDisplay(ownLocal?.clientNameDisplay);
   scheduleTimeFormat.value = ownLocal?.timeFormat === '24h' ? '24h' : '12h';
@@ -7307,7 +7323,7 @@ try {
         return raw ? JSON.parse(raw) : null;
       } catch { return null; }
     })();
-    if (local) applyDisplayPrefs(local, { focusDay: false });
+    applyDisplayPrefs(scheduleDisplayDefaults(local), { focusDay: false });
   }
 } catch { /* ignore */ }
 
@@ -7423,6 +7439,7 @@ const saveOverlayPrefs = () => {
   if (!overlayPrefsKey.value) return;
   try {
     const payload = {
+      scheduleDefaultsVersion:SCHEDULE_DEFAULTS_VERSION,
       showGoogleBusy: googleBusyPreference.value,
       showGoogleEvents: googleEventsPreference.value,
       showExternalBusy: !!showExternalBusy.value,
@@ -8292,19 +8309,17 @@ try {
       normalizeGoogleOverlayMode('events');
       showExternalBusy.value = saved.showExternalBusy !== undefined ? !!saved.showExternalBusy : true;
       showOfficeOverlay.value = saved.showOfficeOverlay !== undefined ? !!saved.showOfficeOverlay : false;
-      showMyRooms.value = saved.showMyRooms !== undefined ? !!saved.showMyRooms : true;
+      showMyRooms.value = saved.scheduleDefaultsVersion===SCHEDULE_DEFAULTS_VERSION ? saved.showMyRooms !== false : true;
       hideExternalIcsTitles.value = !!saved.hideExternalIcsTitles;
       selectedExternalCalendarIds.value = coerceIdArray(saved.selectedExternalCalendarIds);
       const dedicatedHideWeekend = loadHideWeekendPref();
-      hideWeekend.value = dedicatedHideWeekend !== null
-        ? dedicatedHideWeekend
-        : (saved.hideWeekend !== undefined ? !!saved.hideWeekend : true);
+      hideWeekend.value = saved.scheduleDefaultsVersion!==SCHEDULE_DEFAULTS_VERSION ? true : (dedicatedHideWeekend ?? saved.hideWeekend ?? true);
       const dedicatedShowAllHours = loadShowAllHoursPref();
       showAllHours.value = dedicatedShowAllHours !== null
         ? dedicatedShowAllHours
         : !!saved.showAllHours;
       viewMode.value = saved.viewMode === 'office_layout' ? 'office_layout' : 'open_finder';
-      if (saved.rowHeightMode != null) rowHeightMode.value = normalizeRowHeightMode(saved.rowHeightMode);
+      rowHeightMode.value = saved.scheduleDefaultsVersion===SCHEDULE_DEFAULTS_VERSION ? normalizeRowHeightMode(saved.rowHeightMode) : 'xl';
       scheduleSpanMode.value = normalizeSpanMode(props.spanMode || saved.scheduleSpanMode);
       lastCalendarPrefs.value = saved.lastCalendarPrefs ? { ...saved.lastCalendarPrefs } : null;
       // If saved selection is empty, we do NOT auto-select all — user explicitly hid calendars.
@@ -8316,7 +8331,7 @@ try {
       showExternalBusy.value = true;
       showOfficeOverlay.value = false;
       const dedicatedHideWeekend = loadHideWeekendPref();
-      hideWeekend.value = dedicatedHideWeekend !== null ? dedicatedHideWeekend : true;
+      hideWeekend.value = loadDisplayPrefsLocal()?.scheduleDefaultsVersion===SCHEDULE_DEFAULTS_VERSION ? (dedicatedHideWeekend ?? true) : true;
       const dedicatedShowAllHours = loadShowAllHoursPref();
       showAllHours.value = dedicatedShowAllHours !== null ? dedicatedShowAllHours : false;
       shouldDefaultSelectAllExternal.value = true;
@@ -8343,7 +8358,7 @@ onMounted(() => {
     viewMode.value = 'open_finder';
     scheduleSpanMode.value = normalizeSpanMode(props.spanMode || loadDisplayPrefsLocal()?.spanMode || scheduleSpanMode.value);
     if(isDayOrAgendaSpan.value)ensureSingleDayFocus();else focusedDays.value = [];
-    if (loadDisplayPrefsLocal()?.layoutDefaultsVersion !== 2) hideWeekend.value = false;
+    if (!loadDisplayPrefsLocal() && !loadOverlayPrefs()?.scheduleDefaultsVersion) hideWeekend.value = true;
   }
   try {
     narrowScheduleMql = window.matchMedia('(max-width: 820px)');
@@ -8513,10 +8528,6 @@ const weekendDaysWithScheduleItems = computed(() => {
 
 const weekendHideAttempted = ref(false);
 function toggleHideWeekends() {
-  if (weekendDaysWithScheduleItems.value.length && !hideWeekend.value) {
-    weekendHideAttempted.value = true;
-    return;
-  }
   weekendHideAttempted.value = false;
   hideWeekend.value = !hideWeekend.value;
 }
@@ -8530,7 +8541,7 @@ const focusableDays = computed(() => {
   const today = isDayOrAgendaSpan.value ? new Intl.DateTimeFormat('en-US', {
     weekday:'long', timeZone:calendarDisplayTimeZone({preferred:calendarDisplayTimezone.value,office:agencyStore.currentAgency?.timezone})
   }).format(new Date()) : '';
-  return orderedDays.value.filter((d) => weekdays.includes(d) || weekendHits.includes(d) || d === today);
+  return scheduleVisibleDays(orderedDays.value,true,weekendHits).concat(today && !weekdays.includes(today) && !weekendHits.includes(today) ? [today] : []);
 });
 const focusedDaySet = computed(() => new Set((focusedDays.value || []).map((d) => String(d))));
 const visibleDays = computed(() => {
@@ -8539,18 +8550,8 @@ const visibleDays = computed(() => {
   return selected.length ? selected : baseDays;
 });
 
-// When weekend appointments appear, unhide weekends so day/agenda focus can land on today (Sun/Sat).
-watch(weekendDaysWithScheduleItems, (days) => {
-  if (!(days || []).length) return;
-  const wasHidden = hideWeekend.value;
-  if (wasHidden) hideWeekend.value = false;
-  if (!wasHidden || !isDayOrAgendaSpan.value) return;
-  const today = todayDayName();
-  // Only auto-jump when we just revealed weekends (don't steal an intentional day focus later).
-  if (days.includes(today) || today === 'Saturday' || today === 'Sunday') {
-    focusedDays.value = [today];
-  }
-});
+// Weekend appointments are revealed by focusableDays without changing the
+// saved weekday preference or exposing an empty second weekend column.
 const displayTimeSlots = computed(() => {
   const hList = hours.value || [];
   if (!showQuarterDetail.value) {
@@ -11136,7 +11137,7 @@ watch(scheduleSideBySide, async () => {
   } catch { /* local choice remains available offline */ }
 });
 
-watch(rowHeightMode, () => {
+watch([rowHeightMode,showMyRooms], () => {
   if (props.mode !== 'self') return;
   saveDisplayPrefs();
 });
@@ -13613,7 +13614,7 @@ const postOfficeBooking = (payload, { background = false } = {}) =>
   withBookingConflictReview({ ...payload, reviewReservedRoom: !!sessionReservationContext.value }, body => submitOfficeBooking(api, body,
     { background, onProgress: message => { officeBookingProgress.value = message; } }));
 const postScheduledAppointments = payload =>
-  withBookingConflictReview(payload, body => api.post('/appointments', body, { skipGlobalLoading: true }));
+  withBookingConflictReview({...payload,backgroundBooking:true,clientRequestId:crypto.randomUUID()}, body => api.post('/appointments', body, { skipGlobalLoading: true }));
 const SCHEDULE_EVENT_ACTIONS = new Set(['personal_event', 'schedule_hold', 'schedule_hold_all_day', 'indirect_services', 'agency_meeting', 'huddle']);
 const AGENCY_OPTIONAL_ACTIONS = new Set([
   'office',
@@ -13794,6 +13795,7 @@ const virtualSessionShareCopied = ref(false);
 const virtualSessionScheduledSessionKey = ref('');
 const virtualSessionGoogleWarning = ref('');
 const virtualSessionBookingResult = ref(null);
+const canOpenBookedRoomNow=computed(()=>{const a=virtualSessionBookingResult.value?.appointments?.[0];const start=parseScheduleInstant(a?.startAt),end=parseScheduleInstant(a?.endAt);return start&&end&&Date.now()>=+start-30*60000&&Date.now()<+end;});
 const modalContext = ref({
   officeEventId: null,
   officeLocationId: null,
@@ -23137,7 +23139,9 @@ const requestCloseModal = async () => {
   if (submitting.value) return;
   if (virtualSessionBookingResult.value) { await dismissVirtualSessionBooking(); return; }
   try {
-    await editorSessionNotePanel.value?.savePendingDraft?.();
+    const panel = editorSessionNotePanel.value;
+    if (typeof panel?.flushDraftForClose === 'function') await panel.flushDraftForClose();
+    else await panel?.savePendingDraft?.();
   } catch (e) {
     modalError.value = e?.response?.data?.error?.message || 'Your session note could not be saved. Keep this appointment open and retry.';
     return;
@@ -23151,7 +23155,7 @@ const requestCloseModal = async () => {
   if (virtualSessionScheduledSessionKey.value.startsWith('external-appointment:')) { closeModal(); return; }
   // Existing booked/past sessions: closing without booking-field edits should not prompt.
   // Session-note typing lives in a child panel and autosaves to drafts.
-  const editingExisting = Number(scheduleEventEditId.value || 0) > 0
+  const editingExisting = Number(editorAppointmentId.value || 0) > 0 || Number(scheduleEventEditId.value || 0) > 0
     || Number(editorOfficeEventId.value || 0) > 0;
   if (editingExisting && !submitting.value) {
     const baseline = modalOpenBaseline.value;
@@ -23823,6 +23827,14 @@ const completePlatformVirtualSessionBooking = async ({
       quickNote: quickNote || undefined,
       source: 'staff_grid',
       createProviderScheduleEvent: true,
+      ...(alsoBookOffice && officeId && !bookingSnapshot.historical ? {officeRequest:{
+        roomType:requestedOfficeRoomType.value,officeLocationId:officeId,
+        roomId:Number(editorPreferredRoomId.value || selectedOfficeRoomId.value || 0)||null,
+        startAt,endAt,recurrence:editorOfficeSeriesParams().recurrence,
+        bookedOccurrenceCount:editorOfficeSeriesParams().occurrenceCount||undefined,
+        openToAlternativeRoom:!Number(editorPreferredRoomId.value || selectedOfficeRoomId.value || 0),
+        notes:description,clientId,...normalizeBookingSelectionPayload(),...requestedProviderPayload()
+      }} : {}),
       recurrence: editorOfficeSeriesParams().recurrence,
       occurrenceCount: editorOfficeSeriesParams().occurrenceCount || 12,
       packageEntitlementId: Number(editorPackageEntitlementId.value || 0) || undefined,
@@ -23841,6 +23853,10 @@ const completePlatformVirtualSessionBooking = async ({
       customReminders: !editorStartedSingleBooking.value && editorNotificationMode.value === 'customizable' ? editorCustomReminders.value : [],
       othersPresentNames: String(editorOthersPresentNames.value || '').trim() || undefined
     });
+    if(apptRes.data?.kind==='booking_job'){
+      bookingJobs.value?.track(apptRes.data.job,{restore:true,clientLabel});
+      closeModal();return;
+    }
     appointmentId = Number(apptRes?.data?.appointment?.id || apptRes?.data?.appointment?.appointment?.id || 0) || null;
     canonicalBooking = apptRes.data;
     if (!appointmentId) throw new Error('The booking response contained no appointment ID.');
@@ -24549,6 +24565,10 @@ const submitRequest = async () => {
         });
         clearSelectedActionSlots();
         ensureScheduleAgencyVisible(agencyId);
+        if(scheduleResp.data?.kind==='booking_job'){
+          bookingJobs.value?.track(scheduleResp.data.job,{restore:true,clientLabel:primarySessionClientLabel.value});
+          closeModal();return;
+        }
         const savedAppointments = (scheduleResp.data?.appointments || [scheduleResp.data?.appointment]).filter(appointment => appointment?.id);
         for (const appointment of savedAppointments) {
           if (!appointment?.id) continue;
@@ -25024,7 +25044,7 @@ const submitRequest = async () => {
       // Sunday/Saturday bookings must not vanish behind the default "Hide weekends" preference.
       try {
         const bookedDow = new Date(`${String(dateYmd).slice(0, 10)}T12:00:00`).getDay();
-        if (bookedDow === 0 || bookedDow === 6) hideWeekend.value = false;
+        // The derived visible days reveal this booked weekend without changing the saved preference.
       } catch { /* ignore */ }
       // Evening agency-signup / late sessions sit outside the default 7–9pm day band.
       try {
@@ -29954,7 +29974,7 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
   background: #e5e7eb;
   flex-shrink: 0;
 }
-.sched-command__dates {
+.sched-command__date-nav{display:flex;align-items:center;gap:6px}.sched-command__dates {
   position: relative;
   display: flex;
   flex-direction: row;
@@ -33600,7 +33620,7 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
   filter: brightness(1.05);
   transform: translateY(-1px);
 }
-.nr-btn-submit:disabled {
+.nr-booking-requirement{flex:1 1 100%;margin:4px 0;font-size:13px;color:#785315}.nr-booking-requirement--error{padding:10px;border:1px solid #dc2626;border-radius:8px;color:#b91c1c;background:#fff5f5}.nr-submit-needs-review{opacity:.6;cursor:help!important}.nr-btn-submit:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;

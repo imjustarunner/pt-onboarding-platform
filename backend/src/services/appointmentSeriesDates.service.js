@@ -141,7 +141,7 @@ export function createAppointmentSeriesDates(overrides = {}) {
       requestId:crypto.randomUUID() };
     return { ...publicContext(c), untilDate, removedCount:removed.length, addedCount:additions.length,
       datesToRemove:removed.map(row=>dateOf(row.start_at,c.zone)),datesToAdd:additions.map(row=>row.date),
-      cancellationNotes:cancellation?.seriesChange.appointments||[],reviewToken:d.sign(claims),sameDayWarning,
+      cancellationNotes:cancellation?.seriesChange.appointments||[],cancellationSummaryNote:cancellation?.seriesChange.summaryNote||null,reviewToken:d.sign(claims),sameDayWarning,
       roomNotice: additions.some(row=>row.officeLocationId) ? 'New office visits use an available existing room reservation when one covers the visit. Review any dates saved without a room.' : '' };
   }
 

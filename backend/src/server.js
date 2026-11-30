@@ -2984,6 +2984,29 @@ if (shouldStartServerBackgroundJobs()) {
   };
   setTimeout(ownedOfficeBookingTick, 5000).unref();
   setInterval(ownedOfficeBookingTick, 5000).unref();
+  let appointmentBookingRunning=false;
+  const appointmentBookingTick=async()=>{
+    if(appointmentBookingRunning)return;appointmentBookingRunning=true;
+    try{const {canRunSchedulingMaintenance}=await import('./services/schedulingWorkerGate.js');if(await canRunSchedulingMaintenance())await(await import('./services/appointmentBookingJobs.service.js')).appointmentBookingJobs.processPending();}
+    catch(error){console.warn('[Appointment booking] Review pending',error.code||'error');}
+    finally{appointmentBookingRunning=false;}
+  };
+  setTimeout(appointmentBookingTick,1000).unref();setInterval(appointmentBookingTick,3000).unref();
+  let virtualRoomMaintenanceRunning=false;
+  const virtualRoomMaintenanceTick=async()=>{
+    if(virtualRoomMaintenanceRunning)return;
+    virtualRoomMaintenanceRunning=true;
+    try{
+      const {canRunSchedulingMaintenance}=await import('./services/schedulingWorkerGate.js');
+      if(await canRunSchedulingMaintenance()){
+        const result=await(await import('./services/appointmentVirtualRoomMaintenance.service.js')).prepareUpcomingAppointmentRooms();
+        if(result.failed)console.warn('[Appointment rooms] Preparation needs retry',{failed:result.failed});
+      }
+    }catch(error){console.warn('[Appointment rooms] Retry pending',error.code||'error');}
+    finally{virtualRoomMaintenanceRunning=false;}
+  };
+  setTimeout(virtualRoomMaintenanceTick,15000).unref();
+  setInterval(virtualRoomMaintenanceTick,60000).unref();
   let guardianCancellationRunning=false;
   const guardianCancellationTick=async()=>{
     if(guardianCancellationRunning)return;

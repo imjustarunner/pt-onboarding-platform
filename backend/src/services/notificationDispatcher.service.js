@@ -215,10 +215,10 @@ class NotificationDispatcherService {
     }
     const agency = await Agency.findById(agencyId);
     const agencyFlags = parseJsonMaybe(agency?.feature_flags) || {};
-    // Staff alerts share the configured notification/polling program. Never
-    // silently switch to a care sender when that configured number is unavailable.
+    // Use the configured staff sender. Arrival alerts require workforce approval,
+    // rather than polling enrollment. Never fall back to a client-care sender.
     const from = await resolveRegisteredSmsSender({ agencyId, purpose: 'workforce',
-      numberId: agencyFlags.companyEventsSenderNumberId ?? null, requiredPurpose: 'polling' });
+      numberId: agencyFlags.companyEventsSenderNumberId ?? null, requiredPurpose: notification.type==='kiosk_checkin' ? null : 'polling' });
     if (!from) {
       await NotificationSmsLog.create({
         userId,

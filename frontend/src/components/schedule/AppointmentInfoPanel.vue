@@ -7,7 +7,7 @@
           <div class="aip-k">When</div>
           <div class="aip-v">{{ whenDateLabel || whenLabel || '—' }}</div>
           <div v-if="whenTimeLabel" class="aip-sub">{{ whenTimeLabel }}</div>
-          <div v-if="recurrenceLabel" class="aip-sub" data-testid="appointment-recurrence">{{ recurrenceLabel }}</div>
+
         </div>
       </div>
       <div v-if="!serviceLabel" class="aip-card">
@@ -31,8 +31,10 @@
         <div>
           <div class="aip-k">Modality</div>
           <div class="aip-v">{{ modalityLabel || '—' }}</div>
+          <slot name="virtual-room" />
         </div>
       </div>
+      <div v-if="$slots.recurrence" class="aip-card aip-card--recurrence"><slot name="recurrence" /></div>
       <div v-if="agencyNames.length > 1" class="aip-card">
         <span class="aip-ico aip-ico--purple" aria-hidden="true">⌂</span>
         <div>
@@ -138,7 +140,7 @@
       </div>
 
       <div
-        v-if="virtualLink && showVirtualLink"
+        v-if="virtualLink && showVirtualLink && !$slots['virtual-room']"
         class="aip-card"
         :class="{ 'aip-card--wide': !compactVirtualLink }"
       >

@@ -11,6 +11,7 @@
       <p>These choices apply when you are enrolled in appointment reply texts for this agency.</p>
       <button type="button" :disabled="!replyTextsChanged" @click="saveReplyTexts">Save appointment text preferences</button>
     </fieldset>
+    <aside v-if="data?.kioskArrivalSetup" class="choice" data-testid="kiosk-arrival-setup"><h3>Client arrival notification setup</h3><p>{{data.kioskArrivalSetup.inApp}} {{data.kioskArrivalSetup.email}}</p><p v-if="data.kioskArrivalSetup.textEnrollmentReady">Your arrival-text enrollment is ready. Notification settings and carrier opt-outs still apply.</p><ul v-else><li v-for="reason in data.kioskArrivalSetup.blockers" :key="reason">{{reason}}</li></ul><p>{{data.kioskArrivalSetup.notice}}</p></aside>
     <form v-if="data" @submit.prevent="save">
       <p><strong>{{ data.disclosure.brandName }}</strong> · {{ data.disclosure.legalName }}</p>
       <p>{{ data.disclosure.text }}</p>

@@ -7,7 +7,7 @@
 import { computed, ref } from 'vue';
 import { useAgencyStore } from '../../store/agency';
 import { resolveMembershipLogoUrl } from '../../utils/peerTenantBrand';
-import { tenantFaviconUrl } from '../../utils/tenantBrandAssets';
+import { nluCompactMark, tenantFaviconUrl } from '../../utils/tenantBrandAssets';
 
 const props = defineProps({
   agencyId: { type: Number, default: 0 },
@@ -23,6 +23,7 @@ const agency = computed(() => {
 const name = computed(() => props.label || agency.value.name || 'Agency');
 const initials = computed(() => name.value.split(/\s+/).slice(0, 2).map(word => word[0]).join(''));
 const src = computed(() => [...new Set([
+  nluCompactMark(agency.value.slug || agency.value.portal_url,props.label || agency.value.name),
   resolveMembershipLogoUrl(agency.value),
   props.iconUrl,
   ...[agency.value.slug, agency.value.portal_url, name.value].map(value => tenantFaviconUrl(value))

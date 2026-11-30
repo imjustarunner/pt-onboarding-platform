@@ -60,6 +60,7 @@
       <template #participant-tray>
         <slot name="participant-tray" />
       </template>
+      <template #saved-recurrence><slot name="saved-recurrence" /></template>
       <template #recurrence-extra>
         <RecurrenceControls
           v-if="bookSessionLayout && showRecurrence && recurrenceFrequency !== 'ONCE'"
