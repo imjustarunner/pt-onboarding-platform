@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { canWorkSharedPlatformSupportTicket, isActivePlatformSupportUser, sharedPlatformSupportVisibilitySql } from './sharedSupportEmailAccess.service.js';
 import {canWorkPlotlineSupport} from './plotlineSupportAccess.service.js';
 import {PLOTLINE_SUPPORT_SOURCE} from '../utils/plotlineSupport.js';
 import { DEPARTMENTAL_GROUPS, groupKeyForIdentity, listUserDepartmentalGroupKeys } from './departmentalGroupAccess.service.js';
@@ -24,6 +25,7 @@ export async function ticketDepartmentKeys(ticket, db = pool) {
 }
 
 export async function canWorkDepartmentTicket({ ticket, userId, db = pool, departmentKeys }) {
+  if (await canWorkSharedPlatformSupportTicket({ticket,userId,db})) return true;
   if(ticket?.created_by_source_key===PLOTLINE_SUPPORT_SOURCE)return canWorkPlotlineSupport(userId,db);
   const keys = departmentKeys ?? await ticketDepartmentKeys(ticket, db);
   if (!keys.length) return false;
@@ -36,6 +38,8 @@ export async function appendDepartmentTicketVisibility({ userId, where, params, 
   const [identities] = await db.execute(`SELECT e.*,i.kind,i.owner_user_id FROM email_sender_identities e
     LEFT JOIN communication_inboxes i ON i.sender_identity_id=e.id WHERE e.is_active=1`);
   const allowedByAgency = new Map();
+  const sharedSupport = identities.some(identity=>groupKeyForIdentity(identity)==='support')
+    && await isActivePlatformSupportUser(userId,db) ? sharedPlatformSupportVisibilitySql() : null;
   const allowedMatches = [];
   const allowedParams = [];
   const departmentalMatches = [];
@@ -58,14 +62,14 @@ export async function appendDepartmentTicketVisibility({ userId, where, params, 
     }
   }
   if (departmentalMatches.length) {
-    where.push(`(NOT (${departmentalMatches.join(' OR ')})${allowedMatches.length ? ` OR ${allowedMatches.join(' OR ')}` : ''})`);
+    where.push(`(NOT (${departmentalMatches.join(' OR ')})${allowedMatches.length ? ` OR ${allowedMatches.join(' OR ')}` : ''}${sharedSupport ? ` OR ${sharedSupport}` : ''})`);
     params.push(...departmentalParams, ...allowedParams);
   }
   if (requireDepartment) {
     const peopleOperations = await peopleOperationsAgencyIds(userId, db);
     const peopleOperationsMatch = peopleOperations.length
       ? [`(LOWER(COALESCE(t.topic,''))='people_operations' AND t.agency_id IN (${peopleOperations.map(() => '?').join(',')}))`] : [];
-    where.push(`(${[...allowedMatches, ...peopleOperationsMatch, 't.created_by_user_id=?', 't.claimed_by_user_id=?'].join(' OR ')})`);
+    where.push(`(${[...allowedMatches, ...peopleOperationsMatch, ...(sharedSupport?[sharedSupport]:[]), 't.created_by_user_id=?', 't.claimed_by_user_id=?'].join(' OR ')})`);
     params.push(...allowedParams, ...peopleOperations, userId, userId);
   }
 }

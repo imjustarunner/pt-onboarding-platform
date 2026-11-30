@@ -9,6 +9,7 @@ import { canAccessCredentialing, appendCredentialingTicketVisibility } from '../
 import { canAccessPeopleOperations, appendPeopleOperationsTicketVisibility, peopleOperationsRecipients } from '../services/peopleOperationsAccess.service.js';
 import { isStaffAccount } from '../utils/staffEligibility.js';
 import { ticketDepartmentKeys, canWorkDepartmentTicket, appendDepartmentTicketVisibility } from '../services/supportTicketDepartmentAccess.service.js';
+import { sharedPlatformSupportVisibilitySql } from '../services/sharedSupportEmailAccess.service.js';
 import { listUserDepartmentalGroupKeys } from '../services/departmentalGroupAccess.service.js';
 import { sendSupportTicketEmailReply, listSupportTicketSenderOptions, listTicketEmailDeliveryMetadata, resolveSupportTicketEmailThread } from '../services/supportTicketEmail.service.js';
 import { generateSupportEmailDraft } from '../services/supportEmailDraft.service.js';
@@ -1207,8 +1208,9 @@ async function applyTicketVisibilityScope({ req, role, where, params, targetScop
     where.push('t.agency_id = ?');
     params.push(agencyIdFilter);
     if (hasTargetScope) {
-      // Tenant chip: normal tenant tickets for that agency (not the platform inbox)
-      where.push(`LOWER(COALESCE(t.target_scope, 'tenant')) <> 'platform'`);
+      // Explicitly shared support mail also remains visible in its own agency.
+      // Audience/department grants are applied separately before pagination.
+      where.push(`(LOWER(COALESCE(t.target_scope, 'tenant')) <> 'platform' OR ${sharedPlatformSupportVisibilitySql()})`);
     }
   } else if (hasTargetScope && !wantsPlatform && String(targetScopeFilter || '').toLowerCase() === 'tenant') {
     where.push(`LOWER(COALESCE(t.target_scope, 'tenant')) <> 'platform'`);
@@ -1611,9 +1613,9 @@ export const getSupportTicketsCountsByAgency = async (req, res, next) => {
       params.push(req.user.id);
     }
 
-    // Per-tenant chips count tenant-queue tickets only (platform has its own chip).
+    // Shared support mail belongs in both the owning tenant and platform queues.
     if (hasTargetScope) {
-      where.push(`LOWER(COALESCE(t.target_scope, 'tenant')) <> 'platform'`);
+      where.push(`(LOWER(COALESCE(t.target_scope, 'tenant')) <> 'platform' OR ${sharedPlatformSupportVisibilitySql()})`);
     }
 
     await applyTopicAudienceVisibility({ req, where, params });
@@ -3631,7 +3633,7 @@ export const listSupportTicketAssignees = async (req, res, next) => {
 
     const orgType = String(org.organization_type || '').toLowerCase().trim();
     let targetAgencyId = null;
-    if (!orgType || orgType === 'agency' || orgType === 'parent' || orgType === 'organization') {
+    if (!orgType || ['agency','parent','organization','life_coach','consultant'].includes(orgType)) {
       const access = await ensureAgencyAccess(req, scopeOrgId);
       if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
       targetAgencyId = scopeOrgId;

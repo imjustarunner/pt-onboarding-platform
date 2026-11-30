@@ -4,6 +4,8 @@ import {plotlineSupportEmail} from './plotlineSupportEmail.service.js';
 import { recordTicketAssignment } from './ticketAssignment.service.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
+import { canWorkSharedPlatformSupportTicket } from './sharedSupportEmailAccess.service.js';
+import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js';
 import { groupKeyForIdentity, canAccessDepartmentalGroup } from './departmentalGroupAccess.service.js';
 import { RACHEL_SCHOOL_EMAIL } from './messageInboxPolicy.js';
 import { ticketDepartmentKeys, canWorkDepartmentTicket } from './supportTicketDepartmentAccess.service.js';
@@ -12,6 +14,7 @@ import { chooseCanonicalSupportTicket, classifySupportEmailResult, emailHash, em
   supportReplyHeaders } from './supportTicketEmailPolicy.js';
 
 async function senderOptions({ ticket, actorUserId }, db) {
+  const sharedSupport=await canWorkSharedPlatformSupportTicket({ticket,userId:actorUserId,db});
   const platform=ticket.created_by_source_key===PLOTLINE_SUPPORT_SOURCE;
   if(platform&&!await canWorkPlotlineSupport(actorUserId,db))throw supportEmailError('Platform support access is required.',403);
   let [identities] = await db.execute(`SELECT e.*, i.owner_user_id
@@ -43,6 +46,10 @@ async function senderOptions({ ticket, actorUserId }, db) {
   const ownWork = identity => Number(identity.owner_user_id)===Number(actorUserId) && Number(identity.agency_id)!==Number(ticket.agency_id)
     || Number(identity.owner_user_id)===Number(actorUserId) && emailKey(identity.from_email)===emailKey(actor.work_email);
   for (const identity of identities) {
+    if (sharedSupport) {
+      if (Number(identity.agency_id)===Number(ticket.agency_id) && identity.identity_key==='support' && identity.owner_user_id==null) permitted.push(identity);
+      continue;
+    }
     if(ownWork(identity)||identity.sender_agency_name){permitted.push(identity);continue;}
     const key = groupKeyForIdentity(identity);
     if (departments.length && (!key || !departments.includes(key))) continue;
@@ -58,6 +65,12 @@ async function senderOptions({ ticket, actorUserId }, db) {
     staffDisplayName: platform?[staffName,'Plotline Support · PlotTwistCo'].filter(Boolean).join(' · '):[staffName, i.sender_agency_name || agencyName].filter(Boolean).join(' · ').replace(/[\r\n<>]/g, ' ').trim()
   }));
   return options.some(o=>o.senderKind==='group')?options:options.filter(o=>o.senderKind!=='staff');
+}
+
+export async function supportTicketReplyRole(actor,ticket,db=pool) {
+  if (await canWorkSharedPlatformSupportTicket({ticket,userId:actor.id,db})) return 'support';
+  if (['admin','support','super_admin'].includes(actor.role)) return actor.role;
+  return await isIndependentPracticeOwner(actor.id,ticket.agency_id,db) ? 'admin' : actor.role;
 }
 
 export async function listSupportTicketSenderOptions(input, db = pool) {
@@ -134,11 +147,13 @@ export async function sendSupportTicketEmailReply(input, dependencies = {}) {
     if (canonical.canonicalTicketId !== Number(ticket.id)) {
       throw Object.assign(supportEmailError('Open the current email conversation before replying.', 409, 'SUPPORT_EMAIL_CANONICAL_TICKET'), canonical);
     }
+    const sharedSupport=await canWorkSharedPlatformSupportTicket({ticket,userId:actorUserId,db});
     const [[actor]] = await db.execute(`SELECT u.id,u.role FROM users u WHERE u.id=? AND COALESCE(u.is_active,1)=1
-      AND COALESCE(u.is_archived,0)=0 AND (u.role='super_admin' ${ticket.created_by_source_key===PLOTLINE_SUPPORT_SOURCE?'OR u.has_platform_support=1':''} OR EXISTS
+      AND COALESCE(u.is_archived,0)=0 AND (u.role='super_admin' ${ticket.created_by_source_key===PLOTLINE_SUPPORT_SOURCE || sharedSupport?'OR u.has_platform_support=1':''} OR EXISTS
         (SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1))`,
     [actorUserId, ticket.agency_id]);
     if (!actor || ['school_staff', 'client_guardian'].includes(actor.role)) throw supportEmailError('Only agency staff can send this reply.', 403);
+    actor.role=await supportTicketReplyRole(actor,ticket,db);
     if ((await ticketDepartmentKeys(ticket, db)).length && !await canWorkDepartmentTicket({ ticket, userId: actorUserId, db })) {
       throw supportEmailError('You do not have permission to reply from this agency group.', 403, 'DEPARTMENTAL_GROUP_ACCESS_REQUIRED');
     }
