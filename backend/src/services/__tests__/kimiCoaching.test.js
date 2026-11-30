@@ -8,7 +8,11 @@ import {isCoachingIntakeLink,linkLooksLikeOfficeIntake} from '../../utils/office
 import {hydrateOfficeQuestionnaireSteps} from '../../utils/officeQuestionnaireSteps.js';
 import {kimiDocuments,kimiPackages} from '../../seeds/kimiContent.js';
 const originalExecute=pool.execute,originalList=BookingPackage.listForAgency;
-after(async()=>{pool.execute=originalExecute;BookingPackage.listForAgency=originalList;await pool.end();});
+after(async()=>{
+ pool.execute=originalExecute;BookingPackage.listForAgency=originalList;
+ const {default:clinicalPool}=await import('../../config/clinicalDatabase.js');
+ await Promise.all([pool.end(),clinicalPool.end()]);
+});
 test('coaching intake does not inherit office clinical questionnaires',()=>{
  const link={scope_type:'agency',form_type:'intake',custom_messages:{serviceScope:'coaching'}};
  const steps=kimiDocuments.map((d,i)=>({id:`doc-${i}`,type:'document',templateId:i+1}));
