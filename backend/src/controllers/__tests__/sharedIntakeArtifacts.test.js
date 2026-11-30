@@ -5,6 +5,7 @@ import { buildSharedIntakeDocuments } from '../../services/sharedIntakeDocuments
 import { assertPortalEnrollmentIdentity } from '../../utils/portalEnrollmentBinding.js';
 import { assertIssuedRoiSessionBinding } from '../../services/issuedRoiGuardian.service.js';
 import { schoolRoiSignedTimestamp } from '../../utils/schoolRoiCalendarDate.js';
+import { assertCoachingIntakeResponses, isDocumentFreeCoachingInquiry } from '../../utils/coachingIntakeValidation.js';
 import pool from '../../config/database.js';
 after(() => pool.end());
 
@@ -134,6 +135,8 @@ test('finalize rejects missing shared-signature consent before updating the subm
     ...signing,
     assertPortalEnrollmentIdentity,
     assertIssuedRoiSessionBinding,
+    assertCoachingIntakeResponses,
+    isDocumentFreeCoachingInquiry,
     // This fixture is ordinary school enrollment; client-update packet
     // authority has its own persisted-key and guardian-permission tests.
     isClientUpdatePacket: () => false,
