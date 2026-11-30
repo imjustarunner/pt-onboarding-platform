@@ -4,6 +4,7 @@ import { isAuricwellQaAgency, allowQaExchangeRecipient } from '../utils/auricwel
 import { parseFeatureFlags } from './medicalBillingFlags.service.js';
 import { readProviderServices } from './providerServiceOfferings.service.js';
 import { staffCareEligibility, readStaffCareEligibility } from './staffCareEligibility.service.js';
+import { hasTransitionClientImportAccess } from './transitionClientImportAccess.service.js';
 
 export const SESSION_BOOKING_COMING_SOON = 'Client session booking is coming soon for this provider. A practice administrator must enable their transition from TherapyNotes.';
 const fail = (status, message) => Object.assign(new Error(message), { status, code: 'CLIENT_SESSION_BOOKING_NOT_ENABLED' });
@@ -49,8 +50,8 @@ export async function canStaffScheduleBeforeProviderActivation(agencyId, provide
     && ['ACTIVE','ACTIVE_EMPLOYEE'].includes(String(actor?.status || '').toUpperCase());
   // Staff may prepare any eligible caseload, including their own, without
   // activating the provider's personal account or changing rollout entries.
-  return active && (superAdmin || (['support', 'admin'].includes(role)
-    && [true, 1, '1'].includes(actor?.membership_active)));
+  return active && (superAdmin || ([true, 1, '1'].includes(actor?.membership_active)
+    && (['support','admin'].includes(role) || await hasTransitionClientImportAccess({id:Number(actorUserId),role},agencyId,db))));
 }
 export async function clientSessionBookingAccess(agencyId, providerUserId, db = pool, { businessType, actorUserId } = {}) {
   if (businessType === 'any') {

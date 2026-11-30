@@ -3,7 +3,7 @@
     <h3 id="aw-agenda-title">Import {{ providerLabel || 'the provider' }}’s schedule</h3>
     <p>Paste the schedule, review client matches and locations, then book the appointments.</p>
     <p v-if="loading" role="status">Loading this provider’s caseload and booking options…</p>
-    <p v-if="error" class="aw-error" role="alert">{{ error }}</p>
+    <p v-if="error && !rows.length" class="aw-error" role="alert">{{ error }}</p>
     <template v-if="options">
       <div class="aw-agenda-context">
         <label>How to schedule
@@ -73,7 +73,7 @@
                   <details v-if="row.occurrenceDates?.length > 1"><summary>{{ row.occurrenceDates.length }} dates</summary><small v-for="date in row.occurrenceDates" :key="date">{{ date }}</small></details>
                   <small v-if="row.pastedDates?.length > 1">{{ row.pastedDates.length }} visits in the paste</small>
                 </td>
-                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Uses this client’s standing school place. The booked time appears in SchoolCareBridge.</small><small v-if="row.schoolSlotWillBeAssigned">A standing school place will be reserved for this client on the booked weekday. Canceling a visit keeps that place.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
+                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled — skipped' : row.status === 'duplicate' ? 'Repeated paste — skipped' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Uses this client’s standing school place. The booked time appears in SchoolCareBridge.</small><small v-if="row.schoolSlotWillBeAssigned">A standing school place will be reserved for this client on the booked weekday. Canceling a visit keeps that place.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
               </tr>
             </tbody>
           </table>
@@ -82,15 +82,21 @@
         <div v-if="summary" class="aw-agenda-summary" role="status">{{ summary.newAppointments }} new appointments · {{ summary.existingAppointments }} already scheduled · {{ summary.blockedRows }} blocked {{ summary.blockedRows === 1 ? 'row' : 'rows' }}<template v-if="summary.telehealthAppointments != null"> · {{ summary.telehealthAppointments }} telehealth appointments</template><template v-if="summary.sameDayWarning"> · Same-day services require acknowledgment</template>.</div>
         <p v-if="rows.length && !previewToken" class="aw-agenda-hint">Check the reviewed appointments again after making changes. The final preview expires after 15 minutes.</p>
         <label v-if="summary?.sameDayWarning" class="aw-agenda-check"><input v-model="acknowledgeSameDay" type="checkbox" :disabled="busy" />I reviewed the same-day services. No billing modifier will be applied automatically.</label>
-        <label class="aw-agenda-check"><input v-model="confirmed" type="checkbox" :disabled="busy || !previewToken" />I reviewed the client identities, time zone, times, locations, and recurrence. Create these appointments and use normal scheduling notifications.</label>
+        <label class="aw-agenda-check"><input v-model="confirmed" type="checkbox" :disabled="busy || !previewToken" />I reviewed the clients, dates (including earlier visits), times, locations, and recurrence. Create missing school/day assignments and school appointment connections shown above, book the visits, and use normal scheduling notifications.</label>
         <button type="button" class="aw-create" :disabled="busy || !previewToken || !confirmed || (summary?.sameDayWarning && !acknowledgeSameDay)" @click="commit">{{ saving ? 'Scheduling appointments…' : `Create reviewed appointments${summary ? ` (${summary.newAppointments} new)` : ''}` }}</button>
         <p v-if="saving && progress" role="status">{{ progress }}</p>
       </template>
-      <div v-if="result" class="aw-agenda-result" :class="{ 'aw-warning': !result.complete }" role="status">
+      <div v-if="result || (error && rows.length)" ref="feedback" class="aw-agenda-result" :class="{ 'aw-warning': error || !result?.complete }" :role="error || result?.complete === false ? 'alert' : 'status'" tabindex="-1">
+        <p v-if="error" class="aw-error">{{ error }}</p>
+        <template v-if="result">
         <p v-if="result.complete">Scheduled {{ result.createdCount }} new appointments; kept {{ result.existingCount }} existing appointments.</p>
+        <p v-if="!result.complete"><strong>Scheduling paused.</strong> {{ result.confirmedSavedCount }} appointments confirmed in the app, including {{ result.existingCount }} already scheduled visits skipped.</p>
+        <p v-if="result.uncertain">The last request’s outcome could not be confirmed. Recheck this same agenda to find saved appointments and skip them automatically before continuing.</p>
+        <p v-if="result.duplicatePastedAppointments">{{ result.duplicatePastedAppointments }} repeated pasted visits skipped automatically.</p>
         <p v-if="result.complete && (result.officeRoomsBooked || result.officeVisitsWithoutRoom)">Office visits · {{ result.officeRoomsBooked }} with a room · {{ result.officeVisitsWithoutRoom }} at the building without a room.</p>
         <template v-if="result.appointments?.some(appointment=>appointment.schedulingWarnings?.length)"><p>Saved appointments with tasks needing attention:</p><ul><li v-for="warning in [...new Set(result.appointments.flatMap(appointment=>appointment.schedulingWarnings||[]))]" :key="warning">{{warning}}</li></ul></template>
         <template v-if="!result.complete"><p>{{ result.error }}</p><p>{{ result.message }}</p><p v-if="result.savedAppointmentIds?.length">Saved appointment IDs: {{ result.savedAppointmentIds.join(', ') }}</p></template>
+        </template>
       </div>
     </template>
   </section>
@@ -99,13 +105,15 @@
 <script setup>
 import AgendaSearchSelect from './AuricWellAgendaSearchSelect.vue';
 import {serviceLocationDisplay} from '../../utils/serviceLocationDisplay.js';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import sharedApi from '../../services/api';
 import { transitionRequestScope } from '../../utils/transitionRequestScope.js';
 const props = defineProps({ agencyId: { type: [Number, String], required: true }, providerId: { type: [Number, String], required: true }, providerLabel: { type: String, default: '' } });
 const emit = defineEmits(['saved', 'busy']);
 const api = transitionRequestScope(sharedApi, () => props.agencyId);
 const options = ref(null), loading = ref(false), previewing = ref(false), saving = ref(false), error = ref(''), progress = ref('');
+const feedback=ref(null);
+async function revealFeedback(){await nextTick();feedback.value?.focus?.({preventScroll:true});feedback.value?.scrollIntoView?.({block:'center',behavior:'smooth'});}
 const weekStart = ref(''), scheduleMode = ref('as_sent'), untilDate = ref(''), timeZone = ref(''), text = ref(''), rows = ref([]), summary = ref(null), previewToken = ref(null), confirmed = ref(false), acknowledgeSameDay = ref(false), result = ref(null);
 const defaults = ref({ durationMinutes: '', tenantServiceId: '', serviceLocationId: '', modality: '', recurrence: 'ONCE' });
 const selectedRowIds = ref([]), rowQuery = ref(''), dateFilter = ref(''), schoolFilter = ref(null), settingFilter = ref('');
@@ -202,32 +210,41 @@ async function preview(reviewed) {
     if (key !== contextKey()) return;
     clearSelection(); rows.value = data.rows.map(row => ({ ...row, recurrence: row.recurrence || 'ONCE', include: true })); summary.value = data.summary; previewToken.value = data.previewToken;
   } catch (exception) { if (key === contextKey()) showError(exception); }
-  finally { previewing.value = false; }
+  finally { previewing.value = false;if(error.value && key===contextKey()) await revealFeedback(); }
 }
 const previewPaste = () => preview(false), previewReviewed = () => preview(true);
 async function commit() {
   if (busy.value || !confirmed.value || !previewToken.value) return;
   const key = contextKey(), input = { ...payload(true), previewToken: previewToken.value, confirm: true, acknowledgeSameDayServices: acknowledgeSameDay.value };
   error.value = ''; result.value = null; saving.value = true;
+  const appointments = new Map(), savedIds=new Set();
   try {
-    const appointments = new Map();
     let data;
     do {
       ({ data } = await api.post('/auricwell-agenda-import/commit', input, { timeout: 300000 }));
       for (const appointment of data.appointments || []) appointments.set(appointment.id, appointment);
+      for(const id of data.savedAppointmentIds || []) savedIds.add(Number(id));
       if (key !== contextKey()) return;
       progress.value = `${data.completedCount || appointments.size} of ${data.totalCount || summary.value?.appointments || 0} appointments processed. Keep this page open.`;
       if (data.hasMore && !data.continuationToken) throw new Error('The next batch needs a fresh preview. Saved appointments are retained.');
       if (data.hasMore) input.previewToken = data.continuationToken;
     } while (data.hasMore);
     const all = [...appointments.values()];
+    for(const appointment of all) savedIds.add(Number(appointment.id));
     result.value = { ...data, appointments: all, createdCount: all.filter(item => !item.existing).length, existingCount: all.filter(item => item.existing).length,
+      savedAppointmentIds:[...savedIds],confirmedSavedCount:savedIds.size,
       officeRoomsBooked: all.filter(item => item.officeVisit && item.roomReserved).length,
       officeVisitsWithoutRoom: all.filter(item => item.officeVisit && !item.roomReserved).length };
     emit('saved', { ...result.value, agencyId: input.agencyId, providerId: input.providerId });
     invalidate();
-  } catch (exception) { if (key === contextKey()) { showError(exception); error.value += ' Saved appointments are retained. Preview and retry this same agenda to continue without duplicates.'; invalidate(); } }
-  finally { saving.value = false; progress.value = ''; }
+  } catch (exception) { if (key === contextKey()) {
+    showError(exception);
+    for(const appointment of appointments.values())savedIds.add(Number(appointment.id));
+    for(const id of exception.response?.data?.savedAppointmentIds || exception.response?.data?.createdAppointmentIds || [])savedIds.add(Number(id));
+    result.value={complete:false,appointments:[...appointments.values()],confirmedSavedCount:savedIds.size,savedAppointmentIds:[...savedIds],existingCount:[...appointments.values()].filter(item=>item.existing).length,uncertain:true};
+    invalidate();
+  } }
+  finally { saving.value = false; progress.value = '';if(key===contextKey()) await revealFeedback(); }
 }
 watch(() => [props.agencyId, props.providerId], loadOptions, { immediate: true });
 onBeforeUnmount(() => { requestId += 1; emit('busy', false); });

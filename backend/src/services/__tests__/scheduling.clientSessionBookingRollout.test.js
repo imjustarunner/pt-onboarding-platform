@@ -84,8 +84,14 @@ it('opens the shared scheduling entry for tutoring without enabling clinical boo
  await expect(requireClientSessionBooking(2,13)).rejects.toMatchObject({code:'CLIENT_SESSION_BOOKING_NOT_ENABLED'});
 });
 
-function staffBookingDatabase(actor){return {execute:vi.fn(async sql=>sql.startsWith('SELECT feature_flags')?[[{feature_flags:{clientSessionBookingRollout:policy}}]]:sql.includes('SELECT u.role,u.is_active')?[[actor]]:[])};}
+function staffBookingDatabase(actor){return {execute:vi.fn(async sql=>sql.startsWith('SELECT feature_flags')?[[{feature_flags:{clientSessionBookingRollout:policy}}]]:sql.includes('SELECT u.role,u.is_active')?[[actor]]:[[]])};}
 const activeStaff={role:'support',is_active:1,status:'ACTIVE_EMPLOYEE',is_archived:0,membership_active:1};
+it('honors a practice-scoped transition grant without activating a provider account or changing its role',async()=>{
+ const actor={...activeStaff,role:'provider_plus'},db=staffBookingDatabase(actor),read=db.execute.getMockImplementation();
+ db.execute.mockImplementation(async(sql,args)=>sql.includes('practiceTransitionClientImportUserIds')?[[{role:actor.role}]]:read(sql,args));
+ expect(await clientSessionBookingAccess(2,13,db,{actorUserId:5})).toMatchObject({enabled:true,staffScheduling:true,providerSelfSchedulingEnabled:false});
+ expect(actor.role).toBe('provider_plus');expect(db.execute.mock.calls.some(([sql])=>/^(UPDATE|INSERT|DELETE)/.test(sql))).toBe(false);
+});
 it.each(['support','admin','super_admin'])('allows scoped ITSCO %s staff to arrange care before provider self-scheduling activation',async role=>{
  const db=staffBookingDatabase({...activeStaff,role});
  expect(await clientSessionBookingAccess(2,13,db,{actorUserId:5})).toMatchObject({enabled:true,staffScheduling:true,providerSelfSchedulingEnabled:false});

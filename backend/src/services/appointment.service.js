@@ -375,6 +375,7 @@ async function createLockedAppointment({
     if (clinicalBooking && !selfPayOnly&&!isProBonoServiceCode(serviceCode)) {
       const provider = await User.findById(providerUserId);
       await validateSchedulingSelection({ agencyId: aid, providerId: providerUserId, userRole: provider.role, providerCredentialText: provider.credential,
+        actorUserId:createdByUserId,tenantServiceId,
         appointmentTypeCode: 'SESSION', serviceCode, modality, scheduledStartAt: start, scheduledEndAt: end });
     }
   }

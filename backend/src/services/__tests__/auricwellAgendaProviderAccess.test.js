@@ -14,17 +14,32 @@ vi.mock('../../config/database.js', () => ({ onTableWrite: vi.fn(), default: { e
 vi.mock('../../models/Agency.model.js', () => ({ default: { findById: vi.fn(async () => ({ id: 2, timezone: 'America/Denver' })) } }));
 vi.mock('../../models/AgencyServiceLocation.model.js', () => ({ default: { listByAgency: vi.fn(async () => []) } }));
 vi.mock('../appointment.service.js', () => ({ resolveBookingOptions: vi.fn(async () => ({ services: [] })) }));
+vi.mock('../transitionClientImportAccess.service.js',()=>({hasTransitionClientImportAccess:vi.fn(async()=>false)}));
 import { createAuricwellAgendaImporter } from '../auricwellAgendaImport.service.js';
+import User from '../../models/User.model.js';
+import {hasTransitionClientImportAccess} from '../transitionClientImportAccess.service.js';
 
 const actor = { id: 7, role: 'super_admin' };
 const options = () => createAuricwellAgendaImporter().options({ actor, agencyId: 2, providerId: 19 });
 beforeEach(() => {
+  hasTransitionClientImportAccess.mockResolvedValue(false);
   state.rollout = true;
   state.person = { id: 19, first_name: 'DEMO', last_name: 'Dual role', role: 'admin', credential: 'LPC', status: 'ACTIVE_EMPLOYEE', is_active: 1, is_archived: 0,
     membership_active: 1, sees_clients: 1, has_provider_access: 1, agency_role: null, public_details_json: null };
 });
 
 describe('agenda uses the canonical care and booking eligibility gates', () => {
+  it('admits a transition delegate within their active practice without changing their role or allowing cross-practice access',async()=>{
+    const delegate={id:8,role:'provider_plus'},membership=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:2,is_active:1}]);
+    hasTransitionClientImportAccess.mockImplementation(async(_actor,aid)=>aid===2);
+    try {
+      await expect(createAuricwellAgendaImporter().options({actor:delegate,agencyId:2,providerId:19})).resolves.toMatchObject({providerId:19});
+      expect(delegate).toEqual({id:8,role:'provider_plus'});
+      membership.mockResolvedValue([{id:6,is_active:1}]);
+      await expect(createAuricwellAgendaImporter().options({actor:delegate,agencyId:2,providerId:19})).rejects.toMatchObject({status:403});
+      await expect(createAuricwellAgendaImporter().options({actor:delegate,agencyId:6,providerId:19})).rejects.toMatchObject({status:403});
+    }finally{membership.mockRestore();}
+  });
   it('accepts active dual-role administrators who see clients and have booking enabled', async () => {
     await expect(options()).resolves.toMatchObject({ agencyId: 2, providerId: 19 });
   });

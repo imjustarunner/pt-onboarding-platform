@@ -12,6 +12,7 @@ import pool from '../config/database.js';
 import { deriveCredentialTier, eligibleServiceCodesForTier, isServiceCodeDeniedForTier } from '../utils/clinicalServiceCodeEligibility.js';
 import { filterServiceCodesForCredential, grantedServiceCodesForProvider, loadCredentialOverrides } from './billingRules.service.js';
 import { resolvePolicyRuleForServiceCode, isServiceCodeEnabledForAgency } from './billingPolicy.service.js';
+import { isTransitionSchedulingSelection } from './transitionSchedulingContext.service.js';
 
 const FALLBACK_APPOINTMENT_TYPES = [
   { code: 'SESSION', label: 'Session', colorToken: 'session', sortOrder: 10 },
@@ -325,6 +326,12 @@ export async function validateSchedulingSelection({
   const normalizedAppointmentTypeCode = normalizeCode(appointmentTypeCode);
   const normalizedAppointmentSubtypeCode = normalizeCode(appointmentSubtypeCode);
   const normalizedServiceCode = normalizeCode(serviceCode);
+  const transitionScheduling=isTransitionSchedulingSelection({actorUserId,agencyId,providerId,tenantServiceId,serviceCode:normalizedServiceCode});
+  if(transitionScheduling) {
+    const service=await TenantService.findById(tenantServiceId,agencyId);
+    if(!service?.isActive || !service.isStaffBookable || !service.allowsIndividual || normalizeCode(service.serviceCode)!==normalizedServiceCode)
+      throw Object.assign(new Error('Choose an active individual service configured for this practice.'),{status:400,code:'TRANSITION_SERVICE_UNAVAILABLE'});
+  }
   if (enforceSessionRollout && DIRECT_SERVICE_APPOINTMENT_TYPES.has(normalizedAppointmentTypeCode)) {
     if (normalizedServiceCode === 'TUTORING') await requireClientSessionBooking(agencyId, providerId, undefined, {businessType:'tutoring'});
     else await requireClientSessionBooking(agencyId, providerId, undefined, { actorUserId });
@@ -336,6 +343,9 @@ export async function validateSchedulingSelection({
 
   const metadata = await getSchedulingBookingMetadata({ userRole, providerCredentialText, agencyId, providerId,
     businessType:normalizedServiceCode==='TUTORING'?'tutoring':null,tenantServiceId });
+  if(transitionScheduling && !(normalizedServiceCode==='TUTORING'
+    ? metadata.careEligibility?.canProvideTutoring || metadata.careEligibility?.canProvideCare : metadata.careEligibility?.canProvideCare))
+    throw Object.assign(new Error('Client care is not enabled for the selected provider in this practice.'),{status:403,code:'CARE_PROVIDER_ASSIGNMENT_REQUIRED'});
   const typeCodes = new Set((metadata.appointmentTypes || []).map((t) => t.code));
   const subtypeRows = metadata.appointmentSubtypes || [];
 
@@ -379,16 +389,16 @@ export async function validateSchedulingSelection({
       err.code = 'SERVICE_CODE_DISABLED_BY_AGENCY';
       throw err;
     }
-    if (policyRule && !policyRule.allowedForCredentialTier) {
-      const err = new Error(`You are not permitted to book service code ${normalizedServiceCode}`);
+    if (!transitionScheduling && policyRule && !policyRule.allowedForCredentialTier) {
+      const err = new Error(`The selected provider’s ${metadata.careEligibility?.hcbsCategory ? `HCBS Category ${metadata.careEligibility.hcbsCategory}` : 'care classification'} is not enabled for service code ${normalizedServiceCode}. Review the provider’s care classification and agency service-code policy.`);
       err.status = 403;
       err.code = 'SERVICE_CODE_NOT_ALLOWED';
       throw err;
     }
 
     const allowedSet = new Set((metadata.eligibleServiceCodes || []).map((c) => c.code));
-    if (!allowedSet.has(normalizedServiceCode)) {
-      const err = new Error(`You are not permitted to book service code ${normalizedServiceCode}`);
+    if (!transitionScheduling && !allowedSet.has(normalizedServiceCode)) {
+      const err = new Error(`Service code ${normalizedServiceCode} is not enabled for the selected provider’s care classification or service assignments. Review the provider’s HCBS category and assigned services.`);
       err.status = 403;
       err.code = 'SERVICE_CODE_NOT_ALLOWED';
       throw err;
