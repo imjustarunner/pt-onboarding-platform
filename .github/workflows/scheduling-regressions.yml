@@ -13,12 +13,19 @@ on:
       - 'frontend/**'
       - '.github/workflows/scheduling-regressions.yml'
   workflow_dispatch:
+    inputs:
+      provider_offboarding_only:
+        description: 'Retest provider/consent checks while retaining unchanged passing timezone matrices'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   scheduling:
+    if: ${{ !inputs.provider_offboarding_only }}
     runs-on: ubuntu-latest
     strategy:
       matrix:

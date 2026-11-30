@@ -1,5 +1,6 @@
 import {expect,it,vi} from 'vitest';
 import {enrollmentSignerIdentity} from '../../utils/enrollmentSignerIdentity.js';
+import { assertCoachingIntakeResponses, isDocumentFreeCoachingInquiry } from '../../utils/coachingIntakeValidation.js';
 import fs from 'node:fs';
 import * as signing from '../../utils/multiChildIntake.js';
 import { assertInvitedEnrollmentChildren } from '../../services/coGuardianEnrollmentRoster.js';
@@ -16,6 +17,8 @@ const source=fs.readFileSync(new URL('../publicIntake.controller.js',import.meta
 // These fixtures exercise ordinary enrollment. Client-update packet authority
 // is tested separately with real saved keys and current guardian permissions.
 const ordinaryPacketBoundary={
+ assertCoachingIntakeResponses,
+ isDocumentFreeCoachingInquiry,
  isClientUpdatePacket:()=>false,
  assertClientUpdateSubmissionContext:async()=>null,
  resolveClientUpdatePacketBinding:async()=>null
