@@ -582,7 +582,7 @@ jobs:
               --vpc-egress=private-ranges-only \
               --add-cloudsql-instances=${CLOUD_SQL_CONNECTION_NAME} \
               --update-env-vars="${ENV_VARS}" \
-              --memory=2Gi \
+              --memory=4Gi \
               --cpu=1 \
               --no-cpu-throttling \
               --cpu-boost \
