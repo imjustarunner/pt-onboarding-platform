@@ -36,6 +36,15 @@ jobs:
         run: |
           npm ci --prefix backend
           npm ci --prefix frontend --ignore-scripts
+      - name: Authorized staff scheduling and school linkage with actual MySQL 8
+        env:
+          SCHOOL_TRANSITION_TEST_MYSQL_PORT: '33316'
+          RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
+          RECOVERY_TEST_MYSQL_PORT: '33316'
+        run: |
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --maxWorkers=2
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduling.config.js scheduling.transitionAgendaStaffAccess scheduling.clientSessionBookingRollout --maxWorkers=2
       - name: Session access, invitations, materials, evidence and shared regressions
         working-directory: backend
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js --maxWorkers=2
@@ -48,15 +57,6 @@ jobs:
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
           RECOVERY_TEST_MYSQL_PORT: '33316'
         run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql tutoringRoomAddress learningPlanEditing.mysql --maxWorkers=1
-      - name: Authorized staff scheduling and school linkage with actual MySQL 8
-        env:
-          SCHOOL_TRANSITION_TEST_MYSQL_PORT: '33316'
-          RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
-          RECOVERY_TEST_MYSQL_PORT: '33316'
-        run: |
-          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --maxWorkers=2
-          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
-          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduling.config.js scheduling.transitionAgendaStaffAccess scheduling.clientSessionBookingRollout --maxWorkers=2
       - name: Kimi automatic agreements, coaching isolation and intake regressions
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.kimi-readiness.config.js --maxWorkers=2
