@@ -36,3 +36,11 @@ it('shows migration or stale-write failures without optimistic success or a seco
  await wrapper.findAll('button').find(button=>button.text()==='Change appointment time').trigger('click');await wrapper.find('.move').trigger('submit');await flushPromises();
  expect(wrapper.find('[role=alert]').text()).toContain('changed');expect(m.post).not.toHaveBeenCalled();
 });
+
+it('shows actual EHR times and standing 5-of-6 capacity even for a canceled visit, without billing codes',async()=>{
+ m.get.mockResolvedValue({data:{...state(),capacity:[{weekday:'Monday',total:6,used:5,available:1}],appointments:[{...state().appointments[0],clientLabel:'QA Student',durationMinutes:60,status:'canceled_by_provider',canMove:false,serviceCode:'90837'}]}});
+ wrapper=mount(SchoolBookedSessions,{props:{schoolOrganizationId:451,providerUserId:7}});await flushPromises();
+ expect(wrapper.text()).toContain('5 of 6 places used');expect(wrapper.text()).toContain('1 opening');expect(wrapper.text()).toContain('60 minutes');expect(wrapper.text()).toContain('place reserved');expect(wrapper.text()).not.toContain('90837');
+ expect(wrapper.findAll('button').some(button=>button.text()==='Print classroom slip')).toBe(false);
+ expect(wrapper.emitted('transition').at(-1)).toEqual([true]);
+});

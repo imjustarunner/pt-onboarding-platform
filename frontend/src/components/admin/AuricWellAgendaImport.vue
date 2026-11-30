@@ -73,7 +73,7 @@
                   <details v-if="row.occurrenceDates?.length > 1"><summary>{{ row.occurrenceDates.length }} dates</summary><small v-for="date in row.occurrenceDates" :key="date">{{ date }}</small></details>
                   <small v-if="row.pastedDates?.length > 1">{{ row.pastedDates.length }} visits in the paste</small>
                 </td>
-                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Replaces the linked school planning hold.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
+                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Uses this client’s standing school place. The booked time appears in SchoolCareBridge.</small><small v-if="row.schoolSlotWillBeAssigned">An open school place will be reserved for this client. Canceling a visit keeps that place.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
               </tr>
             </tbody>
           </table>
@@ -147,7 +147,7 @@ watch(busy, value => emit('busy', value), { flush: 'sync' });
 let requestId = 0;
 const contextKey = () => `${Number(props.agencyId)}:${Number(props.providerId)}`;
 const schoolFor = row => options.value?.locations.find(location => Number(location.id) === Number(row.serviceLocationId))?.schoolId || null;
-const availableSlots = row => (options.value?.schoolSlots || []).filter(slot => Number(slot.schoolId) === Number(schoolFor(row)) && Number(slot.clientId) === Number(row.clientId));
+const availableSlots = row => (options.value?.schoolSlots || []).filter(slot => Number(slot.schoolId) === Number(schoolFor(row)) && (Number(slot.clientId) === Number(row.clientId) || !slot.clientId));
 function clientsFor(row) {
   const ids = row.clientCandidateIds || [];
   return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id))).map(client => ({ ...client, label: `${client.label} · #${client.id}` }));

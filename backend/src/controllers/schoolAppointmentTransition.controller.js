@@ -1,9 +1,10 @@
+import { schoolTransitionBatch } from '../services/schoolTransitionBatch.service.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { addDaysYmd } from '../utils/scheduleRecurrence.js';
 import { wallMysqlToUtcMysql } from '../utils/zonedWallTime.util.js';
 import {
-  schoolTransitionAccess, readSchoolTransition, saveSchoolTransition,
+  schoolTransitionAccess, readSchoolTransition, saveSchoolTransition, readSchoolStandingCapacity,
   linkSchoolAppointment, listSchoolBookedSessions, moveSchoolBookedSession,
   schoolTransitionSchemaError, schoolTransitionDate
 } from '../services/schoolAppointmentTransition.service.js';
@@ -35,6 +36,7 @@ export const getSchoolTransition=schoolTransitionHandler(async(req,res)=>{
       (SELECT COUNT(*) FROM school_schedule_appointment_links l WHERE l.slot_id=s.id) linked_count
     FROM soft_schedule_slots s LEFT JOIN clients c ON c.id=s.client_id AND c.agency_id=?
     WHERE s.school_organization_id=? AND s.provider_user_id=? ORDER BY FIELD(s.weekday,'Monday','Tuesday','Wednesday','Thursday','Friday'),s.slot_index`,[context.agencyId,context.schoolId,context.providerId]);
+  const capacity=await readSchoolStandingCapacity({context});
   let candidates=[];
   if(context.canManage && transition) {
     [candidates]=await pool.execute(`SELECT a.id,a.start_at,a.end_at,a.status,ap.client_id,c.initials,c.identifier_code,
@@ -47,7 +49,7 @@ export const getSchoolTransition=schoolTransitionHandler(async(req,res)=>{
       ORDER BY a.start_at,a.id LIMIT 501`,[context.agencyId,context.providerId,context.schoolId,wallMysqlToUtcMysql(`${startDate} 00:00:00`,context.timeZone),wallMysqlToUtcMysql(`${endDate} 00:00:00`,context.timeZone),context.schoolId,context.schoolId]);
     if(candidates.length>500)throw fail(422,'Choose a shorter school schedule range.');
   }
-  res.json({...context,...result,today,startDate,endDate,slots,candidates});
+  res.json({...context,...result,today,startDate,endDate,slots,candidates,capacity});
 });
 export const putSchoolTransition=schoolTransitionHandler(async(req,res)=>{
   const context=await access(req,true);
@@ -70,3 +72,6 @@ export const putSchoolBookedSession=schoolTransitionHandler(async(req,res)=>{
   const context=await access(req);
   res.json(await moveSchoolBookedSession({context,appointmentId:req.params.appointmentId,actorUserId:req.user.id,input:req.body||{}}));
 });
+
+export const previewSchoolTransitionBatch=schoolTransitionHandler(async(req,res)=>res.json(await schoolTransitionBatch.preview({actor:req.user,input:req.body||{}})));
+export const applySchoolTransitionBatch=schoolTransitionHandler(async(req,res)=>res.json(await schoolTransitionBatch.apply({actor:req.user,input:req.body||{}})));

@@ -43,3 +43,13 @@ it('selects the family service agency from authorized care contexts without gran
  expect(chosen.id).toBe(453);expect(familyPortalDashboardPath(chosen)).toBe('/nlu-qa-demo/guardian?portal=nlu-qa-demo');
  expect(resolveFamilyPortalOrganization(agencies,'unrelated')).toBeNull();
 });
+
+it('groups reviewed agency charts as one child without combining their permissions or namesakes',async()=>{
+ const {familyPeople}=await import('../familyPortalContext.js');
+ const profiles=[{client_id:1,full_name:'QA Child',caseload_identity:'reviewed-id',agency_id:2,no_view:true},
+  {client_id:2,full_name:'QA Child',caseload_identity:'reviewed-id',agency_id:6,no_view:false},
+  {client_id:3,full_name:'QA Child',agency_id:2,no_view:true}];
+ const people=familyPeople(profiles,2);expect(people).toHaveLength(2);expect(people[0].charts).toHaveLength(2);expect(people[0].person).toBe(profiles[1]);
+ expect(people[0].charts[0].no_view).toBe(true);expect(people[0].charts[1].no_view).toBe(false);
+ expect(people[1].charts.map(row=>row.client_id)).toEqual([3]);
+});

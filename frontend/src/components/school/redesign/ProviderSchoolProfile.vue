@@ -180,7 +180,7 @@
             <div v-if="messagesOpen" class="muted">
               Soft schedule is collapsed while messaging is open.
             </div>
-            <SoftScheduleEditor
+            <SoftScheduleEditor :day-only="schoolAppointmentsConnected"
               v-else
               :slots="softSlots"
               :caseload-clients="selectedDayClients"
@@ -191,8 +191,8 @@
               @save="saveSoftSlots"
               @move="moveSoftSlot"
             />
-            <SchoolWeeklyBooking v-if="canSelfEditAvailability && !messagesOpen" :school-organization-id="schoolOrganizationId" :provider-user-id="providerUserId" :weekday="selectedWeekday" :revision="softSlots" />
-            <SchoolBookedSessions v-if="!messagesOpen" :school-organization-id="schoolOrganizationId" :provider-user-id="providerUserId" :revision="softSlots" />
+            <SchoolWeeklyBooking v-if="canSelfEditAvailability && !messagesOpen && !schoolAppointmentsConnected" :school-organization-id="schoolOrganizationId" :provider-user-id="providerUserId" :weekday="selectedWeekday" :revision="softSlots" />
+            <SchoolBookedSessions @transition="schoolAppointmentsConnected = $event" v-if="!messagesOpen" :school-organization-id="schoolOrganizationId" :provider-user-id="providerUserId" :revision="softSlots" />
             <div v-if="skillsMeetingsLoading" class="muted" style="margin-top: 10px;">Loading skills group meetings…</div>
             <div v-else-if="skillsMeetingsError" class="muted" style="margin-top: 10px;">{{ skillsMeetingsError }}</div>
             <div v-else-if="skillsMeetings.length" class="skills-meetings">
@@ -439,6 +439,9 @@ const props = defineProps({
   /** Hogwarts public demo: back stays on /school-onboarding/demo instead of /:slug/dashboard */
   publicDemoMode: { type: Boolean, default: false }
 });
+const schoolAppointmentsConnected = ref(false);
+watch(()=>[props.schoolOrganizationId,props.providerUserId],()=>{schoolAppointmentsConnected.value=false;});
+
 defineEmits(['open-client']);
 
 const authStore = useAuthStore();

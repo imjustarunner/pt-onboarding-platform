@@ -73,7 +73,7 @@ async function loadContext({ actor, agencyId, providerId, planner }) {
     const schoolParams = schoolIds.map(() => '?').join(',');
     [[schoolSlots], [schoolAssignments], [schoolDays]] = await Promise.all([
       pool.execute(`SELECT id,school_organization_id,client_id,weekday,start_time,end_time
-        FROM soft_schedule_slots WHERE provider_user_id=? AND client_id IN (${clientParams})
+        FROM soft_schedule_slots WHERE provider_user_id=? AND (client_id IN (${clientParams}) OR client_id IS NULL)
           AND school_organization_id IN (${schoolParams}) ORDER BY school_organization_id,weekday,slot_index,id`,
       [providerId, ...clientIds, ...schoolIds]),
       pool.execute(`SELECT client_id,organization_id FROM client_organization_assignments WHERE is_active=1
@@ -369,13 +369,12 @@ export function createAuricwellAgendaImporter(overrides = {}) {
           candidate.source = sourceFor(candidate);
           if (seen.has(candidate.source)) throw fail(409, `This appointment is repeated in row ${seen.get(candidate.source)}. Remove the duplicate row.`);
           for (const prior of occurrences) if (prior.startAt < candidate.endAt && prior.endAt > candidate.startAt) throw fail(409, `This time overlaps another imported appointment in row ${prior.rowNumber}.`);
-          const hasMatchingHold = (context.schoolSlots || []).some(slot => Number(slot.client_id) === clientId
-            && Number(slot.school_organization_id) === candidate.schoolId && slot.weekday === schoolWeekday);
-          if (candidate.schoolId && (mode === 'legacy' || row.schoolSlotId || hasMatchingHold)) {
+          if (candidate.schoolId) {
             if (timeZone !== context.timeZone) throw fail(400, 'Use the practice time zone for school agenda appointments.');
-            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, actorUserId: actor.id });
+            const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, startTime: row.startTime, endTime: row.endTime, actorUserId: actor.id });
             candidate.schoolSlotId = Number(school.slotId); row.schoolSlotId = Number(school.slotId);
-            candidate.schoolTransitionState = digest(school);
+            candidate.schoolTransitionState = digest({...school,needsAssignment:undefined});
+            row.schoolSlotWillBeAssigned = school.needsAssignment === true;
             row.replacesSchoolHold = true;
           }
           const existing = await deps.findExisting(candidate);

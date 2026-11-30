@@ -85,3 +85,10 @@ describe('SoftScheduleEditor', () => {
   });
 });
 
+
+it('shows standing day places after cutover without competing planning-time controls',async()=>{
+ const wrapper=mount(SoftScheduleEditor,{props:{dayOnly:true,caseloadClients:[{id:1,initials:'AA'}],slots:[{id:10,client_id:1,appointment_linked:true,start_time:'08:00',end_time:'09:00'}]}});
+ expect(wrapper.findAll('.row')).toHaveLength(1);expect(wrapper.findAll('input[type=time]')).toHaveLength(0);
+ await wrapper.get('button').trigger('click');expect(wrapper.emitted('save')[0][0][0]).toMatchObject({client_id:1,start_time:'08:00',end_time:'09:00'});
+ wrapper.unmount();
+});

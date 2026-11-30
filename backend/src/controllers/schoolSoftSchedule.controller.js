@@ -603,7 +603,7 @@ export const listDayProviders = async (req, res, next) => {
       try {
         const placeholders = providerIds.map(() => '?').join(',');
         const [cntRows] = await pool.execute(
-          `SELECT s.provider_user_id, COUNT(*) AS cnt
+          `SELECT s.provider_user_id, COUNT(DISTINCT s.client_id) AS cnt
            FROM soft_schedule_slots s
            WHERE s.school_organization_id = ?
              AND s.weekday = ?

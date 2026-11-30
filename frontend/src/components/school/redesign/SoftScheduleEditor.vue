@@ -2,9 +2,9 @@
   <div class="editor" data-tour="school-soft-schedule">
     <div class="header">
       <div>
-        <div class="title">Regular school planning times</div>
+        <div class="title">Standing school places</div>
         <div class="subtitle">
-          Save a client and planning time before booking weekly appointments. Linked bookings appear in Booked school sessions, where time changes update the actual appointment.
+          Reserve each client’s place with this provider and weekday. Actual appointment times appear in Booked school sessions. Canceling a visit keeps the client’s place reserved.
         </div>
       </div>
       <button class="btn btn-primary btn-sm" type="button" :disabled="saving" @click="save">
@@ -37,14 +37,14 @@
           </label>
         </div>
 
-        <div class="time">
+        <div v-if="!dayOnly" class="time">
           <label class="label-inline" :for="`slot-start-${idx}`">
             <span class="k">Start</span>
             <input :id="`slot-start-${idx}`" v-model="s.start_time" type="time" class="input" />
           </label>
         </div>
 
-        <div class="time">
+        <div v-if="!dayOnly" class="time">
           <label class="label-inline" :for="`slot-end-${idx}`">
             <span class="k">End</span>
             <input :id="`slot-end-${idx}`" v-model="s.end_time" type="time" class="input" />
@@ -74,6 +74,7 @@ import { formatSchoolPortalClientLabel } from '../../../utils/schoolPortalClient
 import { isSchoolScheduleClientLocked } from '../../../utils/schoolStaffRoiLabels.js';
 
 const props = defineProps({
+  dayOnly: { type: Boolean, default: false },
   slots: { type: Array, default: () => [] },
   caseloadClients: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
@@ -91,7 +92,7 @@ const isHighlightedSlot = (s) => {
 const emit = defineEmits(['save']);
 
 const draftSlots = ref([]);
-const planningSlots = computed(()=>draftSlots.value.filter(slot=>!slot.appointment_linked));
+const planningSlots = computed(()=>props.dayOnly ? draftSlots.value : draftSlots.value.filter(slot=>!slot.appointment_linked));
 
 const normalize = (s) => {
   const rawId = Number(s?.client_id);

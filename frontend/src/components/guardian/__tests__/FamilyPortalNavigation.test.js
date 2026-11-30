@@ -41,11 +41,12 @@ it('keeps one child while switching between agencies and two services in one age
  api.get.mockImplementation(async url=>({data:url==='/guardian-portal/overview'?{children:[multi],programs:agencies}:{events:[],items:[],documents:[],grants:[],subjects:[],plans:[]}}));
  const{w,router}=await setup();
  expect(w.findAll('.family-profile-card')).toHaveLength(1);
- const profilePicker=w.find('.family-profile-picker');
- await profilePicker.find('.picker-trigger').trigger('click');
- expect(profilePicker.findAll('[role=option]')).toHaveLength(2);
- expect(profilePicker.findAll('[aria-selected=true]')).toHaveLength(1);
- await profilePicker.findAll('[role=group]')[1].find('[role=option]').trigger('click');await flushPromises();
+ expect(w.find('.family-profile-picker').exists()).toBe(false);
+ const agencyPicker=w.findAll('.context-picker').find(picker=>picker.text().includes('Agency'));
+ await agencyPicker.find('.picker-trigger').trigger('click');
+ expect(agencyPicker.findAll('[role=option]')).toHaveLength(2);
+ expect(agencyPicker.findAll('[aria-selected=true]')).toHaveLength(1);
+ await agencyPicker.findAll('[role=option]').find(option=>option.text().includes('Next Level Up')).trigger('click');await flushPromises();
  expect(router.currentRoute.value.path).toBe('/nlu/guardian');
  expect(useGuardianStore().selectedChildId).toBe(3);
  w.findComponent(Shell).vm.$emit('navigate','family');await flushPromises();
@@ -247,4 +248,17 @@ it('opens the branded school connection directly from the enrolled child’s car
  expect(w.findComponent(Shell).props('brandName')).toBe('SchoolCareBridge');
  expect(w.findComponent({name:'GuardianSchoolCareBridge'}).props('schools')[0].name).toBe('Hogwarts');
  w.unmount();
+});
+
+it('shows linked agency charts as one child with branded affiliation switches in both header and family card',async()=>{
+ const charts=[{...person(1,2,'Avery'),caseload_identity:'reviewed-one-child'},
+  {...person(2,6,'Avery','learning'),caseload_identity:'reviewed-one-child'}];
+ api.get.mockImplementation(async url=>({data:url==='/guardian-portal/overview'?{children:charts,programs:agencies}:{events:[],items:[],documents:[],grants:[],subjects:[],plans:[]}}));
+ const{w,router}=await setup('/itsco/guardian',{ClientChartSwitcher:false,ClientAgencyLogo:true});
+ expect(w.findAll('.family-profile-card')).toHaveLength(1);expect(w.find('.family-profile-picker').exists()).toBe(false);
+ const header=w.find('.family-context .chart-switcher');expect(header.findAll('button')).toHaveLength(2);
+ await header.findAll('button').find(button=>button.text().includes('Next Level Up')).trigger('click');await flushPromises();
+ expect(router.currentRoute.value.path).toBe('/nlu/guardian');expect(useGuardianStore().selectedChildId).toBe(2);
+ w.findComponent(Shell).vm.$emit('navigate','family');await flushPromises();expect(w.findAll('.family-profile-card')).toHaveLength(1);
+ expect(w.findAll('.family-profile-card .chart-switcher button').find(button=>button.attributes('aria-pressed')==='true').text()).toContain('Next Level Up');w.unmount();
 });

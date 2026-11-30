@@ -1,9 +1,11 @@
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
-import { listTransitionSchools, getSchoolTransition, putSchoolTransition, linkSchoolTransitionAppointments, putSchoolBookedSession } from '../controllers/schoolAppointmentTransition.controller.js';
+import { previewSchoolTransitionBatch, applySchoolTransitionBatch, listTransitionSchools, getSchoolTransition, putSchoolTransition, linkSchoolTransitionAppointments, putSchoolBookedSession } from '../controllers/schoolAppointmentTransition.controller.js';
 const router=express.Router();
 router.use(authenticate);
 router.get('/schools',listTransitionSchools);
+router.post('/batch/preview',previewSchoolTransitionBatch);
+router.post('/batch/apply',applySchoolTransitionBatch);
 router.get('/:schoolId/providers/:providerId',getSchoolTransition);
 router.put('/:schoolId/providers/:providerId',putSchoolTransition);
 router.post('/:schoolId/providers/:providerId/links',linkSchoolTransitionAppointments);

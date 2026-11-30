@@ -8,12 +8,13 @@
       </label>
       <p v-if="activePanel==='family_messages'" class="family-message-context" role="status">{{ ft("All authorized family profiles · Choose a client and service in Messages below.") }}</p>
       <div v-else-if="allFamilyProfiles.length" class="family-context">
-        <PortalContextPicker v-if="familyAgencies.length > 1" :label="ft('Agency')" :model-value="currentAgencyId" :groups="agencyPickerGroups" @update:model-value="chooseAgency" />
-        <PortalContextPicker v-if="allFamilyProfiles.length > 1 || familyAgencies.length > 1" class="family-profile-picker" :label="ft('Viewing')" :model-value="`${currentAgencyId}:${selectedChildId}`" :groups="profilePickerGroups" :placeholder="ft('Choose a profile')" :hint="ft('Choose a family member and organization. Each service keeps its own information.')" @select="option => chooseFamilyProfile(option.clientId, null, option.agencyId)" />
-        <div v-if="allFamilyProfiles.length===1 && familyAgencies.length<=1" class="single-profile family-current-profile"><small>{{ ft('Viewing') }}</small><strong>{{ profileLabel(selectedChild) }}</strong></div>
+        <PortalContextPicker v-if="familyAgencies.length > 1 && !singlePersonChartTabs" :label="ft('Agency')" :model-value="currentAgencyId" :groups="agencyPickerGroups" @update:model-value="chooseAgency" />
+        <PortalContextPicker v-if="familyMembers.length > 1" class="family-profile-picker" :label="ft('Viewing')" :model-value="`${currentAgencyId}:${selectedChildId}`" :groups="profilePickerGroups" :placeholder="ft('Choose a profile')" :hint="ft('Choose a family member and organization. Each service keeps its own information.')" @select="option => chooseFamilyProfile(option.clientId, null, option.agencyId)" />
+        <div v-if="familyMembers.length===1" class="single-profile family-current-profile"><small>{{ ft('Viewing') }}</small><strong>{{ profileLabel(selectedChild) }}</strong></div>
+        <ClientChartSwitcher v-if="selectedFamilyPerson?.charts.length > 1" family :charts="affiliationChoices(selectedFamilyPerson)" :current-id="selectedChildId" :label="`Agency affiliations for ${profileLabel(selectedFamilyPerson.person)}`" @select="chart => chooseFamilyProfile(chart.id,null,chart.agencyId)" />
         <PortalContextPicker v-if="selectedServices.length > 1" :label="ft(limitedServicePortal?'Past provider':'Service & team')" :model-value="selectedService?.id" :groups="servicePickerGroups" @update:model-value="chooseService" />
         <div v-else-if="selectedService" class="single-profile"><small>{{ ft(limitedServicePortal?"Past provider":"Service & team") }}</small><strong>{{ft(selectedService.label)}} · {{selectedService.provider_name || ft(selectedService.service_kind==='tutoring'?"Tutor being assigned":"Provider being assigned")}}</strong></div>
-        <button class="more-family" type="button" @click="navigatePortal('family')">{{ ft(familyHomeLabel) }} <span>{{ allFamilyProfiles.length }}</span></button>
+        <button class="more-family" type="button" @click="navigatePortal('family')">{{ ft(familyHomeLabel) }} <span>{{ familyMembers.length }}</span></button>
       </div>
     </template>
     <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
@@ -56,14 +57,15 @@
           <div class="panel guardian-panel">
             <section v-if="activePanel === 'family'" class="family-overview" aria-label="All family profiles">
               <GuardianSchoolReleaseNotice v-if="!isSuperadminPreview && schoolReleasePeople.length" :people="schoolReleasePeople" @open="openSchoolRelease" />
-              <FamilyDashboard :profiles="allFamilyProfiles" :preview="isSuperadminPreview" @navigate="navigatePortal" @profile="chooseFamilyProfile" /><h2>{{ allFamilyProfiles.length > 1 ? ft("Your family members") : ft("Your profile") }}</h2><p>{{ ft("Choose a profile to see their appointments, documents, and next steps.") }}</p>
-              <div class="family-profile-grid"><article v-for="person in allFamilyProfiles" :key="person.client_id" class="family-profile-card">
+              <FamilyDashboard :profiles="allFamilyProfiles" :preview="isSuperadminPreview" @navigate="navigatePortal" @profile="chooseFamilyProfile" /><h2>{{ familyMembers.length > 1 ? ft("Your family members") : ft("Your profile") }}</h2><p>{{ ft("Choose a profile to see their appointments, documents, and next steps.") }}</p>
+              <div class="family-profile-grid"><template v-for="group in familyMembers" :key="group.key"><article v-for="person in [group.person]" :key="person.client_id" class="family-profile-card">
+                <ClientChartSwitcher v-if="group.charts.length > 1" family :charts="affiliationChoices(group)" :current-id="person.client_id" :label="`Agency affiliations for ${profileLabel(person)}`" @select="chart => chooseFamilyProfile(chart.id,null,chart.agencyId)" />
                 <div class="profile-logos"><img v-if="profileAgencyIcon(person)" :src="profileAgencyIcon(person)" :alt="person.agency_name"/><img v-if="profileSchool(person)?.logo" :src="profileSchool(person).logo" :alt="profileSchool(person).name"/></div><strong>{{ profileLabel(person) }}</strong><span>{{ displayOrganization(person.agency_name) }}<template v-if="profileSchool(person)"> · {{ profileSchool(person).name }}</template></span>
                 <p v-if="!familyProfileHasRecordAccess(person)" role="status">{{ ft('Detailed records are restricted. Open Tasks & documents to review any pending enrollment, or ask the office about your access.') }}</p>
                 <details><summary>{{ ft("Profile details") }}</summary><p>{{ ['learning','tutoring'].includes(person.client_type) ? ft("Tutoring") : ft("Counseling and care") }}</p><p v-if="person.organization_type === 'school'">{{ ft("School:") }} {{ person.organization_name }}</p><p>{{ person.relationship_type === 'self' ? ft("Your own client profile") : ft("Dependent linked to your account") }}</p></details>
                 <div v-if="person.care_contexts?.length" class="family-service-links"><template v-for="context in person.care_contexts" :key="context.agency_id"><button v-for="service in context.services" :key="service.id" type="button" @click="chooseFamilyProfile(person.client_id,null,context.agency_id,service.id)">{{displayOrganization(context.agency_name)}} · {{ft(service.label)}}<small>{{service.provider_name || ft(service.service_kind==='tutoring'?"Tutor being assigned":"Provider being assigned")}}</small></button><button v-if="!context.services.length" @click="chooseFamilyProfile(person.client_id,null,context.agency_id)">{{displayOrganization(context.agency_name)}} →</button></template></div><button v-else type="button" @click="chooseFamilyProfile(person.client_id)">{{ ft("Open profile →") }}</button>
                 <button v-if="profileSchool(person)" type="button" class="school-connection-link" @click="chooseFamilyProfile(person.client_id,'schoolcarebridge',person.agency_id)"><img src="/assets/schoolcarebridge/wordmark.svg" alt="SchoolCareBridge" />{{ profileSchool(person).name }} →</button>
-              </article></div>
+              </article></template></div>
             </section>
 
             <GuardianSchoolCareBridge :time-zone="portalAgency?.timezone || 'America/Denver'" v-else-if="activePanel === 'schoolcarebridge' && hasSchoolAffiliations" :schools="schoolAffiliations.map(s=>({...s,name:displayOrganization(s.name)}))" :client-id="selectedChildId" v-model:school-id="selectedSchoolId" :client-name="childDisplayName(selectedChild)" @navigate="openAuricWellPanel" />
@@ -614,7 +616,7 @@ import FamilyAgencyContacts from '../../components/guardian/FamilyAgencyContacts
 import FamilyDashboard from '../../components/guardian/FamilyDashboard.vue';
 import GuardianEnrollmentStart from '../../components/guardian/GuardianEnrollmentStart.vue';
 import FamilyPayments from '../../components/guardian/FamilyPayments.vue';
-import { resolveFamilyPortalOrganization, familyPortalClients, familyCareAgencies, familyProfileHasRecordAccess, familyProfilesLearningOnly } from '../../utils/familyPortalContext.js';
+import { resolveFamilyPortalOrganization, familyPortalClients, familyCareAgencies, familyProfileHasRecordAccess, familyProfilesLearningOnly, familyPeople } from '../../utils/familyPortalContext.js';
 import { nluCompactMark } from '../../utils/tenantBrandAssets';
 import { AURICWELL_MARK_URL } from '../../constants/auricwellBrand';
 import GuardianSchoolCareBridge from '../../components/guardian/GuardianSchoolCareBridge.vue';
@@ -664,6 +666,7 @@ import GuardianRecordsPanel from '../../components/guardian/GuardianRecordsPanel
 import GuardianBillingTab from '../../components/guardian/GuardianBillingTab.vue';
 import GuardianInvitations from '../../components/guardian/GuardianInvitations.vue';
 import GuardianPaymentInsuranceTab from '../../components/guardian/GuardianPaymentInsuranceTab.vue';
+import ClientChartSwitcher from '../../components/clients/ClientChartSwitcher.vue';
 import GuardianDependentsTab from '../../components/guardian/GuardianDependentsTab.vue';
 import GuardianPlanProgressPanel from '../../components/guardian/GuardianPlanProgressPanel.vue';
 import GuardianSkillBuildersEventView from './GuardianSkillBuildersEventView.vue';
@@ -772,7 +775,11 @@ const allFamilyProfiles = computed(() => {
   return linked;
 });
 const readableFamilyProfiles = computed(() => allFamilyProfiles.value.filter(familyProfileHasRecordAccess));
+const familyMembers = computed(() => familyPeople(allFamilyProfiles.value, selectedChildId.value));
 const children = computed(() => familyPortalClients(allFamilyProfiles.value, portalAgency.value));
+const affiliationChoices = group => group.charts.map(chart => ({ id: chart.client_id, agencyId: chart.agency_id, agencyName: chart.agency_name, agencySlug: chart.agency_slug, logo_url: chart.agency_logo_url }));
+const selectedFamilyPerson = computed(() => familyMembers.value.find(group => group.charts.some(chart => Number(chart.client_id) === Number(selectedChildId.value))));
+const singlePersonChartTabs = computed(() => familyMembers.value.length === 1 && familyMembers.value[0].charts.length > 1 && familyAgencies.value.every(agency => familyMembers.value[0].charts.some(chart => Number(chart.agency_id) === Number(agency.id))));
 watch(children, (list) => {
   if (!list.some(c => Number(c.client_id) === Number(selectedChildId.value))) selectedChildId.value = Number(list[0]?.client_id || 0) || null;
 });

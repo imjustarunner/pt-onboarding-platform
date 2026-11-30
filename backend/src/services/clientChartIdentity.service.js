@@ -105,15 +105,15 @@ export async function linkClientChartIdentity({ review, actorUserId }) {
 }
 
 // Resolve identity only for chart rows already authorized by the caller.
-export async function attachCaseloadIdentities(rows) {
-  const ids = [...new Set(rows.map(row => Number(row.id)).filter(id => id > 0))];
+export async function attachCaseloadIdentities(rows, { idKey = 'id' } = {}) {
+  const ids = [...new Set(rows.map(row => Number(row[idKey])).filter(id => id > 0))];
   if (!ids.length) return rows;
   const [members] = await pool.execute(
     `SELECT client_id, identity_id FROM client_chart_identity_members
      WHERE client_id IN (${ids.map(() => '?').join(',')})`, ids);
   const identityByClient = new Map(members.map(member => [Number(member.client_id), member.identity_id]));
   return rows.map(row => {
-    const identityId = identityByClient.get(Number(row.id));
+    const identityId = identityByClient.get(Number(row[idKey]));
     return identityId ? { ...row, caseload_identity: identityId } : row;
   });
 }
