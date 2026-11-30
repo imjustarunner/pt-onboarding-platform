@@ -44,7 +44,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     vi.stubGlobal('crypto', webcrypto);
     setActivePinia(createPinia());
     vi.mocked(api.post).mockReset().mockResolvedValue({ data: {} });
-    vi.mocked(api.get).mockReset().mockResolvedValue({ data: {} });
+    vi.mocked(api.get).mockReset().mockImplementation(async url => ({ data: url.endsWith('/termination-workflow') ? { workflows: [] } : {} }));
   });
 
   async function workspace(aid = 'psychotherapy', { realFrame = false, realWriterChooser = false, preserveSelection = false, query = {}, demoPresentation = null, organizationSlug = '' } = {}) {

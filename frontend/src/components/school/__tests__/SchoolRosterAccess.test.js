@@ -25,9 +25,10 @@ const roster = (props = {}) => mount(ClientListGrid, {
 });
 
 describe('school roster', () => {
-  it.each(['being_seen', 'ready_to_schedule'])('shows recorded contact attempts for a %s client', client_status_key => {
+  it.each(['being_seen', 'ready_to_schedule'])('shows contact attempts only during scheduling outreach for a %s client', client_status_key => {
     const wrapper = roster({ clientsOverride: [{ ...active, client_status_key, parent_contact_attempt_count: 3 }] });
-    expect(wrapper.text()).toContain(client_status_key === 'being_seen' ? 'Contact attempts: 3' : '3 attempts');
+    if (client_status_key === 'being_seen') expect(wrapper.find('.parent-contact-attempts').exists()).toBe(false);
+    else expect(wrapper.text()).toContain('3 attempts');
     wrapper.unmount();
   });
   it('uses the selected label mode, including mixed-case initials', async () => {
