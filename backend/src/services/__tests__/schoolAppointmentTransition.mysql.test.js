@@ -38,6 +38,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
    'CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN)',
    'CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,is_active BOOLEAN,service_status VARCHAR(30))',
    'CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT)',
+   'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(30),session_context_json JSON)',
    'CREATE TABLE client_status_history(id INT AUTO_INCREMENT PRIMARY KEY,client_id INT,changed_by_user_id INT,field_changed VARCHAR(80),from_value TEXT,to_value TEXT,note TEXT)',
    'CREATE TABLE provider_school_assignments(id INT PRIMARY KEY,school_organization_id INT,provider_user_id INT,day_of_week VARCHAR(20),is_active BOOLEAN,start_time TIME,end_time TIME)',
    'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,school_organization_id INT)',
@@ -60,7 +61,8 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   // Complete the normal enrollment lifecycle schema used by the appointment domain.
   // Keep real reconciliation enabled rather than mocking away its client/status writes.
   await db.query(`ALTER TABLE clients ADD client_type VARCHAR(30),ADD service_day VARCHAR(20),ADD staff_onboarding_completed_at DATETIME,ADD agency_intake_json JSON,ADD onboarding_docs_json JSON,ADD updated_by_user_id INT,ADD last_activity_at DATETIME,ADD services_started_at DATE`);
-  await db.query('ALTER TABLE office_events ADD office_location_id INT');
+  await db.query('ALTER TABLE office_events ADD office_location_id INT,ADD booking_plan_id INT,ADD standing_assignment_id INT');
+  await db.query('ALTER TABLE provider_schedule_events ADD client_id INT');
   await db.query('ALTER TABLE clinical_sessions ADD agency_id INT,ADD client_id INT,ADD encounter_status VARCHAR(30),ADD scheduled_start_at DATETIME,ADD office_event_id INT');
   await db.query('ALTER TABLE clinical_notes ADD agency_id INT,ADD client_id INT,ADD note_type VARCHAR(40)');
   await db.query(`ALTER TABLE appointments ADD service_location_id INT,ADD source_timezone VARCHAR(60),ADD product_origin VARCHAR(30),ADD location_label VARCHAR(100),ADD service_code VARCHAR(30),ADD addon_service_codes_json JSON,ADD office_booking_request_id INT,ADD cancellation_policy_id INT,ADD cancel_deadline_at DATETIME,ADD cancellation_reason TEXT,ADD cancellation_fee_cents INT,ADD cancellation_recommendation_json JSON,ADD canceled_at DATETIME,ADD canceled_by_user_id INT,ADD others_present_names VARCHAR(500),ADD video_room_mode VARCHAR(30),ADD notification_mode VARCHAR(30)`);
