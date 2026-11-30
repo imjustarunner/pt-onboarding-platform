@@ -33,7 +33,7 @@
               :aria-pressed="selectedClient === client.id" :disabled="busy"
               @click="selectedClient = selectedClient === client.id ? null : client.id"
               @dragstart="startDrag($event, client.id)" @dragend="endDrag">
-              {{ client.label }}
+              {{ client.label }}<small v-if="client.schools.length">{{ schoolNames(client) }}</small>
             </button>
           </div>
         </div>
@@ -62,7 +62,7 @@
         <section class="planner-panel day-draft" aria-label="Appointments to schedule">
           <div class="roster-heading">
             <h3>Appointments to schedule</h3>
-            <span v-if="rows.length">{{ rows.length }} visits · {{ durationLabel(totalMinutes) }}</span>
+            <span v-if="rows.length">{{ totalVisits }} visits · {{ durationLabel(totalMinutes) }} total</span>
           </div>
           <p v-if="!rows.length" class="empty-draft">Add a client to the timeline to plan this day.</p>
           <article v-for="row in orderedRows" :key="row.rowId" class="draft-row">
@@ -78,20 +78,25 @@
                 </select>
               </label>
               <label>Location
-                <select v-model="row.serviceLocationId" :disabled="busy" @change="changeLocation(row)">
-                  <option :value="null">Choose location</option>
-                  <option v-for="location in locationsFor(row.clientId)" :key="location.id" :value="location.id">{{ serviceLocationDisplay(location) }}</option>
+                <AuricWellAgendaSearchSelect v-model="row.serviceLocationId" :options="locationChoices(row)"
+                  :label="`Location for ${clientFor(row.clientId)?.label}`" placeholder="Search school or service location" :disabled="busy" @change="changeLocation(row)" />
+              </label>
+              <label>Start <input v-model="row.startTime" type="time" :disabled="busy" @input="moveStart(row)" /></label>
+              <label>End <input v-model="row.endTime" type="time" :disabled="busy" @input="changeDuration(row)" /></label>
+              <label>Duration (minutes) <input :value="minutesFor(row) || ''" type="number" min="1" max="720" :disabled="busy" @input="setDuration(row, $event.target.value)" /></label>
+              <label>Attendance <input value="Client Only" readonly /></label>
+              <label>Repeats
+                <select v-model="row.recurrence" :disabled="busy" @change="invalidate">
+                  <option v-for="frequency in RECURRENCE_OPTIONS" :key="frequency.value" :value="frequency.value">{{ frequency.label }}</option>
                 </select>
               </label>
-              <label v-if="schoolSlotsFor(row).length > 1">School planning slot
-                <select v-model="row.schoolSlotId" :disabled="busy" @change="invalidate">
-                  <option :value="null">Choose a school slot</option>
-                  <option v-for="slot in schoolSlotsFor(row)" :key="slot.id" :value="slot.id">{{ slot.label }}</option>
-                </select>
+              <label v-if="row.recurrence !== 'ONCE'">Last appointment date
+                <input v-model="row.untilDate" type="date" :min="date" :max="horizon" :disabled="busy" @input="invalidate" />
               </label>
-              <label>Start <input v-model="row.startTime" type="time" :disabled="busy" @input="applyService(row)" /></label>
-              <label>End <input v-model="row.endTime" type="time" :disabled="busy" @input="invalidate" /></label>
             </div>
+            <p class="duration-summary">{{ minutesFor(row) }} minutes · {{ clockLabel(row.startTime) }}–{{ row.endTime ? clockLabel(row.endTime) : 'Choose an end time' }} · {{ recurrenceDates(row).length }} {{ recurrenceDates(row).length === 1 ? 'visit' : 'visits' }}</p>
+            <p v-if="durationWarning(row)" class="warning" role="status">{{ durationWarning(row) }}</p>
+            <p v-if="row.recurrence !== 'ONCE'" class="room-note">Books through {{ formatDate(row.untilDate, { month: 'short', day: 'numeric', year: 'numeric' }) }} within this 30-day window. Extend this series from an appointment when more dates are needed.</p>
             <p v-if="roomsFor(row).length" class="room-note">Assigned room · {{ roomsFor(row).join(', ') }}</p>
             <p v-if="reviewRows[row.rowId]?.status === 'existing'" class="room-note">Already on the calendar</p>
             <p v-for="message in reviewRows[row.rowId]?.errors || []" :key="message" class="error">{{ message }}</p>
@@ -123,7 +128,8 @@
             </template>
           </section>
 
-          <footer v-if="rows.length" class="planner-footer">
+          <footer v-if="rows.length" ref="reviewFooter" class="planner-footer" tabindex="-1">
+            <p v-if="bookingProgress" role="status">{{ bookingProgress }}</p>
             <p v-if="error" class="error" role="alert">{{ error }}</p>
             <p v-if="summary" role="status">{{ summary.newAppointments }} new · {{ summary.existingAppointments }} already scheduled · {{ summary.blockedRows }} blocked<span v-if="summary.sameDayWarning"> · Same-day visits need review</span></p>
             <label v-if="summary?.sameDayWarning" class="check"><input v-model="acknowledge" type="checkbox" :disabled="busy" /> I reviewed the same-day visits.</label>
@@ -143,10 +149,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import sharedApi from '../../services/api';
 import { transitionRequestScope } from '../../utils/transitionRequestScope.js';
-import { serviceLocationDisplay } from '../../utils/serviceLocationDisplay.js';
+import AuricWellAgendaSearchSelect from '../admin/AuricWellAgendaSearchSelect.vue';
+import { plannerLocationChoices } from '../../utils/plannerLocationChoices.js';
+import { RECURRENCE_OPTIONS, addMonthsYmd, stepDaysForRecurrence } from '../../utils/scheduleRecurrence.js';
+import { suggestPsychotherapyCodeForDuration, psychotherapyCodeOptionLabel } from '../../utils/noteAidSessionQueue.js';
 
 const props = defineProps({
   agencyId: { type: Number, required: true },
@@ -159,8 +168,10 @@ const api = transitionRequestScope(sharedApi, () => props.agencyId);
 const base = '/auricwell-agenda-import/planner';
 const durations = { '90832': 30, '90834': 45, '90837': 60 };
 const options = ref(null), day = ref(null), date = ref(''), drafts = ref({}), search = ref('');
-const selectedClient = ref(null), draggedClient = ref(null);
+const selectedClient = ref(null), draggedClient = ref(null), reviewFooter = ref(null);
+async function showReview() { await nextTick(); reviewFooter.value?.focus({ preventScroll: true }); reviewFooter.value?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }
 const loading = ref(false), dayLoading = ref(false), previewing = ref(false), saving = ref(false), checkingRooms = ref(false), requesting = ref(false);
+const bookingProgress = ref('');
 const optionError = ref(''), dayError = ref(''), error = ref(''), roomError = ref(''), result = ref('');
 const officeOptions = ref(null), requestedDays = ref({}), reviewRows = ref({}), summary = ref(null), token = ref(null), acknowledge = ref(false);
 const busy = computed(() => loading.value || previewing.value || saving.value || checkingRooms.value || requesting.value);
@@ -184,15 +195,14 @@ const clockLabel = value => {
 };
 const durationLabel = minutes => `${Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)}h ` : ''}${minutes % 60 || !minutes ? `${minutes % 60}m` : ''}`.trim();
 const hours = Array.from({ length: 13 }, (_, index) => [0, 15, 30, 45].map(minute => toClock((index + 7) * 60 + minute)));
+const horizon = computed(() => date.value ? addDays(date.value, 29) : '');
 const rows = computed(() => drafts.value[date.value] || []);
 const orderedRows = computed(() => [...rows.value].sort((a, b) => a.startTime.localeCompare(b.startTime)));
 const clientFor = id => options.value?.clients.find(client => client.id === id);
 const serviceFor = id => options.value?.services.find(service => service.id === id);
 const locationFor = id => options.value?.locations.find(location => location.id === id);
 const modality = location => location && (['02', '10'].includes(String(location.placeOfService)) ? 'TELEHEALTH' : 'IN_PERSON');
-const locationsFor = clientId => options.value.locations.filter(location => !location.schoolId || clientFor(clientId).schools.some(school => school.id === location.schoolId));
-const schoolSlotsFor = row => options.value.schoolSlots.filter(slot => slot.clientId === row.clientId
-  && slot.weekday === weekdayName.value && slot.schoolId === locationFor(row.serviceLocationId)?.schoolId);
+const locationsFor = clientId => options.value.locations.filter(location => !location.schoolId || clientFor(clientId)?.schools.some(school => school.id === location.schoolId));
 const servicesFor = row => {
   const setting = modality(locationFor(row.serviceLocationId));
   return options.value.services.filter(service => !setting || ['EITHER', setting].includes(service.modality));
@@ -202,19 +212,32 @@ function schoolIdsToday(client) {
   const slotSchools = options.value.schoolSlots.filter(slot => slot.weekday === weekdayName.value && slot.clientId === client.id).map(slot => slot.schoolId);
   return client.schools.filter(school => slotSchools.includes(school.id) || school.days.includes(weekdayName.value)).map(school => school.id);
 }
+const schoolName = school => school.name || options.value.locations.find(location => location.schoolId === school.id)?.name || `School #${school.id}`;
+const schoolNames = client => client.schools.map(schoolName).join(' · ');
 const roster = computed(() => {
-  const source = options.value?.clients.filter(client => client.label.toLowerCase().includes(search.value.trim().toLowerCase())) || [];
-  const assigned = source.filter(client => schoolIdsToday(client).length);
-  const office = source.filter(client => !client.schools.length || String(locationFor(client.defaultLocationId)?.placeOfService) === '11');
-  const rest = source.filter(client => !assigned.includes(client) && !office.includes(client));
-  return [
-    { label: `${weekdayName.value} school roster`, clients: assigned },
-    { label: 'Office clients', clients: office.filter(client => !assigned.includes(client)) },
-    { label: 'Other clients', clients: rest }
-  ].filter(group => group.clients.length);
+  const term = search.value.trim().toLocaleLowerCase();
+  const source = options.value?.clients.filter(client => `${client.label} ${schoolNames(client)}`.toLocaleLowerCase().includes(term)) || [];
+  const groups = new Map();
+  for (const client of source) {
+    const label = client.schools.length ? schoolNames(client) : 'Office / community clients';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(client);
+  }
+  return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, clients]) => ({ label, clients }));
+});
+const locationChoices = row => plannerLocationChoices(locationsFor(row.clientId), {
+  selectedId: row.serviceLocationId, preferredId: clientFor(row.clientId)?.defaultLocationId
 });
 const minutesFor = row => Math.max(0, toMinutes(row.endTime) - toMinutes(row.startTime)) || 0;
-const totalMinutes = computed(() => rows.value.reduce((sum, row) => sum + minutesFor(row), 0));
+function recurrenceDates(row) {
+  if (!row.untilDate || !row.date) return [];
+  const count = row.recurrence === 'ONCE' ? 1 : 30;
+  return Array.from({length: count}, (_, index) => row.recurrence === 'MONTHLY'
+    ? addMonthsYmd(row.date, index) : addDays(row.date, index * stepDaysForRecurrence(row.recurrence)))
+    .filter(day => day <= row.untilDate && day <= horizon.value);
+}
+const totalVisits = computed(() => rows.value.reduce((sum, row) => sum + recurrenceDates(row).length, 0));
+const totalMinutes = computed(() => rows.value.reduce((sum, row) => sum + minutesFor(row) * recurrenceDates(row).length, 0));
 const officeRows = computed(() => orderedRows.value.filter(row => String(locationFor(row.serviceLocationId)?.placeOfService) === '11'));
 const officeMinutes = computed(() => officeRows.value.reduce((sum, row) => sum + minutesFor(row), 0));
 const officeWindow = computed(() => officeRows.value.length && officeRows.value.every(row => minutesFor(row))
@@ -241,9 +264,36 @@ function invalidate() {
 function applyService(row) {
   const service = serviceFor(row.tenantServiceId);
   const duration = durations[service?.serviceCode] || Number(service?.defaultDurationMinutes);
+  row.durationMinutes = duration || null;
   if (row.startTime && duration && toMinutes(row.startTime) + duration < 1440) row.endTime = toClock(toMinutes(row.startTime) + duration);
   else row.endTime = '';
   invalidate();
+}
+function moveStart(row) {
+  const end = toMinutes(row.startTime) + Number(row.durationMinutes || 0);
+  row.endTime = row.durationMinutes && end < 1440 ? toClock(end) : '';
+  invalidate();
+}
+function changeDuration(row) {
+  row.durationMinutes = minutesFor(row);
+  const current = serviceFor(row.tenantServiceId);
+  if (['90832', '90834', '90837', '90834_EXT', '90834X2'].includes(current?.serviceCode)) {
+    const suggested = suggestPsychotherapyCodeForDuration(minutesFor(row));
+    const candidates = servicesFor(row).filter(service => service.serviceCode === suggested);
+    if (candidates.length === 1) row.tenantServiceId = candidates[0].id;
+  }
+  invalidate();
+}
+function setDuration(row, value) {
+  const minutes = Number(value), end = toMinutes(row.startTime) + minutes;
+  row.endTime = Number.isInteger(minutes) && minutes > 0 && end < 1440 ? toClock(end) : '';
+  changeDuration(row);
+}
+function durationWarning(row) {
+  const code = serviceFor(row.tenantServiceId)?.serviceCode, minutes = minutesFor(row);
+  if (!['90832', '90834', '90837'].includes(code) || !minutes) return '';
+  const expected = suggestPsychotherapyCodeForDuration(minutes);
+  return expected !== code ? `This duration needs service review. ${psychotherapyCodeOptionLabel(expected || code)}; choose an available service for the actual duration.` : '';
 }
 function changeLocation(row) {
   row.schoolSlotId = null;
@@ -274,7 +324,7 @@ function addAt(time, id = selectedClient.value) {
   const client = clientFor(id);
   if (!client || !date.value || date.value < today.value || busy.value || dayLoading.value || timeTaken(time)) return;
   const row = { rowId: `visit-${++sequence}`, clientId: client.id, date: date.value,
-    startTime: time, endTime: '', schoolSlotId: null, serviceLocationId: initialLocation(client, time) ?? null, tenantServiceId: null };
+    startTime: time, endTime: '', attendance: 'CLIENT_ONLY', recurrence: 'ONCE', untilDate: horizon.value, schoolSlotId: null, serviceLocationId: initialLocation(client, time) ?? null, tenantServiceId: null };
   const services = servicesFor(row);
   const defaults = services.filter(service => service.serviceCode === '90834');
   row.tenantServiceId = (defaults.length === 1 ? defaults[0].id : services.length === 1 ? services[0].id : null);
@@ -335,29 +385,47 @@ async function review() {
     summary.value = data.summary;
     token.value = data.previewToken;
   } catch (failure) { error.value = message(failure); }
-  finally { previewing.value = false; }
+  finally { previewing.value = false; void showReview(); }
 }
 async function commit() {
   saving.value = true;
-  error.value = '';
+  error.value = ''; bookingProgress.value = 'Scheduling the reviewed appointments…';
+  const appointments = new Map();
+  let newCount = 0, existingCount = 0;
+  const recurring = rows.value.some(row => row.recurrence !== 'ONCE');
+  const bookedThrough = horizon.value;
   try {
-    const { data } = await api.post(`${base}/commit`, {
-      ...payload(), previewToken: token.value, confirm: true, acknowledgeSameDayServices: acknowledge.value
-    }, { timeout: 120000 });
-    if (!data.complete) {
-      error.value = [data.error, data.message].filter(Boolean).join(' ');
-      return;
-    }
+    let previewToken = token.value, data;
+    do {
+      const response = await api.post(`${base}/commit`, {
+        ...payload(), previewToken, confirm: true, acknowledgeSameDayServices: acknowledge.value
+      }, { timeout: 120000 });
+      data = response.data;
+      for (const item of data.appointments || []) {
+        if (!appointments.has(item.id)) {
+          if (item.existing) existingCount++; else newCount++;
+          appointments.set(item.id, item);
+        }
+      }
+      bookingProgress.value = `Scheduled ${data.completedCount || appointments.size} of ${data.totalCount || totalVisits.value} visits…`;
+      if (!data.complete && !data.hasMore) {
+        error.value = [data.error, data.message, `${newCount || data.createdCount || 0} new appointments confirmed. Recheck before retrying; matching saved visits will be skipped.`].filter(Boolean).join(' ');
+        return;
+      }
+      previewToken = data.continuationToken;
+      if (data.hasMore && !previewToken) throw new Error('Scheduling paused. Recheck before retrying; matching saved visits will be skipped.');
+    } while (data.hasMore);
     drafts.value[date.value] = [];
     invalidate();
-    const appointmentRefs = (data.appointments || []).filter(item => !item.existing && item.id > 0).map(item => `#${item.id}`);
-    result.value = `Booked ${data.createdCount} new ${data.createdCount === 1 ? 'appointment' : 'appointments'} · ${data.existingCount} already on the calendar.`;
-    if (appointmentRefs.length) result.value += ` Appointment ${appointmentRefs.length === 1 ? 'number' : 'numbers'} ${appointmentRefs.join(', ')}.`;
-    if (data.officeRoomsBooked || data.officeVisitsWithoutRoom) result.value += ` ${data.officeRoomsBooked} with a room · ${data.officeVisitsWithoutRoom} booked without a room.`;
+    const appointmentRefs = [...appointments.values()].filter(item => !item.existing && item.id > 0).map(item => `#${item.id}`);
+    result.value = `Booked ${newCount || data.createdCount || 0} new appointments · ${existingCount || data.existingCount || 0} already on the calendar.`;
+    if (appointmentRefs.length) result.value += ` Appointment numbers ${appointmentRefs.join(', ')}.`;
+    if (recurring) result.value += ` Repeating visits are limited to ${formatDate(bookedThrough, { month: 'short', day: 'numeric', year: 'numeric' })}. Extend each series from an appointment when later dates are needed.`;
     void loadDay();
-    emit('saved', data);
-  } catch (failure) { error.value = message(failure); }
-  finally { saving.value = false; token.value = null; }
+    emit('saved', { ...data, appointments: [...appointments.values()] });
+  } catch (failure) {
+    error.value = `${message(failure)} ${newCount} new appointments confirmed so far. The last request may have saved more. Recheck before retrying; matching saved visits will be skipped.`;
+  } finally { saving.value = false; token.value = null; bookingProgress.value = ''; void showReview(); }
 }
 async function checkRooms() {
   checkingRooms.value = true;
@@ -437,6 +505,8 @@ button:not(:disabled):hover { border-color: var(--planner-accent); }
 .planner-roster { background: var(--planner-wash); }
 .client-group h4 { margin: 10px 0 5px; font-size: .82rem; }
 .client-buttons { max-height: 140px; overflow: auto; padding: 2px; }
+.client-buttons small { display:block; color:var(--planner-muted); margin-top:3px; }
+.duration-summary { margin-top:8px; font-weight:600; }
 .client-buttons button { font-size: .85rem; cursor: grab; }
 .planner-columns { display: grid; grid-template-columns: minmax(245px, 1fr) minmax(0, 1.8fr); gap: 14px; margin-top: 14px; align-items: start; }
 .planner-times { margin-top: 12px; }

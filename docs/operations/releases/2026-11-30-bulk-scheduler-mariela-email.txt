@@ -1,0 +1,14 @@
+Subject: Bulk scheduler is ready — please refresh and try again
+
+Hi Mariela,
+
+The bulk scheduler update is live. Please refresh the app, open your schedule, and try Bulk scheduler again.
+
+Active providers can now book their own sessions without waiting on the old transition/account-conversion blocker. The scheduler has searchable location choices, clients grouped by school, Client Only attendance by default, and duration changes that update the available psychotherapy code.
+
+You can choose weekly, every two, three or four weeks, or monthly repeats. Bulk bookings cover a maximum 30-day window. Please extend each recurring series from an appointment when you need later dates. Review the appointment counts and the final booking result before leaving the scheduler.
+
+If anything still blocks you, please reply with what you see so we can address it.
+
+Thank you,
+Michael Mendez

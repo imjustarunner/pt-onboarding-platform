@@ -118,7 +118,7 @@ export async function saveSchoolTransition({context,actorUserId,input,dbPool=poo
 }
 
 /** Source identity is explicit: names and same-day appointments never establish a link. */
-export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clientId,date,schoolId,slotId=null,lock=false,actorUserId,startTime=null,endTime=null,allowImportSetup=false}) {
+export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clientId,date,schoolId,slotId=null,lock=false,actorUserId,startTime=null,endTime=null,allowImportSetup=false,requireExistingSchoolAffiliation=false}) {
   const aid=positive(agencyId,'practice'),sid=positive(schoolId,'school'),pid=positive(providerId,'provider'),cid=positive(clientId,'client');
   schoolTransitionDate(date);
   await requireSchoolTransitionSchema({db});
@@ -141,7 +141,7 @@ export async function schoolAgendaLinkContext({db=pool,agencyId,providerId,clien
     WHERE c.id=? AND ${caseload.sql} AND c.compliance_archived_at IS NULL
     AND UPPER(COALESCE(c.status,'')) NOT IN ('ARCHIVED','INACTIVE','TERMINATED')
     ${allowImportSetup?'':'AND (EXISTS(SELECT 1 FROM client_organization_assignments coa WHERE coa.client_id=c.id AND coa.organization_id=? AND coa.is_active=TRUE) OR c.organization_id=?)'}`,[sid,cid,...caseload.params,...(allowImportSetup?[]:[sid,sid])]);
-  if(!client) throw fail(409,'Confirm that this active client is assigned to this provider and school before booking.');
+  if(!client || (requireExistingSchoolAffiliation && !Number(client.school_affiliated) && Number(client.organization_id)!==sid)) throw fail(409,'Confirm that this active client is assigned to this provider and school before booking.');
   const [days]=await db.execute(`SELECT day_of_week,slots_total FROM provider_school_assignments
     WHERE school_organization_id=? AND provider_user_id=? AND is_active=TRUE${lock?' FOR UPDATE':''}`,[sid,pid]);
   const [slots]=await db.execute(`SELECT s.id,s.weekday,s.client_id,s.start_time,s.end_time,s.slot_index
@@ -209,13 +209,13 @@ async function completeImportedSchoolSetup({db,context:c,actorUserId}) {
     [c.clientId,actorUserId,JSON.stringify({schoolId:c.schoolId,providerId:c.providerId,actions})]);
 }
 
-export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,appointmentId,actorUserId,seriesKey=null,allowImportSetup=false}) {
+export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,appointmentId,actorUserId,seriesKey=null,allowImportSetup=false,requireExistingSchoolAffiliation=false}) {
   if(db===pool) {
     const connection=await pool.getConnection();
     try {
       await connection.beginTransaction();
       await connection.execute('SELECT id FROM agencies WHERE id=? FOR UPDATE',[agencyId]);
-      const result=await linkSchoolAppointment({db:connection,agencyId,schoolId,slotId,appointmentId,actorUserId,seriesKey,allowImportSetup});
+      const result=await linkSchoolAppointment({db:connection,agencyId,schoolId,slotId,appointmentId,actorUserId,seriesKey,allowImportSetup,requireExistingSchoolAffiliation});
       await connection.commit();return result;
     }catch(error){await connection.rollback();throw error;}finally{connection.release();}
   }
@@ -225,11 +225,11 @@ export async function linkSchoolAppointment({db=pool,agencyId,schoolId,slotId,ap
   if(!appointment || Number(appointment.school_organization_id)!==Number(schoolId)) throw fail(409,'The appointment must use this school’s service location.');
   const [participants]=await db.execute('SELECT client_id FROM appointment_participants WHERE appointment_id=? AND client_id IS NOT NULL FOR UPDATE',[id]);
   if(participants.length!==1) throw fail(409,'Link individual school appointments with exactly one client.');
-  const context=await schoolAgendaLinkContext({db,agencyId,schoolId,slotId,actorUserId,lock:true,allowImportSetup,providerId:appointment.provider_user_id,clientId:participants[0].client_id,
+  const context=await schoolAgendaLinkContext({db,agencyId,schoolId,slotId,actorUserId,lock:true,allowImportSetup,requireExistingSchoolAffiliation,providerId:appointment.provider_user_id,clientId:participants[0].client_id,
     date:utcDateToZonedYmd(new Date(iso(appointment.start_at)),appointment.source_timezone||'America/Denver'),
     startTime:utcMysqlToZonedWallMysql(appointment.start_at,appointment.source_timezone||'America/Denver')?.slice(11,16),
     endTime:utcMysqlToZonedWallMysql(appointment.end_at,appointment.source_timezone||'America/Denver')?.slice(11,16)});
-  // Import confirmation authorizes this setup. Public/manual link routes never
+  // Confirmed import or own-caseload bulk booking authorizes this setup. Public/manual link routes never
   // forward this internal option. All writes share the appointment-link transaction.
   if(allowImportSetup) await completeImportedSchoolSetup({db,context,actorUserId});
   const [[existing]]=await db.execute('SELECT slot_id,planning_weekday,agency_id,school_organization_id,provider_user_id,client_id FROM school_schedule_appointment_links WHERE appointment_id=? FOR UPDATE',[id]);

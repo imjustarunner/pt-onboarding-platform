@@ -395,11 +395,57 @@ describe('day planner booking boundary', () => {
       startTime: '09:00', endTime: '09:45', tenantServiceId: 3, serviceLocationId: 5, recurrence: 'WEEKLY' }] };
     await expect(service.preview({ actor, input: base(), planner: true })).rejects.toMatchObject({ status: 400 });
     const display = await service.preview({ actor, input, planner: true });
-    expect(display.rows[0].occurrenceDates).toEqual(['2026-10-19']);
+    expect(display.rows[0].occurrenceDates).toEqual(['2026-10-19','2026-10-26','2026-11-02','2026-11-09','2026-11-16']);
     expect(deps.book).not.toHaveBeenCalled();
     const checked = { ...input, previewToken: display.previewToken, confirm: true };
     await expect(service.commit({ actor, input: checked })).rejects.toMatchObject({ status: 403 });
-    await expect(service.commit({ actor, input: checked, planner: true })).resolves.toMatchObject({ complete: true, createdCount: 1 });
-    expect(deps.book).toHaveBeenCalledTimes(1);
+    const batch=await service.commit({ actor, input: checked, planner: true });
+    expect(batch).toMatchObject({complete:false,hasMore:true,completedCount:4});
+    expect(await service.commit({actor,input:{...checked,previewToken:batch.continuationToken},planner:true})).toMatchObject({complete:true,createdCount:1});
+    expect(deps.book).toHaveBeenCalledTimes(5);
   });
+});
+
+describe('bulk scheduler recurrence window', () => {
+  const inputFor = (recurrence, patch={}) => ({...base(), date:'2026-10-19', rows:[{clientId:41,date:'2026-10-19',startTime:'09:00',endTime:'09:45',tenantServiceId:3,serviceLocationId:5,recurrence,...patch}]});
+  it.each([['ONCE',1],['WEEKLY',5],['BIWEEKLY',3],['EVERY_3_WEEKS',2],['EVERY_4_WEEKS',2],['MONTHLY',1]])('expands %s in a 30-day window (%s visits)',async (frequency,count)=>{
+    const preview=await service.preview({actor,input:inputFor(frequency),planner:true});
+    expect(preview.summary.blockedRows).toBe(0);expect(preview.summary.newAppointments).toBe(count);
+    expect(preview.rows[0]).toMatchObject({recurrence:frequency,attendance:'CLIENT_ONLY',untilDate:'2026-11-17'});
+    expect(preview.rows[0].occurrenceDates.every(date=>date<='2026-11-17')).toBe(true);
+  });
+  it('rejects forged end dates outside the server window and does not accept occurrence counts as an escape',async()=>{
+    const bad=await service.preview({actor,input:inputFor('WEEKLY',{untilDate:'2027-10-19',occurrenceCount:104}),planner:true});
+    expect(bad.rows[0].errors.join(' ')).toContain('30 days');expect(bad.previewToken).toBeNull();expect(deps.book).not.toHaveBeenCalled();
+    const bounded=await service.preview({actor,input:inputFor('WEEKLY',{occurrenceCount:104}),planner:true});
+    expect(bounded.summary.newAppointments).toBe(5);
+  });
+  it('honors a shorter date and preserves local times across DST',async()=>{
+    const preview=await service.preview({actor,input:inputFor('WEEKLY',{untilDate:'2026-11-03'}),planner:true});
+    expect(preview.rows[0].occurrenceDates).toEqual(['2026-10-19','2026-10-26','2026-11-02']);
+    expect(deps.checkConflict.mock.calls.map(([row])=>row.startAt)).toEqual(['2026-10-19 15:00:00','2026-10-26 15:00:00','2026-11-02 16:00:00']);
+  });
+  it('refuses expired future-only provider visits',async()=>{
+    service=createAuricwellAgendaImporter({...deps,now:()=>Date.parse('2026-10-19T18:00:00Z')});
+    const preview=await service.preview({actor,input:inputFor('ONCE'),planner:true});
+    expect(preview.summary.blockedRows).toBe(1);expect(preview.previewToken).toBeNull();
+  });
+});
+
+it('bulk school booking prepares missing day connections only for an already affiliated client on the authorized caseload',async()=>{
+ deps.loadContext.mockResolvedValue({...context(),schoolAssignments:[{client_id:41,organization_id:70}],locations:[{id:8,name:'Example School',place_of_service:'03',school_organization_id:70}]});
+ const input={...base(),date:'2026-10-19',rows:[{clientId:41,date:'2026-10-19',startTime:'09:00',endTime:'09:45',tenantServiceId:3,serviceLocationId:8,recurrence:'ONCE'}]};
+ const display=await service.preview({actor,input,planner:true});
+ expect(display.summary.blockedRows).toBe(0);
+ expect(deps.checkSchool).toHaveBeenCalledWith(expect.objectContaining({allowImportSetup:true,requireExistingSchoolAffiliation:true,slotId:null}));
+ await service.commit({actor,input:{...input,previewToken:display.previewToken,confirm:true},planner:true});
+ expect(deps.linkSchool).toHaveBeenCalledWith(expect.objectContaining({allowImportSetup:true,requireExistingSchoolAffiliation:true,actorUserId:7}));
+ deps.loadContext.mockResolvedValue({...context(),schoolAssignments:[],locations:[{id:8,name:'Example School',place_of_service:'03',school_organization_id:70}]});
+ const denied=await service.preview({actor,input,planner:true});
+ expect(denied.summary.blockedRows).toBe(1);expect(denied.rows[0].errors.join(' ')).toContain('school assigned');
+});
+
+it('includes legacy primary school names and day assignments in bulk client groups',async()=>{
+ deps.loadContext.mockResolvedValue({...context(),clients:[{id:41,full_name:'Avery Hart',status:'active',organization_id:70,provider_id:19,service_day:'Monday'}],schoolAssignments:[],locations:[{id:8,name:'Example School',place_of_service:'03',school_organization_id:70}]});
+ expect((await service.options({actor,agencyId:2,providerId:19,planner:true})).clients).toMatchObject([{id:41,schoolIds:[70],schools:[{id:70,name:'Example School',days:['Monday']}]}]);
 });

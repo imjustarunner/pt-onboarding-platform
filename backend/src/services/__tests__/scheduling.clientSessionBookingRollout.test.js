@@ -153,3 +153,28 @@ it.each(['tisi', 'nlu'])('opens %s for eligible providers while honoring individ
   m.care.mockResolvedValue({ canProvideCare: false, reason: 'Care access is off' });
   expect(await clientSessionBookingAccess(7, 12)).toMatchObject({ enabled: false, reason: 'Care access is off' });
 });
+
+it('allows all active ITSCO care providers after rollout while account conversion is pending',async()=>{
+ const opened={revision:4,enabledForAllProviders:true,providerActivationRequired:false,entries:[]};
+ const fallback=m.execute.getMockImplementation();
+ m.execute.mockImplementation(async(sql,args)=>sql.startsWith('SELECT feature_flags')?[[{feature_flags:{clientSessionBookingRollout:opened}}]]:sql.includes('FROM provider_account_conversions')?[[{id:'conversion-14',state:'password_pending'}]]:fallback(sql,args));
+ expect(await clientSessionBookingAccess(2,14)).toMatchObject({enabled:true});
+ expect(m.execute.mock.calls.some(([sql])=>sql.startsWith('SELECT id,work_email')||sql.includes('FROM provider_account_conversions'))).toBe(false);
+ m.care.mockResolvedValue({canProvideCare:false,reason:'Provider is inactive'});
+ await expect(requireClientSessionBooking(2,14)).rejects.toThrow('Provider is inactive');
+});
+it('retains an intentional pause made after opening booking',async()=>{
+ const opened={revision:4,enabledForAllProviders:true,providerActivationRequired:false,entries:[{providerUserId:14,enabled:false}]};
+ m.execute.mockResolvedValue([[{feature_flags:{clientSessionBookingRollout:opened}}]]);
+ expect((await clientSessionBookingAccess(2,15)).enabled).toBe(true);
+ expect((await clientSessionBookingAccess(2,14)).enabled).toBe(false);
+});
+it('allows a later scheduling enable without forcing conversion or rewriting credentials',async()=>{
+ const opened={revision:4,enabledForAllProviders:true,providerActivationRequired:false,entries:[]};
+ const fallback=m.execute.getMockImplementation();
+ m.execute.mockImplementation(async(sql,args)=>sql.startsWith('SELECT feature_flags')?[[{feature_flags:{clientSessionBookingRollout:opened}}]]:fallback(sql,args));
+ const saved=await saveClientSessionBookingRollout({agencyId:2,actorUserId:5,input:{...input,revision:4}});
+ expect(saved.providerActivationRequired).toBe(false);
+ expect(saved.entries[0]).toMatchObject({providerUserId:12,enabled:true});
+ expect(m.execute.mock.calls.some(([sql])=>sql.startsWith('SELECT id,work_email')||sql.includes('UPDATE users'))).toBe(false);
+});
