@@ -21,15 +21,17 @@ export const listProvidersForScheduling = async (req, res, next) => {
     const agencyId = parseAgencyId(req);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
     const activeProvidersOnly = ['true', '1'].includes(String(req.query.activeProvidersOnly || '').toLowerCase());
+    const includeTutoring = ['true','1'].includes(String(req.query.includeTutoring || '').toLowerCase());
+    const tutoringRoles = includeTutoring ? ` OR LOWER(COALESCE(NULLIF(TRIM(ua.agency_role),''),u.role,'')) IN ('provider','provider_plus','intern','intern_plus','supervisor','facilitator','qbha','clinical_practice_assistant','tutor')` : '';
     const clientAssignmentsOnly = ['true','1'].includes(String(req.query.clientAssignmentsOnly||'').toLowerCase());
     const clientProviderRoles = `(${PROVIDER_ROLE_SQL} OR LOWER(COALESCE(u.role, '')) IN ('admin','super_admin'))`;
-    const providerRoles = clientAssignmentsOnly ? clientProviderRoles : `(LOWER(COALESCE(u.role, '')) IN ('provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant','counselor','therapist','coach','employee','admin','super_admin') OR u.has_provider_access = TRUE)`;
+    const providerRoles = clientAssignmentsOnly ? clientProviderRoles : `(LOWER(COALESCE(u.role, '')) IN ('provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant','counselor','therapist','coach','employee','admin','super_admin') OR u.has_provider_access = TRUE${tutoringRoles})`;
     const providerFilter = activeProvidersOnly ? `
       AND COALESCE(ua.is_active, 1) = 1
       AND COALESCE(u.is_demo, 0) = 0
       AND (COALESCE(u.sees_clients, 1) = 1 OR LOWER(COALESCE(u.role, '')) IN ('admin','super_admin'))
       AND UPPER(COALESCE(u.status, '')) NOT IN ('INACTIVE','TERMINATED','SUSPENDED','DISABLED','DELETED')
-      AND ${clientAssignmentsOnly ? clientProviderRoles : `(LOWER(COALESCE(u.role, '')) IN ('provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant','counselor','therapist','coach','facilitator','admin','super_admin') OR u.has_provider_access = TRUE)`}
+      AND ${clientAssignmentsOnly ? clientProviderRoles : `(LOWER(COALESCE(u.role, '')) IN ('provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant','counselor','therapist','coach','facilitator','admin','super_admin') OR u.has_provider_access = TRUE${tutoringRoles})`}
     ` : '';
 
     // Backward compatible: some user fields may not exist yet (provider_accepting_new_clients, is_archived, etc).
@@ -52,6 +54,7 @@ export const listProvidersForScheduling = async (req, res, next) => {
            AND (u.is_archived IS NULL OR u.is_archived = FALSE)
            AND (u.status IS NULL OR UPPER(u.status) NOT IN ('ARCHIVED','PROSPECTIVE','INACTIVE_EMPLOYEE','TERMINATED_PENDING'))
            AND ${providerRoles}
+           ${includeTutoring ? 'AND COALESCE(ua.is_active, 1) = 1' : ''}
          ${providerFilter}
          ORDER BY u.last_name ASC, u.first_name ASC`,
         [agencyId]
@@ -69,6 +72,7 @@ export const listProvidersForScheduling = async (req, res, next) => {
            AND (u.is_archived IS NULL OR u.is_archived = FALSE)
            AND (u.status IS NULL OR UPPER(u.status) NOT IN ('ARCHIVED','PROSPECTIVE','INACTIVE_EMPLOYEE','TERMINATED_PENDING'))
            AND ${providerRoles}
+           ${includeTutoring ? 'AND COALESCE(ua.is_active, 1) = 1' : ''}
          ${providerFilter}
          ORDER BY u.last_name ASC, u.first_name ASC`,
         [agencyId]
