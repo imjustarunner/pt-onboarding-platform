@@ -200,7 +200,7 @@ it('renders a labeled twelfth and a thirty-part circle with opt-in sector labels
     await sector.trigger('keydown', { key: ' ' });
     expect(sector.attributes('aria-pressed')).toBe('false');
     await view.get('[aria-label="Fraction shape"]').setValue('partitioned-circle');
-    await view.get('.circle-controls').trigger('submit');
+    await view.findAll('button').find(button => button.text() === 'Add divided circle').trigger('click');
     expect(x.get().pieces.at(-1)).toMatchObject({ d: 10, shape: 'partitioned-circle' });
     await view.findAll('label').find(label => label.text() === 'Circle labels').get('input').setValue(true);
     expect(circle.findAll('text')).toHaveLength(30);

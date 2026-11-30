@@ -31,13 +31,13 @@ it('trades ten unselected units in Ones for a rod without changing the total',as
  let state=createInstance(ids.blocks);
  const send=vi.fn(async(action,details)=>{state=applyToolAction(state,{revision:state.revision,action,...details},{host:true});await w.setProps({s:state});});
  const w=mount(BaseTen,{props:{s:state,host:true,enabled:true,send}});mounted.push(w);
- for(let i=0;i<10;i++){await btn(w,'Unit').trigger('click');await flushPromises();}
+ for(let i=0;i<10;i++){await w.get('[aria-label="Add Unit"]').trigger('click');await flushPromises();}
  expect(state.blocks).toHaveLength(10);expect(state.blocks.every(b=>b.value===1&&b.x>=75)).toBe(true);
- expect(btn(w,'Trade ten').element.disabled).toBe(false);
- await btn(w,'Trade ten').trigger('click');await flushPromises();
+ expect(w.get('[aria-label="Trade ten"]').element.disabled).toBe(false);
+ await w.get('[aria-label="Trade ten"]').trigger('click');await flushPromises();
  expect(state.blocks).toHaveLength(1);expect(state.blocks[0].value).toBe(10);expect(w.get('output').text()).toBe('Total 10');
- for(let i=0;i<9;i++){await btn(w,'Rod').trigger('click');await flushPromises();}
- await btn(w,'Trade ten').trigger('click');await flushPromises();
+ for(let i=0;i<9;i++){await w.get('[aria-label="Add Rod"]').trigger('click');await flushPromises();}
+ await w.get('[aria-label="Trade ten"]').trigger('click');await flushPromises();
  expect(state.blocks).toHaveLength(1);expect(state.blocks[0].value).toBe(100);expect(w.get('output').text()).toBe('Total 100');
 });
 it('filters existing tools by high-school course and nested skill without inventing approved activities',async()=>{
@@ -45,10 +45,11 @@ it('filters existing tools by high-school course and nested skill without invent
  await btn(w,'All tools').trigger('click');
  const course=w.findAll('select').find(s=>s.element.parentElement.textContent.startsWith('Course'));
  await course.setValue('Geometry');
- expect(w.findAll('.results strong').map(e=>e.text())).toEqual(expect.arrayContaining(['Geoboard','Number line']));
+ expect(w.findAll('.results strong').map(e=>e.text())).toEqual(expect.arrayContaining(['Geoboard','Coordinate plane','Interactive diagram']));
  expect(w.findAll('.results strong').map(e=>e.text())).not.toContain('Sound boxes');
- await btn(w,'Phonemic awareness').trigger('click');
- expect(w.findAll('.results strong').map(e=>e.text())).toEqual(['Sound boxes']);
+ await w.findAll('summary').find(summary=>summary.text()==='Reading').trigger('click');
+ await w.findAll('button').find(button=>button.text().startsWith('Phonemic awareness')).trigger('click');
+ expect(w.findAll('.results strong').map(e=>e.text())).toEqual(['Blending board']);
  await btn(w,'Org-approved').trigger('click');
  expect(w.findAll('.results article')).toHaveLength(0);expect(w.text()).toContain('No organization approval catalog is connected');
 });
@@ -72,6 +73,17 @@ it('never offers students page clearing, tool insertion or host object controls'
  const events=[{id:1,type:'share',payload:{mode:'whiteboard'}},{id:2,type:'board_lock',payload:{shareId:1,locked:false}}];
  const w=mount(Board,{props:{boardId:1,events,actor:'student',teachingTools:true,save:vi.fn()}});mounted.push(w);
  expect(w.find('[aria-label="Eraser"]').exists()).toBe(true);expect(w.text()).not.toContain('Clear page');expect(w.find('[aria-label="Teaching tools"]').exists()).toBe(false);expect(w.find('.object-actions').exists()).toBe(false);
+});
+it('places the selected-object toolbar below a tool near the top so it cannot cover its learning content',async()=>{
+ const events=[
+  {id:1,type:'share',payload:{mode:'whiteboard'}},
+  {id:2,type:'board_prompt',payload:{shareId:1,format:'example',prompt:'Sound boxes',x:3,y:3,width:64,height:42,teachingTool:createInstance(ids.sounds)}}
+ ];
+ const w=mount(Board,{props:{boardId:1,events,host:true,teachingTools:true,save:vi.fn()}});mounted.push(w);
+ w.get('article').element.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:2}));await flushPromises();
+ const toolbar=w.get('.object-actions').element;
+ expect(toolbar.style.top).toBe('calc(100% + 8px)');
+ expect(toolbar.style.bottom).toBe('auto');
 });
 it('rolls the end date across midnight only when the caller enables NLU overnight booking',()=>{
  expect(endMinutesForClock(1425,15,true)).toBe(1455);expect(sessionEndWall('2026-11-30',24,15)).toBe('2026-12-01T00:15:00');

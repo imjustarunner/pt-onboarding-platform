@@ -1,26 +1,16 @@
 <template>
   <div class="los-panel">
-    <div class="los-header">
-      <div>
-        <h3 class="los-title">Learning</h3>
-        <p class="los-sub">Subject tracks, skill map, evaluations, plans, evidence, and family reports.</p>
-      </div>
-      <div class="los-tabs">
-        <button
-          v-for="t in tabs"
-          :key="t.id"
-          type="button"
-          class="los-tab"
-          :class="{ active: tab === t.id }"
-          @click="onTab(t.id)"
-        >{{ t.label }}</button>
-      </div>
-    </div>
-
-    <p v-if="loading" class="los-muted">Loading learning record…</p>
-    <p v-else-if="error" class="los-error">{{ error }}</p>
-
-    <template v-else>
+    <header class="los-record-header">
+      <div><p class="los-record-kicker">Student workspace <span>/</span> Learning</p><h2>{{ studentName || 'Learning record' }}</h2><p>Thoughtful goals. Purposeful practice. Visible progress.</p></div>
+      <label v-if="overview.length" class="los-subject-switch">Subject track<select :value="selectedSubject?.id || ''" aria-label="Learning subject" :disabled="planLoading || saving" @change="changeSubject($event)"><option value="" disabled>Choose a subject</option><option v-for="row in overview" :key="row.subject.id" :value="row.subject.id">{{ row.subject.subject_label }}{{ row.subject.school_grade ? ` · Grade ${row.subject.school_grade}` : '' }}</option></select></label>
+    </header>
+    <nav class="los-tabs" aria-label="Learning record sections">
+      <button v-for="t in primaryTabs" :key="t.id" type="button" class="los-tab" :class="{ active: tab === t.id }" :aria-pressed="tab === t.id" @click="onTab(t.id)">{{ t.label }}</button>
+      <details class="los-more-tabs"><summary :class="{ active: !primaryTabs.some(t => t.id === tab) }">{{ primaryTabs.some(t => t.id === tab) ? 'More' : tabs.find(t => t.id === tab)?.label }} <span aria-hidden="true">⌄</span></summary><div><button v-for="t in tabs.filter(t => !primaryTabs.some(p => p.id === t.id))" :key="t.id" type="button" :aria-pressed="tab === t.id" @click="onTab(t.id); $event.target.closest('details').open = false">{{ t.label }}</button></div></details>
+    </nav>
+    <p v-if="loading" class="los-muted" role="status">Loading learning record…</p>
+    <p v-if="error" class="los-error" role="alert">{{ error }}</p>
+    <template v-if="!loading">
       <!-- Overview -->
       <div v-if="tab === 'overview'" class="los-section"><LearningAttendanceHistory :data="attendanceHistory" />
         <div v-if="!overview.length" class="los-empty">
@@ -54,7 +44,7 @@
           </div>
           <div class="los-actions">
             <button type="button" class="los-btn primary" @click="openWorkspace(row.subject)">Open workspace</button>
-            <button type="button" class="los-btn" @click="selectSubject(row.subject); tab = 'plan'">Plan</button>
+            <button type="button" class="los-btn" @click="openSubjectPlan(row.subject)">Plan</button>
           </div>
         </div>
       </div>
@@ -109,7 +99,7 @@
             <div class="los-actions">
               <button type="button" class="los-btn" @click="loadWorkspace">Refresh</button>
               <button type="button" class="los-btn" @click="tab = 'evaluations'">Evaluate</button>
-              <button type="button" class="los-btn primary" @click="tab = 'plan'">Learning plan</button>
+              <button type="button" class="los-btn primary" @click="onTab('plan')">Learning plan</button>
             </div>
           </div>
 
@@ -264,48 +254,15 @@
         </template>
       </div>
 
-      <!-- Learning Plan -->
-      <div v-if="tab === 'plan'" class="los-section">
-        <p v-if="!selectedSubject" class="los-muted">Select a subject first.</p>
-        <template v-else>
-          <div class="los-actions">
-            <button type="button" class="los-btn" @click="loadPlans">Refresh plans</button>
-          </div>
-          <div v-for="p in plans" :key="p.id" class="los-card">
-            <div class="los-card-head">
-              <strong>{{ p.title }}</strong>
-              <span class="los-badge">{{ p.status }}</span>
-            </div>
-            <button type="button" class="los-btn primary" :disabled="saving" @click="doApprove(p.id)">
-              {{ p.status === 'active' && p.approved_at ? 'Refresh family sharing' : 'Approve and share plan' }}
-            </button>
-            <button type="button" class="los-link" @click="openPlanBundle(p.id)">View goals</button>
-          </div>
-          <div v-if="planBundle" class="los-card">
-            <h4>{{ planBundle.plan.title }}</h4>
-            <ul>
-              <li v-for="g in planBundle.goals" :key="g.id">
-                {{ g.title }} — <em>{{ statusLabel(g.status) }}</em>
-                <PlanTools v-if="planBundle.teachingTools" :key="g.id" :goal="g" :grade="selectedSubject.school_grade" :evidence="overview.find(row=>Number(row.subject?.id)===Number(selectedSubject.id))?.recentEvidence" :persist="saveGoalTools"/>
-                <form class="los-form" @submit.prevent="saveFamilyQuestion(g)">
-                  <label>Family rating question (1–10)
-                    <textarea v-model="g.familyQuestionDraft" maxlength="500" rows="2" placeholder="How would you rate your child/dependent’s confidence with this skill, from 1 (very low) to 10 (very high)?" @input="g.familyQuestionVerified = false" />
-                  </label>
-                  <label><input v-model="g.familyQuestionVerified" type="checkbox" /> I reviewed this wording and its 1–10 anchors for the family.</label>
-                  <button type="submit" class="los-btn" :disabled="saving">Save family question</button>
-                </form>
-                <ul v-if="planBundle.guardianFeedback?.ratings?.some(r => Number(r.plan_goal_id) === Number(g.id))">
-                  <li v-for="rating in planBundle.guardianFeedback.ratings.filter(r => Number(r.plan_goal_id) === Number(g.id))" :key="rating.id">{{ rating.observer_name }}: {{ rating.scale_value }}/10 · {{ new Date(rating.rated_at).toLocaleDateString() }}</li>
-                </ul>
-              </li>
-            </ul>
-            <p v-if="planBundle.plan.parent_summary" class="los-muted">{{ planBundle.plan.parent_summary }}</p>
-            <div v-if="planBundle.guardianFeedback?.acknowledgments?.length"><h4>Individual family acknowledgments</h4>
-              <p v-for="review in planBundle.guardianFeedback.acknowledgments" :key="review.id">{{ review.observer_name }} — {{ review.retired_at ? 'Earlier version' : review.signed_at ? 'Acknowledged' : 'Awaiting acknowledgment' }}</p>
-            </div>
-          </div>
-        </template>
-      </div>
+      <!-- The plan workspace uses the existing scoped APIs and preserves goal IDs. -->
+      <section v-if="tab === 'plan'" class="los-section">
+        <p v-if="!selectedSubject" class="los-muted">Choose a subject track to open its learning plan.</p>
+        <p v-if="planLoading" class="los-muted" role="status">Loading learning plan…</p>
+        <LearningPlanWorkspace v-if="selectedSubject && (!planLoading || planBundle)" ref="planWorkspace" :key="`${selectedSubject.id}:${planBundle?.plan?.id || 'new'}`"
+          :subject="selectedSubject" :bundle="planBundle" :plans="plans" :evidence="evidence" :busy="planLoading || saving"
+          :persist-plan="savePlanChanges" :persist-tools="saveGoalTools" :persist-family="saveFamilyQuestion" :approve-plan="doApprove"
+          @select-plan="selectPlan" @reload="reloadPlan" @evaluate="onTab('evaluations')" @evidence="onTab('progress')" @reports="onTab('reports')" />
+      </section>
 
       <!-- Evidence history -->
       <div v-if="tab === 'progress'" class="los-section">
@@ -507,7 +464,7 @@
 </template>
 
 <script setup>
-import PlanTools from '../../tutoring/tools/PlanTools.vue';
+import LearningPlanWorkspace from '../../tutoring/LearningPlanWorkspace.vue';
 import LearningAttendanceHistory from '../../tutoring/LearningAttendanceHistory.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { STUDENT_SUBJECT_KEYS } from '@/constants/tutoringLearningOs';
@@ -515,7 +472,10 @@ import * as los from '@/services/tutoringLearningOs';
 
 const props = defineProps({
   clientId: { type: [Number, String], required: true },
-  agencyId: { type: [Number, String], default: null }
+  agencyId: { type: [Number, String], default: null },
+  studentName: { type: String, default: '' },
+  initialTab: { type: String, default: 'overview' },
+  initialSubjectId: { type: [Number, String], default: null }
 });
 
 const tabs = [
@@ -532,7 +492,16 @@ const tabs = [
   { id: 'advanced', label: 'Advanced' }
 ];
 
-const tab = ref('overview');
+const primaryTabs = ['overview', 'plan', 'workspace', 'evaluations', 'progress', 'reports'].map(id => tabs.find(t => t.id === id));
+const tab = ref(tabs.some(t => t.id === props.initialTab) ? props.initialTab : 'overview');
+const planWorkspace = ref(null);
+const planLoading = ref(false);
+let subjectEpoch = 0, planEpoch = 0, evidenceEpoch = 0;
+function guardLeave() {
+  if (saving.value) { error.value = 'Please wait for the current save to finish.'; return false; }
+  return planWorkspace.value?.guardLeave?.() ?? true;
+}
+defineExpose({ guardLeave });
 const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
@@ -596,25 +565,48 @@ function formatDate(d) {
     return String(d);
   }
 }
-function selectSubject(s) {
-  selectedSubject.value = s;
+function selectSubject(subject) {
+  if (Number(subject?.id) !== Number(selectedSubject.value?.id)) {
+    subjectEpoch++; planEpoch++; evidenceEpoch++;
+    plans.value = []; planBundle.value = null; workspace.value = null; selectedSkillId.value = null;
+    evidence.value = []; evidenceChart.value = []; reports.value = []; reportPreviewHtml.value = '';
+    aiDraft.value = null; evalResults.value = null; quickItems.value = []; practiceList.value = [];
+  }
+  selectedSubject.value = subject;
+}
+async function changeSubject(event) {
+  const subject = overview.value.find(row => Number(row.subject.id) === Number(event.target.value))?.subject;
+  if (!subject || Number(subject.id) === Number(selectedSubject.value?.id)) return;
+  if (!guardLeave()) { event.target.value = String(selectedSubject.value?.id || ''); return; }
+  selectSubject(subject);
+  await loadCurrentTab();
+}
+async function openSubjectPlan(subject) {
+  if (!guardLeave()) return;
+  selectSubject(subject); tab.value = 'plan'; await loadCurrentTab();
 }
 function masteryLabel(goalId) {
   const m = workspace.value?.masteryByGoal?.[goalId];
   if (!m?.recommendedStatus) return 'no mastery yet';
   return `${statusLabel(m.recommendedStatus)} (${m.confidence})`;
 }
-function onTab(id) {
-  tab.value = id;
-  if (id === 'workspace' && selectedSubject.value) loadWorkspace();
-  if (id === 'progress' && selectedSubject.value) loadEvidence();
-  if (id === 'reports' && selectedSubject.value) loadReports();
-  if (id === 'plan' && selectedSubject.value) loadPlans();
-  if (id === 'practice' && selectedSubject.value) loadPractice();
-  if (id === 'standards' && !casSearched.value) searchStandards();
+async function loadCurrentTab() {
+  try {
+    if (tab.value === 'workspace' && selectedSubject.value) await loadWorkspace();
+    if (tab.value === 'progress' && selectedSubject.value) await loadEvidence();
+    if (tab.value === 'reports' && selectedSubject.value) await loadReports();
+    if (tab.value === 'plan' && selectedSubject.value) await Promise.all([loadPlans(), loadEvidence()]);
+    if (tab.value === 'practice' && selectedSubject.value) await loadPractice();
+    if (tab.value === 'standards' && !casSearched.value) await searchStandards();
+  } catch (failure) { error.value = failure.response?.data?.error?.message || failure.message || 'Could not load this section.'; }
+}
+async function onTab(id) {
+  if (tab.value !== id && !guardLeave()) return;
+  tab.value = id; error.value = ''; await loadCurrentTab();
 }
 
 async function openWorkspace(subject) {
+  if (!guardLeave()) return;
   selectSubject(subject);
   tab.value = 'workspace';
   await loadWorkspace();
@@ -715,54 +707,112 @@ async function doBaseline() {
   }
 }
 
-async function loadPlans() {
+async function loadPlans({ open = true } = {}) {
   if (!selectedSubject.value) return;
-  const data = await los.listSubjectPlans(selectedSubject.value.id);
-  plans.value = data.plans || [];
-}
-
-async function openPlanBundle(planId) {
-  planBundle.value = await los.getLearningPlan(planId);
-  for (const goal of planBundle.value.goals || []) {
-    goal.familyQuestionDraft = goal.metadata_json?.guardianRatingQuestion || '';
-    goal.familyQuestionVerified = !!(goal.metadata_json?.guardianRatingQuestionVerifiedAt && goal.metadata_json?.guardianRatingQuestionVerifiedBy);
-  }
-}
-
-async function saveGoalTools(goal,activities){
-  const saved=await los.saveGoalTools(planBundle.value.plan.id,goal.id,{activities,revision:goal.metadata_json?.teachingRevision||0});
-  goal.metadata_json={...goal.metadata_json,teachingActivities:saved.activities,teachingRevision:saved.revision};
-}
-
-async function saveFamilyQuestion(goal) {
-  saving.value = true; error.value = '';
+  const epoch = subjectEpoch, subjectId = selectedSubject.value.id;
+  planLoading.value = true;
   try {
-    const saved = await los.saveLearningPlan({ id: planBundle.value.plan.id, studentSubjectId: planBundle.value.plan.student_subject_id,
-      goals: [{ id: goal.id, guardianRatingQuestion: goal.familyQuestionDraft || '', guardianRatingQuestionVerified: goal.familyQuestionVerified === true }] });
-    if (saved.guardianSharing?.needsRetry) error.value = saved.guardianSharing.message;
-    await openPlanBundle(planBundle.value.plan.id);
-  } catch (e) { error.value = e.response?.data?.error?.message || 'Could not save the family question.'; }
-  finally { saving.value = false; }
+    const data = await los.listSubjectPlans(subjectId);
+    if (epoch !== subjectEpoch) return;
+    plans.value = data.plans || [];
+    if (open) {
+      const current = plans.value.find(item => Number(item.id) === Number(planBundle.value?.plan?.id));
+      const chosen = current || plans.value.find(item => item.status === 'active') || plans.value[0];
+      if (chosen) await openPlanBundle(chosen.id);
+      else planBundle.value = null;
+    }
+  } finally { if (epoch === subjectEpoch) planLoading.value = false; }
 }
-
-async function doApprove(planId) {
+async function openPlanBundle(planId) {
+  const generation = ++planEpoch, epoch = subjectEpoch;
+  const result = await los.getLearningPlan(planId);
+  if (generation !== planEpoch || epoch !== subjectEpoch) return null;
+  planBundle.value = result;
+  return result;
+}
+async function selectPlan(planId) {
+  planLoading.value = true; error.value = '';
+  try { await openPlanBundle(planId); }
+  catch (failure) { error.value = failure.response?.data?.error?.message || failure.message; }
+  finally { planLoading.value = false; }
+}
+async function reloadPlan() {
+  try { await Promise.all([loadPlans(), loadEvidence()]); }
+  catch (failure) { error.value = failure.response?.data?.error?.message || failure.message; }
+}
+async function updateOverviewQuietly() {
+  try {
+    const data = await los.fetchLearningOverview(props.clientId, { agencyId: props.agencyId || undefined });
+    overview.value = data.subjects || []; attendanceHistory.value = data.attendanceHistory || null;
+  } catch { /* Saving succeeded; an overview refresh can be retried separately. */ }
+}
+function applyCommittedBundle(bundle, previous = null) {
+  const merged = {
+    ...(previous || {}), ...bundle,
+    teachingTools: bundle.teachingTools ?? previous?.teachingTools ?? false,
+    guardianFeedback: bundle.guardianFeedback ?? previous?.guardianFeedback ?? { ratings: [], acknowledgments: [] }
+  };
+  planBundle.value = merged;
+  plans.value = [merged.plan, ...plans.value.filter(item => Number(item.id) !== Number(merged.plan.id))];
+  return merged;
+}
+async function enrichCommittedPlan(planId, epoch) {
+  try {
+    const enriched = await los.getLearningPlan(planId);
+    if (epoch === subjectEpoch && Number(planBundle.value?.plan?.id) === Number(planId)) planBundle.value = enriched;
+  } catch {
+    if (epoch === subjectEpoch) error.value = 'Changes were saved. Some plan details could not be refreshed; use Refresh plan to try again.';
+  }
+  if (epoch === subjectEpoch) await updateOverviewQuietly();
+}
+async function savePlanChanges(patch) {
+  const epoch = subjectEpoch, subjectId = selectedSubject.value.id;
+  const previous = planBundle.value, planId = previous?.plan?.id;
   saving.value = true;
   try {
-    planBundle.value = await los.approveLearningPlan(planId);
-    if (planBundle.value.guardianSharing?.needsRetry) error.value = planBundle.value.guardianSharing.message;
-    await openPlanBundle(planId);
-    await loadPlans();
-    await refresh();
-  } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message;
-  } finally {
-    saving.value = false;
-  }
+    const response = await los.saveLearningPlan({ ...(planId ? { id: planId } : {}), studentSubjectId: subjectId, ...patch });
+    const committed = response.plan;
+    if (!committed?.plan?.id) throw new Error('The server returned an incomplete save result. Refresh before saving again.');
+    // The mutation already succeeded. A later read must never invite a duplicate retry.
+    if (epoch === subjectEpoch) applyCommittedBundle(committed, previous);
+    await enrichCommittedPlan(committed.plan.id, epoch);
+    if (epoch === subjectEpoch && response.guardianSharing?.needsRetry) error.value = response.guardianSharing.message;
+    return { ...committed, guardianSharing: response.guardianSharing };
+  } finally { saving.value = false; }
 }
-
+async function saveGoalTools(goal, activities) {
+  const epoch = subjectEpoch, planId = planBundle.value.plan.id, goalId = goal.id;
+  saving.value = true;
+  try {
+    const saved = await los.saveGoalTools(planId, goalId, { activities, revision: goal.metadata_json?.teachingRevision || 0 });
+    if (epoch === subjectEpoch && Number(planBundle.value?.plan?.id) === Number(planId)) {
+      const current = planBundle.value.goals.find(item => Number(item.id) === Number(goalId));
+      if (current) current.metadata_json = { ...current.metadata_json, teachingActivities: saved.activities, teachingRevision: saved.revision };
+    }
+    return saved;
+  } finally { saving.value = false; }
+}
+async function saveFamilyQuestion(goal, question, verified) {
+  return savePlanChanges({ goals: [{ id: goal.id, guardianRatingQuestion: question || '', guardianRatingQuestionVerified: verified === true }] });
+}
+async function doApprove(planId) {
+  // Retrying family sharing on an approved plan must preserve its approval record.
+  if (planBundle.value?.plan?.status === 'active' && planBundle.value.plan.approved_at) return savePlanChanges({});
+  const epoch = subjectEpoch, previous = planBundle.value;
+  saving.value = true;
+  try {
+    const response = await los.approveLearningPlan(planId);
+    if (epoch === subjectEpoch) applyCommittedBundle(response, previous);
+    await enrichCommittedPlan(planId, epoch);
+    if (epoch === subjectEpoch && response.guardianSharing?.needsRetry) error.value = response.guardianSharing.message;
+    return response;
+  } finally { saving.value = false; }
+}
 async function loadEvidence() {
   if (!selectedSubject.value) return;
+  const epoch = subjectEpoch, generation = ++evidenceEpoch;
   const data = await los.fetchEvidence(selectedSubject.value.id);
+  if (epoch !== subjectEpoch || generation !== evidenceEpoch) return;
   evidence.value = data.evidence || [];
   evidenceChart.value = data.chart || [];
 }
@@ -1032,7 +1082,11 @@ async function confirmExtract() {
   }
 }
 
-onMounted(refresh);
+onMounted(async () => {
+  await refresh();
+  const subject = overview.value.find(row => Number(row.subject.id) === Number(props.initialSubjectId))?.subject || overview.value[0]?.subject;
+  if (subject) { selectSubject(subject); await loadCurrentTab(); }
+});
 </script>
 
 <style scoped>
@@ -1126,4 +1180,5 @@ onMounted(refresh);
 .los-preview-body :deep(h1) { font-size: 1.1rem; margin: 0 0 0.35rem; }
 .los-preview-body :deep(h2) { font-size: 0.95rem; margin: 0.75rem 0 0.25rem; }
 .los-preview-body :deep(.disclaimer) { color: #64748b; font-size: 0.8rem; margin-top: 1rem; }
+.los-panel{gap:20px;color:#214537}.los-record-header{display:flex;align-items:center;justify-content:space-between;gap:25px}.los-record-kicker{margin:0 0 9px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:650;color:#758570}.los-record-kicker span{padding:0 8px;color:#a9b3a0}.los-record-header h2{font-size:29px;font-weight:650;letter-spacing:-.025em;color:#214537;margin:0 0 7px;line-height:1.2}.los-record-header>div>p:last-child{font-size:12px;margin:0;color:#73836d;line-height:1.6}.los-subject-switch{display:flex;flex-direction:column;gap:6px;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#6b7f63;min-width:180px}.los-subject-switch select{border:1px solid #cfdcce;border-radius:8px;background:white;padding:10px 12px;font:inherit;font-size:12px;text-transform:none;letter-spacing:0;color:#3d634a;min-height:42px}.los-tabs{position:relative;gap:27px;border-bottom:1px solid #dfe6d9;padding:0;flex-wrap:nowrap;align-items:center}.los-tab{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;font-size:12px;font-weight:550;color:#7d8c74;padding:10px 0 13px;white-space:nowrap}.los-tab.active{background:transparent;border-color:#4f7c58;color:#315a3d}.los-more-tabs{position:relative;margin-left:auto;font-size:12px;flex:none;color:#718267}.los-more-tabs summary{cursor:pointer;list-style:none;padding:12px 0 14px}.los-more-tabs summary::-webkit-details-marker{display:none}.los-more-tabs summary.active{color:#315a3d;border-bottom:2px solid #4f7c58}.los-more-tabs>div{position:absolute;z-index:20;right:0;top:100%;display:grid;min-width:180px;padding:8px;background:white;box-shadow:0 12px 35px #163c2820;border:1px solid #d9e4d3;border-radius:9px}.los-more-tabs button{text-align:left;border:0;background:white;padding:10px 12px;color:#496644;border-radius:6px;font-size:12px;cursor:pointer}.los-more-tabs button:hover{background:#f0f5eb}.los-btn.primary{background:#286a4f;border-color:#286a4f}.los-tab:focus-visible,.los-more-tabs summary:focus-visible{outline:3px solid #729b80;outline-offset:3px}.los-subject-switch select:focus-visible{outline:3px solid #729b80;outline-offset:2px}.los-error{padding:12px 15px;border-radius:8px;background:#fff0e8;color:#974e35;font-size:12px}.los-section{min-width:0}.los-card{border-color:#dfe6d9}.los-link{color:#356e50}.los-badge{background:#edf3e8;color:#4f7949}.los-progress-fill{background:#6e9972}.los-pct{color:#4b7a50}@media(max-width:900px){.los-tabs{gap:18px}.los-tab{font-size:11px}}@media(max-width:640px){.los-record-header{align-items:flex-start;flex-direction:column;gap:16px}.los-subject-switch{width:100%}.los-tabs{gap:15px;flex-wrap:wrap;padding-bottom:0}.los-more-tabs{margin-left:0}.los-tab{padding:8px 0;font-size:11px}.los-record-header h2{font-size:25px}.los-panel{gap:16px}}
 </style>

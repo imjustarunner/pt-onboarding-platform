@@ -1,4 +1,8 @@
 import {soundWords,soundAction,blockAction} from './manipulatives.js';
+import { createVisualTool, visualToolAction } from './visualTools.js';
+import { createLiteracyTool, literacyIds, literacyAction } from './literacyPractice.js';
+import { createAdvancedMath, advancedMathIds, advancedMathAction } from './advancedMath.js';
+import { diagramAction, templateDiagram } from './diagramModel.js';
 import { tableAction, labelAction } from './universal.js';
 import { fractionColors, ids, modes, tools } from './catalog.js';
 
@@ -11,6 +15,12 @@ const requireHost = (host) => {
 function integer(value, min, max) {
   if (!Number.isInteger(value) || value < min || value > max)
     fail(400, 'Choose a value in the displayed range.');
+  return value;
+}
+function coordinate(value, min, max) {
+  if (!Number.isFinite(value) || value < min || value > max ||
+      Math.abs(value * 1000 - Math.round(value * 1000)) > 1e-7)
+    fail(400, 'Keep the piece inside the board, using up to three decimal places.');
   return value;
 }
 function color(value) {
@@ -50,6 +60,8 @@ export const timerRemaining = (state, now) =>
 export function createInstance(toolId, mode = 'demonstrate', template) {
   if (!tools.some((t) => t.id === toolId)) fail(400, 'Unknown teaching tool.');
   const base = { toolId, version: 1, revision: 0, mode: one(mode, Object.keys(modes)), submitted: false };
+  if(literacyIds.includes(toolId)) return createLiteracyTool(base);
+  if(advancedMathIds.includes(toolId)) return createAdvancedMath(base);
   switch (toolId) {
     case ids.sounds: return {...base, word:'ship',segments:[...soundWords.ship],slots:[null,null,null],showWord:true};
     case ids.blocks: return {...base,blocks:[],nextId:1};
@@ -63,6 +75,7 @@ export function createInstance(toolId, mode = 'demonstrate', template) {
         chart: true,
       };
     case ids.labels:
+      if (template === 'universal-diagram') return templateDiagram(base,'plant');
       if (template === 'geometry') return {
         ...base, template, targets:[
           {id:1,text:'A',x:50,y:19},{id:3,text:'B',x:66,y:49},{id:5,text:'C',x:50,y:77}
@@ -101,6 +114,7 @@ export function createInstance(toolId, mode = 'demonstrate', template) {
       };
     case ids.counters:
       return { ...base, left: 5, right: 3, operator: '+', flipped: [], front: '#f3c641', back: '#c94448' };
+    case ids.frames: case ids.arrays: case ids.clock: case ids.wordBuilder: return createVisualTool(base);
     case ids.timer:
       return { ...base, duration: 60, remainingMs: 60000, startedAt: null, tint: '#178475' };
   }
@@ -131,17 +145,20 @@ export function applyToolAction(current, command, { host, collaborateTools = fal
       fail(403, 'Your tutor is demonstrating or has closed this attempt.');
     if (
       !host &&
-      !['marker', 'jump', 'movePiece', 'shadeSector', 'vertex', 'addVertex', 'flip', 'cell', 'attach', 'placeSound', 'placeBlock', 'tradeBlocks', 'moveBlock', 'splitBlock'].includes(a)
+      !['marker', 'jump', 'updateJump', 'movePiece', 'shadeSector', 'vertex', 'addVertex', 'flip', 'cell', 'attach', 'detachLabel', 'placeSound', 'placeBlock', 'tradeBlocks', 'moveBlock', 'splitBlock', 'paintCells', 'moveGridCounter', 'clockTime', 'placeWordTile','heartToggle','blendReveal','dictationWrite','passageMark','algebraAdd','algebraMove','algebraCancel','balanceBoth','balanceDivide','graphAdd','graphMove','placeDigit','moveDigit'].includes(a)
     )
       requireHost(false);
-    switch (s.toolId) {
+    if(literacyIds.includes(s.toolId)) literacyAction(s,a,command,host);
+    else if(advancedMathIds.includes(s.toolId)) advancedMathAction(s,a,command,host);
+    else switch (s.toolId) {
+      case ids.frames: case ids.arrays: case ids.clock: case ids.wordBuilder: visualToolAction(s,a,command,host);break;
       case ids.sounds: soundAction(s,a,command);break;
       case ids.blocks: blockAction(s,a,command);break;
       case ids.table:
         tableAction(s, a, command);
         break;
       case ids.labels:
-        labelAction(s, a, command);
+        if (!diagramAction(s,a,command,host)) labelAction(s, a, command);
         break;
       case ids.line:
         lineAction(s, a, command);
@@ -162,6 +179,9 @@ export function applyToolAction(current, command, { host, collaborateTools = fal
         fail(400, 'Unknown teaching tool.');
     }
   }
+  // Replacing a task or advancing to a new item starts a new practice attempt.
+  // The earlier submitted state remains in the event history.
+  if(host&&['setWord','wordTiles','chainSettings','chainStep','heartSettings','blendSettings','dictationSettings','dictationStep','passageSettings','diagramTemplate','diagramImage','diagramReset','balanceSettings','placeSettings'].includes(a))s.submitted=false;
   s.revision++;
   return s;
 }
@@ -177,6 +197,14 @@ function lineAction(s, a, c) {
     s.labels = c.labels === true;
     s.tint = color(c.tint);
     s.endpoint = one(c.endpoint, ['open', 'closed']);
+  } else if (a === 'lineDisplay') {
+    s.notation = one(c.notation, ['decimal', 'fraction']);
+    s.jumpLabels = c.jumpLabels === true;
+  } else if (a === 'updateJump') {
+    const index = integer(c.index, 0, s.jumps.length - 1);
+    const from = tickValue(c.from, s), to = tickValue(c.value, s);
+    if (from === to) fail(400, 'A jump needs two different ticks.');
+    s.jumps[index] = [from, to];
   } else if (a === 'marker') s.marker = tickValue(c.value, s);
   else if (a === 'jump') {
     if (s.jumps.length >= 60) fail(400, 'Start another number line for more jumps.');
@@ -225,16 +253,16 @@ function fractionAction(s, a, c, host) {
       d: integer(c.d, partitioned ? 2 : 1, partitioned ? 30 : 12),
       shape,
       ...(partitioned ? { shaded: [] } : {}),
-      x: integer(c.x, 0, maxX),
-      y: integer(c.y, 0, maxY),
+      x: coordinate(c.x, 0, maxX),
+      y: coordinate(c.y, 0, maxY),
       rotation: 0,
     });
   } else if (a === 'movePiece') {
     const p = s.pieces.find((p) => p.id === c.piece);
     if (!p) fail(409, 'This piece is unavailable.');
     if (p.locked && !host) fail(403, 'Your tutor has locked this piece.');
-    p.x = integer(c.x, 0, maxX);
-    p.y = integer(c.y, 0, maxY);
+    p.x = coordinate(c.x, 0, maxX);
+    p.y = coordinate(c.y, 0, maxY);
     p.rotation = integer(c.rotation, 0, 359);
   } else if (a === 'palette') s.colors[integer(c.d, 1, 12) - 1] = color(c.color);
   else fail(400, 'Unknown fraction action.');

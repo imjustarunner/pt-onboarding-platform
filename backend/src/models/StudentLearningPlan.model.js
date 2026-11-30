@@ -110,7 +110,7 @@ class StudentLearningPlan {
     return normalizePlan(rows[0] || null);
   }
 
-  static async update(id, payload, actorUserId) {
+  static async update(id, payload, actorUserId, db = pool) {
     const map = {
       title: 'title',
       status: 'status',
@@ -142,12 +142,12 @@ class StudentLearningPlan {
         values.push(payload[key] != null ? JSON.stringify(payload[key]) : null);
       }
     }
-    if (!updates.length) return this.findById(id);
+    if (!updates.length) return this.findById(id, db);
     updates.push('updated_by_user_id = ?');
     values.push(actorUserId || null);
     values.push(id);
-    await pool.execute(`UPDATE student_learning_plans SET ${updates.join(', ')} WHERE id = ?`, values);
-    return this.findById(id);
+    await db.execute(`UPDATE student_learning_plans SET ${updates.join(', ')} WHERE id = ?`, values);
+    return this.findById(id, db);
   }
 
   static async approve(id, actorUserId) {
@@ -238,7 +238,7 @@ class StudentLearningPlan {
     return result.affectedRows===1;
   }
 
-  static async updateGoal(id, payload) {
+  static async updateGoal(id, payload, db = pool) {
     const map = {
       title: 'title',
       description: 'description',
@@ -267,10 +267,10 @@ class StudentLearningPlan {
       updates.push('metadata_json = JSON_MERGE_PATCH(COALESCE(metadata_json, JSON_OBJECT()), CAST(? AS JSON))');
       values.push(JSON.stringify(payload.metadata || {}));
     }
-    if (!updates.length) return this.findGoalById(id);
+    if (!updates.length) return this.findGoalById(id, db);
     values.push(id);
-    await pool.execute(`UPDATE student_learning_plan_goals SET ${updates.join(', ')} WHERE id = ?`, values);
-    return this.findGoalById(id);
+    await db.execute(`UPDATE student_learning_plan_goals SET ${updates.join(', ')} WHERE id = ?`, values);
+    return this.findGoalById(id, db);
   }
 
   static async addObjective(payload) {

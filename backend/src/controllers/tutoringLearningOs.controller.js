@@ -9,6 +9,7 @@ import { comfortTaxonomyPayload } from '../constants/tutoringLearningOs.js';
 import { assertLearningClientAccess } from '../utils/learningAccess.js';
 import * as los from '../services/tutoringLearningOs.service.js';
 import { requireStaffPlanActor } from '../utils/planStaffAccess.js';
+import { saveLearningPlanEdit, validateLearningPlanEdit } from '../services/learningPlanEditing.service.js';
 
 function actorId(req) {
   return req.user?.id || null;
@@ -124,6 +125,7 @@ export async function listEvaluations(req, res, next) {
 export async function createOrUpdatePlan(req, res, next) {
   try {
     requireStaffPlanActor(req.user, {learning:true});
+    validateLearningPlanEdit(req.body);
     const subject = await los.StudentSubject.findById(req.body.studentSubjectId);
     if (!subject) return res.status(404).json({ error: { message: 'Subject not found' } });
     await assertLearningClientAccess(req, subject.client_id, subject.agency_id, subject);
@@ -136,60 +138,13 @@ export async function createOrUpdatePlan(req, res, next) {
       }
     }
 
-    let plan;
     if (req.body.id) {
       const existing = await los.StudentLearningPlan.findById(req.body.id);
       if (!existing || Number(existing.client_id) !== Number(subject.client_id) || Number(existing.agency_id) !== Number(subject.agency_id) || Number(existing.student_subject_id) !== Number(subject.id)) {
         return res.status(404).json({ error: { message: 'Plan not found for this subject.' } });
       }
-      plan = await los.StudentLearningPlan.update(req.body.id, {
-        ...req.body, ...(req.body.status === 'active' && !existing.approved_at ? { status: 'pending_review' } : {})
-      }, actorId(req));
-    } else {
-      plan = await los.StudentLearningPlan.create(
-        {
-          agencyId: subject.agency_id,
-          clientId: subject.client_id,
-          studentSubjectId: subject.id,
-          evaluationSummaryId: req.body.evaluationSummaryId,
-          title: req.body.title || `${subject.subject_label} Learning Plan`,
-          status: req.body.status === 'active' ? 'pending_review' : (req.body.status || 'draft'),
-          strengths: req.body.strengths,
-          priorityNeeds: req.body.priorityNeeds,
-          instructionalStrategies: req.body.instructionalStrategies,
-          progressMonitoringPlan: req.body.progressMonitoringPlan,
-          standardsVersionKey: req.body.standardsVersionKey,
-          parentSummary: req.body.parentSummary
-        },
-        actorId(req)
-      );
     }
-
-    if (Array.isArray(req.body.goals)) {
-      for (let i = 0; i < req.body.goals.length; i += 1) {
-        const g = req.body.goals[i];
-        if (g.id) {
-          const goalInput = { ...g };
-          if (g.guardianRatingQuestion !== undefined) {
-            const question = String(g.guardianRatingQuestion || '').trim().slice(0, 500);
-            goalInput.metadata = { guardianRatingQuestion: question,
-              guardianRatingQuestionVerifiedAt: question && g.guardianRatingQuestionVerified === true ? new Date().toISOString() : null,
-              guardianRatingQuestionVerifiedBy: question && g.guardianRatingQuestionVerified === true ? actorId(req) : null };
-          } else delete goalInput.metadata;
-          await los.StudentLearningPlan.updateGoal(g.id, goalInput);
-        } else {
-          await los.StudentLearningPlan.addGoal({
-            ...g,
-            learningPlanId: plan.id,
-            studentSubjectId: subject.id,
-            metadata: null,
-            sortOrder: g.sortOrder ?? i
-          });
-        }
-      }
-    }
-
-    const bundle = await los.StudentLearningPlan.getPlanBundle(plan.id);
+    const bundle = await saveLearningPlanEdit(req.body, actorId(req), subject);
     const guardianSharing = await shareSavedLearningPlan(bundle, actorId(req));
     res.json({ plan: bundle, guardianSharing });
   } catch (e) {

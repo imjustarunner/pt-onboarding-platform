@@ -51,9 +51,15 @@ export function labelAction(state, action, input) {
     if (![input.x, input.y].every((n) => Number.isInteger(n) && n >= 5 && n <= 95))
       invalid('Keep the target on the diagram.');
     Object.assign(item, { x: input.x, y: input.y });
+  } else if (action === 'detachLabel') {
+    const label = state.labels.find(l => l.id === input.label);
+    if (!label) invalid('Choose a label.');
+    label.targetId = null;
   } else if (action === 'attach') {
     const label = state.labels.find((l) => l.id === input.label);
     if (!label) invalid('Choose a label.');
-    label.targetId = target(state, input.target).id;
+    const dest=target(state,input.target).id;
+    if(state.onePerTarget) for(const other of state.labels) if(other!==label && other.targetId===dest) other.targetId=null;
+    label.targetId=dest;
   } else invalid('Choose an available labeling action.');
 }

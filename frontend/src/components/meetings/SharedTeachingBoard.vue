@@ -8,6 +8,7 @@
         <button title="Insert text box" aria-label="Add text box" :aria-pressed="composingText" @click="toggleComposer('text')"><Type :size="19" aria-hidden="true"/><small>Text</small></button>
         <button title="Insert a question" :aria-pressed="composing" @click="toggleComposer('question')"><Plus :size="19" aria-hidden="true"/><small>Question</small></button>
         <button title="Browse teaching tools" aria-label="Teaching tools" :aria-expanded="picking" :aria-pressed="picking && !settingsOpen" @click="togglePicker"><Grid2X2 :size="19" aria-hidden="true"/><small>Tools</small></button>
+        <button v-if="teachingTools" type="button" title="Insert a sand timer on the shared whiteboard" aria-label="Insert sand timer" :disabled="busy" @click="addTool(ids.timer)"><Hourglass :size="19" aria-hidden="true"/><small>Timer</small></button>
         <button title="Clear this page" aria-label="Clear page" :aria-pressed="confirmClear" @click="confirmClear=!confirmClear"><Trash2 :size="19" aria-hidden="true"/><small>Clear</small></button>
       </template>
       <button title="Undo last change" aria-label="Undo" :disabled="host?!undoStack.length:!undoItem" @click="host?undoObject():visibility(undoItem,false)"><Undo2 :size="19" aria-hidden="true"/></button><button title="Redo last change" aria-label="Redo" :disabled="host?!redoStack.length:!redoItem" @click="host?redoObject():visibility(redoItem,true)"><Redo2 :size="19" aria-hidden="true"/></button>
@@ -341,7 +342,7 @@ import { computed, ref, reactive, watch, onMounted, onBeforeUnmount, defineAsync
 import { ids, modes, tools as registry } from '../../config/teachingTools/catalog.js';
 const ToolPicker = defineAsyncComponent(() => import('../tutoring/tools/ToolPicker.vue'));
 const TeachingToolActivity = defineAsyncComponent(() => import('../tutoring/tools/TeachingToolActivity.vue'));
-import { MousePointer2, Hand, Pencil, Highlighter, Eraser, Shapes, Type, Plus, Grid2X2, Undo2, Redo2, LockKeyhole, LockKeyholeOpen, Move, Settings2, Copy, ArrowUpToLine, ArrowDownToLine, Trash2, RotateCcw, Users } from '@lucide/vue';
+import { MousePointer2, Hand, Pencil, Highlighter, Eraser, Shapes, Type, Plus, Grid2X2, Undo2, Redo2, LockKeyhole, LockKeyholeOpen, Move, Settings2, Copy, ArrowUpToLine, ArrowDownToLine, Trash2, RotateCcw, Users, Hourglass } from '@lucide/vue';
 import {toolSize, placeObject, geometryOf} from './canvasLayout.js';
 import { applyToolAction, effectiveToolMode } from '../../config/teachingTools/instances.js';
 import { teachingPage } from './teachingBoard';
@@ -448,7 +449,7 @@ async function addTool(id,point,mode='demonstrate'){
   const boardId = props.boardId;
   const rect=surface.value?.getBoundingClientRect();
   const geometry=canvasMode.value?placeObject(prompts.value,toolSize(id),point&&rect?{x:(point.x-rect.left)/rect.width*100,y:(point.y-rect.top)/rect.height*100}:null):{x:4,y:4,width:65};
-  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,template:id===ids.labels?'geometry':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
+  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,template:id===ids.labels?'universal-diagram':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
   if(result!==false && props.boardId===boardId){tool.value='Select';const id=result?.artifact?.id;if(id)selection.value=[id];}
 
 }
@@ -830,7 +831,12 @@ watch(()=>canvasMode.value && props.host && !!(picking.value||(settingsOpen.valu
 const topLayer=computed(()=>Math.max(0,...prompts.value.map(i=>i.payload.layer??i.id)));
 const bottomLayer=computed(()=>Math.min(0,...prompts.value.map(i=>i.payload.layer??i.id)));
 const pageIndex=computed(()=>Math.max(0,pages.value.findIndex(p=>p.id===props.boardId)));
-function objectActionsStyle(item){const p=groupPreview.value[item.id]||(preview.value?.id===item.id?preview.value:item.payload);return {left:Math.max(130-p.x*10,Math.min(p.width*5,870-p.x*10))+'px',...(p.y<9?{top:'4px',bottom:'auto'}:{})};}
+function objectActionsStyle(item){
+ const p=groupPreview.value[item.id]||(preview.value?.id===item.id?preview.value:item.payload);
+ // Keep the selection controls outside the teaching content. Near the top edge,
+ // anchor below the object instead of covering its word, axis or hourglass.
+ return {left:Math.max(165-p.x*10,Math.min(p.width*5,835-p.x*10))+'px',...(p.y<9?{top:'calc(100% + 8px)',bottom:'auto'}:{})};
+}
 function selectObject(e,item){if(!canvasMode.value||tool.value!=='Select')return;
  if(e.shiftKey){if(!selection.value.includes(item.id))selection.value.push(item.id);}
  else if(!selection.value.includes(item.id))selection.value=prompts.value.filter(i=>item.payload.groupId?i.payload.groupId===item.payload.groupId:i.id===item.id).map(i=>i.id);

@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
 vi.mock('../../../store/agency.js',()=>({useAgencyStore:()=>({currentAgency:{id:453}})}));
-vi.mock('vue-router',()=>({useRoute:()=>({params:{organizationSlug:'nlu-qa-demo'}})}));
+vi.mock('vue-router',()=>({useRoute:()=>({params:{organizationSlug:'nlu-qa-demo'}}),onBeforeRouteLeave:vi.fn(),onBeforeRouteUpdate:vi.fn()}));
 vi.mock('../../../services/api.js',()=>({default:{}}));
 import Profile from '../TutoringProfileView.vue';
 import Students from '../TutoringStudentsView.vue';

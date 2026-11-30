@@ -1,4 +1,9 @@
 export function bandMeasurements(pegs, size) {
+  // Invalid/restored legacy data must not produce NaN labels or crash a lesson.
+  if (!Array.isArray(pegs) || !Number.isInteger(size) || size < 2 ||
+      pegs.some(id => !Number.isInteger(id) || id < 0 || id >= size * size))
+    return { length: 0, area: null };
+  if (pegs.length < 2) return { length: 0, area: null };
   const pts = pegs.map((id) => [id % size, Math.floor(id / size)]);
   const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   const between = (a, b, c) =>
