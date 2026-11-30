@@ -1,0 +1,95 @@
+name: Rooms night and Learning Hub release
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  rooms-night-mysql8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: family_billing_test
+          MYSQL_USER: family_billing_test
+          MYSQL_PASSWORD: synthetic-only
+        ports: ['33316:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=20
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '33316'
+      DB_NAME: family_billing_test
+      DB_USER: family_billing_test
+      DB_PASSWORD: synthetic-only
+      CLINICAL_REVIEW_MYSQL_TEST: '1'
+      SERIES_ROOMS_MYSQL_SOCKET: /private/tmp/pt-series-rooms-mysql.release-20261130.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Prepare isolated MySQL socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33316 &
+          for attempt in {1..20}; do
+            if [ -S "$SERIES_ROOMS_MYSQL_SOCKET" ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Exact guarded migrations1898 and1899 on actual MySQL8
+        run: node --test backend/src/services/__tests__/roomsJobsReleaseGuards.mysql.test.js
+      - name: Recurring rooms, booking jobs, kiosk privacy and cancellation summaries
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.series-room.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/rooms-backend.json
+      - name: Night supervision, voids and claim correction on actual MySQL8
+        working-directory: backend
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nov30-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/night-backend.json
+      - name: Rooms and authorized link sharing interfaces
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.series-room.config.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/rooms-ui.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.series-communications.config.js --maxWorkers=2
+      - name: Night plan, note, booking and calendar interfaces
+        working-directory: frontend
+        run: node node_modules/vitest/vitest.mjs run --config vitest.nov30-retest.config.js --reporter=default --reporter=json --outputFile=/tmp/night-ui.json
+      - name: Retain plan lifecycle and output contracts
+        run: node --test backend/src/services/__tests__/narrivaPlanLifecycle.test.js
+      - name: Require complete focused release validations
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          for (const [name,minimum] of [['rooms-backend',140],['night-backend',188],['rooms-ui',16],['night-ui',298]]) {
+            const report=JSON.parse(fs.readFileSync(`/tmp/${name}.json`));
+            assert.equal(report.success,true);assert.equal(report.numPendingTests,0);assert.ok(report.numPassedTests>=minimum);
+            console.log(JSON.stringify({suite:name,passed:report.numPassedTests,skipped:report.numPendingTests}));
+          }
+          const night=JSON.parse(fs.readFileSync('/tmp/night-backend.json'));
+          const migrated=night.testResults.find(s=>s.name.endsWith('/claimMdReviewSnapshot.test.js'));
+          assert.ok(migrated.assertionResults.some(t=>t.title.includes('migrated MySQL encounter schema')&&t.status==='passed'));
+          const rooms=JSON.parse(fs.readFileSync('/tmp/rooms-backend.json'));
+          const sql=rooms.testResults.find(s=>s.name.endsWith('/appointmentVirtualRoom.mysql.test.js'));
+          assert.ok(sql&&sql.assertionResults.length>=4&&sql.assertionResults.every(t=>t.status==='passed'));
+          console.log(JSON.stringify({previouslySkippedClaimCorrectionMysql8Passed:true,roomHistoryMysql8Passed:sql.assertionResults.length}));
+          NODE
