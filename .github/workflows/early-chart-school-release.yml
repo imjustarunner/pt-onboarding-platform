@@ -69,6 +69,21 @@ jobs:
         env:
           BULK_GUARD_TEST_MYSQL_PORT: '33326'
         run: node --test backend/src/services/__tests__/bulkScheduler1901ReleaseGuards.mysql.test.js
+      - name: Exact guarded1902 NLU membership correction on actual MySQL8
+        env:
+          NLU_GUARD_TEST_MYSQL_PORT: '33326'
+        run: node --test backend/src/services/__tests__/nlu1902ReleaseGuards.mysql.test.js
+      - name: NLU transition roster, dual services and source1902 on actual MySQL8
+        env:
+          MELISSA_NLU_TEST_MYSQL_PORT: '33326'
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.nlu-transition-roster.config.js --reporter=default --reporter=json --outputFile=/tmp/nlu-roster-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.nlu-transition-roster.config.js --reporter=default --reporter=json --outputFile=/tmp/nlu-roster-ui.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [name,minimum]of [['backend',73],['ui',23]]){const r=JSON.parse(fs.readFileSync(`/tmp/nlu-roster-${name}.json`));assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);console.log(JSON.stringify({nluRosterSuite:name,passed:r.numPassedTests,skipped:0}));}
+          const r=JSON.parse(fs.readFileSync('/tmp/nlu-roster-backend.json'));const native=r.testResults.find(s=>s.name.endsWith('/melissaNluCare.mysql.test.js'));assert.equal(native.assertionResults.length,7);assert.ok(native.assertionResults.every(t=>t.status==='passed'));console.log(JSON.stringify({nlu1902SourceMysql8Cases:7}));
+          NODE
       - name: EARLY revision, objective and migrated claim backend on actual MySQL8
         working-directory: backend
         env:
