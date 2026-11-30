@@ -61,7 +61,7 @@ jobs:
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.kimi-readiness.config.js --maxWorkers=2
           node frontend/node_modules/vitest/vitest.mjs run --config .github/ci/vitest-kimi-enrollment-release.config.mjs --maxWorkers=2
-          node --test backend/src/services/__tests__/kimiCoaching.test.js
+          node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/controllers/__tests__/publicIntakeLegalLocale.test.js
       - name: Build combined frontend and public sites
         working-directory: frontend
         env:
