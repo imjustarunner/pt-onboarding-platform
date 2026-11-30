@@ -6,7 +6,8 @@ export default {
     ...base.test,
     fileParallelism: false,
     include: [
-      'src/**/__tests__/auricwellAgendaImport*.test.js',
+      'src/**/__tests__/auricwellAgenda*.test.js',
+      'src/services/__tests__/providerDayPlanner.test.js',
       'src/**/__tests__/appointmentSeriesCancellation.test.js',
       'src/**/__tests__/appointmentRecurrence.test.js',
       'src/**/__tests__/appointmentSeriesDates*.test.js',

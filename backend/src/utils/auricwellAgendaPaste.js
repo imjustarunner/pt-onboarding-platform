@@ -91,7 +91,10 @@ export function parseAuricwellAgendaPaste(text, weekStart, { multipleWeeks = fal
   const week = validateAgendaWeek(weekStart);
   if (typeof text !== 'string' || !text.trim()) throw fail('Paste the provider’s agenda.');
   if (text.length > 100000) throw fail('Paste at most 100,000 characters at a time.');
-  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const lines = text.split(/\r?\n/).map(line => line.trim()
+    .replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1')
+    .replace(/^[-•*]\s+/, '').trim()).filter(Boolean);
   if (lines.length > 500) throw fail('Import at most 500 agenda lines at a time.');
   const result = [];
   let currentDate = '', pending = null;
@@ -145,18 +148,33 @@ export function parseAuricwellAgendaPaste(text, weekStart, { multipleWeeks = fal
 const words = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 const compact = value => words(value).join('');
 
+// TherapyNotes includes preferred names in parentheses. Compare explicit name
+// variants; never discard demo/test qualifiers or pick between ambiguous charts.
+function agendaNameVariants(value) {
+  const original = String(value || '').trim();
+  const parts = original.split(',');
+  const reordered = parts.length === 2 ? `${parts[1].trim()} ${parts[0].trim()}` : original;
+  const variants = [original, reordered];
+  const alias = reordered.match(/^([^()]+?)\s*\(([^()]+)\)\s+(.+)$/u);
+  if (alias && /^[\p{L}][\p{L}'’ -]{1,40}$/u.test(alias[2].trim())
+    && !/\b(?:demo|qa|test|synthetic|jr|sr|junior|senior)\b/i.test(alias[2])) {
+    variants.push(`${alias[1]} ${alias[3]}`, `${alias[2]} ${alias[3]}`);
+  }
+  return [...new Set(variants.map(compact).filter(Boolean))];
+}
 export function matchAgendaClients(clients, input) {
   const key = compact(input);
   if (!key) return [];
+  const exact = clients.filter(client => compact(client.full_name) === key || compact(client.initials) === key);
+  if (exact.length) return exact;
+  const variants = agendaNameVariants(input);
   return clients.filter(client => {
-    if (compact(client.full_name) === key || compact(client.initials) === key) return true;
-    const name = String(client.full_name || '');
-    const [last, given] = name.split(',');
+    if (agendaNameVariants(client.full_name).some(name => variants.includes(name))) return true;
+    const name = String(client.full_name || ''), [last, given] = name.split(',');
     const nameWords = words(name);
     const firstName = given ? words(given)[0] : nameWords[0];
     const lastName = given ? words(last).at(-1) : nameWords.at(-1);
-    if (nameWords.length < 2 || !firstName || !lastName) return false;
-    return [1, 2, 3].some(length =>
+    return nameWords.length >= 2 && firstName && lastName && [1, 2, 3].some(length =>
       firstName.length >= length && lastName.length >= length && firstName.slice(0, length) + lastName.slice(0, length) === key);
   });
 }
@@ -168,33 +186,68 @@ export function agendaLocationKind(label) {
   return null;
 }
 
-export function suggestAgendaLocation(row, locations, schoolIds) {
-  const label = row.locationInput;
-  const kind = agendaLocationKind(label);
-  const key = compact(label);
+export function agendaRemotePlaceOfService(label) {
+  if (agendaLocationKind(label) !== 'remote') return null;
+  if (/\b(?:away|outside|not\s+(?:at|in))\b/i.test(label)) return '02';
+  return /^(?:telehealth|telemedicine|virtual|video)$/i.test(String(label).trim()) || /\bhome\b/i.test(label) ? '10' : null;
+}
+function equivalentAgendaLocation(candidates) {
+  const signature = location => JSON.stringify([
+    String(location.place_of_service).padStart(2, '0'), Number(location.billing_office_location_id) || 0,
+    Number(location.physical_office_location_id) || 0, Number(location.school_organization_id) || 0,
+    location.location_kind || '', location.default_modifiers || null, !!Number(location.requires_credentialing), location.is_provider_visible ?? null,
+    ...['street_address', 'city', 'state', 'postal_code'].map(key => String(location[key] || '').trim().toLowerCase())
+  ]);
+  if (!candidates.length || new Set(candidates.map(signature)).size !== 1) return null;
+  return [...candidates].sort((a, b) => Number(a.id) - Number(b.id))[0];
+}
+export function suggestAgendaLocation(row, locations, schoolIds, { preferredLocationId = null, preferredOfficeId = null } = {}) {
+  const label = row.locationInput, kind = agendaLocationKind(label), key = compact(label);
+  const remotePos = agendaRemotePlaceOfService(label);
   const candidates = locations.filter(location => {
-    const pos = String(location.place_of_service);
+    if ([false, 0, '0'].includes(location.is_active)) return false;
+    const pos = String(location.place_of_service).padStart(2, '0');
     if (kind === 'school') return pos === '03' && schoolIds.includes(Number(location.school_organization_id));
-    // A plain remote label represents the client at home. An explicitly
-    // away-from-home label must never be silently mapped to POS 10.
-    if (kind === 'remote' && /^(?:telehealth|telemedicine|virtual|video)$/i.test(label)) return pos === '10';
+    if (kind === 'remote' && remotePos) return pos === remotePos;
     if (kind === 'office' && /^office$|^main office$/i.test(label)) return pos === '11';
     return [location.name, location.billing_office_name, location.street_address, location.billing_office_street].some(value => {
       const token = compact(value);
       return token && (token === key || (kind === 'office' && pos === '11' && token.length >= 8 && key.includes(token)));
     });
   });
-  return candidates.length === 1 ? candidates[0] : null;
+  if (candidates.length === 1) return candidates[0];
+  const preferred = candidates.find(location => Number(location.id) === Number(preferredLocationId));
+  if (preferred) return preferred;
+  if (preferredOfficeId) {
+    const office = candidates.filter(location => Number(location.physical_office_location_id || location.billing_office_location_id) === Number(preferredOfficeId));
+    const match = equivalentAgendaLocation(office);
+    if (match) return match;
+  }
+  if (kind === 'remote') {
+    const generic = candidates.filter(location => !Number(location.billing_office_location_id) && !Number(location.physical_office_location_id));
+    const match = equivalentAgendaLocation(generic);
+    if (match) return match;
+  }
+  return equivalentAgendaLocation(candidates);
 }
 
-/** Repetition is inferred only for a resolved client and a consistent, observed cadence. */
+/** Group a consistent observed cadence by chart or repeated source name. Grouping never grants chart access. */
 export function inferAgendaRecurrence(rows) {
   const groups = new Map();
-  const lastDate = rows.reduce((latest, row) => agendaDate(row.date) && row.date > latest ? row.date : latest, '');
+  const identityFor = row => row.clientId ? ['chart', row.clientId] : ['source-name', words(row.clientInput).join(' ')];
+  const observationKey = row => JSON.stringify([identityFor(row), new Date(`${row.date}T12:00:00Z`).getUTCDay()]);
+  const observedThrough = new Map();
   for (const row of rows) {
-    if (row.sourceCanceled || !row.clientId || !row.date || !row.startTime || (!row.endTime && !row.durationMinutes) || row.parseErrors?.length) continue;
-    const key = JSON.stringify([row.clientId, row.startTime, row.endTime, row.durationMinutes, row.serviceCodeInput, compact(row.locationInput),
-      new Date(`${row.date}T12:00:00Z`).getUTCDay()]);
+    if (!agendaDate(row.date) || (!row.clientId && !compact(row.clientInput))) continue;
+    const key = observationKey(row);
+    if (row.date > (observedThrough.get(key) || '')) observedThrough.set(key, row.date);
+  }
+  for (const row of rows) {
+    const sourceName = words(row.clientInput).join(' ');
+    if (row.include === false || ['manual', 'inferred'].includes(row.recurrenceSource) || row.sourceCanceled || (!row.clientId && !sourceName) || !row.date || !row.startTime || (!row.endTime && !row.durationMinutes) || row.parseErrors?.length) continue;
+    const identity = identityFor(row);
+    const key = JSON.stringify([identity, row.startTime, row.endTime, row.endTime ? null : Number(row.durationMinutes) || null, row.serviceCodeInput, compact(row.locationInput),
+      new Date(`${row.date}T12:00:00Z`).getUTCDay(), row.serviceOverride ? row.tenantServiceId : null, row.locationOverride ? row.serviceLocationId : null, row.schoolSlotId || null]);
     const group = groups.get(key) || [];
     group.push(row);
     groups.set(key, group);
@@ -206,8 +259,11 @@ export function inferAgendaRecurrence(rows) {
     const [first, second] = group;
     const interval = (Date.parse(second.date) - Date.parse(first.date)) / 86400000;
     if (![7, 14].includes(interval) || group.some((row, index) => row.date !== addAgendaDays(first.date, interval * index))) continue;
-    if (addAgendaDays(group.at(-1).date, interval) <= lastDate) continue;
+    // Later appointments for a different client do not negate this pattern.
+    // A cancellation or changed time for this client on the same weekday does.
+    if (addAgendaDays(group.at(-1).date, interval) <= observedThrough.get(observationKey(first))) continue;
     first.recurrence = interval === 7 ? 'WEEKLY' : 'BIWEEKLY';
+    first.recurrenceSource = 'inferred';
     first.pastedDates = group.map(row => row.date);
     for (const row of group.slice(1)) duplicateRows.add(row);
   }

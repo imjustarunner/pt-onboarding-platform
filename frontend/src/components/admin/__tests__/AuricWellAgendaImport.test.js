@@ -83,11 +83,98 @@ it('switches between exact dates and recurrence, and retains explicit resolution
   await flushPromises();
   expect(api.post).toHaveBeenLastCalledWith('/auricwell-agenda-import/preview', expect.objectContaining({ scheduleMode: 'recurring', untilDate: '2026-12-17' }), expect.objectContaining({ headers: { 'X-Agency-Id': '2' } }));
   const select = wrapper.get('[aria-label="Client for row 1"]');
-  expect(select.element.selectedIndex).toBe(0);
+  expect(select.element.value).toBe('');
   expect(wrapper.text()).toContain('Multiple clients match.');
-  await select.setValue(42);
+  await select.trigger('focus');
+  await select.setValue('Ava Harris');
+  await select.trigger('keydown', { key: 'ArrowDown' });
+  await select.trigger('keydown', { key: 'Enter' });
+  await flushPromises();
   await button(wrapper, 'Check reviewed appointments').trigger('click');
   await flushPromises();
   expect(api.post).toHaveBeenLastCalledWith('/auricwell-agenda-import/preview', expect.objectContaining({ rows: [expect.objectContaining({ clientId: 42 })] }), expect.objectContaining({ headers: { 'X-Agency-Id': '2' } }));
+  wrapper.unmount();
+});
+
+async function choose(wrapper, label, query) {
+  const input = wrapper.get(`input[aria-label="${label}"]`);
+  await input.trigger('focus'); await input.setValue(query);
+  await input.trigger('keydown', { key: 'ArrowDown' }); await input.trigger('keydown', { key: 'Enter' });
+  await flushPromises();
+}
+const multiOptions = () => ({ ...options, clients: [...options.clients.map(client => ({ ...client, schoolIds: [70] })), { id: 42, label: 'Jamie Quinn', schoolIds: [71] }],
+  services: [{ ...options.services[0], modality: 'EITHER' }], locations: [...options.locations,
+    { id: 6, name: "Telehealth - In Patient's Home", placeOfService: '10', billing_office_name: 'QA North Office' },
+    { id: 7, name: 'Cedar School', placeOfService: '03', schoolId: 70 }, { id: 8, name: 'Aspen School', placeOfService: '03', schoolId: 71 }] });
+const multipleRows = () => [
+  { ...preview.rows[0], rowId: 'first', serviceLocationId: 6, modality: 'TELEHEALTH', locationInput: 'Telehealth', schoolSlotId: 99 },
+  { ...preview.rows[0], rowId: 'second', clientId: 42, clientInput: 'Jamie Quinn', serviceLocationId: 6, modality: 'TELEHEALTH' },
+  { ...preview.rows[0], rowId: 'third', date: '2026-11-17', serviceLocationId: 6, modality: 'TELEHEALTH' }
+];
+
+it('filters school/day rows and bulk-applies a searched location without changing Include or unrelated visits', async () => {
+  api.get.mockResolvedValue({ data: multiOptions() });
+  api.post.mockResolvedValueOnce({ data: { ...preview, rows: multipleRows() } });
+  const wrapper = await setup();
+  await button(wrapper, 'Read pasted agenda').trigger('click'); await flushPromises();
+  await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);
+  await choose(wrapper, 'Filter by school', 'Cedar');
+  const dateSelect = wrapper.findAll('select').find(select => select.findAll('option').some(option => option.text() === 'All dates'));
+  await dateSelect.setValue('2026-11-16');
+  expect(wrapper.text()).toContain('1 of 3 rows shown');
+  await button(wrapper, 'Select shown rows').trigger('click');
+  await choose(wrapper, 'Bulk location', 'Cedar');
+  await button(wrapper, 'Apply to 1 selected rows').trigger('click');
+  expect(wrapper.text()).toContain('Updated 1 rows');
+  expect(button(wrapper, 'Create reviewed').element.disabled).toBe(true);
+  await button(wrapper, 'Check reviewed appointments').trigger('click'); await flushPromises();
+  const sent = api.post.mock.calls.at(-1)[1];
+  expect(sent.rows).toHaveLength(3);
+  expect(sent.rows[0]).toMatchObject({ serviceLocationId: 7, modality: 'IN_PERSON', locationOverride: true, schoolSlotId: null, include: true });
+  expect(sent.rows[1]).toMatchObject({ serviceLocationId: 6, modality: 'TELEHEALTH', include: true });
+  expect(sent.rows[2]).toMatchObject({ serviceLocationId: 6, modality: 'TELEHEALTH', include: true });
+  expect(api.post.mock.calls.every(([url]) => url.endsWith('/preview'))).toBe(true);
+  wrapper.unmount();
+});
+
+it('clears bulk selection on filter changes and shows telehealth review counts', async () => {
+  api.get.mockResolvedValue({ data: multiOptions() });
+  api.post.mockResolvedValueOnce({ data: { ...preview, rows: multipleRows() } });
+  const wrapper = await setup(); await button(wrapper, 'Read pasted agenda').trigger('click'); await flushPromises();
+  expect(wrapper.text()).toContain('3 telehealth rows');
+  await button(wrapper, 'Select shown rows').trigger('click');
+  expect(button(wrapper, 'Apply to 3 selected rows')).toBeTruthy();
+  await wrapper.get('input[type=search]').setValue('Jamie');
+  expect(wrapper.text()).toContain('1 of 3 rows shown');
+  expect(button(wrapper, 'Apply to 0 selected rows').element.disabled).toBe(true);
+  wrapper.unmount();
+});
+
+it('keeps a single inferred weekly row across review and marks a frequency edit as explicit', async () => {
+  const wrapper = await setup(); await wrapper.get('select').setValue('recurring');
+  await wrapper.findAll('input[type=date]')[1].setValue('2026-12-23');
+  api.post.mockResolvedValueOnce({ data: { ...preview, rows: [{ ...preview.rows[0], recurrence: 'WEEKLY', recurrenceSource: 'inferred',
+    occurrenceDates: ['2026-11-16', '2026-11-23'], pastedDates: ['2026-11-16', '2026-11-23'] }] } });
+  await button(wrapper, 'Read pasted agenda').trigger('click'); await flushPromises();
+  expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+  expect(wrapper.get('[aria-label="Repeat for row 1"]').element.value).toBe('WEEKLY');
+  await wrapper.get('[aria-label="Repeat for row 1"]').setValue('ONCE');
+  await button(wrapper, 'Check reviewed appointments').trigger('click'); await flushPromises();
+  expect(api.post.mock.calls.at(-1)[1].rows[0]).toMatchObject({ recurrence: 'ONCE', recurrenceSource: 'manual' });
+  wrapper.unmount();
+});
+
+it('links an unmatched repeating source once without changing its inferred weekly frequency', async () => {
+  const wrapper = await setup(); await wrapper.get('select').setValue('recurring');
+  await wrapper.findAll('input[type=date]')[1].setValue('2026-12-23');
+  api.post.mockResolvedValueOnce({ data: { ...preview, previewToken: null, rows: [{ ...preview.rows[0], clientId: null, clientInput: 'Avery (Avery) Hart',
+    recurrence: 'WEEKLY', recurrenceSource: 'inferred', pastedDates: ['2026-11-16', '2026-11-23'], errors: ['Choose the client from this provider’s caseload.'], status: 'blocked' }] } });
+  await button(wrapper, 'Read pasted agenda').trigger('click'); await flushPromises();
+  expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+  expect(wrapper.get('[aria-label="Repeat for row 1"]').element.value).toBe('WEEKLY');
+  await choose(wrapper, 'Client for row 1', 'Avery');
+  await button(wrapper, 'Check reviewed appointments').trigger('click'); await flushPromises();
+  expect(api.post.mock.calls.at(-1)[1].rows).toEqual([expect.objectContaining({ clientId: 41, recurrence: 'WEEKLY', recurrenceSource: 'inferred' })]);
+  expect(api.post.mock.calls.some(([url]) => url.endsWith('/commit'))).toBe(false);
   wrapper.unmount();
 });

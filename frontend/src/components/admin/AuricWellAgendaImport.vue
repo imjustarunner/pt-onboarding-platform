@@ -20,8 +20,8 @@
         <summary>Defaults for fields missing from the paste</summary>
         <div class="aw-agenda-context">
         <label>Duration when no end time is pasted (minutes)<input v-model="defaults.durationMinutes" type="number" min="5" max="240" placeholder="Choose a duration" :disabled="busy" @input="invalidate" /></label>
-        <label>Service for pasted rows<select v-model="defaults.tenantServiceId" :disabled="busy" @change="invalidate"><option value="">Choose a service</option><option v-for="service in options.services" :key="service.id" :value="service.id">{{ service.name }} · {{ service.serviceCode }}</option></select></label>
-        <label>Location for pasted rows<select v-model="defaults.serviceLocationId" :disabled="busy" @change="invalidate"><option value="">Choose a location</option><option v-for="location in options.locations" :key="location.id" :value="location.id">{{ serviceLocationDisplay(location) }}</option></select></label>
+        <label>Service for pasted rows<AgendaSearchSelect v-model="defaults.tenantServiceId" label="Default service" :options="serviceChoices" :disabled="busy" @change="invalidate" /></label>
+        <label>Location for pasted rows<AgendaSearchSelect v-model="defaults.serviceLocationId" label="Default location" :options="locationChoices" :disabled="busy" @change="invalidate" /></label>
         <label>Care setting<select v-model="defaults.modality" :disabled="busy" @change="invalidate"><option value="">Choose a setting</option><option value="IN_PERSON">In person</option><option value="TELEHEALTH">Telehealth</option></select></label>
         </div>
       </details>
@@ -35,31 +35,51 @@
 
       <template v-if="rows.length">
         <h4>Review appointments</h4>
-        <p>Choose a chart when a name or initials are unclear. Review each visit before booking.</p>
+        <p>Repeated names are grouped before chart matching. Choose the chart once for that series when a name is unclear. Review each visit before booking.</p>
+        <p class="aw-agenda-summary" role="status">{{ settingCounts.telehealth }} telehealth rows · {{ settingCounts.inPerson }} in-person rows · {{ settingCounts.unresolved }} without a setting. Plain “Telehealth” in the paste uses the client’s home; explicit away-from-home locations are preserved. Check the source before changing a visit to a school.</p>
+        <div class="aw-review-tools">
+          <div class="aw-agenda-context">
+            <label>Find rows<input v-model="rowQuery" type="search" :disabled="busy" placeholder="Client name, code, or location" @input="clearSelection" /></label>
+            <label>Appointment date<select v-model="dateFilter" :disabled="busy" @change="clearSelection"><option value="">All dates</option><option v-for="date in rowDates" :key="date" :value="date">{{ date }}</option></select></label>
+            <label>Client’s school<AgendaSearchSelect v-model="schoolFilter" label="Filter by school" placeholder="Search schools" :options="schoolChoices" :disabled="busy" @change="clearSelection" /></label>
+            <label>Setting to review<select v-model="settingFilter" :disabled="busy" @change="clearSelection"><option value="">All settings</option><option value="TELEHEALTH">Telehealth</option><option value="IN_PERSON">In person</option><option value="unresolved">No setting selected</option></select></label>
+          </div>
+          <p>{{ visibleRows.length }} of {{ rows.length }} rows shown. Selecting rows below is for bulk changes; Include controls which visits will be booked. Changing a filter clears the selection.</p>
+          <button type="button" :disabled="busy || !visibleRows.length" @click="selectVisible">Select shown rows</button>
+          <button type="button" :disabled="busy || !selectedRowIds.length" @click="clearSelection">Clear selection</button>
+          <div class="aw-agenda-context">
+            <label>Service for selected rows<AgendaSearchSelect v-model="bulkServiceId" label="Bulk service" placeholder="Keep each service" :options="serviceChoices" :disabled="busy" /></label>
+            <label>Location for selected rows<AgendaSearchSelect v-model="bulkLocationId" label="Bulk location" placeholder="Search school or service location" :options="locationChoices" :disabled="busy" /></label>
+          </div>
+          <button type="button" :disabled="busy || !selectedRowIds.length || (!bulkServiceId && !bulkLocationId)" @click="applyBulk">Apply to {{ selectedRowIds.length }} selected rows</button>
+          <p v-if="bulkMessage" role="status">{{ bulkMessage }}</p>
+        </div>
         <div class="aw-agenda-table-wrap">
           <table>
-            <thead><tr><th>Include</th><th>Client</th><th>Date</th><th>Start / end</th><th>Service / location</th><th>Setting</th><th>Repeat</th><th>Review</th></tr></thead>
+            <thead><tr><th>Select</th><th>Include</th><th>Client</th><th>Date</th><th>Start / end</th><th>Service / location</th><th>Setting</th><th>Repeat</th><th>Review</th></tr></thead>
             <tbody>
-              <tr v-for="(row, index) in rows" :key="row.rowId" :class="{ 'aw-row-excluded': row.include === false }">
+              <tr v-for="{ row, index } in visibleRows" :key="row.rowId" :class="{ 'aw-row-excluded': row.include === false }">
+                <td><input v-model="selectedRowIds" type="checkbox" :value="row.rowId" :aria-label="`Select row ${index + 1} for bulk changes`" :disabled="busy" /></td>
                 <td><input v-model="row.include" type="checkbox" :aria-label="`Include row ${index + 1}`" :disabled="busy" @change="invalidate" /></td>
-                <td><span class="aw-source">{{ row.clientInput || row.sourceLine || `Row ${index + 1}` }}</span><select v-model="row.clientId" :aria-label="`Client for row ${index + 1}`" :disabled="busy" @change="onClientChange(row)"><option :value="null">Choose existing client</option><option v-for="client in clientsFor(row)" :key="client.id" :value="client.id">{{ client.label }} · #{{ client.id }}</option></select></td>
+                <td><span class="aw-source">{{ row.clientInput || row.sourceLine || `Row ${index + 1}` }}</span><AgendaSearchSelect v-model="row.clientId" :label="`Client for row ${index + 1}`" placeholder="Search existing clients" :options="clientsFor(row)" :disabled="busy" @change="onClientChange(row)" /></td>
                 <td><input v-model="row.date" type="date" :aria-label="`Date for row ${index + 1}`" :disabled="busy" @input="invalidate" /></td>
                 <td><input v-model="row.startTime" type="time" :aria-label="`Start for row ${index + 1}`" :disabled="busy" @input="invalidate" /><input v-model="row.endTime" type="time" :aria-label="`End for row ${index + 1}`" :disabled="busy" @input="invalidate" /><small v-if="row.durationMinutes">{{ row.durationMinutes }} minutes in last preview</small></td>
-                <td><small v-if="row.serviceCodeInput || row.locationInput">{{ [row.serviceCodeInput, row.locationInput].filter(Boolean).join(' · ') }}</small><select v-model="row.tenantServiceId" :aria-label="`Service for row ${index + 1}`" :disabled="busy" @change="invalidate"><option :value="null">Choose service</option><option v-for="service in options.services" :key="service.id" :value="service.id">{{ service.name }} · {{ service.serviceCode }}</option></select><select v-model="row.serviceLocationId" :aria-label="`Location for row ${index + 1}`" :disabled="busy" @change="onLocationChange(row)"><option :value="null">Choose location</option><option v-for="location in options.locations" :key="location.id" :value="location.id">{{ location.name }}</option></select><select v-if="schoolFor(row)" v-model="row.schoolSlotId" :aria-label="`School slot for row ${index + 1}`" :disabled="busy" @change="invalidate"><option :value="null">Match a single saved school slot</option><option v-for="slot in availableSlots(row)" :key="slot.id" :value="slot.id">{{ slot.label }}</option></select></td>
+                <td><small v-if="row.serviceCodeInput || row.locationInput">{{ [row.serviceCodeInput, row.locationInput].filter(Boolean).join(' · ') }}</small><AgendaSearchSelect v-model="row.tenantServiceId" :label="`Service for row ${index + 1}`" placeholder="Search services" :options="serviceChoices" :disabled="busy" @change="onServiceChange(row)" /><AgendaSearchSelect v-model="row.serviceLocationId" :label="`Location for row ${index + 1}`" placeholder="Search locations" :options="locationChoices" :disabled="busy" @change="onLocationChange(row)" /><select v-if="schoolFor(row)" v-model="row.schoolSlotId" :aria-label="`School slot for row ${index + 1}`" :disabled="busy" @change="invalidate"><option :value="null">Match a single saved school slot</option><option v-for="slot in availableSlots(row)" :key="slot.id" :value="slot.id">{{ slot.label }}</option></select></td>
                 <td><select v-model="row.modality" :aria-label="`Setting for row ${index + 1}`" :disabled="busy" @change="invalidate"><option value="">Choose</option><option value="IN_PERSON">In person</option><option value="TELEHEALTH">Telehealth</option></select></td>
                 <td>
-                  <select v-if="scheduleMode === 'recurring'" v-model="row.recurrence" :aria-label="`Repeat for row ${index + 1}`" :disabled="busy" @change="invalidate"><option value="ONCE">Once</option><option value="WEEKLY">Weekly</option><option value="BIWEEKLY">Every two weeks</option></select>
+                  <select v-if="scheduleMode === 'recurring'" v-model="row.recurrence" :aria-label="`Repeat for row ${index + 1}`" :disabled="busy" @change="onRecurrenceChange(row)"><option value="">Choose repeat</option><option value="ONCE">Once</option><option value="WEEKLY">Weekly</option><option value="BIWEEKLY">Every two weeks</option></select>
                   <span v-else>Once</span>
+                  <small v-if="scheduleMode === 'recurring' && row.recurrence === 'ONCE' && row.recurrenceSource === 'default'">No repeating pattern found in the paste.</small>
                   <details v-if="row.occurrenceDates?.length > 1"><summary>{{ row.occurrenceDates.length }} dates</summary><small v-for="date in row.occurrenceDates" :key="date">{{ date }}</small></details>
                   <small v-if="row.pastedDates?.length > 1">{{ row.pastedDates.length }} visits in the paste</small>
                 </td>
-                <td><span>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Replaces the linked school planning hold.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
+                <td><span v-if="row.changed">Changed — check appointments again</span><span v-else>{{ row.status === 'blocked' ? 'Needs review' : row.status === 'existing' ? 'Already scheduled' : 'Ready in last preview' }}</span><p v-for="message in row.changed ? [] : row.errors || []" :key="message" class="aw-error">{{ message }}</p><p v-for="message in row.warnings || []" :key="message" class="aw-warning">{{ message }}</p><small v-if="row.replacesSchoolHold">Replaces the linked school planning hold.</small><small v-for="room in row.officeRooms || []" :key="room.date">{{ room.date }} · {{ room.label }} available at preview</small><small v-if="row.existingCount">{{ row.existingCount }} existing appointment(s) kept</small></td>
               </tr>
             </tbody>
           </table>
         </div>
         <button type="button" :disabled="busy || !rows.some(row => row.include !== false)" @click="previewReviewed">{{ previewing ? 'Checking appointments…' : 'Check reviewed appointments' }}</button>
-        <div v-if="summary" class="aw-agenda-summary" role="status">{{ summary.newAppointments }} new appointments · {{ summary.existingAppointments }} already scheduled · {{ summary.blockedRows }} blocked {{ summary.blockedRows === 1 ? 'row' : 'rows' }}<template v-if="summary.sameDayWarning"> · Same-day services require acknowledgment</template>.</div>
+        <div v-if="summary" class="aw-agenda-summary" role="status">{{ summary.newAppointments }} new appointments · {{ summary.existingAppointments }} already scheduled · {{ summary.blockedRows }} blocked {{ summary.blockedRows === 1 ? 'row' : 'rows' }}<template v-if="summary.telehealthAppointments != null"> · {{ summary.telehealthAppointments }} telehealth appointments</template><template v-if="summary.sameDayWarning"> · Same-day services require acknowledgment</template>.</div>
         <p v-if="rows.length && !previewToken" class="aw-agenda-hint">Check the reviewed appointments again after making changes. The final preview expires after 15 minutes.</p>
         <label v-if="summary?.sameDayWarning" class="aw-agenda-check"><input v-model="acknowledgeSameDay" type="checkbox" :disabled="busy" />I reviewed the same-day services. No billing modifier will be applied automatically.</label>
         <label class="aw-agenda-check"><input v-model="confirmed" type="checkbox" :disabled="busy || !previewToken" />I reviewed the client identities, time zone, times, locations, and recurrence. Create these appointments and use normal scheduling notifications.</label>
@@ -77,6 +97,7 @@
 </template>
 
 <script setup>
+import AgendaSearchSelect from './AuricWellAgendaSearchSelect.vue';
 import {serviceLocationDisplay} from '../../utils/serviceLocationDisplay.js';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import sharedApi from '../../services/api';
@@ -87,6 +108,40 @@ const api = transitionRequestScope(sharedApi, () => props.agencyId);
 const options = ref(null), loading = ref(false), previewing = ref(false), saving = ref(false), error = ref(''), progress = ref('');
 const weekStart = ref(''), scheduleMode = ref('as_sent'), untilDate = ref(''), timeZone = ref(''), text = ref(''), rows = ref([]), summary = ref(null), previewToken = ref(null), confirmed = ref(false), acknowledgeSameDay = ref(false), result = ref(null);
 const defaults = ref({ durationMinutes: '', tenantServiceId: '', serviceLocationId: '', modality: '', recurrence: 'ONCE' });
+const selectedRowIds = ref([]), rowQuery = ref(''), dateFilter = ref(''), schoolFilter = ref(null), settingFilter = ref('');
+const bulkLocationId = ref(null), bulkServiceId = ref(null), bulkMessage = ref('');
+const serviceChoices = computed(() => (options.value?.services || []).map(service => ({ id: service.id, label: `${service.name} · ${service.serviceCode} · ${service.modality || 'Any setting'}` })));
+const locationChoices = computed(() => (options.value?.locations || []).map(location => ({ id: location.id,
+  label: [serviceLocationDisplay(location), location.billing_office_name || location.street_address, location.city, `#${location.id}`].filter(Boolean).join(' · '),
+  searchText: location.name })));
+const schoolChoices = computed(() => [...new Map((options.value?.locations || []).filter(location => location.schoolId).map(location => [Number(location.schoolId), { id: Number(location.schoolId), label: location.name }])).values()]);
+const rowDates = computed(() => [...new Set(rows.value.map(row => row.date).filter(Boolean))].sort());
+const settingCounts = computed(() => ({ telehealth: rows.value.filter(row => row.include !== false && row.modality === 'TELEHEALTH').length,
+  inPerson: rows.value.filter(row => row.include !== false && row.modality === 'IN_PERSON').length,
+  unresolved: rows.value.filter(row => row.include !== false && !row.modality).length }));
+const normalizeSearch = value => String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+const visibleRows = computed(() => rows.value.map((row, index) => ({ row, index })).filter(({ row }) => {
+  const client = options.value?.clients.find(client => Number(client.id) === Number(row.clientId));
+  const location = options.value?.locations.find(location => Number(location.id) === Number(row.serviceLocationId));
+  const schoolIds = [...(client?.schoolIds || []), ...(client?.schools || []).map(school => school.id),
+    ...(options.value?.schoolSlots || []).filter(slot => Number(slot.clientId) === Number(row.clientId)).map(slot => slot.schoolId), location?.schoolId];
+  return (!dateFilter.value || row.date === dateFilter.value) && (!schoolFilter.value || schoolIds.some(id => Number(id) === Number(schoolFilter.value)))
+    && (!settingFilter.value || (settingFilter.value === 'unresolved' ? !row.modality : row.modality === settingFilter.value))
+    && normalizeSearch(`${row.clientInput} ${client?.label || ''} ${row.serviceCodeInput || ''} ${row.locationInput || ''} ${location?.name || ''}`).includes(normalizeSearch(rowQuery.value).trim());
+}));
+function clearSelection() { selectedRowIds.value = []; bulkMessage.value = ''; }
+function selectVisible() { selectedRowIds.value = visibleRows.value.map(({ row }) => row.rowId); bulkMessage.value = ''; }
+function markChanged(row) { row.changed = true; invalidate(); }
+function applyBulk() {
+  if (busy.value) return;
+  const ids = new Set(selectedRowIds.value), targets = visibleRows.value.filter(({ row }) => ids.has(row.rowId));
+  for (const { row } of targets) {
+    if (bulkLocationId.value) { row.serviceLocationId = bulkLocationId.value; onLocationChange(row); }
+    if (bulkServiceId.value) { row.tenantServiceId = bulkServiceId.value; row.serviceOverride = true; }
+    markChanged(row);
+  }
+  bulkMessage.value = `Updated ${targets.length} rows. Check reviewed appointments to validate each client, school assignment, time, and service before booking.`;
+}
 const busy = computed(() => loading.value || previewing.value || saving.value);
 watch(busy, value => emit('busy', value), { flush: 'sync' });
 let requestId = 0;
@@ -95,20 +150,26 @@ const schoolFor = row => options.value?.locations.find(location => Number(locati
 const availableSlots = row => (options.value?.schoolSlots || []).filter(slot => Number(slot.schoolId) === Number(schoolFor(row)) && Number(slot.clientId) === Number(row.clientId));
 function clientsFor(row) {
   const ids = row.clientCandidateIds || [];
-  return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id)));
+  return [...options.value.clients].sort((a, b) => Number(ids.includes(b.id)) - Number(ids.includes(a.id))).map(client => ({ ...client, label: `${client.label} · #${client.id}` }));
 }
 function onClientChange(row) {
   row.schoolSlotId = null;
   if (schoolFor(row)) row.serviceLocationId = null;
-  invalidate();
+  markChanged(row);
 }
+function onServiceChange(row) { row.serviceOverride = true; markChanged(row); }
+function onRecurrenceChange(row) { row.recurrenceSource = 'manual'; markChanged(row); }
 function onLocationChange(row) {
   row.schoolSlotId = null;
-  row.modality = '';
-  invalidate();
+  row.locationOverride = !!row.serviceLocationId;
+  const location = options.value?.locations.find(location => Number(location.id) === Number(row.serviceLocationId));
+  row.modality = location ? (['02', '10'].includes(String(location.placeOfService).padStart(2, '0')) ? 'TELEHEALTH' : 'IN_PERSON') : '';
+  const service = options.value?.services.find(service => Number(service.id) === Number(row.tenantServiceId));
+  if (service?.modality && !['EITHER', row.modality].includes(service.modality)) row.tenantServiceId = null;
+  markChanged(row);
 }
 function invalidate() { previewToken.value = null; confirmed.value = false; acknowledgeSameDay.value = false; }
-function onPasteChange() { invalidate(); rows.value = []; summary.value = null; result.value = null; }
+function onPasteChange() { clearSelection(); rowQuery.value = ''; dateFilter.value = ''; schoolFilter.value = null; settingFilter.value = ''; invalidate(); rows.value = []; summary.value = null; result.value = null; }
 function payload(reviewed) {
   return { agencyId: Number(props.agencyId), providerId: Number(props.providerId), weekStart: weekStart.value, scheduleMode: scheduleMode.value, untilDate: untilDate.value || undefined, timeZone: timeZone.value.trim(), defaults: { ...defaults.value },
     ...(reviewed ? { rows: rows.value.filter(row => row.include !== false).map(row => ({ ...row })) } : { text: text.value }) };
@@ -119,6 +180,7 @@ async function loadOptions(preserveInput = false) {
   const id = ++requestId, key = contextKey();
   error.value = ''; invalidate();
   if (!preserve) {
+    clearSelection(); rowQuery.value = ''; dateFilter.value = ''; schoolFilter.value = null; settingFilter.value = ''; bulkLocationId.value = null; bulkServiceId.value = null;
     options.value = null; text.value = ''; weekStart.value = ''; untilDate.value = ''; scheduleMode.value = 'as_sent'; rows.value = []; summary.value = null; result.value = null;
     defaults.value = { durationMinutes: '', tenantServiceId: '', serviceLocationId: '', modality: '', recurrence: 'ONCE' };
   }
@@ -139,7 +201,7 @@ async function preview(reviewed) {
   try {
     const { data } = await api.post('/auricwell-agenda-import/preview', input, { timeout: 180000 });
     if (key !== contextKey()) return;
-    rows.value = data.rows.map(row => ({ ...row, recurrence: row.recurrence || 'ONCE', include: true })); summary.value = data.summary; previewToken.value = data.previewToken;
+    clearSelection(); rows.value = data.rows.map(row => ({ ...row, recurrence: row.recurrence || 'ONCE', include: true })); summary.value = data.summary; previewToken.value = data.previewToken;
   } catch (exception) { if (key === contextKey()) showError(exception); }
   finally { previewing.value = false; }
 }
@@ -173,5 +235,5 @@ onBeforeUnmount(() => { requestId += 1; emit('busy', false); });
 </script>
 
 <style scoped>
-.aw-agenda-import{margin-top:20px;padding:20px;border:1px solid var(--border-color,#d2dfd7);border-radius:12px}.aw-agenda-import p{line-height:1.55}.aw-agenda-context{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0}.aw-agenda-import label{display:grid;gap:6px;font-weight:600;font-size:.9rem}.aw-agenda-import input,.aw-agenda-import select,.aw-agenda-import textarea{font:inherit;padding:9px;border:1px solid var(--border-color,#b8c8bf);border-radius:6px;background:var(--bg-primary,#fff);color:inherit;min-width:0}.aw-paste-label textarea{width:100%;box-sizing:border-box}.aw-agenda-hint{font-size:.85rem;color:var(--text-secondary,#52665e)}button{padding:10px 16px;border:1px solid #698b76;border-radius:7px;background:var(--bg-primary,#fff);color:inherit;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}.aw-create{background:#245441;color:white;margin-top:10px}.aw-agenda-table-wrap{overflow:auto;margin:16px 0}table{width:100%;border-collapse:collapse;font-size:.85rem}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--border-color,#d2dfd7);padding:10px;min-width:100px}th:first-child,td:first-child{min-width:40px}td input,td select{display:block;width:100%;box-sizing:border-box;margin-bottom:7px}td select{min-width:160px}td input[type=checkbox]{width:auto}.aw-source{display:block;max-width:220px;overflow-wrap:anywhere;margin-bottom:7px}.aw-error{color:var(--danger,#a32626);font-size:.85rem}.aw-warning{color:var(--warning-text,#8b5516);font-size:.85rem}.aw-agenda-summary,.aw-agenda-result{margin:14px 0;padding:12px;border-radius:8px;background:var(--bg-secondary,#f0f5f2)}.aw-agenda-check{display:flex!important;align-items:flex-start;gap:9px!important;margin:14px 0;line-height:1.5}.aw-agenda-check input{margin-top:4px}.aw-row-excluded{opacity:.5}small{display:block;line-height:1.4}
+.aw-agenda-import{margin-top:20px;padding:20px;border:1px solid var(--border-color,#d2dfd7);border-radius:12px}.aw-agenda-import p{line-height:1.55}.aw-agenda-context{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0}.aw-agenda-import label{display:grid;gap:6px;font-weight:600;font-size:.9rem}.aw-agenda-import input,.aw-agenda-import select,.aw-agenda-import textarea{font:inherit;padding:9px;border:1px solid var(--border-color,#b8c8bf);border-radius:6px;background:var(--bg-primary,#fff);color:inherit;min-width:0}.aw-paste-label textarea{width:100%;box-sizing:border-box}.aw-agenda-hint{font-size:.85rem;color:var(--text-secondary,#52665e)}button{padding:10px 16px;border:1px solid #698b76;border-radius:7px;background:var(--bg-primary,#fff);color:inherit;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}.aw-create{background:#245441;color:white;margin-top:10px}.aw-review-tools{padding:14px;background:var(--bg-secondary,#f0f5f2);border-radius:8px}.aw-review-tools p{font-size:.85rem}.aw-review-tools button{margin-right:8px}.aw-agenda-table-wrap{overflow:auto;margin:16px 0}table{width:100%;border-collapse:collapse;font-size:.85rem}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--border-color,#d2dfd7);padding:10px;min-width:100px}th:first-child,td:first-child{min-width:40px}td input,td select{display:block;width:100%;box-sizing:border-box;margin-bottom:7px}td select{min-width:160px}td :deep(.agenda-search-select){margin:7px 0;min-width:200px}td :deep(.agenda-search-select input){margin:0}td input[type=checkbox]{width:auto}.aw-source{display:block;max-width:220px;overflow-wrap:anywhere;margin-bottom:7px}.aw-error{color:var(--danger,#a32626);font-size:.85rem}.aw-warning{color:var(--warning-text,#8b5516);font-size:.85rem}.aw-agenda-summary,.aw-agenda-result{margin:14px 0;padding:12px;border-radius:8px;background:var(--bg-secondary,#f0f5f2)}.aw-agenda-check{display:flex!important;align-items:flex-start;gap:9px!important;margin:14px 0;line-height:1.5}.aw-agenda-check input{margin-top:4px}.aw-row-excluded{opacity:.5}small{display:block;line-height:1.4}
 </style>
