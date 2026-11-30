@@ -76,3 +76,8 @@ it('validates documentation, authority and unsupported waiver choices before acc
  d.documentation.mockRejectedValue(Object.assign(new Error('Signed clinical documentation exists'),{status:409}));await expect(submit()).rejects.toThrow('Signed clinical');expect(operation).toBeNull();
  d.documentation.mockResolvedValue();await expect(submit({waiver:{action:'recommend'}})).rejects.toThrow('individual appointment changes');
 });
+
+it('rejects a void request even if a stale caller sends future scope, before touching later appointments',async()=>{
+ await expect(service.preview(user,1,{...input,eventType:'void'})).rejects.toMatchObject({status:400});
+ expect(d.complete).not.toHaveBeenCalled();expect([...appointments.values()].every(a=>a.status==='scheduled')).toBe(true);
+});

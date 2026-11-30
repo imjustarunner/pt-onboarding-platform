@@ -11602,6 +11602,7 @@ const scheduleEventsInCell = (dayName, hour, minute = 0) => {
   const list = Array.isArray(s.scheduleEvents) ? s.scheduleEvents : [];
   const hits = [];
   for (const ev of list) {
+    if (isScheduleEventVoided(ev) && !(showDeletedCalendarItems.value && canShowDeletedCalendarItems.value)) continue;
     // Always show app-native events. Google titles overlay is filtered separately so
     // synced rows are not duplicated / steal clicks into the Google-only modal.
     if (isAllDayScheduleItem(ev)) {
@@ -12797,6 +12798,7 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
     if (!expanded && (segmentClass === 'middle' || segmentClass === 'end')) continue;
     const timedSlice = appointmentSpanSlice(first?.startAt, last?.endAt || first?.endAt, dayName, hour, minute);
     const isSignupBlock = isSignupSupervisionEvent(first);
+    const supervisionType = String(first?.sessionType || first?.session_type || '').toLowerCase() === 'group' ? 'Group supervision' : 'Supervision';
     const viewerSignedUp = !!first?.viewerSignedUp;
     const signupOpen = isSignupBlock && isSignupSupervisionOpen(first);
     const sessionLive = isSignupBlock && isSupervisionSessionLive(first);
@@ -12806,8 +12808,8 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       isCancelled: isScheduleEventCancelled(first),
       calendarCancellation: first?.calendarCancellation,
       isMissed: isScheduleEventMissed(first),
-      shortLabel: isScheduleEventMissed(first) ? `Missed · Supervision · ${first?.counterpartyName || ''}` : isScheduleEventCancelled(first) ? `Canceled · ${first?.cancelReason || 'Supervision'}` : unlimited ? [clockRangeLabel(first?.startAt, first?.endAt), isSignupBlock ? OPEN_GROUP_SUPERVISION_LABEL : 'Supervision', first?.counterpartyName].filter(Boolean).join('\n') : supervisionLabel(dayName, hour, minute, 'start', { multiline: true }),
-      title: isScheduleEventMissed(first) ? `Missed supervision · ${clockRangeLabel(first?.startAt, first?.endAt)} · ${first?.counterpartyName || ''}` : isScheduleEventCancelled(first) ? `Canceled supervision · ${clockRangeLabel(first?.startAt, first?.endAt)} · ${first?.cancelReason || ''}` : unlimited ? [clockRangeLabel(first?.startAt, first?.endAt), isSignupBlock ? OPEN_GROUP_SUPERVISION_LABEL : 'Supervision', first?.counterpartyName].filter(Boolean).join(' · ') : supervisionTitle(dayName, hour, minute),
+      shortLabel: isScheduleEventMissed(first) ? `Missed · ${supervisionType} · ${first?.counterpartyName || ''}` : isScheduleEventCancelled(first) ? `Canceled · ${first?.cancelReason || supervisionType}` : unlimited ? [clockRangeLabel(first?.startAt, first?.endAt), isSignupBlock ? OPEN_GROUP_SUPERVISION_LABEL : supervisionType, first?.counterpartyName].filter(Boolean).join('\n') : supervisionLabel(dayName, hour, minute, 'start', { multiline: true }),
+      title: isScheduleEventMissed(first) ? `Missed ${supervisionType.toLowerCase()} · ${clockRangeLabel(first?.startAt, first?.endAt)} · ${first?.counterpartyName || ''}` : isScheduleEventCancelled(first) ? `Canceled ${supervisionType.toLowerCase()} · ${clockRangeLabel(first?.startAt, first?.endAt)} · ${first?.cancelReason || ''}` : unlimited ? [clockRangeLabel(first?.startAt, first?.endAt), isSignupBlock ? OPEN_GROUP_SUPERVISION_LABEL : supervisionType, first?.counterpartyName].filter(Boolean).join(' · ') : supervisionTitle(dayName, hour, minute),
       agencyId,
       segmentClass: 'single',
       hideAgencyDot: false,

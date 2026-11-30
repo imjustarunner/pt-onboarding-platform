@@ -1,7 +1,11 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="canUseTool && clinicalWorkspaceBranding" :immersive="!isEmbedded" :compact="isEmbedded" :show-back="!isEmbedded" :tenant-id="supervisorReviewItem?.agencyId || noteAidAgencyId || currentAgencyId" :context-label="noteWorkspaceLabel" :tagline="!isEmbedded"  :return-label="noteIsOpen ? 'Back to Note Workspace' : 'Back to app'" @back="backFromClinicalWorkspace">
   <div class="na-app" :class="{ 'na-app--embedded': isEmbedded }">
-    <p v-if="contextError && !showTreatmentPlanWorkspace && !intakePlanWork" role="status" class="na-status">{{ contextError }}</p>
+    <section v-if="contextError && !showTreatmentPlanWorkspace && !intakePlanWork" role="status" class="na-status na-context-notice" aria-label="Service and billing setup">
+      <strong>Service and billing setup</strong>
+      <p>{{ contextError }}</p>
+      <p v-if="signedNoteViewerId || chartNoteReadOnly">This setup notice does not change the saved note. Ask the practice’s billing team to review the payer and coverage settings before preparing a claim.</p>
+    </section>
     <header v-if="!isEmbedded" v-show="!supervisorReviewItem" class="na-topbar">
       <div class="na-brand">
         <img v-if="clinicalWorkspaceBranding" class="na-brand-mark" :src="AURICWELL_MARK_URL" alt="AuricWell" />
@@ -72,6 +76,9 @@
       </div>
     </div>
 
+    <section v-else-if="routedPlanPending" class="na-context-notice" role="status" aria-live="polite" aria-label="Loading treatment plan">
+      <h2>Opening treatment plan…</h2><p>Loading the saved plan and your working revision.</p>
+    </section>
     <div
       v-else
       class="na-shell"
@@ -1264,25 +1271,27 @@
             <button type="button" class="na-link-btn" :disabled="addingInteractiveComplexity" @click="cancelInteractiveComplexity">Cancel add-on</button>
             <p v-if="interactiveComplexityError" class="error">{{ interactiveComplexityError }}</p>
           </div>
-          <div v-if="!chartNoteReadOnly && !finalizedNarriva" class="field na-revision-field">
+          <div v-if="!chartNoteReadOnly" class="field na-revision-field">
             <label class="na-revision-label" for="na-revision">
               Add additional content / make changes / update instructions
             </label>
             <textarea
               id="na-revision"
               v-model="revisionInstruction"
+              :disabled="finalizedNarriva"
               class="na-textarea na-textarea--compact"
               rows="2"
               placeholder="Tell Note Workspace what to add or revise while keeping the same transcript…"
             />
+            <p v-if="finalizedNarriva" class="hint" role="status">Narriva has completed generation for this draft. Edit the note and assessment fields above, then complete the review before signing. Your saved risk assessment remains attached to this draft.</p>
             <div class="na-revision-actions">
               <button
                 type="button"
                 class="na-btn-outline"
-                :disabled="regenerateDisabled"
+                :disabled="regenerateDisabled || finalizedNarriva"
                 @click="generateNote"
               >
-                {{ regenerateButtonLabel }}
+                {{ finalizedNarriva ? 'Generation complete' : regenerateButtonLabel }}
               </button>
               <small v-if="generateError" class="error">{{ generateError }}</small>
             </div>
@@ -10513,6 +10522,13 @@ async function openActualSessionRoute() {
   }
 }
 
+const routedPlanPending = computed(() => {
+  const query = route.query || {};
+  const isPlan = String(query.launchIntent || query.launch_intent || '') === 'update_treatment_plan'
+    || (!query.workQueueId && String(query.noteAid || query.note_aid || '') === 'psychotherapy_plan');
+  return isPlan && !showTreatmentPlanWorkspace.value && !approvalError.value;
+});
+
 async function openRoutedTreatmentPlan() {
   const request = { ...route.query };
   const selectionKey = query => [query.clientId || query.client_id, query.planId || query.plan_id, query.launchIntent || query.launch_intent, query.noteAid || query.note_aid, query.revision].join('|');
@@ -10531,22 +10547,20 @@ async function openRoutedTreatmentPlan() {
   if (qClient) {
     selectedClientId.value = qClient;
     selectedClient.value = { id: qClient };
-    await hydrateSelectedClient(qClient);
-    await loadClientTreatmentPlan(qClient);
-    if (selectionChanged()) return;
-    await loadClientIntakeSummary(qClient);
+    if (!qPlanId) await Promise.all([hydrateSelectedClient(qClient), loadClientTreatmentPlan(qClient)]);
   }
   if (selectionChanged()) return;
   const selectedPlanId = qPlanId || Number(latestTreatmentPlan.value?.id || 0);
   if (selectedPlanId) {
     const knownPlan = Number(latestTreatmentPlan.value?.id) === selectedPlanId ? latestTreatmentPlan.value : null;
     let selectedPlan = knownPlan;
-    if (!knownPlan || knownPlan.status === 'draft' && !knownPlan.chartDraft) {
+    {
+      const hydration = qClient ? hydrateSelectedClient(qClient) : Promise.resolve();
       try {
-        const response = await api.get(`/medical-billing/treatment-plans/${selectedPlanId}`, {
-          params: { agencyId: chartAgencyIdForSave.value, clientId: qClient || effectiveClientId.value },
+        const [response] = await Promise.all([api.get(`/medical-billing/treatment-plans/${selectedPlanId}`, {
+          params: { agencyId: Number(request.agencyId || request.agency_id) || chartAgencyIdForSave.value, clientId: qClient || effectiveClientId.value },
           skipGlobalLoading: true
-        });
+        }), hydration]);
         selectedPlan = response.data?.plan || knownPlan;
       } catch { /* The plan editor will display a load error if the record remains unavailable. */ }
     }
@@ -10558,6 +10572,7 @@ async function openRoutedTreatmentPlan() {
     planUpdaterRenewalReason.value = isRevision && request.revision === '1'
       ? 'Review the documented progress and recommend revisions to the existing goals and objectives.' : '';
     showPlanImportReview.value = true;
+    if (qClient) void loadClientIntakeSummary(qClient);
   } else {
     await openTreatmentPlanUpdater({
       renewalReason:
@@ -13168,4 +13183,6 @@ a.na-chip--link {
 .na-output.na-output--signed-view{background:#fff}
 .na-smart-label{display:inline-flex;align-items:center;gap:5px}.na-smart-label img{width:24px;height:24px;object-fit:contain}
 @media(max-width:1100px){.clinical-note-workspace{--note-navigation-top:0px}}
+.na-context-notice { margin:16px; padding:16px 20px; background:#eff5fa; border:1px solid #cad9e6; border-radius:12px; color:#183e61; line-height:1.5; }
+.na-context-notice p { margin:8px 0 0; }
 </style>

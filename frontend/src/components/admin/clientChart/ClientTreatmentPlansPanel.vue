@@ -79,6 +79,7 @@
               <strong>{{ planTitle(plan) }}</strong>
               <span class="ctp-badge" :class="statusClass(plan)">{{ statusLabel(plan) }}</span>
             </div>
+            <p v-if="plan.providerApproved && plan.status === 'draft'" class="muted tiny">{{ approvalNextStep(plan) }}</p>
             <div class="muted tiny">
               Updated {{ formatWhen(plan.updated_at || plan.created_at) }}
             </div>
@@ -98,6 +99,7 @@
             <div>
               <h4>{{ planTitle(detailPlan) }}</h4>
               <p class="muted tiny">Status: {{ statusLabel(detailPlan) }}</p>
+              <p v-if="detailPlan.providerApproved && detailPlan.status === 'draft'" role="status">{{ approvalNextStep(detailPlan) }}</p>
             </div>
             <label class="ctp-kiosk-toggle" @click.stop>
               <input
@@ -582,11 +584,17 @@ function planTitle(plan) {
   return raw || `${fallback} #${plan?.id || ''}` || fallback;
 }
 
+function approvalNextStep(plan) {
+  if (plan.supervisorRequired === false) return 'Next: the plan author must open this plan and select Complete plan approval to activate it.';
+  if (plan.supervisorUserId) return `Next: ${plan.supervisorName || `assigned clinical supervisor (staff #${plan.supervisorUserId})`} must review and approve this plan.`;
+  return 'Next: the practice must assign a clinical supervisor to the plan author before supervisor review can be completed.';
+}
+
 function statusLabel(plan) {
   const s = String(plan?.status || plan?.plan_status || '').trim().toLowerCase();
   if (s === 'discarded' || s === 'inactive') return 'Discarded draft';
   if (s === 'superseded') return 'Superseded';
-  if (s === 'draft' && plan.providerApproved) return plan.supervisorRequired === false ? 'Provider signed · Complete approval' : 'Provider signed · Supervisor review pending';
+  if (s === 'draft' && plan.providerApproved) return plan.supervisorRequired === false ? 'Provider signed · Author approval pending' : 'Provider signed · Supervisor review pending';
   if (s === 'draft') return 'Draft — updating';
   if (s === 'active') return 'Active';
   return s ? s.replace(/_/g, ' ') : 'On file';

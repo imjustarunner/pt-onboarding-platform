@@ -95,9 +95,9 @@
 
     <section v-if="note.submissionReview" class="ccn-block" aria-label="Recorded Narriva review">
       <h4 class="ccn-block-title">Narriva review at submission</h4>
-      <p v-if="note.submissionReview.encounterCorrectionsRequired" role="status"><strong>Encounter corrections required.</strong> The narrative quality percentage does not clear the encounter findings below or authorize billing.</p>
-      <p v-if="note.submissionReview.score != null"><strong>{{ note.submissionReview.score }}%</strong> documentation quality</p>
-      <p v-else>{{ note.submissionReview.status === 'running' ? 'The submission review is still running.' : 'No score is available for this signed version.' }}</p>
+      <p v-if="note.submissionReview.encounterCorrectionsRequired" role="status"><strong>Encounter corrections required.</strong> Resolve the encounter findings below before documentation review is complete or billing can proceed.</p>
+      <p v-if="note.submissionReview.score != null && !note.submissionReview.encounterCorrectionsRequired"><strong>{{ note.submissionReview.score }}%</strong> documentation quality</p>
+      <p v-else-if="!note.submissionReview.encounterCorrectionsRequired">{{ note.submissionReview.status === 'running' ? 'The submission review is still running.' : 'No score is available for this signed version.' }}</p>
       <ul v-if="note.submissionReview.findings?.length">
         <li v-for="finding in note.submissionReview.findings" :key="finding">{{ finding }}</li>
       </ul>

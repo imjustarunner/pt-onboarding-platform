@@ -16,7 +16,7 @@ export async function treatmentPlanContentHash(plan) {
   const baselines = sharedPlanGoals(plan).flatMap(goal => (goal.objectives || []).map(objective => [objective.id, objective.scale_start ?? null]));
   return crypto.createHash('sha256').update(JSON.stringify({ revision: guardianPlanRevision(plan), baselines })).digest('hex');
 }
-export function treatmentPlanApprovalState({ plan, contentHash, providerSignoff = null, supervisorReview = null, supervisorUserId = null, legacyHash = null, independent = false }) {
+export function treatmentPlanApprovalState({ plan, contentHash, providerSignoff = null, supervisorReview = null, supervisorUserId = null, supervisorName = '', legacyHash = null, independent = false }) {
   const providerId = Number(plan.created_by_user_id);
   const providerApproved = !!providerSignoff && Number(providerSignoff.provider_user_id) === providerId && providerSignoff.content_hash === contentHash;
   const supervisorApproved = !!supervisorReview && supervisorReview.outcome === 'approved'
@@ -31,14 +31,14 @@ export function treatmentPlanApprovalState({ plan, contentHash, providerSignoff 
     providerSignoff: providerApproved ? { providerUserId: Number(providerSignoff.provider_user_id), signedAt: providerSignoff.signed_at, statement: providerSignoff.statement || null, contentHash: providerSignoff.content_hash } : null,
     supervisorApprovedAt: supervisorApproved ? supervisorReview.created_at : null,
     supervisorSignoff: supervisorApproved ? { supervisorUserId: Number(supervisorReview.supervisor_user_id), signedAt: supervisorReview.created_at, contentHash: supervisorReview.content_hash } : null,
-    supervisorUserId: supervisorUserId || null,
+    providerUserId: providerId, supervisorUserId: supervisorUserId || null, supervisorName,
     legacyRecordOnFile: ['active', 'final', 'finalized'].includes(String(plan.status || '').toLowerCase()) && !providerSignoff,
     required: supervisorRequired ? ['provider', 'supervisor'] : ['provider'], quickSignEligible: false };
 }
 async function approvalAuthority(plan, { database = pool, supervisorModel = SupervisorAssignment, readCare = readStaffCareEligibility } = {}) {
   const supervisor = await supervisorModel.findBySuperviseeAndType(plan.created_by_user_id, plan.agency_id, 'clinical');
   const supervisorUserId = supervisor?.supervisor_id ? Number(supervisor.supervisor_id) : null;
-  if (supervisorUserId) return { supervisorUserId, independent: false };
+  if (supervisorUserId) return { supervisorUserId, supervisorName: [supervisor.supervisor_first_name, supervisor.supervisor_last_name].filter(Boolean).join(' '), independent: false };
   const care = await readCare(plan.created_by_user_id, plan.agency_id, database);
   const independent = care.canProvideCare && SIGNING_ROLES.has(care.agencyRole)
     && !['intern', 'intern_plus'].includes(care.agencyRole) && isFullyLicensedCredentialText(care.credential);
@@ -88,8 +88,10 @@ export async function annotateProviderSignedDrafts(plans, dependencies = {}) {
     if (signature) {
       plan.providerApproved = true;
       plan.providerSignedAt = signature.signed_at;
-      const { supervisorUserId, independent } = await approvalAuthority(current, dependencies);
+      const { supervisorUserId, supervisorName, independent } = await approvalAuthority(current, dependencies);
       plan.supervisorRequired = !independent || !!supervisorUserId;
+      plan.supervisorUserId = supervisorUserId || null;
+      plan.supervisorName = supervisorName || null;
     }
   }));
 }
