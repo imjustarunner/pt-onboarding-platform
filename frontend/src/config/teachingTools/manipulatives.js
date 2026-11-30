@@ -1,3 +1,4 @@
+import { defaultBlockPosition } from './baseTenModel.js';
 export const soundWords = {
   ship: ['sh', 'i', 'p'],
   chat: ['ch', 'a', 't'],
@@ -34,8 +35,17 @@ export function soundAction(s, a, c) {
         (Number.isInteger(c.tile) && c.tile >= 0 && c.tile < s.segments.length),
       'Choose an available sound tile.',
     );
+    if (c.sourceSlot !== undefined) {
+      check(Number.isInteger(c.sourceSlot) && c.sourceSlot >= 0 && c.sourceSlot < s.slots.length,
+        'Choose the source sound box.');
+      check(c.tile !== null && s.slots[c.sourceSlot] === c.tile, 'That sound tile has moved.');
+      s.slots[c.sourceSlot] = null;
+    }
     if (Number.isInteger(c.tile)) s.slots = s.slots.map((v) => (v === c.tile ? null : v));
     s.slots[c.slot] = c.tile;
+  } else if (a === 'soundRepresentation') {
+    check(['graphemes', 'counters'].includes(c.representation), 'Choose spellings or sound counters.');
+    s.representation = c.representation;
   } else if (a === 'showWord') s.showWord = c.visible === true;
   else check(false, 'Unknown sound-box action.');
 }
@@ -62,7 +72,7 @@ export function blockAction(s, a, c) {
     );
     const first = pieces[0];
     s.blocks = s.blocks.filter((b) => !selected.has(b.id));
-    s.blocks.push({ ...first, id: s.nextId++, value: first.value * 10 });
+    s.blocks.push({ id: s.nextId++, value: first.value * 10, ...defaultBlockPosition(first.value * 10, s.blocks.filter(b => b.value === first.value * 10).length) });
   } else {
     const block = s.blocks.find((b) => b.id === c.id);
     check(!!block, 'Choose a block on the mat.');
@@ -73,12 +83,12 @@ export function blockAction(s, a, c) {
     else if (a === 'splitBlock') {
       check(block.value > 1 && s.blocks.length + 9 <= 220, 'Choose a larger block or clear space.');
       s.blocks = s.blocks.filter((b) => b !== block);
+      const offset = s.blocks.filter(b => b.value === block.value / 10).length;
       for (let i = 0; i < 10; i++)
         s.blocks.push({
           id: s.nextId++,
           value: block.value / 10,
-          x: Math.min(72, block.x) + (i % 5) * 5,
-          y: Math.min(78, block.y) + Math.floor(i / 5) * 10,
+          ...defaultBlockPosition(block.value / 10, offset + i),
         });
     } else check(false, 'Unknown place-value action.');
   }

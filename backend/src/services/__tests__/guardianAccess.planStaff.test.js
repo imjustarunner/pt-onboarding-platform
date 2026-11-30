@@ -4,6 +4,8 @@ vi.mock('../../config/database.js',()=>({default:{getConnection:vi.fn(async()=>t
 vi.mock('../familyBillingPolicy.service.js', () => ({ requireResponsiblePayer: vi.fn() }));
 vi.mock('../../utils/learningAccess.js', () => ({ assertLearningClientAccess: vi.fn() }));
 vi.mock('../tutoringLearningOs.service.js', () => ({ StudentSubject: { findById: vi.fn() }, StudentLearningPlan: { findById: vi.fn(), findGoalById: vi.fn(), listObjectives:vi.fn(async()=>[]), update: vi.fn(), create: vi.fn(), updateGoal: vi.fn(), getPlanBundle: vi.fn() } }));
+// The controller and extracted editor both use this same model in production.
+vi.mock('../../models/StudentLearningPlan.model.js', async () => ({ default: (await import('../tutoringLearningOs.service.js')).StudentLearningPlan }));
 import { requireStaffPlanActor, guardianLearningRouteAllowed } from '../../utils/planStaffAccess.js';
 import { createOrUpdatePlan, getPlan, approvePlan } from '../../controllers/tutoringLearningOs.controller.js';
 import { StudentSubject, StudentLearningPlan } from '../tutoringLearningOs.service.js';

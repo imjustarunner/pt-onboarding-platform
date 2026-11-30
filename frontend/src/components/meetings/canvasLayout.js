@@ -1,7 +1,14 @@
 import { ids } from '../../config/teachingTools/catalog.js';
 
 export function toolSize(id) {
+  if (id === ids.coordinates) return {width:42,height:52};
+  if (id === ids.algebra || id === ids.balance) return {width:54,height:42};
+  if (id === ids.decodable || id === ids.sentence || id === ids.placeValue) return {width:70,height:43};
+  if ([ids.wordChain,ids.heart,ids.syllables,ids.morphology,ids.blending,ids.dictation].includes(id)) return {width:64,height:42};
+  if (id === ids.labels) return { width: 58, height: 48 };
   if (id === ids.line) return { width: 58, height: 18 };
+  if (id === ids.frames || id === ids.arrays || id === ids.wordBuilder) return { width: 50, height: 37 };
+  if (id === ids.clock) return { width: 32, height: 44 };
   if (id === ids.timer) return { width: 24, height: 28 };
   if (id === ids.pegs) return { width: 30, height: 43 };
   if (id === ids.sounds) return { width: 64, height: 42 };

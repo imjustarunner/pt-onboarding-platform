@@ -25,17 +25,17 @@ describe.skipIf(!socket)('isolated native learning plan feedback SQL', () => {
     await admin.query(`CREATE DATABASE ${database}`);
     state.pool = mysql.createPool({ socketPath: socket, user: 'root', database, multipleStatements: true });
     // These signed INT primary keys match migration 1315's actual plan tables.
-    await state.pool.query(`CREATE TABLE student_subjects (id INT PRIMARY KEY,primary_tutor_user_id INT);
-      INSERT INTO student_subjects VALUES(9,4);
-      CREATE TABLE student_learning_plans (id INT PRIMARY KEY,agency_id INT,client_id INT,student_subject_id INT,title VARCHAR(255),status VARCHAR(32),approved_at DATETIME);
+    await state.pool.query(`CREATE TABLE student_learning_plans (id INT PRIMARY KEY,agency_id INT,client_id INT,student_subject_id INT,title VARCHAR(255),status VARCHAR(32),approved_at DATETIME);
+      CREATE TABLE student_subjects (id INT PRIMARY KEY, agency_id INT, primary_tutor_user_id INT);
+      INSERT INTO student_subjects VALUES (7,2,4);
       CREATE TABLE student_learning_plan_goals (id INT PRIMARY KEY,learning_plan_id INT);
       CREATE TABLE notifications (id INT PRIMARY KEY,type VARCHAR(80),related_entity_type VARCHAR(80),related_entity_id BIGINT,user_id INT);`);
     await state.pool.query(await fs.readFile(new URL('../../../../database/migrations/1653_guardian_learning_plan_feedback.sql', import.meta.url), 'utf8'));
   });
   beforeEach(async () => {
     await state.pool.query('DELETE FROM guardian_learning_plan_reviews; DELETE FROM guardian_learning_plan_ratings; DELETE FROM student_learning_plan_goals; DELETE FROM student_learning_plans');
-    await state.pool.query("INSERT INTO student_learning_plans VALUES(3,2,5,9,'Reading plan','active','2026-10-17'); INSERT INTO student_learning_plan_goals VALUES(8,3)");
-    bundle = { plan: { id: 3, agency_id: 2, client_id: 5, student_subject_id:9, title: 'Reading plan', status: 'active', approved_at: '2026-10-17' },
+    await state.pool.query("INSERT INTO student_learning_plans VALUES(3,2,5,7,'Reading plan','active','2026-10-17'); INSERT INTO student_learning_plan_goals VALUES(8,3)");
+    bundle = { plan: { id: 3, agency_id: 2, client_id: 5, student_subject_id: 7, title: 'Reading plan', status: 'active', approved_at: '2026-10-17' },
       goals: [{ id: 8, title: 'Reading fluency', metadata_json: { guardianRatingQuestion: 'Rate your child’s reading confidence from 1 to 10.', guardianRatingQuestionVerifiedBy: 4, guardianRatingQuestionVerifiedAt: '2026-10-17' } }], objectives: [] };
     Plan.getPlanBundle.mockImplementation(async () => bundle);
     Guardian.listForClient.mockResolvedValue([{ guardian_user_id: 10, access_enabled: 1 }, { guardian_user_id: 11, access_enabled: 1 }]);

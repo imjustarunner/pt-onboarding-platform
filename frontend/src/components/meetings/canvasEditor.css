@@ -69,11 +69,6 @@
 .canvas-editor .sheet .fraction-palette-object,.canvas-editor .sheet .fraction-palette-object.selected{border:0;box-shadow:none;pointer-events:none}.tool-properties:deep(.mode){height:auto;min-height:0;display:block;margin-bottom:16px}.tool-properties:deep(.mode label){margin-top:0}
 
 .tool-properties:deep(.mode strong),.tool-properties:deep(.mode small){display:block;margin:6px 0}
-.canvas-editor :deep(.sound-boxes){container-type:inline-size;padding:8px;box-sizing:border-box;}
-.canvas-editor :deep(.sound-boxes p){margin:0 0 6px;}
-.canvas-editor :deep(.sound-boxes .slots){gap:6px;}
-.canvas-editor :deep(.sound-boxes .slots button){width:clamp(30px, 8cqw, 56px);height:48px;font-size:18px;border-radius:10px;background:linear-gradient(#fff,#e1f1f5);}
-.canvas-editor :deep(.sound-boxes .sound-tiles){margin-top:8px;}
 .canvas-editor .panning .ink-layer{pointer-events:auto;}
 
 .fraction-placeholder{pointer-events:auto;}

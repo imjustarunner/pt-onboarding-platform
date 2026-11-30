@@ -48,6 +48,13 @@ import Counters from './Counters.vue';
 import DataTable from './DataTable.vue';
 import DragLabels from './DragLabels.vue';
 import SandTimer from './SandTimer.vue';
+import CounterGrid from './CounterGrid.vue';
+import AnalogClock from './AnalogClock.vue';
+import WordBuilder from './WordBuilder.vue';
+import LiteracyPractice from './LiteracyPractice.vue';
+import AdvancedMath from './AdvancedMath.vue';
+import {literacyTileIds,literacyPanelIds} from '../../../config/teachingTools/literacyPractice.js';
+import {advancedMathIds} from '../../../config/teachingTools/advancedMath.js';
 const props = defineProps({ s: Object, boardSurface: Object, objectOrigin: Object, layer: Number, host: Boolean, editable: Boolean, busy: Boolean, send: Function, canvas: Boolean, collaborateTools: Boolean, selected: Boolean, inspector: Object, tray: Object });
 const emit=defineEmits(['activate', 'settings', 'cycle-mode']);
 provide('teaching-tool-controls', {...Object.fromEntries(['canvas','selected','inspector','tray','host'].map(key=>[key,toRef(props,key)])),activate:()=>emit('activate'),settings:()=>emit('settings'),cycleMode:()=>emit('cycle-mode')});
@@ -63,6 +70,13 @@ const renderer = computed(
       [ids.pegs]: Geoboard,
       [ids.counters]: Counters,
       [ids.timer]: SandTimer,
+      [ids.frames]: CounterGrid,
+      [ids.arrays]: CounterGrid,
+      [ids.clock]: AnalogClock,
+      [ids.wordBuilder]: WordBuilder,
+      ...Object.fromEntries(literacyTileIds.map(id=>[id,WordBuilder])),
+      ...Object.fromEntries(literacyPanelIds.map(id=>[id,LiteracyPractice])),
+      ...Object.fromEntries(advancedMathIds.map(id=>[id,AdvancedMath])),
     })[props.s.toolId],
 );
 const title = computed(() => tools.find((t) => t.id === props.s.toolId)?.title);
@@ -110,7 +124,7 @@ function command(action, payload) {
 .canvas-activity { height: 100%; }
 .canvas-activity fieldset { height: 100%; }
 .canvas-activity :deep(fieldset > div) { height: 100%; }
-.canvas-activity :deep(fieldset svg:not(.board-fractions):not(.timer svg)) { width: 100%; height: 100%; max-height: 100%; margin: 0; }
+/* Each tool owns its SVG dimensions, including small tray and inspector icons. */
 .canvas-activity :deep(.tile-workbench.detached) { pointer-events: none; }
 .activity :deep(summary) {
   cursor: pointer;

@@ -19,7 +19,7 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-        ports: ['33326:3306']
+        ports: ['33316:3306']
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot"
           --health-interval=5s --health-timeout=5s --health-retries=20
@@ -46,5 +46,25 @@ jobs:
         working-directory: backend
         env:
           RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
-          RECOVERY_TEST_MYSQL_PORT: '33326'
-        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql tutoringRoomAddress --maxWorkers=1
+          RECOVERY_TEST_MYSQL_PORT: '33316'
+        run: node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.nlu-release.config.js tutoringSessionHub.mysql bookedTutoringExternal.mysql nluSessionHubWorkspace.mysql nluTeachingTools.mysql tutoringRoomAddress learningPlanEditing.mysql --maxWorkers=1
+      - name: Authorized staff scheduling and school linkage with actual MySQL 8
+        env:
+          SCHOOL_TRANSITION_TEST_MYSQL_PORT: '33316'
+          RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
+          RECOVERY_TEST_MYSQL_PORT: '33316'
+        run: |
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-transition.config.js --maxWorkers=2
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-scheduling-readiness.config.js --maxWorkers=2
+          node --experimental-sqlite frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduling.config.js scheduling.transitionAgendaStaffAccess scheduling.clientSessionBookingRollout --maxWorkers=2
+      - name: Kimi automatic agreements, coaching isolation and intake regressions
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.kimi-readiness.config.js --maxWorkers=2
+          node frontend/node_modules/vitest/vitest.mjs run --config .github/ci/vitest-kimi-enrollment-release.config.mjs --maxWorkers=2
+          node --test backend/src/services/__tests__/kimiCoaching.test.js
+      - name: Build combined frontend and public sites
+        working-directory: frontend
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npm run build
