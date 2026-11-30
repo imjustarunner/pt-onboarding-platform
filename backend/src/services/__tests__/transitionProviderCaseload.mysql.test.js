@@ -23,7 +23,7 @@ describe.skipIf(!port)('provider assignment consistency against disposable MySQL
     await state.db.query(`
       CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(80),last_name VARCHAR(80),preferred_name VARCHAR(80),role VARCHAR(32),status VARCHAR(30),is_active TINYINT,is_archived TINYINT,is_demo TINYINT,has_provider_access TINYINT);
       CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active TINYINT,agency_role VARCHAR(32));
-      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,full_name VARCHAR(120),initials VARCHAR(20),status VARCHAR(30),client_type VARCHAR(30),client_status_id INT,organization_id INT,updated_at DATETIME,compliance_archived_at DATETIME,service_day VARCHAR(10),default_service_location_id INT,default_office_location_id INT);
+      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,full_name VARCHAR(120),grade VARCHAR(32),initials VARCHAR(20),status VARCHAR(30),client_type VARCHAR(30),client_status_id INT,organization_id INT,updated_at DATETIME,compliance_archived_at DATETIME,service_day VARCHAR(10),default_service_location_id INT,default_office_location_id INT);
       CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active TINYINT);
       CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,is_active TINYINT,service_status VARCHAR(30));
       CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active TINYINT,default_service_location_id INT,default_office_location_id INT);

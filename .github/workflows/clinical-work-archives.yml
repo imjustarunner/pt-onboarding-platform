@@ -38,6 +38,11 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
     inputs:
+      early_only:
+        description: Run only the changed EARLY/school fixtures; retain verified completed unchanged jobs and build
+        type: boolean
+        required: false
+        default: false
       archive_only:
         description: Run only the archive, clinical scheduling and migrated-family database gate; retain other unchanged completed validations
         type: boolean
@@ -58,19 +63,19 @@ jobs:
     if: ${{ !inputs.archive_only }}
     uses: ./.github/workflows/early-chart-school-release.yml
   agenda-learning-transfer:
-    if: ${{ !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only }}
     uses: ./.github/workflows/agenda-learning-transfer-release.yml
   fax-appointment:
-    if: ${{ !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only }}
     uses: ./.github/workflows/fax-appointment-workspace-release.yml
   rooms-night-learning:
-    if: ${{ !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only }}
     uses: ./.github/workflows/rooms-night-learning-release.yml
   pm-learning-kimi-support:
-    if: ${{ !inputs.kimi_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.archive_only }}
     uses: ./.github/workflows/pm-learning-kimi-support-release.yml
   kimi-launch-readiness:
-    if: ${{ !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.pm_only && !inputs.archive_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -127,10 +132,10 @@ jobs:
       - name: Kimi seed and example-address delivery routing boundaries
         run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
-    if: ${{ !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
-    if: ${{ !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -221,7 +226,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build
   archive-and-restore:
-    if: ${{ !inputs.kimi_only && !inputs.pm_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only }}
     runs-on: ubuntu-latest
     services:
       mysql:

@@ -38,11 +38,11 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
    'CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN)',
    'CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN,PRIMARY KEY(user_id,agency_id))',
    'CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,is_active BOOLEAN,service_status VARCHAR(30))',
-   'CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT)',
+   'CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT,physical_office_location_id INT)',
    'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(30),session_context_json JSON)',
    'CREATE TABLE client_status_history(id INT AUTO_INCREMENT PRIMARY KEY,client_id INT,changed_by_user_id INT,field_changed VARCHAR(80),from_value TEXT,to_value TEXT,note TEXT)',
    'CREATE TABLE provider_school_assignments(id INT AUTO_INCREMENT PRIMARY KEY,school_organization_id INT,provider_user_id INT,day_of_week VARCHAR(20),is_active BOOLEAN,start_time TIME,end_time TIME,slots_total INT DEFAULT 6,slots_available INT DEFAULT 6,UNIQUE(provider_user_id,school_organization_id,day_of_week))',
-   'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,school_organization_id INT)',
+   'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,school_organization_id INT,is_active BOOLEAN DEFAULT TRUE,place_of_service VARCHAR(2),billing_office_location_id INT)',
    'CREATE TABLE client_organization_assignments(client_id INT,organization_id INT,is_active BOOLEAN,PRIMARY KEY(client_id,organization_id))',
    'CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN,service_day VARCHAR(20),created_by_user_id INT,updated_by_user_id INT,UNIQUE(client_id,organization_id,provider_user_id,service_day))',
    'CREATE TABLE organization_affiliations(agency_id INT,organization_id INT,is_active BOOLEAN)',
@@ -70,7 +70,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
   await db.query(`ALTER TABLE appointments ADD service_location_id INT,ADD source_timezone VARCHAR(60),ADD product_origin VARCHAR(30),ADD location_label VARCHAR(100),ADD service_code VARCHAR(30),ADD addon_service_codes_json JSON,ADD office_booking_request_id INT,ADD cancellation_policy_id INT,ADD cancel_deadline_at DATETIME,ADD cancellation_reason TEXT,ADD cancellation_fee_cents INT,ADD cancellation_recommendation_json JSON,ADD canceled_at DATETIME,ADD canceled_by_user_id INT,ADD others_present_names VARCHAR(500),ADD video_room_mode VARCHAR(30),ADD notification_mode VARCHAR(30)`);
   await db.query("INSERT INTO agencies VALUES(450,'Synthetic practice','agency','America/Denver'),(451,'Synthetic school','school','America/Denver'),(452,'Other school','school','America/Denver')");
   await db.query("INSERT INTO users(id,first_name,last_name) VALUES(7,'Synthetic','Provider'),(12,'Synthetic','School staff'),(99,'Synthetic','Admin')");
-  await db.query('INSERT INTO agency_service_locations VALUES(10,450,451),(20,450,452)');
+  await db.query('INSERT INTO agency_service_locations(id,agency_id,school_organization_id) VALUES(10,450,451),(20,450,452)');
   await db.query('INSERT INTO organization_affiliations VALUES(450,451,1)');
   await db.query("INSERT INTO school_profiles VALUES(451,'Synthetic district')");
   await db.query("INSERT INTO provider_school_assignments(id,school_organization_id,provider_user_id,day_of_week,is_active,start_time,end_time) VALUES(1,451,7,'Monday',1,'08:00','15:00'),(2,451,7,'Tuesday',1,'08:00','15:00')");
