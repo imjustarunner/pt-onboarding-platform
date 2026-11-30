@@ -3,7 +3,7 @@
 -- Requires 1895 and the existing email/inbox migrations. Safe to run twice.
 SET @route_scope_ddl = IF((SELECT COUNT(*) FROM information_schema.columns
   WHERE table_schema=DATABASE() AND table_name='email_inbound_routes' AND column_name='target_scope')=0,
-  'ALTER TABLE email_inbound_routes ADD COLUMN target_scope VARCHAR(20) NOT NULL DEFAULT ''tenant''', 'SELECT 1');
+  'ALTER TABLE email_inbound_routes ADD COLUMN target_scope VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''tenant''', 'SELECT 1');
 PREPARE kimi_route_scope_stmt FROM @route_scope_ddl;
 EXECUTE kimi_route_scope_stmt;
 DEALLOCATE PREPARE kimi_route_scope_stmt;
