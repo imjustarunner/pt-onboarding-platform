@@ -5,7 +5,7 @@
     <p v-if="error" role="alert">{{ error }}</p><p v-if="hint" role="status">{{ hint }}</p>
     <p v-if="loading" role="status">Checking this session’s recording permissions…</p>
     <template v-else-if="state">
-      <p v-if="!captureOpen" class="notice">Session audio capture is available during the scheduled visit. Previously captured audio can still be processed.</p>
+      <p v-if="!captureOpen" class="notice">New recording is unavailable for this signed or closed session. Previously captured audio can still be processed.</p>
       <p v-if="!state.configured" class="notice">Secure transcription is not configured for this workspace. Recording stays off; you can continue the appointment and write the note manually.</p>
       <button v-if="!recording" type="button" @click="setup" :disabled="busy || !state.configured || !captureOpen">Set up recording for this session</button>
       <template v-else>
@@ -109,7 +109,7 @@ async function stopCapture(drop=false){capturing.value=false;discard=drop;clearT
 async function start(){if (!captureOpen.value) return;await action(async()=>{if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw new Error('This device cannot capture session audio. Use a supported signed app or browser.');await api.value.post(endpoint('/control'),{action:recording.value.status==='setup'?'start':'resume'},requestOptions);await load();try{
  if(disposed || document.visibilityState==='hidden' || !state.value?.ready || error.value)throw new Error('Recording permissions changed. Reopen the recorder.');
  const microphone=await navigator.mediaDevices.getUserMedia({audio:true});
- const end=parseScheduleUtcInstant(state.value?.context?.endAt);
+ const end=null; // Explicit stop/pause governs actual capture, including early or extended visits.
  if(disposed || document.visibilityState==='hidden' || (end && +end <= Date.now())){microphone.getTracks().forEach(track=>track.stop());throw new Error('Return to an active session to record.');}
  stream=microphone;capturing.value=true;beginSegment();
  if (end) sessionEndTimer=setTimeout(() => {

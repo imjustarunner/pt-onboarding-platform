@@ -98,3 +98,22 @@ it('shows rolling text while recording and keeps edits through pause and resume'
     vi.useRealTimers();
   }
 });
+
+it('streams dictation into the narrative every six seconds and preserves concurrent typing',async()=>{
+ vi.useFakeTimers();const post=vi.fn().mockResolvedValueOnce({data:{text:'First segment.'}}).mockResolvedValueOnce({data:{text:'Second segment.'}});
+ let w;w=mount(ClinicalDictationButton,{props:{agencyId:2,autoInsert:true,modelValue:'Typed first.',transport:{post},'onUpdate:modelValue':value=>w.setProps({modelValue:value})}});
+ try{
+  await w.get('button').trigger('click');await flushPromises();
+  await vi.advanceTimersByTimeAsync(6000);await flushPromises();expect(w.props('modelValue')).toBe('Typed first. First segment.');expect(w.find('textarea').exists()).toBe(false);
+  await w.setProps({modelValue:w.props('modelValue')+' Edited by clinician.'});
+  await w.findAll('button').find(b=>b.text()==='Finish dictation').trigger('click');await flushPromises();
+  expect(w.props('modelValue')).toBe('Typed first. First segment. Edited by clinician. Second segment.');
+  expect(w.text()).not.toContain('Add to note');expect(w.emitted('active-change').at(-1)).toEqual([false]);
+ }finally{w.unmount();vi.useRealTimers();}
+});
+it('retains overflow text for review instead of truncating the narrative',async()=>{
+ const post=vi.fn().mockResolvedValue({data:{text:'too many words'}});
+ const w=mount(ClinicalDictationButton,{props:{agencyId:2,autoInsert:true,modelValue:'Existing.',limit:12,transport:{post}}});
+ await w.get('button').trigger('click');await flushPromises();await w.findAll('button').find(b=>b.text()==='Pause dictation').trigger('click');await flushPromises();
+ expect(w.emitted('update:modelValue')).toBeUndefined();expect(w.get('textarea').element.value).toBe('too many words');expect(w.text()).toContain('length limit');w.unmount();
+});

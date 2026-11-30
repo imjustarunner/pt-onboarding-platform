@@ -1,7 +1,7 @@
 <script setup>
 import {onBeforeUnmount,ref,watch} from 'vue';
 import api from '../../services/api';
-const props=defineProps({appointmentId:{type:Number,required:true}});
+const props=defineProps({appointmentId:{type:Number,required:true},editable:Boolean});
 const emit=defineEmits(['changed']);
 const room=ref(null),url=ref(''),replacement=ref(''),editing=ref(false),confirm=ref(false),busy=ref(false),error=ref(''),notice=ref('');let generation=0;
 const endpoint=()=>`/appointments/${props.appointmentId}/virtual-room`;
@@ -20,7 +20,7 @@ watch(()=>props.appointmentId,load,{immediate:true});onBeforeUnmount(()=>generat
     <template v-if="room?.ready&&room.canReveal">
       <button v-if="!url" type="button" :disabled="busy" @click="reveal">Reveal meeting link</button>
       <div v-else class="room-link"><a :href="url" target="_blank" rel="noopener noreferrer">Join session</a><button type="button" @click="copy">Copy link</button><small>{{url}}</small></div>
-      <button type="button" :disabled="busy" @click="editing=!editing;confirm=false">{{editing?'Keep current room':'Use my Doxy link'}}</button>
+      <button v-if="editable" type="button" :disabled="busy" @click="editing=!editing;confirm=false">{{editing?'Keep current room':'Use my Doxy link'}}</button>
     </template>
     <p v-if="room?.ready&&!room.canReveal"><small>Prepared for the assigned provider. Send the link to an authorized client or guardian from Notifications.</small></p>
     <form v-if="editing" @submit.prevent="save"><label>Your Doxy room<input v-model="replacement" type="url" placeholder="https://doxy.me/your-room" required :disabled="busy" /></label><label class="room-confirm"><input v-model="confirm" type="checkbox" :disabled="busy" />{{room.recurring?'Use this link for all future visits in this client’s series and their future reminders.':'Use this link for this appointment and its future reminders.'}}</label><button :disabled="busy||!confirm">Save future meeting link</button></form>

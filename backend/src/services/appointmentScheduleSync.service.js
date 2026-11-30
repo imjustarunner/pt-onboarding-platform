@@ -7,18 +7,17 @@ import { moveOfficeSessionOccurrence } from './officeSessionMove.service.js';
 
 export async function assertAppointmentCanMove(appointment) {
   if (!appointment) return;
-  if (!['scheduled', 'confirmed'].includes(String(appointment.status))) {
-    throw Object.assign(new Error('Only scheduled or confirmed appointments can be moved; preserve completed and canceled sessions'), { status: 409 });
+  if (!['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed'].includes(String(appointment.status))) {
+    throw Object.assign(new Error('This appointment cannot be moved in its current status. Preserve canceled and missed appointment records.'), { status: 409 });
   }
   const {attendanceStatus}=await resolveAppointmentPresentation(appointment);
-  if(['ended','completed','in_progress'].includes(attendanceStatus)){
+  if(['learning','tutoring'].includes(appointment.businessType)&&['ended','completed','in_progress'].includes(attendanceStatus)){
     throw Object.assign(new Error('The tutoring session has recorded attendance. Its booked time and location are read-only.'),{status:409,code:'APPOINTMENT_SCHEDULE_LOCKED'});
   }
-  if (!appointment.clinicalSessionId) return;
   const [notes] = await clinicalPool.execute(
     `SELECT n.id FROM clinical_notes n JOIN clinical_sessions s ON s.id = n.clinical_session_id
      WHERE (s.appointment_id = ? OR s.id = ?) AND n.is_deleted = 0 AND n.provider_signed_at IS NOT NULL LIMIT 1`,
-    [appointment.id, appointment.clinicalSessionId]
+    [appointment.id, appointment.clinicalSessionId || null]
   );
   if (notes.length) throw Object.assign(new Error('This appointment has a signed note. Create a new appointment to preserve the signed record.'), { status: 409 });
 }

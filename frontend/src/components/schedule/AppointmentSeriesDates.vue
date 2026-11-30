@@ -1,9 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import AppointmentBookingHistory from './AppointmentBookingHistory.vue';
 import api from '../../services/api';
 import { recurrenceLabel } from '../../utils/scheduleRecurrence';
-const props=defineProps({appointmentId:{type:Number,required:true},embedded:Boolean});
+const props=defineProps({appointmentId:{type:Number,required:true},embedded:Boolean, editable:Boolean});
 const emit=defineEmits(['changed']);
+const historyOpen=ref(false);
 const current=ref(null),untilDate=ref(''),review=ref(null),error=ref(''),busy=ref(false),confirmed=ref(false),acknowledgeSameDay=ref(false),message=ref('');
 let generation=0,pollTimer=null;
 const frequency=computed(()=>recurrenceLabel(current.value?.frequency));
@@ -54,12 +56,12 @@ watch(()=>props.appointmentId,()=>{generation++;clearTimeout(pollTimer);busy.val
 onBeforeUnmount(()=>{generation++;clearTimeout(pollTimer);});
 </script>
 <template>
-  <section v-if="current?.available||error" class="series-dates" :class="{'series-dates--embedded':embedded}" aria-label="Recurring appointment dates">
-    <h3>Recurring schedule</h3>
+  <section v-if="current||error" class="series-dates" :class="{'series-dates--embedded':embedded}" aria-label="Recurring appointment dates">
+    <button type="button" class="series-frequency" :aria-expanded="historyOpen" @click="historyOpen=!historyOpen"><h3>{{current?.available ? "Recurring schedule" : "Booking frequency"}}</h3><span>View booking history</span></button><AppointmentBookingHistory v-if="historyOpen" :appointment-id="appointmentId" />
     <template v-if="current?.available">
-      <p><strong>{{frequency}}</strong> · Ends {{current.untilDate}} · Last booked session {{current.lastBookedDate}} · {{current.futureCount}} upcoming visits</p>
+      <p><strong>{{frequency}}</strong><span v-if="current.untilDate"> · Through {{current.untilDate}}</span></p><details><summary>{{current.futureCount}} upcoming visits · Details</summary><p v-if="current.lastBookedDate && current.lastBookedDate!==current.untilDate">Last booked visit: {{current.lastBookedDate}}</p></details>
       <p v-if="pending" role="status">{{current.operation.status==='failed'?'This change needs attention.': 'Releasing future visits…'}} {{current.operation.completed}} visits processed. {{current.operation.error}} <button v-if="current.operation.status==='failed'" type="button" :disabled="busy" @click="retry">Retry remaining visits</button></p>
-      <label>Last appointment date<input v-model="untilDate" type="date" :disabled="busy||!!pending" @input="clearReview" /></label>
+      <template v-if="editable"><label>Last appointment date<input v-model="untilDate" type="date" :disabled="busy||!!pending" @input="clearReview" /></label>
       <button type="button" :disabled="busy||!untilDate||!!pending" @click="preview">{{busy?'Working…':'Review end-date change'}}</button>
       <div v-if="review" class="series-review">
         <p>{{review.removedCount}} future visits will be canceled; {{review.addedCount}} visits will be added. Earlier visits and signed notes stay on file.</p>
@@ -72,11 +74,14 @@ onBeforeUnmount(()=>{generation++;clearTimeout(pollTimer);});
         <label class="series-confirm"><input v-model="confirmed" type="checkbox" :disabled="busy" />I reviewed these dates and the series cancellation note. Confirm my changes and signature. Normal scheduling notices will be sent for affected future visits.</label>
         <button type="button" :disabled="busy||!confirmed||(review.sameDayWarning&&!acknowledgeSameDay)" @click="save">Save recurring end date</button>
       </div>
+      </template>
     </template>
+    <p v-else-if="current">One-time appointment · Does not recur</p>
     <p v-if="message" role="status">{{message}}</p>
     <p v-if="error" role="alert">{{error}} <button type="button" :disabled="busy" @click="load()">Reload series</button></p>
   </section>
 </template>
 <style scoped>
+.series-frequency{border:0!important;padding:0!important;background:none!important;text-align:left;width:100%;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}.series-frequency span{font-size:11px;color:#17699a}
 .series-dates--embedded{padding:0!important;border:0!important;margin:10px 0 0!important;background:transparent!important}.series-dates h3{font-size:14px}.series-dates{padding:16px;border:1px solid #c8d8e8;border-radius:12px;margin:12px 0;background:var(--bg-card,#fff)}h3{margin:0 0 8px}label{display:flex;gap:10px;align-items:center;margin:12px 0}input[type=date],button{font:inherit;padding:9px 12px;border:1px solid #b8cadd;border-radius:7px;background:var(--bg-card,#fff);color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}details{margin:10px 0}details p{white-space:pre-wrap;overflow-wrap:anywhere}.series-confirm{align-items:flex-start;line-height:1.5}.series-review{border-top:1px solid #dbe3ec;margin-top:12px;padding-top:8px}p[role=alert]{color:#a32626}
 </style>

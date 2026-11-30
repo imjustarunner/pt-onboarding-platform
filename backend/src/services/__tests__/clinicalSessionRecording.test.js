@@ -1,5 +1,7 @@
+import clinicalDb from '../../config/clinicalDatabase.js';
 import {beforeEach,describe,it,expect,vi} from 'vitest';
 const m=vi.hoisted(()=>({execute:vi.fn(),client:vi.fn(),clinical:vi.fn(),appointment:vi.fn(),scheduled:vi.fn(),recording:vi.fn(),recordingUpdate:vi.fn(),onFile:vi.fn(),guardians:vi.fn(),scope:vi.fn(),care:vi.fn(),clinicalScope:vi.fn(),membership:vi.fn(),privacy:vi.fn(),speech:vi.fn(),summary:vi.fn(),template:vi.fn(),attach:vi.fn(),savePdf:vi.fn(),assign:vi.fn(),begin:vi.fn(),commit:vi.fn(),rollback:vi.fn()}));
+vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:vi.fn(async()=>[[]])}}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute,getConnection:async()=>({execute:m.execute,beginTransaction:m.begin,commit:m.commit,rollback:m.rollback,release:()=>{}})}}));
 vi.mock('../../models/Client.model.js',()=>({default:{findById:m.client}}));
 vi.mock('../../models/clinical/ClinicalSession.model.js',()=>({default:{findById:m.clinical}}));
@@ -25,18 +27,16 @@ let row,participants,session,appointment;
 const user={id:7,role:'provider'},input={agencyId:2,clientId:10,clinicalSessionId:20,officeEventId:30};
 beforeEach(()=>{vi.clearAllMocks();row={id:100,agency_id:2,created_by_user_id:7,client_id:10,clinical_session_id:20,office_event_id:30,session_context_key:'office:30:client:10',status:'recording',capture_paused:0,recording_revision:2,confirmed_revision:2,confirmed_at:'2026-11-06'};session={id:20,agency_id:2,client_id:10,provider_user_id:7,office_event_id:30,appointment_id:40,encounter_status:'scheduled'};appointment={id:40,agencyId:2,providerUserId:7,startAt:new Date(Date.now()-60000),endAt:new Date(Date.now()+60000)};participants=[{id:1,session_recording_id:100,participant_key:'client:10',client_id:10,participant_type:'client',name_encrypted:'encrypted:Client Name',required_signature:1,signed_at:'2026-11-06',document_hash:'hash',signature_encrypted:'encrypted:proof',signed_pdf_path:'waiver.pdf'},{id:2,participant_key:'appointment:2',participant_type:'adult',name_encrypted:'encrypted:Guardian',required_signature:1,signed_at:'2026-11-06',document_hash:'hash2',signature_encrypted:'encrypted:proof2',signed_pdf_path:'waiver2.pdf'}];m.care.mockResolvedValue({});m.clinicalScope.mockResolvedValue({});m.client.mockResolvedValue({id:10,agency_id:2,full_name:'Client Name',date_of_birth:'2014-01-01'});m.clinical.mockImplementation(async()=>session);m.appointment.mockImplementation(async()=>appointment);m.scheduled.mockResolvedValue([{id:1,clientId:10,role:'client'},{id:2,userId:90,displayName:'Guardian',role:'guardian'}]);m.recording.mockImplementation(async()=>row);m.onFile.mockResolvedValue(null);m.membership.mockResolvedValue([2]);m.guardians.mockResolvedValue([{guardian_user_id:90,access_enabled:1,is_active:1,status:'ACTIVE',relationship_type:'guardian',first_name:'Guardian'}]);m.scope.mockResolvedValue({scopes:['clinical_documents'],reviewRequired:false});m.privacy.mockReturnValue('test');m.speech.mockResolvedValue('Provider described coping practice.');m.summary.mockResolvedValue({narrative:'Detailed narrative',topics:[],techniques:[]});m.template.mockResolvedValue({id:8,is_active:1,version:1,document_type:'audio_recording_consent',agency_id:2});m.attach.mockResolvedValue({ok:true});m.savePdf.mockResolvedValue({path:'signed.pdf',hash:'signedhash'});m.execute.mockImplementation(async(sql,args)=>{if(sql.includes('GET_LOCK'))return [[{acquired:1}]];if(sql.includes('JOIN agencies'))return [[{user_id:7,feature_flags:JSON.stringify({narriva:{recording:true}})}]];if(sql.includes('FROM office_events'))return [[{id:30,booked_provider_id:7,client_id:10,office_agency_id:2}]];if(sql.includes('SELECT * FROM session_recordings'))return [[row]];if(sql.includes('FROM session_recording_participants'))return sql.includes('WHERE id=')?[[participants.find(p=>p.id===args[0])]]:[participants];if(sql.includes('SELECT id FROM session_recording_audio_chunks'))return [[]];if(sql.includes('SELECT transcript_encrypted'))return [[{transcript_encrypted:'encrypted:Full source including final risk and plan.'}]];return [{affectedRows:1,insertId:100}];});});
 describe('recording window and spoken consent', () => {
-  it('opens only during the appointment and permits a short drain for the last chunk', () => {
-    const startAt = new Date('2026-11-28T15:00:00Z');
-    const endAt = new Date('2026-11-28T16:00:00Z');
-    expect(recordingWindowOpen({startAt,endAt}, +startAt - 1)).toBe(false);
-    expect(recordingWindowOpen({startAt,endAt}, +startAt)).toBe(true);
-    expect(recordingWindowOpen({startAt,endAt}, +endAt)).toBe(false);
-    expect(recordingWindowOpen({startAt,endAt}, +endAt + 1, true)).toBe(true);
-    expect(recordingWindowOpen({startAt,endAt}, +endAt + 30000, true)).toBe(false);
+  it('allows early arrivals and extended sessions while rejecting invalid times or signed notes', () => {
+    const startAt = new Date('2026-11-28T15:00:00Z'),endAt=new Date('2026-11-28T16:00:00Z');
+    expect(recordingWindowOpen({startAt,endAt},+startAt-3600000)).toBe(true);
+    expect(recordingWindowOpen({startAt,endAt},+endAt+3600000)).toBe(true);
+    expect(recordingWindowOpen({startAt,endAt,hasSignedNote:true})).toBe(false);
+    expect(recordingWindowOpen({startAt,endAt:startAt})).toBe(false);
   });
-  it('blocks capture after the appointment ends', async () => {
+  it('allows a consented session to continue past its booked end', async () => {
     appointment.endAt = new Date(Date.now()-1000);
-    await expect(controlSessionRecording(user,100,{action:'start'})).rejects.toMatchObject({status:409});
+    await expect(controlSessionRecording(user,100,{action:'start'})).resolves.toMatchObject({action:'start'});
     expect(m.speech).not.toHaveBeenCalled();
   });
   it('requires enabled spoken consent and its stored evidence', () => {
@@ -145,4 +145,10 @@ describe('retired recorder compatibility guard',()=>{
  it('rejects session-ledger rows on legacy capture endpoints even if their kind is forged',async()=>{await expect(assertLegacyClinicalCaptureDisabled({...row,session_kind:'standalone'})).rejects.toMatchObject({status:409});});
  it('rejects clinical clients on legacy capture even if sessionKind is tutoring',async()=>{m.client.mockResolvedValue({id:10,client_type:'clinical'});await expect(assertLegacyClinicalCaptureDisabled({client_id:10,session_kind:'tutoring'})).rejects.toMatchObject({status:409});});
  it('preserves unrelated nonclinical tutoring capture',async()=>{m.client.mockResolvedValue({id:10,client_type:'learning'});await expect(assertLegacyClinicalCaptureDisabled({client_id:10,session_kind:'tutoring'})).resolves.toBeUndefined();});
+});
+
+it('blocks recording a signed session through its office-only access path as well as its clinical session',async()=>{
+ row.clinical_session_id=null;clinicalDb.execute.mockResolvedValueOnce([[{id:88}]]);
+ await expect(controlSessionRecording(user,100,{action:'start'})).rejects.toMatchObject({status:409});
+ expect(clinicalDb.execute).toHaveBeenLastCalledWith(expect.stringContaining('s.office_event_id=?'),[2,10,null,40,30]);expect(m.speech).not.toHaveBeenCalled();
 });

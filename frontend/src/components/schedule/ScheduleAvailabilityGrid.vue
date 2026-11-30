@@ -1915,10 +1915,7 @@
             }"
           >
             <GuardianAppointmentRequests v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" />
-            <button v-if="editorMayRecordSession" type="button" class="schedule-record-launch" @click="openEditorSessionRecorder">
-              <strong>Transcribe Full Session</strong>
-              <small>Record and transcribe with everyone’s consent</small>
-            </button>
+            <ClinicalRecordingButton v-if="editorMayRecordSession" @click="openEditorSessionRecorder" />
             <AppointmentScheduleCheck v-if="editorSavedSchedule?.id === Number(editorAppointmentId)" :appointment="editorSavedSchedule" :calendar-event="editorCalendarSchedule" :time-zone="bookingTimezoneIana" />
             <AppointmentInfoPanel
               :when-label="editorInfoWhenLabel"
@@ -1974,8 +1971,8 @@
               @open-note="editorWorkspaceTab = 'note'"
               @join="startTrackedSupvMeet"
             >
-              <template v-if="editorIsClinical && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" #virtual-room><AppointmentVirtualRoom :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
-              <template v-if="editorIsClinical && Number(editorAppointmentId)>0 && sessionRecurrenceLabel(editorSavedSchedule || editorCalendarSchedule)" #recurrence><AppointmentSeriesDates embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+              <template v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" #virtual-room><AppointmentVirtualRoom :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+              <template v-if="editorIsClinical && Number(editorAppointmentId)>0" #recurrence><AppointmentSeriesDates embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
             </AppointmentInfoPanel>
             <AppointmentOfficeReservation v-if="Number(editorAppointmentId || 0) > 0 && !editorOfficeEventId && !editorIsMeeting && !editorIsSupervision && (!editorIsLearning || editorInfoModalityLabel === 'In-person')" :appointment-id="Number(editorAppointmentId)" />
             <ProviderCopayAttendance v-if="editorIsClinical && !editorIsLearning && Number(editorAppointmentId) > 0" :agency-id="editorAgencyId" :appointment-id="editorAppointmentId" />
@@ -2246,7 +2243,7 @@
         </label>
           </template>
 
-          <template #saved-recurrence><AppointmentSeriesDates v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+          <template #saved-recurrence><AppointmentVirtualRoom v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" editable :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /><AppointmentSeriesDates editable v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
           <template #provider>
             <PersonSearchSelect
               v-if="canSelectBookingProvider && !isAppointmentEditMode"
@@ -2625,6 +2622,7 @@
             :accepting-new-clients-hint="editorAcceptingNewClientsHint"
             :disabled="submitting"
           />
+          <p v-if="editorIsOpenSlot && !editorServiceChoices.length" role="status" class="muted">{{bookingAccessReason || 'No service is currently enabled for this provider in this organization. Review the provider’s service offerings before publishing.'}} <button type="button" class="btn btn-secondary btn-sm" @click="recheckBookingAccess" :disabled="checkingBookingAccess">Refresh service access</button></p>
           <p
             v-if="editorIsOpenSlot && editorPreferredRoomsHint && !editorAttachOfficeRequest"
             class="osorb-linked-room-hint muted"
@@ -2868,7 +2866,7 @@
                 Push session update…
               </button>
             </AppointmentRemindersPanel>
-            <AppointmentVirtualLinkShare v-if="editorWorkspaceTab === 'notifications' && Number(editorAppointmentId)>0 && editorAppointmentBaseline?.videoRoomMode === 'google_meet'" :appointment-id="Number(editorAppointmentId)" />
+            <AppointmentVirtualLinkShare v-if="editorWorkspaceTab === 'notifications' && Number(editorAppointmentId)>0 && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" :appointment-id="Number(editorAppointmentId)" />
             <AppointmentReminderSettings :learning="editorIsLearning" v-if="editorWorkspaceTab === 'notifications' && Number(editorAppointmentId || 0)>0" :agency-id="Number(editorAgencyId || 0)" v-model:mode="editorNotificationMode" v-model:rules="editorCustomReminders" :busy="editorReminderBusy || editorRemindersLoading" @save="saveEditorReminderSettings" />
           </div>
         </div>
@@ -3607,7 +3605,7 @@
 
           <!-- Slot details: summary lives in the green header; main pane stays action-focused -->
           <div v-if="requestType === 'slot_details'" class="slot-details-panel">
-            <button v-if="modalContext?.officeEventId" type="button" class="btn btn-secondary" @click="openAttendanceVerification('office',modalContext.officeEventId,editorAppointmentId)">Appointment attendance letter</button>
+            <button v-if="modalContext?.officeEventId || editorAppointmentId" type="button" class="btn btn-secondary" @click="openAttendanceVerification('office',modalContext.officeEventId,editorAppointmentId)">Appointment attendance letter</button>
             <div class="slot-details-lead">
               Use the actions on the left to book, cancel an office reservation, or reassign this selection.
             </div>
@@ -6122,6 +6120,7 @@
 </template>
 
 <script setup>
+import '../../styles/appointmentWorkspace.css';
 import RoomReservationQuickActions from './RoomReservationQuickActions.vue';
 import {serviceLocationDisplay,linkedReservationLocation} from '../../utils/serviceLocationDisplay.js';
 import {tutoringMakeupSelection} from '../../utils/tutoringMakeupSelection.js';
@@ -6269,6 +6268,7 @@ import SupervisionPresenterCasePanel from './SupervisionPresenterCasePanel.vue';
 import { availabilityOccursOn } from '../../utils/availabilityRecurrence.js';
 import AvailabilityPublicationEdit from '../availability/AvailabilityPublicationEdit.vue';
 import RecurrenceControls from './RecurrenceControls.vue';
+import ClinicalRecordingButton from '../clinical/ClinicalRecordingButton.vue';
 import AppointmentSeriesDates from './AppointmentSeriesDates.vue';
 import SessionPinIcon from './SessionPinIcon.vue';
 import {scheduleDisplayDefaults,SCHEDULE_DEFAULTS_VERSION,scheduleVisibleDays} from '../../utils/scheduleDisplayDefaults.js';
@@ -6380,7 +6380,7 @@ const route = useRoute();
 const router = useRouter();
 const attendanceLetter = ref(null);
 const openAttendanceVerification = (eventType,eventId,appointmentId=0) => {
-  if (['office','provider'].includes(eventType) && Number(eventId)>0) attendanceLetter.value={eventType,eventId:Number(eventId),appointmentId:Number(appointmentId)||0,clientId:Number(editorInfoClientId.value)||0};
+  if (['office','provider'].includes(eventType) && (Number(eventId)>0 || Number(appointmentId)>0)) attendanceLetter.value={eventType,eventId:Number(eventId),appointmentId:Number(appointmentId)||0,clientId:Number(editorInfoClientId.value)||0};
 };
 const authStore = useAuthStore();
 const fullscreenRoot = ref(null);
@@ -12922,7 +12922,8 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       timedSlice,
       spanBlock: true,
       // Allow drag gesture for snap-back UX; permission checked on drop.
-      draggable: !isScheduleEventTerminal(ev) && (Number(ev?.id || 0) > 0 || Number(ev?.appointmentId || 0) > 0)
+      hasSignedNote: !!ev.hasSignedNote,
+      draggable: !ev.hasSignedNote && !isScheduleEventTerminal(ev) && (Number(ev?.id || 0) > 0 || Number(ev?.appointmentId || 0) > 0)
     });
   }
 
@@ -14233,10 +14234,10 @@ const availableQuickActions = computed(() => {
     },
     {
       id: 'portal_intake',
-      label: 'Open Slot for Booking',
+      label: 'Open for booking',
       description: hasEvent && hasAssignedOffice ? 'Publish in-person or virtual openings for this time'
         : 'Publish service-specific openings for new or current clients',
-      disabledReason: selectedProviderOfferings.value && !editorServiceChoices.value.length ? 'This provider has no services to publish in this agency.' : '',
+      disabledReason: '',
       visible: !supervisionOnlyMode,
       tone: 'teal',
       chooserPriority: 20
@@ -16153,7 +16154,7 @@ const editorMayRecordSession = computed(() => {
   return editorIsClinical.value && !editorIsLearning.value && editorClinicalContextReady.value
     && Number(appointment?.providerUserId) === Number(authStore.user?.id)
     && ['scheduled', 'confirmed', 'client_confirmed', 'checked_in'].includes(appointment?.status)
-    && !!start && !!end && +start <= joinPromptNowMs.value && +end > joinPromptNowMs.value;
+    && !!start && !!end;
 });
 async function openEditorSessionRecorder() {
   if (!editorMayRecordSession.value) return;
@@ -17596,6 +17597,9 @@ function onAppointmentChangeCompleted(result) {
     void load({ forceRefresh: true });
     flashScheduleToast(result.pendingApproval ? 'Room request submitted. Your original session stays in place until approval.' : 'Session moved.');
     return;
+  }
+  if(result?.appointment?.status==='voided'){
+    appointmentChange.closeWizard();closeModal();invalidateScheduleSummaryCacheForUser(props.userId);void load({forceRefresh:true});flashScheduleToast('Appointment voided. Returned to the schedule.');return;
   }
   editorClinicalNoteId.value = Number(result?.noteId || 0);
   editorStatus.value = result?.appointment?.status || editorStatus.value;
@@ -23060,6 +23064,7 @@ const onQuickActionSelect = async (act) => {
   const id = act?.id === 'attach_open_for_booking' ? 'portal_intake' : String(act?.id || '');
   if (CLIENT_SESSION_CREATE_ACTIONS.has(id) && !clientSessionBookingEnabled.value && !(await refreshClientSessionBookingAccess())) return;
   if (act?.disabledReason) return;
+  if(id==='portal_intake')await refreshClientSessionBookingAccess();
   recordSlotActionUsage(id);
   requestTypeChosenByUser.value = true;
   const officeSession = ['individual_session', 'group_session'].includes(id) && sessionReservationContext.value;
@@ -27001,7 +27006,7 @@ const schedDragGhostInfo = computed(() => {
 
 const isAppointmentBlockDraggable = (block) => {
   if (!canBookFromGrid.value) return false;
-  if (block?.isCancelled || block?.draggable === false || ['completed','ended','no_show','no_show_pending','late_canceled','rescheduled','voided'].includes(String(block?.appointmentStatus||block?.status||'').toLowerCase())) return false;
+  if (block?.isCancelled || block?.hasSignedNote || block?.draggable === false || ['ended','no_show','no_show_pending','late_canceled','rescheduled','voided'].includes(String(block?.appointmentStatus||block?.status||'').toLowerCase())) return false;
   const kind = String(block?.kind || '');
   // Untied open slots (virtual working hours) can be moved/resized.
   if (kind === 'portal') {

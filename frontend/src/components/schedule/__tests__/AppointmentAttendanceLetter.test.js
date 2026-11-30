@@ -29,3 +29,11 @@ it('resumes the existing signed letter for the selected session without generati
  plan.signers=[{id:9,kind:'clinician',userId:501,name:'Avery Lane',signedAt:'2026-11-12T18:00:00Z'}];const original=m.get.getMockImplementation();m.get.mockImplementation((url,...args)=>url==='/clinical-forms'?Promise.resolve({data:{plans:[{id:17,documentKey:'attendance-verification',appointment:{eventType:'provider',eventId:88}}]}}):original(url,...args));
  wrapper=mountLetter();await flushPromises();expect(wrapper.text()).toContain('Your signed letter is ready');expect(m.post).not.toHaveBeenCalled();
 });
+it('uses the visible issuing name when preparing the clinician signature',async()=>{
+ wrapper=mountLetter();await flushPromises();await wrapper.get('footer .letter-primary').trigger('click');await flushPromises();expect(m.post).toHaveBeenCalledWith('/clinical-forms/17/signers',{version:1,kind:'clinician',name:'Avery Lane'});
+});
+it('offers booked future visits and separately labeled proposed dates without booking them',async()=>{
+ const base=m.get.getMockImplementation();m.get.mockImplementation(async(url,...args)=>{const result=await base(url,...args);if(url==='/clinical-forms/template')result.data.upcomingVisits=[{appointmentId:91,date:'2027-01-04',startTime:'09:00',endTime:'10:00',timezone:'America/Denver',status:'Scheduled'}];return result;});
+ wrapper=mountLetter();await flushPromises();await wrapper.findAll('button').find(b=>b.text()==='Request future absences').trigger('click');await wrapper.get('.future-absence-tools input[type=checkbox]').setValue(true);
+ expect(wrapper.get('input[aria-label="Requested date"]').element.disabled).toBe(true);await wrapper.findAll('button').find(b=>b.text()==='Add proposed date').trigger('click');expect(wrapper.findAll('input[aria-label="Requested date"]')[1].element.disabled).toBe(false);expect(wrapper.text()).toContain('Proposed');expect(m.post).not.toHaveBeenCalled();
+});

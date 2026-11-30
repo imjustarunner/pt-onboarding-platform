@@ -31,10 +31,10 @@
         <div>
           <div class="aip-k">Modality</div>
           <div class="aip-v">{{ modalityLabel || '—' }}</div>
-          <slot name="virtual-room" />
+          <details v-if="$slots['virtual-room']"><summary>Session room</summary><slot name="virtual-room" /></details>
         </div>
       </div>
-      <div v-if="$slots.recurrence" class="aip-card aip-card--recurrence"><slot name="recurrence" /></div>
+      <div v-if="$slots.recurrence" class="aip-card aip-card--recurrence"><span class="aip-ico aip-ico--blue" aria-hidden="true">↻</span><div class="aip-card-content"><slot name="recurrence" /></div></div>
       <div v-if="agencyNames.length > 1" class="aip-card">
         <span class="aip-ico aip-ico--purple" aria-hidden="true">⌂</span>
         <div>
@@ -366,6 +366,13 @@ const participantDisplaySummary = computed(() => {
 </script>
 
 <style scoped>
+@font-face{font-family:AppointmentMontserrat;src:url('../../assets/fonts/brand/Montserrat-Variable.ttf') format('truetype');font-weight:100 900;font-display:swap}
+.aip{font-family:AppointmentMontserrat,Montserrat,sans-serif;font-size:14px;line-height:1.5}
+.aip-grid{align-items:stretch}.aip-card{align-self:stretch;min-height:68px;box-sizing:border-box;overflow-wrap:anywhere}.aip-card>div,.aip-card-content{min-width:0;flex:1}
+.aip :deep(button),.aip :deep(input),.aip :deep(select){font:inherit;max-width:100%;box-sizing:border-box}
+.aip :deep(.series-dates){margin:0!important}.aip :deep(.series-dates h3){font-size:11px;text-transform:uppercase;color:#62748b;letter-spacing:.035em;margin:0 0 4px}.aip :deep(.series-dates p){margin:0 0 4px;font-size:14px}
+.aip :deep(.virtual-room){font-size:14px}.aip :deep(.virtual-room .room-link small){display:none}.aip :deep(.virtual-room p){margin:5px 0}
+
 .aip .aip-badge--pending{background:#fff4cc;color:#775208;border-color:#e6cb79}
 .aip { display: flex; flex-direction: column; gap: 10px; }
 .aip-grid {
@@ -606,6 +613,7 @@ const participantDisplaySummary = computed(() => {
   text-decoration: underline;
   word-break: break-all;
 }
+.aip-v,.aip-sub,.aip-card--action .aip-v{font-size:14px}.aip-k{font-size:11px}.aip details{font-size:14px;line-height:1.5}.aip summary{cursor:pointer}
 @media (max-width: 720px) {
   .aip-grid { grid-template-columns: 1fr; }
 }

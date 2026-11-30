@@ -1,3 +1,4 @@
+import {applyAppointmentCalendarLocks} from '../services/appointmentCalendarLocks.service.js';
 import { applyCalendarCancellationVisibility, canSeeDeletedCalendarItems } from '../services/calendarCancellationArchive.service.js';
 import { officeOccupancy } from '../utils/officeRoomOccupancy.js';
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
@@ -6063,6 +6064,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
 
     if (!isSelf) scheduleEvents = scheduleEvents.map(redactPrivatePersonalCalendarEvent);
 
+    const lockedCalendar = await applyAppointmentCalendarLocks({provider_event:scheduleEvents,office_event:officeEvents});
+    scheduleEvents=lockedCalendar.provider_event;officeEvents=lockedCalendar.office_event;
     const cancellationVisibility = await applyCalendarCancellationVisibility({
       provider_event: scheduleEvents, office_event: officeEvents, supervision: supervisionSessions
     }, {

@@ -44,9 +44,9 @@
             v-for="(s, index) in visibleSteps"
             :key="s.n"
             class="acw-step"
-            :class="{ on: change.step.value === s.n, done: currentStepIndex > index }"
+            :class="{ on: change.step.value === s.n, done: (change.workflow.value?.status==='completed' || currentStepIndex > index) }"
           >
-            <span class="acw-step-num">{{ currentStepIndex > index ? '✓' : index + 1 }}</span>
+            <span class="acw-step-num">{{ (change.workflow.value?.status==='completed' || currentStepIndex > index) ? '✓' : index + 1 }}</span>
             <span>{{ s.label }}</span>
           </div>
         </nav>
@@ -71,7 +71,7 @@
                 type="button"
                 class="acw-event-card"
                 :class="{ on: change.facts.eventType === ev.id, [`tone-${ev.tone}`]: true }"
-                @click="change.facts.eventType = ev.id"
+                @click="selectEvent(ev.id)"
               >
                 <span class="acw-event-ico" aria-hidden="true">{{ ev.icon }}</span>
                 <strong>{{ ev.label }}</strong>
@@ -109,8 +109,8 @@
                 <button type="button" class="acw-btn" @click="reviewFutureVisits">Review cancellation of future visits</button>
               </div>
               <template v-if="change.facts.eventType === 'void'">
-                <p class="muted">Document why this appointment is being voided (required).</p>
-                <textarea v-model="change.facts.reasonOther" class="acw-textarea" rows="3" placeholder="Completed in error, duplicate…" />
+                <label for="void-reason"><strong>Reason for voiding — required</strong><p>Enter a short reason below to enable Continue. You do not need to cancel this appointment first.</p></label>
+                <textarea id="void-reason" v-model="change.facts.reasonOther" required aria-required="true" class="acw-textarea" rows="3" placeholder="Completed in error, duplicate…" />
               </template>
 
               <template v-else-if="change.facts.eventType === 'no_show'">
@@ -671,6 +671,7 @@ async function onCommentsChange() {
   await props.change.refreshPreview();
 }
 
+function selectEvent(id){props.change.facts.eventType=id;if(props.change.canContinueFromStep(1))props.change.goNext();}
 function onClose() {
   if (rescheduleBusy.value) return;
   props.change.closeWizard();
@@ -699,8 +700,8 @@ async function onSign() {
   }
   const result = await props.change.complete();
   if (result?.ok) {
-    emit('completed', result);
     props.change.workflow.value = { status: 'completed', result, facts: { ...props.change.facts }, narrative: result.narrative };
+    emit('completed', result);
   }
 }
 </script>

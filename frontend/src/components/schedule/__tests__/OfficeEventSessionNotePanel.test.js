@@ -19,12 +19,12 @@ beforeEach(() => {
 });
 afterEach(async () => { wrappers.splice(0).forEach(w => w.unmount()); await flushPromises(); vi.useRealTimers(); });
 describe('scheduled quick notes and Note Workspace handoff', () => {
-  it('hides draft and recording controls and refuses programmatic saving until the scheduled start',async()=>{
-    const start=Date.now()+3600000;const w=await open({scheduledStartMs:start});
-    expect(w.text()).toContain('This session has not started');expect(w.find('textarea').exists()).toBe(false);expect(w.find('.oesn-save-draft').exists()).toBe(false);
-    w.vm.openSessionRecorder();await w.setProps({inputText:'Premature session narrative'});await vi.advanceTimersByTimeAsync(1000);
-    await expect(w.vm.savePendingDraft()).rejects.toThrow('has not started');await expect(w.vm.flushDraftForClose()).resolves.toBeUndefined();expect(mocks.post).not.toHaveBeenCalled();expect(mocks.patch).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(3600000);expect(w.find('textarea').exists()).toBe(true);
+  it('allows early documentation and recorder preparation without confirming attendance on open',async()=>{
+    const w=await open({scheduledStartMs:Date.now()+3600000});
+    expect(w.find('textarea').exists()).toBe(true);expect(w.find('.oesn-save-draft').exists()).toBe(true);
+    expect(mocks.post).not.toHaveBeenCalled();w.vm.openSessionRecorder();await flushPromises();
+    expect(w.find('textarea').exists()).toBe(false);
+    expect(w.findComponent({name:'ClinicalSessionRecordingPanel'}).exists()).toBe(true);
   });
   it('opens an intake from its exact appointment without creating an empty draft', async () => {
     const w=await open({serviceCode:'90791'});
@@ -139,11 +139,11 @@ describe('consented recording in the actual session',()=>{
  const recorder=w=>w.findComponent({name:'ClinicalSessionRecordingPanel'});
  const narrative={narrative:'Recorded interventions, response and plan.',recordingId:501,clinicalSessionId:101,officeEventId:201};
  it('replaces browser dictation with the actual session consent recorder',async()=>{const w=await open();expect(w.find('.oesn-speak-btn').exists()).toBe(false);await w.find('.oesn-record-session').trigger('click');expect(recorder(w).props()).toMatchObject({agencyId:2,clientId:17,clinicalSessionId:101,officeEventId:201});expect(w.text()).not.toContain('Record dictation');});
- it('inserts only the recording narrative explicitly selected by the clinician',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');expect(w.find('textarea').element.value).toBe('');recorder(w).vm.$emit('narrative-ready',narrative);await flushPromises();expect(w.find('textarea').element.value).toBe(narrative.narrative);await vi.advanceTimersByTimeAsync(700);expect(mocks.post).toHaveBeenCalledWith('/clinical-notes/drafts',expect.objectContaining({inputText:narrative.narrative,outputJson:{meta:{quickNote:true,sessionRecordingId:501,objectiveRatings:[],includeInteractiveComplexity:false}}}),expect.anything());});
+ it('inserts only the recording narrative explicitly selected by the clinician',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');expect(w.find('textarea').exists()).toBe(false);recorder(w).vm.$emit('narrative-ready',narrative);await flushPromises();expect(w.find('textarea').element.value).toBe(narrative.narrative);await vi.advanceTimersByTimeAsync(700);expect(mocks.post).toHaveBeenCalledWith('/clinical-notes/drafts',expect.objectContaining({inputText:narrative.narrative,outputJson:{meta:{quickNote:true,sessionRecordingId:501,objectiveRatings:[],includeInteractiveComplexity:false}}}),expect.anything());});
  it('offers append or replace without overwriting existing authored text',async()=>{const w=await open();await w.find('textarea').setValue('Original clinician text.');await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',narrative);await flushPromises();expect(w.find('textarea').element.value).toBe('Original clinician text.');expect(w.find('.oesn-narrative-choice').exists()).toBe(true);await w.find('.oesn-narrative-choice button').trigger('click');expect(w.find('textarea').element.value).toBe('Original clinician text.\n\n'+narrative.narrative);});
  it('requires renewed replacement confirmation if the clinician edited text after the choice opened',async()=>{const w=await open();await w.find('textarea').setValue('First text');await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',narrative);await flushPromises();await w.find('textarea').setValue('Newer edits that must survive');const replace=w.findAll('.oesn-narrative-choice button')[1];await replace.trigger('click');expect(w.find('textarea').element.value).toBe('Newer edits that must survive');expect(w.text()).toContain('text changed');await replace.trigger('click');expect(w.find('textarea').element.value).toBe(narrative.narrative);});
- it('does not insert a late narrative from another appointment',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',{...narrative,officeEventId:999});await flushPromises();expect(w.find('textarea').element.value).toBe('');expect(w.text()).toContain('recorded session changed');});
- it('does not silently truncate a narrative that exceeds the writer input limit',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',{...narrative,narrative:'A'.repeat(12001)});await flushPromises();expect(w.find('textarea').element.value).toBe('');expect(w.text()).toContain('full encrypted recording narrative remains saved');});
+ it('does not insert a late narrative from another appointment',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',{...narrative,officeEventId:999});await flushPromises();expect(w.find('textarea').exists()).toBe(false);expect(w.text()).toContain('recorded session changed');});
+ it('does not silently truncate a narrative that exceeds the writer input limit',async()=>{const w=await open();await w.find('.oesn-record-session').trigger('click');recorder(w).vm.$emit('narrative-ready',{...narrative,narrative:'A'.repeat(12001)});await flushPromises();expect(w.find('textarea').exists()).toBe(false);expect(w.text()).toContain('full encrypted recording narrative remains saved');});
 });
 
 it('saves the quick narrative explicitly without navigating or signing',async()=>{

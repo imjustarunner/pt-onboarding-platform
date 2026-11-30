@@ -1,13 +1,12 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="practiceCategory === 'mental_health'" compact :tenant-id="agencyId" :show-back="false" context-label="Note Workspace · Session note">
-  <p v-if="documentationBlocked" class="oesn-hint" role="status">This session has not started. Return after its scheduled start to document it.</p>
-  <div v-else class="oesn" data-testid="office-event-session-note">
+  <div class="oesn" data-testid="office-event-session-note">
     <div v-if="hipaaBannerVisible" class="oesn-hipaa" role="status">
       HIPAA: Session notes contain protected health information. Viewing is logged for the assigned provider, supervisor, and admins.
       <button type="button" class="oesn-hipaa-dismiss" @click="hipaaBannerVisible = false">Dismiss</button>
     </div>
 
-    <div class="oesn-session-tools"><strong>Session Narrative</strong><button type="button" v-if="recordingAvailable || recorderOpen" class="oesn-record-session" :disabled="!agencyId || !clientId || (!officeEventId && !clinicalSessionId) || loadingDraft || activeDraftState?.loadFailed" @click="recorderOpen = !recorderOpen">{{ recorderOpen ? 'Close session recorder' : 'Transcribe Full Session' }}</button></div>
+    <div class="oesn-session-tools"><strong>Session Narrative</strong><ClinicalRecordingButton class="oesn-record-session" v-if="!dictationActive && (recordingAvailable || recorderOpen)" :disabled="!agencyId || !clientId || (!officeEventId && !clinicalSessionId) || loadingDraft || activeDraftState?.loadFailed" @click="recorderOpen = !recorderOpen" /></div>
     <ClinicalSessionRecordingPanel direct-launch v-if="recorderOpen" :key="`${agencyId}:${clientId}:${officeEventId}:${clinicalSessionId}`" :agency-id="agencyId" :client-id="clientId" :office-event-id="officeEventId" :clinical-session-id="clinicalSessionId" @narrative-ready="receiveRecordedNarrative" @close="recorderOpen = false" />
     <section v-if="pendingNarrative" class="oesn-narrative-choice" role="status"><strong>Your Session Narrative is ready.</strong><p>You already have session text. Choose how to use the recording’s reviewed narrative.</p><button type="button" @click="applyRecordedNarrative('append')" :disabled="String(inputText || '').length + pendingNarrative.text.length + 2 > 12000">Append to current text</button><button type="button" @click="applyRecordedNarrative('replace')">Replace current text</button><button type="button" @click="pendingNarrative = null">Keep current text</button></section>
 
@@ -15,8 +14,8 @@
       <p>Session notes are saved and encrypted. Content is hidden until you reveal it.</p>
       <button type="button" class="oesn-reveal" @click="revealPhi">Reveal session notes</button>
     </div>
-    <template v-else>
-      <ClinicalDictationButton v-if="!recorderOpen" v-model="inputText" :agency-id="agencyId" :disabled="loadingDraft || !!activeDraftState?.loadFailed" />
+    <template v-else-if="!recorderOpen">
+      <ClinicalDictationButton v-if="!recorderOpen" v-model="inputText" auto-insert @active-change="dictationActive=$event" :agency-id="agencyId" :disabled="loadingDraft || !!activeDraftState?.loadFailed" />
       <textarea
         v-model="inputText"
         :disabled="loadingDraft || activeDraftState?.loadFailed"
@@ -27,7 +26,8 @@
       />
     </template>
 
-    <div class="oesn-footer">
+    <p v-if="recorderOpen" class="oesn-hint" role="status">Session recorder is open. Finish transcription and review the generated narrative before using it in your note.</p>
+    <div v-if="!recorderOpen" class="oesn-footer">
       <span class="oesn-count">{{ String(inputText || '').length }} / 12000</span>
       <button type="button" class="oesn-save-draft" :disabled="loadingDraft || activeDraftState?.loadFailed || savingDraft" @click="saveNarrative">{{ savingDraft ? 'Saving…' : 'Save draft' }}</button>
       <label class="oesn-toggle">
@@ -61,6 +61,8 @@
 </template>
 
 <script setup>
+import '../../styles/appointmentWorkspace.css';
+import ClinicalRecordingButton from '../clinical/ClinicalRecordingButton.vue';
 import ClinicalDictationButton from '../clinical/ClinicalDictationButton.vue';
 import ClinicalActionButton from '../clinical/ClinicalActionButton.vue';
 import ClinicalWorkspaceFrame from '../clinicalWorkspace/ClinicalWorkspaceFrame.vue';
@@ -95,14 +97,12 @@ const emit = defineEmits(['open-note-aid', 'archived']);
 
 const router = useRouter();
 const route = useRoute();
-const now = ref(Date.now());
-const startClock = setInterval(() => { now.value = Date.now(); }, 30000);
-const documentationBlocked = computed(() => Number.isFinite(props.scheduledStartMs) && props.scheduledStartMs > now.value);
+const dictationActive=ref(false);
 const inputText = defineModel('inputText', { type: String, default: '' });
 const recorderOpen=ref(false);
 const pendingNarrative=ref(null);
 function openSessionRecorder() {
-  if (props.recordingAvailable && !documentationBlocked.value) recorderOpen.value = true;
+  if (props.recordingAvailable) recorderOpen.value = true;
 }
 
 const includeInteractiveComplexity = ref(false);
@@ -230,7 +230,6 @@ function hasUnsavedDraft(state) {
 }
 
 async function persistDraft({ state = activeDraftState } = {}) {
-  if (state === activeDraftState && documentationBlocked.value) throw new Error('This session has not started. Return after its scheduled start to document it.');
   if (!state || state.loadFailed || !state.context.agencyId || !state.context.clientId) {
     throw new Error('This session’s draft is not ready. Reopen the appointment and retry.');
   }
@@ -303,7 +302,6 @@ function flushPendingDraft(state = activeDraftState) {
 }
 
 async function savePendingDraft() {
-  if (documentationBlocked.value) throw new Error('This session has not started. Return after its scheduled start to document it.');
   clearTimeout(saveTimer);
   const state = activeDraftState;
   if (!state) return;
@@ -324,7 +322,6 @@ async function saveNarrative() {
 // A future appointment has no editable draft. Closing its read-only note tab
 // must not attempt a prohibited note save.
 async function flushDraftForClose() {
-  if (documentationBlocked.value) return;
   return savePendingDraft();
 }
 defineExpose({ savePendingDraft, flushDraftForClose, openSessionRecorder });
@@ -368,6 +365,7 @@ function receiveRecordedNarrative(payload) {
   const text=String(payload.narrative || '').trim();
   if(!text)return;
   if(text.length>12000){errorMsg.value='This narrative exceeds the 12,000-character note input limit. Shorten it in the recording review before inserting it; the full encrypted recording narrative remains saved.';return;}
+  recorderOpen.value=false;
   pendingNarrative.value={text,recordingId:payload.recordingId,stateToken:activeDraftState.token,previousText:String(inputText.value || '')};
   if(!String(inputText.value || '').trim())applyRecordedNarrative('replace');
 }
@@ -381,7 +379,6 @@ function applyRecordedNarrative(mode) {
 }
 
 watch([inputText, sessionRatings, includeInteractiveComplexity], () => {
-  if (documentationBlocked.value) return;
   if (loadingDraft.value || !activeDraftState) return;
   activeDraftState.text = String(inputText.value || '');
   activeDraftState.ratings = sessionRatings.value;
@@ -419,7 +416,6 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  clearInterval(startClock);
   flushPendingDraft();
 });
 </script>
