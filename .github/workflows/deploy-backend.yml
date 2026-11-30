@@ -369,7 +369,13 @@ jobs:
           ENV_VARS="${ENV_VARS}|AURICWELL_APPOINTMENT_EMAIL_FROM=notifications@auricwell.com"
           # AuricWell Groups use SMTP relay; existing accepted Gmail senders
           # remain pinned by WORKSPACE_EMAIL_RELAY_GMAIL_SENDERS on the service.
-          ENV_VARS="${ENV_VARS}|WORKSPACE_EMAIL_RELAY_DOMAINS=innerstrengthin.com,itsco.health,mh4kidz.org,nextleveluplcc.com,plottwistco.com,auricwell.com,plotlinepo.com"
+          # Merge the approved Kimi additions into current non-secret configuration.
+          # Keep every existing domain, Gmail exception and tenant alias grant.
+          node --test scripts/merge-kimi-support-mail-env.test.mjs
+          CURRENT_RELAY_DOMAINS=$(gcloud run services list --region "$REGION" --flatten='spec.template.spec.containers[].env[]' --filter="metadata.name=$SERVICE_NAME AND spec.template.spec.containers.env.name=WORKSPACE_EMAIL_RELAY_DOMAINS" --format='value(spec.template.spec.containers.env.value)')
+          CURRENT_MAIL_ALIASES=$(gcloud run services list --region "$REGION" --flatten='spec.template.spec.containers[].env[]' --filter="metadata.name=$SERVICE_NAME AND spec.template.spec.containers.env.name=CODEX_ASSISTANT_MAIL_ALIASES" --format='value(spec.template.spec.containers.env.value)')
+          MAIL_ENV=$(CURRENT_RELAY_DOMAINS="$CURRENT_RELAY_DOMAINS" CURRENT_MAIL_ALIASES="$CURRENT_MAIL_ALIASES" node scripts/merge-kimi-support-mail-env.mjs)
+          ENV_VARS="${ENV_VARS}${MAIL_ENV}"
           ENV_VARS="${ENV_VARS}|DB_HOST=/cloudsql/${CLOUD_SQL_CONNECTION_NAME}"
           ENV_VARS="${ENV_VARS}|DB_PORT=3306"
           ENV_VARS="${ENV_VARS}|DB_NAME=onboarding_stage"
