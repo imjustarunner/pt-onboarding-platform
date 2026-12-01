@@ -1,0 +1,113 @@
+HIRING REFERENCE INTEGRITY + PLOTLINE REFERENCE DESK
+December 1, 2026 — implementation and testing handoff
+
+BRANCH
+codex/hiring-reference-integrity-20261201
+Base: origin/main 9d08c562cfc07418c5cf803ef00b79e6200bb39e
+Use the exact commit supplied with this handoff. This implementation chat does
+not merge main, change production data, or deploy. Release belongs to the
+owner-designated release coordinator under AGENTS.md.
+
+CAUSE AND SCOPE
+HiringProfile.upsert defaulted omitted fields to null/false and then updated
+all those columns on duplicate-key saves. Mark hired / Send pre-hire / Not
+hired supplied only a subset, clearing application references, authorization,
+languages and credentials. Stage changes also copied stale application values
+back from a prior read. Completed answers were stored separately, but the
+References component rendered nothing unless the profile contact list existed.
+
+CHANGES
+- INSERT defaults apply to new rows. Existing-row updates now include only
+  explicitly supplied fields; undefined/omitted fields stay intact. Intentional
+  null/false/empty-array edits remain supported. Retains existing job-ID null
+  preservation and the supported older-schema fallbacks.
+- Four lifecycle controller paths update only stage, avoiding stale copied
+  application data. All eight upsert call sites were inspected; manual/app
+  creation, public submissions and automation use the same protected method.
+- Staff reference navigation includes already-authorized API request/contact
+  history even if the application list was cleared. Exact receipt links select
+  the matching saved request or phone completion. Historical-only entries are
+  read-only: they do not reinstate consent, send invites or write new contacts.
+- Replacement contacts do not inherit a different person's answers/completed
+  status solely because they occupy the same reference index. Known historical
+  identities appear separately. Legacy phone notes with no identity snapshot
+  retain their existing index association; no identity is invented.
+- Stale async loads cannot place a prior applicant/company's results on a new
+  applicant. Load failures show retryable errors rather than a false empty
+  list. Failed contact writes do not hide already-loaded saved answers.
+- Plotline brand-kit logo and 'A People Operations Platform', company name/logo
+  when available, progress cards, clear authorization notices, reference
+  navigation, confidential answer panels, question review, contact log and
+  request history. Responsive desktop/mobile layout and keyboard focus styles.
+- New sends require an explicit allowed authorization result in the UI.
+  Existing server authorization and token sanitization remain in place.
+
+VALIDATION
+Backend, from backend/:
+  NODE_OPTIONS=--experimental-sqlite node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.reference-integrity.config.js
+Result: 111 files passed, 3 skipped; 1,023 tests passed, 16 skipped.
+Includes 12 new persistence regressions executing the actual model against an
+in-memory relational store. MySQL upsert syntax is translated to SQLite for
+these tests; this is not a native production-MySQL validation. Covers lifecycle
+transitions, entire application preservation, separately stored completed
+answers, consent revocation preservation, omitted/undefined vs explicit edits,
+creation defaults, older schemas and database failures.
+
+Frontend, from frontend/:
+  node node_modules/vitest/vitest.mjs run --config vitest.reference-integrity.config.js
+Result: 4 files passed, 31 tests passed. Includes reference form/answer coverage,
+historical online/phone access, exact receipt selection, replacement-contact
+separation, branding, consent-denied/missing gates, load failure/retry,
+applicant/company load races, failed-write history retention, and selected send.
+Combined: 1,054 tests passed; skipped cases are not claimed as passes.
+
+Also PASS:
+- node --check on changed backend model/controller; git diff --check.
+- Vue compile of the full changed HiringCandidatesView and a Vite production
+  bundle of the reference workspace/children using a synthetic local harness.
+  The full multi-product frontend build was not run in this sparse checkout.
+- Local installed Chrome with a fresh temporary profile and synthetic API data:
+  1440px desktop and 390px mobile; no horizontal overflow; logo loads;
+  question preparation opens; historical answers readable; historical send
+  controls absent; zero page errors. No external requests or messages sent.
+- Main refreshed before handoff; base above remained current.
+
+SCREENSHOTS (SYNTHETIC ONLY)
+references-desktop.png
+references-prepare.png
+references-mobile.png
+references-history-mobile.png
+These are local rendering evidence, not a completed live-app test.
+
+RELEASE REQUIREMENTS
+- No migration, seed, new environment variable or sender change.
+- Integrate this branch with the latest released main through the shared
+  release process, preserve other chats' changes, run the affected commands
+  above plus normal release checks/builds, and deploy backend + frontend.
+- No production remediation or consent backfill is included. This must not
+  be treated as authority to invent authorization, rewrite audits or resend
+  reference invitations. Persisted historical submissions are a read-only view.
+
+LIVE VERIFICATION AFTER RELEASE — OUTSTANDING
+1. Through ordinary authorized hiring sign-in, open the owner's affected
+   company #2 / applicant #715 receipt link. Confirm the exact saved reference
+   and answers appear. Record actual request/profile IDs and result. Do not
+   request another submission or resend an already-received notice to test it.
+2. Verify original signed application/release evidence before any future
+   outreach if this profile's authorization fields were previously erased.
+   This branch does not claim those live fields were inspected or restored.
+3. On a retained synthetic applicant, record contacts, authorization, languages
+   and credentials before stage changes/Mark hired/pre-hire; reload and confirm
+   they persist. Avoid resending already-issued invitations or changing signed
+   materials just to repeat a test. Check the email quick link selects the
+   correct reference, rather than the first contact.
+4. Verify a missing-contact historical view stays readable without new-send or
+   contact-write controls; denied/missing authorization blocks new digital
+   invitations; another company/unauthorized role cannot obtain the API data.
+5. Check Plotline and company branding on desktop/mobile; review questions,
+   switch references, inspect request/contact history, and confirm no duplicate
+   sends from refresh/navigation.
+
+Production deployment and live verification are reserved for the release chat.
+No live applicant records, identity proofs, audit history or group settings
+were read or modified by this implementation task.

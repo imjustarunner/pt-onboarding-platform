@@ -1133,30 +1133,7 @@ export const patchCandidateStage = async (req, res, next) => {
       return res.status(404).json({ error: { message: 'Hiring profile not found' } });
     }
 
-    const safeJson = (value) => {
-      if (value == null) return null;
-      if (typeof value === 'object') return value;
-      if (typeof value !== 'string' || !value.trim()) return null;
-      try {
-        return JSON.parse(value);
-      } catch {
-        return null;
-      }
-    };
-
-    const updated = await HiringProfile.upsert({
-      candidateUserId,
-      stage: stageRaw,
-      appliedRole: existing.applied_role ?? null,
-      source: existing.source ?? null,
-      jobDescriptionId: existing.job_description_id ?? null,
-      coverLetterText: existing.cover_letter_text ?? null,
-      referencesJson: safeJson(existing.references_json),
-      referencesConsentJson: safeJson(existing.references_consent_json),
-      referencesConsentAt: existing.references_consent_at ?? null,
-      jobAcknowledged: !!(existing.job_acknowledged === 1 || existing.job_acknowledged === true),
-      fluentLanguagesJson: safeJson(existing.fluent_languages_json)
-    });
+    const updated = await HiringProfile.upsert({ candidateUserId, stage: stageRaw });
 
     res.json({
       profile: updated
@@ -2189,15 +2166,7 @@ export const promoteCandidateToPendingSetup = async (req, res, next) => {
 
     // Best-effort: mark the hiring profile as hired so it no longer appears in the PROSPECTIVE list.
     try {
-      const existing = await HiringProfile.findByCandidateUserId(candidateUserId);
-      await HiringProfile.upsert({
-        candidateUserId,
-        stage: 'hired',
-        appliedRole: existing?.applied_role || existing?.appliedRole || null,
-        source: existing?.source || null,
-        jobDescriptionId: existing?.job_description_id || existing?.jobDescriptionId || null,
-        coverLetterText: existing?.cover_letter_text || existing?.coverLetterText || null
-      });
+      await HiringProfile.upsert({ candidateUserId, stage: 'hired' });
     } catch {
       // ignore (older DBs or missing table)
     }
@@ -3054,15 +3023,7 @@ export const markCandidateNotHired = async (req, res, next) => {
     const inAgency = await ensureCandidateInAgency(candidateUserId, agencyId);
     if (!inAgency) return res.status(404).json({ error: { message: 'Candidate not found in this agency' } });
 
-    const existing = await HiringProfile.findByCandidateUserId(candidateUserId);
-    await HiringProfile.upsert({
-      candidateUserId,
-      stage: 'not_hired',
-      appliedRole: existing?.applied_role || existing?.appliedRole || null,
-      source: existing?.source || null,
-      jobDescriptionId: existing?.job_description_id || existing?.jobDescriptionId || null,
-      coverLetterText: existing?.cover_letter_text || existing?.coverLetterText || null
-    });
+    await HiringProfile.upsert({ candidateUserId, stage: 'not_hired' });
 
     // Pre-hire users stay in PENDING_SETUP / PREHIRE_* until status changes — move them
     // back to PROSPECTIVE so they leave Pre-Hire and appear under Applicants → Not hired.
@@ -4308,15 +4269,7 @@ export const sendPreHire = async (req, res, next) => {
         );
       } catch { /* column may not exist yet */ }
       try {
-        const existing = await HiringProfile.findByCandidateUserId(candidateUserId);
-        await HiringProfile.upsert({
-          candidateUserId,
-          stage: 'hired',
-          appliedRole: existing?.applied_role || existing?.appliedRole || null,
-          source: existing?.source || null,
-          jobDescriptionId: existing?.job_description_id || existing?.jobDescriptionId || null,
-          coverLetterText: existing?.cover_letter_text || existing?.coverLetterText || null
-        });
+        await HiringProfile.upsert({ candidateUserId, stage: 'hired' });
       } catch { /* ignore */ }
       tokenResult = await User.generatePasswordlessToken(candidateUserId, 7 * 24, 'prehire_portal');
       await ensureAssignedJobDescriptionDocument(candidateUserId, req.user.id);

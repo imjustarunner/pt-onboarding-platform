@@ -5,26 +5,27 @@ function jsonOrNull(value) {
 }
 
 class HiringProfile {
-  static async upsert({
-    candidateUserId,
-    stage = 'applied',
-    appliedRole = null,
-    source = null,
-    jobDescriptionId = null,
-    coverLetterText = null,
-    referencesJson = null,
-    referencesConsentJson = null,
-    referencesConsentAt = null,
-    jobAcknowledged = false,
-    fluentLanguagesJson = null,
-    credential = null,
-    licenseNumber = null,
-    bestTimeToContact = null,
-    interviewAvailability = null,
-    independentlyCredentialed = null,
-    groupPracticeInsurances = null,
-    willingToSupervise = null
-  }) {
+  static async upsert(input) {
+    const {
+      candidateUserId,
+      stage = 'applied',
+      appliedRole = null,
+      source = null,
+      jobDescriptionId = null,
+      coverLetterText = null,
+      referencesJson = null,
+      referencesConsentJson = null,
+      referencesConsentAt = null,
+      jobAcknowledged = false,
+      fluentLanguagesJson = null,
+      credential = null,
+      licenseNumber = null,
+      bestTimeToContact = null,
+      interviewAvailability = null,
+      independentlyCredentialed = null,
+      groupPracticeInsurances = null,
+      willingToSupervise = null
+    } = input;
     const fullParams = [
       candidateUserId,
       stage,
@@ -54,101 +55,42 @@ class HiringProfile {
           : null
     ];
 
-    try {
-      await pool.execute(
-        `INSERT INTO hiring_profiles (
-          candidate_user_id, stage, applied_role, source, job_description_id, cover_letter_text, references_json,
-          references_consent_json, references_consent_at, job_acknowledged, fluent_languages_json,
-          credential, license_number, best_time_to_contact, interview_availability,
-          independently_credentialed, group_practice_insurances, willing_to_supervise
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           stage = VALUES(stage),
-           applied_role = VALUES(applied_role),
-           source = VALUES(source),
-           job_description_id = COALESCE(VALUES(job_description_id), hiring_profiles.job_description_id),
-           cover_letter_text = VALUES(cover_letter_text),
-           references_json = VALUES(references_json),
-           references_consent_json = VALUES(references_consent_json),
-           references_consent_at = VALUES(references_consent_at),
-           job_acknowledged = VALUES(job_acknowledged),
-           fluent_languages_json = VALUES(fluent_languages_json),
-           credential = VALUES(credential),
-           license_number = VALUES(license_number),
-           best_time_to_contact = VALUES(best_time_to_contact),
-           interview_availability = VALUES(interview_availability),
-           independently_credentialed = VALUES(independently_credentialed),
-           group_practice_insurances = VALUES(group_practice_insurances),
-           willing_to_supervise = VALUES(willing_to_supervise)`,
-        fullParams
-      );
-    } catch (e) {
-      if (e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
+    const fields = [
+      ['candidate_user_id', 'candidateUserId'], ['stage', 'stage'], ['applied_role', 'appliedRole'],
+      ['source', 'source'], ['job_description_id', 'jobDescriptionId'], ['cover_letter_text', 'coverLetterText'],
+      ['references_json', 'referencesJson'], ['references_consent_json', 'referencesConsentJson'],
+      ['references_consent_at', 'referencesConsentAt'], ['job_acknowledged', 'jobAcknowledged'],
+      ['fluent_languages_json', 'fluentLanguagesJson'], ['credential', 'credential'],
+      ['license_number', 'licenseNumber'], ['best_time_to_contact', 'bestTimeToContact'],
+      ['interview_availability', 'interviewAvailability'], ['independently_credentialed', 'independentlyCredentialed'],
+      ['group_practice_insurances', 'groupPracticeInsurances'], ['willing_to_supervise', 'willingToSupervise']
+    ];
+
+    // INSERT defaults apply only to new profiles. On an existing profile, an
+    // omitted/undefined field is never an instruction to erase application data.
+    // Build the UPDATE from this patch, not from a read/copy/write snapshot, so
+    // concurrent reference/consent updates survive an unrelated stage change.
+    // Explicit null, false and [] remain supported for intentional edits.
+    const supplied = key => Object.hasOwn(input, key) && input[key] !== undefined;
+    const schemaSizes = [fields.length, 11, 9, 4];
+    for (let attempt = 0; attempt < schemaSizes.length; attempt++) {
+      const supported = attempt === 2
+        ? fields.filter(([, key]) => !['referencesConsentJson', 'referencesConsentAt'].includes(key)).slice(0, 9)
+        : fields.slice(0, schemaSizes[attempt]);
+      const updates = supported.filter(([, key]) => key !== 'candidateUserId' && supplied(key))
+        .map(([column]) => column === 'job_description_id'
+          ? `${column} = COALESCE(VALUES(${column}), hiring_profiles.${column})`
+          : `${column} = VALUES(${column})`);
       try {
         await pool.execute(
-          `INSERT INTO hiring_profiles (
-            candidate_user_id, stage, applied_role, source, job_description_id, cover_letter_text, references_json,
-            references_consent_json, references_consent_at, job_acknowledged, fluent_languages_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE
-             stage = VALUES(stage),
-             applied_role = VALUES(applied_role),
-             source = VALUES(source),
-             job_description_id = COALESCE(VALUES(job_description_id), hiring_profiles.job_description_id),
-             cover_letter_text = VALUES(cover_letter_text),
-             references_json = VALUES(references_json),
-             references_consent_json = VALUES(references_consent_json),
-             references_consent_at = VALUES(references_consent_at),
-             job_acknowledged = VALUES(job_acknowledged),
-             fluent_languages_json = VALUES(fluent_languages_json)`,
-          fullParams.slice(0, 11)
+          `INSERT INTO hiring_profiles (${supported.map(([column]) => column).join(', ')})
+           VALUES (${supported.map(() => '?').join(', ')})
+           ON DUPLICATE KEY UPDATE ${updates.join(', ') || 'candidate_user_id = VALUES(candidate_user_id)'}`,
+          supported.map(([column]) => fullParams[fields.findIndex(([name]) => name === column)])
         );
-      } catch (e2) {
-        if (e2?.code === 'ER_BAD_FIELD_ERROR') {
-          try {
-            await pool.execute(
-              `INSERT INTO hiring_profiles (
-                candidate_user_id, stage, applied_role, source, job_description_id, cover_letter_text, references_json, job_acknowledged, fluent_languages_json
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON DUPLICATE KEY UPDATE
-                 stage = VALUES(stage),
-                 applied_role = VALUES(applied_role),
-                 source = VALUES(source),
-                 job_description_id = COALESCE(VALUES(job_description_id), hiring_profiles.job_description_id),
-                 cover_letter_text = VALUES(cover_letter_text),
-                 references_json = VALUES(references_json),
-                 job_acknowledged = VALUES(job_acknowledged),
-                 fluent_languages_json = VALUES(fluent_languages_json)`,
-              [
-                candidateUserId,
-                stage,
-                appliedRole,
-                source,
-                jobDescriptionId,
-                coverLetterText,
-                jsonOrNull(referencesJson),
-                jobAcknowledged ? 1 : 0,
-                jsonOrNull(fluentLanguagesJson)
-              ]
-            );
-          } catch (e3) {
-            if (e3?.code === 'ER_BAD_FIELD_ERROR') {
-              await pool.execute(
-                `INSERT INTO hiring_profiles (candidate_user_id, stage, applied_role, source)
-                 VALUES (?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                   stage = VALUES(stage),
-                   applied_role = VALUES(applied_role),
-                   source = VALUES(source)`,
-                [candidateUserId, stage, appliedRole, source]
-              );
-            } else {
-              throw e3;
-            }
-          }
-        } else {
-          throw e2;
-        }
+        break;
+      } catch (error) {
+        if (error?.code !== 'ER_BAD_FIELD_ERROR' || attempt === schemaSizes.length - 1) throw error;
       }
     }
 

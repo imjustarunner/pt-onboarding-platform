@@ -1,0 +1,28 @@
+{
+  "backend": {
+    "passed": 1023,
+    "skipped": 16,
+    "testFilesPassed": 111,
+    "testFilesSkipped": 3
+  },
+  "frontend": {
+    "passed": 31,
+    "testFilesPassed": 4
+  },
+  "syntaxAndDiff": "PASS",
+  "parentVueCompile": "PASS",
+  "referenceComponentProductionBundle": "PASS",
+  "fullMultiProductBuild": "NOT RUN",
+  "syntheticBrowser": {
+    "desktop1440": "PASS",
+    "mobile390": "PASS",
+    "logo": "PASS",
+    "questionPreparation": "PASS",
+    "historicalAnswers": "PASS",
+    "historicalSendSuppressed": "PASS",
+    "pageErrors": 0
+  },
+  "productionDeployment": "NOT PERFORMED",
+  "liveVerification": "OUTSTANDING",
+  "migrationRequired": false
+}
