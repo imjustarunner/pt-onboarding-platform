@@ -1,0 +1,101 @@
+{
+  "requestId": "owner-20261201-itsco-nlu-not-hired-prospective-to-inactive",
+  "databasePrincipal": "onboarding_user@%",
+  "recordsChecked": 22,
+  "recordsNeedingCorrection": 22,
+  "recordsChanged": 22,
+  "receipts": [
+    {
+      "candidateId": 716,
+      "auditId": 142811
+    },
+    {
+      "candidateId": 758,
+      "auditId": 142812
+    },
+    {
+      "candidateId": 763,
+      "auditId": 142813
+    },
+    {
+      "candidateId": 767,
+      "auditId": 142814
+    },
+    {
+      "candidateId": 768,
+      "auditId": 142815
+    },
+    {
+      "candidateId": 770,
+      "auditId": 142816
+    },
+    {
+      "candidateId": 787,
+      "auditId": 142817
+    },
+    {
+      "candidateId": 790,
+      "auditId": 142818
+    },
+    {
+      "candidateId": 794,
+      "auditId": 142819
+    },
+    {
+      "candidateId": 888,
+      "auditId": 142820
+    },
+    {
+      "candidateId": 910,
+      "auditId": 142821
+    },
+    {
+      "candidateId": 912,
+      "auditId": 142822
+    },
+    {
+      "candidateId": 949,
+      "auditId": 142823
+    },
+    {
+      "candidateId": 961,
+      "auditId": 142824
+    },
+    {
+      "candidateId": 970,
+      "auditId": 142825
+    },
+    {
+      "candidateId": 1053,
+      "auditId": 142826
+    },
+    {
+      "candidateId": 1214,
+      "auditId": 142827
+    },
+    {
+      "candidateId": 1261,
+      "auditId": 142828
+    },
+    {
+      "candidateId": 1294,
+      "auditId": 142829
+    },
+    {
+      "candidateId": 1322,
+      "auditId": 142830
+    },
+    {
+      "candidateId": 1403,
+      "auditId": 142831
+    },
+    {
+      "candidateId": 1765,
+      "auditId": 142832
+    }
+  ],
+  "accountsActivated": 0,
+  "profilesOrDocumentsChanged": 0,
+  "messagesSent": 0,
+  "temporaryAccessIssued": 0
+}

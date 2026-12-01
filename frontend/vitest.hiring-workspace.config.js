@@ -5,5 +5,6 @@ export default defineConfig({root:new URL('.',import.meta.url).pathname,plugins:
  'src/views/__tests__/hire.setup.test.js',
  'src/views/admin/__tests__/StartPreHire.nlu.test.js',
  'src/components/hiring/__tests__/ReferenceWorkspace.test.js',
+ 'src/components/hiring/__tests__/PrehireReferenceGate.test.js',
  'src/views/admin/__tests__/HiringDashboardCompanyScope.test.js'
 ]}});

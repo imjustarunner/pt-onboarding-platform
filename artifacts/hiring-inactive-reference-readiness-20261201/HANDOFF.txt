@@ -1,0 +1,109 @@
+HIRING DECISIONS AND PRE-HIRE REFERENCE READINESS — DECEMBER 1, 2026
+
+Source branch: codex/hiring-inactive-decisions-20261201
+Base: 32b26853e9d5a3643fbb7be0610c51fe1c3a3517
+Implementation and testing only. Commit SHA is the commit containing this handoff,
+reported to the owner. Main integration and production deployment belong to the
+owner's separate release coordinator. Preserve subsequent releases on integration.
+
+PROBLEMS AND RESULTING BEHAVIOR
+1. Not hired incorrectly required archive/delete authority. A company-scoped
+   hiring operator can now record the decision without administrator privileges.
+   The transaction sets stage not_hired and account INACTIVE_EMPLOYEE/is_active=0,
+   retains the application and agency affiliation for the Not hired directory,
+   invalidates pending setup tokens, stops outstanding reference requests and
+   appends a hiring decision audit. No archive, deletion or notification is sent.
+   Retry is idempotent. Audit failure rolls back all changes. Current employees,
+   family/school accounts, unrelated jobs and other active affiliations are denied.
+   The legacy /archive URL now calls this same decision flow, so older clients
+   cannot accidentally archive a pending applicant through Hiring.
+   The full workspace returns to the Not hired list after success. The account
+   caption explicitly distinguishes retained inactive applicants.
+2. The pre-hire gate trusted only the current references_json projection. On the
+   reported company-2 applicant 715 / profile 21 / job 15, that list is null but
+   three distinct completed responses are retained. Readiness now reads scoped,
+   status-only saved history before deciding that references are missing. It does
+   not query answer bodies or bearer links, fabricate consent, alter answers or
+   send another request. Missing history still blocks. New outreach still requires
+   valid authorization and exact current contact identity. Existing invitation-
+   first policy is preserved; this is not a new minimum-number-of-responses policy.
+   The reference page clarifies that missing authorization concerns NEW invitations
+   and does not remove completed references from pre-hire review.
+3. Start pre-hire still called admin-only users/document/package endpoints. It now
+   uses read-only /hiring/setup-library and /hiring/setup-library/packages/:id.
+   These independently verify fresh company hiring permission and standalone
+   product scope; they expose only company packet metadata and eligible staff
+   names/role/supervisor choices. No private employee forms, clinical bodies,
+   general library writes, unrestricted staff profiles or cross-company records.
+   A collection with a restricted/unavailable document fails explicitly rather
+   than silently dropping a required item. Company-only metadata is intentional;
+   unrelated/platform-wide collections are not automatically exposed.
+
+VALIDATION
+- 1,121 backend tests passed in 121 files; zero failures.
+- 67 frontend tests passed in six files, retaining the original send-confirmation
+  gate test as well as completed-history, stale response, navigation and scope cases.
+- Four additional native MySQL tests passed using connection-local temporary
+  tables: inactive decision/idempotence, audit rollback, fixed historical restore,
+  and scoped packet metadata reads. No persistent test account or message created.
+- New JavaScript syntax checks and affected Vue compilation passed; whitespace clean.
+- The default backend run skips 46 tests in six optional suites, including the
+  four MySQL tests explicitly run separately. No full multi-product production
+  bundle was built in this implementation worktree.
+
+LIVE DATA CORRECTION ALREADY EXECUTED AND VERIFIED
+Owner scope: existing Not hired applicants in PlotTwistCo 1, ITSCO 2, NLU 6 and
+Inner Strength 377. Fixed IDs were checked under transaction locks; no broad
+restore-by-name or restore-all-archives query was used.
+- 13 ITSCO Not hired records retained ARCHIVED status (despite is_archived=0).
+  Restored as inactive, not enabled. Audit rows 142764–142776, 2026-12-01
+  11:02:11 MST / 18:02:11 UTC.
+- 22 other existing Not hired workforce applicants retained PROSPECTIVE status.
+  Normalized as inactive: 18 ITSCO and four NLU. Audit rows 142811–142832,
+  2026-12-01 11:14:05 MST / 18:14:05 UTC.
+- Final independent verification: 31 ITSCO and four NLU workforce applicants
+  inactive, not archived, still stage Not hired. No archived Not hired workforce
+  records remain in the approved scope. Existing unrelated archives remain intact.
+- Two guardian accounts with legacy hiring profiles were excluded from this
+  account correction; hiring reads already exclude guardian roles. Their account
+  access/status was deliberately preserved. No profile deletion or role reassignment.
+- Execution: established Cloud IAM michael@plottwistco.com via cloud-sql-proxy
+  --gcloud-auth; database principal onboarding_user@%; ptonboard-dev/us-west3,
+  onboarding_stage. No human application session/JWT was used. New audits have
+  NULL human user_id with explicit codex_scoped_operation metadata and owner
+  approval recorded separately. Original history retained. No password or secret
+  appears in the receipts. The temporary proxy was stopped at 11:18:20 MST;
+  no temporary application identity, role or credential was issued.
+- No email/text sent; no signed document, reference response, contract, role,
+  clinical record or employee affiliation was removed or rewritten.
+- Fixed operational CLI is preserved for auditability and idempotent verification.
+  Both corrections are already applied; do not run another broad data repair.
+  Details: LIVE-CLEANUP-RECEIPT.json, LIVE-PENDING-CLEANUP-RECEIPT.json,
+  LIVE-VERIFICATION.json and FINAL-LIVE-VERIFICATION.json.
+
+RELEASE REQUIREMENTS
+No schema migration. Uses existing INACTIVE_EMPLOYEE status and agency access
+profile tables already present in production. Release paired backend/frontend:
+Start pre-hire now depends on the new hiring-scoped setup endpoints. Deploy backend
+before/with frontend using the shared release process, then normal build/health
+and fresh browser checks. No main merge or code deployment was done in this chat.
+
+POST-RELEASE CHECKS
+- As Haley's own ordinary signed-in account, use a synthetic pending applicant in
+  an authorized company. Record Not hired, refresh, search Not hired, open the
+  retained application/answers/timeline and verify inactive account access.
+  Repeat the same request: no duplicate audit/message. Legacy archive URL must
+  result in an inactive decision, not an archive. Use only synthetic fixtures
+  for destructive-negative/employee/other-company tests.
+- As a scoped hiring operator without admin, open Start pre-hire, select the
+  appropriate collection, inspect documents and supervisor/signer choices.
+  Confirm no admin-only /users, /onboarding-packages or /document-templates load.
+  Direct other-company collection requests must be denied. General library
+  writes remain governed by their existing administrator permission.
+- Reported company-2 applicant 715 should pass reference readiness from three
+  saved completed references, even with references_json null. Keep the answers
+  read-only; do not send invitations or fabricate a reference release. Prepare/
+  preview pre-hire normally, respecting the existing contract and prerequisites.
+  Owner/staff decide whether to send a real agreement; this fix did not send one.
+- Verify ordinary live UI/authorization after deployment. Operational SQL metadata
+  verification and automated tests are not a claim of completed signed-in live QA.

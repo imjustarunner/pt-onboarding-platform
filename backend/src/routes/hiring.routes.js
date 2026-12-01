@@ -1,4 +1,5 @@
 import {hiringWorkspace,hiringTimeline} from '../controllers/hiringWorkspace.controller.js';
+import {hiringSetupLibrary,hiringSetupCollection} from '../controllers/hiringSetupLibrary.controller.js';
 import {packetPreviewJobFile} from '../controllers/hirePacketPreview.controller.js';
 import {markPrehireComplete,getPrehireRequirements,postPrehireRequirementOverride} from '../controllers/hirePrehireCompletion.controller.js';
 import { previewHireDocument } from '../controllers/hireDocumentPreview.controller.js';
@@ -135,6 +136,8 @@ router.put('/interview-hub/interviews/:id/artifacts', upsertInterviewArtifacts);
 router.post('/interview-hub/interviews/:id/finalize', finalizeInterviewHandler);
 router.post('/interview-hub/interviews/:id/end-guest-access', endInterviewGuestAccess);
 router.use(requireCapability('canManageHiring'));
+router.get('/setup-library',hiringSetupLibrary);
+router.get('/setup-library/packages/:packageId',hiringSetupCollection);
 router.post('/rehearsal/link', rehearsalLink);
 router.get('/packet-preview/job-file', packetPreviewJobFile);
 router.get('/rehearsal', rehearsalBootstrap);

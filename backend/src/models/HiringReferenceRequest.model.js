@@ -104,6 +104,15 @@ class HiringReferenceRequest {
     return (rows || []).map((r) => this.mapRow(r));
   }
 
+  // Readiness needs evidence of delivery/completion, never answers or bearer links.
+  static async listReadinessByProfileAndAgency(hiringProfileId, agencyId, candidateUserId) {
+    const [rows] = await pool.execute(`SELECT candidate_user_id,reference_index,reference_email,status,
+      (JSON_UNQUOTE(JSON_EXTRACT(responses_json,'$.declined'))='true') AS declined
+      FROM hiring_reference_requests WHERE hiring_profile_id=? AND agency_id=? AND candidate_user_id=?`,
+    [hiringProfileId, agencyId, candidateUserId]);
+    return rows.map(row => ({ ...row, declined: Number(row.declined) === 1 }));
+  }
+
   static async hasActiveSentForIndex(hiringProfileId, referenceIndex) {
     const [rows] = await pool.execute(
       `SELECT id FROM hiring_reference_requests

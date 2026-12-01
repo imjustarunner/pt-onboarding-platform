@@ -55,7 +55,7 @@ describe('reference integrity and Plotline presentation', () => {
       ? [{id:47, reference_index:2, reference_name:'Saved QA Referee', reference_email:'qa@example.test', status:'completed', completed_at:'2026-12-01T12:00:00Z', responses_json:{questionnaireVersion:3,referenceName:'Saved QA Referee',strengths:'Retained synthetic answers'}}]
       : url.endsWith('reference-workspace') ? {contacts:[],questionnaire:{version:3,traits:[]},consent:{allowed:false,message:'Authorization is not recorded.'}} : []}));
     const wrapper = mount(ReferenceWorkspace,{props:{userId:2,agencyId:1,references:[],referenceRequestId:47}});await flushPromises();
-    expect(wrapper.text()).toContain('Retained synthetic answers');expect(wrapper.find('#reference-2-request-47').exists()).toBe(true);
+    expect(wrapper.text()).toContain('Authorization needed for new invitations');expect(wrapper.text()).toContain('Completed references remain available for pre-hire review.');expect(wrapper.text()).toContain('Retained synthetic answers');expect(wrapper.find('#reference-2-request-47').exists()).toBe(true);
     expect(wrapper.find('nav button').attributes('aria-pressed')).toBe('true');expect(wrapper.text()).toContain('Saved history');expect(wrapper.text()).not.toContain('No reference contacts yet');
     expect(wrapper.find('form').exists()).toBe(false);expect(wrapper.find('[aria-label="Reference outreach"]').exists()).toBe(false);expect(api.post).not.toHaveBeenCalled();wrapper.unmount();
   });

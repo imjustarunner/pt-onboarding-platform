@@ -1,0 +1,27 @@
+{
+  "branch": "codex/hiring-inactive-decisions-20261201",
+  "baseCommit": "32b26853e9d5a3643fbb7be0610c51fe1c3a3517",
+  "backend": {
+    "command": "NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run --config backend/vitest.hiring-workspace.config.js --maxWorkers=4 --testTimeout=20000",
+    "passedTests": 1121,
+    "passedFiles": 121,
+    "defaultSkippedTests": 46,
+    "defaultSkippedFiles": 6,
+    "failed": 0
+  },
+  "frontend": {
+    "command": "frontend/node_modules/.bin/vitest run --config frontend/vitest.hiring-workspace.config.js",
+    "passedTests": 67,
+    "passedFiles": 6,
+    "failed": 0
+  },
+  "mysql": {
+    "passedTests": 4,
+    "passedFiles": 1,
+    "failed": 0,
+    "scope": "Connection-local InnoDB temporary tables only; no application records or messages created. This optional suite is included in the default skip count and was explicitly run separately."
+  },
+  "syntax": "Changed Vue components compiled through compiler-sfc and/or mounted component tests; new controllers and services pass node --check; git diff --check clean.",
+  "productionBuild": "Normal paired frontend/backend release builds remain the release coordinator responsibility. No full multi-product production build or production code deployment from this implementation chat.",
+  "live": "35 pre-existing Not hired workforce accounts corrected and independently verified inactive/not archived. Original hiring profiles, answers and documents unchanged. Two guardian accounts deliberately unchanged. Ordinary signed-in workflow verification follows release."
+}

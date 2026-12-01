@@ -26,8 +26,9 @@ beforeEach(() => {
     : url === '/hiring/settings' ? { handbook_full_url: 'https://docs.google.com/document/d/handbook/edit', portal_workflow: { resources: [{ id: 'video', title: 'Welcome video', phase: 'pre_hire', kind: 'video', url: 'https://example.org/welcome' }, { id: 'w4', title: 'W4', phase: 'onboarding', kind: 'document' }] } }
     : url.includes('wizard-context') ? { ...officeDefaults, tokens: { COMPANY_NAME: 'Agency' }, configs: [{ id: 3, name: 'Hourly agreement' }], suggested: { configId: 3, officeLocationId: 1 } }
     : url.endsWith('prehire-link') ? { portalLink: 'https://app.itsco.health/pre-hire/existing' }
+    : url === '/hiring/setup-library' ? {packages:[{ id: 8, name: 'Pre-hire documents', package_type: 'pre_hire', is_active: true }, { id: 9, name: 'Employee onboarding', package_type: 'onboarding', is_active: true }],templates:[],staff:[]}
     : url === '/onboarding-packages' ? [{ id: 8, name: 'Pre-hire documents', package_type: 'pre_hire', is_active: true }, { id: 9, name: 'Employee onboarding', package_type: 'onboarding', is_active: true }]
-    : url === '/onboarding-packages/9' ? { id: 9, name: 'Employee onboarding', documents: [{ document_name: 'Payroll form' }] }
+    : (url === '/hiring/setup-library/packages/9' || url === '/onboarding-packages/9') ? { id: 9, name: 'Employee onboarding', documents: [{ document_name: 'Payroll form' }] }
     : [] }));
   http.put.mockImplementation(async (_url, body) => ({ data: { revision: body.revision + 1 } }));
   http.post.mockResolvedValue({ data: { html: '<p>Elena Cruz agreement</p>', unresolvedTokens: [] } });
@@ -160,7 +161,7 @@ describe('hire setup wizards', () => {
   });
   it('keeps supervision choices while applying a saved setup and collapses duplicate collection forms', async () => {
     const normalGet = http.get.getMockImplementation();
-    http.get.mockImplementation(async url => url === '/hiring/settings' ? { data: { default_prehire_package_id: 8, hire_packet_templates: [{ id: 'standard', name: 'Standard', workflow: { supervisorClause: 'Approved duties', supervisorTemplateId: 12 } }] } } : url === '/onboarding-packages/8' ? { data: { id: 8, name: 'Pre-hire', documents: [{ document_template_id: 20, document_name: 'Hiring: Authorization for Background Check' }, { document_template_id: 21, document_name: 'Workplace handbook' }, { document_template_id: 22, document_name: 'Additional release' }] } } : normalGet(url));
+    http.get.mockImplementation(async url => url === '/hiring/settings' ? { data: { default_prehire_package_id: 8, hire_packet_templates: [{ id: 'standard', name: 'Standard', workflow: { supervisorClause: 'Approved duties', supervisorTemplateId: 12 } }] } } : url === '/hiring/setup-library/packages/8' ? { data: { id: 8, name: 'Pre-hire', documents: [{ document_template_id: 20, document_name: 'Hiring: Authorization for Background Check' }, { document_template_id: 21, document_name: 'Workplace handbook' }, { document_template_id: 22, document_name: 'Additional release' }] } } : normalGet(url));
     wrapper = mount(StartPreHire, { global: { stubs: { RouterLink: true } } }); await flushPromises();
     await wrapper.findAll('input[name=supervisory-role]')[1].setValue(true);
     await wrapper.findAll('label').find(l => l.text().startsWith('Saved pre-hire setup')).get('select').setValue('standard'); await flushPromises();
