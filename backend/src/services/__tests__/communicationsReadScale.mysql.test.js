@@ -65,7 +65,7 @@ beforeAll(async()=>{
  await rows('INSERT INTO user_communications(agency_id,template_type,subject,metadata)',Array.from({length:count*4},(_,i)=>[10,['client_assigned','school_enrollment_packet_status','client_exchange_demo_audit','school_provider_assignment'][i%4],i%3===0?'Registration packet':'Scale correspondence',JSON.stringify({threadId:`unrelated-${i}`,internetMessageId:`<unrelated-${i}@example.invalid>`})]));
  await db.query('ANALYZE TABLE communication_conversations,communication_messages,communication_inboxes,user_communications,user_agencies');
 });
-afterAll(async()=>{if(process.env.COMMUNICATIONS_RESULTS)await writeFile(process.env.COMMUNICATIONS_RESULTS,JSON.stringify({...measurements,plans:state.plans},null,2)+'\n');if(db)await db.end();if(admin){if(workerIdentityCreated)await admin.query(`DROP USER '${workerUser}'@'localhost','${workerUser}'@'127.0.0.1'`);if(name)await admin.query(`DROP DATABASE ${name}`);await admin.end();}});
+afterAll(async()=>{if(process.env.COMMUNICATIONS_RESULTS)await writeFile(process.env.COMMUNICATIONS_RESULTS,JSON.stringify({...measurements,plans:state.plans},null,2)+'\n');if(db)await db.end();if(admin){if(workerIdentityCreated)await admin.query(`DROP USER '${workerUser}'@'localhost','${workerUser}'@'%'`);if(name)await admin.query(`DROP DATABASE ${name}`);await admin.end();}});
 it('measures real inbox and summary/list SQL at scale',async()=>{
  const boxes=await timed('inboxes',()=>Inbox.listForAgency({agencyId:10,userId:1,includeActivity:true}));expect(boxes.some(i=>Number(i.id)===2||Number(i.id)===4)).toBe(false);expect(boxes.some(i=>Number(i.id)===1)).toBe(true);
  const options={agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[],includeGlobal:false};
@@ -150,8 +150,10 @@ it('provisions changed sender inboxes concurrently and performs no writes on a s
 it('synchronizes sender changes across independent application processes without insert-select deadlocks',async()=>{
  await db.query("UPDATE email_sender_identities SET display_name=CONCAT('Updated synthetic ',id) WHERE agency_id=10");
  const source=`import Inbox from ${JSON.stringify(new URL('../../models/CommunicationInbox.model.js',import.meta.url).href)};import pool from ${JSON.stringify(new URL('../../config/database.js',import.meta.url).href)};try {await Inbox.ensureFromSenderIdentities(10);}finally {await pool.end();}`;
- await admin.query(`CREATE USER '${workerUser}'@'localhost' IDENTIFIED BY 'communications_fixture_only';CREATE USER '${workerUser}'@'127.0.0.1' IDENTIFIED BY 'communications_fixture_only'`);workerIdentityCreated=true;
- for(const host of ['localhost','127.0.0.1'])await admin.query(`GRANT SELECT ON ${name}.email_sender_identities TO '${workerUser}'@'${host}';GRANT SELECT,INSERT,UPDATE ON ${name}.communication_inboxes TO '${workerUser}'@'${host}'`);
+ // Docker's loopback-published port presents the bridge address to MySQL.
+ // The second account is confined to this disposable schema's two fixture tables.
+ await admin.query(`CREATE USER '${workerUser}'@'localhost' IDENTIFIED BY 'communications_fixture_only';CREATE USER '${workerUser}'@'%' IDENTIFIED BY 'communications_fixture_only'`);workerIdentityCreated=true;
+ for(const host of ['localhost','%'])await admin.query(`GRANT SELECT ON ${name}.email_sender_identities TO '${workerUser}'@'${host}';GRANT SELECT,INSERT,UPDATE ON ${name}.communication_inboxes TO '${workerUser}'@'${host}'`);
  const env={PATH:process.env.PATH,NODE_ENV:'test',SKIP_DB_CONNECT:'1',DB_HOST:socketPath || '127.0.0.1',DB_PORT:String(isolatedPort || 1),DB_USER:workerUser,DB_PASSWORD:'communications_fixture_only',DB_NAME:name};
  const t=performance.now();await Promise.all(Array.from({length:8},()=>promisify(execFile)(process.execPath,['--input-type=module','--eval',source],{cwd:new URL('../../../',import.meta.url),env,timeout:30000,maxBuffer:20000})));
  const [[mismatch]]=await db.query('SELECT COUNT(*) AS n FROM communication_inboxes i JOIN email_sender_identities e ON e.agency_id=i.agency_id AND e.identity_key=i.identity_key WHERE e.agency_id=10 AND NOT(i.display_name<=>e.display_name)');expect(mismatch.n).toBe(0);measurements.crossProcessProvisioning={processes:8,ms:Math.round(performance.now()-t),mismatchedRows:0};
