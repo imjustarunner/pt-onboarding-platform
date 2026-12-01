@@ -36,8 +36,8 @@ describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('nativ
    'user_agency_access_profiles(user_id INT,agency_id INT,effective_role VARCHAR(32),effective_permissions JSON)',
    'user_activity_log(id INT AUTO_INCREMENT PRIMARY KEY,action_type VARCHAR(100),user_id INT,agency_id INT,metadata JSON)',
    'onboarding_packages(id INT,name TEXT,description TEXT,agency_id INT,package_type VARCHAR(32),is_active INT,lifecycle_item_keys JSON)',
-   'document_templates(id INT,name TEXT,description TEXT,agency_id INT,organization_id INT,is_user_specific INT,is_active INT,is_archived INT,document_type VARCHAR(40),document_stage VARCHAR(40),document_action_type VARCHAR(32),lifecycle_item_key VARCHAR(100),template_type VARCHAR(20))',
-   'onboarding_package_documents(package_id INT,document_template_id INT,order_index INT)'
+   'document_templates(id INT,name TEXT,description TEXT,agency_id INT,organization_id INT,is_user_specific INT,is_active INT,is_archived INT,document_type VARCHAR(40),document_stage VARCHAR(40),document_action_type VARCHAR(32),lifecycle_item_key VARCHAR(100),template_type VARCHAR(20),user_id INT)',
+   'onboarding_package_documents(package_id INT,document_template_id INT,order_index INT,action_type VARCHAR(32))'
   ])await connection.execute('CREATE TEMPORARY TABLE '+table+' ENGINE=InnoDB');
   db={execute:(...args)=>connection.execute(...args),getConnection:async()=>({execute:(...args)=>db.execute(...args),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback(),release:()=>{}}),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback()};
  });
@@ -73,8 +73,8 @@ describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('nativ
  });
  it('reads company-scoped packet metadata through the hiring projection on native MySQL',async()=>{
   await connection.execute("INSERT INTO onboarding_packages VALUES(8,'QA collection',NULL,2,'pre_hire',1,NULL)");
-  await connection.execute("INSERT INTO document_templates VALUES(20,'QA release',NULL,2,NULL,0,1,0,'authorization','pre_hire','signature',NULL,'pdf')");
-  await connection.execute('INSERT INTO onboarding_package_documents VALUES(8,20,1)');
+  await connection.execute("INSERT INTO document_templates VALUES(20,'QA release',NULL,2,NULL,0,1,0,'authorization','pre_hire','signature',NULL,'pdf',NULL)");
+  await connection.execute('INSERT INTO onboarding_package_documents VALUES(8,20,1,NULL)');
   await connection.execute("UPDATE users SET status='ACTIVE_EMPLOYEE',has_supervisor_privileges=1,first_name='QA',last_name='Supervisor'");
   const result=await loadHiringSetupLibrary(input,{db,companies});expect(result.templates).toHaveLength(1);expect(result.staff).toHaveLength(1);
   expect(await loadHiringSetupCollection({...input,packageId:8},{db,companies})).toMatchObject({id:8,documents:[{document_template_id:20}]});

@@ -99,6 +99,6 @@ export async function candidateOnboardingReadiness(input,d={}){
  await authorize(input,d);const db=d.db||pool;
  const [[user]]=await db.execute('SELECT u.id,u.role,u.status,u.work_email,u.is_assistant_account FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1 WHERE u.id=? AND u.is_active=1 AND COALESCE(u.is_archived,0)=0',[input.agencyId,input.userId]);
  if(!user||!isStaffAccount(user)||!['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW'].includes(user.status))throw fail(404,'Open pre-hire for a staff candidate in this company.');
- const {guideLearningCatalog}=await import('./companyDocumentLearning.service.js');
- return{workspaceEmail:user.work_email||'',workUsernameReady:!!user.work_email,guideSetup:await (d.guideCatalog||guideLearningCatalog)(input.agencyId,user.id,db)};
+ const guideCatalog=d.guideCatalog||(await import('./companyDocumentLearning.service.js')).guideLearningCatalog;
+ return{workspaceEmail:user.work_email||'',workUsernameReady:!!user.work_email,guideSetup:await guideCatalog(input.agencyId,user.id,db)};
 }
