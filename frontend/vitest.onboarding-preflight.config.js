@@ -6,6 +6,8 @@ export default {
  resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},
  server:{fs:{allow:[new URL('..',import.meta.url).pathname,realpathSync(new URL('./node_modules',import.meta.url))]}},
  test:{environment:'jsdom',restoreMocks:true,maxWorkers:2,include:[
+ 'src/composables/__tests__/useAppointmentChange.test.js','src/composables/__tests__/AppointmentChangeWizard.test.js','src/components/schedule/__tests__/meetingDateReschedule.test.js',
+ 'src/components/schedule/__tests__/appointmentReschedule.test.js','src/utils/__tests__/appointmentLocationChoices.test.js',
  'src/views/admin/__tests__/HiringWorkspace.test.js','src/views/admin/__tests__/HiringDashboardCompanyScope.test.js',
  'src/components/admin/__tests__/ClientReminderTextConsent.test.js','src/components/admin/__tests__/GuardianNotificationPreferences.test.js',
  'src/utils/__tests__/treatmentPlanPathway.test.js','src/utils/__tests__/credentialNormalization.supervisor.test.js',

@@ -19,7 +19,7 @@ vi.mock('../appointmentContext.service.js', () => ({ ensureAppointmentContext: a
 import { createAutomaticOfficeReservations } from '../automaticOfficeReservation.service.js';
 import { approvePreciseOfficeSessions } from '../preciseOfficeSession.service.js';
 let admin, db;
-const schema = `codex_session_office_${process.pid}`;
+const schema = `codex_session_office_${process.pid}_${Date.now()}`;
 const input = () => ({ request: { id: 8, requested_provider_id: 8001, client_id: 9001, service_location_id: 22,
   start_at: '2026-12-02 16:00:00', end_at: '2026-12-02 18:00:00', booked_occurrence_count: 1 },
   office: { id: 1, timezone: 'America/Denver' }, room: { id: 7 }, context: { agencyId: 2, sessionOffsets: [0, 88] },

@@ -6,11 +6,11 @@ import {normalizeOfficeRequestRecurrence} from '../../utils/scheduleRecurrence.j
 import {syncPersonalMailboxDisplayName} from '../personalMailboxDisplayName.service.js';
 import {insertOfficeRequestWindows,distinctOfficeRequestWindows,splitPendingOfficeRequest} from '../officeRequestWindows.service.js';
 import {listPendingOfficeBookingRequests} from '../pendingOfficeBookingRequests.service.js';
-let db; const database='codex_office_reconciliation';
+let db,owned=false; const database=`codex_office_reconciliation_${process.pid}_${Date.now()}`;
 describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('office request and name reconciliation in MySQL',()=>{
  beforeAll(async()=>{
   db=await mysql.createConnection({host:'127.0.0.1',port:Number(process.env.SCHEDULING_TEST_MYSQL_PORT),user:'root',password:'',timezone:'+00:00'});
-  await db.query(`CREATE DATABASE ${database}`);await db.query(`USE ${database}`);
+  await db.query(`CREATE DATABASE ${database}`);owned=true;await db.query(`USE ${database}`);
   const tables={provider_office_availability_requests:'id INT AUTO_INCREMENT PRIMARY KEY, agency_id INT, provider_id INT, preferred_office_ids_json JSON, preferred_rooms_json JSON, notes TEXT, status VARCHAR(30), requested_frequency VARCHAR(30), requested_occurrence_count SMALLINT NOT NULL DEFAULT 1, requested_start_date DATE',
    provider_office_availability_request_slots:'id INT AUTO_INCREMENT PRIMARY KEY, request_id INT, weekday INT, start_hour INT, end_hour INT, room_id INT',
    users:'id INT PRIMARY KEY,first_name TEXT,last_name TEXT,is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status VARCHAR(30)',
@@ -22,7 +22,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('office request and nam
   for(const [table,ddl] of Object.entries(tables))await db.query(`CREATE TABLE ${table} (${ddl})`);
   await db.query("INSERT INTO users (id,first_name,last_name,status) VALUES (8,'Test','Provider','ACTIVE'),(9,'Other','Provider','ACTIVE')");
  });
- afterAll(async()=>{if(db){await db.query(`DROP DATABASE ${database}`);await db.end();}});
+ afterAll(async()=>{if(db){if(owned)await db.query(`DROP DATABASE ${database}`);await db.end();}});
  it('migrates the legacy constraint so ongoing weekly room requests save without changing finite requests',async()=>{
   const windows=distinctOfficeRequestWindows([{weekday:4,startHour:16,endHour:18,roomId:2}],'2026-10-15');
   const request={agencyId:2,providerId:8,officesJson:[1],roomsJson:[{roomId:2}],

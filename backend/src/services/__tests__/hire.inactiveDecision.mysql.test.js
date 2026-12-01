@@ -8,13 +8,21 @@ import {restoreRecordedNotHired} from '../scopedNotHiredRestore.service.js';
 import {loadHiringSetupLibrary,loadHiringSetupCollection} from '../hiringSetupLibrary.service.js';
 // All writes below target connection-local TEMPORARY tables. No production
 // application record, account, login session or message is created by this test.
-describe.skipIf(!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('native MySQL inactive hiring lifecycle',()=>{
- let db,connection;
+const isolatedCi=process.env.CI==='true' && process.env.HIRING_INACTIVE_TEST_MYSQL_PORT==='33316';
+describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('native MySQL inactive hiring lifecycle',()=>{
+ let db,connection,admin;
+ const ciSchema=`codex_inactive_hiring_${process.pid}_${Date.now()}`;
  const companies=async()=>[{id:2}];
  const input={actorUserId:900003,agencyId:2,candidateUserId:900050};
  beforeAll(async()=>{
-  dotenv.config({path:process.env.HIRING_INACTIVE_MYSQL_ENV_FILE,quiet:true});
-  connection=await mysql.createConnection({host:'127.0.0.1',port:Number(process.env.HIRING_INACTIVE_MYSQL_PORT||3340),user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,charset:'utf8mb4_unicode_ci'});
+  if(isolatedCi){
+   const opts={host:'127.0.0.1',port:33316,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
+   admin=await mysql.createConnection(opts);expect((await admin.query('SELECT VERSION() v'))[0][0].v).toMatch(/^8\./);
+   await admin.query(`CREATE DATABASE ${ciSchema}`);connection=await mysql.createConnection({...opts,database:ciSchema});
+  }else{
+   dotenv.config({path:process.env.HIRING_INACTIVE_MYSQL_ENV_FILE,quiet:true});
+   connection=await mysql.createConnection({host:'127.0.0.1',port:Number(process.env.HIRING_INACTIVE_MYSQL_PORT||3340),user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,charset:'utf8mb4_unicode_ci'});
+  }
   for(const table of [
    'users(id INT PRIMARY KEY,role VARCHAR(32),status VARCHAR(32),is_active INT,is_archived INT,is_assistant_account INT DEFAULT 0,first_name TEXT,last_name TEXT,has_supervisor_privileges INT DEFAULT 0,passwordless_token TEXT,passwordless_token_expires_at TEXT,passwordless_token_purpose TEXT,archived_at TEXT,archived_by_user_id INT,archived_by_agency_id INT)',
    'agencies(id INT PRIMARY KEY,slug VARCHAR(80),is_active INT,is_archived INT)',
@@ -30,7 +38,7 @@ describe.skipIf(!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('native MySQL inact
   ])await connection.execute('CREATE TEMPORARY TABLE '+table+' ENGINE=InnoDB');
   db={execute:(...args)=>connection.execute(...args),getConnection:async()=>({execute:(...args)=>db.execute(...args),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback(),release:()=>{}}),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback()};
  });
- afterAll(async()=>{await connection?.end();});
+ afterAll(async()=>{await connection?.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${ciSchema}`);await admin.end();}});
  beforeEach(async()=>{
   for(const table of ['users','agencies','hiring_reference_requests','hiring_profiles','hiring_job_descriptions','user_agencies','user_agency_access_profiles','user_activity_log','onboarding_packages','document_templates','onboarding_package_documents'])await connection.execute('DELETE FROM '+table);
   await connection.execute("INSERT INTO users(id,role,status,is_active,is_archived) VALUES(900050,'provider','PREHIRE_OPEN',1,0)");
