@@ -211,6 +211,7 @@ export async function authorizeBoard(db, ctx, type, p) {
       if (!ctx.teachingTools || ctx.kind !== 'tutoring') throw fail(403, 'Teaching tools require an NLU Learning Hub.');
       if (p.format !== 'example') throw fail(400, 'Use a teaching tool activity.');
       teachingTool = createInstance(p.teachingTool?.toolId, p.teachingTool?.mode, p.teachingTool?.template);
+      if (p.teachingTool.modeExplicit === true) teachingTool.modeExplicit = true;
       if (p.teachingTool.soundWord !== undefined) {
         if (teachingTool.toolId !== ids.sounds || !p.teachingTool.soundWord) {
           throw fail(400, 'Choose a reviewed Sound Boxes word.');

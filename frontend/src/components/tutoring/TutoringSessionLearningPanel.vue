@@ -1,7 +1,7 @@
 <template>
   <section class="session-learning">
     <p v-if="loading" role="status">Loading the learning plan…</p>
-    <p v-if="error" class="error" role="alert">{{ error }} <button type="button" :disabled="saving" @click="load">Reload</button></p>
+    <p v-if="error" class="error" role="alert">{{ error }} <button type="button" :disabled="saving" @click="load(true)">Reload</button></p>
     <template v-if="!loading && !error">
       <label v-if="tracks.length > 1" class="subject">Subject<select v-model="subjectId" :disabled="saving || !!existing?.student_subject_id"><option v-for="track in tracks" :key="track.subject.id" :value="Number(track.subject.id)">{{ track.subject.subject_label }}</option></select></label>
       <label v-if="bundle && !planChanged && existing?.status!=='signed'"><input type="checkbox" v-model="generalObservation"> Record a session observation for a different skill</label><p v-if="existing?.status==='signed'" role="status">This session record is signed and read-only.</p><LearningPlanSessionChecklist v-else-if="bundle && !planChanged && !generalObservation" :key="`${clientId}-${sessionId}-${subjectId}-${bundle.plan.id}`" :bundle="bundle" :brief="scopedBrief" :initial-checklist="existing?.metadata_json?.planChecklist || null" :previous-note="existing" :saving="saving" :status="status" @dirty="status = ''" @save="saveChecklist" />
@@ -18,7 +18,7 @@ import { confirmRecordDownload, RECORD_DOWNLOAD_NOTICE_VERSION } from '../../uti
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import * as los from '../../services/tutoringLearningOs';
 import LearningPlanSessionChecklist from './LearningPlanSessionChecklist.vue';
-const props = defineProps({ clientId: { type: [Number, String], required: true }, agencyId: { type: [Number, String], default: null }, sessionId: { type: [Number, String], default: null }, sessionType: { type: String, default: 'virtual' }, initialSubjectId: { type: [Number, String], default: null }, request: { type: Function, default: null } });
+const props = defineProps({ clientId: { type: [Number, String], required: true }, agencyId: { type: [Number, String], default: null }, sessionId: { type: [Number, String], default: null }, sessionType: { type: String, default: 'virtual' }, initialSubjectId: { type: [Number, String], default: null }, request: { type: Function, default: null }, initialContext: Object, reloadKey: Number });
 const emit = defineEmits(['saved']);
 const generalObservation = ref(false);
 const sessionBrief = ref(null);
@@ -28,11 +28,12 @@ const bundle = computed(() => tracks.value.find(track => Number(track.subject.id
 const draftTitle = computed(() => tracks.value.find(track => Number(track.subject.id) === Number(subjectId.value))?.draftTitle);
 const scopedBrief = computed(() => Number(sessionBrief.value?.learning_plan_id) === Number(bundle.value?.plan.id) && Number(sessionBrief.value?.student_subject_id) === Number(subjectId.value) && Number(sessionBrief.value?.client_id) === Number(props.clientId) && (!props.agencyId || Number(sessionBrief.value?.agency_id) === Number(props.agencyId)) ? sessionBrief.value : null);
 const planChanged = computed(() => !!existing.value?.metadata_json?.planChecklist && Number(existing.value.learning_plan_id) !== Number(bundle.value?.plan.id));
-async function load() {
+async function load(reload = false) {
   const token = ++generation; generalObservation.value = false; loading.value = true; error.value = ''; status.value = ''; tracks.value = []; existing.value = null; saving.value=false; downloading.value=false; generalNote.value = ''; subjectId.value = null; sessionBrief.value = null;
   try {
     let context;
-    if (props.request) context = await props.request('/learning-note-context');
+    if (!reload && props.initialContext) context = props.initialContext;
+    else if (props.request) context = await props.request('/learning-note-context');
     else {
       const [overview, saved, briefing] = await Promise.all([los.fetchLearningOverview(props.clientId, { agencyId: props.agencyId }), props.sessionId ? los.getSessionNote(props.sessionId) : Promise.resolve({ note: null }), props.sessionId ? los.getSessionBrief(props.sessionId) : Promise.resolve({ brief: null })]);
       const found = await Promise.all((overview.subjects || []).map(async row => {
@@ -73,7 +74,8 @@ async function downloadPdf() {
   } catch (cause) { if (token === generation) status.value = cause.response?.data?.error?.message || 'The saved record PDF could not be downloaded.'; }
   finally { if(token===generation)downloading.value = false; }
 }
-watch(() => [props.clientId, props.agencyId, props.sessionId], load, { immediate: true });
+watch(() => [props.clientId, props.agencyId, props.sessionId], () => load(), { immediate: true });
+watch(() => props.reloadKey, () => load(true));
 onBeforeUnmount(() => { generation++; });
 </script>
 <style scoped>

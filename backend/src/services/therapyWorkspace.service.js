@@ -90,6 +90,7 @@ export async function appendWorkspace(context,body,suppliedDb) {
  const key=body.requestId||null;
  if(key){const prior=await priorBoardRequest(db,context,key);if(prior){if(prior.artifact_type!==type)throw fail(409,'This action has already been used.');return {artifact:{id:prior.id,actor:prior.actor,role:prior.actor_role,type,payload:unpack(prior)}};}}
  if(boardAction||type==='share'&&context.role!=='provider')payload=await authorizeBoard(db,context,type,payload);
+ if(type==='board_prompt'&&payload.goalId&&context.validateBoardGoal)await context.validateBoardGoal(db,payload.goalId);
  if(['response','viewed','rating','drawing','download'].includes(type)) {
   const [rows]=await db.execute(`SELECT payload_envelope FROM therapy_session_artifacts WHERE session_kind=? AND session_id=? AND generation=? AND agency_id=? AND id=? AND artifact_type='share'`,[...scope(context),payload.shareId]);
   if(!rows[0])throw fail(404,'Shared item not found in this session.');

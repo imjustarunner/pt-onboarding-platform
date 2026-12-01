@@ -13,7 +13,7 @@ vi.mock('../../config/database.js', () => ({
   },
 }));
 import { manageBoardDevice, useBoardDevice } from '../tutoringBoardDevice.service.js';
-import { bookedTutoringLearningContext, linkBookedTutoringPlan } from '../bookedTutoringRoom.service.js';
+import { bookedTutoringLearningContext, bookedTutoringWorkspace, linkBookedTutoringPlan } from '../bookedTutoringRoom.service.js';
 import * as learningOs from '../tutoringLearningOs.service.js';
 import { TutoringSessionNote, TutoringSessionBrief } from '../../models/TutoringSessionLearning.model.js';
 import { providerLearningSubjectIds } from '../tutoringBookingContext.service.js';
@@ -264,22 +264,25 @@ test('finds the existing Math track across My students and its appointment, even
   expect(await providerLearningSubjectIds(assignment, subjects)).toEqual([44, 45]);
 });
 
-test('links an approved assigned Math track to a General appointment and reloads its saved Number line', async () => {
+test('corrects a room-linked plan, preserving board work and protecting recorded progress', async () => {
   await state.db.query('ALTER TABLE appointment_participants ADD id INT PRIMARY KEY AUTO_INCREMENT, ADD sort_order INT NOT NULL DEFAULT 0');
   await state.db.query('ALTER TABLE student_subjects ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP');
   await state.db.query('ALTER TABLE student_learning_plans ADD (agency_id INT, client_id INT, title VARCHAR(100), approved_at DATETIME, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
   await state.db.query('ALTER TABLE student_learning_plan_goals ADD (title VARCHAR(100), sort_order INT DEFAULT 0)');
   await state.db.query('CREATE TABLE student_learning_plan_objectives (id INT PRIMARY KEY, learning_plan_id INT, sort_order INT)');
+  await state.db.query('CREATE TABLE academic_skill_evidence (id INT PRIMARY KEY, session_id INT, client_id INT, agency_id INT)');
   await state.db.query("UPDATE appointments SET learning_context_json=JSON_OBJECT('generalSupport',TRUE) WHERE id=1");
   await state.db.query('UPDATE learning_class_sessions SET student_subject_id=NULL WHERE id=2');
   await state.db.query('DELETE FROM tutoring_session_clients WHERE client_id=49');
-  await state.db.query('UPDATE student_subjects SET primary_tutor_user_id=30 WHERE id=41');
+  await state.db.query('UPDATE student_subjects SET primary_tutor_user_id=30 WHERE id IN (41,45)');
   await state.db.query(`INSERT INTO student_learning_plans(id,student_subject_id,status,agency_id,client_id,title,approved_at)
    VALUES(510,41,'active',453,40,'Mathematics Learning Plan',UTC_TIMESTAMP()),
          (511,43,'active',453,40,'Another tutor writing',UTC_TIMESTAMP()),
-         (512,44,'draft',453,40,'Science draft',NULL)`);
-  const activities = [{day:'2026-11-30',toolId:ids.line,mode:'collaborate',instructionalGrade:5}];
+         (512,44,'draft',453,40,'Science draft',NULL),
+         (514,45,'active',453,40,'Reading Learning Plan',UTC_TIMESTAMP())`);
+  const activities = [{day:'2026-11-30',toolId:ids.line,mode:'demonstrate',instructionalGrade:2}];
   await state.db.execute("INSERT INTO student_learning_plan_goals(id,learning_plan_id,student_subject_id,title,metadata_json) VALUES(513,510,41,'Practice fractions',?)",[JSON.stringify({teachingActivities:activities})]);
+  await state.db.query("INSERT INTO student_learning_plan_goals(id,learning_plan_id,student_subject_id,title) VALUES(515,514,45,'Practice decoding')");
   const note = vi.spyOn(TutoringSessionNote,'findBySession').mockResolvedValue(null);
   const brief = vi.spyOn(TutoringSessionBrief,'findBySession').mockResolvedValue(null);
   const overview = vi.spyOn(learningOs,'getLearningOverview').mockResolvedValue({subjects:[]});
@@ -289,17 +292,42 @@ test('links an approved assigned Math track to a General appointment and reloads
   };
   try {
     const first = await bookedTutoringLearningContext(room);
-    expect(first.planChoices).toEqual([{subjectId:41,subjectLabel:'Math',planTitle:'Mathematics Learning Plan'}]);
-    await expect(linkBookedTutoringPlan({...room,host:false},{studentSubjectId:41})).rejects.toHaveProperty('status',403);
+    expect(first.planLink).toMatchObject({subjectId:null,editable:true});
+    expect(first.planChoices.map(option => option.subjectId).sort()).toEqual([41,45]);
+    await expect(linkBookedTutoringPlan({...room,host:false},{studentSubjectId:45})).rejects.toHaveProperty('status',403);
     for (const studentSubjectId of [43,44,47,48]) {
       await expect(linkBookedTutoringPlan(room,{studentSubjectId})).rejects.toHaveProperty('status',404);
     }
-    const linked = await linkBookedTutoringPlan(room,{studentSubjectId:41});
+    await linkBookedTutoringPlan(room,{studentSubjectId:45,expectedSubjectId:null});
+    const {artifact:page} = await host('share',{mode:'whiteboard'});
+    await host('board_lock',{shareId:page.id,locked:false,collaborateTools:true});
+    const insert = (goalId, skill) => bookedTutoringWorkspace(room,'append',{
+      type:'board_prompt',requestId:randomUUID(),payload:{shareId:page.id,format:'example',prompt:'Number line',x:5,y:8,width:60,
+        goalId,skill,grade:'2',teachingTool:{toolId:ids.line,mode:'demonstrate',modeExplicit:true}}
+    });
+    const reading = await insert(515,'Practice decoding');
+    const linked = await linkBookedTutoringPlan(room,{studentSubjectId:41,expectedSubjectId:45});
     expect(linked.tracks[0].bundle.goals[0].metadata_json.teachingActivities).toEqual(activities);
-    expect(linked.planChoices).toEqual([]);
-    expect((await bookedTutoringLearningContext(room)).tracks[0].subject.id).toBe(41);
-    await expect(linkBookedTutoringPlan(room,{studentSubjectId:41})).resolves.toMatchObject({planChoices:[]});
-    await expect(linkBookedTutoringPlan(room,{studentSubjectId:44})).rejects.toHaveProperty('status',409);
+    expect((await bookedTutoringLearningContext(room)).planLink).toMatchObject({subjectId:41,editable:true});
+    await expect(linkBookedTutoringPlan(room,{studentSubjectId:null,expectedSubjectId:45})).rejects.toHaveProperty('status',409);
+    await expect(linkBookedTutoringPlan(room,{studentSubjectId:41,expectedSubjectId:45})).resolves.toMatchObject({planLink:{subjectId:41}});
+    await expect(insert(515,'Practice decoding')).rejects.toHaveProperty('status',409);
+    const math = await insert(513,'Practice fractions');
+    expect(math.artifact.payload).toMatchObject({goalId:513,grade:'2',teachingTool:{mode:'demonstrate',modeExplicit:true}});
+
+    const unlinked = await linkBookedTutoringPlan(room,{studentSubjectId:null,expectedSubjectId:41});
+    expect(unlinked).toMatchObject({planLink:{subjectId:null,editable:true},tracks:[]});
+    const history = await bookedTutoringWorkspace(room,'read',{afterId:page.id});
+    expect(history.artifacts.find(item => item.id === reading.artifact.id)).toMatchObject({type:'board_prompt',payload:reading.artifact.payload});
+    expect(history.artifacts.find(item => item.id === math.artifact.id)).toMatchObject({type:'board_prompt',payload:math.artifact.payload});
+    expect(history.artifacts.some(item => item.type === 'board_review')).toBe(false);
+
+    await linkBookedTutoringPlan(room,{studentSubjectId:41,expectedSubjectId:null});
+    note.mockResolvedValueOnce({client_id:40,agency_id:453,student_subject_id:41,status:'saved'});
+    await expect(linkBookedTutoringPlan(room,{studentSubjectId:null,expectedSubjectId:41})).rejects.toThrow('saved session note');
+    await state.db.query('INSERT INTO academic_skill_evidence VALUES(502,2,40,453)');
+    await expect(linkBookedTutoringPlan(room,{studentSubjectId:45,expectedSubjectId:41})).rejects.toThrow('recorded progress');
+    expect((await bookedTutoringLearningContext(room)).planLink).toMatchObject({subjectId:41,editable:false});
     const [[saved]] = await state.db.query('SELECT student_subject_id FROM learning_class_sessions WHERE id=2');
     expect(saved.student_subject_id).toBe(41);
     const [[booking]] = await state.db.query('SELECT learning_context_json FROM appointments WHERE id=1');

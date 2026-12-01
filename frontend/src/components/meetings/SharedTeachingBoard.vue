@@ -318,17 +318,31 @@
         <details ref="plannedSection" class="planned-tools">
           <summary>From the learning plan</summary>
           <p v-if="loadingPlanned" role="status">Loading planned activities…</p>
-          <p v-if="track?.bundle"><strong>{{ track.bundle.plan?.title || track.subject?.subject_label }}</strong></p>
+          <p v-if="track?.bundle"><strong>{{ formatPlanTitle(track.bundle.plan?.title, true) || track.subject?.subject_label }}</strong></p>
           <p v-if="!planned.length && !loadingPlanned">{{ track?.bundle ? 'No teaching activities have been saved for this plan yet.' : track ? 'The linked subject is awaiting an approved learning plan.' : 'No approved learning plan is linked to this session yet.' }}</p>
-          <form v-if="!track && linkLearningPlan && learningContext?.planChoices?.length" class="plan-link-form" @submit.prevent="linkSelectedPlan">
-            <label>Approved plan<select v-model.number="selectedPlan" :disabled="linkingPlan" required>
+          <div v-if="linkedSubjectId && linkLearningPlan">
+            <div v-if="canEditPlanLink && !choosingPlan" class="plan-link-actions">
+              <button v-if="alternativePlans.length" type="button" :disabled="planLinkBusy" @click="openPlanChoices">Change linked plan</button>
+              <button type="button" :disabled="planLinkBusy" @click="updatePlanLink(null)">Unlink plan</button>
+            </div>
+            <p v-else-if="learningContext?.planLink?.restriction">{{ learningContext.planLink.restriction }}</p>
+          </div>
+          <form v-if="canEditPlanLink && (!linkedSubjectId || choosingPlan) && alternativePlans.length" class="plan-link-form" @submit.prevent="updatePlanLink(selectedPlan)">
+            <label>Approved plan<select ref="planSelect" v-model.number="selectedPlan" :disabled="linkingPlan" required>
               <option disabled value="">Choose a plan</option>
-              <option v-for="option in learningContext.planChoices" :key="option.subjectId" :value="option.subjectId">{{ option.subjectLabel }} · {{ option.planTitle }}</option>
+              <option v-for="option in alternativePlans" :key="option.subjectId" :value="option.subjectId">{{ option.subjectLabel }} · {{ formatPlanTitle(option.planTitle, true) }}</option>
             </select></label>
-            <button type="submit" :disabled="!selectedPlan || busy || loadingPlanned || linkingPlan">{{ linkingPlan ? 'Linking…' : 'Link plan to this session' }}</button>
+            <div class="plan-link-actions">
+              <button type="submit" :disabled="!selectedPlan || planLinkBusy">{{ linkingPlan ? 'Saving…' : linkedSubjectId ? 'Save plan change' : 'Link plan to this session' }}</button>
+              <button v-if="choosingPlan" type="button" :disabled="linkingPlan" @click="cancelPlanChoice">Cancel</button>
+            </div>
           </form>
           <p v-if="planLinkError" role="alert">{{ planLinkError }}</p>
-          <button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" type="button" :disabled="busy || loadingPlanned" @click="usePlanned(a)">{{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}</button>
+          <p v-if="planLinkNotice" role="status">{{ planLinkNotice }}</p>
+          <button v-for="a in planned" :key="a.goalId+'-'+a.day+'-'+a.toolId+'-'+a.mode" type="button" :disabled="planLinkBusy" @click="usePlanned(a)">
+            {{a.day}} · {{toolTitle(a.toolId)}} · {{a.goalTitle}}
+            <small class="planned-tool-details">{{activityGradeLabel(a.instructionalGrade ?? track?.subject?.school_grade)}} · {{modes[a.mode]}}</small>
+          </button>
         </details>
         <ToolPicker compact :grade="grade" :skill="skill" :disabled="busy" :preference-key="agencyId && actor ? agencyId+'.'+actor : ''" action-label="Insert" placeable @grade="grade=$event" @place="insertTool" @choose="(id, word) => insertTool(id, null, word)"/>
       </section>
@@ -353,6 +367,8 @@
 </template>
 <script setup>
 import { computed, ref, reactive, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick, toRaw } from 'vue';
+import { formatPlanTitle } from '../../config/learningPlanWorkspace.js';
+import { activityGradeLabel } from '../../config/teachingTools/planActivityView.js';
 import { ids, modes, tools as registry } from '../../config/teachingTools/catalog.js';
 const ToolPicker = defineAsyncComponent(() => import('../tutoring/tools/ToolPicker.vue'));
 const TeachingToolActivity = defineAsyncComponent(() => import('../tutoring/tools/TeachingToolActivity.vue'));
@@ -441,23 +457,36 @@ async function closePanel() {
     toolsButton.value?.focus();
   }
 }
-const selectedPlan = ref(''), linkingPlan = ref(false), planLinkError = ref('');
-async function linkSelectedPlan() {
-  if (!selectedPlan.value || linkingPlan.value || !props.linkLearningPlan) return;
+const selectedPlan = ref(''), linkingPlan = ref(false), choosingPlan = ref(false);
+const planLinkError = ref(''), planLinkNotice = ref(''), plannedSection = ref(null), planSelect = ref(null);
+const planLinkBusy = computed(() => props.busy || loadingPlanned.value || linkingPlan.value);
+async function openPlanChoices() {
+  choosingPlan.value = true;
+  await nextTick();
+  planSelect.value?.focus();
+}
+async function cancelPlanChoice() {
+  choosingPlan.value = false;
+  selectedPlan.value = '';
+  await nextTick();
+  plannedSection.value?.querySelector('summary')?.focus();
+}
+async function updatePlanLink(subjectId) {
+  if ((subjectId !== null && !subjectId) || planLinkBusy.value || !canEditPlanLink.value) return;
   linkingPlan.value = true;
   planLinkError.value = '';
+  planLinkNotice.value = '';
   try {
-    await props.linkLearningPlan(selectedPlan.value);
-    selectedPlan.value = '';
-    await nextTick();
-    plannedSection.value?.querySelector('summary')?.focus();
+    await props.linkLearningPlan(subjectId, linkedSubjectId.value);
+    planLinkNotice.value = subjectId === null ? 'Learning plan unlinked.' : 'Linked learning plan saved.';
+    await cancelPlanChoice();
   } catch (failure) {
-    planLinkError.value = failure.response?.data?.error?.message || 'The plan could not be linked. Try again.';
+    planLinkError.value = failure.response?.data?.error?.message || 'The plan link could not be saved. Try again.';
+    if (failure.response?.status === 409) await props.refreshLearningContext?.();
   } finally {
     linkingPlan.value = false;
   }
 }
-const plannedSection = ref(null);
 function escapePanel(event) {
   if (event.target.closest('dialog[open]')) return;
   event.preventDefault();
@@ -526,17 +555,17 @@ const planned = computed(()=>goals.value.flatMap(g=>(g.metadata_json?.teachingAc
 function insertTool(id, point, soundWord) {
   return addTool(id, point, 'demonstrate', soundWord);
 }
-async function addTool(id,point,mode='demonstrate',soundWord){
+async function addTool(id,point,mode='demonstrate',soundWord,modeExplicit=false){
   const title=toolTitle(id);
   if(!props.host||!props.teachingTools||!title)return;
   const boardId = props.boardId;
   const rect=surface.value?.getBoundingClientRect();
   const geometry=canvasMode.value?placeObject(prompts.value,toolSize(id),point&&rect?{x:(point.x-rect.left)/rect.width*100,y:(point.y-rect.top)/rect.height*100}:null):{x:4,y:4,width:65};
-  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,...(soundWord ? {soundWord} : {}),template:id===ids.labels?'universal-diagram':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
+  const result=await post('board_prompt',{format:'example',prompt:title,options:[],grade:grade.value,skill:skill.value,goalId:goalId.value,...geometry,teachingTool:{toolId:id,mode,...(modeExplicit ? {modeExplicit} : {}),...(soundWord ? {soundWord} : {}),template:id===ids.labels?'universal-diagram':id===ids.fractions && scaledBoard.value?'free-board':undefined}});
   if(result!==false && props.boardId===boardId){tool.value='Select';const id=result?.artifact?.id;if(id)selection.value=[id];}
 
 }
-function usePlanned(a){goalId.value=a.goalId;useGoal();grade.value=String(a.instructionalGrade??track.value?.subject?.school_grade??'');addTool(a.toolId,null,a.mode);}
+function usePlanned(a){goalId.value=a.goalId;useGoal();grade.value=String(a.instructionalGrade??track.value?.subject?.school_grade??'');addTool(a.toolId,null,a.mode,undefined,true);}
 const tools = ['Select', 'Pen', 'Highlight', 'Eraser'];
 const palette=['#16314d','#2563eb','#148474','#dc2626','#7c3aed','#d97706'];
 const lastClear=computed(()=>props.events.filter(e=>e.type==='board_clear'&&e.payload.shareId===props.boardId).at(-1));
@@ -570,6 +599,11 @@ const redoItem = computed(
 );
 const track = computed(() => props.learningContext?.tracks?.[0]),
   goals = computed(() => track.value?.bundle?.goals || []);
+const linkedSubjectId = computed(() => props.learningContext?.planLink?.subjectId ?? track.value?.subject?.id ?? null);
+const canEditPlanLink = computed(() => props.linkLearningPlan && (props.learningContext?.planLink?.editable ?? !track.value));
+const alternativePlans = computed(() => (props.learningContext?.planChoices || [])
+  .filter(option => Number(option.subjectId) !== Number(linkedSubjectId.value)));
+watch(linkedSubjectId, () => { choosingPlan.value = false; selectedPlan.value = ''; });
 watch(
   () => track.value?.subject?.id,
   () => {

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import PlanTools from './tools/PlanTools.vue';
 import { keepDialogFocus } from '../../utils/keepDialogFocus.js';
-import { activitiesForGoal, evidenceForGoal, filterPlanGoals, formatPlanDate, goalEditorPayload, goalEditorValues, planMetrics, stateForGoal } from '../../config/learningPlanWorkspace.js';
+import { activitiesForGoal, evidenceForGoal, filterPlanGoals, formatPlanDate, formatPlanTitle, goalEditorPayload, goalEditorValues, planMetrics, stateForGoal } from '../../config/learningPlanWorkspace.js';
 
 const props = defineProps({
   bundle: { type: Object, default: null }, subject: { type: Object, required: true },
@@ -43,7 +43,7 @@ watch(goals, value => {
 }, { immediate: true });
 watch(() => plan.value?.id, () => { query.value = ''; filter.value = ''; section.value = 'teach'; notice.value = ''; error.value = ''; });
 const human = value => String(value || '').replaceAll('_', ' ');
-const planTitle = record => record?.approved_at ? record.title?.replace(/\s*\(AI draft\)/gi, '').trim() : record?.title;
+const planTitle = record => formatPlanTitle(record?.title, record?.approved_at);
 const planVersion = record => record.status === 'active'
   ? record.approved_at ? `Approved ${formatPlanDate(record.approved_at)}` : 'Pending tutor review'
   : record.approved_at ? `Earlier approved version · ${formatPlanDate(record.approved_at)}` : human(record.status || 'draft');
@@ -233,7 +233,7 @@ defineExpose({ dirty, guardLeave });
             <p class="lp-note">{{ familyUpdateText }}</p>
           </template>
           <template v-else-if="drawerKind === 'family'"><p class="lp-note">For: <strong>{{ selected?.title }}</strong></p><label>Question for the family<textarea v-model="familyDraft.question" rows="5" maxlength="500" @input="familyDraft.verified = false" placeholder="On a scale of 1 (needs a lot of support) to 10 (very confident), how confident is your child explaining fraction comparisons?" autofocus /></label><label class="lp-checkbox"><input type="checkbox" v-model="familyDraft.verified"/><span>I reviewed the question and its 1–10 anchors.</span></label><p class="lp-note">{{ familyUpdateText }}</p></template>
-          <template v-else-if="drawerKind === 'approve'"><div class="lp-review-heading"><span class="lp-status tone-green">{{ goals.length }} goals</span><h3>{{ plan.title }}</h3><p>{{ plan.parent_summary || 'No family summary added.' }}</p></div><ol class="lp-review-goals"><li v-for="goal in goals" :key="goal.id"><strong>{{ goal.title }}</strong><p>{{ goal.success_criteria || 'No success criteria recorded.' }}</p></li></ol><p class="lp-note">{{ approved ? 'The plan is already approved. This action retries family sharing and keeps the original approval record.' : 'Approving makes this the active plan and requests family sharing through the existing workflow. Other active plans for this subject are superseded.' }}</p></template>
+          <template v-else-if="drawerKind === 'approve'"><div class="lp-review-heading"><span class="lp-status tone-green">{{ goals.length }} goals</span><h3>{{ planTitle(plan) }}</h3><p>{{ plan.parent_summary || 'No family summary added.' }}</p></div><ol class="lp-review-goals"><li v-for="goal in goals" :key="goal.id"><strong>{{ goal.title }}</strong><p>{{ goal.success_criteria || 'No success criteria recorded.' }}</p></li></ol><p class="lp-note">{{ approved ? 'The plan is already approved. This action retries family sharing and keeps the original approval record.' : 'Approving makes this the active plan and requests family sharing through the existing workflow. Other active plans for this subject are superseded.' }}</p></template>
         </div>
         <footer><span v-if="editorDirty" class="lp-unsaved-label">Unsaved edits</span><button type="button" class="lp-button" :disabled="saving" @click="closeEditor">Cancel</button><button type="submit" class="lp-button lp-primary" :disabled="saving || busy || (drawerKind === 'approve' && dirty)">{{ saving ? 'Saving…' : drawerKind === 'approve' ? approved ? 'Refresh family sharing' : 'Approve & share plan' : drawerKind === 'goal' ? 'Save goal' : drawerKind === 'family' ? 'Save family question' : 'Save plan' }}</button></footer>
       </form>

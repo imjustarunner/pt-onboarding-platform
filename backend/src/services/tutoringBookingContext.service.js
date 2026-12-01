@@ -53,11 +53,11 @@ export async function providerLearningSubjectIds({agencyId, providerId, clientId
 export async function resolveTutoringTrack(appointment, clientId, sessionSubjectId, db = pool) {
  const {agencyId,providerUserId,learningContext={}}=appointment;
  const boundId=Number(sessionSubjectId||learningContext?.studentSubjectId);
+ if (!boundId && (learningContext?.generalSupport || !Number(learningContext?.serviceEnrollmentId))) return null;
  const tracks=await StudentSubject.listByClient(clientId,{agencyId},db);
  const eligible=tracks.filter(track=>!['completed','discharged','archived'].includes(track.status)
   && (!track.primary_tutor_user_id||Number(track.primary_tutor_user_id)===Number(providerUserId)));
  if(boundId)return eligible.find(track=>Number(track.id)===boundId)||null;
- if(learningContext?.generalSupport||!Number(learningContext?.serviceEnrollmentId))return null;
  const choices=await tutoringBookingSubjects({agencyId,providerId:providerUserId,clientId},db);
  const match=choices.find(choice=>choice.serviceEnrollmentId===Number(learningContext.serviceEnrollmentId));
  return eligible.find(track=>Number(track.id)===match?.studentSubjectId)||null;

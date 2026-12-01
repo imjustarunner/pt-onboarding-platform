@@ -15,6 +15,7 @@ export const activitiesForGoal = goal => Array.isArray(goal?.metadata_json?.teac
 export function localDay(date = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
+export const formatPlanTitle = (title, approved) => approved ? title?.replace(/\s*\(AI draft\)/gi, '').trim() : title;
 export function formatPlanDate(value, options = {}) {
   if (!value) return 'Not recorded';
   // Date-only values are lesson calendar dates, not UTC instants.

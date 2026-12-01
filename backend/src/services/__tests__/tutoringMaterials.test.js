@@ -29,3 +29,13 @@ it('rejects stale draft replacements instead of losing another saved edit',async
 it('labels tutor-assisted input as the real tutor actor in the stored attempt',async()=>{await saveAttempt(ctx,9,{requestId:'11111111-2222-4333-8444-555555555555',answers:{q1:'4'},submit:true});const insert=db.execute.mock.calls.find(([sql])=>sql.startsWith('INSERT INTO tutoring_material_attempts'));expect(insert[1]).toContain('user-1496');expect(insert[1]).not.toContain('guest:forged');});
 it('returns only this actor’s attempts to an invited family participant',async()=>{await listAttempts({...ctx,host:false,actor:'guest:one'},9);expect(db.execute.mock.calls.find(([sql])=>sql.includes('FROM tutoring_material_attempts'))[1]).toEqual([9,600,2547,'guest:one']);});
 it('does not duplicate a previously reviewed observation',async()=>{prior={id:11,status:'reviewed'};expect(await reviewAttempt(ctx,9,11,{})).toEqual({ok:true,alreadyReviewed:true});expect(db.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE tutoring_material_attempts'))).toBe(false);});
+
+it('preserves a worksheet attempt when its goal needs to be relinked before rating', async () => {
+ prior = {id:11,status:'submitted'};
+ version.definition_envelope = JSON.stringify({
+  ...definition, questions:[{...definition.questions[0],goalId:17}]
+ });
+ await expect(reviewAttempt(ctx,9,11,{review:{q1:{rating:'secure'}}})).rejects.toMatchObject({status:409});
+ expect(db.execute.mock.calls.some(([sql]) => sql.startsWith('UPDATE tutoring_material_attempts'))).toBe(false);
+ expect(db.rollback).toHaveBeenCalledOnce();
+});

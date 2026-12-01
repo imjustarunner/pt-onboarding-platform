@@ -25,7 +25,27 @@
    <article v-for="m in materials" :key="m.id" class="resource"><strong>{{m.title}}</strong><div v-for="v in m.versions" :key="v.id" class="version"><span>v{{v.version}} · {{v.status}}{{v.shared?' · Shared':''}}</span><button v-if="host" @click="editorId=v.id">Review / open</button><button v-if="host&&v.shared&&!closed" @click="unshare(v.id)">Stop sharing</button><button v-if="!host" @click="openShared(v.id)">Open worksheet</button></div><template v-if="host&&!closed"><button v-if="!m.versions.length" @click="blank(m)">Add answer areas</button><button :disabled="drafting===m.id" @click="draft(m)">{{drafting===m.id?'Preparing draft…':'Draft answer areas with AI'}}</button></template></article>
   </section>
 
-  <section v-if="panel==='activity'" class="panel-content"><h2>Activities &amp; progress</h2><p>Add an optional observation for a skill you assessed. Shared tools and timers are saved automatically; they do not need a rating.</p><slot name="progress"/><button @click="loadProgress">Refresh progress review</button><article v-for="s in suggestions" :key="s.id" class="resource"><strong>{{s.title}}</strong><p>{{s.previousStatus}} → {{s.recommendedStatus}}</p><p>{{s.reason}}</p><small>{{s.measureCount}} observed measures · {{s.confidence}} confidence</small><button @click="decideProgress(s,'approve')">Approve goal progress</button><button @click="decideProgress(s,'dismiss')">Keep current goal level</button></article><article v-for="item in activities" :key="item.id" class="resource"><strong>{{item.payload.prompt||item.payload.title||item.payload.mode}}</strong><small v-if="item.payload.skill">{{item.payload.skill}} · {{item.payload.grade}}</small><button v-if="!closed" @click="shareAgain(item)">Share again</button><p v-if="reviewed(item.id)">{{reviewed(item.id)}}</p><div v-else class="quick-observations"><button @click="review(item.id,'needs_review')">Needs practice</button><button @click="review(item.id,'developing')">With support</button><button @click="review(item.id,'secure')">Independent</button></div></article><p v-if="!activities.length">Shared questions and resources will appear here.</p></section>
+  <section v-if="panel==='activity'" class="panel-content">
+   <h2>Activities &amp; progress</h2>
+   <p>Add an optional observation for a skill you assessed. Shared tools and timers are saved automatically; they do not need a rating.</p>
+   <slot name="progress"/>
+   <button @click="loadProgress">Refresh progress review</button>
+   <article v-for="s in suggestions" :key="s.id" class="resource"><strong>{{s.title}}</strong><p>{{s.previousStatus}} → {{s.recommendedStatus}}</p><p>{{s.reason}}</p><small>{{s.measureCount}} observed measures · {{s.confidence}} confidence</small><button @click="decideProgress(s,'approve')">Approve goal progress</button><button @click="decideProgress(s,'dismiss')">Keep current goal level</button></article>
+   <article v-for="item in activities" :key="item.id" class="resource">
+    <strong>{{item.payload.prompt||item.payload.title||item.payload.mode}}</strong>
+    <template v-if="item.payload.teachingTool">
+     <small>{{item.payload.skill}}</small>
+     <small>Instructional grade: {{activityGradeLabel(item.payload.grade)}} · Inserted as {{modes[item.payload.teachingTool.mode]}}</small>
+    </template>
+    <template v-else>
+     <small v-if="item.payload.skill">{{item.payload.skill}} · {{item.payload.grade}}</small>
+     <button v-if="!closed" @click="shareAgain(item)">Share again</button>
+     <p v-if="reviewed(item.id)">{{reviewed(item.id)}}</p>
+     <div v-else class="quick-observations"><button @click="review(item.id,'needs_review')">Needs practice</button><button @click="review(item.id,'developing')">With support</button><button @click="review(item.id,'secure')">Independent</button></div>
+    </template>
+   </article>
+   <p v-if="!activities.length">Shared activities, questions and resources will appear here.</p>
+  </section>
   <section v-if="panel==='chat'" class="panel-content"><h2>Session chat</h2><p class="muted">Shared with the people admitted to this appointment.</p><article v-for="m in chats" :key="m.id" class="chat"><small>{{m.role==='provider'?'Tutor':'Family'}}</small><p>{{m.payload.text}}</p></article><form @submit.prevent="sendChat"><label>Message<input v-model="chat" maxlength="4000" :disabled="closed"/></label><button :disabled="closed||!chat.trim()||saving">Send</button></form></section>
  </aside>
  <dialog v-if="host" ref="summaryDialog" class="summary-dialog" @click="closeBackdrop" @close="summaryOpen=false">
@@ -35,12 +55,16 @@
 </div>
 </template>
 <script setup>
-import {computed,ref,onMounted,onBeforeUnmount,nextTick} from 'vue';
+import {computed,ref,onMounted,onBeforeUnmount,nextTick,watch} from 'vue';
 import {useRoute} from 'vue-router';
 import SharedTeachingBoard from '../meetings/SharedTeachingBoard.vue';
 import TutoringWorksheet from './TutoringWorksheet.vue';
+import { modes } from '../../config/teachingTools/catalog.js';
+import { activityGradeLabel } from '../../config/teachingTools/planActivityView.js';
 const route=useRoute(),library=ref([]),suggestions=ref([]);
 const props=defineProps({teachingTools:Boolean,agencyId:Number,host:Boolean,closed:Boolean,pollAllowed:{type:Function,default:()=>true},request:Function,workspaceRequest:Function,learningContext:Object,refreshLearningContext:Function,linkLearningPlan:Function,rateActivity:Function,generateQuestion:Function,readMaterial:Function});
+const linkedPlanId = computed(() => props.learningContext?.tracks?.[0]?.bundle?.plan?.id);
+watch(linkedPlanId, () => { suggestions.value = []; });
 const events=ref([]),actor=ref(''),panel=ref('learning'),focus=ref(false),error=ref(''),notice=ref(''),saving=ref(false),failed=ref(null),materials=ref([]),editorId=ref(null),viewingSharedId=ref(null),uploading=ref(false),drafting=ref(null),chat=ref('');
 const emit=defineEmits(['changed','session-focus']);
 const board=ref(null);
@@ -53,7 +77,7 @@ let cursor=0,disposed=false,poll,reading=false,writes=Promise.resolve();
 const isLessonShare = event => event.type === 'share' && (!props.teachingTools || !event.payload.screenOverlay);
 const active=computed(()=>events.value.findLast(isLessonShare));
 const chats=computed(()=>events.value.filter(e=>e.type==='chat'));
-const activities=computed(()=>events.value.filter(e=>e.type==='board_prompt'&&!e.payload.teachingTool||e.type==='share'&&!e.payload.boardId&&!['video','whiteboard'].includes(e.payload.mode)));
+const activities=computed(()=>events.value.filter(e=>e.type==='board_prompt'&&(!e.payload.teachingTool||e.payload.goalId)||e.type==='share'&&!e.payload.boardId&&!['video','whiteboard'].includes(e.payload.mode)));
 const reviewed=id=>events.value.filter(e=>e.type==='board_review'&&Number(e.payload.targetId)===id).at(-1)?.payload.rating;
 function merge(items){const focusItem=items.filter(e=>e.type==='session_focus').at(-1);if(focusItem)emit('session-focus',focusItem.payload.text);const map=new Map(events.value.map(e=>[e.id,e]));for(const e of items)map.set(e.id,e);events.value=[...map.values()].sort((a,b)=>a.id-b.id);}
 let refreshQueued = false;
@@ -131,7 +155,16 @@ async function sendChat(){const value=chat.value.trim();if(!value)return;try{awa
 async function tick(){await refresh();if(!disposed&&!props.closed)poll=setTimeout(tick,1000);}
 async function loadLibrary(){if(!props.host)return;try{const d=await props.request('/studio/library');library.value=d.resources;}catch(e){error.value=e.response?.data?.error?.message||e.message;}}
 async function useResource(r){uploading.value=true;try{const d=await props.request('/studio/library/'+r.id+'/use','post');editorId.value=d.version.id;await loadMaterials();notice.value='Private session copy prepared. Review before sharing.';}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{uploading.value=false;}}
-async function loadProgress(){if(!props.host)return;try{const d=await props.request('/studio/progress');suggestions.value=d.suggestions;}catch(e){error.value=e.response?.data?.error?.message||e.message;}}
+async function loadProgress() {
+ if (!props.host) return;
+ const planId = linkedPlanId.value;
+ try {
+  const data = await props.request('/studio/progress');
+  if (planId === linkedPlanId.value) suggestions.value = data.suggestions;
+ } catch (failure) {
+  if (planId === linkedPlanId.value) error.value = failure.response?.data?.error?.message || failure.message;
+ }
+}
 async function decideProgress(s,decision){try{await props.request('/studio/progress/'+s.id,'post',{decision});await loadProgress();notice.value=decision==='approve'?'Goal progress approved and recorded.':'Current goal level retained.';}catch(e){error.value=e.response?.data?.error?.message||e.message;}}
 onMounted(()=>{tick();loadMaterials();loadLibrary();});onBeforeUnmount(()=>{disposed=true;clearTimeout(poll);});
 defineExpose({whiteboard,showMaterials:()=>selectPanel('materials'),showChat:()=>selectPanel('chat'),showNotes,refresh,events,actor,save});
