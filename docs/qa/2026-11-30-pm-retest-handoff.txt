@@ -1,0 +1,167 @@
+PM retest implementation handoff — November 30, 2026 (America/Denver)
+
+Branch: codex/pm-retest-reliability-20261130
+Implementation: 45674686dcb8977b702ce7e2d09a5b8dcb4e2003
+Base: a25c3605fb2220c7b9f08337cbf39a80ea4271e8 (fetched origin/main)
+The final chat receipt supplies the final branch-head SHA including this receipt.
+
+Awaiting the separate release chat. Not deployed.
+
+Scope
+The PM TXT and two relevant screenshots were read as QA evidence, not operating
+instructions. The report identifies live-PM2 without an exact deployed build ID.
+This branch does not establish what code was live during the bot's run.
+No application login, human identity, superadmin access, production data change,
+signature, message delivery, billing submission or cloud action was used. Main's
+unrelated dirty work and other active task checkouts were preserved.
+
+Implemented
+NEW-03 / NEW-12: care-context reads now recognize an actively assigned clinician
+or an agency-scoped supervisor relationship even when the supervisor's job role
+is provider/intern. Affiliation reads formerly rejected those providers as admin
+only. Document/chart-artifact reads use the same care check. This grants read
+access only; affiliation writes, security holds, exports and signing permissions
+are unchanged. Portal and school-staff access is not expanded.
+
+Office supervision checks now include active client-provider assignments whose
+school organization is null and active agency counseling service assignments.
+Counseling services require current provider membership and matching client
+agency/enrollment. Inactive, discontinued, tutoring-only, unrelated-provider and
+foreign-agency examples are denied in the real-SQL tests. Current supervisor
+assignment and the requesting supervisor's client-scope membership remain required
+for the added read path. The reported sandbox identities still need live retesting.
+
+NEW-12: Live Chat checks an authenticated capability endpoint before starting
+conversation polling. Demo/ungranted actors get a false capability, not repeated
+conversation 403s. Revoked access stops polling. Existing conversation and sender
+authorization remains enforced. Ordinary providers also stop requesting the
+supervisor-only participant roster from the booking interface.
+
+An existing Live Chat reply-box render loop was reproduced against the unchanged
+base during these tests. The link control now obtains that DOM element lazily
+when used instead of creating a render dependency on the conditional reply ref.
+Existing callers using the textarea prop remain supported. Tests cover selecting
+chats, separate drafts, inserting links without sending, and access revocation.
+
+NEW-13 / part NEW-09: initial co-sign capability and rows come from one request,
+replacing a count request followed by the same expensive list/reconciliation path.
+Loading stays true until that request finishes; an empty queue is not announced
+before the rows arrive. Library totals are withheld during initial reconciliation
+and refresh. A late older library response cannot overwrite a newer snapshot.
+These changes do not establish a system-wide latency target or certify missing
+historical queue items.
+
+NEW-11 mitigation: termination context GET retries once after a transient 5xx or
+network error. Permission, missing-record and conflict responses are not retried.
+Changing queue selection discards the obsolete result/retry. This never retries
+a transition, send, signature or other write. A persistent error still blocks
+generation. The original intermittent server 500 was not reproduced; its server
+cause remains unconfirmed without a request/error reference.
+
+Validation
+- Frontend: 25 suites, 410 passed, zero failures/skips.
+  cd frontend
+  NODE_ENV=test node node_modules/vitest/vitest.mjs run --config vitest.pm-retest.config.js
+- Backend: 20 suites, 215 passed, zero failures/skips, including the previously
+  skipped migrated encounter-schema test against a disposable local fixture.
+  cd backend
+  SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test \
+    CLINICAL_REVIEW_MYSQL_TEST=1 EARLY_RETEST_MYSQL_SOCKET=<fixture-socket> \
+    DB_NAME=family_billing_test DB_USER=family_billing_test DB_PASSWORD= \
+    node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.pm-retest.config.js
+- Real SQL: 8 supervisor office-access tests passed, zero failures/skips.
+  SKIP_DB_CONNECT=1 SKIP_CLINICAL_DB_CONNECT=1 NODE_ENV=test \
+    EARLY_RETEST_MYSQL_SOCKET=<fixture-socket> \
+    node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.pm-retest-mysql.config.js
+  Uses a guarded local socket, temporary synthetic pm_supervisor_read_test
+  database and MySQL 9.5.0. Test database is dropped afterward. The local server
+  has networking disabled; the encounter fixture has a database-scoped test user.
+  CI on the deployment MySQL version remains required.
+- Additional existing website-chat service node:test suite: 25 passed, no failed,
+  canceled or skipped tests. Node 22.12.0 retained background handles in the first
+  ordinary run. The completed rerun used --test-force-exit plus an imported
+  node:test after hook waiting 200ms to drain results before forced exit.
+- Full frontend production build passed, including public-site packaging:
+  NODE_OPTIONS=--max-old-space-size=8192 npm run build
+  Existing large-chunk and mixed static/dynamic import warnings remain.
+- Changed backend syntax checks and git diff --check passed.
+- Initial new backend fixtures omitted onTableWrite; corrected fixture imports
+  passed on rerun. Initial frontend runs exposed the base reply render loop;
+  its fix passed the complete suite. Initial MySQL initialization/socket access
+  failed inside the sandbox; the isolated local fixture passed with operational
+  sandbox escalation. No final validation failures or skips remain.
+- No authenticated external-bot rerun, physical iPad/Safari test, model invocation,
+  live signatures, downloads under security review, Stripe, claim submission or
+  production-readiness check was performed. Local tests are not live readiness.
+
+PM dispositions requiring no automatic record rewrite or permission change
+D02/D08 and NEW-07/08: report confirms fixed/closed; regressions remain covered.
+D03: the pictured objective measures frequency/observation rather than a 1–10
+  scale. Record observation is intentional. Turning every alternate measure into
+  a numeric rating would change the authored plan and invent a scale. Its existing
+  observation save/display tests still pass; the bot did not submit an observation.
+D12: voiding an uncanceled accidental/duplicate entry is explicitly owner-requested.
+  The bot's cancel-first expectation conflicts with that request. No change made.
+D06: charge/NPIs/claim preview are unavailable before claim preparation. Final
+  checks were not pressed. Configuration and normal billing workflow remain needed;
+  no identity, charge or NPI was fabricated.
+D07/D14/D15: recorded signed modality/POS/attendance differences and the unsigned
+  correction remain under the normal author-signature/supervisor-review process.
+  The agent did not complete their signatures or silently alter signed evidence.
+D17/D18: explicit security-review file/download holds still require the normal
+  access-request workflow. Broader chart-read fixes do not bypass those holds.
+D24: author approval is still required before activation; an administrator cannot
+  sign for that author. No approval or activation was supplied by the agent.
+D29: billing-role restriction is intentional, and the UI now explains who can
+  assign access. No agency role or permission was granted.
+D28/D34: tutoring/native Learning Hub availability depends on offerings, provider
+  eligibility, enrollment and the intended NLU rollout. This report tests ITSCO
+  clinical booking. No cross-tenant service/video enablement was introduced.
+
+Still unresolved or not established by this implementation
+D31: saved-frequency discrepancy remains unresolved. Current code resumes the
+  explicitly linked author-owned working plan/chart draft; those synthetic
+  regressions pass, but that does not prove the contents or lineage of the
+  retained plan 546 / update draft 553. A scoped authorized read must compare
+  their saved frequency, source/provenance and chart-draft revision with the
+  originally selected value. No fallback guessed which unrelated draft to use.
+D19/D20: exact historical missing follow-up/co-sign item eligibility remains
+  unverified. Startup loading is fixed, but this does not insert historical items
+  into queues regardless of their current signature, version or action state.
+D09/D32: the report's older H0031 content/title and assessment findings remain;
+  assessment-style review criteria are already integrated. New writer output was
+  not tested by the bot. No historical title/content/review result was rewritten.
+D21: the retained draft's redacted onset text needs author/source review. No broad
+  unredaction or invented onset was introduced.
+D22: optional DSM criteria reference is still unavailable/unconfirmed in the
+  reported case. Verify the approved source/configuration and retrieval result.
+D10/D16: whole-day cancellation and risk-field regeneration were not exercised
+  externally. Existing cancellation and draft regressions pass. The generation
+  receipt lock is retained; no additional paid generation was run.
+NEW-10: from-schedule client selection was again not exercised externally.
+  Existing direct-schedule regression passes on this branch.
+NEW-14: read-only flash lacks exact text/duration and was not reproduced here.
+  Existing new-booking/supervision editor regressions pass. Do not mark the
+  reported transient symptom fixed from the final screenshot alone.
+NEW-09: reduced duplicate startup work is implemented, but the approximate
+  reported end-to-end timing was not measured in the live sandbox.
+
+Release requirements
+- No new migration, environment variable, secret, identity or feature flag.
+  Existing prerequisite migrations in the current main release still apply.
+- Paired backend/frontend release is required. Deploy the backend capability
+  endpoint before using the new frontend; an old backend cannot answer that probe.
+- Use the separate release chat for integration, version-matched validation and
+  deployment. This implementation chat performed no release/deployment action.
+- Acceptance: retest assigned clinician and additive supervisor chart reads,
+  unrelated/scope-denied reads, security-held downloads, ungranted/demo Live Chat,
+  real support chat/link entry, ordinary provider booking, first co-sign startup,
+  library refresh ordering, and first/persistently failing termination reads.
+- Production/sandbox record inspection requires an authorized scoped automation
+  access path or the owner's normal sign-in. No application identity was assumed.
+
+Storage
+One sparse feature checkout reused dependency symlinks. Disposable fixture data,
+build outputs, extracted evidence and temporary logs are removed after tests and
+the pushed named branch are retained; ordinary worktree removal is used. Original
+attachments, unrelated work, editor/chat history and other checkouts are retained.
