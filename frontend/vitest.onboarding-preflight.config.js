@@ -10,6 +10,7 @@ export default {
  'src/components/hiring/__tests__/*.test.js','src/components/prehire/__tests__/HireUserSetup.test.js',
  'src/components/prehire/__tests__/HireDocumentPreview.test.js','src/components/careers/__tests__/hire.*.test.js',
  'src/views/admin/__tests__/StartPreHire.nlu.test.js',
+ 'src/utils/__tests__/hiringReferenceDirectory.test.js','src/views/__tests__/HiringReferenceForm.test.js',
  'src/views/__tests__/DashboardScheduleStartup.test.js','src/components/notes/__tests__/ServiceInformationIntegration.test.js',
  'src/components/schedule/__tests__/TutoringBookingOptionsRace.test.js'
  ]}

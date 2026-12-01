@@ -6,6 +6,7 @@ export default {
   'src/services/__tests__/hire.onboardingPacket.mysql.test.js',
   'src/services/__tests__/hire.peopleOperations.mysql.test.js',
   'src/services/__tests__/hire.username.mysql.test.js',
-  'src/services/__tests__/hire.milestoneNotices.mysql.test.js'
+  'src/services/__tests__/hire.milestoneNotices.mysql.test.js',
+  'src/models/__tests__/hire.profileIntegrity.mysql.test.js'
  ]}
 };
