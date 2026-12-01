@@ -555,7 +555,7 @@ export async function updateAppointment(appointmentId, patch = {}, options = {})
     return updateLockedAppointment(appointmentId, patch, options);
   });
 }
-async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false } = {}) {
+async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false, noticeOptions = {} } = {}) {
   if (patch.customReminders !== undefined) patch.customReminders = patch.notificationMode === 'off' ? [] : normalizeCustomSessionReminders(patch.customReminders);
   const existing = await Appointment.findById(appointmentId);
   if (existing && patch.customReminders !== undefined) {
@@ -827,7 +827,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
   }
 
   if (!deferScheduleNotice && (moved || (updatePatch.videoRoomMode === 'google_meet' && (patch.participants || existing.audioOnly !== (patch.audioOnly ?? existing.audioOnly))) || ['modality','roomId','serviceLocationId','providerUserId',...(nluVideoChoice?['videoRoomMode','externalMeetingUrl']:[])].some(k => patch[k] !== undefined && String(patch[k]) !== String(existing[k])))) {
-    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointmentId, { eventType: moved ? 'moved' : 'updated', before: existing, actorUserId, ...options.noticeOptions });
+    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointmentId, { eventType: moved ? 'moved' : 'updated', before: existing, actorUserId, ...noticeOptions });
   }
   if (!moved && (patch.customReminders !== undefined || patch.notificationMode !== undefined)) await scheduleSessionNotifications(appointmentId, { replace: true });
   if (!existing.officeEventId && (moved || patch.serviceLocationId !== undefined || patch.modality !== undefined)) {

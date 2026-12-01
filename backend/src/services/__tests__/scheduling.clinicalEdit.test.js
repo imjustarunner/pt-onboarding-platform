@@ -46,7 +46,10 @@ beforeEach(()=>{
  TenantService.findById.mockResolvedValue({id:11,isActive:true,businessType:'mental_health'});StaffAssignments.listServiceIdsForUser.mockResolvedValue([10,11]);assertAppointmentCanMove.mockResolvedValue();
 });
 it('persists an explicit service change and refreshes its existing clinical encounter without moving its time',async()=>{
- const result=await updateAppointment(20,{serviceCode:'90791',tenantServiceId:11,serviceLocationId:13},{actorUserId:9});
+ const noticeOptions={facts:{separateMoveNotice:true,notificationMode:'none'},channels:['email'],sendImmediately:false};
+ const result=await updateAppointment(20,{serviceCode:'90791',tenantServiceId:11,serviceLocationId:13},{actorUserId:9,noticeOptions});
+ expect(appointmentScheduleNotices.queue).toHaveBeenCalledWith(20,expect.objectContaining({eventType:'updated',actorUserId:9,...noticeOptions}));
+ expect(scheduleSessionNotifications).not.toHaveBeenCalled();
  expect(result).toMatchObject({serviceCode:'90791',tenantServiceId:11,clinicalSessionId:159});
  expect(assertAppointmentCanMove).toHaveBeenCalledWith(expect.objectContaining({id:20,clinicalSessionId:159}));
  expect(ensureAppointmentClinicalLink).toHaveBeenCalledWith(20,9);
