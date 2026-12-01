@@ -16,4 +16,14 @@ it('does not carry a co-guardian’s decline or email into the primary parent’
 it('uses each linked recipient’s current contact, retaining their own decline',async()=>{latestIntakeCommunicationChoices.mockResolvedValue({version:'qa',emailPreference:'no',signatureAccepted:true,signedAt:'2026-11-27',recipientEmail:'old-personal@example.com'});expect(await loadClientConsent(2545,453,1759)).toMatchObject({email:false,emailAddress:guardians[0].email});});
 it('retains the current recipient’s explicit preference and fails closed for missing links or failed lookups',async()=>{latestFamilyEmailSchedulingChoice.mockResolvedValue({email:false,guardianUserId:1759});expect((await loadClientConsent(2545,453,1759)).email).toBe(false);expect((await loadClientConsent(2545,453,999)).email).toBe(false);pool.execute.mockRejectedValue(Error('lookup unavailable'));expect((await loadClientConsent(2545,453,1759)).email).toBe(false);});
 
-it('retains a saved client email opt-out when a guardian has no newer personal choice',async()=>{pool.execute.mockResolvedValue([[{status:'ACTIVE',session_email_opt_in:0}]]);expect((await loadClientConsent(2545,453,1759)).email).toBe(false);});
+it('keeps a client email opt-out separate from a linked guardian’s own choice',async()=>{
+ pool.execute.mockResolvedValue([[{status:'ACTIVE',session_email_opt_in:0}]]);
+ expect((await loadClientConsent(2545,453)).email).toBe(false);
+ expect((await loadClientConsent(2545,453,1759)).email).toBe(true);
+ expect((await loadClientConsent(2545,453,1785)).email).toBe(false);
+});
+it('does not restore a guardian’s explicit off choice when the client email setting is on',async()=>{
+ pool.execute.mockResolvedValue([[{status:'ACTIVE',session_email_opt_in:1}]]);
+ latestFamilyEmailSchedulingChoice.mockResolvedValue({email:false,guardianUserId:1759});
+ expect((await loadClientConsent(2545,453,1759)).email).toBe(false);
+});

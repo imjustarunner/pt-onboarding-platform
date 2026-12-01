@@ -57,7 +57,7 @@ jobs:
           for(const [suite,minimum] of [['backend',3200],['frontend',307]]) {
             const r=JSON.parse(fs.readFileSync(`/tmp/onboarding-${suite}.json`));
             assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=minimum);
-            const required=suite==='backend'?['internScheduling.test.js','staffCareEligibility.test.js','bachelorsServiceCodePolicy.test.js','staffVerbalReminderConsent.test.js','sessionNotification.affiliatedRecipients.test.js','appointmentFamilyRecipients.test.js','hire.workspace.test.js','scopedPeopleOpsBillingRepair.test.js','agencyAccessPolicy.test.js']:['HiringWorkspace.test.js','ClientReminderTextConsent.test.js','GuardianNotificationPreferences.test.js','treatmentPlanPathway.test.js'];
+            const required=suite==='backend'?['internScheduling.test.js','staffCareEligibility.test.js','bachelorsServiceCodePolicy.test.js','staffVerbalReminderConsent.test.js','sessionNotification.affiliatedRecipients.test.js','sessionNotification.recipientIsolation.test.js','appointmentFamilyRecipients.test.js','hire.workspace.test.js','scopedPeopleOpsBillingRepair.test.js','agencyAccessPolicy.test.js']:['HiringWorkspace.test.js','ClientReminderTextConsent.test.js','GuardianNotificationPreferences.test.js','treatmentPlanPathway.test.js'];
             for(const suffix of required){const file=r.testResults.find(x=>x.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>0,`Missing ${suffix}`);assert.ok(file.assertionResults.every(x=>x.status==='passed'),`Incomplete ${suffix}`);}
             console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
           }

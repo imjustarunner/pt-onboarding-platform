@@ -39,7 +39,10 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
   const resume = (eventId, purpose = 'reminders', overrides = {}) => ({ purpose, recipientId: 55, phone, resumeConsentEventId: eventId, ...overrides });
   beforeAll(async () => {
     const options = { host: '127.0.0.1', port: Number(process.env.MOBILE_MYSQL_PORT || 3408), user: 'root', password: process.env.MOBILE_MYSQL_PASSWORD || '', multipleStatements: true, timezone: '+00:00' };
-    if(process.env.CI==='true')expect(options.port).toBe(33316);
+    if(process.env.CI==='true'){
+      expect(process.env.MOBILE_MYSQL_PORT).toMatch(/^[1-9]\d{0,4}$/);
+      expect(options.port).toBeLessThanOrEqual(65535);
+    }
     admin = await mysql.createConnection(options);
     if(process.env.CI==='true')expect((await admin.query('SELECT VERSION() v'))[0][0].v).toMatch(/^8\./);
     await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
