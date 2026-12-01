@@ -325,7 +325,15 @@ const formatActionType = (actionType) => {
     'module_complete': 'Module Complete',
     'page_navigation': 'Page Navigation',
     'page_view': 'Page View',
-    'api_call': 'API Call'
+    'api_call': 'API Call',
+    'guardian_portal_section_opened': 'Opened portal section',
+    'guardian_plan_signed': 'Signed care plan',
+    'guardian_signed_document_accessed': 'Opened signed document',
+    'guardian_appointment_confirmed': 'Confirmed appointment',
+    'guardian_text_agreement_accepted': 'Accepted texting agreement',
+    'guardian_text_category_turned_off': 'Turned off a text service',
+    'guardian_notification_choices_saved': 'Saved notification choices',
+    'guardian_scheduling_email_updated': 'Changed appointment email preference'
   };
   return types[actionType] || getActionLabel(actionType);
 };
@@ -382,6 +390,7 @@ const formatMetadata = (metadata, actionType) => {
       return metadata;
     }
   }
+  if (actionType === 'guardian_portal_section_opened' && metadata.section) return String(metadata.section).replaceAll('_', ' ');
   const parts = [];
   if (metadata.email) parts.push(`Email: ${metadata.email}`);
   if (metadata.role) parts.push(`Role: ${metadata.role}`);

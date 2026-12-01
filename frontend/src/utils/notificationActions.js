@@ -33,6 +33,10 @@ export function notificationDestination(notification, { organizationSlug = null,
     if(typeof audience==='string'){try{audience=JSON.parse(audience);}catch{audience={};}}
     return {path:`${base}/guardian`,query:{panel:'appointments',appointmentId:String(entityId),...(Number(audience.clientId)?{clientId:String(Number(audience.clientId))}:{})}};
   }
+  if (['inbound_client_message', 'support_safety_net_alert'].includes(n.type) && entityId && Number(n.agency_id) > 0) {
+    if (entityType === 'communication_conversation') return { path: `${base}/messages`, query: { conversationId: String(entityId), agencyId: String(n.agency_id) } };
+    if (entityType === 'message_log' && Number(n.id) > 0) return { path: `${base}/messages`, query: { smsNotificationId: String(n.id), agencyId: String(n.agency_id) } };
+  }
   if(n.type==='support_ticket_forwarded_to_provider'&&entityType==='communication_conversation'&&entityId)return {path:`${base}/messages`,query:{conversationId:String(entityId),agencyId:String(n.agency_id)}};
   if (['custom_task_assigned','custom_task_unlocked'].includes(n.type)) return `${base}/tasks${entityType === 'task' && entityId > 0 ? `?taskId=${entityId}` : ''}`;
   if (n.type === 'school_weekday_availability_requested') return `${base}/my-schedule?schoolAvailability=1&agencyId=${Number(n.agency_id)}`;

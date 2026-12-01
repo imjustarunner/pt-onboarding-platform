@@ -5953,15 +5953,25 @@ async function openLinkedSecureThread() {
 }
 watch(()=>[route.query.threadId,sessionBlocked.value],()=>openLinkedSecureThread());
 
+let linkedConversationRequest = 0;
 async function openLinkedConversation() {
-  const id = Number(route.query.conversationId);
-  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const request = ++linkedConversationRequest;
+  let id = Number(route.query.conversationId);
+  const notificationId = Number(route.query.smsNotificationId);
+  if (sessionBlocked.value) return;
   try {
+    if (Number.isSafeInteger(notificationId) && notificationId > 0) {
+      const { data } = await api.get(`/communications/sms-notifications/${notificationId}/conversation`, { skipGlobalLoading: true });
+      id = Number(data.conversationId);
+    }
+    if (!Number.isSafeInteger(id) || id <= 0 || request !== linkedConversationRequest) return;
     const { data } = await api.get(`/communications/conversations/${id}`, { params: { markRead: '0' }, skipGlobalLoading: true });
-    if (data?.conversation) await pickConversation(data.conversation);
-  } catch (e) { error.value = e?.response?.data?.error?.message || 'This conversation is unavailable to your account'; }
+    if (request === linkedConversationRequest && !sessionBlocked.value && data?.conversation) await pickConversation(data.conversation);
+  } catch (e) {
+    if (request === linkedConversationRequest) error.value = e?.response?.data?.error?.message || 'This conversation is unavailable to your account';
+  }
 }
-watch(() => route.query.conversationId, () => openLinkedConversation());
+watch(() => [route.query.conversationId, route.query.smsNotificationId, sessionBlocked.value], () => openLinkedConversation());
 
 watch(sessionBlocked, (blocked, wasBlocked) => {
   if (blocked) readerFullscreen.value = false;

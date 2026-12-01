@@ -555,7 +555,10 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['closed', 'completed']);
-const visibleCancelReasons = computed(() => isLearning.value ? CANCEL_REASONS.filter(reason => reason.id !== 'authorization') : CANCEL_REASONS);
+const visibleCancelReasons = computed(() => CANCEL_REASONS.filter(reason =>
+  (!isLearning.value || reason.id !== 'authorization')
+  && (reason.id !== 'no_reason_provided' || props.change.facts.eventType === 'canceled')
+));
 const isLearning = computed(() => ['learning','tutoring'].includes(props.change.context.businessType) || String(props.change.preview.value?.appointment?.serviceCode || '').toUpperCase() === 'TUTORING' || ['learning','tutoring'].includes(props.change.preview.value?.appointment?.businessType));
 
 const steps = [

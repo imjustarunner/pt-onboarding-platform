@@ -65,7 +65,8 @@ export async function resolveSchoolContactWorkReply({identityId,fromEmail,toAddr
       WHERE c.agency_id=? AND c.owner_user_id=? AND w.provider_user_id=?
         AND m.internet_message_id=? AND m.direction='outbound' AND m.send_status IN ('sent','delivered')
         AND m.author_user_id=? AND COALESCE(m.is_auto_reply,0)=0 AND COALESCE(m.is_internal_note,0)=0
-        AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(m.from_json,'$.replyTo')))=LOWER(?)
+        AND (LOWER(JSON_UNQUOTE(JSON_EXTRACT(m.from_json,'$.replyTo')))=LOWER(?)
+          OR JSON_CONTAINS(LOWER(CAST(m.bcc_json AS CHAR)),JSON_OBJECT('email',LOWER(?))))
         AND EXISTS (SELECT 1 FROM client_provider_assignments assignment WHERE assignment.client_id=w.client_id AND assignment.provider_user_id=w.provider_user_id AND assignment.organization_id=w.school_id AND assignment.is_active=1)
         AND EXISTS (SELECT 1 FROM clients client JOIN client_guardians cg ON cg.client_id=client.id JOIN users guardian ON guardian.id=cg.guardian_user_id
           WHERE client.id=w.client_id AND client.agency_id=w.agency_id AND client.status<>'ARCHIVED' AND cg.relationship_type<>'self'
@@ -75,7 +76,7 @@ export async function resolveSchoolContactWorkReply({identityId,fromEmail,toAddr
             AND COALESCE(guardian.is_active,1)=1 AND COALESCE(guardian.is_archived,0)=0
             AND (LOWER(TRIM(guardian.email))=? OR LOWER(TRIM(guardian.personal_email))=?))
         AND JSON_CONTAINS(LOWER(CAST(m.to_json AS CHAR)),JSON_OBJECT('email',?)) LIMIT 2`,
-    [identity.agency_id,identity.owner_user_id,identity.owner_user_id,parent,identity.owner_user_id,identity.from_email,sender,sender,sender]);
+    [identity.agency_id,identity.owner_user_id,identity.owner_user_id,parent,identity.owner_user_id,identity.from_email,identity.from_email,sender,sender,sender]);
     for (const row of rows) hits.set(Number(row.conversation_id),row);
     if (hits.size > 1) return null;
   }
@@ -116,7 +117,8 @@ export async function syncSchoolContactWorkReplies() {
     WHERE w.agency_id IN (?,?) AND ${schoolContactScopeSql('pilot','w.provider_user_id')} AND COALESCE(u.sso_password_override,0)=0 AND COALESCE(u.login_is_group_email,0)=0
       AND m.direction='outbound' AND m.author_user_id=u.id AND m.send_status IN ('sent','delivered') AND COALESCE(m.is_auto_reply,0)=0
       AND m.sent_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY)
-      AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(m.from_json,'$.replyTo')))=LOWER(esi.from_email)
+      AND (LOWER(JSON_UNQUOTE(JSON_EXTRACT(m.from_json,'$.replyTo')))=LOWER(esi.from_email)
+        OR JSON_CONTAINS(LOWER(CAST(m.bcc_json AS CHAR)),JSON_OBJECT('email',LOWER(esi.from_email))))
     ORDER BY (m.id>?) DESC,m.id LIMIT 20`,[...SCHOOL_CONTACT_AGENCY_IDS,lastPolledMessageId]);
   let ingested=0;
   for(const target of targets || []) {
@@ -139,7 +141,8 @@ export async function syncSchoolContactWorkReplies() {
         const incoming={identityId:target.identity_id,fromEmail:extractEmails(headers.get('from'))[0],toAddresses:extractEmails(headers.get('to')),
           inReplyTo:headers.get('in-reply-to'),referencesHeader:headers.get('references'),authenticationHeaders:candidate.payload?.headers};
         // Check authorization using headers before fetching any message body.
-        if(!await resolveSchoolContactWorkReply(incoming)) continue;
+        const route = await resolveSchoolContactWorkReply(incoming);
+        if (!route || Number(route.hit.conversation_id) !== Number(target.conversation_id)) continue;
         const [[existing]]=await pool.execute('SELECT id FROM communication_messages WHERE conversation_id=? AND internet_message_id=? LIMIT 1',[target.conversation_id,messageIdHeader]);
         if(existing) continue;
         const full=await gmail.users.messages.get({userId:'me',id:candidate.id,format:'full'});

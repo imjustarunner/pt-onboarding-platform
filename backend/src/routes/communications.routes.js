@@ -7,7 +7,7 @@ import {getCallBilling,listCallBilling,putCallBilling} from '../controllers/call
 import {conversationFilingChoices,fileExistingConversation} from '../services/clientConversationRecord.service.js';
 import { reactToHubMessage } from '../services/hubMessageReactions.service.js';
 import emailDraftRoutes from './emailDraft.routes.js';
-import { conversationAccessMiddleware } from '../services/communicationAccess.service.js';
+import { conversationAccessMiddleware, resolveInboundSmsNotification } from '../services/communicationAccess.service.js';
 import { downloadCommunicationAttachment } from '../services/communicationAttachments.service.js';
 import express from 'express';
 import * as qaRecipientEmail from '../controllers/qaRecipientEmail.controller.js';
@@ -110,6 +110,14 @@ router.get('/attention-summary', getUnifiedAttentionSummary);
 router.post('/review-notices', postReviewInboxNotices);
 router.get('/prefs', getUnifiedPrefs);
 router.patch('/prefs', patchUnifiedPrefs);
+router.get('/affiliated-school-email', async (req,res,next) => {
+  try {
+    const agencyId = Number(req.query.agencyId);
+    if (!Number.isSafeInteger(agencyId) || agencyId < 1) return res.sendStatus(400);
+    const { affiliatedSchoolEmailRecipients } = await import('../services/affiliatedSchoolEmail.service.js');
+    res.set('Cache-Control','private, no-store').json({ schools:await affiliatedSchoolEmailRecipients({agencyId,userId:req.user.id}) });
+  } catch (error) { next(error); }
+});
 router.get('/directory', getUnifiedDirectory);
 router.get('/link-search', getLinkSearch);
 router.post('/send-preflight', postSendPreflight);
@@ -119,6 +127,15 @@ router.get('/contacts', getMyCommunicationContacts);
 router.post('/contacts', postMyCommunicationContact);
 router.post('/contacts/block', postBlockCommunicationContact);
 router.delete('/contacts/:id', deleteMyCommunicationContact);
+router.get('/sms-notifications/:id/conversation', async (req, res, next) => {
+  try {
+    const conversation = await resolveInboundSmsNotification(req.user, req.params.id);
+    res.set('Cache-Control', 'private, no-store').json({ conversationId: conversation.id });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: { message: error.message } });
+    next(error);
+  }
+});
 router.get('/conversations', getUnifiedConversations);
 router.post('/conversations', postUnifiedCompose);
 router.use('/conversations/:id', conversationAccessMiddleware);

@@ -214,6 +214,17 @@ class GoogleWorkspaceDirectoryService {
    * Groups Settings API (apps.groups.settings). Directory groups.update ignores
    * allowExternalMembers — school staff use district addresses outside the Workspace domain.
    */
+  static async getGroupPostingPolicy(groupEmail) {
+    const auth = await buildImpersonatedJwtClient({
+      subjectEmail:resolveDirectoryImpersonateUser(), scopes:[GOOGLE_WORKSPACE_GROUPS_SETTINGS_SCOPE]
+    });
+    const { data } = await google.groupssettings({version:'v1',auth}).groups.get({
+      groupUniqueId:groupEmail, fields:'email,archiveOnly,whoCanPostMessage', alt:'json'
+    }, {timeout:10000});
+    if (String(data?.archiveOnly) === 'true') return 'NONE_CAN_POST';
+    return data.whoCanPostMessage;
+  }
+
   static async applyGroupAccessSettings({
     groupEmail,
     allowExternalMembers = true,

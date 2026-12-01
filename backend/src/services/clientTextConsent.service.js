@@ -10,7 +10,13 @@ import { clientSmsStartRecipients } from './clientSmsStartConsent.service.js';
 import { smsTransport } from './notifyre.service.js';
 import { utcMysqlToIso } from '../utils/zonedWallTime.util.js';
 
-export const CLIENT_TEXT_CONSENT_VERSION = '2026-11-28.3';
+export const CLIENT_TEXT_CONSENT_VERSION = '2026-12-01.1';
+export const COMBINED_ENROLLMENT_VERSION = '2026-12-01.1';
+
+const coversGuardianAccount = input => Number(input.recipientUserId) > 0
+  && input.version === CLIENT_TEXT_CONSENT_VERSION
+  && (input.source === 'portal_preferences' || input.source === 'email_confirmation' || input.source === 'enrollment')
+  && input.guardianAccountScope === true;
 const sources = ['portal_preferences', 'email_confirmation', 'enrollment'];
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value || {};
 const time = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
@@ -43,7 +49,8 @@ export async function clientTextPrograms(agencyId) {
 
 export function clientTextDisclosure(sender) {
   return verbalClientTextDisclosure({ name: sender.registration.brandName }, sender.registration)
-    .replace('Do you control the phone shown and agree to receive both types of text', 'By confirming, I state that I control the phone shown and agree to receive both types of text').replace(/\?$/, '.');
+    .replace('Do you control the phone shown and agree to receive both types of text', 'By confirming, I state that I control the phone shown and agree to receive both types of text').replace(/\?$/, '.')
+    + ' This one campaign covers your own account and all current and future dependents linked to your account where this campaign is available. Replies to appointment reminders go to the support team.';
 }
 
 async function assertRecipient({ agencyId, clientId, recipientUserId, phone }, db) {
@@ -57,13 +64,13 @@ async function assertRecipient({ agencyId, clientId, recipientUserId, phone }, d
   }
 }
 
-async function laterDecline({ agencyId, clientId, recipientUserId, phone, purpose, collectedAt }, db) {
+async function laterDecline({ agencyId, clientId, recipientUserId, phone, purpose, collectedAt, guardianAccountScope }, db) {
   const intake = await latestIntakeCommunicationChoices(clientId, agencyId, recipientUserId || null);
   const own = intake && (Number(intake.guardianUserId || 0) === Number(recipientUserId || 0)
     || normalizeSmsPhone(intake.recipientPhone) === phone);
   const declined = purpose === 'reminders' ? intake?.smsPreference === 'no' : intake?.providerTextingOptIn === 'no';
   if (own && declined && (!Number.isFinite(time(intake.signedAt || intake.submittedAt)) || time(intake.signedAt || intake.submittedAt) >= time(collectedAt))) return true;
-  if (purpose === 'reminders') {
+  if (purpose === 'reminders' && !guardianAccountScope) {
     const [[prefs]] = await db.execute(`SELECT channels_json,updated_at FROM client_session_notification_preferences
       WHERE agency_id=? AND client_id=? AND guardian_user_id=?`, [agencyId, clientId, recipientUserId || 0]);
     if (prefs && parse(prefs.channels_json).sms === false && (!Number.isFinite(time(prefs.updated_at)) || time(prefs.updated_at) > time(collectedAt))) return true;
@@ -83,9 +90,13 @@ export async function recordAffirmativeClientTexts(input, {
       || !Number(input.agencyId) || !Number(input.clientId) || !Number.isSafeInteger(Number(input.recipientUserId || 0))
       || !purposes.length || new Set(purposes).size !== purposes.length || purposes.some(p => !['reminders', 'care'].includes(p))
       || !Number.isFinite(time(input.collectedAt)) || time(input.collectedAt) > Date.now()) throw fail('Current affirmative text consent is required.');
-  const context = { ...input, phone, recipientUserId: Number(input.recipientUserId || 0) };
+  const guardianAccountScope = coversGuardianAccount(input);
+  const context = { ...input, phone, recipientUserId: Number(input.recipientUserId || 0), guardianAccountScope };
   const programs = await loadPrograms(input.agencyId);
   if (purposes.some(p => !programs[p])) throw fail('The agency must finish configuring the selected texting numbers.');
+  if (guardianAccountScope && purposes.length === 2 && programs.reminders.scope !== programs.care.scope) {
+    throw fail('Both texting numbers must be registered to the same campaign.');
+  }
   const sms = await import('./smsCompliance.service.js');
   const connection = await db.getConnection();
   const lock = contactReminderConsentLock({ registration: { provider: 'notifyre' } }, phone);
@@ -129,7 +140,8 @@ export async function recordAffirmativeClientTexts(input, {
       [eventScope, phone, purpose, JSON.stringify(evidence), reference]);
       const previous = parse(prior?.evidence_json);
       const grants = previous.source === 'client_affirmative' ? (previous.grants || []).filter(g => Number(g.clientId) !== Number(input.clientId) || Number(g.recipientUserId) !== context.recipientUserId) : [];
-      grants.push({ clientId: Number(input.clientId), recipientUserId: context.recipientUserId, consentEventId: event.insertId });
+      grants.push({ clientId: Number(input.clientId), recipientUserId: context.recipientUserId, consentEventId: event.insertId,
+        ...(guardianAccountScope ? { guardianAccountScope: true, agencyId: Number(input.agencyId) } : {}) });
       const permission = { source: 'client_affirmative', reference: `sms_permission_events:${event.insertId}`, collectedAt: input.collectedAt, expiresAt: null, grants,
         ...(previous.source === 'client_affirmative' ? { previousConsent: previous.previousConsent || null } : prior?.status === 'opted_in' ? { previousConsent: previous } : {}) };
       await connection.execute(`INSERT INTO sms_recipient_permissions (scope_key,phone,purpose,status,evidence_json)
@@ -147,7 +159,8 @@ export async function recordAffirmativeClientTexts(input, {
     let receipt = null;
     try {
       const result = await sendConfirmation({ to: phone, from: programs[purpose].phone_number, agencyId: input.agencyId, clientId: input.clientId,
-        recipientUserId: context.recipientUserId, purpose, body: verbalTextConfirmation(purpose, programs[purpose].registration.brandName) });
+        recipientUserId: context.recipientUserId, purpose, body: purposes.length === 2 ? clientCampaignConfirmation(purpose, programs, input.entryPurpose)
+          : verbalTextConfirmation(purpose, programs[purpose].registration.brandName) });
       receipt = result?.sid || result?.id || null;
     } catch { /* Unknown delivery is reported for review, never blindly resent. */ }
     outcome.confirmation = receipt ? 'accepted' : 'review';
@@ -160,7 +173,23 @@ export async function recordAffirmativeClientTexts(input, {
   if (outcomes.reminders) {
     try {
       const refreshReminders = refresh || (await import('./sessionPreferenceSchedule.service.js')).refreshClientSessionNotifications;
-      await refreshReminders(input.agencyId, input.clientId, context.recipientUserId || null);
+      if (guardianAccountScope) {
+        const [withCampaign] = await db.execute(`SELECT DISTINCT n.agency_id FROM sms_sender_registrations r
+          JOIN twilio_numbers n ON n.id=r.number_id
+          WHERE r.campaign_id=? AND n.agency_id<>? AND EXISTS (
+            SELECT 1 FROM client_guardians cg JOIN clients c ON c.id=cg.client_id
+            WHERE cg.guardian_user_id=? AND cg.access_enabled=1 AND (c.agency_id=n.agency_id OR EXISTS (
+              SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=n.agency_id AND ca.is_active=1))
+          )`, [programs.reminders.campaign_id, input.agencyId, context.recipientUserId]);
+        for (const agencyId of [input.agencyId, ...withCampaign.map(row => Number(row.agency_id))]) {
+          const recipients = await clientSmsStartRecipients({ agencyId, phone }, db);
+          for (const recipient of recipients.filter(row => Number(row.guardianUserId) === context.recipientUserId)) {
+            await refreshReminders(agencyId, recipient.clientId, recipient.guardianUserId);
+          }
+        }
+      } else {
+        await refreshReminders(input.agencyId, input.clientId, context.recipientUserId || null);
+      }
       reminderSchedule = 'updated';
     } catch { reminderSchedule = 'review'; }
   }
@@ -172,17 +201,20 @@ export async function recordAffirmativeClientTexts(input, {
 export async function affirmativeClientTextGrant({ evidence, sender, phone, purpose, clientId, recipientUserId = null }, db = pool) {
   if (evidence?.source !== 'client_affirmative' || !Number(clientId)) return null;
   for (const grant of evidence.grants || []) {
-    if (Number(grant.clientId) !== Number(clientId) || recipientUserId != null && Number(grant.recipientUserId) !== Number(recipientUserId)) continue;
+    if ((!grant.guardianAccountScope && Number(grant.clientId) !== Number(clientId)) ||
+        (recipientUserId != null && Number(grant.recipientUserId) !== Number(recipientUserId))) continue;
+    const grantAgencyId = grant.guardianAccountScope ? Number(grant.agencyId) : Number(sender.agency_id);
     const [[event]] = await db.execute('SELECT evidence_json FROM sms_permission_events WHERE id=? AND scope_key=? AND phone=? AND purpose=? AND status=\'opted_in\'',
-      [grant.consentEventId, scopeFor(sender.agency_id, purpose), normalizeSmsPhone(phone), purpose]);
+      [grant.consentEventId, scopeFor(grantAgencyId, purpose), normalizeSmsPhone(phone), purpose]);
     const saved = parse(event?.evidence_json);
     if (!sources.includes(saved.source) || !saved.version || !saved.disclosure || !saved.reference || saved.campaignId !== sender.campaign_id
-        || Number(saved.agencyId) !== Number(sender.agency_id) || Number(saved.clientId) !== Number(clientId)
+        || Number(saved.agencyId) !== grantAgencyId || Number(saved.clientId) !== Number(grant.clientId)
+        || (grant.guardianAccountScope && (!saved.guardianAccountScope || !coversGuardianAccount(saved)))
         || Number(saved.recipientUserId) !== Number(grant.recipientUserId) || saved.purpose !== purpose
         || saved.phoneHash !== contactReminderPhoneHash(phone) || !Number.isFinite(time(saved.collectedAt)) || time(saved.collectedAt) > Date.now()) continue;
     try { await assertRecipient({ agencyId: sender.agency_id, clientId, recipientUserId: saved.recipientUserId, phone }, db); }
     catch (error) { if (error.status === 409) continue; throw error; }
-    if (!await laterDecline({ ...saved, phone, purpose }, db)) return saved;
+    if (!await laterDecline({ ...saved, agencyId: sender.agency_id, clientId, phone, purpose }, db)) return saved;
   }
   // Preserve prior independently validated consent when a second recipient on
   // the same phone opts in. Never treat the wrapper itself as a signature.
@@ -213,17 +245,30 @@ export async function activateEnrollmentClientTexts({ agencyId, clientIds, recip
     if (!cp || cp.signatureAccepted !== true || !cp.signedAt || !cp.signerName || !cp.disclosureHash
         || submissionId && Number(cp.submissionId) !== Number(submissionId)) continue;
     const purposes = [...(cp.smsPreference === 'scheduling_only' ? ['reminders'] : []),
-      ...(cp.combinedTextVersion === '2026-11-28.1' && cp.providerTextingOptIn === 'yes' ? ['care'] : [])];
+      ...([COMBINED_ENROLLMENT_VERSION, '2026-11-28.1'].includes(cp.combinedTextVersion) && cp.providerTextingOptIn === 'yes' ? ['care'] : [])];
     if (!purposes.length) continue;
     try {
       results.push(await recordAffirmativeClientTexts({ agencyId, clientId, recipientUserId: recipientUserId || 0,
         phone: cp.recipientPhone, source: 'enrollment', reference: `intake_submission:${cp.submissionId}`, version: cp.combinedTextVersion || cp.version,
+        guardianAccountScope: cp.combinedTextVersion === COMBINED_ENROLLMENT_VERSION,
         disclosure: `${cp.disclosure}\nTerms: ${cp.termsUrl}\nPrivacy: ${cp.privacyUrl}`, purposes, collectedAt: cp.signedAt, restoreCategories:true }, overrides));
     } catch (error) {
       results.push({ activated: false, reason: error.status === 409 ? error.message : 'Enrollment texting needs review.' });
     }
   }
   return results;
+}
+
+export function clientCampaignConfirmation(purpose, programs, entryPurpose = 'reminders') {
+  const line = programs[purpose];
+  const brand = line.registration.brandName;
+  const counterpart = purpose === 'care' ? 'reminders' : 'care';
+  const isEntry = purpose === entryPurpose;
+  const entryNote = isEntry ? ` Look for a separate confirmation from ${programs[counterpart].phone_number}.` : '';
+  if (purpose === 'care') {
+    return `${brand}: Thank you for enrolling in provider texting. This is your direct number for non-urgent messages with your provider. Your enrollment also covers appointment texts, and replies to reminders go to Support.${entryNote} Reply NOPROVIDER to stop provider texts, NOREMIND to stop appointment texts, STOP to stop all texts, or HELP for help. Message frequency varies. Message and data rates may apply.`;
+  }
+  return `${brand}: Thank you for enrolling in appointment texts. This number sends reminders and schedule updates. Replies go to Support. Your enrollment also includes a separate number for direct provider texting.${entryNote} Reply NOREMIND to stop appointment texts, NOPROVIDER to stop provider texts, STOP to stop all texts, or HELP for help. Message frequency varies. Message and data rates may apply.`;
 }
 
 // The carrier owns its START acknowledgement. The app explains the purpose of
@@ -233,13 +278,22 @@ export async function confirmClientStartPrograms({ sender, phone, messageId }, s
   const recipients = await clientSmsStartRecipients({ agencyId: sender.agency_id, phone }, db);
   if (!recipients.length) return;
   const programs = await loadPrograms(sender.agency_id);
+  const eligible = {};
   for (const [purpose, line] of Object.entries(programs)) {
     if (line.scope !== sender.scope) continue;
     const [[permission]] = await db.execute(`SELECT evidence_json FROM sms_recipient_permissions
       WHERE scope_key=? AND phone=? AND purpose=? AND status='opted_in'`, [line.scope, phone, purpose]);
     const evidence = parse(permission?.evidence_json);
-    const recipient = recipients[0];
-    if (!await clientSmsStartAllowed({ sender: line, phone, purpose, evidence, clientId: recipient.clientId, recipientUserId: recipient.guardianUserId }, db)) continue;
+    for (const recipient of recipients) {
+      if (!await clientSmsStartAllowed({ sender: line, phone, purpose, evidence, clientId: recipient.clientId, recipientUserId: recipient.guardianUserId }, db)) continue;
+      eligible[purpose] = recipient;
+      break;
+    }
+  }
+  const entryPurpose = Object.keys(eligible).find(purpose => Number(programs[purpose].id) === Number(sender.id));
+  const ordered = Object.keys(eligible).sort((a, b) => Number(b === entryPurpose) - Number(a === entryPurpose));
+  for (const purpose of ordered) {
+    const line = programs[purpose], recipient = eligible[purpose];
     const key = createHash('sha256').update(`${messageId}:${line.id}:${purpose}`).digest('hex');
     const [claim] = await db.execute(`INSERT IGNORE INTO sms_permission_events
       (scope_key,phone,purpose,status,evidence_json,provider_message_id) VALUES (?,?,?,'pending',?,?)`,
@@ -248,7 +302,8 @@ export async function confirmClientStartPrograms({ sender, phone, messageId }, s
     let receipt = null;
     try {
       const sent = await send({ to: phone, from: line.phone_number, agencyId: sender.agency_id, purpose,
-        clientId: recipient.clientId, recipientUserId: recipient.guardianUserId, body: verbalTextConfirmation(purpose, line.registration.brandName) });
+        clientId: recipient.clientId, recipientUserId: recipient.guardianUserId, body: eligible.reminders && eligible.care
+          ? clientCampaignConfirmation(purpose, programs, entryPurpose) : verbalTextConfirmation(purpose, line.registration.brandName) });
       receipt = sent?.sid || sent?.id || null;
     } catch { /* Preserve the START receipt; an uncertain send is not retried. */ }
     try {

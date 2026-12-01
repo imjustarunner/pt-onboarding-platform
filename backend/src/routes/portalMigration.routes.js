@@ -16,7 +16,13 @@ router.get('/clients/:clientId',run(async(req,res)=>res.json(await portalMigrati
 router.post('/clients/:clientId/notifications',run(async(req,res)=>res.json(await migrationNotificationSettings(context(req)))));
 router.post('/clients/:clientId/information',run(async(req,res)=>res.json(await confirmMigrationInformation({...context(req),revision:req.body.revision,confirmed:req.body.confirmed}))));
 router.get('/clients/:clientId/notification-choices',run(async(req,res)=>res.json(await migrationNotificationChoices(context(req)))));
-router.put('/clients/:clientId/notification-choices',run(async(req,res)=>res.json(await saveMigrationNotificationChoices({...context(req),token:req.body.token,choices:req.body.preferences}))));
+router.put('/clients/:clientId/notification-choices',run(async(req,res)=>{
+ const scope=context(req);
+ const result=await saveMigrationNotificationChoices({...scope,token:req.body.token,choices:req.body.preferences});
+ const {logAuditEvent}=await import('../services/auditEvent.service.js');
+ await logAuditEvent(req,{actionType:'guardian_notification_choices_saved',agencyId:scope.agencyId,metadata:{clientId:scope.clientId}});
+ res.json(result);
+}));
 router.post('/clients/:clientId/demo-step',run(async(req,res)=>res.json(await completeDemoMigrationStep({...context(req),step:req.body.step}))));
 const transitionContext=req=>({actor:req.user,agencyId:positiveId(req.body.agencyId),clientId:positiveId(req.body.clientId),recipientKey:req.body.recipientKey});
 const transitionAccess=async(req,res,next)=>{try{const c=transitionContext(req);try{await requireClientAccountSupport(req.user,c.clientId,c.agencyId);}catch(error){if(error.status!==403)throw error;await requireBillingStaff(req.user,c.agencyId);}next();}catch(error){next(error);}};

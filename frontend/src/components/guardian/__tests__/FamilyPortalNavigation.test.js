@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';import {shallowMount,flushPromises} from '@vue/test-utils';import {createRouter,createMemoryHistory} from 'vue-router';
 import View from '../../../views/guardian/GuardianPortalView.vue';import Shell from '../../portal/FamilyPortalShell.vue';import api from '../../../services/api';
-vi.mock('../../../services/api',()=>({default:{get:vi.fn()}}));
+vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn(async()=>({status:204}))}}));
 vi.mock('../../../services/tutoringLearningOs',()=>({fetchGuardianLearningFeed:vi.fn().mockResolvedValue({subjects:[],plans:[]}),fetchGuardianTutoringDashboard:vi.fn().mockResolvedValue({}),completePracticeAssignment:vi.fn()}));
 vi.mock('../../../store/auth',async()=>{const{reactive}=await import('vue');const s=reactive({user:{id:10,role:'client_guardian',firstName:'Morgan',lastName:'Bennett'},logout:vi.fn()});return{useAuthStore:()=>s}});
 vi.mock('../../../store/agency',async()=>{const{reactive}=await import('vue');const s=reactive({currentAgency:null,userAgencies:[],setCurrentAgency(a){this.currentAgency=a}});return{useAgencyStore:()=>s}});

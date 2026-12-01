@@ -299,13 +299,16 @@ export async function getClientPreferences(agencyId, clientId, guardianUserId = 
     const [rows] = await pool.execute(sql, params);
     const r = rows?.[0];
     const consent = effectiveConsent || await loadClientConsent(clientId, agencyId, guardianUserId);
-    const startOptIn = consent.smsStartOptIn === true;
+    const grantedAt = Date.parse(consent.smsGrantedAt);
+    const savedAt = r?.updated_at instanceof Date ? +r.updated_at : Date.parse(utcMysqlToIso(r?.updated_at));
+    const startOptIn = consent.smsStartOptIn === true || (consent.sms && (!r || (gid && grantedAt > savedAt)));
+    const emailOverride = consent.emailAccountChoice ? { email: consent.email } : {};
     if (!r) {
       return {
         agencyId: Number(agencyId),
         clientId: Number(clientId),
         guardianUserId: gid || null,
-        channels: { in_app: true, email: true, sms: startOptIn, phone: false },
+        channels: { in_app: true, email: true, sms: startOptIn, phone: false, ...emailOverride },
         reminderLead: null,
         optionalRemindersEnabled: true,
         confirmationRequestsEnabled: true,
@@ -318,7 +321,7 @@ export async function getClientPreferences(agencyId, clientId, guardianUserId = 
       agencyId: Number(r.agency_id),
       clientId: Number(r.client_id),
       guardianUserId: Number(r.guardian_user_id || 0) || null,
-      channels: { ...parseJson(r.channels_json, {}), ...(startOptIn ? { sms: true } : {}) },
+      channels: { ...parseJson(r.channels_json, {}), ...(startOptIn ? { sms: true } : {}), ...emailOverride },
       reminderLead: parseJson(r.reminder_lead_json, null),
       optionalRemindersEnabled: Number(r.optional_reminders_enabled) === 1,
       confirmationRequestsEnabled: Number(r.confirmation_requests_enabled) === 1,
@@ -423,12 +426,15 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     const {importedGuardianEmailChoice}=await import('./importedGuardianNotifications.service.js');
     const importedEmail=recipientGuardianUserId?await importedGuardianEmailChoice({agencyId,clientId,guardianUserId:recipientGuardianUserId,email:emailAddress}):null;
     const guardianUserId = recipientGuardianUserId || emailChoice?.guardianUserId || (signed ? cp.guardianUserId : null) || (matchingGuardians.length === 1 ? matchingGuardians[0].guardian_user_id : null);
+    const sms = !!recorded && (cp?.smsPreference !== 'no' || !!laterReviewedConsent);
     return {
       guardianUserId,
       intakeChoice: cp?.smsPreference || null,
-      smsStartOptIn: ['inbound_start','prior_ehr_contact'].includes(recorded?.source),
+      emailAccountChoice: emailChoice?.accountChoice === true,
+      smsGrantedAt: recorded?.collectedAt || null,
+      smsStartOptIn: sms && (['inbound_start','prior_ehr_contact'].includes(recorded?.source) || recorded?.guardianAccountScope === true),
       email: emailChoice ? emailChoice.email : cp?.emailPreference === 'no' ? false : importedEmail && !cp?.emailPreference ? importedEmail.email : recipientGuardianUserId ? true : c.session_email_opt_in == null ? true : Number(c.session_email_opt_in) === 1,
-      sms: !!recorded && (cp?.smsPreference !== 'no' || !!laterReviewedConsent),
+      sms,
       phone: !recipientGuardianUserId && Number(c.session_phone_opt_in) === 1,
       emailAddress,
       phoneNumber

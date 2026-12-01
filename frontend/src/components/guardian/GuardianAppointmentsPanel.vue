@@ -78,7 +78,7 @@
         <p>{{ request.reason }}</p><p>{{ request.status === 'pending' ? ft('Waiting for provider approval') : request.status }}<span v-if="request.decidedBy"> · {{ request.decidedBy }}</span></p>
         <p v-if="request.decisionReason">{{ request.decisionReason }}</p>
       </div>
-      <div v-if="canRequest(a)" class="appointment-actions"><button type="button" @click="openAction(a,'reschedule')">{{ ft("Request a new time") }}</button><button type="button" @click="openAction(a,'cancel')">{{ a.serviceSetting?.isSchool ? ft('Report an absence') : ft('Cancel appointment') }}</button></div>
+      <div v-if="canRequest(a)" class="appointment-actions"><button v-if="a.rsvp === 'unanswered' && a.canConfirm" type="button" :disabled="busy" @click="confirmAttendance(a)">{{ ft('Confirm appointment') }}</button><button type="button" @click="openAction(a,'reschedule')">{{ ft("Request a new time") }}</button><button type="button" @click="openAction(a,'cancel')">{{ a.serviceSetting?.isSchool ? ft('Report an absence') : ft('Cancel appointment') }}</button></div>
       <form v-if="canRequest(a) && editingId === a.id && draft(a).type==='reschedule'" :ref="el => { if(el && editingId === a.id) actionForm = el; }" @submit.prevent="submit(a)">
         <h4>{{ draft(a).type === 'reschedule' ? ft('Request a new time') : a.serviceSetting?.isSchool ? ft('Report an absence') : ft('Cancel appointment') }}</h4><button type="button" @click="editingId=null">{{ ft("Close without changes") }}</button>
         <label>{{ ft("Action") }} <select v-model="draft(a).type" @change="actionTypeChanged(a)"><option value="cancel">{{ ft("Cancel appointment") }}</option><option value="reschedule">{{ ft("Request rescheduling") }}</option></select></label>
@@ -100,6 +100,7 @@
 import { useFamilyLocale } from '../../composables/useFamilyLocale';
 const { ft, locale: familyLocale } = useFamilyLocale();
 import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { useRoute } from 'vue-router';
 import GuardianCancellationDialog from './GuardianCancellationDialog.vue';
 import GuardianServiceExitFeedback from './GuardianServiceExitFeedback.vue';
 import GuardianClinicalBooking from './GuardianClinicalBooking.vue';
@@ -110,7 +111,7 @@ import { getActivePinia } from 'pinia';
 const authStore = getActivePinia() ? useAuthStore() : { user: null };
 import {usePortalCareApi} from '../../composables/usePortalCareApi';
 const api=usePortalCareApi();
-const props=defineProps({clientId:{type:Number,default:null},preview:{type:Boolean,default:false},familyNotifications:Boolean});
+const props=defineProps({agencyId:[Number,String],clientId:{type:Number,default:null},preview:{type:Boolean,default:false},familyNotifications:Boolean});
 const emit=defineEmits(['notifications','service-ended','help']);
 const editingId=ref(null),actionForm=ref(null);
 const cancellationAppointment=ref(null),cancellationScope=ref('single');
@@ -171,15 +172,42 @@ const canRequest=a=>!props.preview&&!a.serviceEnded&&['scheduled','confirmed','c
 const cancellationSuggestion=computed(()=>props.preview?null:appointments.value.find(a=>!a.serviceEnded&&a.canEndServices!==false&&a.cancellationHint?.showEndServices)||null);
 const when=(value,timeZone)=>appointmentDate(value).toLocaleString(familyLocale.value,{timeZone:timeZone||'America/Denver',dateStyle:'medium',timeStyle:'short'});
 const endTime=(value,timeZone)=>appointmentDate(value).toLocaleTimeString(familyLocale.value,{timeZone:timeZone||'America/Denver',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-async function load(){const own=++sequence;appointments.value=[];attendance.value=null;preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{skipGlobalLoading:true,timeout:15000});if(own===sequence) {
+async function confirmAttendance(appointment) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    await api.post(`/guardian-portal/clients/${props.clientId}/appointments/${appointment.id}/confirm`, { agencyId:props.agencyId });
+    notice.value = ft('Appointment confirmed.');
+    await load();
+  } catch (e) {
+    error.value = e.response?.data?.error?.message || ft('Your response could not be saved. Try again or contact your care team.');
+  } finally { busy.value = false; }
+}
+const route = useRoute();
+let handledAction = '';
+async function openLinkedAppointment() {
+  const urlQuery = new URLSearchParams(window.location.search);
+  const requestedId = Number(route?.query.appointmentId ?? urlQuery.get('appointmentId'));
+  const action = route?.query.appointmentAction ?? urlQuery.get('appointmentAction');
+  const requested = appointments.value.find(a => Number(a.id) === requestedId);
+  if (!requested) return;
+  document.getElementById(`appointment-${requestedId}`)?.scrollIntoView?.({ block:'center' });
+  const actionKey = `${requestedId}:${action}`;
+  if (['cancel','reschedule'].includes(action) && handledAction !== actionKey && canRequest(requested)) {
+    handledAction = actionKey;
+    await openAction(requested, action);
+  }
+}
+watch(() => [route?.query.appointmentId, route?.query.appointmentAction], openLinkedAppointment, {flush:'post'});
+async function load(){const own=++sequence;appointments.value=[];attendance.value=null;preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{params:{agencyId:props.agencyId},skipGlobalLoading:true,timeout:15000});if(own===sequence) {
     attendance.value=data.attendance||null;
   loading.value=false;
   appointments.value=data.appointments||[];
   const query=new URLSearchParams(window.location.search),requestedExit=query.get('serviceExit');
   if(!exitFeedbackDismissed.value&&!exitFeedbackId.value&&Number(query.get('clientId'))===props.clientId&&/^[0-9a-f-]{36}$/i.test(requestedExit||''))exitFeedbackId.value=requestedExit;
   await nextTick();
-  const requestedId = Number(new URLSearchParams(window.location.search).get('appointmentId'));
-  if (appointments.value.some(a => Number(a.id) === requestedId)) document.getElementById(`appointment-${requestedId}`)?.scrollIntoView?.({ block: 'center' });
+  await openLinkedAppointment();
   if (props.familyNotifications) return;
   const response=await api.get(`/guardian-portal/clients/${props.clientId}/reminder-preferences`,{skipGlobalLoading:true});
   if(own===sequence)preferences.value=response.data;

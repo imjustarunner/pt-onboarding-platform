@@ -29,9 +29,23 @@
           <template v-else>
           <div class="to-row"><EmailRecipientField :agency-id="qv ? null : record.agency_id" v-model="draft.to" label="To" required /><button v-if="!draft.cc && !draft.bcc" type="button" :aria-expanded="showCopyFields" @click="showCopyFields=!showCopyFields">Cc / Bcc</button></div>
           <div v-show="showCopyFields || draft.cc || draft.bcc" class="recipients"><EmailRecipientField :agency-id="qv ? null : record.agency_id" v-model="draft.cc" label="Cc" /><EmailRecipientField :agency-id="qv ? null : record.agency_id" v-model="draft.bcc" label="Bcc" /></div>
+          <details v-if="schoolGroups.length" class="school-recipients">
+            <summary>Affiliated school groups</summary>
+            <button v-for="school in schoolGroups" :key="school.id" type="button" @click="addSchoolGroup(school)">{{ school.name }}</button>
+          </details>
           <EmailRecipientCheck :recipients="{to:draft.to,cc:draft.cc,bcc:draft.bcc}" :check="checkRecipients" @blocked="recipientBlocked=$event" @replace="replaceRecipient" />
           </template>
           <label>Subject<input v-model="draft.subject" maxlength="998" :required="isCaseloadEmail" /></label>
+          <details v-if="replyHistory.length" class="reply-history" open>
+            <summary>Message you’re replying to</summary>
+            <div class="reply-history-scroll">
+              <article v-for="message in replyHistory" :key="message.id">
+                <header><strong>{{ message.sender }}</strong><time :datetime="message.timestamp">{{ message.time }}</time></header>
+                <p>{{ message.text }}</p>
+              </article>
+            </div>
+          </details>
+          <p v-else-if="replyHistoryFailed" role="status">Original messages could not be loaded. <button type="button" @click="loadReplyHistory(record.conversation_id)">Try again</button></p>
           <label>Your message<textarea ref="bodyInput" v-model="draft.text" :required="isCaseloadEmail" placeholder="Write your message…" rows="12" /></label>
           <MessageLinkControl :textarea="bodyInput" :disabled="busy" />
           <label v-if="!isCaseloadEmail" class="files">Attach files<input type="file" multiple @change="attach" /></label>
@@ -52,7 +66,7 @@
           <label>Send delay<select v-model.number="draft.undoDelaySeconds"><option v-if="![5,10,20,30,60,120,300,600].includes(draft.undoDelaySeconds)" :value="draft.undoDelaySeconds">{{ draft.undoDelaySeconds }} seconds</option><option :value="5">5 seconds</option><option :value="10">10 seconds</option><option :value="20">20 seconds</option><option :value="30">30 seconds</option><option :value="60">1 minute</option><option :value="120">2 minutes</option><option :value="300">5 minutes</option><option :value="600">10 minutes</option></select></label>
           <p>You can undo during the {{ draft.undoDelaySeconds }}-second delay. If delivery is scheduled for later, you can cancel until sending begins.</p>
           <footer><button class="send" :disabled="busy || recipientBlocked || (isCaseloadEmail && !record.audience?.count)" type="submit">{{ busy ? 'Working…' : `Send · ${draft.undoDelaySeconds}s Undo` }}</button><button :disabled="busy" type="button" @click="discard">Discard draft</button></footer>
-          <details v-if="draft.quotedHtml || draft.quotedText" open><summary>Original conversation — collapse or expand</summary><div v-if="draft.quotedHtml" class="quoted-email" v-html="readableEmailHtml({body_html:draft.quotedHtml},{collapseQuotes:false})" /><pre v-else v-html="readableEmailHtml({body_text:draft.quotedText})" /></details>
+          <details v-if="draft.quotedHtml || draft.quotedText"><summary>Full email history and formatting</summary><div v-if="draft.quotedHtml" class="quoted-email" v-html="readableEmailHtml({body_html:draft.quotedHtml},{collapseQuotes:false})" /><pre v-else v-html="readableEmailHtml({body_text:draft.quotedText})" /></details>
         </fieldset></form>
       </template>
       <div v-else-if="record.state === 'sending'">
@@ -79,12 +93,44 @@ import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import api, { messagingRequestOptions } from '../services/messagingApi';
 import { emailReplyRecipients } from '../utils/messageThreads';
-import { quoteEmailHistory, quoteEmailHistoryHtml } from '../utils/emailReading';
+import { emailPreviewText, quoteEmailHistory, quoteEmailHistoryHtml } from '../utils/emailReading';
 import { readableEmailHtml } from '../utils/emailPresentation';
 import { encodeEmailFiles } from '../utils/communicationAttachments';
 const props=defineProps({composeContext:{type:Object,default:null}});
 const emit=defineEmits(['close','composer-state']);
 const recipientBlocked = ref(false);
+const schoolGroups = ref([]);
+function addSchoolGroup(school) {
+  const addresses = String(draft.value.to || '').split(/[,;\s]+/).filter(Boolean);
+  if (!addresses.some(email => email.toLowerCase() === school.email)) draft.value.to = [...addresses, school.email].join(', ');
+}
+const replyHistory = ref([]), replyHistoryFailed = ref(false);
+let historyRequest = 0;
+
+function showReplyHistory(messages = []) {
+  const history = messages.filter(message => !message.is_internal_note &&
+    (!message.send_status || ['received', 'sent'].includes(message.send_status)));
+  const latestInbound = history.findLast(message => message.direction === 'inbound');
+  if (latestInbound) history.splice(history.indexOf(latestInbound), 1);
+  replyHistory.value = [latestInbound, ...history.reverse()].filter(Boolean).map(message => {
+    const rawTime = String(message.sent_at || message.created_at || '');
+    const timestamp = rawTime && !/(Z|[+-]\d{2}:\d{2})$/i.test(rawTime) ? rawTime.replace(' ', 'T') + 'Z' : rawTime;
+    const date = new Date(timestamp);
+    return { id: message.id, sender: message.from?.name || message.from?.email || 'Sender', timestamp,
+      time: Number.isFinite(+date) ? date.toLocaleString() : '', text: emailPreviewText(message.body_text || message.body_html) || 'Open the full email history to view this message.' };
+  });
+}
+
+async function loadReplyHistory(id) {
+  const sequence = ++historyRequest;
+  replyHistoryFailed.value = false;
+  try {
+    const {data} = await request('get', `/conversations/${id}?markRead=0`);
+    if (sequence === historyRequest) showReplyHistory(data.messages);
+  } catch {
+    if (sequence === historyRequest) replyHistoryFailed.value = true;
+  }
+}
 async function checkRecipients(recipients) {
   const {data} = await request('post',`/drafts/${record.value.id}/recipients/check`,recipients);
   return data;
@@ -247,7 +293,9 @@ async function undo(){
 async function openDraft(){
   loading.value=true;error.value='';
   try{
-    if(context.draftId){const {data}=await request('get',`/drafts/${context.draftId}`);record.value=data.draft;draft.value={...draft.value,...data.draft.draft};}
+    if(context.draftId){const {data}=await request('get',`/drafts/${context.draftId}`);record.value=data.draft;draft.value={...draft.value,...data.draft.draft};
+      if (record.value.conversation_id && ['reply','reply_all'].includes(record.value.mode)) void loadReplyHistory(record.value.conversation_id);
+    }
     else if (context.audience === 'my_clients') {
       if (caseloadAgencies.value === null) {
         const {data} = await request('get', '/drafts/my-clients');
@@ -264,7 +312,7 @@ async function openDraft(){
       notify();
     } else {
       const mode=String(context.mode || 'new');let agencyId=Number(context.agencyId);const cid=Number(context.conversationId);let forwardedInquiry=false;draft.value.to=String(context.to || '');draft.value.clientIds=String(context.clientIds || context.clientId || '').split(',').map(Number).filter(id=>Number.isSafeInteger(id)&&id>0);
-      if(cid){const {data}=await request('get',`/conversations/${cid}?markRead=0`);const c=data.conversation;forwardedInquiry=(data.messages||[]).some(message=>message.auto_reply_kind==='support_ticket_forward');agencyId=c.agency_id;fromEmail.value=c.inbox_from_email || '';const addresses=emailReplyRecipients(data.messages,{mode,inboxEmail:fromEmail.value});draft.value.to=addresses.to.join(', ');draft.value.cc=addresses.cc.join(', ');draft.value.subject=`${mode==='forward'?'Fwd:':'Re:'} ${String(c.subject || '').replace(/^(?:(?:re|fwd?)\s*:\s*)+/i,'')}`;draft.value.quotedText=quoteEmailHistory(data.messages);draft.value.quotedHtml=quoteEmailHistoryHtml(data.messages);}
+      if(cid){const {data}=await request('get',`/conversations/${cid}?markRead=0`);const c=data.conversation;if (['reply','reply_all'].includes(mode)) showReplyHistory(data.messages);forwardedInquiry=(data.messages||[]).some(message=>message.auto_reply_kind==='support_ticket_forward');agencyId=c.agency_id;fromEmail.value=c.inbox_from_email || '';const addresses=emailReplyRecipients(data.messages,{mode,inboxEmail:fromEmail.value});draft.value.to=addresses.to.join(', ');draft.value.cc=addresses.cc.join(', ');draft.value.subject=`${mode==='forward'?'Fwd:':'Re:'} ${String(c.subject || '').replace(/^(?:(?:re|fwd?)\s*:\s*)+/i,'')}`;draft.value.quotedText=quoteEmailHistory(data.messages);draft.value.quotedHtml=quoteEmailHistoryHtml(data.messages);}
       if(cid&&mode!=='forward'&&(context.forwardRecipient||forwardedInquiry)){draft.value.quotedText='';draft.value.quotedHtml='';}
       if(context.forwardRecipient){draft.value.to=String(context.to||'');draft.value.cc=String(context.cc||'');draft.value.quotedText='';draft.value.quotedHtml='';}
       // Creating a draft must not wait for Workspace mailbox provisioning.
@@ -292,10 +340,31 @@ onMounted(()=>{
 onUnmounted(()=>{clearTimeout(timer);window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('online',retrySave);document.removeEventListener('visibilitychange',onHidden);});
 async function preparePopout(){if(busy.value||loading.value)return null;busy.value=true;try{await save();return record.value?.id;}finally{busy.value=false;}}
 watch([status,error,busy,loading,()=>record.value?.id,()=>draft.value.subject,()=>draft.value.to],()=>emit('composer-state',{draftId:record.value?.id,conversationId:record.value?.conversation_id,mode:record.value?.mode,subject:draft.value.subject,recipient:isCaseloadEmail.value?'My clients':draft.value.to,status:error.value?'Needs attention':status.value,busy:busy.value,loading:loading.value}),{immediate:true});
+watch(() => record.value?.agency_id, async (agencyId, _, onCleanup) => {
+  schoolGroups.value = [];
+  if (!agencyId || qv) return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  try {
+    const { data } = await request('get', `/affiliated-school-email?agencyId=${agencyId}`);
+    if (active) schoolGroups.value = data.schools || [];
+  } catch { /* Manual address entry is available while the directory recovers. */ }
+});
 defineExpose({save,saveAndClose,preparePopout});
 </script>
 <style scoped>
 .caseload-audience{padding:12px 14px;background:var(--bg-secondary,#edf4ef);border-radius:8px}.caseload-audience p{margin:5px 0 0}.quoted-email{overflow-wrap:anywhere;overflow-x:auto;line-height:1.5}.quoted-email :deep(img){max-width:100%;height:auto}.quoted-email :deep(table){max-width:100%}
+.school-recipients{margin-top:0}.school-recipients summary{cursor:pointer}.school-recipients button{margin:6px 6px 0 0}
+.reply-history{margin:12px 0;padding:10px 12px;border:1px solid #bdcdc5;border-radius:8px;opacity:1}
+.reply-history summary{cursor:pointer;font-weight:650}
+@media(prefers-reduced-motion:no-preference){
+  .reply-history{animation:reply-context-arrived 1.8s ease-out}
+  @keyframes reply-context-arrived{0%{box-shadow:0 0 0 3px #4d837b42}100%{box-shadow:0 0 0 0 #4d837b00}}
+}
+.reply-history-scroll{max-height:220px;overflow:auto;overscroll-behavior:contain}
+.reply-history article{padding:10px 0;border-top:1px solid #bdcdc5;margin-top:8px}
+.reply-history header{font-size:.85rem}
+.reply-history p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}
 .composer-heading{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.composer-heading h1{font-size:18px}.email-composer header{flex-wrap:wrap;gap:12px}
 
 fieldset{border:0;padding:0;margin:0;min-width:0}.email-composer{max-width:1050px;margin:auto;padding:24px;color:var(--text-primary,#20352b);background:var(--bg-primary,#fff);min-height:100vh}header,footer,.recipients,.to-row{display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap}h1{font-size:1.5rem}label{display:flex;flex-direction:column;gap:6px;margin:12px 0;flex:1}input,textarea,select,button{font:inherit;color:inherit;border:1px solid #a5b9af;border-radius:6px;padding:10px;background:transparent}textarea{min-height:250px;resize:vertical;line-height:1.5;width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.5}.send{background:#0047b3;color:white;min-width:120px}.error{color:#af2929}.status{font-size:.85rem;color:#47755f}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}details{margin-top:24px;border-top:1px solid #a5b9af;padding-top:14px;opacity:.85}footer{justify-content:flex-start}@media(max-width:600px){.email-composer{padding:12px}.recipients{display:block}}

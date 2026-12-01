@@ -10,7 +10,7 @@ import { isSmsSuppressed, getSmsSender, resolveRegisteredSmsSender } from '../sm
 import { clientSmsStartRecipients, clientSmsStartAllowed } from '../clientSmsStartConsent.service.js';
 import { latestIntakeCommunicationChoices } from '../intakeCommunicationChoices.service.js';
 import { getSharedCareNumber, configuredReminderNumberId } from '../sharedCareNumber.service.js';
-import { recordAffirmativeClientTexts, affirmativeClientTextGrant, clientTextPrograms, activateEnrollmentClientTexts, confirmClientStartPrograms, enableCampaignReminderPreferences } from '../clientTextConsent.service.js';
+import { CLIENT_TEXT_CONSENT_VERSION, recordAffirmativeClientTexts, affirmativeClientTextGrant, clientTextPrograms, activateEnrollmentClientTexts, confirmClientStartPrograms, enableCampaignReminderPreferences } from '../clientTextConsent.service.js';
 
 const phone = '+13035550100';
 const registration = { provider:'notifyre',brandId:'brand',campaignId:'campaign',brandName:'Practice',legalName:'Practice LLC',resellerId:'reseller',supportContact:'help@example.test',website:'https://example.test',termsUrl:'https://example.test/terms',privacyUrl:'https://example.test/privacy',evidenceUrl:'https://example.test/consent',purposes:['reminders','care'],keywordOwner:'notifyre',approved:true,numberLinked:true };
@@ -84,6 +84,23 @@ it.each(['client','recipient','phone','revoked','later-intake','campaign','event
   if(condition==='campaign')patch.sender={...programs.care,campaign_id:'other-campaign'};
   if(condition==='event')events=[];
   expect(await allowed('care',patch)).toBeNull();
+});
+it('uses one current campaign grant for authorized siblings and preserves newer explicit declines',async()=>{
+ input.version=CLIENT_TEXT_CONSENT_VERSION;input.guardianAccountScope=true;
+ input.disclosure='Both texting services cover the verified phone and all linked dependents.';
+ clientSmsStartRecipients.mockResolvedValue([{clientId:101,guardianUserId:55},{clientId:102,guardianUserId:55},{clientId:103,guardianUserId:56}]);
+ const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation((sql,args) => sql.startsWith('SELECT DISTINCT n.agency_id') ? [[{agency_id:9}]] : execute(sql,args));
+ clientSmsStartRecipients.mockImplementation(async ({agencyId}) => agencyId===9 ? [{clientId:104,guardianUserId:55}] :
+  [{clientId:101,guardianUserId:55},{clientId:102,guardianUserId:55},{clientId:103,guardianUserId:56}]);
+ await record();
+ expect(refresh.mock.calls).toEqual([[2,101,55],[2,102,55],[9,104,55]]);
+ expect(await allowed('care',{clientId:104,sender:{...programs.care,agency_id:9}})).toMatchObject({guardianAccountScope:true,recipientUserId:55});
+ expect(await allowed('care',{clientId:103,recipientUserId:56})).toBeNull();
+ expect(await allowed('care',{clientId:102,sender:{...programs.care,campaign_id:'unrelated'}})).toBeNull();
+ latestIntakeCommunicationChoices.mockResolvedValue({guardianUserId:55,providerTextingOptIn:'no',signedAt:new Date().toISOString()});
+ expect(await allowed('care',{clientId:102})).toBeNull();
+ expect(await allowed('reminders',{clientId:102})).toMatchObject({guardianAccountScope:true});
 });
 it('retains separate consent references for siblings on the same phone',async()=>{
   await record();input.clientId=102;clientSmsStartRecipients.mockResolvedValue([{clientId:101,guardianUserId:55},{clientId:102,guardianUserId:55}]);

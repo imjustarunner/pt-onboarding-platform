@@ -2,6 +2,7 @@ import User from '../models/User.model.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import {guardianFinancialWorkspace} from '../services/guardianFinancialWorkspace.service.js';
 import {requireClientAccountSupport} from '../services/clientAccountSupportAccess.service.js';
+import {saveSchedulingEmailChoice} from '../services/guardianSchedulingEmailPreferences.service.js';
 import {getClientPreferences,putClientPreferences} from '../services/sessionNotification.service.js';
 import {logAuditEvent} from '../services/auditEvent.service.js';
 import {createAgencyScheduledAnnouncement} from './agencyAnnouncements.controller.js';
@@ -15,6 +16,13 @@ async function preferenceContext(req){
  if(!link || link.permissions_json?.relationshipRevoked)throw fail('Select a current relationship for communication preferences.',409);
  return {guardianId,clientId,agencyId:Number(client.agency_id)};
 }
+function linkAllowsContact(link) {
+ let permissions = link?.permissions_json || {};
+ if (typeof permissions === 'string') {
+   try { permissions = JSON.parse(permissions); } catch { return false; }
+ }
+ return Boolean(link && Number(link.access_enabled) === 1 && permissions && !permissions.noContact && !permissions.relationshipRevoked);
+}
 export const getSessionPreferences=async(req,res,next)=>{try{const c=await preferenceContext(req);res.set('Cache-Control','no-store').json(await getClientPreferences(c.agencyId,c.clientId,c.guardianId));}catch(e){next(e);}};
 export const saveSessionPreferences=async(req,res,next)=>{try{
  const c=await preferenceContext(req),previous=await getClientPreferences(c.agencyId,c.clientId,c.guardianId);
@@ -23,7 +31,16 @@ export const saveSessionPreferences=async(req,res,next)=>{try{
  for(const key of fields)if(Object.hasOwn(req.body||{},key)){if(typeof req.body[key]!=='boolean')throw fail('Choose valid notification options.');clean[key]=req.body[key];}
  if(req.body?.channels){if(['email','sms'].some(key=>typeof req.body.channels[key]!=='boolean'))throw fail('Choose valid delivery channels.');clean.channels={in_app:true,email:req.body.channels.email,sms:req.body.channels.sms,phone:false};}
  // Delivery choices never grant SMS consent or overwrite carrier opt-outs.
- const saved=await putClientPreferences(c.agencyId,c.clientId,clean,c.guardianId);
+ if (Object.hasOwn(req.body || {}, 'schedulingEmailEnabled')) {
+   if (!linkAllowsContact(await ClientGuardian.getLink({clientId:c.clientId,guardianUserId:c.guardianId}))) throw fail('Select a current relationship eligible for contact.',409);
+   const guardian = await User.findById(c.guardianId);
+   await saveSchedulingEmailChoice({agencyId:c.agencyId,guardianUserId:c.guardianId,email:guardian?.email,
+     enabled:req.body.schedulingEmailEnabled,actorUserId:req.user.id});
+ }
+ const updatesClientPreferences = req.body?.channels || fields.some(key => Object.hasOwn(req.body || {}, key));
+ const saved = updatesClientPreferences
+   ? await putClientPreferences(c.agencyId,c.clientId,clean,c.guardianId)
+   : await getClientPreferences(c.agencyId,c.clientId,c.guardianId);
  await logAuditEvent(req,{actionType:'guardian_notification_preferences_updated',agencyId:c.agencyId,metadata:{clientId:c.clientId,guardianUserId:c.guardianId}});
  res.json(saved);
 }catch(e){next(e);}};

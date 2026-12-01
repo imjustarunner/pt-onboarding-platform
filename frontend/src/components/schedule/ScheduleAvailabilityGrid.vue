@@ -52,6 +52,9 @@
     <ScheduledTrainingEditor v-if="trainingEditorOpen && canScheduleTraining(authStore.user)" :agency-id="Number(effectiveAgencyId)" @close="trainingEditorOpen=false" @saved="refreshScheduleSummaryInBackground()" />
     <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.invited" /></section></div></Teleport>
     <div class="sched-toolbar" data-tour="my-schedule-toolbar">
+      <UpcomingGoogleRoomRepair v-if="effectiveAgencyId && !teamCalendar && !teamAvailabilityOnly && !hideOfficeAndCalendarIntegration
+        && (Number(userId) === Number(authStore.user?.id) || ['admin','super_admin','agency_admin','backoffice_admin','scheduler'].includes(authStore.user?.role))"
+        :key="`${effectiveAgencyId}:${userId}`" :agency-id="effectiveAgencyId" :provider-id="userId" @changed="refreshScheduleSummaryInBackground" />
       <label v-if="familyScheduleEnabled && Number(userId) === Number(authStore.user?.id)" style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px">
         Personal events
         <select v-model="familyPersonalMode" aria-label="Personal event visibility">
@@ -1971,7 +1974,7 @@
               @open-note="editorWorkspaceTab = 'note'"
               @join="startTrackedSupvMeet"
             >
-              <template v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" #virtual-room><AppointmentVirtualRoom :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
+              <template v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" #virtual-room><AppointmentVirtualRoom :appointment-id="Number(editorAppointmentId)" :editable="canEditBookingStrip" @changed="refreshScheduleSummaryInBackground" /></template>
               <template v-if="editorIsClinical && Number(editorAppointmentId)>0" #recurrence><AppointmentSeriesDates embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
             </AppointmentInfoPanel>
             <AppointmentOfficeReservation v-if="Number(editorAppointmentId || 0) > 0 && !editorOfficeEventId && !editorIsMeeting && !editorIsSupervision && (!editorIsLearning || editorInfoModalityLabel === 'In-person')" :appointment-id="Number(editorAppointmentId)" />
@@ -6263,6 +6266,7 @@ import ClinicalRecordingButton from '../clinical/ClinicalRecordingButton.vue';
 import AppointmentSeriesDates from './AppointmentSeriesDates.vue';
 import SessionPinIcon from './SessionPinIcon.vue';
 import {scheduleDisplayDefaults,SCHEDULE_DEFAULTS_VERSION,scheduleVisibleDays} from '../../utils/scheduleDisplayDefaults.js';
+import UpcomingGoogleRoomRepair from './UpcomingGoogleRoomRepair.vue';
 import AppointmentVirtualRoom from './AppointmentVirtualRoom.vue';
 import AppointmentVirtualLinkShare from './AppointmentVirtualLinkShare.vue';
 import OpenSlotPlusOfficeRequestBody from './OpenSlotPlusOfficeRequestBody.vue';

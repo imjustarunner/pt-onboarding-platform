@@ -447,7 +447,9 @@ const primaryLabel = (notification) => {
   if (notification.type === 'company_event_registration_submitted') return 'Event portal';
   if (notification.type === 'support_ticket_created') return 'Open ticket';
   if (notification.type === 'escalation_mention') return 'Open escalation';
-  if (notificationDestination(notification, { organizationSlug: orgSlug.value, role: role.value })) return 'Open';
+  if (notificationDestination(notification, { organizationSlug: orgSlug.value, role: role.value })) {
+    return ['inbound_client_message', 'support_safety_net_alert'].includes(notification.type) ? 'View in Conversa' : 'Open';
+  }
   return null;
 };
 
@@ -628,7 +630,7 @@ onBeforeUnmount(() => { ++feedRequestId; if (undoTimer) clearTimeout(undoTimer);
 </script>
 
 <style scoped>
-.notification-page { padding:24px; max-width:1600px; margin:0 auto; color:var(--text-primary); }
+.notification-page { box-sizing:border-box; width:100%; padding:24px; color:var(--text-primary); }
 .page-header { display:flex; justify-content:space-between; gap:20px; align-items:flex-start; }
 .page-header h1 { margin:0; font-size:30px; }
 .page-header p { margin:5px 0 0; color:var(--text-secondary); }

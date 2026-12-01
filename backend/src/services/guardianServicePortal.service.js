@@ -6,7 +6,7 @@ export function limitedServiceRouteAllowed(method,path){return method==='GET'&&a
 const fail=(message,status=403)=>Object.assign(new Error(message),{status,code:'SERVICE_PORTAL_LIMITED'});
 export function limitedGlobalRouteAllowed(method,path){
  return method==='GET'&&/^\/(?:overview|help-context|clients|account)\/?$/.test(path)||method==='PUT'&&/^\/account\/?$/.test(path)
-  ||['GET','POST'].includes(method)&&/^\/support-tickets(?:\/[^/]+(?:\/messages)?)?\/?$/.test(path)||method==='POST'&&/^\/technology-help\/?$/.test(path);
+  ||['GET','POST'].includes(method)&&/^\/support-tickets(?:\/[^/]+(?:\/messages)?)?\/?$/.test(path)||method==='POST'&&/^\/(?:activity|technology-help)\/?$/.test(path);
 }
 export function createGlobalServicePortalGate(overrides={}){
  const d={profiles:userId=>ClientGuardian.listClientsForGuardian({guardianUserId:userId}),contexts:guardianCareContexts,client:guardianServiceClient,...overrides};

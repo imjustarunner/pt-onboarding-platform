@@ -1,3 +1,9 @@
+import Appointment from '../models/Appointment.model.js';
+import { applyAppointmentReply } from '../services/appointmentReply.service.js';
+import { logAuditEvent } from '../services/auditEvent.service.js';
+import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { sessionRsvpState } from '../services/sessionReminderPolicy.js';
+import { resolveAppointmentServiceSetting } from '../services/appointmentServiceSetting.service.js';
 import { guardianReminderPreferences, listGuardianAppointments, requestGuardianAppointmentChange, appointmentRequests, requireAppointmentRequestProvider, declineGuardianAppointmentRequest } from '../services/guardianAppointments.service.js';
 import { familyMedicaidAttendance } from '../services/medicaidAttendance.service.js';
 import { authorizedAppointmentClient, cancelGuardianAppointments } from '../services/guardianAppointments.service.js';
@@ -26,7 +32,49 @@ export const list = async (req, res, next) => {
     res.set('Cache-Control','private, no-store').json({ appointments, attendance });
   } catch (error) { next(error); }
 };
-export const requestChange = async (req,res,next) => {try {if(req.guardianPreviewMode)return res.status(403).json({error:{message:'Preview cannot request changes'}});res.status(201).json(await requestGuardianAppointmentChange({userId:req.user.id,clientId:Number(req.params.clientId),agencyId:req.query.agencyId||req.body?.agencyId,serviceId:req.query.serviceId||req.body?.serviceId,appointmentId:Number(req.params.appointmentId),type:req.body?.type,reason:req.body?.reason}));}catch(e){next(e);} };
+export const todayResponses = async (req, res, next) => {
+  try {
+    if (req.guardianPreviewMode) return res.sendStatus(403);
+    const appointments = await listGuardianAppointments({ userId:req.user.id, clientId:Number(req.params.clientId),
+      agencyId:req.query.agencyId, serviceId:req.query.serviceId, responseToday:true });
+    res.set('Cache-Control','private, no-store').json({ appointments });
+  } catch (error) { next(error); }
+};
+
+export const confirmAppointment = async (req, res, next) => {
+  try {
+    if (req.guardianPreviewMode) return res.sendStatus(403);
+    const appointment = await Appointment.findById(Number(req.params.appointmentId));
+    const clientId = Number(req.params.clientId);
+    const { requireGuardianCancellation } = await import('../services/guardianAppointments.service.js');
+    if (!appointment) return res.sendStatus(404);
+    await requireGuardianCancellation({ userId:req.user.id, clientId, appointment });
+    if (+parseUtcDate(appointment.startAt) <= Date.now() || (await resolveAppointmentServiceSetting(appointment)).isSchool) {
+      return res.status(409).json({ error: { message: 'This appointment is no longer available for confirmation. Contact your care team.' } });
+    }
+    if (sessionRsvpState(appointment) === 'confirmed') return res.json({ confirmed: true });
+    if (!['scheduled','confirmed'].includes(appointment.status)) return res.sendStatus(409);
+    const result = await applyAppointmentReply({ appointmentId:appointment.id, agencyId:appointment.agencyId,
+      clientId, guardianUserId:req.user.id, channel:'other', rawBody:'Y' });
+    if (result.status === 'already_resolved') return res.sendStatus(409);
+    await logAuditEvent(req, { actionType:'guardian_appointment_confirmed', agencyId:appointment.agencyId,
+      targetType:'appointment', targetId:appointment.id, metadata:{clientId} });
+    res.json({ confirmed:true });
+  } catch (error) { next(error); }
+};
+
+export const requestChange = async (req, res, next) => {
+  try {
+    if (req.guardianPreviewMode) return res.status(403).json({error:{message:'Preview cannot request changes'}});
+    const clientId = Number(req.params.clientId), appointmentId = Number(req.params.appointmentId);
+    const agencyId = req.query.agencyId || req.body?.agencyId, type = req.body?.type;
+    const result = await requestGuardianAppointmentChange({userId:req.user.id,clientId,agencyId,
+      serviceId:req.query.serviceId || req.body?.serviceId,appointmentId,type,reason:req.body?.reason});
+    await logAuditEvent(req,{actionType:'guardian_appointment_change_requested',agencyId,targetType:'appointment',
+      targetId:appointmentId,metadata:{clientId,type}});
+    res.status(201).json(result);
+  } catch (error) { next(error); }
+};
 export const providerList = async(req,res,next)=>{try{await requireAppointmentRequestProvider(Number(req.params.id),req.user.id);res.json({requests:await appointmentRequests(Number(req.params.id))});}catch(e){next(e);} };
 export const providerDecline = async(req,res,next)=>{try{res.json(await declineGuardianAppointmentRequest({appointmentId:Number(req.params.id),requestId:Number(req.params.requestId),userId:req.user.id,reason:req.body?.reason}));}catch(e){next(e);} };
 

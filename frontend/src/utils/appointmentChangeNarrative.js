@@ -171,6 +171,7 @@ export const CANCEL_INITIATORS = [
 ];
 
 export const CANCEL_REASONS = [
+  { id: 'no_reason_provided', label: 'No reason provided' },
   { id: 'illness', label: 'Illness' },
   { id: 'family_emergency', label: 'Family emergency' },
   { id: 'transportation', label: 'Transportation issue' },

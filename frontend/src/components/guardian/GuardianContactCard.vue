@@ -34,16 +34,16 @@ async function load(){const request=++sequence;context.value=null;setup.value=nu
  catch{if(request===sequence)error.value='Contact details could not be loaded. Try again or use secure messages.';}
  finally{if(request===sequence)loading.value=false;}
 }
-async function update(purpose=null){
+async function update(purpose=null, enable=false){
  if(busy.value)return;const own=sequence;busy.value=true;textError.value='';notice.value='';
  try{
   const consent=setup.value?.textConsent;
-  const path=`/guardian-portal/clients/${props.clientId}/notification-setup/${purpose?'sms-category':'sms-consent'}`;
+  const path=`/guardian-portal/clients/${props.clientId}/notification-setup/${purpose && !enable ? 'sms-category' : 'sms-consent'}`;
   const {data}=await api.post(path,{agencyId:props.agencyId,phone:consent?.phone||setup.value?.recipientPhone,confirm:'yes',requestKey,
-   ...(purpose?{purpose}:{clientIds:props.clientIds.length?props.clientIds:[Number(props.clientId)],campaignChoice:true,version:consent.version,disclosure:consent.disclosure})});
+   ...(purpose && !enable ? {purpose} : {...(purpose ? {purpose} : {}),clientIds:props.clientIds.length?props.clientIds:[Number(props.clientId)],campaignChoice:true,version:consent.version,disclosure:consent.disclosure})});
   if(own!==sequence)return;await loadText(own);if(own!==sequence)return;
-  notice.value=purpose?(purpose==='reminders'?'Appointment reminder and support texts are off. Provider texting is unchanged.':'Provider texting is off. Appointment reminder and support texts are unchanged.')
-   :!data.activated||Object.values(data.outcomes||{}).some(o=>o.confirmation==='review')?'Your agreement is saved. A profile or confirmation needs care-team review.':'You are opted in to this agency’s texting campaign. Each number sends a confirmation explaining its purpose.';
+  notice.value=purpose && !enable ? (purpose==='reminders'?'Appointment reminder and support texts are off. Provider texting is unchanged.':'Provider texting is off. Appointment reminder and support texts are unchanged.')
+   :!data.activated||Object.values(data.outcomes||{}).some(o=>o.confirmation==='review')?'Your agreement is saved. A profile or confirmation needs care-team review.':(purpose ? 'The selected text service is on for your linked dependents.' : 'You are opted into both texting services. Each number sends a confirmation explaining its purpose.');
   requestKey=crypto.randomUUID();
  }catch(e){if(own===sequence)textError.value=e.response?.data?.error?.message||'Your texting choice could not be saved.';}
  finally{busy.value=false;}
@@ -69,10 +69,13 @@ watch(()=>[props.agencyId,props.clientId,props.textControls,props.clientIds.join
   <p class="privacy">{{ spanish ? 'Use el portal seguro para información privada. Los SMS no tienen cifrado de extremo a extremo y pueden aparecer en la pantalla bloqueada.' : 'Use the secure portal for private information. Standard SMS is not end-to-end encrypted and can appear on a lock screen.' }} <a v-if="contact.slug" :href="`/${contact.slug}/platformhipaa`">{{ spanish ? 'Aviso de privacidad HIPAA' : 'HIPAA privacy notice' }}</a></p>
   <div v-if="textControls && setup" class="text-enrollment">
    <p v-if="setup.recipientPhone || setup.textConsent?.phone">{{ spanish ? 'Su teléfono guardado termina en' : 'Your saved phone ends in' }} {{ (setup.recipientPhone || setup.textConsent.phone).slice(-4) }}.</p>
-   <p>{{ spanish ? 'Una campaña de mensajes de esta agencia, con dos números. Una aceptación activa ambos. STOP detiene ambos; NOREMIND detiene recordatorios y NOPROVIDER detiene mensajes del proveedor.' : 'One agency texting campaign, two numbers. One opt-in covers both. STOP stops both; NOREMIND stops reminders and NOPROVIDER stops provider texts.' }}</p>
+   <p>{{ spanish ? 'Una campaña de mensajes de esta agencia, con dos números. Una aceptación activa ambos. STOP detiene ambos; NOREMIND detiene recordatorios y NOPROVIDER detiene mensajes del proveedor.' : 'One texting campaign covers all linked dependents where the campaign is available. One opt-in activates both numbers. STOP stops both; NOREMIND stops appointment texts and NOPROVIDER stops provider texts.' }}</p>
    <p v-if="active" role="status">{{ spanish ? 'Está inscrito en ambos servicios de mensajes.' : 'You are opted in to both texting services.' }}</p>
    <template v-else-if="setup.smsStatus==='stopped'"><p>{{ spanish ? 'Los mensajes están detenidos. Envíe START desde su teléfono guardado para reiniciarlos.' : 'Texts are stopped. Send START from your saved phone to restart this agency’s texting campaign.' }}</p><a v-if="contact.reminderNumber" :href="smsHref(contact.reminderNumber,'START')">{{ spanish ? 'Enviar START' : 'Send START' }}</a></template>
-   <template v-else-if="setup.textConsent"><details><summary>{{ spanish ? 'Acuerdo de mensajes' : 'Texting agreement' }}</summary><p :id="disclosureId">{{ setup.textConsent.disclosure }}</p></details><button type="button" :aria-describedby="disclosureId" :disabled="busy" @click="update()">{{ spanish ? 'Acepto — activar ambos números' : 'I agree — opt in to both texting numbers' }}</button></template>
+   <template v-else-if="setup.textConsent"><details><summary>{{ spanish ? 'Acuerdo de mensajes' : 'Texting agreement' }}</summary><p :id="disclosureId">{{ setup.textConsent.disclosure }}</p></details>
+     <button v-if="status('reminders')==='off'" type="button" :aria-describedby="disclosureId" :disabled="busy" @click="update('reminders',true)">{{ ft('Turn on appointment texts only') }}</button>
+     <button v-if="status('care')==='off'" type="button" :aria-describedby="disclosureId" :disabled="busy" @click="update('care',true)">{{ ft('Turn on provider texts only') }}</button>
+     <button type="button" :aria-describedby="disclosureId" :disabled="busy" @click="update()">{{ spanish ? 'Acepto — activar ambos números' : 'I agree — opt in to both texting numbers' }}</button></template>
    <p v-else>{{ setup.smsStatus==='needs_phone'?ft('Add your phone number in Settings, then return here to enroll.'):ft('Text enrollment is not available for this agency yet. Your email choices are saved.') }}</p>
   </div>
   <p v-if="textError" role="alert">{{ ft(textError) }} <button type="button" :disabled="busy" @click="loadText(sequence)">{{ ft('Try again') }}</button></p>

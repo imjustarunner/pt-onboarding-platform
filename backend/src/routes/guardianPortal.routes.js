@@ -128,6 +128,17 @@ router.get('/clients/:clientId/session-history/download',async(req,res,next)=>{t
 // to retrieve their own signed forms. Clinical chart documents retain their
 // separate disclosure checks on the clinical routes.
 
+const activityAreas = new Set(['family','overview','appointments','documents','plan','notifications','notification_history',
+  'messages','family_messages','account','billing','family_billing','payment_methods','onboarding','updates','help','tutoring','checkins','records']);
+router.post('/activity', requireActiveStatus, rateLimit({windowMs:60000,max:30}), async (req, res, next) => {
+  try {
+    if (req.guardianPreviewMode) return res.sendStatus(403);
+    if (!activityAreas.has(req.body?.area)) return res.sendStatus(400);
+    const { logAuditEvent } = await import('../services/auditEvent.service.js');
+    await logAuditEvent(req, {actionType:'guardian_portal_section_opened', metadata:{section:req.body.area}});
+    res.sendStatus(204);
+  } catch (error) { next(error); }
+});
 router.get('/account',requireActiveStatus,async(req,res,next)=>{try{if(req.guardianPreviewMode)return res.status(403).json({error:{message:'Preview cannot access account details'}});res.set('Cache-Control','no-store').json(await familyAccount(req.user.id));}catch(e){next(e);}});
 router.get('/enrollments/options', requireActiveStatus, async (req, res, next) => {
   try { res.set('Cache-Control', 'no-store').json(await enrollmentOptions(req.user, undefined, req.query.agencySlug)); } catch (error) { next(error); }
@@ -152,6 +163,8 @@ router.get('/clients/:clientId/enrollment-copies/:submissionId/download', async(
   }catch(e){next(e);}
 });
 router.get('/clients/:clientId/appointments', guardianAppointments.list);
+router.get('/clients/:clientId/appointments/today-responses', guardianAppointments.todayResponses);
+router.post('/clients/:clientId/appointments/:appointmentId/confirm', rateLimit({windowMs:60000,max:15}), guardianAppointments.confirmAppointment);
 router.get('/clients/:clientId/reminder-preferences', guardianAppointments.getPreferences);
 router.put('/clients/:clientId/reminder-preferences', guardianAppointments.savePreferences);
 router.post('/clients/:clientId/appointments/:appointmentId/requests', guardianAppointments.requestChange);

@@ -18,6 +18,7 @@ describe.skipIf(!socket)('real MySQL room history and concurrency',()=>{
    'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(32),session_context_json JSON)'
   ])await db.execute(sql);
   const migration=await readFile(new URL('../../../../database/migrations/1898_appointment_virtual_rooms.sql',import.meta.url),'utf8');await db.query(migration);await db.query(migration);
+  const verifiedMigration=await readFile(new URL('../../../../database/migrations/1906_verified_guest_meeting_rooms.sql',import.meta.url),'utf8');await db.query(verifiedMigration);
   const jobsMigration=await readFile(new URL('../../../../database/migrations/1899_appointment_booking_jobs.sql',import.meta.url),'utf8');await db.query(jobsMigration);await db.query(jobsMigration);
   rooms=createAppointmentVirtualRooms({db,now:()=>now});
  });
@@ -44,5 +45,5 @@ describe.skipIf(!socket)('real MySQL room history and concurrency',()=>{
   const accepted=await Promise.all([jobs.queue(user,request,1),jobs.queue(user,request,1)]);expect(accepted[0].job.id).toBe(accepted[1].job.id);
   await jobs.processPending();const job=await jobs.list(user,accepted[0].job.id);expect(job).toMatchObject({status:'completed',completed:1,total:1});expect(job.result.appointments[0].startAt).toBe('2026-12-01 15:00:00');expect(book).toHaveBeenCalledOnce();
  });
- it('does not infer a single-client scope for a group appointment',async()=>{await db.execute('INSERT INTO appointment_participants VALUES (1,12)');expect(await virtualRoomScope(a,db)).toBeNull();});
+ it('does not infer a single-client scope for a group appointment',async()=>{await db.execute('INSERT INTO appointment_participants VALUES (1,12)');expect(await virtualRoomScope(a,db)).toMatchObject({group:true,clientId:0,recurring:false,seriesKey:'appointment:1'});});
 });

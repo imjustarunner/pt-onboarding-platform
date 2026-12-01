@@ -2233,6 +2233,17 @@ if (shouldStartServerBackgroundJobs()) {
     }
   };
 
+  async function reconcileSchoolPostingGrants() {
+    try {
+      if (!await canRunServerBackgroundTick()) return;
+      const { retireStaleSchoolPostingGrants } = await import('./services/affiliatedSchoolEmail.service.js');
+      await retireStaleSchoolPostingGrants();
+    } catch (error) {
+      console.warn('[School posting access] Reconciliation needs review:', error.code || 'reconciliation_failed');
+    }
+  }
+  setInterval(reconcileSchoolPostingGrants, 15 * 60 * 1000).unref();
+
   // Do not run the full Directory sync on every boot (API-heavy). Once daily at ~4:00 AM.
   setTimeout(() => {
     scheduleSchoolGroupContactsSync();

@@ -70,6 +70,7 @@ const REASON_LABELS = {
   authorization: 'an authorization/insurance issue',
   scheduling_error: 'a scheduling error',
   technology_failure: 'a technology failure',
+  no_reason_provided: null,
   other: null
 };
 
@@ -979,6 +980,9 @@ export function validateAppointmentChangeFacts(facts, actor = {}) {
   if (['canceled', 'rescheduled'].includes(facts.eventType)) cancellationClientDetails(facts);
   if (facts.eventType !== 'void' && facts.eventType !== 'no_show' && (!facts.initiator || !facts.reasons?.length)) {
     throw Object.assign(new Error('Initiator and cancellation reason are required'), { status: 400 });
+  }
+  if (facts.reasons?.includes('no_reason_provided') && (facts.eventType !== 'canceled' || facts.reasons.length !== 1)) {
+    throw Object.assign(new Error('Choose either no reason provided or a specific cancellation reason.'), { status: 400 });
   }
   if (facts.reasons?.includes('other') && !String(facts.reasonOther || '').trim()) {
     throw Object.assign(new Error('Specify the other reason'), { status: 400 });

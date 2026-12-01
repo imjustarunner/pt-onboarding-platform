@@ -66,6 +66,30 @@ export async function requireConversationAccess(user, conversationId) {
   throw Object.assign(new Error('Conversation not found'), { status: 404 });
 }
 
+export async function resolveInboundSmsNotification(user, notificationId) {
+  const id = Number(notificationId);
+  const unavailable = () => Object.assign(new Error('This text conversation is unavailable to your account.'), { status: 404 });
+  if (!Number.isSafeInteger(id) || id < 1) throw unavailable();
+  const [[source]] = await pool.execute(`
+    SELECT ml.agency_id, ml.sms_thread_key
+    FROM notifications n
+    JOIN message_logs ml ON ml.id=n.related_entity_id AND ml.agency_id=n.agency_id
+    WHERE n.id=? AND n.user_id=? AND n.related_entity_type='message_log'
+      AND n.type IN ('inbound_client_message','support_safety_net_alert')
+      AND ml.direction='INBOUND' AND ml.sms_thread_key IS NOT NULL`, [id, user.id]);
+  if (!source) throw unavailable();
+  const [{ default: Conversations }, { syncSmsThreads }] = await Promise.all([
+    import('../models/CommunicationConversation.model.js'), import('./channelInboxAdapter.service.js')
+  ]);
+  let thread = await Conversations.findByExternalThreadId(source.agency_id, source.sms_thread_key);
+  if (!thread) {
+    await syncSmsThreads({ agencyId: source.agency_id, threadKey: source.sms_thread_key, limit: 1 });
+    thread = await Conversations.findByExternalThreadId(source.agency_id, source.sms_thread_key);
+  }
+  if (!thread) throw unavailable();
+  return requireConversationAccess(user, thread.id);
+}
+
 export async function conversationAccessMiddleware(req, res, next) {
   try {
     req.communicationConversation = await requireConversationAccess(req.user, req.params.id);
