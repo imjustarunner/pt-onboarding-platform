@@ -20678,7 +20678,7 @@ const loadSupervisionInviteGroups = async () => {
 };
 
 const loadSupervisionProviders = async () => {
-  if (!authStore.user?.id || tutoringWorkspaceOnly.value) return;
+  if (!authStore.user?.id || tutoringWorkspaceOnly.value || !canScheduleSupervisionFromGrid.value) return;
   if (!supervisionUsingAllAgencies.value && !effectiveAgencyId.value) return;
   try {
     supervisionProvidersLoading.value = true;

@@ -4,7 +4,7 @@
       ref="trigger"
       type="button"
       class="message-link-button"
-      :disabled="disabled || (!rich && !textarea)"
+      :disabled="disabled || (!rich && !textarea && !getTextarea)"
       :aria-expanded="open"
       @click="toggle"
     ><Link2 :size="16" aria-hidden="true" /> <span>Add link</span></button>
@@ -30,6 +30,7 @@ import { messageLinkUrl } from '../../navigation/messageLinks.js';
 
 const props = defineProps({
   textarea: { type: Object, default: null },
+  getTextarea: { type: Function, default: null },
   disabled: Boolean,
   rich: Boolean,
   selection: { type: String, default: '' }
@@ -56,7 +57,7 @@ function close() {
 }
 async function toggle() {
   if (open.value) return close();
-  const field = props.textarea;
+  const field = props.getTextarea?.() || props.textarea;
   if (!props.rich && (!field || field.disabled || field.readOnly)) return;
   if (field) {
     originalText = field.value;
@@ -82,7 +83,7 @@ function insert() {
     reset();
     return;
   }
-  const field = props.textarea;
+  const field = props.getTextarea?.() || props.textarea;
   if (!field || field.disabled || field.readOnly) return close();
   if (field.value !== originalText) {
     error.value = 'The draft changed. Reopen Add link to use the new cursor position.';

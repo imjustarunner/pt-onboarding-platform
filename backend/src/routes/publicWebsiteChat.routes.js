@@ -21,6 +21,7 @@ publicRouter.post('/:slug/sessions/:id/referral',handle(req=>websiteChat.visitor
 const staffRouter=express.Router();
 staffRouter.use(authenticate);
 staffRouter.use(rateLimit({windowMs:60000,max:150,standardHeaders:true,legacyHeaders:false,keyGenerator:req=>`website-chat-staff:${req.user?.id||req.ip}`}));
+staffRouter.get('/access',handle(req=>websiteChat.staffAccess(req.user)));
 staffRouter.post('/presence',handle(async req=>{await websiteChat.staffHeartbeat(req.user,req.body.available===true,{refreshOnly:req.body.refreshOnly===true});return websiteChat.staffAvailability(req.user);}));
 staffRouter.get('/team',handle(async req=>({team:await websiteChat.team(req.user)})));
 staffRouter.get('/sessions',handle(async req=>({sessions:await websiteChat.queue(req.user),...await websiteChat.staffAvailability(req.user)})));

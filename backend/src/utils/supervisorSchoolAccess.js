@@ -1,6 +1,7 @@
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
+import { clientServiceAssignmentSql } from './clientServiceAssignmentSql.js';
 
 function parsePositiveInt(value) {
   const n = parseInt(String(value || ''), 10);
@@ -174,12 +175,13 @@ export async function supervisorCanAccessClientInOrg({ supervisorUserId, clientI
     const [rows] = await pool.execute(
       `SELECT 1
        FROM client_provider_assignments cpa
+       JOIN clients c ON c.id=cpa.client_id
        WHERE cpa.client_id = ?
-         AND cpa.organization_id = ?
+         AND (cpa.organization_id = ? OR (cpa.organization_id IS NULL AND c.agency_id = ?))
          AND cpa.provider_user_id IN (${placeholders})
          AND cpa.is_active = TRUE
        LIMIT 1`,
-      [cid, oid, ...superviseeIds]
+      [cid, oid, oid, ...superviseeIds]
     );
     if (rows?.[0]) return true;
   } catch (e) {
@@ -192,15 +194,22 @@ export async function supervisorCanAccessClientInOrg({ supervisorUserId, clientI
     if (!missing) throw e;
   }
 
+  // Office counseling may be assigned through Services & providers without a
+  // school assignment. Retain active service, membership and agency boundaries.
+  const services = superviseeIds.map(providerId => clientServiceAssignmentSql({ providerId, agencyId: oid, serviceKind: 'counseling' }));
+  const [serviceRows] = await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND (${services.map(service => service.sql).join(' OR ')}) LIMIT 1`,
+    [cid, ...services.flatMap(service => service.params)]);
+  if (serviceRows?.length) return true;
+
   try {
     const [rows] = await pool.execute(
       `SELECT 1
        FROM clients c
        WHERE c.id = ?
-         AND c.organization_id = ?
+         AND (c.organization_id = ? OR c.agency_id = ?)
          AND c.provider_id IN (${placeholders})
        LIMIT 1`,
-      [cid, oid, ...superviseeIds]
+      [cid, oid, oid, ...superviseeIds]
     );
     return !!rows?.[0];
   } catch {

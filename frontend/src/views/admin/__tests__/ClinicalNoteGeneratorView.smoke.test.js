@@ -1829,4 +1829,30 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(wrapper.exists()).toBe(true);
     expect(wrapper.text()).toMatch(/Note Workspace|Not available|AI Note/i);
   });
+
+  it('keeps the co-sign queue loading until the initial rows and capability arrive together', async () => {
+    let finish;
+    vi.mocked(api.get).mockImplementation(async url => url === '/me/notes-to-sign'
+      ? await new Promise(resolve => { finish = resolve; }) : { data: {} });
+    const { wrapper, state } = await workspace();
+    try {
+      expect(state.cosignQueueLoading).toBe(true);
+      expect(api.get.mock.calls.some(([url]) => url === '/me/notes-to-sign/count')).toBe(false);
+      finish({ data: { isSupervisor: true, notes: [] } });
+      await flushPromises();expect(state.cosignQueueLoading).toBe(false);expect(state.canSuperviseCosign).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+  it('does not replace the refreshed library with an older response that arrives late', async () => {
+    const { wrapper, state } = await workspace();
+    try {
+      const finish = [];
+      vi.mocked(api.get).mockImplementation(async url => url === '/clinical-notes/recent'
+        ? await new Promise(resolve => finish.push(resolve)) : { data: {} });
+      const first = state.loadRecent();const second = state.loadRecent();
+      expect(finish).toHaveLength(2);
+      finish[1]({data:{drafts:[{id:92}],signedSessions:[]}});await second;
+      finish[0]({data:{drafts:[{id:91}],signedSessions:[]}});await first;
+      expect(state.recentDrafts.map(row=>row.id)).toEqual([92]);expect(state.recentLoading).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
 });

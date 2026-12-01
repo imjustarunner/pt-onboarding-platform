@@ -1,4 +1,5 @@
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
+import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
 import { userHasClientScopeMembership } from '../services/clientRecordAccess.service.js';
 import {handleSchoolChartAttachment} from '../services/schoolChartAttachment.service.js';
 import { hasScreeningDocumentRead } from '../services/h0002DocumentAccess.service.js';
@@ -159,6 +160,9 @@ async function userCanAccessClient({ requestingUserId, requestingUserRole, clien
   if (normalizedRole === 'supervisor') {
     return supervisorRead && await userHasClientScopeMembership({ userId: requestingUserId, client })
       && await supervisorCanAccessClient({ supervisorUserId: requestingUserId, client });
+  }
+  if (supervisorRead && ['provider', 'provider_plus', 'intern', 'intern_plus', 'facilitator', 'qbha'].includes(normalizedRole)) {
+    return canReadClientCareContext({ userId: requestingUserId, role: normalizedRole, client });
   }
   if (normalizedRole === 'provider' || normalizedRole === 'provider_plus') {
     return providerHasAssignedClientAccess({ requestingUserId, client });
