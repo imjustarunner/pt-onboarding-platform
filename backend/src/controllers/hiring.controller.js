@@ -3888,6 +3888,7 @@ export const updateHiringSettings = async (req, res, next) => {
     const allowed = [
       'default_prehire_package_id',
       'default_onboarding_package_id',
+      'standard_onboarding_document_ids',
       'default_contract_template_id',
       'default_contract_config_id',
       'token_expiry_hours',
@@ -3904,6 +3905,9 @@ export const updateHiringSettings = async (req, res, next) => {
         // Validate role_package_mappings is an array
         if (key === 'role_package_mappings') {
           patch[key] = Array.isArray(req.body[key]) ? req.body[key] : [];
+        } else if (key === 'standard_onboarding_document_ids') {
+          const { onboardingStandardDocuments } = await import('../services/onboardingStandardDocuments.service.js');
+          patch[key] = (await onboardingStandardDocuments(agencyId, req.body[key])).map(document => document.id);
         } else if (key === 'portal_workflow') {
           patch[key] = sanitizeWorkflow(req.body[key]);
         } else if (key === 'hire_packet_templates') {

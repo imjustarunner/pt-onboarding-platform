@@ -27,3 +27,16 @@ describe('new hire user setup',()=>{
   expect(db.execute.mock.calls.some(([sql])=>sql.includes("'$.clinicalFocus'"))).toBe(true);
  });
 });
+
+it('accepts experience for selected NLU profiles without granting service permissions', async () => {
+  const setup = await getHireUserSetup({ id: 8, role: 'provider' }, 6, { serviceProfiles: ['tutoring', 'testing'] });
+  expect(setup.clinical).toBe(false);
+  expect(setup.serviceProfiles).toEqual(['tutoring', 'testing']);
+  expect(() => validateHireUserSetup({}, false, [], setup.serviceProfiles)).toThrow('tutoring experience');
+  const value = validateHireUserSetup({
+    serviceExperience: { tutoring: 'Middle school math', testing: 'Observed supervised scoring', clinical: 'Not assigned' },
+    has_provider_access: true
+  }, false, [], setup.serviceProfiles);
+  expect(value.serviceExperience).toEqual({ tutoring: 'Middle school math', testing: 'Observed supervised scoring' });
+  expect(value).not.toHaveProperty('has_provider_access');
+});

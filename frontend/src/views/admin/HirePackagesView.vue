@@ -18,6 +18,13 @@
         <div v-if="!current.closed" class="save-row"><button type="submit" class="primary" :disabled="saving || !isDirty(phase)">{{ saving ? 'Saving…' : `Save ${phaseLabel.toLowerCase()} package` }}</button><span>Saving keeps their current hiring status.</span></div>
       </form>
       <section class="card"><h3>Assigned documents and training</h3><p v-if="!current.tasks.length">{{ current.preparing ? 'Assignments will appear when onboarding starts.' : 'No document or training assignments in this phase yet.' }}</p><ul v-else class="assignments"><li v-for="task in current.tasks" :key="task.id"><span>{{ task.title }}</span><span class="task-status">{{ task.status.replaceAll('_', ' ') }}</span></li></ul><RouterLink :to="profileUrl">Review files and manage assignments in the employee profile →</RouterLink></section>
+      <section v-if="current.profileExperience" class="card">
+        <h2>Submitted service profiles</h2>
+        <dl><template v-for="(answer, key) in current.profileExperience" :key="key">
+          <dt><strong>{{ { tutoring: 'Tutoring', clinical: 'Clinical services', testing: 'Testing and assessment' }[key] }}</strong></dt>
+          <dd class="profile-answer">{{ answer }}</dd>
+        </template></dl>
+      </section>
       <section v-if="current.credentialReview" class="card">
         <h3>Credentials reported by the candidate</h3>
         <p>Employment agreement · {{ current.credentialReview.agreement || 'No credentials listed' }}</p>
@@ -123,4 +130,5 @@ onBeforeRouteUpdate((to, from) => to.params.userId === from.params.userId && to.
 </script>
 <style scoped>
 .hire-packages{max-width:1180px;margin:auto;padding:28px;color:#243b53;font:14px/1.6 'Plotline Inter',Inter,system-ui,sans-serif}header,.package-heading{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:24px}h1{font-size:30px}h1,h2,h3{color:#243b53;margin:0 0 8px}p{color:#5c6d82;margin:6px 0 14px}.eyebrow{text-transform:uppercase;font-size:11px;letter-spacing:.12em}a{color:#345d86}.phase-tabs{display:flex;gap:8px;padding:6px;background:#eef3f8;border-radius:12px;margin:24px 0}.phase-tabs button{flex:1;text-align:left;border:0;background:transparent;padding:15px 20px}.phase-tabs span{display:block;font-size:12px;font-weight:400;color:#5c6d82}.phase-tabs [aria-pressed=true]{background:white;box-shadow:0 2px 6px #15243b12}.card{padding:24px;background:white;border:1px solid #dfe5ed;border-radius:12px;margin:20px 0}.notice{padding:16px 20px;background:#eef3f8;border-radius:10px}.error{padding:14px;background:#fff1f0;color:#922d25}.success{padding:14px;background:#edf5ef;color:#28543a}fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{opacity:.8}label{display:block;font-weight:600}select{display:block;width:100%;padding:11px;border:1px solid #ccd6e1;border-radius:7px;margin-top:7px;background:white;font:inherit}button{font:inherit;cursor:pointer;border:1px solid #ccd6e1;background:white;color:#243b53;border-radius:8px;padding:10px 16px}button:disabled{opacity:.55;cursor:default}.primary{background:#243b53;color:white;border-color:#243b53}.save-row{display:flex;gap:16px;align-items:center;margin:24px 0}.save-row span{font-size:12px;color:#5c6d82}.assignments{list-style:none;padding:0}.assignments li{display:flex;justify-content:space-between;gap:20px;border-bottom:1px solid #e5eaf0;padding:12px 0}.task-status{color:#5c6d82;font-size:12px}button:focus-visible,a:focus-visible{outline:3px solid #88a7c5;outline-offset:3px}@media(max-width:650px){.hire-packages{padding:16px}header,.package-heading,.save-row{align-items:flex-start;flex-direction:column}.card{padding:16px}.phase-tabs button{padding:12px}}
+.profile-answer{white-space:pre-wrap;margin:0 0 12px;overflow-wrap:anywhere}
 </style>

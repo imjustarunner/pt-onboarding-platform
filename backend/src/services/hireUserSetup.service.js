@@ -2,6 +2,7 @@ import pool from '../config/database.js';
 import ProviderPublicProfile from '../models/ProviderPublicProfile.model.js';
 import { getProviderUpdateRecords } from './providerUpdateRecords.service.js';
 import { FOCUS_GROUPS, validateFocus } from '../../../frontend/src/navigation/providerFocus.js';
+import { onboardingProfileKeys } from '../utils/hireOnboardingProfiles.js';
 import { needsClinicalProfile } from '../utils/hireClinicalProfile.js';
 
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
@@ -9,7 +10,7 @@ export const DEMOGRAPHIC_FIELDS = [
   { key: 'provider_marketing_gender', label: 'Gender (optional, for profile display)' },
   { key: 'provider_marketing_ethnicity', label: 'Ethnicity / heritage (optional, for profile display)' }
 ];
-export async function getHireUserSetup(user, agencyId, { spanishProvider = false } = {}) {
+export async function getHireUserSetup(user, agencyId, { spanishProvider = false, serviceProfiles = null } = {}) {
   const records = await getProviderUpdateRecords(user.id, agencyId);
   const profile = await ProviderPublicProfile.getForProvider({ providerUserId: user.id, agencyId });
   const [rows] = await pool.execute(`SELECT d.field_key, v.value FROM user_info_field_definitions d
@@ -20,18 +21,25 @@ export async function getHireUserSetup(user, agencyId, { spanishProvider = false
   const approvedLanguages = spanishProvider && !languages.some(language => /^(?:spanish|español|es)$/i.test(language))
     ? [...languages, 'Spanish']
     : languages;
-  return { clinical: needsClinicalProfile(user), demographicFields: DEMOGRAPHIC_FIELDS,
+  return { clinical: needsClinicalProfile(user) && (!serviceProfiles || serviceProfiles.includes('clinical')),
+    serviceProfiles: serviceProfiles || [], demographicFields: DEMOGRAPHIC_FIELDS,
     focusGroups: records.focusGroups, values: { contact: records.contact, credential: records.credential,
       blurb: records.blurb, clinicalFocus: records.clinicalFocus,
       demographics: Object.fromEntries(rows.map(r => [r.field_key, r.value || ''])),
       languages: approvedLanguages, typicalAvailability: records.typicalAvailability || [] } };
 }
-export function validateHireUserSetup(input, clinical, groups = FOCUS_GROUPS) {
+export function validateHireUserSetup(input, clinical, groups = FOCUS_GROUPS, serviceProfiles = []) {
   if (!input || typeof input !== 'object') fail('Review your setup information.');
   const text = (value, limit) => { if (typeof value !== 'string' || value.length > limit) fail('Check your setup information.'); return value.trim(); };
   const list = value => { if (!Array.isArray(value) || value.length > 30) fail('Choose valid profile options.'); return [...new Set(value.map(v => text(v,160)).filter(Boolean))]; };
   const contact = Object.fromEntries(['phone','street','line2','city','state','postalCode','emergency'].map(key => [key,text(input.contact?.[key] ?? '', key==='emergency'?1000:255)]));
-  return { contact, credential: text(input.credential ?? '',100),
+  const experience = {};
+  for (const key of onboardingProfileKeys.filter(key => serviceProfiles.includes(key))) {
+    const answer = text(input.serviceExperience?.[key] ?? '', 3000);
+    if (!answer) fail(`Describe your ${key} experience, or indicate that you are new to this work.`);
+    experience[key] = answer;
+  }
+  return { contact, ...(serviceProfiles.length ? { serviceExperience: experience } : {}), credential: text(input.credential ?? '',100),
     demographics: Object.fromEntries(DEMOGRAPHIC_FIELDS.map(f => [f.key,text(input.demographics?.[f.key] ?? '',160)])),
     languages: list(input.languages || []), ...(clinical ? { blurb:text(input.blurb ?? '',4000),
       clinicalFocus:validateFocus(input.clinicalFocus,groups), typicalAvailability:list(input.typicalAvailability || []) } : {}) };

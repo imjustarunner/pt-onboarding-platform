@@ -96,3 +96,26 @@ it('rejects additional training focuses belonging to another organization', asyn
   await expect(assignPackageToUser({ ...request, additionalTracks: [22] })).rejects.toMatchObject({ status: 400 });
   expect(m.getConnection).not.toHaveBeenCalled();
 });
+
+it('layers the approved standard documents on top of any selected role collection, once per template', async () => {
+  m.docs.mockResolvedValue([{ document_template_id: 12, action_type: 'signature' }, { document_template_id: 17 }]);
+  await assignPackageToUser({ ...request, reusePhaseItems: true, additionalDocuments: [12, 16],
+    standardDocuments: [{ id: 12, action: 'review' }, { id: 16, action: 'signature' }] });
+  const documents = m.execute.mock.calls.filter(([sql, values]) => sql.includes('INSERT INTO tasks') && values[0] === 'document');
+  expect(documents.map(([, values]) => [values[7], values[1]])).toEqual([[12, 'review'], [16, 'signature'], [17, 'signature']]);
+});
+
+it('rejects an incomplete or unavailable standard packet before assigning any tasks', async () => {
+  const original = m.execute.getMockImplementation();
+  m.execute.mockImplementation(async (sql, params) => {
+    if (sql.startsWith('SELECT prehire_settings')) return [[{ prehire_settings: { standard_onboarding_document_ids: [16] } }]];
+    if (sql.includes('FROM document_templates')) {
+      expect(sql).toContain('WHERE agency_id=?');
+      expect(params).toEqual([1, 16]);
+      return [[]];
+    }
+    return original(sql, params);
+  });
+  await expect(assignPackageToUser(request)).rejects.toMatchObject({ status: 400 });
+  expect(m.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO tasks'))).toBe(false);
+});

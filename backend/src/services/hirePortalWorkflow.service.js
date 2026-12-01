@@ -245,7 +245,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
   }
   if (user.status === 'ONBOARDING' && (!onboardingClosed || stored('onboarding', 'user-setup'))) {
     const saved = stored('onboarding', 'user-setup');
-    const setup = await getHireUserSetup(user, agencyId, { spanishProvider: config.spanishProvider });
+    const setup = await getHireUserSetup(user, agencyId, { spanishProvider: config.spanishProvider, serviceProfiles: packet.onboardingServiceProfiles });
     add('onboarding', {key:'user-setup',kind:'user-setup',title:'Your user setup',...setup,
       values:saved?.value || setup.values,complete:!!saved?.completedAt});
   }
@@ -259,6 +259,12 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
       communicationChoices:choices,complete:!!stored('onboarding','staff-communications')?.completedAt && !choices.needsReview});
   }
   for (const task of uniquePortalTasks(user.status === 'ONBOARDING' ? tasks : []).filter(t => builtInHireDocument(t) !== 'handbook')) add('onboarding', { key: `task-${task.id}`, kind: 'task', title: task.title, task, required: !!task.isRequired, complete: task.status === 'completed' });
+  if (packet.standardOnboardingDocumentIds?.length) {
+    const order = new Map(packet.standardOnboardingDocumentIds.map((id, index) => [Number(id), index]));
+    const standard = step => step.task?.taskType === 'document' && order.has(Number(step.task.referenceId));
+    const documents = steps.onboarding.filter(standard).sort((a, b) => order.get(Number(a.task.referenceId)) - order.get(Number(b.task.referenceId)));
+    steps.onboarding = [...documents, ...steps.onboarding.filter(step => !standard(step))];
+  }
   if (user.status === 'ONBOARDING') {
     const { onboardingGuideSteps } = await import('./companyDocumentLearning.service.js');
     for (const step of await onboardingGuideSteps(user, agencyId, pool, { closed: onboardingClosed })) add('onboarding', step);

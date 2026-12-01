@@ -357,15 +357,41 @@ describe('hire setup wizards', () => {
     expect(button('Prepare and send').attributes('disabled')).toBeDefined();
   });
   it('onboarding offers only onboarding collections and requires review before promotion', async () => {
+    const get = http.get.getMockImplementation();
+    http.get.mockImplementation(async (url, options) => {
+      if (url.endsWith('/hire-packages')) return { data: { phases: { onboarding: {
+        standardDocuments: [{ id: 7, name: 'Federal withholding', action: 'signature' }],
+        serviceProfiles: true, training: { moduleIds: [12] }
+      } } } };
+      if (url === '/modules') return { data: [{ id: 12, title: 'Tutoring orientation', is_active: 1, publish_status: 'published' }] };
+      if (url === '/hiring/packet-preview/document') throw new Error('Synthetic preview denied');
+      return get(url, options);
+    });
     wrapper = mount(PromoteToOnboarding, { props: { candidate: { id: 2, first_name: 'Elena', work_email: 'elena@agency.org' }, agencyId: 1 }, global: { stubs: { teleport: true } } }); await flushPromises();
     const options = wrapper.findAll('.pto-select option').map(o => o.text());
     expect(options).toContain('Employee onboarding'); expect(options).not.toContain('Pre-hire documents');
     expect(button('Confirm & Move')).toBeUndefined();
+    expect(wrapper.get('[role="dialog"]').attributes('aria-modal')).toBe('true');
+    expect(wrapper.get('.pto-document-list').text()).toContain('Federal withholding');
+    await button('Preview document').trigger('click'); await flushPromises();
+    expect(http.get).toHaveBeenCalledWith('/hiring/packet-preview/document', expect.objectContaining({ params: expect.objectContaining({ agencyId: 1, templateId: 7 }) }));
+    await button('Close preview').trigger('click');
     expect(button('Continue →').attributes('disabled')).toBeDefined();
     await wrapper.get('.pto-select').setValue('9'); await flushPromises();
-    await button('Continue →').trigger('click'); await button('Continue →').trigger('click'); await flushPromises();
-    expect(wrapper.find('.pto-summary').text()).toContain('Payroll form');
-    expect(button('Confirm & Move')).toBeDefined(); expect(http.post).not.toHaveBeenCalled();
+    await button('Continue →').trigger('click'); await flushPromises();
+    expect(wrapper.findAll('a').some(link => link.attributes('href') === '/itsco/module/12?preview=1')).toBe(true);
+    await wrapper.get('input[value="testing"]').setValue(true);
+    await button('Continue →').trigger('click'); await flushPromises();
+    await button('Continue →').trigger('click'); await flushPromises();
+    expect(wrapper.get('.pto-summary').text()).toContain('Payroll form');
+    expect(wrapper.get('.pto-summary').text()).toContain('Testing and assessment');
+    expect(http.post).not.toHaveBeenCalled();
+    http.post.mockResolvedValueOnce({ data: { inviteSent: true } });
+    await button('Confirm & Move').trigger('click'); await flushPromises();
+    expect(http.post).toHaveBeenCalledWith('/users/2/promote-to-onboarding', expect.objectContaining({
+      packageId: 9, reviewedStandardDocuments: [{ id: 7, name: 'Federal withholding', action: 'signature' }],
+      onboardingTraining: { moduleIds: [12] }, onboardingServiceProfiles: ['testing']
+    }), { params: { agencyId: 1 } });
   });
   it('creates and selects an agency onboarding collection without defaulting to another role', async () => {
     wrapper = mount(PromoteToOnboarding, { props: { candidate: { id: 2, first_name: 'Elena', applied_role: 'Provider' }, agencyId: 1 }, global: { stubs: { teleport: true } } }); await flushPromises();

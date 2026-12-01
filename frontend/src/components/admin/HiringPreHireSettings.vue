@@ -39,12 +39,16 @@
         </div>
       </div>
 
+      <OnboardingStandardDocuments v-if="phase === 'onboarding'" v-model="form.standard_onboarding_document_ids"
+        :agency-id="agencyId" :templates="templates" :nlu="isNluOnboarding" :collection-documents="defaultCollectionDocuments"
+        @created="templates = [...templates, $event]" />
+
       <!-- Default Onboarding Package -->
       <div v-if="phase === 'onboarding'" class="hps-section">
         <div class="hps-section-header">
-          <div class="hps-section-title">Default Onboarding Package</div>
+          <div class="hps-section-title">Default role collection</div>
           <div class="hps-section-sub">
-            Assigned automatically when a candidate is promoted to Onboarding. Must be a package with type <em>onboarding</em>.
+            Adds role-specific items to the standard documents. Job postings can choose a different collection.
           </div>
         </div>
         <div class="hps-field">
@@ -56,7 +60,7 @@
         </div>
       </div>
 
-      <HirePackageContents :key="packageRefresh + phase" :package-id="phase === 'pre_hire' ? form.default_prehire_package_id : form.default_onboarding_package_id" :documents-only="phase === 'pre_hire'" />
+      <HirePackageContents :key="packageRefresh + phase" :package-id="phase === 'pre_hire' ? form.default_prehire_package_id : form.default_onboarding_package_id" :documents-only="phase === 'pre_hire'" @loaded="loadCollectionDocuments" />
       <button type="button" class="btn btn-secondary" @click="managePackages = !managePackages">{{ managePackages ? 'Close package editor' : 'Create or edit packages here' }}</button>
       <OnboardingPackageManagement v-if="managePackages" :key="phase" :phase="phase" :scoped-agency-id="Number(agencyId)" @changed="refreshPackages" />
 
@@ -276,6 +280,7 @@
 </template>
 
 <script setup>
+import OnboardingStandardDocuments from '../hiring/OnboardingStandardDocuments.vue';
 import PlotlineSignature from '../plotline/PlotlineSignature.vue';
 import { availableHiringTemplate, standardPrehireSteps } from '../../navigation/hireDocuments.js';
 import OnboardingPackageManagement from './OnboardingPackageManagement.vue';
@@ -309,6 +314,15 @@ const agencyId = computed(() => {
   return agencyStore.currentAgency?.id || null;
 });
 
+const defaultCollectionDocuments = ref([]);
+function loadCollectionDocuments(collection) {
+  defaultCollectionDocuments.value = phase.value === 'onboarding' ? collection?.documents || [] : [];
+}
+const isNluOnboarding = computed(() => {
+  const agency = [agencyStore.currentAgency, ...(agencyStore.userAgencies || [])].find(item => Number(item?.id) === Number(agencyId.value));
+  return ['nlu', 'nextlevelup', 'nextleveluplcc', 'next-level-up', 'nlu-qa-demo', 'nlu-qa-learning'].includes(String(agency?.slug || '').toLowerCase());
+});
+
 // ─── Page load ────────────────────────────────────────────────────────────────
 const pageLoading = ref(true);
 const pageError = ref('');
@@ -316,6 +330,7 @@ const pageError = ref('');
 const form = ref({
   default_prehire_package_id: null,
   default_onboarding_package_id: null,
+  standard_onboarding_document_ids: [],
   default_contract_template_id: null,
   default_contract_config_id: null,
   token_expiry_hours: 168,
@@ -391,6 +406,7 @@ const loadAll = async () => {
     form.value = {
       default_prehire_package_id: s.default_prehire_package_id ?? null,
       default_onboarding_package_id: s.default_onboarding_package_id ?? null,
+      standard_onboarding_document_ids: s.standard_onboarding_document_ids || [],
       default_contract_template_id: s.default_contract_template_id ?? null,
       default_contract_config_id: s.default_contract_config_id ?? null,
       token_expiry_hours: s.token_expiry_hours ?? 168,
@@ -431,7 +447,9 @@ const saveSettings = async () => {
   saveError.value = false;
   try {
     const params = agencyId.value ? { agencyId: agencyId.value } : {};
-    await api.put('/hiring/settings', form.value, { params });
+    const settings = { ...form.value };
+    if (phase.value !== 'onboarding') delete settings.standard_onboarding_document_ids;
+    await api.put('/hiring/settings', settings, { params });
     saveMsg.value = 'Settings saved.';
   } catch (e) {
     saveMsg.value = e.response?.data?.error?.message || 'Failed to save.';

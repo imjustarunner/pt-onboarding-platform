@@ -421,7 +421,7 @@
                   <span class="task-pill" :class="pillClass(activeTask)">{{ pillLabel(activeTask) }}</span>
                 </div>
               </div>
-              <button class="panel-close" @click="closePanel">×</button>
+              <button class="panel-close" type="button" aria-label="Close document" @click="closePanel">×</button>
             </div>
 
             <div class="task-panel-body">
@@ -445,15 +445,20 @@
                 </button>
               </div>
 
-              <div v-if="panelStep !== 'consent' || activeTask.status === 'completed'" class="review-block">
+              <div v-if="panelStep !== 'consent' || activeTask.status === 'completed'" :class="['review-block', { 'form-first': showFieldEntryChoice && entryMode === 'form' }]">
                 <iframe v-if="isContractTask && activeTaskDetail?.document?.htmlContent" ref="contractFrame" class="contract-html-preview" :srcdoc="contractPreviewHtml" sandbox="allow-scripts" :title="activeTask.title || 'Employment agreement'" @load="previewReady = true" />
-                <HireDocumentPreview v-else-if="activeTaskDetail?.document" :key="activeTask.id" :http="portalApi"
-                  :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || onDocumentFields.length > 0)" :field-definitions="onDocumentFields" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" />
+                <div v-if="showFieldEntryChoice" class="doc-entry-choice" aria-label="Document entry method">
+                  <button type="button" :aria-pressed="entryMode === 'form'" @click="entryMode = 'form'">Fill in fields</button>
+                  <button type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Type on the page</button>
+                  <p>{{ requiredFieldProgress }}</p>
+                </div>
+                <HireDocumentPreview v-if="activeTaskDetail?.document && !(isContractTask && activeTaskDetail.document.htmlContent)" :key="activeTask.id" :http="portalApi"
+                  :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || entryMode === 'page' && onDocumentFields.length > 0)" :field-definitions="entryMode === 'page' ? onDocumentFields : []" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" />
                 <div v-if="detachedFields.length && activeTask.status !== 'completed'" class="doc-form-fields">
                   <div v-if="!activeTaskDetail?.document?.htmlContent" class="doc-form-intro">
                     <div class="doc-form-title">{{ activeTask.title }}</div>
                     <p v-if="activeTask.description" class="doc-form-desc">{{ activeTask.description }}</p>
-                    <p class="doc-form-hint">Complete any additional fields below, then proceed to sign.</p>
+                    <p class="doc-form-hint">Enter your information and check it against the document before signing.</p>
                   </div>
                   <div
                     v-for="field in detachedFields"
@@ -461,12 +466,13 @@
                     class="doc-field"
                     :data-field-id="field.id"
                   >
-                    <label class="doc-field-label">
+                    <label class="doc-field-label" :for="field.type === 'radio' ? undefined : 'hire-doc-' + field.id">
                       {{ formatFieldLabel(field) }}
                       <span v-if="field.required" class="doc-field-req">*</span>
                     </label>
                     <input
                       v-if="field.type !== 'date' && field.type !== 'checkbox' && field.type !== 'select' && field.type !== 'radio' && field.type !== 'textarea'"
+                      :id="'hire-doc-' + field.id"
                       v-model="fieldValues[field.id]"
                       :type="field.type === 'ssn' ? 'password' : 'text'"
                       :placeholder="field.type === 'ssn' ? 'Enter SSN' : ''"
@@ -474,16 +480,18 @@
                     />
                     <textarea
                       v-else-if="field.type === 'textarea'"
+                      :id="'hire-doc-' + field.id"
                       v-model="fieldValues[field.id]"
                       class="doc-field-input doc-field-textarea"
                       rows="3"
                     />
                     <label v-else-if="field.type === 'checkbox'" class="doc-field-check">
-                      <input v-model="fieldValues[field.id]" type="checkbox" />
+                      <input :id="'hire-doc-' + field.id" v-model="fieldValues[field.id]" type="checkbox" />
                       <span>{{ formatFieldLabel(field) }}</span>
                     </label>
                     <select
                       v-else-if="field.type === 'select'"
+                      :id="'hire-doc-' + field.id"
                       v-model="fieldValues[field.id]"
                       class="doc-field-input"
                     >
@@ -509,6 +517,7 @@
                     </div>
                     <input
                       v-else-if="field.autoToday"
+                      :id="'hire-doc-' + field.id"
                       v-model="fieldValues[field.id]"
                       type="text"
                       disabled
@@ -516,6 +525,7 @@
                     />
                     <input
                       v-else
+                      :id="'hire-doc-' + field.id"
                       v-model="fieldValues[field.id]"
                       type="date"
                       class="doc-field-input"
@@ -1393,7 +1403,16 @@ const fillableFields = computed(() => {
 });
 
 const onDocumentFields = computed(() => activeTaskDetail.value?.document?.templateType === 'pdf' ? fillableFields.value.filter(canFillOnDocument) : []);
-const detachedFields = computed(() => fillableFields.value.filter(field => !onDocumentFields.value.includes(field)));
+const entryMode = ref('page');
+const showFieldEntryChoice = computed(() => activeTask.value?.status !== 'completed' &&
+  activeTask.value?.actionType !== 'review' && !isContractTask.value && onDocumentFields.value.length > 0);
+const detachedFields = computed(() => entryMode.value === 'form'
+  ? fillableFields.value : fillableFields.value.filter(field => !onDocumentFields.value.includes(field)));
+const requiredFieldProgress = computed(() => {
+  const required = fillableFields.value.filter(field => field.required);
+  const answered = required.filter(field => field.type === 'checkbox' ? !!fieldValues.value[field.id] : String(fieldValues.value[field.id] ?? '').trim());
+  return required.length ? `${answered.length} of ${required.length} required fields filled` : 'Review your entries before signing';
+});
 
 const formatFieldLabel = (field) => field?.label || field?.type || 'Field';
 
@@ -1418,7 +1437,7 @@ function initFieldValues(taskDetail) {
       } else if (field?.autoToday) {
         next[field.id] = new Date().toLocaleDateString('en-US');
       } else {
-        next[field.id] = field?.defaultValue || '';
+        next[field.id] = field?.defaultValue || (isOnboardingPortal.value && field.id === 'legal_name' ? portalData.value?.workflow?.profile?.full_legal_name || '' : '');
       }
     });
   }
@@ -1441,6 +1460,7 @@ const pillLabel = (t) => {
 
 const selectTask = async (task) => {
   previewReady.value = false;
+  entryMode.value = isOnboardingPortal.value ? 'form' : 'page';
   documentAnnotations.value = [];
   taskSignature.value = '';
   activeTaskId.value = task.id;
@@ -2621,4 +2641,5 @@ onMounted(async () => {
   .task-panel { width: min(920px, 100vw); max-height: 100vh; border-radius: 0; }
 }
 .contract-html-preview{display:block;width:100%;height:min(70dvh,760px);min-height:420px;border:1px solid #d6dce5;border-radius:8px;background:white}
+.review-block.form-first{display:flex;flex-direction:column}.form-first .doc-entry-choice{order:-2}.form-first .doc-form-fields{order:-1}.doc-entry-choice{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 14px}.doc-entry-choice button{font:inherit;border:1px solid #bfd5cc;border-radius:8px;padding:9px 14px;background:white;color:#18483a;cursor:pointer}.doc-entry-choice button[aria-pressed=true]{color:#fff;background:#17624b;border-color:#17624b}.doc-entry-choice p{color:#4b675e;font-size:.85rem;margin:0 0 0 auto}
 </style>

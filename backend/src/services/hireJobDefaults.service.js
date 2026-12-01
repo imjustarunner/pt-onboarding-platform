@@ -22,7 +22,8 @@ export async function getSharedHireDefaults(agencyId, db = pool) {
   const settings = jsonObject(agency.prehire_settings);
   const [[identity]] = await db.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
   const { trainingDefinitionsFor } = await import('./documentTrainingContent.js');
-  return { phases: Object.fromEntries(phases.map(phase => [phase, phaseDefaults(settings, phase)])),
+  return { standardOnboardingDocumentIds: settings.standard_onboarding_document_ids || [],
+    phases: Object.fromEntries(phases.map(phase => [phase, phaseDefaults(settings, phase)])),
     guides: trainingDefinitionsFor(identity || {}).map(d => ({ key: d.documentKey, title: d.title })) };
 }
 export async function validateJobHireDefaults(config, agencyId, db = pool) {

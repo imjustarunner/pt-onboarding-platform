@@ -8,6 +8,9 @@ import { composeWorkflow, sanitizeWorkflow, jsonObject } from '../utils/hirePort
 import { taskPhase, listPrehireReceiptFiles } from './hireJourney.service.js';
 import { isEmploymentContract } from '../utils/contractSignatureFields.js';
 import { assignPackageToUser } from './packageAssignment.service.js';
+import { onboardingStandardDocuments } from './onboardingStandardDocuments.service.js';
+import { needsClinicalProfile } from '../utils/hireClinicalProfile.js';
+import { supportsHireServiceProfiles } from '../utils/hireOnboardingProfiles.js';
 import { assertHireFormReady } from '../utils/hireDocumentFields.js';
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
@@ -20,14 +23,14 @@ export function packageClosed(phase, user, journey = {}) {
     : !!journey.onboarding_completed_at || !['PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING'].includes(user.status);
 }
 async function context(userId, agencyId, db, lock = false) {
-  const [[user]] = await db.execute(`SELECT id, first_name, last_name, personal_email, email, work_email, status FROM users WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [userId]);
+  const [[user]] = await db.execute(`SELECT id, first_name, last_name, personal_email, email, work_email, status, role, sees_clients, has_provider_access FROM users WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [userId]);
   const [[membership]] = await db.execute('SELECT user_id FROM user_agencies WHERE user_id = ? AND agency_id = ? AND COALESCE(is_active, 1) = 1', [userId, agencyId]);
   if (!user || !membership) fail('Person not found in this organization.', 404);
   const [[journey]] = await db.execute('SELECT prehire_completed_at, onboarding_started_at, onboarding_completed_at FROM hire_journeys WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
   const [[owner]] = await db.execute('SELECT agency_id FROM hire_portal_packets WHERE user_id = ?', [userId]);
   if (owner && Number(owner.agency_id) !== agencyId) fail('The hire package belongs to another organization.', 403);
   const packet = await portalPacket(userId, agencyId, db);
-  const [[agency]] = await db.execute('SELECT prehire_settings FROM agencies WHERE id = ?', [agencyId]);
+  const [[agency]] = await db.execute('SELECT prehire_settings, id, slug, feature_flags FROM agencies WHERE id = ?', [agencyId]);
   const settings = jsonObject(agency?.prehire_settings);
   const [[profile]] = await db.execute('SELECT applied_role FROM hiring_profiles WHERE candidate_user_id = ? LIMIT 1', [userId]);
   const mapping = (settings.role_package_mappings || []).find(m => String(m.role || '').toLowerCase() === String(profile?.applied_role || '').toLowerCase());
@@ -37,7 +40,7 @@ async function context(userId, agencyId, db, lock = false) {
   const workflow = preparing ? defaults.workflow : sanitizeWorkflow(packet.workflow);
   // Defaults for the future phase must not change the retained pre-hire configuration.
   workflow.resources = [...(packet.workflow?.resources || []).filter(r => r.phase === 'pre_hire'), ...workflow.resources.filter(r => r.phase === 'onboarding')];
-  return { user: { ...user, applied_role: profile?.applied_role }, journey: journey || {}, packet, workflow, preparing, training: defaults.training, fingerprintingInstructions: fingerprintingDefaultInstructions(settings),
+  return { user: { ...user, applied_role: profile?.applied_role }, journey: journey || {}, packet, workflow, preparing, training: defaults.training, settings, agency, fingerprintingInstructions: fingerprintingDefaultInstructions(settings),
     suggestedOnboardingPackageId: defaults.packageId || mapping?.packageId || settings.default_onboarding_package_id || null };
 }
 export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
@@ -62,9 +65,23 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     }
   }
   const fingerprintingAvailable = !packageClosed('pre_hire', ctx.user, ctx.journey) && !!await loadHireFingerprintingGuide(agencyId, db);
+  let standardDocuments = [], standardDocumentsError = '';
+  if (ctx.preparing) {
+    try { standardDocuments = await onboardingStandardDocuments(agencyId, ctx.settings.standard_onboarding_document_ids, db); }
+    catch (error) { if (error.status !== 400) throw error; standardDocumentsError = error.message; }
+  }
+  const serviceProfiles = supportsHireServiceProfiles(ctx.agency);
+  let profileExperience = null;
+  if (serviceProfiles && submissions.some(item => item.phase === 'onboarding' && item.step_key === 'user-setup')) {
+    const [[submitted]] = await db.execute(`SELECT encrypted_value FROM hire_portal_submissions
+      WHERE user_id = ? AND phase = 'onboarding' AND step_key = 'user-setup' AND completed_at IS NOT NULL`, [userId]);
+    if (submitted?.encrypted_value) profileExperience = jsonObject(decryptGuardianIntake(jsonObject(submitted.encrypted_value))).serviceExperience || null;
+  }
   return { candidate: ctx.user, fingerprintingAvailable, ...(fingerprintingAvailable ? { fingerprintingInstructions: ctx.fingerprintingInstructions } : {}), revision: revisionOf(ctx.packet), phases: Object.fromEntries(['pre_hire','onboarding'].map(phase => [phase, {
     closed: packageClosed(phase, ctx.user, ctx.journey), preparing: phase === 'onboarding' && ctx.preparing,
     training: phase === 'onboarding' ? ctx.training : null,
+    ...(phase === 'onboarding' ? { standardDocuments, standardDocumentsError, serviceProfiles,
+      selectedServiceProfiles: ctx.packet.onboardingServiceProfiles ?? (serviceProfiles && ctx.preparing && needsClinicalProfile(ctx.user) ? ['clinical'] : []), profileExperience } : {}),
     packageId: ctx.packet[packetKey(phase)] || null,
     suggestedPackageId: phase === 'onboarding' ? ctx.suggestedOnboardingPackageId : null,
     workflow: { resources: ctx.workflow.resources.filter(r => r.phase === phase), excludedResourceIds: ctx.workflow.excludedResourceIds || [] },

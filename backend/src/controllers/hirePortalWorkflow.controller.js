@@ -32,7 +32,7 @@ export async function saveWorkflowStep(req, res, next) {
     } else if (ctx.phase === 'onboarding' && ctx.step?.kind === 'school-availability') {
       value = validateSchoolServiceAvailability(req.body?.values);
     } else if (ctx.phase === 'onboarding' && ctx.step?.kind === 'user-setup') {
-      value = validateHireUserSetup(req.body?.values, ctx.step.clinical, ctx.step.focusGroups);
+      value = validateHireUserSetup(req.body?.values, ctx.step.clinical, ctx.step.focusGroups, ctx.step.serviceProfiles);
     } else if (ctx.phase === 'onboarding' && ctx.step?.kind === 'staff-communications') {
       if(req.body?.complete === false)fail('Review and sign your texting choices. Every choice may be No.');
       value = req.body;

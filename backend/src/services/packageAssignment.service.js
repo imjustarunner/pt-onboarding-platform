@@ -7,7 +7,7 @@ import DocumentTemplate from '../models/DocumentTemplate.model.js';
 import CustomChecklistItem from '../models/CustomChecklistItem.model.js';
 import { assertHireFormReady } from '../utils/hireDocumentFields.js';
 
-export async function assignPackageToUser({ packageId, userId, agencyId, assignedByUserId = null, dueDate = null, connection = null, additionalDocuments = [], additionalModules = [], additionalTracks = [], documentsOnly = false, reusePhaseItems = false }) {
+export async function assignPackageToUser({ packageId, userId, agencyId, assignedByUserId = null, dueDate = null, connection = null, additionalDocuments = [], standardDocuments = null, additionalModules = [], additionalTracks = [], documentsOnly = false, reusePhaseItems = false }) {
   const pkg = await OnboardingPackage.findById(packageId);
   if (!pkg || !pkg.is_active || (pkg.agency_id && Number(pkg.agency_id) !== Number(agencyId))) {
     throw Object.assign(new Error('Select an active package belonging to this organization.'), { status: 400 });
@@ -17,6 +17,19 @@ export async function assignPackageToUser({ packageId, userId, agencyId, assigne
     OnboardingPackage.getDocuments(packageId), OnboardingPackage.getChecklistItems(packageId),
     OnboardingPackage.getIntakeLinks(packageId)
   ]);
+  if (pkg.package_type === 'onboarding' && standardDocuments == null && !reusePhaseItems) {
+    const { onboardingStandardDocuments } = await import('./onboardingStandardDocuments.service.js');
+    const { jsonObject } = await import('../utils/hirePortalWorkflow.js');
+    const [[agency]] = await (connection || pool).execute('SELECT prehire_settings FROM agencies WHERE id=?', [agencyId]);
+    standardDocuments = await onboardingStandardDocuments(agencyId, jsonObject(agency?.prehire_settings).standard_onboarding_document_ids, connection || pool);
+  }
+  if (standardDocuments?.length) {
+    const ids = new Set(standardDocuments.map(document => document.id));
+    const remaining = documents.filter(document => !ids.has(Number(document.document_template_id)));
+    documents.splice(0, documents.length,
+      ...standardDocuments.map(document => ({ document_template_id: document.id, action_type: document.action })),
+      ...remaining);
+  }
   for (const id of additionalDocuments.map(Number).filter(Boolean)) if (!documents.some((d) => Number(d.document_template_id) === id)) documents.push({ document_template_id: id });
   if (!documentsOnly) {
     for (const id of additionalModules.map(Number).filter(Boolean)) if (!modules.some(m => Number(m.module_id) === id)) modules.push({ module_id: id });

@@ -10,6 +10,11 @@
       <p v-if="message" role="status" class="success">{{ message }}</p><p v-if="error" role="alert">{{ error }}</p>
       <fieldset :disabled="saving">
         <label class="package-label">{{ phaseLabel }} package<select :value="selectedPackage" @change="selectPackage($event.target.value)"><option value="">{{ scope === 'all' ? 'No shared package selected' : `Use all-jobs default${sharedPackageName ? ' · ' + sharedPackageName : ''}` }}</option><option v-for="pkg in phasePackages" :key="pkg.id" :value="pkg.id">{{ pkg.name }}</option></select></label>
+        <section v-if="phase === 'onboarding' && standardDocuments.length" class="inherited">
+          <h4>Required standard documents</h4>
+          <ul><li v-for="doc in standardDocuments" :key="doc.id">{{ doc.name }}</li></ul>
+          <p>Every job includes these documents. People Operations manages them in Onboarding settings.</p>
+        </section>
         <HirePackageContents :package-id="effectivePackage" :documents-only="phase === 'pre_hire'" />
         <p class="help">A package is a reusable collection. The items below are added to it.</p>
         <template v-if="scope === 'job'">
@@ -45,6 +50,8 @@ const emit = defineEmits(['update:modelValue']);
 const clone = value => JSON.parse(JSON.stringify(value));
 const phases = [{ key: 'pre_hire', label: 'Pre-hire' }, { key: 'onboarding', label: 'Onboarding' }];
 const phase = ref('pre_hire'), scope = ref('job'), saved = ref({}), drafts = ref({});
+const standardIds = ref([]);
+const standardDocuments = computed(() => standardIds.value.map(id => templates.value.find(item => Number(item.id) === Number(id)) || { id, name: 'Unavailable document · review onboarding settings' }));
 const templates = ref([]), packages = ref([]), modules = ref([]), tracks = ref([]), guides = ref([]);
 const loading = ref(false), saving = ref(false), loadError = ref(''), error = ref(''), message = ref(''), defaultsVersion = ref(0);
 const model = computed({ get: () => props.modelValue, set: value => emit('update:modelValue', value) });
@@ -75,6 +82,7 @@ async function load() {
   try {
     const responses = await Promise.all(['/hiring/package-defaults', '/onboarding-packages', '/document-templates', '/modules', '/tracks'].map(url => api.get(url, { params: { ...params(), limit: 1000 } })));
     if (request !== sequence) return;
+    standardIds.value = responses[0].data.standardOnboardingDocumentIds || [];
     saved.value = clone(responses[0].data.phases); drafts.value = clone(saved.value); guides.value = responses[0].data.guides || [];
     packages.value = available(responses[1].data); templates.value = available(responses[2].data); modules.value = available(responses[3].data); tracks.value = available(responses[4].data);
   } catch { if (request === sequence) loadError.value = 'Could not load job package defaults.'; }
