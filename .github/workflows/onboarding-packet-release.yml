@@ -34,7 +34,13 @@ jobs:
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
       - name: Shared and onboarding backend preflight
-        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
+        # The protected/open-password PDF fixtures exercise the production
+        # Ghostscript handling rather than skipping the signing behavior.
+        # Install it explicitly; hosted runners do not guarantee this utility.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ghostscript
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
       - name: Shared and onboarding interface preflight
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-frontend.json
       - name: Require complete preflight coverage
