@@ -3,7 +3,7 @@ export function plotlineDb(){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`
  CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT UNIQUE,username TEXT,personal_email TEXT,password_hash TEXT,first_name TEXT,last_name TEXT,role TEXT,status TEXT,is_active INTEGER DEFAULT 1,is_archived INTEGER DEFAULT 0,email_verified_at TEXT,has_provider_access INTEGER DEFAULT 0,has_staff_access INTEGER DEFAULT 0,has_hiring_access INTEGER DEFAULT 0);
- CREATE TABLE agencies(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,slug TEXT UNIQUE,portal_url TEXT,organization_type TEXT,is_active INTEGER DEFAULT 1,is_archived INTEGER DEFAULT 0,feature_flags TEXT,color_palette TEXT,theme_settings TEXT,careers_page_json TEXT,logo_url TEXT,timezone TEXT);
+ CREATE TABLE agencies(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,slug TEXT UNIQUE,portal_url TEXT,organization_type TEXT,is_active INTEGER DEFAULT 1,is_archived INTEGER DEFAULT 0,feature_flags TEXT,color_palette TEXT,theme_settings TEXT,careers_page_json TEXT,logo_url TEXT,timezone TEXT,prehire_settings TEXT);
  CREATE TABLE user_agencies(user_id INTEGER,agency_id INTEGER,is_active INTEGER,agency_role TEXT,PRIMARY KEY(user_id,agency_id));
  CREATE TABLE user_agency_access_profiles(user_id INTEGER,agency_id INTEGER,role_baseline TEXT,permissions_baseline TEXT,role_override TEXT,permissions_overrides TEXT,effective_role TEXT,effective_permissions TEXT,PRIMARY KEY(user_id,agency_id));
  CREATE TABLE agency_business_types(agency_id INTEGER,business_type TEXT,is_enabled INTEGER);
