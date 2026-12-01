@@ -526,7 +526,7 @@
             </div>
 
             <div v-if="tab === 'references'" class="tab-body">
-              <ReferenceWorkspace :user-id="selectedId" :agency-id="effectiveAgencyId" :references="applicationReferences" :initial-reference-index="route.query.referenceIndex" :reference-request-id="route.query.referenceRequestId" :reference-contact-id="route.query.referenceContactId" />
+              <ReferenceWorkspace :user-id="selectedId" :agency-id="effectiveAgencyId" :company="agencyChoices.find(a => Number(a.id) === Number(effectiveAgencyId))" :candidate-name="[detail.user?.first_name, detail.user?.last_name].filter(Boolean).join(' ')" :references="applicationReferences" :initial-reference-index="route.query.referenceIndex" :reference-request-id="route.query.referenceRequestId" :reference-contact-id="route.query.referenceContactId" />
             </div>
           </template>
         </div>
