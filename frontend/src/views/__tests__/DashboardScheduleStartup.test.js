@@ -32,7 +32,7 @@ it('mounts My Schedule without mounting the overview while the onboarding reques
 });
 
 it('lets an ordinary provider view a coworker without mounting schedule editing controls', async () => {
-  m.get.mockImplementation(async url => ({ data: url === '/staff/directory' ? { staff: [{ id: 8, displayName: 'Test Coworker', workEmail: 'work@example.test' }] } : [] }));
+  m.get.mockImplementation(async (url, options) => ({ data: url === '/staff/directory' ? { staff: [{ id: options?.params?.agencyId === 6 ? 19 : 8, displayName: 'Test Coworker', workEmail: 'work@example.test' }] } : [] }));
   const pinia = createPinia(); setActivePinia(pinia);
   useAuthStore().user = { id: 7, role: 'provider', status: 'ACTIVE_EMPLOYEE', has_provider_access: true };
   const agency = { id: 2, name: 'Agency', organization_type: 'agency' };
@@ -42,7 +42,7 @@ it('lets an ordinary provider view a coworker without mounting schedule editing 
   wrapper = shallowMount(DashboardView, { global: { plugins: [pinia, router], renderStubDefaultSlot: true } });
   await flushPromises();
   const state = wrapper.vm.$.setupState;
-  expect(m.get).toHaveBeenCalledWith('/staff/directory', expect.objectContaining({ params: { agencyId: 2, activeOnly:true } }));
+  expect(m.get).toHaveBeenCalledWith('/staff/directory', expect.objectContaining({ params: { agencyId: 2, activeOnly:true, schedulePicker:true } }));
   state.onScheduleModalChangeUser(8); await flushPromises();
   const coworkerGrid=wrapper.findComponent({name:'ScheduleAvailabilityGrid'});
   expect(coworkerGrid.props('userId')).toBe(8);
@@ -52,6 +52,13 @@ it('lets an ordinary provider view a coworker without mounting schedule editing 
   const ownGrid=wrapper.findComponent({name:'ScheduleAvailabilityGrid'});
   expect(ownGrid.props('userId')).toBe(7);
   expect(ownGrid.props('teamAvailabilityOnly')).toBe(false);
+  ownGrid.vm.$emit('schedule-organizations', [2, 6]); await flushPromises();
+  expect(m.get).toHaveBeenCalledWith('/staff/directory', expect.objectContaining({ params: { agencyId: 6, activeOnly: true, schedulePicker: true } }));
+  expect(state.employeeSchedulePickerOptions.map(person => person.id).sort()).toEqual([19, 8]);
+  state.onScheduleModalChangeUser(19); await flushPromises();
+  const otherOrganization = wrapper.findComponent({name: 'ScheduleAvailabilityGrid'});
+  expect(otherOrganization.props('userId')).toBe(19); expect(otherOrganization.props('agencyId')).toBe(6);
+  expect(otherOrganization.props('teamAvailabilityOnly')).toBe(true);
 });
 it('uses the active agency staff directory for administrator employee calendar choices too',async()=>{
   m.get.mockImplementation(async url=>({data:url==='/staff/directory'?{staff:[{id:8,displayName:'Active Employee',workEmail:'staff@example.test'}]}:[]}));
@@ -59,7 +66,7 @@ it('uses the active agency staff directory for administrator employee calendar c
   const agency={id:2,name:'Agency',organization_type:'agency'};useAgencyStore().currentAgency=agency;useAgencyStore().userAgencies=[agency];useAgencyStore().agencies=[agency];
   const router=createRouter({history:createMemoryHistory(),routes:[{path:'/dashboard',component:DashboardView}]});await router.push('/dashboard?tab=my_schedule');await router.isReady();
   wrapper=shallowMount(DashboardView,{global:{plugins:[pinia,router],renderStubDefaultSlot:true}});await flushPromises();
-  expect(m.get).toHaveBeenCalledWith('/staff/directory',expect.objectContaining({params:{agencyId:2,activeOnly:true}}));
+  expect(m.get).toHaveBeenCalledWith('/staff/directory',expect.objectContaining({params:{agencyId:2,activeOnly:true,schedulePicker:true}}));
   expect(m.get.mock.calls.some(([url])=>url==='/users')).toBe(false);
   expect(wrapper.vm.$.setupState.employeeSchedulePickerOptions.map(person=>person.id)).toEqual([8]);
   expect(wrapper.vm.$.setupState.employeesDirectoryRows[0].agencyName).toBe('Agency');

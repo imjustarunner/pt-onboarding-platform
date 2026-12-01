@@ -21,7 +21,8 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
   http.patch.mockResolvedValue({ data: {} });
   http.get.mockImplementation(async url => ({ data:
-    url === '/hiring/candidates/2' ? { user: { first_name: 'Elena', last_name: 'Cruz', email: 'elena@example.org' }, profile: {}, jobDescription: { title: 'Counselor', descriptionText: 'School counseling' } }
+    url.endsWith('/prehire-reference-status') ? { ready: true }
+    : url === '/hiring/candidates/2' ? { user: { first_name: 'Elena', last_name: 'Cruz', email: 'elena@example.org' }, profile: {}, jobDescription: { title: 'Counselor', descriptionText: 'School counseling' } }
     : url === '/hiring/settings' ? { handbook_full_url: 'https://docs.google.com/document/d/handbook/edit', portal_workflow: { resources: [{ id: 'video', title: 'Welcome video', phase: 'pre_hire', kind: 'video', url: 'https://example.org/welcome' }, { id: 'w4', title: 'W4', phase: 'onboarding', kind: 'document' }] } }
     : url.includes('wizard-context') ? { ...officeDefaults, tokens: { COMPANY_NAME: 'Agency' }, configs: [{ id: 3, name: 'Hourly agreement' }], suggested: { configId: 3, officeLocationId: 1 } }
     : url.endsWith('prehire-link') ? { portalLink: 'https://app.itsco.health/pre-hire/existing' }
