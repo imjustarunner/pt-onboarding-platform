@@ -365,6 +365,7 @@ class ProviderScheduleEvent {
     notifyParticipants = undefined,
     reminderMinutes = undefined,
     detachFromSeries = false,
+    noticeOptions,
     updatedByUserId = null
   }) {
     const eid = Number(eventId || 0);
@@ -523,7 +524,7 @@ class ProviderScheduleEvent {
       throw e;
     }
     const updatedEvent = await this.findByIdForProvider({ eventId: eid, providerId: pid });
-    if (updatedEvent && (startAt !== undefined || endAt !== undefined)) await syncAppointmentFromProviderEvent(updatedEvent, updatedByUserId);
+    if (updatedEvent && (startAt !== undefined || endAt !== undefined)) await syncAppointmentFromProviderEvent(updatedEvent, updatedByUserId, noticeOptions);
     return updatedEvent;
   }
 

@@ -344,6 +344,7 @@ onUnmounted(stopRotateTimer);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .todays-focus__head {
+  flex-wrap: wrap;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -351,7 +352,7 @@ onUnmounted(stopRotateTimer);
   margin-bottom: 0;
 }
 .todays-focus__head-main {
-  flex: 1;
+  flex: 1 1 150px;
   min-width: 0;
   display: flex;
   flex-direction: column;

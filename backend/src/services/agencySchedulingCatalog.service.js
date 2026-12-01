@@ -15,7 +15,7 @@ function tiersFor(row) {
 /** The agency medical catalog and its approved policy are authoritative even
  * when an older global dictionary was not synchronized. No reads mutate policy.
  * Explicit global, agency, credential and add-on restrictions still win. */
-export async function resolveAgencySchedulingCatalog({ agencyId, credentialTier, allServiceCodes, eligibleServiceCodes }) {
+export async function resolveAgencySchedulingCatalog({ agencyId, credentialTier, allServiceCodes, eligibleServiceCodes, policyLookup = null }) {
   const withReference = row => ({ ...row, serviceInfo: getClinicalServiceReference(row.code) });
   const baseAll = allServiceCodes.filter(row => !isClinicalAddon(row.code, row)).map(withReference);
   const baseEligible = eligibleServiceCodes.filter(row => !isClinicalAddon(row.code, row)).map(withReference);
@@ -41,10 +41,10 @@ export async function resolveAgencySchedulingCatalog({ agencyId, credentialTier,
     if (!code) continue;
     if (!Number(medical.is_active) || isClinicalAddon(code, medical)
         || (medical.scheduling_is_active != null && !Number(medical.scheduling_is_active))
-        || !await isServiceCodeEnabledForAgency({ agencyId, serviceCode: code })) {
+        || !await (policyLookup ? policyLookup.enabled(code) : isServiceCodeEnabledForAgency({ agencyId, serviceCode: code }))) {
       all.delete(code); eligible.delete(code); continue;
     }
-    const policy = await resolvePolicyRuleForServiceCode({ agencyId, serviceCode: code, credentialTier });
+    const policy = await (policyLookup ? policyLookup.rule(code) : resolvePolicyRuleForServiceCode({ agencyId, serviceCode: code, credentialTier }));
     const row = {
       ...all.get(code), code, label: medical.description || all.get(code)?.label || code,
       isBillable: true, defaultNoteType: all.get(code)?.defaultNoteType || defaultClinicalNoteType(code),

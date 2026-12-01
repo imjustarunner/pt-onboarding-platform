@@ -44,9 +44,8 @@
           </option>
         </select>
         <strong v-else>{{ serviceCodeLabel || serviceCode || '—' }}</strong>
-        <span v-if="editable && serviceCodeLabel.length > 16" class="detail">{{ serviceCodeLabel }}</span>
+        <slot name="service-assist" />
       </div>
-      <div v-if="$slots['service-assist']" class="na-quick-session__cell"><slot name="service-assist" /></div>
       <slot name="assessment-type" />
       <div class="na-quick-session__cell na-quick-session__cell--participants">
         <span class="lbl">Participants</span>

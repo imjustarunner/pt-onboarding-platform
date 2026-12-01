@@ -70,6 +70,7 @@
             <input
               class="ahf-input ahf-input--time"
               type="time"
+              id="appointment-end-time"
               :value="endTime"
               :disabled="disabled"
               @change="emit('update:endTime', String($event.target.value || ''))"
@@ -154,22 +155,20 @@
         <div v-if="showPrimaryServiceCode" class="ahf-field ahf-field--grow">
           <span class="ahf-label">Service code <span class="ahf-req">*</span></span>
           <div class="ahf-service-code-control">
-          <select
-            class="ahf-input"
-            :value="primaryServiceCode"
-            aria-label="Service code"
-            :disabled="disabled || !primaryServiceCodeOptions.length"
-            @change="emit('update:primaryServiceCode', String($event.target.value || ''))"
-          >
-            <option value="">Select service code…</option>
-            <option v-if="primaryServiceCode && !primaryServiceCodeOptions.some(option => option.code === primaryServiceCode)" :value="primaryServiceCode">{{ primaryServiceCode }}</option>
-            <optgroup v-for="group in primaryServiceCodeGroups" :key="group.label" :label="group.label">
-              <option v-for="opt in group.options" :key="`ahf-psc-${opt.code}`" :value="opt.code">{{ formatCodeLabel(opt) }}</option>
-            </optgroup>
-          </select>
+            <div class="ahf-code-picker" @keydown.esc="closeCodePicker" @focusout="leaveCodePicker">
+              <button ref="codeTrigger" type="button" class="ahf-input ahf-code-trigger" aria-label="Service code"
+                :aria-expanded="codePickerOpen" :disabled="disabled || !primaryServiceCodeOptions.length"
+                @click="codePickerOpen = !codePickerOpen">{{ selectedCodeLabel || 'Select service code…' }}</button>
+              <div v-if="codePickerOpen && !disabled" class="ahf-code-options" role="group" aria-label="Available service codes">
+                <fieldset v-for="group in primaryServiceCodeGroups" :key="group.label">
+                  <legend>{{ group.label }}</legend>
+                  <button v-for="opt in group.options" :key="opt.code" type="button" :aria-pressed="opt.code === primaryServiceCode"
+                    @click="chooseCode(opt.code)">{{ formatCodeLabel(opt) }}</button>
+                </fieldset>
+              </div>
+            </div>
             <ServiceInformation presentation="button" :service-code="primaryServiceCode" :agency-id="agencyId" :service-info="primaryServiceCodeOptions.find(option => String(option.code).toUpperCase() === String(primaryServiceCode).toUpperCase())?.serviceInfo || null" />
           </div>
-          <button v-if="hasMorePrimaryServices" type="button" class="ahf-more-services" :aria-expanded="moreServices" :disabled="disabled" @click="moreServices=!moreServices">{{ moreServices?'Show common services':'Looking for more services?' }}</button>
           <p v-if="selectedServiceDuration" class="ahf-hint">Default duration · {{ selectedServiceDuration }} min</p>
           <p v-if="serviceCodeMessage" class="ahf-hint" role="status">{{serviceCodeMessage}}</p>
           <p v-if="adminCatalogLinks" class="ahf-admin-link-wrap">
@@ -659,21 +658,39 @@ function selectDelivery(modality, audioOnly) {
   if (props.audioOnly !== audioOnly) emit('update:audioOnly', audioOnly);
   emit('update:modality', modality);
 }
-const moreServices = ref(false);
+const codePickerOpen = ref(false);
+const codeTrigger = ref(null);
+const selectedCodeLabel = computed(() => {
+  const option = props.primaryServiceCodeOptions.find(row => row.code === props.primaryServiceCode);
+  return option ? formatCodeLabel(option) : props.primaryServiceCode;
+});
+function closeCodePicker() {
+  codePickerOpen.value = false;
+  codeTrigger.value?.focus();
+}
+function leaveCodePicker(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) codePickerOpen.value = false;
+}
+function chooseCode(code) {
+  emit('update:primaryServiceCode', code);
+  closeCodePicker();
+}
 const primaryServiceCodeGroups = computed(() => {
-  const groups = [
-    { label: 'Common services', options: [] },
-    { label: 'Additional eligible services', options: [] }
-  ];
-  for (const option of visiblePrimaryServiceCodeOptions.value) {
-    groups[commonServiceCodes.value.has(String(option.code).toUpperCase()) ? 0 : 1].options.push(option);
+  const groups = new Map();
+  for (const option of props.primaryServiceCodeOptions) {
+    const code = String(option.code).toUpperCase();
+    let label = 'Other eligible services';
+    if (['90791', '90837'].includes(code)) label = 'Common services';
+    else if (/^908/.test(code)) label = 'Psychotherapy';
+    else if (/^96/.test(code)) label = 'Testing and assessment';
+    else if (/^[HTS]/.test(code) && /\d/.test(code)) label = 'Behavioral health and support services';
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(option);
   }
-  return groups.filter(group => group.options.length);
+  return [...groups].sort(([a], [b]) => a === 'Common services' ? -1 : b === 'Common services' ? 1 : a.localeCompare(b))
+    .map(([label, options]) => ({ label, options }));
 });
 const actualDurationMinutes=computed(()=>{const minutes=time=>/^\d{2}:\d{2}$/.test(time)?Number(time.slice(0,2))*60+Number(time.slice(3)):NaN;const duration=minutes(props.endTime)-minutes(props.startTime);return duration>0?duration:null;});
-const commonServiceCodes = computed(() => new Set(['90837','90791',String(props.primaryServiceCode || '').toUpperCase()]));
-const hasMorePrimaryServices = computed(() => props.primaryServiceCodeOptions.some(option=>['90837','90791'].includes(String(option.code).toUpperCase())) && props.primaryServiceCodeOptions.some(option=>!commonServiceCodes.value.has(String(option.code).toUpperCase())));
-const visiblePrimaryServiceCodeOptions = computed(() => !hasMorePrimaryServices.value || moreServices.value ? props.primaryServiceCodeOptions : props.primaryServiceCodeOptions.filter(option=>commonServiceCodes.value.has(String(option.code).toUpperCase())));
 const selectedServiceDuration = computed(() => props.primaryServiceCodeOptions.find(option=>String(option.code).toUpperCase()===String(props.primaryServiceCode).toUpperCase())?.defaultDurationMinutes || null);
 const filteredRoomPreferenceOptions = computed(() => props.preferredRoomOptions.filter(r => `${roomNumberOf(r)} ${roomNameOf(r)}`.toLowerCase().includes(roomPreferenceSearch.value.trim().toLowerCase())));
 const roomPreferenceSummary = computed(() => roomPreferenceIds.value.map((id,index) => { const room=props.preferredRoomOptions.find(r => Number(r.id || r.roomId)===id); return `${index+1}. ${room ? officeRoomTitle(room) : `Room ${id}`}`; }).join(' → '));
@@ -987,6 +1004,15 @@ function nudgeEnd(deltaMin) {
 </script>
 
 <style scoped>
+.ahf-code-picker { flex:1;min-width:0; }
+.ahf-code-trigger { width:100%;text-align:left;white-space:normal;cursor:pointer; }
+.ahf-code-trigger::after { content:'▾';float:right; }
+.ahf-code-options { max-height:18rem;overflow:auto;padding:8px;border:1px solid #c6d5e3;border-radius:8px;background:white; }
+.ahf-code-options fieldset { border:0;padding:4px;margin:0;min-width:0; }
+.ahf-code-options legend { font-size:.8rem;font-weight:700;color:#46627a; }
+.ahf-code-options button { display:block;width:100%;padding:8px;border:0;text-align:left;color:#142e49;background:white;font:inherit;cursor:pointer; }
+.ahf-code-options button:hover,.ahf-code-options button[aria-pressed=true] { background:#eaf2fb; }
+
 .ahf-more-services{font:inherit;font-size:.85rem;color:#245b9a;background:none;border:0;text-decoration:underline;cursor:pointer;padding:8px 0}.ahf-more-services:focus-visible{outline:3px solid #bd9141;outline-offset:3px}
 .ahf-service-code-control{display:flex;align-items:center;gap:8px;min-width:0}.ahf-service-code-control>select{flex:1;min-width:0;width:0}
 
@@ -1621,6 +1647,15 @@ function nudgeEnd(deltaMin) {
 </style>
 
 <style scoped>
+.ahf-code-picker { flex:1;min-width:0; }
+.ahf-code-trigger { width:100%;text-align:left;white-space:normal;cursor:pointer; }
+.ahf-code-trigger::after { content:'▾';float:right; }
+.ahf-code-options { max-height:18rem;overflow:auto;padding:8px;border:1px solid #c6d5e3;border-radius:8px;background:white; }
+.ahf-code-options fieldset { border:0;padding:4px;margin:0;min-width:0; }
+.ahf-code-options legend { font-size:.8rem;font-weight:700;color:#46627a; }
+.ahf-code-options button { display:block;width:100%;padding:8px;border:0;text-align:left;color:#142e49;background:white;font:inherit;cursor:pointer; }
+.ahf-code-options button:hover,.ahf-code-options button[aria-pressed=true] { background:#eaf2fb; }
+
 .ahf--book .ahf-section { padding: 10px 12px; gap: 8px; }
 .ahf--book .ahf-service-client-fields { align-items: flex-start; }
 .ahf--book .ahf-service-client-fields > .ahf-field { gap: 5px; }

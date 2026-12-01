@@ -45,7 +45,7 @@ export async function moveOfficeFromProviderEvent(providerScheduleEventId, start
 
 // Calendar series edits call updateForProvider for every affected occurrence.
 // Keep each appointment and its clinical service time aligned with that occurrence.
-export async function syncAppointmentFromProviderEvent(event, actorUserId = null) {
+export async function syncAppointmentFromProviderEvent(event, actorUserId = null, noticeOptions) {
   const appointment = await Appointment.findByProviderScheduleEventId(event.id);
   if (!appointment) return;
   await Appointment.update(appointment.id, {
@@ -56,7 +56,7 @@ export async function syncAppointmentFromProviderEvent(event, actorUserId = null
   await scheduleSessionNotifications(appointment.id, { replace: true });
   const instant = v => new Date(v instanceof Date ? v : String(v).replace(' ', 'T').replace(/Z?$/, 'Z')).getTime();
   if (instant(appointment.startAt) !== instant(event.start_at) || instant(appointment.endAt) !== instant(event.end_at)) {
-    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointment.id, { eventType: 'moved', before: appointment, actorUserId });
+    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointment.id, { eventType: 'moved', before: appointment, actorUserId, ...noticeOptions });
   }
 }
 

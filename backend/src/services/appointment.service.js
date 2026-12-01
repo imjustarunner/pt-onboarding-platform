@@ -827,7 +827,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
   }
 
   if (!deferScheduleNotice && (moved || (updatePatch.videoRoomMode === 'google_meet' && (patch.participants || existing.audioOnly !== (patch.audioOnly ?? existing.audioOnly))) || ['modality','roomId','serviceLocationId','providerUserId',...(nluVideoChoice?['videoRoomMode','externalMeetingUrl']:[])].some(k => patch[k] !== undefined && String(patch[k]) !== String(existing[k])))) {
-    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointmentId, { eventType: moved ? 'moved' : 'updated', before: existing, actorUserId });
+    await (await import('./appointmentScheduleNotice.service.js')).appointmentScheduleNotices.queue(appointmentId, { eventType: moved ? 'moved' : 'updated', before: existing, actorUserId, ...options.noticeOptions });
   }
   if (!moved && (patch.customReminders !== undefined || patch.notificationMode !== undefined)) await scheduleSessionNotifications(appointmentId, { replace: true });
   if (!existing.officeEventId && (moved || patch.serviceLocationId !== undefined || patch.modality !== undefined)) {

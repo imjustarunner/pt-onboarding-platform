@@ -258,7 +258,7 @@
           <span v-if="approvalMessage" role="status">{{ approvalMessage }}</span>
         </section>
 
-        <div v-else-if="showStartPage && !workspaceReady && (route.query.noteId || route.query.clinicalNoteId || route.query.clinical_note_id || route.query.draftId || route.query.draft_id)"
+        <div v-else-if="openingInitialSelection"
           class="na-session-loading" role="status">Opening the saved note…</div>
         <template v-else-if="showStartPage">
         <p v-if="approvalError" class="na-delete-err" role="alert">{{ approvalError }}</p>
@@ -944,7 +944,10 @@
           @all-rated="scrollToTypeSpeakPanel"
         />
 
-        <TreatmentPlanApprovalPanel v-if="planAwaitingReview?.id && effectiveClientId && !signedNoteViewerId" :agency-id="Number(planAwaitingReview.agency_id || chartAgencyIdForSave || noteAidAgencyId || currentAgencyId)" :client-id="Number(planAwaitingReview.client_id || effectiveClientId)" :plan-id="Number(planAwaitingReview.id)" read-only @updated="loadClientTreatmentPlan(effectiveClientId)" />
+        <details v-if="planAwaitingReview?.id && effectiveClientId && !signedNoteViewerId" :key="planAwaitingReview.id" class="na-review-disclosure">
+          <summary>Treatment plan review</summary>
+          <TreatmentPlanApprovalPanel :agency-id="Number(planAwaitingReview.agency_id || chartAgencyIdForSave || noteAidAgencyId || currentAgencyId)" :client-id="Number(planAwaitingReview.client_id || effectiveClientId)" :plan-id="Number(planAwaitingReview.id)" read-only @updated="loadClientTreatmentPlan(effectiveClientId)" />
+        </details>
         <div v-if="isTerminationAid && !chartNoteReadOnly" class="na-plan-fields">
           <label for="na-termination-reason">Reason for termination</label>
           <select id="na-termination-reason" v-model="terminationReason" class="na-input" @change="onTerminationReasonChange">
@@ -1128,9 +1131,10 @@
               </span>
             </label>
             <small v-if="morning99051NeedsReview" class="muted">Weekday mornings are outside regular hours, but 99051 requires Billing to verify payer authorization.</small>
-            <ClinicalActionButton action="generate" :disabled="csGenerateDisabled" :busy="generating" @click="generateNote({ backgroundReview: true })" />
+            <ClinicalActionButton action="generate" class="na-generate-action" :disabled="csGenerateDisabled" :busy="generating" @click="generateNote({ backgroundReview: true })" />
           </div>
           <NarrivaSessionConfirmations :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" v-model:risk="narrivaRiskIncluded" />
+          <p v-if="csGenerateDisabled && !generating" class="na-generate-hint" role="status">{{ csGenerateReason }}</p>
           <small v-if="generateError" class="error">{{ generateError }}</small>
         </section>
 
@@ -1139,13 +1143,8 @@
           :review="narrivaReview" :context="narrivaInlineContext" :location-choices="sessionLocationChoices"
           :resolve="resolveNarrivaFinding" :risk-included="narrivaRiskIncluded"
           @apply="applyNarrivaEncounterCorrection" @risk="openNarrivaRisk" />
-        <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !displayPanels.length && !narrivaReview?.draftPreview && (draftId || inputText)" class="na-sign-attest" aria-label="Signing status">
-          <p role="status">{{ inputText ? 'Your session narrative is saved. Create and review the note to sign it.' : 'Add your note content and review it to sign.' }}</p>
-          <button v-if="!skipAiAid && !useCsNoteBuildPathway" type="button" class="na-btn-outline" @click="narrativeInput?.focus()">Go to session narrative</button>
-        </section>
         <div v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && effectiveClientId && !showNarrivaAssessmentEvidence && !narrivaAssessmentEvidence.length" class="na-assessment-entry" data-note-section="Assessments">
-          <button type="button" class="na-btn-outline" data-testid="open-assessment-evidence" aria-controls="narriva-assessment-evidence" @click="openNarrivaAssessmentEvidence">Assessment evidence</button>
-          <p class="na-field-hint">Review and link this session’s assessment attachments here. Supporting medical records lists separate chart documents.</p>
+          <button type="button" class="na-secondary-action" data-testid="open-assessment-evidence" aria-controls="narriva-assessment-evidence" @click="openNarrivaAssessmentEvidence">Assessment evidence</button>
         </div>
         <NarrivaAssessmentEvidence v-if="!signedNoteViewerId && !chartNoteReadOnly && (showNarrivaAssessmentEvidence || narrivaAssessmentEvidence.length)" id="narriva-assessment-evidence" data-note-section="Assessments" v-model="narrivaAssessmentEvidence" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :clinical-session-id="sessionClinicalSessionId" :draft-id="draftId" :api-client="api" />
 
@@ -1497,7 +1496,7 @@
         </section>
 
         <div v-if="sessionClinicalSessionId && !signedNoteViewerId && !isClientChartAid && !isReviewOnlyAid" class="na-addendums" data-note-section="Confidential addendums">
-          <SessionSupportingMaterials :key="sessionClinicalSessionId" :clinical-session-id="sessionClinicalSessionId" flat />
+          <SessionSupportingMaterials :key="sessionClinicalSessionId" :clinical-session-id="sessionClinicalSessionId" />
           <ConfidentialClinicalEntries attached :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :draft-id="draftId" :ensure-draft="ensureConfidentialDraft" />
         </div>
         <ClinicalArtifactRetentionPanel
@@ -1768,7 +1767,7 @@ import {
   noteAidPrefersLearningSponsor,
   resolveNoteAidAgencyId
 } from '../../utils/noteAidTreatmentHelpers.js';
-import { toDateOfService } from '../../utils/noteAidLaunch.js';
+import { savedNoteRouteQuery, toDateOfService } from '../../utils/noteAidLaunch.js';
 import { ensureHourlySessionForNoteAid } from '../../utils/noteAidIndirectSession.js';
 import {
   PHI_PRIVACY_BANNER,
@@ -2339,6 +2338,9 @@ function refreshVisibleWorkQueue() {
 let workQueueTimer;
 
 const workspaceReady = ref(false);
+const directNoteRoute = computed(() => Boolean(route.query.draftId || route.query.draft_id || route.query.noteId || route.query.clinicalNoteId || route.query.clinical_note_id || route.query.clinicalSessionId || route.query.clinical_session_id || route.query.officeEventId || route.query.office_event_id));
+const openingInitialSelection = ref(Boolean(directNoteRoute.value || route.query.workQueueId));
+
 const showTerminationOutcomes = ref(false);
 const showContactWork = ref(false);
 async function refreshWorkspace() {
@@ -3020,21 +3022,23 @@ const csProposedInterventions = computed(() => {
   return [...new Set(fromGoals)];
 });
 
-const csGenerateDisabled = computed(() => {
-  if (needsActualProgressSession.value) return true;
-  if(narrivaServicePending.value)return true;
-  if (appointmentAlertBlocked.value) return true;
-  if (narrivaMappingsLoaded.value && actualServiceCode.value && !isClientChartAid.value && !mappedNarrivaTool.value) return true;
-  if (generating.value || !canUseTool.value) return true;
-  if (noteAidAgencyNeedsChoice.value && !noteAidAgencyId.value) return true;
-  const { complete } = csNoteBuildCompletionCount(csNoteBuildState.value, {
+const csGenerateReason = computed(() => {
+  if (needsActualProgressSession.value) return 'Choose a session from the client’s to-do list.';
+  if (narrivaServicePending.value) return 'Confirm the service-code change for this encounter.';
+  if (appointmentAlertBlocked.value) return 'Review the appointment alert before continuing.';
+  if (narrivaMappingsLoaded.value && actualServiceCode.value && !isClientChartAid.value && !mappedNarrivaTool.value) return 'Choose a mapped note tool for this service.';
+  if (!canUseTool.value) return 'Your profile needs access to this writing tool.';
+  if (generating.value) return 'Generating…';
+  if (noteAidAgencyNeedsChoice.value && !noteAidAgencyId.value) return 'Choose the agency for this note.';
+  const { firstMissing } = csNoteBuildCompletionCount(csNoteBuildState.value, {
     isTelehealth: csIsTelehealth.value,
     objectivesComplete: !showObjectiveRatings.value || !planObjectiveReview(activeTreatmentGoals.value, sessionObjectiveRatings.value).missing.length,
     skipMse: skipMentalStatusExam.value,
     clientPresent: sessionClientPresent.value !== false
   });
-  return !complete;
+  return firstMissing || '';
 });
+const csGenerateDisabled = computed(() => Boolean(csGenerateReason.value));
 
 const activeWorkQueueItemId = ref(null);
 const activeWorkQueueItem = computed(
@@ -5231,6 +5235,8 @@ const generateBlockedReason = computed(() => {
   if (needsActualProgressSession.value) return 'Choose an actual session from the client’s to-do list before writing a progress note.';
   if(narrivaServicePending.value)return 'Confirm the service-code change for the actual encounter before generating.';
   if (appointmentAlertBlocked.value) return 'Review the appointment alert above before continuing.';
+  if (pendingDurationChange.value || durationCodeMismatch.value) return 'Resolve the service duration and code in Encounter details.';
+  if (isTerminationAid.value && terminationReason.value === 'other' && !terminationDetails.value.trim()) return 'Describe the termination reason.';
   if (narrivaMappingError.value) return narrivaMappingError.value;
   if (selectedAid.value?.autoSelect && !actualServiceCode.value) return 'Select the actual encounter service before generating. Narriva does not choose or change billed codes automatically.';
   if(selectedClientId.value && actualServiceCode.value && Array.isArray(eligibleServiceCodes.value) && !eligibleServiceCodes.value.includes(actualServiceCode.value))return contextError.value || 'Choose a service allowed for this client’s coverage and provider.';
@@ -9345,8 +9351,9 @@ function findReusableLocalDraft(item) {
 
 function rememberOpenDraftRoute(id) {
   if (!id || isEmbedded.value || props.demoPresentation || !activeWorkQueueItemId.value || signedNoteViewerId.value) return;
-  if (String(route.query.draftId || '') !== String(id)) {
-    void router.replace({ query: { ...route.query, draftId: String(id) } }).catch(() => {});
+  const query = savedNoteRouteQuery({ ...route.query, draftId: String(id) });
+  if (String(route.query.draftId || '') !== String(id) || Object.keys(query).length !== Object.keys(route.query).length) {
+    void router.replace({ query }).catch(() => {});
   }
 }
 
@@ -9377,6 +9384,7 @@ function syncWorkQueueRouteQuery(item) {
   if (item?.clinicalSessionId) nextQuery.clinicalSessionId = String(item.clinicalSessionId);
   if (item?.appointmentId) nextQuery.appointmentId = String(item.appointmentId);
   if (item?.billingEncounterId) nextQuery.billingEncounterId = String(item.billingEncounterId);
+  if (nextQuery.draftId) return router.replace({ query: savedNoteRouteQuery(nextQuery) }).catch(() => {});
   if (item?.sourceTimezone) nextQuery.sourceTimezone = String(item.sourceTimezone);
   if (item?.scheduledStart) nextQuery.scheduledStart = noteSessionInstant(item.scheduledStart);
   if (item?.scheduledEnd) nextQuery.scheduledEnd = noteSessionInstant(item.scheduledEnd);
@@ -10210,6 +10218,8 @@ onMounted(async () => {
   workQueueCollapsed.value = false;
   saveNoteLibraryUiPrefs(authStore.user?.id, { collapsed: false, expanded: false });
   const resetQueue = String(route.query?.noteAidReset || '') === '1';
+  const routeAgency = Number(route.query.agencyId || route.query.agency_id);
+  if (routeAgency > 0 && !isEmbedded.value) selectedQueueAgencyId.value = routeAgency;
   const queueFirst = canUseTool.value && !isEmbedded.value && !resetQueue ? loadWorkspaceQueue() : null;
   if (!isEmbedded.value && !props.demoPresentation) {
     window.addEventListener('appointment-schedule-saved', refreshVisibleWorkQueue);
@@ -10305,7 +10315,13 @@ onMounted(async () => {
         noteWizardStep.value = 2;
       }
     } else {
+      const openBeforeQueue = directNoteRoute.value && !route.query.workQueueId;
+      if (openBeforeQueue) {
+        workspaceReady.value = true;
+        try { await openWorkspaceRouteSelection(); } finally { openingInitialSelection.value = false; }
+      }
       const loaded = await (queueFirst || loadWorkspaceQueue());
+      const openedRow = openBeforeQueue && workQueueItems.value.find(item => item.id === activeWorkQueueItemId.value);
       const stashed = consumeNoteAidWorkQueueStash();
       if (stashed?.length) {
         try {
@@ -10322,8 +10338,11 @@ onMounted(async () => {
       } else {
         workQueueItems.value = (loaded || []).map(normalizeWorkQueueItemStatus);
       }
-      workspaceReady.value = true;
-      await openWorkspaceRouteSelection();
+      if (openedRow && !workQueueItems.value.some(item => item.id === openedRow.id)) workQueueItems.value.unshift(openedRow);
+      if (!openBeforeQueue) {
+        workspaceReady.value = true;
+        try { await openWorkspaceRouteSelection(); } finally { openingInitialSelection.value = false; }
+      }
     }
   }
 
@@ -10808,6 +10827,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.na-secondary-action, .na-review-disclosure > summary { color: #194e78; cursor: pointer; font: inherit; font-weight: 600; }
+.na-secondary-action { background: transparent; border: 0; padding: .4rem 0; text-decoration: underline; }
+.na-review-disclosure { margin-block: .5rem; }
 .na-soap-card--achieved{background:#ecfdf5!important;border-color:#22c55e!important;color:#14532d}.narriva-session-confirmations{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0;font-size:14px}.narriva-session-confirmations label{display:flex;align-items:center;gap:7px}
 .narriva-underlying-service__control{display:flex;align-items:center;gap:8px;min-width:0}.narriva-underlying-service__control>select{min-width:0;flex:1;width:0}.narriva-underlying-service>p{font-size:13px;line-height:1.5}
 
@@ -12593,6 +12615,8 @@ a.na-chip--link {
   gap: 12px;
   margin-top: 12px;
 }
+
+.na-input-footer .na-generate-action { margin-inline-start: auto; flex: 0 0 auto; }
 
 .na-input-footer .na-char-count {
   margin-right: auto;

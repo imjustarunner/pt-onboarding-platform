@@ -29,17 +29,26 @@ export async function assertManagedChatPost(threadId,userId) {
 export async function assertManagedMeetingGroupEditable(groupId) {
   if((await findGroups('g.meeting_group_id=?',[groupId])).length) throw Object.assign(new Error('This group is managed automatically from staff records. Update staff credentials, work locations, or supervision assignments instead.'),{status:409});
 }
-/** Google cannot assign manager privileges to a nested Group (including
- * messages@). Authorized app managers therefore deliver to member mailboxes,
- * using Bcc to keep the distribution roster private. Personal Group mailboxes
- * remain intact so their existing inbound routing delivers to the app.
- */
+async function managedEmailGroups({to, cc, bcc}, agencyId = null) {
+  const targets = [...new Set([...emails(to), ...emails(cc), ...emails(bcc)])];
+  if (!targets.length) return [];
+  const placeholders = targets.map(() => '?').join(',');
+  const match = `(LOWER(g.email) IN (${placeholders}) OR (g.group_key='spanish' AND REPLACE(LOWER(g.email),'spanish@','espanol@') IN (${placeholders})))`;
+  const groups = await findGroups(agencyId ? `g.agency_id=? AND ${match}` : match,
+    agencyId ? [agencyId, ...targets, ...targets] : [...targets, ...targets]);
+  return groups.filter(group => !DEPARTMENTAL_GROUPS[group.group_key] && !isFoundersGroup(group));
+}
+
+export async function checkGroupEmailPosting({agencyId, userId, to, cc, bcc}) {
+  for (const group of await managedEmailGroups({to, cc, bcc}, agencyId)) {
+    await assertManagedGroupManager(group, userId);
+  }
+}
+
+/** Expand authorized distribution groups into Bcc only at delivery. */
 export async function managedGroupEnvelope({to,cc=null,bcc=null,actorUserId}) {
-  const targets=[...new Set([...emails(to),...emails(cc),...emails(bcc)])];
-  if(!targets.length)return {to,cc,bcc};
-  const placeholders=targets.map(()=>'?').join(',');
-  const groups=(await findGroups(`LOWER(g.email) IN (${placeholders}) OR (g.group_key='spanish' AND REPLACE(LOWER(g.email),'spanish@','espanol@') IN (${placeholders}))`,[...targets,...targets])).filter(group=>!DEPARTMENTAL_GROUPS[group.group_key] && !isFoundersGroup(group));
-  if(!groups.length)return {to,cc,bcc};
+  const groups = await managedEmailGroups({to, cc, bcc});
+  if (!groups.length) return {to, cc, bcc};
   const expanded=new Set(),groupEmails=new Set();
   for(const group of groups) {
     await assertManagedGroupManager(group,actorUserId);

@@ -231,5 +231,11 @@ export function csNoteBuildCompletionCount(state, { isTelehealth = false, goalId
     !!(s.planAccepted || String(s.planEdited || s.planProposed || '').trim())
   ];
   const done = checks.filter(Boolean).length;
-  return { done, total: checks.length, complete: done === checks.length };
+  const prompts = [
+    'Confirm the start time.', 'Confirm the end time.', 'Confirm who participated.',
+    'Describe the session focus.', 'Choose or describe an intervention.', 'Describe how the intervention was used.',
+    'Record the client’s response.', 'Select symptoms and describe medical necessity.', 'Record mood and the assessed risk level.',
+    'Review progress on the treatment objectives.', 'Complete telehealth verification.', 'Review the next-session plan.'
+  ];
+  return { done, total: checks.length, complete: done === checks.length, firstMissing: prompts[checks.indexOf(false)] || '' };
 }

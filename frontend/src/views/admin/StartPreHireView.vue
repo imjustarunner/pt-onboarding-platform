@@ -8,7 +8,7 @@
 
     <div v-if="loading" class="sph-initial-loading" role="status"><div class="sph-skeleton" /><p>Opening candidate and job details…</p></div>
     <div v-else-if="error" class="error" role="alert">{{ error }} <button type="button" @click="load">Retry loading setup</button></div>
-    <PrehireReferenceGate v-else-if="requiresReferenceCheck && !referenceGatePassed" :user-id="Number(userId)" :agency-id="Number(agencyId)"
+    <PrehireReferenceGate v-else-if="!referenceGatePassed" :user-id="Number(userId)" :agency-id="Number(agencyId)"
       @ready="referenceGatePassed = true" @references="openCandidateReferences" />
     <template v-else>
       <div class="sph-context-strip"><span class="sph-avatar">{{ initials }}</span><div><strong>{{ candidateName }}</strong><span>{{ candidateEmail }}</span></div><div class="sph-context-job"><strong>{{ jobTitle || 'Job not linked' }}</strong><span>{{ locationLabel || 'Location not provided' }}</span></div><span class="sph-stage-badge">{{ stageLabel }}</span></div>
@@ -349,8 +349,6 @@ const router = useRouter();
 const agencyStore = useAgencyStore();
 
 const referenceGatePassed = ref(false);
-const requiresReferenceCheck = computed(() => contractTenant.value === 'itsco' &&
-  ['PROSPECTIVE', 'PENDING_SETUP'].includes(detail.value?.user?.status));
 function openCandidateReferences() {
   router.push(candidateRecordPath.value + '&tab=references');
 }
@@ -462,6 +460,7 @@ const orgPath = (path) => {
 const fingerprintingAvailable = ref(false);
 const agencyId = computed(() => Number(route.query.agencyId || agencyStore.currentAgency?.id || 0));
 const userId = computed(() => Number(route.params.userId || 0));
+watch([userId, agencyId], () => { referenceGatePassed.value = false; sendError.value = ''; });
 const candidateName = computed(() => {
   const u = detail.value?.user || {};
   return `${u.first_name || ''} ${u.last_name || ''}`.trim() || 'Candidate';
@@ -724,6 +723,7 @@ const initiate = async () => {
     contractWarning.value = data?.contractWarning || '';
     extraFiles.value = [];
   } catch (e) {
+    if (e.response?.data?.error?.code === 'PREHIRE_REFERENCES_REQUIRED') referenceGatePassed.value = false;
     sendError.value = e.response?.data?.error?.message || 'Failed to initiate pre-hire';
   } finally {
     sending.value = false;

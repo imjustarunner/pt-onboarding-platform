@@ -42,7 +42,7 @@ describe('dashboard work',()=>{
   await w.get('.ov-customize').trigger('click');
   const editor=w.get('.ov-card-editor');
   await editor.findAll('label').find(l=>l.text().includes('Events for you')).get('input').setValue(false);
-  await editor.get('[aria-label="Move My Work down"]').trigger('click');
+  await editor.get('[aria-label="Move Note Workspace down"]').trigger('click');
   await flushPromises();expect(w.find('overview-events-card-stub').exists()).toBe(false);
   const movedWorkOrder=Number(w.get('overview-work-card-stub').element.style.order);expect(movedWorkOrder).toBe(initialWorkOrder+1);w.unmount();
   w=shallowMount(Home,{global:{stubs:{DashboardOverviewSection:false,DashboardCardEditor:false},renderStubDefaultSlot:true},props:{agencyId:2,showNotes:true}});await flushPromises();expect(w.find('overview-events-card-stub').exists()).toBe(false);expect(Number(w.get('overview-work-card-stub').element.style.order)).toBe(movedWorkOrder);w.unmount();

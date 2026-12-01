@@ -11,7 +11,7 @@ import { useEmailWorkspace } from '../../composables/useEmailWorkspace';
 const props = defineProps({ agencyId: [Number, String], enabled: { type: Boolean, default: true } });
 const route = useRoute();
 const { summary } = useEmailWorkspace(toRef(props, 'agencyId'), () => props.enabled);
-const destination = folder => ({path: route.params.organizationSlug ? `/${route.params.organizationSlug}/messages` : '/messages', query: {folder, channel:'email'}});
+const destination = folder => ({path: route.params.organizationSlug ? `/${route.params.organizationSlug}/messages` : '/messages', query: {folder, channel:'email', ...(props.agencyId ? {agencyId: props.agencyId} : {})}});
 </script>
 <style scoped>
 .email-workspace-links{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 20px}.email-workspace-links a{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--border-color,#b6cabb);border-radius:10px;padding:12px 16px;background:var(--bg-card,#fff);color:var(--text-primary,#214c39);text-decoration:none}.email-workspace-links strong{border-radius:16px;padding:2px 8px;background:#e2ede6}.email-workspace-links span{font-size:.85rem;opacity:.8}.email-workspace-links a:hover{text-decoration:underline}

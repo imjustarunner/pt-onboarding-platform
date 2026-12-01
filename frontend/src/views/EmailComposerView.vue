@@ -1,7 +1,7 @@
 <template>
   <main class="email-composer conversa-surface">
     <header><div class="composer-heading"><ConversaBrand compact /><h1>{{ title }}</h1></div><button type="button" :disabled="busy || loading" @click="saveAndClose">Save &amp; close ×</button></header>
-    <p v-if="error" role="alert" class="error">{{ error }} <button v-if="record?.state==='editing'" type="button" :disabled="busy" @click="retrySave">Retry saving</button></p>
+    <p v-if="error" role="alert" class="error">{{ error }} <button v-if="status==='Draft not saved'" type="button" :disabled="busy" @click="retrySave">Retry saving</button></p>
     <p v-if="loading" role="status">Opening draft…</p>
     <form v-else-if="!record && caseloadAgencies?.length" @submit.prevent="openDraft">
       <label>Organization
@@ -55,7 +55,10 @@
           <details v-if="draft.quotedHtml || draft.quotedText" open><summary>Original conversation — collapse or expand</summary><div v-if="draft.quotedHtml" class="quoted-email" v-html="readableEmailHtml({body_html:draft.quotedHtml},{collapseQuotes:false})" /><pre v-else v-html="readableEmailHtml({body_text:draft.quotedText})" /></details>
         </fieldset></form>
       </template>
-      <p v-else-if="record.state === 'sending'">Submission is awaiting confirmation. Check the conversation’s delivery status before sending another copy.</p>
+      <div v-else-if="record.state === 'sending'">
+        <p role="status">Awaiting confirmation for draft {{ record.id }}.</p>
+        <button type="button" :disabled="busy" @click="checkSubmission">Check submission status</button>
+      </div>
       <div v-else>
         <EmailSendReceipt v-if="sendResult" :receipt="sendResult" :check-status="fetchDelivery" :busy="busy" @undo="undo" @status="onDeliveryStatus" />
         <button v-if="sendResult?.cancelled && record.state!=='editing'" type="button" :disabled="busy" @click="undo">Restore cancelled email as draft</button>
@@ -140,10 +143,33 @@ function beforeUnload(event){if(record.value?.state==='editing' && JSON.stringif
 function onHidden(){if(document.visibilityState==='hidden')save().catch(()=>{});}
 function retrySave(){if(!busy.value)save().catch(()=>{});}
 async function discard(){busy.value=true;try{clearTimeout(timer);if(saveTask)await saveTask;await request('delete',`/drafts/${record.value.id}`);record.value.state='discarded';saved=JSON.stringify(draft.value);closeWindow();}catch(e){error.value=e.response?.data?.error?.message || 'Could not discard draft';}finally{busy.value=false;}}
+async function readSubmission() {
+  const {data} = await request('get', `/drafts/${record.value.id}`);
+  const latest = data.draft;
+  if (!latest) return;
+  record.value.state = latest.state;
+  if (isCaseloadEmail.value) record.value.audience = latest.audience;
+  if (latest.state === 'editing') return;
+  record.value.version = latest.version;
+  sendResult.value = latest.result || null;
+  error.value = '';
+  status.value = latest.result?.sent ? 'Sent' : latest.result?.scheduled ? 'Email scheduled' : 'Awaiting delivery confirmation';
+  notify('delivery');
+}
+async function checkSubmission() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await readSubmission();
+    if (record.value.state === 'editing') status.value = 'Draft available for editing';
+  } catch { error.value = 'Could not check submission status. Try again.'; }
+  finally { busy.value = false; }
+}
 async function send({confirmMissingAttachment=false, deliveryChoice=null} = {}) {
   if (busy.value || recipientBlocked.value) return;
   if (!isCaseloadEmail.value && !confirmMissingAttachment && !draft.value.attachments.length &&
       /\battach(?:ed|ment|ments|ing)?\b/i.test(draft.value.subject + '\n' + draft.value.text)) {
+    status.value = 'Review the missing attachment before sending';
     confirmAttachment.value = true;
     return;
   }
@@ -166,23 +192,25 @@ async function send({confirmMissingAttachment=false, deliveryChoice=null} = {}) 
   } catch (e) {
     const detail = e.response?.data?.error;
     if (detail?.code === 'CLIENT_FILING_CHOICE_REQUIRED') {
+      status.value = 'Draft saved · Choose where to file the email before sending';
       filingRequired.value = true;
       filingChoices.value = detail.clients || [];
       if (!draft.value.clientIds) draft.value.clientIds = [];
       return;
     }
     if (detail?.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED') {
+      status.value = 'Draft saved · Choose a delivery time before sending';
       availabilityPrompt.value = detail.availability;
+      return;
+    }
+    if (detail?.code === 'GROUP_MANAGER_REQUIRED') {
+      status.value = 'Draft saved';
+      error.value = 'This group restricts who can email its members. Ask a group manager to send the message or change the recipient.';
       return;
     }
     error.value = detail?.message || 'Could not confirm sending. Check the conversation before retrying.';
     try {
-      const {data} = await request('get', `/drafts/${record.value.id}`);
-      record.value.state = data.draft.state;
-      if (isCaseloadEmail.value) {
-        record.value.audience = data.draft.audience;
-        sendResult.value = data.draft.result;
-      }
+      await readSubmission();
     } catch { /* retain original error */ }
   } finally {
     busy.value = false;

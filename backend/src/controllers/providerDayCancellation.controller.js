@@ -94,6 +94,12 @@ export async function previewDayCancellationEmail(req, res, next) {
     res.json(await previewCancellationEmail({ agencyId, subject: req.body?.subject, text: req.body?.text, school,clientId,learning }));
   } catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
 }
+export async function completeDayCancellationFollowUp(req, res, next) {
+  try {
+    res.json(await dayCancellation.completeFollowUp(req.params.token, { providerId: Number(req.params.providerId), itemKey: req.body?.itemKey }, req.user, cancellationAuthority(req)));
+  } catch (e) { if (e.status) return res.status(e.status).json({ error: { message: e.message } }); next(e); }
+}
+
 export async function applyDayCancellation(req, res, next) {
   try {
     // Token ownership is enforced by the service; provider path must match too.

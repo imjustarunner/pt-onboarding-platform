@@ -43,7 +43,7 @@ export async function officeSeriesFromAppointment(eventId, db = pool, { lock = f
   return { anchor, events };
 }
 
-export async function moveOfficeSessionOccurrence({ eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false,
+export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false,
   actorUserId, reason = '', approvalRequestId = null, futureAppointments = false, expectedEventIds = null }) {
   if (!Number.isFinite(+utc(startAt)) || !(utc(endAt) > utc(startAt))) throw fail('Choose a valid session start and end time');
   const conn = await pool.getConnection();
@@ -81,6 +81,25 @@ export async function moveOfficeSessionOccurrence({ eventId, newRoomId, startAt,
     throw error;
   } finally { conn.release(); }
   await synchronizeMovedOfficeSessions(moves);
+  if (noticeOptions) {
+    const { appointmentScheduleNotices } = await import('./appointmentScheduleNotice.service.js');
+    let noticeNeedsReview = false;
+    for (const move of moves) {
+      try {
+        const [[appointment]] = await pool.execute('SELECT id FROM appointments WHERE office_event_id=?', [move.event.id]);
+        if (appointment) await appointmentScheduleNotices.queue(appointment.id, {
+          eventType: 'moved', actorUserId, ...noticeOptions,
+          before: { startAt: move.event.session_start_at || move.event.start_at, endAt: move.event.session_end_at || move.event.end_at }
+        });
+      } catch {
+        noticeNeedsReview = true;
+      }
+    }
+    if (noticeNeedsReview) {
+      throw Object.assign(fail('Review the session communications before notifying the family.'),
+        { code: 'MOVE_NOTICE_REVIEW', movedEventIds: moves.map(move => Number(move.event.id)) });
+    }
+  }
   return moves.map(move => Number(move.event.id));
 }
 

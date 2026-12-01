@@ -4,6 +4,7 @@ import {requireTestingEligibility,approvedTestingCodeAssignments} from './testin
 import {requiresTestingRole,testingServiceDefinition} from '../content/testingServicePolicy.js';
 import { requireClientSessionBooking } from './clientSessionBookingRollout.service.js';
 import { readProviderServices } from './providerServiceOfferings.service.js';
+import { RESTRICTED_CODES } from '../content/handbookCodePresentation.js';
 import TenantService from '../models/TenantService.model.js';
 import StaffServiceAssignment from '../models/StaffServiceAssignment.model.js';
 import { resolveAgencySchedulingCatalog } from './agencySchedulingCatalog.service.js';
@@ -102,7 +103,23 @@ async function listActiveAppointmentSubtypes() {
   }
 }
 
-async function listActiveServiceCodes({ agencyId = null, credentialTier = null } = {}) {
+// All three catalog passes use the same agency and credential tier in one booking request.
+function bookingPolicyLookup(agencyId, credentialTier) {
+  const rules = new Map();
+  const activations = new Map();
+  return {
+    rule(code) {
+      if (!rules.has(code)) rules.set(code, resolvePolicyRuleForServiceCode({ agencyId, serviceCode: code, credentialTier }));
+      return rules.get(code);
+    },
+    enabled(code) {
+      if (!activations.has(code)) activations.set(code, isServiceCodeEnabledForAgency({ agencyId, serviceCode: code }));
+      return activations.get(code);
+    }
+  };
+}
+
+async function listActiveServiceCodes({ agencyId = null, policy } = {}) {
   try {
     const [rows] = await pool.execute(
       `SELECT code, label, is_billable, default_note_type, min_duration_minutes
@@ -120,9 +137,9 @@ async function listActiveServiceCodes({ agencyId = null, credentialTier = null }
     if (!Number(agencyId || 0)) return mapped;
     const enriched = [];
     for (const row of mapped) {
-      const enabled = await isServiceCodeEnabledForAgency({ agencyId, serviceCode: row.code });
+      const enabled = await policy.enabled(row.code);
       if (!enabled) continue;
-      const policyRule = await resolvePolicyRuleForServiceCode({ agencyId, serviceCode: row.code, credentialTier });
+      const policyRule = await policy.rule(row.code);
       enriched.push({
         ...row,
         minDurationMinutes: Number(policyRule?.minMinutes || 0) || row.minDurationMinutes || null,
@@ -152,7 +169,7 @@ async function listActiveServiceCodes({ agencyId = null, credentialTier = null }
       if (!Number(agencyId || 0)) return mapped;
       const filtered = [];
       for (const row of mapped) {
-        const enabled = await isServiceCodeEnabledForAgency({ agencyId, serviceCode: row.code });
+        const enabled = await policy.enabled(row.code);
         if (enabled) filtered.push(row);
       }
       return filtered;
@@ -162,7 +179,7 @@ async function listActiveServiceCodes({ agencyId = null, credentialTier = null }
   }
 }
 
-async function listEligibleServiceCodesForTier(credentialTier, agencyId = null) {
+async function listEligibleServiceCodesForTier(credentialTier, agencyId, policy) {
   const tier = String(credentialTier || '').trim().toLowerCase();
   if (!tier) return [];
 
@@ -192,7 +209,7 @@ async function listEligibleServiceCodesForTier(credentialTier, agencyId = null) 
     if (!Number(agencyId || 0)) return mapped;
     const enriched = [];
     for (const row of mapped) {
-      const policyRule = await resolvePolicyRuleForServiceCode({ agencyId, serviceCode: row.code, credentialTier: tier });
+      const policyRule = await policy.rule(row.code);
       if (policyRule && (!policyRule.enabledForAgency || !policyRule.allowedForCredentialTier)) continue;
       enriched.push({
         ...row,
@@ -231,7 +248,7 @@ async function listEligibleServiceCodesForTier(credentialTier, agencyId = null) 
         if (!Number(agencyId || 0)) return mapped;
         const filtered = [];
         for (const row of mapped) {
-          const policyRule = await resolvePolicyRuleForServiceCode({ agencyId, serviceCode: row.code, credentialTier: tier });
+          const policyRule = await policy.rule(row.code);
           if (policyRule && (!policyRule.enabledForAgency || !policyRule.allowedForCredentialTier)) continue;
           filtered.push({
             ...row,
@@ -248,7 +265,7 @@ async function listEligibleServiceCodesForTier(credentialTier, agencyId = null) 
 
   const fallbackCodes = eligibleServiceCodesForTier(tier);
   if (fallbackCodes === null) return await listActiveServiceCodes();
-  const active = await listActiveServiceCodes({ agencyId, credentialTier: tier });
+  const active = await listActiveServiceCodes({ agencyId, policy });
   const allowed = new Set((fallbackCodes || []).map((c) => String(c || '').trim().toUpperCase()));
   return active.filter((s) => allowed.has(s.code));
 }
@@ -256,17 +273,27 @@ async function listEligibleServiceCodesForTier(credentialTier, agencyId = null) 
 export async function getSchedulingBookingMetadata({ userRole, providerCredentialText, agencyId = null, providerId = null, businessType = null, tenantServiceId = null }) {
   const careEligibility = await readStaffCareEligibility(providerId, agencyId);
   const credentialTier = providerId ? careEligibility.credentialTier : deriveCredentialTier({ userRole, providerCredentialText });
-  const [appointmentTypes, appointmentSubtypes, allServiceCodes] = await Promise.all([
+  const policy = bookingPolicyLookup(agencyId, credentialTier);
+  const [appointmentTypes, appointmentSubtypes, allServiceCodes, eligibleForTier] = await Promise.all([
     listActiveAppointmentTypes(),
     listActiveAppointmentSubtypes(),
-    listActiveServiceCodes({ agencyId, credentialTier })
+    listActiveServiceCodes({ agencyId, policy }),
+    careEligibility.canProvideCare ? listEligibleServiceCodesForTier(credentialTier, agencyId, policy) : []
   ]);
-  const eligibleServiceCodes = careEligibility.canProvideCare ? (await listEligibleServiceCodesForTier(credentialTier, agencyId)).filter(row => !isServiceCodeDeniedForTier(credentialTier, row.code)) : [];
+  const eligibleServiceCodes = eligibleForTier.filter(row => !isServiceCodeDeniedForTier(credentialTier, row.code));
 
-  const catalog = await resolveAgencySchedulingCatalog({ agencyId, credentialTier, allServiceCodes, eligibleServiceCodes });
+  const catalog = await resolveAgencySchedulingCatalog({ agencyId, credentialTier, allServiceCodes, eligibleServiceCodes, policyLookup: policy });
   const credentialOverrides = await loadCredentialOverrides('CO');
   const grantedServiceCodes = providerId ? await grantedServiceCodesForProvider(agencyId, providerId) : [];
   let visibleServiceCodes = careEligibility.canProvideCare?filterServiceCodesForCredential(catalog.eligibleServiceCodes, credentialTier, credentialOverrides, grantedServiceCodes):[];
+  if (agencyId && visibleServiceCodes.some(row => RESTRICTED_CODES.includes(row.code))) {
+    const [[agency]] = await pool.execute('SELECT slug, portal_url FROM agencies WHERE id = ?', [agencyId]);
+    if ([agency?.slug, agency?.portal_url].some(value => String(value || '').trim().toLowerCase() === 'itsco')) {
+      // Skill Builders has a separate booking flow. H0025 and H2032 are currently unapproved.
+      visibleServiceCodes = visibleServiceCodes.filter(({ code }) => !RESTRICTED_CODES.includes(code)
+        || (!['H2014', 'H0025', 'H2032'].includes(code) && grantedServiceCodes.includes(code)));
+    }
+  }
   // Academic tutoring uses its configured service and active tutoring role,
   // without inventing a clinical credential or a medical service-code grant.
   const tutoringEligible=businessType==='tutoring'&&(careEligibility.canProvideTutoring||careEligibility.canProvideCare);

@@ -395,7 +395,7 @@ export function buildDashboardCards({
   const tools = cards.find((card) => card.id === 'tools_nest');
   if (tools && isNoteAidEmployeeRole(role) && isNoteAidEnabledForAgencyFlags(agencyFlags)) {
     cards.push({
-      id: 'documentation_hub', label: 'My Work', kind: 'link',
+      id: 'documentation_hub', label: 'Note Workspace', kind: 'link',
       to: workspaceNoteAidPath(orgSlug), badgeCount: 0,
       iconUrl: brandingStore.getDashboardCardIconUrl('clinical_note_generator', iconOrg)
         || brandingStore.getDashboardCardIconUrl('documents', iconOrg),

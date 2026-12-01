@@ -1993,13 +1993,14 @@ const toggleAssistantManagersView = () => {
 };
 
 const userFiltersStorageKey = 'user-manager-filters';
+let hasSavedAgencyScope = false;
 const loadUserFilters = () => {
   try {
     const raw = localStorage.getItem(userFiltersStorageKey);
     if (!raw) return;
     const stored = JSON.parse(raw);
     if (stored?.userSearch !== undefined) userSearch.value = stored.userSearch;
-    if (stored?.agencySort !== undefined) agencySort.value = stored.agencySort;
+    if (stored?.agencySort !== undefined) { hasSavedAgencyScope = true; agencySort.value = stored.agencySort; }
     if (stored?.organizationSort !== undefined) organizationSort.value = stored.organizationSort;
     if (stored?.roleSort !== undefined) roleSort.value = stored.roleSort;
     if (stored?.statusSort !== undefined) statusSort.value = stored.statusSort;
@@ -2645,13 +2646,17 @@ async function toggleUserDemo(row, on) {
   }
 }
 
+let directoryRequest = 0;
 const fetchUsers = async () => {
+  const request = ++directoryRequest;
+  error.value = '';
   try {
     loading.value = true;
     if (isSscSstcTenant.value && selectedClubId.value) {
       const { data } = await api.get(`/summit-stats/clubs/${selectedClubId.value}/members`, {
         skipGlobalLoading: true
       });
+      if (request !== directoryRequest) return;
       users.value = (Array.isArray(data?.members) ? data.members : []).map((m) => ({
         id: m.id,
         email: m.email,
@@ -2673,9 +2678,11 @@ const fetchUsers = async () => {
     } else if (isSscSstcTenant.value) {
       // SSTC context but no club ID yet (agency store still hydrating).
       // Leave the list empty — the selectedClubId watcher will trigger a re-fetch once it resolves.
+      if (request !== directoryRequest) return;
       users.value = [];
     } else if (directoryPersona.value === 'guardians') {
       const response = await api.get('/users/guardians', { skipGlobalLoading: true });
+      if (request !== directoryRequest) return;
       users.value = Array.isArray(response.data) ? response.data : [];
     } else {
       // Archived users are managed in Settings → Archive, not in the main user list.
@@ -2686,12 +2693,14 @@ const fetchUsers = async () => {
         params: buildUserScopeParams(),
         skipGlobalLoading: true
       });
+      if (request !== directoryRequest) return;
       users.value = Array.isArray(response.data) ? response.data : [];
     }
   } catch (err) {
+    if (request !== directoryRequest) return;
     error.value = err.response?.data?.error?.message || 'Failed to load users';
   } finally {
-    loading.value = false;
+    if (request === directoryRequest) loading.value = false;
   }
 };
 
@@ -2891,7 +2900,7 @@ const resolveDefaultAgencyAndOrg = () => {
     return;
   }
   // Prefer the currently-selected brand/agency (stored in agencyStore.currentAgency) when present.
-  if (agencySort.value) return;
+  if (agencySort.value || hasSavedAgencyScope) return;
   const cur = agencyStore.currentAgency || null;
   if (!cur?.id) return;
   const curId = parseInt(String(cur.id), 10);

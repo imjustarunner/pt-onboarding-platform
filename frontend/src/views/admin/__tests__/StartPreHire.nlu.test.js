@@ -9,6 +9,7 @@ let wrapper;
 beforeEach(()=>{
  vi.clearAllMocks();vi.useFakeTimers();
  m.get.mockImplementation(async url=>({data:
+  url.endsWith('/prehire-reference-status')?{ready:true}:
   url.endsWith('/wizard-context')?{contractTenant:'nlu',serviceCompensation:{programs:{h2014:{rates:{3:[20,20,20,22,22]},indirectMinutesPerHour:10},homework_help:{rates:{3:[20,20,20,22,22]},indirectMinutesPerHour:0}}},tokens:{COMPANY_ADDRESS:'QA office',CREDENTIAL:'MA',CONTRACT_SERVICE_ROLES:['tutoring']},configs:[{id:1,is_active:1,pay_mode:'hourly'}],suggested:{configId:1,compensationCategory:3,officeLocationId:12},offices:[{id:12,name:'QA office',address:'QA address'}],compensationCategories:{3:{label:'Master’s-Level'}},compensationLevels:[{category:3,level:4,paySystem:{creditRate:46,hcodeRate:32,indirectRate:22}}]}:
   url==='/hiring/settings'?{portal_workflow:{handbookUrl:'https://example.com/qa-handbook'}}:
   url==='/users'?[{id:99,first_name:'QA',last_name:'Supervisor',role:'provider',has_supervisor_privileges:1},{id:100,first_name:'Not',last_name:'Supervisor',role:'provider'}]:

@@ -39,7 +39,10 @@ const appointmentItems = computed(() => (plan.value?.items || []).filter(i => i.
 const anchor = computed(() => appointmentItems.value.find(i => scopeMode.value === 'days' || selectedSessions.value.includes(i.id)));
 const clients = computed(() => [...new Map((plan.value?.items || []).filter(i => (i.kind === 'appointment' && (scopeMode.value === 'days' || selectedSessions.value.includes(i.id))) || (i.kind === 'school_roster' && scopeMode.value === 'days')).flatMap(i => i.clients || []).map(c => [c.clientId, c])).values()]);
 const queuedNotices = computed(() => Object.values(plan.value?.results || {}).reduce((sum, r) => sum + Number(r.notificationDelivery?.pending || 0), 0));
-const deliveryWarnings = computed(() => Object.values(plan.value?.results || {}).reduce((sum, r) => sum + Number(r.notificationDelivery?.failed || 0) + Number(r.notificationDelivery?.held || 0) + Number(r.notificationDelivery?.skipped || 0), 0));
+function unresolvedDeliveries(result) {
+  return result?.followUpHandled ? 0 : ['failed','held','skipped'].reduce((sum, key) => sum + Number(result?.notificationDelivery?.[key] || 0), 0);
+}
+const deliveryWarnings = computed(() => Object.values(plan.value?.results || {}).reduce((sum, result) => sum + unresolvedDeliveries(result), 0));
 const finalReviewIssue = computed(() => scopeMode.value === 'sessions' && !selectedSessions.value.length
   ? 'Select at least one session to continue.'
   : followUpAction.value === 'private_slots' && !offeredSlots.value.length
@@ -75,7 +78,17 @@ onMounted(async () => {
   finally { busy.value = false; }
 });
 function close() { if (busy.value) return; if (changed.value || applyAttempted.value) emit('saved'); emit('close'); }
-function itemNeedsAttention(item) { const r = plan.value?.results?.[item.key]; const d = r?.notificationDelivery; return r?.status === 'failed' || ['failed','held','skipped'].some(k => d?.[k] > 0) || item.clients?.some(c => !c.recipients?.some(r => r.email)); }
+function itemNeedsAttention(item) { const r = plan.value?.results?.[item.key]; const d = r?.notificationDelivery; if (r?.followUpHandled || item.sendNotice === false) return false; return r?.status === 'failed' || ['failed','held','skipped'].some(k => d?.[k] > 0) || item.clients?.some(c => !c.recipients?.some(r => r.email)); }
+async function markFollowUpHandled(item) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    const {data} = await http.value.post(`${base.value}/${plan.value.token}/follow-up`, { itemKey: item.key });
+    plan.value = data;
+  } catch (e) { error.value = e.response?.data?.error?.message || 'Could not record follow-up. Try again.'; }
+  finally { busy.value = false; }
+}
 function when(item) { if (['school','school_roster'].includes(item.kind)) return item.date || ''; return item.startAt ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: item.timeZone }).format(new Date(item.startAt)) : ''; }
 watch(scopeMode, mode => { for (const item of Object.values(schoolChoices)) item.message.text = mode === 'sessions' ? item.message.text.replace('has canceled their sessions', 'has canceled selected sessions') : item.message.text.replace('has canceled selected sessions', 'has canceled their sessions'); });
 function shiftDate(value, days) { const [year, month, day] = String(value).split('-').map(Number); return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10); }
@@ -94,7 +107,7 @@ function initializeEditors() {
   for (const editors of [contactChoices,messages,schoolChoices]) for (const key of Object.keys(editors)) delete editors[key];
   selectedSessions.value = appointmentItems.value.map(i => i.id);
   for (const item of plan.value.items) {
-    if (item.kind === 'school') schoolChoices[item.key] = { recipients: [...item.recipients], message: { ...item.message } };
+    if (item.kind === 'school') schoolChoices[item.key] = { sendNotice: item.sendNotice !== false, recipients: [...item.recipients], message: { ...item.message } };
     else if (item.message) messages[item.key] = { ...item.message, ...(item.message.client ? { client: { ...item.message.client } } : {}), ...(item.message.guardian ? { guardian: { ...item.message.guardian } } : {}) };
     for (const c of item.clients || []) contactChoices[c.clientId] = { mode: c.mode, channels: [...c.channels], recipients: c.contacts.map(r => ({ ...r, enabled: true })) };
   }
@@ -257,10 +270,13 @@ async function apply(retryFailed = false) {
             <template v-for="item in plan.items" :key="item.key">
               <p v-for="email in (item.emailPreviews || []).filter(e => e.redirected)" :key="`${email.clientId}:${email.intendedTo}`" class="day-review day-delivery-preview">Demo routing: intended for {{ email.intendedTo }}; delivery goes to {{ email.deliveryTo }}. Final review refreshes routing and subjects after your edits.</p>
               <fieldset v-if="item.kind === 'school'" class="day-contact"><legend>{{ item.title }}</legend>
+                <label><input v-model="schoolChoices[item.key].sendNotice" type="checkbox"> Send this school a cancellation notice</label>
+                <template v-if="schoolChoices[item.key].sendNotice">
                 <div v-for="(_, i) in schoolChoices[item.key].recipients" :key="i" class="day-recipient"><label>School email <input v-model="schoolChoices[item.key].recipients[i]" type="email"></label><button type="button" @click="schoolChoices[item.key].recipients.splice(i, 1)">Remove recipient</button></div>
                 <button type="button" @click="schoolChoices[item.key].recipients.push('')">Add school recipient</button>
                 <label class="day-field">Subject <input v-model="schoolChoices[item.key].message.subject" maxlength="200"></label>
                 <CancellationLetterEditor :message="schoolChoices[item.key].message" label="School email" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" audience="school" :disabled="busy" @update:text="schoolChoices[item.key].message.text = $event" @busy="busy = $event" />
+                </template>
               </fieldset>
               <fieldset v-else-if="item.message && (scopeMode === 'days' || selectedSessions.includes(item.id))" class="day-contact"><legend>{{ cancellationClientLabel(item) }} · {{ when(item) }}</legend>
                 <template v-if="letters(item).length">
@@ -282,8 +298,11 @@ async function apply(retryFailed = false) {
             <p v-for="client in item.clients || []" :key="client.clientId" :class="{ 'day-error': !client.recipients?.some(r => r.email) }">{{ client.clientName }}: {{ client.mode }} · {{ client.channels.join(' + ') }}<strong v-if="!client.recipients?.some(r => r.email)"> · {{ client.contactIssue || "No authorized email selected; contact follow-up required." }}</strong><span v-for="r in client.recipients" :key="r.key"> · {{ r.name }} {{ client.channels.includes('email') ? r.email : '' }} {{ client.channels.includes('sms') ? r.phone : '' }}</span></p>
             <span>{{ emailReview ? 'Cancellation email notice' : item.kind === 'appointment' ? 'Provider absence + signed nonbillable note' : item.kind === 'school_roster' ? 'Assigned-day family email (no booked appointment)' : item.kind === 'school' ? 'School email' : ['meeting','supervision'].includes(item.kind) ? plan.notificationMode === 'none' ? 'Cancel without a notice' : 'Cancel + notify participants' : item.kind === 'office_reservation' ? 'Release this office time for other bookings' : 'Remove this opening only' }}</span></div>
             <span v-if="plan.results[item.key]" :class="{ 'day-error': plan.results[item.key].status === 'failed' }">{{ plan.results[item.key].status === 'completed' ? 'Updated' : plan.results[item.key].message }}</span>
-            <p v-if="plan.results[item.key]?.notificationDelivery">Sent: {{ plan.results[item.key].notificationDelivery.sent || 0 }} · Needs follow-up: {{ (plan.results[item.key].notificationDelivery.held || 0) + (plan.results[item.key].notificationDelivery.skipped || 0) + (plan.results[item.key].notificationDelivery.failed || 0) }}</p>
-            <details v-if="item.message"><summary>Reviewed email</summary><div v-for="email in item.emailPreviews || []" :key="`${email.clientId}:${email.intendedTo}`" class="day-review day-delivery-preview"><span>Intended recipient: {{ email.intendedTo }}</span><strong v-if="email.redirected">Demo delivery to: {{ email.deliveryTo }}</strong><span v-else>Delivery to: {{ email.deliveryTo }}</span><strong>Subject at delivery: {{ email.subject }}</strong></div><strong v-if="!item.emailPreviews?.length">{{ item.message.subject }}</strong><CancellationLetterEditor v-for="letter in item.kind === 'school' ? [{audience:'school',label:'School email',message:item.message}] : letters(item, true)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" read-only @busy="busy = $event" /><p v-if="item.followUpPreview">{{ item.followUpPreview }}</p><p v-if="item.kind === 'appointment'">A secure link to the latest appointment options will be included. Urgent family notices also include a tracked receipt button.</p></details>
+            <p v-if="plan.results[item.key]?.notificationDelivery">Sent: {{ plan.results[item.key].notificationDelivery.sent || 0 }} · Needs follow-up: {{ unresolvedDeliveries(plan.results[item.key]) }}</p>
+            <p v-if="plan.results[item.key]?.followUpHandled" role="status">Follow-up handled</p>
+            <button v-else-if="!transport && finished && plan.results[item.key]?.status === 'completed' && unresolvedDeliveries(plan.results[item.key])" type="button" :disabled="busy" @click="markFollowUpHandled(item)">Mark follow-up handled</button>
+            <p v-if="item.sendNotice === false">School notification turned off for this cancellation.</p>
+            <details v-else-if="item.message"><summary>Reviewed email</summary><div v-for="email in item.emailPreviews || []" :key="`${email.clientId}:${email.intendedTo}`" class="day-review day-delivery-preview"><span>Intended recipient: {{ email.intendedTo }}</span><strong v-if="email.redirected">Demo delivery to: {{ email.deliveryTo }}</strong><span v-else>Delivery to: {{ email.deliveryTo }}</span><strong>Subject at delivery: {{ email.subject }}</strong></div><strong v-if="!item.emailPreviews?.length">{{ item.message.subject }}</strong><CancellationLetterEditor v-for="letter in item.kind === 'school' ? [{audience:'school',label:'School email',message:item.message}] : letters(item, true)" :key="letter.audience" :message="letter.message" :label="letter.label" :base-url="base" :transport="transport" :agency-id="item.agencyId" :review-context="{reviewToken:plan.token,date:plan.date,itemKey:item.key}" :audience="letter.audience" :disabled="busy" read-only @busy="busy = $event" /><p v-if="item.followUpPreview">{{ item.followUpPreview }}</p><p v-if="item.kind === 'appointment'">A secure link to the latest appointment options will be included. Urgent family notices also include a tracked receipt button.</p></details>
             <details v-if="item.note"><summary>Review session note</summary><p>{{ item.note }}</p></details></li></ul>
           <p v-for="slot in plan.offeredSlots || []" :key="slot.key">Offered: {{ slot.label }}</p><p v-if="plan.followUpAction === 'private_slots'">Offers expire after {{ plan.offerDays }} day(s), or when their last offered time begins. Clients may decline; other scheduled sessions remain in place.</p>
           <section v-if="!changed && plan.contactFollowUpPreview?.length" class="day-review">
@@ -300,9 +319,9 @@ async function apply(retryFailed = false) {
           <template v-if="followup.status === 'sent'">Support and the provider were emailed an initials-only follow-up list for {{ followup.count }} client(s) who could not be notified.</template>
           <template v-else-if="followup.status === 'held'">{{ followup.message }}</template>
         </p>
-        <p v-if="plan.notificationTaskId" role="status">To-do #{{ plan.notificationTaskId }} created. Open it to review and approve the emails later.</p>
+        <p v-if="plan.notificationTaskId" role="status"><a :href="'/tasks?taskId=' + encodeURIComponent(plan.notificationTaskId)">Open follow-up task #{{ plan.notificationTaskId }}</a> to review the deferred emails.</p>
         <p v-if="queuedNotices" role="status">{{ queuedNotices }} schedule updates are queued. Check each session’s Communications tab for delivery status.</p>
-        <p v-if="deliveryWarnings" class="day-error" role="alert">{{ deliveryWarnings }} notifications need attention. Review delivery status before contacting recipients again.</p>
+        <p v-if="deliveryWarnings" class="day-error" role="alert">{{ deliveryWarnings }} {{ deliveryWarnings === 1 ? 'notification needs' : 'notifications need' }} attention. Open the affected session’s Communications tab to check its delivery history before contacting the family.</p>
       </template>
     </div>
     <footer>

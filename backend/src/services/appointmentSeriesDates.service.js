@@ -77,8 +77,13 @@ export function createAppointmentSeriesDates(overrides = {}) {
       lastBookedDate: last ? dateOf(last.start_at, zone) : '', revision: Number(setting?.revision || 0) };
   }
 
-  const publicContext = c => c.available ? { available: true, frequency: c.frequency, untilDate: c.untilDate, lastBookedDate: c.lastBookedDate,
-    bookedCount: c.booked.length, futureCount: c.booked.filter(row => parseUtcDate(row.start_at) > d.now()).length, revision: c.revision, operation: c.operation } : c;
+  function publicContext(c) {
+    if (!c.available) return c;
+    const now = d.now();
+    const upcomingStarts = c.booked.map(row => parseUtcDate(row.start_at)).filter(start => start > now).map(start => start.toISOString());
+    return { available: true, frequency: c.frequency, untilDate: c.untilDate, lastBookedDate: c.lastBookedDate,
+      bookedCount: c.booked.length, futureCount: upcomingStarts.length, upcomingStarts, timeZone: c.zone, revision: c.revision, operation: c.operation };
+  }
   const get = async (user,id) => publicContext(await context(user,id));
   const factsFor = untilDate => ({ eventType: 'canceled', cancellationScope: 'future', initiator: 'provider', reasons: ['other'],
     reasonOther: `Recurring schedule ends ${untilDate}.`, clientFacingReason: `Your recurring schedule now ends ${untilDate}. Appointments after that date are canceled.`,

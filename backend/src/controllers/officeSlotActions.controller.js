@@ -14,6 +14,7 @@ import { officeBookingAgencyId } from '../utils/officeBookingAgency.js';
 import { auditExpiredOfficeAssignments } from '../services/officeAssignmentExpiry.service.js';
 import { officeBookingUntil, officeBookingCount } from '../utils/officeBookingLimits.js';
 import { requireProviderAvailabilityAccess } from '../services/providerAvailabilityAccess.service.js';
+import { moveNoticeOptions } from '../services/appointmentMoveNotice.js';
 import { moveOfficeSessionSeries, moveOfficeSessionOccurrence, officeSeriesFromAppointment } from '../services/officeSessionMove.service.js';
 import { clientScheduleInstantToUtcMysql, utcMysqlToZonedWallMysql, utcDateToZonedParts } from '../utils/zonedWallTime.util.js';
 import { scheduleSessionNotifications } from '../services/sessionNotification.service.js';
@@ -2581,6 +2582,7 @@ export const forfeitEvent = (req, res, next) => releaseReservation(req, res, nex
 
 export const rescheduleOfficeEvent = async (req, res, next) => {
   try {
+    const noticeOptions = req.body?.noticeChoice ? moveNoticeOptions(req.body.noticeChoice) : null;
     const officeLocationId = Number(req.params.officeId);
     const event = await OfficeEvent.findById(Number(req.params.eventId));
     if (!event || Number(event.office_location_id) !== officeLocationId) return res.status(404).json({ error: { message: 'Office session not found' } });
@@ -2626,7 +2628,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       }
       let movedEventIds;
       try {
-        movedEventIds = await moveOfficeSessionOccurrence({ eventId: event.id, newRoomId, startAt, endAt, timeZone,
+        movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
           futureAppointments: true, expectedEventIds, requireOwnReservation: !canManageSchedule(req.user.role),
           actorUserId: req.user.id, reason: String(req.body.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
       } catch (error) {
@@ -2663,12 +2665,17 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
           assigned_provider_id: event.assigned_provider_id }], summary: `Move this occurrence to ${startWall}–${endWall}. Current reservation remains until approval.` }) });
       return res.status(202).json({ ok: true, pendingApproval: true, request, message: 'Change requested. Your current reservation remains in place until approval.' });
     }
-    const movedEventIds = await moveOfficeSessionOccurrence({ eventId: event.id, newRoomId, startAt, endAt, timeZone,
+    const movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
       requireOwnReservation: !canManageSchedule(req.user.role), actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
     OfficeScheduleMaterializer.invalidateOffice(officeLocationId);
     const warnings = await refreshMovedOfficeNotifications(movedEventIds);
     return res.json({ ok: true, movedEventIds, warnings });
   } catch (error) {
+    if (error.code === 'MOVE_NOTICE_REVIEW' && error.movedEventIds?.length) {
+      OfficeScheduleMaterializer.invalidateOffice(Number(req.params.officeId));
+      const warnings = await refreshMovedOfficeNotifications(error.movedEventIds);
+      return res.json({ ok: true, movedEventIds: error.movedEventIds, warnings: [error.message, ...warnings] });
+    }
     if (error.movedEventIds) return res.status(409).json({ error: { message: error.message, code: error.code }, movedEventIds: error.movedEventIds });
     next(error);
   }

@@ -89,7 +89,7 @@ import { CONVERSA_ICON_URL } from '../../constants/conversa';
 const shortcutItems = [
   { key: 'schedule', label: 'Schedule', icon: CalendarDays },
   { key: 'conversa', label: 'Conversa', image: CONVERSA_ICON_URL },
-  { key: 'work', label: 'My Work', icon: BriefcaseBusiness },
+  { key: 'work', label: 'Note Workspace', icon: BriefcaseBusiness },
   { key: 'tasks', label: 'Outlign', image: '/assets/outlign/icon.svg' }
 ];
 

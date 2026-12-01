@@ -81,7 +81,7 @@ it('shows the scoped snapshot with selectable weeks, a visit alert, and links to
   expect(panel.get('.snapshot-mark').attributes('src')).toBe('/auricwell/mark.svg');
   expect(panel.text()).toContain('6 of 9');
   expect(panel.get('.snapshot-summary.is-alert').text()).toBe('1 over 24 visits');
-  expect(panel.get('nav').findAll('a').map(link => link.text())).toEqual(['Schedule', 'Conversa', 'My Work', 'Outlign']);
+  expect(panel.get('nav').findAll('a').map(link => link.text())).toEqual(['Schedule', 'Conversa', 'Note Workspace', 'Outlign']);
   expect(panel.get('a[href="/auricwell-qa-demo/messages"]').text()).toBe('Conversa');
   expect(panel.findAll('nav :is(svg,img)')).toHaveLength(4);
   expect(panel.get('[aria-label="Snapshot agency"]').element.value).toBe('');

@@ -147,7 +147,7 @@ export function createAppointmentOfficeReservations({ db = pool, access = staffT
       const updated = await update(id, {
         startAt: start.toISOString(), endAt: end.toISOString(), timeZone: plan.timeZone,
         roomId: room.id, officeLocationId: room.buildingId, serviceLocationId: location ? Number(location.id) : null
-      }, { actorUserId: user.id, expectedScheduleFingerprint: record.fingerprint, detachCalendarOccurrence: plan.hasSeries });
+      }, { actorUserId: user.id, noticeOptions: plan.noticeOptions, expectedScheduleFingerprint: record.fingerprint, detachCalendarOccurrence: plan.hasSeries });
       return { ok: true, appointment: updated };
     } finally {
       try { if (locked) await connection.execute('SELECT RELEASE_LOCK(?)', [lockName]); }

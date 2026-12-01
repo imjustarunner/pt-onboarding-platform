@@ -14,9 +14,12 @@ async function verify(current) {
     issues.value = result.issues;
     error.value = '';
     emit('blocked', issues.value.length > 0);
-  } catch {
+  } catch (failure) {
     if (current !== generation) return;
-    error.value = 'Email addresses could not be checked. Try again before sending. Your draft can still be saved.';
+    const denied = failure.response?.data?.error?.code === 'GROUP_MANAGER_REQUIRED';
+    error.value = denied
+      ? 'This group restricts who can email its members. Ask a group manager to send the message or change the recipient. Your draft can still be saved.'
+      : 'Email addresses could not be checked. Try again before sending. Your draft can still be saved.';
     emit('blocked', true);
   } finally {
     if (current === generation) checking.value = false;

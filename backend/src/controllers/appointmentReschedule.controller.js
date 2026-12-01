@@ -1,3 +1,4 @@
+import { moveNoticeOptions } from '../services/appointmentMoveNotice.js';
 import Appointment from '../models/Appointment.model.js';
 import { assertAppointmentChangeAccess, updateAppointmentHandler } from './appointment.controller.js';
 import { appointmentReschedule } from '../services/appointmentReschedule.service.js';
@@ -27,7 +28,10 @@ export async function rescheduleAppointment(req, res, next) {
       || +parseUtcDate(req.body.expectedEndAt) !== +parseUtcDate(appointment.endAt))) {
       return res.status(409).json({ error: { message: 'This session changed. Refresh the schedule before moving it.' } });
     }
+    const noticeChoice = req.body?.noticeChoice;
+    const noticeOptions = moveNoticeOptions(noticeChoice);
     const plan = await appointmentReschedule.options(appointment, req.body || {});
+    if (noticeChoice) plan.noticeOptions = noticeOptions;
     const scope = req.body?.scope;
     if(scope==='future' && +parseUtcDate(plan.startAt)<=Date.now())return res.status(409).json({error:{message:'Choose Just this session to correct an unsigned visit in the past. Recurring future dates require a future starting time.'}});
     if (!['single', 'future'].includes(scope) || scope === 'future' && !plan.canMoveSeries) {
@@ -48,17 +52,18 @@ export async function rescheduleAppointment(req, res, next) {
       const zone = office?.timezone || plan.timeZone;
       req.params = { officeId: String(appointment.officeLocationId), eventId: String(appointment.officeEventId) };
       req.body = { startAt: utcToZonedMysqlWall(plan.startAt, zone), endAt: utcToZonedMysqlWall(plan.endAt, zone),
-        roomId: room.id, scope, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: room.needsRequest === true, reason: String(req.body.reason || '') };
+        roomId: room.id, scope, noticeChoice, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: room.needsRequest === true, reason: String(req.body.reason || '') };
       return rescheduleOfficeEvent(req, res, next);
     }
     if (appointment.providerScheduleEventId) {
       const { updateUserScheduleEvent } = await import('./user.controller.js');
       req.params = { id: String(appointment.providerUserId), eventId: String(appointment.providerScheduleEventId) };
       req.body = { startAt: req.body.startAt, endAt: req.body.endAt, timeZone: plan.timeZone, scope };
-      req.appointmentReschedule = { originalStartAt: appointment.startAt, startAt: plan.startAt, endAt: plan.endAt, timeZone: plan.timeZone };
+      req.appointmentReschedule = { noticeOptions, originalStartAt: appointment.startAt, startAt: plan.startAt, endAt: plan.endAt, timeZone: plan.timeZone };
       return updateUserScheduleEvent(req, res, next);
     }
     req.body = { startAt: req.body.startAt, endAt: req.body.endAt, timeZone: plan.timeZone };
+    req.appointmentMoveNoticeOptions = noticeOptions;
     return updateAppointmentHandler(req, res, next);
   } catch (error) { next(error); }
 }

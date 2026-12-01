@@ -55,6 +55,18 @@ it('keeps sending blocked on verification failure and lets the author retry', as
   expect(wrapper.emitted('blocked').at(-1)).toEqual([false]);
 });
 
+it('explains a restricted distribution group before submission and clears the block after the recipient changes', async () => {
+  const check = vi.fn().mockRejectedValueOnce({ response: { data: { error: { code: 'GROUP_MANAGER_REQUIRED' } } } });
+  wrapper = mount(EmailRecipientCheck, { props: { recipients: { to: 'group@example.test' }, check } });
+  await settle();
+  expect(wrapper.text()).toContain('Ask a group manager');
+  expect(wrapper.emitted('blocked').at(-1)).toEqual([true]);
+  check.mockResolvedValue({ issues: [] });
+  await wrapper.setProps({ recipients: { to: 'other@example.test' } });
+  await settle();
+  expect(wrapper.emitted('blocked').at(-1)).toEqual([false]);
+});
+
 it('does not accept a malformed success response as verification', async () => {
   wrapper = mount(EmailRecipientCheck, { props: { recipients: { to: 'schools@itsco.health' }, check: vi.fn().mockResolvedValue({}) } });
   await settle();

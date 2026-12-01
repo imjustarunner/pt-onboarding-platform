@@ -237,3 +237,14 @@ it('chooses the sender organization, submits the reviewed audience, and undoes t
   expect(state.record.state).toBe('editing');
   expect(state.draft.text).toBe('I am away this Friday.');
 });
+
+it('recovers a saved receipt after an ordinary send loses its response without submitting twice', async () => {
+  const receipt = { sent: true, messageId: 17, conversationId: 10 };
+  mock.api.mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce({data: {draft: {state: 'sent', version: 2, result: receipt}}});
+  await state.send();
+  expect(state.sendResult).toEqual(receipt);
+  expect(state.record.state).toBe('sent');
+  expect(state.error).toBe('');
+  expect(mock.api.mock.calls.filter(([request]) => request.url.endsWith('/send'))).toHaveLength(1);
+});

@@ -176,6 +176,12 @@ export async function submitAppointmentEmailAction(token,action) {
 
 export async function buildAppointmentEmail({appointment,clientId,to,guardianUserId,kind='reminder',actionUrl,schoolOptOut,message='',includeJoinLink=true,requireJoinLink=false}) {
   const context=await clientEmailContext({agencyId:appointment.agencyId,clientId,...(['learning','tutoring'].includes(String(appointment.businessType||appointment.business_type||'').toLowerCase())?{learning:true}: {})});
+  if (requireJoinLink) {
+    const join = await appointmentJoinEmail({ appointment, clientId, to, context, recipientUserId: guardianUserId, includeDialIn: false });
+    if (!join) throw Object.assign(new Error('The recipient no longer has access to this virtual room.'), {status:409});
+    return { context, subject: `${context.tenant.name}: Join your session`, text: `Join your session: ${join.url}`,
+      html: `<p><a href="${e(join.url)}">Join your session</a></p>` };
+  }
   const setting=await resolveAppointmentServiceSetting(appointment);
   if(setting.isSchool && schoolOptOut===undefined) schoolOptOut=await createSchoolSessionEmailOptOutLink({agencyId:appointment.agencyId,clientId,to});
   const optOut=setting.isSchool && schoolOptOut ? schoolSessionEmailOptOutContent(schoolOptOut.url) : {text:'',html:''};
@@ -192,7 +198,6 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   const actions=appointmentEmailActions(setting.isSchool).filter(action=>action!=='confirm'||ask);
   const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],action,url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:'Open your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}`)}];
   const join=includeJoinLink ? await appointmentJoinEmail({appointment,clientId,to,context,recipientUserId:guardianUserId}) : null;
-  if(requireJoinLink&&!join)throw Object.assign(new Error('The recipient no longer has access to this virtual room.'),{status:409});
   const portalLink = context.clinical && context.client
     ? await import('./clinicalPortalSetupEmail.service.js').then(({clinicalEmailPortalLink})=>clinicalEmailPortalLink({context,to})).catch(()=>null)
     : null;
@@ -208,7 +213,7 @@ export async function sendAppointmentEmail(input) {
   const setting=await resolveAppointmentServiceSetting(input.appointment);
   if(setting.isSchool && await isSchoolSessionEmailOptedOut({agencyId:input.appointment.agencyId,clientId:input.clientId,to:input.to})) return {skipped:true,reason:'school_session_email_opted_out'};
   const {context,...content}=await buildAppointmentEmail(input);
-  const cc=setting.isSchool?await appointmentProviderCopy(input.appointment,input.to):[];
+  const cc=setting.isSchool && !input.requireJoinLink?await appointmentProviderCopy(input.appointment,input.to):[];
   const result = await sendClientPortalEmail({agencyId:input.appointment.agencyId,clientId:input.clientId,context,to:input.to,
     appointments:true,...(cc.length?{cc}:{}),
     userId:input.userId || null,templateType:input.kind?.startsWith('confirmation')?'session_confirmation':'session_reminder',source:'auto',...content});
