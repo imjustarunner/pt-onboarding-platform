@@ -189,7 +189,7 @@ class CommunicationConversation {
       else {where.push(`EXISTS (SELECT 1 FROM communication_links chart_link WHERE chart_link.conversation_id=c.id AND chart_link.entity_type='client' AND chart_link.entity_id IN (${ids.map(()=>'?').join(',')}))`);params.push(...ids);}
     }
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
-    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedLog: true });
+    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     if (userId) where.push(resolvedMailboxVisibilitySql(userId, 'i'));
     const reviewCategory = INBOX_REVIEW_CATEGORIES.includes(category) ? category : null;
     if (category === CLAIMED_TICKET_NOTICE_CATEGORY) {
@@ -591,7 +591,7 @@ class CommunicationConversation {
 
   static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false } = {}) {
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
-    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedLog: true });
+    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     const where = ['c.archived_at IS NULL', 'COALESCE(c.is_spam,0)=0', groupSql.access, resolvedMailboxVisibilitySql(userId, 'i')];
     if (hideSupportReminderSms) where.push(`NOT ${supportReminderSmsConversationSql}`);
     const params = [];

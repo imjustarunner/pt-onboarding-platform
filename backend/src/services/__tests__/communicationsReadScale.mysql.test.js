@@ -95,7 +95,11 @@ it('preserves historical classification for actual thread/message evidence, huma
   ['null evidence','Null evidence','external@example.invalid',null,'correspondence'],
   ['array sender','Provider assigned','support@example.invalid',null,'provider_assignments'],
   ['other agency sender','Provider assignment','other@example.invalid',null,'correspondence'],
-  ['full Unicode evidence','Unicode equality','external@example.invalid','ß'.repeat(128),'provider_assignments']
+  ['full Unicode evidence','Unicode equality','external@example.invalid','ß'.repeat(128),'provider_assignments'],
+  ['trusted demo name','Ordinary subject','support@example.invalid',null,'demo'],
+  ['untrusted demo name','Ordinary subject','external@example.invalid',null,'correspondence'],
+  ['internal assignment','Provider assignment','support@example.invalid',null,'correspondence'],
+  ['cancelled assignment classification','Provider assignment','support@example.invalid',null,'provider_assignments']
  ];
  await db.query("INSERT INTO agencies(id,slug) VALUES(99,'synthetic-qa-tenant');INSERT INTO email_sender_identities(id,agency_id,identity_key,from_email) VALUES(9,20,'other','other@example.invalid');INSERT INTO clients(id,agency_id,created_via_dev_fill) VALUES(1,10,1)");
  for(let n=0;n<cases.length;n++){
@@ -104,6 +108,10 @@ it('preserves historical classification for actual thread/message evidence, huma
   await db.execute('INSERT INTO communication_messages(id,conversation_id,direction,from_json,subject,internet_message_id,sent_at) VALUES(?,?,?,?,?,?,?)',[start+n,id,'inbound',JSON.stringify(n===16?[{email}]:{email}),subject,`<case-${n}@example.invalid>`,'2026-11-30 18:00:00']);
   if(n===2||n===3)await db.execute("INSERT INTO communication_messages(id,conversation_id,direction,from_json,in_reply_to) VALUES(?,?,'inbound',?,?)",[start+100+n,id,JSON.stringify({email:'human@example.invalid'}),'<reply@example.invalid>']);
  }
+ await db.execute('UPDATE communication_messages SET from_json=? WHERE conversation_id=?',[JSON.stringify({email:'support@example.invalid',name:'Client exchange demo testing'}),start+19]);
+ await db.execute('UPDATE communication_messages SET from_json=? WHERE conversation_id=?',[JSON.stringify({email:'external@example.invalid',name:'Client exchange demo testing'}),start+20]);
+ await db.execute('UPDATE communication_messages SET is_internal_note=1 WHERE conversation_id=?',[start+21]);
+ await db.execute("UPDATE communication_messages SET send_status='cancelled' WHERE conversation_id=?",[start+22]);
  await db.execute("INSERT INTO communication_links(conversation_id,entity_type,entity_id) VALUES(?,'client',1)",[start+8]);
  await db.execute('UPDATE communication_messages SET to_json=? WHERE conversation_id=?',[JSON.stringify([{email:'testing+qa@example.invalid'}]),start+9]);
  const log=async(n,template,metadata,agency=10,subject=cases[n][1])=>db.execute('INSERT INTO user_communications(agency_id,template_type,subject,metadata) VALUES(?,?,?,?)',[agency,template,subject,JSON.stringify(metadata)]);
@@ -111,7 +119,7 @@ it('preserves historical classification for actual thread/message evidence, huma
  await log(6,'client_assigned',{threadId:'other-agency'},20);await log(7,'client_assigned',{threadId:'wrong-subject'},10,'Different subject');
  await log(12,'client_assigned',{threadId:'x'.repeat(255)+'not-the-same'});await log(13,'client_assigned',{threadId:'MIXED-THREAD'});
  await log(14,'client_assigned',{threadId:'duplicate-thread'});await log(14,'client_assigned',{threadId:'duplicate-thread'});await log(15,'client_assigned',{threadId:null});await log(18,'client_assigned',{threadId:'s'.repeat(256)});
- const old=messageInboxPolicySql({userId:1}),next=messageInboxPolicySql({userId:1,materializedLog:true});
+ const old=messageInboxPolicySql({userId:1}),next=messageInboxPolicySql({userId:1,materializedEvidence:true});
  const [classified]=await db.execute(`WITH authorized_conversations AS (SELECT * FROM communication_conversations WHERE id>=${start} LIMIT 18446744073709551615),${messageInboxPolicyCteSql()}
  SELECT c.id,${old.category} AS original_category,${next.category} AS revised_category FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id ORDER BY c.id`);
  expect(classified).toHaveLength(cases.length);

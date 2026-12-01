@@ -2,23 +2,23 @@
   "mode": "after",
   "timings": {
     "inboxes": {
-      "ms": 36.76,
+      "ms": 36.21,
       "queries": 1
     },
     "summary": {
-      "ms": 81.5,
+      "ms": 65.52,
       "queries": 2
     },
     "list": {
-      "ms": 29.76,
+      "ms": 32.18,
       "queries": 1
     },
     "mobile": {
-      "ms": 68.12,
+      "ms": 54.67,
       "queries": 5
     },
     "concurrentProvisioning": {
-      "ms": 5.64,
+      "ms": 6.02,
       "queries": 43
     }
   },
@@ -272,7 +272,7 @@
     ]
   },
   "mysql": "8.0.44",
-  "schema": "communications_read_test_99124",
+  "schema": "communications_read_test_99933",
   "fixture": {
     "users": 3000,
     "inboxes": 800,
@@ -280,19 +280,19 @@
     "messages": 6000,
     "loggedTemplates": 8000
   },
-  "classificationCases": 19,
+  "classificationCases": 23,
   "summaryReuse": [
-    608,
-    608,
-    608,
-    608,
-    608,
-    608
+    609,
+    609,
+    609,
+    609,
+    609,
+    609
   ],
   "concurrency": {
     "requests": 16,
     "completed": 16,
-    "ms": 205,
+    "ms": 172,
     "poolConnections": 8
   },
   "statementTimeoutRecovery": true,
@@ -303,20 +303,29 @@
   },
   "crossProcessProvisioning": {
     "processes": 8,
-    "ms": 125,
+    "ms": 126,
     "mismatchedRows": 0
   },
   "protocolComparison": {
     "preparedUnread": [
-      608,
-      613,
-      613
+      609,
+      619,
+      619
     ],
     "textUnread": [
-      608,
-      608,
-      608
+      609,
+      609,
+      609
     ],
-    "expectedUnread": 608
+    "expectedUnread": 609
+  },
+  "concurrentHttp": {
+    "requests": 16,
+    "successes": 16,
+    "ms": 325,
+    "maxRequestMs": 232,
+    "failedReadStatus": 500,
+    "recoveredStatus": 200,
+    "fixtureAdapters": true
   }
 }

@@ -33,6 +33,8 @@ jobs:
       NODE_OPTIONS: --experimental-sqlite
       COMMUNICATIONS_MYSQL_PORT: '33326'
       COMMUNICATIONS_SCALE: '20000'
+      COMMUNICATIONS_RESULTS: '${{ runner.temp }}/communications-read-results.json'
+      COMMUNICATIONS_EXPLAIN: '1'
       MOBILE_MYSQL_TEST: '1'
       MOBILE_MYSQL_PORT: '33326'
       RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
@@ -59,3 +61,11 @@ jobs:
         run: node --test backend/src/services/__tests__/messageInboxPolicy.test.js backend/src/services/__tests__/groupEmailInbox.test.js backend/src/services/__tests__/schoolGroupEmailInbox.test.js
       - name: Verify inbox failures, access banner and refresh recovery
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.communications-read.config.js
+      - name: Retain synthetic query evidence on success or failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: communications-read-results
+          path: ${{ runner.temp }}/communications-read-results.json
+          if-no-files-found: ignore
+          retention-days: 7

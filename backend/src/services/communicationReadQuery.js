@@ -1,4 +1,4 @@
-// MySQL 8.0.44 can lose materialized template evidence on repeated prepared
+// MySQL 8.0.44 can lose materialized classification evidence on repeated prepared
 // execution and misclassify historical notices. Use mysql2's
 // parameterized text protocol for these reads. Repeated-read MySQL fixtures
 // exercise the same statement before and after new evidence arrives.

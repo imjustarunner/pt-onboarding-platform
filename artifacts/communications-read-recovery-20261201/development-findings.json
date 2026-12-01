@@ -5,7 +5,8 @@
     "EXPLAIN binding initially used mysql2 query with regex question marks; measurement switched to prepared EXPLAIN; final text read regex uses equivalent {0,1} and placeholder-count validation",
     "Intermediate template join created 2.67 million subject-only pairs at 2,000 conversations; message ID join now materializes first",
     "Repeated prepared aggregate lost historical template evidence; parameterized text reads pass repeated exact-count fixtures",
-    "Existing SQL-shape tests updated for query execution, CTE placement and ownership COUNT versus folder COUNT"
+    "Existing SQL-shape tests updated for query execution, CTE placement and ownership COUNT versus folder COUNT",
+    "CI bridge grant corrected; initial CI concurrent mobile timeout motivated full message-evidence aggregation without changing limits or fixtures"
   ],
   "finalTargetedFailures": 0,
   "finalTargetedSkips": 0

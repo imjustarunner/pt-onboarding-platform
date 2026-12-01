@@ -13,87 +13,87 @@ TAP version 13
 # Subtest: canonical recipient chooses its department instead of the school/support fallback
 ok 1 - canonical recipient chooses its department instead of the school/support fallback
   ---
-  duration_ms: 0.62475
+  duration_ms: 0.636917
   ...
 # Subtest: Technology and Compliance retain department ticket routing and People Operations follows its shared department route
 ok 2 - Technology and Compliance retain department ticket routing and People Operations follows its shared department route
   ---
-  duration_ms: 0.23075
+  duration_ms: 0.247417
   ...
 # Subtest: group queue predicates preserve mailbox-less calls, sanitize ids, and exclude unpermitted departments
 ok 3 - group queue predicates preserve mailbox-less calls, sanitize ids, and exclude unpermitted departments
   ---
-  duration_ms: 0.181833
+  duration_ms: 0.188292
   ...
 # Subtest: claim atomically updates the canonical ticket before its conversation and does not mark personal reads
 ok 4 - claim atomically updates the canonical ticket before its conversation and does not mark personal reads
   ---
-  duration_ms: 0.636584
+  duration_ms: 0.663
   ...
 # Subtest: claim rejects races and existing owners without changing the conversation
 ok 5 - claim rejects races and existing owners without changing the conversation
   ---
-  duration_ms: 0.271542
+  duration_ms: 0.2865
   ...
 # Subtest: list and badge queries share group privacy, unread, and canonical assignment rules
 ok 6 - list and badge queries share group privacy, unread, and canonical assignment rules
   ---
-  duration_ms: 3.060166
+  duration_ms: 3.026584
   ...
 # Subtest: group members can follow claimed tickets while Assigned retains the claimant scope
 ok 7 - group members can follow claimed tickets while Assigned retains the claimant scope
   ---
-  duration_ms: 0.70025
+  duration_ms: 0.703416
   ...
 # Subtest: historical outbound notices share the review badge rule even without an inbound message
 ok 8 - historical outbound notices share the review badge rule even without an inbound message
   ---
-  duration_ms: 0.195958
+  duration_ms: 0.188584
   ...
 # Subtest: SMS Sent only lists the viewer’s accepted outbound texts and recovers missing thread projections
 ok 9 - SMS Sent only lists the viewer’s accepted outbound texts and recovers missing thread projections
   ---
-  duration_ms: 0.639125
+  duration_ms: 0.635209
   ...
 # Subtest: People Operations staff can claim their shared email while payroll still requires its existing owner role
 ok 10 - People Operations staff can claim their shared email while payroll still requires its existing owner role
   ---
-  duration_ms: 0.50075
+  duration_ms: 0.474917
   ...
 # Subtest: classifies actual packet/assignment subjects while leaving replies as correspondence
 ok 11 - classifies actual packet/assignment subjects while leaving replies as correspondence
   ---
-  duration_ms: 0.59375
+  duration_ms: 0.600834
   ...
 # Subtest: the same historical classification preserves human replies, filters QA evidence, and scopes Rachel to schools
 ok 12 - the same historical classification preserves human replies, filters QA evidence, and scopes Rachel to schools
   ---
-  duration_ms: 0.437708
+  duration_ms: 0.378166
   ...
 # Subtest: school identities are groups and billing remains an explicit agency grant
 ok 13 - school identities are groups and billing remains an explicit agency grant
   ---
-  duration_ms: 0.336875
+  duration_ms: 0.287084
   ...
 # Subtest: packet notices and duplicate delivered email are excluded without deleting old notifications
 ok 14 - packet notices and duplicate delivered email are excluded without deleting old notifications
   ---
-  duration_ms: 0.221958
+  duration_ms: 0.212458
   ...
 # Subtest: only aligned Gmail evidence qualifies for automatic ownership
 ok 15 - only aligned Gmail evidence qualifies for automatic ownership
   ---
-  duration_ms: 0.247042
+  duration_ms: 0.243166
   ...
 # Subtest: verified Gmail reply claims an unowned ticket and attributes the automation separately
 ok 16 - verified Gmail reply claims an unowned ticket and attributes the automation separately
   ---
-  duration_ms: 0.159
+  duration_ms: 0.155083
   ...
 # Subtest: does not take another staff claim, reassign an app receipt, or trust an unverified From
 ok 17 - does not take another staff claim, reassign an app receipt, or trust an unverified From
   ---
-  duration_ms: 0.169
+  duration_ms: 0.180416
   ...
 # 🔍 Database connection configuration:
 #   - Database name: never_production
@@ -109,47 +109,47 @@ ok 17 - does not take another staff claim, reassign an app receipt, or trust an 
 # Subtest: real receipt mail is stored as group email without tickets, draft generation, or resend
 ok 18 - real receipt mail is stored as group email without tickets, draft generation, or resend
   ---
-  duration_ms: 1.042541
+  duration_ms: 0.9285
   ...
 # Subtest: restoring a previously sent receipt preserves its date and suppresses old device/browser alerts
 ok 19 - restoring a previously sent receipt preserves its date and suppresses old device/browser alerts
   ---
-  duration_ms: 0.912083
+  duration_ms: 0.796042
   ...
 # Subtest: a human reply to a confirmation keeps normal ticket handling
 ok 20 - a human reply to a confirmation keeps normal ticket handling
   ---
-  duration_ms: 0.118583
+  duration_ms: 0.155375
   ...
 # Subtest: a packet email from an unknown sender or another school cannot be promoted into Schools
 ok 21 - a packet email from an unknown sender or another school cannot be promoted into Schools
   ---
-  duration_ms: 0.10825
+  duration_ms: 0.1605
   ...
 # Subtest: an unsent, queued, redirected or unverified transport never creates received email
 ok 22 - an unsent, queued, redirected or unverified transport never creates received email
   ---
-  duration_ms: 0.1725
+  duration_ms: 0.1815
   ...
 # Subtest: school-email alerts default on for support, can be muted, and cannot send another email or text
 ok 23 - school-email alerts default on for support, can be muted, and cannot send another email or text
   ---
-  duration_ms: 0.289917
+  duration_ms: 0.301542
   ...
 # Subtest: other automatic school-group notifications remain email and do not require packet wording
 ok 24 - other automatic school-group notifications remain email and do not require packet wording
   ---
-  duration_ms: 0.092333
+  duration_ms: 0.099875
   ...
 # Subtest: matches an explicit school recipient only when the affiliation and school are unambiguous
 ok 25 - matches an explicit school recipient only when the affiliation and school are unambiguous
   ---
-  duration_ms: 0.52575
+  duration_ms: 0.530291
   ...
 # Subtest: files school correspondence in the school reply inbox with its original recipient and school context
 ok 26 - files school correspondence in the school reply inbox with its original recipient and school context
   ---
-  duration_ms: 0.419875
+  duration_ms: 0.435459
   ...
 1..26
 # tests 26
@@ -159,4 +159,4 @@ ok 26 - files school correspondence in the school reply inbox with its original 
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 114.4335
+# duration_ms 112.864708

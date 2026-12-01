@@ -36,6 +36,28 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT c.id,c.agency_id,c.subject COLLATE utf8mb4_unicode_ci AS subject,
       c.external_thread_id COLLATE utf8mb4_unicode_ci AS external_thread_id
     FROM ${source} c WHERE c.channel='email' LIMIT 18446744073709551615
+  ),inbox_policy_senders AS (
+    SELECT DISTINCT ps.agency_id,LOWER(ps.from_email) COLLATE utf8mb4_unicode_ci AS address
+    FROM email_sender_identities ps
+    WHERE ps.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
+  ),inbox_policy_message_flags AS (
+    SELECT c.id AS conversation_id,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '^(demo only:|qa:|demo:)|client exchange.*demo testing') AS trusted_demo,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP 'provider assignment|provider assigned|clinician assigned|new client has been added to your caseload') AS trusted_assignment,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '(digital|paper) enrollment packet|^new packet uploaded|^registration packet$') AS trusted_enrollment,
+      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.in_reply_to IS NOT NULL
+        AND ps.address IS NULL) AS human_reply,
+      MAX(ps.address IS NOT NULL AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),
+        JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$') AS trusted_demo_name,
+      MAX(LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@') AS testing_address
+    FROM inbox_policy_conversations c JOIN communication_messages pm ON pm.conversation_id=c.id
+    LEFT JOIN inbox_policy_senders ps ON ps.agency_id=c.agency_id
+      AND ps.address=LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.email')),
+        JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
+    GROUP BY c.id
   ),inbox_policy_message_ids AS (
     SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
     FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
@@ -59,7 +81,10 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT policy_conversation.id AS conversation_id,
       COALESCE(MAX(template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview')),0) AS demo_template,
       COALESCE(MAX(template_type IN ('client_assigned','client_exchange_assigned','school_provider_assignment')),0) AS assignment_template,
-      COALESCE(MAX(template_type IN ('school_enrollment_packet_status','intake_packet_completion','enrollment_submission_confirmation')),0) AS enrollment_template
+      COALESCE(MAX(template_type IN ('school_enrollment_packet_status','intake_packet_completion','enrollment_submission_confirmation')),0) AS enrollment_template,
+      MAX(mf.trusted_demo) AS trusted_demo,MAX(mf.trusted_assignment) AS trusted_assignment,
+      MAX(mf.trusted_enrollment) AS trusted_enrollment,MAX(mf.human_reply) AS human_reply,
+      MAX(mf.trusted_demo_name) AS trusted_demo_name,MAX(mf.testing_address) AS testing_address
     FROM inbox_policy_conversations policy_conversation LEFT JOIN (
       SELECT c.id AS conversation_id,pu.template_type FROM inbox_policy_conversations c JOIN inbox_policy_log pu
         ON pu.agency_id=c.agency_id AND pu.subject=c.subject
@@ -69,18 +94,19 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
         JOIN inbox_policy_message_matches pu ON pu.conversation_id=c.id
           AND pu.agency_id=c.agency_id AND pu.subject=c.subject
     ) matched_templates ON matched_templates.conversation_id=policy_conversation.id
+    LEFT JOIN inbox_policy_message_flags mf ON mf.conversation_id=policy_conversation.id
     GROUP BY policy_conversation.id
   )`;
 }
 
-export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materializedLog = false } = {}) {
+export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materializedEvidence = false } = {}) {
   const uid = Number.isSafeInteger(Number(userId)) && Number(userId) > 0 ? Number(userId) : 0;
   const schools = ids(schoolGroupInboxIds);
   const sender = `LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.email')),JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),''))`;
   const trustedSender = `EXISTS (SELECT 1 FROM email_sender_identities ps WHERE ps.agency_id=c.agency_id
     AND LOWER(ps.from_email) COLLATE utf8mb4_unicode_ci=${sender} COLLATE utf8mb4_unicode_ci)`;
   const loggedTemplate = templates => {
-    if (materializedLog) {
+    if (materializedEvidence) {
       const flag = templates[0] === 'client_exchange_demo_audit' ? 'demo_template'
         : templates[0] === 'client_assigned' ? 'assignment_template' : 'enrollment_template';
       return `COALESCE(inbox_policy.${flag},0)`;
@@ -91,18 +117,18 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
         OR EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
           AND pm.internet_message_id IS NOT NULL AND pm.internet_message_id COLLATE utf8mb4_unicode_ci=JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci)))`).join(' OR ')})`;
   };
-  const trustedSubject = pattern => `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
+  const trustedSubject = (pattern,flag) => materializedEvidence ? `COALESCE(inbox_policy.${flag},0)` : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
     AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ${trustedSender}
     AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '${pattern}')`;
-  const humanReply = `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
+  const humanReply = materializedEvidence ? `COALESCE(inbox_policy.human_reply,0)` : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id
     AND pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.in_reply_to IS NOT NULL
     AND NOT (${trustedSender}))`;
-  const demo = `(${trustedSubject('^(demo only:|qa:|demo:)|client exchange.*demo testing')}
+  const demo = `(${trustedSubject('^(demo only:|qa:|demo:)|client exchange.*demo testing','trusted_demo')}
     OR ${loggedTemplate(['client_exchange_demo_audit','client_exchange_demo_preview'])}
-    OR EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id AND ${trustedSender}
-      AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$')
-    OR EXISTS (SELECT 1 FROM communication_messages qa_mail WHERE qa_mail.conversation_id=c.id
-      AND LOWER(CONCAT_WS(' ',qa_mail.from_json,qa_mail.to_json,qa_mail.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@')
+    OR ${materializedEvidence ? 'COALESCE(inbox_policy.trusted_demo_name,0)' : `EXISTS (SELECT 1 FROM communication_messages pm WHERE pm.conversation_id=c.id AND ${trustedSender}
+      AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$')`}
+    OR ${materializedEvidence ? 'COALESCE(inbox_policy.testing_address,0)' : `EXISTS (SELECT 1 FROM communication_messages qa_mail WHERE qa_mail.conversation_id=c.id
+      AND LOWER(CONCAT_WS(' ',qa_mail.from_json,qa_mail.to_json,qa_mail.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@')`}
     OR EXISTS (SELECT 1 FROM support_tickets qa_ticket WHERE qa_ticket.id=c.support_ticket_id AND NOT ${ticketMailVisibilitySql('qa_ticket')})
     OR EXISTS (SELECT 1 FROM communication_links pl JOIN clients pc ON pc.id=pl.entity_id AND pc.agency_id=c.agency_id
       WHERE pl.conversation_id=c.id AND pl.entity_type='client' AND COALESCE(pc.created_via_dev_fill,0)=1)
@@ -111,9 +137,9 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
     WHEN ${demo} THEN 'demo'
     WHEN ${humanReply} THEN 'correspondence'
     WHEN (${loggedTemplate(['client_assigned', 'client_exchange_assigned', 'school_provider_assignment'])}
-      OR ${trustedSubject('provider assignment|provider assigned|clinician assigned|new client has been added to your caseload')}) THEN 'provider_assignments'
+      OR ${trustedSubject('provider assignment|provider assigned|clinician assigned|new client has been added to your caseload','trusted_assignment')}) THEN 'provider_assignments'
     WHEN (${loggedTemplate(['school_enrollment_packet_status', 'intake_packet_completion', 'enrollment_submission_confirmation'])}
-      OR ${trustedSubject('(digital|paper) enrollment packet|^new packet uploaded|^registration packet$')}) THEN 'enrollment_packets'
+      OR ${trustedSubject('(digital|paper) enrollment packet|^new packet uploaded|^registration packet$','trusted_enrollment')}) THEN 'enrollment_packets'
     ELSE 'correspondence' END)`;
   const schoolAutoRead = schools.length && uid ? `(COALESCE(c.inbox_id,0) IN (${schools.join(',')}) AND EXISTS
     (SELECT 1 FROM users pr JOIN user_agencies pra ON pra.user_id=pr.id AND pra.agency_id=c.agency_id AND pra.is_active=1
