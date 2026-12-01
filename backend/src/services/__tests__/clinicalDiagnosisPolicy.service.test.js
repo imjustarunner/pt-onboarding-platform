@@ -10,6 +10,21 @@ beforeEach(()=>{
  m.clinical.mockImplementation(async sql=>{if(sql.startsWith('INSERT'))return[{insertId:22}];if(sql.includes('clinical_diagnosis_reviews'))return[review?[review]:[]];if(sql.includes('clinical_diagnoses'))return[diagnoses];if(sql.includes('clinical_supervisor_diagnosis_permissions'))return[[]];throw Error('Unexpected clinical query');});
  m.primary.mockImplementation(async sql=>{if(sql.includes('client_phi_documents'))return[documents];if(sql.includes('supervisor_assignments')&&sql.includes('JOIN users'))return[assignment?[assignment]:[]];if(sql.includes('supervisor_assignments'))return[[]];if(sql.includes('FROM users'))return[[{id:9,role:'provider',credential}]];if(sql.includes('FROM clients'))return[[{id:3,agency_id:2,date_of_birth:'2010-11-04'}]];if(sql.includes('FROM agencies'))return[[{feature_flags:{}}]];throw Error('Unexpected primary query');});
 });
+
+it.each([
+ {role:'intern'}, {role:'intern_plus'}, {role:'provider',agency_role:'intern'},
+ {role:'provider',title:'Clinical Intern'}, {role:'provider',employment_type:'internship'}
+])('uses the clinical intern classification for a BA clinician: %j',async identity=>{
+ const original=m.primary.getMockImplementation();
+ let actor={id:9,credential:'BA',...identity};
+ m.primary.mockImplementation((sql,...args)=>sql.includes('FROM users')?Promise.resolve([[actor]]):original(sql,...args));
+ const args={agencyId:2,clientId:3,providerUserId:9,serviceCode:'90834',diagnoses:[{code:'F41.1',justification:'Reviewed symptoms and clinical impairment.'}]};
+ const internResult=await evaluateClientDiagnosisPolicy(args);
+ await expect(validateDiagnosisWrite({agencyId:2,clientId:3,createdByUserId:9,icd10Code:'F41.1',justification:'Reviewed evidence.'})).resolves.toBeUndefined();
+ actor={id:9,role:'provider',credential:'MA, Unlicensed Masters'};
+ expect(internResult).toEqual(await evaluateClientDiagnosisPolicy(args));
+ expect(internResult.blockers.join(' ')).not.toContain('require a verified diagnosing clinician');
+});
 it('evaluates frozen per-diagnosis justification rather than accepting a mutable chart replacement',async()=>{const result=await evaluateClientDiagnosisPolicy({agencyId:2,clientId:3,providerUserId:9,serviceCode:'90834',dateOfService:'2026-11-03',diagnosisCodes:['F41.1'],diagnoses:[{code:'F41.1',justification:''}]});expect(result.ready).toBe(false);expect(result.blockers.join(' ')).toContain('separate clinical justification');});
 it('recognizes outside-document evidence attached to the same diagnosis',async()=>{diagnoses=[{...diagnoses[0],icd10_code:'F90.2'}];review={id:11,diagnosis_id:4,evidence_document_ids_json:'[7]',reviewed_at:'2026-11-03'};const result=await evaluateClientDiagnosisPolicy({agencyId:2,clientId:3,providerUserId:9,serviceCode:'90791',dateOfService:'2026-11-03',diagnosisCodes:['F90.2']});expect(result.ready).toBe(true);});
 it('does not require a disorder or manufacture one for H0002 screening',async()=>{expect(await evaluateClientDiagnosisPolicy({agencyId:2,clientId:3,serviceCode:'H0002',diagnosisCodes:['R69']})).toMatchObject({ready:true});expect(m.primary).not.toHaveBeenCalled();expect(m.clinical).not.toHaveBeenCalled();});

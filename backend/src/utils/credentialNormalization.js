@@ -36,7 +36,7 @@ export function deriveCredentialTierFromText({ userRole, providerCredentialText 
   const role = String(userRole || '').trim().toLowerCase();
   const cred = safeText(providerCredentialText);
 
-  if (role === 'intern') return 'intern_plus';
+  if (isInternRoleOrCredential({ role, credential: cred })) return 'intern_plus';
   if (role === 'qbha' || role === 'clinical_practice_assistant') return 'qbha';
 
   if (containsAnyToken(cred, ['QBHA', 'QUALIFIED BEHAVIORAL HEALTH ASSISTANT'])) return 'qbha';
@@ -144,6 +144,25 @@ export function isInternRoleOrCredential({ role, credential } = {}) {
   if (roleLower === 'intern' || roleLower === 'intern_plus') return true;
   const upper = String(credential || '').trim().toUpperCase();
   return /\bINTERN\b/.test(upper);
+}
+
+/** Clinical intern status is separate from the person's completed degree. */
+export function isClinicalIntern(person = {}) {
+  if (!person) return false;
+  return isInternRoleOrCredential(person)
+    || isInternRoleOrCredential({ role: person.agency_role })
+    || ['intern', 'internship', 'practicum'].includes(String(person.employment_type || '').trim().toLowerCase())
+    || /\b(intern|internship|practicum)\b/i.test(String(person.title || ''))
+      && !/\b(mentor|supervisor|coordinator|director)\b/i.test(String(person.title || ''));
+}
+
+export function deriveCredentialTierForProvider(person = {}) {
+  if (!person) return 'unknown';
+  if (isClinicalIntern(person)) return 'intern_plus';
+  return deriveCredentialTierFromText({
+    userRole: person.agency_role || person.role,
+    providerCredentialText: person.credential
+  });
 }
 
 /** True prelicensed / candidate clinical tokens (LPCC, MFTC, LSW, etc.) — excludes Intern and bare master's. */
@@ -415,8 +434,7 @@ export function classifyPayCategory({
  * (for future State Supervision Oversight Requirements).
  */
 export function classifyHcbsCategory(args = {}) {
-  const cred = String(args.credential || '').trim();
-  if (isInternRoleOrCredential({ role: args.role, credential: cred })) {
+  if (isClinicalIntern(args)) {
     return {
       category: 2,
       label: HCBS_CATEGORY_LABELS[2],
@@ -493,6 +511,8 @@ export function determineLicenseStatus({
   title,
   jobTitle,
   role,
+  agency_role,
+  employment_type,
   isHourlyWorker,
 } = {}) {
   const cred = String(credential || '').trim();
@@ -518,8 +538,8 @@ export function determineLicenseStatus({
   // ── PRELICENSED / intern clinical track ───────────────────────────────────
   // Interns remain on the clinical pre-licensure track for display/filters.
   // Payroll pay-gate uses classifyPrelicensedStatus (intern ≠ payroll-prelicensed).
-  if (roleLower === 'intern' || roleLower === 'intern_plus') {
-    return { status: 'prelicensed', reason: `User role is "${roleLower}" (Intern) — clinical pre-licensure track under supervision` };
+  if (isClinicalIntern({ role, credential, title, agency_role, employment_type })) {
+    return { status: 'prelicensed', reason: 'Recorded clinical intern — clinical pre-licensure track under supervision' };
   }
   if (/\bINTERN\b/.test(upper)) return { status: 'prelicensed', reason: `Credential "${cred}" contains "Intern" — clinical pre-licensure track under supervision` };
   if (/\bUNLICENSED\b/.test(upper)) return { status: 'prelicensed', reason: `Credential "${cred}" contains "Unlicensed" — working toward licensure under supervision` };

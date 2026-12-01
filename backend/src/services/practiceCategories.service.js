@@ -20,6 +20,7 @@ import UserAgencyPracticeCategory, {
   PRACTICE_CATEGORY_CODES
 } from '../models/UserAgencyPracticeCategory.model.js';
 import { PUBLIC_SERVICE_BY_BUSINESS_TYPE } from './businessTypeCapabilities.service.js';
+import { isClinicalIntern } from '../utils/credentialNormalization.js';
 
 /** Category → tenant_services.business_type codes they may deliver. */
 export const SERVICE_BUSINESS_TYPES_BY_CATEGORY = {
@@ -81,11 +82,11 @@ function userMatchesAudience(user, audienceKey) {
     || role === 'supervisor';
   switch (audienceKey) {
     case 'provider':
-      return role === 'provider';
+      return role === 'provider' || isClinicalIntern(user);
     case 'provider_plus':
       return role === 'provider_plus';
     case 'providers':
-      return role === 'provider' || role === 'provider_plus';
+      return role === 'provider' || role === 'provider_plus' || isClinicalIntern(user);
     case 'supervisors':
       return isSupervisor;
     case 'clinical_practice_assistant':
@@ -95,6 +96,7 @@ function userMatchesAudience(user, audienceKey) {
         role === 'provider'
         || role === 'provider_plus'
         || ['clinical_practice_assistant', 'intern', 'intern_plus', 'qbha', 'facilitator'].includes(role)
+        || isClinicalIntern(user)
         || isSupervisor
       );
     default:

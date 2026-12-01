@@ -1,6 +1,5 @@
 import { treatmentPlanPathway } from '../../../frontend/src/utils/treatmentPlanPathway.js';
 import { readStaffCareEligibility } from '../services/staffCareEligibility.service.js';
-import { deriveCredentialTierFromText } from '../utils/credentialNormalization.js';
 import { normalizeTreatmentPlanDiagnoses } from '../services/treatmentPlanPrecedence.service.js';
 import {clinicalServiceRequirements} from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { visibleClinicalWork } from '../services/clinicalWorkArchiveRead.service.js';
@@ -382,7 +381,7 @@ export async function proposeNarrivaChartDraft(req,res,next) {
     const { applyNarrivaWritingGuidance } = await import('../services/narrivaPlatformSettings.service.js');
     const { getKnowledgeBaseContext } = await import('../services/clinicalKnowledgeBase.service.js');
     const care = await readStaffCareEligibility(req.user.id, agencyId);
-    const credentialTier = deriveCredentialTierFromText({ userRole: care.agencyRole, providerCredentialText: care.credential });
+    const credentialTier = care.credentialTier;
     const agency = await Agency.findById(agencyId);
     const pathway = treatmentPlanPathway({ selected: req.body.draft?.planAidId || '', credentialTier, organizationSlug: agency?.slug });
     const tool = getNoteAidToolById(pathway.toolId);
