@@ -58,8 +58,8 @@ beforeAll(async()=>{
  await rows('INSERT INTO users(id,email,work_email,username)',users);await rows('INSERT INTO user_agencies(user_id,agency_id)',users.map(([id])=>[id,id<=600?10:20]));
  await rows('INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email,owner_user_id)',Array.from({length:800},(_,i)=>[i+1,i<160?10:20,i===0||i===1?'personal':'shared',i===2?'support':i===3?'legacy':`box${i+1}`,`Box ${i+1}`,i===3?'person2@example.invalid':`box${i+1}@example.invalid`,i<2?i+1:null]));
  await db.query("INSERT INTO email_sender_identities(id,agency_id,identity_key,from_email,display_name) VALUES(1,10,'support','support@example.invalid','Support'),(2,10,'messages','messages@example.invalid','Messages');INSERT INTO communication_inbox_members(inbox_id,user_id) VALUES(2,1),(4,1)");
- const count=Number(process.env.COMMUNICATIONS_SCALE || 2000);measurements.fixture={users:users.length,inboxes:800,conversations:count,messages:count*3,loggedTemplates:count*4};
- await rows('INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,last_message_at,created_at)',Array.from({length:count},(_,i)=>[i+1,i%10===9?20:10,(i%5)+1,i%5===1?2:1,'email',i%3===0?'Registration packet':'Scale correspondence','2026-11-30 18:00:00','2026-11-30 17:00:00']));
+ const count=Number(process.env.COMMUNICATIONS_SCALE || 2000);measurements.fixture={users:users.length,inboxes:800,conversations:count,messages:count*3,loggedTemplates:count*4,nonNullThreadIds:count};
+ await rows('INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,last_message_at,created_at,external_thread_id)',Array.from({length:count},(_,i)=>[i+1,i%10===9?20:10,(i%5)+1,i%5===1?2:1,'email',i%3===0?'Registration packet':'Scale correspondence','2026-11-30 18:00:00','2026-11-30 17:00:00',`thread-${i+1}`]));
  const messages=[];for(let i=1;i<=count;i++)for(let j=0;j<3;j++)messages.push([(i-1)*3+j+1,i,'inbound',JSON.stringify({email:'external@example.invalid',name:'Synthetic sender'}),`<mail-${i}-${j}@example.invalid>`,'2026-11-30 18:00:00']);
  await rows('INSERT INTO communication_messages(id,conversation_id,direction,from_json,internet_message_id,sent_at)',messages);
  await rows('INSERT INTO user_communications(agency_id,template_type,subject,metadata)',Array.from({length:count*4},(_,i)=>[10,['client_assigned','school_enrollment_packet_status','client_exchange_demo_audit','school_provider_assignment'][i%4],i%3===0?'Registration packet':'Scale correspondence',JSON.stringify({threadId:`unrelated-${i}`,internetMessageId:`<unrelated-${i}@example.invalid>`})]));
@@ -193,6 +193,17 @@ it('records prepared versus text protocol behavior and keeps repeated text aggre
  for(let n=0;n<3;n++){const [rows]=await connection.query(sql,params);text.push(rows.reduce((n,r)=>n+Number(r.unread_count),0));}
  }finally{connection.release();}
  expect(text).toEqual(Array(3).fill(expected.unread));measurements.protocolComparison={preparedUnread:prepared,textUnread:text,expectedUnread:expected.unread};
+});
+
+it('keeps filtered unread pages stable in both sort directions before hydrating previews',async()=>{
+ const opts={agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[],includeGlobal:false,filter:'unread'};
+ for(const sort of ['newest','oldest']){
+  const whole=await Conversation.list({...opts,sort,limit:20});
+  const [first,second]=await Promise.all([Conversation.list({...opts,sort,limit:10}),Conversation.list({...opts,sort,limit:10,offset:10})]);
+  expect(whole).toHaveLength(20);expect(new Set(whole.map(r=>r.id)).size).toBe(20);
+  expect([...first,...second].map(r=>r.id)).toEqual(whole.map(r=>r.id));
+  expect(whole.every(r=>r.is_unread&&r.message_category==='correspondence')).toBe(true);
+ }
 });
 
 it('serves concurrent synthetic HTTP reads and recovers after a database failure',async()=>{

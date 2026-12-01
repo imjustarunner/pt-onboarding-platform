@@ -425,13 +425,24 @@ class CommunicationConversation {
     const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const off = Math.max(Number(offset) || 0, 0);
 
+    // Authorize, classify and paginate before hydrating sender/preview subqueries.
+    // The statement snapshot and returned conversation fields remain unchanged.
     const [rows] = await communicationReadQuery(pool,
       `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })},
        authorized_conversations AS (SELECT c.* FROM communication_conversations c
          LEFT JOIN mailbox_access i ON i.id=c.inbox_id
          LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
          WHERE ${accessWhere.join(' AND ')}
-         LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}
+         LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}, page_conversations AS (
+         SELECT c.id FROM authorized_conversations c
+         LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
+         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+         LEFT JOIN users u ON u.id=(CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
+         WHERE ${where.join(' AND ')} ${feedBoundary.sql}
+         ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}
+         LIMIT ${lim} OFFSET ${off}
+       )
        SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.*,
               ${policy.category} AS message_category, (${policy.schoolAutoRead}) AS school_auto_read,
               (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END) AS owner_user_id,
@@ -503,13 +514,12 @@ class CommunicationConversation {
                 ORDER BY COALESCE(m.sent_at, m.created_at) DESC, m.id DESC
                 LIMIT 1
               ) AS last_inbound_preview` : ''}
-       FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+       FROM page_conversations page JOIN communication_conversations c ON c.id=page.id
+       LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
        LEFT JOIN mailbox_access i ON i.id = c.inbox_id
        LEFT JOIN support_tickets t ON t.id = c.support_ticket_id
        LEFT JOIN users u ON u.id = (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
-       WHERE ${where.join(' AND ')} ${feedBoundary.sql}
-       ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}
-       LIMIT ${lim} OFFSET ${off}`,
+       ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}` ,
       [...accessParams, ...params, ...feedBoundary.params]
     );
 

@@ -28,7 +28,8 @@ export function operationalNoticeCategory(subject) {
 
 // Bound the historical send evidence once to the already authorized conversations.
 // LIMIT keeps MySQL from merging JSON extraction back into each correlated probe.
-// Match provider message IDs before subjects to avoid a large subject-only join.
+// Match provider message/thread IDs before subjects to avoid large subject-only joins.
+// The outer match still enforces the original agency and full Unicode subject equality.
 // Keep full Unicode strings: truncating provider IDs can change collation equality.
 export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(source)) throw new Error('Invalid policy source');
@@ -60,7 +61,7 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
     GROUP BY c.id
   ),inbox_policy_message_ids AS (
-    SELECT DISTINCT pm.conversation_id,pc.agency_id,pc.subject,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
+    SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
     FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
     WHERE pm.internet_message_id IS NOT NULL
   ),inbox_policy_log AS (
@@ -77,7 +78,16 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT pm.conversation_id,pu.agency_id,pu.subject,pu.template_type
     FROM inbox_policy_message_ids pm JOIN inbox_policy_log pu
       ON pu.internet_message_id=pm.internet_message_id
-        AND pu.agency_id=pm.agency_id AND pu.subject=pm.subject
+    LIMIT 18446744073709551615
+  ),inbox_policy_thread_log AS (
+    SELECT DISTINCT agency_id,template_type,subject,thread_id
+    FROM inbox_policy_log WHERE thread_id IS NOT NULL
+    LIMIT 18446744073709551615
+  ),inbox_policy_thread_matches AS (
+    SELECT c.id AS conversation_id,pu.agency_id,pu.subject,pu.template_type
+    FROM inbox_policy_conversations c JOIN inbox_policy_thread_log pu
+      ON pu.thread_id=c.external_thread_id
+    WHERE c.external_thread_id IS NOT NULL
     LIMIT 18446744073709551615
   ),inbox_policy_matches AS (
     SELECT policy_conversation.id AS conversation_id,
@@ -88,9 +98,9 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
       MAX(mf.trusted_enrollment) AS trusted_enrollment,MAX(mf.human_reply) AS human_reply,
       MAX(mf.trusted_demo_name) AS trusted_demo_name,MAX(mf.testing_address) AS testing_address
     FROM inbox_policy_conversations policy_conversation LEFT JOIN (
-      SELECT c.id AS conversation_id,pu.template_type FROM inbox_policy_conversations c JOIN inbox_policy_log pu
-        ON pu.agency_id=c.agency_id AND pu.subject=c.subject
-          AND pu.thread_id=c.external_thread_id
+      SELECT c.id AS conversation_id,pu.template_type FROM inbox_policy_conversations c
+        JOIN inbox_policy_thread_matches pu ON pu.conversation_id=c.id
+          AND pu.agency_id=c.agency_id AND pu.subject=c.subject
       UNION ALL
       SELECT c.id AS conversation_id,pu.template_type FROM inbox_policy_conversations c
         JOIN inbox_policy_message_matches pu ON pu.conversation_id=c.id
