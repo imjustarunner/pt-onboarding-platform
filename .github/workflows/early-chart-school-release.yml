@@ -103,8 +103,9 @@ jobs:
           const r=JSON.parse(fs.readFileSync('/tmp/handoffs-backend.json'));const native=r.testResults.find(s=>s.name.endsWith('/schedulingLinksDrafts.mysql.test.js'));assert.equal(native.assertionResults.length,25);assert.ok(native.assertionResults.every(t=>t.status==='passed'));
           NODE
       - name: PM supervisor scope and denial boundaries on actual MySQL8
+        working-directory: backend
         run: |
-          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.pm-retest-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/pm-supervisor.json
+          node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.pm-retest-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/pm-supervisor.json
           node --input-type=module <<'NODE'
           import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/pm-supervisor.json'));assert.equal(r.success,true);assert.equal(r.numPassedTests,8);assert.equal(r.numPendingTests,0);console.log(JSON.stringify({pmSupervisorActualMysql8Passed:8,skipped:0}));
           NODE
