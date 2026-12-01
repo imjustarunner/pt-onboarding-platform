@@ -59,7 +59,7 @@ const catalog = [
   { id: 'i9', title: 'Form I-9 · employee information', kind: 'document' },
   { id: 'w4', title: 'Form W-4 · federal withholding', kind: 'document' },
   { id: 'direct-deposit', title: 'Direct deposit setup', kind: 'document' },
-  { id: 'co-withholding', title: 'Colorado withholding certificate (DR 0004)', kind: 'document' },
+  { id: 'co-withholding', title: 'Colorado withholding certificate (DR 0004)', kind: 'upload', required: false, url: 'https://tax.colorado.gov/DR0004', instructions: 'If you choose to submit separate Colorado withholding elections, download the certificate for the appropriate year, fill and sign it, and upload it here.' },
   { id: 'health-election', title: 'Health insurance opt-in / waiver', kind: 'document' },
   { id: 'co-pregnancy', title: 'Colorado pregnancy accommodation notice', kind: 'acknowledgement' },
   { id: 'co-famli', title: 'Colorado FAMLI contributions acknowledgement', kind: 'acknowledgement' },

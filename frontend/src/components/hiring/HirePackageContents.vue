@@ -6,7 +6,14 @@
       <h3>{{ details.name }} · included items</h3><p>{{ details.description }}</p>
       <p v-if="documentsOnly">Pre-hire imports the documents from this collection. Add videos and other pre-hire resources as individual steps below.</p>
       <p v-if="!items.length">This collection has no items.</p>
-      <ul><li v-for="item in items" :key="item.key"><a v-if="item.editUrl" :href="item.editUrl" target="_blank" rel="noopener"><strong>{{ item.title }}</strong> ↗</a><strong v-else>{{ item.title }}</strong><span>{{ item.kind }}</span></li></ul>
+      <ul>
+        <li v-for="item in items" :key="item.key">
+          <strong>{{ item.title }}</strong><span>{{ item.kind }}</span>
+          <HireSetupDocumentPreview v-if="previewAgencyId && item.templateId" :agency-id="previewAgencyId" :template-id="item.templateId" :title="item.title" />
+          <OnboardingTrainingPreview v-if="previewAgencyId && (item.moduleId || item.trackId)" :agency-id="previewAgencyId" :slug="previewSlug" :module-id="item.moduleId" :track-id="item.trackId" />
+          <a v-if="item.editUrl" :href="item.editUrl" target="_blank" rel="noopener">{{ previewAgencyId ? 'Edit template ↗' : 'Open template ↗' }}</a>
+        </li>
+      </ul>
       <a v-if="editUrl" :href="collectionEditUrl" target="_blank" rel="noopener">Edit this collection in Settings ↗</a>
       <button type="button" @click="load">Refresh contents</button>
     </template>
@@ -16,7 +23,9 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import api from '../../services/api';
-const props = defineProps({ packageId: [Number, String], editUrl: String, documentsOnly: Boolean });
+import HireSetupDocumentPreview from './HireSetupDocumentPreview.vue';
+import OnboardingTrainingPreview from './OnboardingTrainingPreview.vue';
+const props = defineProps({ packageId: [Number, String], editUrl: String, documentsOnly: Boolean, previewAgencyId: [Number, String], previewSlug: String, standardDocumentIds: { type: Array, default: () => [] } });
 const emit = defineEmits(['loaded']);
 const details = ref({}), loading = ref(false), error = ref('');
 let request = 0;
@@ -28,9 +37,10 @@ function documentEditUrl(id) {
   return `${path.replace(/settings$/, 'documents')}/${id}/edit${agencyId ? '?agencyId=' + agencyId : ''}`;
 }
 const items = computed(() => [
-  ...(props.documentsOnly ? ['documents'] : ['documents', 'modules', 'trainingFocuses', 'checklistItems', 'intakeLinks']).flatMap(kind => (details.value[kind] || []).map((item, index) => ({
-    key: `${kind}-${index}`, editUrl: kind === 'documents' ? documentEditUrl(item.document_template_id) : null, title: item.name || item.title || item.document_name || item.module_title || item.track_name || item.item_label || item.item_text || 'Untitled item',
-    kind: ({ documents: 'Review / sign document', modules: 'Training module', trainingFocuses: 'Training collection', checklistItems: 'Checklist', intakeLinks: 'Online form' })[kind]
+  ...(props.documentsOnly ? ['documents'] : ['documents', 'modules', 'trainingFocuses', 'checklistItems', 'intakeLinks']).flatMap(kind => (details.value[kind] || []).filter(item => kind !== 'documents' || !props.standardDocumentIds.includes(Number(item.document_template_id))).map((item, index) => ({
+    key: `${kind}-${index}`, templateId: kind === 'documents' ? item.document_template_id : null,
+    moduleId: kind === 'modules' ? item.module_id : null, trackId: kind === 'trainingFocuses' ? item.track_id : null, editUrl: kind === 'documents' ? documentEditUrl(item.document_template_id) : null, title: item.name || item.title || item.document_name || item.module_title || item.track_name || item.item_label || item.item_text || 'Untitled item',
+    kind: ({ documents: item.action_type === 'review' ? 'Read and acknowledge' : 'Fill and sign', modules: 'Training module', trainingFocuses: 'Training collection', checklistItems: 'Checklist', intakeLinks: 'Online form' })[kind]
   })))
 ]);
 async function load() {

@@ -1,0 +1,59 @@
+NEXT LEVEL UP ONBOARDING PACKET
+
+Release both frontend and backend through the release coordinator. The change
+uses the existing organization settings, hire packet, document template,
+signature and training tables. No schema migration or production seed is needed.
+
+Company setup
+1. Select Next Level Up. In People Operations settings, open Onboarding and
+   review Standard onboarding documents. Select approved templates from the
+   organization library or include the documents from the default role
+   collection in one action. Preview the actual document before saving.
+2. Use fill and sign for the approved W-4, the employee portion of the I-9,
+   direct deposit authorization where applicable, and the NLU insurance
+   election. I-9 employer verification remains separate. Configure each
+   template's action in Documents Library.
+3. Use read and acknowledge for the applicable pregnancy accommodation,
+   FAMLI and Marketplace notices and current benefits information. Verify
+   the effective edition and organization details before using them.
+   The in-app handbook requires its own signed acknowledgment. Leave its
+   duplicate ITSCO PDF out of the standard selection.
+4. Colorado DR 0004 is available as an optional form upload in Additional
+   onboarding steps. The link goes to the Colorado Department of Revenue's
+   form page. Do not use the 2025 PDFs as current withholding forms.
+5. Create an NLU insurance election from the standards editor. Enter the
+   current carrier and plan and the approved NLU rules for qualifying
+   caseload or service hours, eligibility dates and employee premiums.
+   Preview the form with its employee name, election and signature fields.
+   Use the current approved plan summary. The supplied Anthem summary is
+   dated 2022 and the ITSCO election uses ITSCO's hours and premium tiers.
+6. Save the standard packet once. Confirm two job postings with different
+   role collections display the same selected standard templates. Role
+   collections add training and other role-specific requirements.
+
+Synthetic acceptance checks
+- Open Prepare onboarding from a candidate in Pre-Hire Review. Verify the
+  full-screen workspace at desktop and phone widths, required documents at
+  the top, a working keyboard path and action buttons that stay visible.
+- Preview a required PDF and a role-specific document. Open the published
+  handbook and an available guide. Preview a lesson and expand one training
+  collection. Inspect the returned content and verify that previewing never
+  submits a form, marks a lesson complete or sends an invitation.
+- Add one active tutoring module and choose Tutoring and Testing profiles.
+  Verify the final review includes both profiles, exact modules, documents,
+  optional steps and the intended invitation method.
+- Start onboarding through the ordinary review and promotion. Verify a
+  template included in both collections is assigned once, with the standard
+  action. Review-only materials record an acknowledgment. Fill and sign a
+  synthetic election, switch between field list and on-page entry, and
+  confirm edits persist into the retained signed PDF.
+- Enter fictional testing instruments and note administration, scoring and
+  interpretation experience. Confirm the answers appear in the candidate's
+  staff hire package and do not enable service eligibility or client billing.
+- Verify required items gate onboarding completion, optional Colorado
+  withholding does not block it, and retained signed packets stay intact.
+
+Sources for current official form editions
+  https://www.irs.gov/forms-pubs/about-form-w-4
+  https://www.uscis.gov/i-9
+  https://tax.colorado.gov/DR0004

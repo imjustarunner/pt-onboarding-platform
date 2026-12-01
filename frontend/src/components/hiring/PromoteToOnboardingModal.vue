@@ -1,21 +1,41 @@
 <template>
   <Teleport to="body">
-    <div class="pto-overlay" @click.self="$emit('close')">
-      <div class="pto-modal">
+    <div class="pto-overlay" @click.self="close">
+      <div ref="dialog" class="pto-modal" role="dialog" aria-modal="true" aria-labelledby="onboarding-setup-title" @keydown.esc.stop="close" @keydown.tab="trapTab">
         <!-- Header -->
         <div class="pto-header">
           <div class="pto-header-left">
             <div class="pto-avatar" :style="avatarStyle">{{ initials }}</div>
             <div>
-              <h2 class="pto-title">Prepare onboarding</h2>
+              <PlotlineSignature context="People Operations" product="PO" />
+              <h2 id="onboarding-setup-title" class="pto-title">Prepare onboarding</h2>
               <p class="pto-subtitle">{{ fullName }} — {{ candidate.personal_email || candidate.email }}</p>
             </div>
           </div>
-          <button class="pto-close" @click="$emit('close')">✕</button>
+          <button class="pto-close" type="button" aria-label="Close onboarding setup" :disabled="promoting" @click="close">✕</button>
         </div>
 
-        <nav class="pto-wizard" aria-label="Onboarding setup"><button v-for="(label, index) in wizardSteps" :key="label" :aria-current="wizardStep === index ? 'step' : undefined" @click="wizardStep = index">{{ index + 1 }}. {{ label }}</button></nav>
-        <div class="pto-body">
+        <nav class="pto-wizard" aria-label="Onboarding setup">
+          <button v-for="(label, index) in wizardSteps" :key="label" type="button" :aria-current="wizardStep === index ? 'step' : undefined"
+            :disabled="promoting || savingAccess || index >= wizardStep" @click="goTo(index)">{{ label }}</button>
+        </nav>
+        <div ref="body" class="pto-body">
+          <h3 ref="stepHeading" class="step-heading" tabindex="-1">{{ stepTitles[wizardStep] }}</h3>
+          <p v-if="packagesLoading" role="status" class="pto-loading">Loading onboarding setup…</p>
+          <template v-else-if="setupReady">
+          <section v-show="wizardStep === 0" class="pto-required" aria-label="Required standard documents">
+            <header><h4>Required standard documents</h4><span>{{ standardDocuments.length }} {{ standardDocuments.length === 1 ? 'template' : 'templates' }}</span></header>
+            <p v-if="standardDocumentsError" role="alert">{{ standardDocumentsError }}</p>
+            <p v-else-if="!standardDocuments.length">No standard documents are configured for this organization.</p>
+            <ul v-else class="pto-document-list"><li v-for="doc in standardDocuments" :key="doc.id">
+              <div><strong>{{ doc.name }}</strong><span>{{ doc.action === 'review' ? 'Read and acknowledge' : 'Fill and sign' }}</span>
+                <HireSetupDocumentPreview :agency-id="agencyId" :template-id="doc.id" :title="doc.name" />
+              </div>
+              <a :href="documentEditUrl.replace('?', '/' + doc.id + '/edit?')" target="_blank" rel="noopener">Edit template ↗</a>
+            </li></ul>
+            <p><a :href="handbookPath" target="_blank" rel="noopener">Preview the workplace handbook ↗</a> · Signed acknowledgment</p>
+            <a :href="onboardingSettingsUrl" target="_blank" rel="noopener">Manage required documents in Onboarding settings ↗</a>
+          </section>
           <!-- Applied role read-only -->
           <div class="pto-field-row" v-if="candidate.applied_role && wizardStep === 0">
             <label class="pto-label">Job Applied For</label>
@@ -24,9 +44,9 @@
 
           <!-- Onboarding package selector -->
           <div v-show="wizardStep === 0" class="pto-section">
-            <label class="pto-section-label">Choose the onboarding collection</label>
+            <label class="pto-section-label">Role collection</label>
             <p class="pto-section-hint">
-              Collections are reusable groups of training, documents, and checklist items. They work with the built-in onboarding steps below. Only active onboarding collections for this agency are listed.
+              Add a saved collection of documents, training, and checklist items for this role.
             </p>
 
             <div v-if="packagesLoading" class="pto-loading">Loading collections…</div>
@@ -67,19 +87,38 @@
             </div>
           </div>
 
-          <div v-show="wizardStep === 0"><HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" @loaded="onPackageLoaded" />
-            <div v-if="guideSetup?.courses?.length" class="pto-section">
-              <h3>Guide learning</h3>
-              <p>Applicable company guide modules are added to onboarding automatically. Other published guides can be assigned by a supervisor or administrator. Required training time is included in payroll review; care-guide completion records orientation, not authorization to practice.</p>
-              <ul><li v-for="course in guideSetup.courses" :key="course.key">{{ course.title }} · {{ course.onboardingDefault ? 'Included in onboarding' : 'Available for assignment' }}</li></ul>
+          <div v-show="wizardStep === 0">
+            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" @loaded="onPackageLoaded" />
+            <details class="pto-customize" :open="portalWorkflow.resources?.length ? true : undefined">
+              <summary>Review or customize {{ portalWorkflow.resources?.length || 0 }} additional steps</summary>
+              <HireWorkflowEditor v-model="portalWorkflow" phase="onboarding" :templates="documentTemplates" :editor-url="documentEditUrl" heading="Additional onboarding steps" description="Add documents or resources specific to this hire." />
+            </details>
+          </div>
+          <div v-show="wizardStep === 1" class="pto-section">
+            <section v-if="serviceProfilesAvailable" class="pto-required">
+              <h4>Service profiles to complete</h4>
+              <p>Choose the sections this hire should fill out. Their answers will appear in the hire package for staff review.</p>
+              <label v-for="profile in serviceProfileChoices" :key="profile.key" class="pto-check">
+                <input v-model="selectedServiceProfiles" type="checkbox" :value="profile.key" />
+                <span><strong>{{ profile.label }}</strong><small>{{ profile.help }}</small></span>
+              </label>
+            </section>
+            <TrainingEditor v-model="training" :modules="availableModules" :tracks="availableTracks" :guides="availableGuides" selection-label="This hire">
+              <template #preview="{ group, item }">
+                <OnboardingTrainingPreview :agency-id="agencyId" :slug="route.params.organizationSlug" :module-id="group === 'moduleIds' ? item.id : null" :track-id="group === 'trackIds' ? item.id : null" />
+              </template>
+              <template #guide-preview="{ guide }"><OnboardingTrainingPreview :agency-id="agencyId" :guide-key="guide.key" /></template>
+            </TrainingEditor>
+            <details v-if="guideSetup?.courses?.length">
+              <summary>View automatic guide assignments</summary>
+
+              <ul><li v-for="course in guideSetup.courses" :key="course.key">{{ course.title }} · {{ guideStatus(course) }}</li></ul>
               <label v-if="guideSetup.courses.some(c => c.key === 'school-practice-guide')"><input v-model="expectedSchoolWork" type="checkbox" /> Expected to work in schools · Include the School Practice Guide</label>
               <p v-if="guideSetup.courses.some(c => !['ready', 'beta'].includes(c.status))">Some guides do not have a matching source edition yet. Add their content before assigning them. Supplied guide editions are ready for reading and reflection.</p>
-            </div>
-            <h3>Also included</h3><p>Account setup, a clinical profile for staff who see clients, handbook acknowledgement, onboarding time tracking and final review.</p>
-            <HireWorkflowEditor v-model="portalWorkflow" phase="onboarding" :templates="documentTemplates" :editor-url="documentEditUrl" heading="Additional onboarding steps" />
+            </details>
           </div>
           <!-- Credential delivery -->
-          <div v-show="wizardStep === 1" class="pto-section"><OnboardingAccessSetup ref="accessSetup" :user-id="Number(candidate.id)" />
+          <div v-show="wizardStep === 2" class="pto-section"><OnboardingAccessSetup ref="accessSetup" :user-id="Number(candidate.id)" />
             <label class="pto-section-label">How to deliver access</label>
             <div class="pto-radio-group">
               <label class="pto-radio-card" :class="{ active: sendMethod === 'token' }">
@@ -110,10 +149,26 @@
           </div>
 
           <!-- Summary -->
-          <div class="pto-summary" v-if="selectedPackage && wizardStep === 2">
-            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" />
-            <ul><li v-for="resource in portalWorkflow.resources || []" :key="resource.id">{{ resource.title }}</li></ul>
-            <div class="pto-summary-title">What happens when you confirm:</div>
+          <div class="pto-summary" v-if="selectedPackage && wizardStep === 3">
+            <h4>Required documents</h4>
+            <ul class="pto-document-list"><li v-for="doc in standardDocuments" :key="doc.id"><div>
+              <strong>{{ doc.name }}</strong><span>{{ doc.action === 'review' ? 'Read and acknowledge' : 'Fill and sign' }}</span>
+              <HireSetupDocumentPreview :agency-id="agencyId" :template-id="doc.id" :title="doc.name" />
+            </div></li>
+              <li><a :href="handbookPath" target="_blank" rel="noopener">Workplace handbook ↗</a><span>Sign acknowledgment</span></li></ul>
+            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" />
+            <h4 v-if="extraResources.length">Additional steps</h4>
+            <ul><li v-for="resource in extraResources" :key="resource.id">{{ resource.title }} · {{ resource.required === false ? 'Optional' : 'Required' }}
+              <HireSetupDocumentPreview v-if="resource.kind === 'document' && resource.templateId" :agency-id="agencyId" :template-id="resource.templateId" :title="resource.title" />
+              <a v-else-if="previewResourceUrl(resource.url)" :href="previewResourceUrl(resource.url)" target="_blank" rel="noopener noreferrer">Preview resource ↗</a>
+            </li></ul>
+            <h4 v-if="reviewTraining.length">Additional training</h4>
+            <ul><li v-for="item in reviewTraining" :key="item.key">{{ item.title }}
+              <OnboardingTrainingPreview :agency-id="agencyId" :slug="route.params.organizationSlug" v-bind="item.preview" />
+            </li></ul>
+            <h4 v-if="reviewProfiles.length">Service profiles</h4>
+            <ul><li v-for="profile in reviewProfiles" :key="profile.key">{{ profile.label }}</li></ul>
+            <h4>Invitation and status</h4>
             <ul class="pto-summary-list">
               <li>Status changes to <strong>Onboarding</strong> and removed from Pre-Hire view</li>
               <li v-if="selectedPackage">
@@ -125,16 +180,18 @@
               <li v-else>No email sent — you'll deliver credentials manually</li>
             </ul>
           </div>
+          </template>
         </div>
+        <p v-if="errorMsg" class="pto-error" role="alert">{{ errorMsg }}</p>
 
         <!-- Footer -->
         <div class="pto-footer">
-          <button class="pto-btn pto-btn-secondary" @click="$emit('close')">Cancel</button>
-          <button v-if="wizardStep" class="pto-btn pto-btn-secondary" @click="wizardStep--">Back</button>
-          <button v-if="wizardStep < 2" class="pto-btn pto-btn-primary" :disabled="!selectedPackageId || (!packageContents || Number(packageContents.id) !== Number(selectedPackageId))" @click="continueSetup">Continue →</button>
-          <button v-if="wizardStep === 2"
+          <button class="pto-btn pto-btn-secondary" :disabled="promoting || savingAccess" @click="close">Cancel</button>
+          <button v-if="wizardStep" class="pto-btn pto-btn-secondary" :disabled="promoting || savingAccess" @click="goTo(wizardStep - 1)">Back</button>
+          <button v-if="wizardStep < 3" class="pto-btn pto-btn-primary" :disabled="!canContinue || savingAccess" @click="continueSetup">Continue →</button>
+          <button v-if="wizardStep === 3"
             class="pto-btn pto-btn-primary"
-            :disabled="promoting || !selectedPackageId || (!packageContents || Number(packageContents.id) !== Number(selectedPackageId))"
+            :disabled="promoting || !canContinue"
             @click="confirm"
           >
             <svg v-if="promoting" class="pto-spinner" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"/><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"/><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"/></svg>
@@ -142,7 +199,6 @@
           </button>
         </div>
 
-        <div v-if="errorMsg" class="pto-error">{{ errorMsg }}</div>
       </div>
     </div>
   </Teleport>
@@ -150,10 +206,14 @@
 
 <script setup>
 import OnboardingAccessSetup from './OnboardingAccessSetup.vue';
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import api from '../../services/api';
 import { useRoute } from 'vue-router';
+import HireSetupDocumentPreview from './HireSetupDocumentPreview.vue';
+import OnboardingTrainingPreview from './OnboardingTrainingPreview.vue';
 import HirePackageContents from './HirePackageContents.vue';
+import PlotlineSignature from '../plotline/PlotlineSignature.vue';
+import TrainingEditor from '../careers/JobTrainingDefaultsEditor.vue';
 import HireWorkflowEditor from '../admin/HireWorkflowEditor.vue';
 
 const props = defineProps({
@@ -165,10 +225,54 @@ const emit = defineEmits(['close', 'promoted']);
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const route = useRoute();
-const wizardStep = ref(0), wizardSteps = ['Contents', 'Invitation', 'Review'];
+const wizardStep = ref(0), wizardSteps = ['Documents', 'Training & profiles', 'Access', 'Review'];
+const stepTitles = ['Build the onboarding packet', 'Choose training and profiles', 'Prepare account access', 'Review the complete packet'];
+const dialog = ref(null), body = ref(null), stepHeading = ref(null);
+let previousFocus;
+function close() { if (!promoting.value && !savingAccess.value) emit('close'); }
+function goTo(index) {
+  wizardStep.value = index;
+  if (body.value) body.value.scrollTop = 0;
+  nextTick(() => stepHeading.value?.focus());
+}
+function trapTab(event) {
+  const items = [...(dialog.value?.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary') || [])]
+    .filter(item => item.getClientRects().length);
+  const first = items[0], last = items.at(-1);
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+}
+onMounted(() => { previousFocus = document.activeElement; stepHeading.value?.focus(); });
+onBeforeUnmount(() => previousFocus?.focus());
+const setupReady = ref(false), standardDocuments = ref([]), standardDocumentsError = ref('');
+const standardIds = computed(() => standardDocuments.value.map(document => Number(document.id)));
+const serviceProfilesAvailable = ref(false), selectedServiceProfiles = ref([]);
+const training = ref({}), availableModules = ref([]), availableTracks = ref([]), availableGuides = ref([]);
+const serviceProfileChoices = [
+  { key: 'tutoring', label: 'Tutoring', help: 'Subjects, grade levels, formats, and experience' },
+  { key: 'clinical', label: 'Clinical services', help: 'Practice settings, populations, and supervision needs' },
+  { key: 'testing', label: 'Testing and assessment', help: 'Instruments and experience with administration, scoring, and interpretation' }
+];
+const reviewProfiles = computed(() => serviceProfileChoices.filter(profile => selectedServiceProfiles.value.includes(profile.key)));
+const reviewTraining = computed(() => [
+  ...availableModules.value.filter(item => training.value.moduleIds?.includes(Number(item.id)) && !packageContents.value?.modules?.some(module => Number(module.module_id) === Number(item.id))).map(item => ({ key: `module-${item.id}`, title: item.title, preview: { moduleId: item.id } })),
+  ...availableTracks.value.filter(item => training.value.trackIds?.includes(Number(item.id)) && !packageContents.value?.trainingFocuses?.some(track => Number(track.track_id) === Number(item.id))).map(item => ({ key: `track-${item.id}`, title: item.name, preview: { trackId: item.id } })),
+  ...(guideSetup.value?.courses || []).filter(course => guideStatus(course) === 'Included in onboarding').map(course => ({ key: course.key, title: course.title, preview: { guideKey: course.key } }))
+]);
+const extraResources = computed(() => (portalWorkflow.value.resources || []).filter(resource => !standardIds.value.includes(Number(resource.templateId))));
+const canContinue = computed(() => setupReady.value && !standardDocumentsError.value && selectedPackageId.value &&
+  Number(packageContents.value?.id) === Number(selectedPackageId.value));
+const savingAccess = ref(false);
+function guideStatus(course) {
+  const required = training.value.guideRequirements?.[course.key] ?? (course.key === 'school-practice-guide' && expectedSchoolWork.value || course.onboardingDefault);
+  return required ? 'Included in onboarding' : 'Available for assignment';
+}
 const packageContents = ref(null), portalWorkflow = ref({ resources: [] }), documentTemplates = ref([]);
 const documentEditUrl = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/documents?agencyId=${props.agencyId}`);
 const packageEditUrl = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/settings?agencyId=${props.agencyId}&category=workflow&item=packages`);
+const onboardingSettingsUrl = computed(() => packageEditUrl.value.replace('&item=packages', '&item=onboarding-setup'));
+const handbookPath = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/workplace-handbook?agencyId=${props.agencyId}`);
+const previewResourceUrl = value => { try { const url = new URL(value); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; } };
 function onPackageLoaded(value) { if (JSON.stringify(value) !== JSON.stringify(packageContents.value)) packageContents.value = value; }
 const guideSetup = ref(null), expectedSchoolWork = ref(false);
 const packages = ref([]);
@@ -193,8 +297,13 @@ async function createCollection() {
   finally { creatingCollection.value = false; }
 }
 async function continueSetup() {
-  if (wizardStep.value === 1 && !(await accessSetup.value?.save())) return;
-  wizardStep.value++;
+  if (!canContinue.value || savingAccess.value) return;
+  if (wizardStep.value === 2) {
+    savingAccess.value = true;
+    try { if (!(await accessSetup.value?.save())) return; }
+    finally { savingAccess.value = false; }
+  }
+  goTo(wizardStep.value + 1);
 }
 const packagesLoading = ref(true);
 const selectedPackageId = ref(null);
@@ -222,14 +331,28 @@ onMounted(async () => {
   try {
     const params = props.agencyId ? { agencyId: props.agencyId } : {};
 
-    const [pkgsRes, settingsRes, documentsRes, guidesRes, workspaceRes] = await Promise.all([
+    const [pkgsRes, settingsRes, documentsRes, guidesRes, workspaceRes, modulesRes, tracksRes] = await Promise.all([
       api.get('/onboarding-packages', { params }),
       api.get('/hiring/settings', { params }),
       api.get('/document-templates', { params: { ...params, limit: 1000 } }),
       api.get(`/provider-update/document-learning/staff/${props.candidate.id}`, { params }),
-      api.get(`/hiring/candidates/${props.candidate.id}/hire-packages`, { params })
+      api.get(`/hiring/candidates/${props.candidate.id}/hire-packages`, { params }),
+      api.get('/modules', { params }),
+      api.get('/tracks', { params })
     ]);
 
+    const phase = workspaceRes.data?.phases?.onboarding || {};
+    standardDocuments.value = phase.standardDocuments || [];
+    standardDocumentsError.value = phase.standardDocumentsError || '';
+    serviceProfilesAvailable.value = phase.serviceProfiles === true;
+    selectedServiceProfiles.value = phase.selectedServiceProfiles || [];
+    training.value = phase.training || {};
+    const available = data => (Array.isArray(data) ? data : []).filter(row =>
+      (row.agency_id == null || Number(row.agency_id) === Number(props.agencyId)) &&
+      ![false, 0, '0'].includes(row.is_active) && !Number(row.is_archived));
+    availableModules.value = available(modulesRes?.data).filter(module => !module.publish_status || module.publish_status === 'published');
+    availableTracks.value = available(tracksRes?.data);
+    availableGuides.value = (guidesRes.data?.courses || []).filter(course => ['ready', 'beta'].includes(course.status));
     guideSetup.value = guidesRes.data; expectedSchoolWork.value = guidesRes.data.expectedSchoolWork;
     packages.value = eligibleCollections(pkgsRes.data);
     const settings = settingsRes.data?.settings || settingsRes.data || {};
@@ -255,6 +378,7 @@ onMounted(async () => {
     // because it is the only collection available.
     selectedPackageId.value = [workspaceRes.data?.phases?.onboarding?.packageId, workspaceRes.data?.phases?.onboarding?.suggestedPackageId, roleMatchedPackageId.value, agencyDefaultPackageId.value]
       .find(id => id && packages.value.some(p => String(p.id) === String(id))) || null;
+    setupReady.value = true;
 
   } catch (e) {
     errorMsg.value = e.response?.data?.error?.message || 'Could not load onboarding setup.';
@@ -265,17 +389,20 @@ onMounted(async () => {
 
 // ── Confirm ───────────────────────────────────────────────────────────────────
 const confirm = async () => {
-  if (!selectedPackageId.value || Number(packageContents.value?.id) !== Number(selectedPackageId.value) || wizardStep.value !== 2) return;
+  if (!canContinue.value || wizardStep.value !== 3 || promoting.value) return;
   promoting.value = true;
   errorMsg.value = '';
   try {
-    if (!(await accessSetup.value?.save())) { wizardStep.value = 1; return; }
+    if (!(await accessSetup.value?.save())) { goTo(2); return; }
     const params = props.agencyId ? { agencyId: props.agencyId } : {};
     await api.post(
       `/users/${props.candidate.id}/promote-to-onboarding`,
       {
         packageId: selectedPackageId.value || null,
         portalWorkflow: portalWorkflow.value,
+        reviewedStandardDocuments: standardDocuments.value,
+        onboardingTraining: training.value,
+        ...(serviceProfilesAvailable.value ? { onboardingServiceProfiles: selectedServiceProfiles.value } : {}),
         ...(guideSetup.value?.courses?.some(c => c.key === 'school-practice-guide') ? { expectedSchoolWork: expectedSchoolWork.value } : {}),
         sendMethod: sendMethod.value
       },
@@ -294,18 +421,17 @@ const confirm = async () => {
 .pto-collection-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}.pto-new-collection{display:grid;gap:12px;padding:16px;background:#f4f8f7;border-radius:8px}.pto-new-collection label{display:grid;gap:6px}.pto-new-collection input,.pto-new-collection textarea{padding:10px;font:inherit;border:1px solid #bdccc6;border-radius:5px}
 .pto-overlay {
   position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 9999;
-  display: flex; align-items: center; justify-content: center; padding: 20px;
+  display: flex;
 }
 .pto-modal {
-  background: white; border-radius: 16px; width: 100%; max-width: 600px;
-  max-height: 90vh; overflow-y: auto; box-shadow: 0 24px 80px rgba(0,0,0,0.25);
+  background: #fff; width: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,0.25);
 }
 
 /* Header */
-.pto-header { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px 16px; border-bottom: 1px solid #f3f4f6; }
+.pto-header { display: flex; align-items: center; justify-content: space-between; padding: 20px 26px; background: #f3f7f4; border-bottom: 1px solid #f3f4f6; }
 .pto-header-left { display: flex; align-items: center; gap: 12px; }
 .pto-avatar { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; color: white; flex-shrink: 0; }
-.pto-title { font-size: 18px; font-weight: 800; color: #111827; margin: 0; }
+.pto-title { font-size: clamp(1.35rem, 3vw, 1.85rem); font-weight: 750; color: #111827; margin: 0; }
 .pto-subtitle { font-size: 12px; color: #6b7280; margin: 2px 0 0; }
 .pto-close { background: transparent; border: none; font-size: 18px; color: #9ca3af; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
 .pto-close:hover { color: #111827; background: #f3f4f6; }
@@ -314,7 +440,7 @@ const confirm = async () => {
 .pto-gate-banner { display: flex; align-items: center; gap: 10px; background: #fef2f2; border-bottom: 1px solid #fecaca; padding: 12px 24px; font-size: 13px; color: #991b1b; }
 
 /* Body */
-.pto-body { padding: 20px 24px; display: flex; flex-direction: column; gap: 24px; }
+.pto-body { padding: 20px 26px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; flex:1; }
 .pto-body-disabled { opacity: 0.45; pointer-events: none; }
 
 .pto-field-row { display: flex; align-items: center; gap: 12px; }
@@ -373,4 +499,7 @@ const confirm = async () => {
 @keyframes spin { to { transform: rotate(360deg); } }
 .pto-spinner { animation: spin 0.8s linear infinite; }
 .pto-wizard{display:flex;gap:8px;padding:16px 24px}.pto-wizard button{flex:1;padding:10px;border:1px solid #d8e2dd;border-radius:7px;background:#fff;color:#234e3f}.pto-wizard button[aria-current=step]{background:#165c46;color:white}
+.step-heading{margin:0;color:#183e32;font-size:1.25rem}.pto-required,.pto-customize{padding:18px 20px;border:1px solid #d9e6df;border-radius:12px;background:#f5f9f6}.pto-required header,.pto-document-list li{display:flex;justify-content:space-between;align-items:baseline;gap:14px}.pto-required h4,.pto-summary h4{margin:0;color:#203e34}.pto-required p,.pto-required header span,.pto-document-list span{font-size:.875rem;color:#4c665c}.pto-document-list{padding:0;list-style:none}.pto-document-list li{padding:9px 0;border-bottom:1px solid #dce7e0}.pto-required a{color:#185a45}.pto-check{display:flex;align-items:flex-start;gap:10px;padding:10px 0}.pto-check small{display:block;color:#4c665c;margin-top:4px}.pto-customize summary{cursor:pointer;color:#185a45;font-weight:650}.pto-customize :deep(.workflow-editor){margin-top:20px}.pto-error{margin:0}.pto-wizard button:disabled{opacity:.65}.pto-wizard button[aria-current=step]{opacity:1}.pto-footer{flex-wrap:wrap;flex-shrink:0}.pto-summary h4{margin:12px 0 6px}
+@media(max-width:650px){.pto-overlay{padding:0}.pto-modal{height:100dvh;max-height:100dvh;border-radius:0}.pto-header,.pto-body,.pto-footer,.pto-wizard{padding:12px 15px}.pto-wizard{gap:4px}.pto-wizard button{font-size:.75rem;padding:8px 3px}.pto-document-list li{flex-direction:column;gap:3px}.pto-body{flex:1}.pto-avatar{display:none}}
+.pto-body>*{width:100%;max-width:1160px;margin-inline:auto;box-sizing:border-box}.pto-wizard{width:min(1160px,100%);margin-inline:auto;box-sizing:border-box;flex-shrink:0}.pto-header-left :deep(.plotline-signature){justify-content:flex-start;padding:0 0 6px}.pto-document-list li>div{min-width:0;flex:1}.pto-document-list li>div>span{display:block}.pto-document-list :deep(.setup-document-preview){margin:7px 0}.pto-footer{background:#fff}
 </style>

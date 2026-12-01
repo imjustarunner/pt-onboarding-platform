@@ -10541,7 +10541,22 @@ export const promoteToOnboarding = async (req, res, next) => {
         assertHireFormReady(document);
       } else if (resource.required && !resource.url) return res.status(400).json({ error: { message: `Attach a link for ${resource.title}.` } });
     }
-    const onboardingPacket = { ...retainedPacket, onboardingPackageId: packageId, onboardingTraining: resolved.training, workflow: { ...retainedPacket.workflow,
+    const { onboardingStandardDocuments } = await import('../services/onboardingStandardDocuments.service.js');
+    const standardDocuments = await onboardingStandardDocuments(agencyRow.id, settings.standard_onboarding_document_ids);
+    if (req.body?.reviewedStandardDocuments != null &&
+      JSON.stringify(req.body.reviewedStandardDocuments) !== JSON.stringify(standardDocuments)) {
+      return res.status(409).json({ error: { message: 'The standard onboarding documents changed. Reopen setup and review the packet.' } });
+    }
+    const { validateJobHireDefaults } = await import('../services/hireJobDefaults.service.js');
+    const { sanitizeHireTraining } = await import('../utils/hireTrainingDefaults.js');
+    const training = req.body?.onboardingTraining == null ? resolved.training : sanitizeHireTraining(req.body.onboardingTraining);
+    if (req.body?.onboardingTraining != null) await validateJobHireDefaults({ onboardingTraining: training }, agencyRow.id);
+    const { supportsHireServiceProfiles, normalizeHireServiceProfiles } = await import('../utils/hireOnboardingProfiles.js');
+    const serviceProfiles = supportsHireServiceProfiles(agencyRow) && req.body?.onboardingServiceProfiles != null
+      ? normalizeHireServiceProfiles(req.body.onboardingServiceProfiles) : retainedPacket.onboardingServiceProfiles;
+    const onboardingPacket = { ...retainedPacket, onboardingPackageId: packageId, onboardingTraining: training,
+      standardOnboardingDocumentIds: standardDocuments.map(document => document.id),
+      ...(serviceProfiles ? { onboardingServiceProfiles: serviceProfiles } : {}), workflow: { ...retainedPacket.workflow,
       resources: [...(retainedPacket.workflow?.resources || []).filter(r => r.phase === 'pre_hire'), ...onboardingResources] } };
     const { portalStateForUser } = await import('./prehirePortal.controller.js');
     const state = await portalStateForUser(id);
@@ -10554,7 +10569,7 @@ export const promoteToOnboarding = async (req, res, next) => {
     if (locked.status !== 'PREHIRE_REVIEW') throw Object.assign(new Error('This employee has already moved to another process. Refresh and try again.'), { status: 409 });
     await closePrehire(id, { tasks: state.tasks, backgroundCheck: state.backgroundCheck,
       jdAcknowledged: state.jdAcknowledged, prehireDocs: state.prehireDocs }, db);
-    const assigned = await assignPackageToUser({ packageId, userId: id, agencyId: agencyRow.id, assignedByUserId: req.user.id, connection: db, additionalDocuments: onboardingResources.filter((r) => r.kind === 'document').map((r) => r.templateId), additionalModules: resolved.training.moduleIds, additionalTracks: resolved.training.trackIds, reusePhaseItems: true });
+    const assigned = await assignPackageToUser({ packageId, userId: id, agencyId: agencyRow.id, assignedByUserId: req.user.id, connection: db, additionalDocuments: onboardingResources.filter((r) => r.kind === 'document').map((r) => r.templateId), standardDocuments, additionalModules: training.moduleIds, additionalTracks: training.trackIds, reusePhaseItems: true });
     await db.execute(`INSERT INTO hire_portal_packets (user_id, agency_id, config_json) VALUES (?, ?, ?)
       ON DUPLICATE KEY UPDATE config_json = VALUES(config_json)`, [id, agencyRow.id, JSON.stringify(onboardingPacket)]);
     await startOnboarding(id, db);
