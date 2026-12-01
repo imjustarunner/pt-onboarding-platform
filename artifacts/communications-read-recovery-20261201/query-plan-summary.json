@@ -1,0 +1,1024 @@
+{
+  "mysql": "8.0.44",
+  "plans": [
+    {
+      "summaryStatement": 1,
+      "tables": [
+        {
+          "table_name": "visible",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 961000,
+          "rows_produced_per_join": 961000
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 9604,
+          "rows_produced_per_join": 9604
+        },
+        {
+          "table_name": "c",
+          "access_type": "ref",
+          "key": "idx_comm_conv_agency_status",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 9599,
+          "rows_produced_per_join": 959
+        },
+        {
+          "table_name": "private_box",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "i",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 9604
+        },
+        {
+          "table_name": "bi",
+          "access_type": "ref",
+          "key": "uq_comm_inbox_agency_identity",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "mo",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 1601
+        },
+        {
+          "table_name": "pi",
+          "access_type": "ref",
+          "key": "uq_comm_inbox_agency_identity",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "oa",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 807,
+          "rows_produced_per_join": 1291,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "t",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 9604,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pi",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "care_user",
+          "access_type": "const",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "ml",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id",
+            "sms_thread_key"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_client",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "any_assignment",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_assignment",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_member",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "user_id",
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "inbox_policy",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 96040
+        },
+        {
+          "table_name": "pa",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "pl",
+          "access_type": "ref",
+          "key": "uq_comm_link",
+          "used_key_parts": [
+            "conversation_id",
+            "entity_type"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "pc",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qa_ticket",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qa",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qe",
+          "access_type": "ref",
+          "key": "ticket_id",
+          "used_key_parts": [
+            "ticket_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qi",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 1,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "policy_conversation",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "c",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "channel"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "matched_templates",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 100
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 39627,
+          "rows_produced_per_join": 396,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 79254,
+          "rows_produced_per_join": 39627
+        },
+        {
+          "table_name": "<subquery72>",
+          "access_type": "eq_ref",
+          "key": "<auto_distinct_key>",
+          "rows_examined_per_scan": 1
+        },
+        {
+          "table_name": "inbox_policy_conversations",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 55477,
+          "rows_produced_per_join": 554,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 14,
+          "rows_produced_per_join": 14
+        },
+        {
+          "table_name": "pc",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 14
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 39627,
+          "rows_produced_per_join": 55477,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "mf",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 5,
+          "rows_produced_per_join": 590
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 29
+        },
+        {
+          "table_name": "ps",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 59,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "ps",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 2
+        },
+        {
+          "table_name": "inbox_policy_conversations",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 2
+        },
+        {
+          "table_name": "i",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 961000
+        },
+        {
+          "table_name": "t",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 961000
+        },
+        {
+          "table_name": "m",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "r",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "conversation_id",
+            "user_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "inbound_sms",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id",
+            "sms_thread_key"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "r",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "conversation_id",
+            "user_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "r",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "conversation_id",
+            "user_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "notice",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "school_link",
+          "access_type": "ref",
+          "key": "uq_comm_link",
+          "used_key_parts": [
+            "conversation_id",
+            "entity_type"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "school",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        }
+      ]
+    },
+    {
+      "summaryStatement": 2,
+      "tables": [
+        {
+          "table_name": "classified",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 961000,
+          "rows_produced_per_join": 192200
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 9604,
+          "rows_produced_per_join": 9604
+        },
+        {
+          "table_name": "c",
+          "access_type": "ref",
+          "key": "idx_comm_conv_agency_status",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 9599,
+          "rows_produced_per_join": 959
+        },
+        {
+          "table_name": "private_box",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "i",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 9604
+        },
+        {
+          "table_name": "bi",
+          "access_type": "ref",
+          "key": "uq_comm_inbox_agency_identity",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "mo",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 1601
+        },
+        {
+          "table_name": "pi",
+          "access_type": "ref",
+          "key": "uq_comm_inbox_agency_identity",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "oa",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 807,
+          "rows_produced_per_join": 1291,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "poa",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 600,
+          "rows_produced_per_join": 600
+        },
+        {
+          "table_name": "po",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 269
+        },
+        {
+          "table_name": "t",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 9604,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pi",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 160,
+          "rows_produced_per_join": 160
+        },
+        {
+          "table_name": "care_user",
+          "access_type": "const",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "ml",
+          "access_type": "ref",
+          "key": "agency_id",
+          "used_key_parts": [
+            "agency_id",
+            "sms_thread_key"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_client",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "any_assignment",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_assignment",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "care_member",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "user_id",
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 0
+        },
+        {
+          "table_name": "nr",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "conversation_id",
+            "user_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 9604
+        },
+        {
+          "table_name": "inbox_policy",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 96040
+        },
+        {
+          "table_name": "policy_conversation",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "c",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "channel"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "matched_templates",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 100
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 39627,
+          "rows_produced_per_join": 396,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 79254,
+          "rows_produced_per_join": 39627
+        },
+        {
+          "table_name": "<subquery70>",
+          "access_type": "eq_ref",
+          "key": "<auto_distinct_key>",
+          "rows_examined_per_scan": 1
+        },
+        {
+          "table_name": "inbox_policy_conversations",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 55477,
+          "rows_produced_per_join": 554,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 14,
+          "rows_produced_per_join": 14
+        },
+        {
+          "table_name": "pc",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 14
+        },
+        {
+          "table_name": "pu",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 39627,
+          "rows_produced_per_join": 55477,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "mf",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 5,
+          "rows_produced_per_join": 590
+        },
+        {
+          "table_name": "c",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 10
+        },
+        {
+          "table_name": "pm",
+          "access_type": "ref",
+          "key": "idx_comm_msg_conv",
+          "used_key_parts": [
+            "conversation_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 29
+        },
+        {
+          "table_name": "ps",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 59,
+          "using_join_buffer": "hash join"
+        },
+        {
+          "table_name": "ps",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 2
+        },
+        {
+          "table_name": "inbox_policy_conversations",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "agency_id"
+          ],
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 2
+        },
+        {
+          "table_name": "i",
+          "access_type": "ref",
+          "key": "<auto_key0>",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 10,
+          "rows_produced_per_join": 961000
+        },
+        {
+          "table_name": "t",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 961000
+        },
+        {
+          "table_name": "pa",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "pl",
+          "access_type": "ref",
+          "key": "uq_comm_link",
+          "used_key_parts": [
+            "conversation_id",
+            "entity_type"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "pc",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qa_ticket",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qa",
+          "access_type": "eq_ref",
+          "key": "PRIMARY",
+          "used_key_parts": [
+            "id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qe",
+          "access_type": "ref",
+          "key": "ticket_id",
+          "used_key_parts": [
+            "ticket_id"
+          ],
+          "rows_examined_per_scan": 1,
+          "rows_produced_per_join": 1
+        },
+        {
+          "table_name": "qi",
+          "access_type": "ALL",
+          "rows_examined_per_scan": 2,
+          "rows_produced_per_join": 1,
+          "using_join_buffer": "hash join"
+        }
+      ]
+    }
+  ],
+  "estimatesAreNotProductionPlans": true
+}

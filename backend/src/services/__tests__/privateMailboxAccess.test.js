@@ -20,7 +20,8 @@ it('inbox discovery keeps legacy individual mail private while preserving commun
   const sql = pool.execute.mock.calls[0][0];
   expect(sql).toContain("'schools','schoolreply'");
   expect(sql).toContain('LOWER(po.work_email)');
-  expect(sql).toContain('HAVING COUNT(DISTINCT po.id)=1');
+  expect(sql).toContain('COUNT(DISTINCT oa.candidate_user_id)');
+  expect(sql).toContain('CASE WHEN mo.owner_count=1');
   expect(sql).toContain('AS owner_user_id');
   expect(individualMailboxSql()).toContain("COALESCE(i.kind,'')='personal'");
   expect(privateMailboxVisibilitySql('9 OR 1=1')).not.toContain('9 OR');

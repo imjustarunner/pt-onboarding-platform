@@ -75,9 +75,9 @@ test('claim rejects races and existing owners without changing the conversation'
 });
 
 test('list and badge queries share group privacy, unread, and canonical assignment rules', async () => {
-  const original = pool.execute;
+  const original = { execute:pool.execute,query:pool.query };
   const queries = [];
-  pool.execute = async (sql, params) => {
+  pool.execute = pool.query = async (sql, params) => {
     queries.push(sql);
     const withoutStrings = sql.replace(/'[^']*'/g, "''");
     assert.equal((withoutStrings.match(/\?/g) || []).length, params.length, 'every placeholder is bound');
@@ -92,31 +92,31 @@ test('list and badge queries share group privacy, unread, and canonical assignme
     assert.equal(rows[0].is_unread, true);
     await CommunicationConversation.attentionSummary(options);
     for (const sql of queries) { assert.match(sql, /LEFT JOIN support_tickets t/); assert.match(sql, /COALESCE\(c.inbox_id,0\) IN \(3,4\)/); }
-  } finally { pool.execute = original; }
+  } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 
 test('group members can follow claimed tickets while Assigned retains the claimant scope', async () => {
-  const original = pool.execute;
+  const original = { execute:pool.execute,query:pool.query };
   let latestQuery;
-  pool.execute = async (sql) => { latestQuery = sql; return [[]]; };
+  pool.execute = pool.query = async (sql) => { latestQuery = sql; return [[]]; };
   try {
     const options = { agencyId: 2, userId: 8, groupOnly: true, groupInboxIds: [3], allowedGroupInboxIds: [3] };
     for (const filter of ['all', 'unread', 'sent', 'waiting', 'drafts', 'draft']) {
       await CommunicationConversation.list({ ...options, filter });
-      const where = latestQuery.slice(latestQuery.indexOf('WHERE c.archived_at'));
+      const where = latestQuery.slice(latestQuery.lastIndexOf('WHERE c.archived_at'));
       assert.doesNotMatch(where, /t.claimed_by_user_id IS NULL/, `${filter} must preserve shared visibility after claiming`);
     }
     await CommunicationConversation.list({ ...options, groupOnly: false, filter: 'assigned' });
-    const assignedWhere = latestQuery.slice(latestQuery.indexOf('WHERE c.archived_at'));
+    const assignedWhere = latestQuery.slice(latestQuery.lastIndexOf('WHERE c.archived_at'));
     assert.doesNotMatch(assignedWhere, /t.claimed_by_user_id IS NULL/);
     assert.match(assignedWhere, /THEN t.claimed_by_user_id ELSE c.owner_user_id END\) = \?/);
-  } finally { pool.execute = original; }
+  } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 
 test('historical outbound notices share the review badge rule even without an inbound message', async () => {
-  const original = pool.execute;
+  const original = { execute:pool.execute,query:pool.query };
   let query;
-  pool.execute = async (sql, params) => {
+  pool.execute = pool.query = async (sql, params) => {
     query = sql;
     assert.equal((sql.replace(/'[^']*'/g, "''").match(/\?/g) || []).length, params.length);
     return [[{ id: 22, message_category: 'enrollment_packets', last_message_at: '2026-11-17T17:00:00Z', last_inbound_at: null, is_unknown_sender: 1 }]];
@@ -125,15 +125,15 @@ test('historical outbound notices share the review badge rule even without an in
     const rows = await CommunicationConversation.list({ agencyId: 2, userId: 8, category: 'enrollment_packets', filter: 'unread' });
     assert.equal(rows[0].is_review_notice, true); assert.equal(rows[0].is_unread, true);
     assert.match(query, /nr.last_read_at>=COALESCE\(c.last_message_at,c.created_at\)/);
-    const where = query.slice(query.indexOf('WHERE c.archived_at'));
+    const where = query.slice(query.lastIndexOf('WHERE c.archived_at'));
     assert.doesNotMatch(where, /COALESCE\(c.is_unknown_sender, 0\) = 0/);
-  } finally { pool.execute = original; }
+  } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 
 test('SMS Sent only lists the viewer’s accepted outbound texts and recovers missing thread projections', async () => {
-  const original = pool.execute;
+  const original = { execute:pool.execute,query:pool.query };
   const queries = [];
-  pool.execute = async (sql, params) => {
+  pool.execute = pool.query = async (sql, params) => {
     queries.push({ sql, params });
     assert.equal((sql.replace(/'[^']*'/g, "''").match(/\?/g) || []).length, params.length);
     return [[]];
@@ -155,7 +155,7 @@ test('SMS Sent only lists the viewer’s accepted outbound texts and recovers mi
     assert.match(queries[2].sql, /sent_sms.user_id = \?/);
     await CommunicationConversation.list({ ...options, channel: 'email' });
     assert.doesNotMatch(queries[3].sql, /sent_sms.user_id/);
-  } finally { pool.execute = original; }
+  } finally { pool.execute = original.execute; pool.query = original.query; }
 });
 
 test('People Operations staff can claim their shared email while payroll still requires its existing owner role', async () => {

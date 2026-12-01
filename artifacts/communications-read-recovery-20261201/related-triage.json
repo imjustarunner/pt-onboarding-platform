@@ -1,0 +1,26 @@
+{
+  "queriedAt": "2026-12-01T20:34:47.725651+00:00",
+  "roomPreparation": {
+    "windowEnd": "2026-12-01T20:15:59.712287Z",
+    "warnings": 73,
+    "queryLimit": 1000,
+    "truncated": false,
+    "causeAvailableInSourceLog": false,
+    "source": "server.js logs only aggregate failed count; appointmentVirtualRoomMaintenance catches each preparation error without cause",
+    "classification": "separate room/provider preparation failure; SQL or Google cause unproven; no room retry or production mutation attempted"
+  },
+  "screenshotCorrelation": {
+    "window": "2026-12-01T20:15:00Z/2026-12-01T20:23:00Z",
+    "allAccountsReadFailureStatusCounts": {
+      "403": 16,
+      "500": 1
+    },
+    "queryLimit": 1000,
+    "truncated": false,
+    "accountAttributionPossible": false,
+    "screenshotTimeIsFileCaptureTimeOnly": true,
+    "sourceEvidence": "The exact banner is assigned only for a 403 in loadConversations; its empty list card uses the same generic error text for all failures. The retained 500/503 incident does not explain this 403."
+  },
+  "productionWrites": 0,
+  "applicationIdentityUsed": false
+}

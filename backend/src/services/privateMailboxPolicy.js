@@ -29,21 +29,24 @@ export function privateMailboxVisibilitySql(userId, alias = 'i') {
 // Resolve historical personal mailbox ownership once per mailbox, rather than
 // scanning every agency member again for each conversation and badge predicate.
 // DISTINCT owners preserves the existing rule that ambiguous matches stay private.
-export function mailboxAccessCteSql() {
+export function mailboxAccessCteSql({ agencyId = null, includeGlobal = true } = {}) {
+  const aid = Number(agencyId);
+  if (agencyId != null && (!Number.isSafeInteger(aid) || aid < 1)) throw new Error('Invalid mailbox agency');
+  const agency = alias => agencyId == null ? '1=1' : `(${alias}.agency_id=${aid}${includeGlobal ? ` OR ${alias}.agency_id IS NULL` : ''})`;
   const sharedKeys = communal.map(key => `'${key}'`).join(',');
   const addresses = ['email', 'work_email', 'username'].map(column => `
     SELECT po.id AS candidate_user_id,poa.agency_id,
       LOWER(po.${column}) COLLATE utf8mb4_unicode_ci AS address
     FROM users po JOIN user_agencies poa ON poa.user_id=po.id
     WHERE po.role NOT IN ('school_staff','client_guardian','guardian','client','athlete','assistant')
-      AND po.${column} IS NOT NULL`).join(' UNION ALL ');
+      AND po.${column} IS NOT NULL AND ${agency('poa')}`).join(' UNION ALL ');
   return `mailbox_owner_addresses AS (${addresses}),
     mailbox_owner_matches AS (
       SELECT pi.id,MIN(oa.candidate_user_id) AS candidate_user_id,
         COUNT(DISTINCT oa.candidate_user_id) AS owner_count
       FROM communication_inboxes pi JOIN mailbox_owner_addresses oa
         ON oa.agency_id=pi.agency_id AND oa.address=LOWER(pi.from_email) COLLATE utf8mb4_unicode_ci
-      WHERE LOWER(COALESCE(pi.identity_key,'')) NOT IN (${sharedKeys})
+      WHERE ${agency('pi')} AND LOWER(COALESCE(pi.identity_key,'')) NOT IN (${sharedKeys})
         AND LOWER(SUBSTRING_INDEX(COALESCE(pi.from_email,''),'@',1)) NOT IN (${sharedKeys})
       GROUP BY pi.id
     ),mailbox_access AS (
@@ -51,6 +54,7 @@ export function mailboxAccessCteSql() {
         (COALESCE(bi.kind,'')='personal' OR bi.owner_user_id IS NOT NULL
           OR COALESCE(mo.owner_count,0)>0) AS individual_mailbox
       FROM communication_inboxes bi LEFT JOIN mailbox_owner_matches mo ON mo.id=bi.id
+      WHERE ${agency('bi')}
       LIMIT 18446744073709551615
     )`;
 }

@@ -1,0 +1,139 @@
+{
+  "cloudIdentity": "michael@plottwistco.com",
+  "scope": "8 exact retained incident timestamps; Cloud Logging read only; no application identity or records",
+  "entries": [
+    {
+      "timestamp": "2026-12-01T20:12:58.766534Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/controllers/publicIntake.controller.js:6782:35"
+      ],
+      "knownPhrases": [
+        "This care invitation has already been completed. Use your confirmation email to set up or open your guardian portal."
+      ],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 314,
+      "sourceErrorLiterals": [
+        "This care invitation has already been completed. Use your confirmation email to set up or open your guardian portal."
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T20:12:51.806253Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/controllers/publicIntake.controller.js:6782:35"
+      ],
+      "knownPhrases": [
+        "This care invitation has already been completed. Use your confirmation email to set up or open your guardian portal."
+      ],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 314,
+      "sourceErrorLiterals": [
+        "This care invitation has already been completed. Use your confirmation email to set up or open your guardian portal."
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T20:11:08.846877Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/services/clientChartIdentity.service.js:10:49",
+        "src/services/clientChartIdentity.service.js:125:22",
+        "src/controllers/identityHygiene.controller.js:135:31"
+      ],
+      "knownPhrases": [],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 398,
+      "sourceErrorLiterals": [
+        "Client chart unavailable.",
+        "unavailable"
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T20:09:10.960360Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/services/clientChartIdentity.service.js:10:49",
+        "src/services/clientChartIdentity.service.js:125:22",
+        "src/controllers/identityHygiene.controller.js:135:31"
+      ],
+      "knownPhrases": [],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 398,
+      "sourceErrorLiterals": [
+        "Client chart unavailable.",
+        "unavailable"
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T20:03:30.916083Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/services/clientChartIdentity.service.js:10:49",
+        "src/services/clientChartIdentity.service.js:125:22",
+        "src/controllers/identityHygiene.controller.js:135:31"
+      ],
+      "knownPhrases": [],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 398,
+      "sourceErrorLiterals": [
+        "Client chart unavailable.",
+        "unavailable"
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T19:50:42.978407Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/config/database.js:186:14",
+        "src/models/CommunicationInbox.model.js:72:16",
+        "src/services/unifiedInbox.service.js:165:28",
+        "src/controllers/unifiedInbox.controller.js:84:27"
+      ],
+      "knownPhrases": [
+        "Deadlock found when trying to get lock; try restarting transaction"
+      ],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 921,
+      "sourceErrorLiterals": [
+        "Deadlock"
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T19:50:42.965850Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/config/database.js:186:14",
+        "src/models/CommunicationInbox.model.js:72:16",
+        "src/services/unifiedInbox.service.js:165:28",
+        "src/controllers/unifiedInbox.controller.js:84:27"
+      ],
+      "knownPhrases": [
+        "Deadlock found when trying to get lock; try restarting transaction"
+      ],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 921,
+      "sourceErrorLiterals": [
+        "Deadlock"
+      ]
+    },
+    {
+      "timestamp": "2026-12-01T19:50:42.954345Z",
+      "codes": [],
+      "sourceFrames": [
+        "src/config/database.js:186:14",
+        "src/models/CommunicationInbox.model.js:72:16",
+        "src/services/unifiedInbox.service.js:165:28",
+        "src/controllers/unifiedInbox.controller.js:84:27"
+      ],
+      "knownPhrases": [
+        "Deadlock found when trying to get lock; try restarting transaction"
+      ],
+      "sourceLoggerTags": [],
+      "payloadCharacters": 921,
+      "sourceErrorLiterals": [
+        "Deadlock"
+      ]
+    }
+  ],
+  "missingTimestamps": []
+}

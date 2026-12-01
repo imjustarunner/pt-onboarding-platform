@@ -1,0 +1,29 @@
+{
+  "runs": [
+    {
+      "id": 46742828281,
+      "sha": "1c5f37f628c94ea11f58a8b17828f9d0a3f6c2f5",
+      "conclusion": "failure",
+      "failedTests": [
+        "Concurrent model/mobile read: ER_QUERY_TIMEOUT at original 12000ms budget",
+        "Independent workers: fixture login denied from Docker bridge 172.18.0.1"
+      ],
+      "tests": {
+        "passed": 14,
+        "failed": 2,
+        "skipped": 0
+      }
+    },
+    {
+      "id": 46743120010,
+      "sha": "29dbffc6844814614d8fbc046add99a908d80e34",
+      "conclusion": "success",
+      "tests": {
+        "passed": 324,
+        "failed": 0,
+        "skipped": 0
+      }
+    }
+  ],
+  "additionalChange": "Aggregate message classification flags once per authorized conversation and avoid unknown-directory probes for non-unknown mail; workload and SQL budget unchanged; final commit run recorded in external CI receipt."
+}

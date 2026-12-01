@@ -1,3 +1,4 @@
+import {communicationReadQuery} from '../communicationReadQuery.js';
 import { assertCompanyEventConversationMember } from '../companyEventConversation.service.js';
 import {mobileEmailSchoolIdentities,mobileEmailPersonIdentities} from './emailSchoolIdentity.service.js';
 import {groupEmailIdentity,groupEmailNameSql} from '../groupEmailIdentity.js';
@@ -5,7 +6,8 @@ import {mobileAgencyIcon} from './agencyBrand.service.js';
 import pool from '../../config/database.js';
 import {publicUploadsUrlFromStoredPath} from '../../utils/uploads.js';
 import {sentSmsConversationSql,supportReminderSmsConversationSql,latestInboundSmsAtSql} from '../../utils/assignedSmsAccessSql.js';
-import {messageInboxPolicySql,INBOX_REVIEW_CATEGORIES} from '../messageInboxPolicy.js';
+import {mailboxAccessCteSql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
+import {messageInboxPolicySql,messageInboxPolicyCteSql,INBOX_REVIEW_CATEGORIES} from '../messageInboxPolicy.js';
 import {describeSmsConversations} from '../smsConversationPresentation.service.js';
 
 // School-scoped team conversations are owned by the parent agency. A current
@@ -92,11 +94,12 @@ export const MOBILE_EMAIL_ACCESS_SQL = `EXISTS (SELECT 1 FROM user_agencies memb
 const emailAddressSql=expression=>`(CONVERT(LOWER(TRIM(${expression})) USING utf8mb4) COLLATE utf8mb4_unicode_ci)`;
 const senderAddress=emailAddressSql('(SELECT p.email FROM communication_participants p WHERE p.conversation_id=c.id ORDER BY p.is_primary DESC,p.id LIMIT 1)');
 // Registered app addresses, including managed groups, are known even for older mail.
-const unknownSqlFor=userId=>`(c.channel='email' AND COALESCE(c.is_unknown_sender,0)=1 AND NOT EXISTS(SELECT 1 FROM users known WHERE ${senderAddress} IN(${emailAddressSql('known.email')},${emailAddressSql('known.work_email')},${emailAddressSql('known.personal_email')}))
+// CASE avoids address-directory probes for mail that was never flagged unknown.
+const unknownSqlFor=userId=>`(CASE WHEN c.channel='email' AND COALESCE(c.is_unknown_sender,0)=1 THEN (NOT EXISTS(SELECT 1 FROM users known WHERE ${senderAddress} IN(${emailAddressSql('known.email')},${emailAddressSql('known.work_email')},${emailAddressSql('known.personal_email')}))
   AND NOT EXISTS(SELECT 1 FROM user_communication_contacts saved WHERE saved.owner_user_id=${Number(userId)} AND saved.trust_status='safe' AND ${emailAddressSql('saved.email')}=${senderAddress})
   AND NOT EXISTS(SELECT 1 FROM managed_workspace_groups known_group WHERE ${emailAddressSql('known_group.email')}=${senderAddress})
   AND NOT EXISTS(SELECT 1 FROM email_sender_identities known_sender WHERE known_sender.is_active=1 AND ${emailAddressSql('known_sender.from_email')}=${senderAddress})
-  AND NOT EXISTS(SELECT 1 FROM communication_inboxes known_box WHERE ${emailAddressSql('known_box.from_email')}=${senderAddress}))`;
+  AND NOT EXISTS(SELECT 1 FROM communication_inboxes known_box WHERE ${emailAddressSql('known_box.from_email')}=${senderAddress})) ELSE 0 END)`;
 const unreadSql=`(COALESCE(r.forced_unread,0)=1 OR (c.channel='sms' AND COALESCE(r.last_read_at,'1970-01-01')<${latestInboundSmsAtSql}) OR EXISTS(SELECT 1 FROM communication_messages incoming WHERE incoming.conversation_id=c.id AND incoming.direction='inbound' AND COALESCE(incoming.is_internal_note,0)=0 AND COALESCE(incoming.send_status,'sent') NOT IN('cancelled','preparing') AND (r.last_read_at IS NULL OR r.last_read_at<COALESCE(incoming.sent_at,incoming.created_at))))`;
 export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess=null,groupKeys=null}={}) {
   async function preferences(userId) {
@@ -144,25 +147,26 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   const noticePredicate=policy=>`${policy.category} IN ('${INBOX_REVIEW_CATEGORIES.join("','")}')`;
   const effectiveUnread=(policy)=>`(${unreadSql} AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW()))`;
   const noticeUnread=`(COALESCE(r.forced_unread,0)=1 OR r.last_read_at IS NULL OR r.last_read_at<COALESCE(c.last_message_at,c.created_at))`;
-  const visibleConversations=scope=>`SELECT c.*, archive.archived_at AS mobile_archive_at
+  const visibleConversations=(scope,userId)=>`SELECT c.*, archive.archived_at AS mobile_archive_at
     FROM communication_conversations c
+    LEFT JOIN mailbox_access mailbox ON mailbox.id=c.inbox_id
     LEFT JOIN mobile_message_archives archive ON archive.user_id=? AND archive.source_kind=c.channel AND archive.source_id=c.id
-    WHERE ${scope.where} LIMIT 18446744073709551615`;
+    WHERE ${scope.where} AND ${resolvedMailboxVisibilitySql(userId,'mailbox')} LIMIT 18446744073709551615`;
   const effectiveUnknown=(scope,userId)=>`(CASE WHEN ${groupSql(scope)} THEN COALESCE(c.is_unknown_sender,0)=1 ELSE ${unknownSqlFor(userId)} END)`;
   const groupNameSql=groupEmailNameSql;
   async function emails(userId,{includeArchived=false,beforeAt=null,beforeKey=null,suite='all',filter='all',agencyId=null}={},resolvedScope=null) {
     const scope=resolvedScope || await emailScope(userId,includeArchived,agencyId),unknownSql=effectiveUnknown(scope,userId);
-    const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds});
+    const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const effectiveRead=suite==='notices'?noticeUnread:effectiveUnread(policy);
     const classification=suite==='notices'?noticePredicate(policy):policy.correspondence;
-    const [rows]=await db.execute(`WITH visible AS (${visibleConversations(scope)})
+    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')}
       SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.id,c.agency_id,c.inbox_id,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,c.channel,c.subject,c.status,c.external_thread_id,${groupNameSql} AS group_name,i.from_email AS destination_account,c.last_message_preview,COALESCE(c.last_message_at,c.created_at) AS sort_at,
       COALESCE(c.mobile_archive_at,c.archived_at) AS archived_at,${effectiveRead} AS is_unread,${sentSql(userId)} AS has_sent,${unknownSql} AS is_unknown_sender,
       (SELECT p.display_name FROM communication_participants p WHERE p.conversation_id=c.id ORDER BY p.is_primary DESC,p.id LIMIT 1) AS sender_name,
       ${senderAddress} AS sender_email,
       (SELECT m.auto_reply_kind FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND m.auto_reply_kind='school_group_notification' LIMIT 1) AS latest_kind,
       (SELECT m.from_json FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND COALESCE(m.send_status,'sent') NOT IN('cancelled','preparing') ORDER BY m.id DESC LIMIT 1) AS latest_from
-      FROM visible c LEFT JOIN communication_inboxes i ON i.id=c.inbox_id LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?
+      FROM visible c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN communication_inboxes i ON i.id=c.inbox_id LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?
       WHERE (${classification}) AND ${spamSqlFor(userId)}=${suite==='spam'?1:0} ${suite==='groups'?`AND ${groupSql(scope)} AND NOT ${unknownSql}`:['email','sms'].includes(suite)?`AND c.channel='${suite}' AND NOT ${unknownSql} AND NOT ${groupSql(scope)}`:suite==='unknown'?`AND ${unknownSql}`:suite==='all'?`AND NOT ${unknownSql}`:''} ${filter==='unread'?`AND ${effectiveRead}`:filter==='needs'?"AND c.status IN('new','needs_reply')":filter==='sent'?`AND ${sentSql(userId)}`:''} ${beforeAt?(beforeKey?"AND (COALESCE(c.last_message_at,c.created_at)<? OR (COALESCE(c.last_message_at,c.created_at)=? AND CONCAT(c.channel,':',LPAD(c.id,20,'0'))<?))":'AND COALESCE(c.last_message_at,c.created_at)<=?'):''}
       ORDER BY COALESCE(c.last_message_at,c.created_at) DESC,c.channel DESC,c.id DESC LIMIT 101`,[userId,...scope.params,userId,...(beforeAt?(beforeKey?[new Date(beforeAt),new Date(beforeAt),beforeKey]:[new Date(beforeAt)]):[])]);
     const [schools,people,describedRows]=await Promise.all([mobileEmailSchoolIdentities(rows,{db}),mobileEmailPersonIdentities(rows,{db}),describeSmsConversations(rows,{db})]);
@@ -173,15 +177,15 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   }
   async function emailCounts(userId,includeArchived=false,agencyId=null,resolvedScope=null) {
     const scope=resolvedScope || await emailScope(userId,includeArchived,agencyId);
-    const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds});
+    const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const reviewCategories=INBOX_REVIEW_CATEGORIES.map(category=>`'${category}'`).join(',');
-    const [rows]=await db.execute(`WITH visible AS (${visibleConversations(scope)}),
+    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')},
       classified AS (
         SELECT c.channel,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,
           ${effectiveUnknown(scope,userId)} AS effective_unknown,${policy.category} AS category,
           ${effectiveUnread(policy)} AS correspondence_unread,${noticeUnread} AS notice_unread,
           c.status IN('new','needs_reply') AS needs_reply,${sentSql(userId)} AS has_sent
-        FROM visible c
+        FROM visible c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
         LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?
         LIMIT 18446744073709551615
       )

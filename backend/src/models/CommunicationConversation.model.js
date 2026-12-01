@@ -1,9 +1,10 @@
+import { communicationReadQuery } from '../services/communicationReadQuery.js';
 import { messageFeedBoundary } from '../utils/messageFeedCursor.js';
 import { assignedSmsConversationSql, sentSmsConversationSql, supportReminderSmsConversationSql, latestInboundSmsAtSql } from '../utils/assignedSmsAccessSql.js';
 import pool from '../config/database.js';
 import { decryptTicketMessageRow } from '../utils/supportTicketCrypto.js';
 import { groupEmailConversationSql, schoolGroupConversationSql, personalConversationUnreadSql } from '../services/groupEmailConversationPolicy.js';
-import { messageInboxPolicySql, INBOX_REVIEW_CATEGORIES, CLAIMED_TICKET_NOTICE_CATEGORY, claimedTicketEmailSql } from '../services/messageInboxPolicy.js';
+import { messageInboxPolicySql, messageInboxPolicyCteSql, INBOX_REVIEW_CATEGORIES, CLAIMED_TICKET_NOTICE_CATEGORY, claimedTicketEmailSql } from '../services/messageInboxPolicy.js';
 import { mailboxAccessCteSql, resolvedMailboxVisibilitySql } from '../services/privateMailboxPolicy.js';
 
 async function hydrateTicketMessageBodies(messages) {
@@ -188,7 +189,7 @@ class CommunicationConversation {
       else {where.push(`EXISTS (SELECT 1 FROM communication_links chart_link WHERE chart_link.conversation_id=c.id AND chart_link.entity_type='client' AND chart_link.entity_id IN (${ids.map(()=>'?').join(',')}))`);params.push(...ids);}
     }
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
-    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds });
+    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     if (userId) where.push(resolvedMailboxVisibilitySql(userId, 'i'));
     const reviewCategory = INBOX_REVIEW_CATEGORIES.includes(category) ? category : null;
     if (category === CLAIMED_TICKET_NOTICE_CATEGORY) {
@@ -424,8 +425,13 @@ class CommunicationConversation {
     const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const off = Math.max(Number(offset) || 0, 0);
 
-    const [rows] = await pool.execute(
-      `WITH ${mailboxAccessCteSql()}
+    const [rows] = await communicationReadQuery(pool,
+      `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })},
+       authorized_conversations AS (SELECT c.* FROM communication_conversations c
+         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
+         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+         WHERE ${accessWhere.join(' AND ')}
+         LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}
        SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.*,
               ${policy.category} AS message_category, (${policy.schoolAutoRead}) AS school_auto_read,
               (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END) AS owner_user_id,
@@ -497,11 +503,7 @@ class CommunicationConversation {
                 ORDER BY COALESCE(m.sent_at, m.created_at) DESC, m.id DESC
                 LIMIT 1
               ) AS last_inbound_preview` : ''}
-       FROM (SELECT c.* FROM communication_conversations c
-         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-         WHERE ${accessWhere.join(' AND ')}
-         LIMIT 18446744073709551615) c
+       FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
        LEFT JOIN mailbox_access i ON i.id = c.inbox_id
        LEFT JOIN support_tickets t ON t.id = c.support_ticket_id
        LEFT JOIN users u ON u.id = (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
@@ -589,7 +591,7 @@ class CommunicationConversation {
 
   static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false } = {}) {
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
-    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds });
+    const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     const where = ['c.archived_at IS NULL', 'COALESCE(c.is_spam,0)=0', groupSql.access, resolvedMailboxVisibilitySql(userId, 'i')];
     if (hideSupportReminderSms) where.push(`NOT ${supportReminderSmsConversationSql}`);
     const params = [];
@@ -619,7 +621,7 @@ class CommunicationConversation {
     // LIMIT prevents MySQL merging the flags back into the outer SUMs, which
     // otherwise rerun correlated unread checks for every badge on each row.
     const uid = Number.isSafeInteger(Number(userId)) && Number(userId) > 0 ? Number(userId) : 0;
-    const [rows] = await pool.execute(`WITH ${mailboxAccessCteSql()}
+    const [rows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}
       SELECT /*+ MAX_EXECUTION_TIME(12000) */ inbox_id,channel,COUNT(*) AS total,
       SUM(is_unread AND NOT unknown_sender) AS unread_count,SUM(is_unread AND is_group AND NOT unknown_sender) AS group_unread,
       SUM(is_unread AND is_school) AS school_unread,SUM(needs_reply) AS needs_reply,
@@ -641,7 +643,7 @@ class CommunicationConversation {
         (t.id IS NOT NULL AND t.status NOT IN ('closed','resolved','done')) AS open_ticket,
         ${claimedTicketEmailSql} AS claimed_ticket,
         ((${personalConversationUnreadSql(userId)}) AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW())) AS is_unread
-        FROM ${accessible} c
+        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
         WHERE ${policy.correspondence}
@@ -669,10 +671,10 @@ class CommunicationConversation {
     }
     summary.unreadViews.all=summary.unread;
     summary.unreadViews.unread=summary.unread;
-    const [noticeRows] = await pool.execute(`WITH ${mailboxAccessCteSql()}
+    const [noticeRows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}
       SELECT /*+ MAX_EXECUTION_TIME(12000) */ category,COUNT(*) AS n
       FROM (SELECT ${policy.category} AS category
-        FROM ${accessible} c LEFT JOIN mailbox_access i ON i.id=c.inbox_id
+        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN mailbox_access i ON i.id=c.inbox_id
         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
         WHERE NOT EXISTS (SELECT 1 FROM communication_conversation_reads nr WHERE nr.conversation_id=c.id AND nr.user_id=${uid}
           AND nr.last_read_at>=COALESCE(c.last_message_at,c.created_at) AND COALESCE(nr.forced_unread,0)=0)

@@ -1,0 +1,12 @@
+{
+  "baseMain": "404d167a694436ff2803a672f4b8abbd7ccdff6c",
+  "branch": "codex/communications-read-recovery-20261201",
+  "inputSha256": {
+    "COMMUNICATIONS-INCIDENT.txt": "1d2c6b4775d8d4dff5846428c0016000627499427efee40af90de75b9f41ae2e",
+    "production-operational-acceptance.json": "6c3ab6ca467145ef453c77d235320a2f4dee6e75ae0dd832d84596992a2bb0a9",
+    "production-incident-review-inventory.json": "9e5f6d7417b05aa912eb99af03703740bbc683e33912778ee80f440b870017fb"
+  },
+  "originalIncidentArtifactsModified": false,
+  "mainRecheckedUnchanged": true,
+  "observedAt": "2026-12-01T20:51:31.272284+00:00"
+}

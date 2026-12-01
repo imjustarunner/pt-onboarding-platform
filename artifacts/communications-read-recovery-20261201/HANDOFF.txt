@@ -1,0 +1,54 @@
+COMMUNICATIONS READ RECOVERY — FEATURE HANDOFF, DECEMBER 1, 2026
+
+Target: feature branch codex/communications-read-recovery-20261201 only.
+Base: latest origin/main fetched and rechecked at 404d167a694436ff2803a672f4b8abbd7ccdff6c.
+No main promotion, deployment, production data repair, message sending or application authentication performed. The exact pushed SHA and CI result belong in the final feature receipt supplied with this handoff.
+
+DIAGNOSIS AND EVIDENCE
+
+The original failed health observation remains failed: 61 HTTP 500s, 17 HTTP 503s, five unclassified ERROR entries and three initially unexplained inbox-model entries. Byte-identical code across releases never established health.
+
+1. Slow reads: real MySQL 8.0.44 execution of the unchanged base reproduces the problem with only 2,000 synthetic conversations. Attention-summary takes 11,633 ms; conversation list 11,695 ms; mobile emailInbox hits ER_QUERY_TIMEOUT after 12,010 ms at the unchanged 12-second statement limit. Repeated historical template/message correlation and repeated mailbox-owner resolution are expensive. During tuning, EXPLAIN ANALYZE exposed an additional subject-first join producing 2.67 million intermediate pairs. Provider message IDs now match before subject/agency verification; classification evidence materializes once over authorized conversations. Trusted sender, human reply, demo-name and notice subject flags are aggregated once per conversation instead of repeated message scans. Mobile address-directory probes run only for mail flagged unknown. Mailbox-owner resolution is agency-scoped and reused by inbox discovery.
+
+2. Three inbox-model errors at 19:50:42.954345Z, .965850Z and .978407Z are confirmed “Deadlock found when trying to get lock; try restarting transaction.” Their stacks point to ensureFromSenderIdentities, the INSERT ... SELECT provisioning invoked by GET inbox discovery, rather than listForAgency SELECT timeouts. No InnoDB lock graph was retained, so the exact competing transaction is unproven. Provisioning now consistently reads changed identities, upserts individual rows in deterministic order, shares in-flight work only, avoids settled-configuration writes, and retries only autocommit deadlocks twice. Persistent errors propagate; rejected in-flight work is removed so the next request can recover.
+
+3. All five unclassified errors are identified independently from timeouts. At 20:03:30.916083Z, 20:09:10.960360Z and 20:11:08.846877Z, clientChartIdentity.listLinkedClientCharts throws the source's “Client chart unavailable.” 404 guard. At 20:12:51.806253Z and 20:12:58.766534Z, publicIntake throws the completed-care-invitation 409 guard. These are separate workflows, not communications query timeouts; their source guards and original events are preserved. See production-classification.json for exact sanitized source locations.
+
+4. Repeated prepared execution of the new materialized query on MySQL 8.0.44 loses historical template evidence. The 20,000 fixture records prepared unread counts 6009, 6019, 6019 against correct repeated text counts 6009, 6009, 6009. Communications reads use mysql2's parameterized text protocol, with unchanged SQL execution limits. Optional regex syntax uses equivalent {0,1} quantifiers, and placeholder counts are checked before formatting. Inputs remain driver-bound. Full Unicode identifier comparisons are retained; the 23 historical classification cases include long JSON evidence, Unicode equality, array senders, duplicate logs, wrong agency/subject and human replies. This is an observed local MySQL 8.0.44 behavior, not a claim about the production server version.
+
+5. Private-mailbox, group, agency, user and clinical/guardian boundaries stay enforced. Mobile reads now also apply the desktop inferred-owner/ambiguous-owner privacy check before classification. An assigned conversation or old inbox membership cannot expose somebody else's inferred private mailbox. No permissions are cached across requests, no roles are elevated, and no authorization denial becomes an empty successful count.
+
+HANNAH'S SCREENSHOT
+
+The exact “Inbox views need Communications access” banner is assigned only when loadConversations receives HTTP 403. The adjacent “Messages could not be loaded” card is generic for every error. Thus the screenshot demonstrates an access-denial path and does not establish the recorded timeout/deadlock cause. The read-only 20:15–20:23 UTC metadata window contains 16 communications 403s and one 500 across all accounts. File capture time does not establish request time, and no event can be attributed to Hannah from these sanitized records. The screenshot path is My messages → Email; its primary feed is /messages/hub/inbox. A failing secondary count/search or a different denial must be distinguished by the actual failed request.
+
+Normal owner/Hannah sign-in is required to capture the failed request's sanitized route, HTTP status, safe response error/code and request/trace reference, then compare the account's authorized agency/view. Do not copy a session, token, password or client/message payload, and do not grant Communications access on the strength of this generic banner. UI regression tests reproduce the exact 403 banner, distinguish 503, and recover after an authorized refresh.
+
+ROOM PREPARATION — SEPARATE TRIAGE
+
+The worker window 19:38:49.939989Z–20:15:59.712287Z contains 73 “Preparation needs retry” warnings (query cap 1,000; not truncated). The old capped 50 entries were a lower bound. server.js records only failed counts; appointmentVirtualRoomMaintenance catches per-item errors without recording a cause. These entries cannot prove SQL, Google, permissions, missing room configuration or another cause. No room preparation/retry or appointment mutation was attempted. Room/provider investigation remains open and requires a separately authorized normal operational path. Do not count these warnings as communications timeout evidence or successful room preparation.
+
+VALIDATION
+
+MySQL 8.0.44, isolated synthetic schemas, 128 MiB buffer pool, eight fixture pool connections. Existing communications schema/index shape is represented, including migration 1840; no production data was copied.
+
+Same 2,000-conversation fixture, milliseconds, before → final:
+  Inbox discovery:       278.83 → 36.21
+  Attention-summary:   11633.18 → 65.52 (two SQL statements)
+  Conversation list:   11694.89 → 32.18
+  Mobile inbox/counts: timeout at 12010.31 → 54.67
+Desktop summary values and list IDs equal the recorded baseline exactly.
+
+Final 20,000 conversations / 60,000 messages / 80,000 historical send logs / 3,000 users / 800 inboxes:
+  Inbox discovery 38.61 ms; summary 965.57 ms; list 441.49 ms; mobile inbox/counts 734.11 ms.
+  16 simultaneous model/store reads complete in 2,126 ms.
+  16 local HTTP fixture reads return 200; slowest request 2,472 ms. A real injected MySQL timeout returns HTTP 500 and the next read returns HTTP 200 with positive unread counts. HTTP fixture routes wrap real read models/stores with a synthetic principal; these do not certify production authentication or every production enrichment query.
+  Eight independent processes synchronize sender changes in 159 ms with zero mismatched rows. Twenty-four same-process requests share provisioning; unchanged configuration issues zero writes.
+
+Final targeted suites: 16 scale/recovery tests; 125 existing backend regressions including actual mobile and guardian MySQL fixtures; 26 Node policy/group tests; 157 frontend tests. Total 324 unique tests, zero final failures/skips. Earlier failed iterations are recorded in development-findings.json, including the expected baseline timeout and the prepared-query count defect. An initial CI run failed on a fixture Docker-bridge grant and one concurrent mobile SQL timeout; the bridge correction passed all 324 CI tests on the next run. Further message-evidence aggregation reduces repeated work, and the final feature commit is validated by its own CI run; see the external CI receipt/history. No workload, SQL budget or boundary fixture was weakened. Full application E2E and signed-in production verification were not run. No frontend build was required: frontend production code is unchanged. CI workflow communications-read-regressions.yml repeats the selected tests on MySQL 8.0.44 without deployments.
+
+RELEASE REQUIREMENTS AND LIMITS
+
+No new migrations, configuration variables, secrets, SQL budget increases, error suppression, zero-count fallbacks or production record repair. Use the established paired deployment process only in the designated release-coordinator chat. Preserve the original failed observation and verify communications 500/503/deadlock behavior under the real workload after that release. Synthetic timings are local evidence, not a production latency guarantee. Historical evidence is still computed per request and its cost grows with authorized agency history. Group discovery, chat, branding and permission enrichment outside the measured core can have separate costs.
+
+Cloud investigation used the established michael@plottwistco.com IAM login for exact incident log reads and bounded sanitized metadata only. Eight exact application-error entries were classified; no account/tenant record was read, no application identity/session was used, no secret value was printed or stored, and no production write occurred. No temporary production access was created, so retirement is not applicable. Commits use an explicit Codex Assistant identity. The fixture worker identities and temporary database/server/binaries are retired at task close; final cleanup and pushed SHA are recorded in the external feature receipt.
