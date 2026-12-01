@@ -10,6 +10,7 @@ export default {
   'src/models/__tests__/hire.profileIntegrity.mysql.test.js',
   'src/services/__tests__/clientTerminationWorkflow.mysql.test.js',
   'src/services/__tests__/staffVerbalReminderConsent.mysql.test.js',
-  'src/services/__tests__/releaseCareHiring.mysql.test.js'
+  'src/services/__tests__/releaseCareHiring.mysql.test.js',
+  'src/controllers/__tests__/adminSchoolAssignments.mysql.test.js'
  ]}
 };

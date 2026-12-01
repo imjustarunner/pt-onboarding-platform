@@ -22,7 +22,7 @@ describe.skipIf(!recoveryMysqlEnabled)('administrator school assignments — iso
   beforeAll(async () => {
     fixture = await isolatedWorkflowMysql('admin_school_assignment'); db = fixture.db;
     for (const sql of [
-      `CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(80),last_name VARCHAR(80),email VARCHAR(120),role VARCHAR(40),credential VARCHAR(100),title VARCHAR(120),is_hourly_worker TINYINT DEFAULT 0,has_provider_access TINYINT DEFAULT 0,is_active TINYINT DEFAULT 1,is_archived TINYINT DEFAULT 0,status VARCHAR(40) DEFAULT 'ACTIVE',is_demo TINYINT DEFAULT 0,sees_clients TINYINT DEFAULT 1,provider_accepting_new_clients TINYINT DEFAULT 1,provider_school_info_blurb TEXT,psychology_today_url VARCHAR(255))`,
+      `CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(80),last_name VARCHAR(80),email VARCHAR(120),role VARCHAR(40),credential VARCHAR(100),title VARCHAR(120),employment_type VARCHAR(100),is_hourly_worker TINYINT DEFAULT 0,has_provider_access TINYINT DEFAULT 0,is_active TINYINT DEFAULT 1,is_archived TINYINT DEFAULT 0,status VARCHAR(40) DEFAULT 'ACTIVE',is_demo TINYINT DEFAULT 0,sees_clients TINYINT DEFAULT 1,provider_accepting_new_clients TINYINT DEFAULT 1,provider_school_info_blurb TEXT,psychology_today_url VARCHAR(255))`,
       `CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(80),slug VARCHAR(80),organization_type VARCHAR(30) NULL)`,
       `CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active TINYINT DEFAULT 1,agency_role VARCHAR(40))`,
       `CREATE TABLE provider_public_profiles(user_id INT PRIMARY KEY,public_details_json JSON)`,

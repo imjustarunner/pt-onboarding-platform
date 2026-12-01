@@ -81,6 +81,8 @@ jobs:
       TERMINATION_TEST_MYSQL_PORT: '33316'
       MOBILE_MYSQL_TEST: '1'
       MOBILE_MYSQL_PORT: '33316'
+      RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
+      RECOVERY_TEST_MYSQL_PORT: '33316'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -103,8 +105,8 @@ jobs:
           import fs from 'node:fs'; import assert from 'node:assert/strict';
           const r=JSON.parse(fs.readFileSync('/tmp/onboarding-mysql.json'));
           assert.equal(r.success,true); assert.equal(r.numPendingTests,0);
-          assert.equal(r.testResults.length,8);
-          for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.profileIntegrity.mysql.test.js','clientTerminationWorkflow.mysql.test.js','staffVerbalReminderConsent.mysql.test.js','releaseCareHiring.mysql.test.js']) {
+          assert.equal(r.testResults.length,9);
+          for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.profileIntegrity.mysql.test.js','clientTerminationWorkflow.mysql.test.js','staffVerbalReminderConsent.mysql.test.js','releaseCareHiring.mysql.test.js','adminSchoolAssignments.mysql.test.js']) {
             const suite=r.testResults.find(x=>x.name.endsWith('/'+suffix));
             assert.ok(suite?.assertionResults.length>0); assert.ok(suite.assertionResults.every(x=>x.status==='passed'));
           }
@@ -117,8 +119,10 @@ jobs:
           assert.ok(termination.assertionResults.some(x=>x.title.includes('signed provider note across mixed collations')&&x.status==='passed'));
           const careHiring=r.testResults.find(x=>x.name.endsWith('/releaseCareHiring.mysql.test.js'));
           const consent=r.testResults.find(x=>x.name.endsWith('/staffVerbalReminderConsent.mysql.test.js'));
+          const adminAssignments=r.testResults.find(x=>x.name.endsWith('/adminSchoolAssignments.mysql.test.js'));
+          assert.ok(adminAssignments.assertionResults.length>=8);
           assert.ok(careHiring.assertionResults.length>=22); assert.ok(consent.assertionResults.length>=19);
-          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length,careHiringCases:careHiring.assertionResults.length,recipientConsentCases:consent.assertionResults.length}));
+          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length,careHiringCases:careHiring.assertionResults.length,recipientConsentCases:consent.assertionResults.length,adminAssignmentCases:adminAssignments.assertionResults.length}));
           NODE
       - name: Build integrated frontend and public sites once
         working-directory: frontend
