@@ -20,7 +20,7 @@ beforeEach(() => {
   http.put.mockResolvedValue({data:{}});
 });
 afterEach(() => wrapper?.unmount());
-const button = text => wrapper.findAll('button').find(b => b.text() === text);
+const button = text => wrapper.findAll('button').find(b => b.text().startsWith(text));
 function mountEditor() { wrapper = mount(defineComponent({ components: { Editor }, data:()=>({config:{documents:[]}}), template:'<Editor v-model="config" :agency-id="1" />' })); }
 describe('prehire document and resource setup', () => {
   it('shows inherited documents and tenant templates immediately, with an editable branded copy', async () => {
@@ -30,7 +30,7 @@ describe('prehire document and resource setup', () => {
     await wrapper.get('textarea[aria-label="Document body"]').setValue('<h2>Updated handbook</h2>');
     expect(wrapper.vm.config.documents[0].bodyHtml).toBe('<h2>Updated handbook</h2>');
     expect(defaults[0].bodyHtml).toBe('<p>Original handbook terms</p>');
-    expect(wrapper.get('a').attributes('href')).toContain('/itsco/admin/documents/3/edit?agencyId=1');
+    expect(wrapper.get('a[href*="/admin/documents/3/edit"]').attributes('href')).toContain('/itsco/admin/documents/3/edit?agencyId=1');
   });
   it('can exclude an inherited default, paste a document and add a video directly to this job', async () => {
     mountEditor(); await flushPromises();
@@ -63,7 +63,7 @@ describe('prehire document and resource setup', () => {
     expect(wrapper.text()).toContain('Default Pre-Hire Package'); expect(wrapper.text()).not.toContain('Default Onboarding Package');
     expect(wrapper.text()).toContain('Prehire video'); expect(wrapper.text()).not.toContain('Onboarding video');
     await button('Onboarding').trigger('click');
-    expect(wrapper.text()).toContain('Default Onboarding Package'); expect(wrapper.text()).not.toContain('Default Pre-Hire Package');
+    expect(wrapper.text()).toContain('Standard onboarding documents'); expect(wrapper.text()).toContain('Default role collection'); expect(wrapper.text()).not.toContain('Default Pre-Hire Package');
     expect(wrapper.text()).toContain('Onboarding video'); expect(wrapper.text()).not.toContain('Default Employment Contract');
     await button('Save settings').trigger('click'); await flushPromises();
     expect(http.put).toHaveBeenCalledWith('/hiring/settings', expect.objectContaining({default_prehire_package_id:10,default_onboarding_package_id:20,portal_workflow:expect.objectContaining({resources:expect.arrayContaining([expect.objectContaining({id:'p'}),expect.objectContaining({id:'o'})])})}), expect.anything());

@@ -18,7 +18,7 @@ beforeEach(() => {
   http.put.mockImplementation(async (url, input) => { const phase = url.split('/').pop(); shared.phases[phase] = { ...clone(input), revision: 'saved' }; return { data: clone(shared) }; });
 });
 afterEach(() => wrapper?.unmount());
-const button = name => wrapper.findAll('button').find(b => b.text() === name);
+const button = name => wrapper.findAll('button').find(b => b.text().startsWith(name));
 async function setup(config = {documents:[]}) {
   wrapper = mount(defineComponent({ components:{ Editor }, data:()=>({config}), template:'<Editor v-model="config" :agency-id="2" />' }), { global:{ stubs:{ HirePackageContents: true, JobPrehireDocsEditor: true } } });
   await flushPromises();

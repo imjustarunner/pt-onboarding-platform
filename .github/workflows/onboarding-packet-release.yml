@@ -1,0 +1,97 @@
+name: Onboarding packet release
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  NODE_ENV: test
+  NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
+  SKIP_DB_CONNECT: '1'
+  SKIP_CLINICAL_DB_CONNECT: '1'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  DB_HOST: 127.0.0.1
+  DB_PORT: '1'
+  DB_NAME: never_production
+  DB_USER: isolated_tests_only
+  DB_PASSWORD: unused
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Shared and onboarding backend preflight
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
+      - name: Shared and onboarding interface preflight
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-frontend.json
+      - name: Require complete preflight coverage
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          for(const [suite,minimum] of [['backend',1001],['frontend',227]]) {
+            const r=JSON.parse(fs.readFileSync(`/tmp/onboarding-${suite}.json`));
+            assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=minimum);
+            console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
+          }
+          NODE
+  mysql8-and-build:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33316:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=20
+    env:
+      SCHEDULING_TEST_MYSQL_PORT: '33316'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Packet assignment and retained hiring records on actual MySQL8
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-mysql.json
+      - name: Require real MySQL8 packet and hiring checks without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync('/tmp/onboarding-mysql.json'));
+          assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=30);
+          const packet=r.testResults.find(x=>x.name.endsWith('/hire.onboardingPacket.mysql.test.js'));
+          assert.ok(packet?.assertionResults.length>=13); assert.ok(packet.assertionResults.every(x=>x.status==='passed'));
+          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length}));
+          NODE
+      - name: Build integrated frontend and public sites once
+        working-directory: frontend
+        run: npm run build
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=8192

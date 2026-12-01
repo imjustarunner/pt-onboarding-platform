@@ -1,0 +1,11 @@
+export default {
+ root:new URL('.',import.meta.url).pathname,
+ cacheDir:process.env.PT_RELEASE_TEST_CACHE || new URL('./node_modules/.vite/onboarding-mysql',import.meta.url).pathname,
+ resolve:{alias:{vitest:new URL('../frontend/node_modules/vitest/dist/index.js',import.meta.url).pathname}},
+ test:{environment:'node',restoreMocks:true,maxWorkers:2,include:[
+  'src/services/__tests__/hire.onboardingPacket.mysql.test.js',
+  'src/services/__tests__/hire.peopleOperations.mysql.test.js',
+  'src/services/__tests__/hire.username.mysql.test.js',
+  'src/services/__tests__/hire.milestoneNotices.mysql.test.js'
+ ]}
+};
