@@ -1,0 +1,74 @@
+{
+  "scope": "Local synthetic validation; no production application access or data changes.",
+  "backend": {
+    "command": "NODE_OPTIONS=--experimental-sqlite node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-workflow-followup.config.js",
+    "filesPassed": 12,
+    "testsPassed": 174,
+    "failed": 0,
+    "skipped": 0
+  },
+  "frontend": {
+    "command": "node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-workflow-followup.config.js",
+    "filesPassed": 9,
+    "testsPassed": 261,
+    "failed": 0,
+    "skipped": 0
+  },
+  "chartImport": {
+    "command": "NODE_OPTIONS=--experimental-sqlite node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.chart-import.config.js",
+    "filesPassed": 41,
+    "testsPassed": 443,
+    "failed": 0,
+    "skipped": 6,
+    "skipReason": "Existing opt-in clientEnrollmentStatus.mysql.test.js requires its separate isolated MySQL fixture. No production database was used."
+  },
+  "terminationNativeNode": {
+    "command": "SKIP_DB_CONNECT=1 NODE_ENV=test node --test backend/src/services/__tests__/noteAidTermination.test.js",
+    "testsPassed": 16,
+    "failed": 0,
+    "skipped": 0
+  },
+  "planWorkflowNativeNode": {
+    "command": "SKIP_DB_CONNECT=1 NODE_ENV=test node --test backend/src/services/__tests__/treatmentPlanWorkflow.test.js",
+    "testsPassed": 12,
+    "failed": 0,
+    "skipped": 0
+  },
+  "browser": {
+    "command": "BROWSER_CHANNEL=chrome PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node artifacts/clinical-workflow-followup-20261201/browser-acceptance.mjs",
+    "checksPassed": 4,
+    "details": "browser-acceptance.json",
+    "screenshots": [
+      "consent-desktop.png",
+      "consent-mobile.png",
+      "duration-review.png",
+      "targeted-treatment-plan.png"
+    ],
+    "identity": "Fresh isolated headless Chrome, synthetic local fixtures, external network blocked. AI/API responses mocked."
+  },
+  "build": {
+    "command": "NODE_OPTIONS=--max-old-space-size=8192 npm run build --prefix frontend",
+    "status": "passed; final full frontend and static-site build completed after all product changes",
+    "initialFailure": "Initial build exceeded the default approximately 4 GiB Node heap. Final full build passed with NODE_OPTIONS=--max-old-space-size=8192.",
+    "warnings": [
+      "Existing Vite large-chunk warnings",
+      "Existing third-party annotation warnings"
+    ]
+  },
+  "otherChecks": [
+    "git diff --check passed",
+    "Workflow YAML parsed successfully",
+    "Deployment workflow triggers inspected: this feature-branch push does not match deployment branches. No deployment workflows were invoked."
+  ],
+  "notRun": [
+    "Live production sign-in and end-to-end verification: reserved for release coordinator/owner after deployment.",
+    "Live AI generation: local request/response and privacy-boundary tests used deterministic mocks.",
+    "Native MySQL8 for the new search paths: isolated SQLite execution plus existing model/caseload tests used locally. Release CI retains actual MySQL8 assignment/privacy coverage.",
+    "Remote CI: no workflow was manually triggered."
+  ],
+  "developmentFailuresResolved": [
+    "Termination-revision guard and objective-target handling were corrected and their final regressions pass.",
+    "Early browser fixture used an unsupported runtime template; replaced with a compiled SFC fixture and all four acceptance checks pass.",
+    "Early intake-seeding regression fixture needed to await the client-switch reset before testing; corrected fixture passes."
+  ]
+}

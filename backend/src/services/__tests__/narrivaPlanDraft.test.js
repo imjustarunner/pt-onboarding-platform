@@ -153,3 +153,12 @@ it('requires decisions for untouched Narriva content and preserves edited and ac
     reviewStatus: 'accepted', objectives: [expect.objectContaining({ reviewStatus: 'edited' })]
   });
 });
+
+it('applies an explicitly requested target and duration to a selected goal without inventing its baseline',async()=>{
+ const draft=plan();draft.goals=draft.goals.slice(0,1);
+ const generate=vi.fn(async()=>({text:JSON.stringify({goals:[{ref:'1',goalText:'Develop grounding skills'}],objectives:[{ref:'1.1',objectiveText:'Practice grounding weekly over 6 months.',target:8}]})}));
+ const result=await suggestNarrivaPlanDraft({input:draft,action:'update_goal',revision:'Focus on trauma recovery, target score 9 over 6 months.',generate});
+ expect(result.objectives[0].target).toBe(9);expect(result.objectives[0].durationMonths).toBe(6);
+ expect(result.objectives[0]).not.toHaveProperty('baseline');
+ expect(generate.mock.calls[0][0].prompt).toContain('trauma recovery and stabilization');
+});

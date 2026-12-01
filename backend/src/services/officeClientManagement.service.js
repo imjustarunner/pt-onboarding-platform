@@ -1,3 +1,4 @@
+import {clientDirectoryBirthdate} from '../utils/clientDirectorySearch.js';
 import {preparedGuardianLink} from '../utils/guardianPortalLinkState.js';
 /**
  * Office Client Management — roster, hub summary, waitlist actions.
@@ -160,7 +161,7 @@ async function loadGuardiansByClientIds(clientIds) {
   try {
     const [r] = await pool.execute(
       `SELECT cg.client_id, cg.relationship_type, cg.relationship_title, cg.access_enabled, cg.permissions_json,
-              u.id AS guardian_user_id, u.first_name, u.last_name, u.email
+              u.id AS guardian_user_id, u.first_name, u.last_name, u.email,COALESCE(NULLIF(u.phone_number,''),NULLIF(u.personal_phone,''),u.work_phone) AS guardian_phone,u.phone_number,u.personal_phone,u.work_phone
        FROM client_guardians cg
        INNER JOIN users u ON u.id = cg.guardian_user_id
        WHERE cg.client_id IN (${placeholders})
@@ -171,7 +172,7 @@ async function loadGuardiansByClientIds(clientIds) {
   } catch {
     const [r] = await pool.execute(
       `SELECT cg.client_id, cg.relationship_title, cg.access_enabled,
-              u.id AS guardian_user_id, u.first_name, u.last_name, u.email
+              u.id AS guardian_user_id, u.first_name, u.last_name, u.email,COALESCE(NULLIF(u.phone_number,''),NULLIF(u.personal_phone,''),u.work_phone) AS guardian_phone,u.phone_number,u.personal_phone,u.work_phone
        FROM client_guardians cg
        INNER JOIN users u ON u.id = cg.guardian_user_id
        WHERE cg.client_id IN (${placeholders})
@@ -190,6 +191,8 @@ async function loadGuardiansByClientIds(clientIds) {
       lastName: row.last_name,
       fullName: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
       email: row.email || null,
+      phone: row.guardian_phone || null,
+      phones:[row.phone_number,row.personal_phone,row.work_phone].filter(Boolean),
       relationship: row.relationship_title || row.relationship_type || 'Guardian',
       portalSetupPending:preparedGuardianLink(row),
       accessEnabled: Number(row.access_enabled) === 1
@@ -809,17 +812,24 @@ export async function listOfficeClients({
         c.fullName,
         c.identifierCode,
         c.contactPhone,
+        c.dateOfBirth instanceof Date ? c.dateOfBirth.toISOString().slice(0,10) : String(c.dateOfBirth || '').slice(0,10),
+        c.dateOfBirth ? (()=>{const date=String(c.dateOfBirth instanceof Date?c.dateOfBirth.toISOString():c.dateOfBirth).slice(0,10).split('-');return `${Number(date[1])}/${Number(date[2])}/${date[0]}`;})() : '',
         c.providerName,
         c.preferredProviderName,
         ...(c.agencies || []).map((a) => a.name),
         ...(c.providers || []).map((p) => p.name),
         ...(c.guardians || []).map((g) => g.fullName),
-        ...(c.guardians || []).map((g) => g.email)
+        ...(c.guardians || []).map((g) => g.email),
+        ...(c.guardians || []).flatMap((g) => g.phones || [g.phone])
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
-      return hay.includes(q);
+      const birthday=clientDirectoryBirthdate(q);
+      if(birthday)return (c.dateOfBirth instanceof Date ? c.dateOfBirth.toISOString() : String(c.dateOfBirth || '')).slice(0,10)===birthday;
+      const digits=q.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+      const phoneSearch=/^[+\d\s().-]+$/.test(q) && digits.length>=7;
+      return phoneSearch ? String(c.identifierCode||'').toLowerCase().includes(q) || [c.contactPhone,...(c.guardians||[]).flatMap(g=>g.phones||[g.phone])].some(phone=>String(phone||'').replace(/\D/g,'').includes(digits)) : hay.includes(q);
     });
   }
 

@@ -24,7 +24,7 @@ export function buildAnonymousRenewalContext({ currentPlan, notes = [], ratings 
     providerRequestedThemes: clinicalThemes(providerNarrative)
   };
 }
-export async function proposeTreatmentPlanUpdate({ agencyId, clientId, currentPlan = {}, providerNarrative = '', pasteRewriteSource = '', progressExcerpt = '', generate = callGeminiText } = {}) {
+export async function proposeTreatmentPlanUpdate({ agencyId, clientId, currentPlan = {}, providerNarrative = '', pasteRewriteSource = '', progressExcerpt = '', intakeEvidence = '', writingGuidance = '', generate = callGeminiText } = {}) {
   const deadline = AbortSignal.timeout(45000);
   const requestSuggestion = async options => {
     try { return await generate({ ...options, signal: deadline, ...(options.thinkingLevel ? { thinkingLevel: 'LOW' } : {}) }); }
@@ -46,14 +46,15 @@ export async function proposeTreatmentPlanUpdate({ agencyId, clientId, currentPl
   const [ratings] = await clinicalPool.execute(`SELECT r.objective_id, r.scale_value, o.content_fingerprint AS objective_fingerprint FROM clinical_treatment_objective_ratings r JOIN clinical_treatment_plan_objectives o ON o.id = r.objective_id WHERE r.agency_id = ? AND r.client_id = ? ORDER BY r.rated_at, r.id`, [agencyId, clientId]);
   const context = buildAnonymousRenewalContext({ currentPlan, notes, ratings, providerNarrative: [providerNarrative, pasteRewriteSource, progressExcerpt].join('\n') });
   if (!context.objectives.length) throw Object.assign(new Error('Add treatment objectives before requesting renewal recommendations.'), { status: 400 });
+  const intakeThemes=clinicalThemes(intakeEvidence);
   const objectives = [];
   // Bound concurrent calls so every objective is considered without serial
   // model latency exhausting the browser's request window.
   for (let index = 0; index < context.objectives.length; index += 3) {
     const suggestions = await Promise.all(context.objectives.slice(index, index + 3).map(async objective => {
-    const result = await requestSuggestion({ prompt: `Recommend a treatment-plan renewal for this anonymous objective using the complete ordered rating history and session themes. Source text and identifying information are intentionally excluded. Compare distance to target over time. Suggest retaining effective work, revising interventions when progress stalls, or a new focus when supported. Distinguish lack of ratings from lack of progress. Session themes are keyword mentions, not verified facts or proof of causation; do not infer findings from them. Preserve unknown scores; never invent a baseline. Explain evidence and uncertainty.
+    const result = await requestSuggestion({ prompt: `${writingGuidance}\n\nRecommend a treatment-plan renewal for this anonymous objective using the complete ordered rating history and session themes. Source text and identifying information are intentionally excluded. Compare distance to target over time. Suggest retaining effective work, revising interventions when progress stalls, or a new focus when supported. Distinguish lack of ratings from lack of progress. Session themes are keyword mentions, not verified facts or proof of causation; do not infer findings from them. Preserve unknown scores; never invent a baseline. Explain evidence and uncertainty.
 ${TREATMENT_PLAN_TIMEFRAME_INSTRUCTIONS}
-Return JSON {"recommendation":"...","suggestedObjective":"optional revised objective in general clinical language","interventions":["..."],"clientQuestion":"a natural 1–10 question","otherQuestion":"a third-person 1–10 question"}.\n${JSON.stringify({ objective, sessions: context.sessions, providerRequestedThemes: context.providerRequestedThemes })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, temperature: 0.2, maxOutputTokens: 8192 });
+Return JSON {"recommendation":"...","suggestedObjective":"optional revised objective in general clinical language","interventions":["..."],"clientQuestion":"a natural 1–10 question","otherQuestion":"a third-person 1–10 question"}.\n${JSON.stringify({ objective, sessions: context.sessions, providerRequestedThemes: context.providerRequestedThemes,intakeThemes })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, temperature: 0.2, maxOutputTokens: 8192 });
     const response = parseSuggestion(result);
     return { ...response, ref: objective.ref };
     }));
@@ -82,7 +83,7 @@ Return JSON {"recommendation":"...","suggestedObjective":"optional revised objec
   const newThemes = [...focusEvidence].filter(([, references]) => references.length >= 2).map(([theme, sessionRefs]) => ({ theme, sessionRefs }));
   let newFocusSuggestions = [];
   if (newThemes.length) {
-    const response = await requestSuggestion({ prompt: `Suggest up to three reviewable treatment goals for themes repeatedly mentioned in the last three to five signed sessions but not represented in the current plan. These are anonymous keyword signals, not verified clinical findings. Do not claim a diagnosis, infer risk, or invent baseline scores. Describe each suggestion as a possibility for provider assessment. Only cite supplied sessionRefs. Return JSON {"suggestions":[{"theme":"exact supplied theme","suggestedGoal":"...","suggestedObjective":"...","rationale":"...","sessionRefs":["session_N"]}]}.\n${JSON.stringify({ newThemes, recentSessions })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, maxOutputTokens: 8192 });
+    const response = await requestSuggestion({ prompt: `${writingGuidance}\n\nSuggest up to three reviewable treatment goals for themes repeatedly mentioned in the last three to five signed sessions but not represented in the current plan. These are anonymous keyword signals, not verified clinical findings. Do not claim a diagnosis, infer risk, or invent baseline scores. Describe each suggestion as a possibility for provider assessment. Only cite supplied sessionRefs. Return JSON {"suggestions":[{"theme":"exact supplied theme","suggestedGoal":"...","suggestedObjective":"...","rationale":"...","sessionRefs":["session_N"]}]}.\n${JSON.stringify({ newThemes, recentSessions,intakeThemes })}`, ...clinicalNoteModelOptions(), vertexOnly: true, sensitive: true, maxOutputTokens: 8192 });
     const parsed = parseSuggestion(response);
     newFocusSuggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : []).slice(0, 3).map(suggestion => {
       const theme = newThemes.find(item => item.theme === suggestion.theme);

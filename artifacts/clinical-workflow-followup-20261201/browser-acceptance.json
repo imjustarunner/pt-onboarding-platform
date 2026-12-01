@@ -1,0 +1,57 @@
+{
+  "passed": true,
+  "browser": "Chromium",
+  "syntheticOnly": true,
+  "checks": [
+    "Desktop and 375px consent attestations readable without overlap",
+    "Targeted revision changed the selected goal and preserved the unselected goal/objective",
+    "Duration dialog renders above an existing appointment modal and closes after acceptance",
+    "Treatment-plan progress graph rendered from fictional dated ratings"
+  ],
+  "desktopConsent": [
+    {
+      "top": 679.703125,
+      "bottom": 702.953125,
+      "height": 23.25,
+      "width": 850,
+      "textWidth": 820
+    },
+    {
+      "top": 714.953125,
+      "bottom": 738.203125,
+      "height": 23.25,
+      "width": 850,
+      "textWidth": 820
+    },
+    {
+      "top": 750.203125,
+      "bottom": 773.453125,
+      "height": 23.25,
+      "width": 850,
+      "textWidth": 820
+    }
+  ],
+  "mobileConsent": [
+    {
+      "top": -78.671875,
+      "bottom": -32.171875,
+      "width": 301,
+      "height": 46.5,
+      "right": 338
+    },
+    {
+      "top": -20.171875,
+      "bottom": 49.578125,
+      "width": 301,
+      "height": 69.75,
+      "right": 338
+    },
+    {
+      "top": 61.578125,
+      "bottom": 131.328125,
+      "width": 301,
+      "height": 69.75,
+      "right": 338
+    }
+  ]
+}

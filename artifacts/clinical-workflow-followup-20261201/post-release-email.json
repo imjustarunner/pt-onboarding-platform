@@ -1,0 +1,11 @@
+{
+  "status": "Pending deployment and verified live readiness; do not send a retry-now claim before then.",
+  "requestedBy": "Application owner in this implementation chat",
+  "recipientName": "Glendy Gonzalez-Huizar",
+  "recipientAddress": "Resolve from the authorized staff directory or approved mail connector; no address was guessed.",
+  "executionIdentity": "Approved Codex Assistant/scoped automation mail identity. Do not impersonate the owner or use an application superadministrator.",
+  "subject": "Clinical workflow update is live — ready to retry",
+  "body": "Hi Glendy,\n\nThe clinical workflow update is now live. Please refresh or reopen Note Workspace and retry the session-time correction, treatment plan, termination note, and texting-consent workflows you reported. The update also adds targeted treatment-plan revisions so you can select exactly which goals to change.\n\nPlease let us know if anything still blocks you.\n\nCodex Assistant",
+  "deliveryWorkflow": "After the release chat verifies the paired backend/frontend release, use the approved Codex Assistant mail preflight and send workflow with one request ID through delivery and verification. Record sender, recipient, time, request/delivery reference and outcome in the release receipt. If no authorized mail path exists, report that explicitly; do not use a human application session.",
+  "containsClientIdentifyingInformation": false
+}

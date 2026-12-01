@@ -121,3 +121,14 @@ it('keeps recorded NLU attendance and its meeting transport intact',async()=>{
  await expect(updateAppointment(20,{videoRoomMode:'google_meet'},{actorUserId:9})).rejects.toHaveProperty('status',409);
  expect(Appointment.update).not.toHaveBeenCalled();expect(appointmentScheduleNotices.queue).not.toHaveBeenCalled();
 });
+
+it('corrects a past unsigned clinical session’s actual start, end and code and refreshes its clinical link',async()=>{
+ current.serviceCode='90837';
+ await updateAppointment(20,{startAt:'2026-10-12T15:05:00Z',endAt:'2026-10-12T15:50:00Z',serviceCode:'90834'},{actorUserId:9});
+ expect(current.startAt).toBe('2026-10-12 15:05:00');expect(current.endAt).toBe('2026-10-12 15:50:00');expect(current.serviceCode).toBe('90834');
+ expect(ensureAppointmentClinicalLink).toHaveBeenCalledWith(20,9);expect(assertAppointmentCanMove).toHaveBeenCalled();
+});
+it('does not permit changing a past clinical session to confirmed instead of recording attendance',async()=>{
+ await expect(updateAppointment(20,{status:'confirmed',billing:{settlementMode:'self_pay_only'},participants:[{role:'client',clientId:8}]},{actorUserId:9})).rejects.toMatchObject({status:409,code:'PAST_APPOINTMENT_CONFIRMATION'});
+ expect(Appointment.update).not.toHaveBeenCalled();expect(Appointment.replaceParticipants).not.toHaveBeenCalled();expect(Appointment.upsertBilling).not.toHaveBeenCalled();
+});

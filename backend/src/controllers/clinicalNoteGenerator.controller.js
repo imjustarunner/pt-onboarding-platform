@@ -130,6 +130,18 @@ export const generateInteractiveComplexitySentence = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+export const getTerminationTreatmentHistory = async (req,res,next) => {
+  try {
+    const agencyId=safeInt(req.query.agencyId),clientId=safeInt(req.query.clientId);
+    if(!agencyId||!clientId)return res.status(400).json({error:{message:'Choose a client and agency.'}});
+    if(!(await requireUserHasAgencyAccess(req,res,agencyId)))return;
+    await requireStaffCareEligibility(req.user.id,agencyId);
+    await assertTerminationClientAccess(req,agencyId,clientId);
+    const history=await loadTerminationHistory({agencyId,clientId,throughDate:req.query.throughDate});
+    return res.set('Cache-Control','no-store').json({outcomes:history.outcomes,chartContext:history.chartContext,counts:history.counts});
+  } catch(error){next(error);}
+};
+
 export const getTerminationOutcomeStats = async (req, res, next) => {
   try {
     const agencyId = safeInt(req.query.agencyId);

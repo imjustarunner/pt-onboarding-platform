@@ -108,9 +108,9 @@
             <template v-if="selectedPrograms.length">
               <label>How consent was obtained<select v-model="method" :disabled="busy"><option value="phone">Phone call</option><option value="in_person">In person</option></select></label>
               <label>When they agreed<input v-model="collectedAt" type="datetime-local" step="1" required :disabled="busy" /><small>Use the actual conversation time in your local time zone.</small></label>
-              <label class="check"><input v-model="phoneConfirmed" type="checkbox" :disabled="busy" /> I verified that the recipient controls this phone.</label>
-              <label class="check"><input v-model="authorityConfirmed" type="checkbox" :disabled="busy" /> I verified the recipient’s identity and authority to receive these texts for this client.</label>
-              <label class="check"><input v-model="attested" type="checkbox" :disabled="busy" /> I read the displayed consent language and the recipient verbally agreed to receive these texts.</label>
+              <label class="check"><input v-model="phoneConfirmed" type="checkbox" :disabled="busy" /><span>I verified that the recipient controls this phone.</span></label>
+              <label class="check"><input v-model="authorityConfirmed" type="checkbox" :disabled="busy" /><span>I verified the recipient’s identity and authority to receive these texts for this client.</span></label>
+              <label class="check"><input v-model="attested" type="checkbox" :disabled="busy" /><span>I read the displayed consent language and the recipient verbally agreed to receive these texts.</span></label>
               <button class="btn btn-primary" :disabled="busy || !attested || !phoneConfirmed || !authorityConfirmed">{{ saveLabel }}</button>
             </template>
           </form>
@@ -321,8 +321,9 @@ onBeforeUnmount(() => { generation++; });
 .program-state { border-radius: 6px; padding: 3px 8px; background: #edf3fa; font-weight: 650; }
 .reminder-consent label { display: grid; gap: 5px; }
 .reminder-consent input, .reminder-consent select { padding: 9px; border: 1px solid #b8c9db; border-radius: 6px; max-width: 100%; min-width: 0; box-sizing: border-box; }
-.reminder-consent .check { display: flex; align-items: flex-start; gap: 10px; }
-.check input { margin-top: 6px; flex: none; }
+.reminder-consent form label.check { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; width: 100%; height: auto; min-height: 0; margin: 0; padding: 0; white-space: normal; }
+.reminder-consent form label.check input[type="checkbox"] { position: static; width: 18px; height: 18px; min-width: 18px; max-width: 18px; margin: 3px 0 0; padding: 0; }
+.reminder-consent form label.check span { min-width: 0; width: auto; line-height: 1.55; overflow-wrap: anywhere; }
 .disclosure { background: #f4f7fb; padding: 14px; overflow-wrap: anywhere; }
 .pending { color: #674a09; background: #fff4d5; border-radius: 6px; padding: 6px 8px; }
 .notice { padding: 9px 12px; background: #e9f4f1; border-radius: 6px; }

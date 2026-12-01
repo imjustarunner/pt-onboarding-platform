@@ -1,0 +1,1 @@
+import {createApp} from 'vue';import {createPinia} from 'pinia';import {createRouter,createMemoryHistory} from 'vue-router';import App from './.clinical-workflow-preview.vue';const app=createApp(App);app.use(createPinia());app.use(createRouter({history:createMemoryHistory(),routes:[]}));app.mount('#app');

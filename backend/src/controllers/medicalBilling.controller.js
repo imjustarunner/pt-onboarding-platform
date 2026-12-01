@@ -1,3 +1,5 @@
+import { treatmentPlanWritingGuidance } from '../services/treatmentPlanWritingGuidance.service.js';
+import { loadTreatmentPlanIntakeContext } from '../services/treatmentPlanIntakeContext.service.js';
 import { treatmentPlanPathway } from '../../../frontend/src/utils/treatmentPlanPathway.js';
 import { readStaffCareEligibility } from '../services/staffCareEligibility.service.js';
 import { normalizeTreatmentPlanDiagnoses } from '../services/treatmentPlanPrecedence.service.js';
@@ -372,7 +374,7 @@ export async function proposeNarrivaChartDraft(req,res,next) {
     const { suggestNarrivaPlanDraft }=await import('../services/narrivaPlanDraft.service.js');
     const sourceId = parseIntValue(req.body.sourceIntakeNoteId);
     const intakeEvidence = sourceId ? await (await import('../services/intakeTreatmentPlanWork.service.js'))
-      .intakeEvidenceForPlan({ noteId: sourceId, agencyId, clientId, userId: req.user.id }) : '';
+      .intakeEvidenceForPlan({ noteId: sourceId, agencyId, clientId, userId: req.user.id }) : (await loadTreatmentPlanIntakeContext({agencyId,clientId}))?.evidence || '';
     const action = ['add_goal', 'add_objective', 'update_goal', 'update_objective'].includes(req.body.action) ? req.body.action : '';
     if (action && !String(req.body.revisionInstructions || '').trim()) {
       return res.status(400).json({ error: { message: 'Describe exactly what Narriva should add or change.' } });
@@ -955,10 +957,16 @@ export const proposeTreatmentPlanUpdate = async (req, res, next) => {
     const knownObjectives = new Map((plan.goals || []).flatMap((g) => (g.objectives || []).map((o) => [Number(o.id), o])));
     const currentPlan = { ...plan, ...edits, id: plan.id, client_id: plan.client_id, agency_id: plan.agency_id,
       goals: Array.isArray(edits.goals) ? edits.goals.map((g) => ({ ...g, objectives: (g.objectives || []).map((o) => ({ ...knownObjectives.get(Number(o.id)), ...o, id: knownObjectives.has(Number(o.id)) ? Number(o.id) : null, content_fingerprint: knownObjectives.get(Number(o.id))?.content_fingerprint, scale_start: knownObjectives.get(Number(o.id))?.scale_start })) })) : plan.goals };
+    const [intakeContext,writingGuidance]=await Promise.all([
+      loadTreatmentPlanIntakeContext({agencyId,clientId}),
+      treatmentPlanWritingGuidance({agencyId,userId:req.user.id,planAidId:currentPlan.planAidId})
+    ]);
     const result = await propose({
       agencyId,
       clientId,
       currentPlan,
+      intakeEvidence:intakeContext?.evidence || '',
+      writingGuidance,
       providerNarrative: req.body.providerNarrative || req.body.narrative || '',
       pasteRewriteSource: req.body.pasteRewriteSource || req.body.pasteText || '',
       progressExcerpt: req.body.progressExcerpt || '',
@@ -1093,7 +1101,9 @@ export const listClientChart = async (req, res, next) => {
       }));
     }
 
-    const presentingProblem = presentingProblemFromPlan(latestPlan);
+    const intakeContext = await loadTreatmentPlanIntakeContext({agencyId,clientId});
+    if (!diagnoses.some(d=>Number(d.is_active)===1) && intakeContext?.diagnoses.length) diagnoses=intakeContext.diagnoses;
+    const presentingProblem = presentingProblemFromPlan(latestPlan) || intakeContext?.presentingProblem;
     const [sessions] = await clinicalPool.execute(
       `SELECT id, office_event_id, encounter_status, place_of_service, service_code, duration_minutes, is_telehealth,
               rendering_provider_user_id, scheduled_start_at, scheduled_end_at, created_at, agency_id
@@ -1208,6 +1218,7 @@ export const listClientChart = async (req, res, next) => {
       diagnoses: diagnoses || [],
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
       presentingProblem: presentingProblem || null,
+      intakeContext: intakeContext ? {presentingProblem:intakeContext.presentingProblem,diagnoses:intakeContext.diagnoses,diagnosticJustification:intakeContext.diagnosticJustification,sourceIntakeNoteId:intakeContext.sourceIntakeNoteId} : null,
       sessions: sessions || [],
       billingEncounters,
       objectiveRatings,

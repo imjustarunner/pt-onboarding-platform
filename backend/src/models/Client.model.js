@@ -1,3 +1,4 @@
+import { clientDirectorySearch } from '../utils/clientDirectorySearch.js';
 import { realInactiveClientSql } from '../utils/clientInactivePolicy.js';
 import { readDirectoryPage } from '../utils/clientDirectoryPage.js';
 import { clientDirectoryProviderJoin, formatClientDirectoryProvider } from '../utils/clientDirectoryProvider.js';
@@ -410,14 +411,9 @@ class Client {
     }
 
     if (search) {
-      // Multi-field, multi-word search: every word must match at least one of initials/full_name/identifier_code/provider name.
-      const terms = String(search).trim().split(/\s+/).filter(Boolean);
-      const fieldExpr = `(c.initials LIKE ? OR COALESCE(c.full_name,'') LIKE ? OR COALESCE(c.identifier_code,'') LIKE ? OR CONCAT(COALESCE(provider.first_name,''),' ',COALESCE(provider.last_name,'')) LIKE ? OR COALESCE(org.name,'') LIKE ? OR COALESCE(cs.label,'') LIKE ?)`;
-      query += terms.map(() => ` AND ${fieldExpr}`).join('');
-      for (const term of terms) {
-        const s = `%${term}%`;
-        values.push(s, s, s, s, s, s);
-      }
+      const filter=clientDirectorySearch(search);
+      query+=filter.sql;
+      values.push(...filter.params);
     }
 
     if (client_status_id) {
@@ -529,13 +525,9 @@ class Client {
         legacyValues.push(status);
       }
       if (search) {
-        const terms = String(search).trim().split(/\s+/).filter(Boolean);
-        const fieldExpr = `(c.initials LIKE ? OR COALESCE(c.full_name,'') LIKE ? OR COALESCE(c.identifier_code,'') LIKE ? OR CONCAT(COALESCE(provider.first_name,''),' ',COALESCE(provider.last_name,'')) LIKE ? OR COALESCE(org.name,'') LIKE ? OR COALESCE(cs.label,'') LIKE ?)`;
-        legacyQuery += terms.map(() => ` AND ${fieldExpr}`).join('');
-        for (const term of terms) {
-          const s = `%${term}%`;
-          legacyValues.push(s, s, s, s, s, s);
-        }
+        const filter=clientDirectorySearch(search);
+        legacyQuery+=filter.sql;
+        legacyValues.push(...filter.params);
       }
       if (client_status_id) {
         legacyQuery += ' AND c.client_status_id = ?';

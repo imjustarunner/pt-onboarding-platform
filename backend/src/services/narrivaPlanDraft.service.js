@@ -113,7 +113,9 @@ export async function suggestNarrivaPlanDraft({ input, includeOther = false, com
   const requestedDurationMonths = months(revision.match(/\b(\d{1,2})\s+months?\b/i)?.[1]);
   const weeklyFrequency = /\b(?:(at least|at most|up to)\s+)?([1-7])\s+(school days?|days?|times?)\s+(?:per|each|a)\s+week\b/i;
   const requestedWeeklyFrequency = revision.match(weeklyFrequency);
+  const requestedTarget=safeScale(revision.match(/\btarget(?: score| rating)?\s*(?:to|of|at|=|:)?\s*(10|[1-9])\b/i)?.[1]);
   const requestedMeasurement = {
+    target:requestedTarget,
     durationMonths: requestedDurationMonths,
     weeklyFrequency: requestedWeeklyFrequency ? {
       qualifier: requestedWeeklyFrequency[1]?.toLowerCase() || null,
@@ -170,14 +172,14 @@ ${JSON.stringify({ action, goals, objectives, presentingThemes: clinicalThemes(d
     objectives: objectives.map(objective => {
       const draftSuggestion = proposals.get(objective.ref);
       if (!draftSuggestion && !objective.needsObjective && !completePlan) return {ref:objective.ref};
-      const duration = (action && action !== 'update_goal' ? requestedDurationMonths : null)
+      const duration = (action ? requestedDurationMonths : null)
         || objective.durationMonths || months(draftSuggestion?.durationMonths) || 3;
       const suggestion = completePlan && objective.needsObjective && !bounded(draftSuggestion?.objectiveText,6000) ? {
         objectiveText: `Practice a skill for the agreed treatment priority each week over the next ${duration} months and review progress at follow-up.`,
         target: 8
       } : draftSuggestion || {};
       const suggestedTarget = safeScale(suggestion.target);
-      const target = objective.alternateMeasure ? null : objective.target ??
+      const target = objective.alternateMeasure ? null : (action ? requestedTarget : null) ?? objective.target ??
         (Number.isInteger(suggestedTarget) && suggestedTarget !== objective.current ? suggestedTarget : objective.current === 8 ? 9 : 8);
       const anchors = scaleAnchorLabels(objective.themes.join(' '), objective.current != null && target < objective.current ? 'decrease' : 'increase');
       return {

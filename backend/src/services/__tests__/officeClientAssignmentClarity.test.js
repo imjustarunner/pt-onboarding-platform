@@ -16,8 +16,9 @@ beforeEach(() => {
   services = [{ id: 11, client_id: 4, agency_id: 6, service_kind: 'counseling', label: 'Counseling',
     provider_user_id: 20, first_name: 'Care', last_name: 'Provider', organization_id: 0 }];
   pool.execute.mockImplementation(async sql => {
-    if (sql.includes('SELECT c.id, c.initials')) return [[{ id: 4, agency_id: 6, full_name: 'Client', client_type: 'clinical',
+    if (sql.includes('SELECT c.id, c.initials')) return [[{ id: 4, agency_id: 6, full_name: 'Client', client_type: 'clinical',date_of_birth:'2012-04-23',contact_phone:'+13035551234',
       status: 'ACTIVE', client_status_key: 'received', provider_id: null, created_at: '2026-11-15' }]];
+    if (sql.includes('FROM client_guardians cg')) return [[{client_id:4,guardian_user_id:50,first_name:'Pat',last_name:'Guardian',email:'pat@example.test',guardian_phone:'7205554321',phone_number:'7205554321',work_phone:'7205559876'}]];
     if (sql.includes('SELECT id, name, slug')) return [[{ id: 6, name: 'Client Agency' }]];
     if (sql.includes('FROM client_service_enrollments e')) return [services];
     return [[]];
@@ -91,4 +92,8 @@ it('preserves agency-specific care decisions and every authorized agency in its 
 it('reports a provider lookup failure instead of presenting an incomplete successful picker',async()=>{
  pool.execute.mockRejectedValue(Object.assign(new Error('Database unavailable'),{code:'ER_ACCESS_DENIED_ERROR'}));
  await expect(listHubProviders({agencyIds:[6]})).rejects.toThrow('Database unavailable');
+});
+
+it.each(['04/23/2012','2012-04-23','(303) 555-1234','720.555.4321','7205559876','Pat Guardian','pat@example.test'])('office directory finds a client by %s',async search=>{
+ const {clients}=await listOfficeClients({agencyIds:[6],search});expect(clients.map(c=>c.id)).toEqual([4]);
 });

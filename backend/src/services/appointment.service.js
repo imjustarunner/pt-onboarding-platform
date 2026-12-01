@@ -721,6 +721,10 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
   }
   const nextStartAt = patch.startAt != null ? toMysqlDateTime(patch.startAt, sourceZoneForEdit) : existing.startAt;
   const nextEndAt = patch.endAt != null ? toMysqlDateTime(patch.endAt, sourceZoneForEdit) : existing.endAt;
+  if (patch.status != null && patch.status !== existing.status && ['confirmed','client_confirmed'].includes(String(patch.status).toLowerCase())
+    && parseUtcDate(nextEndAt)?.getTime() <= Date.now()) {
+    throw Object.assign(new Error('Record the attendance outcome for a past appointment. Confirmation is available when the appointment is moved to a future time.'),{status:409,code:'PAST_APPOINTMENT_CONFIRMATION'});
+  }
   const durationChanged = moved && (+parseUtcDate(nextEndAt) - +parseUtcDate(nextStartAt)
     !== +parseUtcDate(existing.endAt) - +parseUtcDate(existing.startAt));
   if (currentBilling?.settlementMode !== 'self_pay_only' && (durationChanged || patch.serviceCode !== undefined || patch.addonServiceCodes !== undefined || patch.providerUserId !== undefined)) {
