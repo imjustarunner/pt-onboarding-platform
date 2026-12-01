@@ -142,6 +142,25 @@ it('preserves full Unicode and PAD SPACE evidence equality through compact candi
  expect(()=>messageEvidenceKeySql('a','untrusted')).toThrow('Invalid evidence metadata key');
  measurements.unicodeCandidateKeyCases=pairs.length;
 });
+it('rechecks full canonical message and thread IDs even when candidate keys collide',async()=>{
+ const base=2000000;
+ await db.execute("INSERT INTO agencies(id,slug,name) VALUES(1234,'collision-fixture','Synthetic collision fixture')");
+ for(let n=0;n<2;n++){
+  await db.execute("INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,external_thread_id) VALUES(?,1234,NULL,1,'email','Collision subject',?)",[base+n,n===0?'actual-thread':'different-thread']);
+  await db.execute("INSERT INTO communication_messages(id,conversation_id,direction,internet_message_id) VALUES(?,?,'inbound',?)",[base+n,base+n,n===0?'actual-message':'different-message']);
+ }
+ await db.execute("INSERT INTO user_communications(agency_id,template_type,subject,metadata) VALUES(1234,'client_assigned','Collision subject',?)",[JSON.stringify({threadId:'actual-thread',internetMessageId:'actual-message'})]);
+ let forced=messageInboxPolicyCteSql();
+ for(const args of [['c.external_thread_id'],['pm.internet_message_id'],['pu.metadata','threadId'],['pu.metadata','internetMessageId']]){
+  const key=messageEvidenceKeySql(...args);expect(forced).toContain(key);forced=forced.replaceAll(key,'0');
+ }
+ const original=messageInboxPolicySql({userId:1}),materialized=messageInboxPolicySql({userId:1,materializedEvidence:true});
+ const [classified]=await db.query(`WITH authorized_conversations AS (SELECT * FROM communication_conversations WHERE agency_id=1234 LIMIT 18446744073709551615),${forced}
+ SELECT c.id,${original.category} AS original_category,${materialized.category} AS revised_category FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id ORDER BY c.id`);
+ expect(classified.map(r=>r.original_category)).toEqual(['provider_assignments','correspondence']);
+ expect(classified.map(r=>r.revised_category)).toEqual(classified.map(r=>r.original_category));
+ measurements.forcedCandidateKeyCollisionRows=classified.length;
+});
 it('keeps inferred, ambiguous, explicit and cross-agency mailbox ownership identical to the original policy',async()=>{
  await db.query("UPDATE users SET work_email='PERSON2@example.invalid' WHERE id=3;INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email,owner_user_id) VALUES(9001,10,'shared','ambiguous','Ambiguous','person2@example.invalid',NULL),(9002,20,'shared','cross-tenant','Other agency','person1@example.invalid',NULL),(9003,10,'personal','explicit','Explicit','person2@example.invalid',1),(9004,NULL,'shared','global','Global','global@example.invalid',NULL)");
  for(const userId of [1,2,3]){
@@ -235,13 +254,13 @@ it('serves concurrent synthetic HTTP reads and recovers after a database failure
     :url.pathname==='/inboxes'?await Inbox.listForAgency({agencyId:10,userId:1})
     :await createMobileConversaStore(db).emailInbox(1,{agencyId:10});
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
-  }catch(error){res.statusCode=500;res.end(JSON.stringify({error:{code:error.code}}));}
+  }catch(error){(measurements.httpErrors ||= []).push({path:new URL(req.url,'http://fixture.invalid').pathname,code:error.code,injected:req.url.includes('timeout=1')});res.statusCode=500;res.end(JSON.stringify({error:{code:error.code}}));}
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const origin=`http://127.0.0.1:${server.address().port}`;
  try{
   const durations=[];const t=performance.now();await Promise.all(Array.from({length:4},()=>['summary','conversations','inboxes','mobile']).flat().map(async path=>{
-   const start=performance.now(),response=await fetch(`${origin}/${path}`);expect(response.status).toBe(200);const data=await response.json();
+   const start=performance.now(),response=await fetch(`${origin}/${path}`),data=await response.json();expect(response.status,`${path}: ${data.error?.code || 'response'}`).toBe(200);
    if(path==='summary')expect(data.unread).toBeGreaterThan(0);else if(path==='mobile')expect(data[1].some(row=>row.unread>0)).toBe(true);else expect(data.length).toBeGreaterThan(0);
    durations.push(Math.round(performance.now()-start));
   }));

@@ -27,13 +27,14 @@ export function operationalNoticeCategory(subject) {
 }
 
 // A compact candidate key for the existing Unicode/PAD SPACE comparison. Keep
-// the full comparison after the materialization barrier: keys never decide a match.
+// the full comparison after the materialization barrier: non-unique keys only
+// select candidates. CRC32 is deliberately not used as an identity or trust proof.
 export function messageEvidenceKeySql(column, metadataKey = null) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(column)) throw new Error('Invalid evidence column');
   if (metadataKey !== null && !['threadId','internetMessageId'].includes(metadataKey)) throw new Error('Invalid evidence metadata key');
   const expression = metadataKey === null ? column : `JSON_UNQUOTE(JSON_EXTRACT(${column},'$.${metadataKey}'))`;
-  return `UNHEX(SHA2(TRIM(TRAILING WEIGHT_STRING(_utf8mb4' ' COLLATE utf8mb4_unicode_ci)
-    FROM WEIGHT_STRING(CONVERT(${expression} USING utf8mb4) COLLATE utf8mb4_unicode_ci)),256))`;
+  return `CRC32(TRIM(TRAILING WEIGHT_STRING(_utf8mb4' ' COLLATE utf8mb4_unicode_ci)
+    FROM WEIGHT_STRING(CONVERT(${expression} USING utf8mb4) COLLATE utf8mb4_unicode_ci)))`;
 }
 
 // Bound the historical send evidence once to the already authorized conversations.
