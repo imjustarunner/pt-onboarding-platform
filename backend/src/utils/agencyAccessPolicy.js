@@ -50,7 +50,12 @@ export function resolveAgencyAccess(profile, defaults = null) {
     permissions[key] = accessEnabled(local ? overrides[key] : platform ? inherited[key] : roleGrant || baseline[key]);
     sources[key] = local ? 'agency_override' : platform ? 'platform_default' : roleGrant ? 'agency_role' : 'preserved_agency_access';
   }
-  const role = profile.role_override || (defaults?.enabled && defaults.role) || profile.role_baseline;
+  const selectedRole = profile.role_override || (defaults?.enabled && defaults.role) || profile.role_baseline;
+  // Older baselines captured the then-global role. A company profile can confer
+  // company administrator access, never platform superadmin after demotion.
+  // Genuine global authority is retained separately by applyAgencyAccess and
+  // the fresh-user check in scopeAgencyRequest.
+  const role = selectedRole === 'super_admin' ? 'admin' : selectedRole;
   return { role, permissions, sources, roleSource: profile.role_override ? 'agency_override'
     : defaults?.enabled && defaults.role ? 'platform_default' : 'preserved_agency_access' };
 }

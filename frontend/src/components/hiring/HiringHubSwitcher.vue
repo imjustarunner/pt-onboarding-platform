@@ -22,7 +22,7 @@ import { useRoute } from 'vue-router';
 const props = defineProps({
   /** Base org path prefix, e.g. `/itsco` or `` */
   orgPrefix: { type: String, default: '' },
-  /** Active key: dashboard | applicants | prehire | onboarding */
+  /** Active key: dashboard | applicants | not_hired | prehire | onboarding */
   active: { type: String, default: '' },
   agencyId: { type: [String, Number], default: null }
 });
@@ -45,6 +45,7 @@ const agencyQuery = computed(() => {
 
 const items = computed(() => {
   const q = agencyQuery.value;
+  const phaseQuery = q.agencyId === 'all' ? {} : q;
   const p = prefix.value;
   const active = String(props.active || '').toLowerCase();
   return [
@@ -58,18 +59,23 @@ const items = computed(() => {
       key: 'applicants',
       label: 'Applications',
       to: { path: `${p}/admin/hiring/applicants`, query: q },
-      isActive: active === 'applicants'
+      isActive: active === 'applicants' && route.query.stage !== 'not_hired'
+    },
+    {
+      key: 'not_hired', label: 'Not hired',
+      to: { path: `${p}/admin/hiring/applicants`, query: { ...q, stage: 'not_hired' } },
+      isActive: active === 'not_hired' || (active === 'applicants' && route.query.stage === 'not_hired')
     },
     {
       key: 'prehire',
       label: 'Pre-Hire',
-      to: { path: `${p}/admin/pre-hire`, query: q },
+      to: { path: `${p}/admin/pre-hire`, query: phaseQuery },
       isActive: active === 'prehire'
     },
     {
       key: 'onboarding',
       label: 'Onboarding',
-      to: { path: `${p}/admin/onboarding`, query: q },
+      to: { path: `${p}/admin/onboarding`, query: phaseQuery },
       isActive: active === 'onboarding'
     }
   ];
@@ -93,7 +99,7 @@ const items = computed(() => {
   gap: 5px;
   padding: 7px 13px;
   border-radius: 9px;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   color: #64748b;
   text-decoration: none;

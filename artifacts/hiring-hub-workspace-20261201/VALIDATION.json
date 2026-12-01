@@ -1,0 +1,38 @@
+{
+  "baseCommit": "f7f8becc4033a59ea849a8398293f65694735ad6",
+  "backend": {
+    "testFilesPassed": 117,
+    "testFilesSkipped": 5,
+    "testsPassed": 1079,
+    "testsSkipped": 42
+  },
+  "frontend": {
+    "testFilesPassed": 5,
+    "testsPassed": 60
+  },
+  "totalPassed": 1139,
+  "nativeMysqlWorkspaceSelectExplain": {
+    "result": "PASS",
+    "queries": 3,
+    "applicationRowsReturned": 0,
+    "writes": 0
+  },
+  "vueTemplateCompile": [
+    "HiringWorkspaceView.vue",
+    "HiringCandidatesView.vue"
+  ],
+  "isolatedWorkspaceProductionBundle": "PASS",
+  "fullMultiProductBuild": "NOT RUN in sparse checkout",
+  "syntheticBrowser": {
+    "desktop1600": "PASS",
+    "mobile390Cards": "PASS",
+    "notHiredNavigation": "PASS",
+    "candidateFullPageNavigation": "PASS",
+    "returnToFilters": "PASS",
+    "plotlineLogo": "PASS",
+    "pageErrors": 0,
+    "candidateEditor": "Stubbed in browser harness; actual editor Vue compiled and covered by existing unit tests"
+  },
+  "liveAccessRepair": "APPLIED AND VERIFIED through application permission resolver",
+  "applicationDeployment": "Reserved for release coordinator"
+}

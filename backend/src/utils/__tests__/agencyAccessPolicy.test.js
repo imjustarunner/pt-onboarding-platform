@@ -27,6 +27,14 @@ describe('agency access precedence and preservation',()=>{
   expect(applyAgencyAccess({role:'super_admin'},access).role).toBe('super_admin');
   expect(applyAgencyAccess({role:'admin'},access).role).toBe('staff');
  });
+ it.each(['baseline','override','platform'])('never restores global superadmin from a stale %s working role',source=>{
+  const saved={...profile,role_baseline:source==='baseline'?'super_admin':'provider',role_override:source==='override'?'super_admin':null};
+  const defaults=source==='platform'?{enabled:true,role:'super_admin',permissions_json:{}}:null;
+  const access=resolveAgencyAccess(saved,defaults);
+  expect(access.role).toBe('admin');
+  expect(applyAgencyAccess({role:'staff'},access).role).toBe('admin');
+  expect(applyAgencyAccess({role:'super_admin'},access).role).toBe('super_admin');
+ });
  it.each([{role:'super_admin',revision:1},{permissions:{unknown:true},revision:1},{permissions:{has_hiring_access:'false'},revision:1},{revision:1,agencyId:999},{permissions:[],revision:1},{role:'admin'}])('rejects forged or stale access input %j',input=>expect(()=>validateAgencyAccessPatch(input)).toThrow());
  it('accepts an explicit inheritance reset without treating it as Off',()=>expect(validateAgencyAccessPatch({role:null,permissions:{has_hiring_access:null},revision:1})).toMatchObject({permissions:{has_hiring_access:null}}));
 });
