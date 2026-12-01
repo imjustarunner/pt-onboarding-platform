@@ -396,8 +396,10 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
       `SELECT c.session_email_opt_in,c.session_sms_opt_in,c.session_phone_opt_in,
               c.email,c.contact_phone AS phone,c.status,s.status_key AS client_status_key,s.label AS client_status_label
        FROM clients c LEFT JOIN client_statuses s ON s.id=c.client_status_id
-       WHERE c.id=? AND c.agency_id=? LIMIT 1`,
-      [Number(clientId), Number(agencyId)]
+       WHERE c.id=? AND (c.agency_id=? OR EXISTS (
+         SELECT 1 FROM client_agency_assignments ca
+         WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1)) LIMIT 1`,
+      [Number(clientId), Number(agencyId), Number(agencyId)]
     );
     const c = rows?.[0];
     if (!c || c.status==='ARCHIVED' || hasTerminalClientStatus(c)) return { email: false, sms: false, phone: false, emailAddress: null, phoneNumber: null };
@@ -406,15 +408,18 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     if (recipientGuardianUserId && !recipientGuardian) return { email:false, sms:false, phone:false };
     const cp = await latestIntakeCommunicationChoices(clientId, agencyId, recipientGuardianUserId);
     const signed = cp?.version === INTAKE_COMMUNICATION_VERSION && cp?.signatureAccepted && cp?.signedAt;
-    const phoneNumber = (recipientGuardianUserId ? recipientGuardian.phone : c.phone || c.guardian_phone) || (signed ? cp.recipientPhone : null) || null;
-    const recorded = await recordedReminderConsent(agencyId, phoneNumber, {clientId,recipientUserId:recipientGuardianUserId || undefined,requireActive:true});
+    // Use the linked account's current destination. A signed intake records a
+    // choice, but its older contact details must not replace a removed phone.
+    const phoneNumber = recipientGuardianUserId ? recipientGuardian.phone || null
+      : c.phone || c.guardian_phone || (signed ? cp.recipientPhone : null) || null;
+    const recorded = await recordedReminderConsent(agencyId, phoneNumber, {clientId,recipientUserId:recipientGuardianUserId || 0,requireActive:true});
     const declinedAt = cp?.signedAt || cp?.submittedAt;
     const laterReviewedConsent = recorded && declinedAt && Date.parse(recorded.collectedAt) > new Date(declinedAt).getTime();
     const matchingGuardians = guardians.filter(g => Number(g.access_enabled) === 1 && PhoneNumber.normalizePhone(g.phone)
       && PhoneNumber.normalizePhone(g.phone) === PhoneNumber.normalizePhone(phoneNumber));
-    const emailAddress = recipientGuardianUserId ? recipientGuardian.email || (signed ? cp.recipientEmail : null) : signed && cp.recipientEmail ? cp.recipientEmail : c.email || c.guardian_email || null;
+    const emailAddress = recipientGuardianUserId ? recipientGuardian.email || null : signed && cp.recipientEmail ? cp.recipientEmail : c.email || c.guardian_email || null;
     const {latestFamilyEmailSchedulingChoice}=await import('./familyNotificationChoices.service.js');
-    const emailChoice=await latestFamilyEmailSchedulingChoice({agencyId,clientId,to:emailAddress,after:cp?.signedAt||cp?.submittedAt});
+    const emailChoice=await latestFamilyEmailSchedulingChoice({agencyId,clientId,to:emailAddress,after:cp?.signedAt||cp?.submittedAt,guardianUserId:recipientGuardianUserId});
     const {importedGuardianEmailChoice}=await import('./importedGuardianNotifications.service.js');
     const importedEmail=recipientGuardianUserId?await importedGuardianEmailChoice({agencyId,clientId,guardianUserId:recipientGuardianUserId,email:emailAddress}):null;
     const guardianUserId = recipientGuardianUserId || emailChoice?.guardianUserId || (signed ? cp.guardianUserId : null) || (matchingGuardians.length === 1 ? matchingGuardians[0].guardian_user_id : null);
@@ -422,9 +427,9 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
       guardianUserId,
       intakeChoice: cp?.smsPreference || null,
       smsStartOptIn: ['inbound_start','prior_ehr_contact'].includes(recorded?.source),
-      email: emailChoice ? emailChoice.email : cp?.emailPreference === 'no' ? false : recipientGuardianUserId && cp?.emailPreference ? true : importedEmail?importedEmail.email:c.session_email_opt_in == null ? true : Number(c.session_email_opt_in) === 1,
+      email: emailChoice ? emailChoice.email : cp?.emailPreference === 'no' ? false : importedEmail && !cp?.emailPreference ? importedEmail.email : recipientGuardianUserId ? true : c.session_email_opt_in == null ? true : Number(c.session_email_opt_in) === 1,
       sms: !!recorded && (cp?.smsPreference !== 'no' || !!laterReviewedConsent),
-      phone: Number(c.session_phone_opt_in) === 1,
+      phone: !recipientGuardianUserId && Number(c.session_phone_opt_in) === 1,
       emailAddress,
       phoneNumber
     };
@@ -434,7 +439,7 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
   }
 }
 
-async function affiliatedRecipientAllowsChannel(appt, clientId, contact, channel) {
+export async function affiliatedRecipientAllowsChannel(appt, clientId, contact, channel) {
   if (Number(contact.agency_id) !== Number(appt.agencyId) || Number(contact.client_id) !== Number(clientId)) return false;
   if (channel === 'sms' && (contact.sms_consent_status !== 'opted_in' || !contact.sms_opt_in || contact.sms_consent_phone_hash !== contactReminderPhoneHash(contact.contact_phone))) return false;
   const guardians = await ClientGuardian.listForClient(clientId);
@@ -442,8 +447,11 @@ async function affiliatedRecipientAllowsChannel(appt, clientId, contact, channel
     ? PhoneNumber.normalizePhone(g.phone) && PhoneNumber.normalizePhone(g.phone) === PhoneNumber.normalizePhone(contact.contact_phone)
     : g.email && String(g.email).toLowerCase() === String(contact.contact_email || '').toLowerCase());
   for (const guardian of matches) {
-    const prefs = await getClientPreferences(appt.agencyId, clientId, guardian.guardian_user_id);
-    if (!prefs.isDefault && prefs.channels?.[channel] === false) return false;
+    const consent = await loadClientConsent(clientId, appt.agencyId, guardian.guardian_user_id);
+    const prefs = await getClientPreferences(appt.agencyId, clientId, guardian.guardian_user_id, consent);
+    if ((!prefs.isDefault && prefs.channels?.[channel] === false)
+        || (channel === 'email' && consent.email === false)
+        || (channel === 'sms' && consent.intakeChoice === 'no' && !consent.sms)) return false;
   }
   return true;
 }

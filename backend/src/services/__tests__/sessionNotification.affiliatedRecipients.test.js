@@ -9,7 +9,7 @@ vi.mock('../../models/ClientContactAffiliation.model.js',()=>({default:{listRemi
 vi.mock('../../models/PhoneNumber.model.js',()=>({default:{normalizePhone:value=>value?`+${String(value).replace(/\D/g,'').replace(/^(?=\d{10}$)/,'1')}`:null}}));
 vi.mock('../appointmentFamilyRecipients.service.js',()=>({appointmentFamilyRecipients:m.family}));
 vi.mock('../vonage.service.js',()=>({default:{sendSms:m.sendSms}}));
-vi.mock('../smsCompliance.service.js',()=>({resolveRegisteredSmsSender:vi.fn(async()=>'+13035550000'),recordedReminderConsent:m.recordedConsent}));
+vi.mock('../smsCompliance.service.js',()=>({resolveRegisteredSmsSender:vi.fn(async()=>'+13035550000'),recordedReminderConsent:m.recordedConsent,isSmsSuppressed:vi.fn(async()=>false)}));
 vi.mock('../appointmentServiceSetting.service.js',()=>({resolveAppointmentServiceSetting:vi.fn(async()=>({isSchool:false})),buildSchoolReminder:vi.fn()}));
 vi.mock('../appointmentJoinEmail.service.js',()=>({appointmentJoinEmail:m.join}));
 vi.mock('../appointmentEmailActions.service.js',()=>({sendAppointmentEmail:m.appointmentEmail}));
@@ -22,7 +22,9 @@ vi.mock('../appointmentCancellationNotification.service.js',()=>({processDueCanc
 vi.mock('../appointmentReplacementOffer.service.js',()=>({replacementOffers:{processBookings:vi.fn(async()=>({processed:0}))}}));
 vi.mock('../appointmentScheduleNotice.service.js',()=>({appointmentScheduleNotices:{processDue:vi.fn(async()=>({processed:0}))}}));
 vi.mock('../replacementOfferEvents.service.js',()=>({replacementOfferEvents:{processDue:vi.fn(async()=>({processed:0}))}}));
-import {buildDeliveryPlan,processDueSessionNotifications} from '../sessionNotification.service.js';
+import {latestIntakeCommunicationChoices} from '../intakeCommunicationChoices.service.js';
+import {buildDeliveryPlan,processDueSessionNotifications,loadClientConsent} from '../sessionNotification.service.js';
+import {additionalReminderRecipients, reminderRecipientPreferences} from '../staffReminderRecipientPreferences.service.js';
 import {contactReminderPhoneHash} from '../../utils/contactReminderConsent.js';
 
 const appointment={id:104,agencyId:450,status:'scheduled',startAt:'2026-11-09T17:00:00Z',timeZone:'America/Denver',
@@ -221,4 +223,42 @@ it('plans five-minute join links only for participating families with an eligibl
   expect(links).toEqual([expect.objectContaining({channel:'email', offsetMinutes:5, recipientClientId:33, recipientGuardianUserId:900, requiresConfirmation:false})]);
   familyChannels.email = false;
   expect((await buildDeliveryPlan(104)).deliveries.filter(row => row.ruleKey === 'virtual_join_5m')).toEqual([]);
+});
+
+it('uses each guardian’s current phone and consent without falling back to another person or an old intake number', async () => {
+ const guardian={guardian_user_id:900,access_enabled:1,email:'guardian@example.org',phone:'+13035550912'};
+ m.guardians.mockResolvedValue([guardian,{...guardian,guardian_user_id:901,email:'other@example.org',phone:null}]);
+ latestIntakeCommunicationChoices.mockImplementation(async (_client,_agency,userId)=>userId===901?{
+   version:'test',signatureAccepted:true,signedAt:'2026-11-01T12:00:00Z',recipientPhone:'+13035550999',recipientEmail:'old@example.org',smsPreference:'no'
+ }:null);
+ m.recordedConsent.mockImplementation(async (_agency,phone,scope)=>phone===guardian.phone&&scope.recipientUserId===900?{source:'staff_verbal',collectedAt:'2026-11-01T12:00:00Z'}:null);
+ expect(await loadClientConsent(33,450,900)).toMatchObject({guardianUserId:900,email:true,sms:true,phoneNumber:guardian.phone,emailAddress:guardian.email});
+ expect(await loadClientConsent(33,450,901)).toMatchObject({guardianUserId:901,email:true,sms:false,phoneNumber:null,emailAddress:'other@example.org'});
+ expect(m.recordedConsent).not.toHaveBeenCalledWith(450,'+13035550999',expect.anything());
+ latestIntakeCommunicationChoices.mockResolvedValue(null);
+});
+
+it('plans the client’s reminders for the opted-in guardian and independent contact while honoring the other guardian’s opt-out', async () => {
+ m.family.mockResolvedValue({hasRelationships:true,recipients:[{userId:900},{userId:901}]});
+ m.guardians.mockResolvedValue([
+   {guardian_user_id:900,access_enabled:1,email:'yes@example.org',phone:'+13035550901'},
+   {guardian_user_id:901,access_enabled:1,email:'no@example.org',phone:'+13035550902'}
+ ]);
+ m.recordedConsent.mockResolvedValue({source:'staff_verbal',collectedAt:'2026-11-01T12:00:00Z'});
+ const execute=m.execute.getMockImplementation();
+ m.execute.mockImplementation(async(sql,args)=>sql.includes('FROM client_session_notification_preferences')
+   ? [[{agency_id:450,client_id:33,guardian_user_id:args[2],channels_json:{email:args[2]===900,sms:args[2]===900},optional_reminders_enabled:1}]]
+   : execute(sql,args));
+ const client={id:33,agency_id:450,client_type:'office'};
+ expect(await reminderRecipientPreferences(client,{id:900})).toMatchObject({email:true,sms:true});
+ expect(await reminderRecipientPreferences(client,{id:901})).toMatchObject({email:false,sms:false});
+ expect(await additionalReminderRecipients(client,{scope:'campaign:test'})).toEqual([
+   expect.objectContaining({id:77,emailEnabled:true,smsEnabled:true})
+ ]);
+ const plan=await buildDeliveryPlan(104,{manual:true});
+ expect(plan.deliveries).toEqual(expect.arrayContaining([
+   expect.objectContaining({channel:'sms',recipientGuardianUserId:900,recipientClientId:33}),
+   expect.objectContaining({channel:'email',recipientAffiliationId:77,recipientClientId:33})
+ ]));
+ expect(plan.deliveries.some(d=>d.recipientGuardianUserId===901 && ['sms','email'].includes(d.channel))).toBe(false);
 });

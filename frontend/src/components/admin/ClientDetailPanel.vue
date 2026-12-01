@@ -245,7 +245,7 @@
             <a v-if="chartReceiptFallbackUrl" :href="chartReceiptFallbackUrl" target="_blank" rel="noopener">Open the enrollment receipt</a>
           </p>
           <ClientOperationalStatus v-if="roleNorm === 'support' && clientChartClientId" :client-id="clientChartClientId" />
-          <ClientReminderTextConsent v-if="['support','admin','super_admin'].includes(roleNorm) && clientChartClientId" :key="clientChartClientId" :client-id="Number(clientChartClientId)" />
+          <ClientReminderTextConsent v-if="canReviewRecipientConsent && clientChartClientId" :key="`overview-consent:${clientChartClientId}:${recipientConsentAgencyId}`" :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
           <ClientPendingTasks v-if="clientChartClientId && !route.meta?.auricwellPreview" :agency-id="clientAgencyId" :client-id="clientChartClientId" :billing-enabled="canViewClientBillingImport" :paper-enabled="paperProcessingAvailable" :agency-slug="route.params.organizationSlug" :clinical-notes="canViewMedicalRecord ? clientTaskEncounters : []" @open-note="goChartSub('medical-record')" />
         </div>
 
@@ -1577,6 +1577,7 @@
 
         <!-- Communications Tab -->
         <div v-if="showPanel('communications')" class="detail-section">
+          <ClientReminderTextConsent v-if="canReviewRecipientConsent && !showPanel('overview') && clientChartClientId" :key="`comms-consent:${clientChartClientId}:${recipientConsentAgencyId}`" :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
           <ClientCommunicationsTab
             :client-id="Number(props.client.id)"
             :key="`${client.id}:${activeChartAgencyId}:${communicationSchoolId}`"
@@ -3222,6 +3223,10 @@ const currentClientPositionLabel = computed(() => {
   return `${idx + 1} of ${count}`;
 });
 const roleNorm = computed(() => String(authStore.user?.role || '').toLowerCase());
+const consentProviderRoles = ['provider', 'provider_plus', 'intern', 'intern_plus', 'clinical_practice_assistant'];
+const canReviewRecipientConsent = computed(() => !route.meta?.auricwellPreview && !authStore.user?.demoMode && !authStore.user?.switchedFromUserId
+  && ['support', 'admin', 'super_admin', ...consentProviderRoles].includes(roleNorm.value));
+const recipientConsentAgencyId = computed(() => consentProviderRoles.includes(roleNorm.value) ? activeChartAgencyId.value : clientAgencyId.value);
 const canSeeClientMessages = computed(() => canSeeClientMessagesWindow(roleNorm.value));
 const isSuperAdmin = computed(() => roleNorm.value === 'super_admin');
 const isBackofficeRole = computed(() => ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm.value));

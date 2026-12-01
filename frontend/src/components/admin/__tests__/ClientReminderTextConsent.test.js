@@ -153,3 +153,34 @@ it('lets staff record a new agreement when the combined disclosure is approved b
   expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', expect.objectContaining({ purpose: 'both', ...combinedProgram }));
   wrapper.unmount();
 });
+
+it('lists independent recipients and their reminder destinations, and scopes attestation to the selected agency', async () => {
+  const other={...person,id:56,name:'Second Guardian',email:'second@example.test',phone:'+13035550109',
+    reminderPreferences:{email:false,sms:false,optionalReminders:false,scheduleChanges:false}};
+  api.get.mockResolvedValue({data:{...context,recipients:[
+    {...person,email:'first@example.test',reminderPreferences:{email:true,sms:false,optionalReminders:true,scheduleChanges:true}},other
+  ],additionalRecipients:[{id:20,name:'Grandparent',emailEnabled:true,email:'relative@example.test',smsEnabled:false}]}});
+  api.post.mockResolvedValue({data:{activated:true,confirmation:'accepted'}});
+  const w=mount(Component,{props:{clientId:101,agencyId:2}});await flushPromises();
+  expect(api.get).toHaveBeenCalledWith('/clients/101/reminder-text-consent',{skipGlobalLoading:true,params:{agencyId:2}});
+  expect(w.get('.recipient-table').text()).toContain('Second Guardian');
+  expect(w.get('.additional-recipients').text()).toContain('relative@example.test');
+  await w.get('select').setValue('56');
+  for(const control of w.findAll('form input[type="checkbox"]'))await control.setValue(true);
+  await w.get('form').trigger('submit');await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent',expect.objectContaining({agencyId:2,recipientId:56,phone:other.phone}));
+  w.unmount();
+});
+it('can finish the remaining category using the approved combined disclosure',async()=>{
+  const combinedProgram={version:'combined',disclosure:'Agreement for both registered sender numbers.'};
+  api.get.mockResolvedValue({data:{...context,combinedProgram,programs:{
+    reminders:{...context,combinedActivationBlocked:null},care:{...careProgram,activationBlocked:'Separate script pending',combinedActivationBlocked:null}
+  },recipients:[{...person,textChoices:{reminders:{state:'on'},care:{state:'no_consent',canEnroll:true}}}]}});
+  api.post.mockResolvedValue({data:{activated:true,confirmation:'accepted'}});
+  const w=await selected();
+  expect(w.get('.disclosure').text()).toBe(combinedProgram.disclosure);
+  for(const control of w.findAll('form input[type="checkbox"]'))await control.setValue(true);
+  await w.get('form').trigger('submit');await flushPromises();
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/clients/101/reminder-text-consent',expect.objectContaining({purpose:'care',...combinedProgram}));
+  w.unmount();
+});

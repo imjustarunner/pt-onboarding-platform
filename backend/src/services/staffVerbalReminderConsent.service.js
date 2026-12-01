@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
-import { requireClientAccountSupport } from './clientAccountSupportAccess.service.js';
-import { authorizedAppointmentClient } from './guardianAppointments.service.js';
+import { reminderRecipientPreferences, additionalReminderRecipients } from './staffReminderRecipientPreferences.service.js';
+import { requireStaffTextConsentAccess } from './staffTextConsentAccess.service.js';
+import { authorizedAppointmentNoticeRecipient } from './appointmentFamilyRecipients.service.js';
+import { hasTerminalClientStatus } from './clientTerminationRoster.service.js';
 import { ageOn } from './guardianClinicalAccess.service.js';
 import { getSmsSender, resolveRegisteredSmsSender, isSmsSuppressed } from './smsCompliance.service.js';
 import { clientStartPurposes, clientSmsStartAllowed } from './clientSmsStartConsent.service.js';
@@ -26,21 +28,31 @@ const recentConsent = time => pastConsent(time) && time >= Date.now() - 7 * 8640
 const hash = value => crypto.createHash('sha256').update(String(value || '').trim().toLowerCase()).digest('hex');
 
 async function recipients(client, db = pool) {
+  const [[clientContact]] = await db.execute(`SELECT c.full_name,c.date_of_birth,c.contact_phone,c.email,c.status,
+    c.compliance_archived_at,s.status_key AS client_status_key,s.label AS client_status_label,
+    EXISTS(SELECT 1 FROM client_guardians cg WHERE cg.client_id=c.id) AS has_relationships
+    FROM clients c LEFT JOIN client_statuses s ON s.id=c.client_status_id
+    WHERE c.id=? AND (c.agency_id=? OR EXISTS (SELECT 1 FROM client_agency_assignments ca
+      WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))`,[client.id,client.agency_id,client.agency_id]);
+  if (!clientContact || clientContact.compliance_archived_at || hasTerminalClientStatus(clientContact)
+      || ['ARCHIVED', 'TERMINATED', 'DELETED', 'DEAD', 'DISCHARGED', 'INACTIVE'].includes(String(clientContact.status).toUpperCase())) return [];
   const [rows] = await db.execute(`SELECT u.id,u.first_name,u.last_name,u.email,
     COALESCE(NULLIF(u.phone_number,''),NULLIF(u.personal_phone,''),u.work_phone) phone,cg.relationship_type
     FROM client_guardians cg JOIN users u ON u.id=cg.guardian_user_id
     WHERE cg.client_id=? AND cg.access_enabled=1 AND u.is_active=1 AND COALESCE(u.is_archived,0)=0
+      AND u.terminated_at IS NULL
+      AND UPPER(COALESCE(u.status,'')) NOT IN ('INACTIVE','INACTIVE_EMPLOYEE','ARCHIVED','TERMINATED','DELETED')
       AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())`,[client.id]);
   const result=[];
   for(const row of rows){
-    try { await authorizedAppointmentClient(row.id,client.id,{agencyId:client.agency_id}); }
+    try { await authorizedAppointmentNoticeRecipient(row.id,client.id,{agencyId:client.agency_id},{database:db}); }
     catch(error){if([403,404].includes(error.status))continue;throw error;}
     result.push({id:Number(row.id),name:[row.first_name,row.last_name].filter(Boolean).join(' ')||'Account holder',email:row.email,phone:normalizeSmsPhone(row.phone),relationship:row.relationship_type});
   }
-  const [[person]]=await db.execute('SELECT full_name,date_of_birth,contact_phone,email,status FROM clients WHERE id=? AND agency_id=?',[client.id,client.agency_id]);
-  if (!person || ['ARCHIVED', 'TERMINATED', 'DELETED', 'DEAD', 'DISCHARGED', 'INACTIVE'].includes(String(person.status).toUpperCase())) return [];
-  if(person && ageOn(person.date_of_birth)>=18 && !rows.some(row=>row.relationship_type==='self'))
-    result.push({id:0,name:person.full_name||'Adult client',email:person.email,phone:normalizeSmsPhone(person.contact_phone),relationship:'self'});
+  if (ageOn(clientContact.date_of_birth) >= 18 && !rows.some(row=>row.relationship_type==='self')) {
+    result.push({ id:0,name:clientContact.full_name||'Adult client',email:clientContact.email,
+      phone:normalizeSmsPhone(clientContact.contact_phone),relationship:'self',reminderEligible:!Number(clientContact.has_relationships) });
+  }
   return result;
 }
 async function program(agency, purpose, sharedNumber, reminderFrom) {
@@ -103,8 +115,8 @@ async function latestConsent(db, client, person, purpose) {
 }
 
 async function currentAuthorization(client, person, purpose, db = pool) {
-  if (purpose === 'reminders') return true;
-  const [[identity]] = await db.execute('SELECT contact_phone,compliance_archived_at FROM clients WHERE id=? AND agency_id=?', [client.id, client.agency_id]);
+  if (purpose === 'reminders') return person.reminderEligible !== false;
+  const [[identity]] = await db.execute('SELECT contact_phone,compliance_archived_at FROM clients WHERE id=?', [client.id]);
   const family = await resolveRelayFamily(identity && { ...identity, id: client.id }, person.phone);
   return family?.guardianUserId === person.id;
 }
@@ -116,7 +128,7 @@ async function textChoice(client, person, purpose, program, row, stopped) {
   const canEnroll = !!person.phone && await currentAuthorization(client, person, purpose);
   let state = lastConsent ? 'pending' : 'no_consent';
   let at = lastConsent?.collectedAt || null;
-  let confirmation = null;
+  let confirmation = null, source = null;
   if (stopped) state = 'stopped';
   else if (row?.status === 'opted_out') { state = 'opted_out'; at = evidence.collectedAt || null; }
   else if (canEnroll && row?.status === 'opted_in') {
@@ -126,11 +138,13 @@ async function textChoice(client, person, purpose, program, row, stopped) {
       });
       state = allowed ? 'on' : 'inactive';
       at = evidence.collectedAt;
+      if (allowed) source = 'inbound_start';
     } else if (evidence.source === 'staff_verbal' && program.deliveryReady) {
       const grant = await reviewedVerbalReminderGrant({ evidence, agencyId: client.agency_id, clientId: client.id, phone: person.phone, recipientUserId: person.id, purpose, sender: program.sender });
       if (grant) {
         state = grant.source === 'staff_verbal' ? 'verbal' : 'on_other';
         at = grant.collectedAt;
+        source = grant.source;
         const matched = evidence.grants?.find(item => item.clientId === Number(client.id) && item.recipientUserId === person.id);
         if (state === 'verbal' && matched) {
           const [[receipt]] = await pool.execute(`SELECT metadata FROM user_activity_log
@@ -142,30 +156,37 @@ async function textChoice(client, person, purpose, program, row, stopped) {
     } else if (program.deliveryReady && evidence.source === 'client_affirmative') {
       const { affirmativeClientTextGrant } = await import('./clientTextConsent.service.js');
       const grant = await affirmativeClientTextGrant({ evidence, sender: program.sender, phone: person.phone, purpose, clientId: client.id, recipientUserId: person.id });
-      if (grant) { state = 'on_other'; at = grant.collectedAt; }
+      if (grant) { state = 'on_other'; at = grant.collectedAt; source = grant.source; }
     } else if (program.deliveryReady && evidence.signerVerified === true && evidence.signatureReference) {
       state = 'on_other';
+      source = evidence.source;
       at = evidence.collectedAt || null;
     } else if (program.deliveryReady && evidence.source === 'prior_ehr_contact') {
       const { importedGuardianSmsAllowed } = await import('./importedGuardianNotifications.service.js');
       if (await importedGuardianSmsAllowed({ evidence, agencyId: client.agency_id, clientId: client.id, recipientUserId: person.id, phone: person.phone, purpose })) {
         state = 'on_other';
+        source = evidence.source;
         at = evidence.collectedAt || null;
       }
     }
   }
+  if (state === 'no_consent' && row?.status === 'opted_in') state = 'inactive';
   const savedProgram = last?.evidence.version === VERBAL_CLIENT_TEXT_CONSENT_VERSION ? program.combined : program;
-  const canActivateSaved = state === 'pending' && canEnroll && !savedProgram.reason
+  let canActivateSaved = state === 'pending' && canEnroll && !savedProgram.reason
     && last.evidence.version === savedProgram.version && last.evidence.disclosure === savedProgram.disclosure
     && pastConsent(consentTime(last.evidence.collectedAt));
+  if (canActivateSaved) {
+    try { await assertNoLaterDecline(client, person, purpose, consentTime(last.evidence.collectedAt)); }
+    catch (error) { if (error.status !== 409) throw error; canActivateSaved = false; }
+  }
   return {
-    state, at, canEnroll, canActivateSaved, lastConsent, confirmation,
+    state, at, source, canEnroll, canActivateSaved, lastConsent, confirmation,
     ...(state === 'opted_out' ? { keyword: /^inbound_(noremind|noprovider)$/.test(evidence.source || '') ? evidence.source.slice(8).toUpperCase() : null } : {})
   };
 }
 
-export async function staffReminderConsentContext(user, clientId, { guardianId = null } = {}) {
-  const client = await requireClientAccountSupport(user, clientId);
+export async function staffReminderConsentContext(user, clientId, { guardianId = null, agencyId = null } = {}) {
+  const client = await requireStaffTextConsentAccess(user, clientId, agencyId);
   if (guardianId != null && (!Number.isSafeInteger(Number(guardianId)) || Number(guardianId) < 1)) throw fail('Choose a linked guardian.');
   const [programs, people] = await Promise.all([programsFor(client.agency_id), recipients(client)]);
   const selected = people.filter(person => guardianId == null || person.id === Number(guardianId));
@@ -185,6 +206,7 @@ export async function staffReminderConsentContext(user, clientId, { guardianId =
       const row = permissions.find(r => r.purpose === purpose && r.scope_key === p.sender?.scope);
       person.textChoices[purpose] = await textChoice(client, person, purpose, p, row, stopped);
     }
+    person.reminderPreferences = await reminderRecipientPreferences(client, person, {smsReady:programs.reminders.deliveryReady});
     person.lastConsent = person.textChoices.reminders.lastConsent;
     person.enabled = ['on','on_other','verbal'].includes(person.textChoices.reminders.state);
   }
@@ -194,16 +216,25 @@ export async function staffReminderConsentContext(user, clientId, { guardianId =
   }]));
   return {
     agencyId: client.agency_id, ...publicPrograms.reminders, programs: publicPrograms, recipients: selected,
+    additionalRecipients: guardianId == null ? await additionalReminderRecipients(client, programs.reminders.deliveryReady ? programs.reminders.sender : null) : [],
     combinedProgram: { version: VERBAL_CLIENT_TEXT_CONSENT_VERSION, disclosure: programs.reminders.combined.disclosure }
   };
 }
 
-async function assertNoLaterIntakeDecline(client, person, purpose, collectedAt) {
-  const intake = await latestIntakeCommunicationChoices(client.id, client.agency_id, person.id || null);
+async function assertNoLaterDecline(client, person, purpose, collectedAt, db = pool) {
+  const intake = await latestIntakeCommunicationChoices(client.id, client.agency_id, person.id || null, person.id ? null : person.email);
+  const ownsChoice = person.id || (intake && !intake.guardianUserId && normalizeSmsPhone(intake.recipientPhone) === person.phone);
   const declined = purpose === 'reminders' ? intake?.smsPreference === 'no' : intake?.providerTextingOptIn === 'no';
   const signedAt = consentTime(intake?.signedAt || intake?.submittedAt);
-  if (declined && (!Number.isFinite(signedAt) || signedAt >= collectedAt)) {
+  if (ownsChoice && declined && (!Number.isFinite(signedAt) || signedAt >= collectedAt)) {
     throw fail('The recipient declined texts after this consent. Obtain a new verbal agreement.', 409);
+  }
+  if (purpose === 'reminders') {
+    const [[prefs]] = await db.execute(`SELECT channels_json,UNIX_TIMESTAMP(updated_at) AS updated_epoch FROM client_session_notification_preferences
+      WHERE agency_id=? AND client_id=? AND guardian_user_id=?${db === pool ? '' : ' FOR UPDATE'}`,[client.agency_id,client.id,person.id]);
+    if (parse(prefs?.channels_json).sms === false && Number(prefs.updated_epoch) * 1000 >= collectedAt) {
+      throw fail('The recipient turned off reminder texts after this consent. Obtain a new verbal agreement.', 409);
+    }
   }
 }
 
@@ -261,15 +292,16 @@ async function activateConsent(db, { client, person, purpose, p, prior, eventId,
 
 // The immutable attestation and activation have separate audit events. The same
 // phone lock serializes both with carrier keywords and other enrollment methods.
-export async function recordStaffVerbalReminderConsent({ user, clientId, input, sendConfirmation, refreshReminders }) {
+export async function recordStaffVerbalReminderConsent({ user, clientId, agencyId = null, input, sendConfirmation, refreshReminders }) {
   if (user?.demoMode || user?.switchedFromUserId) throw fail('Use your own authorized staff account to attest to consent.', 403);
   const purpose = input.purpose ?? 'reminders';
   if (typeof purpose !== 'string' || !Object.hasOwn(VERBAL_TEXT_PROGRAMS, purpose)) throw fail('Choose appointment reminders or provider texting.');
-  const client = await requireClientAccountSupport(user, clientId);
+  const client = await requireStaffTextConsentAccess(user, clientId, agencyId);
   const program = (await programsFor(client.agency_id))[purpose];
   let p = input.version === VERBAL_CLIENT_TEXT_CONSENT_VERSION ? program.combined : program;
   const person = (await recipients(client)).find(record => record.id === recipientId(input.recipientId));
   if (!person?.phone) throw fail('Choose a current eligible client or guardian with a saved phone number.');
+  if (!await currentAuthorization(client, person, purpose)) throw fail('This recipient is not eligible for these texts.', 409);
   if (normalizeSmsPhone(input.phone) !== person.phone) throw fail('The phone number changed. Reload and verify it with the recipient.', 409);
   const resume = input.resumeConsentEventId != null;
   let evidence = resume ? null : attest(user, client, person, input, p);
@@ -280,6 +312,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, input, 
     const [[acquired]] = await db.execute('SELECT GET_LOCK(?,5) acquired', [lock]);
     if (!Number(acquired?.acquired)) throw fail('Consent is being updated. Please retry.', 409);
     locked = true;
+    await requireStaffTextConsentAccess(user, clientId, agencyId, db);
     const fresh = (await recipients(client, db)).find(r => r.id === person.id && r.phone === person.phone);
     if (!fresh || !await currentAuthorization(client, person, purpose, db)) throw fail('This recipient does not currently have access for these texts.', 409);
     if (await notifyrePhoneStopped(person.phone, db) || (p.sender && await isSmsSuppressed(p.sender, person.phone))) {
@@ -312,7 +345,7 @@ export async function recordStaffVerbalReminderConsent({ user, clientId, input, 
         duplicate = true;
       }
     }
-    await assertNoLaterIntakeDecline(client, person, purpose, consentTime(evidence.collectedAt));
+    await assertNoLaterDecline(client, person, purpose, consentTime(evidence.collectedAt), db);
     let current = null;
     if (p.sender) {
       [[current]] = await db.execute(`SELECT evidence_json,status FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose='${purpose}' FOR UPDATE`, [p.sender.scope, person.phone]);
@@ -417,7 +450,7 @@ export async function reviewedVerbalReminderGrant({ evidence, agencyId, clientId
     const person = (await recipients(client)).find(r => r.id === grant.recipientUserId && r.phone === normalized);
     if (!person || !await currentAuthorization(client, person, purpose)) continue;
     try {
-      await assertNoLaterIntakeDecline(client, person, purpose, consentTime(recorded.collectedAt));
+      await assertNoLaterDecline(client, person, purpose, consentTime(recorded.collectedAt));
     } catch (error) {
       if (error.status === 409) continue;
       throw error;
