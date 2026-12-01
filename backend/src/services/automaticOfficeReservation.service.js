@@ -22,9 +22,10 @@ async function materializeExistingReservations(a,actorUserId,db) {
 export function createAutomaticOfficeReservations({db=pool,materialize=materializeExistingReservations}={}) {
  async function read(executor,id,lock=false) {
   const [[row]]=await executor.execute(`SELECT a.id,a.agency_id,a.provider_user_id,a.start_at,a.end_at,a.status,a.modality,a.source,a.office_event_id,a.room_id,
-    COALESCE(a.office_location_id,o.physical_office_location_id,o.id) AS physical_office_id
+    COALESCE(venue.physical_office_location_id,venue.id,o.physical_office_location_id,o.id) AS physical_office_id
     FROM appointments a JOIN agency_service_locations sl ON sl.id=a.service_location_id AND sl.agency_id=a.agency_id AND sl.is_active=1
     LEFT JOIN office_locations o ON o.id=sl.billing_office_location_id
+    LEFT JOIN office_locations venue ON venue.id=a.office_location_id
     WHERE a.id=? AND sl.place_of_service='11' AND a.modality='IN_PERSON' AND a.status IN ${active}${lock?' FOR UPDATE OF a':''}`,[id]);
   return row;
  }

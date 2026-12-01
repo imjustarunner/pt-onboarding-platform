@@ -1,3 +1,4 @@
+import { officeAutomaticApprovalActor } from '../../services/officeAutomaticApprovalIdentity.js';
 import { beforeEach, it, expect, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   find: vi.fn(),
@@ -147,4 +148,12 @@ it('requires explicit confirmation when approving a different office',async()=>{
  const r=req();r.body.acknowledgeAlternativeRoom=false;const response=res(),handler=vi.fn();
  await runOfficeDecision(r,response,vi.fn(),{source:'intake',action:'approve',handler});
  expect(response.status).toHaveBeenCalledWith(409);expect(response.json).toHaveBeenCalledWith(expect.objectContaining({error:expect.objectContaining({code:'OFFICE_ALTERNATIVE_ROOM'})}));expect(handler).not.toHaveBeenCalled();
+});
+
+it('attributes automatic confirmation to the system and suppresses historical decision mail', async () => {
+  const r = req();
+  r.user = officeAutomaticApprovalActor({ agencyIds: [2], requestKey: 'intake:878', providerId: 525, preservePast: true, suppressNotices: true });
+  await runOfficeDecision(r, res(), error => { throw error; }, { source: 'intake', action: 'approve', handler: async (_, response) => response.json({ ok: true }) });
+  expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: null, metadata: expect.objectContaining({ actorType: 'automation', automationIdentity: 'available-office-auto-approval' }) }));
+  expect(m.resolve).toHaveBeenCalledWith('intake:878'); expect(m.notify).not.toHaveBeenCalled();
 });

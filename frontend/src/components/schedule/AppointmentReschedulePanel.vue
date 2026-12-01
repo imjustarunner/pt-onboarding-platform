@@ -13,17 +13,17 @@
         </select>
       </label>
       <p v-if="scope === 'single' && info.hasSeries">The other recurring sessions keep their usual times.</p>
-      <p v-if="scope === 'future' && info.inPerson">The selected room will be used for the sessions you move. If a reservation is needed, you can request it here.</p>
-      <p v-if="checking" role="status">Checking the new time and rooms…</p>
-      <template v-if="checked && info.inPerson">
+      <p v-if="scope === 'future' && info.requiresOfficeRoom">The selected room will be used for the sessions you move. Available rooms are reserved automatically.</p>
+      <p v-if="checking" role="status">{{ info.requiresOfficeRoom ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
+      <template v-if="checked && info.requiresOfficeRoom">
         <label>Office room
           <select v-model.number="roomId" :disabled="busy || saved">
-            <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.needsRequest ? 'Request booking' : 'Your reserved room' }}</option>
+            <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.needsRequest ? 'Available room' : 'Your reserved room' }}</option>
           </select>
         </label>
         <p v-if="!checked.rooms.length">{{ checked.requiresReservedRoom
           ? 'Reserve a room at the new time first, or choose a time when you already have a room.' : 'No rooms are available at that time. Choose another time.' }}</p>
-        <p v-else-if="needsRequest">This submits a room request. Your current session stays in place until approval.</p>
+        <p v-else-if="needsRequest">This room will be reserved automatically if it is still available on every selected date.</p>
         <p v-else>Your reserved room will be used for {{ scope === 'future' ? 'the selected time. We’ll also check each following date' : 'this session' }}.</p>
       </template>
       <fieldset v-if="!saved" :disabled="busy" class="move-notice">
@@ -39,8 +39,8 @@
         <small v-if="noticeTiming !== 'none'">Each channel requires an eligible recipient and enabled delivery.</small>
       </fieldset>
       <p v-if="result" role="status">{{ result.pendingApproval ? 'Room request submitted. The original session stays in place until approval.' : scope === 'future' ? 'Sessions moved.' : 'Session moved.' }}</p>
-      <button v-else type="button" :disabled="busy || checking || !checked || !scope || (info.inPerson && !roomId) || uncertain" @click="save">
-        {{ busy ? 'Saving…' : needsRequest ? 'Request room and move' : 'Move session' }}
+      <button v-else type="button" :disabled="busy || checking || !checked || !scope || (info.requiresOfficeRoom && !roomId) || uncertain" @click="save">
+        {{ busy ? 'Saving…' : needsRequest ? 'Reserve room and move' : 'Move session' }}
       </button>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>

@@ -1,0 +1,113 @@
+Session room booking release handoff — 2026-12-01
+
+Branch: codex/session-room-booking-20261201
+Base: 75bdf1e698188ff90e4ab163d8b40b8e0e8b472d
+Implementation: eb065c25957f6868b519671d865b4147be13077e
+The branch tip also includes this handoff. The final full tip SHA is supplied in
+the implementation chat; resolve the named branch before integrating it.
+
+OWNER SCOPE
+The final clarification is session-specific: when booking or moving a client
+session, reuse the provider's existing room reservation or reserve an available
+room immediately without manual approval. Additional office-time requests keep
+the existing approval process. Do not bulk-approve those additional requests.
+This implementation chat makes no production data changes or deployments.
+
+CHANGES
+- School appointments use their actual school service setting. A billing address
+  at Windchime does not make a school appointment require an office room. Home,
+  community and virtual settings likewise do not acquire the office requirement.
+- Actual office visits use the mapped physical office. Existing reservations can
+  attach to the appointment or move; free rooms can be reserved immediately.
+  Canonical appointment creation and shared calendar/bulk/portal booking routes
+  use the common reservation service. Additional office-only requests stay manual.
+- Automatic decisions use the existing approval/conflict/locking/fulfillment path,
+  a narrowly scoped internal automation actor, and a NULL human actor ID. The
+  initiating human is recorded separately. No superadministrator identity is used.
+- Automatic reservations preserve the appointment, actual service location,
+  add-on codes and full duration. Conflicts or technical failures retain the saved
+  appointment/request reference and return an explicit review result rather than
+  claiming the session was scheduled or encouraging an untracked duplicate retry.
+- Office choice lists group billing aliases that already map to the same physical
+  office. Saved service-location identities remain intact. No location, NPI,
+  credential or historical audit records are merged or rewritten.
+- A release-only CLI audits business location mappings and can reconcile pending
+  client-session room requests, including past requests, with original dates and
+  conflict checks. Historical booking/decision notices are suppressed. Additional
+  office requests are excluded. Conflicts remain for review rather than forced
+  approval.
+
+VALIDATION
+PASS: backend scheduling regression configuration, including school service
+settings and physical-office reservation tests: 170 files passed / 14 skipped;
+1,827 tests passed / 116 skipped. Command from backend:
+  NODE_OPTIONS=--experimental-sqlite SKIP_DB_CONNECT=1 NODE_ENV=test node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.session-office-booking.config.js
+
+PASS: frontend rescheduling/appointment-change/location-choice suite:
+5 files / 52 tests passed; no skips or failures. Command from frontend:
+  node node_modules/vitest/vitest.mjs run --config vitest.session-reschedule.config.js
+
+PASS: disposable localhost MySQL 9.5 integration run: 2 files / 10 tests passed,
+no skips or failures. These DB-gated cases were run separately from the broad
+suite above. Coverage includes migration attribution preservation, NULL system
+creators, an 88-minute session reserving two office hours, actual venue and add-on
+preservation, idempotent retries, rejection of occupied rooms, concurrent booking
+contenders, billing-alias reservation reuse, exclusion of school POS 03, and
+existing office-request reconciliation. Synthetic fixtures only; clinical context
+and external transports are stubbed. This is not a live provider/guardian test.
+Command from backend (task-local port, now retired after validation):
+  CI=true SCHEDULING_TEST_MYSQL_PORT=55361 SKIP_DB_CONNECT=1 NODE_ENV=test node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.scheduling.config.js src/services/__tests__/scheduling.officeAutomaticBooking.mysql.test.js src/services/__tests__/scheduling.officeReconciliation.mysql.test.js
+
+PASS: frontend production build with NODE_OPTIONS=--max-old-space-size=8192.
+PASS: git diff --check, changed backend module syntax checks, CLI --help.
+
+SKIPS / LIMITS: the broad run's 116 tests are environment/DB-gated; ten DB cases
+were separately executed as described above. The remaining gated baseline tests
+were not run. No production database inspection, production reconciliation,
+live school/office booking, live email/SMS, or deployed paired-release checks were
+performed. Actual Windchime IDs reported as 16/22 remain unverified. Synthetic
+16/22 aliases in SQL tests demonstrate mapping behavior, not production state.
+
+EARLIER FAILURES RESOLVED: the default Node heap exhausted memory during the
+frontend build; the 8-GiB heap build passed. The initial broad backend attempt
+could not import experimental SQLite in the threads pool; the forks configuration
+and inherited experimental flag passed. Local MySQL initialization/connectivity
+hit sandbox restrictions; an authorized disposable localhost instance was used.
+An initial SQL test transport mock returned a non-promise; the asynchronous mock
+was corrected and the final SQL run passed. No unresolved failing suite remains.
+Existing frontend chunk-size/import warnings and the Vue macro warning remain.
+
+RELEASE REQUIREMENTS
+1. Apply database/migrations/1904_office_automatic_approval_attribution.sql before
+   the new backend. It makes created_by_user_id nullable on office_events,
+   office_standing_assignments and office_booking_plans while preserving existing
+   values. No new environment variables, secrets or credentials are required.
+2. Integrate and validate combined changes in the separate release chat, then use
+   the established paired frontend/backend release process. The standing target
+   is ptonboard-dev/us-west3, onboarding-backend and onboarding-frontend. This
+   handoff has not promoted main, dispatched workflows, or deployed anything.
+3. Through approved scoped database access, run the CLI in dry-run mode first,
+   from backend, replacing the example agency IDs with the verified tenant scope:
+     node src/scripts/reconcileSessionOfficeRequests.mjs --agency-ids=2,6
+   Review the location audit and request outcomes before explicitly applying:
+     node src/scripts/reconcileSessionOfficeRequests.mjs --agency-ids=2,6 --apply
+   The tool exits 2 if conflicts/failures remain. Preserve its scoped receipt and
+   automation audit references. It does not grant application credentials or
+   authorize impersonating an application user.
+4. Review actual Windchime mappings in that audit. Aliases mapped to one physical
+   office are consolidated in the UI; true duplicate physical rows with the same
+   address are reported for review, not automatically merged. Any data repair
+   needs the release chat's applicable authorization and verification.
+5. Verify normal signed-in school moves without room prompts, actual office
+   bookings/moves with existing and free rooms, conflicts, recurring durations,
+   and additional office requests retaining approval. Verify live notice behavior
+   and the scheduling-to-note/billing linkage in the combined release.
+
+STORAGE / IDENTITY
+Work used an isolated sparse feature checkout with shared dependency symlinks,
+local source edits, and synthetic disposable SQL fixtures. No production
+application identity or production signing secrets were used. The checkout,
+owned build outputs and disposable database are to be removed after the pushed
+tip is verified; unrelated main work and other checkouts remain untouched.
+
+Awaiting the separate release chat. Not deployed.

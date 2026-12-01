@@ -18,7 +18,7 @@ let req, res, next, appointment, plan;
 beforeEach(() => {
   vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-18T15:00:00Z'));
   appointment = { id: 18, agencyId: 2, providerUserId: 501, startAt: '2026-11-18 00:00:00', endAt: '2026-11-18 01:00:00', officeLocationId: 3, officeEventId: 20 };
-  plan = { inPerson: true, canMoveSeries: true, timeZone: 'America/Denver', startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', rooms: [{ id: 10, buildingId: 3, needsRequest: false }] };
+  plan = { inPerson: true, requiresOfficeRoom: true, canMoveSeries: true, timeZone: 'America/Denver', startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', rooms: [{ id: 10, buildingId: 3, needsRequest: false }] };
   Appointment.findById.mockImplementation(async () => appointment);
   appointmentReschedule.options.mockImplementation(async () => plan);
   assertAppointmentChangeAccess.mockResolvedValue();
@@ -40,7 +40,7 @@ it('requests an unassigned room explicitly while leaving the original appointmen
   expect(updateAppointmentHandler).not.toHaveBeenCalled();
 });
 it('moves virtual series through the calendar adapter without an office operation', async () => {
-  plan.inPerson = false; appointment.providerScheduleEventId = 44; req.body.scope = 'future';
+  plan.inPerson = false; plan.requiresOfficeRoom = false; appointment.providerScheduleEventId = 44; req.body.scope = 'future';
   await rescheduleAppointment(req, res, next);
   expect(updateUserScheduleEvent).toHaveBeenCalledWith(req, res, next);
   expect(req.params).toEqual({ id: '501', eventId: '44' });
@@ -62,7 +62,7 @@ it('checks access before room lookup or writes', async () => {
   expect(appointmentReschedule.options).not.toHaveBeenCalled(); expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
 });
 
-it('moves a school-origin appointment to the selected destination reservation', async () => {
+it('moves a physical-office appointment to the selected destination reservation', async () => {
   appointment.officeEventId = null;
   appointment.officeLocationId = null;
   appointment.providerScheduleEventId = 44;
@@ -78,4 +78,13 @@ afterEach(()=>vi.useRealTimers());
 it('does not shift an entire future series into the past while permitting a single correction',async()=>{
  plan.startAt='2026-11-17 17:00:00';plan.endAt='2026-11-17 18:00:00';req.body.scope='future';await rescheduleAppointment(req,res,next);expect(res.status).toHaveBeenCalledWith(409);expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
  req.body.scope='single';await rescheduleAppointment(req,res,next);expect(rescheduleOfficeEvent).toHaveBeenCalledOnce();
+});
+
+it('moves a school session without a room or office reservation operation', async () => {
+  appointment.officeEventId = null; appointment.providerScheduleEventId = 44;
+  plan.requiresOfficeRoom = false; plan.rooms = []; delete req.body.roomId; req.body.scope = 'future';
+  await rescheduleAppointment(req, res, next);
+  expect(updateUserScheduleEvent).toHaveBeenCalledWith(req, res, next);
+  expect(reservations.moveToReservedRoom).not.toHaveBeenCalled();
+  expect(rescheduleOfficeEvent).not.toHaveBeenCalled();
 });

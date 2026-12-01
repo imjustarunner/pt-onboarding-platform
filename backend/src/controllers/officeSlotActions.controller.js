@@ -2588,6 +2588,9 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
     if (!event || Number(event.office_location_id) !== officeLocationId) return res.status(404).json({ error: { message: 'Office session not found' } });
     if (!(await requireOfficeAccess(req, officeLocationId))) return res.status(403).json({ error: { message: 'Access denied' } });
     const providerId = Number(event.booked_provider_id || event.assigned_provider_id);
+    const [[linkedSession]] = await pool.execute('SELECT id FROM appointments WHERE office_event_id=? LIMIT 1', [event.id]);
+    const sessionMove = !!linkedSession;
+    req.officeSessionMove = sessionMove;
     if (!canManageSchedule(req.user.role) && providerId !== Number(req.user.id)) return res.status(403).json({ error: { message: 'Only the session provider or a schedule manager can move this session' } });
     const timeZone = await resolveOfficeTimezone(officeLocationId);
     const newRoomId = Number(req.body.roomId || event.room_id);
@@ -2621,7 +2624,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
             summary: `Move this session and ${events.length - 1} following sessions starting ${startWall}. Current reservations stay in place until approval.` }) });
         return res.status(202).json({ ok: true, pendingApproval: true, request });
       };
-      if (req.body.requestRoom === true && !req.officeMoveApprovalId) return await requestMove();
+      if (!sessionMove && req.body.requestRoom === true && !req.officeMoveApprovalId) return await requestMove();
       for (const week of weeks) {
         await OfficeScheduleMaterializer.materializeWeek({ officeLocationId, weekStartRaw: week,
           createdByUserId: req.user.id, useExactWeekStart: true });
@@ -2629,7 +2632,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       let movedEventIds;
       try {
         movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
-          futureAppointments: true, expectedEventIds, requireOwnReservation: !canManageSchedule(req.user.role),
+          futureAppointments: true, expectedEventIds, requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role),
           actorUserId: req.user.id, reason: String(req.body.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
       } catch (error) {
         if (error.code === 'OFFICE_MOVE_NEEDS_RESERVATION' && !req.officeMoveApprovalId) return await requestMove();
@@ -2657,7 +2660,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       FROM office_events e WHERE e.room_id=? AND e.start_at<? AND e.end_at>? AND e.id<>? AND (e.status IS NULL OR e.status<>'CANCELLED')`,
       [newRoomId, endAt, startAt, event.id]);
     const ownsTarget = ownReservationsCover(targetReservations, providerId, startAt, endAt);
-    if ((!canManageSchedule(req.user.role) && !ownsTarget) || (req.body.requestRoom === true && !req.officeMoveApprovalId)) {
+    if (!sessionMove && ((!canManageSchedule(req.user.role) && !ownsTarget) || (req.body.requestRoom === true && !req.officeMoveApprovalId))) {
       const request = await OfficeBookingRequest.create({ requestType: 'MOVE_OCCURRENCE', officeLocationId,
         roomId: newRoomId, requestedProviderId: providerId, startAt, endAt,
         requesterNotes: JSON.stringify({ eventId: event.id, body: req.body, sources: [{ id: event.id, room_id: event.room_id,
@@ -2666,7 +2669,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       return res.status(202).json({ ok: true, pendingApproval: true, request, message: 'Change requested. Your current reservation remains in place until approval.' });
     }
     const movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
-      requireOwnReservation: !canManageSchedule(req.user.role), actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
+      requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role), actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
     OfficeScheduleMaterializer.invalidateOffice(officeLocationId);
     const warnings = await refreshMovedOfficeNotifications(movedEventIds);
     return res.json({ ok: true, movedEventIds, warnings });
@@ -2764,7 +2767,7 @@ export const rescheduleStandingAssignment = async (req, res, next) => {
     const providerId = Number(assignment.provider_id);
     const todayYmd = new Date().toISOString().slice(0, 10);
 
-    if (!canManageSchedule(req.user.role) || (req.body.requestRoom === true && !req.officeMoveApprovalId)) {
+    if (!req.officeSessionMove && (!canManageSchedule(req.user.role) || (req.body.requestRoom === true && !req.officeMoveApprovalId))) {
       const timeZone = await resolveOfficeTimezone(officeLocationId);
       const today = new Date().toLocaleDateString('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
       const date = addDaysYmd(today, (newWeekday - new Date(`${today}T12:00:00Z`).getUTCDay() + 7) % 7);

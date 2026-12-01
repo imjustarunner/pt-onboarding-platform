@@ -1,3 +1,4 @@
+import { isOfficeAutomaticApproval } from '../services/officeAutomaticApprovalIdentity.js';
 import {
   listOfficeApprovals,
   findOfficeApproval,
@@ -129,6 +130,7 @@ export async function runOfficeDecision(
             agencyId,
             metadata: {
               requestKey: key,
+              ...(isOfficeAutomaticApproval(req.user) ? { actorType: 'automation', automationIdentity: req.user.automationIdentity, initiatedByUserId: request.initiatedByUserId || null, preservePast: req.user.preservePast } : {}),
               action,
               officeId: selected?.officeId || request.officeId,
               roomId: selected?.roomId || request.roomId,
@@ -137,7 +139,7 @@ export async function runOfficeDecision(
             }
           });
           await resolveOfficeRequestAlerts(key);
-          await notifyOfficeDecision({
+          if (!isOfficeAutomaticApproval(req.user) || !req.user.suppressNotices) await notifyOfficeDecision({
             request,
             action,
             selected,

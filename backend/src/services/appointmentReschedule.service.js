@@ -9,6 +9,7 @@ import { coveringReplacementRooms } from './cancellationFollowUp.service.js';
 import { oneTimeReplacementRoomOptions } from './replacementOfficeRequest.service.js';
 import { clientScheduleInstantToUtcMysql, utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { resolveAppointmentServiceSetting } from './appointmentServiceSetting.service.js';
 
 const fail = message => Object.assign(new Error(message), { status: 409 });
 
@@ -17,6 +18,7 @@ const fail = message => Object.assign(new Error(message), { status: 409 });
 export function createAppointmentRescheduleService({ appointments = Appointment, events = ProviderScheduleEvent,
   offices = OfficeEvent, availability = ProviderAvailabilityService, assertMovable = assertAppointmentCanMove,
   roomOptions = oneTimeReplacementRoomOptions,
+  serviceSetting = resolveAppointmentServiceSetting,
   assertAvailable = (appointment, window) => assertAppointmentWindowAvailable(pool, { ...appointment, ...window }, appointment.id),
   now = () => new Date() } = {}) {
   async function context(appointment) {
@@ -24,6 +26,12 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const event = appointment.providerScheduleEventId ? await events.findById(appointment.providerScheduleEventId) : null;
     const office = appointment.officeEventId ? await offices.findById(appointment.officeEventId) : null;
     const inPerson = String(appointment.modality).toUpperCase() === 'IN_PERSON';
+    const setting = inPerson ? await serviceSetting(appointment) : null;
+    // A school's billing office is not the physical venue for its appointments.
+    const requiresOfficeRoom = inPerson && !setting?.isSchool && !!(
+      Number(appointment.officeEventId) || Number(appointment.roomId)
+      || setting?.placeOfService === '11' && Number(setting.physicalOfficeLocationId)
+    );
     const officeContext = typeof office?.session_context_json === 'string' ? JSON.parse(office.session_context_json) : office?.session_context_json;
     const ownedSeries = !officeContext?.appointmentMoveDetached && officeContext?.reservedSessionBookingFrequency !== 'ONCE'
       && /^reserved_office_session:[a-f0-9]{32}$/.test(appointment.source || '');
@@ -31,9 +39,9 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const calendarSeries = !!event?.recurrence_series_id;
     return { appointmentId: appointment.id, timeZone: appointment.sourceTimezone || 'America/Denver',
       startAt: parseUtcDate(appointment.startAt).toISOString(), endAt: parseUtcDate(appointment.endAt).toISOString(),
-      inPerson,
-      hasSeries: calendarSeries || officeSeries,
-      canMoveSeries: inPerson ? !!office && (calendarSeries || officeSeries) : calendarSeries };
+      inPerson, requiresOfficeRoom,
+      hasSeries: calendarSeries || requiresOfficeRoom && officeSeries,
+      canMoveSeries: requiresOfficeRoom ? !!office && (calendarSeries || officeSeries) : calendarSeries };
   }
 
   async function options(appointment, input) {
@@ -48,7 +56,7 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
       throw fail('Choose a valid start and an end after the start.');
     }
     await assertAvailable(appointment, { startAt, endAt });
-    if (!info.inPerson) return { ...info, startAt, endAt, rooms: [], selectedRoomId: null };
+    if (!info.requiresOfficeRoom) return { ...info, startAt, endAt, rooms: [], selectedRoomId: null, requiresReservedRoom: false };
     const week = await availability.computeWeekAvailability({ agencyId: appointment.agencyId, providerId: appointment.providerUserId,
       weekStartYmd: utcDateToZonedYmd(start, timeZone), intakeOnly: false, includePrivateCalendar: true,
       includePrivateOffers: true, materializeOfficeEvents: true });

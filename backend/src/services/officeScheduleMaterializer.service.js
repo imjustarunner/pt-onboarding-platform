@@ -430,7 +430,7 @@ export class OfficeScheduleMaterializer {
               recurrenceGroupId: a.recurrence_group_id || null,
               assignedProviderId: a.provider_id,
               bookedProviderId: desiredBookedProviderId || null,
-              createdByUserId: uid || 1,
+              createdByUserId: createdByUserId === null ? null : uid || 1,
               // Never resurrect explicit cancellations — occurrence cancels + forfeits must stick.
               replaceCancelled: false
             });

@@ -10,7 +10,7 @@ import Panel from '../AppointmentReschedulePanel.vue';
 import Grid from '../ScheduleAvailabilityGrid.vue';
 import { invalidateScheduleSummaryCacheForUser } from '../../../utils/scheduleSummaryCache.js';
 let wrapper;
-const info = { appointmentId: 18141, timeZone: 'America/Denver', hasSeries: true, canMoveSeries: true, inPerson: true,
+const info = { appointmentId: 18141, timeZone: 'America/Denver', hasSeries: true, canMoveSeries: true, inPerson: true, requiresOfficeRoom: true,
   startAt: '2026-11-18T00:00:00Z', endAt: '2026-11-18T01:00:00Z' };
 beforeEach(() => {
   vi.clearAllMocks(); setActivePinia(createPinia()); localStorage.clear(); sessionStorage.clear();
@@ -38,7 +38,7 @@ it('preserves the session length when choosing a new start and makes unassigned-
   wrapper = mount(Panel, { props: { appointmentId: 18141 } }); await flushPromises();
   await wrapper.findAll('input')[0].setValue('2026-11-19T17:00'); await flushPromises();
   expect(wrapper.findAll('input')[1].element.value).toBe('2026-11-19T18:00');
-  expect(wrapper.text()).toContain('current session stays in place until approval');
+  expect(wrapper.text()).toContain('reserved automatically');
   await wrapper.get('select').setValue('single');
   await wrapper.get('button').trigger('click'); await flushPromises();
   expect(wrapper.emitted('saved')[0][0].pendingApproval).toBe(true);
@@ -114,4 +114,27 @@ it('keeps Open for booking visible when services have not loaded, then opens the
  const {s}=await grid();s.modalContext={slotState:'ASSIGNED_AVAILABLE',officeEventId:91,assignedProviderId:501,bookedProviderId:501,roomId:10,officeLocationId:3};s.modalActionSource='office_block';s.selectedProviderOfferings=[];
  const action=s.chooserCardActions.find(a=>a.id==='portal_intake');expect(action?.label).toBe('Open for booking');expect(action.disabledReason).toBe('');
  await s.onQuickActionSelect(action);await flushPromises();expect(s.requestType).toBe('portal_intake');expect(s.editorOpenInPerson).toBe(true);expect(s.editorOpenVirtual).toBe(false);
+});
+
+it('allows school moves with no office selector even when they are in person', async () => {
+  m.get.mockResolvedValue({ data: { ...info, requiresOfficeRoom: false } });
+  m.post.mockImplementation(async url => ({ data: url.endsWith('/options') ? { rooms: [], selectedRoomId: null, requiresReservedRoom: false } : { ok: true } }));
+  wrapper = mount(Panel, { props: { appointmentId: 18141, initialStart: '2026-11-19T17:00', initialEnd: '2026-11-19T18:00' } });
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('Office room');
+  expect(wrapper.text()).not.toContain('Reserve a room');
+  await wrapper.get('select').setValue('single');
+  expect(wrapper.get('button').element.disabled).toBe(false);
+  await wrapper.get('button').trigger('click'); await flushPromises();
+  expect(m.post).toHaveBeenCalledWith('/appointments/18141/reschedule', expect.objectContaining({ roomId: null, scope: 'single' }), expect.anything());
+});
+
+it('selects the physical Windchime building from either billing-specific location choice', async () => {
+  const { s } = await grid();
+  s.bookingMetadata = { serviceLocations: [16, 22].map(id => ({ id, name: 'Office', place_of_service: '11',
+    billing_office_location_id: id, physical_office_location_id: 1, physical_office_name: '437 Windchime' })) };
+  await s.onEditorServiceLocationId(22); await flushPromises();
+  expect(s.editorOfficeLocationId).toBe(1);
+  expect(s.editorLocationAddress).toBe('437 Windchime');
+  expect(s.editorServiceLocationOptions.filter(row => row.placeOfService === '11')).toMatchObject([{ id: 22, label: '437 Windchime' }]);
 });

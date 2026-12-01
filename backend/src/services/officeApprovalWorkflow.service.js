@@ -1,3 +1,4 @@
+import { isOfficeAutomaticApproval, officeAutomaticScope } from './officeAutomaticApprovalIdentity.js';
 /** One approval contract for every office-request entry point.
  * Source records retain their IDs/history; adapters never copy a pending request
  * into another queue. All decisions (including old URLs) use this service.
@@ -62,6 +63,7 @@ export function parseOfficeApprovalKey(key) {
   return { source: match[1], id: Number(match[2]) };
 }
 async function scope(actor) {
+  if (isOfficeAutomaticApproval(actor)) return officeAutomaticScope(actor);
   if (!managers.has(String(actor?.role)))
     throw fail('Only schedule managers can review office requests.', 403);
   const all = ['super_admin', 'superadmin'].includes(actor.role);
@@ -145,6 +147,7 @@ function normalize(source, row) {
     occurrenceCount,
     frequencyLabel: recurrenceLabel(recurrence, occurrenceCount),
     notes: String(row.notes || row.requester_notes || ''),
+    initiatedByUserId: Number(sessionContext.initiatedByUserId) || null,
     serviceCode:String(row.service_code||'').toUpperCase(),
     requestType: row.request_type || 'PROVIDER_REQUEST',
     roomRequest:
@@ -196,7 +199,8 @@ export async function listOfficeApprovals(actor, { now = new Date() } = {}) {
     ...bookings.map((r) => normalize('booking', r)),
     ...intake.map((r) => normalize('intake', r)),
     ...legacy.map((r) => normalize('legacy', r))
-  ].map(request=>({...request,pastRequestedTime:officeApprovalExpired(request,now)})).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  ].filter(request => !isOfficeAutomaticApproval(actor) || (request.key === actor.requestKey && (!actor.providerId || request.providerId === actor.providerId)))
+  .map(request=>({...request,pastRequestedTime:officeApprovalExpired(request,now), preservePast: isOfficeAutomaticApproval(actor) && actor.preservePast})).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 export async function findOfficeApproval(actor, key) {
   parseOfficeApprovalKey(key);
@@ -234,7 +238,7 @@ export function approvalWindow(request, timezone, now = new Date()) {
     now
   });
   const retrospectiveTutoring=request.source==='booking' && request.serviceCode==='TUTORING' && request.recurrence==='ONCE';
-  const remaining = retrospectiveTutoring?dates:dates.filter(
+  const remaining = retrospectiveTutoring || request.preservePast ? dates : dates.filter(
     (date) =>
       date >= today &&
       mysqlDateTimeForDateHour(date, endHour, timezone) >

@@ -20,7 +20,7 @@ const fail = message => Object.assign(new Error(message), { status: 409 });
 const sql = value => utcMysqlToIso(value)?.slice(0, 19).replace('T', ' ');
 const contextOf = row => typeof row.session_context_json === 'string' ? JSON.parse(row.session_context_json) : row.session_context_json || {};
 
-export async function approvePreciseOfficeSessions({ request, office, room, context, selection, recurrence, actorUserId }) {
+export async function approvePreciseOfficeSessions({ request, office, room, context, selection, recurrence, actorUserId, sendNotices = true }) {
   const timeZone = office.timezone || 'America/Denver';
   const providerId = Number(request.requested_provider_id);
   const clientId = Number(request.client_id);
@@ -66,7 +66,7 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
       linkedEventIds.push(Number(eventId));
     }
     const facts = { ...recurringBookingNoticeFacts(groupId, appointments), ...bookingNoticePreferenceFacts(context.sendBookingNotice) };
-    for (const appointment of appointments) await appointmentScheduleNotices.queue(appointment.id, { eventType: 'created', facts, actorUserId });
+    if (sendNotices) for (const appointment of appointments) await appointmentScheduleNotices.queue(appointment.id, { eventType: 'created', facts, actorUserId });
     OfficeScheduleMaterializer.invalidateOffice(office.id);
     return linkedEventIds;
 
@@ -100,10 +100,10 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
           await conn.execute(`UPDATE office_events SET status='BOOKED', slot_state='ASSIGNED_BOOKED', assigned_provider_id=?,
             booked_provider_id=?, client_id=?, recurrence_group_id=COALESCE(?,recurrence_group_id), session_context_json=?,
             appointment_type_code=COALESCE(?,appointment_type_code), service_code=COALESCE(?,service_code),
-            service_location_id=COALESCE(?,service_location_id), modality=COALESCE(?,modality), approved_by_user_id=?, updated_at=CURRENT_TIMESTAMP
+            service_location_id=COALESCE(?,service_location_id), modality=COALESCE(?,modality), addon_service_codes_json=COALESCE(?,addon_service_codes_json), approved_by_user_id=?, updated_at=CURRENT_TIMESTAMP
             WHERE id=?`, [existing?.assigned_provider_id || providerId, providerId, lead ? clientId : null, lead ? groupId : null, JSON.stringify(persistedContext),
             lead ? selection.appointmentTypeCode : null, lead ? selection.serviceCode : null,
-            lead ? request.service_location_id || null : null, lead ? selection.modality : null, actorUserId, saved.id]);
+            lead ? request.service_location_id || null : null, lead ? selection.modality : null, lead ? JSON.stringify(selection.addonServiceCodes || []) : null, actorUserId, saved.id]);
           if (lead) firstId = saved.id;
         }
         return firstId;

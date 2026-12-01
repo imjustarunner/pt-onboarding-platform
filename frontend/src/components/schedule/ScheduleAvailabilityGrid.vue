@@ -2235,12 +2235,6 @@
               :can-book-group="canBookGroupSupervisionFromGrid"
               :disabled="submitting || scheduleEventSaving"
             />
-        <label v-if="editorUseBookSessionLayout && !isAppointmentEditMode && !isScheduleEventEditMode
-          && editorModality === 'IN_PERSON' && !editorHistoricalBooking && !editorNonOfficeSite
-          && Number(editorOfficeLocationId || selectedOfficeLocationId) > 0" class="nr-building-only">
-          <input type="checkbox" v-model="editorBuildingOnly" :disabled="submitting" />
-          Book at the building without reserving a room
-        </label>
           </template>
 
           <template #saved-recurrence><AppointmentVirtualRoom v-if="editorIsClinical && ['google_meet','doxy','external'].includes(editorAppointmentBaseline?.videoRoomMode)" editable :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /><AppointmentSeriesDates editable v-if="editorWorkspaceTab === 'edit' && editorIsClinical && Number(editorAppointmentId)>0" embedded :key="`${editorAppointmentId}:${editorCadence.message}`" :appointment-id="Number(editorAppointmentId)" @changed="refreshScheduleSummaryInBackground" /></template>
@@ -6115,6 +6109,7 @@
 </template>
 
 <script setup>
+import { appointmentLocationChoices } from '../../utils/appointmentLocationChoices.js';
 import '../../styles/appointmentWorkspace.css';
 import RoomReservationQuickActions from './RoomReservationQuickActions.vue';
 import {serviceLocationDisplay,linkedReservationLocation} from '../../utils/serviceLocationDisplay.js';
@@ -15347,7 +15342,6 @@ const editorAcceptingNewClientsHint = computed(() => {
 const editorAttachOfficeRequest = ref(false);
 const editorOfficeLocationId = ref(0);
 const editorPreferredRoomId = ref(0);
-const editorBuildingOnly = ref(false);
 const editorRoomPreferenceAcknowledged = ref(false);
 watch([modalDay, modalHour, requestType], () => { editorRoomPreferenceAcknowledged.value = false; });
 const editorAdditionalPreferredRoomIds = ref([]);
@@ -15948,7 +15942,7 @@ const editorServiceLocationOptions = computed(() => {
   };
   if (remote) return ['10', '02'].map(code => deduplicate(base.filter(location => location.placeOfService === code))).filter(Boolean);
   const home = deduplicate(base.filter(location => location.placeOfService === '12'));
-  return [...schools, ...base.filter(location => !location.isSchool && !['12','99'].includes(location.placeOfService)), home,
+  return [...schools, ...appointmentLocationChoices(base.filter(location => !location.isSchool && !['12','99'].includes(location.placeOfService)), editorServiceLocationId.value), home,
     ...[...new Set(base.filter(location => location.placeOfService === '99').map(location => location.name))]
       .map(name => deduplicate(base.filter(location => location.placeOfService === '99' && location.name === name)))].filter(Boolean);
 });
@@ -16926,8 +16920,11 @@ async function onEditorServiceLocationId(id) {
   bookingServiceLocationId.value = next > 0 ? next : 0;
   const hit = (bookingServiceLocationOptions.value || []).find((l) => Number(l.id) === next)
     || (editorClientSchoolLocationOptions.value || []).find((l) => Number(l.id) === next);
-  if (hit?.billingOfficeName) {
-    editorLocationAddress.value = hit.billingOfficeName;
+  if (String(hit?.placeOfService) === '11' && Number(hit?.physicalOfficeLocationId)) {
+    editorOfficeLocationId.value = Number(hit.physicalOfficeLocationId);
+  }
+  if (hit?.physicalOfficeName && String(hit?.placeOfService) === '11') {
+    editorLocationAddress.value = hit.physicalOfficeName;
   } else if (hit?.name) {
     editorLocationAddress.value = hit.name;
   }
@@ -17641,7 +17638,6 @@ function openAppointmentEditor({ mode = 'create', kind = '', id = 0, defaults = 
   const k = String(kind || '').trim();
   if (mode === 'create' && CLIENT_SESSION_CREATE_ACTIONS.has(k) && !clientSessionBookingEnabled.value) return;
   editorHydratingAppointment.value = true;
-  editorBuildingOnly.value = false;
   // Never treat a schedule-event / supervision id as an appointment id.
   editorAppointmentId.value = Number(defaults.appointmentId || 0) || 0;
   editorSavedSchedule.value = null;
@@ -18121,7 +18117,7 @@ const bookingServiceLocationOptions = computed(() => {
     id: Number(row?.id || 0),
     name: String(row?.name || '').trim() || `Location #${row?.id}`,
     placeOfService: String(row?.place_of_service || row?.placeOfService || '').trim(),
-    physicalOfficeName: String(officeLocations.value.find(office=>Number(office.id)===Number(row?.physical_office_location_id||row?.physicalOfficeLocationId||0))?.name||'').trim(),
+    physicalOfficeName: String(row?.physical_office_name || row?.physicalOfficeName || officeLocations.value.find(office=>Number(office.id)===Number(row?.physical_office_location_id||row?.physicalOfficeLocationId||0))?.name || '').trim(),
     billingOfficeName: String(row?.billing_office_name || row?.billingOfficeName || '').trim(),
     billingOfficeLocationId: Number(row?.billing_office_location_id || row?.billingOfficeLocationId || 0),
     physicalOfficeLocationId: Number(row?.physical_office_location_id || row?.physicalOfficeLocationId || 0),
@@ -19010,9 +19006,9 @@ const officeBookingHint = computed(() => {
     return 'Recurring office booking updates the assigned slot booking plan immediately.';
   }
   if (officeBookingRecurrence.value === 'ONCE') {
-    return 'Same-day “Once” requests auto-book if an open room exists; otherwise they go to approvals.';
+    return 'Available office rooms are reserved automatically. Occupied rooms cannot be booked.';
   }
-  return 'Recurring requests go to approvals and will create a booking plan on approval.';
+  return 'Additional recurring office-time requests go to approvals. Client sessions reserve an open room automatically.';
 });
 
 const officeRequestSummary = computed(() => {
@@ -24523,22 +24519,15 @@ const submitRequest = async () => {
         throw new Error('Select where the in-person session took place.');
       }
       if (requestType.value === 'individual_session' && modality === 'IN_PERSON' && !officeId && !nonOfficeSite && !pastInPerson) {
-        throw new Error('Choose an office in this appointment’s Office request section, or select the actual school service location.');
+        throw new Error('Choose the physical office or the actual school service location.');
       }
       if (requestType.value === 'group_session' && modality === 'IN_PERSON' && !officeId && !nonOfficeSite && !pastInPerson) {
         throw new Error('Select an office first.');
       }
 
       const matchingRoom = findProviderOfficeBookingsForEditorWindow().find(room => Number(room.buildingId) === officeId);
-      const buildingOnly = modality === 'IN_PERSON' && !pastInPerson && !nonOfficeSite && officeId
-        && (editorBuildingOnly.value || (!matchingRoom && !editorRoomId.value && !editorPreferredRoomId.value && !selectedOfficeRoomId.value
-          && !editorAttachOfficeRequest.value && !sessionAlsoRequestOffice.value));
-      if (buildingOnly && !matchingRoom && !await confirmScheduleAction('Book without a room reservation?',
-        'You don’t have an available reservation for this time. The visit will be scheduled at the building, with kiosk check-in available. You can link a room later.',
-        'Book at this building')) return;
-
       // Record an ended visit at its actual service location without reserving a room.
-      if (pastInPerson || buildingOnly || (requestType.value === 'individual_session' && modality === 'IN_PERSON' && nonOfficeSite)) {
+      if (pastInPerson || (requestType.value === 'individual_session' && modality === 'IN_PERSON' && nonOfficeSite)) {
         if (showClinicalBookingFields.value && bookingClassificationInvalidReason.value) {
           throw new Error(bookingClassificationInvalidReason.value);
         }
@@ -24556,7 +24545,7 @@ const submitRequest = async () => {
         }
         const bookingSelection = normalizeBookingSelectionPayload();
         const titleParts = [schoolLoc ? 'School session' : 'In-person session'];
-        const clientIds = [...new Set([Number(primarySessionClientId.value), ...((pastInPerson || buildingOnly) ? virtualSessionSelectedClientIds.value : []).map(Number)].filter(id => id > 0))];
+        const clientIds = [...new Set([Number(primarySessionClientId.value), ...(pastInPerson ? virtualSessionSelectedClientIds.value : []).map(Number)].filter(id => id > 0))];
         if (!clientIds.length) throw new Error('Select a client for this session.');
         const clientLabel = clientIds.length > 1 ? `Group participants (${clientIds.length})` : primarySessionClientLabel.value;
         if (clientLabel) titleParts.push(clientLabel);
@@ -24569,7 +24558,6 @@ const submitRequest = async () => {
           packageEntitlementId: Number(editorPackageEntitlementId.value || 0) || undefined,
           participants: clientIds.map((clientId, index) => ({ role: 'client', clientId, isBillingResponsible: index === 0 })),
           agencyId,
-          ...(buildingOnly ? { officeLocationId: officeId, buildingOnly: true } : {}),
           kind: 'PERSONAL_EVENT',
           title: titleParts.join(' · '),
           description: [

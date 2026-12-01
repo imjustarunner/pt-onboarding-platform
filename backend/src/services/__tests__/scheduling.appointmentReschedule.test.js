@@ -22,7 +22,7 @@ const own = (roomId, overrides = {}) => ({ id: roomId + 100, roomId, buildingId:
   buildingName: 'Main office', roomLabel: `Room ${roomId}`, startAt: '2026-11-20T00:00:00Z', endAt: '2026-11-20T01:00:00Z', ...overrides });
 let h;
 beforeEach(() => {
-  h = { assertMovable: vi.fn(), assertAvailable: vi.fn(), events: { findById: vi.fn() }, offices: { findById: vi.fn().mockResolvedValue({ standing_assignment_id: 9, booking_plan_id: 8 }) },
+  h = { serviceSetting: vi.fn().mockResolvedValue({ isSchool: false, placeOfService: '11', physicalOfficeLocationId: 3 }), assertMovable: vi.fn(), assertAvailable: vi.fn(), events: { findById: vi.fn() }, offices: { findById: vi.fn().mockResolvedValue({ standing_assignment_id: 9, booking_plan_id: 8 }) },
     availability: { computeWeekAvailability: vi.fn().mockResolvedValue({ officeReservations: [] }) }, roomOptions: vi.fn().mockResolvedValue([]),
     now: () => new Date('2026-11-18T15:00:00Z') };
 });
@@ -49,6 +49,24 @@ describe('canonical appointment moves', () => {
   it('moves virtual sessions without checking or reserving offices', async () => {
     const result = await createAppointmentRescheduleService(h).options({ ...appointment, modality: 'TELEHEALTH', roomId: null, officeEventId: null }, input);
     expect(result.rooms).toEqual([]); expect(h.availability.computeWeekAvailability).not.toHaveBeenCalled(); expect(h.roomOptions).not.toHaveBeenCalled();
+  });
+  it('moves school sessions with Windchime billing details without requiring an office', async () => {
+    h.serviceSetting.mockResolvedValue({ isSchool: true, placeOfService: '03', billingOfficeLocationId: 22, physicalOfficeLocationId: null });
+    h.events.findById.mockResolvedValue({ recurrence_series_id: 4 });
+    const result = await createAppointmentRescheduleService(h).options({ ...appointment, officeEventId: null, roomId: null, officeLocationId: 22, providerScheduleEventId: 44 }, input);
+    expect(result).toMatchObject({ requiresOfficeRoom: false, rooms: [], requiresReservedRoom: false, hasSeries: true, canMoveSeries: true });
+    expect(h.availability.computeWeekAvailability).not.toHaveBeenCalled();
+    expect(h.roomOptions).not.toHaveBeenCalled();
+  });
+  it('requires a room for the physical office even before a reservation is linked', async () => {
+    const result = await createAppointmentRescheduleService(h).context({ ...appointment, officeEventId: null, roomId: null });
+    expect(result.requiresOfficeRoom).toBe(true);
+  });
+  it('does not treat an in-person home or community visit as an office visit', async () => {
+    h.serviceSetting.mockResolvedValue({ isSchool: false, placeOfService: '12', physicalOfficeLocationId: null });
+    const result = await createAppointmentRescheduleService(h).options({ ...appointment, officeEventId: null, roomId: null }, input);
+    expect(result.requiresOfficeRoom).toBe(false);
+    expect(h.availability.computeWeekAvailability).not.toHaveBeenCalled();
   });
   it('does not consume a destination room that already has another session', async () => {
     h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(7, { hasAppointment: true })] });

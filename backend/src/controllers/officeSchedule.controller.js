@@ -1,3 +1,4 @@
+import { isOfficeAutomaticApproval, officeAutomaticScope } from '../services/officeAutomaticApprovalIdentity.js';
 import { reviewBookingConflicts } from '../services/bookingConflictReview.service.js';
 import { officeOccupancy } from '../utils/officeRoomOccupancy.js';
 import { isAvailableOfficeRelease } from '../utils/officeClientCancellation.js';
@@ -2805,12 +2806,14 @@ export const createOfficeBookingRequest = async (req, res, next) => {
     // Every new room request uses the same allocator and pending hold. Legacy
     // same-day allocation used a separate room scan and bypassed duplicate holds.
     const created = await OfficeBookingRequest.create({
-      sessionContext: { makeupForAppointmentId:req.body?.makeupForAppointmentId ?? null, learningSubjectKey:req.body?.learningSubjectKey ?? null, appointmentId: Number(req.body?.appointmentId || 0) || null, appointmentSeriesId: req.body?.appointmentSeriesId || null, timestampsUtc: true, agencyId: policyAgencyId, notificationMode, customReminders, sendBookingNotice, schedulingNotes: notes,
+      sessionContext: { makeupForAppointmentId:req.body?.makeupForAppointmentId ?? null, learningSubjectKey:req.body?.learningSubjectKey ?? null, appointmentId: Number(req.body?.appointmentId || 0) || null, appointmentSeriesId: req.body?.appointmentSeriesId || null, timestampsUtc: true, agencyId: policyAgencyId, initiatedByUserId: req.user.id, notificationMode, customReminders, sendBookingNotice, schedulingNotes: notes,
         tenantServiceId: Number(req.body?.tenantServiceId || 0) || null, packageEntitlementId: Number(req.body?.packageEntitlementId || 0) || null,
         othersPresentNames: String(req.body?.othersPresentNames || '').trim().slice(0, 500) || null,
         ...(preciseSession ? { sessionOffsets: roomBlock.offsets, officeSessionSeriesId: bookedOccurrenceCount > 1 ? randomUUID() : null } : {}),
         ...(individualPrice ? {billing:individualPrice} : {}) },
       requestType: 'PROVIDER_REQUEST',
+      serviceLocationId: rawSelection.serviceLocationId || null,
+      addonServiceCodes: validatedSelection.addonServiceCodes || [],
       roomType: validatedSelection.serviceCode === 'TUTORING' ? 'tutoring' : (req.body?.roomType || 'counseling'),
       officeLocationId: loc.id,
       roomId: room?.id || null,
@@ -2838,7 +2841,10 @@ export const createOfficeBookingRequest = async (req, res, next) => {
       }
     }
 
-    res.status(201).json({ ok: true, kind: 'request', request: created });
+    if (clientId && created.approvalConflict) return res.status(409).json({ ...(created.approvalResult || {}),
+      error: { code: 'OFFICE_BOOKING_REVIEW', message: `The room booking did not finish. Review request #${created.id} before booking again. ${created.approvalConflict}` },
+      officeBookingRequestId: created.id });
+    res.status(201).json({ ...(created.approvalResult || {}), ok: true, kind: created.autoApproved ? 'auto_booked' : 'request', request: created, pendingApproval: !created.autoApproved, approvalConflict: created.approvalConflict || null });
   } catch (e) {
     next(e);
   }
@@ -3053,7 +3059,7 @@ const approveOfficeBookingRequestImpl = async (req, res, next) => {
 };
 const approveOfficeBookingRequestLocked = async (req, res, next) => {
   try {
-    if (!canManageSchedule(req.user.role)) {
+    if (!isOfficeAutomaticApproval(req.user) && !canManageSchedule(req.user.role)) {
       return res.status(403).json({ error: { message: 'Only CPA/admin can approve booking requests' } });
     }
 
@@ -3076,7 +3082,7 @@ const approveOfficeBookingRequestLocked = async (req, res, next) => {
     const loc = await OfficeLocation.findById(reqRow.office_location_id);
     if (!loc) return res.status(404).json({ error: { message: 'Office location not found' } });
     if (req.user.role !== 'super_admin') {
-      const userAgencies = await User.getAgencies(req.user.id);
+      const userAgencies = isOfficeAutomaticApproval(req.user) ? officeAutomaticScope(req.user).map(id => ({ id })) : await User.getAgencies(req.user.id);
       const ok = await OfficeLocationAgency.userHasAccess({
         officeLocationId: loc.id,
         agencyIds: userAgencies.map((a) => a.id)
@@ -3215,7 +3221,9 @@ const approveOfficeBookingRequestLocked = async (req, res, next) => {
       return res.status(404).json({ error: { message: 'Requested provider not found' } });
     }
     const policyAgencyId = await resolveOfficeSessionAgency({ providerId: requestedProvider.id, officeLocationId: loc.id, agencyId: parseJsonSafely(reqRow.session_context_json)?.agencyId || reqRow.agency_id });
+    if (isOfficeAutomaticApproval(req.user) && !officeAutomaticScope(req.user).includes(Number(policyAgencyId))) return res.status(403).json({ error: { message: 'This session is outside the automatic approval agency scope.' } });
     const preciseContext = parseJsonSafely(reqRow.session_context_json) || {};
+    if (isOfficeAutomaticApproval(req.user)) preciseContext.automationActor = { identity: req.user.automationIdentity, requestKey: req.user.requestKey };
     const requestedSession = sessionWindowInRoom(reqRow.start_at, reqRow.end_at, preciseContext.sessionOffsets, loc.timezone || 'America/Denver');
     const officeSelection = await resolveOfficeClientSelection({appointmentTypeCode:reqRow.appointment_type_code,
       appointmentSubtypeCode:reqRow.appointment_subtype_code,serviceCode:reqRow.service_code,modality:reqRow.modality},
@@ -3276,6 +3284,10 @@ const approveOfficeBookingRequestLocked = async (req, res, next) => {
     }
 
     const linkedContext = typeof reqRow.session_context_json === 'string' ? JSON.parse(reqRow.session_context_json) : (reqRow.session_context_json || {});
+    if (isOfficeAutomaticApproval(req.user)) {
+      linkedContext.automationActor = { identity: req.user.automationIdentity, requestKey: req.user.requestKey };
+      linkedContext.deferScheduleNotice = true;
+    }
     if (linkedContext.appointmentId || linkedContext.appointmentSeriesId) {
       const linkedEventIds = await bookOfficeForAppointmentRequest({ request: reqRow, context: linkedContext,
         rooms: candidates, office: loc, selection: validatedSelection, actorUserId: req.user.id });
@@ -3306,9 +3318,10 @@ const approveOfficeBookingRequestLocked = async (req, res, next) => {
       return res.status(409).json({ error: { message: 'No open room is available for that time.' } });
     }
 
-    if (preciseContext.sessionOffsets && reqRow.client_id) {
-      const linkedEventIds = await approvePreciseOfficeSessions({ request: reqRow, office: loc, room: chosen, context: preciseContext,
-        selection: validatedSelection, recurrence: normalizedRecurrence, actorUserId: req.user.id });
+    if (reqRow.client_id && (preciseContext.sessionOffsets || isOfficeAutomaticApproval(req.user))) {
+      const linkedEventIds = await approvePreciseOfficeSessions({ request: reqRow, office: loc, room: chosen, context: { ...preciseContext, agencyId: policyAgencyId },
+        selection: validatedSelection, recurrence: normalizedRecurrence, actorUserId: req.user.id,
+        sendNotices: !(isOfficeAutomaticApproval(req.user) && req.user.suppressNotices) });
       const updatedRequest = await OfficeBookingRequest.markDecided({ requestId: reqRow.id, status: 'APPROVED', decidedByUserId: req.user.id,
         approverComment: req.body?.approverComment || null });
       return res.json({ ok: true, request: updatedRequest, linkedEventIds, event: await OfficeEvent.findById(linkedEventIds[0]) });
