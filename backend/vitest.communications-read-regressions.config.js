@@ -1,0 +1,19 @@
+export default {
+ root:new URL('.',import.meta.url).pathname,
+ resolve:{alias:{vitest:new URL('../frontend/node_modules/vitest/dist/index.js',import.meta.url).pathname}},
+ test:{environment:'node',fileParallelism:false,restoreMocks:true,include:[
+  'src/services/__tests__/privateMailboxAccess.test.js',
+  'src/services/__tests__/messaging.conversationModel.test.js',
+  'src/services/__tests__/messagesHubSender.test.js',
+  'src/services/__tests__/messaging.quickViewSecureBoundary.test.js',
+  'src/services/__tests__/messaging.hub.test.js',
+  'src/services/__tests__/guardianCommunications.test.js',
+  'src/services/__tests__/guardianCommunications.mysql.test.js',
+  'src/services/__tests__/guardianAccess.clinicalMiddleware.test.js',
+  'src/services/__tests__/guardianAccess.sharedMessages.test.js',
+  'src/services/mobile/__tests__/conversa.mysql.test.js',
+  'src/services/mobile/__tests__/conversa.routes.test.js',
+  'src/services/mobile/__tests__/policy.test.js',
+  'src/controllers/__tests__/unifiedInboxAgencyBatch.test.js'
+ ]}
+};

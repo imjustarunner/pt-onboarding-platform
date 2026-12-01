@@ -1,0 +1,9 @@
+
+ RUN  v4.1.12 /private/tmp/pt-communications-read-recovery-20261201/backend
+
+
+ Test Files  2 passed (2)
+      Tests  16 passed (16)
+   Start at  13:50:11
+   Duration  28.43s (transform 184ms, setup 0ms, import 202ms, tests 28.05s, environment 0ms)
+

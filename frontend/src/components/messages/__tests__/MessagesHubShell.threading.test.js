@@ -837,6 +837,20 @@ describe('reading layout and unread navigation', () => {
     expect(wrapper.text()).toContain('No unread emails in this view.');
     expect(wrapper.text()).toContain('Show unread across all channels (3)');
   });
+  it('shows the screenshot access banner only for a 403, then clears it after an authorized refresh', async () => {
+    state.selected = null; state.navId = 'inbox'; state.inboxChannel = 'email'; state.conversations = [];
+    api.get.mockRejectedValueOnce({ response: { status: 403, data: { error: { message: 'Access denied' } } } });
+    await state.loadConversations();
+    await nextTick();
+    expect(wrapper.text()).toContain('Inbox views need Communications access.');
+    expect(wrapper.text()).toContain('Messages could not be loaded. Please try Refresh.');
+    api.get.mockResolvedValue({ data: { items: [{ id: 99, conversationId: 99, channel: 'email', displayName: 'Recovered mail' }] } });
+    await state.loadConversations();
+    await nextTick();
+    expect(state.error).toBe('');
+    expect(wrapper.text()).toContain('Recovered mail');
+    expect(wrapper.text()).not.toContain('Inbox views need Communications access.');
+  });
   it('shows a loading failure rather than an empty-inbox success message', async () => {
     state.selected = null; state.navId = 'unread'; state.conversations = [];
     api.get.mockRejectedValueOnce({ response: { status: 503, data: { error: { message: 'Could not load your email. Please try Refresh.' } } } });
@@ -844,6 +858,7 @@ describe('reading layout and unread navigation', () => {
     await nextTick();
     expect(wrapper.text()).toContain('Messages could not be loaded. Please try Refresh.');
     expect(wrapper.text()).not.toContain('You’re caught up');
+    expect(wrapper.text()).not.toContain('Inbox views need Communications access.');
   });
 });
 it('opens the provider composer with the explicitly chosen forwarding reply recipients',()=>{

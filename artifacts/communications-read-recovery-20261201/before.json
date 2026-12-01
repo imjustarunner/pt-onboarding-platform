@@ -1,0 +1,166 @@
+{
+  "mode": "before",
+  "timings": {
+    "inboxes": {
+      "ms": 278.83,
+      "queries": 1
+    },
+    "summary": {
+      "ms": 11633.18,
+      "queries": 2
+    },
+    "list": {
+      "ms": 11694.89,
+      "queries": 1
+    },
+    "mobile": {
+      "ms": 12010.31,
+      "queries": 0,
+      "error": "ER_QUERY_TIMEOUT"
+    }
+  },
+  "results": {
+    "summary": {
+      "needsAttention": 600,
+      "waitingOnOthers": 0,
+      "followUpsDue": 0,
+      "assignedToYou": 600,
+      "unknownSenders": 0,
+      "snoozed": 0,
+      "unread": 600,
+      "unreadByInbox": {
+        "1": 400,
+        "5": 200
+      },
+      "unreadByChannel": {
+        "email": 600
+      },
+      "unknownByInbox": {
+        "1": 0,
+        "5": 0
+      },
+      "unknownByChannel": {
+        "email": 0
+      },
+      "claimedTicketNoticesByInbox": {
+        "1": 0,
+        "5": 0
+      },
+      "claimedTicketNoticesByChannel": {
+        "email": 0
+      },
+      "unreadViews": {
+        "all": 600,
+        "unread": 600,
+        "assigned": 600,
+        "starred": 0,
+        "snoozed": 0,
+        "needs_reply": 600,
+        "waiting": 0,
+        "follow_up": 0,
+        "unknown": 0,
+        "tickets": 0,
+        "group_email": 0,
+        "school_groups": 0
+      },
+      "channels": {
+        "all": 600,
+        "email": 600
+      },
+      "reviewByCategory": {
+        "provider_assignments": 0,
+        "enrollment_packets": 0
+      }
+    },
+    "listIds": [
+      1996,
+      1995,
+      1991,
+      1986,
+      1985,
+      1981,
+      1976,
+      1975,
+      1971,
+      1966,
+      1965,
+      1961,
+      1956,
+      1955,
+      1951,
+      1946,
+      1945,
+      1941,
+      1936,
+      1935,
+      1931,
+      1926,
+      1925,
+      1921,
+      1916,
+      1915,
+      1911,
+      1906,
+      1905,
+      1901,
+      1896,
+      1895,
+      1891,
+      1886,
+      1885,
+      1881,
+      1876,
+      1875,
+      1871,
+      1866,
+      1865,
+      1861,
+      1856,
+      1855,
+      1851,
+      1846,
+      1845,
+      1841,
+      1836,
+      1835,
+      1831,
+      1826,
+      1825,
+      1821,
+      1816,
+      1815,
+      1811,
+      1806,
+      1805,
+      1801,
+      1796,
+      1795,
+      1791,
+      1786,
+      1785,
+      1781,
+      1776,
+      1775,
+      1771,
+      1766,
+      1765,
+      1761,
+      1756,
+      1755,
+      1751,
+      1746,
+      1745,
+      1741,
+      1736,
+      1735
+    ]
+  },
+  "mysql": "8.0.44",
+  "fixture": {
+    "users": 3000,
+    "inboxes": 800,
+    "conversations": 2000,
+    "messages": 6000,
+    "loggedTemplates": 8000
+  }
+}

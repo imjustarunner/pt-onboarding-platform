@@ -1,0 +1,25 @@
+
+ RUN  v4.1.12 /private/tmp/pt-communications-read-recovery-20261201/backend
+
+ ❯ src/services/__tests__/communicationsReadScale.mysql.test.js (1 test | 1 failed) 35920ms
+   × measures real inbox and summary/list SQL at scale 35623ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/services/__tests__/communicationsReadScale.mysql.test.js > measures real inbox and summary/list SQL at scale
+Error: Query execution was interrupted, maximum statement execution time exceeded
+ ❯ PromisePool.execute ../../../../Users/mendez/PTOnboardingApp/backend/node_modules/mysql2/lib/promise/pool.js:54:22
+ ❯ emails src/services/mobile/conversa.service.js:158:27
+
+ ❯ Object.emailInbox src/services/mobile/conversa.service.js:218:25
+ ❯ timed src/services/__tests__/communicationsReadScale.mysql.test.js:13:92
+ ❯ src/services/__tests__/communicationsReadScale.mysql.test.js:63:57
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  13:27:25
+   Duration  36.14s (transform 80ms, setup 0ms, import 135ms, tests 35.92s, environment 0ms)
+
