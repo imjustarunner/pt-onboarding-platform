@@ -1,5 +1,5 @@
 <template>
-  <div class="plotline-people-operations" :class="embeddedDetailOnly ? 'hiring-root hiring-root--embedded' : 'container hiring-root'">
+  <div class="plotline-people-operations" :class="[embeddedDetailOnly ? 'hiring-root hiring-root--embedded' : 'container hiring-root', {'hiring-root--create': createOnOpen}]">
     <PlotlineSignature v-if="!embeddedDetailOnly" context="People Operations" product="PO" />
     <div v-if="!embeddedDetailOnly" class="header" data-tour="hiring-header">
       <div>
@@ -31,7 +31,7 @@
     <div v-if="error" class="error-banner">{{ error }}</div>
     <p v-if="createNotice" role="status">{{ createNotice }}</p>
 
-    <div class="grid" :class="{ 'grid--embedded': embeddedDetailOnly }" data-tour="hiring-grid">
+    <div v-if="!createOnOpen" class="grid" :class="{ 'grid--embedded': embeddedDetailOnly }" data-tour="hiring-grid">
       <div v-if="!embeddedDetailOnly" class="panel list-panel" data-tour="hiring-list-panel">
         <div class="stage-tabs" data-tour="hiring-stage-tabs">
           <button
@@ -683,11 +683,13 @@ import { buildQuickResumeBullets } from '../../utils/hiringResumeSummaryBullets.
 
 const props = defineProps({
   embeddedDetailOnly: { type: Boolean, default: false },
+  createOnOpen: { type: Boolean, default: false },
   embeddedCandidateUserId: { type: [Number, String], default: null },
   embeddedAgencyId: { type: [Number, String], default: null },
   embeddedInitialTab: { type: String, default: 'interview' }
 });
 
+const emit = defineEmits(['candidate-created','create-closed']);
 const agencyStore = useAgencyStore();
 const authStore = useAuthStore();
 const route = useRoute();
@@ -939,7 +941,7 @@ const effectiveAgencyId = computed(() => {
 });
 
 watch(
-  () => [props.embeddedDetailOnly, props.embeddedCandidateUserId, props.embeddedAgencyId],
+  () => [props.embeddedDetailOnly, props.embeddedCandidateUserId, props.embeddedAgencyId, props.embeddedInitialTab],
   async ([embedded, uid]) => {
     if (!embedded || !uid) return;
     const id = Number(uid);
@@ -947,10 +949,10 @@ watch(
     if (props.embeddedAgencyId) {
       selectedAgencyId.value = String(props.embeddedAgencyId);
     }
-    tab.value = props.embeddedInitialTab || 'interview';
     if (Number(selectedId.value) !== id) {
       await selectCandidate(id);
     }
+    tab.value = props.embeddedInitialTab || 'overview';
   },
   { immediate: true }
 );
@@ -2095,6 +2097,7 @@ const openCreate = () => {
 };
 const closeCreate = () => {
   showCreate.value = false;
+  if(props.createOnOpen)emit('create-closed');
 };
 
 const createNotice = ref('');
@@ -2123,6 +2126,7 @@ const createApplicant = async () => {
     const r = await api.post('/hiring/candidates', body);
     const newId = r.data?.user?.id;
     createNotice.value = `Applicant #${newId} ${r.data?.reusedExistingAccount ? 'reused' : 'created'}${r.data?.profile?.job_description_id ? ` for job #${r.data.profile.job_description_id}` : ''}.`;
+    if(props.createOnOpen){showCreate.value=false;emit('candidate-created',{candidateId:newId,agencyId:effectiveAgencyId.value});return;}
     closeCreate();
     await refresh();
     if (newId) await selectCandidate(newId);
@@ -2355,11 +2359,13 @@ onMounted(async () => {
     if (props.embeddedAgencyId) {
       selectedAgencyId.value = String(props.embeddedAgencyId);
     }
+    if(props.createOnOpen){openCreate();return;}
     await loadJobDescriptions();
     const uid = Number(props.embeddedCandidateUserId || 0);
     if (uid > 0) {
       tab.value = props.embeddedInitialTab || 'interview';
       await selectCandidate(uid);
+      tab.value = route.query.tab || props.embeddedInitialTab || 'overview';
     }
     return;
   }
@@ -2436,6 +2442,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.hiring-root--create .modal-overlay { position:static; padding:0; background:transparent; }
+.hiring-root--create .modal { max-width:none; width:100%; max-height:none; box-shadow:none; }
+
 .reference-gate-overlay { position: fixed; z-index: 1100; inset: 0; padding: 16px; display: grid; place-items: center; background: #152b2580; }
 .reference-gate-modal { width: min(100%, 34rem); }
 

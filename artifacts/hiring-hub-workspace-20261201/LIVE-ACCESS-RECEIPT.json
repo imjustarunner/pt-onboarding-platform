@@ -1,0 +1,159 @@
+{
+  "verifiedAt": "2026-12-01T16:26:20.870Z",
+  "environment": "ptonboard-dev/us-west3/onboarding_stage",
+  "requestId": "owner-20261201-haley-peopleops-katie-billing-four-companies",
+  "executionIdentity": {
+    "applicationActor": null,
+    "kind": "codex_scoped_operation",
+    "databasePrincipal": "onboarding_user@%",
+    "cloudIam": "michael@plottwistco.com (established Cloud operational login; original IAM attribution retained)"
+  },
+  "checks": [
+    {
+      "userId": 3,
+      "agencyId": 1,
+      "role": "staff",
+      "grant": "has_hiring_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 3,
+      "agencyId": 2,
+      "role": "staff",
+      "grant": "has_hiring_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 3,
+      "agencyId": 6,
+      "role": "staff",
+      "grant": "has_hiring_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 3,
+      "agencyId": 377,
+      "role": "staff",
+      "grant": "has_hiring_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 539,
+      "agencyId": 1,
+      "role": "support",
+      "grant": "has_billing_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 539,
+      "agencyId": 2,
+      "role": "support",
+      "grant": "has_billing_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 539,
+      "agencyId": 6,
+      "role": "support",
+      "grant": "has_billing_access",
+      "effective": true,
+      "activeAffiliation": true
+    },
+    {
+      "userId": 539,
+      "agencyId": 377,
+      "role": "support",
+      "grant": "has_billing_access",
+      "effective": true,
+      "activeAffiliation": true
+    }
+  ],
+  "audits": [
+    {
+      "id": 1743,
+      "user_id": 3,
+      "agency_id": 1,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:25.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1744,
+      "user_id": 3,
+      "agency_id": 2,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:26.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1745,
+      "user_id": 3,
+      "agency_id": 6,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:26.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1746,
+      "user_id": 3,
+      "agency_id": 377,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:26.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1747,
+      "user_id": 539,
+      "agency_id": 1,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:27.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1748,
+      "user_id": 539,
+      "agency_id": 2,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:27.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1749,
+      "user_id": 539,
+      "agency_id": 6,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:27.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    },
+    {
+      "id": 1750,
+      "user_id": 539,
+      "agency_id": 377,
+      "actor_user_id": 0,
+      "created_at": "2026-12-01T16:22:27.000Z",
+      "request_id": "owner-20261201-haley-peopleops-katie-billing-four-companies"
+    }
+  ],
+  "globalRoles": [
+    {
+      "id": 3,
+      "role": "staff"
+    },
+    {
+      "id": 539,
+      "role": "staff"
+    }
+  ],
+  "recordsUpdated": 8,
+  "messagesSent": 0,
+  "applicationCredentialsIssued": 0,
+  "verification": "PASS: live persisted grants and application permission resolver; no human sign-in performed",
+  "temporarySqlProxiesRetired": true,
+  "temporaryApplicationAccessIssued": 0
+}

@@ -1,3 +1,4 @@
+import {hiringWorkspace,hiringTimeline} from '../controllers/hiringWorkspace.controller.js';
 import {packetPreviewJobFile} from '../controllers/hirePacketPreview.controller.js';
 import {markPrehireComplete,getPrehireRequirements,postPrehireRequirementOverride} from '../controllers/hirePrehireCompletion.controller.js';
 import { previewHireDocument } from '../controllers/hireDocumentPreview.controller.js';
@@ -120,6 +121,9 @@ const router = express.Router();
 
 // Assigned interviewers can use only the scoped room endpoints. Management stays capability-gated.
 router.use(authenticate);
+// Aggregate reads independently verify the viewer's fresh company permissions.
+router.get('/workspace', hiringWorkspace);
+router.get('/candidates/:userId/timeline', hiringTimeline);
 router.get('/interview-hub/by-schedule-event/:eventId', getInterviewByScheduleEvent);
 router.get('/interview-hub/calendar/:eventId', getCalendarInterview);
 router.patch('/interview-hub/calendar/:eventId', updateCalendarInterview);

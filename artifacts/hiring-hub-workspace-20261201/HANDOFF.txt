@@ -1,0 +1,150 @@
+PLOTLINE HIRING HUB — DECEMBER 1, 2026
+Implementation, validation and scoped live access receipt
+
+BRANCH
+codex/hiring-hub-workspace-20261201
+Base: f7f8becc4033a59ea849a8398293f65694735ad6 (released main refreshed
+before final validation; includes the earlier reference-preservation release).
+Use the full commit supplied with this handoff. Production code deployment is
+reserved for the owner's designated release coordinator under AGENTS.md.
+
+WHAT CHANGED
+- The existing global and organization Hiring Dashboard / Applications routes
+  now open the Plotline-branded full workspace. Route names and candidate
+  receipt query links remain compatible. Not hired is a visible category next
+  to Applications instead of a control hidden under Filter.
+- Full-width applicant directory: name/email/role/company search, stage and
+  follow-up filters, rating/name/age/activity sorting, exact match totals and
+  real server pagination of 30 rows per page. Current filters live in the URL.
+  Records show company, role, team review rating/count, next action, overdue
+  requirements and dated activity. Mobile renders the same records as cards.
+- Home has actionable active/attention/overdue/not-hired counts. Active includes
+  hired applicants still in pending setup/pre-hire/onboarding. Required setup
+  tasks count alongside hiring follow-up tasks. Submitted pre-hire review is a
+  staff action; completed tasks advance the activity date without remaining
+  overdue. Inactivity never claims that a person ignored a message.
+- Candidate selection opens a full-page record, not a split side panel. Reuses
+  the existing protected candidate editor with its actual actions, documents,
+  notes, assessments, interviews, tasks, reviews and branded references.
+  Back restores company/search/stage/sort/page. Plan follow-up opens Tasks.
+- Add candidate preserves the existing manual application workflow in a full
+  page. Choose a specific company first. The existing form explains that the
+  public application collects the full signed application and references.
+- A recorded activity timeline shows current profile state, scoped team
+  reviews, hiring tasks, reference requests/completions and reference/stage
+  activity. Target links open the corresponding record area or exact reference.
+  It explicitly identifies its source coverage: the most recent 100 rows per
+  source. It does not fabricate prior stage transitions, reconstruct unknown
+  replies, or reassign unscoped legacy notes to a company. Those notes remain
+  in the existing authorized candidate editor. Newest/oldest sort indexes the
+  current hiring-profile creation date; individual submission history remains
+  in the existing candidate record.
+- All authorized companies is available to multi-company hiring staff. The
+  server independently checks fresh workforce status and each company's local
+  hiring permission before combining any records. Membership alone and a
+  global Staff label are insufficient. Explicit company requests without access
+  are denied. Standalone Plotline company scope remains locked. Guardian,
+  school and other non-workforce accounts cannot use the aggregate endpoint;
+  guardians and other non-applicant roles never populate the directory.
+- Stale company profiles/defaults cannot resurrect platform superadmin after
+  global demotion. Such legacy company roles resolve to company admin only;
+  a genuine global superadmin retains authority from the actual user record.
+
+LIVE PERMISSION REPAIR — ALREADY APPLIED, DO NOT REAPPLY AS A MIGRATION
+Owner explicitly authorized this chat to repair Haley/Katie's four-company
+access. The fixed-scope operational service/CLI was preflighted and tested.
+No human application identity, superadmin session, JWT, password or reset link
+was assumed or issued.
+
+Haley Inyart, user 3: company role Staff + has_hiring_access.
+Katie / Kaitlyn O'Connell, user 539: company role Support + has_billing_access.
+Companies: PlotTwistCo 1, ITSCO 2, Next Level Up 6, Inner Strength Institute 377.
+The live check found their PlotTwistCo affiliations inactive. The approved
+transaction reactivated those affiliations and normalized only the four
+requested company roles/grants. Both global roles remain Staff. Other selected
+permission flags were preserved; no new platform defaults, clinical flags,
+payroll flags, groups or messages were newly selected by this operation.
+
+Operation: owner-20261201-haley-peopleops-katie-billing-four-companies
+Application/data identity: codex_scoped_operation, database onboarding_user@%.
+Cloud operational identity: established michael@plottwistco.com gcloud login;
+original IAM attribution preserved. AGENTS.md permits this Cloud login; it
+was not used to impersonate an application user.
+Audit IDs: user_agency_access_audit 1743–1750 (system sentinel actor 0, explicit
+NULL-human automation metadata and owner approval reference in after_json).
+Activity IDs: 141878–141885 (NULL human user_id, automation metadata).
+Eight company profiles/memberships updated in one guarded transaction. Original
+history is preserved; before-images are in the append-only access audit rows.
+A separate read-only pass verified all eight live grants using readAgencyAccess,
+not just stored flags. No human sign-in test was performed. Staff should sign
+out/in to refresh browser permissions. LIVE-ACCESS-RECEIPT.json has the actual
+server audit times, identities, counts and verified roles.
+
+No temporary application identity or credential was issued. Both temporary SQL
+proxies used for the check were closed. Re-running the CLI defaults to SELECTs
+only. The exact --apply operation ID is required for writes; recorded operations
+are not re-applied, so later owner edits are preserved. Never rerun the repair
+as part of a normal application startup or unrelated release.
+
+VALIDATION
+Backend, from repository root:
+ NODE_OPTIONS=--experimental-sqlite node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.hiring-workspace.config.js
+117 files passed, 5 skipped; 1,079 tests passed, 42 skipped.
+Includes relational SQL execution with a SQLite syntax adapter for the workspace,
+company authorization/denials, multiple pages, real scoped review averages,
+pre-hire required/completed tasks, review-ready flags, standalone locks,
+guardian exclusion, timeline boundaries, SQL injection negatives, fixed-scope
+repair, rollback/concurrent-edit protections and agency access precedence.
+Skipped environment-gated cases are not claimed as passes.
+
+Frontend, from repository root:
+ node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.hiring-workspace.config.js
+5 files / 60 tests passed. Includes new hub navigation/search/sort/pagination,
+full-page candidate and return filters, standalone lock, creation route,
+failed/stale loads, plus actual existing candidate/pre-hire/reference cases.
+Combined: 1,139 tests passed.
+
+Other checks:
+- Three final SELECT plans validated with native production MySQL EXPLAIN,
+  only the four approved company IDs. Zero applicant rows returned; no writes.
+- Both changed view templates Vue-compiled; isolated workspace production
+  bundle built in memory. Full multi-product frontend build was not run in this
+  sparse checkout and remains a normal release check.
+- Local synthetic Chrome: 1600px desktop and 390px mobile cards, no page
+  overflow/errors, Plotline logo, Not hired navigation, full-page routing and
+  return to original filters. The existing candidate editor is stubbed in the
+  browser harness and separately Vue-compiled/unit-tested; this is not a live
+  browser sign-in acceptance report.
+- node --check on changed backend modules; git diff --check.
+- Screenshots: home-desktop.png, applications-desktop.png,
+  not-hired-desktop.png, home-mobile.png. Synthetic identities only.
+
+RELEASE REQUIREMENTS
+No schema migration or new environment variable. Existing access-profile,
+hiring-review, task and reference tables are required (already live).
+Integrate the branch with latest released main through the shared process,
+preserve other chats' work, run affected validation/normal build checks, and
+release backend + frontend together. New GET /hiring/workspace and scoped
+GET /hiring/candidates/:userId/timeline are paired with the new view.
+Do not rerun the already-applied permission repair to deploy the UI.
+
+LIVE UI ACCEPTANCE AFTER THE COORDINATED RELEASE
+1. Haley signs in normally. Confirm all four named companies and All authorized
+   companies in the hiring workspace; no platform superadmin controls.
+2. Katie signs in normally. Confirm billing company choices for all four and
+   the expected delegated billing actions. No superadmin login is needed.
+3. Verify actual Not hired counts/people, search, sorting, more than 30 matching
+   records, page controls and the preservation of filters after opening/back.
+4. Open a candidate from an existing reference receipt; the exact saved
+   reference and branded editor remain accessible. Timeline target links
+   identify the same candidate/company and the exact reference request.
+5. Review overdue tasks, pre-hire submissions, recently completed setup tasks
+   and their dates against the underlying records. Inactivity is not evidence
+   of an unanswered email. Use the normal candidate workflow to plan outreach;
+   this implementation does not bulk-send or infer a real reply.
+6. Confirm denied company/role/standalone cross-tenant requests return no
+   private data. Check desktop/mobile layouts, manual candidate creation,
+   required fields and existing invitation/signature workflows.
+
+UI deployment is pending the release coordinator. Live permission repair is
+complete and separately verified; do not confuse these two statuses.
