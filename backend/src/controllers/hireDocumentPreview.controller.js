@@ -26,7 +26,7 @@ export async function previewHireDocument(req, res, next) {
       const template = await DocumentTemplate.findById(templateId);
       // Platform templates are also used by hiring; organization-scoped ones
       // require affiliation, so this endpoint intentionally accepts agency only.
-      if (!template || (template.agency_id != null && Number(template.agency_id) !== agencyId) || template.organization_id) throw Object.assign(new Error('Document not available in this agency.'), { status: 404 });
+      if (!template || (template.agency_id != null && Number(template.agency_id) !== agencyId) || template.organization_id || Number(template.is_user_specific) || template.user_id) throw Object.assign(new Error('Document not available in this agency.'), { status: 404 });
       if (template.template_type === 'pdf' && template.file_path) {
         buffer = await StorageService.readTemplate(String(template.file_path).split('/').pop());
       } else if (template.html_content) {

@@ -1,0 +1,135 @@
+ONBOARDING PACKETS AND SIGNED-AGREEMENT EVIDENCE — DECEMBER 1, 2026
+
+RELEASE OWNERSHIP
+Implementation branch: codex/onboarding-packets-external-agreements-20261201
+Parent feature commit: 4dcaff5bbc8f03833efbd1ca3d066a3ba0f62117
+This branch builds on that pending hiring-hub, inactive-applicant, reference
+readiness and scoped People Operations repair. Include it if not integrated.
+The exact final commit is available from git rev-parse on this branch.
+This chat has not merged main or deployed application code. The owner's
+designated release coordinator integrates with the latest release, preserves
+other chats' changes, validates, and releases paired backend/frontend.
+Target: ptonboard-dev / us-west3, onboarding-backend and onboarding-frontend.
+No database migration. Existing tables/settings are used.
+
+WHAT CHANGED
+- A full-page Plotline onboarding library separates standard forms/notices,
+  learning review, and reusable role packets. Every form has a preview and an
+  editor link. Required standards are separate from optional role additions.
+  Packet creation/editing previews included forms, lessons, collections,
+  checklist items and online forms. Stale saves fail visibly. Packet edits do
+  not rewrite existing hire tasks or completion history.
+- New-hire preparation uses visible packet cards, individual form previews,
+  reviewed training choices, separate tutoring/clinical/testing service-profile
+  controls, and a scoped work-username readiness check. Hiring staff no longer
+  need access to account-administration credentials to prepare onboarding.
+- Imported/unfinished learning requires explicit approval of the current source
+  version before new onboarding assignments in enabled companies. Content edits
+  invalidate approval. Old imported profile/form modules stay out of training.
+  Existing assignments/completions remain. New Plotline companies enable review
+  by default; companies 2 and 6 were enabled in the approved setup below.
+- Staff may record a reviewed, externally signed PDF and its actual signing
+  date, or select an already executed, countersigned in-app employment agreement.
+  Evidence is private, company/applicant-scoped and audited. This records proof,
+  not a new signature. Other pre-hire requirements and normal phase review remain.
+- Generic document libraries and previews exclude employee-specific templates.
+  Foreign companies, guardian targets, stale packets and unreviewed learning
+  fail closed. Confidential account credentials are not returned by readiness.
+
+ENTRY POINTS AFTER RELEASE
+People Ops -> Pre-Hire -> Onboarding library
+/itsco/admin/hiring/onboarding-library?agencyId=2
+The same route is available under the current company's organization slug.
+Global route: /admin/hiring/onboarding-library?agencyId=<permitted company ID>
+Applicant pre-hire checklist -> Already have a signed agreement?
+Normal pre-hire review -> Promote to onboarding -> Documents / Training &
+profiles / Access / Review. Existing role/job choices remain company scoped.
+
+LIVE DATA SETUP ALREADY PERFORMED — DO NOT RESEED OR RESEND
+Authorized by the owner's requests to configure the supplied documents, email
+Melissa and create a disabled attribution record. No personal application login,
+superadministrator session, fabricated signature or employee activation used.
+
+Attribution: disabled Codex Onboarding Setup record 2059. No password, username,
+login, agency membership or invitation. It remains inactive for creator history.
+Operational IAM attribution: michael@plottwistco.com (established Cloud login).
+Database principal: onboarding_user@%; audit user_id NULL, automation metadata
+identifies Codex and records owner approval separately. Original audit retained.
+
+ITSCO company 2: templates 204-213, five required documents 204-208, optional
+Colorado withholding 209, held sources 210-213, default forms packet 7.
+Next Level Up company 6: templates 214-223, five required documents 214-218,
+optional Colorado withholding 219, held sources 220-223, default forms packet 8.
+Twenty private PDF objects verified present. Existing defaults were preserved
+where already selected; the prepared defaults filled previously empty settings.
+No employee tasks, signatures, completion records or invitations were created
+by packet provisioning. Application UI/enforcement changes still await release.
+
+Required: 2026 W-4, current I-9 employee Section 1, supplied direct-deposit form,
+Colorado pregnancy-accommodation notice, 2026 FAMLI program notice.
+Optional: 2026 DR 0004. Handbook acknowledgment remains the built-in workflow.
+Held: incomplete employer Marketplace notice; legacy FAMLI contribution sheet;
+company-branded insurance election draft; outdated 2022 Anthem benefits summary.
+The NLU election identifies NLU and retains the supplied billable-hours basis,
+but remains inactive until the current plan/eligibility terms are reviewed.
+I-9 employer inspection/certification remains separate from employee Section 1.
+See SOURCE-REVIEW.txt for source/version and review requirements.
+
+MELISSA REVIEW REQUEST ALREADY SENT
+Task 3104 is private, assigned to Melissa 538; original source is personal
+library resource 269 owned by Melissa. She may attach a current replacement or
+record that she reviewed this exact source, specify approved companies/plan year,
+and complete the task. Administrative publication into new-hire packets remains
+a separate deliberate document-library action after review.
+Task: https://app.itsco.health/itsco/tasks?agencyId=2&taskId=3104
+Source: https://app.itsco.health/itsco/library/resources/269?agencyId=2
+From/Reply-To: messages@plottwistco.com; To: melissa@plottwistco.com only.
+Codex Assistant preflight/send request 30c08897-390f-4b6c-97b7-da5ef7d417e9;
+communication 8730; sent December 1, 2026 12:15:45 PM MST.
+Execution identity codex-assistant-mail@ptonboard-dev.iam.gserviceaccount.com.
+Durable send/transport reference verified; Melissa inbox receipt is NOT verified.
+Do not resend. No temporary application access was granted. Proxy closed after
+verification. Audit IDs and object counts are in LIVE-SETUP-VERIFICATION.json.
+
+VALIDATION / RELEASE REQUIREMENTS
+See VALIDATION.txt and the four synthetic desktop/mobile screenshots. They are
+local component previews, not production UI acceptance evidence.
+Build uses the established internal-content asset restoration. Sparse validation
+reused local content/assets without committing private policy content. Three old
+navigation icons missing from this branch's base were temporarily restored from
+their historical tracked blobs for build only; they are not feature changes.
+Latest released navigation has changed; coordinator must preserve that navigation
+and rerun the affected build on the integrated release rather than revert it.
+No real hiring email, candidate invitation or signed action is required to deploy.
+
+COORDINATOR / OWNER LIVE ACCEPTANCE
+1. As normal hiring staff without superadmin, open the library in each permitted
+   company. Confirm five required documents, optional withholding and held sources.
+   Open each real PDF; inspect field labels, placements, sensitive fields and
+   signature/date behavior. Preview never records employee completion.
+2. Create/edit a forms-only role packet. Confirm all contents before selection.
+   Change the company and verify no form/personnel source crosses the boundary.
+   Two tabs editing the same packet must produce a stale-edit message.
+3. A synthetic hire with an externally signed QA PDF: enter actual date, review
+   note and explicit confirmation. Verify saved file/hash/audit and that original
+   signature records are unchanged. Repeat with a fully executed in-app agreement.
+   Reject foreign, half-signed, unreadable, future-dated and duplicate evidence.
+4. Finish remaining legitimate pre-hire requirements, then review/promote normally.
+   A signed agreement alone must not bypass identity, document or other readiness.
+5. Unreviewed legacy training is absent from new-hire choices. Preview and approve
+   a genuinely ready synthetic lesson/collection; it becomes assignable. Change
+   the source; its old approval must stop new assignments. Old completions survive.
+6. Choose tutoring/clinical/testing profile sections as appropriate. Candidate
+   completes their own information/signatures through their normal portal link.
+   Do not send unfinished training or held benefits documents to obtain a pass.
+7. Melissa opens her actual task/source links with normal sign-in. Confirm her
+   attachment/comment flow and inbox receipt. Do not impersonate her or mark her
+   review complete on her behalf.
+
+KNOWN BOUNDARIES
+Document authoring, publishing and external account credentials still require
+their normal authorized controls. This change supplies scoped hiring selection,
+preview, packet management and learning approval, not blanket admin privileges.
+It does not automatically rewrite existing onboarding packets already sent.
+Current benefit eligibility/elections need Melissa's review; no approval inferred.
+No production UI acceptance or deployment completion is claimed by this handoff.

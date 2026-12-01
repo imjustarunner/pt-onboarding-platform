@@ -34,7 +34,7 @@
               <a :href="documentEditUrl.replace('?', '/' + doc.id + '/edit?')" target="_blank" rel="noopener">Edit template ↗</a>
             </li></ul>
             <p><a :href="handbookPath" target="_blank" rel="noopener">Preview the workplace handbook ↗</a> · Signed acknowledgment</p>
-            <a :href="onboardingSettingsUrl" target="_blank" rel="noopener">Manage required documents in Onboarding settings ↗</a>
+            <a :href="onboardingSettingsUrl" target="_blank" rel="noopener">Manage forms, packets & reviewed learning ↗</a>
           </section>
           <!-- Applied role read-only -->
           <div class="pto-field-row" v-if="candidate.applied_role && wizardStep === 0">
@@ -51,7 +51,8 @@
 
             <div v-if="packagesLoading" class="pto-loading">Loading collections…</div>
             <div v-else>
-              <select v-model="selectedPackageId" class="pto-select">
+              <div class="packet-cards" role="group" aria-label="Choose a role packet"><button v-for="pkg in packages" :key="pkg.id" type="button" :aria-pressed="String(selectedPackageId)===String(pkg.id)" @click="selectedPackageId=pkg.id"><strong>{{ pkg.name }}</strong><span>{{ pkg.description || 'Preview this packet’s included items below.' }}</span></button></div>
+              <select v-model="selectedPackageId" class="pto-select" aria-label="Role packet">
                 <option value="">— Select an onboarding collection —</option>
                 <option v-for="pkg in packages" :key="pkg.id" :value="pkg.id">
                   {{ pkg.name }}
@@ -63,16 +64,10 @@
               <p v-if="!packages.length" class="pto-section-hint">No active onboarding collections are available. Create one or manage your collections in Settings.</p>
               <p v-else-if="!selectedPackageId" class="pto-section-hint">Choose the collection appropriate for this employee. No matching default has been selected.</p>
               <div class="pto-collection-actions">
-                <button type="button" class="pto-btn pto-btn-secondary" @click="showCreateCollection = !showCreateCollection">Create collection</button>
+                <a :href="onboardingSettingsUrl" target="_blank" rel="noopener">Build or edit a reusable packet ↗</a>
                 <button type="button" class="pto-btn pto-btn-secondary" @click="refreshCollections">Refresh collections</button>
                 <a :href="packageEditUrl" target="_blank" rel="noopener">Manage collections ↗</a>
               </div>
-              <form v-if="showCreateCollection" class="pto-new-collection" @submit.prevent="createCollection">
-                <label>Collection name<input v-model="collectionName" required maxlength="255" placeholder="e.g. Provider onboarding" /></label>
-                <label>Description<textarea v-model="collectionDescription" rows="2" /></label>
-                <p>Create the collection, then use “Edit this collection in Settings” to add shared documents, training, and checklists.</p>
-                <button type="submit" class="pto-btn pto-btn-primary" :disabled="creatingCollection || !collectionName.trim()">{{ creatingCollection ? 'Creating…' : 'Create and select' }}</button>
-              </form>
               <div v-if="selectedPackage" class="pto-package-preview">
                 <div class="pto-pkg-type-badge">{{ selectedPackage.package_type || 'onboarding' }}</div>
                 <div v-if="selectedPackage.description" class="pto-pkg-desc">{{ selectedPackage.description }}</div>
@@ -88,7 +83,7 @@
           </div>
 
           <div v-show="wizardStep === 0">
-            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" @loaded="onPackageLoaded" />
+            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" workbench @loaded="onPackageLoaded" />
             <details class="pto-customize" :open="portalWorkflow.resources?.length ? true : undefined">
               <summary>Review or customize {{ portalWorkflow.resources?.length || 0 }} additional steps</summary>
               <HireWorkflowEditor v-model="portalWorkflow" phase="onboarding" :templates="documentTemplates" :editor-url="documentEditUrl" heading="Additional onboarding steps" description="Add documents or resources specific to this hire." />
@@ -103,11 +98,12 @@
                 <span><strong>{{ profile.label }}</strong><small>{{ profile.help }}</small></span>
               </label>
             </section>
+            <p v-if="pendingTrainingCount" class="pto-review-notice">{{ pendingTrainingCount }} imported or unfinished learning items are waiting for review. They won’t be assigned to this new hire. <a :href="onboardingSettingsUrl" target="_blank" rel="noopener">Review learning in the onboarding library ↗</a></p>
             <TrainingEditor v-model="training" :modules="availableModules" :tracks="availableTracks" :guides="availableGuides" selection-label="This hire">
               <template #preview="{ group, item }">
-                <OnboardingTrainingPreview :agency-id="agencyId" :slug="route.params.organizationSlug" :module-id="group === 'moduleIds' ? item.id : null" :track-id="group === 'trackIds' ? item.id : null" />
+                <TrainingReviewPreview :agency-id="agencyId" :content-key="(group === 'moduleIds' ? 'module:' : 'track:') + item.id" :title="item.title || item.name" />
               </template>
-              <template #guide-preview="{ guide }"><OnboardingTrainingPreview :agency-id="agencyId" :guide-key="guide.key" /></template>
+              <template #guide-preview="{ guide }"><TrainingReviewPreview :agency-id="agencyId" :content-key="'guide:'+guide.key" :title="guide.title"/></template>
             </TrainingEditor>
             <details v-if="guideSetup?.courses?.length">
               <summary>View automatic guide assignments</summary>
@@ -118,7 +114,7 @@
             </details>
           </div>
           <!-- Credential delivery -->
-          <div v-show="wizardStep === 2" class="pto-section"><OnboardingAccessSetup ref="accessSetup" :user-id="Number(candidate.id)" />
+          <div v-show="wizardStep === 2" class="pto-section"><OnboardingAccessSetup ref="accessSetup" :user-id="Number(candidate.id)" :agency-id="agencyId" />
             <label class="pto-section-label">How to deliver access</label>
             <div class="pto-radio-group">
               <label class="pto-radio-card" :class="{ active: sendMethod === 'token' }">
@@ -156,7 +152,7 @@
               <HireSetupDocumentPreview :agency-id="agencyId" :template-id="doc.id" :title="doc.name" />
             </div></li>
               <li><a :href="handbookPath" target="_blank" rel="noopener">Workplace handbook ↗</a><span>Sign acknowledgment</span></li></ul>
-            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" />
+            <HirePackageContents :package-id="selectedPackageId" :edit-url="packageEditUrl" :standard-document-ids="standardIds" :preview-agency-id="agencyId" :preview-slug="route.params.organizationSlug" workbench />
             <h4 v-if="extraResources.length">Additional steps</h4>
             <ul><li v-for="resource in extraResources" :key="resource.id">{{ resource.title }} · {{ resource.required === false ? 'Optional' : 'Required' }}
               <HireSetupDocumentPreview v-if="resource.kind === 'document' && resource.templateId" :agency-id="agencyId" :template-id="resource.templateId" :title="resource.title" />
@@ -164,7 +160,7 @@
             </li></ul>
             <h4 v-if="reviewTraining.length">Additional training</h4>
             <ul><li v-for="item in reviewTraining" :key="item.key">{{ item.title }}
-              <OnboardingTrainingPreview :agency-id="agencyId" :slug="route.params.organizationSlug" v-bind="item.preview" />
+              <TrainingReviewPreview :agency-id="agencyId" :content-key="item.preview.moduleId ? 'module:'+item.preview.moduleId : item.preview.trackId ? 'track:'+item.preview.trackId : 'guide:'+item.preview.guideKey" :title="item.title" />
             </li></ul>
             <h4 v-if="reviewProfiles.length">Service profiles</h4>
             <ul><li v-for="profile in reviewProfiles" :key="profile.key">{{ profile.label }}</li></ul>
@@ -205,12 +201,12 @@
 </template>
 
 <script setup>
-import OnboardingAccessSetup from './OnboardingAccessSetup.vue';
+import OnboardingAccessSetup from './OnboardingAccessReadiness.vue';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import api from '../../services/api';
 import { useRoute } from 'vue-router';
 import HireSetupDocumentPreview from './HireSetupDocumentPreview.vue';
-import OnboardingTrainingPreview from './OnboardingTrainingPreview.vue';
+import TrainingReviewPreview from './TrainingReviewPreview.vue';
 import HirePackageContents from './HirePackageContents.vue';
 import PlotlineSignature from '../plotline/PlotlineSignature.vue';
 import TrainingEditor from '../careers/JobTrainingDefaultsEditor.vue';
@@ -261,7 +257,7 @@ const reviewTraining = computed(() => [
 ]);
 const extraResources = computed(() => (portalWorkflow.value.resources || []).filter(resource => !standardIds.value.includes(Number(resource.templateId))));
 const canContinue = computed(() => setupReady.value && !standardDocumentsError.value && selectedPackageId.value &&
-  Number(packageContents.value?.id) === Number(selectedPackageId.value));
+  Number(packageContents.value?.id) === Number(selectedPackageId.value) && !packageContents.value?.trainingNeedsReview);
 const savingAccess = ref(false);
 function guideStatus(course) {
   const required = training.value.guideRequirements?.[course.key] ?? (course.key === 'school-practice-guide' && expectedSchoolWork.value || course.onboardingDefault);
@@ -270,31 +266,21 @@ function guideStatus(course) {
 const packageContents = ref(null), portalWorkflow = ref({ resources: [] }), documentTemplates = ref([]);
 const documentEditUrl = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/documents?agencyId=${props.agencyId}`);
 const packageEditUrl = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/settings?agencyId=${props.agencyId}&category=workflow&item=packages`);
-const onboardingSettingsUrl = computed(() => packageEditUrl.value.replace('&item=packages', '&item=onboarding-setup'));
+const onboardingSettingsUrl = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/hiring/onboarding-library?agencyId=${props.agencyId}`);
 const handbookPath = computed(() => `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/workplace-handbook?agencyId=${props.agencyId}`);
 const previewResourceUrl = value => { try { const url = new URL(value); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; } };
 function onPackageLoaded(value) { if (JSON.stringify(value) !== JSON.stringify(packageContents.value)) packageContents.value = value; }
-const guideSetup = ref(null), expectedSchoolWork = ref(false);
+const guideSetup = ref(null), expectedSchoolWork = ref(false), pendingTrainingCount=ref(0);
 const packages = ref([]);
-const accessSetup = ref(null), showCreateCollection = ref(false), collectionName = ref(''), collectionDescription = ref(''), creatingCollection = ref(false);
-const eligibleCollections = list => (Array.isArray(list) ? list : []).filter(p => p.package_type === 'onboarding' && p.is_active !== false && p.is_active !== 0 && p.is_active !== '0' && (!p.agency_id || Number(p.agency_id) === Number(props.agencyId)));
+const accessSetup = ref(null);
+const eligibleCollections = list => (Array.isArray(list) ? list : []).filter(p => p.package_type === 'onboarding' && !p.trainingNeedsReview && p.is_active !== false && p.is_active !== 0 && p.is_active !== '0' && (!p.agency_id || Number(p.agency_id) === Number(props.agencyId)));
 async function refreshCollections() {
   errorMsg.value = '';
   try {
-    const { data } = await api.get('/onboarding-packages', { params: { agencyId: props.agencyId } });
-    packages.value = eligibleCollections(data);
+    const { data } = await api.get('/hiring/onboarding-workbench', { params: { agencyId: props.agencyId } });
+    packages.value = eligibleCollections(data.packages);
     if (!packages.value.some(p => String(p.id) === String(selectedPackageId.value))) selectedPackageId.value = null;
   } catch (e) { errorMsg.value = e.response?.data?.error?.message || 'Could not refresh collections.'; }
-}
-async function createCollection() {
-  if (!collectionName.value.trim() || !props.agencyId) return;
-  creatingCollection.value = true; errorMsg.value = '';
-  try {
-    const { data } = await api.post('/onboarding-packages', { name: collectionName.value.trim(), description: collectionDescription.value.trim(), agencyId: Number(props.agencyId), packageType: 'onboarding', isActive: true });
-    packages.value.push(data); selectedPackageId.value = data.id;
-    showCreateCollection.value = false; collectionName.value = ''; collectionDescription.value = '';
-  } catch (e) { errorMsg.value = e.response?.data?.error?.message || 'Could not create the collection.'; }
-  finally { creatingCollection.value = false; }
 }
 async function continueSetup() {
   if (!canContinue.value || savingAccess.value) return;
@@ -331,32 +317,33 @@ onMounted(async () => {
   try {
     const params = props.agencyId ? { agencyId: props.agencyId } : {};
 
-    const [pkgsRes, settingsRes, documentsRes, guidesRes, workspaceRes, modulesRes, tracksRes] = await Promise.all([
-      api.get('/onboarding-packages', { params }),
+    const [libraryRes, settingsRes, guidesRes, workspaceRes] = await Promise.all([
+      api.get('/hiring/onboarding-workbench', { params }),
       api.get('/hiring/settings', { params }),
-      api.get('/document-templates', { params: { ...params, limit: 1000 } }),
-      api.get(`/provider-update/document-learning/staff/${props.candidate.id}`, { params }),
-      api.get(`/hiring/candidates/${props.candidate.id}/hire-packages`, { params }),
-      api.get('/modules', { params }),
-      api.get('/tracks', { params })
+      api.get(`/hiring/onboarding-workbench/access/${props.candidate.id}`, { params }),
+      api.get(`/hiring/candidates/${props.candidate.id}/hire-packages`, { params })
     ]);
 
     const phase = workspaceRes.data?.phases?.onboarding || {};
-    standardDocuments.value = phase.standardDocuments || [];
+    standardDocuments.value = libraryRes.data.standardDocuments || phase.standardDocuments || [];
     standardDocumentsError.value = phase.standardDocumentsError || '';
     serviceProfilesAvailable.value = phase.serviceProfiles === true;
     selectedServiceProfiles.value = phase.selectedServiceProfiles || [];
     training.value = phase.training || {};
-    const available = data => (Array.isArray(data) ? data : []).filter(row =>
-      (row.agency_id == null || Number(row.agency_id) === Number(props.agencyId)) &&
-      ![false, 0, '0'].includes(row.is_active) && !Number(row.is_archived));
-    availableModules.value = available(modulesRes?.data).filter(module => !module.publish_status || module.publish_status === 'published');
-    availableTracks.value = available(tracksRes?.data);
-    availableGuides.value = (guidesRes.data?.courses || []).filter(course => ['ready', 'beta'].includes(course.status));
-    guideSetup.value = guidesRes.data; expectedSchoolWork.value = guidesRes.data.expectedSchoolWork;
-    packages.value = eligibleCollections(pkgsRes.data);
+    const catalog=libraryRes.data.training||{items:[],reviewRequired:false},allowed=item=>!catalog.reviewRequired||item.ready;
+    pendingTrainingCount.value=catalog.items.filter(item=>!item.ready).length;
+    availableModules.value=catalog.items.filter(item=>item.kind==='module'&&allowed(item));
+    availableTracks.value=catalog.items.filter(item=>item.kind==='track'&&allowed(item));
+    availableGuides.value=(guidesRes.data?.guideSetup?.courses||[]).filter(course=>['ready','beta'].includes(course.status)&&catalog.items.some(item=>item.kind==='guide'&&item.id===course.key&&allowed(item)));
+    if(catalog.reviewRequired){
+      const permitted=new Set(catalog.items.filter(item=>item.ready).map(item=>item.key));
+      training.value={...training.value,moduleIds:(training.value.moduleIds||[]).filter(id=>permitted.has('module:'+id)),trackIds:(training.value.trackIds||[]).filter(id=>permitted.has('track:'+id)),guideRequirements:{...training.value.guideRequirements}};
+      for(const item of catalog.items.filter(item=>item.kind==='guide'&&!item.ready))training.value.guideRequirements[item.id]=false;
+    }
+    guideSetup.value = {...guidesRes.data.guideSetup,courses:availableGuides.value}; expectedSchoolWork.value = guidesRes.data.guideSetup?.expectedSchoolWork;
+    packages.value = eligibleCollections(libraryRes.data.packages);
     const settings = settingsRes.data?.settings || settingsRes.data || {};
-    documentTemplates.value = Array.isArray(documentsRes.data) ? documentsRes.data : documentsRes.data?.templates || [];
+    documentTemplates.value = libraryRes.data.templates || [];
     portalWorkflow.value = workspaceRes.data?.phases?.onboarding?.workflow || { ...settings.portal_workflow, resources: (settings.portal_workflow?.resources || []).filter(r => r.phase === 'onboarding') };
 
     agencyDefaultPackageId.value = settings.default_onboarding_package_id || null;
@@ -418,6 +405,8 @@ const confirm = async () => {
 </script>
 
 <style scoped>
+.packet-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.packet-cards button{padding:20px;text-align:left;background:white;border:1px solid #c4d7cd;border-radius:12px;color:#214a3b;font:inherit;cursor:pointer}.packet-cards button[aria-pressed=true]{border:2px solid #21563f;background:#f0f6f1}.packet-cards span{display:block;font-size:14px;line-height:1.6;color:#5b7367;margin-top:6px}.pto-select{max-width:520px}.pto-review-notice{padding:18px;background:#fff7e9;border:1px solid #eed8b7;border-radius:12px}.pto-body>.pto-required .pto-document-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;list-style:none;padding:0}.pto-body>.pto-required .pto-document-list li{padding:20px;border:1px solid #cdded2;background:white;border-radius:12px}.pto-body>.pto-required .pto-document-list li strong{font-size:17px}.pto-body>.pto-required .pto-document-list li span{display:block;margin:8px 0;color:#537363}.pto-body>.pto-required .pto-document-list li>div{width:100%}@media(max-width:700px){.pto-body>.pto-required .pto-document-list{grid-template-columns:1fr}}
+
 .pto-collection-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}.pto-new-collection{display:grid;gap:12px;padding:16px;background:#f4f8f7;border-radius:8px}.pto-new-collection label{display:grid;gap:6px}.pto-new-collection input,.pto-new-collection textarea{padding:10px;font:inherit;border:1px solid #bdccc6;border-radius:5px}
 .pto-overlay {
   position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 9999;

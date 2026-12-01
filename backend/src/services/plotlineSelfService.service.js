@@ -225,8 +225,8 @@ export function createPlotlineSelfService({db=pool,send=message=>emailService.se
      const theme={plotlineBrand:brand,fontFamily:font.font,hireFontFamily:font.font,hirePrimaryColor:brand.primary};
      const careers={enabled:false,heroHeadline:brand.headline||'Make meaningful work happen.',lead:brand.introduction||brand.mission,brandWordmark:name,accentColor:brand.primary,fontFamily:font.font,headingFontFamily:font.heading};
      const flags={plotlineOnly:true,plotlineCareersPublished:false,hiringEnabled:true,peopleOpsEnabled:true,onboardingTraining:true,clinicalEnabled:false,medicalBillingEnabled:false,schoolPortalsEnabled:false,tutoringEnabled:false,hireAccountMode:'app_only'};
-     const inserted=await rows(`INSERT INTO agencies(name,slug,portal_url,organization_type,is_active,feature_flags,color_palette,theme_settings,careers_page_json,timezone)
-       VALUES(?,?,?,'agency',1,?,?,?,?,?)`,[name,slug,slug,JSON.stringify(flags),JSON.stringify({primary:brand.primary,accent:brand.accent}),JSON.stringify(theme),JSON.stringify(careers),draft.timezone],conn);
+     const inserted=await rows(`INSERT INTO agencies(name,slug,portal_url,organization_type,is_active,feature_flags,color_palette,theme_settings,careers_page_json,timezone,prehire_settings)
+       VALUES(?,?,?,'agency',1,?,?,?,?,?,?)`,[name,slug,slug,JSON.stringify(flags),JSON.stringify({primary:brand.primary,accent:brand.accent}),JSON.stringify(theme),JSON.stringify(careers),draft.timezone,JSON.stringify({onboarding_training_review_required:true})],conn);
      const agencyId=inserted.insertId;
      if(draft.hasLogo)await rows('UPDATE agencies SET logo_url=? WHERE id=?',[`/api/plotline/logos/${slug}.webp`,agencyId],conn);
      await rows('INSERT INTO plotline_companies(agency_id,owner_user_id,draft_id,industry,timezone,is_qa,trial_started_at,trial_ends_at,terms_version,terms_accepted_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',

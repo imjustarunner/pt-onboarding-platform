@@ -25,7 +25,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('standard onboarding pa
       'CREATE TABLE user_agencies(user_id INT,agency_id INT)',
       'CREATE TABLE hire_journeys(user_id INT,onboarding_completed_at DATETIME)',
       'CREATE TABLE onboarding_packages(id INT PRIMARY KEY,agency_id INT,is_active TINYINT,name VARCHAR(100),package_type VARCHAR(40))',
-      'CREATE TABLE document_templates(id INT PRIMARY KEY,agency_id INT,organization_id INT,is_active TINYINT,is_archived TINYINT,name VARCHAR(100),description TEXT,lifecycle_item_key VARCHAR(100),document_type VARCHAR(40),document_action_type VARCHAR(40),document_stage VARCHAR(40),version INT,updated_at DATETIME,template_type VARCHAR(20),file_path TEXT,field_definitions JSON,html_content TEXT)',
+      'CREATE TABLE document_templates(id INT PRIMARY KEY,agency_id INT,organization_id INT,is_active TINYINT,is_archived TINYINT,name VARCHAR(100),description TEXT,lifecycle_item_key VARCHAR(100),document_type VARCHAR(40),document_action_type VARCHAR(40),document_stage VARCHAR(40),version INT,updated_at DATETIME,template_type VARCHAR(20),file_path TEXT,field_definitions JSON,html_content TEXT,is_user_specific INT DEFAULT 0,user_id INT)',
       'CREATE TABLE onboarding_package_documents(package_id INT,document_template_id INT,order_index INT,action_type VARCHAR(40))',
       'CREATE TABLE onboarding_package_training_focuses(package_id INT,track_id INT,order_index INT)',
       'CREATE TABLE training_tracks(id INT,name VARCHAR(100),description TEXT)',
@@ -61,7 +61,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('standard onboarding pa
     expect(await onboardingStandardDocuments(2,[12,11,12],pool)).toMatchObject([{id:12,action:'signature',version:1},{id:11,action:'review',version:1}]);
   });
   it.each([
-    ['foreign agency','agency_id=4'],['suborganization','organization_id=4'],['inactive','is_active=0'],
+    ['person-specific source','is_user_specific=1'],['employee source','user_id=99'],['foreign agency','agency_id=4'],['suborganization','organization_id=4'],['inactive','is_active=0'],
     ['archived','is_archived=1'],['prehire',"document_stage='pre_hire'"],
     ['unsupported action',"document_action_type='upload'"],['missing source','html_content=NULL'],
     ['portal-provided form',"name='Employment agreement'"]

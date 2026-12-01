@@ -1,0 +1,9 @@
+{
+  "requestId": "30c08897-390f-4b6c-97b7-da5ef7d417e9",
+  "agencyId": 1,
+  "from": "messages@plottwistco.com",
+  "replyTo": "messages@plottwistco.com",
+  "to": "melissa@plottwistco.com",
+  "subject": "Please review the Anthem benefits summary for onboarding",
+  "text": "Hi Melissa,\n\nMichael asked me to send you the health benefits summary for review before it is included in new-hire onboarding. The supplied Anthem summary is labeled 2022, so it is being held out of new-hire packets.\n\nOpen your assigned review task:\nhttps://app.itsco.health/itsco/tasks?agencyId=2&taskId=3104\n\nOpen the private source PDF in the app:\nhttps://app.itsco.health/itsco/library/resources/269?agencyId=2\n\nPlease confirm whether this is the current approved summary for ITSCO and Next Level Up. If it is current, add a task comment confirming the plan year, which companies it covers, and that you reviewed this exact file, then mark the task complete. If it is outdated, upload the current PDF to the task or library, add a link/comment, and mark the task complete. Please also confirm the associated health insurance election terms before new hires are asked to sign them.\n\nUse your normal app sign-in; these are private links. No employee records or signed documents have been changed.\n\nThank you,\nCodex Assistant\nSent at Michael's request"
+}

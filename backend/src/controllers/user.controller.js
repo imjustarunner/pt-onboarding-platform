@@ -10506,7 +10506,9 @@ export const promoteToOnboarding = async (req, res, next) => {
   try {
     db = await pool.getConnection();
     const id = Number(req.params.id);
-    if (!['admin', 'super_admin', 'support'].includes(req.user.role)) return res.status(403).json({ error: { message: 'Admin access required.' } });
+    const companyId = Number(req.query.agencyId || req.body?.agencyId || req.user.agencyId);
+    const { hiringWorkspaceCompanies } = await import('../services/hiringWorkspace.service.js');
+    if ((req.plotlineCompanyId && Number(req.plotlineCompanyId)!==companyId) || !(await hiringWorkspaceCompanies(req.user.id)).some(a=>Number(a.id)===companyId)) return res.status(403).json({error:{message:'Hiring access is required for this company.'}});
     const user = await User.findById(id);
     if (!user || user.status !== 'PREHIRE_REVIEW') return res.status(409).json({ error: { message: 'Complete pre-hire review before starting onboarding.' } });
     const selectedAgencyId = Number(req.query.agencyId || req.body?.agencyId || req.user.agencyId);
@@ -10549,8 +10551,10 @@ export const promoteToOnboarding = async (req, res, next) => {
     }
     const { validateJobHireDefaults } = await import('../services/hireJobDefaults.service.js');
     const { sanitizeHireTraining } = await import('../utils/hireTrainingDefaults.js');
-    const training = req.body?.onboardingTraining == null ? resolved.training : sanitizeHireTraining(req.body.onboardingTraining);
+    let training = req.body?.onboardingTraining == null ? resolved.training : sanitizeHireTraining(req.body.onboardingTraining);
     if (req.body?.onboardingTraining != null) await validateJobHireDefaults({ onboardingTraining: training }, agencyRow.id);
+    const {reviewedOnboardingTraining}=await import('../services/onboardingTrainingReview.service.js');
+    training=await reviewedOnboardingTraining({agencyId:agencyRow.id,packageId,training});
     const { supportsHireServiceProfiles, normalizeHireServiceProfiles } = await import('../utils/hireOnboardingProfiles.js');
     const serviceProfiles = supportsHireServiceProfiles(agencyRow) && req.body?.onboardingServiceProfiles != null
       ? normalizeHireServiceProfiles(req.body.onboardingServiceProfiles) : retainedPacket.onboardingServiceProfiles;

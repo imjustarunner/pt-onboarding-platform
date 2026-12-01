@@ -27,8 +27,10 @@ beforeEach(() => {
     : url.includes('wizard-context') ? { ...officeDefaults, tokens: { COMPANY_NAME: 'Agency' }, configs: [{ id: 3, name: 'Hourly agreement' }], suggested: { configId: 3, officeLocationId: 1 } }
     : url.endsWith('prehire-link') ? { portalLink: 'https://app.itsco.health/pre-hire/existing' }
     : url === '/hiring/setup-library' ? {packages:[{ id: 8, name: 'Pre-hire documents', package_type: 'pre_hire', is_active: true }, { id: 9, name: 'Employee onboarding', package_type: 'onboarding', is_active: true }],templates:[],staff:[]}
+    : url.startsWith('/hiring/onboarding-workbench/access/') ? {workspaceEmail:'elena@agency.org',workUsernameReady:true,guideSetup:{courses:[]}}
+    : url === '/hiring/onboarding-workbench' ? {packages:[{id:8,name:'Pre-hire documents',package_type:'pre_hire',is_active:true},{id:9,name:'Employee onboarding',package_type:'onboarding',is_active:true}],templates:[],training:{items:[],reviewRequired:false}}
     : url === '/onboarding-packages' ? [{ id: 8, name: 'Pre-hire documents', package_type: 'pre_hire', is_active: true }, { id: 9, name: 'Employee onboarding', package_type: 'onboarding', is_active: true }]
-    : (url === '/hiring/setup-library/packages/9' || url === '/onboarding-packages/9') ? { id: 9, name: 'Employee onboarding', documents: [{ document_name: 'Payroll form' }] }
+    : (url === '/hiring/onboarding-workbench/collections/9' || url === '/hiring/setup-library/packages/9' || url === '/onboarding-packages/9') ? { id: 9, name: 'Employee onboarding', documents: [{ document_name: 'Payroll form' }] }
     : [] }));
   http.put.mockImplementation(async (_url, body) => ({ data: { revision: body.revision + 1 } }));
   http.post.mockResolvedValue({ data: { html: '<p>Elena Cruz agreement</p>', unresolvedTokens: [] } });
@@ -365,7 +367,7 @@ describe('hire setup wizards', () => {
         standardDocuments: [{ id: 7, name: 'Federal withholding', action: 'signature' }],
         serviceProfiles: true, training: { moduleIds: [12] }
       } } } };
-      if (url === '/modules') return { data: [{ id: 12, title: 'Tutoring orientation', is_active: 1, publish_status: 'published' }] };
+      if (url === '/hiring/onboarding-workbench') {const response=await get(url,options);response.data.training={items:[{id:12,key:'module:12',title:'Tutoring orientation',kind:'module',ready:true}],reviewRequired:true};return response;}
       if (url === '/hiring/packet-preview/document') throw new Error('Synthetic preview denied');
       return get(url, options);
     });
@@ -381,7 +383,7 @@ describe('hire setup wizards', () => {
     expect(button('Continue →').attributes('disabled')).toBeDefined();
     await wrapper.get('.pto-select').setValue('9'); await flushPromises();
     await button('Continue →').trigger('click'); await flushPromises();
-    expect(wrapper.findAll('a').some(link => link.attributes('href') === '/itsco/module/12?preview=1')).toBe(true);
+    expect(wrapper.findAll('summary').some(summary=>summary.text()==='Preview Tutoring orientation')).toBe(true);
     await wrapper.get('input[value="testing"]').setValue(true);
     await button('Continue →').trigger('click'); await flushPromises();
     await button('Continue →').trigger('click'); await flushPromises();
@@ -392,24 +394,16 @@ describe('hire setup wizards', () => {
     await button('Confirm & Move').trigger('click'); await flushPromises();
     expect(http.post).toHaveBeenCalledWith('/users/2/promote-to-onboarding', expect.objectContaining({
       packageId: 9, reviewedStandardDocuments: [{ id: 7, name: 'Federal withholding', action: 'signature' }],
-      onboardingTraining: { moduleIds: [12] }, onboardingServiceProfiles: ['testing']
+      onboardingTraining: expect.objectContaining({ moduleIds: [12] }), onboardingServiceProfiles: ['testing']
     }), { params: { agencyId: 1 } });
   });
-  it('creates and selects an agency onboarding collection without defaulting to another role', async () => {
+  it('opens the full reusable packet builder without defaulting to an unrelated collection', async () => {
     wrapper = mount(PromoteToOnboarding, { props: { candidate: { id: 2, first_name: 'Elena', applied_role: 'Provider' }, agencyId: 1 }, global: { stubs: { teleport: true } } }); await flushPromises();
     expect(wrapper.get('.pto-select').element.value).toBe('');
-    const created = { id: 10, name: 'Provider onboarding', agency_id: 1, package_type: 'onboarding', is_active: true };
-    const get = http.get.getMockImplementation();
-    http.get.mockImplementation(async url => {
-      const response = await get(url);
-      return url === '/onboarding-packages' ? { data: [...response.data, created] } : response;
-    });
-    http.post.mockResolvedValueOnce({ data: created });
-    await button('Create collection').trigger('click');
-    await wrapper.get('.pto-new-collection input').setValue('Provider onboarding');
-    await wrapper.get('.pto-new-collection').trigger('submit'); await flushPromises();
-    expect(http.post).toHaveBeenCalledWith('/onboarding-packages', { name: 'Provider onboarding', description: '', agencyId: 1, packageType: 'onboarding', isActive: true });
-    expect(wrapper.get('.pto-select').element.value).toBe('10');
+    const builder=wrapper.findAll('a').find(a=>a.text().includes('Build or edit a reusable packet'));
+    expect(builder.attributes('href')).toBe('/itsco/admin/hiring/onboarding-library?agencyId=1');
+    expect(http.get.mock.calls.some(([url])=>['/modules','/tracks','/document-templates','/onboarding-packages'].includes(url))).toBe(false);
+    expect(http.post).not.toHaveBeenCalled();
   });
 
 });

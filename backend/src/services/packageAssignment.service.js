@@ -92,6 +92,13 @@ export async function assignPackageToUser({ packageId, userId, agencyId, assigne
          ${reusePhaseItems ? "OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.portalPhase')) = ?" : ''})
        AND status NOT IN ('archived', 'overridden', 'deleted')`, [userId, agencyId, String(packageId), ...(reusePhaseItems ? [phase] : [])]);
     const keys = new Set(existing.map((t) => `${t.task_type}:${t.reference_id}`));
+    if(phase==='onboarding'&&!documentsOnly){
+      const newModules=[...planned.entries()].filter(([key,item])=>item.type==='training'&&!keys.has(key)).map(([,item])=>item.ref);
+      if(newModules.length){
+        const {reviewedOnboardingTraining}=await import('./onboardingTrainingReview.service.js');
+        await reviewedOnboardingTraining({agencyId,training:{moduleIds:newModules,trackIds:trainingFocuses.map(f=>f.track_id)}},db);
+      }
+    }
     const date = new Date(dueDate || Date.now() + 14 * 86400000);
     if (Number.isNaN(date.getTime())) throw Object.assign(new Error('Invalid due date.'), { status: 400 });
     for (const [key, item] of planned) {

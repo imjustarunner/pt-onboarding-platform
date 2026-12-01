@@ -1,13 +1,14 @@
 <template>
  <section class="prehire-requirements">
   <h4>Required pre-hire checklist</h4>
+  <AgreementEvidence v-if="requirements.editable && !requirements.steps.some(step=>step.staffOverride?.evidence)" :user-id="userId" :agency-id="agencyId" @saved="load();emit('changed')" />
   <p>For a legacy item handled outside the portal, staff can record an exception with a reason. An exception allows progress without creating a signature or changing the original document.</p>
   <p v-if="error" role="alert">{{ error }}</p>
   <p v-if="loading">Loading checklist…</p>
   <ul v-else>
    <li v-for="step in requirements.steps" :key="step.key">
     <strong>{{ step.title }}</strong> — {{ step.staffOverride ? 'Staff exception' : step.complete ? 'Complete' : 'Required' }}
-    <p v-if="step.staffOverride">{{ step.staffOverride.reason }} <small>Recorded by {{ step.staffOverride.actorName }} · {{ new Date(step.staffOverride.at).toLocaleString() }}</small></p>
+    <p v-if="step.staffOverride">{{ step.staffOverride.reason }} <button v-if="step.staffOverride.evidence?.documentId" type="button" @click="openEvidence(step.staffOverride.evidence.documentId)">Open signed agreement</button><small>Recorded by {{ step.staffOverride.actorName }} · {{ new Date(step.staffOverride.at).toLocaleString() }}</small></p>
     <button v-if="requirements.editable && step.canOverride && (!step.complete || step.staffOverride)" type="button" :disabled="saving" @click="edit(step)">{{ step.staffOverride ? 'Restore requirement' : 'Record staff exception' }}</button>
    </li>
   </ul>
@@ -21,7 +22,9 @@
 </template>
 <script setup>
 import {ref,watch} from 'vue';
+import AgreementEvidence from '../hiring/AgreementEvidence.vue';
 import api from '../../services/api';
+async function openEvidence(id){try{const{data}=await api.get(`/hiring/candidates/${props.userId}/agreement-evidence/${id}`,{params:{agencyId:props.agencyId},responseType:'blob'});const url=URL.createObjectURL(data);const link=document.createElement('a');link.href=url;link.download='Signed employment agreement.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}catch{error.value='Could not open the saved agreement. Your evidence remains saved.';}}
 const props=defineProps({userId:{type:Number,required:true},agencyId:{type:[Number,String],required:true}});
 const emit=defineEmits(['changed']);const requirements=ref({steps:[],editable:false}),loading=ref(false),saving=ref(false),error=ref(''),selected=ref(null),reason=ref('');let sequence=0;
 async function load(){const request=++sequence;selected.value=null;loading.value=true;error.value='';try{const{data}=await api.get(`/hiring/candidates/${props.userId}/prehire-requirements`,{params:{agencyId:props.agencyId}});if(request===sequence)requirements.value=data;}catch(e){if(request===sequence)error.value=e.response?.data?.error?.message || 'Could not load pre-hire checklist.';}finally{if(request===sequence)loading.value=false;}}

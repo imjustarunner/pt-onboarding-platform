@@ -12,7 +12,7 @@ export async function onboardingStandardDocuments(agencyId, ids = [], db = pool)
   const [rows] = await db.execute(
     `SELECT id, name, lifecycle_item_key, document_type, document_action_type, document_stage, version, updated_at,
        template_type, file_path, field_definitions, html_content
-     FROM document_templates WHERE agency_id=? AND organization_id IS NULL AND is_active=1 AND COALESCE(is_archived,0)=0
+     FROM document_templates WHERE agency_id=? AND organization_id IS NULL AND COALESCE(is_user_specific,0)=0 AND user_id IS NULL AND is_active=1 AND COALESCE(is_archived,0)=0
        AND id IN (${selected.map(() => '?').join(',')})`,
     [agencyId, ...selected]
   );

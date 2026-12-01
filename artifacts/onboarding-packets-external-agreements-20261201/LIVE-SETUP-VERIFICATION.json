@@ -1,0 +1,241 @@
+{
+  "verifiedAt": "2026-12-01T19:33:30.449Z",
+  "scope": "Owner-approved ITSCO 2 / NLU 6 onboarding setup; Melissa task and authorized email",
+  "applicationLoginUsed": false,
+  "automationRecord": {
+    "id": 2059,
+    "role": "assistant",
+    "status": "INACTIVE_EMPLOYEE",
+    "is_active": 0,
+    "is_assistant_account": 1,
+    "no_password": 1,
+    "no_username": 1,
+    "memberships": 0
+  },
+  "companies": [
+    {
+      "id": 2,
+      "standardDocuments": [
+        204,
+        205,
+        206,
+        207,
+        208
+      ],
+      "packageId": 7,
+      "trainingReviewRequired": true
+    },
+    {
+      "id": 6,
+      "standardDocuments": [
+        214,
+        215,
+        216,
+        217,
+        218
+      ],
+      "packageId": 8,
+      "trainingReviewRequired": true
+    }
+  ],
+  "privatePdfObjectsVerified": 20,
+  "templates": [
+    {
+      "id": 204,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 16
+    },
+    {
+      "id": 205,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 21
+    },
+    {
+      "id": 206,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 8
+    },
+    {
+      "id": 207,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 208,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 209,
+      "agency_id": 2,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 12
+    },
+    {
+      "id": 210,
+      "agency_id": 2,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 211,
+      "agency_id": 2,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 212,
+      "agency_id": 2,
+      "is_active": 0,
+      "document_action_type": "signature",
+      "fieldCount": 4
+    },
+    {
+      "id": 213,
+      "agency_id": 2,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 214,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 16
+    },
+    {
+      "id": 215,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 21
+    },
+    {
+      "id": 216,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 8
+    },
+    {
+      "id": 217,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 218,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 219,
+      "agency_id": 6,
+      "is_active": 1,
+      "document_action_type": "signature",
+      "fieldCount": 12
+    },
+    {
+      "id": 220,
+      "agency_id": 6,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 221,
+      "agency_id": 6,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    },
+    {
+      "id": 222,
+      "agency_id": 6,
+      "is_active": 0,
+      "document_action_type": "signature",
+      "fieldCount": 4
+    },
+    {
+      "id": 223,
+      "agency_id": 6,
+      "is_active": 0,
+      "document_action_type": "review",
+      "fieldCount": 0
+    }
+  ],
+  "reviewTask": {
+    "id": 3104,
+    "status": "pending",
+    "assigned_to_user_id": 538,
+    "assigned_to_agency_id": 2,
+    "assigned_by_user_id": null,
+    "is_private": 1,
+    "reference_id": 269
+  },
+  "reviewSource": {
+    "id": 269,
+    "agency_id": 2,
+    "owner_user_id": 538,
+    "scope": "personal",
+    "visibility": "internal",
+    "status": "needs_review",
+    "created_by": null
+  },
+  "email": {
+    "request_id": "30c08897-390f-4b6c-97b7-da5ef7d417e9",
+    "status": "sent",
+    "communication_id": 8730,
+    "communication": {
+      "id": 8730,
+      "delivery_status": "sent",
+      "hasTransportMessageId": 1,
+      "sent_at": "2026-12-01T19:15:45.000Z",
+      "delivered_at": null
+    },
+    "inboxReceiptVerified": false
+  },
+  "auditEvents": [
+    {
+      "id": 143152,
+      "action_type": "onboarding_benefits_review_requested",
+      "user_id": null,
+      "agency_id": 2
+    },
+    {
+      "id": 143153,
+      "action_type": "automation_attribution_record_created",
+      "user_id": null,
+      "agency_id": 2
+    },
+    {
+      "id": 143176,
+      "action_type": "onboarding_source_packet_configured",
+      "user_id": null,
+      "agency_id": 2
+    },
+    {
+      "id": 143177,
+      "action_type": "onboarding_source_packet_configured",
+      "user_id": null,
+      "agency_id": 6
+    }
+  ]
+}
