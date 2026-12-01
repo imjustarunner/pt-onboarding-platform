@@ -15,6 +15,8 @@ export default {
   'src/services/__tests__/hire.inactiveDecision.mysql.test.js',
   'src/services/__tests__/scheduling.officeAutomaticBooking.mysql.test.js',
   'src/services/__tests__/scheduling.officeReconciliation.mysql.test.js',
-  'src/services/__tests__/office1904Release.mysql.test.js'
+  'src/services/__tests__/office1904Release.mysql.test.js',
+  'src/services/mobile/__tests__/clinicalPrivacy.mysql.test.js',
+  'src/services/__tests__/hire.onboardingWorkbench.mysql.test.js'
  ]}
 };

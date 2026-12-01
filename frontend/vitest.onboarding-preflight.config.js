@@ -9,6 +9,7 @@ export default {
  'src/composables/__tests__/useAppointmentChange.test.js','src/composables/__tests__/AppointmentChangeWizard.test.js','src/components/schedule/__tests__/meetingDateReschedule.test.js',
  'src/components/schedule/__tests__/officeSessionBookingFlow.test.js','src/components/schedule/__tests__/appointmentReschedule.test.js','src/utils/__tests__/appointmentLocationChoices.test.js',
  'src/views/admin/__tests__/HiringWorkspace.test.js','src/views/admin/__tests__/HiringDashboardCompanyScope.test.js',
+ 'src/views/admin/__tests__/OnboardingWorkbench.test.js',
  'src/components/admin/__tests__/ClientReminderTextConsent.test.js','src/components/admin/__tests__/GuardianNotificationPreferences.test.js',
  'src/utils/__tests__/treatmentPlanPathway.test.js','src/utils/__tests__/credentialNormalization.supervisor.test.js',
  'src/views/__tests__/hire.*.test.js','src/views/__tests__/CandidatePreHirePortal.account.test.js',

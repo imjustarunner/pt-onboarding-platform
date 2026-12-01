@@ -27,6 +27,7 @@ jobs:
       MOBILE_MYSQL_TEST: '1'
       MOBILE_MYSQL_PORT: '3306'
       MOBILE_MYSQL_PASSWORD: synthetic-assignment-test
+      NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,7 +39,17 @@ jobs:
         working-directory: backend
       - run: npm rebuild bcrypt
         working-directory: backend
-      - run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.assignment-access.config.js
+      - name: Clinical assignment access on actual MySQL8 without skips
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.assignment-access.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-assignment.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const report=JSON.parse(fs.readFileSync('/tmp/clinical-assignment.json'));
+          assert.equal(report.success,true);assert.equal(report.numPendingTests,0);assert.ok(report.numPassedTests>=235);
+          const sql=report.testResults.find(file=>file.name.endsWith('/clinicalPrivacy.mysql.test.js'));
+          assert.ok(sql?.assertionResults.length>=11);assert.ok(sql.assertionResults.every(test=>test.status==='passed'));
+          console.log(JSON.stringify({suite:'clinical-assignment-access',passed:report.numPassedTests,skipped:report.numPendingTests,nativeMysqlCases:sql.assertionResults.length}));
+          NODE
   recovered-features:
     runs-on: ubuntu-latest
     steps:

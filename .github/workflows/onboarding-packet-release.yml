@@ -54,10 +54,11 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs'; import assert from 'node:assert/strict';
-          for(const [suite,minimum] of [['backend',3200],['frontend',307]]) {
+          for(const [suite,minimum] of [['backend',4853],['frontend',406]]) {
             const r=JSON.parse(fs.readFileSync(`/tmp/onboarding-${suite}.json`));
             assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=minimum);
             const required=suite==='backend'?['internScheduling.test.js','staffCareEligibility.test.js','bachelorsServiceCodePolicy.test.js','staffVerbalReminderConsent.test.js','sessionNotification.affiliatedRecipients.test.js','sessionNotification.recipientIsolation.test.js','appointmentFamilyRecipients.test.js','hire.workspace.test.js','scopedPeopleOpsBillingRepair.test.js','agencyAccessPolicy.test.js','hire.inactiveDecision.test.js','hire.setupLibrary.test.js','scheduling.officeAutomaticApproval.test.js','scheduling.sessionOfficeBooking.test.js']:['officeSessionBookingFlow.test.js','HiringWorkspace.test.js','ClientReminderTextConsent.test.js','GuardianNotificationPreferences.test.js','treatmentPlanPathway.test.js'];
+            required.push(...(suite==='backend'?['clinicalAssignmentAccess.test.js','clientChartImportAccess.test.js','hire.agreementEvidence.test.js','hire.onboardingSourcePacket.test.js','hire.onboardingTrainingReview.test.js']:['OnboardingWorkbench.test.js','AgreementEvidence.test.js']));
             for(const suffix of required){const file=r.testResults.find(x=>x.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>0,`Missing ${suffix}`);assert.ok(file.assertionResults.every(x=>x.status==='passed'),`Incomplete ${suffix}`);}
             console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
           }
@@ -85,6 +86,7 @@ jobs:
       RECOVERY_TEST_MYSQL_PORT: '33316'
       HIRING_INACTIVE_TEST_MYSQL_PORT: '33316'
       ROOM_MIGRATION_MYSQL_PORT: '33316'
+      HIRING_ONBOARDING_TEST_MYSQL_PORT: '33316'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -107,7 +109,7 @@ jobs:
           import fs from 'node:fs'; import assert from 'node:assert/strict';
           const r=JSON.parse(fs.readFileSync('/tmp/onboarding-mysql.json'));
           assert.equal(r.success,true); assert.equal(r.numPendingTests,0);
-          assert.equal(r.testResults.length,13);
+          assert.equal(r.testResults.length,15);
           for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.profileIntegrity.mysql.test.js','clientTerminationWorkflow.mysql.test.js','staffVerbalReminderConsent.mysql.test.js','releaseCareHiring.mysql.test.js','adminSchoolAssignments.mysql.test.js','hire.inactiveDecision.mysql.test.js','scheduling.officeAutomaticBooking.mysql.test.js','scheduling.officeReconciliation.mysql.test.js','office1904Release.mysql.test.js']) {
             const suite=r.testResults.find(x=>x.name.endsWith('/'+suffix));
             assert.ok(suite?.assertionResults.length>0); assert.ok(suite.assertionResults.every(x=>x.status==='passed'));
@@ -128,8 +130,12 @@ jobs:
           const office=r.testResults.find(x=>x.name.endsWith('/scheduling.officeAutomaticBooking.mysql.test.js'));
           const reconcile=r.testResults.find(x=>x.name.endsWith('/scheduling.officeReconciliation.mysql.test.js'));
           const migration=r.testResults.find(x=>x.name.endsWith('/office1904Release.mysql.test.js'));
+          const clinicalAssignments=r.testResults.find(x=>x.name.endsWith('/clinicalPrivacy.mysql.test.js'));
+          const workbench=r.testResults.find(x=>x.name.endsWith('/hire.onboardingWorkbench.mysql.test.js'));
+          assert.ok(clinicalAssignments?.assertionResults.length>=11);assert.ok(clinicalAssignments.assertionResults.every(x=>x.status==='passed'));
+          assert.ok(workbench?.assertionResults.length>=7);assert.ok(workbench.assertionResults.every(x=>x.status==='passed'));
           assert.ok(inactive.assertionResults.length>=4);assert.ok(office.assertionResults.length>=6);assert.ok(reconcile.assertionResults.length>=4);assert.ok(migration.assertionResults.length>=6);
-          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length,careHiringCases:careHiring.assertionResults.length,recipientConsentCases:consent.assertionResults.length,adminAssignmentCases:adminAssignments.assertionResults.length,inactiveHiringCases:inactive.assertionResults.length,automaticOfficeCases:office.assertionResults.length,officeReconciliationCases:reconcile.assertionResults.length,migration1904Cases:migration.assertionResults.length}));
+          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length,careHiringCases:careHiring.assertionResults.length,recipientConsentCases:consent.assertionResults.length,adminAssignmentCases:adminAssignments.assertionResults.length,inactiveHiringCases:inactive.assertionResults.length,automaticOfficeCases:office.assertionResults.length,officeReconciliationCases:reconcile.assertionResults.length,migration1904Cases:migration.assertionResults.length,clinicalAssignmentCases:clinicalAssignments.assertionResults.length,onboardingWorkbenchCases:workbench.assertionResults.length}));
           NODE
       - name: Build integrated frontend and public sites once
         working-directory: frontend

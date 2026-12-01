@@ -3,7 +3,8 @@ import intern from './vitest.intern-eligibility.config.js';
 import consent from './vitest.client-text-consent.config.js';
 import reminders from './vitest.mobile-verbal-reminders.config.js';
 import hiring from './vitest.hiring-workspace.config.js';
-const combined=[...new Set([intern,consent,reminders,hiring,office].flatMap(c=>c.test.include))];
+import assignments from './vitest.assignment-access.config.js';
+const combined=[...new Set([intern,consent,reminders,hiring,office,assignments].flatMap(c=>c.test.include))];
 export default {
  root:new URL('.',import.meta.url).pathname,
  cacheDir:process.env.PT_RELEASE_TEST_CACHE || new URL('./node_modules/.vite/onboarding-preflight',import.meta.url).pathname,
