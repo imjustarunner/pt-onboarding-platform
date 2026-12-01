@@ -4,8 +4,12 @@ import HireStepReview from '../HireStepReview.vue';
 import Preview from '../HireSetupDocumentPreview.vue';
 import { builtInHireDocument } from '../../../navigation/hireDocuments.js';
 vi.mock('../../../services/api', () => ({ default: { get: vi.fn() } }));
-vi.mock('../../documents/PDFPreview.vue', () => ({ default: { name: 'PDFPreview', props: ['pdfUrl'], template: '<div class="pdf-preview-stub" />' } }));
+// Stub the async component at the Vue boundary. A module mock alone can race
+// its loader during teardown and accidentally initialize PDF.js in jsdom.
+vi.mock('pdfjs-dist', () => { throw new Error('Preview request tests must not initialize the browser PDF renderer.'); });
 import api from '../../../services/api';
+const pdfPreviewStub = { name: 'PDFPreview', props: ['pdfUrl'], template: '<div class="pdf-preview-stub" />' };
+const mountPreview = props => mount(Preview, { props, global: { stubs: { PDFPreview: pdfPreviewStub } } });
 let wrapper;
 beforeEach(() => { vi.clearAllMocks(); URL.createObjectURL = vi.fn(() => 'blob:preview'); URL.revokeObjectURL = vi.fn(); });
 afterEach(() => wrapper?.unmount());
@@ -24,7 +28,7 @@ it('requires each step to be reviewed and invalidates only the changed item', as
 });
 it('opens the saved job document inline with a local loading state and releases the preview on close', async () => {
   api.get.mockResolvedValue({ data: new Blob(['pdf'], { type: 'application/pdf' }) });
-  wrapper = mount(Preview, { props: { title: 'Identogo', agencyId: 2, jobId: 3, documentId: 'identogo' } });
+  wrapper = mountPreview({ title: 'Identogo', agencyId: 2, jobId: 3, documentId: 'identogo' });
   expect(api.get).not.toHaveBeenCalled();
   await wrapper.get('button').trigger('click'); await flushPromises();
   expect(api.get).toHaveBeenCalledWith('/hiring/packet-preview/document', expect.objectContaining({ params: expect.objectContaining({ agencyId: 2, jobId: 3, documentId: 'identogo' }), skipGlobalLoading: true, responseType: 'blob' }));
@@ -34,7 +38,7 @@ it('opens the saved job document inline with a local loading state and releases 
 it('does not display a stale preview after its source changes during loading', async () => {
   let resolveFirst;
   api.get.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; })).mockResolvedValueOnce({ data: new Blob(['new'], { type: 'application/pdf' }) });
-  wrapper = mount(Preview, { props: { title: 'First', agencyId: 2, templateId: 1 } });
+  wrapper = mountPreview({ title: 'First', agencyId: 2, templateId: 1 });
   await wrapper.get('button').trigger('click'); await wrapper.setProps({ title: 'Second', templateId: 2 }); await flushPromises();
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   resolveFirst({ data: new Blob(['old'], { type: 'application/pdf' }) }); await flushPromises();
