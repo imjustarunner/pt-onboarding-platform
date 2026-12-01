@@ -5,7 +5,7 @@ vi.mock('../personalMailbox.service.js',()=>({ensurePersonalMailboxForAddress:vi
 vi.mock('../departmentalSenderReadiness.service.js',()=>({ensureDepartmentalSenderReady:vi.fn(async()=>({ready:true,transport:'workspace_smtp_relay'}))}));
 import pool from '../../config/database.js';
 import Directory from '../googleWorkspaceDirectory.service.js';
-import {reconcileManagedWorkspaceGroups,retryNewGroupPropagation} from '../managedWorkspaceGroups.service.js';
+import {ensureManagedAppGroup,reconcileManagedWorkspaceGroups,retryNewGroupPropagation} from '../managedWorkspaceGroups.service.js';
 import {ensureDepartmentalSenderReady} from '../departmentalSenderReadiness.service.js';
 const staff={id:12,first_name:'Staff',email:'staff-person@itsco.health',personal_email:'personal@example.org',mailbox_emails:'staff-person@itsco.health',role:'provider',status:'ACTIVE_EMPLOYEE',is_active:1,is_archived:0,is_demo:0,membership_active:1,credential:'MA, LPCC'};
 let roster,client;
@@ -195,4 +195,21 @@ it('removes previously mirrored departmental members after their agency membersh
  Directory.listGroupMembers.mockResolvedValue([{email:staff.email,role:'MEMBER'}]);
  const [report]=await reconcileManagedWorkspaceGroups({enrolledOnly:true});
  expect(report.groups[0].removed).toEqual([staff.email]);
+});
+
+
+it('replaces the generated email invitation with the posting restriction while preserving custom descriptions', async () => {
+ const db={beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),
+  execute:vi.fn(async sql=>sql.startsWith('SELECT * FROM managed_workspace_groups')
+   ? [[{id:4,contact_id:5,chat_thread_id:6,meeting_group_id:7}]] : [[]])};
+ pool.getConnection=vi.fn(async()=>db);
+ await ensureManagedAppGroup({agencyId:2,plan:{key:'clinical',label:'Clinical',email:'clinical@example.test'},
+  userIds:[12],managerUserIds:[99],memberEmails:['member@example.test']});
+ const update=db.execute.mock.calls.find(([sql])=>sql.startsWith('UPDATE chat_threads SET description'));
+ expect(update[0]).toContain("membership_rule='managed_workspace_group' AND description=?");
+ expect(update[1]).toEqual([
+  "Chat with Clinical in the app. Only this group's managers can email its members at clinical@example.test.",
+  6,'Chat with Clinical. Messages stay in the app. Email the group separately at clinical@example.test.'
+ ]);
+ expect(db.commit).toHaveBeenCalledOnce();
 });

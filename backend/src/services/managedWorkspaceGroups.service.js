@@ -102,10 +102,19 @@ export async function ensureManagedAppGroup({ agencyId, plan, userIds, managerUs
         VALUES (?,?,?,1,'manual',?,'managed_workspace_group',1)`, [agencyId,`${plan.label} (group)`,plan.email,group.id]);
       contactId=result.insertId;
     }
+    const legacyDescription = `Chat with ${plan.label}. Messages stay in the app. Email the group separately at ${plan.email}.`;
+    const managerOnlyEmail = !DEPARTMENTAL_GROUPS[plan.key] && !['spanish', FOUNDERS_GROUP_KEY].includes(plan.key);
+    const description = managerOnlyEmail
+      ? `Chat with ${plan.label} in the app. Only this group's managers can email its members at ${plan.email}.`
+      : legacyDescription;
+    if (threadId && managerOnlyEmail) {
+      await db.execute("UPDATE chat_threads SET description=? WHERE id=? AND membership_rule='managed_workspace_group' AND description=?",
+        [description, threadId, legacyDescription]);
+    }
     if (!threadId) {
       const [result] = await db.execute(`INSERT INTO chat_threads
         (agency_id,thread_type,name,slug,description,visibility,membership_rule)
-        VALUES (?,'channel',?,?,?,'private','managed_workspace_group')`, [agencyId,plan.label,`workspace-${plan.key.replace(':','-')}`,`Chat with ${plan.label}. Messages stay in the app. Email the group separately at ${plan.email}.`]);
+        VALUES (?,'channel',?,?,?,'private','managed_workspace_group')`, [agencyId,plan.label,`workspace-${plan.key.replace(':','-')}`,description]);
       threadId=result.insertId;
     }
     if (!meetingId) {

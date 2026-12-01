@@ -45,6 +45,37 @@ export async function checkGroupEmailPosting({agencyId, userId, to, cc, bcc}) {
   }
 }
 
+/** Add the same posting restriction used by Send to visible recipient choices. */
+export async function annotateManagedGroupEmailAvailability(people, userId) {
+  const byAgency = new Map();
+  for (const person of people) {
+    if (!person.email || !person.agencyId) continue;
+    const agencyId = Number(person.agencyId);
+    if (!byAgency.has(agencyId)) byAgency.set(agencyId, []);
+    byAgency.get(agencyId).push(person);
+  }
+  for (const [agencyId, recipients] of byAgency) {
+    const groups = await managedEmailGroups({to: recipients.map(person => person.email)}, agencyId);
+    for (const group of groups) {
+      try {
+        await assertManagedGroupManager(group, userId);
+      } catch (error) {
+        if (error.code !== 'GROUP_MANAGER_REQUIRED') throw error;
+        const reason = error.message + ' Ask a group manager to send your message.';
+        const groupAddresses = new Set([String(group.email).toLowerCase()]);
+        if (group.group_key === 'spanish') groupAddresses.add(String(group.email).toLowerCase().replace(/^spanish@/, 'espanol@'));
+        for (const person of recipients) {
+          if (!groupAddresses.has(String(person.email).trim().toLowerCase())) continue;
+          person.methods = [...(person.methods || []).filter(method => method.id !== 'email'),
+            {id: 'email', available: false, recommended: false, reason}];
+          if (person.preferredMethod === 'email') person.preferredMethod = null;
+        }
+      }
+    }
+  }
+  return people;
+}
+
 /** Expand authorized distribution groups into Bcc only at delivery. */
 export async function managedGroupEnvelope({to,cc=null,bcc=null,actorUserId}) {
   const groups = await managedEmailGroups({to, cc, bcc});

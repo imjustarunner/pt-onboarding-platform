@@ -22,6 +22,27 @@ describe('new email recipient directory', () => {
     expect(wrapper.emitted('pick')[0]).toEqual([alice]);
     expect(api.post).not.toHaveBeenCalled();
   });
+  it('shows why a distribution list is unavailable and prevents selecting it as an email recipient', async () => {
+    const reason = 'Only this group’s managers can contact its members. Ask a group manager to send your message.';
+    const clinical = {personKey:'contact:7@2', displayName:'Clinical (group)', email:'clinical@example.test', kinds:['contact'],
+      methods:[{id:'email',available:false,reason}]};
+    api.get.mockResolvedValue({data:{sections:{contacts:[clinical]}}});
+    wrapper=mount(Modal,{props:{agencyId:2,channel:'email'}}); await flushPromises();
+    const choice=wrapper.get('.scm-person');
+    expect(choice.element.disabled).toBe(true);
+    expect(choice.text()).toContain(reason);
+    expect(choice.attributes('title')).toBe(reason);
+    await choice.trigger('click');
+    expect(wrapper.emitted('pick')).toBeUndefined();
+  });
+  it('keeps an authorized group available to its manager', async () => {
+    const clinical = {personKey:'contact:7@2', displayName:'Clinical (group)', email:'clinical@example.test', kinds:['contact'],
+      methods:[{id:'email',available:true}]};
+    api.get.mockResolvedValue({data:{sections:{contacts:[clinical]}}});
+    wrapper=mount(Modal,{props:{agencyId:2,channel:'email'}}); await flushPromises();
+    await wrapper.get('.scm-person').trigger('click');
+    expect(wrapper.emitted('pick')[0]).toEqual([clinical]);
+  });
   it('disables people without an email rather than opening an empty email conversation', async () => {
     api.get.mockResolvedValue({data:{sections:{clients:[{personKey:'client:1@2',displayName:'Client',kinds:['client']}]}}});
     wrapper=mount(Modal,{props:{agencyId:2,channel:'email'}}); await flushPromises();

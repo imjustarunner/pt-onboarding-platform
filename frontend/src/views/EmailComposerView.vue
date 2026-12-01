@@ -205,7 +205,7 @@ async function send({confirmMissingAttachment=false, deliveryChoice=null} = {}) 
     }
     if (detail?.code === 'GROUP_MANAGER_REQUIRED') {
       status.value = 'Draft saved';
-      error.value = 'This group restricts who can email its members. Ask a group manager to send the message or change the recipient.';
+      error.value = 'Only group managers can email this list. Ask a group manager to send the message or choose another recipient.';
       return;
     }
     error.value = detail?.message || 'Could not confirm sending. Check the conversation before retrying.';
