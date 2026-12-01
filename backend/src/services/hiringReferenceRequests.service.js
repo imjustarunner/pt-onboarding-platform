@@ -64,22 +64,31 @@ function wasReferenceInvited(row) {
 export async function prehireReferenceStatus({ agencyId, user, profile, agency }) {
   const required = agency?.slug === 'itsco' && ['PROSPECTIVE', 'PENDING_SETUP'].includes(user?.status);
   if (!required) return { required: false, ready: true };
+  if (!profile?.id) return { required, ready: false, sendable: 0, message: 'No hiring reference record was found for this applicant.' };
   const contacts = parseReferencesArray(profile)
     .map((ref, index) => ({ index, email: String(ref?.email || '').trim().toLowerCase(), present: !!(ref?.name || ref?.phone || ref?.phone_number || ref?.email) }))
     .filter(ref => ref.present);
-  if (!contacts.length) return { required, ready: false, sendable: 0, message: 'Add professional references with the applicant’s authorization before starting pre-hire.' };
-  const [requests, [completedByPhone]] = await Promise.all([
-    HiringReferenceRequest.listByProfileAndAgency(profile.id, agencyId),
-    pool.execute('SELECT reference_index FROM hiring_reference_contacts WHERE hiring_profile_id=? AND agency_id=? AND contact_method=? AND outcome=?',
-      [profile.id, agencyId, 'phone', 'completed'])
+  // Saved responses are independent records. Older stage changes could erase
+  // the contact projection; that must not erase readiness or trigger a resend.
+  const [savedRequests, [completedByPhone]] = await Promise.all([
+    HiringReferenceRequest.listReadinessByProfileAndAgency(profile.id, agencyId, user.id),
+    pool.execute('SELECT reference_index FROM hiring_reference_contacts WHERE hiring_profile_id=? AND agency_id=? AND candidate_user_id=? AND contact_method=? AND outcome=?',
+      [profile.id, agencyId, user.id, 'phone', 'completed'])
   ]);
+  const requests = savedRequests.filter(row => Number(row.candidate_user_id) === Number(user.id));
+  const completedEmails = new Set(requests.filter(row => row.status === 'completed').map(row => String(row.reference_email || '').trim().toLowerCase()).filter(Boolean));
+  const onlineCompletedIndexes = new Set(requests.filter(row => row.status === 'completed').map(row => Number(row.reference_index)));
+  const completed = completedEmails.size + new Set(completedByPhone.map(row => Number(row.reference_index)).filter(index => !onlineCompletedIndexes.has(index))).size;
+  if (!contacts.length) return completed
+    ? { required, ready: true, sendable: 0, completed, evidence: 'completed_history' }
+    : { required, ready: false, sendable: 0, completed: 0, message: 'Add professional references with the applicant’s authorization before starting pre-hire.' };
   const pending = contacts.filter(ref =>
     !completedByPhone.some(row => Number(row.reference_index) === ref.index) &&
-    !requests.some(row => Number(row.reference_index) === ref.index &&
-      String(row.reference_email || '').toLowerCase() === ref.email &&
+    !requests.some(row => ref.email &&
+      String(row.reference_email || '').trim().toLowerCase() === ref.email &&
       wasReferenceInvited(row))
   );
-  if (!pending.length) return { required, ready: true, sendable: 0 };
+  if (!pending.length) return { required, ready: true, sendable: 0, completed };
   const withEmail = pending.filter(ref => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ref.email));
   const consent = withEmail.length ? await resolveHiringReferenceConsent({ profile, agencyId, candidateUserId: user.id }) : null;
   return {

@@ -49,6 +49,7 @@ describe('hiring workspace relational reads',()=>{
   expect([...page.rows,...second.rows].some(r=>r.candidate_id>=900)).toBe(false);
  });
  it('keeps Not hired directly searchable and sortable',async()=>{
+  sql.exec("UPDATE users SET status='INACTIVE_EMPLOYEE' WHERE id=2");
   const result=await load({agencyId:1,stage:'not_hired',q:'Applicant 2',sort:'name'});expect(result.total).toBe(1);expect(result.rows[0].candidate_id).toBe(2);
  });
  it('returns actual scoped team ratings and overdue hiring tasks',async()=>{

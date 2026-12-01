@@ -128,6 +128,7 @@
                     {{ detail.jobDescription?.title || detail.profile?.applied_role || 'Applicant' }}
                   </div>
                   <div class="detail-role muted">Applicant #{{ detail.user?.id }} · Company #{{ effectiveAgencyId }} · {{ agencyChoices.find(a => Number(a.id) === Number(effectiveAgencyId))?.name || `Company #${effectiveAgencyId}` }}<span v-if="detail.jobDescription?.id"> · Job #{{ detail.jobDescription.id }}</span> · Account role: {{ detail.user?.role || 'Not available' }}</div>
+                  <p v-if="detail.profile?.stage === 'not_hired' && detail.user?.status === 'INACTIVE_EMPLOYEE'" class="muted" role="status">Inactive applicant · Application, references and documents retained.</p>
                   <div class="detail-meta contact-meta">
                     <span v-if="detail.user?.personal_email || detail.user?.email">{{ detail.user?.personal_email || detail.user?.email }}</span>
                     <span v-if="detail.user?.phone_number">{{ detail.user.phone_number }}</span>
@@ -689,7 +690,7 @@ const props = defineProps({
   embeddedInitialTab: { type: String, default: 'interview' }
 });
 
-const emit = defineEmits(['candidate-created','create-closed']);
+const emit = defineEmits(['candidate-created','create-closed','candidate-not-hired']);
 const agencyStore = useAgencyStore();
 const authStore = useAuthStore();
 const route = useRoute();
@@ -1167,13 +1168,14 @@ const deletingApplicant = ref(false);
 const markNotHired = async () => {
   if (!selectedId.value || !effectiveAgencyId.value) return;
   // eslint-disable-next-line no-alert
-  const ok = confirm('Mark this applicant as not hired? They will be removed from Applications and available under the Not hired list.');
+  const ok = confirm('Mark this applicant as not hired? Their account becomes inactive and their application, references and history remain available in Not hired. No archive or email is created.');
   if (!ok) return;
   try {
     markingNotHired.value = true;
     await api.post(`/hiring/candidates/${selectedId.value}/not-hired`, {}, { params: { agencyId: effectiveAgencyId.value } });
+    emit('candidate-not-hired', { candidateId: selectedId.value, agencyId: effectiveAgencyId.value });
     selectedId.value = null;
-    stageFilter.value = 'active';
+    stageFilter.value = 'not_hired';
     await refresh();
   } catch (e) {
     alert(e.response?.data?.error?.message || 'Failed to update applicant');

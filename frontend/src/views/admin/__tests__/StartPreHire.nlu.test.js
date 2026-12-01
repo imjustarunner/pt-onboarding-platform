@@ -12,7 +12,7 @@ beforeEach(()=>{
   url.endsWith('/prehire-reference-status')?{ready:true}:
   url.endsWith('/wizard-context')?{contractTenant:'nlu',serviceCompensation:{programs:{h2014:{rates:{3:[20,20,20,22,22]},indirectMinutesPerHour:10},homework_help:{rates:{3:[20,20,20,22,22]},indirectMinutesPerHour:0}}},tokens:{COMPANY_ADDRESS:'QA office',CREDENTIAL:'MA',CONTRACT_SERVICE_ROLES:['tutoring']},configs:[{id:1,is_active:1,pay_mode:'hourly'}],suggested:{configId:1,compensationCategory:3,officeLocationId:12},offices:[{id:12,name:'QA office',address:'QA address'}],compensationCategories:{3:{label:'Master’s-Level'}},compensationLevels:[{category:3,level:4,paySystem:{creditRate:46,hcodeRate:32,indirectRate:22}}]}:
   url==='/hiring/settings'?{portal_workflow:{handbookUrl:'https://example.com/qa-handbook'}}:
-  url==='/users'?[{id:99,first_name:'QA',last_name:'Supervisor',role:'provider',has_supervisor_privileges:1},{id:100,first_name:'Not',last_name:'Supervisor',role:'provider'}]:
+  url==='/hiring/setup-library'?{packages:[],templates:[],staff:[{id:99,first_name:'QA',last_name:'Supervisor',role:'provider',has_supervisor_privileges:1},{id:100,first_name:'Not',last_name:'Supervisor',role:'provider'}]}:
   url.endsWith('/prehire-draft')?{revision:0,draft:null}:
   url==='/contracts/infer-compensation'?{compensationCategory:3,payCategoryLabel:'Master’s'}:
   url==='/hiring/candidates/1888'?{user:{first_name:'QA',last_name:'Candidate'},profile:{credential:'MA'},jobDescription:{title:'Tutor',prehireConfig:{documents:[]}}}:
@@ -96,4 +96,10 @@ it('explains only the selected student training path and previews that selection
  await wrapper.get('#prehire-level').setValue('4');await wrapper.get('input[type=radio][value=no]').setValue(true);
  await wrapper.get('#prehire-preview-button').trigger('click');await flushPromises();
  expect(m.post.mock.calls.at(-1)[1].tokens).toMatchObject({AGREEMENT_VARIANT:'student',TRAINING_START_PHASE:'internship'});
+});
+
+it('loads setup through hiring-scoped resources without requiring admin library or user-list access',async()=>{
+ await page();
+ expect(m.get).toHaveBeenCalledWith('/hiring/setup-library',expect.objectContaining({params:{agencyId:453}}));
+ expect(m.get.mock.calls.map(([url])=>url).some(url=>url==='/users'||url.startsWith('/onboarding-packages')||url.startsWith('/document-templates'))).toBe(false);
 });

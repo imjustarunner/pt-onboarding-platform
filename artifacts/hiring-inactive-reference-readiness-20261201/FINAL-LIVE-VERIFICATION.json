@@ -1,0 +1,60 @@
+{
+  "verifiedAtUtc": "2026-12-01T18:15:01.147Z",
+  "approvedScope": {
+    "companies": [
+      1,
+      2,
+      6,
+      377
+    ],
+    "correction": "Existing Not hired workforce applicants only; restore legacy archives as inactive. No guardian or active employee lifecycle changes."
+  },
+  "notHiredLifecycleCounts": [
+    {
+      "agency_id": 2,
+      "role": "provider",
+      "status": "INACTIVE_EMPLOYEE",
+      "is_active": 0,
+      "is_archived": 0,
+      "records": 31
+    },
+    {
+      "agency_id": 2,
+      "role": "client_guardian",
+      "status": "PROSPECTIVE",
+      "is_active": 1,
+      "is_archived": 0,
+      "records": 2
+    },
+    {
+      "agency_id": 6,
+      "role": "provider",
+      "status": "INACTIVE_EMPLOYEE",
+      "is_active": 0,
+      "is_archived": 0,
+      "records": 4
+    }
+  ],
+  "appendOnlyAudits": [
+    {
+      "request_id": "owner-20261201-itsco-archived-not-hired-to-inactive",
+      "first_audit_id": 142764,
+      "last_audit_id": 142776,
+      "records": 13,
+      "automation_rows": "13",
+      "applied_at_utc": "2026-12-01T18:02:11.000Z"
+    },
+    {
+      "request_id": "owner-20261201-itsco-nlu-not-hired-prospective-to-inactive",
+      "first_audit_id": 142811,
+      "last_audit_id": 142832,
+      "records": 22,
+      "automation_rows": "22",
+      "applied_at_utc": "2026-12-01T18:14:05.000Z"
+    }
+  ],
+  "profilesOrDocumentsChanged": 0,
+  "accountsActivated": 0,
+  "messagesSent": 0,
+  "temporaryAccessIssued": 0
+}

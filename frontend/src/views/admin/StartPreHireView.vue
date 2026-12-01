@@ -561,18 +561,16 @@ const load = async () => {
   loading.value = true;
   error.value = '';
   try {
-    const [cand, setRes, rolesRes, usersRes, wizardRes, packagesRes, documentsRes] = await Promise.all([
+    const [cand, setRes, rolesRes, wizardRes, libraryRes] = await Promise.all([
       api.get(`/hiring/candidates/${userId.value}`, { params: { agencyId: agencyId.value }, skipGlobalLoading: true }),
       api.get('/hiring/settings', { params: { agencyId: agencyId.value }, skipGlobalLoading: true }).catch(() => ({ data: {} })),
       api.get('/hiring/signer-roles', { params: { agencyId: agencyId.value }, skipGlobalLoading: true }).catch(() => ({ data: [] })),
-      api.get('/users', { params: { agencyId: agencyId.value, staffOnly: true }, skipGlobalLoading: true }).catch(() => ({ data: [] })),
       api.get(`/contracts/candidates/${userId.value}/wizard-context`, { params: { agencyId: agencyId.value }, skipGlobalLoading: true }),
-      api.get('/onboarding-packages', { params: { agencyId: agencyId.value }, skipGlobalLoading: true }),
-      api.get('/document-templates', { params: { agencyId: agencyId.value, limit: 1000 }, skipGlobalLoading: true })
+      api.get('/hiring/setup-library', { params: { agencyId: agencyId.value }, skipGlobalLoading: true })
     ]);
     detail.value = cand.data;
     settings.value = setRes.data?.settings || setRes.data || {};
-    staffUsers.value = Array.isArray(usersRes.data) ? usersRes.data : (usersRes.data?.users || []);
+    staffUsers.value = libraryRes.data?.staff || [];
     const roles = Array.isArray(rolesRes.data) ? rolesRes.data : [];
     signerAssignments.value = mapSignerRolesWithDefaults(roles, staffUsers.value);
     wizardTokens.value = wizardRes.data?.tokens || {};
@@ -620,8 +618,8 @@ const load = async () => {
     const jd = cand.data?.jobDescription || {};
     const jobConfig = jd.prehireConfig || { documents: [] };
     jobPrehirePackageId = jobConfig.prehirePackageId || null;
-    packetPackages.value = Array.isArray(packagesRes.data) ? packagesRes.data : [];
-    packetDocumentTemplates.value = Array.isArray(documentsRes.data) ? documentsRes.data : documentsRes.data?.templates || documentsRes.data?.data || [];
+    packetPackages.value = libraryRes.data?.packages || [];
+    packetDocumentTemplates.value = libraryRes.data?.templates || [];
     const resourceDefaults = new Map((settings.value.portal_workflow?.resources || []).map(r => [r.id, r]));
     for (const r of jobConfig.workflow?.resources || []) resourceDefaults.set(r.id, r);
     baseWorkflow = { ...settings.value.portal_workflow, ...meaningfulWorkflow(jobConfig.workflow), resources: [...resourceDefaults.values()] };
@@ -795,7 +793,7 @@ async function loadCollection() {
   const current = ++collectionRequest; packageDetails.value = null; collectionError.value = '';
   if (!prehirePackageId.value) return;
   try {
-    const { data } = await api.get(`/onboarding-packages/${prehirePackageId.value}`, { skipGlobalLoading: true });
+    const { data } = await api.get(`/hiring/setup-library/packages/${prehirePackageId.value}`, { params: { agencyId: agencyId.value }, skipGlobalLoading: true });
     if (current === collectionRequest) packageDetails.value = data;
   } catch (e) { if (current === collectionRequest) collectionError.value = e.response?.data?.error?.message || 'Could not load the selected collection.'; }
 }

@@ -7,7 +7,7 @@
     <section v-if="creating"><div class="record-navigation"><h2>Add a candidate</h2><button class="button secondary" @click="cancelCreate">Back to applications</button></div><HiringCandidatesView :key="`create-${scope}`" embedded-detail-only create-on-open :embedded-agency-id="scope" @candidate-created="created" @create-closed="cancelCreate" /></section>
     <template v-else-if="candidateId">
       <div class="record-navigation"><button type="button" class="button secondary" @click="backToList">Back to {{ returnStage==='not_hired' ? 'not hired' : 'applications' }}</button><span>{{ companies.find(a=>Number(a.id)===Number(route.query.agencyId))?.name }}</span></div>
-      <div class="record-layout"><HiringCandidatesView :key="`${route.query.agencyId}:${candidateId}`" embedded-detail-only :embedded-candidate-user-id="candidateId" :embedded-agency-id="route.query.agencyId" :embedded-initial-tab="String(route.query.tab||'overview')" />
+      <div class="record-layout"><HiringCandidatesView :key="`${route.query.agencyId}:${candidateId}`" embedded-detail-only :embedded-candidate-user-id="candidateId" :embedded-agency-id="route.query.agencyId" :embedded-initial-tab="String(route.query.tab||'overview')" @candidate-not-hired="showNotHired" />
         <section class="timeline-card" aria-label="Candidate timeline"><header><p class="eyebrow">THE RECORD SO FAR</p><h2>Activity timeline</h2><p>Recorded application, review, task and reference events. Times are shown in your local timezone.</p></header><p v-if="timelineLoading" role="status">Loading timeline…</p><p v-else-if="timelineError" role="alert">{{ timelineError }}</p><ol v-else><li v-for="event in timeline" :key="event.id"><time>{{ when(event.at) }}</time><h3>{{ event.title }}</h3><p v-if="event.actor">{{ event.actor }}</p><p v-if="event.detail">{{ event.detail }}</p><router-link v-if="event.target" :to="eventLocation(event)">Open {{ event.target.tab }}</router-link></li></ol><p v-if="timelineCoverage" class="timeline-coverage">{{ timelineCoverage }}</p></section>
       </div>
     </template>
@@ -67,6 +67,7 @@ function changePage(value){page.value=value;router.push({path:route.path,query:l
 function changeScope(){page.value=1;router.push({path:route.path,query:listQuery()});}
 function applyCard(card){stage.value=card.stage;attention.value=card.attention;updateFilters();}
 function backToList(){scope.value=String(route.query.returnScope||route.query.agencyId||'all');stage.value=returnStage.value;router.push({path:`${orgPrefix.value}/admin/hiring/applicants`,query:listQuery()});}
+async function showNotHired({agencyId}){ await router.push({path:orgPrefix.value+'/admin/hiring/applicants',query:{agencyId:String(agencyId),stage:'not_hired'}}); }
 async function load(){
  const current=++version;loading.value=true;error.value='';rows.value=[];
  try {

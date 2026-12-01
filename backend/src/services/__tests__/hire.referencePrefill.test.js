@@ -3,7 +3,7 @@ const m = vi.hoisted(() => ({ execute:vi.fn(), find:vi.fn(), insert:vi.fn(), com
 vi.mock('../../config/database.js', () => ({default:{execute:m.execute}}));
 vi.mock('../../models/User.model.js', () => ({default:{findById:async()=>({first_name:'Rory',last_name:'QA',email:'applicant@example.test'})}}));
 vi.mock('../../models/Agency.model.js', () => ({default:{findById:async()=>({id:463,name:'Juniper QA'})}}));
-vi.mock('../../models/HiringReferenceRequest.model.js', () => ({default:{expireStaleRows:vi.fn(),findByPublicLinkToken:m.find,recordLinkOpen:async()=>false,insertRow:m.insert, markSent: async id => m.execute("mark sent", [id]),listByProfileAndAgency:m.rows,markCompleted:m.complete}}));
+vi.mock('../../models/HiringReferenceRequest.model.js', () => ({default:{expireStaleRows:vi.fn(),findByPublicLinkToken:m.find,recordLinkOpen:async()=>false,insertRow:m.insert, markSent: async id => m.execute("mark sent", [id]),listByProfileAndAgency:m.rows,listReadinessByProfileAndAgency:m.rows,markCompleted:m.complete}}));
 vi.mock('../unifiedEmail/unifiedEmailSender.service.js', () => ({sendEmailFromIdentity:m.send}));
 vi.mock('../hiringReferenceIdentity.service.js', () => ({resolveHiringReferenceSenderIdentity:async()=>({id:51,agency_id:463}),resolveHiringReferenceReplyTo:async()=>'po@agency.test'}));
 vi.mock('../hiringReferenceConsent.service.js', () => ({resolveHiringReferenceConsent:m.consent}));
@@ -82,6 +82,38 @@ it('holds new ITSCO pre-hire until the current reference was contacted successfu
   await createAndSendReferenceRequests({ ...input, candidateUserId:input.user.id, onlyIfNotSent:true });
  }
  expect(m.send).not.toHaveBeenCalled();
- expect(m.rows).toHaveBeenCalledWith(253,2);
+ expect(m.rows).toHaveBeenCalledWith(253,2,1871);
  await expect(prehireReferenceStatus({...input,agency:{slug:'nlu'}})).resolves.toMatchObject({required:false,ready:true});
+});
+
+
+it('uses completed saved history when a legacy stage save erased the current reference list', async () => {
+ const input = {agencyId:2,agency:{slug:'itsco'},user:{id:1871,status:'PROSPECTIVE'},profile:{id:253,references_json:null}};
+ m.rows.mockResolvedValue([0,1,2].map(index=>({...row(),reference_index:index,reference_email:`ref${index}@example.test`,status:'completed'})));
+ await expect(prehireReferenceStatus(input)).resolves.toMatchObject({ready:true,sendable:0,completed:3,evidence:'completed_history'});
+ expect(m.send).not.toHaveBeenCalled();expect(m.consent).not.toHaveBeenCalled();
+ expect(m.execute.mock.calls[0][1]).toEqual([253,2,1871,'phone','completed']);
+});
+it('never substitutes another applicant’s or an incomplete saved request for a missing contact list',async()=>{
+ const input={agencyId:2,agency:{slug:'itsco'},user:{id:1871,status:'PENDING_SETUP'},profile:{id:253,references_json:[]}};
+ for(const history of [[{...row(),candidate_user_id:999,status:'completed'}],[row()],[{...row(),status:'send_failed'}],[{...row(),status:'cancelled',declined:true}]]){
+  m.rows.mockResolvedValue(history);await expect(prehireReferenceStatus(input)).resolves.toMatchObject({ready:false,sendable:0});
+ }
+ expect(m.send).not.toHaveBeenCalled();
+});
+it('recognizes the same completed reference after its list position changes, but does not substitute an old email for a new contact',async()=>{
+ const input={agencyId:2,agency:{slug:'itsco'},user:{id:1871,status:'PROSPECTIVE'},profile:{id:253,references_json:[contact]}};
+ m.rows.mockResolvedValue([{...row(),reference_index:2,status:'completed'}]);
+ await expect(prehireReferenceStatus(input)).resolves.toMatchObject({ready:true});
+ await expect(prehireReferenceStatus({...input,profile:{...input.profile,references_json:[{...contact,email:'new@example.test'}]}})).resolves.toMatchObject({ready:false,sendable:1});
+});
+it('recognizes completed phone history without inventing current authorization or any send',async()=>{
+ m.execute.mockResolvedValue([[{reference_index:0},{reference_index:0}]]);
+ await expect(prehireReferenceStatus({agencyId:2,agency:{slug:'itsco'},user:{id:1871,status:'PROSPECTIVE'},profile:{id:253,references_json:null}})).resolves.toMatchObject({ready:true,sendable:0,completed:1});
+ expect(m.send).not.toHaveBeenCalled();expect(m.consent).not.toHaveBeenCalled();
+});
+
+it('does not count a reference twice when both phone and online completion were recorded',async()=>{
+ m.rows.mockResolvedValue([{...row(),status:'completed'}]);m.execute.mockResolvedValue([[{reference_index:0}]]);
+ await expect(prehireReferenceStatus({agencyId:2,agency:{slug:'itsco'},user:{id:1871,status:'PROSPECTIVE'},profile:{id:253,references_json:null}})).resolves.toMatchObject({ready:true,completed:1});
 });

@@ -1,0 +1,65 @@
+{
+  "requestId": "owner-20261201-itsco-archived-not-hired-to-inactive",
+  "databasePrincipal": "onboarding_user@%",
+  "recordsChecked": 13,
+  "recordsNeedingCorrection": 13,
+  "recordsChanged": 13,
+  "receipts": [
+    {
+      "candidateId": 607,
+      "auditId": 142764
+    },
+    {
+      "candidateId": 717,
+      "auditId": 142765
+    },
+    {
+      "candidateId": 725,
+      "auditId": 142766
+    },
+    {
+      "candidateId": 745,
+      "auditId": 142767
+    },
+    {
+      "candidateId": 747,
+      "auditId": 142768
+    },
+    {
+      "candidateId": 757,
+      "auditId": 142769
+    },
+    {
+      "candidateId": 759,
+      "auditId": 142770
+    },
+    {
+      "candidateId": 764,
+      "auditId": 142771
+    },
+    {
+      "candidateId": 766,
+      "auditId": 142772
+    },
+    {
+      "candidateId": 788,
+      "auditId": 142773
+    },
+    {
+      "candidateId": 793,
+      "auditId": 142774
+    },
+    {
+      "candidateId": 796,
+      "auditId": 142775
+    },
+    {
+      "candidateId": 901,
+      "auditId": 142776
+    }
+  ],
+  "accountsActivated": 0,
+  "profilesOrDocumentsChanged": 0,
+  "messagesSent": 0,
+  "temporaryAccessIssued": 0
+}

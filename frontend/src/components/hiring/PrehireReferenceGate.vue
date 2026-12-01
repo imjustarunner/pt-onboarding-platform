@@ -1,7 +1,7 @@
 <template>
   <section class="reference-gate" aria-labelledby="reference-gate-title">
-    <h3 id="reference-gate-title">Reference invitations</h3>
-    <p v-if="checking" role="status">Checking reference invitations…</p>
+    <h3 id="reference-gate-title">Reference readiness</h3>
+    <p v-if="checking" role="status">Checking saved references…</p>
     <p v-else-if="status && !status.ready">{{ status.message }}</p>
     <p v-if="!checking && status?.sendable">Send the reference portal link to {{ status.sendable === 1 ? "the remaining reference" : status.sendable + " remaining references" }} now?</p>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -43,7 +43,7 @@ async function check() {
   } catch (cause) {
     if (request === generation) {
       status.value = null;
-      error.value = cause.response?.data?.error?.message || 'Could not check reference invitations.';
+      error.value = cause.response?.data?.error?.message || 'Could not check saved references.';
     }
   } finally {
     if (request === generation) checking.value = false;
