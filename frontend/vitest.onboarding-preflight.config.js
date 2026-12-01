@@ -6,6 +6,9 @@ export default {
  resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},
  server:{fs:{allow:[new URL('..',import.meta.url).pathname,realpathSync(new URL('./node_modules',import.meta.url))]}},
  test:{environment:'jsdom',restoreMocks:true,maxWorkers:2,include:[
+ 'src/views/admin/__tests__/HiringWorkspace.test.js','src/views/admin/__tests__/HiringDashboardCompanyScope.test.js',
+ 'src/components/admin/__tests__/ClientReminderTextConsent.test.js','src/components/admin/__tests__/GuardianNotificationPreferences.test.js',
+ 'src/utils/__tests__/treatmentPlanPathway.test.js','src/utils/__tests__/credentialNormalization.supervisor.test.js',
  'src/views/__tests__/hire.*.test.js','src/views/__tests__/CandidatePreHirePortal.account.test.js',
  'src/components/hiring/__tests__/*.test.js','src/components/prehire/__tests__/HireUserSetup.test.js',
  'src/components/prehire/__tests__/HireDocumentPreview.test.js','src/components/careers/__tests__/hire.*.test.js',

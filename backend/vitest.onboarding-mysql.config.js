@@ -8,6 +8,8 @@ export default {
   'src/services/__tests__/hire.username.mysql.test.js',
   'src/services/__tests__/hire.milestoneNotices.mysql.test.js',
   'src/models/__tests__/hire.profileIntegrity.mysql.test.js',
-  'src/services/__tests__/clientTerminationWorkflow.mysql.test.js'
+  'src/services/__tests__/clientTerminationWorkflow.mysql.test.js',
+  'src/services/__tests__/staffVerbalReminderConsent.mysql.test.js',
+  'src/services/__tests__/releaseCareHiring.mysql.test.js'
  ]}
 };

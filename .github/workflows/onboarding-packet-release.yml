@@ -43,6 +43,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ghostscript
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
+      - name: Intern claim workflow regressions
+        working-directory: backend
+        run: node --test src/services/__tests__/claimMdWorkflow.test.mjs
       - name: Shared and onboarding interface preflight
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-frontend.json
@@ -51,9 +54,11 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs'; import assert from 'node:assert/strict';
-          for(const [suite,minimum] of [['backend',1001],['frontend',227]]) {
+          for(const [suite,minimum] of [['backend',3200],['frontend',307]]) {
             const r=JSON.parse(fs.readFileSync(`/tmp/onboarding-${suite}.json`));
             assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=minimum);
+            const required=suite==='backend'?['internScheduling.test.js','staffCareEligibility.test.js','bachelorsServiceCodePolicy.test.js','staffVerbalReminderConsent.test.js','sessionNotification.affiliatedRecipients.test.js','appointmentFamilyRecipients.test.js','hire.workspace.test.js','scopedPeopleOpsBillingRepair.test.js','agencyAccessPolicy.test.js']:['HiringWorkspace.test.js','ClientReminderTextConsent.test.js','GuardianNotificationPreferences.test.js','treatmentPlanPathway.test.js'];
+            for(const suffix of required){const file=r.testResults.find(x=>x.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>0,`Missing ${suffix}`);assert.ok(file.assertionResults.every(x=>x.status==='passed'),`Incomplete ${suffix}`);}
             console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
           }
           NODE
@@ -74,6 +79,8 @@ jobs:
     env:
       SCHEDULING_TEST_MYSQL_PORT: '33316'
       TERMINATION_TEST_MYSQL_PORT: '33316'
+      MOBILE_MYSQL_TEST: '1'
+      MOBILE_MYSQL_PORT: '33316'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -96,8 +103,8 @@ jobs:
           import fs from 'node:fs'; import assert from 'node:assert/strict';
           const r=JSON.parse(fs.readFileSync('/tmp/onboarding-mysql.json'));
           assert.equal(r.success,true); assert.equal(r.numPendingTests,0);
-          assert.equal(r.testResults.length,6);
-          for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.profileIntegrity.mysql.test.js','clientTerminationWorkflow.mysql.test.js']) {
+          assert.equal(r.testResults.length,8);
+          for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.profileIntegrity.mysql.test.js','clientTerminationWorkflow.mysql.test.js','staffVerbalReminderConsent.mysql.test.js','releaseCareHiring.mysql.test.js']) {
             const suite=r.testResults.find(x=>x.name.endsWith('/'+suffix));
             assert.ok(suite?.assertionResults.length>0); assert.ok(suite.assertionResults.every(x=>x.status==='passed'));
           }
@@ -108,7 +115,10 @@ jobs:
           const termination=r.testResults.find(x=>x.name.endsWith('/clientTerminationWorkflow.mysql.test.js'));
           assert.ok(termination.assertionResults.some(x=>x.title.includes('original incompatible-collation join')&&x.status==='passed'));
           assert.ok(termination.assertionResults.some(x=>x.title.includes('signed provider note across mixed collations')&&x.status==='passed'));
-          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length}));
+          const careHiring=r.testResults.find(x=>x.name.endsWith('/releaseCareHiring.mysql.test.js'));
+          const consent=r.testResults.find(x=>x.name.endsWith('/staffVerbalReminderConsent.mysql.test.js'));
+          assert.ok(careHiring.assertionResults.length>=22); assert.ok(consent.assertionResults.length>=19);
+          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length,hiringIntegrityCases:integrity.assertionResults.length,terminationCollationCases:termination.assertionResults.length,careHiringCases:careHiring.assertionResults.length,recipientConsentCases:consent.assertionResults.length}));
           NODE
       - name: Build integrated frontend and public sites once
         working-directory: frontend

@@ -17,7 +17,22 @@ const client={client_id:8,agency_id:2,client_type:'clinical',permissions_json:{c
 const doc={id:3,client_id:8,agency_id:2,storage_path:'private/a.pdf',mime_type:'application/pdf',scan_status:'clean',is_encrypted:1,original_name:'Enrollment.pdf'};
 beforeEach(()=>{vi.clearAllMocks();m.authorize.mockResolvedValue({...client});m.clinical.mockResolvedValue({});m.execute.mockResolvedValue([[]]);m.doc.mockResolvedValue({...doc});m.staff.mockResolvedValue({ok:true,client:{agency_id:2}});m.read.mockResolvedValue(Buffer.from('encrypted'));m.decrypt.mockResolvedValue(Buffer.from('%PDF-private'));m.audit.mockResolvedValue({});});
 it('only links an active virtual appointment to a Google Meet room',()=>{const a={modality:'VIRTUAL',status:'confirmed',googleMeetLink:'https://meet.google.com/abc-defg-hij'};expect(guardianVirtualJoin(a)).toBe(a.googleMeetLink);for(const change of [{status:'canceled_by_client'},{modality:'IN_PERSON'},{googleMeetLink:'javascript:alert(1)'},{googleMeetLink:'https://meet.google.com.evil.test/room'},{googleMeetLink:'https://name@meet.google.com/room'}])expect(guardianVirtualJoin({...a,...change})).toBeNull();});
-it('never treats an appointment ID as a tutoring room ID or guesses among ambiguous rooms',async()=>{const a={id:100,modality:'VIRTUAL',status:'confirmed',providerUserId:4,startAt:'2026-10-21T22:00:00Z',endAt:'2026-10-21T22:45:00Z'};const c={...client,client_type:'learning'};expect(await guardianAppointmentJoin(a,c,{execute:m.execute})).toBeNull();m.execute.mockResolvedValue([[{id:7},{id:8}]]);expect(await guardianAppointmentJoin(a,c,{execute:m.execute})).toBeNull();m.execute.mockResolvedValue([[{id:7}]]);expect(await guardianAppointmentJoin(a,c,{execute:m.execute})).toBe('/tutoring-session/7');expect(m.execute.mock.lastCall[1]).toEqual([8,2,4,a.startAt,a.endAt]);});
+it('uses an appointment-specific destination without guessing an existing tutoring room',async()=>{
+ const a={id:100,modality:'VIRTUAL',status:'confirmed',providerUserId:4,startAt:'2026-12-01T22:00:00Z',endAt:'2026-12-01T22:45:00Z'};
+ const c={...client,client_type:'learning'},options={now:Date.parse('2026-12-01T22:10:00Z')};
+ for(const rows of [[],[{id:7},{id:8}],[{id:7}]]){
+  m.execute.mockResolvedValue([rows]);
+  expect(await guardianAppointmentJoin(a,c,{execute:m.execute},options)).toBe('/tutoring-session/appointment/100?clientId=8&agencyId=2');
+ }
+ expect(m.execute.mock.calls.every(([query])=>!query.includes('FROM tutoring_sessions'))).toBe(true);
+ expect(await guardianAppointmentJoin({...a,id:null},c,{execute:m.execute},options)).toBeNull();
+});
+it('keeps the tutoring join time window and guardian appointment permission enforced',async()=>{
+ const a={id:100,modality:'VIRTUAL',status:'confirmed',providerUserId:4,startAt:'2026-12-01T22:00:00Z',endAt:'2026-12-01T22:45:00Z'};
+ const c={...client,client_type:'learning'};
+ expect(await guardianAppointmentJoin(a,c,{execute:m.execute},{now:Date.parse('2026-12-01T23:30:00Z')})).toBeNull();
+ expect(await guardianAppointmentJoin(a,{...c,permissions_json:{canViewAppointments:false}},{execute:m.execute},{now:Date.parse('2026-12-01T22:10:00Z')})).toBeNull();
+});
 it('reads labeled card fields without treating a subscriber name as an identifier',()=>{expect(parseInsuranceCardText('Aetna\nMember ID: ABC12345\nGroup Number: GRP400\nSubscriber Name: Morgan Example\nPlan: PPO')).toEqual({insurerName:'Aetna',memberId:'ABC12345',groupNumber:'GRP400',subscriberName:'Morgan Example'});expect(parseInsuranceCardText('Subscriber: MORGAN\nMember Name: MORGAN EXAMPLE').memberId).toBe('');});
 it('returns an empty OCR result when reading fails',async()=>{m.ocr.mockRejectedValue(new Error('private transport details'));expect(await extractInsuranceCardFieldsBestEffort({buffer:Buffer.from('card'),mimetype:'image/png'})).toBeNull();});
 it('requires current clinical disclosure before reading file records',async()=>{m.clinical.mockRejectedValue(Object.assign(new Error('Denied'),{status:403}));await expect(listSharedFiles(9,8)).rejects.toHaveProperty('status',403);expect(m.execute).not.toHaveBeenCalled();expect(m.read).not.toHaveBeenCalled();});

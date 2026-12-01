@@ -30,7 +30,7 @@ import { notifyrePhoneKey } from '../notifyreRecipientState.service.js';
 import { recordAffirmativeClientTexts, enableCampaignReminderPreferences, CLIENT_TEXT_CONSENT_VERSION } from '../clientTextConsent.service.js';
 
 describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent with actual MySQL evidence and locks', () => {
-  const name = `verbal_sms_release_${process.pid}`, phone = '+13035550100', user = { id: 19, role: 'support' };
+  const name = `verbal_sms_release_${process.pid}_${Date.now()}`, phone = '+13035550100', user = { id: 19, role: 'support' };
   let admin, send, refresh;
   const registration = { provider: 'notifyre', brandId: 'synthetic-brand', campaignId: 'synthetic-campaign', brandName: 'Synthetic Practice', legalName: 'Synthetic Practice LLC', resellerId: 'synthetic', supportContact: 'support@example.invalid', website: 'https://example.invalid', privacyUrl: 'https://example.invalid/privacy', termsUrl: 'https://example.invalid/terms', evidenceUrl: 'https://example.invalid/consent', purposes: ['reminders','care'], keywordOwner: 'notifyre', approved: true, numberLinked: true };
   const input = (purpose = 'reminders') => ({ purpose, recipientId: 55, phone, method: 'phone', collectedAt: new Date(Date.now() - 60000).toISOString(), attested: true, authorityConfirmed: true, phoneConfirmed: true, version: VERBAL_TEXT_PROGRAMS[purpose].version, disclosure: (purpose === 'reminders' ? verbalReminderDisclosure : verbalProviderDisclosure)({ name: 'Synthetic Practice' }, runtime.senders[purpose].registration), requestKey: randomUUID() });
@@ -39,7 +39,10 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
   const resume = (eventId, purpose = 'reminders', overrides = {}) => ({ purpose, recipientId: 55, phone, resumeConsentEventId: eventId, ...overrides });
   beforeAll(async () => {
     const options = { host: '127.0.0.1', port: Number(process.env.MOBILE_MYSQL_PORT || 3408), user: 'root', password: process.env.MOBILE_MYSQL_PASSWORD || '', multipleStatements: true, timezone: '+00:00' };
-    admin = await mysql.createConnection(options); await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    if(process.env.CI==='true')expect(options.port).toBe(33316);
+    admin = await mysql.createConnection(options);
+    if(process.env.CI==='true')expect((await admin.query('SELECT VERSION() v'))[0][0].v).toMatch(/^8\./);
+    await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     runtime.db = mysql.createPool({ ...options, database: name, connectionLimit: 6 });
     await runtime.db.query(await readFile(new URL('../../../../database/migrations/1538_sms_campaign_consent.sql', import.meta.url), 'utf8'));
     await runtime.db.query(`
