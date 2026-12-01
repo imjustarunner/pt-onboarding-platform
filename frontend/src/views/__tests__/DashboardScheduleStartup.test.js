@@ -36,7 +36,8 @@ it('lets an ordinary provider view a coworker without mounting schedule editing 
   const pinia = createPinia(); setActivePinia(pinia);
   useAuthStore().user = { id: 7, role: 'provider', status: 'ACTIVE_EMPLOYEE', has_provider_access: true };
   const agency = { id: 2, name: 'Agency', organization_type: 'agency' };
-  useAgencyStore().currentAgency = agency; useAgencyStore().userAgencies = [agency]; useAgencyStore().agencies = [agency];
+  const secondAgency = { id: 6, name: 'Other practice', organization_type: 'agency' };
+  useAgencyStore().currentAgency = agency; useAgencyStore().userAgencies = [agency, secondAgency]; useAgencyStore().agencies = [agency, secondAgency];
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/dashboard', component: DashboardView }] });
   await router.push('/dashboard?tab=my_schedule'); await router.isReady();
   wrapper = shallowMount(DashboardView, { global: { plugins: [pinia, router], renderStubDefaultSlot: true } });
@@ -54,7 +55,7 @@ it('lets an ordinary provider view a coworker without mounting schedule editing 
   expect(ownGrid.props('teamAvailabilityOnly')).toBe(false);
   ownGrid.vm.$emit('schedule-organizations', [2, 6]); await flushPromises();
   expect(m.get).toHaveBeenCalledWith('/staff/directory', expect.objectContaining({ params: { agencyId: 6, activeOnly: true, schedulePicker: true } }));
-  expect(state.employeeSchedulePickerOptions.map(person => person.id).sort()).toEqual([19, 8]);
+  expect(state.employeeSchedulePickerOptions.map(person => person.id).sort((a, b) => a - b)).toEqual([8, 19]);
   state.onScheduleModalChangeUser(19); await flushPromises();
   const otherOrganization = wrapper.findComponent({name: 'ScheduleAvailabilityGrid'});
   expect(otherOrganization.props('userId')).toBe(19); expect(otherOrganization.props('agencyId')).toBe(6);
