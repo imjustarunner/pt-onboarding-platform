@@ -98,8 +98,11 @@ Migration/configuration/deployment requirements
 
 Storage and preservation
 - Work used an isolated sparse checkout and shared dependency symlinks. No
-  dependency copies, frontend build, database instance or persistent test data
-  were created. The dirty primary checkout and other worktrees were preserved.
+  dependency copies, full frontend production build, database instance or
+  persistent test data were created. Frontend test initialization emitted about
+  520 KiB of auxiliary site assets in this checkout's ignored frontend/dist;
+  these reproducible assets are included in cleanup. The dirty primary checkout
+  and other worktrees were preserved.
 - Remove the task checkout and its small test logs after remote branch
   verification, once no process uses them and all changes are committed.
 
