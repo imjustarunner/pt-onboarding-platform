@@ -1,9 +1,13 @@
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
+vi.mock('../staffReminderRecipientPreferences.service.js',()=>({
+  reminderRecipientPreferences:vi.fn(async()=>({email:true,sms:false,optionalReminders:true})),
+  additionalReminderRecipients:vi.fn(async()=>[])
+}));
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(),getConnection:vi.fn()}}));
 vi.mock('../clientAccountSupportAccess.service.js',()=>({requireClientAccountSupport:vi.fn()}));
 vi.mock('../sharedCareNumber.service.js', () => ({ configuredReminderNumberId: vi.fn(), getSharedCareNumber: vi.fn() }));
 vi.mock('../providerSmsRelayIdentity.service.js', () => ({ resolveRelayFamily: vi.fn() }));
-vi.mock('../guardianAppointments.service.js',()=>({authorizedAppointmentClient:vi.fn()}));
+vi.mock('../appointmentFamilyRecipients.service.js',()=>({authorizedAppointmentNoticeRecipient:vi.fn()}));
 vi.mock('../smsCompliance.service.js',()=>({getSmsSender:vi.fn(),resolveRegisteredSmsSender:vi.fn(),isSmsSuppressed:vi.fn()}));
 vi.mock('../intakeCommunicationChoices.service.js',()=>({latestIntakeCommunicationChoices:vi.fn(async()=>null)}));
 vi.mock('../clientSmsStartConsent.service.js', async importOriginal => ({
@@ -14,7 +18,7 @@ import { resolveRelayFamily } from '../providerSmsRelayIdentity.service.js';
 import { clientSmsStartAllowed } from '../clientSmsStartConsent.service.js';
 import pool from '../../config/database.js';
 import {requireClientAccountSupport} from '../clientAccountSupportAccess.service.js';
-import {authorizedAppointmentClient} from '../guardianAppointments.service.js';
+import {authorizedAppointmentNoticeRecipient} from '../appointmentFamilyRecipients.service.js';
 import {getSmsSender,resolveRegisteredSmsSender,isSmsSuppressed} from '../smsCompliance.service.js';
 import {latestIntakeCommunicationChoices} from '../intakeCommunicationChoices.service.js';
 import {recordStaffVerbalReminderConsent,recordStaffCombinedTextConsent,staffReminderConsentContext,reviewedVerbalReminderGrant} from '../staffVerbalReminderConsent.service.js';
@@ -37,7 +41,7 @@ function useProviderLine() {
 beforeEach(()=>{
  vi.clearAllMocks();vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON',JSON.stringify({'2':{brandId:'brand',campaignId:'campaign'}}));
  for(const [key,value] of Object.entries({NOTIFYRE_ENABLED:'true',NOTIFYRE_API_TOKEN:'test-only',NOTIFYRE_WEBHOOK_SECRET:'test-only',NOTIFYRE_BAA_REFERENCE:'test-only'}))vi.stubEnv(key,value);
- requireClientAccountSupport.mockResolvedValue(client);authorizedAppointmentClient.mockResolvedValue(client);resolveRegisteredSmsSender.mockResolvedValue(sender.phone_number);getSmsSender.mockResolvedValue(sender);isSmsSuppressed.mockResolvedValue(false);latestIntakeCommunicationChoices.mockResolvedValue(null);
+ requireClientAccountSupport.mockResolvedValue(client);authorizedAppointmentNoticeRecipient.mockResolvedValue(client);resolveRegisteredSmsSender.mockResolvedValue(sender.phone_number);getSmsSender.mockResolvedValue(sender);isSmsSuppressed.mockResolvedValue(false);latestIntakeCommunicationChoices.mockResolvedValue(null);
  configuredReminderNumberId.mockResolvedValue(null);
  getSharedCareNumber.mockResolvedValue(null);
  resolveRelayFamily.mockResolvedValue({guardianUserId:guardian.id});
@@ -46,7 +50,7 @@ beforeEach(()=>{
  const execute=vi.fn(async(sql,args=[])=>{
   if(sql.includes('SELECT id,name,official_name'))return [[agency]];
   if(sql.includes('FROM client_guardians cg'))return [recipientRows];
-  if(sql.includes('SELECT full_name'))return [[{full_name:'Child QA',date_of_birth:'2015-01-01',status:'ACTIVE'}]];
+  if(sql.includes('SELECT c.full_name'))return [[{full_name:'Child QA',date_of_birth:'2015-01-01',status:'ACTIVE'}]];
   if(sql.includes('FROM auricwell_sms_phone_state'))return [[]];
   if(sql.includes('SELECT contact_phone,compliance_archived_at'))return [[{contact_phone:guardian.phone}]];
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
@@ -116,7 +120,7 @@ it('never clears STOP or creates grants after a STOP',async()=>{
 });
 it.each([{attested:false},{authorityConfirmed:false},{phoneConfirmed:false},{phone:'+13035550199'},{recipientId:999},{version:'old'},{disclosure:'Changed script'},{method:'email'},{collectedAt:'2099-01-01T00:00:00Z'}])('rejects incomplete or stale consent %j',async patch=>{Object.assign(input,patch);await expect(save()).rejects.toThrow();expect(events).toHaveLength(0);});
 it('does not record consent for a revoked relationship or impersonated staff account',async()=>{
- authorizedAppointmentClient.mockRejectedValue(Object.assign(Error('No access'),{status:403}));await expect(save()).rejects.toThrow('eligible');
+ authorizedAppointmentNoticeRecipient.mockRejectedValue(Object.assign(Error('No access'),{status:403}));await expect(save()).rejects.toThrow('eligible');
  await expect(recordStaffVerbalReminderConsent({user:{...user,switchedFromUserId:3},clientId:101,input,sendConfirmation:sends})).rejects.toMatchObject({status:403});
 });
 it('requires support access before reading any contacts or writing consent',async()=>{
@@ -144,7 +148,7 @@ it('rolls back consent and preferences if the audit write fails',async()=>{
 });
 it('supports an adult client’s saved contact phone without creating a portal account',async()=>{
  recipientRows=[];input.recipientId='client';input.phone='+13035550120';
- const original=db.execute.getMockImplementation();db.execute.mockImplementation((sql,...args)=>sql.includes('SELECT full_name')?Promise.resolve([[{full_name:'Adult QA',date_of_birth:'1985-01-01',contact_phone:input.phone,email:'adult@example.com',status:'ACTIVE'}]]):original(sql,...args));
+ const original=db.execute.getMockImplementation();db.execute.mockImplementation((sql,...args)=>sql.includes('SELECT c.full_name')?Promise.resolve([[{full_name:'Adult QA',date_of_birth:'1985-01-01',contact_phone:input.phone,email:'adult@example.com',status:'ACTIVE'}]]):original(sql,...args));
  expect(await save()).toMatchObject({activated:true});expect(permission.grants[0].recipientUserId).toBe(0);
  expect(db.execute).toHaveBeenCalledWith('UPDATE clients SET session_sms_opt_in=1 WHERE id=? AND agency_id=?',[101,2]);
  expect(db.execute.mock.calls.some(([sql])=>sql.startsWith('INSERT INTO users'))).toBe(false);

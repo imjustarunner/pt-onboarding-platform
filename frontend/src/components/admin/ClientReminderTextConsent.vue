@@ -5,6 +5,34 @@
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <template v-if="context">
+      <p>Each recipient has their own choices. Session reminders use the linked recipient’s contact details. Additional contacts can receive the reminders they signed up for.</p>
+      <div v-if="context.recipients.some(r => r.reminderPreferences)" class="recipient-table">
+        <table>
+          <caption>Recipient preferences for this client</caption>
+          <thead><tr><th scope="col">Recipient</th><th scope="col">Reminder email</th><th scope="col">Reminder texts</th><th scope="col">Provider texting</th></tr></thead>
+          <tbody>
+            <tr v-for="contact in context.recipients" :key="contact.id">
+              <th scope="row">{{ contact.name }} <small>{{ contact.relationship === 'self' ? 'Client' : 'Guardian' }}</small></th>
+              <td>{{ channelLabel(contact.reminderPreferences?.email) }}</td>
+              <td>{{ channelLabel(contact.reminderPreferences?.sms) }}</td>
+              <td>{{ textState(contact.textChoices?.care || {state:'no_consent'}) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="context.additionalRecipients?.length" class="recipient-table additional-recipients">
+        <table>
+          <caption>Additional reminder contacts</caption>
+          <thead><tr><th scope="col">Recipient</th><th scope="col">Reminder email</th><th scope="col">Reminder texts</th></tr></thead>
+          <tbody>
+            <tr v-for="contact in context.additionalRecipients" :key="contact.id">
+              <th scope="row">{{ contact.name }}</th>
+              <td>{{ contact.emailEnabled ? contact.email : 'Off' }}</td>
+              <td>{{ contact.smsEnabled ? contact.phone : ['pending', 'invited'].includes(contact.smsStatus) ? 'Awaiting their opt-in' : 'Off' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p v-if="!context.recipients.length">{{ recipientId ? 'This guardian is not eligible to receive reminder texts for this client. Review their linked account and appointment access.' : 'Save an eligible guardian’s phone and link their account first. Adult clients can use their own saved phone.' }}</p>
       <div v-else class="consent-content">
         <label v-if="!recipientId">
@@ -16,6 +44,14 @@
         </label>
         <template v-if="person">
           <p v-if="recipientId"><strong>Recipient</strong> {{ person.name }}</p>
+          <p v-if="person.reminderEligible === false">Scheduled reminders use this chart’s linked recipients. This client’s direct number can still be eligible for provider texting.</p>
+          <p v-if="person.reminderPreferences && person.reminderEligible !== false">
+            <strong>Reminder email</strong> {{ person.reminderPreferences.email ? person.email : 'Off' }}.
+            <strong>Optional reminders</strong> {{ channelLabel(person.reminderPreferences.optionalReminders) }}.
+            <strong>Schedule changes</strong> {{ channelLabel(person.reminderPreferences.scheduleChanges) }}.
+            <strong>Confirmation requests</strong> {{ channelLabel(person.reminderPreferences.confirmationRequests) }}.
+            <strong>Provider schedule updates</strong> {{ channelLabel(person.reminderPreferences.providerScheduleUpdates) }}.
+          </p>
           <p><strong>Phone</strong> {{ person.phone || 'No valid phone saved' }}</p>
           <p v-if="person.stopped" class="pending">This number selected STOP. Staff cannot turn texts back on. The recipient must restart through the registered program.</p>
           <article v-for="program in programs" :key="program.purpose" class="text-program">
@@ -27,7 +63,10 @@
             <p v-if="program.choice.lastConsent">
               Staff #{{ program.choice.lastConsent.actorUserId }} recorded verbal consent on {{ formatDate(program.choice.lastConsent.collectedAt) }}.
             </p>
-            <p v-else-if="program.choice.at">Recorded {{ formatDate(program.choice.at) }}</p>
+            <p v-else-if="program.choice.at">{{ consentSource(program.choice.source) }} · {{ formatDate(program.choice.at) }}</p>
+            <p v-if="program.purpose === 'reminders' && isActive(program.choice) && person.reminderPreferences?.sms === false">
+              Consent is on file. This recipient’s reminder texts are currently off.
+            </p>
             <p v-if="program.choice.confirmation === 'accepted'">Welcome text accepted for sending.</p>
             <p v-else-if="program.choice.confirmation === 'review'" class="pending">Welcome text needs delivery review.</p>
             <p v-if="useCurrentDisclosure && program.choice.state === 'pending'" class="pending">
@@ -68,7 +107,7 @@
             </template>
             <template v-if="selectedPrograms.length">
               <label>How consent was obtained<select v-model="method" :disabled="busy"><option value="phone">Phone call</option><option value="in_person">In person</option></select></label>
-              <label>When they agreed<input v-model="collectedAt" type="datetime-local" required :disabled="busy" /><small>Use the actual conversation time in your local time zone.</small></label>
+              <label>When they agreed<input v-model="collectedAt" type="datetime-local" step="1" required :disabled="busy" /><small>Use the actual conversation time in your local time zone.</small></label>
               <label class="check"><input v-model="phoneConfirmed" type="checkbox" :disabled="busy" /> I verified that the recipient controls this phone.</label>
               <label class="check"><input v-model="authorityConfirmed" type="checkbox" :disabled="busy" /> I verified the recipient’s identity and authority to receive these texts for this client.</label>
               <label class="check"><input v-model="attested" type="checkbox" :disabled="busy" /> I read the displayed consent language and the recipient verbally agreed to receive these texts.</label>
@@ -88,10 +127,11 @@ import { textConsentStateLabel } from '../../utils/textConsentState.js';
 
 const props = defineProps({
   clientId: { type: Number, required: true },
-  recipientId: { type: Number, default: null }
+  recipientId: { type: Number, default: null },
+  agencyId: { type: Number, default: null }
 });
 const emit = defineEmits(['consent-updated']);
-const heading = computed(() => props.recipientId ? 'Text consent and enrollment' : 'Client and guardian texting');
+const heading = computed(() => props.recipientId ? 'Recipient preferences and consent' : 'Recipient preferences and verbal consent');
 const context = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), selectedId = ref('');
 const selectedPurposes = ref([]), method = ref('phone'), collectedAt = ref('');
 const attested = ref(false), phoneConfirmed = ref(false), authorityConfirmed = ref(false);
@@ -111,19 +151,38 @@ const programs = computed(() => {
 });
 const isActive = choice => ['on', 'verbal', 'on_other'].includes(choice.state);
 const textState = choice => textConsentStateLabel(choice);
+const channelLabel = value => value === true ? 'On' : value === false ? 'Off' : 'Unavailable';
+const consentSource = source => ({
+  inbound_start: 'Texted START',
+  portal_preferences: 'Portal agreement',
+  email_confirmation: 'Email confirmation',
+  enrollment: 'Signed enrollment',
+  prior_ehr_contact: 'Imported consent',
+  web_form: 'Signed form',
+  paper_form: 'Signed form'
+}[source] || 'Consent recorded');
 const savedPrograms = computed(() => person.value?.stopped ? [] : programs.value.filter(program => program.choice.canActivateSaved));
 const savedCombined = program => !!context.value?.combinedProgram
   && program.choice.lastConsent?.version === context.value.combinedProgram.version;
 const savedActivationBlock = program => savedCombined(program) ? program.combinedActivationBlocked : program.activationBlocked;
 const eligiblePrograms = computed(() => person.value?.phone && !person.value.stopped ? programs.value.filter(program =>
   program.disclosure && program.choice.canEnroll !== false && !isActive(program.choice)
-  && !['opted_out', 'inactive'].includes(program.choice.state) && !program.choice.canActivateSaved) : []);
-const useCurrentDisclosure = computed(() => !!context.value?.combinedProgram && eligiblePrograms.value.length === 2
+  && program.choice.state !== 'opted_out' && !program.choice.canActivateSaved) : []);
+const canUseCombinedForRemaining = computed(() => !!context.value?.combinedProgram && programs.value.length === 2
+  && programs.value.every(program => program.combinedActivationBlocked === null && program.choice.canEnroll !== false)
+  && programs.value.some(program => isActive(program.choice)) && eligiblePrograms.value.length === 1);
+const useCurrentDisclosure = computed(() => canUseCombinedForRemaining.value || (!!context.value?.combinedProgram && eligiblePrograms.value.length === 2
   && eligiblePrograms.value.every(program => program.combinedActivationBlocked === null)
-  && eligiblePrograms.value.some(program => program.choice.state === 'pending' && savedActivationBlock(program)));
+  && eligiblePrograms.value.some(program => program.choice.state === 'pending' && savedActivationBlock(program))));
 const availablePrograms = computed(() => eligiblePrograms.value.filter(program =>
   useCurrentDisclosure.value || !(program.choice.state === 'pending' && savedActivationBlock(program))));
-const combined = computed(() => availablePrograms.value.length === 2 ? context.value?.combinedProgram : null);
+const combined = computed(() => {
+  if (canUseCombinedForRemaining.value) return context.value?.combinedProgram;
+  if (availablePrograms.value.length !== 2) return null;
+  const separateScriptsReady = availablePrograms.value.every(program => program.activationBlocked === null);
+  const combinedNeedsApproval = availablePrograms.value.some(program => program.combinedActivationBlocked);
+  return separateScriptsReady && combinedNeedsApproval ? null : context.value?.combinedProgram;
+});
 const needsSelection = computed(() => !context.value?.combinedProgram && programs.value.length > 1);
 const activationBlock = program => program.choice.state === 'pending' ? savedActivationBlock(program)
   : combined.value ? program.combinedActivationBlocked : program.activationBlocked;
@@ -146,7 +205,7 @@ function resetAttestation() {
   resetChecks();
   selectedPurposes.value = [];
   const now = new Date();
-  collectedAt.value = new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  collectedAt.value = new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
   requestKeys = {};
 }
 const formatDate = value => new Date(value).toLocaleString();
@@ -158,9 +217,12 @@ async function load(token = generation) {
   try {
     const { data } = await api.get(`/clients/${props.clientId}/reminder-text-consent`, {
       skipGlobalLoading: true,
-      ...(props.recipientId ? { params: { guardianId: props.recipientId } } : {})
+      ...(props.recipientId || props.agencyId ? { params: { ...(props.recipientId ? { guardianId: props.recipientId } : {}), ...(props.agencyId ? { agencyId: props.agencyId } : {}) } } : {})
     });
-    if (token === generation) context.value = data;
+    if (token === generation) {
+      context.value = data;
+      if (!selectedId.value && data.recipients.length === 1) selectedId.value = String(data.recipients[0].id);
+    }
   } catch (e) {
     if (token === generation) error.value ||= e.response?.data?.error?.message || 'Unable to load text consent.';
   } finally {
@@ -170,7 +232,9 @@ async function load(token = generation) {
 
 function outcome(program, data) {
   if (data.pendingReason) return `${program.label}: consent saved. Texts remain off. ${data.pendingReason}`;
-  if (!data.activated) return `${program.label}: this consent was already processed.`;
+  if (!data.activated) return data.duplicate
+    ? `${program.label}: this consent was already processed.`
+    : `${program.label}: the agreement was recorded. Check the recipient’s current status above.`;
   const confirmation = data.confirmation === 'accepted' ? 'Confirmation accepted for sending.' : 'The welcome text needs delivery review.';
   const schedule = data.reminderSchedule === 'review' ? ' Future reminders could not be refreshed. Save notification preferences to retry.' : '';
   return `${program.label} enabled. ${confirmation}${schedule}`;
@@ -179,7 +243,7 @@ function outcome(program, data) {
 async function save(programsToSave, resume = false) {
   if (busy.value || !person.value || !programsToSave.length || (!resume && (!attested.value || !phoneConfirmed.value || !authorityConfirmed.value))) return;
   const token = generation, clientId = props.clientId, recipient = person.value;
-  const base = { recipientId: recipient.id === 0 ? 'client' : recipient.id, phone: recipient.phone };
+  const base = { recipientId: recipient.id === 0 ? 'client' : recipient.id, phone: recipient.phone, ...(props.agencyId ? { agencyId: props.agencyId } : {}) };
   const consentAt = new Date(collectedAt.value), consentMethod = method.value;
   if (!resume && !Number.isFinite(+consentAt)) { error.value = 'Enter the actual consent date and time.'; return; }
   busy.value = true;
@@ -227,7 +291,7 @@ async function save(programsToSave, resume = false) {
   }
 }
 
-watch([() => props.clientId, () => props.recipientId], () => {
+watch([() => props.clientId, () => props.recipientId, () => props.agencyId], () => {
   generation++;
   context.value = null;
   selectedId.value = props.recipientId ? String(props.recipientId) : '';
@@ -243,6 +307,11 @@ onBeforeUnmount(() => { generation++; });
 <style scoped>
 .reminder-consent { border: 1px solid #d4dfeb; border-radius: 12px; padding: 20px; margin: 18px 0; background: #fff; color: #24374c; line-height: 1.55; }
 .reminder-consent h3, .reminder-consent h4 { margin: 0; color: #153356; }
+.recipient-table { overflow-x: auto; margin: 12px 0; }
+.recipient-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.recipient-table caption { text-align: left; font-weight: 600; padding: 0 0 8px; }
+.recipient-table th, .recipient-table td { padding: 7px 10px; border-bottom: 1px solid #d4dfeb; }
+.recipient-table small { display: block; font-weight: normal; }
 .consent-content, .reminder-consent form { display: grid; gap: 12px; max-width: 850px; }
 .consent-content { margin-top: 12px; }
 .reminder-consent form { border-top: 1px solid #d4dfeb; padding-top: 16px; }

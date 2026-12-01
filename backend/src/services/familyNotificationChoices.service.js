@@ -120,10 +120,10 @@ export async function persistFamilyNotificationChoices({scope:s,recipient,choice
       [choiceAllows(choices.school_sessions,'email')?null:dateToMysqlUtcDateTime(new Date()),s.agency_id,s.client_id,s.recipient_hash]);
 }
 
-export async function latestFamilyEmailSchedulingChoice({agencyId,clientId,to,after},db=pool) {
+export async function latestFamilyEmailSchedulingChoice({agencyId,clientId,to,after,guardianUserId=null},db=pool) {
   if(!to)return null;
   const [rows]=await db.execute(`SELECT guardian_user_id,choices_json,updated_at FROM family_notification_choices
-    WHERE agency_id=? AND client_id=? AND recipient_hash=?`,[agencyId,clientId,familyContactHash(to)]);
+    WHERE agency_id=? AND client_id=? AND recipient_hash=?${guardianUserId ? ' AND guardian_user_id=?' : ''}`,[agencyId,clientId,familyContactHash(to),...(guardianUserId ? [guardianUserId] : [])]);
   if(rows.length!==1)return null;
   const row=rows[0],updated=new Date(row.updated_at instanceof Date?row.updated_at:utcMysqlToIso(row.updated_at));
   if(after&&+updated<=new Date(after).getTime())return null;

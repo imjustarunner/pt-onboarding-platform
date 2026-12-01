@@ -3,14 +3,15 @@ import Sms from '../services/vonage.service.js';
 import { refreshClientSessionNotifications } from '../services/sessionPreferenceSchedule.service.js';
 import {logClientAccess} from '../services/clientAccessLog.service.js';
 export async function getStaffReminderConsent(req,res,next){
- try{const result=await staffReminderConsentContext(req.user,req.params.id,{guardianId:req.query?.guardianId});await logClientAccess(req,Number(req.params.id),'view_reminder_text_consent');res.set('Cache-Control','no-store').json(result);}catch(error){next(error);}
+ try{if(req.guardianPreviewMode || req.user?.demoMode || req.user?.switchedFromUserId)return res.status(403).json({error:{message:'Use your own staff account to review consent.'}});const result=await staffReminderConsentContext(req.user,req.params.id,{guardianId:req.query?.guardianId, agencyId:req.query?.agencyId});await logClientAccess(req,Number(req.params.id),'view_reminder_text_consent');res.set('Cache-Control','no-store').json(result);}catch(error){next(error);}
 }
 export async function saveStaffReminderConsent(req,res,next){
   try {
+    if (req.guardianPreviewMode) return res.status(403).json({error:{message:'Use your own staff account to record consent.'}});
     const input = req.body || {};
     const record = input.purpose === 'both' ? recordStaffCombinedTextConsent : recordStaffVerbalReminderConsent;
     const result = await record({
-      user: req.user, clientId: req.params.id, input,
+      user: req.user, clientId: req.params.id, agencyId: input.agencyId, input,
       sendConfirmation: message => Sms.sendSms(message), refreshReminders: refreshClientSessionNotifications
     });
     res.set('Cache-Control', 'no-store').json(result);

@@ -6,11 +6,15 @@ import { randomUUID } from 'node:crypto';
 // Real SQL, named locks and transactions. Authorization and carrier delivery are
 // synthetic boundaries; these tests never use an application or carrier account.
 const runtime = vi.hoisted(() => ({ db: null, senders: {}, latestIntake: null }));
+vi.mock('../staffReminderRecipientPreferences.service.js',()=>({
+  reminderRecipientPreferences:vi.fn(async()=>({email:true,sms:false,optionalReminders:true})),
+  additionalReminderRecipients:vi.fn(async()=>[])
+}));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => runtime.db.execute(...args), getConnection: () => runtime.db.getConnection()
 } }));
 vi.mock('../clientAccountSupportAccess.service.js', () => ({ requireClientAccountSupport: vi.fn(async () => ({ id: 101, agency_id: 2, client_type: 'school' })) }));
-vi.mock('../guardianAppointments.service.js', () => ({ authorizedAppointmentClient: vi.fn(async () => ({ id: 101, agency_id: 2 })) }));
+vi.mock('../appointmentFamilyRecipients.service.js', () => ({ authorizedAppointmentNoticeRecipient: vi.fn(async () => ({ id: 101, agency_id: 2 })) }));
 vi.mock('../sharedCareNumber.service.js', () => ({ configuredReminderNumberId: async () => 3, getSharedCareNumber: async () => runtime.senders.care }));
 vi.mock('../providerSmsRelayIdentity.service.js', () => ({ resolveRelayFamily: async () => ({ guardianUserId: 55 }) }));
 vi.mock('../smsCompliance.service.js', () => ({
@@ -39,9 +43,14 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     runtime.db = mysql.createPool({ ...options, database: name, connectionLimit: 6 });
     await runtime.db.query(await readFile(new URL('../../../../database/migrations/1538_sms_campaign_consent.sql', import.meta.url), 'utf8'));
     await runtime.db.query(`
-      CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(255),official_name VARCHAR(255));
-      CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),phone_number VARCHAR(30),personal_phone VARCHAR(30),work_phone VARCHAR(30),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status_expires_at DATETIME);
-      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,full_name VARCHAR(255),date_of_birth DATE,contact_phone VARCHAR(30),email VARCHAR(255),status VARCHAR(32),compliance_archived_at DATETIME,client_type VARCHAR(32));
+      CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(255),official_name VARCHAR(255),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0);
+      CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),phone_number VARCHAR(30),personal_phone VARCHAR(30),work_phone VARCHAR(30),is_active BOOLEAN DEFAULT 1,is_archived BOOLEAN DEFAULT 0,status_expires_at DATETIME,terminated_at DATETIME,status VARCHAR(32));
+      CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,full_name VARCHAR(255),date_of_birth DATE,contact_phone VARCHAR(30),email VARCHAR(255),status VARCHAR(32),compliance_archived_at DATETIME,client_type VARCHAR(32),organization_id INT,provider_id INT,client_status_id INT);
+      CREATE TABLE client_statuses(id INT PRIMARY KEY,status_key VARCHAR(32),label VARCHAR(100));
+      CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN);
+      CREATE TABLE client_provider_assignments(client_id INT,organization_id INT,provider_user_id INT,is_active BOOLEAN);
+      CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN);
+      CREATE TABLE client_service_enrollments(client_id INT,agency_id INT,provider_user_id INT,service_status VARCHAR(32),is_active BOOLEAN);
       CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,access_enabled BOOLEAN,relationship_type VARCHAR(32));
       CREATE TABLE auricwell_sms_phone_state(phone_key CHAR(64) PRIMARY KEY,blocked BOOLEAN DEFAULT 0);
       CREATE TABLE twilio_opt_in_state(client_id INT,number_id INT,status VARCHAR(32));
@@ -61,10 +70,10 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     send = vi.fn(async () => ({ sid: 'synthetic-delivery-id' })); refresh = vi.fn(); runtime.latestIntake = null;
     runtime.senders = Object.fromEntries(['reminders','care'].map((purpose, index) => [purpose, { id: index + 3, agency_id: 2, scope: 'campaign:synthetic-campaign', phone_number: `+1303555010${index + 1}`, registration: { ...registration } }]));
     await runtime.db.query('DROP TRIGGER IF EXISTS fail_synthetic_consent_audit');
-    for (const table of ['sms_recipient_permissions','sms_permission_events','user_activity_log','client_session_notification_preferences','family_notification_choices','auricwell_sms_phone_state','client_guardians','clients','users','agencies']) await runtime.db.query(`DELETE FROM ${table}`);
-    await runtime.db.query(`INSERT INTO agencies VALUES(2,'Synthetic Practice','Synthetic Practice LLC');
+    for (const table of ['sms_recipient_permissions','sms_permission_events','user_activity_log','client_session_notification_preferences','family_notification_choices','auricwell_sms_phone_state','client_guardians','client_provider_assignments','client_agency_assignments','client_service_enrollments','user_agencies','clients','users','agencies']) await runtime.db.query(`DELETE FROM ${table}`);
+    await runtime.db.query(`INSERT INTO agencies(id,name,official_name) VALUES(2,'Synthetic Practice','Synthetic Practice LLC');
       INSERT INTO users(id,first_name,last_name,email,phone_number) VALUES(55,'Synthetic','Guardian','guardian@example.invalid','${phone}');
-      INSERT INTO clients VALUES(101,2,'Synthetic child','2015-01-01',NULL,NULL,'ACTIVE',NULL,'school');
+      INSERT INTO clients(id,agency_id,full_name,date_of_birth,contact_phone,email,status,compliance_archived_at,client_type) VALUES(101,2,'Synthetic child','2015-01-01',NULL,NULL,'ACTIVE',NULL,'school');
       INSERT INTO client_guardians VALUES(101,55,1,'guardian');
       INSERT INTO family_notification_choices VALUES(2,101,55,NULL,NULL,JSON_OBJECT('appointments','email','schedule_changes','email','school_sessions','none'),1);`);
   });
@@ -229,4 +238,42 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST === '1')('saved verbal text consent
     expect(preferences.channels_json.sms).toBe(false);
     expect(send).toHaveBeenCalledTimes(2);
   });
+  it('lets the assigned provider attest on the client chart and denies an unassigned provider', async () => {
+    const assigned = {id:23,role:'provider'};
+    await runtime.db.execute('UPDATE clients SET provider_id=? WHERE id=?',[assigned.id,101]);
+    for (const sender of Object.values(runtime.senders)) {
+      Object.assign(sender.registration,{verbalClientTextConsentApproved:true,verbalClientTextConsentVersion:VERBAL_CLIENT_TEXT_CONSENT_VERSION});
+    }
+    const context = await staffReminderConsentContext(assigned,101,{agencyId:2});
+    expect(context.recipients).toHaveLength(1);
+    await expect(save(input(),{id:24,role:'provider'})).rejects.toMatchObject({status:403});
+    const combined={...input(),...context.combinedProgram};
+    const record=()=>recordStaffCombinedTextConsent({user:assigned,clientId:101,agencyId:2,input:combined,sendConfirmation:send,refreshReminders:refresh});
+    expect(await record()).toMatchObject({outcomes:{reminders:{activated:true,confirmation:'accepted'},care:{activated:true,confirmation:'accepted'}}});
+    await record();
+    expect(send.mock.calls.map(([message])=>message.from)).toEqual(['+13035550101','+13035550102']);
+    const [events]=await runtime.db.execute("SELECT evidence_json FROM sms_permission_events WHERE status='pending'");
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(event.evidence_json).toMatchObject({actorUserId:23,recipientUserId:55});
+    await runtime.db.execute('UPDATE clients SET provider_id=NULL WHERE id=101');
+    await expect(staffReminderConsentContext(assigned,101)).rejects.toMatchObject({status:403});
+  });
+  it('scopes a provider’s affiliated service to its agency campaign', async () => {
+    const {requireStaffTextConsentAccess}=await import('../staffTextConsentAccess.service.js');
+    await runtime.db.query("INSERT INTO agencies(id,name) VALUES(3,'Affiliated agency'); INSERT INTO client_agency_assignments VALUES(101,3,1); INSERT INTO user_agencies VALUES(23,3,1); INSERT INTO client_service_enrollments VALUES(101,3,23,'active',1)");
+    const actor={id:23,role:'provider'};
+    await expect(requireStaffTextConsentAccess(actor,101,3,runtime.db)).resolves.toMatchObject({agency_id:3});
+    await expect(requireStaffTextConsentAccess(actor,101,2,runtime.db)).rejects.toMatchObject({status:403});
+    await runtime.db.execute('UPDATE client_service_enrollments SET is_active=0');
+    await expect(requireStaffTextConsentAccess(actor,101,3,runtime.db)).rejects.toMatchObject({status:403});
+  });
+  it('keeps a newer recipient preferences decline when staff tries to activate saved verbal consent', async () => {
+    const saved=await save(input()); approve('reminders');
+    await runtime.db.query("INSERT INTO client_session_notification_preferences (agency_id,client_id,guardian_user_id,channels_json,optional_reminders_enabled) VALUES (2,101,55,JSON_OBJECT('sms',false),0)");
+    const context=await staffReminderConsentContext(user,101);
+    expect(context.recipients[0].textChoices.reminders.canActivateSaved).toBe(false);
+    await expect(save(resume(saved.consentEventId))).rejects.toThrow('turned off reminder texts');
+    expect(send).not.toHaveBeenCalled();
+  });
+
 });

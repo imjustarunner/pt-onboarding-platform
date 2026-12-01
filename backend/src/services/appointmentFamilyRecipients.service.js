@@ -30,7 +30,10 @@ export async function appointmentFamilyRecipients(clientId, agencyId, overrides 
   const links = await d.guardians(clientId);
   const recipients = [];
   for (const guardian of links) {
-    if (Number(guardian.access_enabled) !== 1 || (guardian.is_active != null && !Number(guardian.is_active)) || ['inactive','archived','terminated'].includes(String(guardian.status || '').toLowerCase())) continue;
+    if (Number(guardian.access_enabled) !== 1 || (guardian.is_active != null && !Number(guardian.is_active))
+        || Number(guardian.is_archived) === 1 || guardian.terminated_at
+        || (guardian.status_expires_at && new Date(guardian.status_expires_at) <= new Date())
+        || ['inactive','inactive_employee','archived','terminated','deleted'].includes(String(guardian.status || '').toLowerCase())) continue;
     try { await d.authorize(guardian.guardian_user_id, clientId, { agencyId }); }
     catch (error) { if ([403,404].includes(error.status)) continue; throw error; }
     recipients.push({ key: `guardian:${guardian.guardian_user_id}`, userId: Number(guardian.guardian_user_id),
