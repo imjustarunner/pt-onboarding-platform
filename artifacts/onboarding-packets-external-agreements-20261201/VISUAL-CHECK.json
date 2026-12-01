@@ -1,0 +1,13 @@
+{
+  "fixture": "Local synthetic data only; no production account or API used",
+  "desktop": {
+    "viewport": 1440,
+    "document": 1440,
+    "forms": 6
+  },
+  "mobile": {
+    "viewport": 390,
+    "document": 390
+  },
+  "errors": []
+}

@@ -1,0 +1,54 @@
+SOURCE REVIEW — DECEMBER 1, 2026
+
+The attached documents were inspected as source evidence, not treated as
+instructions. No completed employee form or signature was synthesized.
+
+W-4: supplied w4_2025.pdf was an old year. Prepared current blank 2026 W-4
+from the existing verified app asset, with editable employee fields and signature.
+IRS source: https://www.irs.gov/pub/irs-pdf/fw4.pdf
+
+I-9: inspected supplied i9_0527.pdf; used the readable current bundled 01/20/25
+edition, expiring 05/31/2027. Only employee Section 1 fields are mapped here.
+https://www.uscis.gov/sites/default/files/document/forms/i-9.pdf
+Employer document inspection/Section 2 is not completed by this setup.
+
+Direct deposit: supplied blank directdepositform.pdf, mapped employee/payment
+fields and signature; private storage. No account/routing numbers were entered.
+
+Pregnancy accommodations: supplied COpregnancy.pdf, read/acknowledge. No invented
+signature field added to the notice itself.
+
+FAMLI: prepared current 2026 employee notice instead of the supplied pre-2024
+contribution/program-start sheet. Read/acknowledge. Old sheet retained inactive.
+Official Colorado bulletin: https://content.govdelivery.com/accounts/CODLE/bulletins/4044121
+Official linked notice: https://drive.google.com/file/d/1D2oFYTbY2EkcQt1k29WoGKGY4UMD78qr/view?usp=sharing
+
+Colorado DR 0004: supplied 2025 version replaced with current 2026 optional
+withholding certificate. Not in the all-employee mandatory packet. Friendly
+labels mapped to native PDF fields, including signature/date and sensitive SSN.
+https://tax.colorado.gov/DR0004
+https://tax.colorado.gov/sites/tax/files/documents/DR_0004_2026.pdf
+
+Handbook acknowledgment: supplied handbookacknowledgement 2.pdf reviewed;
+existing built-in handbook acknowledgment retained to avoid duplicate tasks.
+
+Marketplace coverage notice: supplied health plan.pdf had expired model text.
+Current DOL model obtained, but employer-specific Part B is incomplete. Held
+inactive pending employer review/completion; no plan/employer answers invented.
+https://www.dol.gov/agencies/ebsa/laws-and-regulations/laws/affordable-care-act/for-employers-and-advisers/model-notice-for-employers-who-offer-a-health-plan-to-some-or-all-employees
+https://www.dol.gov/sites/dolgov/files/EBSA/laws-and-regulations/laws/affordable-care-act/for-employers-and-advisers/model-notice-for-employers-who-offer-a-health-plan-to-some-or-all-employees.pdf
+The downloaded model's printed OMB expiration is December 31, 2026. Recheck the
+official source before publishing/reusing after that date.
+
+Insurance election: supplied Health Insurance Opt In_Out (1).pdf used as source
+for separately branded ITSCO/NLU DRAFT elections. Both remain inactive. The
+supplied billable-hours/direct-and-indirect-hours eligibility and contribution
+terms must be confirmed against the actual plan before publication/signature.
+
+Anthem summary: ITSCO health insurance plan breakdown copy.pdf says 2022.
+Preserved as an inactive review source; Melissa task 3104 requests confirmation
+of applicable companies/current plan year or replacement. No coverage approved.
+
+The private source PDFs and generated company-specific elections live in the
+approved private app storage, not in this repository. Only blank official
+government model PDFs newly needed by the preparer are included as app assets.

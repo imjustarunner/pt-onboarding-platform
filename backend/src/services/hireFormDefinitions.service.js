@@ -59,6 +59,13 @@ export async function hireFormDefinitions(bytes, kind) {
       input("Today's Date mmddyyy", 'Date signed', { type: 'date', autoToday: true, dateFormat: 'MM/DD/YYYY' })
     ];
   }
+  if (kind === 'colorado_withholding') {
+    const required=new Set(['Last Name','First Name','Street Address','Social Security Number','City','State','ZIP Code']);
+    const date=locate('Date of Signature');
+    return [...['Last Name','First Name','Middle Initial','Street Address','Social Security Number','City','State','ZIP Code','Annual Withholding Allowance','Additional Withholding Per Pay Period'].map(name=>input(name,name,{required:required.has(name),type:name==='Social Security Number'?'ssn':'text'})),
+      {id:'employee_signature',label:'Employee signature',type:'signature',required:true,x:40,y:date.y,width:Math.max(100,date.x-55),height:date.height,page:date.page},
+      input('Date of Signature','Date signed',{type:'date',autoToday:true,dateFormat:'MM/DD/YY'})];
+  }
   if (kind === 'health_election') return [
     { id: 'legal_name', label: 'Full legal name', type: 'text', required: true, x: 79, y: 244, width: 107, height: 14, page: 1 },
     { id: 'provider_name', label: 'Provider name', type: 'text', required: true, x: 149, y: 210, width: 390, height: 15, page: 1 },

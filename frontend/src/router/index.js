@@ -3346,6 +3346,7 @@ const routes = [
     component: () => import('../views/admin/HirePackagesView.vue'),
     meta: { requiresAuth: true, requiresCapability: 'canManageHiring', organizationSlug: true }
   },
+  {path:'/:organizationSlug/admin/hiring/onboarding-library',name:'OrganizationOnboardingWorkbench',component:()=>import('../views/admin/OnboardingWorkbenchView.vue'),meta:{requiresAuth:true,requiresCapability:'canManageHiring',organizationSlug:true}},
   {
     path: '/:organizationSlug/admin/hiring/start-pre-hire/:userId',
     name: 'OrganizationStartPreHire',
@@ -4981,6 +4982,7 @@ const routes = [
     component: () => import('../views/admin/HirePackagesView.vue'),
     meta: { requiresAuth: true, requiresCapability: 'canManageHiring' }
   },
+  {path:'/admin/hiring/onboarding-library',name:'OnboardingWorkbench',component:()=>import('../views/admin/OnboardingWorkbenchView.vue'),meta:{requiresAuth:true,requiresCapability:'canManageHiring'}},
   {
     path: '/admin/hiring/start-pre-hire/:userId',
     name: 'StartPreHire',

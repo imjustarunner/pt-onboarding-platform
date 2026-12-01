@@ -1,3 +1,4 @@
+import { requireCapability as requireHiringCapability } from '../middleware/auth.middleware.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import * as guardianAccountWorkspace from '../controllers/guardianAccountWorkspace.controller.js';
 import { previewProviderDayNote, sendProviderDayNote, markProviderSchoolDayClosed } from '../controllers/providerScheduleDay.controller.js';
@@ -237,7 +238,7 @@ router.get('/:id/training-focuses/:focusId/path', authenticate, getTrainingFocus
 router.post('/:id/mark-complete', authenticate, excludeSupportSettings, requireBackofficeAdmin, markUserComplete);
 router.post('/:id/mark-terminated', authenticate, excludeSupportSettings, requireBackofficeAdmin, markUserTerminated);
 router.post('/:id/mark-active', authenticate, excludeSupportSettings, requireBackofficeAdmin, markUserActive);
-router.post('/:id/promote-to-onboarding', authenticate, excludeSupportSettings, requireBackofficeAdmin, promoteToOnboarding);
+router.post('/:id/promote-to-onboarding', authenticate, requireHiringCapability('canManageHiring'), promoteToOnboarding);
 router.post('/current-employee', authenticate, requireAccountAdministrator, requireBackofficeAdmin, createCurrentEmployee);
 router.post('/:id/deactivate', authenticate, excludeSupportSettings, requireBackofficeAdmin, deactivateUser);
 router.post('/:id/set-inactive', authenticate, excludeSupportSettings, requireBackofficeAdmin, setStaffInactive);

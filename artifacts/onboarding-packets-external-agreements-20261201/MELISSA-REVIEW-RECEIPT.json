@@ -1,0 +1,14 @@
+{
+  "requestId": "30c08897-390f-4b6c-97b7-da5ef7d417e9",
+  "taskId": 3104,
+  "resourceId": 269,
+  "taskUrl": "https://app.itsco.health/itsco/tasks?agencyId=2&taskId=3104",
+  "resourceUrl": "https://app.itsco.health/itsco/library/resources/269?agencyId=2",
+  "sourceSha256": "46f2c1bb982a9a5fc068a49c73759d8e99b3c7b26a62ce0945fe6990397dd17d",
+  "automationActor": "codex_scoped_operation",
+  "cloudPrincipal": "michael@plottwistco.com",
+  "createdByHuman": null,
+  "sourceStatus": "needs_review",
+  "newHirePacketAssignment": false,
+  "createdAt": "2026-12-01T19:14:00.144Z"
+}

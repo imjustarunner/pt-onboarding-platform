@@ -5,11 +5,11 @@ const fail=(status,message)=>Object.assign(new Error(message),{status});
 // This is a read projection for assembling a hire's packet, not access to the
 // administrator's general library or employee-specific signed documents.
 const templateFields='dt.id,dt.name,dt.description,dt.agency_id,dt.document_type,dt.document_stage,dt.document_action_type,dt.lifecycle_item_key,dt.template_type,dt.is_active';
-const eligibleTemplate=`dt.agency_id=? AND dt.organization_id IS NULL AND COALESCE(dt.is_user_specific,0)=0
+const eligibleTemplate=`dt.agency_id=? AND dt.organization_id IS NULL AND COALESCE(dt.is_user_specific,0)=0 AND dt.user_id IS NULL
   AND dt.is_active=1 AND COALESCE(dt.is_archived,0)=0
   AND (dt.document_stage IN ('pre_hire','onboarding') OR
     (dt.document_stage IS NULL AND dt.document_type IN ('administrative','agreement','acknowledgment','authorization','compliance','disclosure')))`;
-async function authorize({actorUserId,agencyId,companyId},dependencies){
+export async function authorize({actorUserId,agencyId,companyId},dependencies){
   if(!Number.isSafeInteger(Number(agencyId))||Number(agencyId)<1)throw fail(400,'Choose a company.');
   if(companyId&&Number(companyId)!==Number(agencyId))throw fail(403,'Choose the current company.');
   const companies=await(dependencies.companies||hiringWorkspaceCompanies)(actorUserId,dependencies);
@@ -36,7 +36,7 @@ export async function loadHiringSetupCollection(input,dependencies={}){
     WHERE id=? AND agency_id=? AND is_active=1 AND package_type IN ('pre_hire','onboarding')`,[input.packageId,input.agencyId]);
   if(!pkg)throw fail(404,'Collection not available in this company.');
   const [documents]=await db.execute(`SELECT opd.document_template_id,opd.order_index,dt.name AS document_name,dt.description AS document_description,
-    dt.lifecycle_item_key,dt.document_action_type,CASE WHEN ${eligibleTemplate} THEN 1 ELSE 0 END AS available
+    dt.lifecycle_item_key,dt.document_action_type,COALESCE(opd.action_type,dt.document_action_type) AS action_type,CASE WHEN ${eligibleTemplate} THEN 1 ELSE 0 END AS available
     FROM onboarding_package_documents opd LEFT JOIN document_templates dt ON dt.id=opd.document_template_id
     WHERE opd.package_id=? ORDER BY opd.order_index,opd.document_template_id`,[input.agencyId,input.packageId]);
   if(documents.some(doc=>!Number(doc.available)))throw fail(409,'This collection contains an unavailable or restricted document. Have a company administrator review the collection before assigning it.');

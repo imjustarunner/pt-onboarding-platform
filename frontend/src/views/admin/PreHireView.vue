@@ -7,7 +7,7 @@
         <h2 class="phr-title po-page-title" data-tour="prehire-title">Pre-Hire</h2>
         <p class="phr-subtitle">Candidates in setup, pre-hire, and ready-for-review stages</p>
       </div>
-      <div class="phr-header-right">
+      <div class="phr-header-right"><router-link class="phr-btn phr-btn-secondary" :to="`${effectiveSlug ? '/' + effectiveSlug : ''}/admin/hiring/onboarding-library?agencyId=${selectedAgencyId || ''}`">Onboarding library</router-link>
         <HiringHubSwitcher
           active="prehire"
           :org-prefix="effectiveSlug ? `/${effectiveSlug}` : ''"

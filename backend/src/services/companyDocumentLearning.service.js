@@ -44,6 +44,11 @@ export async function learningContext(agencyId, userId, db = pool) {
     const known = new Set(trainingDefinitionsFor(agency).map(d => d.documentKey));
     const keys = new Set(requiredKeys);
     for (const [key, required] of Object.entries(training.guideRequirements)) if (known.has(key)) { if (required) keys.add(key); else keys.delete(key); }
+    if(!alreadyStarted && jsonObject(agency.prehire_settings).onboarding_training_review_required===true){
+      const {onboardingTrainingCatalog}=await import('./onboardingTrainingReview.service.js');
+      const reviewed=await onboardingTrainingCatalog(agencyId,db);
+      for(const key of keys)if(!reviewed.items.some(item=>item.kind==='guide'&&item.id===key&&item.ready))keys.delete(key);
+    }
     requiredKeys = [...keys];
   }
   return { agency, user, expectedSchoolWork: expectedSchoolWork(agency, user, preference), requiredKeys };
@@ -118,15 +123,15 @@ export async function trainingReviewWorkspace(agencyId, key) {
   const [[review]] = course.book ? await pool.execute('SELECT revision FROM company_document_training_reviews WHERE agency_id = ? AND document_key = ? AND version_id = ?', [agencyId, key, course.book.version.id]) : [[]];
   return { ...course, reviewRevision: review?.revision || null };
 }
-export async function guideLearningCatalog(agencyId, userId) {
-  const context = await learningContext(agencyId, userId);
+export async function guideLearningCatalog(agencyId, userId, db = pool) {
+  const context = await learningContext(agencyId, userId, db);
   const definitions = trainingDefinitionsFor(context.agency);
   if (!definitions.length) return { courses: [], expectedSchoolWork: false };
-  const [enrollments] = await pool.execute('SELECT id, document_key, purpose, status, version_id, started_at, completed_at FROM company_document_learning WHERE agency_id = ? AND user_id = ? ORDER BY id DESC', [agencyId, userId]);
-  const [[journey]] = await pool.execute('SELECT onboarding_completed_at FROM hire_journeys WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
+  const [enrollments] = await db.execute('SELECT id, document_key, purpose, status, version_id, started_at, completed_at FROM company_document_learning WHERE agency_id = ? AND user_id = ? ORDER BY id DESC', [agencyId, userId]);
+  const [[journey]] = await db.execute('SELECT onboarding_completed_at FROM hire_journeys WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
   const courses = [];
   for (const template of definitions) {
-    const course = await documentTrainingCourse(context.agency, template.documentKey);
+    const course = await documentTrainingCourse(context.agency, template.documentKey, db);
     const records = enrollments.filter(e => e.document_key === template.documentKey);
     courses.push({ key: template.documentKey, title: course.title, description: course.definition.description, status: course.status, betaRevision: course.status === 'beta' ? course.revision : null, version: course.book?.version || null,
       questionCount: course.definition.questions.length, readingCount: course.definition.requiredSections.length, canRead: !!course.book,

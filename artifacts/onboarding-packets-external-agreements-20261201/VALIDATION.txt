@@ -1,0 +1,63 @@
+VALIDATION — DECEMBER 1, 2026, AMERICA/DENVER
+
+Backend hiring workspace regression: PASS
+124 files passed; 7 optional suites skipped.
+1154 tests passed; 55 optional tests skipped (1209 total).
+Final run 12:46:59 MST, 9.13 seconds.
+NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.hiring-workspace.config.js --maxWorkers=4 --testTimeout=20000
+Local route tests require localhost networking. An earlier sandbox-only run
+could not bind its local server; the final authorized run passed.
+
+Frontend hiring workspace regression: PASS
+8 files, 74 tests passed. Final run 12:39:45 MST, 2.26 seconds.
+frontend/node_modules/.bin/vitest run
+ --config frontend/vitest.hiring-workspace.config.js --maxWorkers=4
+Includes standard form selection, preview/review gating, stale-save reporting,
+reusable packet editing/removal of unreviewed learning and signed evidence UI.
+
+Native MySQL onboarding workbench: PASS
+1 file, 7 tests passed. Final run 12:44:37 MST, 20.89 seconds.
+Connection-local TEMPORARY tables; no application rows used by the tests.
+Uses HIRING_ONBOARDING_MYSQL_ENV_FILE (existing local env file, read in memory)
+and HIRING_ONBOARDING_MYSQL_PORT=3340, with the same backend config and
+backend/src/services/__tests__/hire.onboardingWorkbench.mysql.test.js.
+Checks real SQL, transactions, company boundaries, stale revisions, preserved
+completed tasks/checklists, scoped account readiness and personnel-source denial.
+This optional suite is skipped by the ordinary backend run and passed separately.
+Seven environment-gated suites remain skipped in the ordinary regression; this
+handoff does not claim every optional database/live-mail suite was executed.
+
+Production application Vite build: PASS
+NODE_OPTIONS=--max-old-space-size=8192 frontend/node_modules/.bin/vite build
+ --config frontend/vite.config.js
+Built in 1m 28s. OnboardingWorkbenchView emitted JS/CSS successfully.
+Existing large-chunk and mixed static/dynamic-import warnings remain.
+The default 4 GiB Node heap was insufficient; final build used 8 GiB.
+This validates the application build, not every marketing-site build generator.
+Sparse worktree reused existing node_modules, games and public/internal content
+through temporary read-only symlinks. Missing historical navigation icons were
+restored for validation only: schoolcarebridge/icon.png from 7dd15e283,
+outlign/icon.svg from 799b6eeef, kimi/icon.svg from bed355e90.
+They are not included as feature changes. Preserve newer released navigation
+when integrating and rerun the integrated release's normal build/asset pipeline.
+
+Local visual review: PASS
+Fresh headless Chrome profile; synthetic fixture only; no production login/API.
+1440px desktop and 390px mobile: no page errors, no horizontal overflow.
+Forms, held-source list, role packets and learning review screenshots included.
+Synthetic HTML/JS harness and temporary browser/server/build files removed.
+Screenshots do not establish production UI acceptance or actual PDF signing.
+
+Live authorized setup verification: PASS (bounded data/operational checks)
+20 private source objects present; required/default/held IDs verified for
+companies 2 and 6; actor 2059 inactive with no password/username/memberships.
+Melissa private task 3104 and source resource 269 ownership/status verified.
+Communication 8730 durable sent status and transport reference verified.
+Melissa inbox receipt/read state NOT verified. No resend.
+Detailed counts/audit references: LIVE-SETUP-VERIFICATION.json.
+No application code deployment or production end-to-end UI pass in this chat.
+
+Whitespace validation: git diff --check PASS.
+Temporary Vite build, asset links, private-content links and dependency links
+removed after use. Operational SQL proxy closed after final checks.

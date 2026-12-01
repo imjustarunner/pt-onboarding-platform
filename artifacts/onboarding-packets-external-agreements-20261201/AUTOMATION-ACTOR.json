@@ -1,0 +1,11 @@
+{
+  "userId": 2059,
+  "email": "codex-onboarding-setup@automation.invalid",
+  "role": "assistant",
+  "status": "INACTIVE_EMPLOYEE",
+  "isActive": false,
+  "password": null,
+  "agencyMemberships": [],
+  "purpose": "Onboarding template creator attribution only",
+  "approvedByOwner": true
+}
