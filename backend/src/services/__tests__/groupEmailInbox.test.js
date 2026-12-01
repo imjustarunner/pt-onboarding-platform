@@ -9,6 +9,13 @@ import { groupEmailConversationSql } from '../groupEmailConversationPolicy.js';
 import { isManagedSupportIdentity } from '../supportTicketEmailPolicy.js';
 test.after(() => pool.end());
 
+function listFilterWhere(sql) {
+  const start=sql.lastIndexOf('WHERE c.archived_at');
+  const end=sql.indexOf('ORDER BY COALESCE(c.last_message_at,c.updated_at,c.created_at)',start);
+  assert.ok(start>=0 && end>start,'conversation filters must precede page ordering');
+  return sql.slice(start,end);
+}
+
 const payroll = { id: 3, kind: 'shared', identity_key: 'payroll', from_email: 'payroll@agency.test' };
 const support = { id: 4, kind: 'shared', identity_key: 'support', from_email: 'support@agency.test' };
 
@@ -103,11 +110,11 @@ test('group members can follow claimed tickets while Assigned retains the claima
     const options = { agencyId: 2, userId: 8, groupOnly: true, groupInboxIds: [3], allowedGroupInboxIds: [3] };
     for (const filter of ['all', 'unread', 'sent', 'waiting', 'drafts', 'draft']) {
       await CommunicationConversation.list({ ...options, filter });
-      const where = latestQuery.slice(latestQuery.lastIndexOf('WHERE c.archived_at'));
+      const where = listFilterWhere(latestQuery);
       assert.doesNotMatch(where, /t.claimed_by_user_id IS NULL/, `${filter} must preserve shared visibility after claiming`);
     }
     await CommunicationConversation.list({ ...options, groupOnly: false, filter: 'assigned' });
-    const assignedWhere = latestQuery.slice(latestQuery.lastIndexOf('WHERE c.archived_at'));
+    const assignedWhere = listFilterWhere(latestQuery);
     assert.doesNotMatch(assignedWhere, /t.claimed_by_user_id IS NULL/);
     assert.match(assignedWhere, /THEN t.claimed_by_user_id ELSE c.owner_user_id END\) = \?/);
   } finally { pool.execute = original.execute; pool.query = original.query; }
@@ -125,7 +132,7 @@ test('historical outbound notices share the review badge rule even without an in
     const rows = await CommunicationConversation.list({ agencyId: 2, userId: 8, category: 'enrollment_packets', filter: 'unread' });
     assert.equal(rows[0].is_review_notice, true); assert.equal(rows[0].is_unread, true);
     assert.match(query, /nr.last_read_at>=COALESCE\(c.last_message_at,c.created_at\)/);
-    const where = query.slice(query.lastIndexOf('WHERE c.archived_at'));
+    const where = listFilterWhere(query);
     assert.doesNotMatch(where, /COALESCE\(c.is_unknown_sender, 0\) = 0/);
   } finally { pool.execute = original.execute; pool.query = original.query; }
 });

@@ -4,7 +4,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createServer} from 'node:http';
 import {readFile,writeFile} from 'node:fs/promises';
-import {messageInboxPolicySql,messageInboxPolicyCteSql} from '../messageInboxPolicy.js';
+import {messageInboxPolicySql,messageInboxPolicyCteSql,messageEvidenceKeySql} from '../messageInboxPolicy.js';
 import {mailboxAccessCteSql,privateMailboxVisibilitySql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
 import {performance} from 'node:perf_hooks';
 const state=vi.hoisted(()=>({db:null,queries:[],plans:[]}));
@@ -20,7 +20,7 @@ const connection=socketPath?{socketPath}:{host:'127.0.0.1',port:isolatedPort};
 const fixturePassword=process.env.COMMUNICATIONS_MYSQL_PASSWORD || '';
 const mode=process.env.COMMUNICATIONS_MEASURE || 'after';
 let admin,db,name;const workerUser=`comm_reader_${process.pid}`;let workerIdentityCreated=false;const measurements={mode,timings:{},results:{}};
-async function timed(label,fn){state.queries=[];const t=performance.now();try{const result=await fn();measurements.timings[label]={ms:Math.round((performance.now()-t)*100)/100,queries:state.queries.length};if(process.env.COMMUNICATIONS_ANALYZE && label==='list'){const [plan]=await state.db.execute('EXPLAIN ANALYZE '+state.queries[0][0],state.queries[0][1]);await writeFile(process.env.COMMUNICATIONS_ANALYZE,plan[0].EXPLAIN);};return result;}catch(e){measurements.timings[label]={ms:Math.round((performance.now()-t)*100)/100,queries:state.queries.length,error:e.code || e.message};throw e;}}
+async function timed(label,fn){state.queries=[];const t=performance.now();try{const result=await fn();measurements.timings[label]={ms:Math.round((performance.now()-t)*100)/100,queries:state.queries.length};if(process.env.COMMUNICATIONS_ANALYZE && ['summary','list'].includes(label)){const [plan]=await state.db.query('EXPLAIN ANALYZE '+state.queries[0][0],state.queries[0][1]);await writeFile(process.env.COMMUNICATIONS_ANALYZE+'.'+label+'.txt',plan[0].EXPLAIN);};return result;}catch(e){measurements.timings[label]={ms:Math.round((performance.now()-t)*100)/100,queries:state.queries.length,error:e.code || e.message};throw e;}}
 async function rows(sql,values){for(let i=0;i<values.length;i+=500)await db.query(sql+' VALUES ?',[values.slice(i,i+500)]);}
 beforeAll(async()=>{
  if(!socketPath && (!Number.isInteger(isolatedPort)||isolatedPort<1))throw Error('An explicit isolated COMMUNICATIONS_MYSQL_SOCKET or COMMUNICATIONS_MYSQL_PORT is required');
@@ -104,10 +104,12 @@ it('preserves historical classification for actual thread/message evidence, huma
  await db.query("INSERT INTO agencies(id,slug) VALUES(99,'synthetic-qa-tenant');INSERT INTO email_sender_identities(id,agency_id,identity_key,from_email) VALUES(9,20,'other','other@example.invalid');INSERT INTO clients(id,agency_id,created_via_dev_fill) VALUES(1,10,1)");
  for(let n=0;n<cases.length;n++){
   const [label,subject,email,thread]=cases[n],id=start+n;
-  await db.execute('INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,external_thread_id,created_at,last_message_at) VALUES(?,?,?,?,?,?,?,?,?)',[id,n===10?99:10,1,1,n===11?'sms':'email',subject,thread,'2026-11-30 17:00:00','2026-11-30 18:00:00']);
+  await db.execute('INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,external_thread_id,created_at,last_message_at) VALUES(?,?,?,?,?,?,?,?,?)',[id,n===10?99:10,1,1,n===11?'sms':'email',subject,n===11?'canonical-sms-fixture':thread,'2026-11-30 17:00:00','2026-11-30 18:00:00']);
   await db.execute('INSERT INTO communication_messages(id,conversation_id,direction,from_json,subject,internet_message_id,sent_at) VALUES(?,?,?,?,?,?,?)',[start+n,id,'inbound',JSON.stringify(n===16?[{email}]:{email}),subject,`<case-${n}@example.invalid>`,'2026-11-30 18:00:00']);
   if(n===2||n===3)await db.execute("INSERT INTO communication_messages(id,conversation_id,direction,from_json,in_reply_to) VALUES(?,?,'inbound',?,?)",[start+100+n,id,JSON.stringify({email:'human@example.invalid'}),'<reply@example.invalid>']);
  }
+ // SMS hydration reads its canonical carrier log, rather than mirrored email rows.
+ await db.execute("INSERT INTO message_logs(id,agency_id,sms_thread_key,direction,created_at) VALUES(?,10,'canonical-sms-fixture','INBOUND','2026-11-30 18:00:00')",[start+11]);
  await db.execute('UPDATE communication_messages SET from_json=? WHERE conversation_id=?',[JSON.stringify({email:'support@example.invalid',name:'Client exchange demo testing'}),start+19]);
  await db.execute('UPDATE communication_messages SET from_json=? WHERE conversation_id=?',[JSON.stringify({email:'external@example.invalid',name:'Client exchange demo testing'}),start+20]);
  await db.execute('UPDATE communication_messages SET is_internal_note=1 WHERE conversation_id=?',[start+21]);
@@ -125,6 +127,20 @@ it('preserves historical classification for actual thread/message evidence, huma
  expect(classified).toHaveLength(cases.length);
  for(const row of classified){const n=row.id-start;expect(row.original_category,cases[n][0]).toBe(cases[n][4]);expect(row.revised_category,cases[n][0]).toBe(row.original_category);}
  measurements.classificationCases=cases.length;
+});
+it('preserves full Unicode and PAD SPACE evidence equality through compact candidate keys',async()=>{
+ const pairs=[['Résumé','resume'],['straße','strasse'],['é','e\u0301'],['a ','a'],['a\u00a0','a'],['a\u3000','a'],['a\0','a'],['ﬀ','ff'],['Ⅰ','i'],['K','k'],['İ','i'],['😀','😁'],['ß'.repeat(1500),'ss'.repeat(1500)],['a','ab'],['Thread-1','thread-2'],['x'.repeat(255),'x'.repeat(255)+'suffix'],['a b','ab'],[null,'null'],[null,null]];
+ for(let n=0;n<pairs.length;n++){
+  const [[row]]=await db.query(`SELECT a COLLATE utf8mb4_unicode_ci=b COLLATE utf8mb4_unicode_ci AS original_equal,
+    ${messageEvidenceKeySql('a')}=${messageEvidenceKeySql('b')} AS key_equal,
+    (${messageEvidenceKeySql('a')}=${messageEvidenceKeySql('b')} AND a COLLATE utf8mb4_unicode_ci=b COLLATE utf8mb4_unicode_ci) AS matched
+    FROM (SELECT CONVERT(? USING utf8mb4) AS a,CONVERT(? USING utf8mb4) AS b) evidence`,pairs[n]);
+  expect(row.matched,`Unicode pair ${n}`).toBe(row.original_equal);
+  if(row.original_equal===1)expect(row.key_equal,`Unicode key pair ${n}`).toBe(1);
+ }
+ expect(()=>messageEvidenceKeySql('a; SELECT 1')).toThrow('Invalid evidence column');
+ expect(()=>messageEvidenceKeySql('a','untrusted')).toThrow('Invalid evidence metadata key');
+ measurements.unicodeCandidateKeyCases=pairs.length;
 });
 it('keeps inferred, ambiguous, explicit and cross-agency mailbox ownership identical to the original policy',async()=>{
  await db.query("UPDATE users SET work_email='PERSON2@example.invalid' WHERE id=3;INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email,owner_user_id) VALUES(9001,10,'shared','ambiguous','Ambiguous','person2@example.invalid',NULL),(9002,20,'shared','cross-tenant','Other agency','person1@example.invalid',NULL),(9003,10,'personal','explicit','Explicit','person2@example.invalid',1),(9004,NULL,'shared','global','Global','global@example.invalid',NULL)");
@@ -202,7 +218,7 @@ it('keeps filtered unread pages stable in both sort directions before hydrating 
   const [first,second]=await Promise.all([Conversation.list({...opts,sort,limit:10}),Conversation.list({...opts,sort,limit:10,offset:10})]);
   expect(whole).toHaveLength(20);expect(new Set(whole.map(r=>r.id)).size).toBe(20);
   expect([...first,...second].map(r=>r.id)).toEqual(whole.map(r=>r.id));
-  expect(whole.every(r=>r.is_unread&&r.message_category==='correspondence')).toBe(true);
+  expect(whole.every(r=>r.is_unread&&r.message_category==='correspondence'),JSON.stringify(whole.filter(r=>!r.is_unread||r.message_category!=='correspondence').map(({id,message_category,is_unread,forced_unread,last_read_at,last_inbound_at,is_snoozed})=>({id,message_category,is_unread,forced_unread,last_read_at,last_inbound_at,is_snoozed})))).toBe(true);
  }
 });
 

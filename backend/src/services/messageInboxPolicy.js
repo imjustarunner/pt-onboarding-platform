@@ -26,6 +26,16 @@ export function operationalNoticeCategory(subject) {
   return null;
 }
 
+// A compact candidate key for the existing Unicode/PAD SPACE comparison. Keep
+// the full comparison after the materialization barrier: keys never decide a match.
+export function messageEvidenceKeySql(column, metadataKey = null) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(column)) throw new Error('Invalid evidence column');
+  if (metadataKey !== null && !['threadId','internetMessageId'].includes(metadataKey)) throw new Error('Invalid evidence metadata key');
+  const expression = metadataKey === null ? column : `JSON_UNQUOTE(JSON_EXTRACT(${column},'$.${metadataKey}'))`;
+  return `UNHEX(SHA2(TRIM(TRAILING WEIGHT_STRING(_utf8mb4' ' COLLATE utf8mb4_unicode_ci)
+    FROM WEIGHT_STRING(CONVERT(${expression} USING utf8mb4) COLLATE utf8mb4_unicode_ci)),256))`;
+}
+
 // Bound the historical send evidence once to the already authorized conversations.
 // LIMIT keeps MySQL from merging JSON extraction back into each correlated probe.
 // Match provider message/thread IDs before subjects to avoid large subject-only joins.
@@ -35,7 +45,8 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(source)) throw new Error('Invalid policy source');
   return `inbox_policy_conversations AS (
     SELECT c.id,c.agency_id,c.subject COLLATE utf8mb4_unicode_ci AS subject,
-      c.external_thread_id COLLATE utf8mb4_unicode_ci AS external_thread_id
+      c.external_thread_id COLLATE utf8mb4_unicode_ci AS external_thread_id,
+      ${messageEvidenceKeySql('c.external_thread_id')} AS thread_key
     FROM ${source} c WHERE c.channel='email' LIMIT 18446744073709551615
   ),inbox_policy_senders AS (
     SELECT DISTINCT ps.agency_id,LOWER(ps.from_email) COLLATE utf8mb4_unicode_ci AS address
@@ -61,34 +72,36 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
     GROUP BY c.id
   ),inbox_policy_message_ids AS (
-    SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
+    SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id,
+      ${messageEvidenceKeySql('pm.internet_message_id')} AS message_key
     FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
     WHERE pm.internet_message_id IS NOT NULL
   ),inbox_policy_log AS (
-    SELECT pu.agency_id,pu.template_type,pu.subject COLLATE utf8mb4_unicode_ci AS subject,
-      JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.threadId')) COLLATE utf8mb4_unicode_ci AS thread_id,
-      JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci AS internet_message_id
+    SELECT pu.id,${messageEvidenceKeySql('pu.metadata','threadId')} AS thread_key,
+      ${messageEvidenceKeySql('pu.metadata','internetMessageId')} AS message_key
     FROM user_communications pu
     WHERE pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
       'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
       'intake_packet_completion','enrollment_submission_confirmation')
       AND pu.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
     LIMIT 18446744073709551615
+  ),inbox_policy_message_candidates AS (
+    SELECT pm.conversation_id,pm.internet_message_id AS original_message_id,pu.id AS log_id
+    FROM inbox_policy_message_ids pm JOIN inbox_policy_log pu ON pu.message_key=pm.message_key
+    LIMIT 18446744073709551615
   ),inbox_policy_message_matches AS (
-    SELECT pm.conversation_id,pu.agency_id,pu.subject,pu.template_type
-    FROM inbox_policy_message_ids pm JOIN inbox_policy_log pu
-      ON pu.internet_message_id=pm.internet_message_id
-    LIMIT 18446744073709551615
-  ),inbox_policy_thread_log AS (
-    SELECT DISTINCT agency_id,template_type,subject,thread_id
-    FROM inbox_policy_log WHERE thread_id IS NOT NULL
-    LIMIT 18446744073709551615
-  ),inbox_policy_thread_matches AS (
-    SELECT c.id AS conversation_id,pu.agency_id,pu.subject,pu.template_type
-    FROM inbox_policy_conversations c JOIN inbox_policy_thread_log pu
-      ON pu.thread_id=c.external_thread_id
+    SELECT candidate.conversation_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,pu.template_type
+    FROM inbox_policy_message_candidates candidate JOIN user_communications pu ON pu.id=candidate.log_id
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci=candidate.original_message_id
+  ),inbox_policy_thread_candidates AS (
+    SELECT c.id AS conversation_id,c.external_thread_id AS original_thread_id,pu.id AS log_id
+    FROM inbox_policy_conversations c JOIN inbox_policy_log pu ON pu.thread_key=c.thread_key
     WHERE c.external_thread_id IS NOT NULL
     LIMIT 18446744073709551615
+  ),inbox_policy_thread_matches AS (
+    SELECT candidate.conversation_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,pu.template_type
+    FROM inbox_policy_thread_candidates candidate JOIN user_communications pu ON pu.id=candidate.log_id
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.threadId')) COLLATE utf8mb4_unicode_ci=candidate.original_thread_id
   ),inbox_policy_matches AS (
     SELECT policy_conversation.id AS conversation_id,
       COALESCE(MAX(template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview')),0) AS demo_template,

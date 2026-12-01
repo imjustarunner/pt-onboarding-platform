@@ -48,7 +48,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
     ALTER TABLE users ADD first_name VARCHAR(50),ADD last_name VARCHAR(50),ADD phone_number VARCHAR(20),ADD personal_phone VARCHAR(20),ADD work_phone VARCHAR(20),ADD is_active BOOLEAN DEFAULT 1;
     ALTER TABLE users ADD username VARCHAR(100), ADD is_archived BOOLEAN DEFAULT 0;
     ALTER TABLE email_sender_identities ADD agency_id INT;
-    CREATE TABLE user_communications(agency_id INT,template_type VARCHAR(60),subject VARCHAR(100),metadata JSON);
+    CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,template_type VARCHAR(60),subject VARCHAR(100),metadata JSON);
     CREATE TABLE support_ticket_email_messages(ticket_id INT,direction VARCHAR(10),from_email VARCHAR(100),from_name VARCHAR(100),internet_message_id VARCHAR(255));
     CREATE TABLE communication_links(conversation_id INT,entity_type VARCHAR(30),entity_id INT);
     CREATE TABLE twilio_numbers(id INT,agency_id INT,phone_number VARCHAR(20));
