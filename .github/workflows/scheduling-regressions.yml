@@ -14,6 +14,11 @@ on:
       - '.github/workflows/scheduling-regressions.yml'
   workflow_dispatch:
     inputs:
+      denver_only:
+        description: Retest the changed Denver UI matrix while retaining the verified unchanged UTC and provider jobs
+        type: boolean
+        required: false
+        default: false
       provider_offboarding_only:
         description: 'Retest provider/consent checks while retaining unchanged passing timezone matrices'
         type: boolean
@@ -29,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        timezone: [UTC, America/Denver]
+        timezone: ${{ inputs.denver_only && fromJSON('["America/Denver"]') || fromJSON('["UTC","America/Denver"]') }}
     env:
       TZ: ${{ matrix.timezone }}
       SKIP_DB_CONNECT: '1'
@@ -415,6 +420,7 @@ jobs:
           src/utils/__tests__/plannedOutTimezone.test.js
 
   provider-offboarding:
+    if: ${{ !inputs.denver_only }}
     runs-on: ubuntu-latest
     services:
       mysql:
