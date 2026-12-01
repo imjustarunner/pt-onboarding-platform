@@ -2,7 +2,7 @@ import { describe,expect,it,vi,beforeEach } from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()}}));
 import pool from '../../config/database.js';
 import { managedDomain,staffGroupKeys,buildManagedGroupPlan } from '../managedWorkspaceGroupPolicy.js';
-import { managedGroupEnvelope,assertManagedChatPost,assertSpanishGroupSender } from '../managedWorkspaceGroupAccess.service.js';
+import { annotateManagedGroupEmailAvailability,managedGroupEnvelope,assertManagedChatPost,assertSpanishGroupSender } from '../managedWorkspaceGroupAccess.service.js';
 import { meetingInvitationContent } from '../meetingInvitationPolicy.js';
 const staff={id:12,first_name:'Brittany',role:'provider',status:'ACTIVE_EMPLOYEE',is_active:1,is_archived:0,is_demo:0,membership_active:1,credential:'BA, Intern'};
 const agency={slug:'itsco',is_active:1,organization_type:'agency'};
@@ -46,6 +46,25 @@ describe('manager-only distribution',()=>{
   for(const actorUserId of [null,25])await expect(managedGroupEnvelope({to:group.email,actorUserId})).rejects.toMatchObject({code:'GROUP_MANAGER_REQUIRED'});
   pool.execute.mockImplementation(async sql=>[sql.includes('FROM managed_workspace_groups')?[group]:[{...staff,is_active:0}]]);
   await expect(assertManagedChatPost(2,12)).rejects.toMatchObject({code:'GROUP_MEMBER_REQUIRED'});
+ });
+ it('marks the visible distribution list unavailable for a non-manager without returning its private roster',async()=>{
+  const people=[{personKey:'contact:7@2',agencyId:2,email:group.email,preferredMethod:'email',methods:[{id:'email',available:true}]},
+    {personKey:'contact:8@2',agencyId:2,email:'other@example.test',methods:[{id:'email',available:true}]}];
+  await annotateManagedGroupEmailAvailability(people,25);
+  expect(people[0].methods).toEqual([{id:'email',available:false,recommended:false,reason:expect.stringContaining('Ask a group manager')}]);
+  expect(people[0].preferredMethod).toBeNull();
+  expect(people[1].methods[0].available).toBe(true);
+  expect(JSON.stringify(people)).not.toContain('one@itsco.health');
+  expect(pool.execute.mock.calls[0][0]).toContain('g.agency_id=?');
+  expect(pool.execute.mock.calls[0][1][0]).toBe(2);
+ });
+ it('leaves an active manager able to choose the group and disables a former manager',async()=>{
+  const people=[{agencyId:2,email:group.email,methods:[{id:'email',available:true}]}];
+  await annotateManagedGroupEmailAvailability(people,12);
+  expect(people[0].methods[0].available).toBe(true);
+  pool.execute.mockImplementation(async sql=>[sql.includes('FROM managed_workspace_groups')?[group]:[{...staff,is_active:0}]]);
+  await annotateManagedGroupEmailAvailability(people,12);
+  expect(people[0].methods[0]).toMatchObject({id:'email',available:false});
  });
  it('does not alter unrelated recipients',async()=>{
   pool.execute.mockResolvedValue([[]]);const input={to:'Name <person@example.org>',cc:null,bcc:null,actorUserId:12};

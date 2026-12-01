@@ -576,6 +576,8 @@ function initials(name) {
 }
 
 function meta(p) {
+  const emailMethod = p.methods?.find(method => method.id === 'email');
+  if (props.channel === 'email' && emailMethod?.available === false && p.email) return emailMethod.reason || 'Email is unavailable for this recipient';
   const emailHint = isClientRecipient(p) && !p.email ? (canAddEmail(p) && props.channel === 'email' ? 'Add client email' : 'No client email on file') : '';
   return [emailHint, p.relationshipMeta, p.title, p.agencyName].filter(Boolean).join(' · ') || '';
 }
@@ -598,11 +600,14 @@ function emailSaved({clientId,agencyId,email}) {
 }
 function canPick(p) {
   if (canAddEmail(p)) return true;
-  if (props.channel === 'email') return !!p.email;
+  if (props.channel === 'email') return !!p.email && p.methods?.find(method => method.id === 'email')?.available !== false;
   if (['internal','secure','sms'].includes(props.channel)) return (p.methods || []).some(m => m.id === props.channel && m.available);
   return true;
 }
-function unavailableHint(p) { return props.channel === 'email' ? 'No email on file' : 'This channel is not available for this person'; }
+function unavailableHint(p) {
+  if (props.channel === 'email') return p.methods?.find(method => method.id === 'email')?.reason || 'No email on file';
+  return 'This channel is not available for this person';
+}
 function pick(p) {
   if (!canPick(p)) return;
   if (canAddEmail(p) && props.channel === 'email') {emailClient.value=p; step.value='client-email'; return;}

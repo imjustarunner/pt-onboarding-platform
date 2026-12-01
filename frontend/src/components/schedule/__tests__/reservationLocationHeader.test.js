@@ -17,9 +17,12 @@ it('asks for the actual client location with app controls',async()=>{
 
 it('groups eligible common and additional services without hiding the selected uncommon code', async () => {
  const w = mount(Header, { props: { showPrimaryServiceCode: true, primaryServiceCode: 'H0004', primaryServiceCodeOptions: [{ code:'90837', label:'Psychotherapy' },{code:'90791',label:'Assessment'},{code:'H0004',label:'Facilitator counseling'},{code:'90834',label:'Psychotherapy 45 min'}] }, global:{stubs:{ServiceInformation:true}} });
- expect(w.find('optgroup[label="Common services"]').text()).toContain('H0004');
- expect(w.findAll('option').some(o=>o.attributes('value')==='90834')).toBe(false);
- await w.get('.ahf-more-services').trigger('click');
- expect(w.get('optgroup[label="Additional eligible services"]').text()).toContain('90834');
+ const trigger = w.get('[aria-label="Service code"]');
+ expect(trigger.text()).toContain('H0004');
+ await trigger.trigger('click');
+ expect(w.findAll('legend').map(legend => legend.text())).toContain('Psychotherapy');
+ expect(w.get('.ahf-code-options').text()).toContain('90834');
+ await trigger.trigger('keydown.esc');
+ expect(trigger.attributes('aria-expanded')).toBe('false');
  w.unmount();
 });

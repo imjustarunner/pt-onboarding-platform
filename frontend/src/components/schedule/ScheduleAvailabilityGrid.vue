@@ -2294,6 +2294,7 @@
               <select
                 class="ahf-input"
                 id="appointment-primary-client"
+                :aria-invalid="bookingSubmitAttempted && !primarySessionClientId"
                 :value="primarySessionClientId || 0"
                 :disabled="virtualSessionClientsLoading && !virtualSessionClients.length"
                 @change="onEditorClinicalClientChange"
@@ -4624,9 +4625,6 @@
             </div>
 
             <div v-if="modalError" class="error" style="margin-top: 10px;">{{ modalError }}</div>
-            <div v-else-if="showRequestSubmitBlockedBanner" class="nr-blocked-reason">
-              {{ requestSubmitBlockedReason }}
-            </div>
           </template>
 
           <!-- Cancel booking form (admin only) -->
@@ -5008,9 +5006,6 @@
             {{ checkingBookingAccess ? 'Checking booking access…' : 'Check booking access again' }}
           </button>
           <div v-if="submitting && officeBookingProgress" role="status" aria-live="polite" style="flex: 1 1 100%; margin-bottom: 8px;">{{ officeBookingProgress }}</div>
-          <div v-if="showRequestSubmitBlockedBanner && !submitting" class="nr-blocked-reason" style="flex: 1 1 100%; margin-bottom: 8px;">
-            {{ requestSubmitBlockedReason }}
-          </div>
           <button v-if="editorIsOpenSlot && editingOpenSlot?.virtualHoursId" type="button" class="btn nr-remove-availability" :disabled="submitting" @click="openAvailabilityRemoval">
             Remove availability
           </button>
@@ -5030,10 +5025,10 @@
             class="btn nr-btn-submit"
             type="button"
             v-if="!editorOutcomeReadOnly"
-            @click="requestSubmitDisabled ? (bookingSubmitAttempted = true) : submitRequest()"
+            @click="requestSubmitDisabled ? focusBookingRequirement($event) : submitRequest()"
             :disabled="submitting"
             :aria-disabled="requestSubmitDisabled"
-            aria-describedby="appointment-booking-requirement"
+            :aria-describedby="requestSubmitBlockedReason ? 'appointment-booking-requirement' : undefined"
             :class="{'nr-submit-needs-review':requestSubmitDisabled&&!submitting}"
             :title="requestSubmitBlockedReason || submitActionLabel"
           >
@@ -5313,10 +5308,8 @@
             </span>
             <div class="nr-head-copy">
               <div class="nr-title">{{ stackDetailsTitle }}</div>
-              <div class="nr-subtitle">
-                {{ stackDetailsItems.length > 1
-                  ? `${stackDetailsItems.length} items overlap — pick one to open`
-                  : 'Choose what to open' }}
+              <div v-if="stackDetailsItems.length > 1" class="nr-subtitle">
+                {{ stackDetailsItems.length }} items overlap. Choose one to open.
               </div>
             </div>
           </div>
@@ -5689,7 +5682,7 @@
     <div v-if="showAppointmentMoveModal" class="modal-backdrop" style="z-index: 10401;" @click.self="closeAppointmentMoveModal">
       <div class="modal cancel-meeting-modal appointment-move-modal" role="dialog" aria-modal="true" aria-labelledby="appointment-move-title">
         <div class="modal-head">
-          <div id="appointment-move-title" class="modal-title">Move appointment</div>
+          <div><AuricWellBrand context="Scheduling" /><h2 id="appointment-move-title" class="modal-title">Move appointment</h2></div>
           <button class="btn btn-secondary btn-sm cancel-meeting-btn-secondary" type="button" :disabled="appointmentMoveBusy" @click="closeAppointmentMoveModal">
             Close
           </button>
@@ -5706,7 +5699,7 @@
             <textarea v-model="appointmentMoveDraft.changeReason" rows="3" maxlength="500" required />
           </label>
           <div v-if="appointmentMoveError" class="error" style="margin-bottom: 12px;">{{ appointmentMoveError }}</div>
-          <label v-if="['TEAM_MEETING','HUDDLE'].includes(appointmentMoveDraft?.eventKind)" class="form-group"><input v-model="appointmentMoveDraft.notifyChanges" type="checkbox" /> Notify participants of changes (after 5 minutes)</label>
+          <label v-if="['TEAM_MEETING','HUDDLE'].includes(appointmentMoveDraft?.eventKind)" class="move-notification"><input v-model="appointmentMoveDraft.notifyChanges" type="checkbox" /> Notify participants of changes (after 5 minutes)</label>
           <label v-if="appointmentMoveDraft?.kind === 'ob'" class="form-group">
             Office room
             <select v-model.number="appointmentMoveDraft.roomId" :disabled="appointmentMoveBusy">
@@ -6031,7 +6024,7 @@
       </div>
     </Teleport>
     <p v-if="routedDayCancellation?.error" role="alert">{{ routedDayCancellation.error }}</p>
-    <DayCancellationDialog v-if="routedDayCancellation && !routedDayCancellation.error && !routedDayCancellationClosed" :date="routedDayCancellation.date" :provider-id="routedDayCancellation.providerId" :agency-id="routedDayCancellation.agencyId" @close="closeRoutedDayCancellation" @saved="onBulkScheduleSaved" />
+    <DayCancellationDialog v-if="routedDayCancellation && !routedDayCancellation.error && !routedDayCancellationClosed" :date="routedDayCancellation.date" :review-token="route.query.reviewToken" :provider-id="routedDayCancellation.providerId" :agency-id="routedDayCancellation.agencyId" @close="closeRoutedDayCancellation" @saved="onBulkScheduleSaved" />
     <AppointmentChangeWizard
       :change="appointmentChange"
       @completed="onAppointmentChangeCompleted"
@@ -6142,6 +6135,7 @@ import ScheduleCalendarMenu from './ScheduleCalendarMenu.vue';
 import ScheduleColorSettings from './ScheduleColorSettings.vue';
 import { defaultScheduleColors, resolveScheduleColors, scheduleTypePalette, scheduleBlockColorKey, isExactHourAppointment } from '../../utils/scheduleAppearance.js';
 import AppointmentOutcomeDetails from './AppointmentOutcomeDetails.vue';
+import AuricWellBrand from '../auricwell/AuricWellBrand.vue';
 import ClinicalWorkspaceFrame from '../clinicalWorkspace/ClinicalWorkspaceFrame.vue';
 import { assignOverlapLanes, layoutScheduleDayBlocks, scheduleBlockPlacementKey } from '../../utils/scheduleOverlapLayout.js';
 import { virtualPublicationRanges, virtualAvailabilityCellSlices, savedOpeningServiceType } from '../../utils/virtualAvailabilityGrid';
@@ -6373,6 +6367,7 @@ const emit = defineEmits([
   'open-skill-builders-programs',
   'open-company-events-calendar',
   'change-schedule-user',
+  'directory-agencies',
   'select-hub-view',
   'open-schedule-window',
   'open-tasks'
@@ -9544,6 +9539,13 @@ const effectiveAgencyIds = computed(() => {
   return propAgencyIds.value;
 });
 
+watch(() => [props.teamCalendar, effectiveAgencyIds.value.join(','), agencyFilterOptions.value], () => {
+  if (props.teamCalendar || props.mode !== 'self') return;
+  const ids = new Set(effectiveAgencyIds.value.map(Number));
+  emit('directory-agencies', agencyFilterOptions.value.filter(row => ids.has(Number(row.id)))
+    .map(row => ({ id: Number(row.id), label: row.label })));
+}, { immediate: true });
+
 // SchoolCareBridge-only memberships have no clinical enrollment waitlist.
 const providerWaitlistAgencyIds = computed(() => {
   const allowed = new Set(agencyFilterOptions.value.filter(row => !row.schoolCareBridgeOnly).map(row => Number(row.id)));
@@ -10310,7 +10312,7 @@ const routedDayCancellation = computed(() => authStore.user?.id ? dayCancellatio
 watch(() => route.query.cancelDay, () => { routedDayCancellationClosed.value = false; });
 function closeRoutedDayCancellation() {
   routedDayCancellationClosed.value = true;
-  const query = { ...route.query }; delete query.cancelDay; delete query.providerId; delete query.agencyId;
+  const query = { ...route.query }; delete query.cancelDay; delete query.reviewToken; delete query.providerId; delete query.agencyId;
   void router.replace({ query });
 }
 const canBookFromGrid = computed(
@@ -13766,6 +13768,15 @@ const bookingMetadataLoading = ref(false);
 const bookingLocationsLoading = ref(false);
 const bookingLocationsError = ref('');
 const loadBookingCatalog = createBookingCatalogCache(api);
+const pendingBookingReads = new Map();
+function sharedBookingRead(path, params) {
+  const key = JSON.stringify([authStore.user?.id, path, params]);
+  if (!pendingBookingReads.has(key)) {
+    pendingBookingReads.set(key, api.get(path, { params, skipGlobalLoading: true })
+      .finally(() => pendingBookingReads.delete(key)));
+  }
+  return pendingBookingReads.get(key);
+}
 const bookingMetadataError = ref('');
 const bookingDiagnosticIssue = ref('');
 const bookingMetadata = ref({
@@ -17212,7 +17223,7 @@ async function loadEditorTenantServices() {
     if (providerId) params.providerId = providerId;
     if (selectedClients.length === 1) params.clientId = selectedClients[0];
     params.sessionOnly = '1';
-    const r = await api.get(`/tenant-booking/agencies/${aid}/booking-options`, { params, skipGlobalLoading: true });
+    const r = await sharedBookingRead(`/tenant-booking/agencies/${aid}/booking-options`, params);
     let services = Array.isArray(r.data?.services) ? r.data.services : [];
     // Fallback: booking-options can be empty before suites are seeded; services list ensures defaults.
     if (!services.length && !params.clientId && r.data?.sessionOnly !== true) {
@@ -17597,7 +17608,8 @@ function onAppointmentChangeCompleted(result) {
   if (result?.rescheduled) {
     closeModal(); invalidateScheduleSummaryCacheForUser(props.userId);
     void load({ forceRefresh: true });
-    flashScheduleToast(result.pendingApproval ? 'Room request submitted. Your original session stays in place until approval.' : 'Session moved.');
+    const message = result.pendingApproval ? 'Room request submitted. Your original session stays in place until approval.' : 'Session moved.';
+  flashScheduleToast([message, ...new Set(result.warnings || [])].join(' '));
     return;
   }
   if(result?.appointment?.status==='voided'){
@@ -17955,12 +17967,16 @@ const requestSubmitBlockedReason = computed(() => {
   }
   return '';
 });
-const showRequestSubmitBlockedBanner = computed(() => {
-  const reason = String(requestSubmitBlockedReason.value || '').trim();
-  if (!reason || !requestType.value) return false;
-  if (/select a client/i.test(reason) && !bookingSubmitAttempted.value) return false;
-  return true;
-});
+function focusBookingRequirement(event) {
+  bookingSubmitAttempted.value = true;
+  const reason = requestSubmitBlockedReason.value;
+  const selector = /select (?:an assigned student|a client)/i.test(reason) ? '#appointment-primary-client'
+    : /service code/i.test(reason) ? '[aria-label="Service code"]'
+    : /end time/i.test(reason) ? '#appointment-end-time'
+    : /location|building|in-person session took place/i.test(reason) ? '.location-picker input' : '';
+  const field = selector && event.currentTarget.closest('[role="dialog"]')?.querySelector(selector);
+  if (field) { field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'center' }); }
+}
 const requestSubmitDisabled = computed(() => !!requestSubmitBlockedReason.value);
 
 const isVirtualGroupFromClients = computed(() => (
@@ -20359,13 +20375,10 @@ const loadVirtualSessionClients = async (agencyIdOverride = null) => {
   }
   try {
     virtualSessionClientsLoading.value = true;
-    const r = await api.get(`/users/${uid}/virtual-session-clients`, {
-      params: {
-        agencyId,
-        serviceType: editorIsLearning.value ? 'tutoring' : undefined,
-        includeGuardians: virtualSessionIncludeGuardians.value ? 'true' : 'false'
-      },
-      skipGlobalLoading: true
+    const r = await sharedBookingRead(`/users/${uid}/virtual-session-clients`, {
+      agencyId,
+      serviceType: editorIsLearning.value ? 'tutoring' : undefined,
+      includeGuardians: virtualSessionIncludeGuardians.value ? 'true' : 'false'
     });
     if(rosterRequest!==virtualRosterRequest)return;
     virtualSessionClients.value = Array.isArray(r?.data?.clients) ? r.data.clients : [];
@@ -23869,7 +23882,7 @@ const completePlatformVirtualSessionBooking = async ({
     appointmentId = Number(apptRes?.data?.appointment?.id || apptRes?.data?.appointment?.appointment?.id || 0) || null;
     canonicalBooking = apptRes.data;
     if (!appointmentId) throw new Error('The booking response contained no appointment ID.');
-    virtualSessionBookingResult.value = { ...bookingSnapshot, appointments: (canonicalBooking.appointments || [canonicalBooking.appointment]).filter(a => Number(a?.id) > 0),
+    virtualSessionBookingResult.value = { ...bookingSnapshot, appointments: (canonicalBooking.appointments?.length ? canonicalBooking.appointments : [canonicalBooking.appointment]).map(row => row?.appointment || row).filter(a => Number(a?.id) > 0),
       skippedDates: canonicalBooking.skippedDates || [], recurrenceSeriesId: canonicalBooking.recurrenceSeriesId || null, googleCalendarWarning: canonicalBooking.googleCalendarWarning || '' };
     projectSavedVirtualAppointments(virtualSessionBookingResult.value);
     window.dispatchEvent(new Event('appointment-schedule-saved'));
@@ -28542,6 +28555,7 @@ const openAppointmentEditInScheduleModal = async ({
   showRequestModal.value = true;
   void loadBookingMetadataForProvider();
   await beginEditScheduleStackItem(target);
+  if (gen !== appointmentEditOpenGen || !showRequestModal.value) return;
   openAppointmentEditor({
     mode: 'edit',
     kind: String(target?.eventKind || 'PERSONAL_EVENT'),
@@ -29491,13 +29505,14 @@ const openInAppJoinUrl = (url) => {
 };
 
 const openStackDetailsItem = (item) => {
+  const dayName = stackDetailsDayName.value, hour = stackDetailsHour.value, minute = stackDetailsMinute.value;
   // Pure Google Calendar row (no app event id).
   if (item?.googleEvent && !Number(item?.eventId || 0)) {
     closeStackDetailsModal();
     openGoogleEventModal(item.googleEvent, {
-      dayName: stackDetailsDayName.value,
-      hour: stackDetailsHour.value,
-      minute: stackDetailsMinute.value
+      dayName,
+      hour,
+      minute
     });
     return;
   }
@@ -29506,9 +29521,9 @@ const openStackDetailsItem = (item) => {
     closeStackDetailsModal();
     dispatchCellBlockAction(
       item.cellBlock,
-      String(item?.dayName || stackDetailsDayName.value || ''),
-      Number(item?.hour ?? stackDetailsHour.value ?? 0),
-      Number(item?.minute ?? stackDetailsMinute.value ?? 0)
+      String(item?.dayName || dayName || ''),
+      Number(item?.hour ?? hour ?? 0),
+      Number(item?.minute ?? minute ?? 0)
     );
     return;
   }
@@ -29517,9 +29532,9 @@ const openStackDetailsItem = (item) => {
     closeStackDetailsModal();
     void openAppointmentEditInScheduleModal({
       items: [item],
-      dayName: stackDetailsDayName.value,
-      hour: stackDetailsHour.value,
-      minute: stackDetailsMinute.value,
+      dayName,
+      hour,
+      minute,
       focusEventId: Number(item?.eventId || 0),
       item
     });
@@ -29528,8 +29543,8 @@ const openStackDetailsItem = (item) => {
   if (Number(item?.sessionId || 0) > 0) {
     closeStackDetailsModal();
     openSupervisionEditInScheduleModal(
-      String(item?.dayName || stackDetailsDayName.value || ''),
-      Number(item?.hour || stackDetailsHour.value || 0),
+      String(item?.dayName || dayName || ''),
+      Number(item?.hour ?? hour ?? 0),
       Number(item.sessionId)
     );
     return;
@@ -33543,17 +33558,9 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
   color: #166534;
   font-size: 1rem;
 }
-.nr-blocked-reason {
-  width: 100%;
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
-  font-size: 0.86rem;
-  font-weight: 600;
-}
+.appointment-move-modal .move-notification { display:flex;align-items:center;gap:8px;margin-block:12px; }
+.appointment-move-modal .move-notification input { width:auto;flex:none; }
+#appointment-primary-client[aria-invalid=true] { border-color:#b42318;outline:2px solid #b42318; }
 .nr-footer {
   display: flex;
   flex-wrap: wrap;

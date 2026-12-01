@@ -7180,6 +7180,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       const allAgenciesPersonalBusy = kind === 'PERSONAL_EVENT' && !nextAgencyId && !nextClientId && !req.appointmentReschedule;
       // eslint-disable-next-line no-await-in-loop
       const rowUpdated = await ProviderScheduleEvent.updateForProvider({
+        noticeOptions: req.appointmentReschedule?.noticeOptions,
         eventId: occId,
         providerId: hostProviderId,
         title: isPrimary ? title : undefined,

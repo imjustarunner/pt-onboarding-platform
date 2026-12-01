@@ -308,7 +308,7 @@ const noteAidInProgressCount = ref(0);
 
 const userId = computed(() => authStore.user?.id || null);
 const agencyIdRef = toRef(props, 'agencyId');
-const cardLabels = { 'session-snapshot': 'Weekly session & documentation snapshot', schedule: 'My Schedule', work: 'My Work', pay: 'FundThred pay overview', events: 'Events for you', activity: 'Recent Activity', actions: 'Quick Actions' };
+const cardLabels = { 'session-snapshot': 'Weekly session & documentation snapshot', schedule: 'My Schedule', work: 'Note Workspace', pay: 'FundThred pay overview', events: 'Events for you', activity: 'Recent Activity', actions: 'Quick Actions' };
 const cardLayout = useDashboardLayout({ kind: 'staff-overview', userId, agencyId: agencyIdRef, defaultOrder: Object.keys(cardLabels) });
 const availableCardKeys = computed(() => cardLayout.order.value.filter(key =>
   !(key === 'session-snapshot' && (!props.enabled || !props.agencyId || !(props.showSchedule || props.showNotes))) &&

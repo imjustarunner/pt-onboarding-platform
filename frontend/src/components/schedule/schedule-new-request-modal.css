@@ -857,13 +857,3 @@
   font-weight: 600;
   color: #b91c1c;
 }
-.modal--new-request .nr-blocked-reason {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid #fecaca;
-  background: #fef2f2;
-  color: #991b1b;
-  font-size: 0.85rem;
-  font-weight: 600;
-}

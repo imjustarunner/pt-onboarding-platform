@@ -436,3 +436,17 @@ it('rejects a mislinked recurring series before changing another agency or cance
   expect(database.execute.mock.calls.some(([sql]) => sql.includes('SET recurrence_stopped=1'))).toBe(false);
   expect(dependencies.completeAppointment).not.toHaveBeenCalled();
 });
+
+it('records manual follow-up once while preserving the original delivery result', async () => {
+  dependencies.completeAppointment.mockResolvedValue({notificationDelivery: {sent: 0, held: 1}});
+  const plan = await preview();
+  const completed = await apply(plan);
+  const key = completed.items.find(item => item.kind === 'appointment').key;
+  const original = completed.results[key].notificationDelivery;
+  const close = () => service.completeFollowUp(plan.token, {providerId: 9, itemKey: key}, actor, authorize);
+  const first = await close();
+  expect(first.results[key]).toMatchObject({notificationDelivery: original, followUpHandled: {actorUserId: actor.id}});
+  expect((await close()).results[key]).toEqual(first.results[key]);
+  expect(dependencies.completeAppointment).toHaveBeenCalledTimes(1);
+  await expect(service.completeFollowUp(plan.token, {providerId: 8, itemKey: key}, actor, authorize)).rejects.toMatchObject({status:404});
+});

@@ -213,3 +213,12 @@ it('keeps the link out of an earlier virtual text when a later text will include
  expect(await processDueSessionNotifications({ agencyId: 450 })).toMatchObject({ sent: 1, failed: 0 });
  expect(m.join).not.toHaveBeenCalled();
 });
+
+it('plans five-minute join links only for participating families with an eligible channel', async () => {
+  m.find.mockResolvedValue({...appointment, modality:'VIDEO', videoRoomMode:'google_meet'});
+  familyChannels.email = true;
+  const links = (await buildDeliveryPlan(104)).deliveries.filter(row => row.ruleKey === 'virtual_join_5m');
+  expect(links).toEqual([expect.objectContaining({channel:'email', offsetMinutes:5, recipientClientId:33, recipientGuardianUserId:900, requiresConfirmation:false})]);
+  familyChannels.email = false;
+  expect((await buildDeliveryPlan(104)).deliveries.filter(row => row.ruleKey === 'virtual_join_5m')).toEqual([]);
+});

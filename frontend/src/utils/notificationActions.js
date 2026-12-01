@@ -3,6 +3,9 @@ export function notificationDestination(notification, { organizationSlug = null,
   const n = notification || {};
   const base = organizationSlug ? `/${organizationSlug}` : '';
   if(n.type==='school_group_email_received' && n.related_entity_type==='communication_conversation' && Number(n.related_entity_id)>0)return {path:`${base}/admin/communications`,query:{mode:'home',conversationId:String(n.related_entity_id),agencyId:String(n.agency_id)}};
+  if (n.type === 'new_job_application_submitted' && n.related_entity_type === 'hiring_candidate' && Number(n.related_entity_id) > 0 && Number(n.agency_id) > 0) {
+    return { path: `${base}/admin/hiring/applicants`, query: { agencyId: String(n.agency_id), candidateId: String(n.related_entity_id) } };
+  }
   if (n.type === 'hiring_reference_received' && n.related_entity_type === 'hiring_candidate' && Number(n.related_entity_id) > 0) {
     let audience = n.audience_json || n.audienceJson || {};
     if (typeof audience === 'string') { try { audience = JSON.parse(audience); } catch { audience = {}; } }

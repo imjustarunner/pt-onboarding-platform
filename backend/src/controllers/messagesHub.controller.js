@@ -1,3 +1,4 @@
+import { annotateManagedGroupEmailAvailability } from '../services/managedWorkspaceGroupAccess.service.js';
 import { decodeMessageFeedCursor } from '../utils/messageFeedCursor.js';
 import { openQueuedMessage } from '../services/secureQueuePayload.service.js';
 import { resolveClientForSecureRecipients, ensureClientSecureConversation } from '../services/clientSecureConversation.service.js';
@@ -911,6 +912,7 @@ export const getMessagesHubStartDirectory = async (req, res, next) => {
       perSection: parseInt(String(req.query?.perSection || '3'), 10) || 3,
       recentLimit: parseInt(String(req.query?.recentLimit || '6'), 10) || 6
     });
+    await annotateManagedGroupEmailAvailability(Object.values(directory.sections || {}).flat(), req.user.id);
     res.json(directory);
   } catch (e) {
     next(e);
@@ -935,6 +937,7 @@ export const getMessagesHubContacts = async (req, res, next) => {
       q,
       limit: parseInt(String(req.query?.limit || '50'), 10) || 50
     });
+    await annotateManagedGroupEmailAvailability(results, req.user.id);
     res.json({ results, browse: 'contacts' });
   } catch (e) {
     next(e);

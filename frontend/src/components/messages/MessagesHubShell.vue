@@ -2401,7 +2401,7 @@ let smartReplyTimer = null;
 const queuedItems = ref([]);
 const loadingQueued = ref(false);
 
-const agencyId = computed(()=>route.query.secureClientId&&/^[1-9]\d*$/.test(String(route.query.agencyId||''))?Number(route.query.agencyId):agencyStore.currentAgency?.id||null);
+const agencyId = computed(()=>(route.query.secureClientId || (route.query.channel === 'email' && ['drafts', 'needs_attention'].includes(route.query.folder)))&&/^[1-9]\d*$/.test(String(route.query.agencyId||''))?Number(route.query.agencyId):agencyStore.currentAgency?.id||null);
 const messageAgencyIds = computed(() => {
   const memberships = (agencyStore.userAgencies || []).filter(agency =>
     isTenantOrganizationType(agency) && ![false, 0, '0'].includes(agency.is_active));
@@ -4809,7 +4809,7 @@ async function toggleStarByConversationId(conversationId, currentlyStarred, msg 
 
 async function pickConversation(conv, { preserveSequence = false } = {}) {
   activeReaderKey.value = readerKey(conv);
-  if (conv.type === 'cancellation_contact') { const slug=String(route.params?.organizationSlug || ''); return router.push({path:slug ? `/${slug}/my-schedule` : '/my-schedule',query:{cancelDay:conv.cancellationReview.date,providerId:String(conv.cancellationReview.providerId),agencyId:String(conv.cancellationReview.agencyId)}}); }
+  if (conv.type === 'cancellation_contact') { const slug=String(route.params?.organizationSlug || ''); return router.push({path:slug ? `/${slug}/my-schedule` : '/my-schedule',query:{cancelDay:conv.cancellationReview.date,reviewToken:conv.cancellationReview.token,providerId:String(conv.cancellationReview.providerId),agencyId:String(conv.cancellationReview.agencyId)}}); }
   if (!preserveSequence && !conv.draftId) {
     const rows = filteredConversations.value.filter(row => !row.draftId);
     readingSequence.value = rows.some(row => readerKey(row) === readerKey(conv)) ? [...rows] : [conv];

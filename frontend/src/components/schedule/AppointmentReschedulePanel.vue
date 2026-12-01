@@ -26,6 +26,18 @@
         <p v-else-if="needsRequest">This submits a room request. Your current session stays in place until approval.</p>
         <p v-else>Your reserved room will be used for {{ scope === 'future' ? 'the selected time. We’ll also check each following date' : 'this session' }}.</p>
       </template>
+      <fieldset v-if="!saved" :disabled="busy" class="move-notice">
+        <legend>Notify the family</legend>
+        <label>When<select v-model="noticeTiming">
+          <option value="default">Use the practice’s notification delay</option>
+          <option value="now">Queue immediately</option><option value="none">Do not send a move notice</option>
+        </select></label>
+        <label v-if="noticeTiming !== 'none'">Delivery<select v-model="noticeChannel">
+          <option value="default">Practice and recipient preferences</option>
+          <option value="email">Email</option><option value="sms">Text</option><option value="both">Email and text</option>
+        </select></label>
+        <small v-if="noticeTiming !== 'none'">Each channel requires an eligible recipient and enabled delivery.</small>
+      </fieldset>
       <p v-if="result" role="status">{{ result.pendingApproval ? 'Room request submitted. The original session stays in place until approval.' : scope === 'future' ? 'Sessions moved.' : 'Session moved.' }}</p>
       <button v-else type="button" :disabled="busy || checking || !checked || !scope || (info.inPerson && !roomId) || uncertain" @click="save">
         {{ busy ? 'Saving…' : needsRequest ? 'Request room and move' : 'Move session' }}
@@ -45,6 +57,7 @@ const props = defineProps({ appointmentId: { type: Number, required: true }, ini
 const emit = defineEmits(['saved', 'busy']);
 const info = ref(null), start = ref(''), end = ref(''), scope = ref(''), roomId = ref(null);
 const loading = ref(false), checking = ref(false), busy = ref(false), error = ref(''), checked = ref(null), result = ref(null), uncertain = ref(false);
+const noticeTiming = ref('default'), noticeChannel = ref('default');
 const saved = computed(() => !!result.value);
 const needsRequest = computed(() => checked.value?.rooms?.find(r => r.id === roomId.value)?.needsRequest === true);
 let version = 0;
@@ -61,6 +74,7 @@ async function load() {
     if (request !== version) return;
     start.value = initialValue(props.initialStart, data.startAt, data.timeZone);
     end.value = initialValue(props.initialEnd, data.endAt, data.timeZone);
+    noticeTiming.value = 'default'; noticeChannel.value = 'default';
     scope.value = data.hasSeries ? '' : 'single';
     await nextTick();
     if (request !== version) return;
@@ -96,11 +110,12 @@ async function save() {
   busy.value = true; emit('busy', true); error.value = '';
   try {
     const { data } = await api.post(`/appointments/${props.appointmentId}/reschedule`, { ...payload(), scope: scope.value, roomId: roomId.value,
+      noticeChoice: { timing: noticeTiming.value, channel: noticeChannel.value },
       expectedStartAt: info.value.startAt, expectedEndAt: info.value.endAt }, { skipGlobalLoading: true });
     result.value = data; emit('saved', { ...data, rescheduled: true });
   } catch (e) {
     uncertain.value = !e.response || Number(e.response.status) >= 500 || !!e.response?.data?.movedEventIds?.length;
-    error.value = uncertain.value ? 'The move may have saved. Refresh the schedule before trying again.' : e.response?.data?.error?.message || 'Could not move this session.';
+    error.value = e.response?.data?.movedEventIds?.length ? e.response.data.error.message : uncertain.value ? 'The move may have saved. Refresh the schedule before trying again.' : e.response?.data?.error?.message || 'Could not move this session.';
   } finally { busy.value = false; emit('busy', false); }
 }
 </script>
@@ -108,6 +123,7 @@ async function save() {
 <style scoped>
 .session-reschedule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .session-reschedule p { margin: 0; }
+.move-notice { display:grid;gap:8px;min-width:0;border:1px solid #cbd8e5;border-radius:10px;padding:12px; }
 label { display: grid; gap: 6px; font-weight: 600; }
 input, select { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 10px; border: 1px solid #aebdce; border-radius: 8px; font: inherit; background: white; color: #172b45; }
 button { box-sizing: border-box; max-width: 100%; min-width: 0; padding: 10px 16px; border: 0; border-radius: 8px; background: #0e766e; color: white; font: inherit; cursor: pointer; }

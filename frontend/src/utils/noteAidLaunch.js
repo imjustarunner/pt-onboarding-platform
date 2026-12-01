@@ -31,6 +31,18 @@ export function toDateOfService(value) {
   return null;
 }
 
+const savedNoteRouteKeys = new Set([
+  'agencyId', 'agency_id', 'clientId', 'client_id', 'workQueueId', 'draftId', 'draft_id',
+  'noteId', 'clinicalNoteId', 'clinical_note_id', 'appointmentId', 'billingEncounterId',
+  'clinicalSessionId', 'clinical_session_id', 'officeEventId', 'office_event_id',
+  'launchIntent', 'practiceCategory', 'quickSign', 'reviewRequest', 'fromIndirectSession',
+  'planId', 'revision', 'recordingId', 'noteAid'
+]);
+
+export function savedNoteRouteQuery(query) {
+  return Object.fromEntries(Object.entries(query).filter(([key]) => savedNoteRouteKeys.has(key)));
+}
+
 /**
  * Build a normalized Note Workspace query object (string values only).
  * @param {object} ctx
@@ -77,7 +89,7 @@ export function buildNoteAidQuery(ctx = {}) {
   if (launchIntent === 'cosign' && ctx.quickSignRequested === true) query.quickSign = '1';
   if (noteAid) query.noteAid = noteAid;
 
-  return query;
+  return draftId || noteId ? savedNoteRouteQuery(query) : query;
 }
 
 /**

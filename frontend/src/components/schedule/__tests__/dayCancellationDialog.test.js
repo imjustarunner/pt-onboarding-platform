@@ -381,7 +381,7 @@ it('holds sending until recipients and editable school/family emails have been r
   await button('Review final cancellation').trigger('click');await flushPromises();
   const body=m.post.mock.calls.at(-1)[1];
   expect(body.messagesReviewed).toBe(true);expect(body.contactChoices[8]).toMatchObject({mode:'both',recipients:expect.arrayContaining([expect.objectContaining({email:'changed-parent@example.test'})])});
-  expect(body.schoolChoices['school:2:20:2026-10-15']).toEqual({recipients:['changed-school@example.test','added-school@example.test'],message:{subject:'School notice',text:'Edited school cancellation.'}});
+  expect(body.schoolChoices['school:2:20:2026-10-15']).toEqual({sendNotice:true,recipients:['changed-school@example.test','added-school@example.test'],message:{subject:'School notice',text:'Edited school cancellation.'}});
   expect(button('Confirm cancellation').element.disabled).toBe(true);
 });
 

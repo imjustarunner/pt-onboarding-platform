@@ -486,6 +486,20 @@ export async function buildDeliveryPlan(appointmentId, options = {}) {
       recipientAffiliationId: contact.affiliation_id, recipientClientId: clientId }))] };
   }
   plan.deliveries = plan.deliveries.map(delivery => ({ ...delivery, recipientClientId: clientId }));
+  if (!options.manual && isVirtualSession(appointment)) {
+    const additionalClients = new Set(participants.map(p => p.clientId).filter(id => id && id !== clientId));
+    for (const additionalClientId of additionalClients) {
+      const family = await appointmentFamilyRecipients(additionalClientId, appointment.agencyId);
+      for (const recipient of family.recipients) {
+        const own = await buildRecipientDeliveryPlan(appointmentId, recipient.userId, additionalClientId, null, options);
+        const joinLinks = own.deliveries.filter(delivery => delivery.ruleKey === 'virtual_join_5m');
+        if (joinLinks.length) {
+          plan.start ||= own.start;
+          plan.deliveries.push(...joinLinks.map(delivery => ({ ...delivery, recipientGuardianUserId: recipient.userId, recipientClientId: additionalClientId })));
+        }
+      }
+    }
+  }
   return plan;
 }
 
@@ -602,6 +616,16 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
     }
   }
   const unique = dedupeSessionReminders(deliveries);
+  if (recipientGuardianUserId && !contact && prefs?.optionalRemindersEnabled !== false && isVirtualSession(appt)
+      && ['scheduled', 'confirmed', 'client_confirmed'].includes(appt.status) && +start > Date.now()) {
+    for (const channel of ['email', 'sms'].filter(canUseChannel)) {
+      const delivery = { kind: 'standard_reminder', ruleKey: 'virtual_join_5m', channel,
+        offsetMinutes: 5, recipientRole: 'client', requiresConfirmation: false, isRequired: false };
+      const sameTime = unique.findIndex(row => row.channel === channel && row.offsetMinutes === 5 && !row.sendImmediately);
+      if (sameTime < 0) unique.push(delivery);
+      else unique[sameTime] = delivery;
+    }
+  }
 
   return {
     appointment: appt,
@@ -641,7 +665,7 @@ async function scheduleSessionNotificationsUnlocked(appointmentId, { replace = t
       const window = schoolAppointmentReminderWindow(plan.appointment);
       if (!window || now >= +window.deadline) continue;
       if (+when < now) when = new Date(now + 30 * 1000);
-    } else if (+when <= now) continue;
+    } else if (+when <= now && !(d.ruleKey === 'virtual_join_5m' && +plan.start > now)) continue;
     const scheduledFor = toMysqlDateTime(when);
     if (existing.some(row => row.status !== 'canceled' && row.channel === (d.channel === 'in_app' ? 'email' : d.channel)
       && String(row.kind || '').includes(':in_app') === (d.channel === 'in_app')
@@ -814,9 +838,11 @@ async function sendContactSessionEmail({ contact, appointment, clientId }) {
   return result;
 }
 
+const isJoinOnlyNotice = row => ['virtual_link', 'virtual_join_5m'].includes(row.rule_key);
+
 async function includeReminderJoinLink(appointment, row, settings, preferences) {
   if (!isVirtualSession(appointment) || !['email', 'sms'].includes(row.channel)) return false;
-  if(row.rule_key==='virtual_link')return true;
+  if(isJoinOnlyNotice(row))return true;
   const [source, ruleId] = String(row.rule_key || '').split(':');
   const rules = source === 'appointment_custom'
     ? await readAppointmentNotificationRules(appointment.id, appointment.agencyId)
@@ -958,8 +984,13 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='session_already_started' WHERE id=?",[row.id]);
       results.skipped++;continue;
     }
-    if(row.rule_key==='virtual_link' && (!['scheduled','confirmed','client_confirmed','in_progress'].includes(appt.status) || +parseStartAt(appt.endAt)<=Date.now())){
+    if(isJoinOnlyNotice(row) && (!['scheduled','confirmed','client_confirmed','in_progress'].includes(appt.status) || +parseStartAt(appt.endAt)<=Date.now())){
       await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='virtual_session_ended' WHERE id=?",[row.id]);results.skipped++;continue;
+    }
+    if (row.rule_key === 'virtual_join_5m' && (serviceSetting.isSchool || !isVirtualSession(appt))) {
+      await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='session_no_longer_virtual' WHERE id=?", [row.id]);
+      results.skipped++;
+      continue;
     }
     if (serviceSetting.isSchool && row.rule_key!=='virtual_link') {
       const window = schoolAppointmentReminderWindow(appt);
@@ -1015,7 +1046,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       recipientDeliveryLock = `session-recipient:${createHash('sha256').update(`${appt.id}:${clientId || 0}:${row.recipient_guardian_user_id || 0}:${row.recipient_affiliation_id || 0}`).digest('hex').slice(0, 40)}`;
       const [[deliveryLock]] = await lock.execute('SELECT GET_LOCK(?, 0) AS acquired', [recipientDeliveryLock]);
       if (Number(deliveryLock?.acquired) !== 1) { recipientDeliveryLock = null; continue; }
-      if (!['manual_extra','virtual_link'].includes(row.rule_key)) {
+      if (!['manual_extra','virtual_link','virtual_join_5m'].includes(row.rule_key)) {
         const [recent] = await pool.execute(`SELECT sent_at FROM appointment_reminders WHERE appointment_id=? AND status='sent'
           AND recipient_guardian_user_id <=> ? AND recipient_client_id <=> ? AND recipient_affiliation_id <=> ?
           AND NOT (scheduled_for <=> ? AND offset_minutes <=> ?) ORDER BY sent_at DESC LIMIT 1`,
@@ -1198,22 +1229,22 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
           const { appointmentJoinEmail } = await import('./appointmentJoinEmail.service.js');
           join = await appointmentJoinEmail({ appointment: appt, clientId, recipientUserId, includeDialIn: false });
         }
-        if(row.rule_key==='virtual_link'&&!join)throw new Error('The recipient no longer has access to this virtual room.');
+        if(isJoinOnlyNotice(row)&&!join)throw new Error('The recipient no longer has access to this virtual room.');
         // Budget the reminder text first so a long message cannot clip the join URL.
         const joinLine = join ? `\nJoin: ${join.url}` : '';
-        const smsBody = body.slice(0, Math.max(0, 480 - joinLine.length)).trimEnd() + joinLine;
+        const smsBody = isJoinOnlyNotice(row) ? `Join your session: ${join.url}` : body.slice(0, Math.max(0, 480 - joinLine.length)).trimEnd() + joinLine;
         const sent = await VonageService.sendSms({ purpose: 'reminders', agencyId: appt.agencyId, clientId, recipientUserId, notificationCategory: serviceSetting.isSchool ? 'school_sessions' : 'appointments', to: toPhoneNorm, from, body: smsBody });
         if (!(sent?.id || sent?.sid || sent?.messageId || sent?.messageUuid || sent?.messageUUID) || sent?.skipped || sent?.blocked || sent?.queued || sent?.pendingApproval) throw new Error(sent?.reason || 'Text delivery was not accepted; review before resending.');
         await pool.execute(
           `UPDATE appointment_reminders SET status = 'sent', sent_at = NOW(),message_body=? WHERE id = ?`,
-          [body.slice(0,480),row.id]
+          [isJoinOnlyNotice(row) ? 'Virtual session join link' : body.slice(0,480),row.id]
         );
         await logReminderCommunication({
           appointmentId: appt.id,
           agencyId: appt.agencyId,
           channel: 'sms',
           kind: 'reminder',
-          bodyPreview: body.slice(0, 500),
+          bodyPreview: isJoinOnlyNotice(row) ? 'Virtual session join link' : body.slice(0, 500),
           reminderId: row.id,
           metadata: { deliveryStatus: 'sent', bodyRendered:true, guardianUserId: row.recipient_guardian_user_id || null, recipient: channel === 'sms' ? consent.phoneNumber : consent.emailAddress }
         });
@@ -1240,11 +1271,6 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
     try {
       let emailSent=false,emailDelivery=null,emailSkipReason='school_session_email_opted_out';
       if (consent.emailAddress) {
-        if(row.rule_key==='virtual_link'){
-          const {appointmentJoinEmail}=await import('./appointmentJoinEmail.service.js');
-          const join=await appointmentJoinEmail({appointment:appt,clientId,recipientUserId:row.recipient_guardian_user_id,includeDialIn:false});
-          if(!join)throw new Error('The recipient no longer has access to this virtual room.');
-        }
         const delivery=await sendSessionEmail({
           to: consent.emailAddress,
           appointment: appt,
@@ -1255,7 +1281,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
           clientId: clientId || null,
           kind,
           reminderId: row.id, guardianUserId: row.recipient_guardian_user_id || null,
-          requireJoinLink:row.rule_key==='virtual_link',
+          requireJoinLink:isJoinOnlyNotice(row),
           includeJoinLink: await includeReminderJoinLink(appt, row, currentSettings, prefs)
         });
         emailDelivery=delivery;emailSent=!delivery?.skipped;
@@ -1263,15 +1289,16 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
         if(delivery?.reason)emailSkipReason=delivery.reason;
       }
       if(emailSent) {
-      await pool.execute("UPDATE appointment_reminders SET status='sent',sent_at=NOW(),message_body=? WHERE id=?",[body,row.id]);
+      const recordedBody = isJoinOnlyNotice(row) ? 'Virtual session join link' : body;
+      await pool.execute("UPDATE appointment_reminders SET status='sent',sent_at=NOW(),message_body=? WHERE id=?",[recordedBody,row.id]);
       await logReminderCommunication({
         appointmentId: appt.id,
         agencyId: appt.agencyId,
         channel: 'email',
         kind: 'reminder',
-        bodyPreview: body.slice(0, 500),
+        bodyPreview: recordedBody.slice(0, 500),
         reminderId: row.id,
-          metadata: { deliveryStatus: 'sent', bodyRendered:true, guardianUserId: row.recipient_guardian_user_id || null, recipient: consent.emailAddress,communicationId:emailDelivery?.communicationId || null }
+          metadata: { deliveryStatus: 'sent', bodyRendered:!isJoinOnlyNotice(row), guardianUserId: row.recipient_guardian_user_id || null, recipient: consent.emailAddress,communicationId:emailDelivery?.communicationId || null }
       });
       }
 

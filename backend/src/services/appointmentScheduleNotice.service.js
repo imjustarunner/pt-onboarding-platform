@@ -95,7 +95,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
       return await fn();
     } finally { try { if (acquired) await conn.execute('SELECT RELEASE_LOCK(?)', [`schedule_notice:${key}`]); } finally { conn.release(); } }
   }
-  const isolatedNotice = payload => Boolean(payload.facts?.reviewedCancellation || payload.facts?.guardianCancellationOperationId
+  const isolatedNotice = payload => Boolean(payload.facts?.separateMoveNotice || payload.facts?.reviewedCancellation || payload.facts?.guardianCancellationOperationId
     || payload.individualCancellationReview || payload.facts?.noShowReviewFinalized || payload.immediateTutoringBooking || payload.eventType === 'rescheduled');
   const key = row => `${row.agency_id}:${row.provider_id}:${row.client_id}`;
   async function audit(row, status, message, extra = {}) {
@@ -134,7 +134,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
       const selectedContacts = facts.notificationRecipients?.find(c => Number(c.clientId) === clientId);
       if (facts.reviewedCancellation && !selectedContacts) throw Object.assign(new Error('Appointment recipients changed. Review the cancellation emails again.'), { status: 409 });
       const serviceStopped=await d.serviceBlocked({appointment:a,clientId,facts});
-      const clientSuppressed = suppressed || selectedContacts?.mode === 'none' || serviceStopped;
+      const clientSuppressed = suppressed || !allowedChannels.length || selectedContacts?.mode === 'none' || serviceStopped;
       const group = { agency_id: a.agencyId, provider_id: providerId, client_id: clientId };
       await lock(key(group), async () => {
         if (eventType === 'created') {
@@ -206,6 +206,8 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
           : serviceStopped ? 'This service has ended. Email and text notifications are disabled.'
           : serviceEnding ? 'One service-ending summary queued, including the complete future cancellation selection.'
           : retrospect && !attendanceOutcome ? 'Past appointment: record updated only. No cancellation notice, replacement offer, or rescheduling follow-up was sent.'
+          : !allowedChannels.length ? 'The selected notification channel is disabled for this practice.'
+          : facts.notificationMode === 'none' && eventType !== 'canceled' ? 'The provider turned off this move notice.'
           : clientSuppressed ? 'Provider chose no email or text. See the signed cancellation record.'
             : eventType === 'created' ? 'Booking confirmation queued for the next upcoming appointment. Current appointment details are checked before sending.'
             : 'Schedule update queued. Related edits for this client and provider will be combined; the final appointment details are checked before sending.';

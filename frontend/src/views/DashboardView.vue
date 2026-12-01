@@ -689,6 +689,7 @@
                   Choose an organization (top left) to search.
                 </span>
                 <span v-else-if="employeeSchedulePickerLoading" class="muted schedule-view-as-hint">Loading directory…</span>
+                <span v-else-if="scheduleDirectoryIncomplete" role="status" class="schedule-view-as-hint">Some staff directories could not load. <button type="button" @click="fetchUsersForEmployeeSchedulePicker">Retry</button></span>
               </div>
               </template>
               <template #header-actions>
@@ -950,6 +951,7 @@
                 :agency-id="scheduleGridAgencyProp"
                 :key="`${scheduleGridMode}:${scheduleGridUserId}`"
                 :team-calendar="scheduleViewContextIsOther"
+                @directory-agencies="scheduleDirectoryAgencies = $event"
                 :team-availability-only="useTeamAvailabilityView"
                 :show-schedule-shortcuts="scheduleViewMode === 'self'"
                 :mode="scheduleGridMode"
@@ -1983,6 +1985,7 @@ const scheduleWeekStartMondayTodayLocal = () => {
 /** Admin/staff/etc.: view another user’s grid while the “My schedule” tab is active (searchable picker). */
 const myScheduleViewAsUserId = ref(0);
 const employeeSchedulePickerLoading = ref(false);
+const scheduleDirectoryIncomplete = ref(false);
 const employeeSchedulePickerUsersRaw = ref([]);
 
 // If an icon URL 404s (or otherwise fails to load), show a simple fallback glyph.
@@ -2535,21 +2538,15 @@ const canPickEmployeeSchedule = computed(() => {
   return ['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant', 'provider_plus'].includes(r);
 });
 
-const userSharesSchedulePickerAgencies = (u) => {
-  const raw = String(u?.agency_ids ?? u?.agencyIds ?? '');
-  const ids = raw.split(',').map((x) => Number(String(x).trim())).filter((n) => Number.isFinite(n) && n > 0);
-  const cur = Number(currentAgencyId.value || 0);
-  const ann = Number(announcementAgencyId.value || 0);
-  if (cur && ids.includes(cur)) return true;
-  if (ann && ids.includes(ann)) return true;
-  return false;
-};
-
+const scheduleDirectoryAgencies = ref([]);
+watch([currentAgencyId, () => authStore.user?.id], () => { scheduleDirectoryAgencies.value = []; });
+const directoryAgencies = computed(() => scheduleDirectoryAgencies.value.length
+  ? scheduleDirectoryAgencies.value
+  : [{ id: Number(announcementAgencyId.value || currentAgencyId.value), label: agencyStore.currentAgency?.name }].filter(row => row.id));
 const employeeSchedulePickerOptions = computed(() => {
   const me = Number(authStore.user?.id || 0);
   return (employeeSchedulePickerUsersRaw.value || [])
     .filter((u) => Number(u?.id || 0) > 0 && Number(u?.id || 0) !== me)
-    .filter(userSharesSchedulePickerAgencies)
     .map((u) => ({
       id: Number(u.id),
       first_name: String(u.first_name || '').trim(),
@@ -2582,15 +2579,21 @@ let schedulePickerRequest = 0;
 const fetchUsersForEmployeeSchedulePicker = async () => {
   if (!canViewTeamSchedule.value || props.previewMode) return;
   const run = ++schedulePickerRequest;
-  const agencyId = Number(currentAgencyId.value || 0);
-  employeeSchedulePickerUsersRaw.value = [];
-  if (!agencyId) { employeeSchedulePickerLoading.value = false; return; }
+  const scopes = directoryAgencies.value;
+  employeeSchedulePickerLoading.value = true;
   try {
-    employeeSchedulePickerLoading.value = true;
-    const { data } = await api.get('/staff/directory', { params: { agencyId, activeOnly: true }, skipGlobalLoading: true });
-    if (run === schedulePickerRequest) employeeSchedulePickerUsersRaw.value = directoryScheduleOptions(data.staff, agencyId);
-  } catch {
-    if (run === schedulePickerRequest) employeeSchedulePickerUsersRaw.value = [];
+    const results = await Promise.allSettled(scopes.map(async ({ id, label }) => {
+      const { data } = await api.get('/staff/directory', { params: { agencyId: id, activeOnly: true }, skipGlobalLoading: true });
+      return directoryScheduleOptions(data.staff, id).map(row => ({ ...row, agency_name: label, agencyId: id }));
+    }));
+    if (run !== schedulePickerRequest) return;
+    scheduleDirectoryIncomplete.value = results.some(result => result.status === 'rejected');
+    const users = new Map();
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      for (const row of result.value) if (!users.has(row.id)) users.set(row.id, row);
+    }
+    employeeSchedulePickerUsersRaw.value = [...users.values()];
   } finally {
     if (run === schedulePickerRequest) employeeSchedulePickerLoading.value = false;
   }
@@ -3107,7 +3110,6 @@ const employeesDirectoryRows = computed(() => {
   const me = Number(authStore.user?.id || 0);
   return (employeeSchedulePickerUsersRaw.value || [])
     .filter((u) => Number(u?.id || 0) > 0 && Number(u?.id || 0) !== me)
-    .filter(userSharesSchedulePickerAgencies)
     .map((u) => ({
       id: Number(u.id),
       firstName: String(u.first_name || '').trim(),
@@ -3186,6 +3188,8 @@ const scheduleGridMode = computed(() => {
 
 const scheduleGridAgencyProp = computed(() => {
   if (scheduleViewMode.value === 'self' && !isViewingAnotherUserOnMySchedule.value) return null;
+  const selected = employeeSchedulePickerUsersRaw.value.find(row => row.id === Number(scheduleGridUserId.value));
+  if (selected?.agencyId && scheduleViewMode.value !== 'supervisee') return selected.agencyId;
   const n = Number(announcementAgencyId.value || currentAgencyId.value || 0);
   return Number.isFinite(n) && n > 0 ? n : null;
 });
@@ -5225,7 +5229,7 @@ watch(
 );
 
 // Admin/staff/provider_plus: directory for “view as” schedule search.
-watch([activeTab, currentAgencyId, () => authStore.user?.id, canViewTeamSchedule], async () => {
+watch([activeTab, () => directoryAgencies.value.map(row => row.id).join(','), () => authStore.user?.id, canViewTeamSchedule], async () => {
   if (props.previewMode) return;
   if (activeTab.value !== 'my_schedule') return;
   if (!isOnboardingComplete.value) return;
@@ -5243,7 +5247,7 @@ watch([employeeSchedulePickerOptions, myScheduleViewAsUserId, currentAgencyId, e
   const ok = opts.some((u) => Number(u.id) === id);
   if (ok) return;
   const raw = (employeeSchedulePickerUsersRaw.value || []).find((u) => Number(u?.id || 0) === id);
-  if (raw && userSharesSchedulePickerAgencies(raw)) return;
+  if (raw) return;
   myScheduleViewAsUserId.value = 0;
 });
 

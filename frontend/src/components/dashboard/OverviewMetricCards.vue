@@ -11,7 +11,7 @@
       </div>
       <div class="ov-metric-body">
         <div class="ov-metric-label">Notes &amp; screenings</div>
-        <div class="ov-metric-value">My Work</div>
+        <div class="ov-metric-value">Note Workspace</div>
         <div v-if="noteAidCountsLoading" class="ov-metric-hint">Checking your notes…</div>
         <div v-else-if="noteAidCountsError" class="ov-metric-hint">View notes and drafts</div>
         <div v-else class="ov-metric-hint">

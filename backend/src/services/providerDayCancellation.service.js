@@ -38,7 +38,7 @@ const isCanceled = status => /^(canceled|cancelled|late_canceled|void)/.test(Str
 const fingerprint = items => createHash('sha256').update(JSON.stringify(items.map(({ key, startAt, endAt, source }) => ({ key, startAt, endAt, source })))).digest('hex');
 const confirmedUnsentFamily = (item,result) => {
   const delivery=result?.notificationDelivery;
-  return item.kind==='school_roster' && result?.status==='completed' && Number(delivery?.skipped)>0
+  return !result?.followUpHandled && item.kind==='school_roster' && result?.status==='completed' && Number(delivery?.skipped)>0
     && !Number(delivery?.sent || 0) && !Number(delivery?.held || 0) && !Number(delivery?.failed || 0)
     && (!delivery?.deliveries?.length || delivery.deliveries.every(row=>row.status==='skipped' && !row.external_message_id));
 };
@@ -360,7 +360,7 @@ export function createDayCancellationService(overrides = {}) {
 
   function response(row, plan, results) {
     // Never expose internal notes, full meeting records, or signed financial facts in this review endpoint.
-    const display = ({ id, key, kind, title, agencyId, timeZone, date, startAt, endAt, note, detail, needsTimeReview, recipients, clients, message, followUpPreview, emailPreviews }) => ({ id, key, kind, title, agencyId, timeZone, date, startAt, endAt, note, detail, needsTimeReview, recipients: clients?.some(client => client.clientName) ? clients.map(client => client.clientName).filter(Boolean) : recipients, clients, message, followUpPreview, emailPreviews });
+    const display = ({ id, key, kind, title, agencyId, timeZone, date, startAt, endAt, note, detail, needsTimeReview, recipients, clients, message, followUpPreview, emailPreviews, sendNotice }) => ({ id, key, kind, title, agencyId, timeZone, date, startAt, endAt, note, detail, needsTimeReview, recipients: clients?.some(client => client.clientName) ? clients.map(client => client.clientName).filter(Boolean) : recipients, clients, message, followUpPreview, emailPreviews, sendNotice });
     const followUpPreview=row.status==='preview' && plan.facts.notificationMode!=='none'
       ? [...new Set(plan.scopes.map(scope=>Number(scope.agencyId)))].flatMap(agencyId=>missingDayCancellationContacts(plan,Object.fromEntries(plan.items.map(item=>[item.key,{status:'completed'}])),agencyId)).map(({initials,date,reason})=>({initials,date,reason})) : [];
     return { token: row.token, status: row.status, schoolId: plan.schoolId || null, date: plan.date, providerId: plan.providerId,contactFollowUpPreview:followUpPreview,
@@ -629,9 +629,37 @@ export function createDayCancellationService(overrides = {}) {
       VALUES (?,?,?,?,?,'{}',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 MINUTE))`, [row.token, plan.providerId, actor.id, plan.date, deps.encrypt(JSON.stringify(plan))]);
     return response(row, plan, {});
   }
+  async function completeFollowUp(token, { providerId, itemKey }, actor, authorize) {
+    if (!/^[a-f0-9-]{36}$/.test(String(token)) || typeof itemKey !== 'string') throw fail('Invalid cancellation follow-up.');
+    const connection = await db.getConnection();
+    const lock = `day-cancel:${token}`;
+    let acquired = false;
+    try {
+      const [[result]] = await connection.execute('SELECT GET_LOCK(?,5) AS acquired', [lock]);
+      acquired = Number(result?.acquired) === 1;
+      if (!acquired) throw fail('This cancellation is being updated. Try again.', 409);
+      const [[row]] = await connection.execute('SELECT * FROM provider_day_cancellations WHERE token=? AND (actor_user_id=? OR provider_id=?)', [token, actor.id, actor.id]);
+      if (!row || Number(row.provider_id) !== providerId) throw fail('Cancellation review not found.', 404);
+      const plan = JSON.parse(deps.decrypt(typeof row.plan_json === 'string' ? row.plan_json : JSON.stringify(row.plan_json)));
+      await authorize(actor, providerId, plan.scopes.map(scope => scope.agencyId));
+      const results = parse(row.results_json) || {};
+      const item = plan.items.find(item => item.key === itemKey);
+      const saved = item && results[item.key];
+      if (!['completed', 'partial'].includes(row.status) || saved?.status !== 'completed' ||
+          !['failed','skipped','held'].some(key => Number(saved.notificationDelivery?.[key]) > 0)) throw fail('This item has no completed cancellation with a delivery issue to close.', 409);
+      if (!saved.followUpHandled) {
+        saved.followUpHandled = { actorUserId: actor.id, completedAt: deps.now().toISOString() };
+        await connection.execute('UPDATE provider_day_cancellations SET results_json=?,status=? WHERE token=?', [JSON.stringify(results), row.status, token]);
+      }
+      return response(row, plan, results);
+    } finally {
+      try { if (acquired) await connection.execute('SELECT RELEASE_LOCK(?)', [lock]); }
+      finally { connection.release(); }
+    }
+  }
   async function resume({ providerId, date, token }, actor, authorize) {
     dayBounds(date, 'UTC');
-    const [rows] = await db.execute(`SELECT * FROM provider_day_cancellations WHERE provider_id=? AND actor_user_id=? AND ${token ? "token=? AND status IN ('preview','processing','partial','completed')" : "status IN ('processing','partial','completed')"} ORDER BY id DESC LIMIT 100`, [providerId, actor.id, ...(token ? [token] : [])]);
+    const [rows] = await db.execute(`SELECT * FROM provider_day_cancellations WHERE provider_id=? AND (actor_user_id=?${token ? " OR (provider_id=? AND status IN ('partial','completed'))" : ''}) AND ${token ? "token=? AND status IN ('preview','processing','partial','completed')" : "status IN ('processing','partial','completed')"} ORDER BY id DESC LIMIT 100`, [providerId, actor.id, ...(token ? [actor.id, token] : [])]);
     // A multi-day absence must reopen from any reviewed date, including dates
     // before or after its original calendar anchor. Plans remain encrypted.
     for (const row of rows) {
@@ -658,7 +686,7 @@ export function createDayCancellationService(overrides = {}) {
       || (plan.windowStart || null) !== (input.windowStart || null) || (plan.windowEnd || null) !== (input.windowEnd || null)) throw fail('Planned Out changed or its review expired. Review the affected items again.',409);
     return response(row,plan,{});
   }
-  return { preview, apply, resume, plannedOutReview };
+  return { preview, apply, resume, completeFollowUp, plannedOutReview };
 }
 
 export default createDayCancellationService();

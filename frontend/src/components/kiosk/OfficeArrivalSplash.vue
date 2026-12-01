@@ -76,7 +76,7 @@ watch(()=>arrival.value?.feedback?.completed,()=>{if(expanded.value)loadResponse
 let version=0;
 let timer,disposed=false,fetching=false,previousFocus;
 async function load(){
-  if(fetching||saving.value||disposed||!eligible.value)return;
+  if(fetching||saving.value||disposed||!eligible.value||document.visibilityState==='hidden')return;
   fetching=true;const request=version,key=scopeKey.value,current=()=>!disposed&&eligible.value&&request===version&&key===scopeKey.value;
   try{const {data}=await api.get('/notifications/office-arrivals',{skipGlobalLoading:true});if(current()){arrivals.value=data.arrivals||[];pollError.value='';}}
   catch{if(current())pollError.value='Arrival notifications could not be checked. Your existing alerts have been kept.';}
@@ -108,11 +108,11 @@ watch(()=>arrival.value?.id,async(id,old)=>{
 });
 onMounted(()=>{
   try { chimeEnabled.value = localStorage.getItem(chimeKey) === 'true'; } catch { /* device storage is optional */ }
-  load();timer=setInterval(load,10_000);window.addEventListener('focus',load);
+  load();timer=setInterval(load,10_000);window.addEventListener('focus',load);document.addEventListener('visibilitychange',load);
   window.addEventListener('pointerdown',unlockChime);
   window.addEventListener('keydown',unlockChime);
 });
-onUnmounted(()=>{disposed=true;responseVersion++;responses.value=null;clearInterval(timer);window.removeEventListener('focus',load);window.removeEventListener('pointerdown',unlockChime);window.removeEventListener('keydown',unlockChime);chime.dispose();if(!sessionBlocked.value)previousFocus?.focus?.();});
+onUnmounted(()=>{disposed=true;responseVersion++;responses.value=null;clearInterval(timer);window.removeEventListener('focus',load);document.removeEventListener('visibilitychange',load);window.removeEventListener('pointerdown',unlockChime);window.removeEventListener('keydown',unlockChime);chime.dispose();if(!sessionBlocked.value)previousFocus?.focus?.();});
 </script>
 <style scoped>
 .arrival-poll-error{position:fixed;bottom:16px;right:16px;z-index:18000;max-width:380px;padding:14px;border:1px solid #bdcdbd;border-radius:12px;background:#f7f8f0;color:#24443d;font:13px/1.5 system-ui,sans-serif}

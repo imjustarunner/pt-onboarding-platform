@@ -36,7 +36,7 @@ describe('dashboard navigation before a dashboard visit', () => {
   it('immediately includes the full authorized menu, icons, and nested destinations', async () => {
     const nav = start();
     expect(labels(nav)).toEqual(expect.arrayContaining([
-      'Overview', 'My Account', 'My Schedule', 'Outlign', 'My Meetings', 'My Work',
+      'Overview', 'My Account', 'My Schedule', 'Outlign', 'My Meetings', 'Note Workspace',
       'Messages', 'Submit', 'Tools and Resources', 'Notifications', 'My Training', 'My Clients', 'Staff', 'Schools & Programs'
     ]));
     expect(card(nav, 'my').iconUrl).toBe('/custom/account.svg');

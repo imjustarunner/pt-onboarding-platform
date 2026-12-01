@@ -24,6 +24,7 @@ export function createCancellationSchoolNoticeService(overrides = {}) {
       message: composeLetter && note && reasonCategory !== 'planned_out' ? await composeLetter({audience:'school',providerName:s.provider_name,providerAuthored,schoolName:s.name,date,when:absenceDate(date),reasonCategory,reason,note,wholeDay}) : schoolDayAbsenceMessage({providerName:s.provider_name,providerAuthored,schoolName:s.name,date,reasonCategory,reason,note,wholeDay}) })));
   }
   function review(item, edits, required = false) {
+    if (edits?.sendNotice === false) return { ...item, sendNotice: false, recipients: [], message: item.message };
     const recipients = edits?.recipients ?? item.recipients;
     if (!Array.isArray(recipients) || recipients.length > 20 || (required && !recipients.length)) throw fail('Add at least one school email recipient before confirming.');
     try { return { ...item, recipients: [...new Set(recipients.map(reviewedEmail))], message: reviewedMessage(edits?.message, item.message) }; }
@@ -31,6 +32,7 @@ export function createCancellationSchoolNoticeService(overrides = {}) {
   }
   async function send(token, item, actorUserId) {
     if (item.kind === 'school' && item.providerId) token = createHash('sha256').update(`school-day:${item.agencyId}:${item.providerId}:${item.date}:${item.notificationScope || 'days'}`).digest('hex').slice(0,36);
+    if (item.sendNotice === false) return { suppressed: 1, sent: 0, deliveries: [] };
     if (!item.recipients.length) return { sent: 0, skipped: 1, reason: 'No school email on file. Follow up separately; family notices are processed independently.', deliveries: [] };
     const deliveries = [];
     for (const to of item.recipients) {

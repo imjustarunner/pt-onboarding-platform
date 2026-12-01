@@ -1,6 +1,8 @@
 vi.mock('../inboxDigest.service.js',()=>({getCommunicationPrefs:vi.fn(async()=>({sendDelayEmailSeconds:20}))}));
 vi.mock('../emailDeliveryChoice.service.js',()=>({planEmailDelivery:vi.fn(async()=>({choice:'now',recipientIds:[],scheduledAt:null}))}));
 vi.mock('../internalEmailRecipients.service.js',()=>({checkInternalEmailRecipients:vi.fn()}));
+vi.mock('../managedWorkspaceGroupAccess.service.js',()=>({checkGroupEmailPosting:vi.fn()}));
+import {checkGroupEmailPosting} from '../managedWorkspaceGroupAccess.service.js';
 import {checkInternalEmailRecipients} from '../internalEmailRecipients.service.js';
 import {planEmailDelivery} from '../emailDeliveryChoice.service.js';
 import {beforeEach,expect,it,vi} from 'vitest';
@@ -58,6 +60,7 @@ it('checks proposed recipients only after draft ownership and tenant access, usi
  await getEmailDraftRecipientCheck(actor,'draft',{agencyId:999,to:'schols@itsco.health',bcc:'private@itsco.health'});
  expect(pool.execute.mock.calls[0][0]).not.toMatch(/draft_json|SELECT d\.\*/);
  expect(checkInternalEmailRecipients).toHaveBeenCalledWith({agencyId:2,to:'schols@itsco.health',cc:'',bcc:'private@itsco.health'});
+ expect(checkGroupEmailPosting).toHaveBeenCalledWith({agencyId:2,userId:actor.id,to:'schols@itsco.health',cc:'',bcc:'private@itsco.health'});
  checkInternalEmailRecipients.mockClear();
  await expect(getEmailDraftRecipientCheck({...actor,scopedAgencyId:3},'draft',{to:'schools@itsco.health'})).rejects.toMatchObject({status:404});
  expect(checkInternalEmailRecipients).not.toHaveBeenCalled();

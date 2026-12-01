@@ -13,6 +13,13 @@ describe('noteAidLaunch', () => {
       workQueueId: 'import_123', agencyId: '7', launchIntent: 'work_queue'
     });
   });
+  it('uses saved record identifiers when opening a draft without putting clinical context in the URL', () => {
+    expect(buildNoteAidQuery({
+      agencyId: 7, clientId: 42, draftId: 19, clinicalSessionId: 9,
+      dateOfService: '2026-11-30', serviceCode: '90837', scheduledStartAt: '2026-11-30T14:00:00Z',
+      inputText: 'Example narrative'
+    })).toEqual({ agencyId: '7', clientId: '42', draftId: '19', clinicalSessionId: '9' });
+  });
   it('normalizes progress-note launch params', () => {
     const q = buildNoteAidQuery({
       clientId: 42,
