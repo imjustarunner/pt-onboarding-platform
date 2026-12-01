@@ -613,16 +613,24 @@ class CommunicationConversation {
       params.push(scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId);
     }
     const noticeWhere = [...where];
-    const accessible = `(SELECT c.* FROM communication_conversations c
+    const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
       LEFT JOIN mailbox_access i ON i.id=c.inbox_id
       LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
       WHERE ${noticeWhere.join(' AND ')} LIMIT 18446744073709551615)`;
     // The accessible derived table enforces every visibility predicate first.
+    // A single statement shares classification between badges and notice counts.
+    // Only required conversation columns enter the materialized read snapshot.
     // LIMIT prevents MySQL merging the flags back into the outer SUMs, which
     // otherwise rerun correlated unread checks for every badge on each row.
     const uid = Number.isSafeInteger(Number(userId)) && Number(userId) > 0 ? Number(userId) : 0;
-    const [rows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}
-      SELECT /*+ MAX_EXECUTION_TIME(12000) */ inbox_id,channel,COUNT(*) AS total,
+    const [rows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
+        SELECT c.*,${policy.category} AS inbox_read_category
+        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+        LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+        LIMIT 18446744073709551615
+      )
+      SELECT /*+ MAX_EXECUTION_TIME(12000) */ inbox_id,channel,inbox_read_category AS category,COUNT(*) AS total,
+      SUM(notice_unread) AS notice_unread_count,
       SUM(is_unread AND NOT unknown_sender) AS unread_count,SUM(is_unread AND is_group AND NOT unknown_sender) AS group_unread,
       SUM(is_unread AND is_school) AS school_unread,SUM(needs_reply) AS needs_reply,
       SUM(waiting) AS waiting,SUM(follow_up) AS follow_up,SUM(assigned AND status<>'resolved') AS assigned,
@@ -632,8 +640,12 @@ class CommunicationConversation {
       SUM(is_unread AND follow_up) AS unread_follow_up,SUM(is_unread AND unknown_sender) AS unread_unknown,
       SUM(is_unread AND open_ticket) AS unread_tickets,
       SUM(is_unread AND claimed_ticket AND NOT unknown_sender) AS claimed_ticket_notices
-      FROM (SELECT c.inbox_id,CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END AS channel,c.status,COALESCE(c.starred,0) AS starred,
-        (${groupSql.isGroup}) AS is_group,(${schoolGroupConversationSql}) AS is_school,
+      FROM (SELECT c.inbox_id,c.inbox_read_category,
+        (CASE WHEN c.inbox_read_category IN ('provider_assignments','enrollment_packets') THEN NOT EXISTS
+          (SELECT 1 FROM communication_conversation_reads nr WHERE nr.conversation_id=c.id AND nr.user_id=${uid}
+            AND nr.last_read_at>=COALESCE(c.last_message_at,c.created_at) AND COALESCE(nr.forced_unread,0)=0) ELSE 0 END) AS notice_unread,
+        CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END AS channel,c.status,COALESCE(c.starred,0) AS starred,
+        (${groupSql.isGroup}) AS is_group,(CASE WHEN c.inbox_read_category='correspondence' THEN (${schoolGroupConversationSql}) ELSE 0 END) AS is_school,
         (c.snoozed_until IS NOT NULL AND c.snoozed_until>NOW()) AS snoozed,
         (COALESCE(c.is_unknown_sender,0)=1) AS unknown_sender,
         ((CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)=${uid}) AS assigned,
@@ -642,16 +654,21 @@ class CommunicationConversation {
         ((c.status='follow_up' OR (c.due_at IS NOT NULL AND c.due_at<=NOW())) AND c.status<>'resolved' AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW())) AS follow_up,
         (t.id IS NOT NULL AND t.status NOT IN ('closed','resolved','done')) AS open_ticket,
         ${claimedTicketEmailSql} AS claimed_ticket,
-        ((${personalConversationUnreadSql(userId)}) AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW())) AS is_unread
-        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+        (CASE WHEN c.inbox_read_category='correspondence' THEN ((${personalConversationUnreadSql(userId)}) AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW())) ELSE 0 END) AS is_unread
+        FROM classified_conversations c
         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-        WHERE ${policy.correspondence}
+        WHERE c.inbox_read_category IN ('correspondence','provider_assignments','enrollment_packets')
         LIMIT 18446744073709551615) visible
-      GROUP BY inbox_id,channel`,params);
+      GROUP BY inbox_id,channel,inbox_read_category`,params);
     const summary = { needsAttention:0,waitingOnOthers:0,followUpsDue:0,assignedToYou:0,unknownSenders:0,snoozed:0,unread:0,
       unreadByInbox:{},unreadByChannel:{},unknownByInbox:{},unknownByChannel:{},claimedTicketNoticesByInbox:{},claimedTicketNoticesByChannel:{},unreadViews:{all:0,unread:0,assigned:0,starred:0,snoozed:0,needs_reply:0,waiting:0,follow_up:0,unknown:0,tickets:0,group_email:0,school_groups:0},channels:{all:0} };
+    summary.reviewByCategory = Object.fromEntries(INBOX_REVIEW_CATEGORIES.map(category => [category, 0]));
     for (const row of rows) {
+      if (INBOX_REVIEW_CATEGORIES.includes(row.category)) {
+        summary.reviewByCategory[row.category] += Number(row.notice_unread_count || 0);
+        continue;
+      }
       const n = key => Number(row[key] || 0), unread = n('unread_count');
       summary.unread += unread;
       summary.channels.all += n('total');
@@ -671,18 +688,6 @@ class CommunicationConversation {
     }
     summary.unreadViews.all=summary.unread;
     summary.unreadViews.unread=summary.unread;
-    const [noticeRows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}
-      SELECT /*+ MAX_EXECUTION_TIME(12000) */ category,COUNT(*) AS n
-      FROM (SELECT ${policy.category} AS category
-        FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-        LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-        WHERE NOT EXISTS (SELECT 1 FROM communication_conversation_reads nr WHERE nr.conversation_id=c.id AND nr.user_id=${uid}
-          AND nr.last_read_at>=COALESCE(c.last_message_at,c.created_at) AND COALESCE(nr.forced_unread,0)=0)
-        LIMIT 18446744073709551615) classified
-      WHERE category IN ('provider_assignments','enrollment_packets')
-      GROUP BY category`, params);
-    summary.reviewByCategory = Object.fromEntries(INBOX_REVIEW_CATEGORIES.map(category => [category, 0]));
-    for (const row of noticeRows) if (INBOX_REVIEW_CATEGORIES.includes(row.category)) summary.reviewByCategory[row.category] = Number(row.n || 0);
     return summary;
   }
 

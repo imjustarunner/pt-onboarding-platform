@@ -10,6 +10,7 @@ export default {
   'src/services/__tests__/guardianCommunications.test.js',
   'src/services/__tests__/guardianCommunications.mysql.test.js',
   'src/services/__tests__/programParticipation.collations.mysql.test.js',
+  'src/services/__tests__/calendarPerformance.mysql.test.js',
   'src/services/__tests__/guardianAccess.clinicalMiddleware.test.js',
   'src/services/__tests__/guardianAccess.sharedMessages.test.js',
   'src/services/mobile/__tests__/conversa.mysql.test.js',

@@ -69,7 +69,7 @@ afterAll(async()=>{if(process.env.COMMUNICATIONS_RESULTS)await writeFile(process
 it('measures real inbox and summary/list SQL at scale',async()=>{
  const boxes=await timed('inboxes',()=>Inbox.listForAgency({agencyId:10,userId:1,includeActivity:true}));expect(boxes.some(i=>Number(i.id)===2||Number(i.id)===4)).toBe(false);expect(boxes.some(i=>Number(i.id)===1)).toBe(true);
  const options={agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[],includeGlobal:false};
- const summary=await timed('summary',()=>Conversation.attentionSummary(options));expect(summary.unread).toBeGreaterThan(0);measurements.results.summary=summary;
+ const summary=await timed('summary',()=>Conversation.attentionSummary(options));expect(state.queries).toHaveLength(1);expect(summary.unread).toBeGreaterThan(0);measurements.results.summary=summary;
  if(process.env.COMMUNICATIONS_EXPLAIN){for(const [sql,params] of state.queries){const [[plan]]=await db.execute('EXPLAIN FORMAT=JSON '+sql,params);state.plans.push(JSON.parse(plan.EXPLAIN));}}
  const list=await timed('list',()=>Conversation.list({...options,limit:80}));expect(list.length).toBe(80);expect(list.every(c=>![2,3,4].includes(Number(c.inbox_id))&&Number(c.agency_id)===10)).toBe(true);measurements.results.listIds=list.map(r=>r.id);
  const store=createMobileConversaStore({execute:async(sql,params)=>{state.queries.push([sql,params]);return db.execute(sql,params);},query:async(sql,params)=>{state.queries.push([sql,params]);return db.query(sql,params);}});const mobile=await timed('mobile',()=>store.emailInbox(1,{agencyId:10,suite:'email'}));measurements.results.mobileIds=mobile[0].map(r=>r.id);measurements.results.mobileCounts=mobile[1];expect(mobile[0].length).toBeGreaterThan(0);

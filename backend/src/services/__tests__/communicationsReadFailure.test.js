@@ -26,14 +26,20 @@ it('bounds deadlock retries, never retries other errors, and never caches a pers
  await expect(Inbox.ensureFromSenderIdentities(10)).rejects.toBe(unavailable);expect(pool.execute).toHaveBeenCalledTimes(2);
  pool.execute.mockReset().mockResolvedValue([[]]);await Inbox.ensureFromSenderIdentities(10);expect(pool.execute).toHaveBeenCalledTimes(1);
 });
-it('fails the summary if either aggregate fails and recovers without fabricated zero counts',async()=>{
+it('fails the shared summary statement and recovers with correspondence and notices from one fresh read',async()=>{
  const failure=Object.assign(new Error('Synthetic timeout'),{code:'ER_QUERY_TIMEOUT'});
  pool.execute.mockRejectedValueOnce(failure);await expect(Conversation.attentionSummary({agencyId:10,userId:1})).rejects.toBe(failure);
- pool.execute.mockResolvedValueOnce([[{channel:'email',inbox_id:1,unread_count:7,total:9}]]).mockRejectedValueOnce(failure);
- await expect(Conversation.attentionSummary({agencyId:10,userId:1})).rejects.toBe(failure);
- pool.execute.mockResolvedValueOnce([[{channel:'email',inbox_id:1,unread_count:7,total:9}]]).mockResolvedValueOnce([[{category:'provider_assignments',n:2}]]);
- const summary=await Conversation.attentionSummary({agencyId:10,userId:1});expect(summary.unread).toBe(7);expect(summary.reviewByCategory.provider_assignments).toBe(2);
- for(const [sql] of pool.execute.mock.calls)expect(sql).toContain('MAX_EXECUTION_TIME(12000)');
+ pool.execute.mockReset().mockResolvedValueOnce([[
+  {category:'correspondence',channel:'email',inbox_id:1,unread_count:7,total:9},
+  {category:'provider_assignments',channel:'email',inbox_id:1,notice_unread_count:2,total:3},
+  {category:'provider_assignments',channel:'email',inbox_id:2,notice_unread_count:1,total:4},
+  {category:'enrollment_packets',channel:'email',inbox_id:1,notice_unread_count:0,total:2}
+ ]]);
+ const summary=await Conversation.attentionSummary({agencyId:10,userId:1});
+ expect(summary.unread).toBe(7);expect(summary.channels.all).toBe(9);
+ expect(summary.reviewByCategory).toEqual({provider_assignments:3,enrollment_packets:0});
+ expect(pool.execute).toHaveBeenCalledTimes(1);
+ expect(pool.execute.mock.calls[0][0]).toContain('MAX_EXECUTION_TIME(12000)');
 });
 it('propagates inbox/list and mobile count failures and permits a fresh request',async()=>{
  const failure=Object.assign(new Error('Synthetic timeout'),{code:'ER_QUERY_TIMEOUT'});

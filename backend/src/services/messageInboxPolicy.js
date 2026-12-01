@@ -42,24 +42,25 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     WHERE ps.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
   ),inbox_policy_message_flags AS (
     SELECT c.id AS conversation_id,
-      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
-        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '^(demo only:|qa:|demo:)|client exchange.*demo testing') AS trusted_demo,
-      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
-        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP 'provider assignment|provider assigned|clinician assigned|new client has been added to your caseload') AS trusted_assignment,
-      MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
-        AND LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '(digital|paper) enrollment packet|^new packet uploaded|^registration packet$') AS trusted_enrollment,
+      MAX(CASE WHEN pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        THEN LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '^(demo only:|qa:|demo:)|client exchange.*demo testing' ELSE 0 END) AS trusted_demo,
+      MAX(CASE WHEN pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        THEN LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP 'provider assignment|provider assigned|clinician assigned|new client has been added to your caseload' ELSE 0 END) AS trusted_assignment,
+      MAX(CASE WHEN pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND ps.address IS NOT NULL
+        THEN LOWER(COALESCE(pm.subject,c.subject,'')) REGEXP '(digital|paper) enrollment packet|^new packet uploaded|^registration packet$' ELSE 0 END) AS trusted_enrollment,
       MAX(pm.direction='inbound' AND COALESCE(pm.is_internal_note,0)=0 AND pm.in_reply_to IS NOT NULL
         AND ps.address IS NULL) AS human_reply,
-      MAX(ps.address IS NOT NULL AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),
-        JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$') AS trusted_demo_name,
-      MAX(LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@') AS testing_address
+      MAX(CASE WHEN ps.address IS NOT NULL THEN LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.name')),
+        JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].name')),'')) REGEXP '^client exchange.*demo testing$' ELSE 0 END) AS trusted_demo_name,
+      MAX(CASE WHEN LOCATE('testing',LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)))>0
+        THEN LOWER(CONCAT_WS(' ',pm.from_json,pm.to_json,pm.cc_json)) REGEXP '(^|[^a-z0-9._%+-])testing([+][^@[:space:]]+){0,1}@' ELSE 0 END) AS testing_address
     FROM inbox_policy_conversations c JOIN communication_messages pm ON pm.conversation_id=c.id
     LEFT JOIN inbox_policy_senders ps ON ps.agency_id=c.agency_id
       AND ps.address=LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$.email')),
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
     GROUP BY c.id
   ),inbox_policy_message_ids AS (
-    SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
+    SELECT DISTINCT pm.conversation_id,pc.agency_id,pc.subject,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id
     FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
     WHERE pm.internet_message_id IS NOT NULL
   ),inbox_policy_log AS (
@@ -76,6 +77,7 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     SELECT pm.conversation_id,pu.agency_id,pu.subject,pu.template_type
     FROM inbox_policy_message_ids pm JOIN inbox_policy_log pu
       ON pu.internet_message_id=pm.internet_message_id
+        AND pu.agency_id=pm.agency_id AND pu.subject=pm.subject
     LIMIT 18446744073709551615
   ),inbox_policy_matches AS (
     SELECT policy_conversation.id AS conversation_id,
