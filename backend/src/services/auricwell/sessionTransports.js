@@ -11,7 +11,7 @@ export async function createGoogleSession(organizer, { privateAccess = false, gu
       accessType, entryPointAccess: 'ALL', moderation: privateAccess ? 'ON' : 'OFF',
       artifactConfig: { recordingConfig: { autoRecordingGeneration: 'OFF' },
         transcriptionConfig: { autoTranscriptionGeneration: 'OFF' }, smartNotesConfig: { autoSmartNotesGeneration: 'OFF' } },
-    } } }, { timeout: 20000 });
+    } } }, { timeout: 20000, retry: false });
     if (!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(data.meetingUri || '')) throw new Error('Invalid meeting response');
     if (privateAccess && data.config?.accessType !== accessType) throw new Error('Meeting access was not confirmed');
     return { spaceName: data.name, url: data.meetingUri, organizer };

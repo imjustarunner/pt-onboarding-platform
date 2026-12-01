@@ -106,3 +106,12 @@ it('repairs only the selected provider existing office visits and displays the r
  expect(mocks.api.post).toHaveBeenCalledWith('/auricwell-agenda-import/office-reservations/reconcile',{agencyId:2,providerId:7,afterId:0,confirm:true},expect.anything());
  expect(wrapper.text()).toContain('3 sessions linked');wrapper.unmount();
 });
+
+it('shows office reconciliation progress and results beside the button while the import tab is open',async()=>{
+ const wrapper=await open();await click(wrapper,'2. Import schedule');
+ mocks.api.post.mockResolvedValue({data:{linked:2,checked:3,hasMore:false,afterId:13}});
+ await click(wrapper,'Link existing office reservations');
+ const status=wrapper.findAll('[role=status]').find(p=>p.text().includes('2 sessions linked'));
+ expect(status).toBeTruthy();expect(status.isVisible()).toBe(true);
+ expect(mocks.api.post).toHaveBeenCalledWith('/auricwell-agenda-import/office-reservations/reconcile',expect.objectContaining({agencyId:2,providerId:7,confirm:true}),expect.anything());wrapper.unmount();
+});

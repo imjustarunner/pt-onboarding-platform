@@ -233,3 +233,13 @@ it('restores pasted work and overrides after reopening but requires a fresh prev
  await button(wrapper,'Check reviewed appointments').trigger('click');await flushPromises();
  expect(api.post.mock.calls.at(-1)[1].rows[0]).toMatchObject({recurrence:'BIWEEKLY',locationOverride:true});wrapper.unmount();
 });
+
+it('distinguishes new saves from previously scheduled visits while a continuation is running',async()=>{
+ const wrapper=await setup();await button(wrapper,'Read pasted agenda').trigger('click');await flushPromises();
+ let finish;
+ api.post.mockResolvedValueOnce({data:{hasMore:true,createdSoFarCount:2,reusedSoFarCount:23,remainingCount:10,appointments:[{id:100,existing:false},{id:101,existing:false}],continuationToken:'next'}})
+  .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);await button(wrapper,'Create reviewed').trigger('click');await flushPromises();
+ expect(wrapper.text()).toContain('2 new appointments saved · 23 already scheduled · 10 remaining to check');
+ finish({data:{complete:true,remainingCount:0,appointments:[]}});await flushPromises();wrapper.unmount();
+});

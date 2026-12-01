@@ -454,3 +454,27 @@ it('returns the recorded grade alongside school names for both bulk tools',async
  deps.loadContext.mockResolvedValue({...context(),clients:[{id:41,full_name:'Synthetic Student',grade:'8th',organization_id:70}],locations:[{id:8,name:'Example School',school_organization_id:70}],schoolAssignments:[]});
  for(const planner of [true,false])expect((await service.options({actor,agencyId:2,providerId:19,planner})).clients[0]).toMatchObject({grade:'8th',schoolLabels:['Example School']});
 });
+
+it('bounds continuation checks to four pending visits, with no second whole-agenda scan after a batch',async()=>{
+ const input={...base(),defaults:{...base().defaults,recurrence:'WEEKLY',occurrenceCount:20}};
+ const preview=await service.preview({actor,input});deps.findExisting.mockClear();deps.loadContext.mockClear();
+ const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+ let result;do {
+  const previousChecks=deps.findExisting.mock.calls.length;
+  result=await service.commit({actor,input:request});
+  expect(deps.findExisting.mock.calls.length-previousChecks).toBeLessThanOrEqual(8);
+  if(result.hasMore)request.previewToken=result.continuationToken;
+ }while(result.hasMore);
+ expect(result).toMatchObject({complete:true,createdSoFarCount:20,reusedSoFarCount:0,remainingCount:0});
+ expect(deps.book).toHaveBeenCalledTimes(20);expect(deps.loadContext).toHaveBeenCalledTimes(9);
+});
+
+it('rechecks a pending existing appointment immediately before its batch without rescanning completed dates',async()=>{
+ const input={...base(),defaults:{...base().defaults,recurrence:'WEEKLY',occurrenceCount:6}};
+ const preview=await service.preview({actor,input});
+ const request={...input,rows:preview.rows,previewToken:preview.previewToken,confirm:true};
+ const first=await service.commit({actor,input:request});
+ deps.findExisting.mockImplementation(async row=>{if(row.recurrenceIndex===4)throw Object.assign(Error('Appointment changed'),{status:409});return saved.get(row.source)||null;});
+ await expect(service.commit({actor,input:{...request,previewToken:first.continuationToken}})).rejects.toMatchObject({status:409});
+ expect(deps.book).toHaveBeenCalledTimes(4);
+});

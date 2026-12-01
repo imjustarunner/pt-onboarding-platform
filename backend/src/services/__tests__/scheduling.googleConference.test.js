@@ -40,6 +40,7 @@ it('creates one appointment space with open guest entry and automatic artifacts 
  const url = raw.conferenceData.entryPoints[0].uri;
  spaces.create.mockResolvedValue({ data: { meetingUri: url, name: 'spaces/abc', config:{ accessType:'OPEN' } } });
  await expect(createGoogleSession('provider@example.test',{privateAccess:true,guestAccess:true})).resolves.toMatchObject({url});
+ expect(spaces.create.mock.calls.at(-1)[1]).toEqual({timeout:20000,retry:false});
  expect(spaces.create.mock.calls.at(-1)[0].requestBody.config).toMatchObject({
   accessType:'OPEN', moderation:'ON',
   artifactConfig:{recordingConfig:{autoRecordingGeneration:'OFF'},transcriptionConfig:{autoTranscriptionGeneration:'OFF'}}

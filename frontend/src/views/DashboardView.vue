@@ -689,6 +689,7 @@
                   Choose an organization (top left) to search.
                 </span>
                 <span v-else-if="employeeSchedulePickerLoading" class="muted schedule-view-as-hint">Loading directory…</span>
+                <span v-if="schedulePickerError" role="alert">{{ schedulePickerError }} <button type="button" @click="fetchUsersForEmployeeSchedulePicker">Retry</button></span>
               </div>
               </template>
               <template #header-actions>
@@ -966,6 +967,7 @@
                 @open-skill-builders-programs="goSkillBuildersProgramsPage"
                 @open-company-events-calendar="openCompanyEventsCalendar"
                 @change-schedule-user="onScheduleModalChangeUser"
+                @schedule-organizations="schedulePickerAgencyIds = $event"
                 @select-hub-view="onScheduleHubSelectView"
                 @open-schedule-window="openScheduleInNewWindow"
                 @open-tasks="openTasksHubFromSchedule"
@@ -1403,7 +1405,7 @@ import EmployeeSubmitWorkspace from '../components/dashboard/EmployeeSubmitWorks
 import PendingCompletionButton from '../components/PendingCompletionButton.vue';
 import BrandingLogo from '../components/BrandingLogo.vue';
 import ScheduleAvailabilityGrid from '../components/schedule/ScheduleAvailabilityGrid.vue';
-import { canBrowseTeamSchedules, directoryScheduleOptions } from '../utils/teamScheduleAccess.js';
+import { canBrowseTeamSchedules, directoryScheduleOptions, loadScheduleDirectory } from '../utils/teamScheduleAccess.js';
 import { libraryQuickLinks, flattenExpandedRail } from '../utils/dashboardLibraryLinks.js';
 import CompanyEventsCalendarModal from '../components/schedule/CompanyEventsCalendarModal.vue';
 import { shouldShowOnProviderDashboardEvents } from '../utils/companyEventStaffing';
@@ -2535,15 +2537,9 @@ const canPickEmployeeSchedule = computed(() => {
   return ['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant', 'provider_plus'].includes(r);
 });
 
-const userSharesSchedulePickerAgencies = (u) => {
-  const raw = String(u?.agency_ids ?? u?.agencyIds ?? '');
-  const ids = raw.split(',').map((x) => Number(String(x).trim())).filter((n) => Number.isFinite(n) && n > 0);
-  const cur = Number(currentAgencyId.value || 0);
-  const ann = Number(announcementAgencyId.value || 0);
-  if (cur && ids.includes(cur)) return true;
-  if (ann && ids.includes(ann)) return true;
-  return false;
-};
+const schedulePickerAgencyIds = ref(null), schedulePickerError = ref('');
+const pickerAgencyIds = computed(() => schedulePickerAgencyIds.value?.length ? schedulePickerAgencyIds.value : [Number(currentAgencyId.value)].filter(Boolean));
+const userSharesSchedulePickerAgencies = u => String(u?.agency_ids ?? u?.agencyIds ?? '').split(',').some(id => pickerAgencyIds.value.includes(Number(id)));
 
 const employeeSchedulePickerOptions = computed(() => {
   const me = Number(authStore.user?.id || 0);
@@ -2582,15 +2578,19 @@ let schedulePickerRequest = 0;
 const fetchUsersForEmployeeSchedulePicker = async () => {
   if (!canViewTeamSchedule.value || props.previewMode) return;
   const run = ++schedulePickerRequest;
-  const agencyId = Number(currentAgencyId.value || 0);
+  const agencyIds = [...pickerAgencyIds.value];
   employeeSchedulePickerUsersRaw.value = [];
-  if (!agencyId) { employeeSchedulePickerLoading.value = false; return; }
+  schedulePickerError.value = '';
+  if (!agencyIds.length) { employeeSchedulePickerLoading.value = false; return; }
   try {
     employeeSchedulePickerLoading.value = true;
-    const { data } = await api.get('/staff/directory', { params: { agencyId, activeOnly: true }, skipGlobalLoading: true });
-    if (run === schedulePickerRequest) employeeSchedulePickerUsersRaw.value = directoryScheduleOptions(data.staff, agencyId);
+    const { people, failedAgencyIds } = await loadScheduleDirectory(api, agencyIds);
+    if (run === schedulePickerRequest) {
+      employeeSchedulePickerUsersRaw.value = people;
+      if (failedAgencyIds.length) schedulePickerError.value = 'Some organization directories could not load. Retry the people search.';
+    }
   } catch {
-    if (run === schedulePickerRequest) employeeSchedulePickerUsersRaw.value = [];
+    if (run === schedulePickerRequest) schedulePickerError.value = 'Unable to load the people search. Please retry.';
   } finally {
     if (run === schedulePickerRequest) employeeSchedulePickerLoading.value = false;
   }
@@ -3187,6 +3187,11 @@ const scheduleGridMode = computed(() => {
 const scheduleGridAgencyProp = computed(() => {
   if (scheduleViewMode.value === 'self' && !isViewingAnotherUserOnMySchedule.value) return null;
   const n = Number(announcementAgencyId.value || currentAgencyId.value || 0);
+  if (isViewingAnotherUserOnMySchedule.value) {
+    const person = employeeSchedulePickerUsersRaw.value.find(person => Number(person.id) === Number(myScheduleViewAsUserId.value));
+    const shared = String(person?.agency_ids || '').split(',').map(Number).filter(id => pickerAgencyIds.value.includes(id));
+    return shared.includes(n) ? n : shared[0] || null;
+  }
   return Number.isFinite(n) && n > 0 ? n : null;
 });
 
@@ -5225,7 +5230,7 @@ watch(
 );
 
 // Admin/staff/provider_plus: directory for “view as” schedule search.
-watch([activeTab, currentAgencyId, () => authStore.user?.id, canViewTeamSchedule], async () => {
+watch([activeTab, currentAgencyId, () => pickerAgencyIds.value.join(','), () => authStore.user?.id, canViewTeamSchedule], async () => {
   if (props.previewMode) return;
   if (activeTab.value !== 'my_schedule') return;
   if (!isOnboardingComplete.value) return;

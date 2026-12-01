@@ -24,6 +24,7 @@ const validId = value => Number.isSafeInteger(Number(value)) && Number(value) > 
 const recurrences = new Set(['ONCE', 'WEEKLY', 'BIWEEKLY', 'EVERY_4_WEEKS']);
 const plannerRecurrences = new Set([...recurrences, 'EVERY_3_WEEKS', 'MONTHLY']);
 const sourceFor = row => `aw_agenda:${digest([row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt, row.tenantServiceId, row.serviceLocationId, row.modality]).slice(0, 50)}`;
+const contextSnapshot = context => digest([context.provider, context.clients, context.services, context.locations, context.schoolSlots, context.schoolAssignments]);
 function calendarIdentity(appointment, row) {
   const signature = createHmac('sha256', config.jwt.secret).update(JSON.stringify(['aw-agenda-calendar-v1', Number(appointment.id), row.source, row.agencyId, row.providerId, row.clientId, row.startAt, row.endAt])).digest('hex').slice(0, 32);
   return `AW_AGENDA:${Number(appointment.id)}:${signature}`.toUpperCase();
@@ -229,7 +230,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     linkSchool: async input => (await import('./schoolAppointmentTransition.service.js')).linkSchoolAppointment(input),
     sign: claims => jwt.sign(claims, config.jwt.secret, { expiresIn: '15m', audience: 'auricwell-agenda-import' }),
     verify: token => jwt.verify(token, config.jwt.secret, { audience: 'auricwell-agenda-import' }),
-    now: () => Date.now(), batchSize: 4, batchBudgetMs: 60000, ...overrides
+    now: () => Date.now(), batchSize: 4, batchBudgetMs: 15000, ...overrides
   };
 
   async function options({ actor, agencyId, providerId, planner = false }) {
@@ -257,7 +258,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
         label: `${slot.weekday} ${String(slot.start_time || '').slice(0, 5)}–${String(slot.end_time || '').slice(0, 5)} · slot #${slot.id}` })) };
   }
 
-  async function prepare({ actor, input, issueToken = true, planner = false }) {
+  async function prepare({ actor, input, issueToken = true, planner = false, review = null }) {
     const agencyId = Number(input.agencyId), providerId = Number(input.providerId);
     const context = await deps.loadContext({ actor, agencyId, providerId, planner });
     const weekStart = validateAgendaWeek(input.weekStart), timeZone = String(input.timeZone || '');
@@ -396,6 +397,18 @@ export function createAuricwellAgendaImporter(overrides = {}) {
           candidate.source = sourceFor(candidate);
           if (seen.has(candidate.source)) { row.duplicateCount++;row.warnings.push(`Repeated visit already included in row ${seen.get(candidate.source)}; skipped automatically.`);continue; }
           for (const prior of occurrences) if (prior.startAt < candidate.endAt && prior.endAt > candidate.startAt) throw fail(409, `This time overlaps another imported appointment in row ${prior.rowNumber}.`);
+          // Rebuild and hash the entire requested plan, but query live appointment,
+          // school and office records only for this batch. Other occurrences keep
+          // their signed review until their turn; completed work is never rescanned.
+          const deferred = review && !review.sources.has(candidate.source);
+          if (deferred) {
+            const prior = review.occurrences[candidate.source];
+            if (!prior) throw fail(409, 'The agenda changed. Preview the appointments again.', 'AGENDA_PREVIEW_STALE');
+            Object.assign(candidate, prior, { rowNumber: index + 1 });
+            rowOccurrences.push(candidate);
+            if (candidate.existingAppointmentId) row.existingCount++; else row.newCount++;
+            continue;
+          }
           if (candidate.schoolId) {
             if (timeZone !== context.timeZone) throw fail(400, 'Use the practice time zone for school agenda appointments.');
             const school = await deps.checkSchool({ agencyId, providerId, clientId, schoolId: candidate.schoolId, slotId: row.schoolSlotId, date: candidate.date, startTime: row.startTime, endTime: row.endTime, actorUserId: actor.id,allowImportSetup:true,requireExistingSchoolAffiliation:planner });
@@ -429,6 +442,7 @@ export function createAuricwellAgendaImporter(overrides = {}) {
         for (const candidate of rowOccurrences) seen.set(candidate.source, index + 1);
         occurrences.push(...rowOccurrences);
       } catch (error) {
+        if (review && error.code === 'AGENDA_PREVIEW_STALE') throw error;
         row.errors.push(error.message);
         row.newCount = 0;
         row.existingCount = 0;
@@ -439,7 +453,10 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     if (!rows.length) throw fail(400, 'Select at least one appointment row to import.');
     const plan = occurrences.map(({ agencyId, providerId, clientId, startAt, endAt, tenantServiceId, serviceLocationId, modality, source, seriesKey, recurrence, recurrenceIndex, schoolSlotId, schoolTransitionState }) => ({ agencyId, providerId, clientId, startAt, endAt, tenantServiceId, serviceLocationId, modality, source, seriesKey, recurrence, recurrenceIndex, schoolSlotId, schoolTransitionState }));
     const claims = { kind: 'auricwell-agenda-preview', actorId: Number(actor.id), agencyId, providerId, weekStart, timeZone, mode, untilDate, ...(planner ? { planner } : {}),
-      planHash: digest(plan), snapshotHash: digest([context.provider, context.clients, context.services, context.locations, context.schoolSlots, context.schoolAssignments]),
+      planHash: digest(plan), snapshotHash: contextSnapshot(context),
+      occurrenceReviews: Object.fromEntries(occurrences.map(row => [row.source, {
+        schoolTransitionState: row.schoolTransitionState, existingAppointmentId: row.existingAppointmentId, existingState: row.existingState
+      }])),
       existingStates: Object.fromEntries(occurrences.filter(row => row.existingState).map(row => [row.source, row.existingState])) };
     const summary = {
       rows: rows.length, appointments: occurrences.length,
@@ -469,28 +486,32 @@ export function createAuricwellAgendaImporter(overrides = {}) {
     try { claims = deps.verify(String(input.previewToken || '')); } catch { throw fail(409, 'This agenda preview expired or is invalid. Preview the appointments again.', 'AGENDA_PREVIEW_EXPIRED'); }
     if (Boolean(claims.planner) !== planner || claims.kind !== 'auricwell-agenda-preview' || Number(claims.actorId) !== Number(actor.id) || claims.agencyId !== Number(input.agencyId) || claims.providerId !== Number(input.providerId)) throw fail(403, 'This preview belongs to another user, practice, or provider.');
     return deps.lock({ agencyId: claims.agencyId, providerId: claims.providerId }, async () => {
-      const prepared = await prepare({ actor, input, issueToken: false, planner });
+      const completedSources = new Set(claims.completedSources || []);
+      const pendingSources = Object.keys(claims.occurrenceReviews || {}).filter(source => !completedSources.has(source));
+      const review = claims.occurrenceReviews ? { sources: new Set(pendingSources.slice(0, deps.batchSize)), occurrences: claims.occurrenceReviews } : null;
+      const prepared = await prepare({ actor, input, issueToken: false, planner, review });
       if (prepared.summary.blockedRows) throw Object.assign(fail(409, 'Some appointments now need review. Preview again before scheduling.'), { preview: { rows: prepared.rows, summary: prepared.summary } });
       if (claims.planHash !== prepared.claims.planHash || claims.snapshotHash !== prepared.claims.snapshotHash || claims.weekStart !== prepared.claims.weekStart || claims.timeZone !== prepared.claims.timeZone || claims.mode !== prepared.claims.mode || claims.untilDate !== prepared.claims.untilDate) throw fail(409, 'The agenda or practice records changed. Preview the appointments again.', 'AGENDA_PREVIEW_STALE');
       for (const [source, state] of Object.entries(claims.existingStates || {})) {
+        if (completedSources.has(source) || (review && !review.sources.has(source))) continue;
         if (prepared.claims.existingStates[source] !== state) throw fail(409, 'An existing appointment changed after this preview. Preview the appointments again.', 'AGENDA_PREVIEW_STALE');
       }
       if (prepared.summary.sameDayWarning && input.acknowledgeSameDayServices !== true) throw fail(409, 'Review and acknowledge the same-day service warning before scheduling.', 'SAME_DAY_SERVICE_WARNING');
       const appointments = [];
-      const completedSources = new Set(claims.completedSources || []);
+      let createdSoFarCount = Number(claims.createdSoFarCount || 0), reusedSoFarCount = Number(claims.reusedSoFarCount || 0);
+      const progress = () => ({ completedCount: completedSources.size, totalCount: prepared.occurrences.length,
+        createdSoFarCount, reusedSoFarCount, remainingCount: prepared.occurrences.length - completedSources.size });
       const startedAt = deps.now();
       let processed = 0;
       for (const row of prepared.occurrences) {
         if (completedSources.has(row.source)) continue;
         if (processed && (processed >= deps.batchSize || deps.now() - startedAt >= deps.batchBudgetMs)) {
-          const next = await prepare({ actor, input, issueToken: false, planner });
-          if (next.summary.blockedRows || next.claims.planHash !== claims.planHash) {
-            return { ok: false, complete: false, appointments, savedAppointmentIds: appointments.map(item => item.id),
-              message: 'Saved appointments are retained. The remaining dates need a fresh review before continuing.' };
-          }
+          // School setup can change affiliations/standing places. Refresh only
+          // that authorization/context snapshot, not every appointment's checks.
+          const context = await deps.loadContext({ actor, agencyId: claims.agencyId, providerId: claims.providerId, planner });
           return { ok: true, complete: false, hasMore: true, appointments,
-            completedCount: completedSources.size, totalCount: prepared.occurrences.length,
-            continuationToken: deps.sign({ ...next.claims, completedSources: [...completedSources] }) };
+            ...progress(), continuationToken: deps.sign({ ...prepared.claims, snapshotHash: contextSnapshot(context),
+              completedSources: [...completedSources], createdSoFarCount, reusedSoFarCount }) };
         }
         let appointment;
         try {
@@ -508,17 +529,18 @@ export function createAuricwellAgendaImporter(overrides = {}) {
             if (row.schoolId) await deps.linkSchool({ agencyId: row.agencyId, schoolId: row.schoolId, slotId: row.schoolSlotId, appointmentId: appointment.id, actorUserId: actor.id, seriesKey: row.seriesKey,allowImportSetup:true,requireExistingSchoolAffiliation:planner });
             appointments.push({ id: Number(appointment.id), clinicalSessionId: appointment.clinicalSessionId || null, clientId: row.clientId, rowId: row.rowId, startAt: row.startAt, existing: !!existing, officeVisit: row.officeVisit, roomReserved: !!(appointment.officeEventId || appointment.roomId), ...(appointment.schedulingWarnings?.length?{schedulingWarnings:appointment.schedulingWarnings}:{}) });
             completedSources.add(row.source);
+            if (existing) reusedSoFarCount++; else createdSoFarCount++;
             processed += 1;
           });
         } catch (error) {
           return { ok: false, complete: false, appointments, failedRowId: row.rowId, error: error.message,
             createdCount:appointments.filter(item=>!item.existing).length,existingCount:appointments.filter(item=>item.existing).length,
-            totalCount:prepared.occurrences.length,completedCount:completedSources.size,
+            ...progress(),
             savedAppointmentIds: [...new Set([...appointments.map(item => item.id), appointment?.id, ...(error.createdAppointmentIds || [])].filter(Boolean))],
             message: 'Some appointments may already be saved. Preview and retry this same agenda; matching appointments will be reused.' };
         }
       }
-      return { ok: true, complete: true, appointments, duplicatePastedAppointments:prepared.summary.duplicatePastedAppointments, completedCount: completedSources.size, totalCount: prepared.occurrences.length, createdCount: appointments.filter(item => !item.existing).length, existingCount: appointments.filter(item => item.existing).length,
+      return { ok: true, complete: true, appointments, duplicatePastedAppointments:prepared.summary.duplicatePastedAppointments, ...progress(), createdCount: appointments.filter(item => !item.existing).length, existingCount: appointments.filter(item => item.existing).length,
         officeRoomsBooked: appointments.filter(item => item.officeVisit && item.roomReserved).length,
         officeVisitsWithoutRoom: appointments.filter(item => item.officeVisit && !item.roomReserved).length };
     });

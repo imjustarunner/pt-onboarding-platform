@@ -5,6 +5,7 @@ import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
 vi.mock('../auricwellAgendaImport.service.js',()=>({authorizeAgendaProvider:vi.fn()}));
 import {createAutomaticOfficeReservations} from '../automaticOfficeReservation.service.js';
+import {createAppointmentOfficeReservations} from '../appointmentOfficeReservation.service.js';
 import {createSchedulingWorkDrafts} from '../schedulingWorkDraft.service.js';
 import {createSchedulingDraftReadiness} from '../schedulingDraftReadiness.service.js';
 const port=Number(process.env.SCHEDULING_LINKS_DRAFTS_MYSQL_PORT);
@@ -18,8 +19,8 @@ const schema=`links_drafts_test_${process.pid}`;
   for(const sql of [
    `CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(32),modality VARCHAR(20),office_event_id INT,room_id INT,office_location_id INT,service_location_id INT,clinical_session_id INT,source VARCHAR(100) DEFAULT 'staff_grid')`,
    'CREATE TABLE office_events(id INT PRIMARY KEY,room_id INT,office_location_id INT,booked_provider_id INT,assigned_provider_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(20),slot_state VARCHAR(40),client_id INT,clinical_session_id INT,note_context_id INT,billing_context_id INT,session_context_json JSON)',
-   'CREATE TABLE office_rooms(id INT PRIMARY KEY,location_id INT,is_active BOOLEAN)',
-   'CREATE TABLE office_locations(id INT PRIMARY KEY,physical_office_location_id INT,is_active BOOLEAN)',
+   'CREATE TABLE office_rooms(id INT PRIMARY KEY,location_id INT,is_active BOOLEAN,room_number VARCHAR(20),label VARCHAR(100))',
+   'CREATE TABLE office_locations(id INT PRIMARY KEY,physical_office_location_id INT,is_active BOOLEAN,name VARCHAR(100),timezone VARCHAR(80))',
    'CREATE TABLE office_location_agencies(office_location_id INT,agency_id INT)',
    'CREATE TABLE agency_service_locations(id INT PRIMARY KEY,agency_id INT,billing_office_location_id INT,is_active BOOLEAN,place_of_service VARCHAR(2))',
    'CREATE TABLE appointment_communications(appointment_id INT,agency_id INT,direction VARCHAR(15),channel VARCHAR(15),kind VARCHAR(40),body_preview TEXT,metadata_json JSON,created_by_user_id INT)',
@@ -30,7 +31,7 @@ const schema=`links_drafts_test_${process.pid}`;
  afterAll(async()=>{if(db)await db.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${schema}`);await admin.end();}if(previousKey===undefined)delete process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;else process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=previousKey;});
  beforeEach(async()=>{
   for(const table of ['scheduling_work_drafts','appointment_communications','appointments','office_events','office_rooms','office_locations','office_location_agencies','agency_service_locations'])await db.query(`DELETE FROM ${table}`);
-  await db.query('INSERT INTO office_locations VALUES(8,NULL,1)');await db.query('INSERT INTO office_rooms VALUES(10,8,1),(11,8,1)');await db.query('INSERT INTO office_location_agencies VALUES(8,2)');
+  await db.query('INSERT INTO office_locations(id,physical_office_location_id,is_active) VALUES(8,NULL,1)');await db.query('INSERT INTO office_rooms(id,location_id,is_active) VALUES(10,8,1),(11,8,1)');await db.query('INSERT INTO office_location_agencies VALUES(8,2)');
   await db.query("INSERT INTO agency_service_locations VALUES(5,2,8,1,'11')");
   await db.query("INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,status,modality,office_event_id,room_id,office_location_id,service_location_id,clinical_session_id) VALUES(12,2,7,'2026-12-02 16:15:00','2026-12-02 17:00:00','scheduled','IN_PERSON',NULL,NULL,NULL,5,110)");
   await db.query("INSERT INTO office_events VALUES(40,10,8,7,7,'2026-12-02 16:00:00','2026-12-02 17:00:00','BOOKED','ASSIGNED_AVAILABLE',NULL,NULL,NULL,NULL,JSON_OBJECT('agencyId',2))");
@@ -52,6 +53,16 @@ const schema=`links_drafts_test_${process.pid}`;
   expect((await office.assign(12,99)).linked).toBe(true);
   expect((await db.query('SELECT metadata_json FROM appointment_communications'))[0][0].metadata_json.officeEventIds).toEqual([40,41]);
  });
+ it('offers and manually links adjacent reservations through the same resolver used by automatic booking',async()=>{
+  await db.query("UPDATE appointments SET end_at='2026-12-02 17:15:00' WHERE id=12");
+  await db.query("INSERT INTO office_events SELECT 41,room_id,office_location_id,booked_provider_id,assigned_provider_id,'2026-12-02 17:00:00','2026-12-02 18:00:00',status,slot_state,client_id,clinical_session_id,note_context_id,billing_context_id,session_context_json FROM office_events WHERE id=40");
+  const access=async()=>({id:12,agencyId:2,providerUserId:7,status:'scheduled'});
+  const panel=createAppointmentOfficeReservations({db,officeLinks:office,access,appointments:{listParticipants:async()=>[{clientId:41}]}});
+  expect((await panel.get(actor,12)).options).toMatchObject([{id:40,eventIds:[40,41],roomId:10}]);
+  expect(await panel.link(actor,12,{officeEventId:40})).toMatchObject({linkedAppointmentIds:[12],roomId:10});
+  const [[saved]]=await db.query('SELECT clinical_session_id,office_event_id,room_id FROM appointments WHERE id=12');
+  expect(saved).toEqual({clinical_session_id:110,office_event_id:null,room_id:10});
+ });
  it('does not bridge an unreserved gap or choose between two reserved rooms',async()=>{
   await db.query("UPDATE appointments SET end_at='2026-12-02 17:30:00' WHERE id=12");
   await db.query("INSERT INTO office_events SELECT 41,room_id,office_location_id,booked_provider_id,assigned_provider_id,'2026-12-02 17:15:00','2026-12-02 18:00:00',status,slot_state,client_id,clinical_session_id,note_context_id,billing_context_id,session_context_json FROM office_events WHERE id=40");
@@ -62,6 +73,15 @@ const schema=`links_drafts_test_${process.pid}`;
  });
  it.each([['other provider',"UPDATE office_events SET booked_provider_id=9"],['other agency',"UPDATE office_events SET session_context_json=JSON_OBJECT('agencyId',6)"],['released',"UPDATE office_events SET status='CANCELLED'"],['vacant',"UPDATE office_events SET session_context_json=JSON_OBJECT('roomOccupancy','vacant')"],['virtual',"UPDATE appointments SET modality='TELEHEALTH'"],['school',"UPDATE agency_service_locations SET place_of_service='03'"],['occupied',"INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,status,modality,office_event_id,room_id,office_location_id,service_location_id,clinical_session_id) SELECT 13,agency_id,9,start_at,end_at,status,modality,NULL,10,8,service_location_id,111 FROM appointments WHERE id=12"]])('does not link %s reservations/visits',async(_name,sql)=>{
   await db.query(sql);expect((await office.assign(12,99)).linked).toBe(false);expect((await db.query('SELECT room_id FROM appointments WHERE id=12'))[0][0].room_id).toBeNull();
+ });
+ it('returns a resumable cursor after ten office checks and does not scan those dates again',async()=>{
+  for(let id=13;id<=24;id++)await db.query(`INSERT INTO appointments(id,agency_id,provider_user_id,start_at,end_at,status,modality,service_location_id,clinical_session_id)
+    SELECT ?,agency_id,provider_user_id,start_at,end_at,status,modality,service_location_id,? FROM appointments WHERE id=12`,[id,100+id]);
+  const first=await office.reconcile({actor,input:{agencyId:2,providerId:7,confirm:true},authorize});
+  expect(first).toMatchObject({checked:10,hasMore:true,afterId:21});
+  const next=await office.reconcile({actor,input:{agencyId:2,providerId:7,confirm:true,afterId:first.afterId},authorize});
+  expect(next).toMatchObject({checked:3,hasMore:false,afterId:24});
+  expect(next.results.every(row=>row.id>first.afterId)).toBe(true);
  });
  it('requires actual scoped authorization before reconciling a provider',async()=>{
   const denied=vi.fn(async()=>{throw Object.assign(new Error('Denied'),{status:403});});
