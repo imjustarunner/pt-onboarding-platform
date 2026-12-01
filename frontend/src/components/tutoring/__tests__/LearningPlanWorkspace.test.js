@@ -46,6 +46,16 @@ describe('Learning plan workspace', () => {
     expect(filterPlanGoals(goals, { sort: 'az' }).map(goal => goal.id)).toEqual([12, 11]);
     expect(goals.map(goal => goal.id)).toEqual([11, 12]);
   });
+  it('shows distinct plan, alphabetical and status ordering for three different goals', () => {
+    const goals = [
+      {id:1, title:'Multiply fractions', status:'developing', sort_order:0},
+      {id:2, title:'Add fractions', status:'secure', sort_order:1},
+      {id:3, title:'Compare fractions', status:'not_assessed', sort_order:2}
+    ];
+    expect(filterPlanGoals(goals, {sort:'plan'}).map(goal => goal.id)).toEqual([1,2,3]);
+    expect(filterPlanGoals(goals, {sort:'az'}).map(goal => goal.id)).toEqual([2,3,1]);
+    expect(filterPlanGoals(goals, {sort:'status'}).map(goal => goal.id)).toEqual([3,1,2]);
+  });
   it('counts saved ratings and linked evidence, excluding other-plan observations and past activities', () => {
     const goals = makeBundle().goals;
     const evidence = [{ id: 1, plan_goal_id: 11, observed_at: '2026-11-03' }, { id: 2, plan_goal_id: 11, observed_at: '2026-11-05' }, { id: 3, plan_goal_id: 90 }];

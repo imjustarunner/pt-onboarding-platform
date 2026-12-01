@@ -28,9 +28,9 @@
  <template v-else-if="state?.sessionHubV2">
  <TutoringSessionHub :poll-allowed="()=>!!guestSessionId||canPollWorkspace()" :review-on-end="reviewOnEnd" :participant-kind="participantKind" @select-participant="participantKind=$event" :state="state" :video="video" :connected="connected" :closed="closed" :in-person="inPerson" :busy="busy" :wants-join="wantsJoin" :guest="!!guestSessionId" :brand="brand" :logo="logo" :back-path="backPath" :error="error||reconnectError" :window-message="windowMessage" :link-notice="linkNotice" :manual-join-link="manualJoinLink" :join-recipients="joinRecipients" :selected-recipient="selectedRecipient" @select-recipient="selectedRecipient=$event;manualJoinLink='';linkNotice=''" :goals="allGoals" :learning-context="learningContext" :refresh-learning-context="refreshLearningContext" :link-learning-plan="state.host ? linkLearningPlan : undefined" :students-path="studentsPath" :request="request" :workspace-request="workspaceRequest" :rate-activity="state.host?rateActivity:undefined" :generate-question="state.host?generateQuestion:undefined" :read-material="readMaterial" :renew-video="renewVideo" @join="join" @start="startInPerson" @end="confirmingEnd=true" @leave="leave" @admit="admit" @refresh="retryHubConnection" @connected="onMediaConnected" @media-status="onMediaStatus" @disconnected="reconnect" @copy-link="copyJoinLink" @revoke-link="revokeLink">
   <template #attendance><AppointmentNoShowStatus v-if="state.host" :appointment-id="Number(state.appointmentId)" :resolved-attendance="ended&&!!state.startedAt" :time-zone="state.timeZone" @undone="refresh" @changed="refresh" /></template>
-  <template #learning><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h3>{{entry.subject.subject_label}}</h3><p>{{entry.activePlan?.title||'Learning plan awaiting review'}}</p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p></section><p v-if="!state.host">Your tutor chooses practice for your learning goals. Only reviewed work is shared here.</p></template>
+  <template #learning><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h3>{{entry.subject.subject_label}}</h3><p>{{formatPlanTitle(entry.activePlan?.title, entry.activePlan?.approved_at)||'Learning plan awaiting review'}}</p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p></section><p v-if="!state.host">Your tutor chooses practice for your learning goals. Only reviewed work is shared here.</p></template>
   <template #notes><p v-if="state.activitiesOnly" class="session-service-context">Tutoring activities for {{state.title}}. The selected service keeps its own rates and required documentation.</p><TutoringSessionNoteEditor :key="appointmentId" :appointment-id="appointmentId" :params="params()" :request="request" :ended="ended&&!!state.startedAt" :goals="allGoals" @shared="noteVersion++" /></template>
-  <template #progress><TutoringSessionLearningPanel v-if="hasApprovedPlan" :key="`${state.sessionId}-${noteVersion}`" :client-id="state.clientId" :agency-id="state.agencyId" :session-id="state.sessionId" :request="request" :session-type="inPerson?'in_person':'virtual'" /></template>
+  <template #progress><TutoringSessionLearningPanel v-if="hasApprovedPlan" :key="`${state.sessionId}-${approvedPlanId}`" :initial-context="learningContext" :reload-key="noteVersion" :client-id="state.clientId" :agency-id="state.agencyId" :session-id="state.sessionId" :request="request" :session-type="inPerson?'in_person':'virtual'" /></template>
   <template #summary><article v-if="state.familySummary"><h3>Session summary</h3><p>{{state.familySummary.summary.workedOn}}</p><p>{{state.familySummary.summary.howItWent}}</p><p>{{state.familySummary.summary.homePractice}}</p></article></template>
  </TutoringSessionHub>
  <AppointmentChangeWizard v-if="state.host" :change="appointmentChange" @completed="refresh"/>
@@ -56,7 +56,7 @@
     <small>Shared by {{ state.familySummary.authorName }} · {{ formatTime(state.familySummary.signedAt) }}</small>
    </section>
    <div class="hub-layout" :class="{'hub-layout--host':state.host}">
-    <details v-if="state.host" class="hub-context" :open="false"><summary>This student’s learning</summary><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h2>{{entry.subject.subject_label}}</h2><p>{{(entry.activePlan?.approved_at ? entry.activePlan.title.replace(/\s*\(AI draft\)/gi, '').trim() : entry.activePlan?.title) || learningContext?.tracks?.find(t=>t.subject.id===entry.subject.id)?.draftTitle || 'No learning plan yet'}}<span v-if="!hasApprovedPlan && (entry.activePlan || learningContext?.tracks?.some(t=>t.subject.id===entry.subject.id && t.draftTitle))"> · Draft for tutor review</span></p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p><details><summary>Previous session notes</summary><article v-for="prior in (entry.recentNotes||[]).filter(n=>Number(n.session_id)!==Number(state.sessionId))" :key="prior.id"><p>{{prior.summary}}</p><p>{{prior.homework}}</p></article></details></section><p v-if="!learningContext?.subjects?.length">No subject track is assigned yet. General tutoring notes can still be saved.</p></details>
+    <details v-if="state.host" class="hub-context" :open="false"><summary>This student’s learning</summary><p v-if="contextError" role="alert">{{contextError}}</p><section v-for="entry in learningContext?.subjects||[]" :key="entry.subject.id"><h2>{{entry.subject.subject_label}}</h2><p>{{(formatPlanTitle(entry.activePlan?.title, entry.activePlan?.approved_at)) || learningContext?.tracks?.find(t=>t.subject.id===entry.subject.id)?.draftTitle || 'No learning plan yet'}}<span v-if="!hasApprovedPlan && (entry.activePlan || learningContext?.tracks?.some(t=>t.subject.id===entry.subject.id && t.draftTitle))"> · Draft for tutor review</span></p><p v-for="goal in entry.goals||[]" :key="goal.id">{{goal.title}}</p><details><summary>Previous session notes</summary><article v-for="prior in (entry.recentNotes||[]).filter(n=>Number(n.session_id)!==Number(state.sessionId))" :key="prior.id"><p>{{prior.summary}}</p><p>{{prior.homework}}</p></article></details></section><p v-if="!learningContext?.subjects?.length">No subject track is assigned yet. General tutoring notes can still be saved.</p></details>
     <div class="hub-work">
    <div v-if="!inPerson&&!video&&!closed" class="lesson-lobby">
     <div><span class="lobby-label">Virtual tutoring</span>
@@ -94,6 +94,7 @@ import { admitWithPresenceRetry } from '../../utils/admitWithPresenceRetry.js';
 import {getApiBaseUrl} from '../../utils/apiBaseUrl';
 import TutoringSessionNoteEditor from '../../components/tutoring/TutoringSessionNoteEditor.vue';
 import InPersonTutoringSessionView from './InPersonTutoringSessionView.vue';
+import { formatPlanTitle } from '../../config/learningPlanWorkspace.js';
 import TutoringSessionLearningPanel from '../../components/tutoring/TutoringSessionLearningPanel.vue';
 import {useAppointmentChange} from '../../composables/useAppointmentChange';
 import AppointmentChangeWizard from '../../components/schedule/AppointmentChangeWizard.vue';
@@ -124,6 +125,7 @@ const focused=ref(false),materials=ref([]);
 const state=ref(null),loading=ref(true),error=ref(''),video=ref(null),connected=ref(false),wantsJoin=ref(false),busy=ref(false),confirmingEnd=ref(false),reviewOnEnd=ref(false);
 const learningContext=ref(null),contextError=ref(''),noteVersion=ref(0);
 const inPerson=computed(()=>String(state.value?.modality).toUpperCase()==='IN_PERSON');
+const approvedPlanId=computed(()=>learningContext.value?.tracks?.[0]?.bundle?.plan?.id);
 const hasApprovedPlan=computed(()=>(learningContext.value?.tracks||[]).some(t=>t.bundle));
 const allGoals=computed(()=>(learningContext.value?.tracks||[]).flatMap(track=>track.bundle?.goals||[]).filter(g=>Number(g.id)>0));
 
@@ -212,8 +214,8 @@ function refreshLearningContext() {
  pendingLearningContext = operation;
  return operation.promise;
 }
-async function linkLearningPlan(studentSubjectId) {
- const result = await request('/learning-context/plan','put',{studentSubjectId});
+async function linkLearningPlan(studentSubjectId, expectedSubjectId) {
+ const result = await request('/learning-context/plan','put',{studentSubjectId,expectedSubjectId});
  pendingLearningContext = null;
  learningContext.value = result;
  contextError.value = '';

@@ -80,3 +80,7 @@
 .plan-link-form{display:grid;gap:7px;min-width:0;}
 .plan-link-form label{display:grid;gap:4px;min-width:0;}
 .plan-link-form select{width:100%;min-width:0;}
+
+.plan-link-actions{display:flex;flex-wrap:wrap;gap:6px;}
+.plan-link-actions button{width:auto;}
+.planned-tool-details{display:block;margin-top:3px;color:#486777;}

@@ -52,7 +52,9 @@ export async function draftBoardQuestion(ctx, context, input = {}) {
 }
 
 export async function recordLessonReview(ctx, session, subject, db, payload, artifactId) {
-  if (!subject || payload.rating === 'not_observed') return; // General tutoring still retains a private session review.
+  if (payload.rating === 'not_observed') return;
+  if (payload.goalId && !subject) throw fail(409, 'Link the activity’s learning plan before rating this goal.');
+  if (!subject) return; // General tutoring still retains a private session review.
   let planId = null;
   if (payload.goalId) {
     const [[goal]] = await db.execute(

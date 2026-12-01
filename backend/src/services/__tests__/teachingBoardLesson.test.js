@@ -92,7 +92,8 @@ it('writes evidence with its actual tutor, session, activity, grade and approved
     db
   );
   await recordLessonReview(ctx, { id: 3 }, subject, db, { ...payload, rating: 'not_observed' }, 24);
-  await recordLessonReview(ctx, { id: 3 }, null, db, payload, 25);
+  await recordLessonReview(ctx, { id: 3 }, null, db, { ...payload, goalId: null }, 25);
+  await expect(recordLessonReview(ctx, { id: 3 }, null, db, payload, 25)).rejects.toMatchObject({status:409});
   expect(AcademicSkillEvidence.create).toHaveBeenCalledTimes(1);
   db.execute.mockResolvedValue([[]]);
   await expect(recordLessonReview(ctx, { id: 3 }, subject, db, payload, 26)).rejects.toMatchObject({

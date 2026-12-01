@@ -137,7 +137,10 @@ export async function reviewAttempt(ctx,id,attemptId,input){
   if(!attempt||attempt.status==='draft')throw fail(409,'Submit this worksheet before reviewing it.');
   if(attempt.status==='reviewed')return {ok:true,alreadyReviewed:true};
   const review=worksheetReview(input.review,v.definition);
-  const subject=await resolveTutoringTrack(ctx.appointment,ctx.clientId,s.student_subject_id);
+  const subject=await resolveTutoringTrack(ctx.appointment,ctx.clientId,s.student_subject_id,db);
+  if (!subject && v.definition.questions.some(q => q.goalId && review[q.id].rating !== 'not_observed')) {
+   throw fail(409,'Link the worksheet’s learning plan before rating its goals.');
+  }
   for(const q of v.definition.questions)if(subject&&review[q.id].rating!=='not_observed'){
    let learningPlanId=null,goalId=null;
    if(q.goalId){const [[goal]]=await db.execute("SELECT g.learning_plan_id FROM student_learning_plan_goals g JOIN student_learning_plans p ON p.id=g.learning_plan_id WHERE g.id=? AND g.student_subject_id=? AND p.status IN ('active','superseded') AND p.client_id=? AND p.agency_id=? AND p.approved_at IS NOT NULL",[q.goalId,subject.id,ctx.clientId,ctx.appointment.agencyId]);if(!goal)throw fail(409,'The approved learning plan changed. Review this worksheet’s goal before rating it.');learningPlanId=goal.learning_plan_id;goalId=q.goalId;}

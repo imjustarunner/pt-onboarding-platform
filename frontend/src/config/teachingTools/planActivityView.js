@@ -1,3 +1,5 @@
+import { gradeNumber } from './catalog.js';
+
 // Display helpers. Persisted activities continue to use planning.js validation.
 export function activityDayLabel(day) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
@@ -8,7 +10,8 @@ export function activityDayLabel(day) {
 }
 export function activityGradeLabel(value) {
   if (value === '' || value === null || value === undefined) return 'All grades';
-  return Number(value) === 0 ? 'Kindergarten' : `Grade ${value}`;
+  const grade = gradeNumber(value);
+  return grade === 0 ? 'Kindergarten' : `Grade ${grade ?? value}`;
 }
 export function groupPlanActivities(activities) {
   const groups = new Map();

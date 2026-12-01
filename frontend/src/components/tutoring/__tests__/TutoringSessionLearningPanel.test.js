@@ -63,3 +63,23 @@ it('saves a different practiced skill without rating an unrelated plan objective
   expect(request.mock.calls.at(-1)[2].planChecklist).toBeUndefined();
  }finally{wrapper.unmount();}
 });
+
+it('renders the room’s loaded plan immediately and refreshes notes when requested', async () => {
+  const request = vi.fn(async () => ({
+    ...context(), note: {id: 5, status:'signed', learning_plan_id:801, metadata_json:{planChecklist:{areas:[]}}}
+  }));
+  const initialContext = context();
+  const wrapper = mount(Panel,{props:{clientId:90004,sessionId:1001,request,initialContext,reloadKey:0}});
+  try {
+    await flushPromises();
+    expect(wrapper.findComponent(Checklist).exists()).toBe(true);
+    expect(wrapper.text()).toContain('Approved learning plan');
+    expect(request).not.toHaveBeenCalled();
+    await wrapper.setProps({reloadKey:1});
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/learning-note-context');
+    expect(wrapper.text()).toContain('signed and read-only');
+  } finally {
+    wrapper.unmount();
+  }
+});
