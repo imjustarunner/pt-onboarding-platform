@@ -29,6 +29,7 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
       - name: Install dependencies without application builds
+        id: dependencies
         run: |
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
@@ -42,8 +43,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends ghostscript
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
       - name: Shared and onboarding interface preflight
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-frontend.json
       - name: Require complete preflight coverage
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs'; import assert from 'node:assert/strict';
@@ -90,7 +93,12 @@ jobs:
           node --input-type=module <<'NODE'
           import fs from 'node:fs'; import assert from 'node:assert/strict';
           const r=JSON.parse(fs.readFileSync('/tmp/onboarding-mysql.json'));
-          assert.equal(r.success,true); assert.equal(r.numPendingTests,0); assert.ok(r.numPassedTests>=30);
+          assert.equal(r.success,true); assert.equal(r.numPendingTests,0);
+          assert.equal(r.testResults.length,4);
+          for(const suffix of ['hire.onboardingPacket.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.username.mysql.test.js','hire.milestoneNotices.mysql.test.js']) {
+            const suite=r.testResults.find(x=>x.name.endsWith('/'+suffix));
+            assert.ok(suite?.assertionResults.length>0); assert.ok(suite.assertionResults.every(x=>x.status==='passed'));
+          }
           const packet=r.testResults.find(x=>x.name.endsWith('/hire.onboardingPacket.mysql.test.js'));
           assert.ok(packet?.assertionResults.length>=13); assert.ok(packet.assertionResults.every(x=>x.status==='passed'));
           console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,packetCases:packet.assertionResults.length}));
