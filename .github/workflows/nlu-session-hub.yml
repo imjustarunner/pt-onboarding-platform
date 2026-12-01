@@ -6,6 +6,12 @@ on:
     branches: [main]
     paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', 'database/migrations/1893_tutoring_room_addresses.sql', '.github/workflows/nlu-session-hub.yml']
   workflow_dispatch:
+    inputs:
+      skip_completed_build:
+        description: Retain the independently verified unchanged integrated production build; rerun Session Hub tests
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -81,6 +87,7 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config .github/ci/vitest-kimi-enrollment-release.config.mjs --maxWorkers=2
           node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/controllers/__tests__/publicIntakeLegalLocale.test.js
       - name: Build combined frontend and public sites
+        if: ${{ !inputs.skip_completed_build }}
         working-directory: frontend
         env:
           NODE_ENV: production
