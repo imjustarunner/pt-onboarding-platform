@@ -10,15 +10,18 @@ import {loadHiringSetupLibrary,loadHiringSetupCollection} from '../hiringSetupLi
 // application record, account, login session or message is created by this test.
 const isolatedCi=process.env.CI==='true' && process.env.HIRING_INACTIVE_TEST_MYSQL_PORT==='33316';
 describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('native MySQL inactive hiring lifecycle',()=>{
- let db,connection,admin;
- const ciSchema=`codex_inactive_hiring_${process.pid}_${Date.now()}`;
+ let db,connection,admin,ciSchemaOwned=false;
+ // The fixed historical operation validates DATABASE(); emulate its name only
+ // inside this fresh, explicitly isolated CI MySQL service. CREATE must succeed
+ // before cleanup owns it. Never adopt or drop an existing schema.
+ const ciSchema='onboarding_stage';
  const companies=async()=>[{id:2}];
  const input={actorUserId:900003,agencyId:2,candidateUserId:900050};
  beforeAll(async()=>{
   if(isolatedCi){
    const opts={host:'127.0.0.1',port:33316,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
    admin=await mysql.createConnection(opts);expect((await admin.query('SELECT VERSION() v'))[0][0].v).toMatch(/^8\./);
-   await admin.query(`CREATE DATABASE ${ciSchema}`);connection=await mysql.createConnection({...opts,database:ciSchema});
+   await admin.query(`CREATE DATABASE ${ciSchema}`);ciSchemaOwned=true;connection=await mysql.createConnection({...opts,database:ciSchema});
   }else{
    dotenv.config({path:process.env.HIRING_INACTIVE_MYSQL_ENV_FILE,quiet:true});
    connection=await mysql.createConnection({host:'127.0.0.1',port:Number(process.env.HIRING_INACTIVE_MYSQL_PORT||3340),user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,charset:'utf8mb4_unicode_ci'});
@@ -38,7 +41,7 @@ describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('nativ
   ])await connection.execute('CREATE TEMPORARY TABLE '+table+' ENGINE=InnoDB');
   db={execute:(...args)=>connection.execute(...args),getConnection:async()=>({execute:(...args)=>db.execute(...args),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback(),release:()=>{}}),beginTransaction:()=>connection.beginTransaction(),commit:()=>connection.commit(),rollback:()=>connection.rollback()};
  });
- afterAll(async()=>{await connection?.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${ciSchema}`);await admin.end();}});
+ afterAll(async()=>{await connection?.end();if(admin){if(ciSchemaOwned)await admin.query(`DROP DATABASE ${ciSchema}`);await admin.end();}});
  beforeEach(async()=>{
   for(const table of ['users','agencies','hiring_reference_requests','hiring_profiles','hiring_job_descriptions','user_agencies','user_agency_access_profiles','user_activity_log','onboarding_packages','document_templates','onboarding_package_documents'])await connection.execute('DELETE FROM '+table);
   await connection.execute("INSERT INTO users(id,role,status,is_active,is_archived) VALUES(900050,'provider','PREHIRE_OPEN',1,0)");

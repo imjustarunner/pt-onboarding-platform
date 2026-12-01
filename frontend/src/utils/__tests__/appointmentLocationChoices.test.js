@@ -13,3 +13,11 @@ it('keeps different buildings and school sites separate even when they bill thro
     { ...office, id: 31, name: 'School B', placeOfService: '03', schoolOrganizationId: 6 }];
   expect(appointmentLocationChoices(rows)).toHaveLength(4);
 });
+
+it('retains the formatted physical venue and street address while keeping the selected alias', () => {
+  const rows = [{...office,label:'437 Windchime · 123 Main St'}, {...office,id:22,label:'437 Windchime · 123 Main St'}];
+  expect(appointmentLocationChoices(rows,22)).toMatchObject([{id:22,label:'437 Windchime · 123 Main St',name:'437 Windchime'}]);
+});
+it('does not replace the physical venue with a different billing label', () => {
+  expect(appointmentLocationChoices([{...office,label:'Different billing venue · 999 Other St'}])[0].label).toBe('437 Windchime');
+});

@@ -11,8 +11,15 @@ export function appointmentLocationChoices(locations, selectedId = null) {
     const key = pos === '11' && physical && !school ? `office:${physical}` : `location:${row.id}`;
     if (!groups.has(key) || Number(row.id) === Number(selectedId)) groups.set(key, row);
   }
-  return [...groups.values()].map(row => ({ ...row,
-    label: serviceLocationDisplay(row),
-    name: String(row.placeOfService || row.place_of_service) === '11' ? serviceLocationDisplay(row) : row.name
-  }));
+  return [...groups.values()].map(row => {
+    const display = serviceLocationDisplay(row);
+    const formatted = String(row.label || '').trim();
+    // The booking editor already adds the actual site address. Keep that
+    // context when it belongs to the same physical venue, without restoring
+    // a different billing alias as the visit location.
+    const label = formatted === display || formatted.startsWith(`${display} · `) ? formatted : display;
+    return { ...row, label,
+      name: String(row.placeOfService || row.place_of_service) === '11' ? display : row.name
+    };
+  });
 }
