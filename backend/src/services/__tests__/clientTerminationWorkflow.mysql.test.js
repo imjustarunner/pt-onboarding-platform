@@ -5,12 +5,15 @@ const capacity=vi.hoisted(()=>vi.fn());
 vi.mock('../providerSlots.service.js',()=>({adjustProviderSlots:capacity}));
 import pool from '../../config/database.js';
 import clinicalPool from '../../config/clinicalDatabase.js';
-import {initiateClientTermination,completeInitiatedTermination,terminationWorkflowContext} from '../clientTerminationWorkflow.service.js';
+import {initiateClientTermination,completeInitiatedTermination,terminationWorkflowContext,readTerminationWorkflowNote} from '../clientTerminationWorkflow.service.js';
+import {maybeEncryptNotePayload} from '../clinicalNoteCrypto.service.js';
 import {processClientScheduleTermination} from '../clientScheduleTermination.service.js';
 const socketPath=process.env.TERMINATION_TEST_MYSQL_SOCKET;
-const run=socketPath?describe:describe.skip;
+const testPort=Number(process.env.TERMINATION_TEST_MYSQL_PORT)||null;
+const run=socketPath||testPort?describe:describe.skip;
 run('isolated migrated MySQL provider transitions',()=>{
- let db;
+ let db,admin;
+ const schemaName=`termination_synthetic_${process.pid}_${Date.now()}`;
  const key='11111111-1111-4111-8111-111111111111';
  const input=overrides=>({requestKey:key,providerId:8,reason:'Provider leaving',destination:'school',transferNote:'Advisory approach preference',confirmed:true,...overrides});
  const client={id:4,agency_id:2,provider_id:8,organization_id:3};
@@ -18,9 +21,10 @@ run('isolated migrated MySQL provider transitions',()=>{
  const execute=(...args)=>db.execute(...args);
  beforeAll(async()=>{
   process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=Buffer.alloc(32,4).toString('base64');
-  if(!socketPath.startsWith('/private/tmp/pt-termination-mysql-'))throw new Error('Use an isolated temporary MySQL socket for this destructive synthetic fixture.');
-  const admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('DROP DATABASE IF EXISTS termination_synthetic');await admin.query('CREATE DATABASE termination_synthetic');await admin.end();
-  db=mysql.createPool({socketPath,user:'root',database:'termination_synthetic',connectionLimit:6,multipleStatements:true,timezone:'+00:00'});
+  if(socketPath?!socketPath.startsWith('/private/tmp/pt-termination-mysql-'):!(process.env.CI==='true'&&testPort===33316))throw new Error('Use the isolated temporary socket or the explicit CI loopback MySQL fixture.');
+  const connection=socketPath?{socketPath,user:'root'}:{host:'127.0.0.1',port:testPort,user:'root',password:''};
+  admin=await mysql.createConnection(connection);await admin.query(`CREATE DATABASE ${schemaName}`);
+  db=mysql.createPool({...connection,database:schemaName,connectionLimit:6,multipleStatements:true,timezone:'+00:00'});
   await db.query(`CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,organization_id INT,provider_id INT,service_day VARCHAR(30),status VARCHAR(30),client_status_id INT,updated_by_user_id INT,last_activity_at DATETIME,admin_note TEXT);
   CREATE TABLE agencies(id INT PRIMARY KEY,name VARCHAR(80),organization_type VARCHAR(30));
   CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),role VARCHAR(40),is_active INT,is_archived INT);
@@ -43,7 +47,10 @@ run('isolated migrated MySQL provider transitions',()=>{
   CREATE TABLE clinical_notes(id INT PRIMARY KEY,client_id INT,agency_id INT,note_type VARCHAR(40),is_deleted INT,provider_signed_at DATETIME,content_review_source VARCHAR(40),content_review_json JSON,created_by_user_id INT,created_at DATETIME,note_payload LONGTEXT);
   CREATE TABLE clinical_sessions(id INT PRIMARY KEY,appointment_id INT,client_id INT,agency_id INT,provider_user_id INT,scheduled_start_at DATETIME,encounter_status VARCHAR(30),billing_encounter_id INT,claim_blocked_reason TEXT,updated_at DATETIME);`);
   await db.query(await readFile(new URL('../../../../database/migrations/1900_client_termination_transfers.sql',import.meta.url),'utf8'));
-
+  // Reproduce the existing production mix, rather than giving both tables the
+  // same default collation and silently missing the read/join failure.
+  await db.query('ALTER TABLE note_aid_work_queue_items MODIFY client_key VARCHAR(96) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+  await db.query('ALTER TABLE client_termination_workflows MODIFY work_queue_key VARCHAR(96) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL');
  });
  beforeEach(async()=>{
   vi.spyOn(pool,'execute').mockImplementation(execute);vi.spyOn(pool,'getConnection').mockImplementation(()=>db.getConnection());vi.spyOn(clinicalPool,'execute').mockImplementation(execute);
@@ -65,7 +72,7 @@ run('isolated migrated MySQL provider transitions',()=>{
   INSERT INTO appointment_reminders SELECT id,id,'pending',id+100 FROM appointments;
   INSERT INTO clinical_sessions(id,client_id,agency_id,provider_user_id,scheduled_start_at,encounter_status) SELECT id,4,agency_id,provider_id,start_at,'scheduled' FROM provider_schedule_events;`);
  });
- afterAll(async()=>{if(db){await db.end();}vi.restoreAllMocks();});
+ afterAll(async()=>{vi.restoreAllMocks();if(db)await db.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${schemaName}`);await admin.end();}});
  const initiate=overrides=>initiateClientTermination({client,actor,input:input(overrides)},{database:db});
  it('retains the school roster, ends only the selected provider, and creates an attributed encrypted clinical task',async()=>{
   const result=await initiate();expect(result.schedulePending).toBe(false);
@@ -107,4 +114,28 @@ run('isolated migrated MySQL provider transitions',()=>{
   expect((await run()).referralPending).toBe(true);expect((await run()).referralPending).toBe(false);const [[r]]=await execute('SELECT COUNT(*) n,MAX(exchange_listing_id) listing FROM client_termination_workflows');expect(Number(r.n)).toBe(1);expect(Number(r.listing)).toBe(77);
  });
  it('does not send a school transfer into Client Exchange',async()=>{const createReferral=vi.fn();await initiateClientTermination({client,actor,input:input()},{database:db,createReferral});expect(createReferral).not.toHaveBeenCalled();});
+ it('reproduces the original incompatible-collation join on actual MySQL',async()=>{
+  await initiate();
+  await expect(execute('SELECT w.id FROM client_termination_workflows w LEFT JOIN note_aid_work_queue_items q ON q.client_key=w.work_queue_key AND q.user_id=w.provider_user_id WHERE w.client_id=? AND w.agency_id=?',[4,2])).rejects.toMatchObject({code:'ER_CANT_AGGREGATE_2COLLATIONS'});
+ });
+ it('loads context and its saved draft across mixed collations without writing records',async()=>{
+  const result=await initiate();await execute('UPDATE note_aid_work_queue_items SET draft_id=501 WHERE client_key=?',[result.workQueueKey]);
+  const [before]=await execute('SELECT * FROM client_termination_workflows');
+  const context=await terminationWorkflowContext(client,{database:db,clinicalDatabase:db});
+  expect(context.workflows[0]).toMatchObject({id:result.workflowId,workQueueKey:result.workQueueKey,draftId:501,noteStatus:'not_started'});
+  expect((await execute('SELECT * FROM client_termination_workflows'))[0]).toEqual(before);
+ });
+ it('reads the signed provider note across mixed collations through the existing identifiers',async()=>{
+  const result=await initiate();const sections=[{title:'Summary',text:'Synthetic completed termination'}];
+  await execute("INSERT INTO clinical_notes(id,client_id,agency_id,note_type,is_deleted,provider_signed_at,created_by_user_id,note_payload) VALUES(91,4,2,'TERMINATION',0,UTC_TIMESTAMP(),8,?)",[maybeEncryptNotePayload(JSON.stringify({sections}))]);
+  await execute('UPDATE note_aid_work_queue_items SET clinical_note_id=91,status=? WHERE client_key=?',['completed',result.workQueueKey]);
+  expect(await readTerminationWorkflowNote({clientId:4,agencyId:2,workflowId:result.workflowId},{database:db,clinicalDatabase:db})).toEqual({noteId:91,authorName:'Outgoing Provider',sections});
+ });
+ it.each([{clientId:5,agencyId:2},{clientId:4,agencyId:5}])('retains client/agency read restrictions with mixed collations: %j',async scope=>{
+  const result=await initiate();await expect(readTerminationWorkflowNote({...scope,workflowId:result.workflowId},{database:db,clinicalDatabase:db})).rejects.toMatchObject({status:409});
+ });
+ it('does not join another provider’s note with the same key across mixed collations',async()=>{
+  const result=await initiate();await execute("INSERT INTO note_aid_work_queue_items(user_id,agency_id,client_id,client_key,note_kind,status,clinical_note_id) VALUES(9,2,4,?,'termination','completed',99)",[result.workQueueKey]);
+  const context=await terminationWorkflowContext(client,{database:db,clinicalDatabase:db});expect(context.workflows[0].noteId).toBeNull();expect(context.workflows[0].noteStatus).toBe('not_started');
+ });
 });

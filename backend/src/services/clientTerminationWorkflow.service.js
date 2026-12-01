@@ -36,11 +36,14 @@ export function validateTerminationTransition(input) {
 }
 
 export async function terminationWorkflowContext(client,{database=pool,clinicalDatabase=clinicalPool}={}) {
+  // Queue keys are opaque identifiers copied unchanged into the workflow.
+  // Compare bytes without requiring the two legacy text collations to agree;
+  // keep the indexed queue column and every provider/client/agency bound intact.
   const [providers,[school],[workflows],[assigned],[legacyTasks],[legacyNotes]]=await Promise.all([
     listClientTerminationProviders(client,database),
     database.execute('SELECT id,name,organization_type FROM agencies WHERE id=?',[client.organization_id||0]),
     database.execute(`SELECT w.*,q.draft_id,q.clinical_note_id AS queue_note_id,q.status AS note_status FROM client_termination_workflows w
-      LEFT JOIN note_aid_work_queue_items q ON q.client_key=w.work_queue_key AND q.user_id=w.provider_user_id
+      LEFT JOIN note_aid_work_queue_items q ON q.client_key=CAST(w.work_queue_key AS BINARY) AND q.user_id=w.provider_user_id
       WHERE w.client_id=? AND w.agency_id=? ORDER BY w.id DESC LIMIT 30`,[client.id,client.agency_id]),
     database.execute(`SELECT provider_user_id FROM client_provider_assignments WHERE client_id=? AND is_active=1 UNION SELECT provider_user_id FROM client_service_enrollments WHERE client_id=? AND agency_id=? AND is_active=1`,[client.id,client.id,client.agency_id]),
     database.execute(`SELECT user_id,client_key,clinical_note_id,status FROM note_aid_work_queue_items WHERE client_id=? AND agency_id=? AND note_kind='termination' AND client_key NOT LIKE 'termination_workflow_%' ORDER BY id DESC LIMIT 30`,[client.id,client.agency_id]),
@@ -150,7 +153,7 @@ export async function completeInitiatedTermination(note,db) {
 
 export async function readTerminationWorkflowNote({clientId,agencyId,workflowId},{database=pool,clinicalDatabase=clinicalPool}={}) {
   const [[workflow]]=await database.execute(`SELECT COALESCE(w.clinical_note_id,q.clinical_note_id) AS note_id FROM client_termination_workflows w
-    LEFT JOIN note_aid_work_queue_items q ON q.client_key=w.work_queue_key AND q.user_id=w.provider_user_id
+    LEFT JOIN note_aid_work_queue_items q ON q.client_key=CAST(w.work_queue_key AS BINARY) AND q.user_id=w.provider_user_id
     WHERE w.id=? AND w.client_id=? AND w.agency_id=?`,[workflowId,clientId,agencyId]);
   if(!workflow?.note_id)throw fail('The provider has not completed the termination note yet.',409);
   return readCompletedTerminationNote({clientId,agencyId,noteId:workflow.note_id},{database,clinicalDatabase});
