@@ -33,11 +33,11 @@ it('opens the real onboarding setup from the list without changing the employee'
  candidate.status='PREHIRE_REVIEW';
  http.get.mockImplementation(async url=>({data:
    url==='/hiring/prehire-candidates'?[candidate]:
-   url==='/onboarding-packages'?[{id:9,name:'Employee onboarding',agency_id:2,package_type:'onboarding',is_active:true}]:
+   url==='/hiring/onboarding-workbench'?{packages:[{id:9,name:'Employee onboarding',agency_id:2,package_type:'onboarding',is_active:true}],standardDocuments:[],templates:[],training:{items:[],reviewRequired:false}}:
    url.endsWith('/hire-packages')?{phases:{onboarding:{packageId:9,workflow:{resources:[]}}}}:
-   url.includes('document-learning')?{courses:[],expectedSchoolWork:false}:
+   url==='/hiring/onboarding-workbench/access/8'?{guideSetup:{courses:[],expectedSchoolWork:false}}:
    url.endsWith('/lifecycle')?{onboarding:{credentials:{workspaceEmail:candidate.work_email}}}:
-   url==='/onboarding-packages/9'?{id:9,documents:[]}:
+   url==='/hiring/onboarding-workbench/collections/9'?{id:9,documents:[]}:
    url==='/hiring/settings'?{settings:{}}:[]
  }));
  const w=mount(View,{attachTo:document.body,global:{stubs:{RouterLink:{template:'<a><slot /></a>'},HiringHubSwitcher:true,PeopleOperationsNotificationRecipients:true}}});
@@ -45,7 +45,9 @@ it('opens the real onboarding setup from the list without changing the employee'
   await flushPromises();
   await w.findAll('button').find(b=>b.text()==='Move to Onboarding →').trigger('click');await flushPromises();
   expect(document.body.querySelector('.pto-title')?.textContent).toBe('Prepare onboarding');
-  expect(http.get).toHaveBeenCalledWith('/onboarding-packages',{params:{agencyId:'2'}});
+  expect(http.get).toHaveBeenCalledWith('/hiring/onboarding-workbench',{params:{agencyId:'2'}});
+  expect(http.get).toHaveBeenCalledWith('/hiring/onboarding-workbench/access/8',{params:{agencyId:'2'}});
+  expect(w.text()).not.toContain('Could not load onboarding setup.');
   expect(http.post).not.toHaveBeenCalled();
  } finally {w.unmount();}
 });

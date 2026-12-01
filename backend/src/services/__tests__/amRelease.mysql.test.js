@@ -27,20 +27,23 @@ describe.skipIf(!recoveryMysqlEnabled)('AM release building and clinical-supervi
       'CREATE TABLE supervisor_assignments (supervisor_id INT, supervisee_id INT, agency_id INT, supervisor_type VARCHAR(32))',
       'CREATE TABLE clients (id INT PRIMARY KEY, agency_id INT NOT NULL, provider_id INT)',
       'CREATE TABLE client_provider_assignments (client_id INT, provider_user_id INT, is_active BOOLEAN)',
-      'CREATE TABLE user_agencies (user_id INT, agency_id INT)'
+      'CREATE TABLE user_agencies (user_id INT, agency_id INT, is_active BOOLEAN DEFAULT 1)',
+      'CREATE TABLE client_service_enrollments (client_id INT, provider_user_id INT, agency_id INT, is_active BOOLEAN, service_status VARCHAR(30), service_kind VARCHAR(30))',
+      'CREATE TABLE client_agency_assignments (client_id INT, agency_id INT, is_active BOOLEAN)'
     ]) await state.db.query(sql);
   });
   afterAll(async () => { if (fixture) await fixture.close(); });
   beforeEach(async () => {
     for (const table of ['agency_service_locations', 'office_locations', 'office_location_agencies',
-      'supervisor_assignments', 'clients', 'client_provider_assignments', 'user_agencies']) {
+      'supervisor_assignments', 'clients', 'client_provider_assignments', 'user_agencies',
+      'client_service_enrollments', 'client_agency_assignments']) {
       await state.db.query(`TRUNCATE TABLE ${table}`);
     }
     await state.db.query('INSERT INTO office_locations VALUES (5,NULL,2,1),(10,5,2,1)');
     await state.db.query("INSERT INTO agency_service_locations VALUES (12,2,10,'11')");
     await state.db.query('INSERT INTO clients VALUES (17,2,7),(18,3,7),(19,2,6)');
     await state.db.query("INSERT INTO supervisor_assignments VALUES (8,7,2,'clinical')");
-    await state.db.query('INSERT INTO user_agencies VALUES (8,2),(9,2)');
+    await state.db.query('INSERT INTO user_agencies(user_id,agency_id) VALUES (8,2),(9,2)');
   });
   async function buildings({ serviceLocationId = 12, agencyId = 2, officeId = 5 } = {}) {
     const [rows] = await state.db.execute(buildingSql, [serviceLocationId, agencyId, officeId, agencyId, agencyId]);
@@ -107,7 +110,7 @@ describe.skipIf(!recoveryMysqlEnabled)('AM release building and clinical-supervi
   it('denies a client or supervisory relationship belonging to another agency', async () => {
     expect(await chart({ clientId: 18 })).toBe(false);
     await state.db.query('UPDATE supervisor_assignments SET agency_id=3');
-    await state.db.query('INSERT INTO user_agencies VALUES (8,3)');
+    await state.db.query('INSERT INTO user_agencies(user_id,agency_id) VALUES (8,3)');
     expect(await chart({ agencyId: 3, clientId: 17 })).toBe(false);
   });
   it('requires agency membership even with the exact clinical assignment', async () => {

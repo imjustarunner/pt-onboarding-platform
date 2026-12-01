@@ -1,7 +1,12 @@
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import mysql from 'mysql2/promise';
 const state = vi.hoisted(() => ({ db: null, queries: [] }));
-vi.mock('../../config/database.js', () => ({ default: { execute: (...args) => { state.queries.push(args); return state.db.execute(...args); } }, onTableWrite: () => {} }));
+vi.mock('../../config/database.js', () => ({ default: {
+  execute: (...args) => { state.queries.push(args); return state.db.execute(...args); },
+  // Match the application pool's parameterized text reads. Repeated prepared
+  // materialized queries on MySQL8 can lose historical classification evidence.
+  query: (...args) => { state.queries.push(args); return state.db.query(...args); }
+}, onTableWrite: () => {} }));
 import Conversation from '../../models/CommunicationConversation.model.js';
 const enabled = process.env.CALENDAR_PERFORMANCE_MYSQL_SOCKET || process.env.CALENDAR_PERFORMANCE_MYSQL_HOST;
 const database = `calendar_performance_test_${process.pid}`;
