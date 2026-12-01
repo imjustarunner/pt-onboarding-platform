@@ -104,7 +104,7 @@
         :highlighted-note="highlightedWorkNote"
         @highlight-note="highlightedWorkNote = $event"
         :signed-sessions="signedNoteSessions"
-        :loading="recentLoading"
+        :loading="!workspaceReady || recentLoading || workQueueLoading"
         :error="recentError"
         :selected-id="draftId"
         :selected-work-queue-id="activeWorkQueueItemId"
@@ -1821,6 +1821,7 @@ import api from '../../services/api';
 import ClinicalArtifactRetentionPanel from '../../components/clinical/ClinicalArtifactRetentionPanel.vue';
 import NoteAidLibraryPanel from '../../components/clinical/NoteAidLibraryPanel.vue';
 import ClinicalNoteLibrarySidebar from '../../components/clinical/ClinicalNoteLibrarySidebar.vue';
+import { readTerminationWorkflow } from '../../utils/terminationWorkflowRead.js';
 import ClinicalNoteDetailFetcher from '../../components/clinical/ClinicalNoteDetailFetcher.vue';
 import NoteAidTreatmentSummaryPanel from '../../components/clinical/NoteAidTreatmentSummaryPanel.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
@@ -2375,7 +2376,7 @@ async function onScreeningReviewSigned(_result, { openNext = false } = {}) {
 }
 
 const cosignQueueItems = ref([]);
-const cosignQueueLoading = ref(false);
+const cosignQueueLoading = ref(true);
 const cosignQueueError = ref('');
 const supervisorReviewItem = ref(null);
 const supervisorReviewNotice = ref('');
@@ -7646,7 +7647,9 @@ async function fetchWorkspaceDraft(id, agency = null) {
   return data?.drafts?.find(row => String(row.id) === String(id)) || null;
 }
 
+let recentLoadSequence = 0;
 const loadRecent = async ({ retry = true } = {}) => {
+  const request = ++recentLoadSequence;
   if (!canUseTool.value) return;
   try {
     recentLoading.value = true;
@@ -7670,6 +7673,7 @@ const loadRecent = async ({ retry = true } = {}) => {
       skipGlobalLoading: true,
       timeout: 15000
     });
+    if (request !== recentLoadSequence) return;
     recentDrafts.value = Array.isArray(res?.data?.drafts) ? res.data.drafts : [];
     signedNoteSessions.value = Array.isArray(res?.data?.signedSessions) ? res.data.signedSessions : [];
     selectedDraftIds.value = selectedDraftIds.value.filter((id) =>
@@ -7677,6 +7681,7 @@ const loadRecent = async ({ retry = true } = {}) => {
     );
     applySignedSessionsToQueue(signedNoteSessions.value);
   } catch (e) {
+    if (request !== recentLoadSequence) return;
     const msg = e.response?.data?.error?.message || e.message || 'Failed to load recent drafts';
     const isConn = /connection lost|econnreset|protocol|timeout|network/i.test(String(msg));
     if (isConn && retry) {
@@ -7693,7 +7698,7 @@ const loadRecent = async ({ retry = true } = {}) => {
     signedNoteSessions.value = [];
     selectedDraftIds.value = [];
   } finally {
-    recentLoading.value = false;
+    if (request === recentLoadSequence) recentLoading.value = false;
   }
 };
 
@@ -8644,15 +8649,6 @@ function clearWorkQueue() {
   });
 }
 
-async function refreshCosignCapability() {
-  try {
-    const { data } = await api.get('/me/notes-to-sign/count', { skipGlobalLoading: true });
-    canSuperviseCosign.value = !!data?.isSupervisor;
-  } catch {
-    canSuperviseCosign.value = false;
-  }
-}
-
 let cosignQueueLoadSeq = 0;
 async function loadCosignQueue() {
   const seq = ++cosignQueueLoadSeq;
@@ -9053,10 +9049,11 @@ async function activateWorkQueueItem(item) {
   } else if (item.noteKind === 'termination') {
     { // Reuse a pre-existing termination task as well as newly initiated work.
       try {
-        const {data}=await api.get(`/clients/${clientId}/termination-workflow`,{headers:{'X-Agency-Id':String(item.agencyId || currentAgencyId.value)}});
+        const data=await readTerminationWorkflow({clientId,agencyId:item.agencyId || currentAgencyId.value,isCurrent:()=>seq===workQueueActivateSeq});
+        if(!data)return;
         const transition=data.workflows.find(w=>w.workQueueKey===String(item.clientKey || item.id));
         if(transition){terminationReason.value=transition.destination==='end_care'?'other':'transfer';terminationDetails.value=[transition.reason,transition.transferNote ? 'Advisory transfer comment: '+transition.transferNote : ''].filter(Boolean).join('\n');}
-      } catch { approvalError.value='The saved termination details could not be loaded. Retry this termination task before generating the note.';return; }
+      } catch { if(seq===workQueueActivateSeq)approvalError.value='The saved termination details could not be loaded. Retry this termination task before generating the note.';return; }
     }
     const hit = findNoteAidById('termination')
       || findNoteAidByToolOrCode({ toolId: 'clinical_termination' });
@@ -10217,7 +10214,8 @@ onMounted(async () => {
     workQueueTimer = window.setInterval(refreshVisibleWorkQueue, 30_000);
   }
   await Promise.all([loadNoteAidWriterPrefs(), loadNarrivaDefault(), loadClinicalCosignSupervisor()]);
-  void refreshCosignCapability().then(() => { if (canSuperviseCosign.value) return loadCosignQueue(); });
+  // One request establishes capability and rows together; no false empty interval.
+  void loadCosignQueue();
   void loadNoteReviewWork();
 
   if (String(route.query?.noteAidReset || '') === '1') {

@@ -1,5 +1,6 @@
 import { terminationWorkflowContext, initiateClientTermination, terminationStaff, readTerminationWorkflowNote, readCompletedTerminationNote } from '../services/clientTerminationWorkflow.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
+import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
 import { isRealInactiveClient } from '../utils/clientInactivePolicy.js';
 import {withClientSchedulingLock} from '../services/clientSchedulingGuard.service.js';
 import { canMarkClientInactive, isClosureStatus, clientClosureReview, validateClientClosureReview, queueClientClosureNote } from '../services/clientClosureReview.service.js';
@@ -7787,11 +7788,15 @@ export const listClientAffiliations = async (req, res, next) => {
 
     const userId = req.user.id;
     const role = req.user.role;
-    if (!isBackofficeRole(role) && role !== 'supervisor') return res.status(403).json({ error: { message: 'Admin access required' } });
+    let careReadClient;
+    if (!isBackofficeRole(role)) {
+      const client = await Client.findById(clientId);
+      if (!await canReadClientCareContext({ userId, role, client })) return res.status(403).json({ error: { message: 'Assigned clinician or supervisor access is required.' } });
+      careReadClient = client;
+    }
 
-    const access = await ensureAgencyAccessToClient({ userId, role, clientId });
+    const access = careReadClient ? { ok: true, client: careReadClient } : await ensureAgencyAccessToClient({ userId, role, clientId });
     if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
-    if (role === 'supervisor' && !await supervisorCanAccessClient({ supervisorUserId: userId, client: access.client })) return res.status(403).json({ error: { message: 'Assigned supervisor access is required.' } });
 
     try {
       const [rows] = await pool.execute(
@@ -7846,11 +7851,15 @@ export const listClientAgencyAffiliations = async (req, res, next) => {
 
     const userId = req.user.id;
     const role = req.user.role;
-    if (!isBackofficeRole(role) && role !== 'supervisor') return res.status(403).json({ error: { message: 'Admin access required' } });
+    let careReadClient;
+    if (!isBackofficeRole(role)) {
+      const client = await Client.findById(clientId);
+      if (!await canReadClientCareContext({ userId, role, client })) return res.status(403).json({ error: { message: 'Assigned clinician or supervisor access is required.' } });
+      careReadClient = client;
+    }
 
-    const access = await ensureAgencyAccessToClient({ userId, role, clientId });
+    const access = careReadClient ? { ok: true, client: careReadClient } : await ensureAgencyAccessToClient({ userId, role, clientId });
     if (!access.ok) return res.status(access.status).json({ error: { message: access.message } });
-    if (role === 'supervisor' && !await supervisorCanAccessClient({ supervisorUserId: userId, client: access.client })) return res.status(403).json({ error: { message: 'Assigned supervisor access is required.' } });
 
     // Best-effort: table may not exist yet; booking-default columns land in migration 1324.
     try {

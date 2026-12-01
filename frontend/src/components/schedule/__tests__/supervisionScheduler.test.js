@@ -2,16 +2,16 @@ import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {DOMWrapper,shallowMount,flushPromises} from '@vue/test-utils';
 import {reactive} from 'vue';
 import {createPinia,setActivePinia} from 'pinia';
-const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),patch:vi.fn(),route:null,replace:vi.fn()}));
+const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),patch:vi.fn(),route:null,user:null,replace:vi.fn()}));
 vi.mock('../../../services/api',()=>({default:{get:m.get,post:m.post,patch:m.patch},isApiRateLimited:()=>false}));
 vi.mock('vue-router',()=>({useRoute:()=>m.route,useRouter:()=>({push:vi.fn(),replace:m.replace,resolve:()=>({href:'/dashboard'})})}));
-vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:7,role:'provider',has_supervisor_privileges:true},isAuthenticated:true})}));
+vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:m.user,isAuthenticated:true})}));
 vi.mock('../../../store/agency',()=>({useAgencyStore:()=>({currentAgency:{id:2,name:'Test agency',slug:'test',organization_type:'agency',timezone:'America/Denver',feature_flags:{hasClinicalOrg:true}},agencies:[],userAgencies:[]})}));
 import Grid from '../ScheduleAvailabilityGrid.vue';
 import { invalidateScheduleSummaryCacheForUser } from '../../../utils/scheduleSummaryCache';
 // Supervision fixtures are 10–11 AM Mountain (MDT), regardless of the host timezone.
 let wrapper;
-beforeEach(()=>{vi.clearAllMocks();invalidateScheduleSummaryCacheForUser(7);setActivePinia(createPinia());localStorage.clear();sessionStorage.clear();m.route=reactive({path:'/dashboard',params:{},query:{}});m.get.mockImplementation(async url=>({data:url.includes('supervision/providers')?{providers:[{id:8,firstName:'Supervisee'}],facilitators:[{id:7,firstName:'Supervisor'}]}:url.includes('agencies')?[]:{}}));m.post.mockResolvedValue({data:{session:{id:10}}});m.patch.mockResolvedValue({data:{ok:true}});});
+beforeEach(()=>{m.user=reactive({id:7,role:'provider',has_supervisor_privileges:true});vi.clearAllMocks();invalidateScheduleSummaryCacheForUser(7);setActivePinia(createPinia());localStorage.clear();sessionStorage.clear();m.route=reactive({path:'/dashboard',params:{},query:{}});m.get.mockImplementation(async url=>({data:url.includes('supervision/providers')?{providers:[{id:8,firstName:'Supervisee'}],facilitators:[{id:7,firstName:'Supervisor'}]}:url.includes('agencies')?[]:{}}));m.post.mockResolvedValue({data:{session:{id:10}}});m.patch.mockResolvedValue({data:{ok:true}});});
 afterEach(async()=>{wrapper?.unmount();await flushPromises();invalidateScheduleSummaryCacheForUser(7);vi.restoreAllMocks();});
 describe('My Schedule supervision controls',()=>{
  it('refreshes the supervisee balance immediately after an attendance correction',async()=>{
@@ -148,3 +148,5 @@ it('opens a group attendee’s RSVP first and lets them continue to details', as
   }
  } finally { clock.mockRestore(); }
 });
+
+it('does not fetch supervision-only participant lists after supervision capability is removed',async()=>{wrapper=shallowMount(Grid,{props:{userId:7,agencyId:2},global:{stubs:{Teleport:false,RouterLink:true,ClinicalWorkspaceFrame:{template:'<div><slot /></div>'}}}});await flushPromises();const state=wrapper.vm.$.setupState;state.authStore.user.has_supervisor_privileges=false;m.get.mockClear();await state.loadSupervisionProviders();expect(m.get.mock.calls.some(([url])=>url==='/supervision/providers')).toBe(false);});

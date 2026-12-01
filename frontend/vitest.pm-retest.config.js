@@ -1,0 +1,2 @@
+import config from './vitest.early-retest.config.js';
+export default {...config,test:{...config.test,include:[...config.test.include,'src/components/tickets/__tests__/WebsiteChatDesk.test.js','src/components/messages/__tests__/MessageLinks.test.js','src/components/clinical/__tests__/pmWorkspaceLoading.test.js','src/utils/__tests__/terminationWorkflowRead.test.js','src/components/schedule/__tests__/supervisionScheduler.test.js']}};

@@ -26,12 +26,12 @@
           class="cnl-rail-tab"
           :class="{ active: tab === t.key }"
           :style="tab === t.key ? statusTabStyle(t.key) : undefined"
-          :title="`${t.shortLabel}${counts[t.key] ? ` (${counts[t.key]})` : ''}`"
+          :title="`${t.shortLabel}${loading ? ' (loading)' : counts[t.key] ? ` (${counts[t.key]})` : ''}`"
           :aria-selected="tab === t.key"
           @click="onRailStatusClick(t.key)"
         >
           <span class="cnl-status-dot" :style="{ background: meta(t.key).color }" />
-          <em v-if="counts[t.key]">{{ counts[t.key] }}</em>
+          <em v-if="!loading && counts[t.key]">{{ counts[t.key] }}</em>
         </button>
       </div>
     </template>
@@ -79,7 +79,7 @@
         >
           <span class="cnl-status-dot" :style="{ background: meta(t.key).color }" />
           {{ t.shortLabel }}
-          <em v-if="counts[t.key]">{{ counts[t.key] }}</em>
+          <em v-if="!loading && counts[t.key]">{{ counts[t.key] }}</em>
         </button>
       </div>
 

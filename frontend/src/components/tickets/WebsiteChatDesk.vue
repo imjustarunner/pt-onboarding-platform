@@ -1,5 +1,5 @@
 <template>
- <Teleport to="body" :disabled="compactLayout"><aside ref="desk" class="webchat-desk" :class="{'webchat-desk--inline':compactLayout}" :style="compactLayout ? undefined : movement.style.value" aria-label="Live Chat desk">
+ <Teleport to="body" :disabled="compactLayout"><aside v-show="accessAllowed" ref="desk" class="webchat-desk" :class="{'webchat-desk--inline':compactLayout}" :style="compactLayout ? undefined : movement.style.value" aria-label="Live Chat desk">
   <div class="webchat-desk-controls"><button v-if="!compactLayout" class="webchat-move" aria-label="Move Live Chat" title="Drag to move; use arrow keys when focused" @pointerdown="movement.start" @pointermove="movement.pointerMove" @pointerup="movement.stop" @pointercancel="movement.stop" @lostpointercapture="movement.stop" @keydown="movement.keyMove">⠿</button>
   <button class="webchat-desk-toggle" :aria-expanded="expanded" @click="expanded=!expanded">Live Chat <span v-if="waitingCount">{{waitingCount}} message{{waitingCount===1?'':'s'}} waiting</span> · {{available?'On':'Off'}}</button></div>
   <section v-if="expanded" class="webchat-desk-panel">
@@ -24,7 +24,7 @@
      <div class="webchat-quick"><label>Quick replies<select aria-label="Quick replies" @change="insertReply"><option value="">Choose a reply…</option><option v-for="reply in quickReplies" :key="reply.label" :value="reply.body">{{reply.label}}</option></select></label><label>Page links<select aria-label="Page links" @change="insertLink"><option value="">Insert a page link…</option><option v-for="link in details.pageLinks||[]" :key="link.url" :value="link.url">{{link.label}}</option></select></label></div>
      <div class="webchat-desk-note"><label>Ticket topic (optional)<select v-model="topic"><option value="">Visitor chooses</option><option v-for="t in details.topics||[]" :key="t.id" :value="t.id">{{t.label}}</option></select></label><button :disabled="details.canReply===false" @click="insertReferral">Insert support ticket invitation</button></div>
      <form @submit.prevent="send"><label for="staff-website-reply">Reply to this visitor</label><textarea ref="replyInput" id="staff-website-reply" v-model="draft" :disabled="details.canReply===false" rows="3" maxlength="2000" required/>
-     <MessageLinkControl :textarea="replyInput" :disabled="details.canReply===false" /><div class="webchat-quick" aria-label="Insert emoji"><button v-for="emoji in emojis" :key="emoji" type="button" :aria-label="`Insert ${emoji}`" @click="draft+=emoji">{{emoji}}</button></div><button :disabled="sending||!draft.trim()||details.canReply===false">{{sending?'Sending…':'Send reply'}}</button></form>
+     <MessageLinkControl :get-textarea="getReplyInput" :disabled="details.canReply===false" /><div class="webchat-quick" aria-label="Insert emoji"><button v-for="emoji in emojis" :key="emoji" type="button" :aria-label="`Insert ${emoji}`" @click="draft+=emoji">{{emoji}}</button></div><button :disabled="sending||!draft.trim()||details.canReply===false">{{sending?'Sending…':'Send reply'}}</button></form>
      <button v-if="!confirmFlag" :disabled="details.canReply===false||!messages.some(m=>m.sender==='staff')" @click="confirmFlag=true">Flag Community Standards</button>
      <div v-else class="webchat-desk-note" role="alert"><p>Flag this chat and send the visitor the Community Standards notice?</p><button @click="flag">Confirm flag &amp; notify visitor</button><button @click="confirmFlag=false">Cancel</button></div>
     </template>
@@ -41,9 +41,10 @@ import {useAuthStore} from '../../store/auth';
 import {useMovableChatPanel} from '../../composables/useMovableChatPanel';
 
 const replyInput = ref(null);
+const getReplyInput = () => replyInput.value;
 const rows=ref([]),selected=ref(null),messages=ref([]),quickReplies=ref([]),draft=ref(''),error=ref(''),available=ref(false),expanded=ref(false),sending=ref(false),thread=ref();
 const details=ref({}),team=ref([]),tab=ref('chats'),topic=ref(''),confirmFlag=ref(false),opened=ref([]),seen=ref({}),drafts=new Map(),emojis=['😊','👍','❤️','🙏','👋','🎉','😕'];
-const auth=useAuthStore(),desk=ref();
+const auth=useAuthStore(),desk=ref(),accessAllowed=ref(false);
 const stateKey=`website-chat-desk:${auth.user?.id||'staff'}`;
 const movement=useMovableChatPanel(desk,expanded,`${stateKey}:position`);
 const isCompactLayout=()=>typeof window!=='undefined'&&(window.innerWidth<=960||window.innerHeight<=500);
@@ -61,13 +62,13 @@ const waitingCount=computed(()=>rows.value.filter(isUnread).length);
 const activeViewers=computed(()=>(details.value.viewers||[]).filter(v=>v.viewing));
 async function setAvailable(){try{const {data}=await api.post('/website-chat/presence',{available:available.value},opts);if(alive)available.value=data.available===true;}catch{error.value='Live Chat availability could not be updated.';}}
 async function presence(id,viewing=true){if(rows.value.find(s=>s.id===id)?.expired)return;await api.post(`/website-chat/sessions/${id}/presence`,{viewing,typing:viewing&&!!(id===selected.value?.id?draft.value:drafts.get(id)||'').trim()},opts);}
-async function poll(){if(busy)return;busy=true;try{if(available.value)await api.post('/website-chat/presence',{available:true,refreshOnly:true},opts);const {data}=await api.get('/website-chat/sessions',opts);if(!alive)return;rows.value=data.sessions||[];available.value=data.available===true;
+async function poll(){if(!alive||!accessAllowed.value||busy)return;busy=true;try{if(available.value)await api.post('/website-chat/presence',{available:true,refreshOnly:true},opts);const {data}=await api.get('/website-chat/sessions',opts);if(!alive)return;rows.value=data.sessions||[];available.value=data.available===true;
  if(!initialized){initialized=true;if(!restored&&available.value&&rows.value.length)expanded.value=true;}
  opened.value=opened.value.filter(id=>rows.value.some(s=>s.id===id));
  for(const id of opened.value)await presence(id);
  if(selected.value){const s=rows.value.find(r=>r.id===selected.value.id);if(!s){selected.value=null;selection++;}else{selected.value=s;await readSelected();}}
  if(tab.value==='team')await loadTeam();
- }catch(e){if(e.response?.status!==401)error.value='Live Chat could not refresh. We’ll retry shortly.';}finally{busy=false;}}
+ }catch(e){if([401,403].includes(e.response?.status)){accessAllowed.value=false;clearInterval(timer);}else error.value='Live Chat could not refresh. We’ll retry shortly.';}finally{busy=false;}}
 function apply(data){messages.value=data.messages||[];quickReplies.value=data.quickReplies||[];details.value=data;}
 async function readSelected(){const s=selected.value,version=selection;if(!s)return;const {data}=await api.get(`/website-chat/sessions/${s.id}`,opts);if(!alive||version!==selection)return;apply(data);if(expanded.value&&tab.value==='chats'&&!document.hidden)markSeen(s.id,data);}
 async function select(s){if(!s)return;if(selected.value)drafts.set(selected.value.id,draft.value);if(selected.value?.id===s.id){clearTimeout(typingTimer);selected.value=null;selection++;confirmFlag.value=false;return;}selected.value=s;selection++;messages.value=[];details.value={};topic.value='';confirmFlag.value=false;tab.value='chats';draft.value=drafts.get(s.id)||'';if(!opened.value.includes(s.id))opened.value.push(s.id);try{await presence(s.id);await readSelected();await nextTick();if(thread.value)thread.value.scrollTop=thread.value.scrollHeight;}catch{error.value='This conversation could not be loaded.';}}
@@ -82,7 +83,7 @@ async function insertReferral(){const version=selection;try{const {data}=await a
 async function loadTeam(){const {data}=await api.get('/website-chat/team',opts);team.value=data.team||[];}
 async function showTeam(){tab.value='team';try{await loadTeam();}catch{error.value='Could not load team availability.';}}
 watch(draft,()=>{clearTimeout(typingTimer);const id=selected.value?.id;if(id)typingTimer=setTimeout(()=>presence(id).catch(()=>{}),400);});
-onMounted(()=>{try{const saved=JSON.parse(sessionStorage.getItem(stateKey));if(saved&&typeof saved.expanded==='boolean'){restored=true;expanded.value=saved.expanded;seen.value=saved.seen&&typeof saved.seen==='object'?saved.seen:{};}}catch{}poll();timer=setInterval(poll,8000);});
+onMounted(async()=>{try{const saved=JSON.parse(sessionStorage.getItem(stateKey));if(saved&&typeof saved.expanded==='boolean'){restored=true;expanded.value=saved.expanded;seen.value=saved.seen&&typeof saved.seen==='object'?saved.seen:{};}}catch{}try{const {data}=await api.get('/website-chat/access',opts);if(!alive||data?.canUseDesk!==true)return;accessAllowed.value=true;await poll();if(alive&&accessAllowed.value)timer=setInterval(poll,8000);}catch{/* Access must be established before polling conversations. */}});
 onUnmounted(()=>{alive=false;selection++;clearInterval(timer);clearTimeout(typingTimer);for(const id of opened.value)api.post(`/website-chat/sessions/${id}/presence`,{viewing:false,typing:false},opts).catch(()=>{});});
 </script>
 <style scoped>

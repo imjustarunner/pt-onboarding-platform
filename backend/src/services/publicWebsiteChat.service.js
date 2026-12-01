@@ -42,6 +42,10 @@ export function createWebsiteChatService(db=pool,identity=getPublicWebsiteIdenti
  }
  async function supportGrant(user,agencyId){const grant=await agencyAccess(user.id,Number(agencyId));return !!grant&&roles.includes(String(applyAgencyAccess(user,grant).role).toLowerCase());}
  async function authorizedAgencies(a){const [sites]=await db.execute('SELECT DISTINCT support_agency_id FROM public_website_support_sites WHERE chat_enabled=1 AND coming_soon=0');const allowed=await Promise.all(sites.map(async s=>await supportGrant(a.user,s.support_agency_id)?Number(s.support_agency_id):null));return [...new Set(allowed.filter(Boolean))];}
+ async function staffAccess(user){
+  try { const a=await actor(user);return {canUseDesk:(await authorizedAgencies(a)).length>0}; }
+  catch(error){if([401,403].includes(error.status))return {canUseDesk:false};throw error;}
+ }
  async function authorize(user,slug){const a=await actor(user),s=await site(slug);if(!await supportGrant(a.user,s.support_agency_id))throw fail('Website not in your support scope',403);return s;}
  async function online(s){const [rows]=await db.execute(`SELECT u.id,u.role FROM public_website_chat_staff c JOIN users u ON u.id=c.user_id
  JOIN user_presence p ON p.user_id=u.id LEFT JOIN user_presence_status ps ON ps.user_id=u.id
@@ -160,6 +164,6 @@ export function createWebsiteChatService(db=pool,identity=getPublicWebsiteIdenti
  AND COALESCE(u.is_active,1)=1 AND COALESCE(u.is_archived,0)=0 AND COALESCE(u.is_assistant_account,0)=0 AND COALESCE(u.is_demo,0)=0 AND UPPER(u.status) IN ('ACTIVE','ACTIVE_EMPLOYEE')
  AND COALESCE(ps.status,'in_available') IN ('in_available','in_available_for_phone')
  LIMIT 500`);const visible=[];for(const row of rows){if(!STAFF_ROLES.includes(row.role))continue;for(const agencyId of agencies)if(await supportGrant({id:Number(row.userId),role:row.role},agencyId)){visible.push({userId:row.userId,name:row.name});break;}}return visible;}
- return {publicConfig,start,read,visitorPresence,visitorLeave,visitorSend,visitorReferral,staffHeartbeat,staffAvailability,queue,staffRead,staffSend,staffPresence,close,claim,flag,referral,team,authorize};
+ return {publicConfig,start,read,visitorPresence,visitorLeave,visitorSend,visitorReferral,staffAccess,staffHeartbeat,staffAvailability,queue,staffRead,staffSend,staffPresence,close,claim,flag,referral,team,authorize};
 }
 export const websiteChat=createWebsiteChatService();
