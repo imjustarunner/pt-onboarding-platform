@@ -2,6 +2,9 @@
 // No production application rows are read or written by these tests.
 import{beforeAll,beforeEach,afterAll,describe,it,expect,vi}from'vitest';import fs from'node:fs';import dotenv from'dotenv';import mysql from'mysql2/promise';
 vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
+// The native fixtures use QA companies with no guide sources. Exercise the
+// real training-review SQL without importing private production guide assets.
+vi.mock('../documentTrainingContent.js',()=>({trainingDefinitionsFor:()=>[]}));
 import{onboardingWorkbench,onboardingCollection,createOnboardingCollection,saveStandardPacket,candidateOnboardingReadiness}from'../onboardingWorkbench.service.js';
 const isolatedCi=process.env.CI==='true'&&process.env.HIRING_ONBOARDING_TEST_MYSQL_PORT==='33316';
 const enabled=isolatedCi||!!process.env.HIRING_ONBOARDING_MYSQL_ENV_FILE;let connection,d,admin,owned=false;

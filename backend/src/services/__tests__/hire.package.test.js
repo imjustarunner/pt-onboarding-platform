@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const m = vi.hoisted(() => ({ execute: vi.fn(), getConnection: vi.fn(),
   pkg: vi.fn(), modules: vi.fn(), docs: vi.fn(), links: vi.fn(), focuses: vi.fn(), track: vi.fn(), trackModules: vi.fn(), checklist: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: m }));
+// These package transaction fixtures select no company guides. Keep their
+// synthetic catalog independent of private runtime-restored library assets.
+vi.mock('../documentTrainingContent.js', () => ({ trainingDefinitionsFor: () => [] }));
 vi.mock('../../models/OnboardingPackage.model.js', () => ({ default: { findById: m.pkg, getModules: m.modules,
   getDocuments: m.docs, getIntakeLinks: m.links, getTrainingFocuses: m.focuses, getChecklistItems: m.checklist } }));
 vi.mock('../../models/Module.model.js', () => ({ default: { findById: async (id) => ({ id, title: 'Profile' }) } }));
