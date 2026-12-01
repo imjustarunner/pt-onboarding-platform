@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
 import { reconcileSupervisorQueue } from '../services/clinicalSupervisorReview.service.js';
 import { parseObject } from '../services/supervisedBillingPolicy.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -155,14 +156,14 @@ export const getClinicalNotesEligible = async (req, res, next) => {
     const hasClinicalOrg = await OrganizationAffiliation.agencyHasClinicalOrg(agencyId);
     if (!hasClinicalOrg) return res.json({ eligible: false });
 
+    const assignment=clinicalClientAssignmentSql({providerId:userId,agencyId});
     const [rows] = await pool.execute(
       `SELECT 1 FROM clients c
-       LEFT JOIN client_provider_assignments cpa ON cpa.client_id = c.id AND cpa.is_active = TRUE
-       WHERE c.agency_id = ?
+       WHERE (c.agency_id=? OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
          AND (c.status IS NULL OR UPPER(c.status) <> 'ARCHIVED')
-         AND (c.provider_id = ? OR cpa.provider_user_id = ?)
+         AND ${assignment.sql}
        LIMIT 1`,
-      [agencyId, userId, userId]
+      [agencyId, agencyId, ...assignment.params]
     ).catch(() => [[]]);
 
     const hasClients = rows && rows.length > 0;
@@ -180,13 +181,14 @@ export const getClinicalNotesEligible = async (req, res, next) => {
     for (const r of supRows || []) {
       const sid = Number(r?.supervisee_id);
       if (!sid) continue;
+      const supervisedAssignment=clinicalClientAssignmentSql({providerId:sid,agencyId});
       const [cRows] = await pool.execute(
         `SELECT 1 FROM clients c
-         LEFT JOIN client_provider_assignments cpa ON cpa.client_id = c.id AND cpa.is_active = TRUE
-         WHERE c.agency_id = ? AND (c.status IS NULL OR UPPER(c.status) <> 'ARCHIVED')
-           AND (c.provider_id = ? OR cpa.provider_user_id = ?)
+         WHERE (c.agency_id=? OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
+           AND (c.status IS NULL OR UPPER(c.status) <> 'ARCHIVED')
+           AND ${supervisedAssignment.sql}
          LIMIT 1`,
-        [agencyId, sid, sid]
+        [agencyId, agencyId, ...supervisedAssignment.params]
       ).catch(() => [[]]);
       if (cRows && cRows.length > 0) return res.json({ eligible: true });
     }

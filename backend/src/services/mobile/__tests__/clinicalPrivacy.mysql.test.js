@@ -13,6 +13,8 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('My Work against the deploye
   await db.query(`CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,client_type VARCHAR(20),provider_id INT,full_name VARCHAR(120),date_of_birth DATE);
    CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_active BOOLEAN);
    CREATE TABLE client_provider_assignments(client_id INT,provider_user_id INT,is_active BOOLEAN);
+   CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN);
+   CREATE TABLE client_service_enrollments(client_id INT,agency_id INT,provider_user_id INT,service_kind VARCHAR(30),is_active BOOLEAN,service_status VARCHAR(30));
    INSERT INTO clients VALUES(1,10,'clinical',7,'Michael Anderson','2014-04-14'),(2,20,'clinical',7,'Other Tenant','2014-04-14'),(3,10,'school',9,'Not Assigned','2014-04-14'),(4,20,'school',9,'Shared Student','2014-04-14'),(5,10,'learning',7,'Unrelated Type','2014-04-14'),(6,10,'clinical',9,'Revoked Assignment','2014-04-14');
    INSERT INTO client_agency_assignments VALUES(4,10,1);INSERT INTO client_provider_assignments VALUES(4,7,1),(6,7,0);`);
  });

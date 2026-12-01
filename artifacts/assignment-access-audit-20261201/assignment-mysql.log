@@ -1,0 +1,8 @@
+
+ RUN  v4.1.12 /private/tmp/pt-assignment-access-audit-20261201/backend
+
+
+ Test Files  19 passed (19)
+      Tests  228 passed (228)
+   Start at  12:35:52
+   Duration  8.83s (transform 2.15s, setup 0ms, import 5.69s, tests 1.64s, environment 1ms)

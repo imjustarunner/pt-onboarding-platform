@@ -1,0 +1,76 @@
+{
+  "branch": "codex/assignment-access-audit-20261201",
+  "base_commit": "404d167a694436ff2803a672f4b8abbd7ccdff6c",
+  "validated_at_utc": "2026-12-01T19:39:44.690033+00:00",
+  "scope": "Implementation and synthetic local validation only; feature branch push for the separate release coordinator.",
+  "root_cause": "Narriva checked only clients.provider_id and client_provider_assignments. Services & providers assignments are stored in client_service_enrollments, so valid service-only clinicians were denied.",
+  "changes": [
+    "Shared clinical assignment SQL recognizes active counseling service enrollments, active provider membership, and an active client link to the selected agency alongside existing legacy assignment sources.",
+    "Use the shared predicate in Narriva, masked mobile work cards, personal mobile client directory, mobile client contact search, clinical notes eligibility, termination-note access, imported chart access, onboarding provider checks and imported encounter medical-record access.",
+    "Reuse direct clinical assignment authorization for intake notes and PHI-document operations while retaining separate supervisory permissions.",
+    "Shared chart access recognizes service assignments in linked agencies, avoiding a second denial after selecting a linked client.",
+    "Resolve the intake generation clinician and onboarding readiness provider from active counseling services when older provider fields are empty.",
+    "Secure session comments recognize independently active, appointment-matching service assignments even when a prior provider/day assignment has ended; an ended assignment still defeats a stale legacy primary without another active service.",
+    "Add a MySQL 8 regression job to the existing paired-release validation workflow."
+  ],
+  "audit_notes": [
+    "Narriva guards are shared by note generation/review, clinical evidence, diagnosis and treatment-plan workflows; existing recording, current-role, mobile privacy, treatment-plan supervision and school ROI regression tests pass.",
+    "Primary/provider-day assignments remain supported as independent access sources; ending one service does not revoke a different still-current assignment.",
+    "School weekday capacity and scheduling queries intentionally retain school/provider/day semantics; tutoring-only services do not grant clinical chart access."
+  ],
+  "validation": [
+    {
+      "suite": "backend/vitest.assignment-access.config.js",
+      "runtime": "Node 22.12; Python SQLite",
+      "passed": 224,
+      "skipped": 4,
+      "failed": 0,
+      "skip_reason": "Four native MySQL mobile privacy tests; all four passed in the native run."
+    },
+    {
+      "suite": "backend/vitest.assignment-access.config.js",
+      "runtime": "Native disposable local MySQL 9.5 via private Unix socket; synthetic data only",
+      "passed": 228,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "backend/vitest.client-assignment-clarity.config.js",
+      "passed": 223,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "suite": "backend/vitest.chart-import.config.js",
+      "passed": 414,
+      "skipped": 6,
+      "initial_suite_load_failures": 2,
+      "skip_reason": "Unrelated opt-in clientEnrollmentStatus.mysql.test.js requires its specifically guarded disposable fixture."
+    },
+    {
+      "suite": "Chart-import failed-suite retry: clientImportCandidates and clientContactAffiliation.schema",
+      "runtime": "NODE_OPTIONS=--experimental-sqlite on Node 22.12",
+      "passed": 28,
+      "skipped": 0,
+      "failed": 0,
+      "resolution": "The two initial suites could not import node:sqlite without the flag inherited by Vitest workers. Both passed with the runtime flag."
+    },
+    {
+      "check": "git diff --check; changed JavaScript syntax checks; release workflow YAML parsing",
+      "result": "passed"
+    }
+  ],
+  "requirements": {
+    "migrations": "none",
+    "configuration": "none",
+    "deployment": "Separate release chat must integrate and deploy through the established paired backend/frontend release process. No frontend code changes.",
+    "ci": "MySQL 8 CI job added but not executed remotely in this implementation chat. Local native acceptance used MySQL 9.5.",
+    "normal_signed_in_verification": "After release, an affected provider should open an assigned service-only client, generate/save a progress note, and open intake/attachments through normal sign-in."
+  },
+  "skips_and_limits": [
+    "No production reads, writes, application login or impersonation were performed.",
+    "No browser UI session or frontend build was run for this backend authorization change.",
+    "Docker was unavailable. Native MySQL initialized successfully outside the sandbox after a sandboxed initialization aborted; all native acceptance tests passed. The disposable server was then shut down."
+  ],
+  "status": "Awaiting the separate release chat. Not deployed."
+}

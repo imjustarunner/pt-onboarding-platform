@@ -1,6 +1,6 @@
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
 import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
-import { userHasClientScopeMembership } from '../services/clientRecordAccess.service.js';
+import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess, userHasClientScopeMembership } from '../services/clientRecordAccess.service.js';
 import {handleSchoolChartAttachment} from '../services/schoolChartAttachment.service.js';
 import { hasScreeningDocumentRead } from '../services/h0002DocumentAccess.service.js';
 import Client from '../models/Client.model.js';
@@ -118,28 +118,7 @@ async function resolveClinicalSummaryText({ doc, storedText, intakeData = null, 
 }
 
 async function providerHasAssignedClientAccess({ requestingUserId, client }) {
-  const uid = Number(requestingUserId || 0);
-  const cid = Number(client?.id || 0);
-  if (!uid || !cid) return false;
-
-  try {
-    const [rows] = await pool.execute(
-      `SELECT 1
-       FROM client_provider_assignments
-       WHERE client_id = ?
-         AND provider_user_id = ?
-         AND is_active = TRUE
-       LIMIT 1`,
-      [cid, uid]
-    );
-    if (rows?.[0]) return true;
-  } catch (e) {
-    const msg = String(e?.message || '');
-    const missing = msg.includes("doesn't exist") || msg.includes('ER_NO_SUCH_TABLE');
-    if (!missing) throw e;
-  }
-
-  return Number(client?.provider_id || 0) === uid;
+  return sharedProviderHasAssignedClientAccess({ userId: requestingUserId, clientId: client?.id, client });
 }
 
 async function userCanAccessClient({ requestingUserId, requestingUserRole, client, requireDocumentAccess = false, supervisorRead = false }) {

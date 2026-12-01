@@ -1,0 +1,18 @@
+
+ RUN  v4.1.12 /private/tmp/pt-assignment-access-audit-20261201/backend
+
+ ❯ src/services/__tests__/clientContactAffiliation.schema.test.js (0 test)
+ ❯ src/controllers/__tests__/clientImportCandidates.test.js (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/controllers/__tests__/clientImportCandidates.test.js [ src/controllers/__tests__/clientImportCandidates.test.js ]
+ FAIL  src/services/__tests__/clientContactAffiliation.schema.test.js [ src/services/__tests__/clientContactAffiliation.schema.test.js ]
+Error: No such built-in module: node:sqlite
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+
+ Test Files  2 failed | 39 passed | 1 skipped (42)
+      Tests  414 passed | 6 skipped (420)
+   Start at  12:36:40
+   Duration  5.65s (transform 2.96s, setup 0ms, import 6.79s, tests 449ms, environment 2ms)

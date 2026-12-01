@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
 import pool from '../config/database.js';
 import Client from '../models/Client.model.js';
 import User from '../models/User.model.js';
@@ -37,8 +38,9 @@ export async function requireNarrivaClient(user,agencyId,clientId,{authorizedNot
  if(!client || !(await listClientAgencyMembershipIds(clientId)).includes(Number(agencyId)))throw narrivaError(404,'Client is not available in this workspace.');
  if(!['clinical','school'].includes(String(client.client_type).toLowerCase()))throw narrivaError(403,'This client does not have a clinical workspace.');
  if(authorizedNoteReviewer || ['admin','agency_admin','super_admin','superadmin','clinical_practice_assistant','provider_plus'].includes(String(user.role).toLowerCase()))return client;
- const [[assigned]]=await pool.execute(`SELECT 1 FROM client_provider_assignments WHERE client_id=? AND provider_user_id=? AND is_active=1 LIMIT 1`,[clientId,user.id]);
- if(Number(client.provider_id)!==Number(user.id) && !assigned)throw narrivaError(403,'Access to this client requires an active care assignment.');
+ const assignment=clinicalClientAssignmentSql({providerId:user.id,agencyId});
+ const [[assigned]]=await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${assignment.sql} LIMIT 1`,[clientId,...assignment.params]);
+ if(!assigned)throw narrivaError(403,'Access to this client requires an active care assignment.');
  return client;
 }
 export function maskMobileClientName(client) {

@@ -20,7 +20,7 @@ const CLINICIAN_ROLES = new Set([
 
 const PROVIDER_ASSIGNMENT_ROLES = new Set(['provider', 'provider_plus']);
 
-export async function providerHasAssignedClientAccess({ userId, clientId, client = null }) {
+export async function providerHasDirectClientAssignment({ userId, clientId, client = null, agencyId = null }) {
   const uid = parseInt(userId, 10);
   const cid = parseInt(clientId, 10);
   if (!uid || !cid) return false;
@@ -44,14 +44,19 @@ export async function providerHasAssignedClientAccess({ userId, clientId, client
 
   if (parseInt(client?.provider_id || 0, 10) === uid) return true;
 
-  // Counseling assigned in this chart's agency is clinical caseload access.
+  // Counseling in a linked agency with active provider membership is caseload access.
+  // When a caller supplies a workspace, only that workspace's service qualifies.
   // A tutoring/consultation assignment alone cannot open the clinical chart.
-  if (Number(client?.agency_id) > 0) {
-    const service = clientServiceAssignmentSql({providerId:uid,agencyId:Number(client.agency_id),serviceKind:'counseling'});
-    const [rows] = await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${service.sql} LIMIT 1`, [cid,...service.params]);
-    if (rows?.length) return true;
-  }
-  if (client?.agency_id) return canAccessHubClient({userId:uid,clientId:cid,agencyId:client.agency_id});
+  const service = clientServiceAssignmentSql({providerId:uid,agencyId,serviceKind:'counseling'});
+  const [rows] = await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${service.sql} LIMIT 1`, [cid,...service.params]);
+  if (rows?.length) return true;
+  return false;
+}
+
+export async function providerHasAssignedClientAccess(args) {
+  if (await providerHasDirectClientAssignment(args)) return true;
+  const {userId, clientId, client} = args;
+  if (client?.agency_id) return canAccessHubClient({userId,clientId,agencyId:client.agency_id});
   return false;
 }
 

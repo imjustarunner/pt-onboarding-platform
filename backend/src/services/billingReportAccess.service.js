@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
 import { hasSchedulingBillingAccess } from './schedulingBillingAccess.service.js';
 import pool from '../config/database.js';
 import { getSupervisorSuperviseeIds } from '../utils/supervisorSchoolAccess.js';
@@ -22,29 +23,14 @@ export function canAccessMedicalRecord(role) {
   return MEDICAL_RECORD_ROLES.has(String(role || '').toLowerCase());
 }
 
-export async function providerHasAssignedClient({ userId, clientId }) {
+export async function providerHasAssignedClient({ userId, clientId, agencyId = null }) {
   const uid = Number(userId || 0);
   const cid = Number(clientId || 0);
   if (!uid || !cid) return false;
 
-  try {
-    const [rows] = await pool.execute(
-      `SELECT 1
-       FROM client_provider_assignments
-       WHERE client_id = ? AND provider_user_id = ? AND is_active = TRUE
-       LIMIT 1`,
-      [cid, uid]
-    );
-    if (rows?.[0]) return true;
-  } catch {
-    // fall through
-  }
-
-  const [legacy] = await pool.execute(
-    `SELECT 1 FROM clients WHERE id = ? AND provider_id = ? LIMIT 1`,
-    [cid, uid]
-  );
-  return !!legacy?.[0];
+  const assignment=clinicalClientAssignmentSql({providerId:uid,agencyId});
+  const [rows]=await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${assignment.sql} LIMIT 1`,[cid,...assignment.params]);
+  return !!rows?.length;
 }
 
 export async function supervisorHasClientViaSupervisee({ supervisorUserId, agencyId, clientId }) {
@@ -128,7 +114,7 @@ export async function ensureMedicalRecordAccess(req, res, { agencyId, clientId }
   }
 
   if (['provider', 'provider_plus'].includes(role)) {
-    const ok = await providerHasAssignedClient({ userId, clientId })
+    const ok = await providerHasAssignedClient({ userId, clientId, agencyId })
       || await clinicalSupervisorHasAssignedClient({ supervisorUserId: userId, agencyId, clientId });
     if (!ok) {
       res.status(403).json({ error: { message: 'Assigned provider access is required for this client' } });
