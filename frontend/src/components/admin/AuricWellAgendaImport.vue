@@ -232,6 +232,7 @@ async function commit() {
   if (busy.value || !confirmed.value || !previewToken.value) return;
   const key = contextKey(), input = { ...payload(true), previewToken: previewToken.value, confirm: true, acknowledgeSameDayServices: acknowledgeSameDay.value };
   error.value = ''; result.value = null; saving.value = true;
+  progress.value = `Checking the next appointments… ${summary.value?.existingAppointments || 0} already scheduled; matching visits will be skipped.`;
   const appointments = new Map(), savedIds=new Set();
   try {
     let data;
@@ -240,7 +241,7 @@ async function commit() {
       for (const appointment of data.appointments || []) appointments.set(appointment.id, appointment);
       for(const id of data.savedAppointmentIds || []) savedIds.add(Number(id));
       if (key !== contextKey()) return;
-      progress.value = `${data.completedCount || appointments.size} of ${data.totalCount || summary.value?.appointments || 0} appointments processed. Keep this page open.`;
+      progress.value = `${data.createdSoFarCount ?? [...appointments.values()].filter(a=>!a.existing).length} new appointments saved · ${data.reusedSoFarCount ?? [...appointments.values()].filter(a=>a.existing).length} already scheduled · ${data.remainingCount ?? Math.max(0,(data.totalCount || summary.value?.appointments || 0)-appointments.size)} remaining to check. Keep this page open.`;
       if (data.hasMore && !data.continuationToken) throw new Error('The next batch needs a fresh preview. Saved appointments are retained.');
       if (data.hasMore) input.previewToken = data.continuationToken;
     } while (data.hasMore);

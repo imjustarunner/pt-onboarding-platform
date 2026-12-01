@@ -124,3 +124,11 @@ it('keeps closures from every loaded organization, deduplicates districts, and f
   await select.setValue('0'); await state.load(); await flushPromises();
   expect(wrapper.findAll('.sched-all-day-item--closure')).toHaveLength(2);
 });
+
+it('notifies the people picker when the calendar switches between a single organization and All organizations',async()=>{
+ const state=await mountGrid();
+ state.activeScheduleAgencyIds=[2];await flushPromises();
+ expect(wrapper.emitted('schedule-organizations').at(-1)).toEqual([[2]]);
+ state.activeScheduleAgencyIds=[2,3];await flushPromises();
+ expect(wrapper.emitted('schedule-organizations').at(-1)).toEqual([[2,3]]);
+});

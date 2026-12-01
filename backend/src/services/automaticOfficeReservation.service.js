@@ -30,7 +30,7 @@ export function createAutomaticOfficeReservations({db=pool,materialize=materiali
  }
  async function choices(executor,a) {
   if(!a)return [];
-  const [rows]=await executor.execute(`SELECT e.id,e.room_id,e.office_location_id,e.start_at,e.end_at FROM office_events e
+  const [rows]=await executor.execute(`SELECT e.id,e.room_id,e.office_location_id,e.start_at,e.end_at,r.room_number,r.label,o.name AS office_name,o.timezone AS office_timezone FROM office_events e
     JOIN office_rooms r ON r.id=e.room_id AND r.location_id=e.office_location_id AND r.is_active=1
     JOIN office_locations o ON o.id=e.office_location_id AND o.is_active=1
     JOIN office_location_agencies oa ON oa.office_location_id=o.id AND oa.agency_id=?
@@ -66,9 +66,10 @@ export function createAutomaticOfficeReservations({db=pool,materialize=materiali
   if(!original)return {linked:false,reason:'not_an_office_visit'};
   if((expected.agencyId&&Number(original.agency_id)!==Number(expected.agencyId))||(expected.providerId&&Number(original.provider_user_id)!==Number(expected.providerId)))return {linked:false,reason:'appointment_scope_changed'};
   if(String(original.source||'').startsWith('replacement_offer:'))return {linked:false,reason:'booking_workflow_managed'};
-  if(original.office_event_id||original.room_id)return {linked:false,reason:'already_linked'};
+  if(original.office_event_id||original.room_id)return {linked:false,reason:'already_linked',roomId:Number(original.room_id)||null};
   let available=await choices(db,original);
   if(!available.length){await materialize(original,actorUserId,db);available=await choices(db,original);}
+  if(expected.roomId)available=available.filter(row=>Number(row.room_id)===Number(expected.roomId)&&(!expected.officeLocationId||Number(row.office_location_id)===Number(expected.officeLocationId)));
   if(available.length!==1)return {linked:false,reason:available.length?'multiple_reserved_rooms':'no_covering_reservation'};
   const reservation=available[0],conn=await db.getConnection();let locked=false;
   const key=OfficeEvent.lockNameForSlot({roomId:Number(reservation.room_id)});
@@ -81,7 +82,7 @@ export function createAutomaticOfficeReservations({db=pool,materialize=materiali
    if(!current||current.office_event_id||current.room_id){await conn.rollback();return {linked:false,reason:'already_linked_or_changed'};}
    if(Number(current.agency_id)!==Number(original.agency_id)||Number(current.provider_user_id)!==Number(original.provider_user_id)||Number(current.physical_office_id)!==Number(original.physical_office_id)||+parseUtcDate(current.start_at)!==+parseUtcDate(original.start_at)||+parseUtcDate(current.end_at)!==+parseUtcDate(original.end_at)){await conn.rollback();return {linked:false,reason:'appointment_changed'};}
    // Lock the parent reservation, then recheck ownership, boundaries and room use.
-   const confirmed=await choices(conn,current);
+   const confirmed=(await choices(conn,current)).filter(row=>!expected.roomId||Number(row.room_id)===Number(expected.roomId));
    if(confirmed.length!==1||JSON.stringify(confirmed[0].eventIds)!==JSON.stringify(reservation.eventIds)){await conn.rollback();return {linked:false,reason:'reservation_changed'};}
    const [changed]=await conn.execute('UPDATE appointments SET office_location_id=?,room_id=? WHERE id=? AND office_event_id IS NULL AND room_id IS NULL',
     [reservation.office_location_id,reservation.room_id,id]);
@@ -101,10 +102,22 @@ export function createAutomaticOfficeReservations({db=pool,materialize=materiali
   const [rows]=await db.execute(`SELECT a.id FROM appointments a JOIN agency_service_locations sl ON sl.id=a.service_location_id AND sl.agency_id=a.agency_id
     WHERE a.agency_id=? AND a.provider_user_id=? AND a.id>? AND a.status IN ${active}
       AND a.modality='IN_PERSON' AND sl.place_of_service='11' AND a.room_id IS NULL AND a.office_event_id IS NULL
-      AND a.start_at>=UTC_TIMESTAMP()-INTERVAL 1 DAY AND a.start_at<UTC_TIMESTAMP()+INTERVAL 366 DAY ORDER BY a.id LIMIT 101`,[agencyId,providerId,afterId]);
-  const results=[];for(const row of rows.slice(0,100))results.push({id:Number(row.id),...await assign(row.id,actor.id,{agencyId,providerId})});
-  return {checked:results.length,linked:results.filter(row=>row.linked).length,results,hasMore:rows.length>100,afterId:results.at(-1)?.id||afterId};
+      AND a.start_at>=UTC_TIMESTAMP()-INTERVAL 1 DAY AND a.start_at<UTC_TIMESTAMP()+INTERVAL 366 DAY ORDER BY a.id LIMIT 11`,[agencyId,providerId,afterId]);
+  const results=[],started=Date.now();
+  for(const row of rows.slice(0,10)) {
+   if(results.length&&Date.now()-started>=15000)break;
+   results.push({id:Number(row.id),...await assign(row.id,actor.id,{agencyId,providerId})});
+  }
+  const cursor=results.at(-1)?.id||afterId;
+  return {checked:results.length,linked:results.filter(row=>row.linked).length,results,hasMore:rows.some(row=>Number(row.id)>cursor),afterId:cursor};
  }
- return {assign,reconcile};
+ async function available(id,{actorUserId,generate=false}={}) {
+  const appointment=await read(db,id);if(!appointment)return [];
+  let rows=await choices(db,appointment);
+  if(!rows.length&&generate&&actorUserId){await materialize(appointment,actorUserId,db);rows=await choices(db,appointment);}
+  return rows.map(row=>({id:Number(row.id),eventIds:row.eventIds,roomId:Number(row.room_id),officeLocationId:Number(row.office_location_id),
+    timeZone:row.office_timezone||'America/Denver',label:`${row.office_name || 'Office'} · ${row.label || `Office #${row.room_number || row.room_id}`}`}));
+ }
+ return {assign,reconcile,available};
 }
 export const automaticOfficeReservations=createAutomaticOfficeReservations();

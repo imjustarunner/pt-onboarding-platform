@@ -718,7 +718,8 @@ export class GoogleCalendarService {
     extendedProperties = {},
     sendUpdates = 'all',
     disableReminders = false,
-    privateClientEvent = false
+    privateClientEvent = false,
+    timeoutMs = 5000
   } = {}) {
     const subject = String(subjectEmail || '').trim().toLowerCase();
     if (!subject) return { ok: false, reason: 'missing_subject_email' };
@@ -765,6 +766,9 @@ export class GoogleCalendarService {
       sendUpdates = 'none';
     }
     const privacyWriteOptions = privateClientEvent ? { supportsAttachments: true, conferenceDataVersion: 1 } : {};
+    // Mirroring is advisory. A Google outage must not hold a locally saved
+    // appointment open through the SDK's unbounded retry/backoff cycle.
+    const requestOptions = { timeout: timeoutMs, retry: false };
 
     if (recoverMissing && !stableInsertId) return { ok: false, reason: 'missing_recovery_identity' };
     const calendarId = 'primary';
@@ -795,7 +799,7 @@ export class GoogleCalendarService {
           requestBody,
           sendUpdates,
           ...privacyWriteOptions
-        });
+        }, requestOptions);
         googleEventId = upd.data?.id || googleEventId;
         htmlLink = upd.data?.htmlLink || null;
       } else {
@@ -805,7 +809,7 @@ export class GoogleCalendarService {
             requestBody: stableInsertId ? { ...requestBody, id: stableInsertId } : requestBody,
             sendUpdates,
             ...privacyWriteOptions
-          });
+          }, requestOptions);
           googleEventId = ins.data?.id || null;
           htmlLink = ins.data?.htmlLink || null;
         } catch (error) {
@@ -821,7 +825,7 @@ export class GoogleCalendarService {
             }
             htmlLink = linked.event.htmlLink;
           } else {
-            const upd = await cal.events.patch({ calendarId, eventId: stableInsertId, requestBody, sendUpdates, ...privacyWriteOptions });
+            const upd = await cal.events.patch({ calendarId, eventId: stableInsertId, requestBody, sendUpdates, ...privacyWriteOptions }, requestOptions);
             htmlLink = upd.data?.htmlLink || null;
           }
           googleEventId = stableInsertId;

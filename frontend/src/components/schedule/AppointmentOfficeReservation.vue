@@ -10,10 +10,10 @@ async function load() {
   catch(e) { if(own===generation)error.value=e.response?.data?.error?.message||'Office reservations could not be loaded.'; }
   finally { if(own===generation)busy.value=false; }
 }
-async function link() {
-  if(busy.value||!officeEventId.value)return;
+async function link(automatic=false) {
+  if(busy.value||(!automatic&&!officeEventId.value))return;
   const own=generation,id=props.appointmentId;busy.value=true;error.value='';notice.value='';
-  try { const {data}=await api.post(`/appointments/${id}/office-reservations/link`,{officeEventId:officeEventId.value,scope:scope.value},{skipGlobalLoading:true}); if(own!==generation)return; notice.value=`Office reservation linked to ${data.linkedAppointmentIds.length} appointment(s). Your existing session notes and recurring dates are kept.`; window.dispatchEvent(new Event('pt-schedule-refresh')); }
+  try { const {data}=await api.post(`/appointments/${id}/office-reservations/link`,{...(automatic?{matchReservedOffice:true}:{officeEventId:officeEventId.value}),scope:scope.value},{skipGlobalLoading:true}); if(own!==generation)return; notice.value=`Office reservation linked to ${data.linkedAppointmentIds.length} appointment(s). Your existing session notes and recurring dates are kept.`; window.dispatchEvent(new Event('pt-schedule-refresh')); await load(); }
   catch(e) { if(own===generation){const count=e.response?.data?.linkedAppointmentIds?.length||0;error.value=(count?`${count} appointment(s) were linked before the remaining changes stopped. `:'')+(e.response?.data?.error?.message||'The office reservation could not be linked.');} }
   finally { if(own===generation)busy.value=false; }
 }
@@ -25,8 +25,10 @@ watch(()=>props.appointmentId,()=>{generation++;options.value=[];opened.value=fa
     <template v-if="opened"><p>Use an office you have already booked at this time. Your session, notes, and monthly or other recurring dates stay together.</p>
       <p v-if="busy" role="status">Checking office reservations…</p>
       <p v-if="linkedRoomId && !busy" role="status">Office reservation linked<span v-if="options.find(room=>Number(room.roomId)===Number(linkedRoomId))"> · {{ options.find(room=>Number(room.roomId)===Number(linkedRoomId)).label }}</span>.</p>
-      <template v-if="options.length"><label>Reserved office<select v-model="officeEventId" :disabled="busy"><option v-for="office in options" :key="office.id" :value="office.id">{{ office.label }}</option></select></label><label v-if="seriesAvailable">Apply to<select v-model="scope" :disabled="busy"><option value="occurrence">This appointment</option><option value="series">This and future saved appointments in this series</option></select></label><p v-if="scope==='series'">The same office must already be reserved for every saved date.</p><button type="button" :disabled="busy || !officeEventId" @click="link">Link reserved office</button></template>
-      <p v-else-if="!busy && !error && !linkedRoomId">No unused office reservation covers this session time. Book the office first, then return here to link it.</p>
+      <label v-if="seriesAvailable">Apply to<select v-model="scope" :disabled="busy"><option value="occurrence">This appointment</option><option value="series">This and future saved appointments in this series</option></select></label>
+      <p v-if="scope==='series'">Each saved date must have a matching office reservation.</p>
+      <template v-if="options.length"><label>Reserved office<select v-model="officeEventId" :disabled="busy"><option v-for="office in options" :key="office.id" :value="office.id">{{ office.label }}</option></select></label><button type="button" :disabled="busy || !officeEventId" @click="link(false)">Link reserved office</button></template>
+      <template v-else-if="!busy && !linkedRoomId"><p>No generated reservation covers this session yet. Check existing standing reservations, including adjacent reserved hours.</p><button type="button" @click="link(true)">Find and link matching reservations</button></template>
     </template><p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>

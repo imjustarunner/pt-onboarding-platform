@@ -6368,6 +6368,7 @@ const emit = defineEmits([
   'open-company-events-calendar',
   'change-schedule-user',
   'directory-agencies',
+  'schedule-organizations',
   'select-hub-view',
   'open-schedule-window',
   'open-tasks'
@@ -9497,6 +9498,8 @@ const scheduleOrgScopeAll = computed(() => {
   if (!allIds.length) return true;
   return allIds.every((id) => activeScheduleAgencyIdSet.value.has(id));
 });
+
+watch(() => [...activeScheduleAgencyIdSet.value].sort((a,b)=>a-b).join(','), value => emit('schedule-organizations', value ? value.split(',').map(Number) : []), { immediate: true });
 
 const scheduleOrgPartialScope = computed(() => {
   if (scheduleOrgScopeAll.value) return false;

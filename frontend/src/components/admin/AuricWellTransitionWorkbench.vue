@@ -12,6 +12,7 @@
       </fieldset>
       <p v-if="loading" role="status">Loading practice records…</p>
       <p v-if="error" class="aw-error" role="alert">{{ error }}</p>
+      <p v-if="officeLinkNotice" role="status">{{ officeLinkNotice }}</p>
       <template v-if="providerId">
         <nav class="aw-tabs" aria-label="Transition work">
           <button v-for="tab in tabs" :key="tab.id" type="button" :disabled="busy" :aria-current="activeTab === tab.id ? 'step' : undefined" @click="activeTab = tab.id">{{ tab.label }}</button>
@@ -77,6 +78,7 @@ const agencyStore = useAgencyStore(), authStore = useAuthStore();
 const agency = computed(() => { const current = props.contextAgency || agencyStore.currentAgency; return current && (!props.scopedAgencyId || Number(current.id) === Number(props.scopedAgencyId)) ? current : null; });
 const api = transitionRequestScope(sharedApi, () => agency.value?.id);
 const canManage = computed(() => !!agency.value?.id && ['admin', 'super_admin'].includes(String(authStore.user?.role || '').toLowerCase()));
+const officeLinkNotice = ref('');
 const providers = ref([]), organizations = ref([]), providerId = ref(''), caseload = ref([]), currentClient = ref(null), sourceEhr = ref('TherapyNotes'), activeTab = ref('clients'), clientTab = ref('chart'), loading = ref(false), writing = ref(false), error = ref(''), notice = ref(''), identityPaste = ref(''), candidates = ref([]), searchComplete = ref(false), confirmedNew = ref(false), newOrganizationId = ref('');
 const identity = reactive({ fullName: '', dateOfBirth: '', phone: '' }), progress = reactive({});
 const ProviderDayPlanner = defineAsyncComponent(() => import('../schedule/ProviderDayPlanner.vue'));
@@ -97,7 +99,7 @@ const canCreate = computed(() => confirmedNew.value && searchComplete.value && !
 let generation = 0;
 function guard(id) { if (id !== generation) throw new Error('The selected practice or provider changed. Review the current selection before continuing.'); }
 const message = e => e.response?.data?.error?.message || e.message || 'Unable to complete the transition step.';
-function resetClient() { Object.keys(childBusy).forEach(key => { childBusy[key] = false; }); currentClient.value = null; identityPaste.value = ''; candidates.value = []; searchComplete.value = false; confirmedNew.value = false; Object.assign(identity, { fullName: '', dateOfBirth: '', phone: '' }); clientTab.value = 'chart'; notice.value = ''; }
+function resetClient() { officeLinkNotice.value=''; Object.keys(childBusy).forEach(key => { childBusy[key] = false; }); currentClient.value = null; identityPaste.value = ''; candidates.value = []; searchComplete.value = false; confirmedNew.value = false; Object.assign(identity, { fullName: '', dateOfBirth: '', phone: '' }); clientTab.value = 'chart'; notice.value = ''; }
 function beginClient() { if (!busy.value) resetClient(); }
 watch(() => agency.value?.id, () => { generation++; providerId.value = ''; providers.value = []; caseload.value = []; organizations.value = []; resetClient(); void loadContext(); }, { immediate: true });
 watch(providerId, () => { generation++; caseload.value = []; resetClient(); activeTab.value = props.initialTab; agendaOpened.value = activeTab.value === 'agenda'; plannerOpened.value = activeTab.value === 'planner'; void loadCaseload(); });
@@ -110,15 +112,15 @@ async function loadContext() {
 }
 async function linkReservedOffices() {
  if(busy.value||!providerId.value)return;
- writing.value=true;error.value='';let afterId=0,linked=0,checked=0;
+ writing.value=true;error.value='';officeLinkNotice.value='Checking saved sessions and existing office reservations…';let afterId=0,linked=0,checked=0;
  try {
   let data;do {
    ({data}=await api.post('/auricwell-agenda-import/office-reservations/reconcile',{agencyId:Number(agency.value.id),providerId:Number(providerId.value),afterId,confirm:true},{timeout:120000}));
    linked+=data.linked;checked+=data.checked;afterId=data.afterId;
-   notice.value=`${linked} sessions linked to matching reserved offices; ${checked} reviewed.`;
+   officeLinkNotice.value=`${linked} sessions linked to matching reserved offices; ${checked} reviewed.`;
   }while(data.hasMore);
-  notice.value+=` Sessions without one matching available reservation remain for review.`;
- }catch(e){error.value=message(e);notice.value=`${linked} sessions linked before the check stopped. Matching saved links are safe to recheck.`;}finally{writing.value=false;}
+  officeLinkNotice.value+=` Sessions without one matching available reservation remain for review.`;
+ }catch(e){error.value=message(e);officeLinkNotice.value=`${linked} sessions linked before the check stopped. Matching saved links are safe to recheck.`;}finally{writing.value=false;}
 }
 async function loadCaseload() {
   if (!canManage.value || !providerId.value) return;

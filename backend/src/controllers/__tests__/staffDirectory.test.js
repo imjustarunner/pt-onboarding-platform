@@ -70,3 +70,11 @@ it('does not borrow a main line from ITSCO for another organization',async()=>{
  await getStaffDirectory(req,res,next);expect(next).not.toHaveBeenCalled();
  expect(res.json.mock.calls[0][0].staff.map(person=>person.workPhone)).toEqual(['303-555-0100',null]);
 });
+
+it('uses tenant staff roles and explicit provider access for schedule search and skips expensive profile and office lookups',async()=>{
+ req.query.schedulePicker='true';await getStaffDirectory(req,res,next);
+ expect(next).not.toHaveBeenCalled();expect(m.profiles).not.toHaveBeenCalled();
+ expect(m.execute).toHaveBeenCalledTimes(2);
+ const sql=m.execute.mock.calls[1][0];expect(sql).toContain("COALESCE(NULLIF(TRIM(ua.agency_role),''),u.role)");expect(sql).toContain('u.has_provider_access=1');
+ expect(res.json.mock.calls[0][0].staff[0]).toEqual({id:7,displayName:'Example Staff',workEmail:null});
+});
