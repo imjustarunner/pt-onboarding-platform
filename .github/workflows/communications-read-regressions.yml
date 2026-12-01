@@ -33,7 +33,7 @@ jobs:
       NODE_OPTIONS: --experimental-sqlite
       COMMUNICATIONS_MYSQL_PORT: '33326'
       COMMUNICATIONS_SCALE: '20000'
-      COMMUNICATIONS_RESULTS: '${{ runner.temp }}/communications-read-results.json'
+      COMMUNICATIONS_RESULTS: '/tmp/communications-read-results.json'
       COMMUNICATIONS_EXPLAIN: '1'
       MOBILE_MYSQL_TEST: '1'
       MOBILE_MYSQL_PORT: '33326'
@@ -66,6 +66,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: communications-read-results
-          path: ${{ runner.temp }}/communications-read-results.json
+          path: /tmp/communications-read-results.json
           if-no-files-found: ignore
           retention-days: 7
