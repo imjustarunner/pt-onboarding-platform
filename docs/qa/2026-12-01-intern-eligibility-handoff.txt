@@ -1,0 +1,106 @@
+Release handoff: clinical intern eligibility
+Prepared December 1, 2026 (America/Denver)
+
+Awaiting the separate release chat. Not deployed.
+
+Branch: codex/intern-care-eligibility-20261201
+Implementation commit: 09fe5d19bafb8993d9f6d2de07117abeb2751c8d
+Base origin/main: f7f8becc4033a59ea849a8398293f65694735ad6
+The final branch head, including this handoff, is supplied in the chat receipt.
+
+Scope and diagnosis
+- Addresses the reported scheduling failure and unavailable service-code choices
+  for a clinical intern whose completed degree is a BA. No person-specific
+  exceptions or credential rewrites are used.
+- Provider/default practice-category audiences omitted intern roles, while
+  separate clinical checks could classify the same intern from the BA alone.
+- Intern identity now consistently recognizes intern/intern_plus roles, agency
+  intern roles, intern credentials, and the established internship/practicum
+  employment/title evidence used by the existing student-intern helper.
+- Internship mentors/supervisors/coordinators/directors are not inferred to be
+  interns from those titles alone.
+
+Changes
+- Interns inherit the ordinary provider practice-category defaults. Explicit
+  grants/revokes and enabled agency categories continue to apply. Provider+ and
+  supervisor audiences are not granted by being an intern.
+- Individual and batch eligibility reads retain intern evidence. BA interns use
+  the intern_plus clinical tier, the same service tier as unlicensed masters,
+  and HCBS category 2; compensation category remains separate.
+- Scheduling options, client code choices, intake routing, note context,
+  diagnosis checks, Narriva, treatment-plan revision, billing-rule provider
+  lists, learning billing and claim review use consistent classification.
+- Narriva preserves the original platform role alongside the agency role.
+- Intern clinical license status remains prelicensed/supervised; a BA intern is
+  not represented as a fully licensed clinician or clinical/billing supervisor.
+- Bachelor facilitators retain their restrictions. Agency membership, care-role
+  assignment, Sees clients, service opt-outs, staff service assignments, client
+  enrollment, payer rules and supervision requirements are preserved.
+- No training, plan format, production profile, appointment or client data was
+  changed. Earlier retest backlog items are outside this branch's scope.
+
+Validation: final runs
+1. Backend: 297 tests passed across 20 Vitest files, 0 failures, 0 skips.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node ../frontend/node_modules/vitest/vitest.mjs run --config vitest.intern-eligibility.config.js --reporter=dot
+   Run from backend/. Includes actual scheduling-service integration over
+   synthetic data for nine intern identity forms, default audiences, code
+   choices and direct booking validation, plus negative access cases,
+   facilitator restrictions, diagnosis, Narriva, plan, supervised billing,
+   catalog, fee-policy and payroll regressions.
+2. Frontend utilities: 28 tests passed, 0 failures, 0 skips.
+   node node_modules/vitest/vitest.mjs run src/utils/__tests__/treatmentPlanPathway.test.js src/utils/__tests__/credentialNormalization.supervisor.test.js --environment node --reporter=dot
+   Run from frontend/.
+3. Node claim-workflow regressions: 12 passed, 0 failures, 0 skips.
+   SKIP_DB_CONNECT=1 NODE_ENV=test node --test src/services/__tests__/claimMdWorkflow.test.mjs
+   Run from backend/. This suite uses synthetic/stubbed transport; no live
+   claim, eligibility or messaging request was sent.
+4. node --check passed for all 18 changed/new JavaScript files. git diff --check
+   passed. Total final tests: 337 passed.
+
+Failures during test setup (resolved)
+- Initial new synthetic tests exposed an incorrect query-name stub; corrected.
+- An existing node:test suite was initially included in Vitest, which reports
+  no Vitest suite. Removed it from that config and ran it with node --test.
+- The expanded fee-policy tests initially could not read two migration source
+  fixtures omitted by sparse checkout. Included the existing migration source
+  directory and reran successfully. No SQL migration was executed.
+
+Unrun / intentionally not performed
+- Live signed-in reproduction on the reported intern's account: no scoped
+  application automation identity was available or used. No human identity,
+  application superadministrator, copied session or forged token was used.
+- Browser end-to-end scheduling, real database integration, Narriva model
+  calls and live claims/payer integrations were not exercised. Synthetic tests
+  verify the application paths; they do not certify a person's live profile,
+  payer enrollment or deployed behavior.
+- Full frontend production build not run: frontend source is unchanged. The
+  release coordinator must run the combined release gates/builds.
+- No deployment, deployment workflow invocation, main mutation, production
+  data repair, email/text delivery or claim submission was performed.
+
+Migration/configuration/deployment requirements
+- No new migration, secret, environment variable, feature flag or data backfill.
+  Reads use existing users.title, users.employment_type and
+  user_agencies.agency_role fields.
+- No one-off update to the reported intern's degree is needed or intended.
+- Release coordinator integrates this feature branch, validates combined
+  changes and performs the established paired backend/frontend release to
+  ptonboard-dev/us-west3: onboarding-backend and onboarding-frontend.
+- Post-release, through normal authorized sign-in: verify an existing school
+  client on a BA intern's calendar has Clinical booking choices and selectable
+  eligible service codes, a valid booking saves, the ordinary ITSCO clinical
+  treatment plan is selected, and an NLU intern retains its configured plan
+  choices. Verify a bachelor facilitator remains restricted and supervision
+  and payer requirements still apply. Do not submit synthetic records as care.
+- If the reported account has an explicit category/service opt-out or lacks
+  recorded internship evidence, inspect that through the authorized staff
+  workflow; this branch intentionally does not overwrite those settings.
+
+Storage and preservation
+- Work used an isolated sparse checkout and shared dependency symlinks. No
+  dependency copies, frontend build, database instance or persistent test data
+  were created. The dirty primary checkout and other worktrees were preserved.
+- Remove the task checkout and its small test logs after remote branch
+  verification, once no process uses them and all changes are committed.
+
+Awaiting the separate release chat. Not deployed.
