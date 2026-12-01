@@ -19,7 +19,8 @@ import { decryptChatText } from './chatEncryption.service.js';
 import { requireNarrivaAgency,requireNarrivaClient,parseNarrivaObject as parse,positiveId,narrivaError } from './narrivaAccess.service.js';
 import { loadReviewDocument } from './clinicalReviewDocument.service.js';
 import { resolveNoteDocumentationPolicy } from './supervisedBillingPolicy.service.js';
-import { deriveCredentialTier,assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
+import { assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
+import { deriveCredentialTierForProvider } from '../utils/credentialNormalization.js';
 import { resolveSessionBilling } from './serviceCodeUnits.service.js';
 import { narrivaSourceHash,NARRIVA_RULES_VERSION } from './narrivaReviewPolicy.service.js';
 import { readStaffCareEligibility } from './staffCareEligibility.service.js';
@@ -70,7 +71,7 @@ export function narrivaLocalContext({source,meta,session={},provider={},serviceR
  const proBono=isProBonoServiceCode(code),documentationCode=resolveProBonoDocumentationService({serviceCode:code,metadata:meta}).serviceCode;
  const clinicalRule=proBono?documentationServiceRule:serviceRule;
  let allowed=!!clinicalRule && clinicalRule.is_active!==false && clinicalRule.is_active!==0,reason='';
- const tier=deriveCredentialTier({userRole:provider.role,providerCredentialText:provider.credential});
+ const tier=deriveCredentialTierForProvider(provider);
  try{assertServiceCodeAllowed({tier,serviceCode:documentationCode || code});}catch(e){allowed=false;reason=e.message;}
  if(proBono && !documentationCode){allowed=false;reason='Select the actual clinical service provided. Pro bono remains the no-client-charge funding choice.';}
  if(!code || /\bET\b/.test(code)){allowed=false;reason='Choose a supported base service code.';}
@@ -152,7 +153,7 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
  const meta={...parse(output.meta),...(noteId?parse(source.metadata_json):{})};
  const provider=await User.findById(source.user_id || source.created_by_user_id);
  const care=await readStaffCareEligibility(provider.id,agencyId);
- provider.credential=care.credential;provider.role=care.agencyRole;
+ provider.credential=care.credential;provider.agency_role=care.agencyRole;
  const guardians=await ClientGuardian.listForClient(client.id);
  const serviceCode=String(source.service_code || meta.serviceCode || session.service_code || '').trim().toUpperCase();
  const codes=await AgencyMedicalServiceCode.listByAgency(agencyId);

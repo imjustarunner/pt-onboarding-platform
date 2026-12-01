@@ -34,6 +34,15 @@ beforeEach(()=>{
  });
 });
 describe('authoritative existing chart diagnosis reference for H-code Narriva',()=>{
+ it.each([
+  {role:'intern',agency_role:'provider'}, {role:'intern_plus'},
+  {role:'provider',title:'Clinical Intern'}, {role:'provider',employment_type:'internship'}
+ ])('allows psychotherapy documentation for a BA intern: %j',identity=>{
+  const args={source:{service_code:'90837'},meta:{},session:{service_code:'90837',duration_minutes:60},
+   provider:{credential:'BA',...identity},serviceRule:{is_active:1}};
+  expect(narrivaLocalContext(args).service.allowed).toBe(true);
+  expect(narrivaLocalContext({...args,provider:{role:'provider',credential:'BA',title:'Facilitator'}}).service.allowed).toBe(false);
+ });
  it('uses the corrected encounter and its reviewed units even when an earlier draft retains the booked time',()=>{
   const actualTreatmentTime={durationMinutes:88,startAt:'2026-11-06T15:00:00Z',endAt:'2026-11-06T16:28:00Z'};
   const session={id:20,service_code:'90834',metadata_json:{actualTreatmentTime}};

@@ -12,12 +12,12 @@ export const PRACTICE_CATEGORY_AUDIENCE_KEYS = [
 ];
 
 export const PRACTICE_CATEGORY_AUDIENCE_LABELS = {
-  providers: 'All providers (provider + provider+)',
-  provider: 'Providers',
+  providers: 'All providers (providers, provider+, interns)',
+  provider: 'Providers and interns',
   provider_plus: 'Provider+',
   supervisors: 'Supervisors',
   clinical_practice_assistant: 'Clinical practice assistants',
-  all_clinical: 'All clinical staff (providers, CPA, supervisors)'
+  all_clinical: 'All clinical staff (providers, interns, CPA, supervisors)'
 };
 
 class AgencyPracticeCategoryDefault {

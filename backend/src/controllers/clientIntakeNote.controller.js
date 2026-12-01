@@ -19,6 +19,7 @@ import {
 } from '../services/clinicalDiagnosisAttach.service.js';
 import StorageService from '../services/storage.service.js';
 import { deriveCredentialTierFromText } from '../utils/credentialNormalization.js';
+import { readStaffCareEligibility } from '../services/staffCareEligibility.service.js';
 import { getNoteAidToolById } from '../config/noteAidTools.js';
 import { callGeminiText } from '../services/geminiText.service.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
@@ -882,8 +883,10 @@ export const generateClientIntakeNote = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Assign a clinician to generate.' } });
     }
 
-    const credText = await getProviderCredentialText(assignedProviderUserId);
-    const tier = deriveCredentialTierFromText({ userRole: 'provider', providerCredentialText: credText });
+    const care = await readStaffCareEligibility(assignedProviderUserId, agencyId);
+    const tier = care.credentialTier === 'unknown'
+      ? deriveCredentialTierFromText({ userRole: care.agencyRole, providerCredentialText: await getProviderCredentialText(assignedProviderUserId) })
+      : care.credentialTier;
     const tierInfo = resolveIntakeTier(tier);
     if (!tierInfo) {
       return res.status(400).json({

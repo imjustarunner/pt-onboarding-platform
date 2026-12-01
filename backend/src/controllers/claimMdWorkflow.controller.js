@@ -8,7 +8,7 @@ import { assertClinicalWorkActive, visibleClinicalWork } from '../services/clini
 import { determineLicenseStatus } from '../utils/credentialNormalization.js';
 import { listPayerSetupRequests } from '../services/payerSetupCatalog.service.js';
 import {loadBillingPayerRules,evaluateClientBillingPayerRules,programForPolicy} from '../services/billingPayerRules.service.js';
-import {deriveCredentialTier} from '../utils/clinicalServiceCodeEligibility.js';
+import {deriveCredentialTierForProvider} from '../utils/credentialNormalization.js';
 import {filterServiceCodesForCredential,loadCredentialOverrides,grantedServiceCodesForProvider} from '../services/billingRules.service.js';
 import {linkedServiceLineBlockers} from '../../../frontend/src/navigation/linkedServiceBilling.js';
 import { loadClaimFamily, claimRecordId } from '../services/claimFamily.service.js';
@@ -116,7 +116,9 @@ export async function prepareClaimReview(agencyId, claimId) {
     if (linePolicy.supervisorUserId !== policy.supervisorUserId || linePolicy.billingMode !== policy.billingMode)
       readiness.blockers.push('Services with different billing supervisors need separately documented encounters and claims.');
   }
-  const [users] = await pool.execute('SELECT id,first_name,last_name,credential,role,title FROM users WHERE id IN (?,?)', [providerId,policy.supervisorUserId || 0]);
+  const [users] = await pool.execute(`SELECT u.id,u.first_name,u.last_name,u.credential,u.role,u.title,u.employment_type,ua.agency_role
+    FROM users u LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
+    WHERE u.id IN (?,?)`, [agencyId,providerId,policy.supervisorUserId || 0]);
   await Promise.all(users.map(async u => { u.npi = await providerBillingNpi({ agencyId, userId: u.id, coreNpi: u.npi }); }));
   const person = id => { const u=users.find(r=>Number(r.id)===Number(id)); return u?{id:Number(u.id),firstName:u.first_name,lastName:u.last_name,npi:u.npi || null,profileLicenseStatus:determineLicenseStatus(u).status}:null; };
   const configuredPayerPolicy = await loadPayerPolicy(agencyId, insurance?.primary?.payerId, insurance?.primary?.planType);
@@ -124,7 +126,7 @@ export async function prepareClaimReview(agencyId, claimId) {
   const supervision = evaluateSupervisedBilling({ policy,payerPolicy,dateOfService:claim.date_of_service,serviceProvider:person(providerId),supervisor:person(policy.supervisorUserId),note:documentation.note });
   const treatingUser=users.find(user=>Number(user.id)===providerId);
   const [credentialOverrides,providerGrants]=await Promise.all([loadCredentialOverrides('CO'),grantedServiceCodesForProvider(agencyId,providerId)]);
-  const credentialTier=deriveCredentialTier({userRole:treatingUser?.role,providerCredentialText:treatingUser?.credential});
+  const credentialTier=deriveCredentialTierForProvider(treatingUser);
   const permitted=new Set(filterServiceCodesForCredential(lines.map(line=>line.procedure_code),credentialTier,credentialOverrides,providerGrants));
   supervision.providerCodePermissions={credentialTier,grants:providerGrants,rules:[...credentialOverrides]};
   for(const line of lines)if(!permitted.has(line.procedure_code))readiness.blockers.push(`${line.procedure_code} is not enabled for the treating provider. Review their billing rules and individual grants.`);

@@ -1,13 +1,13 @@
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
-import { deriveCredentialTierFromText, isFullyLicensedCredentialText, isBachelorsCredentialText } from '../utils/credentialNormalization.js';
+import { deriveCredentialTierForProvider, isClinicalIntern, isFullyLicensedCredentialText, isBachelorsCredentialText } from '../utils/credentialNormalization.js';
 import { ageOnDate, diagnosisAlerts, evaluateDiagnosisRules, normalizeDiagnosisCode, validDiagnosisCode } from './clinicalDiagnosisPolicy.rules.js';
 
 const object = value => { if(value && typeof value==='object')return value;try{return JSON.parse(value || '{}');}catch{return {};}};
 const array = value => { const parsed=object(value);return Array.isArray(parsed)?parsed:[]; };
 const fail=(status,message,code='DIAGNOSIS_REVIEW_REQUIRED')=>Object.assign(new Error(message),{status,code});
-const credentialTierFor = actor => isBachelorsCredentialText(actor?.credential) && !isFullyLicensedCredentialText(actor?.credential) ? 'bachelors' : deriveCredentialTierFromText({userRole:actor?.role,providerCredentialText:actor?.credential});
+const credentialTierFor = actor => !isClinicalIntern(actor) && isBachelorsCredentialText(actor?.credential) && !isFullyLicensedCredentialText(actor?.credential) ? 'bachelors' : deriveCredentialTierForProvider(actor);
 const missingSchema=error=>['ER_NO_SUCH_TABLE','ER_BAD_FIELD_ERROR'].includes(error?.code);
 
 export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clinicalPool) {
@@ -16,7 +16,7 @@ export async function loadClientDiagnosesWithReviews({agencyId,clientId},db=clin
   try { [reviews]=await db.execute('SELECT * FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=? ORDER BY id DESC',[agencyId,clientId]); }
   catch(error){ if(!missingSchema(error))throw error; }
   const authors=[...new Set((rows || []).map(row=>Number(row.created_by_user_id)).filter(Boolean))];
-  const [clinicians]=authors.length?await pool.execute(`SELECT id,role,credential FROM users WHERE id IN (${authors.map(()=>'?').join(',')})`,authors):[[]];
+  const [clinicians]=authors.length?await pool.execute(`SELECT id,role,credential,title,employment_type FROM users WHERE id IN (${authors.map(()=>'?').join(',')})`,authors):[[]];
   return (rows || []).map(d=>{
     const history=reviews.filter(r=>Number(r.diagnosis_id)===Number(d.id)).map(review=>({...review,evaluation_note:review.evaluation_note ? maybeDecryptNotePayload(review.evaluation_note) : null,review_reason:review.review_reason ? maybeDecryptNotePayload(review.review_reason) : ''}));
     const review=history[0];
@@ -34,7 +34,7 @@ export async function listClientDiagnosisAlerts({agencyId,clientId,asOfDate}={})
 async function providerContext({agencyId,providerUserId,clientId}) {
   const [[client]]=await pool.execute('SELECT id,agency_id,date_of_birth FROM clients WHERE id=? LIMIT 1',[clientId]);
   if(!client)throw fail(404,'Client not found.');
-  const [[provider]]=providerUserId?await pool.execute('SELECT u.id,u.role,u.credential,ua.claim_billing_mode,ua.claim_billing_supervisor_user_id FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? WHERE u.id=? LIMIT 1',[agencyId,providerUserId]):[[]];
+  const [[provider]]=providerUserId?await pool.execute('SELECT u.id,u.role,u.credential,u.title,u.employment_type,ua.agency_role,ua.claim_billing_mode,ua.claim_billing_supervisor_user_id FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? WHERE u.id=? LIMIT 1',[agencyId,providerUserId]):[[]];
   const [supervisors]=providerUserId?await pool.execute("SELECT supervisor_id FROM supervisor_assignments WHERE agency_id=? AND supervisee_id=? AND supervisor_type IN ('clinical','billing') ORDER BY is_primary DESC,id",[agencyId,providerUserId]):[[]];
   const supervisorId=Number(provider?.claim_billing_supervisor_user_id || supervisors?.[0]?.supervisor_id)||null;
   let nonFAllowed=false;
@@ -93,7 +93,7 @@ export async function validateDiagnosisWrite({agencyId,clientId,createdByUserId,
   if(concernKind==='learning_concern')return;
   if(!validDiagnosisCode(icd10Code))throw fail(400,'Enter a valid ICD-10-CM diagnosis code.');
   if(!String(justification || '').trim())throw fail(400,`${normalizeDiagnosisCode(icd10Code)} requires its own clinical justification.`);
-  const [[actor]]=await pool.execute('SELECT u.role,u.credential FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? WHERE u.id=? LIMIT 1',[agencyId,createdByUserId]);
+  const [[actor]]=await pool.execute('SELECT u.role,u.credential,u.title,u.employment_type,ua.agency_role FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? WHERE u.id=? LIMIT 1',[agencyId,createdByUserId]);
   if(!actor)throw fail(403,'An agency clinical relationship is required to add diagnoses.');
   const tier=credentialTierFor(actor);
   if(normalizeDiagnosisCode(icd10Code).startsWith('F') && externalDiagnosis)await validateExternalDiagnosis({agencyId,clientId,externalDiagnosis});

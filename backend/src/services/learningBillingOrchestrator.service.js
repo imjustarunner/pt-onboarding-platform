@@ -5,13 +5,12 @@ import LearningSubscription from '../models/LearningSubscription.model.js';
 import LearningService from '../models/LearningService.model.js';
 import QuickbooksSyncJob from '../models/QuickbooksSyncJob.model.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
-import User from '../models/User.model.js';
+import { readStaffCareEligibility } from './staffCareEligibility.service.js';
 import {
   resolvePolicyRuleForServiceCode,
   computeUnitsFromRule,
   enforceDailyUnitsCap
 } from './billingPolicy.service.js';
-import { deriveCredentialTier } from '../utils/clinicalServiceCodeEligibility.js';
 
 function idempotencyKeyForCharge({ agencyId, sessionId, mode }) {
   return `learning_charge:${agencyId}:${sessionId}:${mode}`;
@@ -104,11 +103,7 @@ export class LearningBillingOrchestrator {
     const serviceCode = String(officeEvent?.service_code || '').trim().toUpperCase() || null;
     let credentialTier = null;
     if (Number(session?.assigned_provider_id || 0) > 0) {
-      const provider = await User.findById(Number(session.assigned_provider_id));
-      credentialTier = deriveCredentialTier({
-        userRole: provider?.role || null,
-        providerCredentialText: provider?.credential || null
-      });
+      credentialTier = (await readStaffCareEligibility(Number(session.assigned_provider_id), agencyId)).credentialTier;
     }
     const minutes = durationMinutes(session?.scheduled_start_at, session?.scheduled_end_at);
     const serviceDate = toDateOnly(session?.scheduled_start_at);

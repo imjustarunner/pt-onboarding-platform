@@ -19,7 +19,7 @@ export async function assignmentServicesForProviders(agencyId, providerIds, db =
   const ids = [...new Set(providerIds.map(Number).filter(id => id > 0))];
   if (!ids.length) return new Map();
   const marks = ids.map(() => '?').join(',');
-  const [people] = await db.execute(`SELECT u.id,u.role,u.status,u.credential,u.sees_clients,u.has_provider_access,u.is_active,u.is_archived,
+  const [people] = await db.execute(`SELECT u.id,u.role,u.status,u.credential,u.title,u.employment_type,u.is_hourly_worker,u.sees_clients,u.has_provider_access,u.is_active,u.is_archived,
     ua.agency_role,COALESCE(ua.is_active,1) AS membership_active,p.public_details_json
     FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
     LEFT JOIN provider_public_profiles p ON p.user_id=u.id WHERE u.id IN (${marks})`, [agencyId,...ids]);

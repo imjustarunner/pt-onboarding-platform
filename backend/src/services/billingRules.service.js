@@ -1,5 +1,6 @@
 import pool from '../config/database.js';
-import { deriveCredentialTier, eligibleServiceCodesForTier, isServiceCodeDeniedForTier } from '../utils/clinicalServiceCodeEligibility.js';
+import { eligibleServiceCodesForTier, isServiceCodeDeniedForTier } from '../utils/clinicalServiceCodeEligibility.js';
+import { deriveCredentialTierForProvider } from '../utils/credentialNormalization.js';
 import {loadBillingPayerRules,programCredentialAllowed,programServiceAllowed,PAYER_PROGRAMS} from './billingPayerRules.service.js';
 import {listPayerSetupRequests} from './payerSetupCatalog.service.js';
 // A broad sees_clients flag alone does not make a support account a provider.
@@ -190,10 +191,10 @@ export async function saveProviderServiceGrant({ agencyId, userId, serviceCode, 
 
 export async function listBillingRuleProviders(agencyId) {
   const [rows] = await pool.execute(
-    `SELECT u.id, u.first_name, u.last_name, u.credential, u.role,u.has_provider_access,u.sees_clients
+    `SELECT u.id, u.first_name, u.last_name, u.credential, u.role,u.title,u.employment_type,u.has_provider_access,u.sees_clients,ua.agency_role
      FROM users u
-     WHERE EXISTS(SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1)
-       AND COALESCE(u.is_active, 1) = 1 AND COALESCE(u.is_archived,0)=0
+     JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1
+     WHERE COALESCE(u.is_active, 1) = 1 AND COALESCE(u.is_archived,0)=0
        AND ${BILLING_PROVIDER_SQL}
      ORDER BY u.first_name, u.last_name, u.id`,
     [Number(agencyId)]
@@ -217,10 +218,7 @@ export async function listBillingRuleProviders(agencyId) {
     byUser.get(id).push(codeOf(grant.service_code));
   }
   return [...new Map((rows || []).filter(isBillingRuleProvider).map(row=>[Number(row.id),row])).values()].map((row) => {
-    const tier = deriveCredentialTier({
-      userRole: row.agency_role || row.role,
-      providerCredentialText: row.credential
-    });
+    const tier = deriveCredentialTierForProvider(row);
     return {
       id: Number(row.id),
       name: `${row.first_name || ''} ${row.last_name || ''}`.trim() || `Provider ${row.id}`,

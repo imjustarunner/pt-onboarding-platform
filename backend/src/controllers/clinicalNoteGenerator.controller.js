@@ -28,8 +28,7 @@ import User from '../models/User.model.js';
 import Agency from '../models/Agency.model.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import {draftAppointmentOptions,linkDraftAppointment} from '../services/clinicalDraftAppointmentRepair.service.js';
-import { deriveCredentialTier, eligibleServiceCodesForTier, assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
-import { classifyHcbsCategory } from '../utils/credentialNormalization.js';
+import { eligibleServiceCodesForTier, assertServiceCodeAllowed } from '../utils/clinicalServiceCodeEligibility.js';
 import { getNoteAidToolById } from '../config/noteAidTools.js';
 import { resolveClinicalToolId } from '../config/clinicalNoteToolRouting.js';
 import { loadNarrivaSettings } from '../services/narrivaPlatformSettings.service.js';
@@ -516,14 +515,7 @@ export const getClinicalNotesContext = async (req, res, next) => {
 
     const careEligibility = await readStaffCareEligibility(req.user.id, agencyId);
     const providerCredentialText = careEligibility.credential;
-    const tier = deriveCredentialTier({
-      userRole: careEligibility.agencyRole,
-      providerCredentialText
-    });
-    const hcbs = classifyHcbsCategory({
-      credential: providerCredentialText,
-      role: req.user?.role
-    });
+    const tier = careEligibility.credentialTier;
     const policyEligibleCodes = await listEligiblePolicyServiceCodes({ agencyId, credentialTier: tier });
     const serviceCodeCatalog = await getAgencyServiceCodeCatalog({ agencyId });
     // Prefer policy-derived eligibility when present; otherwise fallback to catalog/tier rules.
@@ -547,7 +539,7 @@ export const getClinicalNotesContext = async (req, res, next) => {
       derivedTier: tier,
       organizationSlug: agency?.slug || '',
       treatmentPlanPathways: treatmentPlanPathways({ organizationSlug: agency?.slug, credentialTier: tier }),
-      hcbsCategory: hcbs.category || null,
+      hcbsCategory: careEligibility.hcbsCategory || null,
       careEligibility,
       ...writerPolicy,
       eligibleServiceCodes: careEligibility.canProvideCare ? visibleServiceCodes : [],
