@@ -37,7 +37,7 @@ export async function rescheduleAppointment(req, res, next) {
     if (!['single', 'future'].includes(scope) || scope === 'future' && !plan.canMoveSeries) {
       return res.status(400).json({ error: { message: 'Choose just this session or this and all future sessions.' } });
     }
-    if (plan.inPerson) {
+    if (plan.requiresOfficeRoom) {
       const room = plan.rooms.find(r => r.id === Number(req.body.roomId));
       if (!room) return res.status(409).json({ error: { message: 'Choose an available room for the new time.' } });
       if (!appointment.officeEventId) {

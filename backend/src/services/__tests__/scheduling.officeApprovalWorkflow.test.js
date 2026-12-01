@@ -1,3 +1,4 @@
+import { officeAutomaticApprovalActor } from '../officeAutomaticApprovalIdentity.js';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 vi.mock('../officeRequestEmails.service.js', () => ({ queueOfficeRequestReview: vi.fn(), queueOfficeDecisionEmail: vi.fn() }));
 const m = vi.hoisted(() => ({
@@ -377,4 +378,17 @@ it('opens only the explicitly released date to another provider with their own r
   expect(approvalAssignmentConflict(request, room, { ...window, startDate: '2026-11-11' }, inventory, now)).toContain('standing assignment');
   expect(approvalAssignmentConflict({ ...request, recurrence: 'WEEKLY' }, room, window, inventory, now)).toContain('standing assignment');
   expect(approvalAssignmentConflict(request, room, window, { ...inventory, events: [{ ...released, booked_provider_id: 53 }] }, now)).toContain('standing assignment');
+});
+
+it('limits automatic review to one request and provider, even in a shared office', async () => {
+  m.booking.mockResolvedValue([booking, { ...booking, id: 38 }]);
+  const automatic = officeAutomaticApprovalActor({ agencyIds: [2], requestKey: 'booking:37', providerId: 525, preservePast: true });
+  const rows = await listOfficeApprovals(automatic);
+  expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ key: 'booking:37', preservePast: true });
+  expect(m.agencies).not.toHaveBeenCalled();
+  await expect(listOfficeApprovals({ ...automatic })).rejects.toMatchObject({ status: 403 });
+});
+it('retains historical dates only for the explicit system reconciliation', () => {
+  const request = { startDate: '2026-10-16', recurrence: 'ONCE', occurrenceCount: 1, slots: [{ startHour: 17, endHour: 19 }], preservePast: true };
+  expect(approvalWindow(request, 'America/Denver', new Date('2026-12-01T12:00:00Z'))).toMatchObject({ startDate: '2026-10-16', checkedDates: ['2026-10-16'] });
 });

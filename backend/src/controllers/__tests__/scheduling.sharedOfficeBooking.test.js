@@ -124,3 +124,13 @@ it('rejects an unassigned client before creating an office request or owned-offi
  expect(next).toHaveBeenCalledWith(expect.objectContaining({status:403}));
  expect(bookSessionInOwnedOffice).not.toHaveBeenCalled();expect(queueOwnedOfficeSession).not.toHaveBeenCalled();expect(m.create).not.toHaveBeenCalled();
 });
+
+it('returns a completed session receipt when a free room was automatically reserved', async () => {
+ m.create.mockResolvedValue({id:9,autoApproved:true,status:'APPROVED',approvalResult:{ok:true,linkedEventIds:[41]}});
+ const req={user:{id:501,role:'provider'},body:{agencyId:2,officeLocationId:1,clientId:81,serviceLocationId:22,
+  startAt:'2026-11-26T13:00:00',endAt:'2026-11-26T14:00:00',appointmentTypeCode:'SESSION',modality:'IN_PERSON',serviceCode:'90837'}};
+ const res=response(),next=vi.fn();await createOfficeBookingRequest(req,res,next);
+ expect(next).not.toHaveBeenCalled();
+ expect(res.json).toHaveBeenCalledWith(expect.objectContaining({kind:'auto_booked',pendingApproval:false,linkedEventIds:[41]}));
+ expect(m.create).toHaveBeenCalledWith(expect.objectContaining({serviceLocationId:22}));
+});

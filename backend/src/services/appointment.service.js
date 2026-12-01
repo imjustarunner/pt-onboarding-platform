@@ -527,6 +527,12 @@ async function createLockedAppointment({
     try {
       const linked=await (await import('./automaticOfficeReservation.service.js')).automaticOfficeReservations.assign(appt.id,createdByUserId,{agencyId:aid,providerId:providerUserId});
       if(linked.linked){appt.roomId=linked.roomId;appt.officeLocationId=linked.officeLocationId;}
+      else if (Number(new Date(String(start).replace(' ', 'T') + 'Z')) > Date.now() && ['no_covering_reservation','actor_required'].includes(linked.reason)) {
+        const reserved = await (await import('./sessionOfficeBooking.service.js')).reserveRoomForSavedSession(appt.id, createdByUserId);
+        if (reserved.linked && reserved.appointment) Object.assign(appt, reserved.appointment);
+      } else if (['multiple_reserved_rooms','room_busy_retry','reservation_changed','appointment_changed'].includes(linked.reason)) {
+        throw Object.assign(new Error('The session is saved. Open its office reservations and choose the existing room before booking again.'), { status: 409, code: 'BOOKING_INCOMPLETE' });
+      }
     } catch(error) {error.appointmentId=appt.id;error.createdAppointmentIds=[appt.id];throw error;}
   }
 

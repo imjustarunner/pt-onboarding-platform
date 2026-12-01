@@ -6,12 +6,14 @@ class AgencyServiceLocation {
       `SELECT l.*,
               o.name AS billing_office_name,
               COALESCE(o.physical_office_location_id, o.id) AS physical_office_location_id,
+              physical.name AS physical_office_name,
               o.street_address AS billing_office_street,
               o.city AS billing_office_city,
               o.state AS billing_office_state,
               o.postal_code AS billing_office_postal
        FROM agency_service_locations l
        LEFT JOIN office_locations o ON o.id = l.billing_office_location_id
+       LEFT JOIN office_locations physical ON physical.id = COALESCE(o.physical_office_location_id, o.id)
        WHERE l.agency_id = ?
          AND (? = 1 OR l.is_active = 1)
        ORDER BY
@@ -32,12 +34,14 @@ class AgencyServiceLocation {
       `SELECT l.*,
               o.name AS billing_office_name,
               COALESCE(o.physical_office_location_id, o.id) AS physical_office_location_id,
+              physical.name AS physical_office_name,
               o.street_address AS billing_office_street,
               o.city AS billing_office_city,
               o.state AS billing_office_state,
               o.postal_code AS billing_office_postal
        FROM agency_service_locations l
        LEFT JOIN office_locations o ON o.id = l.billing_office_location_id
+       LEFT JOIN office_locations physical ON physical.id = COALESCE(o.physical_office_location_id, o.id)
        WHERE l.id = ?
        LIMIT 1`,
       [id]

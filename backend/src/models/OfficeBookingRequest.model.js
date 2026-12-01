@@ -12,7 +12,7 @@ class OfficeBookingRequest {
   static async create(input) {
     if (!['PROVIDER_REQUEST','INTAKE_REQUEST'].includes(input.requestType || 'PROVIDER_REQUEST')) return this.insert(input);
     const db = await pool.getConnection();
-    let locked=false;
+    let locked=false,released=false;
     try {
       await lockOfficeRequests(db); locked=true;
       await db.beginTransaction();
@@ -20,10 +20,17 @@ class OfficeBookingRequest {
       const result=await this.insert({...input,roomId:allocation.roomId},db);
       await db.commit();
       await unlockOfficeRequests(db);locked=false;
+      db.release();released=true;
+      const context = typeof input.sessionContext === 'string' ? JSON.parse(input.sessionContext) : input.sessionContext || {};
+      const sessionBooking = Number(input.clientId) > 0 || Number(context.appointmentId) > 0 || !!context.appointmentSeriesId;
+      if (sessionBooking) {
+        const { settleOfficeRequest } = await import('../services/officeAutomaticApproval.service.js');
+        return await settleOfficeRequest({ source: 'booking', id: result.id, providerId: result.requested_provider_id, officeId: result.office_location_id, agencyId: context.agencyId }, result);
+      }
       await this.notifyPending(result);
       return result;
-    } catch(error) { await db.rollback(); throw error; }
-    finally { if(locked)await unlockOfficeRequests(db); db.release(); }
+    } catch(error) { if(!released)await db.rollback(); throw error; }
+    finally { if(locked)await unlockOfficeRequests(db); if(!released)db.release(); }
   }
   static async notifyPending(result) {
     try {
@@ -47,7 +54,7 @@ class OfficeBookingRequest {
     appointmentSubtypeCode = null,
     serviceCode = null,
     modality = null,
-    sessionContext = null
+    sessionContext = null, serviceLocationId = null, addonServiceCodes = null
   }, db = pool) {
     if (['PROVIDER_REQUEST','INTAKE_REQUEST'].includes(requestType)) {
       const office = await OfficeLocation.findById(officeLocationId);
@@ -100,6 +107,8 @@ class OfficeBookingRequest {
       );
     }
     if (sessionContext) await db.execute('UPDATE office_booking_requests SET session_context_json = ? WHERE id = ?', [JSON.stringify(sessionContext), result.insertId]);
+    if (serviceLocationId) await db.execute('UPDATE office_booking_requests SET service_location_id=? WHERE id=?', [serviceLocationId,result.insertId]);
+    if (addonServiceCodes?.length) await db.execute('UPDATE office_booking_requests SET addon_service_codes_json=? WHERE id=?', [JSON.stringify(addonServiceCodes),result.insertId]);
     const [[row]] = await db.execute('SELECT * FROM office_booking_requests WHERE id=?',[result.insertId]);
     if(db===pool)await this.notifyPending(row);
     return row;
