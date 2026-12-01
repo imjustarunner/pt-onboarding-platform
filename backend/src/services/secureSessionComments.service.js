@@ -89,11 +89,14 @@ export function createSecureSessionComments(overrides = {}) {
     const [[membership]] = await db.execute('SELECT user_id FROM user_agencies WHERE user_id=? AND agency_id=? AND COALESCE(is_active,1)=1', [current.id, a.agency_id]);
     if (!membership) return false;
     const [[assignment]] = await db.execute('SELECT id,is_active FROM client_provider_assignments WHERE client_id=? AND provider_user_id=? ORDER BY is_active DESC,id DESC LIMIT 1', [a.client_id, current.id]);
-    // An explicitly ended assignment wins over a stale legacy primary field.
-    if (assignment) return Number(assignment.is_active) === 1;
-    if (Number(a.legacy_provider_id) === Number(current.id)) return true;
+    if (Number(assignment?.is_active) === 1) return true;
     const services = await d.services(a.client_id, a.agency_id, db);
-    return services.some(service => Number(service.is_active) === 1 && Number(service.provider_user_id) === Number(current.id) && serviceMatchesAppointment(service, a));
+    if (services.some(service => Number(service.is_active) === 1 && String(service.service_status || 'active') === 'active'
+      && Number(service.provider_user_id) === Number(current.id) && serviceMatchesAppointment(service, a))) return true;
+    // An ended provider/day assignment still defeats a stale legacy primary;
+    // an independently active, matching service above is current care evidence.
+    if (assignment) return false;
+    return Number(a.legacy_provider_id) === Number(current.id);
   }
   async function access(user, appointmentId, clientId, db = d.db, lock = false) {
     const current = await actor(user, db);

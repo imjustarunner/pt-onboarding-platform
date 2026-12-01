@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
 /**
  * Computed Client Readiness checklist (staff → onboarded, provider → current).
  *
@@ -76,22 +77,9 @@ async function isAssignedProvider(providerUserId, clientId) {
   const pid = Number(providerUserId || 0);
   const cid = Number(clientId || 0);
   if (!pid || !cid) return false;
-  try {
-    const [rows] = await pool.execute(
-      `SELECT 1
-       FROM client_provider_assignments
-       WHERE client_id = ?
-         AND provider_user_id = ?
-         AND is_active = TRUE
-       LIMIT 1`,
-      [cid, pid]
-    );
-    if (rows?.[0]) return true;
-  } catch (e) {
-    if (e?.code !== 'ER_NO_SUCH_TABLE' && e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
-  }
-  const client = await Client.findById(cid);
-  return Number(client?.provider_id || 0) === pid;
+  const assignment=clinicalClientAssignmentSql({providerId:pid});
+  const [rows]=await pool.execute(`SELECT c.id FROM clients c WHERE c.id=? AND ${assignment.sql} LIMIT 1`,[cid,...assignment.params]);
+  return !!rows?.length;
 }
 
 /** @deprecated Legacy onboarding doc keys — use paperPacketDocumentCatalog. */
@@ -136,6 +124,13 @@ async function hasActiveProvider(clientId) {
   } catch (e) {
     if (e?.code !== 'ER_NO_SUCH_TABLE' && e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
   }
+  const [services]=await pool.execute(`SELECT service.provider_user_id FROM client_service_enrollments service
+    JOIN clients c ON c.id=service.client_id
+    JOIN user_agencies member ON member.user_id=service.provider_user_id AND member.agency_id=service.agency_id AND COALESCE(member.is_active,1)=1
+    WHERE service.client_id=? AND service.service_kind='counseling' AND service.is_active=1 AND COALESCE(service.service_status,'active')='active'
+      AND (c.agency_id=service.agency_id OR EXISTS (SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=service.agency_id AND ca.is_active=1))
+    ORDER BY service.id LIMIT 1`,[clientId]);
+  if(services?.[0]?.provider_user_id)return Number(services[0].provider_user_id);
   const client = await Client.findById(clientId);
   return Number(client?.provider_id || 0) || null;
 }
@@ -909,6 +904,7 @@ export async function listProviderOnboardingQueue({ agencyId, providerUserId, li
   const pid = Number(providerUserId || 0);
   if (!aid || !pid) return [];
   const lim = Math.max(1, Math.min(Number(limit) || 100, 300));
+  const assignment = clinicalClientAssignmentSql({providerId:pid,agencyId:aid});
 
   const [rows] = await pool.execute(
     `SELECT
@@ -943,23 +939,14 @@ export async function listProviderOnboardingQueue({ agencyId, providerUserId, li
      WHERE c.agency_id = ?
        AND UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'
        AND LOWER(COALESCE(cs.status_key, '')) IN ('onboarded', 'packet', 'pending', 'screener', 'prospective')
-       AND (
-         c.provider_id = ?
-         OR EXISTS (
-           SELECT 1
-           FROM client_provider_assignments cpa
-           WHERE cpa.client_id = c.id
-             AND cpa.provider_user_id = ?
-             AND cpa.is_active = TRUE
-         )
-       )
+       AND ${assignment.sql}
      ORDER BY
        CASE WHEN c.staff_onboarding_completed_at IS NULL THEN 0 ELSE 1 END,
        o.name ASC,
        c.submission_date DESC,
        c.id DESC
      LIMIT ${lim}`,
-    [aid, pid, pid]
+    [aid, ...assignment.params]
   );
 
   const out = [];

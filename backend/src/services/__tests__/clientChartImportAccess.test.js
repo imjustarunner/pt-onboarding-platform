@@ -10,8 +10,8 @@ it.each(['school_staff','client_guardian','guardian','client','staff','superviso
 it.each(['admin','support','provider','provider_plus'])('checks current membership or direct assignment for %s', async role => {
   await expect(requireClientChartImportAccess({ id:10, role }, 12, 2)).resolves.toEqual({ clientId:12, agencyId:2 });
   const [sql, params] = pool.execute.mock.calls[0];
-  expect(sql).toContain('ua.is_active=1'); expect(sql).toContain('p.is_active=1'); expect(sql).toContain('c.provider_id=?');
-  expect(sql).not.toContain('provider_school_assignments'); expect(params).toEqual([12,role,role,10,role,10,10]);
+  expect(sql).toContain('ua.is_active=1'); expect(sql).toContain('clinical_assignment.is_active=1');expect(sql).toContain('client_service_enrollments'); expect(sql).toContain('c.provider_id=?');
+  expect(sql).not.toContain('provider_school_assignments'); expect(params).toEqual([12,role,role,10,role,10,10,10,'counseling']);
 });
 it('denies an unassigned provider or revoked agency membership', async () => {
   pool.execute.mockResolvedValue([[]]);

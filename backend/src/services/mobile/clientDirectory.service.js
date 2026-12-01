@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../../utils/clinicalClientAssignmentSql.js';
 import pool from '../../config/database.js';
 import User from '../../models/User.model.js';
 import ClientSchoolStaffRoiAccess from '../../models/ClientSchoolStaffRoiAccess.model.js';
@@ -31,8 +32,9 @@ export function createMobileClientDirectory({db=pool,findUser=id=>User.findById(
   // My Clients is a personal caseload, including for administrators. Broader
   // record access remains available through the authorized full application.
   const conditions=visible.map(a=>{
-   scopeArgs.push(Number(user.id),Number(user.id));
-   return `(scoped.id=${Number(a.id)} AND (c.provider_id=? OR EXISTS(SELECT 1 FROM client_provider_assignments personal_assignment WHERE personal_assignment.client_id=c.id AND personal_assignment.provider_user_id=? AND personal_assignment.is_active=1)))`;
+   const assignment=clinicalClientAssignmentSql({providerId:Number(user.id),agencyId:Number(a.id)});
+   scopeArgs.push(...assignment.params);
+   return `(scoped.id=${Number(a.id)} AND ${assignment.sql})`;
   }).join(' OR ');
   const [rows]=await db.execute(`SELECT c.id,c.agency_id,c.organization_id,c.provider_id,c.full_name,c.initials,c.identifier_code,c.date_of_birth,c.client_type,c.status,scoped.id AS scope_agency_id FROM clients c JOIN agencies scoped ON scoped.id IN(${scope}) AND (c.agency_id=scoped.id OR c.organization_id=scoped.id OR EXISTS(SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=scoped.id AND ca.is_active=1) OR EXISTS(SELECT 1 FROM organization_affiliations affiliation WHERE affiliation.organization_id=c.organization_id AND affiliation.agency_id=scoped.id AND COALESCE(affiliation.is_active,1)=1)) WHERE COALESCE(c.status,'')<>'ARCHIVED' AND (${conditions}) AND (?='' OR LOCATE(?,COALESCE(c.full_name,''))>0 OR LOCATE(?,COALESCE(c.initials,''))>0) ORDER BY c.id DESC,scoped.id LIMIT 51 OFFSET ${page*50}`,[...visible.map(a=>Number(a.id)),...scopeArgs,query,query,query]);
   const cards=[],candidates=rows.slice(0,50);

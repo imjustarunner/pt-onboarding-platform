@@ -1,3 +1,4 @@
+import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess } from '../services/clientRecordAccess.service.js';
 import { assertClientDiagnosisPolicy } from '../services/clinicalDiagnosisPolicy.service.js';
 import { withIntakeDraftMutationLock } from '../services/intakeDraftMutationLock.service.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
@@ -124,28 +125,7 @@ function formatDateOnly(value) {
 }
 
 async function providerHasAssignedClientAccess({ requestingUserId, client }) {
-  const uid = Number(requestingUserId || 0);
-  const cid = Number(client?.id || 0);
-  if (!uid || !cid) return false;
-
-  try {
-    const [rows] = await pool.execute(
-      `SELECT 1
-       FROM client_provider_assignments
-       WHERE client_id = ?
-         AND provider_user_id = ?
-         AND is_active = TRUE
-       LIMIT 1`,
-      [cid, uid]
-    );
-    if (rows?.[0]) return true;
-  } catch (e) {
-    const msg = String(e?.message || '');
-    const missing = msg.includes("doesn't exist") || msg.includes('ER_NO_SUCH_TABLE');
-    if (!missing) throw e;
-  }
-
-  return Number(client?.provider_id || 0) === uid;
+  return sharedProviderHasAssignedClientAccess({ userId: requestingUserId, clientId: client?.id, client });
 }
 
 async function userHasAgencyAccessToClient({ userId, client }) {
@@ -183,7 +163,7 @@ async function userHasAgencyAccessToClient({ userId, client }) {
 
 /**
  * Verify the acting user has access to the given client.
- * Providers must be assigned via client_provider_assignments or legacy provider_id.
+ * Providers must have an active clinical caseload assignment.
  */
 async function ensureClientAccess({ userId, role, clientId }) {
   const client = await Client.findById(clientId, { includeSensitive: true });
@@ -228,6 +208,20 @@ async function resolveAssignedPrimaryProviderUserId(clientId, client = null) {
   }
 
   const resolvedClient = client || await Client.findById(cid, { includeSensitive: false });
+  if (safeInt(resolvedClient?.agency_id)) {
+    const [services] = await pool.execute(
+      `SELECT service.provider_user_id
+       FROM client_service_enrollments service
+       JOIN user_agencies member ON member.user_id=service.provider_user_id
+         AND member.agency_id=service.agency_id AND COALESCE(member.is_active,1)=1
+       WHERE service.client_id=? AND service.agency_id=? AND service.service_kind='counseling'
+         AND service.is_active=1 AND COALESCE(service.service_status,'active')='active'
+       ORDER BY service.id ASC LIMIT 1`,
+      [cid, Number(resolvedClient.agency_id)]
+    );
+    const providerId = safeInt(services?.[0]?.provider_user_id);
+    if (providerId) return providerId;
+  }
   return safeInt(resolvedClient?.provider_id);
 }
 

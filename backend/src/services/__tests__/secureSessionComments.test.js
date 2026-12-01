@@ -62,6 +62,10 @@ it('recognizes the occurrence provider through an active service enrollment when
   expect(await service.hasCurrentRights(provider,appointment)).toBe(true);
   expect(await service.hasCurrentRights({...provider,id:8},appointment)).toBe(false);
   db.execute.mockImplementation(async sql=>sql.includes('FROM user_agencies')?[[{user_id:7}]]:[[{id:30,is_active:0}]]);
+  expect(await service.hasCurrentRights(provider,appointment)).toBe(true);
+  services.mockResolvedValueOnce([]);
+  expect(await service.hasCurrentRights(provider,{...appointment,legacy_provider_id:7})).toBe(false);
+  services.mockResolvedValueOnce([{id:20,agency_id:2,is_active:1,service_status:'completed',provider_user_id:7,service_kind:'counseling'}]);
   expect(await service.hasCurrentRights(provider,appointment)).toBe(false);
 });
 

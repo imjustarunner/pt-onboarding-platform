@@ -1,3 +1,4 @@
+import { clinicalClientAssignmentSql } from '../utils/clinicalClientAssignmentSql.js';
 import { describeFamilySecureThread, familyMessageVisibilitySql } from '../services/familySecureMessageAccess.service.js';
 import {mobileAgencyIcon} from '../services/mobile/agencyBrand.service.js';
 import pool from '../config/database.js';
@@ -224,10 +225,11 @@ export const getMobileClientRecipients=mobile(async(req,res)=>{
  const page=Math.max(0,Math.min(1000,Number(req.query.page)||0));if(!Number.isInteger(page))throw fail(400,'Invalid client page.');let more=false;
  for(const agency of agencies){
   try{await requireNarrivaAgency({...user},agency.id);}catch(error){if([403,404].includes(error.status))continue;throw error;}
+  const assignment=clinicalClientAssignmentSql({providerId:user.id,agencyId:agency.id});
   const [clients]=await pool.execute(`SELECT c.id FROM clients c WHERE c.client_type IN('clinical','school')
    AND (c.agency_id=? OR EXISTS(SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
-   AND (c.provider_id=? OR EXISTS(SELECT 1 FROM client_provider_assignments p WHERE p.client_id=c.id AND p.provider_user_id=? AND p.is_active=1))
-   AND (?='' OR LOCATE(?,c.full_name)>0) ORDER BY c.id DESC LIMIT 21 OFFSET ${page*20}`,[agency.id,agency.id,user.id,user.id,query,query]);
+   AND ${assignment.sql}
+   AND (?='' OR LOCATE(?,c.full_name)>0) ORDER BY c.id DESC LIMIT 21 OFFSET ${page*20}`,[agency.id,agency.id,...assignment.params,query,query]);
   if(clients.length>20)more=true;
   for(const client of clients.slice(0,20)){
    try{const summary=await invoke(getMobileClientSummary,await clinicalContactRequest(req,agency.id,client.id));
