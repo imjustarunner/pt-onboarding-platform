@@ -275,7 +275,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  });
  it('rejects stale retention review after a document arrives',async()=>{
   const token=(await previewClientMerge({keepId:1,sourceIds:[2]})).retentionReviewToken;
-  await state.pool.query("INSERT INTO client_phi_documents VALUES(9,2,'new-signed.pdf')");
+  await state.pool.query("INSERT INTO client_phi_documents(id,client_id,storage_path) VALUES(9,2,'new-signed.pdf')");
   await expect(mergeClients({keepId:1,sourceIds:[2],actorUserId:40,retentionReviewToken:token})).rejects.toThrow('Reopen the comparison');
  });
  it('rolls back the whole merge on a guardian-permission conflict', async () => {
