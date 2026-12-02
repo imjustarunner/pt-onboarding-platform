@@ -382,6 +382,7 @@
               <div class="phr-info-row"><span class="phr-info-label">Work Email</span><span>{{ selectedUser.work_email || '—' }}</span></div>
             </div>
 
+            <SupervisionAgreementsPanel v-if="selectedUser.status==='ONBOARDING' && !standalonePlotline" :key="`supervision-${selectedUser.id}-${selectedAgencyId}`" :user-id="Number(selectedUser.id)" :agency-id="selectedAgencyId"/>
             <PrehireRequirementOverrides :key="selectedUser.id" :user-id="Number(selectedUser.id)" :agency-id="selectedAgencyId" @changed="load" />
 
             <!-- Countersign tasks -->
@@ -565,6 +566,7 @@
 import '../../styles/plotlinePeopleOperations.css';
 import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
 import PrehireRequirementOverrides from '../../components/admin/PrehireRequirementOverrides.vue';
+import SupervisionAgreementsPanel from '../../components/supervision/SupervisionAgreementsPanel.vue';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../../services/api';
@@ -597,6 +599,10 @@ const agencyChoices = computed(() => {
 const canChooseAgency = computed(() => agencyChoices.value.length > 1);
 const userPickedAgency = ref(false);
 const selectedAgencyId = ref('');
+const standalonePlotline=computed(()=>{
+ const agency=agencyChoices.value.find(item=>String(item.id)===String(selectedAgencyId.value));
+ try{const flags=typeof agency?.feature_flags==='string'?JSON.parse(agency.feature_flags):(agency?.feature_flags||{});return flags.plotlineOnly===true;}catch{return false;}
+});
 
 function resolvePickerAgencyId() {
   return pickDefaultAgencyChoiceId({

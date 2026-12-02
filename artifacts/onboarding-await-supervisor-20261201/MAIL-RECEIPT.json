@@ -1,0 +1,21 @@
+{
+  "checkedAt": "2026-12-02T03:14:46.347Z",
+  "executionIdentity": "codex-assistant-mail@ptonboard-dev.iam.gserviceaccount.com",
+  "applicationActor": "codex_assistant",
+  "ownerApproval": "Explicit instruction to notify Lillian and Brittany in this chat",
+  "rows": [
+    {
+      "request_id": "3273f5df-ca9a-4231-9db9-8ede4942f410",
+      "status": "sent",
+      "communication_id": 8827,
+      "automation_subject": "102232671486607199647"
+    },
+    {
+      "request_id": "99a09281-f440-4337-9945-b73a781d1a0f",
+      "status": "sent",
+      "communication_id": 8828,
+      "automation_subject": "102232671486607199647"
+    }
+  ],
+  "inboxReceiptConfirmed": false
+}

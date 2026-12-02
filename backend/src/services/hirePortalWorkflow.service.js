@@ -6,6 +6,7 @@ import { persistSchoolServiceAvailability } from './schoolServiceAvailability.se
 import {normalizeFocusAgeValues} from '../utils/providerFacetNormalization.js';
 import { FACET_FIELD_ALIASES } from '../constants/clinicalFacetFields.js';
 import pool from '../config/database.js';
+import {hireContractOnboardingDefaults} from './hireContractOnboarding.service.js';
 import { linkPrehireReceiptFile } from './hireJourney.service.js';
 import { builtInHireDocument, denverFingerprintingStep } from '../../../frontend/src/navigation/hireDocuments.js';
 import {createHash} from 'node:crypto';
@@ -13,7 +14,7 @@ import ProviderPublicProfile from '../models/ProviderPublicProfile.model.js';
 import { getHireUserSetup, persistHireUserSetup } from './hireUserSetup.service.js';
 import { getStaffCommunicationChoices, saveStaffCommunicationChoices } from './staffCommunicationChoices.service.js';
 import { isStaffCommunicationRole } from '../utils/staffCommunicationChoices.js';
-import { agreementsForUser, agreementPublic } from './supervisionAgreement.service.js';
+import { agreementsForUser, agreementPublic, isMentalHealthAgency } from './supervisionAgreement.service.js';
 import { CLINICAL_PROFILE_FIELDS, needsClinicalProfile, clinicalProfileForm } from '../utils/hireClinicalProfile.js';
 import { listClinicalFacetsForUser } from './providerClinicalFacets.service.js';
 import { encryptGuardianIntake, decryptGuardianIntake } from './guardianIntakeEncryption.service.js';
@@ -228,10 +229,12 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
   }
   for (const task of pTasks || []) if (!contract.includes(task)) add('pre_hire', { key: `task-${task.id}`, kind: 'task', title: task.title, task, required: !!task.isRequired, complete: task.status === 'completed' });
   if (user.status === 'ONBOARDING') {
+    const contractDefaults = await hireContractOnboardingDefaults(user.id,agencyId,packet);
     const agreements = await agreementsForUser(user.id, agencyId);
+    if(contractDefaults?.supervisionRequired && await isMentalHealthAgency(agencyId) && !agreements.some(a=>Number(a.supervisee_user_id)===Number(user.id)))add('onboarding',{key:'supervision-assignment',kind:'supervision-assignment',title:'Confirm your clinical supervisor',complete:false,instructions:'Your employment agreement requires clinical supervision. People Operations must confirm your assigned supervisor before the supervision agreement can be signed.'});
     for (const row of agreements.filter(a => Number(a.supervisee_user_id) === Number(user.id))) {
       const agreement = agreementPublic(row,user.id);
-      add('onboarding', {key:`supervision-agreement-${row.id}`,kind:'supervision-agreement',title:`Supervision agreement · ${agreement.document.parties[0].name}`,agreement,complete:agreement.complete});
+      add('onboarding', {key:`supervision-agreement-${row.id}`,kind:'supervision-agreement',title:`Supervision agreement · ${agreement.document.parties[0].name}`,agreement,complete:agreement.complete,submissionComplete:!row.revoked_at && !!agreement.superviseeSignedAt});
     }
   }
   if (onboardingClosed && stored('onboarding', 'clinical-profile')) {

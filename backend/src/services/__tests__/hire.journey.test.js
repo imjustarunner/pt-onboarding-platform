@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), getConnection: vi.fn(), assertGuides: vi.fn() }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), getConnection: vi.fn(), assertGuides: vi.fn(), assertSupervision: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: mocks, onTableWrite: vi.fn() }));
 vi.mock('../companyDocumentLearning.service.js', () => ({ assertOnboardingGuideTraining: mocks.assertGuides }));
+vi.mock('../supervisionAgreement.service.js',()=>({assertOnboardingSupervisionAgreements:mocks.assertSupervision}));
 vi.mock('../portalTraining.service.js', () => ({ portalModuleForms: vi.fn(async () => ({ fields: [] })) }));
 import { taskPhase, taskProgress, creditedActivitySeconds, recordOnboardingActivity, completeOnboarding, requireOnboardingSubmitted } from '../hireJourney.service.js';
 
 const db = { execute: mocks.execute, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() };
-beforeEach(() => { vi.clearAllMocks(); mocks.assertGuides.mockReset().mockResolvedValue(undefined); mocks.getConnection.mockResolvedValue(db); });
+beforeEach(() => { vi.clearAllMocks(); mocks.assertGuides.mockReset().mockResolvedValue(undefined); mocks.assertSupervision.mockReset().mockResolvedValue(undefined); mocks.getConnection.mockResolvedValue(db); });
 describe('process separation', () => {
   it('keeps the legacy employee profile module out of pre-hire', () => expect(taskPhase({ task_type: 'training', title: 'Complete New Employee Onboarding & Profile Setup', metadata: { portalPhase: 'pre_hire' } }, 'PREHIRE_OPEN')).toBe('onboarding'));
   it('keeps contracts in prehire after promotion', () => expect(taskPhase({ metadata: '{"contractGeneration":true}' }, 'ONBOARDING')).toBe('pre_hire'));
@@ -89,4 +90,28 @@ describe('payroll submission', () => {
     completionDb({ pending: true }); await expect(completeOnboarding(1)).rejects.toThrow('required onboarding');
     expect(mocks.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO payroll_time_claims'))).toBe(false);
   });
+});
+
+// Employee submission is not final staff activation.
+it('submits employee work using the own-signature gate rather than waiting for the supervisor',async()=>{
+ mocks.execute.mockImplementation(async sql=>sql.startsWith('SELECT status')?[[{status:'ONBOARDING',role:'intern'}]]:
+  sql.includes('SELECT * FROM hire_journeys')?[[{agency_id:2}]]:
+  sql.includes('FROM tasks WHERE')?[[{id:1,task_type:'document',is_required:1,status:'completed',metadata:{portalPhase:'onboarding'}}]]:
+  sql.startsWith('SELECT * FROM users')?[[{id:8,status:'ONBOARDING'}]]:[[]]);
+ await completeOnboarding(8);
+ expect(mocks.assertSupervision).toHaveBeenCalledWith(8,2,db,{employeeSubmission:true});
+ expect(mocks.execute.mock.calls.some(([sql])=>sql.includes('SET onboarding_completed_at'))).toBe(true);
+});
+it('never submits when the employee has not signed their required agreement',async()=>{
+ mocks.execute.mockImplementation(async sql=>sql.startsWith('SELECT status')?[[{status:'ONBOARDING'}]]:sql.includes('SELECT * FROM hire_journeys')?[[{agency_id:2}]]:[[]]);
+ mocks.assertSupervision.mockRejectedValueOnce(Object.assign(new Error('Sign your current supervision agreement'),{status:409}));
+ await expect(completeOnboarding(8)).rejects.toMatchObject({status:409});expect(db.rollback).toHaveBeenCalled();
+ expect(mocks.execute.mock.calls.some(([sql])=>sql.includes('SET onboarding_completed_at'))).toBe(false);
+});
+it('rechecks both current signatures at activation even after employee submission',async()=>{
+ mocks.execute.mockImplementation(async sql=>sql.includes('SELECT * FROM hire_journeys')?[[{agency_id:2,onboarding_completed_at:'2026-12-01'}]]:[[]]);
+ mocks.assertSupervision.mockRejectedValueOnce(Object.assign(new Error('Awaiting the required supervision signatures'),{status:409}));
+ await expect(requireOnboardingSubmitted(8)).rejects.toMatchObject({status:409});
+ expect(mocks.assertSupervision).toHaveBeenCalledWith(8,2);
+ mocks.assertSupervision.mockResolvedValueOnce();await expect(requireOnboardingSubmitted(8)).resolves.toBeUndefined();
 });

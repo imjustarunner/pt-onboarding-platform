@@ -1,0 +1,9 @@
+{
+  "scope": "Local synthetic fixture and simulated transport; no production request or real signature",
+  "errors": [],
+  "mobile": {
+    "viewport": 390,
+    "width": 390
+  },
+  "formGoneAfterSave": true
+}

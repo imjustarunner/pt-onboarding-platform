@@ -1,3 +1,4 @@
+import {employeeStepComplete,awaitingSupervisor} from '../../../frontend/src/utils/hireOnboardingProgress.js';
 import {validateCredentials} from './credentialDisplay.js';
 import { builtInHireDocument, denverFingerprintingStep } from '../../../frontend/src/navigation/hireDocuments.js';
 export const PREEMPLOYMENT_FIELDS = [
@@ -87,13 +88,13 @@ export function validatePreemployment(input, complete = false, agreementCredenti
 }
 export function summarizeSteps(steps) {
   const required = steps.filter((s) => s.required !== false && s.kind !== 'review');
-  const completed = required.filter((s) => s.complete).length;
-  return { total: required.length, completed, percent: required.length ? Math.round(completed * 100 / required.length) : 0, allDone: required.length > 0 && completed === required.length };
+  const completed = required.filter(employeeStepComplete).length;
+  return { total: required.length, completed, percent: required.length ? Math.round(completed * 100 / required.length) : 0, allDone: required.length > 0 && completed === required.length, ...(required.some(s=>s.kind==='supervision-agreement') ? {awaitingSupervisor: required.filter(awaitingSupervisor).length} : {}) };
 }
 
 /** Password preparation is the last required step, before submission/review. */
 export function onboardingPasswordReady(user, workflow, journey = {}) {
   if (String(user?.status || '').toUpperCase() !== 'ONBOARDING' || journey?.onboardingCompletedAt) return false;
   const prerequisites = (workflow?.steps?.onboarding || []).filter(step => step.kind !== 'account' && step.kind !== 'review' && step.required !== false);
-  return prerequisites.length > 0 && prerequisites.every(step => step.complete === true);
+  return prerequisites.length > 0 && prerequisites.every(employeeStepComplete);
 }

@@ -63,6 +63,7 @@ export async function getJourney(userId, db = pool) {
     delete onboarding.questionnairesEncrypted;
   }
   return {
+    agencyId: row.agency_id,
     prehireCompletedAt: row.prehire_completed_at,
     onboardingStartedAt: row.onboarding_started_at,
     onboardingCompletedAt: row.onboarding_completed_at,
@@ -188,7 +189,7 @@ export async function completeOnboarding(userId, requiredStepKeys = []) {
     const { assertPortalStepCompletion, uniquePortalTasks } = await import('./hirePortalWorkflow.service.js');
     await assertPortalStepCompletion(userId, 'onboarding', requiredStepKeys, db);
     const { assertOnboardingSupervisionAgreements } = await import('./supervisionAgreement.service.js');
-    await assertOnboardingSupervisionAgreements(userId, journey.agency_id, db);
+    await assertOnboardingSupervisionAgreements(userId, journey.agency_id, db, {employeeSubmission:true});
     const { assertOnboardingGuideTraining } = await import('./companyDocumentLearning.service.js');
     await assertOnboardingGuideTraining(userId, journey.agency_id, db);
     const tasks = (await journeyTasks(userId, user.status, db)).filter((t) => t.phase === 'onboarding');
@@ -234,4 +235,9 @@ export async function requireOnboardingSubmitted(userId) {
   if (!journey?.onboardingCompletedAt) {
     throw Object.assign(new Error('The employee must submit their completed onboarding package before activation.'), { status: 409 });
   }
+  if (!journey.agencyId) throw Object.assign(new Error('The onboarding company is unavailable. People Operations must review this record before activation.'),{status:409});
+  // Submission closes the employee's own work. Staff activation still requires
+  // every CURRENT supervision agreement to have both individual signatures.
+  const {assertOnboardingSupervisionAgreements}=await import('./supervisionAgreement.service.js');
+  await assertOnboardingSupervisionAgreements(userId,journey.agencyId);
 }

@@ -11,7 +11,7 @@ export const HIRING_EVENT_TEXT = Object.freeze({
  prehire_invite:'Your private pre-hire portal is ready.',
  prehire_complete:'Your pre-hire information is complete and submitted for review.',
  onboarding_started:'Your onboarding is ready. Continue using your personal portal.',
- onboarding_complete:'Your onboarding is complete and submitted for review.',
+ onboarding_complete:'Your onboarding information is submitted for People Operations review. Any remaining supervisor signature is tracked separately. Account activation follows final review.',
  document_added:'You have a new document to review in your portal.',
  training_added:'You have a new training item in your portal.',
  item_added:'You have a new item in your portal.'

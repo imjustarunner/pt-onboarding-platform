@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
+import {notifyPendingAgreementSigners} from './supervisionAgreementNotice.service.js';
 import { SUPERVISION_AGREEMENT_TEXT, SUPERVISION_AGREEMENT_VERSION } from '../content/supervisionAgreement.en.js';
 import { encryptGuardianIntake, decryptGuardianIntake } from './guardianIntakeEncryption.service.js';
 import { hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
@@ -21,7 +22,7 @@ export async function ensureSupervisionAgreement(assignmentId, db = pool) {
   const a = rows[0];
   if (!a || !['clinical','billing'].includes(a.supervisor_type || 'clinical') || !await isMentalHealthAgency(a.agency_id, db)) return null;
   if (['PENDING_SETUP','PREHIRE_OPEN','PREHIRE_REVIEW','PROSPECT','APPLICANT'].includes(String(a.supervisee_status).toUpperCase())) return null;
-  if (!['provider','provider_plus','supervisor','intern','intern_plus','clinician','clinical_practice_assistant'].includes(String(a.supervisee_role).toLowerCase())) return null;
+  if (!['provider','provider_plus','supervisor','intern','intern_plus','clinician','clinical_practice_assistant','facilitator','qbha'].includes(String(a.supervisee_role).toLowerCase())) return null;
   const [credentials] = await db.execute(`SELECT v.value FROM user_info_values v JOIN user_info_field_definitions d ON d.id=v.field_definition_id
     WHERE v.user_id=? AND d.field_key='provider_credential_license_type_number' AND (d.agency_id=? OR d.agency_id IS NULL)
     ORDER BY d.agency_id DESC LIMIT 1`, [a.supervisor_id,a.agency_id]);
@@ -34,12 +35,19 @@ export async function ensureSupervisionAgreement(assignmentId, db = pool) {
     VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id`, [a.id,a.agency_id,a.supervisor_id,a.supervisee_id,SUPERVISION_AGREEMENT_VERSION,JSON.stringify(document),documentHash(document)]);
   const [agreements] = await db.execute(`SELECT * FROM supervision_agreements WHERE assignment_id=? AND supervisor_user_id=? AND supervisee_user_id=? AND version=?`,
     [a.id,a.supervisor_id,a.supervisee_id,SUPERVISION_AGREEMENT_VERSION]);
+  if (agreements[0]) await notifyPendingAgreementSigners(agreements[0].id, db === pool ? null : db);
   return agreements[0] || null;
 }
 export async function agreementsForUser(userId, agencyId = null) {
   const [assignments] = await pool.execute(`SELECT id FROM supervisor_assignments WHERE (supervisor_id=? OR supervisee_id=?) AND (? IS NULL OR agency_id=?)`, [userId,userId,agencyId,agencyId]);
   const agreements = [];
   for (const assignment of assignments) { const agreement = await ensureSupervisionAgreement(assignment.id); if (agreement) agreements.push(agreement); }
+  return agreements;
+}
+export async function ensureOnboardingSupervisionAgreements(userId,agencyId,db=pool) {
+  const [assignments]=await db.execute("SELECT id FROM supervisor_assignments WHERE supervisee_id=? AND agency_id=? AND COALESCE(supervisor_type,'clinical') IN ('clinical','billing')",[userId,agencyId]);
+  const agreements=[];
+  for(const assignment of assignments){const agreement=await ensureSupervisionAgreement(assignment.id,db);if(agreement)agreements.push(agreement);}
   return agreements;
 }
 export function agreementPublic(row, userId) {
@@ -52,17 +60,17 @@ export function agreementPublic(row, userId) {
     complete: !!(row.supervisor_signed_at && row.supervisee_signed_at && !row.revoked_at),
     myRole: Number(userId) === Number(row.supervisor_user_id) ? 'supervisor' : Number(userId) === Number(row.supervisee_user_id) ? 'supervisee' : null };
 }
-export async function signSupervisionAgreement({ agreementId, userId, input, ip, userAgent, portal = false }) {
+export async function signSupervisionAgreement({ agreementId, userId, input, ip, userAgent, portal = false, agencyId = null }) {
   const db = await pool.getConnection();
   try {
     await db.beginTransaction();
     const [rows] = await db.execute('SELECT * FROM supervision_agreements WHERE id=? FOR UPDATE', [agreementId]);
-    const a = rows[0]; if (!a || a.revoked_at) fail('Agreement is unavailable.', 404);
+    const a = rows[0]; if (!a || a.revoked_at || (agencyId && Number(agencyId)!==Number(a.agency_id))) fail('Agreement is unavailable.', 404);
     const role = Number(a.supervisor_user_id) === Number(userId) ? 'supervisor' : Number(a.supervisee_user_id) === Number(userId) ? 'supervisee' : null;
     if (!role || (portal && role !== 'supervisee')) fail('Only the named signer can sign this agreement.');
     if (Number(a.version) !== SUPERVISION_AGREEMENT_VERSION) fail('Open the updated supervision agreement before signing.', 409);
     if (!await hasActiveMeetingMembership(a.agency_id, userId)) fail('An active agency membership is required.');
-    const [current] = await db.execute('SELECT id FROM supervisor_assignments WHERE id=? AND supervisor_id=? AND supervisee_id=? AND agency_id=?', [a.assignment_id,a.supervisor_user_id,a.supervisee_user_id,a.agency_id]);
+    const [current] = await db.execute('SELECT id FROM supervisor_assignments WHERE id=? AND supervisor_id=? AND supervisee_id=? AND agency_id=? FOR UPDATE', [a.assignment_id,a.supervisor_user_id,a.supervisee_user_id,a.agency_id]);
     if (!current.length) fail('The supervisor assignment changed. Open the current agreement.', 409);
     if (input.documentHash !== a.document_hash) fail('The document changed. Review it again before signing.', 409);
     if (a[`${role}_signed_at`]) { await db.commit(); return agreementPublic(a,userId); }
@@ -90,6 +98,8 @@ export async function signSupervisionAgreement({ agreementId, userId, input, ip,
           VALUES (?,?,?,?,?,UTC_TIMESTAMP(),?,?)`,[a.version,uid,task.insertId,pdf.path,pdf.hash,JSON.stringify({supervisionAgreementId:a.id,documentHash:a.document_hash,signers:signatures.map(({image,...s})=>s)}),doc.insertId]);
       }
     }
+    await db.execute("INSERT INTO user_activity_log(action_type,user_id,agency_id,metadata) VALUES ('supervision_agreement_signed',?,?,?)",[userId,a.agency_id,JSON.stringify({agreementId:Number(a.id),role,documentHash:a.document_hash,bothSignaturesSaved:!!(a.supervisor_signed_at&&a.supervisee_signed_at)})]);
+    await notifyPendingAgreementSigners(a.id,db);
     await db.commit(); return agreementPublic(a,userId);
   } catch (error) { await db.rollback(); throw error; } finally { db.release(); }
 }
@@ -100,13 +110,17 @@ export async function supervisionRecordingConsent(session, db = pool) {
   return {allowed:true};
 }
 
-export async function assertOnboardingSupervisionAgreements(userId, agencyId, db = pool) {
+export async function assertOnboardingSupervisionAgreements(userId, agencyId, db = pool, { employeeSubmission = false } = {}) {
   if (!await isMentalHealthAgency(agencyId,db)) return;
+  const {hireContractOnboardingDefaults,assertContractSupervisorAssigned}=await import('./hireContractOnboarding.service.js');
+  const [[packet]]=await db.execute('SELECT config_json FROM hire_portal_packets WHERE user_id=? AND agency_id=?',[userId,agencyId]);
+  const {jsonObject}=await import('../utils/hirePortalWorkflow.js');
+  await assertContractSupervisorAssigned(userId,agencyId,await hireContractOnboardingDefaults(userId,agencyId,jsonObject(packet?.config_json),db),db);
   const [rows] = await db.execute(`SELECT sa.id FROM supervisor_assignments sa JOIN users u ON u.id=sa.supervisee_id
     LEFT JOIN supervision_agreements a ON a.assignment_id=sa.id AND a.supervisor_user_id=sa.supervisor_id
       AND a.supervisee_user_id=sa.supervisee_id AND a.version=? AND a.revoked_at IS NULL
-    WHERE sa.supervisee_id=? AND sa.agency_id=? AND sa.supervisor_type IN ('clinical','billing')
-      AND u.role IN ('provider','provider_plus','supervisor','intern','intern_plus','clinician','clinical_practice_assistant')
-      AND (a.supervisor_signed_at IS NULL OR a.supervisee_signed_at IS NULL) LIMIT 1`,[SUPERVISION_AGREEMENT_VERSION,userId,agencyId]);
-  if(rows.length) fail('The supervision agreement needs both your signature and your assigned supervisor’s signature before onboarding is complete.',409);
+    WHERE sa.supervisee_id=? AND sa.agency_id=? AND COALESCE(sa.supervisor_type,'clinical') IN ('clinical','billing')
+      AND u.role IN ('provider','provider_plus','supervisor','intern','intern_plus','clinician','clinical_practice_assistant','facilitator','qbha')
+      AND (a.supervisee_signed_at IS NULL${employeeSubmission ? '' : ' OR a.supervisor_signed_at IS NULL'}) LIMIT 1`,[SUPERVISION_AGREEMENT_VERSION,userId,agencyId]);
+  if(rows.length) fail(employeeSubmission ? 'Sign your current supervision agreement before submitting onboarding. Your supervisor can countersign separately.' : 'Awaiting the required supervision signatures. Both the employee and assigned supervisor must sign the current agreement before final approval and activation.',409);
 }

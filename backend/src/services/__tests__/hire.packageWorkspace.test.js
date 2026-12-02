@@ -137,3 +137,10 @@ it('adds the fingerprinting guide to an already-open pre-hire package without as
   });
   expect(m.assign).not.toHaveBeenCalled();
 });
+
+it('prefills profile forms and supervision from the retained contract without overriding individual choices',async()=>{
+ const original=m.execute.getMockImplementation();m.execute.mockImplementation((sql,params)=>sql.includes('FROM agencies')?Promise.resolve([[{id:2,slug:'nlu',prehire_settings:settings}]]):original(sql,params));
+ packet.onboardingContractDefaults={source:{generationId:16,taskId:18},supervisionRequired:true,supervisorUserId:20,serviceProfiles:['testing']};
+ let result=await getHirePackageWorkspace(8,2);expect(result.phases.onboarding.selectedServiceProfiles).toEqual(['testing']);expect(result.phases.onboarding.contractDefaults.supervisionRequired).toBe(true);
+ packet.onboardingServiceProfiles=['tutoring'];result=await getHirePackageWorkspace(8,2);expect(result.phases.onboarding.selectedServiceProfiles).toEqual(['tutoring']);
+});

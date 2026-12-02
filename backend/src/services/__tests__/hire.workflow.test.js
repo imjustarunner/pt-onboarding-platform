@@ -339,3 +339,18 @@ it.each([false, true])('checks the assigned fingerprinting step while holding th
   }
   expect(mocks.execute.mock.calls.some(([sql]) => sql.includes('INSERT INTO hire_portal_submissions'))).toBe(false);
 });
+
+describe('employee submission while supervisor countersigns',()=>{
+ const agreement={kind:'supervision-agreement',complete:false,submissionComplete:true};
+ it('counts only the employee’s saved signature for their progress, while retaining the supervisor wait',()=>{
+  expect(summarizeSteps([agreement,{kind:'handbook',complete:true}])).toMatchObject({total:2,completed:2,allDone:true,awaitingSupervisor:1});
+  expect(summarizeSteps([{...agreement,submissionComplete:false}])).toMatchObject({completed:0,allDone:false,awaitingSupervisor:0});
+  expect(summarizeSteps([{kind:'task',complete:false,submissionComplete:true}])).toMatchObject({completed:0,allDone:false});
+ });
+ it('opens password setup while only a supervisor signature remains, but never before the employee signs',()=>{
+  const user={status:'ONBOARDING'},steps=[agreement,{kind:'handbook',complete:true},{kind:'account',complete:false}];
+  expect(onboardingPasswordReady(user,{steps:{onboarding:steps}})).toBe(true);
+  expect(onboardingPasswordReady(user,{steps:{onboarding:[{...agreement,submissionComplete:false}]}})).toBe(false);
+  expect(onboardingPasswordReady(user,{steps:{onboarding:[agreement,{kind:'handbook',complete:false}]}})).toBe(false);
+ });
+});
