@@ -1,0 +1,108 @@
+URGENT — NLU ONBOARDING COLLECTION LOAD — DECEMBER 2, 2026
+
+Branch: codex/nlu-onboarding-collection-20261202
+Base: 1cace1591fc98663bfaf8b93a196a144fca8f206 (origin/main fetched at task start)
+Implementation/testing handoff only. Separate designated release coordinator owns
+integration with the latest released changes and paired backend/frontend release.
+Target ptonboard-dev/us-west3, onboarding-backend and onboarding-frontend.
+NO MIGRATION. No live application data or signatures changed by this task.
+The collection-loader correction is independent of benefits document review:
+deploy the loader fix promptly; do not delay it for an inactive insurance draft.
+
+REPORTED BLOCKER / REPRODUCTION
+GET /api/hiring/onboarding-workbench/collections/8?agencyId=6 returned HTTP 500
+at 2026-12-02 07:32:50 MST. User request ID:
+d6c75f70-ea0c-429c-b7d5-71470c36effd
+User-provided Cloud trace: a59d93c176644fea8bab97e74cdd06a4.
+
+The collection service used intake_links.agency_id, which is absent from the
+actual table. Migration 342 owns agency forms through organization_id plus
+scope_type='agency'. SQL validates the bad field even when no online forms are
+attached, so a forms-only standard packet also fails before its preview loads.
+
+Reproduced against local MySQL with the actual online-form schema:
+Unknown column 'il.agency_id' in 'field list'. The original native fixture had
+invented an agency_id column, so it did not catch this production-schema error.
+The native test now builds the online-form temporary table from the actual
+migration (foreign-key declarations omitted only because it is temporary).
+Corrected query returns the expected preview; same-company agency forms work.
+Foreign-company, school/program-scope, ownerless and inactive forms still fail
+with a safe 409 and no restricted form title. No role/agency access is broadened.
+
+Included an explicit NLU company 6 / packet 8 local case, with only its own
+prepared document IDs and no online forms. Existing signed task evidence and
+stale-edit/foreign-packet protections remain in the regression suite.
+
+DOCUMENT IDENTITY / AFFILIATED INSURANCE
+The owner says NLU uses the shared affiliated company forms and insurance plan,
+with NLU as the employer identity. Keep company-owned copies and do not weaken
+cross-company personnel or template permissions to share a raw template ID.
+
+Prior setup receipt (already in main): NLU templates 214-223, standard forms
+214-218 and default package 8. ITSCO has separate templates 204-213/package 7.
+This task inspected the actual bundled blank sources and generator, not a
+fresh production template/configuration read. The scoped production read request
+is pending in the implementation chat. No production log or live PDF inspection
+is claimed, and this task has not called the failing authenticated endpoint.
+
+The NLU direct-deposit source already uses the company's own name. Added a
+PDF-level regression: employer field uses Next Level Up's supplied official name
+and is read-only; employee fields/signature remain editable. Official government
+form content is retained. No employee data or signature was entered by testing.
+
+The insurance-election draft had a leftover sentence referencing the supplied
+ITSCO election. The generator now names the employer above without that leftover
+ITSCO reference. A parsed-PDF test rejects any ITSCO wording in the NLU draft.
+The supplied eligibility/contribution wording is unchanged. Current benefits
+review, including the old 2022 Anthem summary/Melissa task 3104, is not marked
+complete by this change or by the owner's statement of affiliation.
+
+NLU-INSURANCE-ELECTION-REVIEW-DRAFT.pdf and matching JSON are the corrected blank
+review draft plus its exact fillable field definitions/hash. No live template
+was changed and no new employee was sent this draft. It remains a review draft.
+Changing source generator code does NOT automatically replace an existing stored
+PDF: the existing NLU health_election_review draft needs an explicit versioned
+refresh in the normal document editor or a separately authorized scoped operation.
+Update PDF and field definitions together. Preserve existing assigned/signed
+versions and keep current review/publication state. Do not rerun the broad initial
+provisioner or enable old benefits sources simply to make the packet advance.
+This draft refresh is independent of the collection-loader release.
+
+VALIDATION
+Backend hiring regression: 1176 passed, 62 optional skipped; 127 files passed,
+7 skipped; 1238 total. Native fixtures below passed separately.
+NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.hiring-workspace.config.js --maxWorkers=4 --testTimeout=20000
+
+Local MySQL migration-backed workbench regression: 14 passed.
+HIRING_ONBOARDING_TEST_MYSQL_SOCKET=/private/tmp/hiring-onboarding-test.<id>/mysql.sock
+ NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.hiring-workspace.config.js
+ backend/src/services/__tests__/hire.onboardingWorkbench.mysql.test.js
+ --maxWorkers=1 --testTimeout=20000
+Fixture server has networking disabled; no production credentials/data used.
+Local server/data and temporary dependency links are removed after validation.
+CI keeps its existing isolated MySQL 8.0 lane. Local uses a private MySQL socket.
+
+Onboarding form/PDF source tests: 7 passed, included in backend regression.
+Frontend packet workbench + preparation: 31 tests / 2 files passed.
+frontend/node_modules/.bin/vitest run --config frontend/vitest.hiring-workspace.config.js
+ frontend/src/views/admin/__tests__/OnboardingWorkbench.test.js
+ frontend/src/views/__tests__/hire.setup.test.js --maxWorkers=2
+No frontend source change or full integrated production build in this task.
+git diff --check passed. The release coordinator runs the normal integrated build.
+
+LIVE ACCEPTANCE AFTER RELEASE — NORMAL AUTHORIZED STAFF ACCOUNT
+1. Open NLU onboarding preparation; select standard employee packet 8. Confirm
+   GET collection preview returns 200, shows its own NLU forms and allows the
+   normal review/promotion path after all legitimate prerequisites are met.
+2. Open each assigned form before sending: company-authored employer identity
+   is NLU. Shared carrier/plan identity can remain shared; do not substitute
+   ITSCO as this employee's employer. Government wording is unchanged.
+3. Confirm an actual online employee form in an NLU packet works, while another
+   company's or a school/program form is still rejected safely.
+4. Complete a scoped synthetic person's packet through normal sign-in and
+   individual signature steps, then review/activate normally. No bypass of
+   required forms, supervisor signatures, training review or staff approval.
+5. Preserve every existing hire, document, signature, task completion and prior
+   role-packet revision. Do not send duplicate onboarding invitations for QA.

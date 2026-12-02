@@ -1,0 +1,65 @@
+{
+  "agencyId": 6,
+  "lifecycleItemKey": "health_election_review",
+  "purpose": "Unsigned company-specific review draft; no benefits approval or employee completion",
+  "requiresBenefitsReview": true,
+  "isActive": false,
+  "sha256": "8529cd2ca4bc36b64035f0de249718e6e10a627e567803efdb5cda1cfc50be1a",
+  "fieldDefinitions": [
+    {
+      "id": "legal_name",
+      "label": "Employee full legal name",
+      "type": "text",
+      "required": true,
+      "x": 54,
+      "y": 469,
+      "width": 500,
+      "height": 22,
+      "page": 1
+    },
+    {
+      "id": "election",
+      "label": "Choose coverage: Opt in / Opt out",
+      "type": "select",
+      "required": true,
+      "x": 54,
+      "y": 401,
+      "width": 500,
+      "height": 22,
+      "page": 1,
+      "options": [
+        {
+          "label": "Opt in",
+          "value": "in"
+        },
+        {
+          "label": "Opt out",
+          "value": "out"
+        }
+      ]
+    },
+    {
+      "id": "employee_signature",
+      "label": "Employee signature",
+      "type": "signature",
+      "required": true,
+      "x": 54,
+      "y": 333,
+      "width": 340,
+      "height": 22,
+      "page": 1
+    },
+    {
+      "id": "signed_date",
+      "label": "Date signed",
+      "type": "date",
+      "required": true,
+      "x": 54,
+      "y": 265,
+      "width": 160,
+      "height": 22,
+      "page": 1,
+      "autoToday": true
+    }
+  ]
+}

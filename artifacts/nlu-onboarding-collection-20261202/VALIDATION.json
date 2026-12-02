@@ -1,0 +1,26 @@
+{
+  "backend": {
+    "passed": 1176,
+    "optionalSkipped": 62,
+    "filesPassed": 127,
+    "filesSkipped": 7
+  },
+  "nativeWorkbenchMysql": {
+    "passed": 14,
+    "usesActualIntakeMigration": true,
+    "beforeFix": "Unknown column il.agency_id in field list",
+    "productionDataUsed": false
+  },
+  "sourcePdfTests": {
+    "passed": 7,
+    "includedInBackendTotal": true
+  },
+  "frontend": {
+    "passed": 31,
+    "filesPassed": 2
+  },
+  "migrationRequired": false,
+  "deployed": false,
+  "productionReadApproval": "Pending",
+  "liveApplicationWrites": 0
+}

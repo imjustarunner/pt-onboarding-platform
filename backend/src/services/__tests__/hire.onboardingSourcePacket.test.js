@@ -8,8 +8,15 @@ describe('actual blank onboarding sources',()=>{
   expect(sources.find(s=>s.key==='i9').fields.map(f=>f.label).join(' ')).not.toMatch(/Employer|Preparer/);
  });
  it('brands the NLU election as a review draft and never prints a signed employer attestation',async()=>{
-  const draft=await healthElectionDraft({id:6,name:'Next Level Up'}),parser=new PDFParse({data:draft.bytes});try{const{text}=await parser.getText();expect(text).toContain('Next Level Up');expect(text).toContain('BENEFITS REVIEW REQUIRED');expect(text).not.toContain('Employees at ITSCO');expect(text).not.toContain('Melissa');}finally{await parser.destroy();}
+  const draft=await healthElectionDraft({id:6,name:'Next Level Up'}),parser=new PDFParse({data:draft.bytes});try{const{text}=await parser.getText();expect(text).toContain('Next Level Up');expect(text).toContain('BENEFITS REVIEW REQUIRED');expect(text).not.toMatch(/ITSCO/i);expect(text).not.toContain('Melissa');}finally{await parser.destroy();}
   expect(draft.fields.some(f=>f.type==='signature')).toBe(true);
+ });
+ it('uses NLU’s own employer identity on the shared direct deposit source while retaining editable employee fields',async()=>{
+  const company={id:6,name:'Next Level Up',official_name:'Next Level Up LLC'};
+  const sources=await prepareOnboardingSources(company),deposit=sources.find(s=>s.key==='direct_deposit_form');
+  const pdf=await PDFDocument.load(deposit.bytes),form=pdf.getForm();expect(form.getTextField('Company Name').getText()).toBe('Next Level Up LLC');
+  expect(form.getTextField('Company Name').isReadOnly()).toBe(true);expect(form.getTextField('Legal Name').isReadOnly()).toBe(false);
+  expect(deposit.fields.filter(f=>f.type==='signature')).toHaveLength(1);
  });
  it('rejects an unrelated company before any storage or database operation',async()=>{await expect(prepareOnboardingSources({id:463,name:'Other company'})).rejects.toThrow('restricted');});
  it.each([{role:'admin',status:'ACTIVE_EMPLOYEE',is_active:1,is_assistant_account:0,no_password:0},{role:'assistant',status:'INACTIVE_EMPLOYEE',is_active:0,is_assistant_account:1,no_password:1,memberships:1}])('rejects a human or access-enabled creator record',async actor=>{
