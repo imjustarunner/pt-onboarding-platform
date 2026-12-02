@@ -19,7 +19,7 @@ it('denies another provider in the same agency before changing clinical appointm
  const {res,next}=await request({id:1439,role:'provider'});expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(403);expect(updateAppointment).not.toHaveBeenCalled();
 });
 it.each([{id:1433,role:'provider'},{id:1434,role:'support'},{id:1435,role:'admin'}])('retains authorized appointment editing for %j',async user=>{
- const {res,next}=await request(user);expect(next).not.toHaveBeenCalled();expect(res.status).not.toHaveBeenCalled();expect(updateAppointment).toHaveBeenCalledWith(84,{serviceCode:'90791'},{actorUserId:user.id});
+ const {res,next}=await request(user);expect(next).not.toHaveBeenCalled();expect(res.status).not.toHaveBeenCalled();expect(updateAppointment).toHaveBeenCalledWith(84,{serviceCode:'90791'},{actorUserId:user.id,noticeOptions:undefined,roomFreeMove:false,detachCalendarOccurrence:false});
 });
 it('denies users outside the agency even if they have a scheduling role',async()=>{
  User.getAgencies.mockResolvedValue([{id:2}]);const{res}=await request({id:99,role:'support'});expect(res.status).toHaveBeenCalledWith(403);expect(updateAppointment).not.toHaveBeenCalled();
