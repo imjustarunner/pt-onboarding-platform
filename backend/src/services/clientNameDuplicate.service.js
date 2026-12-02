@@ -19,12 +19,14 @@ export async function findNameDuplicateGroups({
       c.identifier_code,
       c.date_of_birth,
       c.status,
+      c.client_type,
       c.client_status_id,
       cs.label AS client_status_label,
       cs.status_key AS client_status_key,
       c.organization_id,
       org.name AS organization_name,
       org.slug AS organization_slug,
+      org.organization_type,
       c.agency_id,
       a.name AS agency_name,
       c.provider_id,
@@ -32,6 +34,7 @@ export async function findNameDuplicateGroups({
       c.grade,
       c.school_year,
       c.created_at,
+      c.submission_date,
       c.updated_at,
       identity.identity_id
     FROM clients c
@@ -42,7 +45,7 @@ export async function findNameDuplicateGroups({
     LEFT JOIN client_chart_identity_members identity ON identity.client_id = c.id
     WHERE c.agency_id IN (${agencyIds.map(() => '?').join(',')})
       AND (NULLIF(TRIM(c.full_name), '') IS NOT NULL
-        OR (NULLIF(TRIM(c.initials), '') IS NOT NULL AND c.date_of_birth IS NOT NULL))
+        OR NULLIF(TRIM(c.initials), '') IS NOT NULL)
   `;
   if (!includeArchived) {
     sql += ` AND UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'`;

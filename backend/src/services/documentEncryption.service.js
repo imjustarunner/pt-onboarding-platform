@@ -27,9 +27,10 @@ class DocumentEncryptionService {
     const encryption = { encryptedBuffer, encryptionKeyId: doc.encryption_key_id,
       encryptionWrappedKeyB64: doc.encryption_wrapped_key, encryptionIvB64: doc.encryption_iv,
       encryptionAuthTagB64: doc.encryption_auth_tag };
-    if (doc.document_type === 'private_client_medical_history') return this.decryptBuffer({...encryption,aad:this.medicalHistoryAad({agencyId:doc.agency_id,clientId:doc.client_id,originalName:doc.original_name})});
+    const encryptionClientId=doc.encryption_source_client_id||doc.client_id;
+    if (doc.document_type === 'private_client_medical_history') return this.decryptBuffer({...encryption,aad:this.medicalHistoryAad({agencyId:doc.agency_id,clientId:encryptionClientId,originalName:doc.original_name})});
     if (doc.document_type === 'session_supporting_material') {
-      return this.decryptBuffer({ ...encryption, aad: this.sessionMaterialAad({ agencyId: doc.agency_id, clientId: doc.client_id, originalName: doc.original_name }) });
+      return this.decryptBuffer({ ...encryption, aad: this.sessionMaterialAad({ agencyId: doc.agency_id, clientId: encryptionClientId, originalName: doc.original_name }) });
     }
     return this.decryptReferralPacketBuffer({ ...encryption, organizationId: doc.school_organization_id, originalName: doc.original_name || '', sanitizeFilename });
   }

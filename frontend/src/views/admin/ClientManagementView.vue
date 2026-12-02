@@ -468,9 +468,7 @@
           </div>
 
           <div class="bulk-group">
-            <div class="muted" style="max-width: 260px;">
-              Provider assignment is managed in the client detail <strong>Affiliations</strong> tab.
-            </div>
+            <button v-if="canBackofficeEdit" type="button" class="btn btn-secondary btn-sm" :disabled="bulkWorking" @click="openBulkProviderAssignment">Change provider…</button>
           </div>
 
           <div class="bulk-group">
@@ -1300,6 +1298,7 @@
       @follow-up="followUpTask?.open($event)" @client-contextmenu="(event, client) => followUpTask?.openContextMenu(event, client)"
       @open="openClientDetail" @edit-status="startEditStatus" @assign-provider="openDirectoryAssignment" />
 
+    <BulkClientProviderAssignment v-if="bulkProviderClients && canBackofficeEdit" :clients="bulkProviderClients" :initial-agency-id="effectiveAgencyScopeId" @close="bulkProviderClients=null" @updated="onBulkProvidersUpdated" />
     <div v-if="directoryAssignmentClient && canBackofficeEdit" class="modal-overlay cm-provider-assign-overlay" @click.self="closeDirectoryAssignment" @keydown.esc.stop.prevent="closeDirectoryAssignment">
       <section ref="directoryAssignmentDialog" class="modal-content cm-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="directory-assignment-title" tabindex="-1">
         <header class="cm-provider-dialog-header">
@@ -1351,6 +1350,7 @@ import ClientTerminationDialog from '../../components/admin/ClientTerminationDia
 import InactiveClientsPanel from '../../components/admin/InactiveClientsPanel.vue';
 import ClientFollowUpTask from '../../components/clients/ClientFollowUpTask.vue';
 import ClientServiceEnrollments from '../../components/admin/ClientServiceEnrollments.vue';
+import BulkClientProviderAssignment from '../../components/admin/BulkClientProviderAssignment.vue';
 import { useClientQuickLook } from '../../composables/useClientQuickLook.js';
 import ClientPortalInviteDialog from '../../components/clients/ClientPortalInviteDialog.vue';
 import PostClientToExchangeButton from '../../components/clientExchange/PostClientToExchangeButton.vue';
@@ -2012,6 +2012,18 @@ const serverTotal = ref(0);
 const selectedIds = ref(new Set());
 const followUpTask = ref(null);
 const selectedClientRecords = ref(new Map());
+const bulkProviderClients=ref(null);
+function openBulkProviderAssignment(){
+  if(!canBackofficeEdit.value)return;
+  bulkProviderClients.value=[...selectedIds.value].map(id=>selectedClientRecords.value.get(id)).filter(Boolean);
+}
+async function onBulkProvidersUpdated(result){
+  const updated=new Set(result.successfulIds||[]);
+  selectedIds.value=new Set([...selectedIds.value].filter(id=>!updated.has(id)));
+  for(const id of updated)selectedClientRecords.value.delete(id);
+  await fetchClients({background:true});
+}
+
 const manualMergeCharts = ref(null);
 const manualMergeDialog = ref(null);
 const manualMergeBusy = ref(false);

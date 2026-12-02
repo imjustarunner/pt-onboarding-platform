@@ -31,3 +31,16 @@ describe('session material encryption compatibility', () => {
     expect(await DocumentEncryptionService.decryptPhiDocumentBuffer(doc, result.encryptedBuffer, name => name)).toEqual(content);
   });
 });
+
+it.each(['private_client_medical_history','session_supporting_material'])('keeps %s readable after a reviewed client link changes without rewriting encrypted bytes',async type=>{
+ vi.stubEnv('DOCUMENTS_KMS_KEY','local-test-key');vi.stubEnv('REFERRAL_KMS_KEY','');
+ const identity={agencyId:450,clientId:2,originalName:'Original source.pdf'},content=Buffer.from('Synthetic original source bytes');
+ const aad=type==='private_client_medical_history'?DocumentEncryptionService.medicalHistoryAad(identity):DocumentEncryptionService.sessionMaterialAad(identity);
+ const encrypted=await DocumentEncryptionService.encryptBuffer(content,{aad});
+ const doc={document_type:type,agency_id:450,client_id:1,encryption_source_client_id:2,original_name:identity.originalName,
+  encryption_key_id:encrypted.encryptionKeyId,encryption_wrapped_key:encrypted.encryptionWrappedKeyB64,encryption_iv:encrypted.encryptionIvB64,encryption_auth_tag:encrypted.encryptionAuthTagB64};
+ expect(await DocumentEncryptionService.decryptPhiDocumentBuffer(doc,encrypted.encryptedBuffer)).toEqual(content);
+ expect(await DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,client_id:3},encrypted.encryptedBuffer)).toEqual(content);
+ await expect(DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,encryption_source_client_id:null},encrypted.encryptedBuffer)).rejects.toThrow();
+ await expect(DocumentEncryptionService.decryptPhiDocumentBuffer({...doc,agency_id:999},encrypted.encryptedBuffer)).rejects.toThrow();
+});

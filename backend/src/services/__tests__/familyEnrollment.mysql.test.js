@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {generateUniqueSixDigitClientCode} from '../../utils/clientCode.js';
-const state = vi.hoisted(() => ({ pool: null, clinicalUnavailable: false }));
+const state = vi.hoisted(() => ({ pool: null, clinicalUnavailable: false,clinicalOverride:null }));
 vi.mock('../../config/database.js', () => ({ default: {
  execute: (...args) => state.pool.execute(...args), getConnection: () => state.pool.getConnection()
 }, onTableWrite: vi.fn() }));
@@ -11,15 +11,19 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: { getConnection: a
  if (state.clinicalUnavailable) throw new Error('Synthetic clinical store unavailable');
  // A shared-database deployment still has an available clinical connection.
  // Use a separate connection so each service retains its own transaction.
- return state.pool.getConnection();
+ return (state.clinicalOverride||state.pool).getConnection();
 } } }));
-import { mergeClients } from '../identityHygiene.service.js';
+import { mergeClients,previewClientMerge } from '../identityHygiene.service.js';
+import {encryptDemographicsPayload,decryptDemographicsPayload} from '../demographicsImport.service.js';
+import {encryptFamilyBilling,decryptFamilyBilling} from '../familyBillingEncryption.service.js';
+import {readChartRecord} from '../clientChartRecordRead.service.js';
 import { attachCaseloadIdentities, clientDuplicateReviewAgencies, linkClientChartIdentity, listLinkedClientCharts, reviewClientChartIdentity } from '../clientChartIdentity.service.js';
 import { listPendingAcceptanceClients, listPendingOfficeClients } from '../clientExchange.service.js';
 import { findNameDuplicateGroups } from '../clientNameDuplicate.service.js';
 import User from '../../models/User.model.js';
 import { enrollmentOptions } from '../guardianEnrollmentStart.service.js';
 import { CLIENT_MERGE_FIELDS } from '../../utils/identityHygiene.js';
+import {previewBulkClientProviderAssignment,applyBulkClientProviderAssignment} from '../bulkClientProviderAssignment.service.js';
 
 const connection = process.env.EVIDENCE_TEST_SOCKET ? { socketPath: process.env.EVIDENCE_TEST_SOCKET }
  : { host: '127.0.0.1', port: Number(process.env.EVIDENCE_TEST_MYSQL_PORT) };
@@ -56,7 +60,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
    CREATE TABLE agency_channel_intake_masters (agency_id INT, channel VARCHAR(32), published_intake_link_id INT);
    CREATE TABLE agency_schools (agency_id INT, school_organization_id INT, is_active INT);
    CREATE TABLE organization_affiliations (agency_id INT, organization_id INT, is_active INT);
-   INSERT INTO users VALUES(8,'Synthetic','Parent A'),(9,'Synthetic','Parent B');
+   INSERT INTO users VALUES(8,'Synthetic','Parent A'),(9,'Synthetic','Parent B'),(40,'Synthetic','Support Actor');
    INSERT INTO agencies(id,name) VALUES (450,'Demo'),(451,'Demo school'),(2,'Other agency');
    INSERT INTO user_agencies(user_id,agency_id) VALUES (8,450);
    INSERT INTO intake_links (id,organization_id,language_code,scope_type,form_type,inherits_school_master,is_active) VALUES
@@ -88,18 +92,45 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
    await state.pool.query(create);
   }
   await state.pool.query("ALTER TABLE client_service_enrollments ADD service_status VARCHAR(30) DEFAULT 'active'");
+  vi.stubEnv('CLIENT_PHI_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,17).toString('base64'));
+  vi.stubEnv('FAMILY_BILLING_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,18).toString('base64'));
+  await state.pool.query(`
+    ALTER TABLE clients ADD onboarding_docs_json JSON,ADD demographics_phi_enc JSON,ADD billing_insurance_payload JSON,
+      ADD updated_by_user_id INT,ADD service_day VARCHAR(20),ADD roi_expires_at DATE,ADD primary_insurer_name VARCHAR(255),ADD compliance_archived_at DATETIME;
+    ALTER TABLE client_phi_documents ADD agency_id INT DEFAULT 450,ADD is_encrypted INT DEFAULT 0,ADD document_type VARCHAR(80),ADD original_name VARCHAR(255);
+    ALTER TABLE client_provider_assignments ADD is_primary BOOLEAN DEFAULT 0;
+    CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_primary BOOLEAN DEFAULT 1,is_active BOOLEAN DEFAULT 1,PRIMARY KEY(client_id,agency_id));
+    CREATE TABLE client_intake_note_drafts(id INT PRIMARY KEY,client_id INT,agency_id INT,status VARCHAR(30),note_body_enc TEXT);
+    CREATE TABLE clinical_treatment_plans(id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(30),source_tool_id VARCHAR(100));
+    CREATE TABLE referral_packet_upload_drafts(id INT PRIMARY KEY,agency_id INT,created_client_id INT);
+    CREATE TABLE tasks(id INT PRIMARY KEY,assigned_to_agency_id INT,metadata JSON,updated_at DATETIME);
+    CREATE TABLE client_schedule_termination_jobs(id INT PRIMARY KEY,client_id INT,completed_at DATETIME);
+    INSERT INTO client_statuses VALUES(2,'Being Seen','being_seen');
+  `);
+  await state.pool.query(await readFile(new URL('../../../../database/migrations/1828_client_chart_import_records.sql',import.meta.url),'utf8'));
+  const aadMigration=await readFile(new URL('../../../../database/migrations/1910_school_client_reconciliation_document_context.sql',import.meta.url),'utf8');
+  await state.pool.query(aadMigration);await state.pool.query(aadMigration);
+  await state.pool.query(`ALTER TABLE client_service_enrollments ADD ended_at DATETIME,ADD closure_reason VARCHAR(40),ADD client_end_reason VARCHAR(500);
+   CREATE TABLE provider_school_assignments(id INT AUTO_INCREMENT PRIMARY KEY,provider_user_id INT,school_organization_id INT,day_of_week VARCHAR(20),slots_total INT,slots_available INT,is_active BOOLEAN DEFAULT 1);
+   CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,client_id INT,provider_user_id INT,start_at DATETIME,status VARCHAR(32),business_type VARCHAR(32));
+   CREATE TABLE appointment_participants(appointment_id INT,client_id INT,role VARCHAR(20));`);
+  const historyDDL=(await readFile(new URL('../../../../database/migrations/1821_client_reenrollment_packages.sql',import.meta.url),'utf8')).match(/CREATE TABLE client_service_provider_history[\s\S]*?;/)[0];
+  await state.pool.query(historyDDL);
+  const yearsDDL=(await readFile(new URL('../../../../database/migrations/1205_client_school_years.sql',import.meta.url),'utf8')).match(/CREATE TABLE IF NOT EXISTS client_school_years[\s\S]*?;/)[0];await state.pool.query(yearsDDL);
+
+
  });
  beforeEach(async () => {
-  state.clinicalUnavailable = false;
+  state.clinicalUnavailable = false;state.clinicalOverride=null;
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
-  for (const table of ['client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
+  for (const table of ['client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
   await state.pool.query(`
    INSERT INTO clients (id,agency_id,full_name,date_of_birth,status,identifier_code) VALUES (1,450,'Synthetic Child','2015-01-01','PACKET','100001'),(2,450,'Synthetic Child','2015-01-01','PACKET','100002');
    INSERT INTO client_guardians (client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES (1,8,'guardian',1,'{}'),(2,8,'guardian',1,'{}'),(2,9,'guardian',1,'{}');
    INSERT INTO intake_submissions VALUES (101,1,8),(102,2,8),(103,2,9);
    INSERT INTO intake_submission_clients VALUES (1,1,101,'a-original.pdf'),(2,2,102,'a-repeat.pdf'),(3,2,103,'b-private.pdf');
    INSERT INTO intake_submission_documents VALUES (1,2,102,'a-signed.pdf'),(2,2,103,'b-signed.pdf');
-   INSERT INTO client_phi_documents VALUES (1,2,'signed-original.pdf');
+   INSERT INTO client_phi_documents(id,client_id,storage_path) VALUES (1,2,'signed-original.pdf');
    INSERT INTO co_guardian_invite_clients VALUES (18,1),(18,2),(19,2);
    INSERT INTO client_guardian_intake_profiles VALUES (1,2,'encrypted-snapshot');
   `);
@@ -107,6 +138,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  afterAll(async () => {
   if (state.pool) await state.pool.end();
   if (admin) { await admin.query(`DROP DATABASE IF EXISTS ${database}`); await admin.end(); }
+  vi.unstubAllEnvs();
  });
  it('finds cross-agency duplicates within the reviewer scope and links the charts without moving either agency’s records', async () => {
   await state.pool.execute('UPDATE clients SET agency_id=2 WHERE id=2');
@@ -255,5 +287,145 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [[client]] = await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(client).toEqual({status:'PACKET',identifier_code:'100002'});
   const [[copy]] = await state.pool.query('SELECT client_id FROM intake_submissions WHERE id=102');expect(copy.client_id).toBe(2);
   const [[audit]] = await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
+ });
+
+ async function schoolPair(){
+  await state.pool.query(`UPDATE agencies SET organization_type='school' WHERE id=451;UPDATE clients SET full_name='SamRiv',initials='SamRiv',date_of_birth=NULL,client_type='school',organization_id=451,
+    provider_id=8,service_day='Tuesday',client_status_id=2,status='ACTIVE',submission_date='2025-10-03',created_at='2025-10-03',roi_expires_at='2025-10-03' WHERE id=1;
+   UPDATE clients SET full_name='Samuel Rivera',initials='Sam Riv',date_of_birth='2016-07-16',client_type='school',organization_id=451,
+    provider_id=NULL,client_status_id=1,status='ACTIVE',submission_date='2026-11-27',created_at='2026-11-27',roi_expires_at='2030-01-01' WHERE id=2;
+   INSERT INTO client_agency_assignments(client_id,agency_id) VALUES(1,450),(2,450);
+   INSERT INTO client_organization_assignments VALUES(1,451,1,1),(2,451,1,1);
+   INSERT INTO client_school_years(client_id,agency_id,school_year) VALUES(1,450,'2025-2026'),(1,450,'2026-2027'),(2,450,'2026-2027');
+   INSERT INTO client_provider_assignments(id,client_id,organization_id,provider_user_id,service_day,is_active,is_primary) VALUES(77,1,451,8,'Tuesday',1,1);
+   INSERT INTO client_service_enrollments(id,client_id,agency_id,service_kind,provider_user_id,organization_id,is_active,label) VALUES(88,1,450,'counseling',8,451,1,'Counseling');
+   INSERT INTO client_intake_note_drafts VALUES(91,2,450,'draft','Original imported intake');
+   INSERT INTO clinical_treatment_plans VALUES(92,450,2,'draft','client_records_import:fixture');
+   UPDATE client_phi_documents SET is_encrypted=1,document_type='private_client_medical_history',original_name='Original history.pdf' WHERE id=1;
+   INSERT INTO referral_packet_upload_drafts VALUES(93,450,2);
+   INSERT INTO tasks VALUES(94,450,JSON_OBJECT('clientId',2,'agencyId',450,'kind','records_import'),NOW());`);
+  await state.pool.execute('UPDATE clients SET onboarding_docs_json=? WHERE id=1',[JSON.stringify({recordsImport:{status:'pending'},paperProcessing:{documentId:555,consent:'original-school-record'}})]);
+  await state.pool.execute('UPDATE clients SET onboarding_docs_json=?,demographics_phi_enc=?,billing_insurance_payload=? WHERE id=2',[
+   JSON.stringify({recordsImport:{status:'complete',revision:4,completedAt:'2026-11-27T12:00:00Z',selectedSections:['demographics','intake','plan']}}),
+   JSON.stringify(encryptDemographicsPayload({fullName:'Samuel Rivera',dateOfBirth:'2016-07-16'})),
+   encryptFamilyBilling({primary:{insurerName:'Synthetic insurer',memberId:'fixture-only'},patient:{}},'client-insurance:450:2')]);
+  const payload=encryptDemographicsPayload({context:'450:2:plan_source_92:0',value:{text:'Original imported plan'}});
+  await state.pool.execute('INSERT INTO client_chart_import_records(agency_id,client_id,section_key,owner_user_id,payload_enc,updated_by_user_id) VALUES(450,2,?,0,?,40)',['plan_source_92',JSON.stringify(payload)]);
+ }
+ const schoolPreview=keepId=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true});
+ const schoolMerge=(keepId,preview)=>mergeClients({keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken});
+ it('recognizes school affiliation when legacy charts have no client type through identity review and transactional merge',async()=>{
+  await schoolPair();await state.pool.query('UPDATE clients SET client_type=NULL');
+  const actor={id:40,role:'support'};
+  const agencies=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:450}]);
+  try{
+   const review=await reviewClientChartIdentity(actor,1,[2],{schoolReconciliation:true});expect(review.crossAgency).toBe(false);
+   await schoolMerge(1,await schoolPreview(1));
+   const [[chart]]=await state.pool.query('SELECT full_name,client_status_id,provider_id FROM clients WHERE id=1');
+   expect(chart).toEqual({full_name:'Samuel Rivera',client_status_id:2,provider_id:8});
+  }finally{agencies.mockRestore();}
+ });
+ it('flags and merges an initials-only school chart with a missing DOB, retaining older care and all completed update work',async()=>{
+  await schoolPair();const groups=await findNameDuplicateGroups({agencyIds:[450]});expect(groups.groups[0].evidence).toBe('school_initials_missing_birth_date');
+  const preview=await schoolPreview(1);expect(preview.schoolReconciliation.careSource).toMatchObject({id:1,status:'Being Seen'});expect(preview.schoolReconciliation.updateSource).toEqual({id:2,complete:true});
+  await schoolMerge(1,preview);
+  const [[chart]]=await state.pool.query('SELECT * FROM clients WHERE id=1');expect(chart).toMatchObject({full_name:'Samuel Rivera',date_of_birth:'2016-07-16',client_status_id:2,provider_id:8,service_day:'Tuesday',organization_id:451,status:'ACTIVE'});
+  expect(chart.roi_expires_at.toISOString().slice(0,10)).toBe('2025-10-03');expect(chart.onboarding_docs_json.recordsImport).toMatchObject({status:'complete',revision:4});
+  expect(chart.onboarding_docs_json.paperProcessing.documentId).toBe(555);expect(decryptDemographicsPayload(chart.demographics_phi_enc).fullName).toBe('Samuel Rivera');
+  expect(decryptFamilyBilling(chart.billing_insurance_payload,'client-insurance:450:1').primary.memberId).toBe('fixture-only');
+  expect((await readChartRecord({agencyId:450,clientId:1},'plan_source_92',0,state.pool)).value.text).toBe('Original imported plan');
+  const [[intake]]=await state.pool.query('SELECT client_id,note_body_enc FROM client_intake_note_drafts');expect(intake).toEqual({client_id:1,note_body_enc:'Original imported intake'});
+  const [[plan]]=await state.pool.query('SELECT client_id,source_tool_id FROM clinical_treatment_plans');expect(plan).toEqual({client_id:1,source_tool_id:'client_records_import:fixture'});
+  const [[file]]=await state.pool.query('SELECT client_id,encryption_source_client_id,storage_path FROM client_phi_documents');expect(file).toEqual({client_id:1,encryption_source_client_id:2,storage_path:'signed-original.pdf'});
+  const [[provider]]=await state.pool.query('SELECT id,client_id,is_active FROM client_provider_assignments');expect(provider).toEqual({id:77,client_id:1,is_active:1});
+  const [[original]]=await state.pool.query('SELECT status,onboarding_docs_json FROM clients WHERE id=2');expect(original.status).toBe('ARCHIVED');expect(original.onboarding_docs_json.recordsImport.status).toBe('complete');
+  expect((await findNameDuplicateGroups({agencyIds:[450]})).groupCount).toBe(0);
+ });
+ it('keeps the older school status and provider even when the fuller chart ID is retained',async()=>{
+  await schoolPair();await schoolMerge(2,await schoolPreview(2));
+  const [[chart]]=await state.pool.query('SELECT full_name,client_status_id,provider_id,service_day,organization_id,onboarding_docs_json FROM clients WHERE id=2');
+  expect(chart).toMatchObject({full_name:'Samuel Rivera',client_status_id:2,provider_id:8,service_day:'Tuesday',organization_id:451});expect(chart.onboarding_docs_json.recordsImport.status).toBe('complete');
+  const [[assignment]]=await state.pool.query('SELECT id,client_id FROM client_provider_assignments');expect(assignment).toEqual({id:77,client_id:2});
+ });
+ it('rejects stale school previews before modifying assignments, files or either client',async()=>{
+  await schoolPair();const preview=await schoolPreview(1);await state.pool.query("UPDATE client_provider_assignments SET service_day='Monday' WHERE id=77");
+  await expect(schoolMerge(1,preview)).rejects.toMatchObject({status:409});
+  const [[chart]]=await state.pool.query('SELECT status,full_name FROM clients WHERE id=1');expect(chart.full_name).toBe('SamRiv');
+  const [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ACTIVE');
+  const [[file]]=await state.pool.query('SELECT client_id FROM client_phi_documents');expect(file.client_id).toBe(2);
+ });
+ it('requires explicit source identity verification and never bypasses conflicting birth dates',async()=>{
+  await schoolPair();const preview=await schoolPreview(1);
+  await expect(mergeClients({keepId:1,sourceIds:[2],actorUserId:40,schoolReconciliation:true,schoolPreviewToken:preview.schoolReconciliation.previewToken})).rejects.toMatchObject({status:409});
+  await state.pool.query("UPDATE clients SET date_of_birth='2016-07-17' WHERE id=1");await expect(schoolPreview(1)).rejects.toMatchObject({status:409});
+ });
+ it('retains every source record and rolls back imported-plan movement if a late merge write fails',async()=>{
+  await schoolPair();const preview=await schoolPreview(1);
+  await state.pool.query("CREATE TRIGGER block_school_archive BEFORE UPDATE ON clients FOR EACH ROW BEGIN IF NEW.status='ARCHIVED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic late merge failure'; END IF; END");
+  try{await expect(schoolMerge(1,preview)).rejects.toThrow('Synthetic late merge failure');}finally{await state.pool.query('DROP TRIGGER block_school_archive');}
+  const [[chart]]=await state.pool.query('SELECT full_name,onboarding_docs_json FROM clients WHERE id=1');expect(chart.full_name).toBe('SamRiv');expect(chart.onboarding_docs_json.recordsImport.status).toBe('pending');
+  const [[plan]]=await state.pool.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(2);
+  const [[file]]=await state.pool.query('SELECT client_id,encryption_source_client_id FROM client_phi_documents');expect(file).toEqual({client_id:2,encryption_source_client_id:null});
+  const [[source]]=await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(source).toEqual({status:'ACTIVE',identifier_code:'100002'});
+ });
+ it('preserves signed source notes and reports a conflict instead of changing their identity',async()=>{
+  await schoolPair();await state.pool.query("INSERT INTO clinical_notes VALUES(7,450,2,NOW(),0)");
+  await expect(schoolMerge(1,await schoolPreview(1))).rejects.toMatchObject({status:409});
+  const [[note]]=await state.pool.query('SELECT client_id,provider_signed_at FROM clinical_notes');expect(note.client_id).toBe(2);expect(note.provider_signed_at).toBeTruthy();
+ });
+
+ it('unions school-year membership and keeps source copies without duplicate roster years',async()=>{
+  await schoolPair();await schoolMerge(1,await schoolPreview(1));const [years]=await state.pool.query('SELECT school_year FROM client_school_years WHERE client_id=1 ORDER BY school_year');
+  expect(years.map(row=>row.school_year)).toEqual(['2025-2026','2026-2027']);
+ });
+ it('commits and rolls back both real database schemas through one transaction',async()=>{
+  await schoolPair();const other=`${database}_care`;await admin.query(`CREATE DATABASE ${other}`);
+  const care=mysql.createPool({...connection,user:'root',database:other,multipleStatements:true});
+  try{
+   await care.query(`CREATE TABLE clinical_notes LIKE ${database}.clinical_notes;CREATE TABLE clinical_treatment_plans LIKE ${database}.clinical_treatment_plans;
+    INSERT INTO clinical_treatment_plans SELECT * FROM ${database}.clinical_treatment_plans;`);
+   await state.pool.query('DELETE FROM clinical_treatment_plans');state.clinicalOverride=care;
+   const reviewed=await schoolPreview(1);
+   await state.pool.query("CREATE TRIGGER fail_two_schema_merge BEFORE UPDATE ON clients FOR EACH ROW BEGIN IF NEW.status='ARCHIVED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic two-schema failure'; END IF; END");
+   try{await expect(schoolMerge(1,reviewed)).rejects.toThrow('Synthetic two-schema failure');}finally{await state.pool.query('DROP TRIGGER fail_two_schema_merge');}
+   let [[plan]]=await care.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(2);
+   let [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ACTIVE');
+   await schoolMerge(1,await schoolPreview(1));[[plan]]=await care.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(1);
+   [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ARCHIVED');
+  }finally{state.clinicalOverride=null;await care.end();await admin.query(`DROP DATABASE ${other}`);}
+ });
+ const bulkDeps=()=>({db:state.pool,users:{getAgencies:async()=>[{id:450,is_active:1}]},eligible:async()=>{},offers:async()=>{},coverage:async()=>{},sync:async()=>{},
+  save:async(context,db)=>{const {clientId,agencyId,userId,input}=context;
+   await db.execute('INSERT INTO client_service_enrollments(client_id,agency_id,service_kind,provider_user_id,organization_id,label,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?)',[clientId,agencyId,input.serviceKind,input.providerUserId,input.organizationId,input.label,userId,userId]);}
+ });
+ it('bulk reassigns an assigned school client and preserves status, history, school days and capacity',async()=>{
+  await schoolPair();await state.pool.query("INSERT INTO provider_school_assignments(provider_user_id,school_organization_id,day_of_week,slots_total,slots_available) VALUES(8,451,'Tuesday',4,3),(9,451,'Tuesday',1,1)");
+  const actor={id:40,role:'support'},input={agencyId:450,providerId:9,clientIds:[1],serviceKind:'counseling',serviceDay:'keep'},deps=bulkDeps();
+  const reviewed=await previewBulkClientProviderAssignment(actor,input,deps);expect(reviewed.items[0].status).toBe('ready');
+  const result=await applyBulkClientProviderAssignment(actor,{...input,confirm:true,items:reviewed.items},deps);expect(result).toMatchObject({updated:1,failed:0});
+  const [[client]]=await state.pool.query('SELECT provider_id,service_day,client_status_id,status FROM clients WHERE id=1');expect(client).toEqual({provider_id:9,service_day:'Tuesday',client_status_id:2,status:'ACTIVE'});
+  const [services]=await state.pool.query('SELECT provider_user_id,is_active FROM client_service_enrollments WHERE client_id=1 ORDER BY id');expect(services).toEqual([{provider_user_id:8,is_active:0},{provider_user_id:9,is_active:1}]);
+  const [[history]]=await state.pool.query('SELECT provider_user_id,closure_reason FROM client_service_provider_history');expect(history).toEqual({provider_user_id:8,closure_reason:'provider_transition'});
+  const [slots]=await state.pool.query('SELECT provider_user_id,slots_available FROM provider_school_assignments ORDER BY provider_user_id');expect(slots).toEqual([{provider_user_id:8,slots_available:4},{provider_user_id:9,slots_available:0}]);
+ });
+ it('reports one successful bulk reassignment and one capacity block without partially changing the failed client',async()=>{
+  await schoolPair();await state.pool.query("UPDATE clients SET service_day='Tuesday' WHERE id=2;INSERT INTO provider_school_assignments(provider_user_id,school_organization_id,day_of_week,slots_total,slots_available) VALUES(8,451,'Tuesday',4,3),(9,451,'Tuesday',1,1)");
+  const actor={id:40,role:'support'},input={agencyId:450,providerId:9,clientIds:[1,2],serviceKind:'counseling',serviceDay:'keep'},deps=bulkDeps();
+  const reviewed=await previewBulkClientProviderAssignment(actor,input,deps);expect(reviewed.items.every(item=>item.status==='ready')).toBe(true);
+  const result=await applyBulkClientProviderAssignment(actor,{...input,confirm:true,items:reviewed.items},deps);expect(result).toMatchObject({updated:1,failed:1});
+  const [[client]]=await state.pool.query('SELECT provider_id,client_status_id FROM clients WHERE id=2');expect(client).toEqual({provider_id:null,client_status_id:1});
+  const [[count]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_service_enrollments WHERE client_id=2');expect(count.n).toBe(0);
+ });
+ it('keeps a bulk provider replacement blocked while the current provider has future appointments',async()=>{
+  await schoolPair();await state.pool.query("INSERT INTO appointments VALUES(123,450,1,8,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 DAY),'confirmed','mental_health');INSERT INTO appointment_participants VALUES(123,1,'client')");
+  const result=await previewBulkClientProviderAssignment({id:40,role:'support'},{agencyId:450,providerId:9,clientIds:[1]},bulkDeps());
+  expect(result.items[0]).toMatchObject({status:'blocked'});expect(result.items[0].message).toContain('upcoming appointments');
+  const [[appointment]]=await state.pool.query('SELECT provider_user_id,client_id FROM appointments');expect(appointment).toEqual({provider_user_id:8,client_id:1});
+ });
+
+ it('includes school records that have only initials and neither a stored name nor DOB in the global duplicate scan',async()=>{
+  await schoolPair();await state.pool.query('UPDATE clients SET full_name=NULL WHERE id=1');
+  const result=await findNameDuplicateGroups({agencyIds:[450]});expect(result.groups).toHaveLength(1);expect(result.groups[0].members.map(row=>row.id)).toEqual([1,2]);
+  await schoolMerge(1,await schoolPreview(1));const [[client]]=await state.pool.query('SELECT full_name,client_status_id FROM clients WHERE id=1');expect(client).toEqual({full_name:'Samuel Rivera',client_status_id:2});
  });
 });

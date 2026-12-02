@@ -17,7 +17,7 @@
           <td v-for="source in sources" :key="source.id">
             <label :class="{ chosen: String(row.selected) === String(source.id) }">
               <input type="radio" :name="`${comparisonId}-${row.key}`" :checked="String(row.selected) === String(source.id)"
-                :disabled="disabled || row.unavailable?.includes(source.id)"
+                :disabled="disabled || row.locked || row.unavailable?.includes(source.id)"
                 :aria-label="`${row.label}, ${source.label}`" @change="$emit('choose', row.key, source.id)" />
               <span>{{ format(row.values[source.id]) }}</span>
             </label>
