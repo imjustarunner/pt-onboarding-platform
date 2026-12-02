@@ -33,7 +33,7 @@ export async function assertProviderEventCanMove(providerScheduleEventId, startA
 
 export async function moveOfficeFromProviderEvent(providerScheduleEventId, startAt, endAt, actorUserId) {
   const appointment = await Appointment.findByProviderScheduleEventId(providerScheduleEventId);
-  if (!appointment?.officeEventId) return;
+  if (!appointment?.officeEventId || ['TELEHEALTH','VIRTUAL'].includes(String(appointment.modality).toUpperCase()) || +new Date(endAt) <= Date.now()) return;
   const instant = (v) => v instanceof Date ? v.getTime() : Date.parse(String(v).replace(' ', 'T').replace(/Z?$/, 'Z'));
   if ((startAt === undefined || instant(startAt) === instant(appointment.startAt))
       && (endAt === undefined || instant(endAt) === instant(appointment.endAt))) return;
@@ -49,7 +49,7 @@ export async function syncAppointmentFromProviderEvent(event, actorUserId = null
   const appointment = await Appointment.findByProviderScheduleEventId(event.id);
   if (!appointment) return;
   await Appointment.update(appointment.id, {
-    startAt: event.start_at, endAt: event.end_at, updatedByUserId: actorUserId
+    startAt: event.start_at, endAt: event.end_at, updatedByUserId: actorUserId, acknowledgedTimeConflicts: noticeOptions?.acknowledgedTimeConflicts
   });
   await ensureAppointmentClinicalLink(appointment.id, actorUserId);
   const { scheduleSessionNotifications } = await import('./sessionNotification.service.js');

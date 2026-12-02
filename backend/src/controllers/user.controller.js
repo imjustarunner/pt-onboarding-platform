@@ -7149,7 +7149,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       // Check every occurrence before changing any member of a clinical series.
       canonicalSeriesWindows=await canonicalCalendarMoveWindows(rowsToUpdate,req.appointmentReschedule,{
         findAppointment:id=>Appointment.findByProviderScheduleEventId(id),assertMovable:assertAppointmentCanMove,
-        assertAvailable:(appointment,window)=>assertAppointmentWindowAvailable(pool,{...appointment,...window},appointment.id)
+        assertAvailable:(appointment,window)=>assertAppointmentWindowAvailable(pool,{...appointment,...window,acknowledgedTimeConflicts:req.appointmentReschedule.acknowledgedTimeConflicts},appointment.id)
       });
     }
     for (const occ of rowsToUpdate) {

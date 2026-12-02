@@ -34,10 +34,9 @@ export function pickAuthoritativeTreatmentPlan(plans = []) {
       return status !== 'superseded' && status !== 'inactive' && status !== 'discarded';
     });
   if (!list.length) return null;
-  const imported = list.find((p) => (isNoteAidPlanImport(p) || ['note_aid_intake_generated', 'note_aid_generated_plan', 'note_aid_pending_revision'].includes(p.source_tool_id || p.sourceToolId)) && String(p.status || '').toLowerCase() === 'active');
-  if (imported) return imported;
-  const active = list.find((p) => String(p.status || '').toLowerCase() === 'active' && !isIntakeAutoTreatmentPlan(p));
-  if (active) return active;
+  const active = list.filter(p => ['active','final','finalized'].includes(String(p.status || '').toLowerCase()))
+    .sort((a,b) => String(b.created_at instanceof Date ? b.created_at.toISOString() : b.created_at || '').localeCompare(String(a.created_at instanceof Date ? a.created_at.toISOString() : a.created_at || '')) || Number(b.id || 0) - Number(a.id || 0));
+  if (active.length) return active[0];
   const draft = list.find((p) => String(p.status || '').toLowerCase() === 'draft' && !isPacketBootstrapDraftPlan(p));
   if (draft) return draft;
   const nonIntake = list.find(

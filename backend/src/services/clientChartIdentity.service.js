@@ -1,3 +1,5 @@
+import { assertCompatibleGuardianLinks } from './clientEnrollmentMerge.service.js';
+import clinicalPool from '../config/clinicalDatabase.js';
 import { randomUUID } from 'node:crypto';
 import { requireMatchingClientIdentities } from '../utils/clientNameDuplicate.js';
 import pool from '../config/database.js';
@@ -67,12 +69,19 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds) {
   assertReviewableRecords(records, allowed, ids.length);
   requireMatchingClientIdentities(records);
   const crossAgency = new Set(records.map(record => Number(record.agency_id))).size > 1;
-  if (crossAgency) await identitySets(pool, records, allowed);
-  return { ids, records, allowed, crossAgency };
+  const [signed] = crossAgency ? [[]] : await clinicalPool.execute(`SELECT id FROM clinical_notes WHERE client_id IN (${sourceIds.map(()=>'?')}) AND provider_signed_at IS NOT NULL LIMIT 1`, sourceIds);
+  let claims=[];
+  if(!crossAgency){
+    try{[claims]=await clinicalPool.execute(`SELECT id FROM clinical_claims WHERE client_id IN (${sourceIds.map(()=>'?')}) LIMIT 1`,sourceIds);}
+    catch(error){if(error.code!=='ER_NO_SUCH_TABLE')throw error;}
+  }
+  const preserveClinicalCharts = signed.length > 0 || claims.length > 0;
+  if (crossAgency || preserveClinicalCharts) await identitySets(pool, records, allowed);
+  return { ids, records, allowed, crossAgency, preserveClinicalCharts };
 }
 
 export async function linkClientChartIdentity({ review, actorUserId }) {
-  if (!review.crossAgency) throw fail(409, 'Choose records from different agencies to link.');
+  if (!review.crossAgency && !review.preserveClinicalCharts) throw fail(409, 'Choose charts that need to retain separate clinical histories.');
   const db = await pool.getConnection();
   try {
     await db.beginTransaction();
@@ -84,6 +93,8 @@ export async function linkClientChartIdentity({ review, actorUserId }) {
     requireMatchingClientIdentities(records);
     const groups = await identitySets(db, records, review.allowed, true);
     const identityId = groups[0] || randomUUID();
+    if (review.preserveClinicalCharts && !review.crossAgency) await copyLinkedChartGuardians(db, review.ids);
+
     for (const chart of records.filter(row => row.identity_id !== identityId)) {
       if (chart.identity_id) {
         await db.execute('UPDATE client_chart_identity_members SET identity_id = ? WHERE client_id = ?', [identityId, chart.id]);
@@ -91,7 +102,7 @@ export async function linkClientChartIdentity({ review, actorUserId }) {
         await db.execute('INSERT INTO client_chart_identity_members (client_id, identity_id) VALUES (?, ?)', [chart.id, identityId]);
       }
       await db.execute(`INSERT INTO client_status_history (client_id, changed_by_user_id, field_changed, from_value, to_value, note)
-        VALUES (?, ?, 'linked_client_identity', ?, ?, 'Confirmed duplicate charts across agencies')`,
+        VALUES (?, ?, 'linked_client_identity', ?, ?, 'Confirmed same-person charts; original clinical records and signatures retained')`,
       [chart.id, actorUserId, chart.identity_id || null, identityId]);
     }
     await db.commit();
@@ -139,4 +150,23 @@ export async function listLinkedClientCharts(user, clientId) {
     if (result.ok) permitted.push({ id: row.id, agencyId: row.agency_id, agencyName: row.agency_name, agencySlug: row.agency_slug });
   }
   return permitted;
+}
+
+// Same-agency signed charts remain separate. The explicit identity review keeps
+// the existing guardian accounts on both charts; conflicting custody/permissions
+// must be resolved before access can be copied. No new user or agency grant.
+export async function copyLinkedChartGuardians(db, ids) {
+  const [links]=await db.execute(`SELECT * FROM client_guardians WHERE client_id IN (${ids.map(()=>'?')}) FOR UPDATE`,ids);
+  const byUser=new Map();
+  for(const link of links){
+    const prior=byUser.get(Number(link.guardian_user_id));
+    if(prior)assertCompatibleGuardianLinks(prior,link);
+    else byUser.set(Number(link.guardian_user_id),link);
+  }
+  if([...byUser.values()].filter(link=>Number(link.access_enabled)===1&&link.relationship_type!=='self').length>2)throw fail(409,'Review guardian access before linking these clinical charts.');
+  for(const clientId of ids)for(const link of byUser.values()) {
+    if(links.some(row=>Number(row.client_id)===Number(clientId)&&Number(row.guardian_user_id)===Number(link.guardian_user_id)))continue;
+    await db.execute(`INSERT INTO client_guardians(client_id,guardian_user_id,relationship_type,relationship_title,access_enabled,permissions_json)
+      VALUES(?,?,?,?,?,?)`,[clientId,link.guardian_user_id,link.relationship_type||'guardian',link.relationship_title||null,link.access_enabled,typeof link.permissions_json==='string'?link.permissions_json:JSON.stringify(link.permissions_json||{})]);
+  }
 }

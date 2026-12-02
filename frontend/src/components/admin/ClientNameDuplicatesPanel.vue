@@ -89,7 +89,8 @@
         <section v-if="mergeGroupKey === group.key" class="cnd-merge-review" aria-label="Review client merge">
           <p v-if="mergeBusy" role="status">Loading comparison…</p>
           <template v-if="mergePreview?.crossAgency">
-            <h3>Link these agency charts</h3>
+            <p v-if="mergePreview.preserveClinicalCharts">Signed clinical records stay on their original charts. These charts will appear as one person with each affiliation and provider available through the chart switcher. Existing guardian accounts are retained on both charts when their permissions agree.</p>
+            <h3>{{ mergePreview.preserveClinicalCharts ? 'Link these clinical charts' : 'Link these agency charts' }}</h3>
             <p>Open either chart to switch between agencies you have access to. Each agency keeps its own records, assignments, and portal permissions.</p>
             <ul><li v-for="record in mergePreview.records" :key="record.id">{{ record.agency_name }} · Chart #{{ record.id }}</li></ul>
             <label class="cnd-include"><input v-model="identityConfirmed" type="checkbox" /> I compared the records and confirmed they are the same person.</label>
@@ -97,7 +98,14 @@
           </template>
           <template v-else-if="mergePreview">
             <h3>Review the combined client record</h3>
-            <p>Current school, office, and provider assignments stay with the record you keep. Prior program affiliations remain in its history. Uploaded enrollment documents and guardian links are retained.</p>
+            <p>All retained affiliations and provider assignments appear on the combined client record. Existing guardian accounts stay linked with their reviewed permissions. Clinical documents and enrollment files retain their original signatures.</p>
+            <section v-if="mergePreview.retention?.length" aria-label="Records retained in merge">
+              <h4>Records retained from each chart</h4>
+              <table class="cnd-table"><thead><tr><th>Records</th><th v-for="chart in [mergePreview.keep,...mergePreview.others]" :key="chart.id">Chart #{{ chart.id }}</th></tr></thead>
+              <tbody><tr v-for="row in mergePreview.retention" :key="row.label"><th>{{ row.label }}</th><td v-for="count in row.counts" :key="count.clientId">{{ count.count }}</td></tr></tbody></table>
+              <p v-if="mergePreview.currentTreatmentPlan">Current treatment plan: #{{ mergePreview.currentTreatmentPlan.id }} from chart #{{ mergePreview.currentTreatmentPlan.client_id }}. The newest active plan remains current; other plans remain in history.</p>
+              <p v-else>No active treatment plan was found. Existing drafts remain available for clinical review.</p>
+            </section>
             <RecordFieldComparison :sources="comparisonSources(group)" :rows="comparisonRows" :disabled="merging || mergeBusy"
               @choose="(field, id) => fieldChoices[field] = Number(id)">
               <template #source="{ source }">
@@ -223,7 +231,7 @@ async function applyMerge(group) {
     const chartsToLink = crossAgency ? selectedCharts(group) : [];
     const payload = crossAgency
       ? { keepId, sourceIds: mergePreview.value.records.map(row => Number(row.id)).filter(id => id !== keepId), confirmIdentity: true }
-      : { keepId, sourceIds: mergePreview.value.others.map(row => row.id), fieldChoices: { ...fieldChoices }, completedOrganizationIds: completedOrganizationIds.value, guardianAccessResolution: keepCurrentGuardianAccess.value ? 'keep_current' : null };
+      : { keepId, sourceIds: mergePreview.value.others.map(row => row.id), fieldChoices: { ...fieldChoices }, completedOrganizationIds: completedOrganizationIds.value, ...(mergePreview.value.retentionReviewToken ? {retentionReviewToken:mergePreview.value.retentionReviewToken} : {}), guardianAccessResolution: keepCurrentGuardianAccess.value ? 'keep_current' : null };
     const { data } = await api.post('/clients/merge', payload, { skipGlobalLoading: true });
     if (crossAgency) {
       if (data?.result?.linked !== true) throw Error('The agency chart link could not be confirmed.');

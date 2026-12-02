@@ -910,3 +910,14 @@ export default {
   completionDateFromDurationMonths,
   isObjectiveScaleValid
 };
+
+/** Read legacy scale anchors from the approved objective text. Stored anchors
+ * remain authoritative; this does not rewrite a plan or supply invented scores. */
+export function withRecordedObjectiveScale(objective) {
+  if (objective.skipScale === true || /^alternate measure:/i.test(objective.measurement_method || '')) return objective;
+  const parsed=parseScalePair(objective.objective_text || objective.objectiveText || '');
+  const baseline=objective.scale_start ?? objective.scaleStart ?? parsed?.scaleCurrent ?? null;
+  const target=objective.scale_target ?? objective.scaleTarget ?? parsed?.scaleTarget ?? null;
+  return {...objective,scale_start:baseline,scale_target:target,
+    scale_direction:objective.scale_direction || inferScaleDirection(baseline,target)};
+}

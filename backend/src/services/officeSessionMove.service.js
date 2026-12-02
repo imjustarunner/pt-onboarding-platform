@@ -1,3 +1,5 @@
+import Appointment from '../models/Appointment.model.js';
+import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
 import { keepUnusedReservationSegments } from './officeReservationSegments.service.js';
 import { randomUUID } from 'node:crypto';
 import { shiftedAppointmentWindow } from '../utils/appointmentSeriesMove.js';
@@ -44,7 +46,7 @@ export async function officeSeriesFromAppointment(eventId, db = pool, { lock = f
 }
 
 export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newRoomId, startAt, endAt, timeZone, requireOwnReservation = false,
-  actorUserId, reason = '', approvalRequestId = null, futureAppointments = false, expectedEventIds = null }) {
+  actorUserId, reason = '', approvalRequestId = null, futureAppointments = false, expectedEventIds = null, acknowledgedTimeConflicts = [] }) {
   if (!Number.isFinite(+utc(startAt)) || !(utc(endAt) > utc(startAt))) throw fail('Choose a valid session start and end time');
   const conn = await pool.getConnection();
   let moves;
@@ -71,7 +73,7 @@ export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newR
     const source = moves.find(move => Number(move.event.id) === Number(eventId)).event;
     const held = await pendingOfficeWindows(conn, { officeId: source.office_location_id, timeZone });
     for (const move of moves) {
-      await moveOfficeOccurrenceInTransaction(conn, { ...move, newRoomId, timeZone, held, requireOwnReservation, actorUserId, detachedGroupId });
+      await moveOfficeOccurrenceInTransaction(conn, { ...move, newRoomId, timeZone, held, requireOwnReservation, actorUserId, detachedGroupId, acknowledgedTimeConflicts });
     }
     if (approvalRequestId) await conn.execute("UPDATE office_booking_requests SET status = 'APPROVED', decided_by_user_id = ?, decided_at = UTC_TIMESTAMP(), updated_at = CURRENT_TIMESTAMP WHERE id = ?", [actorUserId, approvalRequestId]);
     await queueOfficeMoveReceipt(conn, { source, newRoomId, startAt, endAt, scope: futureAppointments ? 'client_series' : 'occurrence', timeZone, reason, actorUserId });
@@ -104,7 +106,7 @@ export async function moveOfficeSessionOccurrence({ noticeOptions, eventId, newR
 }
 
 async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, startAt, endAt, timeZone, held,
-  requireOwnReservation, actorUserId, detachedGroupId }) {
+  requireOwnReservation, actorUserId, detachedGroupId, acknowledgedTimeConflicts = [] }) {
   const eventId = Number(event.id);
   if (!event || !['BOOKED', 'RELEASED'].includes(event.status)) throw fail('Only active office reservations can be moved');
   const sameRoomContained = Number(newRoomId) === Number(event.room_id)
@@ -124,13 +126,10 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
   const ownAvailability = roomConflicts.filter(e => isOwnEmptyReservation(e, providerId));
   if (roomConflicts.length !== ownAvailability.length) throw fail('This office is occupied or assigned to another provider. Request an available office before moving the session.');
   if (requireOwnReservation && !sameRoomContained && !ownReservationsCover(ownAvailability, providerId, startAt, endAt)) throw Object.assign(fail('Your room reservation changed. Check the available rooms again.'), { code: 'OFFICE_MOVE_NEEDS_RESERVATION' });
-  const [providerConflicts] = await conn.execute(`SELECT id FROM appointments WHERE provider_user_id = ? AND start_at < ? AND end_at > ?
-    AND status IN ('scheduled', 'confirmed') AND (office_event_id IS NULL OR office_event_id <> ?) LIMIT 1 FOR UPDATE`, [providerId, endAt, startAt, eventId]);
-  if (providerConflicts.length) throw fail('The provider already has a session at that time');
-  const [calendarConflicts] = await conn.execute(`SELECT p.id FROM provider_schedule_events p LEFT JOIN appointments a ON a.provider_schedule_event_id = p.id
-    WHERE p.provider_id = ? AND p.start_at < ? AND p.end_at > ? AND p.status = 'ACTIVE'
-    AND (a.office_event_id IS NULL OR a.office_event_id <> ?) LIMIT 1 FOR UPDATE`, [providerId, endAt, startAt, eventId]);
-  if (calendarConflicts.length) throw fail('The provider has a calendar event at that time');
+  for (const row of appointments) {
+    const appointment = await Appointment.findById(row.id, {executor:conn});
+    await assertAppointmentWindowAvailable(conn, {...appointment,startAt,endAt,acknowledgedTimeConflicts},row.id);
+  }
   if (sameRoomContained && !roomConflicts.length) {
     await keepUnusedReservationSegments(conn, event, startAt, endAt, actorUserId);
     await conn.execute(`UPDATE office_events SET session_context_json=JSON_SET(COALESCE(session_context_json,JSON_OBJECT()),

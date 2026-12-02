@@ -1,3 +1,4 @@
+import { shiftedAppointmentWindow } from '../utils/appointmentSeriesMove.js';
 import Appointment from '../models/Appointment.model.js';
 import pool from '../config/database.js';
 import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
@@ -18,6 +19,19 @@ const fail = message => Object.assign(new Error(message), { status: 409 });
 export function createAppointmentRescheduleService({ appointments = Appointment, events = ProviderScheduleEvent,
   offices = OfficeEvent, availability = ProviderAvailabilityService, assertMovable = assertAppointmentCanMove,
   roomOptions = oneTimeReplacementRoomOptions,
+  seriesAppointments = async appointment => {
+    const event = appointment.providerScheduleEventId ? await events.findById(appointment.providerScheduleEventId) : null;
+    if (event?.recurrence_series_id) {
+      const occurrences = await events.listActiveSeriesFromPoint({recurrenceSeriesId:event.recurrence_series_id,providerId:appointment.providerUserId,fromStartAt:appointment.startAt,appointmentSeries:true});
+      return (await Promise.all(occurrences.map(row=>appointments.findByProviderScheduleEventId(row.id)))).filter(Boolean);
+    }
+    if (appointment.officeEventId) {
+      const {officeSeriesFromAppointment} = await import('./officeSessionMove.service.js');
+      const {events:occurrences}=await officeSeriesFromAppointment(appointment.officeEventId);
+      return (await Promise.all(occurrences.map(row=>appointments.findByOfficeEventId(row.id)))).filter(Boolean);
+    }
+    return [appointment];
+  },
   serviceSetting = resolveAppointmentServiceSetting,
   assertAvailable = (appointment, window) => assertAppointmentWindowAvailable(pool, { ...appointment, ...window }, appointment.id),
   now = () => new Date() } = {}) {
@@ -55,8 +69,17 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     if (!start || !end || !Number.isFinite(+start) || !Number.isFinite(+end) || !(end > start)) {
       throw fail('Choose a valid start and an end after the start.');
     }
-    await assertAvailable(appointment, { startAt, endAt });
-    if (!info.requiresOfficeRoom) return { ...info, startAt, endAt, rooms: [], selectedRoomId: null, requiresReservedRoom: false };
+    const conflicts = [];
+    const candidates = input.scope === 'future' && info.canMoveSeries ? await seriesAppointments(appointment) : [appointment];
+    for (const candidate of candidates) {
+      await assertMovable(candidate);
+      const window = candidate.id === appointment.id ? {startAt,endAt} : shiftedAppointmentWindow(candidate.startAt,{originalStartAt:appointment.startAt,startAt,endAt,timeZone});
+      await assertAvailable(candidate, { ...window, collectTimeConflict: conflict => conflicts.push({...conflict,date:utcDateToZonedYmd(parseUtcDate(window.startAt),timeZone)}) });
+    }
+    const isPast = +end <= +now();
+    const requiresOfficeRoom = info.requiresOfficeRoom && !isPast;
+    const reviewed = { ...info, requiresOfficeRoom, isPast, conflicts };
+    if (!requiresOfficeRoom) return { ...reviewed, startAt, endAt, rooms: [], selectedRoomId: null, requiresReservedRoom: false };
     const week = await availability.computeWeekAvailability({ agencyId: appointment.agencyId, providerId: appointment.providerUserId,
       weekStartYmd: utcDateToZonedYmd(start, timeZone), intakeOnly: false, includePrivateCalendar: true,
       includePrivateOffers: true, materializeOfficeEvents: true });
@@ -68,7 +91,7 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
       .filter(r => !appointment.officeLocationId || Number(r.buildingId) === Number(appointment.officeLocationId));
     rooms.sort((a, b) => Number(a.needsRequest) - Number(b.needsRequest)
       || Number(b.id === appointment.roomId) - Number(a.id === appointment.roomId));
-    return { ...info, startAt, endAt, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: !appointment.officeEventId };
+    return { ...reviewed, startAt, endAt, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: !appointment.officeEventId };
   }
   return { context, options };
 }

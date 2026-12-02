@@ -250,6 +250,24 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+
+  it('saves shortened treatment time before confirming a service change in the manual writer',async()=>{
+    const {wrapper,state}=await workspace();
+    try{
+      state.inputText='Synthetic manual session narrative.';state.sessionClinicalSessionId=82;await flushPromises();
+      state.sessionAppointmentId=91;state.sessionSourceTimezone='America/Denver';state.dateOfService='2026-12-01';
+      state.selectedServiceCode='90834';state.sessionStartTimeLocal='10:20';state.sessionDurationMinutes=45;await nextTick();state.sessionEndTimeLocal='11:05';await nextTick();
+      state.narrivaServiceSnapshot={id:82,serviceCode:'90837',durationMinutes:60,scheduledStartAt:'2026-12-01T17:20:00Z',scheduledEndAt:'2026-12-01T18:20:00Z'};
+      state.narrivaServiceReason='The actual session was shorter due to school testing.';
+      vi.mocked(api.patch).mockClear().mockResolvedValue({data:{durationMinutes:45,actualTreatmentTime:{startAt:'2026-12-01T17:20:00Z',endAt:'2026-12-01T18:05:00Z',durationMinutes:45,recordedAt:'2026-12-02T14:00:00Z'}}});
+      vi.mocked(api.post).mockClear().mockImplementation(async url=>({data:url.endsWith('/service')?{serviceCode:'90834',session:{id:82,serviceCode:'90834',durationMinutes:45}}:{draft:{id:65}}}));
+      await state.confirmNarrivaService();
+      expect(api.patch).toHaveBeenCalledWith('/narriva/sessions/82/actual-time',expect.objectContaining({appointmentId:91,startAt:'2026-12-01T17:20:00.000Z',endAt:'2026-12-01T18:05:00.000Z'}),{skipGlobalLoading:true});
+      expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({expectedOldServiceCode:'90837',serviceCode:'90834',durationMinutes:45}),{skipGlobalLoading:true});
+      expect(state.narrivaServicePending).toBe(false);
+    }finally{wrapper.unmount();}
+  });
+
   it('offers removal in the appointment picker for an unlinked not-started task', async () => {
     const {wrapper,state}=await workspace('');
     const item={id:'unlinked_task_23',serverId:23,status:'not_started',agencyId:7,clientId:22,clientName:'Synthetic Client'};

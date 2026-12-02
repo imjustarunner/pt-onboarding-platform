@@ -1,3 +1,5 @@
+import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
+import { editableUnsignedClaims, retireUnsignedClaims } from './unsignedClinicalClaim.service.js';
 import {hasReviewedExtendedPsychotherapy, resolveExtendedEncounter90837} from '../utils/noteAidBillingAddons.js';
 import {requireTestingEligibility} from './testingEligibility.service.js';
 import {createHash, randomUUID} from 'node:crypto';
@@ -88,8 +90,7 @@ async function editableNotes(clinical,session,user) {
   if(['cancelled','canceled','voided','no_show','missed','rescheduled'].includes(String(session.encounter_status).toLowerCase()))throw failure('A canceled, missed or replaced encounter cannot change service here.');
   const [notes]=await clinical.execute('SELECT * FROM clinical_notes WHERE clinical_session_id=? ORDER BY id FOR UPDATE',[session.id]);
   if(notes.some(note=>note.provider_signed_at||note.supervisor_cosigned_at||note.supervisor_signed_at||note.cosigned_at||Number(note.is_legal_hold)===1||note.content_review_source==='provider_review'||Number(note.created_by_user_id)!==Number(user.id)))throw failure('A signed, reviewed, held or another author’s note requires the existing amendment workflow.');
-  const [claims]=await clinical.execute('SELECT id FROM clinical_claims WHERE clinical_session_id=? AND COALESCE(is_deleted,0)=0 LIMIT 1 FOR UPDATE',[session.id]);
-  if(claims.length)throw failure('An existing claim requires the billing correction workflow before changing its service.');
+  notes.unsignedClaims = await editableUnsignedClaims(clinical, session.id);
   return notes;
 }
 export async function recordActualTreatmentTime(user, rawInput, overrides = {}) {
@@ -107,15 +108,16 @@ export async function recordActualTreatmentTime(user, rawInput, overrides = {}) 
     await connection.beginTransaction();
     const session = await ownedSession(connection, user, input, { lock: true });
     if (!input.appointmentId || Number(input.appointmentId) !== Number(session.appointment_id)
-      || start !== utc(session.scheduled_start_at).getTime()) {
-      throw failure('Reopen the booked visit to record its actual end time.');
+      || utcDateToZonedYmd(new Date(start),session.source_timezone || 'America/Denver') !== utcDateToZonedYmd(utc(session.scheduled_start_at),session.source_timezone || 'America/Denver')) {
+      throw failure('Reopen the booked visit to record treatment time on its scheduled date. Move the appointment first to correct its date.');
     }
     const meta = parse(session.metadata_json);
     const previous = meta.actualTreatmentTime;
     if (meta.serviceCodeChangePending) throw failure('Finish the pending service correction first.');
     if (previous?.endAt !== new Date(end).toISOString()) {
       if ((input.expectedRecordedAt ?? null) !== (previous?.recordedAt ?? null)) throw failure('Treatment time changed. Reload and review it before saving.');
-      await editableNotes(connection, session, user);
+      const notes = await editableNotes(connection, session, user);
+      await retireUnsignedClaims(connection, notes.unsignedClaims, Number(user.id), 'actual_treatment_time_changed');
       const actual = { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(), durationMinutes: minutes, actorUserId: Number(user.id), recordedAt: d.now() };
       delete meta.extendedPsychotherapyReview;
       delete meta.serviceDurationReview;
@@ -256,6 +258,7 @@ export async function changeClinicalSessionService(user,rawInput,overrides={}) {
     if(meta.serviceCodeChangePending?.operationId!==operation.operationId)throw failure('The pending service change no longer matches this request.');
     const notes=await editableNotes(clinical,session,user);
     for(const note of notes){const noteMeta={...parse(note.metadata_json),serviceCode:input.serviceCode};if(noteMeta.sessionContext)noteMeta.sessionContext={...noteMeta.sessionContext,serviceCode:input.serviceCode};await clinical.execute('UPDATE clinical_notes SET note_payload=?,metadata_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[updatePayload(note.note_payload,input.serviceCode,d),JSON.stringify(noteMeta),note.id]);}
+    await retireUnsignedClaims(clinical, notes.unsignedClaims, Number(user.id), 'service_code_changed');
     delete meta.serviceCodeChangePending;
     if (target.extended) {
       meta.extendedPsychotherapyReview = {durationMinutes:target.durationMinutes,units:2,actorUserId:Number(user.id),operationId:operation.operationId,confirmedAt:d.now()};

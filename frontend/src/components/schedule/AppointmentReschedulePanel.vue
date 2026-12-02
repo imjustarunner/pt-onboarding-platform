@@ -13,9 +13,9 @@
         </select>
       </label>
       <p v-if="scope === 'single' && info.hasSeries">The other recurring sessions keep their usual times.</p>
-      <p v-if="scope === 'future' && info.requiresOfficeRoom">The selected room will be used for the sessions you move. Available rooms are reserved automatically.</p>
-      <p v-if="checking" role="status">{{ info.requiresOfficeRoom ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
-      <template v-if="checked && info.requiresOfficeRoom">
+      <p v-if="scope === 'future' && roomRequired">The selected room will be used for the sessions you move. Available rooms are reserved automatically.</p>
+      <p v-if="checking" role="status">{{ roomRequired ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
+      <template v-if="checked && roomRequired">
         <label>Office room
           <select v-model.number="roomId" :disabled="busy || saved">
             <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.needsRequest ? 'Available room' : 'Your reserved room' }}</option>
@@ -26,7 +26,7 @@
         <p v-else-if="needsRequest">This room will be reserved automatically if it is still available on every selected date.</p>
         <p v-else>Your reserved room will be used for {{ scope === 'future' ? 'the selected time. We’ll also check each following date' : 'this session' }}.</p>
       </template>
-      <fieldset v-if="!saved" :disabled="busy" class="move-notice">
+      <fieldset v-if="!saved && !checked?.isPast" :disabled="busy" class="move-notice">
         <legend>Notify the family</legend>
         <label>When<select v-model="noticeTiming">
           <option value="default">Use the practice’s notification delay</option>
@@ -38,8 +38,16 @@
         </select></label>
         <small v-if="noticeTiming !== 'none'">Each channel requires an eligible recipient and enabled delivery.</small>
       </fieldset>
+      <div v-if="checked?.conflicts?.length" class="move-overlap" role="alert">
+        <strong>This time overlaps {{ checked.conflicts.some(c => c.reason === 'a client appointment') ? 'another appointment on this calendar' : 'an existing commitment' }}.</strong>
+        <ul><li v-for="conflict in checked.conflicts" :key="conflict.key">{{ conflict.date }} · {{ conflict.reason }}</li></ul>
+        <p>Resolve the overlap on your calendar after moving this session.</p>
+        <label v-if="checked.conflicts.every(c => c.allowOverlap)"><input v-model="overlapConfirmed" type="checkbox" /> I reviewed the overlap. Move this session anyway.</label>
+        <p v-else>This commitment must be resolved before moving.</p>
+      </div>
+      <p v-if="checked?.isPast" role="status">Past session correction. No room reservation or family notification is needed.</p>
       <p v-if="result" role="status">{{ result.pendingApproval ? 'Room request submitted. The original session stays in place until approval.' : scope === 'future' ? 'Sessions moved.' : 'Session moved.' }}</p>
-      <button v-else type="button" :disabled="busy || checking || !checked || !scope || (info.requiresOfficeRoom && !roomId) || uncertain" @click="save">
+      <button v-else type="button" :disabled="busy || checking || !checked || !scope || (roomRequired && !roomId) || uncertain || overlapBlocked" @click="save">
         {{ busy ? 'Saving…' : needsRequest ? 'Reserve room and move' : 'Move session' }}
       </button>
     </template>
@@ -58,13 +66,16 @@ const emit = defineEmits(['saved', 'busy']);
 const info = ref(null), start = ref(''), end = ref(''), scope = ref(''), roomId = ref(null);
 const loading = ref(false), checking = ref(false), busy = ref(false), error = ref(''), checked = ref(null), result = ref(null), uncertain = ref(false);
 const noticeTiming = ref('default'), noticeChannel = ref('default');
+const overlapConfirmed = ref(false);
+const roomRequired = computed(() => checked.value?.requiresOfficeRoom ?? info.value?.requiresOfficeRoom);
+const overlapBlocked = computed(() => checked.value?.conflicts?.length && (!overlapConfirmed.value || checked.value.conflicts.some(c => !c.allowOverlap)));
 const saved = computed(() => !!result.value);
 const needsRequest = computed(() => checked.value?.rooms?.find(r => r.id === roomId.value)?.needsRequest === true);
 let version = 0;
 const initialValue = (wall, instant, zone) => wall
   ? props.initialTimeZone ? toZonedDatetimeLocalValue(wallDatetimeLocalToSummaryIso(wall, props.initialTimeZone), zone) : wall.slice(0, 16)
   : toZonedDatetimeLocalValue(instant, zone);
-const payload = () => ({ startAt: `${start.value}:00`, endAt: `${end.value}:00` });
+const payload = () => ({ startAt: `${start.value}:00`, endAt: `${end.value}:00`, ...(scope.value === 'future' ? {scope:'future'} : {}) });
 
 async function load() {
   const request = ++version;
@@ -86,7 +97,7 @@ async function load() {
 
 async function check() {
   const request = ++version;
-  checked.value = null; roomId.value = null; error.value = '';
+  checked.value = null; roomId.value = null; error.value = ''; overlapConfirmed.value = false;
   if (!info.value || !start.value || !end.value || saved.value) return;
   checking.value = true;
   try {
@@ -102,18 +113,20 @@ watch(start, (value, old) => {
   const duration = new Date(`${end.value}Z`) - new Date(`${old}Z`);
   if (duration > 0) end.value = new Date(+new Date(`${value}Z`) + duration).toISOString().slice(0, 16);
 });
-watch([start, end], () => { if (info.value && !busy.value && !saved.value) void check(); }, { flush: 'post' });
+watch([start, end, scope], () => { if (info.value && !busy.value && !saved.value) void check(); }, { flush: 'post' });
 watch(() => props.appointmentId, load, { immediate: true });
 
 async function save() {
-  if (busy.value || !checked.value || !scope.value || uncertain.value || saved.value) return;
+  if (busy.value || !checked.value || !scope.value || uncertain.value || saved.value || overlapBlocked.value) return;
   busy.value = true; emit('busy', true); error.value = '';
   try {
     const { data } = await api.post(`/appointments/${props.appointmentId}/reschedule`, { ...payload(), scope: scope.value, roomId: roomId.value,
-      noticeChoice: { timing: noticeTiming.value, channel: noticeChannel.value },
+      acknowledgedTimeConflicts: overlapConfirmed.value ? checked.value.conflicts.map(c => c.key) : [],
+      noticeChoice: { timing: checked.value.isPast ? 'none' : noticeTiming.value, channel: noticeChannel.value },
       expectedStartAt: info.value.startAt, expectedEndAt: info.value.endAt }, { skipGlobalLoading: true });
     result.value = data; emit('saved', { ...data, rescheduled: true });
   } catch (e) {
+    if (e.response?.data?.error?.code === 'REVIEW_MOVE_OVERLAP') { checked.value = { ...checked.value, conflicts:e.response.data.error.conflicts }; overlapConfirmed.value = false; }
     uncertain.value = !e.response || Number(e.response.status) >= 500 || !!e.response?.data?.movedEventIds?.length;
     error.value = e.response?.data?.movedEventIds?.length ? e.response.data.error.message : uncertain.value ? 'The move may have saved. Refresh the schedule before trying again.' : e.response?.data?.error?.message || 'Could not move this session.';
   } finally { busy.value = false; emit('busy', false); }
@@ -123,6 +136,8 @@ async function save() {
 <style scoped>
 .session-reschedule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .session-reschedule p { margin: 0; }
+.move-overlap { border:2px solid #b45309; padding:12px; border-radius:8px; background:#fffbeb; color:#78350f; }
+.move-overlap input { width:auto; }
 .move-notice { display:grid;gap:8px;min-width:0;border:1px solid #cbd8e5;border-radius:10px;padding:12px; }
 label { display: grid; gap: 6px; font-weight: 600; }
 input, select { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 10px; border: 1px solid #aebdce; border-radius: 8px; font: inherit; background: white; color: #172b45; }

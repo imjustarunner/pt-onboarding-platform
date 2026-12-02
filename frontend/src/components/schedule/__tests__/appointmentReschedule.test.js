@@ -138,3 +138,22 @@ it('selects the physical Windchime building from either billing-specific locatio
   expect(s.editorLocationAddress).toBe('437 Windchime');
   expect(s.editorServiceLocationOptions.filter(row => row.placeOfService === '11')).toMatchObject([{ id: 22, label: '437 Windchime' }]);
 });
+it('makes a past office correction without a room or family notification controls',async()=>{
+ m.post.mockImplementation(async url=>({data:url.endsWith('/options')?{...info,isPast:true,requiresOfficeRoom:false,rooms:[],conflicts:[],selectedRoomId:null}:{ok:true}}));
+ wrapper=mount(Panel,{props:{appointmentId:18141,initialStart:'2026-11-17T17:00',initialEnd:'2026-11-17T18:00'}});await flushPromises();
+ await wrapper.get('select').setValue('single');expect(wrapper.text()).not.toContain('Office room');expect(wrapper.text()).not.toContain('Notify the family');
+ await wrapper.get('button').trigger('click');await flushPromises();expect(m.post).toHaveBeenCalledWith('/appointments/18141/reschedule',expect.objectContaining({roomId:null,noticeChoice:{timing:'none',channel:'default'}}),expect.anything());
+});
+it('requires an explicit overlap review and sends the precise reviewed conflict keys',async()=>{
+ m.post.mockImplementation(async url=>({data:url.endsWith('/options')?{...info,requiresOfficeRoom:false,rooms:[],conflicts:[{key:'reviewed-key',reason:'a client appointment',allowOverlap:true}]}:{ok:true}}));
+ wrapper=mount(Panel,{props:{appointmentId:18141,initialStart:'2026-11-19T17:00',initialEnd:'2026-11-19T18:00'}});await flushPromises();await wrapper.get('select').setValue('single');
+ expect(wrapper.get('button').element.disabled).toBe(true);expect(wrapper.text()).toContain('another appointment on this calendar');
+ await wrapper.get('input[type="checkbox"]').setValue(true);expect(wrapper.get('button').element.disabled).toBe(false);
+ await wrapper.get('button').trigger('click');await flushPromises();expect(m.post).toHaveBeenCalledWith('/appointments/18141/reschedule',expect.objectContaining({acknowledgedTimeConflicts:['reviewed-key']}),expect.anything());
+});
+it('highlights only active appointment overlaps and clears the warning once times no longer overlap',async()=>{
+ const {s,event}=await grid();s.summary={weekStart:'2026-11-16',scheduleEvents:[event,{...event,id:89,appointmentId:89}]};await flushPromises();
+ expect(s.cellBlocks('Tuesday',17,0).filter(b=>b.kind==='sevt').every(b=>b.scheduleOverlap)).toBe(true);
+ s.summary={weekStart:'2026-11-16',scheduleEvents:[event,{...event,id:89,appointmentId:89,startAt:event.endAt,endAt:'2026-11-18T02:00:00Z'}]};await flushPromises();
+ expect(s.cellBlocks('Tuesday',17,0).filter(b=>b.kind==='sevt').every(b=>!b.scheduleOverlap)).toBe(true);
+});
