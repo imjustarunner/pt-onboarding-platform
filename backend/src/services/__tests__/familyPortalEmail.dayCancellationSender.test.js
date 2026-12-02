@@ -68,3 +68,12 @@ it.each([
  await sendScheduleNotificationEmail({agencyId:2,clientId:8,to:'parent@example.test',generatedByUserId:776,text:'Session update',entries:[{appointment:{id:17},payload:{facts:proof}}]});
  const sent=m.send.mock.calls[0][0];expect(sent.html).toContain(expected);expect(sent.portalEmailBrand.products).toEqual(brand.products);expect(sent.portalEmailBrand.clinical).toBe(brand.clinical);
 });
+
+it('repairs a reviewed cancellation’s legacy link before the real HTML/plain-text send envelope',async()=>{
+ const brand={clinical:true,name:'ITSCO',displayName:'AuricWell Portal',replyTo:'support@itsco.health',products:[]};
+ m.context.mockResolvedValue({clinical:true,brand,tenant:{id:2,name:'ITSCO'},portal:{id:2,slug:'itsco'},url:path=>'https://auricwell.com/itsco/'+path});
+ const old='https://app.itsco.health/guardian?panel=appointments&clientId=22&appointmentId=17';
+ await sendScheduleNotificationEmail({agencyId:2,clientId:22,to:'parent@example.test',existingCommunicationId:12,generatedByUserId:776,
+  entries:[{appointment:{id:17},payload:{individualCancellationReview:{appointmentId:17}}}],subject:'Session canceled',text:`Review the latest options: ${old}`,html:`<p>${old}</p>`});
+ const sent=m.send.mock.lastCall[0];expect(sent.replyToOverride).toBe('support@itsco.health');expect(sent.text).toContain('https://auricwell.com/itsco/guardian');expect(sent.html).toContain('https://auricwell.com/itsco/guardian');expect(sent.html).not.toContain('app.itsco.health');
+});

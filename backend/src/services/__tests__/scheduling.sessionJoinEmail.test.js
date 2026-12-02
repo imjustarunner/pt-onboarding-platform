@@ -113,3 +113,10 @@ it('renders the authorized Join online appointment as a button in a moved appoin
  expect(message.html).toMatch(/data-appointment-join="true" href="https:\/\/video\.example\.test\/session\?from=email&amp;view=family"[^>]*background:#16457c[^>]*>Join online appointment<\/a>/);
  expect(message.text).toContain('https://video.example.test/session?from=email&view=family');
 });
+
+it('uses the clinical family host for a relative authorized joining destination',async()=>{
+ const d=fixture();d.join=vi.fn(async()=>'/guardian/appointments/1/join?clientId=22&agencyId=6');
+ const scoped={clinical:true,url:path=>'https://auricwell.com/itsco/'+path};
+ const result=await appointmentJoinEmail({appointment,clientId:22,to:'guardian@example.test',context:scoped},d);
+ expect(result.url).toBe('https://auricwell.com/itsco/guardian/appointments/1/join?clientId=22&agencyId=6');expect(result.html).toContain('data-appointment-join="true"');expect(result.html).not.toContain('app.itsco.health');
+});

@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "syntheticOnly": true,
+  "viewportWidths": [
+    1000,
+    375
+  ],
+  "checks": [
+    "Canonical AuricWell button preserves appointment/client/service context",
+    "Visible fallback matches the button",
+    "No legacy app host remains in family links",
+    "Desktop and phone layouts render without overflow"
+  ],
+  "network": "External requests blocked; no application sign-in or email send."
+}

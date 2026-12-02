@@ -1,3 +1,4 @@
+import {clinicalFamilyPortalContent} from '../utils/familyPortalLinks.js';
 import Agency from '../models/Agency.model.js';
 import Client from '../models/Client.model.js';
 import EmailSenderIdentity from '../models/EmailSenderIdentity.model.js';
@@ -45,6 +46,7 @@ export async function clientPortalSender(context, { billing = false, appointment
 /** Shared standard delivery for clinical and learning family correspondence. */
 export async function sendClientPortalEmail({ agencyId, clientId = null, context = null, billing = false, appointments = false, ...message }) {
   context ||= await clientEmailContext({agencyId,clientId});
+  message = clinicalFamilyPortalContent(message,context);
   const identity = await clientPortalSender(context,{billing,appointments});
   const brand = {...context.brand,replyTo:billing ? identity.from_email : identity.qaSenderSource ? identity.reply_to || identity.from_email : context.brand.replyTo,
     displayName:billing ? context.clinical ? 'AuricWell Billing' : `${context.tenant.name} Billing` : context.clinical ? appointments ? 'AuricWell Notifications' : 'AuricWell Portal' : `${context.tenant.name} Notifications`};

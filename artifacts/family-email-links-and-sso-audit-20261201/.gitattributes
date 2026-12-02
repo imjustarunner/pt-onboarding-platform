@@ -1,0 +1,2 @@
+# MIME previews preserve their RFC 5322 CRLF line endings.
+*.eml binary

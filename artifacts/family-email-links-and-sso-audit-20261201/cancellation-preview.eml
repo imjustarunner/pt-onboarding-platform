@@ -1,0 +1,115 @@
+To: guardian@example.test
+Subject: Your appointment has been canceled
+From: messages@example.test
+Reply-To: messages@example.test
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt_26b955dd72792"
+
+--alt_26b955dd72792
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your appointment scheduled for Wednesday, January 2, 2030 at 1:00 PM (Ame=
+rica/Denver) has been canceled.
+
+Reason: Provider schedule change
+
+No action is required. Other scheduled appointments remain unchanged. No =
+next appointment is currently scheduled. Please sign in to see any update=
+s to your appointments.
+
+If you have questions, you can contact your care team. Please use a secur=
+e conversation for clinical details.
+
+Review the latest options: https://auricwell.com/itsco/guardian?panel=3Da=
+ppointments&clientId=3D22&appointmentId=3D44&serviceId=3D7
+
+--alt_26b955dd72792
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<!doctype html><html lang=3D"en"><head><meta charset=3D"utf-8"><meta name=
+=3D"viewport" content=3D"width=3Ddevice-width,initial-scale=3D1"><style d=
+ata-email-responsive=3D"1">
+@media only screen and (max-width:600px){
+ .email-frame{padding:0 0 16px!important}
+ .email-body{padding:20px 16px!important}
+ .email-body-owned{padding:0!important}
+ .email-content-cell{padding-left:16px!important;padding-right:16px!impor=
+tant}
+ .email-card img{max-width:100%!important;height:auto!important}
+ .email-card{width:100%!important;border-radius:0!important}
+ .email-header-brand,.email-header-agency{display:block!important;width:1=
+00%!important;box-sizing:border-box!important;text-align:left!important}
+ .email-header-agency{padding:14px 0 0!important}
+ .email-header-agency table{float:none!important;margin:0!important}
+ .email-body-owned>[data-pt-staff-signature]{margin-left:16px!important;m=
+argin-right:16px!important}
+ .email-signature-row{display:block!important}
+ .email-signature-photo{display:inline-block!important;width:70px!importa=
+nt;vertical-align:top!important}
+ .email-signature-details{display:inline-block!important;width:calc(100% =
+- 78px)!important;box-sizing:border-box!important;vertical-align:top!impo=
+rtant}
+ .email-signature-brand{display:block!important;width:100%!important;box-=
+sizing:border-box!important;border-left:0!important;padding:16px 0 0!impo=
+rtant}
+ .email-stack{display:block!important;width:100%!important;box-sizing:bor=
+der-box!important}
+}
+</style></head><body style=3D"margin:0;padding:0"><table role=3D"presenta=
+tion" data-portal-email=3D"v2" width=3D"100%" cellspacing=3D"0" cellpaddi=
+ng=3D"0" style=3D"background:#f4f6f9;font-family:Arial,Helvetica,sans-ser=
+if;color:#26364a"><tr><td align=3D"center" class=3D"email-frame" style=3D=
+"padding:12px 8px">
+<table role=3D"presentation" class=3D"email-card" width=3D"600" cellspaci=
+ng=3D"0" cellpadding=3D"0" style=3D"width:100%;max-width:600px;background=
+:#ffffff;border:1px solid #dce4ed;border-top:3px solid #16457c;border-rad=
+ius:8px">
+<tr><td class=3D"email-content-cell" style=3D"padding:20px 24px;border-bo=
+ttom:1px solid #e6ebf1">
+<table role=3D"presentation" width=3D"100%" cellspacing=3D"0" cellpadding=
+=3D"0" aria-label=3D"AuricWell Notifications"><tr>
+<td class=3D"email-header-brand" valign=3D"middle"><table role=3D"present=
+ation" cellspacing=3D"0" cellpadding=3D"0"><tr><td width=3D"42" valign=3D=
+"middle"><img src=3D"https://auricwell.com/auricwell/logo.png" alt=3D"" w=
+idth=3D"32" style=3D"display:block;width:32px;height:auto;border:0"></td>
+<td valign=3D"middle"><div style=3D"font-size:21px;line-height:1.15;font-=
+weight:700;letter-spacing:-0.5px;color:#163e70">AuricWell</div><div style=
+=3D"font-size:11px;line-height:1.4;letter-spacing:1.1px;color:#627187;mar=
+gin-top:3px">NOTIFICATIONS</div></td></tr></table></td><td class=3D"email=
+-header-agency" align=3D"right" valign=3D"middle" style=3D"padding-left:1=
+6px"><table role=3D"presentation" cellspacing=3D"0" cellpadding=3D"0" ali=
+gn=3D"right"><tr><td valign=3D"middle" style=3D"font-size:19px;font-weigh=
+t:700;color:#234166;line-height:1.3">Example Care</td></tr></table></td>
+</tr></table></td></tr>
+<tr><td class=3D"email-content-cell" style=3D"padding:24px 24px 12px;font=
+-size:15px;line-height:1.65;overflow-wrap:anywhere"><p>Your appointment s=
+cheduled for Wednesday, January 2, 2030 at 1:00 PM (America/Denver) has b=
+een canceled.</p><p>Reason: Provider schedule change</p><p>No action is r=
+equired. Other scheduled appointments remain unchanged. No next appointme=
+nt is currently scheduled. Please sign in to see any updates to your appo=
+intments.</p><p>If you have questions, you can contact your care team. Pl=
+ease use a secure conversation for clinical details.</p><p style=3D"margi=
+n:10px 0;text-align:left"><a data-appointment-action=3D"primary" href=3D"=
+https://auricwell.com/itsco/guardian?panel=3Dappointments&amp;clientId=3D=
+22&amp;appointmentId=3D44&amp;serviceId=3D7" style=3D"display:inline-bloc=
+k;max-width:100%;box-sizing:border-box;text-align:center;text-decoration:=
+none;border:1px solid #aac8d7;border-radius:8px;background:#e9f4f8;color:=
+#164464;padding:11px 17px;font-size:14px;font-weight:700;line-height:1.4"=
+>Review my appointments</a></p><p data-appointment-fallback=3D"true" styl=
+e=3D"font-size:12px;line-height:1.5;overflow-wrap:anywhere">If the button=
+ does not open, use this link: <a href=3D"https://auricwell.com/itsco/gua=
+rdian?panel=3Dappointments&amp;clientId=3D22&amp;appointmentId=3D44&amp;s=
+erviceId=3D7">https://auricwell.com/itsco/guardian?panel=3Dappointments&a=
+mp;clientId=3D22&amp;appointmentId=3D44&amp;serviceId=3D7</a></p></td></t=
+r>
+<tr><td class=3D"email-content-cell" style=3D"padding:20px 24px;border-to=
+p:1px solid #e6ebf1;font-size:12px;line-height:1.6;color:#627187"><strong=
+ style=3D"color:#40536b">Example Care</strong><span style=3D"color:#a2adb=
+a"> &nbsp;=C2=B7&nbsp; </span><a href=3D"mailto:support@example.test" sty=
+le=3D"color:#16457c;text-decoration:none">Contact your care team</a><br>D=
+elivered by AuricWell Notifications for Example Care.</td></tr>
+</table></td></tr></table></body></html>
+
+--alt_26b955dd72792--

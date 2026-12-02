@@ -8,7 +8,7 @@ import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNote
 import { futureAppointment, scheduleNoticeDeadline, buildScheduleNoticeMessage } from './scheduleNoticeMessage.service.js';
 import { cancellationEmailReceipts, needsCancellationReceipt, appendCancellationReceipt } from './cancellationEmailReceipt.service.js';
 import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.service.js';
-import {appointmentEmailLinks,appointmentActionsHtml} from '../utils/appointmentEmailContent.js';
+import {appointmentEmailLinks,appointmentActionsHtml,appointmentPortalActionHtml} from '../utils/appointmentEmailContent.js';
 
 const sqlDate = d => d.toISOString().slice(0, 19).replace('T', ' ');
 async function textOptedInParent(d, { agencyId, clientId, target, facts, portalUrl, actorUserId }) {
@@ -68,14 +68,13 @@ const defaults = {
   offers: async () => (await import('./appointmentReplacementOffer.service.js')).replacementOffers,
   cancellationMessage: async (...args) => (await import('./appointmentCancellationNotification.service.js')).buildCancellationNotification(...args),
   portal: async (agencyId, clientId, appointmentId, appointment) => {
-    const agency = await (await import('../models/Agency.model.js')).default.findById(agencyId);
     const { listClientServices, serviceMatchesAppointment } = await import('./clientServiceEnrollment.service.js');
     const matches = appointment ? (await listClientServices(clientId, agencyId)).filter(service => serviceMatchesAppointment(service, appointment)) : [];
     // An ambiguous service must be selected in the authenticated portal. Do not
     // silently open the first (possibly clinical) service for a tutoring visit.
     const serviceQuery = matches.length === 1 ? `&serviceId=${matches[0].id}` : '';
-    return (await import('../utils/publicPortalUrl.js')).buildPublicAppUrl(agency,
-      `guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointmentId}${serviceQuery}`);
+    return (await import('./clientPortalContext.service.js')).clientFamilyPortalUrl({agencyId,clientId,
+      path:`guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointmentId}${serviceQuery}`});
   }
 };
 
@@ -312,7 +311,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
           });const url=providerCopy?providerTutoringOutcomeUrl(portalUrl,appointment.id):portalUrl;recipientMessage=buildTutoringMissedNotice(appointment,url,{...names,providerCopy,clientMessage:entries[0].cancellation?.clientFacingReason});}
         const signedLetter = entries[0]?.payload?.facts?.reviewedMessage?.[target?.role === 'client' ? 'client' : target?.role === 'guardian' ? 'guardian' : ''];
         if (signedLetter?.text) recipientMessage = { ...recipientMessage, subject: signedLetter.subject || recipientMessage.subject, text: signedLetter.text,
-          html: `<p>${String(signedLetter.text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])).replaceAll('\n', '<br>')}</p>` };
+          html: `<p>${String(signedLetter.text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])).replaceAll('\n', '<br>')}</p>${appointmentPortalActionHtml({label:'Review my appointments',url:portalUrl})}` };
         let body = channel === 'sms' ? recipientMessage.sms : recipientMessage.text;
         const [delivery] = await db.execute(`INSERT INTO appointment_schedule_notice_deliveries (batch_id,channel,message_json,recipient_key) VALUES (?,?,?,?)`, [batchId,channel,d.encrypt(JSON.stringify(recipientMessage)),target?.key || 'default']);
         try {

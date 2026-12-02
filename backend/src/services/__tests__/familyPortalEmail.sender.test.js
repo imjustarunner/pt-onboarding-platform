@@ -49,3 +49,10 @@ it('retains a disabled appointment identity without trying to provision or verif
  await expect(sendClientPortalEmail({agencyId:2,context,appointments:true})).rejects.toThrow('disabled');
  expect(m.alias).not.toHaveBeenCalled();expect(m.update).not.toHaveBeenCalled();expect(m.create).not.toHaveBeenCalled();
 });
+
+it('repairs legacy family links before both plain-text transport and HTML framing',async()=>{
+ const scoped={...context,portal:{id:2,slug:'itsco'},url:path=>'https://auricwell.com/itsco/'+path};
+ const url='https://app.itsco.health/guardian?panel=appointments&clientId=22';
+ await sendClientPortalEmail({agencyId:2,context:scoped,to:'parent@example.test',text:url,html:`<p><a href="${url}">Open appointments</a></p>`});
+ const sent=m.send.mock.lastCall[0];expect(sent.text).toContain('https://auricwell.com/itsco/guardian');expect(sent.html).toContain('https://auricwell.com/itsco/guardian');expect(sent.html).not.toContain('app.itsco.health');
+});

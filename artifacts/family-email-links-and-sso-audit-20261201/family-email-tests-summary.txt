@@ -1,0 +1,7 @@
+(node:35744) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ Test Files  63 passed | 4 skipped (67)
+      Tests  749 passed | 40 skipped (789)
+   Start at  18:55:54
+   Duration  13.99s (transform 1.81s, setup 0ms, import 6.74s, tests 1.52s, environment 3ms)

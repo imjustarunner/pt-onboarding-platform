@@ -1,0 +1,7 @@
+RUN  v4.1.12 /private/tmp/pt-sso-message-routing-audit-20261201/backend
+
+
+ Test Files  9 passed (9)
+      Tests  127 passed (127)
+   Start at  18:57:33
+   Duration  3.24s (transform 1.10s, setup 0ms, import 2.40s, tests 70ms, environment 1ms)

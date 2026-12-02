@@ -1,3 +1,4 @@
+import {legacyFamilyPortalDestination} from '../utils/legacyFamilyPortal.js';
 import { ownsIndependentBusiness } from '../utils/independentBusinessAccess.js';
 import { safeLoginDestination } from '../utils/loginHandoff';
 import { myScheduleDestination } from '../utils/myScheduleDestination.js';
@@ -5337,6 +5338,11 @@ router.beforeEach(async (to, from, next) => {
     await useAuthStore().logout('user_logout', { skipStatusPrompt: true });
     return;
   }
+
+  const legacyFamilyAuth=useAuthStore();
+  const familyDestination=legacyFamilyPortalDestination({hostname:window.location.hostname,fullPath:to.fullPath,
+    authenticated:legacyFamilyAuth.isAuthenticated,role:legacyFamilyAuth.user?.role});
+  if(familyDestination){window.location.replace(familyDestination);next(false);return;}
 
   const auricwellDestination = auricwellLoginDestination(to.fullPath);
   if (auricwellDestination) { window.location.assign(auricwellDestination); next(false); return; }

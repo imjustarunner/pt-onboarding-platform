@@ -1,3 +1,5 @@
+import {clinicalFamilyPortalContent} from '../utils/familyPortalLinks.js';
+import {clientPortalAppUrl} from './clientPortalContext.service.js';
 import Agency from '../models/Agency.model.js';
 import EmailSenderIdentity from '../models/EmailSenderIdentity.model.js';
 import { inferAgencyMailDomain } from './tenantMessageMailboxes.service.js';
@@ -48,5 +50,7 @@ export async function sendClinicalReminderEmail({ agencyId, subject, ...message 
   if (!agency || !domain) throw new Error('Clinical reminders require an agency and its support domain.');
   const brand = clinicalReminderBrand({ agency, domain });
   const identity = await clinicalReminderSender(agencyId, brand);
+  const portal={...agency,clinical_portal:true};
+  message=clinicalFamilyPortalContent(message,{clinical:true,portal,url:path=>clientPortalAppUrl(portal,path)});
   return sendEmailFromIdentity({ ...message, subject: subject.includes(brand.name) ? subject : `${brand.name}: ${subject}`, senderIdentityId: identity.id, replyToOverride: brand.replyTo });
 }

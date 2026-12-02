@@ -444,3 +444,11 @@ it('keeps a no-show due now separate from another appointment and sends even if 
  expect(h.deps.sendEmail.mock.calls.map(([message])=>message.to)).toEqual(['client@example.test','provider@example.test']);
  expect(h.deps.sendEmail.mock.calls.every(([message])=>message.entries[0].appointment.id===1)).toBe(true);
 });
+
+it('adds an appointment button and fallback when delivering an already reviewed plain-text family letter',async()=>{
+ const h=harness();h.deps.familyRecipients.mockResolvedValue({hasRelationships:true,recipients:[{key:'guardian:9',userId:9,role:'guardian',email:'guardian@example.test'}]});
+ h.deps.portal.mockResolvedValue('https://auricwell.com/itsco/guardian?panel=appointments&clientId=8&appointmentId=1');
+ const letter={subject:'Reviewed cancellation',text:'Your appointment was canceled. Review your current appointments.'};
+ await h.service.queue(1,{eventType:'canceled',facts:{clientFacingReason:'Schedule change',followUpAction:'none',reviewedMessage:{guardian:letter}},sendImmediately:true});await h.service.process(1);
+ const sent=h.deps.sendEmail.mock.calls[0]?.[0];expect(sent).toBeTruthy();expect(sent.text).toBe(letter.text);expect(sent.html).toContain('data-appointment-action="primary"');expect(sent.html).toContain('data-appointment-fallback="true"');expect(sent.html).toContain('https://auricwell.com/itsco/guardian');
+});

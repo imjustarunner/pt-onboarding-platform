@@ -9,7 +9,7 @@ let wrapper,state;
 beforeEach(async()=>{
  vi.useFakeTimers();vi.clearAllMocks();mock.route.query={mode:'reply_all',conversationId:'10'};
  mock.api.mockImplementation(async({method,url,data})=>{
-  if(method==='get'&&url.endsWith('/sender'))return {data:{fromEmail:'messages@itsco.health',replyTo:'thughes@itsco.health'}};
+  if(method==='get'&&url.endsWith('/sender'))return {data:{fromEmail:'messages@itsco.health',replyTo:'messages@itsco.health'}};
   if(method==='get')return {data:{conversation:{id:10,agency_id:2,inbox_from_email:'eden@itsco.health',subject:'Question'},messages:[{id:1,from:{email:'help@grasshopper.com'},direction:'inbound',to:[{email:'eden@itsco.health'},{email:'staff@itsco.health'}],body_text:'The whole email'}]}};
   if(method==='post'&&url==='/communications/drafts')return {data:{draft:{id:'mine',agency_id:2,conversation_id:10,mode:'reply_all',version:1,state:'editing',from_email:'eden@itsco.health',draft:data.draft}}};
   if(method==='put')return {data:{version:2}};
@@ -20,7 +20,7 @@ beforeEach(async()=>{
 afterEach(()=>{wrapper?.unmount();vi.useRealTimers();});
 it('shows effective From and Reply-To in the detached and docked draft composer',()=>{
  expect(wrapper.text()).toContain('From messages@itsco.health');
- expect(wrapper.text()).toContain('Replies to thughes@itsco.health');
+ expect(wrapper.text()).toContain('Replies to messages@itsco.health');
 });
 it('keeps draft editing and autosave usable if sender preview fails',async()=>{
  mock.api.mockRejectedValueOnce(new Error('Directory timeout'));
@@ -247,4 +247,11 @@ it('recovers a saved receipt after an ordinary send loses its response without s
   expect(state.record.state).toBe('sent');
   expect(state.error).toBe('');
   expect(mock.api.mock.calls.filter(([request]) => request.url.endsWith('/send'))).toHaveLength(1);
+});
+
+it('shows the individual work-group sender only after the server confirms the converted mailbox routing',async()=>{
+ wrapper.unmount();const original=mock.api.getMockImplementation();
+ mock.api.mockImplementation(async request=>request.url.endsWith('/sender')?{data:{fromEmail:'provider@itsco.health',replyTo:'provider@itsco.health',routing:'app_group_alias'}}:original(request));
+ wrapper=shallowMount(Composer);await flushPromises();state=wrapper.vm.$.setupState;
+ expect(wrapper.text()).toContain('From provider@itsco.health');expect(wrapper.text()).toContain('Replies to provider@itsco.health');
 });

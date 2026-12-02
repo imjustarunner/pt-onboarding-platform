@@ -1,3 +1,4 @@
+import {clinicalFamilyPortalContent} from '../utils/familyPortalLinks.js';
 import pool from '../config/database.js';
 import { nluTutoringQaMailDomain } from '../utils/nluTutoringQaPolicy.js';
 import { renderPortalEmail } from './portalEmailBranding.service.js';
@@ -23,6 +24,7 @@ export async function sendScheduleNotificationEmail({ agencyId, appointment = nu
     if((await Promise.all(items.map(item=>serviceNotificationBlocked({appointment:item.appointment,clientId:message.clientId,facts:item.payload?.facts})))).some(Boolean))return {skipped:true,reason:'service_ended_notifications_disabled'};
     const learning=items.length>0 && items.every(item=>['learning','tutoring'].includes(String(item.appointment?.businessType||item.appointment?.business_type||'').toLowerCase()));
     const context=await clientEmailContext({agencyId,clientId:message.clientId,...(learning?{learning:true}: {})});
+    message=clinicalFamilyPortalContent(message,context);
     const reviewed=items.filter(item=>item.payload?.facts?.reviewedCancellationToken);
     if(reviewed.length) {
       if(reviewed.length!==items.length) throw new Error('Review the mixed schedule notices separately before sending this cancellation.');

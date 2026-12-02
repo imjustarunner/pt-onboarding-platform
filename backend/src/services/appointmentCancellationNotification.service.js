@@ -1,3 +1,4 @@
+import {appointmentPortalActionHtml,appointmentCta} from '../utils/appointmentEmailContent.js';
 import { notificationTransportReceipt } from '../utils/notificationTransportReceipt.js';
 import pool from '../config/database.js';
 import Appointment from '../models/Appointment.model.js';
@@ -90,7 +91,8 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
     learning?'If you have questions, contact your learning team or Support through the portal.':'If you have questions, you can contact your care team. Please use a secure conversation for clinical details.'
   ];
   const portalUrl = resolved.portalUrl;
-  const links = portalUrl ? `<p><a href="${escapeHtml(portalUrl)}">${resolved.offer?.status === 'open' ? 'View available reschedule options' : 'Review my appointments'}</a></p>${resolved.offer?.status === 'open' && resolved.nextAppointment ? `<p><a href="${escapeHtml(portalUrl + '&offerAction=keep_next')}">See you next session — ${escapeHtml(resolved.nextAppointment.displayWhen)}</a></p><p>Confirm this choice in your portal to decline the replacement offer and keep your next session.</p>` : ''}` : '';
+  const links = portalUrl ? appointmentPortalActionHtml({url:portalUrl,label:resolved.offer?.status === 'open' ? 'View available reschedule options' : 'Review my appointments'})
+    + (resolved.offer?.status === 'open' && resolved.nextAppointment ? appointmentCta({url:portalUrl+'&offerAction=keep_next',label:`See you next session — ${resolved.nextAppointment.displayWhen}`},{tutoring:false})+'<p>Confirm this choice in your portal to decline the replacement offer and keep your next session.</p>' : '') : '';
   const reviewed = facts.reviewedMessage;
   if (reviewed) {
     paragraphs.splice(0, paragraphs.length, reviewed.text);
