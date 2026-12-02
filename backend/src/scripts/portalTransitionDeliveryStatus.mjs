@@ -12,10 +12,14 @@ try{
   WHERE q.approval_reference=? AND LOWER(a.slug) IN ('itsco','nlu','nextlevelup','nextleveluplcc','next-level-up')
   GROUP BY LOWER(a.slug),q.state`,[approval]);
  const [windows]=await db.query('SELECT window_key,attempts,started_at,completed_at FROM portal_transition_campaign_windows ORDER BY window_key DESC LIMIT 6');
+ const [schemaIndexes]=await db.query(`SELECT table_name,index_name,column_name,seq_in_index,sub_part
+  FROM information_schema.statistics WHERE table_schema=DATABASE()
+  AND table_name IN ('user_communications','communication_messages','communication_conversation_reads','communication_conversations')
+  ORDER BY table_name,index_name,seq_in_index`);
  const knownStates=new Set(['waiting','pending','sending','sent','held','unknown','skipped','queued','ready','failed']);
  assert.ok(rows.every(r=>knownStates.has(r.state)&&Number.isSafeInteger(Number(r.count))));
  const proof={checkedAt:new Date().toISOString(),approvalReference:approval,readOnly:true,sessionReadOnlyEnforced:true,
-  rows:rows.map(r=>({agency:r.agency,state:r.state,count:Number(r.count),providerReceipts:Number(r.provider_receipts)})),windows,
+  rows:rows.map(r=>({agency:r.agency,state:r.state,count:Number(r.count),providerReceipts:Number(r.provider_receipts)})),windows,schemaIndexes,
   actualProviderReceipts:rows.reduce((n,r)=>n+Number(r.provider_receipts),0),manualSends:0,mailboxDeliveryOrReadingVerified:false,recipientDataExported:false};
  writeFileSync(process.env.PORTAL_TRANSITION_STATUS_RESULT_FILE,JSON.stringify(proof,null,2)+'\n');console.log(JSON.stringify(proof));
 }finally{await db.end();}

@@ -2,7 +2,7 @@ name: Clinical merge production XA readiness
 on:
   push:
     branches: [codex/clinical-release-20261202]
-    paths: ['backend/src/scripts/verifyClientMergeXaReadiness.mjs','.github/workflows/clinical-merge-xa-readiness.yml']
+    paths: ['backend/src/scripts/verifyClientMergeXaReadiness.mjs','backend/src/scripts/portalTransitionDeliveryStatus.mjs','.github/workflows/clinical-merge-xa-readiness.yml']
   workflow_dispatch:
     inputs:
       operation:
