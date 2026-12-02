@@ -3112,6 +3112,9 @@ class User {
   }
 
   static async updateStatus(userId, status, actorUserId = null, audit = {}) {
+    if (audit.ensurePrehireAccess && !['PENDING_SETUP','PREHIRE_OPEN'].includes(status)) {
+      throw Object.assign(new Error('Pre-hire access cannot activate an employee account.'), { status:409 });
+    }
     let completedHire = false;
     let preserveTestExpiration = false;
     let activationUser=null;
@@ -3228,12 +3231,17 @@ class User {
       values.push(status);
     }
 
+    if (audit.ensurePrehireAccess) updates.push('is_active = TRUE');
     values.push(userId);
     await changeAccountLifecycle({
       userId, actorUserId, agencyId: audit.agencyId, actorType: audit.actorType,
       source: audit.source || 'user_status_change',
       reason: audit.reason || `Account status set to ${status}.`,
       mutate: async (conn, before) => {
+        if (audit.ensurePrehireAccess) {
+          const { assertPrehireCandidateAccess } = await import('../services/prehireCandidateAccess.service.js');
+          await assertPrehireCandidateAccess({db:conn,userId,agencyId:audit.agencyId,before,targetStatus:status});
+        }
         if (completedHire) {
           const { enrollCompletedFutureHire } = await import('../services/futureHirePay.service.js');
           await enrollCompletedFutureHire({ db: conn, userId, before, actorUserId });

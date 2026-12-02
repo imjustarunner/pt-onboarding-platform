@@ -1,0 +1,18 @@
+OWNER-APPROVED READ-ONLY INVESTIGATION — DECEMBER 2, 2026
+Approval: the owner explicitly approved the scoped read-only investigation in this conversation.
+Scope: exact failed request/trace; candidate 715's pre-hire setup and delivery metadata in ITSCO 2;
+linked selected supervisor eligibility; People Operations sender settings for ITSCO 2 and NLU 6.
+Execution identity: established Google Cloud IAM login michael@plottwistco.com, with its actual attribution.
+No application identity, application session, human audit actor, or forged credential was used.
+Database credential was obtained from the existing service configuration in process memory only.
+Queries ran in an explicit READ ONLY transaction and rolled back; no database writes were authorized or made.
+Observed check time: 2026-12-02T20:55:32Z / 1:55:32 PM MST.
+Counts: candidate 1; profile 1; draft 1; selected-supervisor eligibility 1; generated-contract metadata 1;
+agency default supervisor setting 1; PO sender identities 2; retained packet 0; matched delivery rows 0.
+Logging: 4 exact request/trace entries; 21 bounded stderr/error entries (including fragments and one
+unrelated transition-worker warning excluded from the diagnosis).
+Findings: inactive candidate flag caused the existing supervision trigger rejection; selected supervisor
+was eligible; PO identities were active. Original audit/incident evidence was preserved.
+No candidate message, signature, role change, live account repair or deployment was performed.
+Temporary Cloud SQL proxy was closed immediately after the read; database connection was closed.
+No durable application access was created, and no secret value was saved in the repository or receipt.

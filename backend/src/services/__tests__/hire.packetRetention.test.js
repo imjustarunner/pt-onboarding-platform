@@ -8,7 +8,7 @@ beforeEach(() => {
   vi.clearAllMocks(); m.getConnection.mockResolvedValue(db);
   stored = { agency_id: 2, config_json: { onboardingPackageId: 10, workflow: { resources: [{ id: 'orientation', phase: 'onboarding', title: 'Orientation' }], excludedResourceIds: ['old-orientation'] } } };
   m.execute.mockImplementation(async sql => {
-    if (sql.includes('FROM users')) return [[{ status: 'PENDING_SETUP' }]];
+    if (sql.includes('FROM users')) return [[{ status: 'PENDING_SETUP',is_active:1,is_archived:0 }]];
     if (sql.includes('FROM hire_journeys')) return [[]];
     if (sql.includes('FROM hire_portal_packets')) return [[stored]];
     return [[]];

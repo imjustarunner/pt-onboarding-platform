@@ -177,7 +177,7 @@
                 <span class="phr-tasks-badge">{{ c.task_completed }} of {{ c.task_total }}</span>
               </td>
               <td class="phr-td" @click.stop>
-                <div class="phr-row-actions"><router-link :to="packagesRoute(c.id)" class="phr-btn phr-btn-secondary phr-btn-sm">Manage hire packages</router-link>
+                <div class="phr-row-actions"><button class="phr-btn phr-btn-secondary phr-btn-sm" @click.stop="emailPortalLink(c)">Send portal reminder</button><router-link :to="packagesRoute(c.id)" class="phr-btn phr-btn-secondary phr-btn-sm">Manage hire packages</router-link>
                   <button v-if="['PENDING_SETUP','PREHIRE_OPEN'].includes(c.status)" class="phr-promote-btn" :disabled="markingPrehireComplete || c.progress_pct < 100" @click.stop="markPrehireComplete(c)" :title="c.progress_pct < 100 ? 'Complete all required pre-hire items, including the work username, first.' : 'Mark completed requirements ready for People Operations review'">Mark pre-hire complete</button>
                   <button
                     v-if="c.status === 'PREHIRE_REVIEW'"
@@ -189,7 +189,7 @@
                     <button class="phr-action-btn" @click.stop="toggleMenu(c.id)">⋮</button>
                     <div v-if="openMenu === c.id" class="phr-action-menu" @mouseleave="openMenu = null">
                       <button class="phr-action-item" @click="selectUser(c.id); openMenu = null">View details</button>
-                      <button class="phr-action-item" @click="emailPortalLink(c); openMenu = null">Email portal link</button>
+                      <button class="phr-action-item" @click="emailPortalLink(c); openMenu = null">Send portal reminder</button>
                       <button class="phr-action-item" @click="resendLink(c); openMenu = null">Generate new portal link</button>
                       <button v-if="c.status === 'PREHIRE_REVIEW'" class="phr-action-item phr-action-item-green" @click="openPromoteModal(c); openMenu = null">Move to Onboarding…</button>
                       <button class="phr-action-item phr-action-item-danger" @click="markNotHired(c); openMenu = null">Mark as Not hired</button>
@@ -263,7 +263,7 @@
             <button class="phr-btn phr-btn-ghost phr-btn-sm" @click="selectedId = null">← Back to list</button>
             <button class="phr-action-btn" @click="toggleMenu('detail')">⋮</button>
             <div v-if="openMenu === 'detail'" class="phr-action-menu phr-action-menu-right" @mouseleave="openMenu = null">
-              <button class="phr-action-item" @click="emailPortalLink(selectedUser); openMenu = null">Email portal link</button>
+              <button class="phr-action-item" @click="emailPortalLink(selectedUser); openMenu = null">Send portal reminder</button>
               <button class="phr-action-item" @click="resendLink(selectedUser); openMenu = null">Generate new portal link</button>
               <button v-if="selectedUser.status === 'PREHIRE_REVIEW'" class="phr-action-item phr-action-item-green" @click="openPromoteModal(selectedUser); openMenu = null">Move to Onboarding…</button>
               <button class="phr-action-item phr-action-item-danger" @click="markNotHired(selectedUser); openMenu = null">Mark as Not hired</button>
@@ -362,10 +362,10 @@
                 <button
                   class="phr-email-btn"
                   @click="emailPortalLink(selectedUser)"
-                  :disabled="actionLoading || emailingLink"
+                  :disabled="actionLoading"
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-                  {{ emailingLink ? 'Emailing…' : 'Email portal link' }}
+                  Send portal reminder
                 </button>
                 <span v-if="selectedUser.prehire_token_expires_at" class="phr-token-expiry">
                   Expires {{ fmtDateTime(selectedUser.prehire_token_expires_at) }}
@@ -552,6 +552,8 @@
     </div>
   </div>
 
+  <PortalReminderDialog v-if="reminderCandidate" :key="`${selectedAgencyId}:${reminderCandidate.id}`" :candidate="reminderCandidate" :agency-id="selectedAgencyId" @close="reminderCandidate = null" />
+
   <!-- Promote to Onboarding Modal -->
   <PromoteToOnboardingModal
     v-if="showPromoteModal && promoteCandidate"
@@ -570,7 +572,7 @@ import SupervisionAgreementsPanel from '../../components/supervision/Supervision
 import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../../services/api';
-import { prehireInviteDeliveryMessage } from '../../utils/prehireInviteDelivery.js';
+import PortalReminderDialog from '../../components/hiring/PortalReminderDialog.vue';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
@@ -671,7 +673,8 @@ const activeTab = ref('Overview');
 const actionLoading = ref(false);
 const actionMsg = ref('');
 const markingNotHired = ref(false);
-const emailingLink = ref(false);
+const reminderCandidate = ref(null);
+watch(selectedAgencyId, () => { reminderCandidate.value = null; });
 const copyLabel = ref('Copy');
 const tasks = ref([]);
 const adminDocs = ref([]);
@@ -971,21 +974,7 @@ const resendLink = async (c) => {
   } finally { actionLoading.value = false; }
 };
 
-const emailPortalLink = async (c) => {
-  if (!c?.id || emailingLink.value) return;
-  emailingLink.value = true;
-  actionMsg.value = '';
-  try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
-    const r = await api.post(`/hiring/candidates/${c.id}/email-prehire-link`, {}, { params });
-    actionMsg.value = prehireInviteDeliveryMessage(r.data?.email);
-    await load();
-  } catch (e) {
-    actionMsg.value = e.response?.data?.error?.message || 'Failed to email portal link.';
-  } finally {
-    emailingLink.value = false;
-  }
-};
+const emailPortalLink = c => { if (c?.id) reminderCandidate.value = c; };
 
 const markNotHired = async (c) => {
   if (!c?.id || markingNotHired.value) return;

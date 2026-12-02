@@ -6,7 +6,7 @@
       <div>
         <h2 class="ona-title po-page-title">Onboarding</h2>
         <p class="ona-subtitle">
-          Review completed onboarding packages, then mark employees active. Send Invite resends their existing personal portal link.
+          Review completed onboarding packages, then mark employees active. Send portal reminder previews a professional email with their existing personal portal link.
         </p>
       </div>
       <div class="ona-header-right">
@@ -171,14 +171,7 @@
                 <button class="ona-invite-btn" :disabled="portalOpening === e.id" @click="openPortal(e)">{{ portalOpening === e.id ? 'Opening…' : 'View onboarding portal ↗' }}</button>
                 <router-link :to="packagesRoute(e.id)" class="ona-invite-btn">Manage hire packages</router-link>
                 <button v-if="e.onboarding_completed_at" class="ona-invite-btn" :disabled="!!e.awaiting_supervisor_count" :title="e.awaiting_supervisor_count ? 'The supervisor must countersign before activation.' : 'Review and activate this employee'" @click.stop="activate(e)">Mark active</button>
-                <button class="ona-invite-btn" @click.stop="openInviteMenu(e.id)">Send Invite ▾</button>
-                <div v-if="inviteMenu === e.id" class="ona-invite-dropdown" @mouseleave="inviteMenu = null">
-                  <button class="ona-action-item" @click="sendInvite(e, 'token'); inviteMenu = null">
-                    <span>✉ Magic link (passwordless)</span>
-                    <span class="ona-action-sub">→ {{ e.personal_email || e.email }}</span>
-                  </button>
-
-                </div>
+                <button class="ona-invite-btn" @click.stop="reminderCandidate = e">Send portal reminder</button>
                 <div class="ona-actions-wrap">
                   <button class="ona-action-btn" @click.stop="toggleMenu(e.id)">⋮</button>
                   <div v-if="openMenu === e.id" class="ona-action-menu" @mouseleave="openMenu = null">
@@ -192,6 +185,7 @@
       </table>
     </div>
   </div>
+  <PortalReminderDialog v-if="reminderCandidate" :key="`${selectedAgencyId}:${reminderCandidate.id}`" :candidate="reminderCandidate" :agency-id="selectedAgencyId" @close="reminderCandidate = null" />
 </template>
 
 <script setup>
@@ -205,6 +199,7 @@ import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import { pickDefaultAgencyChoiceId } from '../../utils/peopleOpsAgencyPicker.js';
 import { resolveHostImpliedPortalSlug } from '../../utils/orgScopedPath.js';
+import PortalReminderDialog from '../../components/hiring/PortalReminderDialog.vue';
 import HiringHubSwitcher from '../../components/hiring/HiringHubSwitcher.vue';
 import PeopleOperationsNotificationRecipients from '../../components/hiring/PeopleOperationsNotificationRecipients.vue';
 
@@ -277,7 +272,7 @@ async function openPortal(employee) {
   error.value = '';
   try {
     const { data } = await api.get(`/hiring/candidates/${employee.id}/prehire-link`, { params: { agencyId: selectedAgencyId.value } });
-    if (!data.portalLink) throw new Error('This portal link has expired. Use Send Invite to renew it.');
+    if (!data.portalLink) throw new Error('This portal link has expired. Use Send portal reminder to renew it.');
     if (tab) tab.location.replace(data.portalLink);
     else window.location.assign(data.portalLink);
   } catch (e) { tab?.close(); error.value = e.response?.data?.error?.message || e.message || 'Could not open the onboarding portal.'; }
@@ -291,9 +286,8 @@ const progressFilter = ref('');
 const sortCol = ref('hired_at');
 const sortDir = ref('desc');
 const openMenu = ref(null);
-const inviteMenu = ref(null);
-const inviteSending = ref(null);
-const inviteMsg = ref('');
+const reminderCandidate = ref(null);
+watch(selectedAgencyId, () => { reminderCandidate.value = null; });
 
 // ── Load ──────────────────────────────────────────────────────────────────────
 const load = async () => {
@@ -358,24 +352,6 @@ const setSort = (col) => {
 };
 
 const toggleMenu = (id) => { openMenu.value = openMenu.value === id ? null : id; };
-const openInviteMenu = (id) => { inviteMenu.value = inviteMenu.value === id ? null : id; };
-const sendInvite = async (e, method) => {
-  inviteSending.value = e.id;
-  inviteMsg.value = '';
-  try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
-    const { data } = await api.post(`/hiring/candidates/${e.id}/send-onboarding-invite`, { sendMethod: method }, { params });
-    inviteMsg.value = data.email?.status === 'pending' ? 'Invitation queued for email review.'
-      : data.email?.status === 'sent' ? (data.email.redirected ? 'Test invitation sent to the testing inbox.' : 'Onboarding invitation sent.')
-        : 'Invitation delivery was not confirmed.';
-    setTimeout(() => { inviteMsg.value = ''; }, 3000);
-  } catch (err) {
-    alert(err.response?.data?.error?.message || 'Failed to send invite.');
-  } finally {
-    inviteSending.value = null;
-  }
-};;
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const fullName = (u) => `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email || '—';
 const initials = (u) => ((u.first_name || '').charAt(0) + (u.last_name || '').charAt(0)).toUpperCase() || '?';
