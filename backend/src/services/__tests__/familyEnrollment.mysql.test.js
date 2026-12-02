@@ -108,7 +108,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
     INSERT INTO client_statuses VALUES(2,'Being Seen','being_seen');
   `);
   await state.pool.query(await readFile(new URL('../../../../database/migrations/1828_client_chart_import_records.sql',import.meta.url),'utf8'));
-  const aadMigration=await readFile(new URL('../../../../database/migrations/1910_school_client_reconciliation_document_context.sql',import.meta.url),'utf8');
+  const aadMigration=await readFile(new URL('../../../../database/migrations/1911_school_client_reconciliation_document_context.sql',import.meta.url),'utf8');
   await state.pool.query(aadMigration);await state.pool.query(aadMigration);
   await state.pool.query(`ALTER TABLE client_service_enrollments ADD ended_at DATETIME,ADD closure_reason VARCHAR(40),ADD client_end_reason VARCHAR(500);
    CREATE TABLE provider_school_assignments(id INT AUTO_INCREMENT PRIMARY KEY,provider_user_id INT,school_organization_id INT,day_of_week VARCHAR(20),slots_total INT,slots_available INT,is_active BOOLEAN DEFAULT 1);

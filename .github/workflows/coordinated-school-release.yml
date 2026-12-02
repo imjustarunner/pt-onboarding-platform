@@ -1,0 +1,79 @@
+name: Coordinated school workspace hiring release
+on:
+  push:
+    branches: [main, codex/school-workspace-hiring-release-20261202]
+    paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/coordinated-school-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144 --experimental-sqlite
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      HUB_SCOPE_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
+      EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Configure isolated native MySQL8 transport
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          echo "HIRING_ONBOARDING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          socat UNIX-LISTEN:$HUB_SCOPE_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$HUB_SCOPE_MYSQL_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$HUB_SCOPE_MYSQL_SOCKET"
+      - name: Combined backend, school atomicity, encryption and prehire incident regressions
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.coordinated-school-release.config.js --reporter=default --reporter=json --outputFile=/tmp/coordinated-backend.json
+      - name: Combined portal, bulk-provider, navigation and hiring interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.coordinated-school-release.config.js --reporter=default --reporter=json --outputFile=/tmp/coordinated-frontend.json
+      - name: Native duplicate and release barrier safeguards
+        run: node --test backend/src/utils/__tests__/clientNameDuplicate.test.js backend/src/utils/__tests__/identityHygiene.test.js scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs
+      - name: Require all selected cases without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [suite,min]of [['backend',280],['frontend',225]]){
+            const r=JSON.parse(fs.readFileSync('/tmp/coordinated-'+suite+'.json'));
+            assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
+            console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coordinated-school-release-results
+          path: /tmp/coordinated-*.json
+          retention-days: 14

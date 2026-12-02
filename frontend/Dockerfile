@@ -47,7 +47,7 @@ ENV VITE_APP_BUILD_ID=${VITE_APP_BUILD_ID}
 ENV VITE_RECAPTCHA_SITE_KEY=${VITE_RECAPTCHA_SITE_KEY}
 ENV VITE_RECAPTCHA_USE_ENTERPRISE=${VITE_RECAPTCHA_USE_ENTERPRISE}
 # Vite production builds OOM under the default Node heap on Cloud Build / CI runners.
-ENV NODE_OPTIONS=--max-old-space-size=8192
+ENV NODE_OPTIONS=--max-old-space-size=12288
 
 # Debug: Show environment variables
 RUN echo "VITE_API_URL=$VITE_API_URL" && \

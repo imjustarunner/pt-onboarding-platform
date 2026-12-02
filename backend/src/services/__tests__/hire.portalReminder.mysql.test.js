@@ -31,7 +31,7 @@ describe.skipIf(!socket && !ci)('manual hiring reminders on native MySQL',()=>{
       supervisor_assignments:'id INT AUTO_INCREMENT PRIMARY KEY,supervisor_id INT,supervisee_id INT,agency_id INT,supervisor_type VARCHAR(30),is_primary INT,created_by_user_id INT',
       user_activity_log:'action_type VARCHAR(100),user_id INT,agency_id INT,metadata JSON',user_communications:'id BIGINT,agency_id INT,user_id INT,template_type VARCHAR(60),delivery_status VARCHAR(40)'};
     for(const [table,columns] of Object.entries(tables))await db.query(`CREATE TABLE ${table} (${columns})`);
-    const ddl=fs.readFileSync(new URL('../../../../database/migrations/1910_hiring_portal_reminders.sql',import.meta.url),'utf8');await db.query(ddl);
+    const ddl=fs.readFileSync(new URL('../../../../database/migrations/1912_hiring_portal_reminders.sql',import.meta.url),'utf8');await db.query(ddl);
     const guard=fs.readFileSync(new URL('../../../../database/migrations/1510_supervisor_assignment_history.sql',import.meta.url),'utf8').match(/CREATE TRIGGER supervisor_assignment_active_insert[\s\S]+?END;/)[0];await db.query(guard);
   });
   beforeEach(async()=>{
