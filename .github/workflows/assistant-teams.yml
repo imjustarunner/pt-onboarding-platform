@@ -1,8 +1,8 @@
 name: Assistant teams boundaries and workflows
 on:
-  pull_request:
-    paths: ['backend/src/**', 'backend/vitest.assistant*.config.js', 'database/migrations/1747_external_assistant_teams.sql', 'database/migrations/1748_payroll_assistant_review_sources.sql', 'database/migrations/1749_external_payroll_daily_reports.sql', 'frontend/src/**', 'frontend/vitest.assistants.config.js', '.github/workflows/assistant-teams.yml']
+  workflow_call:
   workflow_dispatch:
+
 jobs:
   assistant-boundaries:
     runs-on: ubuntu-latest

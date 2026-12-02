@@ -1,11 +1,7 @@
 name: Recovered workflow boundaries
 
 on:
-  push:
-    branches: [main]
-    paths: ['backend/**', 'frontend/**', 'database/migrations/1750_people_operations_submission_notifications.sql', 'database/migrations/1751_school_annual_update_runtime.sql', 'database/migrations/1752_client_update_workflows.sql', '.github/workflows/recovered-workflows.yml']
-  pull_request:
-    paths: ['backend/**', 'frontend/**', 'database/migrations/1750_people_operations_submission_notifications.sql', 'database/migrations/1751_school_annual_update_runtime.sql', 'database/migrations/1752_client_update_workflows.sql', '.github/workflows/recovered-workflows.yml']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

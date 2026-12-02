@@ -1,16 +1,15 @@
 name: Recovered shared feature regressions
 on:
   workflow_call:
-  pull_request:
-    paths: ['frontend/**', 'backend/**', 'scripts/check-production-release*.mjs', '.github/workflows/release-recovery-regressions.yml']
+
 jobs:
   plotline-sms-mysql8:
     uses: ./.github/workflows/plotline-sms-mysql8.yml
   clinical-assignment-access:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:8.0.44
         env:
           MYSQL_ROOT_PASSWORD: synthetic-assignment-test
           MYSQL_ROOT_HOST: '%'
@@ -51,7 +50,7 @@ jobs:
           console.log(JSON.stringify({suite:'clinical-assignment-access',passed:report.numPassedTests,skipped:report.numPendingTests,nativeMysqlCases:sql.assertionResults.length}));
           NODE
   recovered-features:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

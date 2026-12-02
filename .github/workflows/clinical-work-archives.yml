@@ -1,41 +1,13 @@
 name: Clinical work archives
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/src/services/clinicalWorkArchive*'
-      - 'backend/src/controllers/clinicalWorkArchive*'
-      - 'backend/src/routes/clinicalData.routes.js'
-      - 'backend/src/models/**'
-      - 'backend/src/services/billingWorkItems.service.js'
-      - 'backend/src/services/claimMdWorkspace.service.js'
-      - 'backend/src/services/bookedSessionWorkQueue.service.js'
-      - 'backend/src/services/sessionClaimWindow.service.js'
-      - 'backend/src/services/claimServiceChanges.service.js'
-      - 'backend/src/**/__tests__/clinicalWorkArchive*'
-      - 'frontend/src/components/clinical/ClinicalWorkArchive*'
-      - 'frontend/src/components/clinical/__tests__/ClinicalWorkArchive*'
-      - 'frontend/src/views/admin/BillingWorkspaceView.vue'
-      - 'frontend/src/views/admin/ClinicalNoteGeneratorView.vue'
-      - 'frontend/src/components/schedule/OfficeEventSessionNotePanel.vue'
-      - 'database/migrations/1846_clinical_work_archives.sql'
-      - '**/vitest.clinical-work-archive.config.js'
-      - '.github/ci/vitest-family-billing-assessments-release.config.mjs'
-      - '.github/workflows/clinical-work-archives.yml'
-  pull_request:
-    paths:
-      - 'backend/src/services/clinicalWorkArchive*'
-      - 'backend/src/controllers/clinicalWorkArchive*'
-      - 'backend/src/routes/clinicalData.routes.js'
-      - 'backend/src/models/**'
-      - 'backend/src/services/billingWorkItems.service.js'
-      - 'backend/src/services/claimMdWorkspace.service.js'
-      - 'frontend/src/components/clinical/ClinicalWorkArchive*'
-      - 'frontend/src/views/admin/BillingWorkspaceView.vue'
-      - 'database/migrations/1846_clinical_work_archives.sql'
-      - '**/vitest.clinical-work-archive.config.js'
-      - '.github/ci/vitest-family-billing-assessments-release.config.mjs'
-      - '.github/workflows/clinical-work-archives.yml'
+  workflow_call:
+    inputs:
+      shared-checks-in-parent:
+        type: boolean
+        default: false
+      build-in-parent:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       early_only:
@@ -58,6 +30,7 @@ on:
         type: boolean
         required: false
         default: false
+
 jobs:
   early-chart-school:
     if: ${{ !inputs.archive_only }}
@@ -132,7 +105,7 @@ jobs:
       - name: Kimi seed and example-address delivery routing boundaries
         run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
-    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.shared-checks-in-parent && !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
     if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
@@ -220,6 +193,7 @@ jobs:
       - name: AM retest interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.am-retest.config.js --maxWorkers=2
       - name: Build the integrated frontend and public sites
+        if: ${{ !inputs.build-in-parent }}
         working-directory: frontend
         env:
           NODE_ENV: production

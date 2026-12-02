@@ -1,17 +1,7 @@
 name: Scheduling regressions
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/**'
-      - 'frontend/**'
-      - '.github/workflows/scheduling-regressions.yml'
-  pull_request:
-    paths:
-      - 'backend/**'
-      - 'frontend/**'
-      - '.github/workflows/scheduling-regressions.yml'
+  workflow_call:
   workflow_dispatch:
     inputs:
       denver_only:
@@ -31,8 +21,9 @@ permissions:
 jobs:
   scheduling:
     if: ${{ !inputs.provider_offboarding_only }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         timezone: ${{ inputs.denver_only && fromJSON('["America/Denver"]') || fromJSON('["UTC","America/Denver"]') }}
     env:
@@ -49,7 +40,7 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
       - name: Install PDF test runtime
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ghostscript
+        run: bash .github/ci/install-ghostscript.sh
       - name: Install test dependencies
         run: |
           npm ci --prefix backend
@@ -59,6 +50,10 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.schedule-feedback.config.js --maxWorkers=2
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.schedule-feedback.config.js --maxWorkers=2
           node --test backend/src/utils/__tests__/providerAvailabilityReminders.test.js
+      - name: School email access logging and room preparation diagnostics
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.family-communications.config.js schoolPortalEmail.test
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.agenda-import-performance.config.js staffAppointmentMeet.test
       - name: Unsolicited website and shared inbox outreach boundaries
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.unsolicited-outreach.config.js --maxWorkers=2
       - name: Care invitation delivery, insurance gating, and guardian portal setup
@@ -421,10 +416,10 @@ jobs:
 
   provider-offboarding:
     if: ${{ !inputs.denver_only }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:8.0.44
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
         ports:

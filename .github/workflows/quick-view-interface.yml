@@ -1,11 +1,7 @@
 name: Quick View interface
 
 on:
-  push:
-    branches: [main]
-    paths: ['frontend/**', '.github/workflows/quick-view-interface.yml']
-  pull_request:
-    paths: ['frontend/**', '.github/workflows/quick-view-interface.yml']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

@@ -1,21 +1,8 @@
 name: NoteWorthy payroll onboarding and inbox
 on:
-  pull_request:
-    paths:
-      - 'backend/src/**/noteworthy*'
-      - 'backend/src/**/payroll*'
-      - 'backend/src/services/communicationAttachments.service.js'
-      - 'backend/src/services/supportTicketEmailPolicy.js'
-      - 'backend/src/services/unifiedEmail/inboundEmailAgent.service.js'
-      - 'backend/src/services/organizationAgreements.js'
-      - 'backend/src/server.js'
-      - 'frontend/src/**/Noteworthy*'
-      - 'frontend/src/**/noteworthy*'
-      - 'frontend/src/router/index.js'
-      - 'frontend/src/utils/fundthred.js'
-      - 'database/migrations/*noteworthy*'
-      - '.github/workflows/noteworthy-payroll.yml'
+  workflow_call:
   workflow_dispatch:
+
 jobs:
   regression:
     runs-on: ubuntu-latest

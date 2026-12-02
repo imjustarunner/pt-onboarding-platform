@@ -1,21 +1,7 @@
 name: Role migration safety
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'database/run-migrations.js'
-      - 'database/roleMigrationSafety*'
-      - 'backend/src/scripts/runMigrations.js'
-      - 'backend/src/scripts/runSpecificMigration*.js'
-      - '.github/workflows/role-migration-safety.yml'
-  pull_request:
-    paths:
-      - 'database/run-migrations.js'
-      - 'database/roleMigrationSafety*'
-      - 'backend/src/scripts/runMigrations.js'
-      - 'backend/src/scripts/runSpecificMigration*.js'
-      - '.github/workflows/role-migration-safety.yml'
+  workflow_call:
 
 permissions:
   contents: read

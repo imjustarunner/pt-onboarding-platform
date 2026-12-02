@@ -1,11 +1,7 @@
 name: Brief 1112B connected workflow repairs
 
 on:
-  pull_request:
-    paths: ['backend/**', 'frontend/**', 'database/migrations/**', 'scripts/provision-private-packet-scanner.mjs', '.github/workflows/brief1112b-closeout.yml']
-  push:
-    branches: [main]
-    paths: ['backend/**', 'frontend/**', 'database/migrations/**', 'scripts/provision-private-packet-scanner.mjs', '.github/workflows/brief1112b-closeout.yml']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

@@ -1,31 +1,7 @@
 name: Personal meeting dial-in
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/src/**/*meeting*'
-      - 'backend/src/**/*supervision*'
-      - 'backend/src/**/*Meeting*'
-      - 'backend/src/**/*Supervision*'
-      - 'backend/src/services/video.service.js'
-      - 'backend/src/server.js'
-      - 'backend/src/bootstrap.js'
-      - 'backend/vitest.meeting-dial-in.config.js'
-      - 'database/migrations/1753_meeting_personal_dial_in.sql'
-      - 'frontend/src/components/meetings/MeetingDialInPanel.vue'
-      - 'frontend/src/components/meetings/__tests__/MeetingDialInPanel.test.js'
-      - 'frontend/vitest.meeting-dial-in.config.js'
-      - 'frontend/src/components/schedule/ScheduleAvailabilityGrid.vue'
-      - 'frontend/src/components/supervision/SupervisionLiveRoom.vue'
-      - 'frontend/src/views/teamMeeting/JoinTeamMeetingView.vue'
-      - '.github/workflows/meeting-dial-in.yml'
-  pull_request:
-    paths:
-      - 'backend/**'
-      - 'frontend/**'
-      - 'database/migrations/1753_meeting_personal_dial_in.sql'
-      - '.github/workflows/meeting-dial-in.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:

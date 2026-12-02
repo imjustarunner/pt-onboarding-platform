@@ -1,21 +1,8 @@
 name: Client workspace and private history
 on:
-  pull_request:
-    paths:
-      - 'frontend/src/views/admin/ClientManagementView.vue'
-      - 'frontend/src/components/admin/clientChart/**'
-      - 'frontend/src/components/clientExchange/**'
-      - 'frontend/src/components/AccountSecurityNotice.vue'
-      - 'frontend/src/AppWorkspace.vue'
-      - 'frontend/src/composables/useClientCreationDrafts.js'
-      - 'frontend/src/utils/queueAttention.js'
-      - 'backend/src/controllers/clientChart*.js'
-      - 'backend/src/controllers/clientCreationDraft.controller.js'
-      - 'backend/src/services/clientChart*.js'
-      - 'backend/src/services/privatePacketScanJob.service.js'
-      - '**/vitest.client-polish.config.js'
-      - '.github/workflows/client-workspace-polish.yml'
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

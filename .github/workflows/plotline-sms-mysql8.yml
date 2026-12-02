@@ -6,12 +6,12 @@ on:
     branches: ['codex/plotline-narriva-training-paired-release-20261126']
 jobs:
   immutable-provisioning:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     services:
       mysql:
-        image: mysql:8.0
+        image: mysql:8.0.44
         env:
           MYSQL_ROOT_PASSWORD: synthetic-disposable-ci-only
         ports: ['33319:3306']

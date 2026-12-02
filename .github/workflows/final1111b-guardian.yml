@@ -1,11 +1,7 @@
 name: Guardian enrollment and insurance boundaries
 
 on:
-  push:
-    branches: [main]
-    paths: ['backend/**', 'frontend/**', 'database/migrations/1812_verified_demo_captcha_config.sql', '.github/workflows/final1111b-guardian.yml']
-  pull_request:
-    paths: ['backend/**', 'frontend/**', 'database/migrations/1812_verified_demo_captcha_config.sql', '.github/workflows/final1111b-guardian.yml']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

@@ -10,7 +10,7 @@ import { usesGoogleSchedule } from './scheduleCalendarPolicy.service.js';
 
 const activeStatuses = ['scheduled', 'confirmed', 'client_confirmed', 'in_progress'];
 const meetingCode = url => /^https:\/\/meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})$/.exec(String(url || ''))?.[1];
-const conflict = message => Object.assign(new Error(message), { status: 409 });
+const conflict = (message, code) => Object.assign(new Error(message), { status: 409, code });
 
 async function providerMeetOrganizer(providerUserId, agencyId, db) {
   const provider = await User.findById(providerUserId);
@@ -40,19 +40,19 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
     if (!lockedConnection) {
       const [[result]] = await db.execute('SELECT GET_LOCK(?, 8) AS acquired', [lockName]);
       acquired = Number(result?.acquired) === 1;
-      if (!acquired) throw conflict('The meeting link is being prepared. Try again shortly.');
+      if (!acquired) throw conflict('The meeting link is being prepared. Try again shortly.', 'APPOINTMENT_MEET_BUSY');
     }
     const current = await Appointment.findById(appointment.id, { executor: db });
     if (current?.videoRoomMode !== 'google_meet'
       || Number(current.providerUserId) !== Number(appointment.providerUserId)
       || Number(current.agencyId) !== Number(appointment.agencyId)
       || !activeStatuses.includes(current.status) || appointmentHasStarted(current.endAt)) {
-      throw conflict('This appointment cannot open a Google Meet link.');
+      throw conflict('This appointment cannot open a Google Meet link.', 'APPOINTMENT_MEET_NOT_ELIGIBLE');
     }
     const [[saved]] = await db.execute('SELECT private_meet_url FROM appointments WHERE id=? AND agency_id=? AND provider_user_id=?', [current.id,current.agencyId,current.providerUserId]);
     const shared = await appointmentVirtualRooms.prepare(current, db, async()=>{
       const organizer = await providerMeetOrganizer(current.providerUserId,current.agencyId,db);
-      if(!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.');
+      if(!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.', 'APPOINTMENT_MEET_ORGANIZER_UNAVAILABLE');
       const room = await createGoogleSession(organizer,{privateAccess:true,guestAccess:true});
       return {type:'google_meet',url:room.url,spaceName:room.spaceName || room.name,organizer,retire:()=>retireGoogleSession(room)};
     }, meetingCode(saved?.private_meet_url) ? {type:'google_meet',url:saved.private_meet_url,organizer:await providerMeetOrganizer(current.providerUserId,current.agencyId,db)} : null);
@@ -64,14 +64,14 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
     if (existingUrl) {
       if (allowGuests) {
         const organizer = await providerMeetOrganizer(current.providerUserId, current.agencyId, db);
-        if (!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.');
+        if (!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.', 'APPOINTMENT_MEET_ORGANIZER_UNAVAILABLE');
         await allowGoogleSessionGuests({ organizer, meetingCode: meetingCode(existingUrl), expectedLink: existingUrl });
       }
       return existingUrl;
     }
     const organizer = await providerMeetOrganizer(current.providerUserId, current.agencyId, db);
     if (!organizer) {
-      throw conflict('Google Meet is unavailable for this provider’s workspace.');
+      throw conflict('Google Meet is unavailable for this provider’s workspace.', 'APPOINTMENT_MEET_ORGANIZER_UNAVAILABLE');
     }
     const room = await createGoogleSession(organizer, { privateAccess: true, guestAccess: true });
     try {
@@ -82,7 +82,7 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
            AND video_room_mode = 'google_meet'
            AND status IN ('scheduled', 'confirmed', 'client_confirmed', 'in_progress')`,
         [room.url, current.id, current.agencyId, current.providerUserId]);
-      if (!updated.affectedRows) throw conflict('The appointment changed while the link was being created.');
+      if (!updated.affectedRows) throw conflict('The appointment changed while the link was being created.', 'APPOINTMENT_MEET_CHANGED');
     } catch (error) {
       await retireGoogleSession(room).catch(() => {});
       throw error;

@@ -1,46 +1,8 @@
 name: AuricWell pricing and agreement checks
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/src/**/auricwellPricing*'
-      - 'backend/src/services/auricwellInquiry.service.js'
-      - 'backend/src/services/publicAgencySupport.service.js'
-      - 'backend/src/services/__tests__/auricwellInquiry.test.js'
-      - 'backend/vitest.auricwell-inquiry.config.js'
-      - 'backend/vitest.auricwell-pricing.config.js'
-      - 'frontend/src/config/auricwellPricing.js'
-      - 'frontend/src/components/billing/Auricwell*'
-      - 'frontend/src/components/billing/__tests__/Auricwell*'
-      - 'frontend/src/components/meetings/PlanComparisonTable.vue'
-      - 'frontend/src/components/ptco/PtcoProducts.vue'
-      - 'frontend/src/components/ptco/__tests__/PtcoProducts.test.js'
-      - 'frontend/src/auricwell/website/**'
-      - 'frontend/public/auricwell/legal/**'
-      - 'docs/legal/auricwell/**'
-      - 'scripts/plans/**'
-      - 'deliverables/approved-feature-tiers.json'
-      - 'deliverables/feature-tier-inventory.json'
-      - 'database/migrations/1624_auricwell_pricing_drafts.sql'
-      - '.github/workflows/auricwell-pricing.yml'
-  pull_request:
-    paths:
-      - 'backend/src/**/auricwellPricing*'
-      - 'backend/src/services/auricwellInquiry.service.js'
-      - 'backend/src/services/publicAgencySupport.service.js'
-      - 'backend/src/services/__tests__/auricwellInquiry.test.js'
-      - 'backend/vitest.auricwell-inquiry.config.js'
-      - 'frontend/src/**/Auricwell*'
-      - 'frontend/src/config/auricwellPricing.js'
-      - 'frontend/src/auricwell/website/**'
-      - 'frontend/public/auricwell/legal/**'
-      - 'docs/legal/auricwell/**'
-      - 'scripts/plans/**'
-      - 'deliverables/approved-feature-tiers.json'
-      - 'deliverables/feature-tier-inventory.json'
-      - 'database/migrations/1624_auricwell_pricing_drafts.sql'
-      - '.github/workflows/auricwell-pricing.yml'
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

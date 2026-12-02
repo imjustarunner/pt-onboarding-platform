@@ -1,27 +1,13 @@
 name: Calendar performance regressions
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'frontend/src/components/schedule/**'
-      - 'frontend/src/utils/scheduleSummary*'
-      - 'frontend/src/services/sharedReads.js'
-      - 'backend/src/models/CommunicationConversation.model.js'
-      - 'backend/src/services/cancellationSchoolRoster.service.js'
-      - 'backend/src/services/schoolSoftScheduleCalendar.service.js'
-      - 'backend/src/services/__tests__/calendarPerformance.mysql.test.js'
-      - '.github/workflows/calendar-performance.yml'
-  pull_request:
-    paths:
-      - 'frontend/src/utils/scheduleSummary*'
-      - 'backend/src/models/CommunicationConversation.model.js'
-      - '.github/workflows/calendar-performance.yml'
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:
   calendar-performance:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       mysql:
         image: mysql:8.0.44

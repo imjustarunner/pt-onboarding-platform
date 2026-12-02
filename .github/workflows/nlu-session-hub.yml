@@ -1,10 +1,10 @@
 name: NLU Session Hub
 on:
-  pull_request:
-    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', 'database/migrations/1893_tutoring_room_addresses.sql', '.github/workflows/nlu-session-hub.yml']
-  push:
-    branches: [main]
-    paths: ['backend/**', 'frontend/**', 'shared/**', 'database/migrations/1861_nlu_session_hub.sql', 'database/migrations/1893_tutoring_room_addresses.sql', '.github/workflows/nlu-session-hub.yml']
+  workflow_call:
+    inputs:
+      skip_completed_build:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       skip_completed_build:
@@ -12,6 +12,7 @@ on:
         type: boolean
         required: false
         default: false
+
 permissions:
   contents: read
 jobs:

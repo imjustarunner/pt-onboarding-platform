@@ -1,70 +1,8 @@
 name: Payroll wizard and report delivery
 on:
-  pull_request:
-    paths:
-      - 'backend/src/services/paySystem.service.js'
-      - 'backend/src/utils/clinicalFundingPolicy.js'
-      - 'database/migrations/*_payroll_pro_bono_and_correction_resolutions.sql'
-      - 'backend/src/**/payroll*'
-      - 'backend/src/**/Payroll*'
-      - 'backend/src/**/supervisionNote*'
-      - 'backend/src/**/clinicalSupervisorEligibility*'
-      - 'backend/src/**/mileageBenefitTier*'
-      - 'backend/src/**/annualMileage*'
-      - 'backend/src/controllers/indirectTime.controller.js'
-      - 'backend/src/controllers/__tests__/supervisorNoteActivities.test.js'
-      - 'backend/src/services/communicationRecordDelivery.service.js'
-      - 'backend/src/services/__tests__/communicationRecordDelivery.test.js'
-      - 'backend/vitest.payroll-wizard.config.js'
-      - 'frontend/vitest.payroll-row-api.config.js'
-      - 'frontend/src/services/__tests__/sharedReads.test.js'
-      - 'frontend/src/services/__tests__/api.*.test.js'
-      - 'frontend/src/services/sharedReads.js'
-      - 'frontend/src/services/api.js'
-      - 'frontend/src/AppWorkspace.vue'
-      - 'frontend/src/components/payroll/**'
-      - 'frontend/src/components/dashboard/HourlyIndirectTimeLog.vue'
-      - 'frontend/src/components/dashboard/PayStubDetailModal.vue'
-      - 'frontend/src/components/dashboard/PayrollPeriodBreakdown.vue'
-      - 'frontend/src/components/dashboard/MyPayrollTab.vue'
-      - 'frontend/src/components/dashboard/__tests__/SupervisionNoteTime.test.js'
-      - 'frontend/src/views/admin/Payroll*'
-      - 'frontend/src/views/admin/__tests__/PayrollWizardFlow.test.js'
-      - 'frontend/src/views/admin/__tests__/PayrollPendingSubmissions.test.js'
-      - 'frontend/src/composables/usePayrollClaimReview.js'
-      - 'frontend/src/composables/__tests__/usePayrollClaimReview.test.js'
-      - 'frontend/src/utils/payroll*'
-      - 'frontend/src/utils/__tests__/payrollWizardFlow.test.js'
-      - 'frontend/vitest.payroll-wizard.config.js'
-      - 'database/migrations/*_payroll_report_email_deliveries.sql'
-      - 'database/migrations/*_supervisor_note_time_assignments.sql'
-      - 'database/migrations/*_clinical_supervisor_note_time.sql'
-      - 'database/migrations/*_payroll_overpayment_correction_key.sql'
-      - '.github/workflows/payroll-wizard.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'backend/src/**/payroll*'
-      - 'backend/src/**/Payroll*'
-      - 'backend/src/**/supervisionNote*'
-      - 'backend/src/**/clinicalSupervisorEligibility*'
-      - 'backend/src/**/mileageBenefitTier*'
-      - 'backend/src/**/annualMileage*'
-      - 'backend/src/controllers/indirectTime.controller.js'
-      - 'frontend/vitest.payroll-row-api.config.js'
-      - 'frontend/src/services/__tests__/sharedReads.test.js'
-      - 'frontend/src/services/__tests__/api.*.test.js'
-      - 'frontend/src/services/sharedReads.js'
-      - 'frontend/src/services/api.js'
-      - 'frontend/src/AppWorkspace.vue'
-      - 'frontend/src/components/payroll/**'
-      - 'frontend/src/components/dashboard/HourlyIndirectTimeLog.vue'
-      - 'frontend/src/components/dashboard/PayStubDetailModal.vue'
-      - 'frontend/src/components/dashboard/PayrollPeriodBreakdown.vue'
-      - 'frontend/src/components/dashboard/MyPayrollTab.vue'
-      - 'frontend/src/views/admin/Payroll*'
-      - '.github/workflows/payroll-wizard.yml'
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

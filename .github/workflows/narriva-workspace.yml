@@ -1,11 +1,8 @@
 name: Narriva workspace
 on:
-  pull_request:
-    paths: ['frontend/**', 'backend/**', 'database/migrations/**', '.github/workflows/narriva-workspace.yml']
-  push:
-    branches: [main]
-    paths: ['frontend/**', 'backend/**', 'database/migrations/**', '.github/workflows/narriva-workspace.yml']
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

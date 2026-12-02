@@ -1,0 +1,19 @@
+name: Verify exact release validation
+on:
+  workflow_call:
+jobs:
+  verified-candidate:
+    name: Verify successful candidate checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { requireReleaseEvidence } = await import('${{ github.workspace }}/scripts/check-production-release-ci.mjs');
+            await requireReleaseEvidence(github, context, core);

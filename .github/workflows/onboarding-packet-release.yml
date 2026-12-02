@@ -2,6 +2,7 @@ name: Onboarding packet release
 on:
   workflow_dispatch:
   workflow_call:
+
 permissions:
   contents: read
 env:
@@ -18,7 +19,7 @@ env:
   DB_PASSWORD: unused
 jobs:
   preflight:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -35,14 +36,10 @@ jobs:
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Install PDF test runtime
+        run: bash .github/ci/install-ghostscript.sh
       - name: Shared and onboarding backend preflight
-        # The protected/open-password PDF fixtures exercise the production
-        # Ghostscript handling rather than skipping the signing behavior.
-        # Install it explicitly; hosted runners do not guarantee this utility.
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ghostscript
-          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-preflight.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-backend.json
       - name: Intern claim workflow regressions
         working-directory: backend
         run: node --test src/services/__tests__/claimMdWorkflow.test.mjs
@@ -65,7 +62,7 @@ jobs:
           NODE
   mysql8-and-build:
     needs: preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
       mysql:

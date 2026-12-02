@@ -1,16 +1,13 @@
 name: Communications read regressions
 on:
-  pull_request:
-    paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
-  push:
-    branches: [main, 'codex/communications-read-*']
-    paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:
   reads:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       mysql:

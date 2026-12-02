@@ -8,6 +8,7 @@ vi.mock('../tenantMessageMailboxes.service.js',()=>({resolveMessagesSendMailbox:
 vi.mock('../unifiedEmail/unifiedEmailSender.service.js',()=>({sendEmailFromIdentity:m.send}));
 vi.mock('../../models/CommunicationConversation.model.js',()=>({default:{create:m.create,addMessage:m.add,updateMessage:m.updateMessage,update:m.update,upsertLink:vi.fn(),upsertParticipant:vi.fn()}}));
 import {schoolEmailContext,getSchoolEmail,listSchoolEmails,sendSchoolEmail,markSchoolEmailRead} from '../schoolPortalEmail.service.js';
+import {expectedRequestRejection} from '../../utils/publicErrorMessage.js';
 const ctx={agencyId:2,orgId:440,userId:42,email:'staff@example.org',groupEmail:'school@example.org',name:'School Staff',schoolName:'Example School'};
 beforeEach(()=>{
  vi.clearAllMocks();m.member.mockResolvedValue({data:{delivery_settings:'NONE'}});
@@ -21,10 +22,18 @@ it('keeps group email available when the member selects No email',async()=>{
  const result=await schoolEmailContext({organizationId:440,user:{id:42,role:'school_staff'},checkAccess:async()=>true});expect(result.groupEmail).toBe('school@example.org');
 });
 it('does not confuse portal membership with group membership',async()=>{
- m.member.mockRejectedValue({code:404});await expect(schoolEmailContext({organizationId:440,user:{id:42,role:'school_staff'},checkAccess:async()=>true})).rejects.toMatchObject({status:403});
+ m.member.mockRejectedValue({code:404});
+ const error = await schoolEmailContext({organizationId:440,user:{id:42,role:'school_staff'},checkAccess:async()=>true}).catch(error => error);
+ expect(error.status).toBe(403);
+ expect(expectedRequestRejection(error)).toEqual({status:403,code:'SCHOOL_EMAIL_GROUP_MEMBERSHIP_REQUIRED'});
+ expect(m.query).not.toHaveBeenCalled();
 });
 it('fails closed if Google cannot verify group access',async()=>{
- m.member.mockRejectedValue({code:503});await expect(schoolEmailContext({organizationId:440,user:{id:42,role:'school_staff'},checkAccess:async()=>true})).rejects.toMatchObject({status:503});
+ m.member.mockRejectedValue({code:503});
+ const error = await schoolEmailContext({organizationId:440,user:{id:42,role:'school_staff'},checkAccess:async()=>true}).catch(error => error);
+ expect(error.status).toBe(503);
+ expect(expectedRequestRejection(error)).toBeNull();
+ expect(m.query).not.toHaveBeenCalled();
 });
 it('uses the same school, recipient, private-recipient, and internal-note exclusions on detail and list',async()=>{
  m.query.mockResolvedValueOnce([[{total:0,unread:0}]]).mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]]);

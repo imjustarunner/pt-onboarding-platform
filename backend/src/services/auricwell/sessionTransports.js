@@ -15,9 +15,13 @@ export async function createGoogleSession(organizer, { privateAccess = false, gu
     if (!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(data.meetingUri || '')) throw new Error('Invalid meeting response');
     if (privateAccess && data.config?.accessType !== accessType) throw new Error('Meeting access was not confirmed');
     return { spaceName: data.name, url: data.meetingUri, organizer };
-  } catch {
-    // Do not expose Google's request/config object, credentials, or meeting URLs in logs.
-    throw fail(503, 'Google Meet could not prepare this appointment. Please try again or contact support.');
+  } catch (error) {
+    // Keep Google's request, response, credentials and meeting URLs out of diagnostics.
+    const status = Number(error?.response?.status);
+    const code = status === 401 || status === 403 ? 'GOOGLE_MEET_ACCESS_DENIED'
+      : status === 429 ? 'GOOGLE_MEET_RATE_LIMITED'
+      : 'GOOGLE_MEET_PREPARATION_FAILED';
+    throw Object.assign(fail(503, 'Google Meet could not prepare this appointment. Please try again or contact support.'), { code });
   }
 }
 export async function readGoogleSession({ organizer, meetingCode }) {

@@ -1,0 +1,240 @@
+name: Repository validation
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Full release validation {0}', github.sha) || github.event_name == 'push' && github.ref != 'refs/heads/main' && format('Full release validation {0}', github.sha) || format('Repository validation {0}', github.sha) }}
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main, 'codex/*-release-*', 'codex/release-*', 'codex/ci-reliability-*', 'codex/communications-read-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  plan:
+    name: Select validation suites
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+      full: ${{ steps.plan.outputs.full }}
+      main-base: ${{ steps.plan.outputs.main_base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify workflow selection and release-gate logic
+        run: node --test scripts/check-production-release-ci.test.mjs
+      - id: plan
+        name: Select suites from the exact checkout
+        run: node scripts/check-production-release-ci.mjs plan
+      - name: Verify pre-promotion release evidence
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.plan.outputs.release == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { requireReleaseEvidence } = await import('${{ github.workspace }}/scripts/check-production-release-ci.mjs');
+            await requireReleaseEvidence(github, context, core);
+  assistant-teams:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'assistant-teams') }}
+    uses: ./.github/workflows/assistant-teams.yml
+  auricwell-mobile:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'auricwell-mobile') }}
+    uses: ./.github/workflows/auricwell-mobile.yml
+  auricwell-pricing:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'auricwell-pricing') }}
+    uses: ./.github/workflows/auricwell-pricing.yml
+  billing-fee-schedules:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'billing-fee-schedules') }}
+    uses: ./.github/workflows/billing-fee-schedules.yml
+  billing-followup:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'billing-followup') }}
+    uses: ./.github/workflows/billing-followup.yml
+  brief1112b-closeout:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'brief1112b-closeout') }}
+    uses: ./.github/workflows/brief1112b-closeout.yml
+  business-management:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'business-management') }}
+    uses: ./.github/workflows/business-management.yml
+  calendar-performance:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'calendar-performance') }}
+    uses: ./.github/workflows/calendar-performance.yml
+  client-assignment-experience:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'client-assignment-experience') }}
+    uses: ./.github/workflows/client-assignment-experience.yml
+  client-portals-session-counts:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'client-portals-session-counts') }}
+    uses: ./.github/workflows/client-portals-session-counts.yml
+  client-workspace-polish:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'client-workspace-polish') }}
+    uses: ./.github/workflows/client-workspace-polish.yml
+  clinical-work-archives:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'clinical-work-archives') }}
+    uses: ./.github/workflows/clinical-work-archives.yml
+    with:
+      shared-checks-in-parent: true
+      build-in-parent: ${{ needs.plan.outputs.full == 'true' }}
+  communications-read-regressions:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'communications-read-regressions') }}
+    uses: ./.github/workflows/communications-read-regressions.yml
+  conversa-pulse:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'conversa-pulse') }}
+    uses: ./.github/workflows/conversa-pulse.yml
+  final1111b-guardian:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'final1111b-guardian') }}
+    uses: ./.github/workflows/final1111b-guardian.yml
+  guardian-contact-regressions:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'guardian-contact-regressions') }}
+    uses: ./.github/workflows/guardian-contact-regressions.yml
+  job-interview-questions:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'job-interview-questions') }}
+    uses: ./.github/workflows/job-interview-questions.yml
+  meeting-dial-in:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'meeting-dial-in') }}
+    uses: ./.github/workflows/meeting-dial-in.yml
+  narriva-workspace:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'narriva-workspace') }}
+    uses: ./.github/workflows/narriva-workspace.yml
+  nlu-session-hub:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'nlu-session-hub') }}
+    uses: ./.github/workflows/nlu-session-hub.yml
+    with:
+      skip_completed_build: ${{ needs.plan.outputs.full == 'true' }}
+  noteworthy-payroll:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'noteworthy-payroll') }}
+    uses: ./.github/workflows/noteworthy-payroll.yml
+  onboarding-packet-release:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'onboarding-packet-release') }}
+    uses: ./.github/workflows/onboarding-packet-release.yml
+  payroll-wizard:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'payroll-wizard') }}
+    uses: ./.github/workflows/payroll-wizard.yml
+  plotline-self-service:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'plotline-self-service') }}
+    uses: ./.github/workflows/plotline-self-service.yml
+  portal-chart-clarity:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'portal-chart-clarity') }}
+    uses: ./.github/workflows/portal-chart-clarity.yml
+  quick-view-interface:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'quick-view-interface') }}
+    uses: ./.github/workflows/quick-view-interface.yml
+  recovered-workflows:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'recovered-workflows') }}
+    uses: ./.github/workflows/recovered-workflows.yml
+  release-recovery-regressions:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'release-recovery-regressions') }}
+    uses: ./.github/workflows/release-recovery-regressions.yml
+  role-migration-safety:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'role-migration-safety') }}
+    uses: ./.github/workflows/role-migration-safety.yml
+  scheduling-regressions:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'scheduling-regressions') }}
+    uses: ./.github/workflows/scheduling-regressions.yml
+  secure-session-comments:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'secure-session-comments') }}
+    uses: ./.github/workflows/secure-session-comments.yml
+  sms-carrier-boundaries:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'sms-carrier-boundaries') }}
+    uses: ./.github/workflows/sms-carrier-boundaries.yml
+  stripe-onboarding:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'stripe-onboarding') }}
+    uses: ./.github/workflows/stripe-onboarding.yml
+  workspace-mail-relay:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'workspace-mail-relay') }}
+    uses: ./.github/workflows/workspace-mail-relay.yml
+  required-validation:
+    name: Required validation
+    if: ${{ always() }}
+    needs:
+      - plan
+      - assistant-teams
+      - auricwell-mobile
+      - auricwell-pricing
+      - billing-fee-schedules
+      - billing-followup
+      - brief1112b-closeout
+      - business-management
+      - calendar-performance
+      - client-assignment-experience
+      - client-portals-session-counts
+      - client-workspace-polish
+      - clinical-work-archives
+      - communications-read-regressions
+      - conversa-pulse
+      - final1111b-guardian
+      - guardian-contact-regressions
+      - job-interview-questions
+      - meeting-dial-in
+      - narriva-workspace
+      - nlu-session-hub
+      - noteworthy-payroll
+      - onboarding-packet-release
+      - payroll-wizard
+      - plotline-self-service
+      - portal-chart-clarity
+      - quick-view-interface
+      - recovered-workflows
+      - release-recovery-regressions
+      - role-migration-safety
+      - scheduling-regressions
+      - secure-session-comments
+      - sms-carrier-boundaries
+      - stripe-onboarding
+      - workspace-mail-relay
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          SELECTED: ${{ needs.plan.outputs.suites }}
+          MAIN_BASE: ${{ needs.plan.outputs.main-base }}
+        with:
+          script: |
+            const { reportValidation } = await import('${{ github.workspace }}/scripts/check-production-release-ci.mjs');
+            await reportValidation(github, context, core, process.env.RESULTS, process.env.SELECTED, process.env.MAIN_BASE);

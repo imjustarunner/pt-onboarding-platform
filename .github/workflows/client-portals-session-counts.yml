@@ -1,11 +1,8 @@
 name: Client portal and canonical session counts
 on:
-  push:
-    branches: [main]
-    paths: ['backend/src/services/*FiscalSessions*','backend/src/services/*CountImport*','backend/src/services/payroll*','backend/src/controllers/psychotherapyCompliance*','backend/src/controllers/billingReports*','backend/src/controllers/payroll*','backend/src/services/clientChartTypes*','backend/src/services/__tests__/sessionCountImport*','backend/src/services/__tests__/clientFiscalSessions*','backend/vitest.session-counts.config.js','frontend/src/components/clients/*Portal*','frontend/src/components/clients/__tests__/*Portal*','frontend/src/components/admin/SessionCountImport*','frontend/src/components/admin/__tests__/SessionCountImport*','frontend/src/views/admin/PsychotherapyComplianceView.vue','frontend/src/views/admin/__tests__/PsychotherapyComplianceView.test.js','.github/workflows/client-portals-session-counts.yml']
-  pull_request:
-    paths: ['backend/src/services/*FiscalSessions*','backend/src/services/*CountImport*','backend/src/services/payroll*','backend/src/controllers/psychotherapyCompliance*','backend/src/controllers/billingReports*','backend/src/controllers/payroll*','backend/src/services/clientChartTypes*','backend/src/services/__tests__/sessionCountImport*','backend/src/services/__tests__/clientFiscalSessions*','backend/vitest.session-counts.config.js','frontend/src/components/clients/*Portal*','frontend/src/components/clients/__tests__/*Portal*','frontend/src/components/admin/SessionCountImport*','frontend/src/components/admin/__tests__/SessionCountImport*','frontend/src/views/admin/PsychotherapyComplianceView.vue','frontend/src/views/admin/__tests__/PsychotherapyComplianceView.test.js','.github/workflows/client-portals-session-counts.yml']
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

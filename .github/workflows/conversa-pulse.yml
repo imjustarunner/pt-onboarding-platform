@@ -1,31 +1,7 @@
 name: Conversa Pulse
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/src/controllers/chat*.js'
-      - 'backend/src/controllers/__tests__/chatPulse*.test.js'
-      - 'backend/src/routes/chat.routes.js'
-      - 'backend/vitest.conversa-pulse.config.js'
-      - 'frontend/src/components/messages/**'
-      - 'frontend/src/composables/useMessageViews.js'
-      - 'frontend/src/composables/__tests__/useMessageViews.test.js'
-      - 'frontend/vitest.conversa-pulse.config.js'
-      - 'database/migrations/1756_conversa_message_views.sql'
-      - '.github/workflows/conversa-pulse.yml'
-  pull_request:
-    paths:
-      - 'backend/src/controllers/chat*.js'
-      - 'backend/src/controllers/__tests__/chatPulse*.test.js'
-      - 'backend/src/routes/chat.routes.js'
-      - 'backend/vitest.conversa-pulse.config.js'
-      - 'frontend/src/components/messages/**'
-      - 'frontend/src/composables/useMessageViews.js'
-      - 'frontend/src/composables/__tests__/useMessageViews.test.js'
-      - 'frontend/vitest.conversa-pulse.config.js'
-      - 'database/migrations/1756_conversa_message_views.sql'
-      - '.github/workflows/conversa-pulse.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:

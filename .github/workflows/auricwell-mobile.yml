@@ -1,11 +1,8 @@
 name: Auricwell mobile
 on:
-  pull_request:
-    paths: ['frontend/**', 'backend/**', 'database/migrations/**', '.github/workflows/auricwell-mobile.yml']
-  push:
-    branches: [main]
-    paths: ['frontend/**', 'backend/**', 'database/migrations/**', '.github/workflows/auricwell-mobile.yml']
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

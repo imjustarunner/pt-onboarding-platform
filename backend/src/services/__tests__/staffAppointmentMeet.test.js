@@ -11,6 +11,7 @@ import User from '../../models/User.model.js';
 import {platformIntegrations} from '../auricwell/platformIntegrations.js';
 import {usesGoogleSchedule} from '../scheduleCalendarPolicy.service.js';
 import {createGoogleSession,retireGoogleSession} from '../auricwell/sessionTransports.js';
+import {roomPreparationFailureReason} from '../appointmentVirtualRoomMaintenance.service.js';
 import {prepareStaffAppointmentMeet,staffAppointmentMeetDetails} from '../staffAppointmentMeet.service.js';
 const appointment={id:901,agencyId:453,providerUserId:1496,businessType:'tutoring',status:'scheduled',videoRoomMode:'google_meet',endAt:'2099-01-01 18:00:00'};
 let db,links;
@@ -39,7 +40,7 @@ it('keeps separate recurring appointments on separate Meet rooms',async()=>{
 });
 it('reports missing workspace setup instead of fabricating a Meet link or substituting platform video',async()=>{
  usesGoogleSchedule.mockResolvedValue(false);
- await expect(prepareStaffAppointmentMeet(appointment)).rejects.toMatchObject({status:409,message:expect.stringContaining('workspace')});
+ await expect(prepareStaffAppointmentMeet(appointment)).rejects.toMatchObject({status:409,code:'APPOINTMENT_MEET_ORGANIZER_UNAVAILABLE',message:expect.stringContaining('workspace')});
  expect(createGoogleSession).not.toHaveBeenCalled();expect(links.size).toBe(0);
 });
 it('uses the configured app organizer after a managed provider has converted to Group login',async()=>{
@@ -69,4 +70,13 @@ it('returns readiness to the booker and the private host URL only to the appoint
  expect(await staffAppointmentMeetDetails(appointment,1496,db)).toEqual({googleMeetReady:true,googleMeetUrl:'https://meet.google.com/abc-defg-hij'});
  links.clear();expect(await staffAppointmentMeetDetails(appointment,1807,db)).toEqual({googleMeetReady:false});
  expect(createGoogleSession).not.toHaveBeenCalled();
+});
+
+it.each([
+ [{code:'GOOGLE_MEET_ACCESS_DENIED'}, 'GOOGLE_MEET_ACCESS_DENIED'],
+ [{errno:3024,sqlMessage:'synthetic sensitive data'}, 'MYSQL_QUERY_TIMEOUT'],
+ [{sqlState:'HY000',sqlMessage:'synthetic sensitive data'}, 'MYSQL_ERROR'],
+ [{code:'arbitrary vendor data',message:'synthetic sensitive data'}, 'UNEXPECTED_ERROR']
+])('reports only a fixed room preparation reason', (error, reason) => {
+ expect(roomPreparationFailureReason(error)).toBe(reason);
 });

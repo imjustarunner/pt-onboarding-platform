@@ -1,25 +1,7 @@
 name: Workspace mail relay
 on:
-  pull_request:
-    paths:
-      - 'services/workspace-mail-relay/**'
-      - 'backend/src/services/workspaceRelay*'
-      - 'backend/src/services/workspaceMimeDelivery.js'
-      - 'backend/src/services/unifiedEmail/**'
-      - 'backend/src/services/googleWorkspaceEmail.service.js'
-      - 'backend/src/services/gmailSendAs.service.js'
-      - 'backend/src/services/email.service.js'
-      - 'backend/src/services/communicationRecordDelivery.service.js'
-      - 'backend/vitest.workspace-relay.config.js'
-      - 'backend/src/services/__tests__/workspaceRelay*'
-      - '.github/workflows/workspace-mail-relay.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'services/workspace-mail-relay/**'
-      - 'backend/src/services/workspaceRelay*'
-      - 'backend/src/services/workspaceMimeDelivery.js'
-      - '.github/workflows/workspace-mail-relay.yml'
+  workflow_call:
+
 permissions:
   contents: read
 jobs:

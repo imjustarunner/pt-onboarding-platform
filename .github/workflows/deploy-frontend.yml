@@ -32,10 +32,10 @@ env:
   IMAGE_NAME: us-west3-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/onboarding-frontend/onboarding-frontend
 
 jobs:
-  validate-recovered-features:
-    uses: ./.github/workflows/release-recovery-regressions.yml
+  verify-release-evidence:
+    uses: ./.github/workflows/verify-release-evidence.yml
   deploy:
-    needs: validate-recovered-features
+    needs: verify-release-evidence
     runs-on: ubuntu-latest
     permissions:
       contents: read

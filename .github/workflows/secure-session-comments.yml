@@ -1,11 +1,8 @@
 name: Secure session comments and family sharing
 on:
-  pull_request:
-    paths: ['backend/**','frontend/**','database/migrations/1792*','database/migrations/1793*','database/migrations/1794*','scripts/provider-training/**','.github/workflows/secure-session-comments.yml']
-  push:
-    branches: [main]
-    paths: ['backend/**','frontend/**','database/migrations/1792*','database/migrations/1793*','database/migrations/1794*','scripts/provider-training/**','.github/workflows/secure-session-comments.yml']
+  workflow_call:
   workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

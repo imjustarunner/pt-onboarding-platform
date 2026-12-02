@@ -7,27 +7,27 @@ import { resolveMessagesSendMailbox } from './tenantMessageMailboxes.service.js'
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
 
 const escapeHtml = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\"','&quot;');
-const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const fail = (message, status = 400, code) => Object.assign(new Error(message), { status, ...(code && { code }) });
 const parse = (value, fallback) => { try { return typeof value === 'string' ? JSON.parse(value) : value ?? fallback; } catch { return fallback; } };
 const address = value => String(value || '').trim().toLowerCase();
 
 export async function schoolEmailContext({ organizationId, user, checkAccess }) {
   const orgId = Number(organizationId);
-  if (!Number.isSafeInteger(orgId) || orgId <= 0 || !await checkAccess({ userId: user.id, role: user.role, user, schoolOrganizationId: orgId })) throw fail('School email is not available to this account.', 403);
+  if (!Number.isSafeInteger(orgId) || orgId <= 0 || !await checkAccess({ userId: user.id, role: user.role, user, schoolOrganizationId: orgId })) throw fail('School email is not available to this account.', 403, 'SCHOOL_EMAIL_SCHOOL_ACCESS_REQUIRED');
   const [[school]] = await pool.execute('SELECT name, organization_type FROM agencies WHERE id = ?', [orgId]);
   if (!school || !['school', 'program', 'learning'].includes(school.organization_type)) throw fail('School not found.', 404);
   const agencyId = await OrganizationAffiliation.getActiveAgencyIdForOrganization(orgId);
   const groupEmail = await resolveGroupEmailForSchool(orgId);
-  if (!agencyId || !groupEmail) throw fail('This school does not have a configured group email.', 409);
+  if (!agencyId || !groupEmail) throw fail('This school does not have a configured group email.', 409, 'SCHOOL_EMAIL_GROUP_NOT_CONFIGURED');
   const [[actor]] = await pool.execute('SELECT id,email,first_name,last_name FROM users WHERE id = ?', [user.id]);
-  if (!actor?.email) throw fail('Your email address is not configured.', 409);
+  if (!actor?.email) throw fail('Your email address is not configured.', 409, 'SCHOOL_EMAIL_ADDRESS_NOT_CONFIGURED');
   // Portal roster access alone must not grant access to the group's correspondence.
   if (!['super_admin', 'admin', 'support'].includes(String(user.role).toLowerCase())) {
     try {
       const admin = await Directory.getClient();
       await admin.members.get({ groupKey: groupEmail, memberKey: actor.email }, { timeout: 8000 });
     } catch (e) {
-      if (Number(e.code) === 404) throw fail('School group membership is required to view these emails.', 403);
+      if (Number(e.code) === 404) throw fail('School group membership is required to view these emails.', 403, 'SCHOOL_EMAIL_GROUP_MEMBERSHIP_REQUIRED');
       throw fail('Could not verify school group access. Please try again.', 503);
     }
   }
