@@ -50,6 +50,10 @@ jobs:
             console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
           }
           NODE
+      - name: New onboarding, family links, payroll and disabled campaign regressions
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-family-payroll-release.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-family-payroll-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.onboarding-family-payroll-release.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-family-payroll-frontend.json
   mysql8:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -68,6 +72,9 @@ jobs:
       RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
       RECOVERY_TEST_MYSQL_PORT: '33326'
       SERIES_ROOMS_MYSQL_SOCKET: /private/tmp/pt-series-rooms-mysql.release.sock
+      ONBOARDING_PAYROLL_MYSQL_PORT: '33326'
+      PORTAL_TRANSITION_TEST_SOCKET: /private/tmp/pt-transition-mysql-20261201/mysql.sock
+      SUPERVISION_AGREEMENT_TEST_SOCKET: /private/tmp/supervision-signing-test.release/mysql.sock
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -82,18 +89,21 @@ jobs:
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
-      - name: Prepare task-only loopback MySQL fixture socket
+      - name: Prepare task-only loopback MySQL fixture sockets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends socat
           sudo mkdir -p /private/tmp
           sudo chown "$USER" /private/tmp
-          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33326 &
-          for attempt in {1..20}; do
-            if [ -S "$SERIES_ROOMS_MYSQL_SOCKET" ]; then exit 0; fi
-            sleep 1
+          mkdir -p /private/tmp/pt-transition-mysql-20261201 /private/tmp/supervision-signing-test.release
+          for fixture in "$SERIES_ROOMS_MYSQL_SOCKET" "$PORTAL_TRANSITION_TEST_SOCKET" "$SUPERVISION_AGREEMENT_TEST_SOCKET"; do
+            socat UNIX-LISTEN:$fixture,fork,mode=0600 TCP:127.0.0.1:33326 &
+            for attempt in {1..20}; do
+              if [ -S "$fixture" ]; then break; fi
+              sleep 1
+            done
+            test -S "$fixture"
           done
-          exit 1
       - name: Exact migrations, native search/intake, family privacy and concurrent room persistence
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-family-release-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-family-mysql.json
       - name: Require all real MySQL8 cases without skips
@@ -106,6 +116,19 @@ jobs:
             const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>=min);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
           }
           console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,guardedMigrationCases:8}));
+          NODE
+      - name: Guarded bonus and campaign migrations, concurrent saves, campaign claims and supervision signatures on MySQL8
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-family-payroll-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-family-payroll-mysql.json
+      - name: Require all new native MySQL cases without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync('/tmp/onboarding-family-payroll-mysql.json'));
+          assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.equal(r.testResults.length,3);
+          for(const suffix of ['onboardingFamilyPayrollRelease.mysql.test.js','portalTransitionCampaign.mysql.test.js','meetingSupervisionAgreementSigning.mysql.test.js']){
+            const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>=6);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
+          }
+          console.log(JSON.stringify({suite:'new-mysql8',passed:r.numPassedTests,skipped:r.numPendingTests}));
           NODE
   sms-carrier:
     uses: ./.github/workflows/sms-carrier-boundaries.yml

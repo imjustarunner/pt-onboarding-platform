@@ -33,7 +33,7 @@ describe.skipIf(!socketPath)('durable transition campaign on isolated MySQL',()=
       CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,parent_agency_id INT,start_at DATETIME,status VARCHAR(30));
       CREATE TABLE appointment_participants(appointment_id INT,client_id INT,role VARCHAR(30));
     `);
-    const migration=await readFile(new URL('../../../../database/migrations/1908_portal_transition_campaign.sql',import.meta.url),'utf8');
+    const migration=await readFile(new URL('../../../../database/migrations/1909_portal_transition_campaign.sql',import.meta.url),'utf8');
     await pool.query(migration);await pool.query(migration);
   });
   afterAll(async()=>{if(pool)await pool.end();if(admin){await admin.query(`DROP DATABASE ${schema}`);await admin.end();}});
