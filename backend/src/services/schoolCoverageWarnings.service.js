@@ -1,3 +1,4 @@
+import { loadSchoolEventWarningCounts } from './schoolEventStaffingRead.js';
 /**
  * Live coverage warning engine for Caseload Hub.
  */
@@ -157,6 +158,7 @@ export async function getCoverageWarnings(agencyId, { severity = null, type = nu
        LIMIT 100`,
       [agencyId]
     );
+    const staffing = await loadSchoolEventWarningCounts(pool, (rows || []).map(row => row.id));
     for (const r of rows || []) {
       let assigned = 0;
       let pending = 0;
@@ -170,30 +172,7 @@ export async function getCoverageWarnings(agencyId, { severity = null, type = nu
       } catch {
         requested = 1;
       }
-      try {
-        const [aRows] = await pool.execute(
-          `SELECT COUNT(*) AS cnt
-           FROM company_event_session_providers csp
-           JOIN company_event_session_dates csd ON csd.id = csp.session_date_id
-           WHERE csd.company_event_id = ?`,
-          [r.id]
-        );
-        assigned = Number(aRows?.[0]?.cnt || 0);
-      } catch (e) {
-        if (!isMissingSchemaError(e)) throw e;
-      }
-      try {
-        const [pRows] = await pool.execute(
-          `SELECT COUNT(*) AS cnt
-           FROM company_event_session_provider_requests r
-           JOIN company_event_session_dates csd ON csd.id = r.session_date_id
-           WHERE csd.company_event_id = ? AND UPPER(r.status) = 'PENDING'`,
-          [r.id]
-        );
-        pending = Number(pRows?.[0]?.cnt || 0);
-      } catch (e) {
-        if (!isMissingSchemaError(e)) throw e;
-      }
+      ({ assigned = 0, pending = 0 } = staffing.get(Number(r.id)) || {});
       if (assigned < requested) {
         items.push({
           id: `event-needs-providers-${r.id}`,

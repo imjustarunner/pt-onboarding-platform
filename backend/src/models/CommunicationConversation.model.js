@@ -599,7 +599,7 @@ class CommunicationConversation {
     return rows.length;
   }
 
-  static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false } = {}) {
+  static async attentionSummary({ agencyId, userId, scopeToUserId = null, groupInboxIds = [], allowedGroupInboxIds = [], schoolGroupInboxIds = [], channel, inboxId, claimState, groupOnly, excludeGroup, includeGlobal = true, hideSupportReminderSms = false, unreadOnly = false } = {}) {
     const groupSql = groupEmailConversationSql({ groupInboxIds, allowedGroupInboxIds, userId });
     const policy = messageInboxPolicySql({ userId, schoolGroupInboxIds, materializedEvidence: true });
     const where = ['c.archived_at IS NULL', 'COALESCE(c.is_spam,0)=0', groupSql.access, resolvedMailboxVisibilitySql(userId, 'i')];
@@ -622,6 +622,14 @@ class CommunicationConversation {
       where.push(`(c.inbox_id IS NULL OR NOT EXISTS (SELECT 1 FROM communication_inboxes private_box WHERE private_box.id=c.inbox_id AND private_box.kind='personal' AND private_box.owner_user_id<>?))`);
       params.push(scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId,scopeToUserId);
     }
+    if (unreadOnly) {
+      // Navigation only needs unread correspondence. Apply the same unread and
+      // access predicates before classifying historical notices, so read mail
+      // never enters the expensive evidence scan. Do not cache viewer results.
+      where.push('COALESCE(c.is_unknown_sender,0)=0',
+        '(c.snoozed_until IS NULL OR c.snoozed_until<=NOW())',
+        personalConversationUnreadSql(userId), `NOT (${policy.schoolAutoRead})`);
+    }
     const noticeWhere = [...where];
     const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
       LEFT JOIN mailbox_access i ON i.id=c.inbox_id
@@ -633,12 +641,24 @@ class CommunicationConversation {
     // LIMIT prevents MySQL merging the flags back into the outer SUMs, which
     // otherwise rerun correlated unread checks for every badge on each row.
     const uid = Number.isSafeInteger(Number(userId)) && Number(userId) > 0 ? Number(userId) : 0;
-    const [rows] = await communicationReadQuery(pool,`WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
+    const classification = `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
         SELECT c.*,${policy.category} AS inbox_read_category
         FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
         LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
         LIMIT 18446744073709551615
-      )
+      )`;
+    if (unreadOnly) {
+      const [rows] = await communicationReadQuery(pool, `${classification}
+        SELECT /*+ MAX_EXECUTION_TIME(12000) */
+          CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END AS channel,
+          COUNT(*) AS unread_count
+        FROM classified_conversations c
+        WHERE c.inbox_read_category='correspondence'
+        GROUP BY CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END`, params);
+      const unreadByChannel = Object.fromEntries(rows.map(row => [row.channel, Number(row.unread_count)]));
+      return { unread: Object.values(unreadByChannel).reduce((total, count) => total + count, 0), unreadByChannel };
+    }
+    const [rows] = await communicationReadQuery(pool,`${classification}
       SELECT /*+ MAX_EXECUTION_TIME(12000) */ inbox_id,channel,inbox_read_category AS category,COUNT(*) AS total,
       SUM(notice_unread) AS notice_unread_count,
       SUM(is_unread AND NOT unknown_sender) AS unread_count,SUM(is_unread AND is_group AND NOT unknown_sender) AS group_unread,

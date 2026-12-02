@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
   push:
-    branches: [main, 'codex/communications-read-*']
+    branches: [main, 'codex/communications-read-*', 'codex/workspace-speed-*']
     paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
   workflow_dispatch:
 permissions:
@@ -74,6 +74,10 @@ jobs:
           npm rebuild --prefix backend bcrypt
       - name: Verify MySQL 8 scale, concurrency, evidence and recovery
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read.config.js
+      - name: Verify navigation counts and batched school event reads
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.workspace-speed.config.js
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.workspace-speed.config.js
       - name: Preserve Hub, Quick View, mobile and clinical/guardian boundaries
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read-regressions.config.js
       - name: Verify classification and group policies

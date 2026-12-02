@@ -7,6 +7,7 @@ import { appCommunicationVisibilitySql } from '../utils/externalTestingEmail.js'
 import { activeCommunicationFailureSql } from '../utils/communicationFailureQueue.js';
 import User from '../models/User.model.js';
 import { countMultiAgencyCommunicationQualityIssues } from '../services/outboundEmailQuality.service.js';
+import { countBadgeCommunicationQualityIssues } from '../services/communicationBadgeQuality.service.js';
 import { appendSupportTicketKindFilter } from '../utils/supportTicketKindFilter.js';
 import { personalConversationUnreadSql } from '../services/groupEmailConversationPolicy.js';
 
@@ -290,6 +291,29 @@ export const getCommunicationsCenterSummary = async (req, res, next) => {
     }
 
     const placeholders = agencyIds.map(() => '?').join(',');
+
+    if (req.query.navigation === '1') {
+      // The navigation needs counts only: do not fetch/decrypt ticket previews,
+      // delivery bodies, SMS history or voicemail details on every workspace.
+      const ticketKindWhere = [];
+      await appendSupportTicketKindFilter(ticketKindWhere, { alias: '', ticketKind: 'support' });
+      const ticketKindSql = ticketKindWhere.length ? ` AND ${ticketKindWhere[0]}` : '';
+      const [[ticketRows], [deliveryRows], qualityIssuesCount] = await Promise.all([
+        pool.query(`SELECT
+          SUM(CASE WHEN LOWER(status)='open' AND claimed_by_user_id IS NULL THEN 1 ELSE 0 END) AS open_cnt,
+          SUM(CASE WHEN LOWER(status)='open' AND claimed_by_user_id IS NOT NULL THEN 1 ELSE 0 END) AS ip_cnt
+          FROM support_tickets WHERE (agency_id IN (${placeholders}) OR (agency_id IS NULL AND ?=1)) ${ticketKindSql}`,
+        [...agencyIds, req.user?.role === 'super_admin' ? 1 : 0]).catch(() => [[]]),
+        pool.query(`SELECT COUNT(*) AS pending_cnt FROM user_communications
+          WHERE agency_id IN (${placeholders}) AND ${appCommunicationVisibilitySql()}
+          AND delivery_status='pending'`, agencyIds).catch(() => [[]]),
+        countBadgeCommunicationQualityIssues(agencyIds.slice(0, 5)).catch(() => 0)
+      ]);
+      return res.json({
+        tickets: { open: Number(ticketRows?.[0]?.open_cnt || 0), in_progress: Number(ticketRows?.[0]?.ip_cnt || 0) },
+        engagement: { pendingCount: Number(deliveryRows?.[0]?.pending_cnt || 0), qualityIssuesCount }
+      });
+    }
 
     let openTickets = 0;
     let inProgress = 0;

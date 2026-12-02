@@ -30,14 +30,13 @@ export const listUnassignedDocuments = async (req, res, next) => {
     const excludeMedicalRecords = !isSuperAdmin && !hasMedicalRecordsReleaseAccess;
 
     if (req.query.summary === '1') {
-      const count = await IntakeSubmissionDocument.countUnassigned({
-        agencyId: Number.isFinite(agencyId) ? agencyId : null,
-        excludeMedicalRecords
-      });
-      const packets = await ReferralPacketDraft.listOpen({
-        agencyIds: await recoveryAgencyIds(req.user, Number.isFinite(agencyId) ? agencyId : null),
-        countOnly: true
-      });
+      const agencyIds = await recoveryAgencyIds(req.user, Number.isFinite(agencyId) ? agencyId : null);
+      const [count, packets] = await Promise.all([
+        IntakeSubmissionDocument.countUnassigned({
+          agencyId: Number.isFinite(agencyId) ? agencyId : null, excludeMedicalRecords
+        }),
+        ReferralPacketDraft.listOpen({ agencyIds, countOnly: true })
+      ]);
       return res.json({ count: Number(count) + packets.total });
     }
 
