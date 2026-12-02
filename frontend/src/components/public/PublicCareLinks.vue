@@ -1,6 +1,7 @@
-<template><div v-if="allowed" class="public-care-links" aria-label="Services and referrals"><router-link :to="careEntryPath(agencySlug)">Enroll in services</router-link><router-link :to="careEntryPath(agencySlug,'referral')">Make a Referral</router-link></div></template>
+<template><div v-if="allowed" class="public-care-links" aria-label="Services and referrals"><router-link :to="careEntryPath(agencySlug)">Enroll in services</router-link><a v-if="secureReferralUrl(agencySlug)" :href="secureReferralUrl(agencySlug)">Make a Referral</a><router-link v-else :to="careEntryPath(agencySlug,'referral')">Make a Referral</router-link></div></template>
 <script setup>
 import {computed} from 'vue';
+import {secureReferralUrl} from '../../utils/secureReferrals';
 import {PUBLIC_CARE_SLUGS,careEntryPath} from '../../utils/publicCareEntry';
 const props=defineProps({agencySlug:{type:String,required:true}});
 const allowed=computed(()=>PUBLIC_CARE_SLUGS.includes(props.agencySlug));

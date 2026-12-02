@@ -1,0 +1,11 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import {flushPromises,mount} from '@vue/test-utils';
+const m=vi.hoisted(()=>({get:vi.fn(),put:vi.fn(),user:{id:7,role:'provider'}}));
+vi.mock('../../../../services/api',()=>({default:{get:m.get,put:m.put}}));
+vi.mock('../../../../store/auth',()=>({useAuthStore:()=>({user:m.user})}));
+import Assignments from '../ProviderTreatmentPlanAssignments.vue';
+beforeEach(()=>{vi.clearAllMocks();m.user={id:7,role:'provider'};m.get.mockResolvedValue({data:{providers:[{id:7,name:'First Provider'},{id:8,name:'Second Provider'}],assignments:[{provider_user_id:8,treatment_plan_id:11}]}});m.put.mockResolvedValue({data:{ok:true}});});
+const render=()=>mount(Assignments,{props:{agencyId:1,clientId:2,plans:[{id:10,title:'First Plan',status:'active',created_by_user_id:7},{id:11,title:'Second Plan',status:'active',created_by_user_id:8},{id:12,title:'Old Plan',status:'inactive',created_by_user_id:7}]}});
+it('shows both providers and limits a clinician to choosing their own documentation default',async()=>{const w=render();await flushPromises();expect(w.find('#plan-provider-7').attributes('disabled')).toBeUndefined();expect(w.find('#plan-provider-8').attributes('disabled')).toBeDefined();expect(w.find('#plan-provider-8').element.value).toBe('11');expect(w.text()).not.toContain('Old Plan');w.unmount();});
+it('saves an explicit plan for the current provider with no changes to the second provider',async()=>{const w=render();await flushPromises();await w.find('#plan-provider-7').setValue('10');await w.find('button').trigger('click');await flushPromises();expect(m.put).toHaveBeenCalledWith('/medical-billing/clients/2/provider-treatment-plans',{agencyId:1,providerUserId:7,planId:10},expect.anything());expect(w.emitted('updated')).toHaveLength(1);w.unmount();});
+it('allows an agency administrator to manage both assigned providers and restore automatic own-plan selection',async()=>{m.user={id:40,role:'admin'};const w=render();await flushPromises();await w.find('#plan-provider-8').setValue('');await w.findAll('button')[1].trigger('click');await flushPromises();expect(m.put.mock.calls[0][1]).toMatchObject({providerUserId:8,planId:null});w.unmount();});

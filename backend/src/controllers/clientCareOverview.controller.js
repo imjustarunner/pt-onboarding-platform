@@ -25,7 +25,7 @@ async function scope(req){
 }
 export async function clientCareOverview(req,res,next){
   try{const context=await scope(req);
-    const results=await Promise.allSettled([loadEncounterTreatmentPlanEligibility({...context,dateOfService:new Date().toISOString().slice(0,10)}),listClientDiagnosisAlerts(context),loadClientFiscalSessions(context)]);
+    const results=await Promise.allSettled([loadEncounterTreatmentPlanEligibility({...context,providerUserId:req.user.id,dateOfService:new Date().toISOString().slice(0,10)}),listClientDiagnosisAlerts(context),loadClientFiscalSessions(context)]);
     res.set('Cache-Control','private, no-store').json({
       treatmentPlan:results[0].status==='fulfilled'?results[0].value:null,
       diagnosisAlerts:results[1].status==='fulfilled'?results[1].value:null,
@@ -66,7 +66,7 @@ export async function clientOverviewEssentials(req, res, next) {
         WHERE s.submitted_at IS NOT NULL AND (s.client_id = ? OR EXISTS (
           SELECT 1 FROM intake_submission_clients isc WHERE isc.intake_submission_id = s.id AND isc.client_id = ?
         ))`, [agencyId, clientId, clientId]),
-      loadEncounterTreatmentPlanEligibility({ ...context, dateOfService }),
+      loadEncounterTreatmentPlanEligibility({ ...context, providerUserId:req.user.id, dateOfService }),
       clientSessionSnapshots(agencyId, [clientId])
     ]);
     const policies = insurance.status === 'fulfilled' ? ['primary', 'secondary'].flatMap(slot => {

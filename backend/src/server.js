@@ -1,3 +1,4 @@
+import secureReferralRoutes,{secureReferralBodyParser} from './routes/secureReferral.routes.js';
 import {createClientTerminationWorkerTick} from './services/clientTerminationWorkerTick.js';
 import { clinicalImportedPlanFrequencyReadiness, clinicalTreatmentObjectiveDateReadiness } from './services/clinicalImportedPlanFrequencySchema.service.js';
 import {schedulingDraftStorageReadiness} from './services/schedulingDraftReadiness.service.js';
@@ -465,6 +466,7 @@ app.use('/api/noteworthy', express.json({ limit: '128kb' }));
 app.use('/api/plotline', express.json({ limit: '64kb' }));
 app.use('/api/codex-assistant/mail', express.json({ limit: '24kb' }));
 app.use('/api/public/care',publicCareBodyParser);
+app.use('/api/public/secure-referrals',secureReferralBodyParser);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -898,6 +900,7 @@ app.use('/api/public/school-referral', publicSchoolReferralRoutes);
 app.use('/api/public/district-schedule', publicDistrictScheduleRoutes);
 app.use('/api/public/agency-support', publicAgencySupportRoutes);
 app.use('/api/public/care', publicCareRoutes);
+app.use('/api/public/secure-referrals',secureReferralRoutes);
 app.use('/api/public/share-preview', publicSharePreviewRoutes);
 app.use('/api/public/skill-builders', publicSkillBuildersRoutes);
 app.use('/api/public/program-event', publicProgramEventKioskRoutes);

@@ -1,0 +1,16 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+const m=vi.hoisted(()=>({config:vi.fn(),submit:vi.fn(),review:vi.fn(),respond:vi.fn(),read:vi.fn(),file:vi.fn(),authenticate:vi.fn((_req,_res,next)=>next())}));
+vi.mock('../../middleware/auth.middleware.js',()=>({authenticateRequired:m.authenticate}));
+vi.mock('../../services/secureReferral.service.js',()=>({secureReferralService:{publicConfig:m.config,submit:m.submit,review:m.review,respond:m.respond,read:m.read}}));
+vi.mock('../../services/secureReferralFiling.service.js',()=>({fileSecureReferral:m.file}));
+vi.mock('../../config/config.js',()=>({default:{nodeEnv:'development'}}));
+import router,{secureReferralBodyParser} from '../secureReferral.routes.js';
+import {requestLoggingMiddleware} from '../../middleware/requestLogging.middleware.js';
+const response=()=>({status:vi.fn().mockReturnThis(),json:vi.fn().mockReturnThis(),set:vi.fn().mockReturnThis()});
+const route=(path,method)=>router.stack.find(layer=>layer.route?.path===path&&layer.route.methods[method]).route.stack;
+beforeEach(()=>vi.clearAllMocks());
+it('requires normal authentication for intake reads and filing and sends no request body to logging',()=>{expect(route('/staff/requests/:id','get')[0].handle).toBe(m.authenticate);expect(route('/staff/requests/:id/file','post')[0].handle).toBe(m.authenticate);
+ const req={path:'/api/public/secure-referrals/start/itsco',method:'POST',body:{personName:'Synthetic Person',roiPdf:'private',token:'private'}},next=vi.fn(),log=vi.spyOn(console,'log').mockImplementation(()=>{});requestLoggingMiddleware(req,response(),next);expect(req.sanitizedBody).toBe('[PRIVATE SECURE REFERRAL]');expect(log).not.toHaveBeenCalled();});
+it('contains oversized and malformed input before global error logging',()=>{for(const [type,status]of [['entity.too.large',413],['entity.parse.failed',400]]){const res=response(),next=vi.fn();secureReferralBodyParser.at(-1)({type,body:'Private Synthetic Person'}, {},res,next);expect(res.status).toHaveBeenCalledWith(status);expect(JSON.stringify(res.json.mock.calls)).not.toContain('Synthetic');expect(next).not.toHaveBeenCalled();}});
+it('does not return SQL, encryption or patient details in an unexpected failure',async()=>{m.submit.mockRejectedValue(Error('Synthetic private name token database_password'));const res=response();await route('/start/:slug','post').at(-1).handle({params:{slug:'itsco'},body:{}},res);expect(res.status).toHaveBeenCalledWith(503);expect(JSON.stringify(res.json.mock.calls)).not.toMatch(/Synthetic|token|database_password/);});
+it('returns a submission receipt only after the lifecycle service saves the request',async()=>{m.submit.mockResolvedValue({ok:true,status:'awaiting_signature',reference:'synthetic'});const res=response();await route('/start/:slug','post').at(-1).handle({params:{slug:'itsco'},body:{}},res);expect(res.status).toHaveBeenCalledWith(201);expect(res.json).toHaveBeenCalledWith({ok:true,status:'awaiting_signature',reference:'synthetic'});});

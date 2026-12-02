@@ -1,0 +1,14 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {flushPromises,mount} from '@vue/test-utils';
+const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),route:{params:{agencySlug:'itsco',id:'synthetic-ref'}},record:null}));
+vi.mock('../../../services/api',()=>({default:{get:m.get,post:m.post}}));
+vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:40,role:'admin'}})}));
+vi.mock('vue-router',()=>({useRoute:()=>m.route}));
+import Review from '../SecureReferralReviewView.vue';
+let w;
+beforeEach(()=>{vi.clearAllMocks();m.record={reference:'synthetic-ref',status:'permission_review',agencyId:1,answers:{personName:'Synthetic River',dateOfBirth:'2010-01-01',referrerOrganization:'Synthetic Clinic'},signature:{signerKind:'guardian',signerName:'Synthetic Guardian',consentText:'Recorded permission'}};m.get.mockImplementation(async()=>({data:m.record}));m.post.mockImplementation(async path=>({data:path.endsWith('/candidates')?{clients:[{id:21,full_name:'Synthetic River',date_of_birth:'2010-01-01'}],referrers:[{id:11,name:'Synthetic Professional',organization_name:'Synthetic Clinic'}]}:{ok:true,clientId:21,entryId:11}}));});
+afterEach(()=>w?.unmount());
+const render=async()=>{w=mount(Review,{global:{stubs:{RouterLink:{template:'<a><slot/></a>'}}}});await flushPromises();return w;};
+it('loads sensitive matching terms through a private POST and allows selecting the existing client/referrer',async()=>{await render();expect(m.post).toHaveBeenCalledWith('/public/secure-referrals/staff/requests/synthetic-ref/candidates',{search:'Synthetic River',referrerSearch:'Synthetic Clinic'},expect.anything());const selects=w.findAll('select');await selects[1].setValue('21');await selects[2].setValue('11');for(const box of w.findAll('input[type=checkbox]'))if(!box.element.parentElement.textContent.includes('Create a private'))await box.setValue(true);await w.find('form').trigger('submit');await flushPromises();const sent=m.post.mock.calls.find(([url])=>url.endsWith('/file'))[1];expect(sent).toMatchObject({clientId:'21',entryId:'11',contactKind:'guardian',reviewed:true,permissionReviewed:true});});
+it('keeps ROI downloads and filing blocked until the file is checked',async()=>{m.record={...m.record,status:'roi_review',signature:null,answers:{...m.record.answers,roiScan:'pending'}};await render();expect(w.findAll('button').find(button=>button.text()==='Download checked ROI').attributes('disabled')).toBeDefined();expect(w.findAll('button').find(button=>button.text()==='File reviewed referral').attributes('disabled')).toBeDefined();});
+it('searches again when the user changes the matching terms',async()=>{await render();await w.findAll('input[maxlength="100"]')[0].setValue('Another Name');await w.findAll('button').find(button=>button.text()==='Search matching records').trigger('click');await flushPromises();expect(m.post.mock.calls.at(-1)[1].search).toBe('Another Name');});

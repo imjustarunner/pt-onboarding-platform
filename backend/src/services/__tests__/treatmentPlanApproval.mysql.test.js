@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mysql from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
+import crypto from 'node:crypto';
 
 const state = vi.hoisted(() => ({ connection: null }));
 vi.mock('../../config/database.js', () => ({ default: {}, onTableWrite: vi.fn() }));
@@ -14,23 +15,33 @@ vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js', () => ({ default
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
 import { completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
 
-describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1')('treatment-plan approval on disposable MySQL 8', () => {
+describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVIDER_REFERRAL_TEST_SOCKET)('treatment-plan approval on disposable MySQL', () => {
   let plan, hash, approved, failActivation;
+  const localDatabase=`provider_plans_${crypto.randomBytes(5).toString('hex')}`;
   beforeAll(async () => {
+    if(process.env.PROVIDER_REFERRAL_TEST_SOCKET){
+      state.connection=await mysql.createConnection({socketPath:process.env.PROVIDER_REFERRAL_TEST_SOCKET,user:'root',multipleStatements:true,timezone:'Z'});
+      await state.connection.query(`CREATE DATABASE ${localDatabase}`);await state.connection.query(`USE ${localDatabase}`);
+    }else{
     expect(process.env.DB_HOST).toBe('127.0.0.1');
     expect(process.env.DB_PORT).toBe('33316');
     expect(process.env.DB_NAME).toBe('family_billing_test');
     expect(process.env.DB_USER).toBe('family_billing_test');
     state.connection = await mysql.createConnection({ host: '127.0.0.1', port: 33316,
       database: 'family_billing_test', user: 'family_billing_test', password: process.env.DB_PASSWORD, timezone: 'Z' });
+    }
     const ddl = await readFile(new URL('../../../../database/clinical_migrations/002_medical_billing_foundations.sql', import.meta.url), 'utf8');
     await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_treatment_plans\b[\s\S]*?;/)[0]
-      .replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE'));
+      .replace('CREATE TABLE IF NOT EXISTS',process.env.PROVIDER_REFERRAL_TEST_SOCKET?'CREATE TABLE':'CREATE TEMPORARY TABLE'));
     // Relevant additive columns from clinical migrations 007 and 011.
     await state.connection.query('ALTER TABLE clinical_treatment_plans ADD effective_date DATE NULL, ADD client_ack_status VARCHAR(32) NULL');
+    let assignments=await readFile(new URL('../../../../database/clinical_migrations/043_provider_treatment_plan_assignments.sql',import.meta.url),'utf8');
+    if(!process.env.PROVIDER_REFERRAL_TEST_SOCKET)assignments=assignments.replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE').replace(/,\s*FOREIGN KEY[^;]+?(?=\n\))/,'');
+    await state.connection.query(assignments);
   });
-  afterAll(async () => { await state.connection?.end(); state.connection = null; });
+  afterAll(async () => {if(process.env.PROVIDER_REFERRAL_TEST_SOCKET&&state.connection)await state.connection.query(`DROP DATABASE ${localDatabase}`); await state.connection?.end(); state.connection = null; });
   beforeEach(async () => {
+    await state.connection.execute('DELETE FROM clinical_provider_treatment_plan_assignments');
     await state.connection.execute('DELETE FROM clinical_treatment_plans');
     await state.connection.query(`INSERT INTO clinical_treatment_plans
       (id,agency_id,client_id,created_by_user_id,title,status,effective_date,created_at) VALUES
@@ -49,6 +60,8 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1')('treatment-plan ap
     failActivation = false;
   });
   const dependencies = () => ({
+    actorUserId:9,
+    today:async()=> '2026-12-02',
     clinicalDatabase: { getConnection: async () => ({
       beginTransaction: () => state.connection.beginTransaction(),
       commit: () => state.connection.commit(),
@@ -68,14 +81,27 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1')('treatment-plan ap
     const [rows] = await state.connection.execute('SELECT id,status FROM clinical_treatment_plans ORDER BY id');
     return Object.fromEntries(rows.map(row => [row.id, row.status]));
   };
-  it('activates the approved draft and supersedes other approved plans in its client/practice scope across authors and effective dates', async () => {
+  it('retains each provider’s approved plan when the pending cleanup migration is first applied',async()=>{
+    const sql=await readFile(new URL('../../../../database/clinical_migrations/040_single_active_treatment_plan.sql',import.meta.url),'utf8');
+    await state.connection.query(sql);const actual=await statuses();expect(actual[12]).toBe('finalized');expect(actual[14]).toBe('active');expect(actual[15]).toBe('active');expect(actual[16]).toBe('active');expect(actual[20]).toBe('draft');
+  });
+  it('activates the approved draft and supersedes only the same provider’s prior plans, leaving the second provider active', async () => {
     const result = await completeTreatmentPlanSupervisorApproval(plan, dependencies());
     expect(result).toMatchObject({ id: 20, status: 'active', client_ack_status: 'awaiting_portal' });
     expect(await statuses()).toEqual({ 10: 'superseded', 11: 'superseded', 12: 'superseded',
-      13: 'draft', 14: 'superseded', 15: 'active', 16: 'active', 17: 'superseded', 20: 'active' });
+      13: 'draft', 14: 'active', 15: 'active', 16: 'active', 17: 'superseded', 20: 'active' });
     const [[historical]] = await state.connection.execute('SELECT title,effective_date FROM clinical_treatment_plans WHERE id=10');
     expect(historical.title).toBe('Older active plan');
     expect(historical.effective_date.toISOString().slice(0, 10)).toBe('2026-01-01');
+  });
+  it('advances defaults referencing a revised plan while preserving earlier assignment periods and the other provider’s default',async()=>{
+    await state.connection.query(`INSERT INTO clinical_provider_treatment_plan_assignments(agency_id,client_id,provider_user_id,treatment_plan_id,effective_from,assigned_by_user_id) VALUES(450,2297,7,10,'2026-11-01',7),(450,2297,8,14,'2026-11-01',8)`);
+    await completeTreatmentPlanSupervisorApproval(plan,dependencies());
+    const [rows]=await state.connection.query('SELECT provider_user_id,treatment_plan_id,effective_from,effective_to,assigned_by_user_id FROM clinical_provider_treatment_plan_assignments ORDER BY id');
+    expect(rows.map(row=>({...row,effective_from:row.effective_from.toISOString().slice(0,10),effective_to:row.effective_to?.toISOString().slice(0,10)||null}))).toEqual([
+      {provider_user_id:7,treatment_plan_id:10,effective_from:'2026-11-01',effective_to:'2026-12-02',assigned_by_user_id:7},
+      {provider_user_id:8,treatment_plan_id:14,effective_from:'2026-11-01',effective_to:null,assigned_by_user_id:8},
+      {provider_user_id:7,treatment_plan_id:20,effective_from:'2026-12-02',effective_to:null,assigned_by_user_id:9}]);
   });
   it('keeps existing plans active when current content has not received both required approvals', async () => {
     approved = false;

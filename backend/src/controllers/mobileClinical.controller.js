@@ -158,7 +158,7 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   const durationMinutes=instant(start)&&instant(end)?Math.max(0,Math.round((instant(end)-instant(start))/60000)):Number(work?.durationMinutes||meta.durationMinutes||0);
   const care=await readStaffCareEligibility(userId,agencyId),catalog=await resolveAgencySchedulingCatalog({agencyId,credentialTier:care.credentialTier,allServiceCodes:[],eligibleServiceCodes:[]});
   const [[preference]]=await pool.execute('SELECT default_mode FROM narriva_writer_preferences WHERE user_id=? AND agency_id=?',[userId,agencyId]);
-  const eligibility=await loadEncounterTreatmentPlanEligibility({agencyId,clientId,dateOfService:meta.sessionContext?.dateOfService || dateOfService,includePlan:true,planModel:ClinicalTreatmentPlan});
+  const eligibility=await loadEncounterTreatmentPlanEligibility({agencyId,clientId,providerUserId:userId,dateOfService:meta.sessionContext?.dateOfService || dateOfService,includePlan:true,planModel:ClinicalTreatmentPlan});
   const plan=eligibility.eligible ? eligibility.plan : null;
   const serviceCode=draft?.service_code || session?.service_code || work?.serviceCode || '';
   const documentationCode=resolveProBonoDocumentationService({serviceCode,metadata:meta}).serviceCode;

@@ -1,4 +1,5 @@
 <template>
+  <nav v-if="referralQueueSlug" aria-label="Incoming referrals"><RouterLink :to="`/admin/secure-referrals/${referralQueueSlug}`">Incoming secure referrals →</RouterLink></nav>
   <div class="page">
     <ReferralDirectoryPanel :agency-id="resolvedAgencyId" />
   </div>
@@ -12,6 +13,7 @@ import ReferralDirectoryPanel from '../../components/referralDirectory/ReferralD
 
 const authStore = useAuthStore();
 const agencyStore = useAgencyStore();
+const referralQueueSlug=computed(()=>['itsco','nlu','tisi'].includes(agencyStore.currentAgency?.slug)?agencyStore.currentAgency.slug:null);
 
 const resolvedAgencyId = computed(() => {
   const fromStore = Number(agencyStore.currentAgency?.id);

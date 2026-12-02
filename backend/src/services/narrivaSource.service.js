@@ -213,7 +213,7 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
   const {configuration} = await loadNarrivaSettings();
   const tool = resolveClinicalToolId({serviceCode:documentationCode, programId:source.program_id},configuration);
   if (clinicalServiceRequirements({serviceCode:documentationCode,assessmentKind:assessmentContext?.assessmentKind}).requireExistingGoals && (isProgressNoteToolId(tool) || isProgressNoteToolId(meta.toolId))) {
-   const eligible = await loadEncounterTreatmentPlanEligibility({agencyId,clientId:client.id,dateOfService:source.date_of_service || meta.dateOfService,includePlan:true});
+   const eligible = await loadEncounterTreatmentPlanEligibility({agencyId,clientId:client.id,providerUserId:provider.id,dateOfService:source.date_of_service || meta.dateOfService,includePlan:true});
    const previousScores=await ClinicalTreatmentObjectiveRating.previousClinicianScores({agencyId,clientId:client.id,dateOfService:eligible.dateOfService,
     objectiveIds:(eligible.plan?.goals || []).flatMap(goal=>(goal.objectives || []).map(o=>o.id))},clinicalDb);
    planReview = {planId:eligible.planId, eligible:eligible.eligible, message:eligible.message,

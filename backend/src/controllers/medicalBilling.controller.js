@@ -1035,11 +1035,13 @@ export const listClientChart = async (req, res, next) => {
       presentingProblemFromPlan,
       isIntakeAutoTreatmentPlan
     } = await import('../services/treatmentPlanPrecedence.service.js');
-    const authoritativeMeta = pickAuthoritativeTreatmentPlan(plans);
+    const {providerDocumentationPlans}=await import('../services/providerTreatmentPlan.service.js');
+    const documentationPlans=await providerDocumentationPlans({agencyId,clientId,providerUserId:req.user.id,dateOfService:req.query.dateOfService,plans});
+    const authoritativeMeta = pickAuthoritativeTreatmentPlan(documentationPlans);
     // Prefer authoritative (imported) plan over a newer empty intake auto-draft.
     let latestPlanId = Number(authoritativeMeta?.id || 0);
-    if (!latestPlanId && plans?.length) {
-      const withGoals = plans.find((p) => !isIntakeAutoTreatmentPlan(p));
+    if (!latestPlanId && documentationPlans?.length) {
+      const withGoals = documentationPlans.find((p) => !isIntakeAutoTreatmentPlan(p));
       latestPlanId = Number(withGoals?.id || 0);
     }
     const latestPlan = latestPlanId > 0 ? await ClinicalTreatmentPlan.findById(latestPlanId) : null;
@@ -1214,6 +1216,7 @@ export const listClientChart = async (req, res, next) => {
     return res.json(await schedulingResponseForUser(req.user, agencyId, {
       notes: notesOut,
       plans: (plans || []).filter((p) => !isIntakeAutoTreatmentPlan(p)),
+      documentationPlans,
       latestPlan: latestPlan || null,
       diagnoses: diagnoses || [],
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
@@ -2231,7 +2234,7 @@ export const signClinicalNote = async (req, res, next) => {
     if (isProgressClinicalNote(note, meta)) {
       const sessionMetadata = parseObject(lockedSession?.metadata_json);
       const serviceDate = meta.dateOfService || sessionMetadata.serviceDate || (lockedSession?.scheduled_start_at ? new Intl.DateTimeFormat('en-CA', { timeZone: lockedSession.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(lockedSession.scheduled_start_at)) : null);
-      if(clinicalServiceRequirements({serviceCode:meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code}).requireExistingGoals)meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId: note.agency_id, clientId: note.client_id, dateOfService: serviceDate });
+      if(clinicalServiceRequirements({serviceCode:meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code}).requireExistingGoals)meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId: note.agency_id, clientId: note.client_id, providerUserId:note.created_by_user_id, dateOfService: serviceDate });
       if (!note.primary_diagnosis_id && !meta.primaryDiagnosisId) {
         meta.flags = { ...(meta.flags || {}), missingDiagnosis: true };
       }

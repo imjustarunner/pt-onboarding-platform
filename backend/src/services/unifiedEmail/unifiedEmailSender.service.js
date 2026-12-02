@@ -1,3 +1,5 @@
+import {privateReferralFailureLog,PRIVATE_REFERRAL_EMAIL_BODY} from '../secureReferralEmailPrivacy.js';
+import {referralUuid} from '../secureReferralPolicy.js';
 import { QA_EMAIL_INBOX } from '../../utils/qaEmailPolicy.js';
 import { maybeEncryptNotePayload as encryptPrivateRequest } from '../clinicalNoteCrypto.service.js';
 import { blockDemoExchangeEmail } from '../clientExchangeDemo.service.js';
@@ -1072,9 +1074,13 @@ export async function sendEmailFromIdentity({
   reviewedCancellationItemKey = null,
   blindClientRecipient = false,
   privateDocumentDeliveryId = null,
+  privateReferralRequestId = null,
   qaDocumentRedirect = false,
   portalTransitionDeliveryId = null
 }) {
+  const isPrivateReferral=privateReferralRequestId!=null;
+  if(isPrivateReferral&&!referralUuid(privateReferralRequestId))throw new Error('Invalid private referral delivery reference.');
+  const logIdentityFailure=payload=>logSkippedOrFailedEmail(isPrivateReferral?privateReferralFailureLog(payload,{id:privateReferralRequestId,text,html}):payload);
   if (templateType === 'vacation_auto_reply' && (!afterHoursReplyContext || !await eligibleVacationReply({...afterHoursReplyContext,ownerUserId:generatedByUserId,fromEmail:to}))) return {skipped:true,reason:'vacation_reply_not_allowed'};
   if (templateType === 'client_ooo_auto_reply' && (!afterHoursReplyContext || !await eligibleClientAfterHoursReply({ ...afterHoursReplyContext, ownerUserId: generatedByUserId, fromEmail: to }))) return { skipped: true, reason: 'after_hours_reply_not_allowed' };
   assertSchoolStatusEmailAudience({templateType});
@@ -1151,7 +1157,7 @@ export async function sendEmailFromIdentity({
     }
     // Gate blocked — log a visible skipped row on the recipient's / client's
     // Communications tab so an absent email is diagnosable instead of silent.
-    await logSkippedOrFailedEmail({
+    await logIdentityFailure({
       to,
       subject,
       text,
@@ -1190,7 +1196,7 @@ export async function sendEmailFromIdentity({
       reason: fallbackReason || 'fallback_sender_identity',
       communicationId: existingCommunicationId || null
     });
-    await logSkippedOrFailedEmail({
+    await logIdentityFailure({
       to,
       subject,
       text,
@@ -1229,7 +1235,7 @@ export async function sendEmailFromIdentity({
       await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message=? WHERE id=? AND agency_id=?", [`send skipped — ${optGate.reason}`, existingCommunicationId, identity.agency_id]);
       return { skipped: true, reason: optGate.reason, communicationId: Number(existingCommunicationId) };
     }
-    await logSkippedOrFailedEmail({
+    await logIdentityFailure({
       to,
       subject,
       text,
@@ -1298,8 +1304,8 @@ export async function sendEmailFromIdentity({
     clientId,
     source
   });
-  const isPrivateDocument=Number(privateDocumentDeliveryId)>0;
-  const privateBody='Secure AuricWell document request. See Sharing activity for the delivery status.';
+  const isPrivateDocument=Number(privateDocumentDeliveryId)>0 || isPrivateReferral;
+  const privateBody=isPrivateReferral?PRIVATE_REFERRAL_EMAIL_BODY:'Secure AuricWell document request. See Sharing activity for the delivery status.';
   const ttForQuality = String(templateType || 'identity_send').trim().toLowerCase();
   const skipQualityForLoginRecovery = [
     'password_reset',
@@ -1323,6 +1329,7 @@ export async function sendEmailFromIdentity({
       extraMetadata: {
         senderIdentityId: identity.id,
         fromEmail: identity.from_email,
+        ...(privateReferralRequestId?{privateReferralRequestId,privateDocumentEnvelope:encryptPrivateRequest(JSON.stringify({text:signedContent.text,html:signedContent.html}))}:{}),
         source
       }
     });
@@ -1423,7 +1430,7 @@ export async function sendEmailFromIdentity({
         trackingToken,
         metadata: {
           ...(isPrivateDocument?{
-            privateDocumentDeliveryId:Number(privateDocumentDeliveryId),
+            ...(privateReferralRequestId?{privateReferralRequestId}:{privateDocumentDeliveryId:Number(privateDocumentDeliveryId)}),
             privateDocumentEnvelope:encryptPrivateRequest(JSON.stringify({text:signedContent.text,html:signedContent.html}))
           }:{}),
           senderIdentityId: identity.id,

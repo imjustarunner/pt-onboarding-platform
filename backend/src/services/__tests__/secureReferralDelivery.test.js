@@ -1,0 +1,11 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+const m=vi.hoisted(()=>({forms:vi.fn(),send:vi.fn()}));
+vi.mock('../tenantMessageMailboxes.service.js',()=>({ensureTenantFormsMailbox:m.forms}));
+vi.mock('../unifiedEmail/unifiedEmailSender.service.js',()=>({sendEmailFromIdentity:m.send}));
+import {sendSecureReferralInvitation} from '../secureReferralDelivery.service.js';
+beforeEach(()=>{vi.clearAllMocks();m.forms.mockResolvedValue({forms:{id:5}});m.send.mockResolvedValue({messageId:'synthetic-transport'});});
+const input={row:{id:'00000000-0000-4000-8000-000000000001',agency_id:1},answers:{contactEmail:'recipient@example.com',personName:'Private Synthetic Person',referrerName:'Private Referrer'},token:'a'.repeat(64)};
+it('keeps patient/referrer details out of email, puts the capability only in the fragment, and uses encrypted private-delivery logging',async()=>{expect(await sendSecureReferralInvitation(input)).toEqual({state:'sent',reference:'synthetic-transport'});const sent=m.send.mock.calls[0][0];expect(sent.subject+' '+sent.text).not.toMatch(/Private Synthetic Person|Private Referrer/);expect(sent.text).toContain('https://auricwell.com/referrals/review#'+'a'.repeat(64));expect(sent).toMatchObject({privateReferralRequestId:input.row.id,generatedByUserId:null,source:'auto'});expect(sent.clientId).toBeUndefined();});
+it('distinguishes queued approval from actual transport acceptance',async()=>{m.send.mockResolvedValue({pendingApproval:true,messageId:'queued'});expect(await sendSecureReferralInvitation(input)).toEqual({state:'queued',reference:'queued'});});
+it('retains the actual communication receipt ID for a held approval',async()=>{m.send.mockResolvedValue({pendingApproval:true,communicationId:42});expect(await sendSecureReferralInvitation(input)).toEqual({state:'queued',reference:'42'});});
+it('does not call a skipped or blocked message sent',async()=>{m.send.mockResolvedValue({skipped:true,messageId:'skipped'});expect((await sendSecureReferralInvitation(input)).state).toBe('failed');});

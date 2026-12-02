@@ -16,6 +16,10 @@ export async function communicationRecordAttachments(comm,meta,userId){
 }
 export async function sendCommunicationRecord(comm,meta,userId,{attachments=null}={}){
   if(meta.isSiblingMirror)throw Object.assign(new Error('This is a history copy of the family email. Review or retry the original communication instead.'),{status:409});
+  if(meta.privateReferralRequestId){
+    const {retrySecureReferralEmail}=await import('./secureReferralEmailRetry.service.js');
+    return retrySecureReferralEmail(comm,meta,userId);
+  }
   if(meta.privateDocumentDeliveryId){
     const {assertDocumentEmailRetry,recordDocumentEmailRetry}=await import('./clinicalDocumentShares.service.js');
     const {testInbox}=await assertDocumentEmailRetry(meta.privateDocumentDeliveryId,comm.agency_id,comm.recipient_address);

@@ -1,13 +1,14 @@
+import {providerDocumentationPlans} from './providerTreatmentPlan.service.js';
 import pool from '../config/database.js';
 import {pickAuthoritativeTreatmentPlan} from './treatmentPlanPrecedence.service.js';
 import {previewError} from './auricwellPreviewPolicy.js';
 
 // Caller must resolve the active assignment and pass requireClinicalChart first.
 // Share chart-model precedence and return only the small preview, not note bodies.
-export async function readAssignedClientCare(client,{database=pool,plans=null}={}) {
+export async function readAssignedClientCare(client,{database=pool,plans=null,providerUserId=null,scopePlans=providerDocumentationPlans}={}) {
   const model=plans||(await import('../models/clinical/ClinicalTreatmentPlan.model.js')).default;
   const scope={agencyId:Number(client.agency_id),clientId:Number(client.id)};
-  const meta=pickAuthoritativeTreatmentPlan(await model.listByClient(scope));
+  const meta=pickAuthoritativeTreatmentPlan(await scopePlans({...scope,providerUserId,plans:await model.listByClient(scope)}));
   const plan=meta?await model.findById(meta.id):null;
   if(plan&&(Number(plan.agency_id)!==scope.agencyId||Number(plan.client_id)!==scope.clientId))throw previewError(404,'Treatment plan unavailable.');
   const [guardians]=await database.execute(`SELECT u.id,TRIM(CONCAT_WS(' ',u.first_name,u.last_name)) AS name

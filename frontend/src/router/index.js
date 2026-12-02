@@ -1,3 +1,4 @@
+import {secureReferralPages,secureReferralUrl} from '../utils/secureReferrals';
 import {legacyFamilyPortalDestination} from '../utils/legacyFamilyPortal.js';
 import { ownsIndependentBusiness } from '../utils/independentBusinessAccess.js';
 import { safeLoginDestination } from '../utils/loginHandoff';
@@ -418,9 +419,14 @@ const routes = [
   { path: '/:organizationSlug/email-compose', name: 'OrganizationEmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { requiresAuth: true, hideNav: true, organizationSlug: true } },
   { path: '/email-compose', name: 'EmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { requiresAuth: true, hideNav: true } },
   { path: '/quick-view/email-compose', name: 'QuickViewEmailComposer', component: () => import('../views/EmailComposerView.vue'), meta: { publicQuickView: true, hideNav: true } },
+  ...Object.entries(secureReferralPages).map(([slug,site])=>({path:site.path,name:`SecureReferral-${slug}`,component:()=>import('../views/public/PublicSecureReferralView.vue'),props:{agencySlug:slug},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}})),
+  {path:'/tisireferrals',redirect:'/innerstrengthreferrals'},
+  {path:'/referrals/review',name:'SecureReferralSignature',component:()=>import('../views/public/PublicSecureReferralSignView.vue'),meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
+  {path:'/admin/secure-referrals/:agencySlug/:id?',name:'SecureReferralStaffReview',component:()=>import('../views/admin/SecureReferralReviewView.vue'),meta:{requiresAuth:true,requiresRole:['admin','support','super_admin']}},
   ...['itsco','nlu','tisi','rise','mh4kidz','kimi'].flatMap(slug=>[
     {path:`/p/${slug}/enroll`,name:`CareEnroll-${slug}`,component:()=>import('../views/public/PublicCareEntryView.vue'),props:{agencySlug:slug,mode:'enroll'},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
-    {path:`/p/${slug}/make-a-referral`,name:`CareReferral-${slug}`,component:()=>import('../views/public/PublicCareEntryView.vue'),props:{agencySlug:slug,mode:'referral'},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
+    {path:`/p/${slug}/make-a-referral`,name:`CareReferral-${slug}`,component:()=>import('../views/public/PublicCareEntryView.vue'),beforeEnter:secureReferralUrl(slug)?()=>{window.location.assign(secureReferralUrl(slug));return false;}:undefined,props:{agencySlug:slug,mode:'referral'},meta:{requiresGuest:false,hideNav:true,publicCareEntry:true}},
+    {path:`/p/${slug}/referrals`,redirect:`/p/${slug}/make-a-referral`},
     {path:`/p/${slug}/referral`,redirect:to=>({path:`/p/${slug}/make-a-referral`,query:to.query})}
   ]),
   {path:'/admin/website-referrals/:agencySlug/:id',name:'PublicCareReferralReview',component:()=>import('../views/admin/PublicCareReferralReviewView.vue'),meta:{requiresAuth:true,requiresRole:['admin','support','super_admin']}},
