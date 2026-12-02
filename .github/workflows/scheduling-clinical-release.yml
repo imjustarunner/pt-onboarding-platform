@@ -7,6 +7,8 @@ on:
       - 'backend/**'
       - '!backend/src/scripts/verifyClientMergeXaReadiness.mjs'
       - '!backend/src/scripts/applyClientMergeJournalMigration.mjs'
+      - '!backend/src/scripts/testClientMergeJournalMigration.mjs'
+      - '!backend/src/scripts/portalTransitionDeliveryStatus.mjs'
       - 'database/migrations/1910_client_merge_operations.sql'
   workflow_dispatch:
   workflow_call:

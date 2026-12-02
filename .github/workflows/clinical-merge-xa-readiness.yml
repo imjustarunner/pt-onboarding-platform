@@ -82,6 +82,23 @@ jobs:
           path: ${{ runner.temp }}/client-merge-migration-result.json
           if-no-files-found: error
           retention-days: 14
+      - name: Read only approved transition queue and provider receipt counts
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          PORTAL_TRANSITION_STATUS_RESULT_FILE: ${{ runner.temp }}/portal-transition-status.json
+        run: node src/scripts/portalTransitionDeliveryStatus.mjs
+      - name: Retain aggregate campaign delivery status
+        uses: actions/upload-artifact@v4
+        with:
+          name: portal-transition-delivery-status
+          path: ${{ runner.temp }}/portal-transition-status.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain aggregate probe receipt
         if: always()
         uses: actions/upload-artifact@v4
@@ -99,6 +116,6 @@ jobs:
           if pidfile.exists():
               pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
               if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
-          for name in ['client-merge-xa-result.json','client-merge-migration-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          for name in ['client-merge-xa-result.json','portal-transition-status.json','client-merge-migration-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
           print('Probe transport retired; no identities, IAM grants or application credentials created.')
           PY
