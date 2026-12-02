@@ -4457,7 +4457,7 @@ export const sendPreHire = async (req, res, next) => {
               SUPERVISOR_NAME: include ? (incoming.SUPERVISOR_NAME || '') : ''
             };
           })(),
-          taskMetadata: { prehire: true, autoFromSendPreHire: true, contractGeneration: true }
+          taskMetadata: { prehire: true, autoFromSendPreHire: true, contractGeneration: true, onboardingSupervisorUserId: preparedPacket.workflow.supervisorUserId || null }
         });
         if (contractResult?.task) {
           assignedTasks.push(contractResult.task);

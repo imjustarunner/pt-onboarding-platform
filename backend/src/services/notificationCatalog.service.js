@@ -89,7 +89,7 @@ const TYPES_BY_CATEGORY = {
   ],
   supervision_programs: [
     'supervision_individual_50_reached', 'supervision_total_100_reached',
-    'supervision_supervisee_completed', 'supervision_presenter_reminder',
+    'supervision_supervisee_completed', 'supervision_presenter_reminder', 'supervision_agreement_signature_required',
     'program_reminder',
     'sstc_club_member_application_pending', 'sstc_club_invite_request'
   ],

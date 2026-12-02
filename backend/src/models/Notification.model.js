@@ -3,6 +3,7 @@ import pool from '../config/database.js';
 import { NOTIFICATION_TYPES } from '../services/notificationCatalog.service.js';
 
 const PRIVATE_CROSS_USER_TYPES = new Set([
+  'supervision_agreement_signature_required',
   'secure_session_comment',
   'hiring_reference_received',
   'claimmd_data_gap',

@@ -23,6 +23,7 @@
           <h3 ref="stepHeading" class="step-heading" tabindex="-1">{{ stepTitles[wizardStep] }}</h3>
           <p v-if="packagesLoading" role="status" class="pto-loading">Loading onboarding setup…</p>
           <template v-else-if="setupReady">
+          <aside v-if="contractDefaults" class="pto-review-notice"><strong>From their signed employment agreement</strong><p v-if="contractDefaults.supervisionRequired">Clinical supervision is required<span v-if="contractDefaults.supervisorName"> · {{contractDefaults.supervisorName}}</span>. The supervision agreement requires both individual signatures.</p><p v-if="contractDefaults.serviceProfiles?.length">Suggested profile sections: {{contractDefaults.serviceProfiles.join(', ')}}. Profile setup collects experience and does not grant practice authority.</p></aside>
           <section v-show="wizardStep === 0" class="pto-required" aria-label="Required standard documents">
             <header><h4>Required standard documents</h4><span>{{ standardDocuments.length }} {{ standardDocuments.length === 1 ? 'template' : 'templates' }}</span></header>
             <p v-if="standardDocumentsError" role="alert">{{ standardDocumentsError }}</p>
@@ -221,6 +222,7 @@ const emit = defineEmits(['close', 'promoted']);
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const route = useRoute();
+const contractDefaults=ref(null);
 const wizardStep = ref(0), wizardSteps = ['Documents', 'Training & profiles', 'Access', 'Review'];
 const stepTitles = ['Build the onboarding packet', 'Choose training and profiles', 'Prepare account access', 'Review the complete packet'];
 const dialog = ref(null), body = ref(null), stepHeading = ref(null);
@@ -325,6 +327,7 @@ onMounted(async () => {
     ]);
 
     const phase = workspaceRes.data?.phases?.onboarding || {};
+    contractDefaults.value = phase.contractDefaults || null;
     standardDocuments.value = libraryRes.data.standardDocuments || phase.standardDocuments || [];
     standardDocumentsError.value = phase.standardDocumentsError || '';
     serviceProfilesAvailable.value = phase.serviceProfiles === true;

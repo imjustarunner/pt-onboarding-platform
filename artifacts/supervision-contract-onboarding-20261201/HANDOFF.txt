@@ -1,0 +1,133 @@
+SUPERVISION SIGNATURES AND CONTRACT-DRIVEN ONBOARDING — DECEMBER 1, 2026
+
+Branch: codex/supervision-contract-onboarding-20261201
+Base/dependency: ffc727617a6caad6fa15dfbb4892bd1560d70540
+That parent contains the onboarding packet library and external-agreement work;
+it depends in turn on the earlier pending hiring repair 4dcaff5bbc8f03833efbd1ca3d066a3ba0f62117.
+Integrate this commit after those features if they are not already released.
+This implementation chat does not merge main or deploy. The owner-designated
+release coordinator integrates with the latest released code, preserves other
+chats' changes, validates, and deploys paired backend/frontend through the normal
+release process. Target ptonboard-dev/us-west3, onboarding-backend/frontend.
+No migration and no manual signature/data backfill are required.
+
+LIVE INVESTIGATION — READ ONLY
+The owner approved ITSCO company 2 / agreement 503 and its linked signature,
+assignment and contract settings. Seven bounded SELECT groups ran inside a
+READ ONLY transaction at 6:44:55 PM MST on December 1. Actual established Cloud
+IAM attribution michael@plottwistco.com. No application login, forged session,
+human application identity, send, signature or application-data write was used.
+The proxy was closed after the investigation. Original evidence is unchanged.
+See READ-ONLY-INVESTIGATION.json for exact IDs, booleans and timestamps.
+
+Agreement 503 / assignment 125 is current version 2 and is not revoked.
+Supervisee signature is saved (November 10, 2026); supervisor signature is NULL
+and no supervisor signature payload is present. One partial PDF exists. There
+is no duplicate agreement for this pair and no fully signed copies yet.
+The assigned supervisor account is active with supervisor privileges. The hire
+is ONBOARDING. No generated employment contract was found for this legacy hire;
+their retained packet has no selected supervisor. The actual assignment still
+requires the two-party supervision agreement. This is not evidence of a saved
+supervisor signature being lost. A profile signature is not this countersignature.
+
+CURRENT ACTION AVAILABLE BEFORE THIS RELEASE
+Brittany can open https://app.itsco.health/itsco/supervision/agreements using her
+own normal account, review agreement 503 and individually attest/sign. The
+requesting owner and the agent cannot sign on her behalf. This handoff does
+not claim that she has signed or that the production agreement is complete.
+
+IMPLEMENTATION
+- Supervision agreements now give clear separate signer states, immediate saved
+  state after a successful sign, an explicit refresh, and named waiting guidance.
+  Form inputs reset when changing agreement/role and late save responses cannot
+  display another agreement. Plotline branding and mobile-sized controls replace
+  the bare controls. The standalone page opens the exact linked agreement first.
+- The hiring onboarding detail and employee Supervision tab show the agreement
+  panel, its states and the named signer's entry path. Standalone Plotline-only
+  companies keep this clinical supervision panel out of their hiring detail. Empty/error states explain
+  missing assignments rather than leaving a blank area.
+- Current scoped hiring staff may inspect the personnel agreement and download
+  its saved copy without becoming a signer or receiving clinical-session access.
+  Fresh company permissions, active membership and candidate-token ownership are
+  checked. Downloads and successful signatures append audit events with IDs/hash
+  and the actual signed-in actor; signature images are not copied into audit logs.
+- Starting supervised onboarding initializes the current two-party agreement in
+  the promotion transaction. Existing assignments/agreements are reused. Clinical
+  facilitator/QBHA roles with explicit supervision assignments are included too.
+- Each unsigned named signer gets one private in-app pending-signature notice
+  with a direct agreement link. Agreement-row locking prevents duplicate notices
+  on refresh/retry; a saved signature resolves that signer's notice. Recipients
+  must still be active members with the current assignment. This sends no new
+  external email. Clearing a notice never completes an agreement.
+- The retained signed employment contract supplies supervision and service-profile
+  defaults. The source generation/task IDs are shown/retained; provider-update
+  amendments and unsigned drafts do not replace the onboarding source. Explicit
+  contract flags take precedence over names; no requirement is inferred merely
+  from a job title, pay level or IS_SUPERVISOR (supervising other people).
+- Tutoring/clinical/testing service choices suggest the corresponding profile
+  forms where supported. An individual's existing selected profile choices stay
+  intact. These forms do not create credentials or clinical practice permission.
+- Required clinical supervision cannot disappear because its assignment is missing.
+  Promotion and final onboarding verify an active clinical assignment and the
+  retained contracted supervisor ID where recorded. Missing/mismatched assignments
+  require People Operations review. The portal displays an actionable blocked
+  step instead of quietly omitting it. Nonclinical agencies do not receive this
+  clinical agreement merely from a management/reporting relationship.
+- Legacy hires without generated contracts continue using their real assignments.
+  Both signatures on the CURRENT assignment/version remain mandatory; old copies
+  or unrelated signed contracts cannot substitute for them.
+
+VALIDATION
+Backend hiring/supervision regression: 1175 passed; 59 optional tests skipped in
+the ordinary run (128 files passed, 8 skipped; 1234 total). The four native cases
+below passed separately against the disposable local database.
+Command: NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.supervision-onboarding.config.js --maxWorkers=4 --testTimeout=20000
+
+Frontend hiring/agreement regression: 97 tests / 11 files passed.
+Command: frontend/node_modules/.bin/vitest run
+ --config frontend/vitest.hiring-workspace.config.js --maxWorkers=4
+All six changed Vue components also compiled through compiler-sfc.
+
+Disposable LOCAL MySQL signing/filing suite: 4 passed. No production credentials
+or data. Tested both sign orders, strict document/task foreign keys, one notice
+per pending signer, resolution after signing, idempotent retries, rollback after
+signed-copy filing failure, and automatic agreement/notice creation for a
+supervised onboarding facilitator. New agreements remain entirely unsigned.
+Use SUPERVISION_AGREEMENT_TEST_SOCKET=/private/tmp/supervision-signing-test.<id>/mysql.sock
+and the backend config above with meetingSupervisionAgreementSigning.mysql.test.js.
+The test database and its private socket server are removed after validation.
+
+Focused Vite production bundle of the agreement UI: passed (39 modules).
+Used a temporary synthetic transport alias, not application authentication.
+This is not a full production-app/marketing-site build; coordinator must run the
+normal build on the integrated release. The parent feature's full app build was
+validated separately in its handoff. No build output or temporary harness is staged.
+
+Fresh Chrome local synthetic preview: desktop 1360px and mobile 390px, no page
+errors or horizontal overflow; simulated successful save immediately removed
+the signer form and displayed both signatures saved. Three screenshots and
+VISUAL-VERIFICATION.json are included. No live attestation was performed.
+git diff --check passed. No production application deployment is claimed here.
+
+COORDINATOR / OWNER LIVE CHECKS AFTER RELEASE
+1. Brittany signs agreement 503 using her own account after reviewing it. Confirm
+   the exact agreement/hash, both signer states and the signed PDF after refresh.
+   If she does not personally sign, leave this case pending.
+2. Haley opens the hire's onboarding detail / Supervision panel using only current
+   scoped hiring access. She may review the copy, but cannot sign as Brittany.
+3. Starting a permitted synthetic supervised onboarding creates one current
+   agreement plus one private pending notice per unsigned signer. Refresh twice:
+   no duplicates. Each notice opens that account's exact named agreement.
+4. Complete both signatures independently; verify saved copies, audit events,
+   resolved notices and onboarding's current-version requirement after sign-in.
+5. Signed contract supervision and supported service profiles prefill the new-hire
+   review. Individual profile overrides survive. Missing/mismatched supervisor
+   blocks progress clearly, without modifying the signed contract.
+6. Test unrelated staff, another company, stale/revoked assignments, a candidate
+   token for the wrong agreement and revoked hiring access. No signature bodies,
+   PDF or signer authority may cross those boundaries.
+7. Preserve all original signed text, copies, actor attribution and other ongoing
+   onboarding tasks. Do not bulk-copy saved profile signatures or mark countersigns
+   complete to obtain a pass. No migration, resend or live record correction is
+   necessary for this feature release.

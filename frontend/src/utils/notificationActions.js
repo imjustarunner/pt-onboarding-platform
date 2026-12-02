@@ -2,6 +2,7 @@ import { schoolCareBridgePath } from './schoolCareBridge.js';
 export function notificationDestination(notification, { organizationSlug = null, role = null } = {}) {
   const n = notification || {};
   const base = organizationSlug ? `/${organizationSlug}` : '';
+  if(n.type==='supervision_agreement_signature_required' && n.related_entity_type==='supervision_agreement' && Number(n.related_entity_id)>0)return {path:`${base}/supervision/agreements`,query:{agencyId:String(n.agency_id),agreementId:String(n.related_entity_id)}};
   if(n.type==='school_group_email_received' && n.related_entity_type==='communication_conversation' && Number(n.related_entity_id)>0)return {path:`${base}/admin/communications`,query:{mode:'home',conversationId:String(n.related_entity_id),agencyId:String(n.agency_id)}};
   if (n.type === 'new_job_application_submitted' && n.related_entity_type === 'hiring_candidate' && Number(n.related_entity_id) > 0 && Number(n.agency_id) > 0) {
     return { path: `${base}/admin/hiring/applicants`, query: { agencyId: String(n.agency_id), candidateId: String(n.related_entity_id) } };
@@ -145,6 +146,7 @@ export function notificationDestination(notification, { organizationSlug = null,
 
 export function notificationPrimaryLabel(notification) {
   if (!notification) return null;
+  if(notification.type==='supervision_agreement_signature_required')return 'Review and sign agreement';
   if (notification.type === 'hiring_reference_received') return 'Open reference';
   if(notification.related_entity_type==='school_client_attachment')return 'Open school document';
   if (notification.related_entity_type === 'paper_packet_task') return 'Process paper packet enrollment';

@@ -10528,6 +10528,8 @@ export const promoteToOnboarding = async (req, res, next) => {
     const { getAppliedJobHireDefaults, resolveOnboardingDefaults } = await import('../services/hireJobDefaults.service.js');
     const job = await getAppliedJobHireDefaults(id, agencyRow.id);
     const resolved = resolveOnboardingDefaults({ settings, job, packet: retainedPacket, person: req.body?.portalWorkflow });
+    const {hireContractOnboardingDefaults,assertContractSupervisorAssigned}=await import('../services/hireContractOnboarding.service.js');
+    const contractDefaults=await hireContractOnboardingDefaults(id,agencyRow.id,retainedPacket);
     const packageId = Number(req.body?.packageId || resolved.packageId || mapping?.packageId || settings.default_onboarding_package_id);
     if (!packageId) return res.status(400).json({ error: { message: 'Select an onboarding collection before promoting this employee.' } });
     const OnboardingPackage = (await import('../models/OnboardingPackage.model.js')).default;
@@ -10557,8 +10559,8 @@ export const promoteToOnboarding = async (req, res, next) => {
     training=await reviewedOnboardingTraining({agencyId:agencyRow.id,packageId,training});
     const { supportsHireServiceProfiles, normalizeHireServiceProfiles } = await import('../utils/hireOnboardingProfiles.js');
     const serviceProfiles = supportsHireServiceProfiles(agencyRow) && req.body?.onboardingServiceProfiles != null
-      ? normalizeHireServiceProfiles(req.body.onboardingServiceProfiles) : retainedPacket.onboardingServiceProfiles;
-    const onboardingPacket = { ...retainedPacket, onboardingPackageId: packageId, onboardingTraining: training,
+      ? normalizeHireServiceProfiles(req.body.onboardingServiceProfiles) : retainedPacket.onboardingServiceProfiles ?? contractDefaults?.serviceProfiles;
+    const onboardingPacket = { ...retainedPacket, onboardingPackageId: packageId, onboardingContractDefaults: contractDefaults, onboardingTraining: training,
       standardOnboardingDocumentIds: standardDocuments.map(document => document.id),
       ...(serviceProfiles ? { onboardingServiceProfiles: serviceProfiles } : {}), workflow: { ...retainedPacket.workflow,
       resources: [...(retainedPacket.workflow?.resources || []).filter(r => r.phase === 'pre_hire'), ...onboardingResources] } };
@@ -10570,6 +10572,7 @@ export const promoteToOnboarding = async (req, res, next) => {
     const { assignPackageToUser } = await import('../services/packageAssignment.service.js');
     await db.beginTransaction();
     const [[locked]] = await db.execute('SELECT status, passwordless_token, passwordless_token_purpose FROM users WHERE id = ? FOR UPDATE', [id]);
+    await assertContractSupervisorAssigned(id,agencyRow.id,contractDefaults,db);
     if (locked.status !== 'PREHIRE_REVIEW') throw Object.assign(new Error('This employee has already moved to another process. Refresh and try again.'), { status: 409 });
     await closePrehire(id, { tasks: state.tasks, backgroundCheck: state.backgroundCheck,
       jdAcknowledged: state.jdAcknowledged, prehireDocs: state.prehireDocs }, db);
@@ -10587,6 +10590,8 @@ export const promoteToOnboarding = async (req, res, next) => {
        pending_access_locked = FALSE, pending_auto_complete_at = NULL,
        passwordless_token = ?, passwordless_token_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 14 DAY), passwordless_token_purpose = 'prehire_portal'
        WHERE id = ?`, [portalToken, id]);
+    const {ensureOnboardingSupervisionAgreements}=await import('../services/supervisionAgreement.service.js');
+    await ensureOnboardingSupervisionAgreements(id,agencyRow.id,db);
     await db.commit();
     let inviteSent = false;
     let inviteDelivery = { status: 'not_requested' };

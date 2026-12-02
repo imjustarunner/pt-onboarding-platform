@@ -107,3 +107,5 @@ it('opens the correct client session for an in-app guardian reminder',()=>{
 it('opens Plotline support notifications in the operator platform queue, outside the selected hiring company',()=>{
  expect(notificationDestination({type:'support_ticket_created',actor_source:'Plotline support form',related_entity_type:'support_ticket',related_entity_id:501,agency_id:1},{organizationSlug:'juniper-qa',role:'support'})).toBe('/tickets?targetScope=platform&status=open&ticketId=501');
 });
+
+it('opens the exact supervision agreement from its private pending-signature notice',()=>{expect(notificationDestination({type:'supervision_agreement_signature_required',related_entity_type:'supervision_agreement',related_entity_id:503,agency_id:2},{organizationSlug:'itsco'})).toEqual({path:'/itsco/supervision/agreements',query:{agencyId:'2',agreementId:'503'}});});

@@ -1,0 +1,73 @@
+{
+  "scope": "Read-only owner-approved ITSCO supervision agreement 503 and linked settings",
+  "checkedAt": "2026-12-02T01:44:55.599Z",
+  "agreement": {
+    "id": 503,
+    "assignment_id": 125,
+    "agency_id": 2,
+    "supervisor_user_id": 528,
+    "supervisee_user_id": 824,
+    "version": 2,
+    "document_hash": "087a0e6fb41e057fb95c5e461cb6d283b870724fa1d0c6d28cea9dcd28c4c37b",
+    "supervisor_signed_at": null,
+    "supervisee_signed_at": "2026-11-10T21:05:34.000Z",
+    "revoked_at": null,
+    "has_supervisor_signature": 0,
+    "has_supervisee_signature": 1,
+    "has_pdf": 1
+  },
+  "related": [
+    {
+      "id": 503,
+      "assignment_id": 125,
+      "version": 2,
+      "supervisor_signed_at": null,
+      "supervisee_signed_at": "2026-11-10T21:05:34.000Z",
+      "revoked_at": null
+    }
+  ],
+  "assignment": [
+    {
+      "id": 125,
+      "supervisor_id": 528,
+      "supervisee_id": 824,
+      "agency_id": 2,
+      "supervisor_type": "clinical",
+      "is_primary": 0
+    }
+  ],
+  "people": [
+    {
+      "id": 528,
+      "role": "provider",
+      "status": "ACTIVE_EMPLOYEE",
+      "is_active": 1,
+      "is_archived": 0,
+      "has_supervisor_privileges": 1
+    },
+    {
+      "id": 824,
+      "role": "provider",
+      "status": "ONBOARDING",
+      "is_active": 1,
+      "is_archived": 0,
+      "has_supervisor_privileges": 0
+    }
+  ],
+  "contracts": [],
+  "packet": {
+    "supervisor_id": null,
+    "supervisor_name": "",
+    "service_profiles": null
+  },
+  "copies": [],
+  "writes": 0,
+  "applicationLoginUsed": false,
+  "executionIdentity": {
+    "cloudIamAccount": "michael@plottwistco.com",
+    "applicationIdentityUsed": false
+  },
+  "localTime": "2026-12-01 18:44:55 MST",
+  "ownerApproval": "Explicit read-only approval in this chat",
+  "accessRetirement": "Temporary Cloud SQL proxy closed after the read-only transaction"
+}

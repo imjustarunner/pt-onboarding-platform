@@ -2,6 +2,7 @@ import { assertHireFingerprintingAvailable, fingerprintingDefaultInstructions, l
 import { getAppliedJobHireDefaults, resolveOnboardingDefaults } from './hireJobDefaults.service.js';
 import { createHash } from 'node:crypto';
 import pool from '../config/database.js';
+import {hireContractOnboardingDefaults} from './hireContractOnboarding.service.js';
 import { agreementCredentialForHire, portalPacket } from './hirePortalWorkflow.service.js';
 import { decryptGuardianIntake } from './guardianIntakeEncryption.service.js';
 import { composeWorkflow, sanitizeWorkflow, jsonObject } from '../utils/hirePortalWorkflow.js';
@@ -70,6 +71,7 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     try { standardDocuments = await onboardingStandardDocuments(agencyId, ctx.settings.standard_onboarding_document_ids, db); }
     catch (error) { if (error.status !== 400) throw error; standardDocumentsError = error.message; }
   }
+  const contractDefaults = await hireContractOnboardingDefaults(userId,agencyId,ctx.packet,db);
   const serviceProfiles = supportsHireServiceProfiles(ctx.agency);
   let profileExperience = null;
   if (serviceProfiles && submissions.some(item => item.phase === 'onboarding' && item.step_key === 'user-setup')) {
@@ -80,8 +82,8 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
   return { candidate: ctx.user, fingerprintingAvailable, ...(fingerprintingAvailable ? { fingerprintingInstructions: ctx.fingerprintingInstructions } : {}), revision: revisionOf(ctx.packet), phases: Object.fromEntries(['pre_hire','onboarding'].map(phase => [phase, {
     closed: packageClosed(phase, ctx.user, ctx.journey), preparing: phase === 'onboarding' && ctx.preparing,
     training: phase === 'onboarding' ? ctx.training : null,
-    ...(phase === 'onboarding' ? { standardDocuments, standardDocumentsError, serviceProfiles,
-      selectedServiceProfiles: ctx.packet.onboardingServiceProfiles ?? (serviceProfiles && ctx.preparing && needsClinicalProfile(ctx.user) ? ['clinical'] : []), profileExperience } : {}),
+    ...(phase === 'onboarding' ? { standardDocuments, standardDocumentsError, serviceProfiles, contractDefaults,
+      selectedServiceProfiles: ctx.packet.onboardingServiceProfiles ?? (serviceProfiles ? contractDefaults?.serviceProfiles : null) ?? (serviceProfiles && ctx.preparing && needsClinicalProfile(ctx.user) ? ['clinical'] : []), profileExperience } : {}),
     packageId: ctx.packet[packetKey(phase)] || null,
     suggestedPackageId: phase === 'onboarding' ? ctx.suggestedOnboardingPackageId : null,
     workflow: { resources: ctx.workflow.resources.filter(r => r.phase === phase), excludedResourceIds: ctx.workflow.excludedResourceIds || [] },
