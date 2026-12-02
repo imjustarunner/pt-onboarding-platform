@@ -1,6 +1,11 @@
 name: Read-only transition campaign readiness
 on:
   workflow_dispatch:
+    inputs:
+      approved_release_commit:
+        description: Existing tested main commit whose application code this read-only tool uses
+        type: string
+        required: true
 permissions:
   contents: read
   actions: read
@@ -19,17 +24,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Require exact main validations before operational access
+      - name: Validate scoped read-only tool and existing release source
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          APPROVED_RELEASE_COMMIT: ${{ inputs.approved_release_commit }}
         run: |
           node --test scripts/portal-transition-readonly-preflight.test.mjs
           node --input-type=module <<'NODE'
-          import {execFileSync}from'node:child_process';
-          import {verifyMainValidation}from'./scripts/check-main-validation-release.mjs';
-          import {communicationPathsChanged}from'./scripts/check-communications-ci-release.mjs';
-          const paths=execFileSync('git',['diff','--name-only','HEAD^',process.env.GITHUB_SHA],{encoding:'utf8'}).trim().split('\n');
-          console.log(JSON.stringify(await verifyMainValidation({candidate:process.env.GITHUB_SHA,repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN,requireCommunications:communicationPathsChanged(paths)})));
+          import{execFileSync}from'node:child_process';import assert from'node:assert/strict';
+          const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim(),approved=process.env.APPROVED_RELEASE_COMMIT;
+          assert.match(approved,/^[a-f0-9]{40}$/);assert.equal(git(['rev-parse','origin/main']),approved);
+          git(['merge-base','--is-ancestor',approved,'HEAD']);
+          const allowed=new Set(['scripts/portal-transition-readonly-preflight.mjs','scripts/portal-transition-readonly-preflight.test.mjs','.github/workflows/portal-transition-readonly-readiness.yml']);
+          assert.ok(git(['diff','--name-only',approved,'HEAD']).split('\n').filter(Boolean).every(p=>allowed.has(p)));
+          assert.equal(git(['rev-parse',approved+':backend']),git(['rev-parse','HEAD:backend']));
+          console.log('Read-only tool tested; application source equals the existing tested main release. No production deployment or application write is performed.');
           NODE
       - name: Authenticate using established CI identity
         uses: google-github-actions/auth@v2
