@@ -1,0 +1,86 @@
+name: NLU onboarding collection hotfix
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/src/services/onboardingWorkbench.service.js'
+      - 'backend/src/services/onboardingSourcePacket.service.js'
+      - 'backend/src/services/__tests__/hire.onboardingWorkbench.mysql.test.js'
+      - 'backend/src/services/__tests__/hire.onboardingSourcePacket.test.js'
+      - '.github/workflows/onboarding-collection-hotfix.yml'
+permissions:
+  contents: read
+jobs:
+  mysql8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="mysqladmin ping --silent" --health-interval=5s
+          --health-timeout=5s --health-retries=20
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      NODE_OPTIONS: --experimental-sqlite
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: isolated_tests_only
+      DB_PASSWORD: unused
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Configure actual isolated service port
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: |
+          python3 - <<'PYPORT'
+          import os
+          port=os.environ['ASSIGNED_MYSQL_PORT'];assert port.isdigit()and 1024<int(port)<65536
+          with open(os.environ['GITHUB_ENV'],'a')as f:
+              for name,value in {'WORKFLOW_MYSQL_SERVICE_ID':os.environ['MYSQL_SERVICE_ID'],'WORKFLOW_MYSQL_ASSIGNED_PORT':port,'HIRING_ONBOARDING_TEST_MYSQL_PORT':port}.items():f.write(name+'='+value+'\n')
+          PYPORT
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild --prefix backend bcrypt
+      - name: Verify fixture isolation and actual online-form schema
+        run: |
+          node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.hiring-workspace.config.js backend/src/services/__tests__/hire.onboardingWorkbench.mysql.test.js backend/src/services/__tests__/hire.onboardingSourcePacket.test.js --maxWorkers=2 --testTimeout=20000 --reporter=default --reporter=json --outputFile=/tmp/nlu-loader-backend.json
+      - name: Verify packet review interface
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.hiring-workspace.config.js frontend/src/views/admin/__tests__/OnboardingWorkbench.test.js frontend/src/views/__tests__/hire.setup.test.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/nlu-loader-frontend.json
+      - name: Require complete focused checks without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from'node:fs';import assert from'node:assert/strict';
+          for(const [kind,minimum]of [['backend',21],['frontend',31]]){
+            const r=JSON.parse(fs.readFileSync('/tmp/nlu-loader-'+kind+'.json'));
+            assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);
+            if(kind==='backend'){
+              const sql=r.testResults.find(x=>x.name.endsWith('/hire.onboardingWorkbench.mysql.test.js'));
+              assert.ok(sql?.assertionResults.length>=14);assert.ok(sql.assertionResults.every(x=>x.status==='passed'));
+              assert.ok(sql.assertionResults.some(x=>x.title.includes('organization_id')));
+              assert.ok(sql.assertionResults.some(x=>x.title.includes('agency 6 / packet 8')));
+            }
+            console.log(JSON.stringify({suite:kind,passed:r.numPassedTests,skipped:r.numPendingTests}));
+          }
+          NODE

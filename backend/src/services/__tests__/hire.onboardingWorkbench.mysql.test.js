@@ -5,8 +5,9 @@ vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
 // The native fixtures use QA companies with no guide sources. Exercise the
 // real training-review SQL without importing private production guide assets.
 vi.mock('../documentTrainingContent.js',()=>({trainingDefinitionsFor:()=>[]}));
+import{assertIsolatedMysqlPort}from'./fixtures/isolatedMysqlPort.mjs';
 import{onboardingWorkbench,onboardingCollection,createOnboardingCollection,saveStandardPacket,candidateOnboardingReadiness}from'../onboardingWorkbench.service.js';
-const isolatedCi=process.env.CI==='true'&&process.env.HIRING_ONBOARDING_TEST_MYSQL_PORT==='33316';
+const isolatedCi=process.env.CI==='true'&&!!process.env.HIRING_ONBOARDING_TEST_MYSQL_PORT;
 const socket=process.env.HIRING_ONBOARDING_TEST_MYSQL_SOCKET;
 const enabled=isolatedCi||!!socket||!!process.env.HIRING_ONBOARDING_MYSQL_ENV_FILE;let connection,d,admin,owned=false;
 const ciSchema=`hiring_onboarding_ci_${process.pid}_${Date.now()}`;
@@ -15,7 +16,8 @@ describe.skipIf(!enabled)('onboarding workbench on MySQL temporary fixtures',()=
  beforeAll(async()=>{
   if(isolatedCi||socket){
    if(socket&&!/^\/private\/tmp\/hiring-onboarding-test\.[^/]+\/mysql\.sock$/.test(socket))throw Error('Use a disposable local hiring onboarding test socket.');
-   const options=socket?{socketPath:socket,user:'root',password:'',charset:'utf8mb4_unicode_ci'}:{host:'127.0.0.1',port:33316,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
+   const ciPort=Number(process.env.HIRING_ONBOARDING_TEST_MYSQL_PORT);if(isolatedCi)assertIsolatedMysqlPort({host:'127.0.0.1',port:ciPort,legacyPorts:[33316]});
+   const options=socket?{socketPath:socket,user:'root',password:'',charset:'utf8mb4_unicode_ci'}:{host:'127.0.0.1',port:ciPort,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
    admin=await mysql.createConnection(options);const[[version]]=await admin.query('SELECT VERSION() AS version');if(isolatedCi)expect(version.version).toMatch(/^8\.0\./);
    await admin.query(`CREATE DATABASE ${ciSchema} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);owned=true;
    connection=await mysql.createConnection({...options,database:ciSchema});
