@@ -19,7 +19,7 @@ const branches=[];
 let stage='connect', unresolved=false;
 const connect=p=>mysql.createConnection(p.config);
 const query=(c,sql,args)=>c.query({sql,values:args,timeout:12000});
-const xa=(c,verb,xid)=>{assert.match(xid,/^release-probe:[a-f0-9-]{36}:[a-z]+:[a-z]+$/);return query(c,`XA ${verb} '${xid}'`);};
+const xa=(c,verb,xid)=>{assert.match(xid,/^rel-xa:[a-f0-9-]{36}:[a-z]+:[a-z]+$/);assert.ok(Buffer.byteLength(xid)<=64);return query(c,`XA ${verb} '${xid}'`);};
 const recovered=async(p,xid)=>{const [rows]=await query(p.observer,'XA RECOVER');return rows.some(r=>Buffer.from(r.data).toString()===xid);};
 const count=async(p,label)=>Number((await query(p.observer,`SELECT COUNT(*) AS n FROM \`${table}\` WHERE test_id=?`,[label]))[0][0].n);
 try {
@@ -35,7 +35,7 @@ try {
   const active=[];
   for(const p of planes){
    stage=p.name+':'+label+':prepare';
-   const connection=await connect(p),xid=`release-probe:${run}:${p.name}:${label}`;
+   const connection=await connect(p),xid=`rel-xa:${run}:${p.name}:${label}`;
    const b={plane:p,connection,xid,state:'new'};branches.push(b);active.push(b);
    await xa(connection,'START',xid);b.state='started';
    await query(connection,`INSERT INTO \`${table}\` (test_id,automation_actor) VALUES (?,?)`,[label,actor]);
@@ -79,10 +79,10 @@ try {
   if(p.observer)await p.observer.end().catch(()=>{});
  }
  result.completedAt=new Date().toISOString();result.syntheticTablesRetired=planes.every(p=>!p.created);
- result.ownPreparedBranchesRetired=branches.every(b=>b.state==='resolved');
+ result.ownPreparedBranchesRetired=branches.every(b=>['new','resolved'].includes(b.state));
  result.passed=result.passed&&result.syntheticTablesRetired&&result.ownPreparedBranchesRetired;
  if(!result.passed)process.exitCode=1;
- if(!result.ownPreparedBranchesRetired)result.unresolvedSyntheticBranchIds=branches.filter(b=>b.state!=='resolved').map(b=>b.xid);
+ if(!result.ownPreparedBranchesRetired)result.unresolvedSyntheticBranchIds=branches.filter(b=>!['new','resolved'].includes(b.state)).map(b=>b.xid);
  writeFileSync(process.env.CLIENT_MERGE_XA_RESULT_FILE,JSON.stringify(result,null,2)+'\n');
  console.log(JSON.stringify(result));
 }
