@@ -28,3 +28,6 @@ try {
   console.error(JSON.stringify({readOnly:true,ready:false,reason:error.code || 'preflight_failed'}));
   process.exitCode=1;
 } finally {await pool.end();}
+// Imported application services may retain background timers. This standalone
+// read-only command has completed all work and must return a deterministic exit.
+process.exit(process.exitCode || 0);
