@@ -4,6 +4,12 @@ on:
     branches: [codex/clinical-release-20261202]
     paths: ['backend/src/scripts/verifyClientMergeXaReadiness.mjs','.github/workflows/clinical-merge-xa-readiness.yml']
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [probe, migrate1910]
+        default: probe
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -56,6 +62,26 @@ jobs:
           CLIENT_MERGE_XA_PROBE_APPROVAL: owner-release-20261202
           CLIENT_MERGE_XA_RESULT_FILE: ${{ runner.temp }}/client-merge-xa-result.json
         run: node src/scripts/verifyClientMergeXaReadiness.mjs
+      - name: Apply the approved empty main-plane migration1910 once
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'migrate1910'
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          CLIENT_MERGE_MIGRATION_APPROVAL: owner-release-20261202-1910
+          CLIENT_MERGE_MIGRATION_RESULT_FILE: ${{ runner.temp }}/client-merge-migration-result.json
+        run: node src/scripts/applyClientMergeJournalMigration.mjs
+      - name: Retain approved schema migration receipt
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'migrate1910'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinical-merge-migration1910
+          path: ${{ runner.temp }}/client-merge-migration-result.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain aggregate probe receipt
         if: always()
         uses: actions/upload-artifact@v4
@@ -73,6 +99,6 @@ jobs:
           if pidfile.exists():
               pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
               if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
-          for name in ['client-merge-xa-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          for name in ['client-merge-xa-result.json','client-merge-migration-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
           print('Probe transport retired; no identities, IAM grants or application credentials created.')
           PY
