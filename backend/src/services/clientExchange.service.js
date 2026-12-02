@@ -534,6 +534,7 @@ export async function listPendingAcceptanceClients({ agencyId, windowDays = 30 }
          CONCAT_WS(' ',assigner.first_name,assigner.last_name) AS assigned_by_name,
          e.exchanged_at, e.marked_current_at, e.exchange_listing_id,
          c.initials, c.full_name, c.identifier_code, c.client_type, c.status AS client_status,
+         c.submission_date, c.last_activity_at, cs.label AS client_status_label,
          c.contact_phone, c.source, c.intake_preferences_json, c.adaptive_intake_meta_json,
          c.email, c.is_demo, c.created_via_dev_fill, c.organization_id, org.name AS organization_name,
          org.organization_type, a.name AS agency_name, ${demoEnrollmentGuardian},
@@ -541,6 +542,7 @@ export async function listPendingAcceptanceClients({ agencyId, windowDays = 30 }
        FROM office_client_assignment_events e
        INNER JOIN clients c ON c.id = e.client_id
        INNER JOIN users u ON u.id = e.provider_user_id
+       LEFT JOIN client_statuses cs ON cs.id=c.client_status_id
        LEFT JOIN users assigner ON assigner.id=e.assigned_by_user_id
        LEFT JOIN agencies org ON org.id=c.organization_id
        LEFT JOIN agencies a ON a.id=c.agency_id
@@ -573,6 +575,9 @@ export async function listPendingAcceptanceClients({ agencyId, windowDays = 30 }
       identifierCode: row.identifier_code,
       clientType: row.client_type,
       clientStatus: row.client_status,
+      clientStatusLabel: row.client_status_label || null,
+      submissionDate: row.submission_date || null,
+      lastActivityAt: row.last_activity_at || null,
       contactPhone: row.contact_phone,
       source: row.source,
       intakePreferences: parseJsonColumn(row.intake_preferences_json),
@@ -611,10 +616,12 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
   try {
     const [r] = await pool.execute(
       `SELECT c.id, c.initials, c.full_name, c.identifier_code, c.client_type, c.status,
-              c.contact_phone, c.submission_date, c.source, c.intake_preferences_json,
+              c.contact_phone, c.submission_date, c.last_activity_at, c.source, c.intake_preferences_json,
+              cs.label AS client_status_label,
               c.adaptive_intake_meta_json, c.created_at, c.date_of_birth,
               c.created_via_dev_fill, c.enrollment_reopened_at, c.enrollment_reopened_source, c.is_demo, c.email, c.agency_id, c.organization_id, org.name AS organization_name, org.organization_type, a.name AS agency_name, ${demoEnrollmentGuardian}
        FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN agencies a ON a.id=c.agency_id
+       LEFT JOIN client_statuses cs ON cs.id=c.client_status_id
        ${baseWhere}`,
       [aid, ...clientTypes]
     );
@@ -623,9 +630,11 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
     if (!/Unknown column|adaptive_intake_meta|created_via_dev_fill/i.test(String(err?.message || ''))) throw err;
     const [r] = await pool.execute(
       `SELECT c.id, c.initials, c.full_name, c.identifier_code, c.client_type, c.status,
-              c.contact_phone, c.submission_date, c.source, c.intake_preferences_json,
+              c.contact_phone, c.submission_date, c.last_activity_at, c.source, c.intake_preferences_json,
+              cs.label AS client_status_label,
               c.created_at, c.email, c.agency_id, c.organization_id, org.name AS organization_name, org.organization_type, a.name AS agency_name, ${demoEnrollmentGuardian}
        FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN agencies a ON a.id=c.agency_id
+       LEFT JOIN client_statuses cs ON cs.id=c.client_status_id
        ${baseWhere}`,
       // date_of_birth may not exist in older schema, handled via adaptiveMeta fallback
       [aid, ...clientTypes]
@@ -642,6 +651,8 @@ export async function listPendingOfficeClients({ agencyId, includeSchool = false
     identifierCode: row.identifier_code,
     clientType: row.client_type,
     status: row.status,
+    clientStatusLabel: row.client_status_label || null,
+    lastActivityAt: row.last_activity_at || null,
     contactPhone: row.contact_phone,
     submissionDate: row.submission_date,
     source: row.source,

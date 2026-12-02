@@ -1,5 +1,5 @@
 import pool from '../config/database.js';
-import { groupClientsByFirstLastName } from '../utils/clientNameDuplicate.js';
+import { flaggedClientIdsFromGroups, groupClientsByFirstLastName } from '../utils/clientNameDuplicate.js';
 
 export async function findNameDuplicateGroups({
   agencyIds = [],
@@ -11,7 +11,6 @@ export async function findNameDuplicateGroups({
     return { groups: [], groupCount: 0, clientCount: 0 };
   }
 
-  const values = [...agencyIds];
   let sql = `
     SELECT
       c.id,
@@ -42,22 +41,19 @@ export async function findNameDuplicateGroups({
     LEFT JOIN client_statuses cs ON cs.id = c.client_status_id
     LEFT JOIN client_chart_identity_members identity ON identity.client_id = c.id
     WHERE c.agency_id IN (${agencyIds.map(() => '?').join(',')})
-      AND c.full_name IS NOT NULL
-      AND TRIM(c.full_name) <> ''
+      AND (NULLIF(TRIM(c.full_name), '') IS NOT NULL
+        OR (NULLIF(TRIM(c.initials), '') IS NOT NULL AND c.date_of_birth IS NOT NULL))
   `;
   if (!includeArchived) {
     sql += ` AND UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'`;
   }
-  const orgId = Number(organizationId);
-  if (Number.isFinite(orgId) && orgId > 0) {
-    sql += ' AND c.organization_id = ?';
-    values.push(orgId);
-  }
   sql += ' ORDER BY c.id ASC';
 
-  const [rows] = await pool.execute(sql, values);
+  const [rows] = await pool.execute(sql, agencyIds);
   const groups = groupClientsByFirstLastName(rows || [])
-    .filter(({ members }) => !agencyId || members.some(member => Number(member.agency_id) === agencyId))
+    .filter(({ members }) => members.some(member =>
+      (!agencyId || Number(member.agency_id) === agencyId)
+      && (!organizationId || Number(member.organization_id) === organizationId)))
     .filter(({ members }) => !members[0].identity_id || members.some(member => member.identity_id !== members[0].identity_id))
     .map(group => ({
       ...group,
@@ -66,6 +62,6 @@ export async function findNameDuplicateGroups({
   return {
     groups,
     groupCount: groups.length,
-    clientCount: groups.reduce((sum, group) => sum + (group.memberCount || 0), 0)
+    clientCount: flaggedClientIdsFromGroups(groups).size
   };
 }

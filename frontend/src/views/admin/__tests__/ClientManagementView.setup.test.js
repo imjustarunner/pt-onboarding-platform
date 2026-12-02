@@ -194,3 +194,43 @@ it('includes inactive charts by default, labels them, and removes them when unch
   expect(view.find('.cm-client-row--inactive').exists()).toBe(false);
  }finally{view.unmount();clearClientManagementWorkspaces();}
 });
+
+it('filters Current across authorized agencies using the client-status key', async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  clearClientManagementWorkspaces();
+  vi.clearAllMocks();
+  const agencies = [
+    { id: 2, name: 'Synthetic agency', portal_url: 'synthetic', organization_type: 'agency' },
+    { id: 3, name: 'Synthetic second agency', portal_url: 'second', organization_type: 'agency' }
+  ];
+  apiMock.get.mockImplementation(async (url, options) => ({ data:
+    String(url).startsWith('/clients?') ? { items: [], total: 0 } :
+      url === '/client-settings/client-statuses' ? [
+        { id: options.params.agencyId * 10, status_key: 'current', label: 'Current', is_active: 1 },
+        { id: options.params.agencyId * 10 + 1, status_key: 'waitlist', label: 'Waitlist', is_active: 1 }
+      ] : []
+  }));
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const agencyStore = useAgencyStore(pinia);
+  agencyStore.userAgencies = agencies;
+  agencyStore.agencies = agencies;
+  agencyStore.currentAgency = agencies[0];
+  const wrapper = shallowMount(ClientManagement, { global: { plugins: [pinia], stubs: { RouterLink: true } } });
+  try {
+    await flushPromises();
+    const filter = wrapper.get('select[aria-label="Client status"]');
+    expect(filter.text()).toContain('Waitlist');
+    await filter.setValue('key:current');
+    await flushPromises();
+    const req = apiMock.get.mock.calls.filter(([url]) => url.startsWith('/clients?')).at(-1)[0];
+    const params = new URL(req, 'https://example.test').searchParams;
+    expect(params.get('client_status_key')).toBe('current');
+    expect(params.has('status')).toBe(false);
+    expect(params.has('client_status_id')).toBe(false);
+  } finally {
+    wrapper.unmount();
+    clearClientManagementWorkspaces();
+  }
+});

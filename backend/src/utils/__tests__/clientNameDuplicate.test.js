@@ -6,6 +6,7 @@ import {
   fullNameMatchKey,
   looksLikeInitialsOnly,
   groupClientsByFirstLastName,
+  requireMatchingClientIdentities,
   flaggedClientIdsFromGroups
 } from '../clientNameDuplicate.js';
 
@@ -63,11 +64,24 @@ describe('groupClientsByFirstLastName', () => {
     assert.deepEqual([...flaggedClientIdsFromGroups(groups)].sort(), [1, 2]);
   });
 
-  it('skips initials-only rows', () => {
+  it('skips initials-only rows without a verified birth date', () => {
     const groups = groupClientsByFirstLastName([
       { id: 1, full_name: 'ABCDEF', initials: 'ABCDEF', organization_id: 10 },
       { id: 2, full_name: 'ABCDEF', initials: 'ABCDEF', organization_id: 10 }
     ]);
     assert.equal(groups.length, 0);
   });
+});
+
+it('flags legacy variants with matching initials and birth dates, leaving legal identity verification intact', () => {
+  const charts = [
+    { id: 1, full_name: 'Jor Rí', initials: 'Jor Rí', date_of_birth: '2014-04-01', organization_id: 10 },
+    { id: 2, full_name: null, initials: 'JOR-RI', date_of_birth: '2014-04-01', organization_id: 12 },
+    { id: 3, full_name: 'Jordan Rivera', initials: 'JorRi', date_of_birth: '2014-04-02' },
+    { id: 4, initials: 'JORRI', date_of_birth: '2014-02-30' }
+  ];
+  const [group] = groupClientsByFirstLastName(charts);
+  assert.equal(group.evidence, 'initials_and_birth_date');
+  assert.deepEqual([...flaggedClientIdsFromGroups([group])], [1, 2]);
+  assert.throws(() => requireMatchingClientIdentities(group.members), { status: 409 });
 });

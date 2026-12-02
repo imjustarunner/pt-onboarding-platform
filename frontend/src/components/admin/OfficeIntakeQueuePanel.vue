@@ -80,18 +80,7 @@
         <button v-if="searchQuery" type="button" class="oiq-search-clear" @click="searchQuery = ''">✕</button>
       </div>
 
-      <div class="oiq-sort-wrap">
-        <label class="oiq-sort-label">Sort:</label>
-        <select v-model="sortField" class="oiq-sort-select">
-          <option value="createdAt">Date added / reopened</option>
-          <option value="fullName">Name</option>
-          <option value="clientType">Type</option>
-          <option value="pathway">Pathway</option>
-        </select>
-        <button type="button" class="oiq-sort-dir" @click="sortAsc = !sortAsc" :title="sortAsc ? 'Ascending' : 'Descending'">
-          {{ sortAsc ? '↑' : '↓' }}
-        </button>
-      </div>
+      <DirectorySortControls v-model:field="sortField" v-model:order="sortOrder" :fields="sortFields" label="Sort enrollments" />
 
       <div class="oiq-filter-wrap">
         <select v-model="filterType" class="oiq-sort-select">
@@ -437,6 +426,8 @@ import AuricWellBrand from '../auricwell/AuricWellBrand.vue';
 import '../../styles/auricwellClients.css';
 import {enrollmentSourceKey,enrollmentSourceLabel,enrollmentCareSetting,filterEnrollments,loadEnrollmentRows} from '../../utils/enrollmentPresentation.js';
 import { computed, reactive, ref, watch } from 'vue';
+import DirectorySortControls from './DirectorySortControls.vue';
+import { sortDirectoryRows } from '../../utils/directorySort.js';
 import { useRoute } from 'vue-router';
 import { useAgencyStore } from '../../store/agency';
 import { useClientDisplayMode } from '../../composables/useClientDisplayMode';
@@ -474,7 +465,7 @@ const successMessage = ref('');
 const terminationClient = ref(null);
 const clients = ref([]);
 const referredRows = ref([]);
-const recentlyReferred = computed(() => filterEnrollments(referredRows.value, enrollmentFilters.value));
+const recentlyReferred = computed(() => sortEnrollments(filterEnrollments(referredRows.value, enrollmentFilters.value)));
 const providerOptions = ref([]);
 const assignSelections = reactive({});
 const assigningId = ref(null);
@@ -491,7 +482,24 @@ const selectedId = ref(null);
 const listEl = ref(null);
 const searchQuery = ref('');
 const sortField = ref('createdAt');
-const sortAsc = ref(false);
+const sortOrder = ref('desc');
+const sortFields = {
+  createdAt: { label: 'Date added / reopened', value: row => Date.parse(row.enrollmentReopenedAt || row.createdAt || row.assignedAt) },
+  fullName: { label: 'Client', value: row => getClientLabel(row) },
+  agency: { label: 'Agency', value: row => row.agencyName },
+  organization: { label: 'Affiliation', value: row => row.organizationName },
+  status: { label: 'Workflow status', value: row => row.status || row.clientStatus },
+  clientStatus: { label: 'Client status', value: row => row.clientStatusLabel },
+  submitted: { label: 'Submission date', value: row => Date.parse(row.submissionDate) },
+  activity: { label: 'Last activity', value: row => Date.parse(row.lastActivityAt) },
+  provider: { label: 'Provider', value: row => row.providerName },
+  insurance: { label: 'Insurance or payment', value: row => row.intakePreferences?.insuranceOrPayment },
+  clientType: { label: 'Service type', value: row => enrollmentCareSetting(row) },
+  pathway: { label: 'Enrollment source', value: row => enrollmentSourceLabel(row.source) }
+};
+function sortEnrollments(rows) {
+  return sortDirectoryRows(rows, sortFields[sortField.value].value, sortOrder.value);
+}
 const filterType = ref('');
 const sourceFilter = ref(''), organizationFilter = ref(''), settingFilter = ref('');
 const standaloneDemo = ref('exclude');
@@ -654,21 +662,7 @@ const filtered = computed(() => {
   let list = filterEnrollments(clients.value, enrollmentFilters.value);
   if (filterType.value) list = list.filter((c) => c.clientType === filterType.value);
   if (searchTokens.value.length) list = list.filter(matchesSearch);
-  list = [...list].sort((a, b) => {
-    let va = a[sortField.value] || '';
-    let vb = b[sortField.value] || '';
-    if (sortField.value === 'createdAt') {
-      va = new Date(a.enrollmentReopenedAt || va).getTime() || 0;
-      vb = new Date(b.enrollmentReopenedAt || vb).getTime() || 0;
-    } else {
-      va = String(va).toLowerCase();
-      vb = String(vb).toLowerCase();
-    }
-    if (va < vb) return sortAsc.value ? -1 : 1;
-    if (va > vb) return sortAsc.value ? 1 : -1;
-    return 0;
-  });
-  return list;
+  return sortEnrollments(list);
 });
 
 let providerRequest = 0;

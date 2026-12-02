@@ -865,6 +865,8 @@ export const getClients = async (req, res, next) => {
         const d = c.last_activity_at ? new Date(c.last_activity_at) : null;
         return d && !Number.isNaN(d.getTime()) ? d.getTime() : 0;
       },
+      terminated_at: (c) => Date.parse(c.terminated_at) || 0,
+      previous_provider: (c) => String(c.termination_last_provider_name || c.provider_name || '').toLowerCase(),
       district_name: (c) => String(c.district_name || '').toLowerCase()
     };
     const sortRaw = String(req.query.sort || req.query.sort_by || '').trim();
