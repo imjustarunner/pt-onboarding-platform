@@ -80,10 +80,12 @@ export async function requireReleaseEvidence(github, context, core) {
 }
 
 function failureCategory(job, step) {
-  if (job.conclusion === 'cancelled') return 'canceled';
-  if (job.conclusion === 'timed_out') return 'timed out';
-  if (!step || /checkout|set up|install|initializ|download/i.test(step.name)) return 'setup or provisioning';
-  return 'assertion, fixture, or runtime failure';
+  if (job.conclusion === 'cancelled') return ['canceled', 'Use a completed run for the active commit.'];
+  if (job.conclusion === 'timed_out') return ['timed out', 'Check the timed-out step and its dependency health.'];
+  if (!step || /checkout|set up|install|initializ|download/i.test(step.name)) {
+    return ['setup or provisioning', 'Fix provisioning or retry a confirmed transient failure.'];
+  }
+  return ['assertion, fixture, or runtime failure', 'Investigate the failing check and repair the cause before revalidating.'];
 }
 
 export async function reportValidation(github, context, core, resultsJson, selectedJson, mainBase) {
@@ -97,6 +99,7 @@ export async function reportValidation(github, context, core, resultsJson, selec
   }
   core.summary.addHeading(`Validation for ${context.sha}`, 2)
     .addRaw(`Suites selected: ${selected.length ? selected.join(', ') : 'none'}`, true);
+  if (mainBase) core.summary.addRaw(`Main at candidate validation: ${mainBase}`, true);
   if (failed.length) {
     core.setFailed(`Required checks failed: ${failed.join(', ')}`);
     try {
@@ -105,9 +108,22 @@ export async function reportValidation(github, context, core, resultsJson, selec
       });
       for (const job of jobs.filter(job => ['failure', 'cancelled', 'timed_out'].includes(job.conclusion))) {
         const step = job.steps?.find(step => step.conclusion === 'failure');
-        const category = failureCategory(job, step);
+        const [category, next] = failureCategory(job, step);
         core.summary.addLink(`${job.name} — ${step?.name || job.conclusion}`, job.html_url)
-          .addRaw(` (${category}). Open the job for the assertion or setup error. Investigate before rerunning.`, true);
+          .addRaw(` (${category}). ${next}`, true);
+        if (job.conclusion === 'failure') {
+          try {
+            const { data: annotations } = await github.rest.checks.listAnnotations({
+              ...context.repo, check_run_id: job.id, per_page: 15
+            });
+            for (const annotation of annotations.filter(item => item.annotation_level === 'failure').slice(0, 3)) {
+              const detail = annotation.message.split('\n')[0].slice(0, 400);
+              core.summary.addRaw(`<pre>${detail.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</pre>`, true);
+            }
+          } catch (error) {
+            core.info(`Annotations unavailable for job ${job.id} (HTTP ${error.status || 'unknown'}).`);
+          }
+        }
       }
     } catch (error) {
       core.warning(`Job details unavailable (HTTP ${error.status || 'unknown'}). See the run's failed jobs.`);

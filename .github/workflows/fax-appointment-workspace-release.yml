@@ -16,7 +16,7 @@ jobs:
           MYSQL_DATABASE: family_billing_test
           MYSQL_USER: family_billing_test
           MYSQL_PASSWORD: synthetic-only
-        ports: ['33316:3306','33326:3306']
+        ports: ['33316:3306']
         options: >-
           --health-cmd="mysqladmin ping --silent" --health-interval=5s
           --health-timeout=5s --health-retries=20
@@ -34,7 +34,7 @@ jobs:
       DB_PASSWORD: synthetic-only
       CLINICAL_REVIEW_MYSQL_TEST: '1'
       FAX_APPOINTMENT_RELEASE_MYSQL_TEST: '1'
-      AGENCY_ACCESS_TEST_MYSQL_PORT: '33326'
+      AGENCY_ACCESS_TEST_MYSQL_PORT: '33316'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -235,7 +235,13 @@ describe.skipIf(!socketPath&&!port)('chart services and client email on isolated
     const school=await read();
     expect(school).toMatchObject({name:'Pine School',status:'current',providers:[{name:'Pat',service_day:'Tuesday'}]});
     expect(school.staff.map(staff=>[staff.name,staff.access_state])).toEqual([['Alex','roi'],['Blair','denied'],['Casey','none']]);
-    await state.db.query('UPDATE clients SET roi_expires_at=DATE_SUB(CURDATE(),INTERVAL 1 DAY) WHERE id=210');
+    // The database session and the application may be on different calendar days.
+    // Supply the previous application-local date to exercise the exact boundary.
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const localDate = [yesterday.getFullYear(), yesterday.getMonth() + 1, yesterday.getDate()]
+      .map(value => String(value).padStart(2, '0')).join('-');
+    await state.db.query('UPDATE clients SET roi_expires_at=? WHERE id=210', [localDate]);
     expect((await read()).staff[0].access_state).toBe('expired');
   });
 });

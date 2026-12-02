@@ -147,7 +147,9 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
   const noticePredicate=policy=>`${policy.category} IN ('${INBOX_REVIEW_CATEGORIES.join("','")}')`;
   const effectiveUnread=(policy)=>`(${unreadSql} AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW()))`;
   const noticeUnread=`(COALESCE(r.forced_unread,0)=1 OR r.last_read_at IS NULL OR r.last_read_at<COALESCE(c.last_message_at,c.created_at))`;
-  const visibleConversations=(scope,userId)=>`SELECT c.*, archive.archived_at AS mobile_archive_at
+  const visibleConversations=(scope,userId)=>`SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.subject,c.status,
+    c.external_thread_id,c.created_at,c.last_message_at,c.archived_at,c.snoozed_until,c.support_ticket_id,c.is_spam,c.is_unknown_sender,
+    archive.archived_at AS mobile_archive_at
     FROM communication_conversations c
     LEFT JOIN mailbox_access mailbox ON mailbox.id=c.inbox_id
     LEFT JOIN mobile_message_archives archive ON archive.user_id=? AND archive.source_kind=c.channel AND archive.source_id=c.id
@@ -159,16 +161,30 @@ export function createMobileConversaStore(db=pool,{listAgencies=null,groupAccess
     const policy=messageInboxPolicySql({userId,schoolGroupInboxIds:scope.schoolGroupIds,materializedEvidence:true});
     const effectiveRead=suite==='notices'?noticeUnread:effectiveUnread(policy);
     const classification=suite==='notices'?noticePredicate(policy):policy.correspondence;
-    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')}
-      SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.id,c.agency_id,c.inbox_id,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,c.channel,c.subject,c.status,c.external_thread_id,${groupNameSql} AS group_name,i.from_email AS destination_account,c.last_message_preview,COALESCE(c.last_message_at,c.created_at) AS sort_at,
-      COALESCE(c.mobile_archive_at,c.archived_at) AS archived_at,${effectiveRead} AS is_unread,${sentSql(userId)} AS has_sent,${unknownSql} AS is_unknown_sender,
-      (SELECT p.display_name FROM communication_participants p WHERE p.conversation_id=c.id ORDER BY p.is_primary DESC,p.id LIMIT 1) AS sender_name,
-      ${senderAddress} AS sender_email,
-      (SELECT m.auto_reply_kind FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND m.auto_reply_kind='school_group_notification' LIMIT 1) AS latest_kind,
-      (SELECT m.from_json FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND COALESCE(m.send_status,'sent') NOT IN('cancelled','preparing') ORDER BY m.id DESC LIMIT 1) AS latest_from
-      FROM visible c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id LEFT JOIN communication_inboxes i ON i.id=c.inbox_id LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?
-      WHERE (${classification}) AND ${spamSqlFor(userId)}=${suite==='spam'?1:0} ${suite==='groups'?`AND ${groupSql(scope)} AND NOT ${unknownSql}`:['email','sms'].includes(suite)?`AND c.channel='${suite}' AND NOT ${unknownSql} AND NOT ${groupSql(scope)}`:suite==='unknown'?`AND ${unknownSql}`:suite==='all'?`AND NOT ${unknownSql}`:''} ${filter==='unread'?`AND ${effectiveRead}`:filter==='needs'?"AND c.status IN('new','needs_reply')":filter==='sent'?`AND ${sentSql(userId)}`:''} ${beforeAt?(beforeKey?"AND (COALESCE(c.last_message_at,c.created_at)<? OR (COALESCE(c.last_message_at,c.created_at)=? AND CONCAT(c.channel,':',LPAD(c.id,20,'0'))<?))":'AND COALESCE(c.last_message_at,c.created_at)<=?'):''}
-      ORDER BY COALESCE(c.last_message_at,c.created_at) DESC,c.channel DESC,c.id DESC LIMIT 101`,[userId,...scope.params,userId,...(beforeAt?(beforeKey?[new Date(beforeAt),new Date(beforeAt),beforeKey]:[new Date(beforeAt)]):[])]);
+    // Select the authorized, classified page before hydrating previews, participants
+    // and sender metadata. The cursor, unread and sent filters still act on every candidate.
+    const [rows]=await communicationReadQuery(db,`WITH ${mailboxAccessCteSql({agencyId,includeGlobal:false})}, visible AS (${visibleConversations(scope,userId)}), ${messageInboxPolicyCteSql('visible')},
+      mobile_page AS (
+        SELECT c.id,c.channel,${spamSqlFor(userId)} AS mobile_spam,${groupSql(scope)} AS is_group,
+          COALESCE(c.last_message_at,c.created_at) AS sort_at,
+          COALESCE(c.mobile_archive_at,c.archived_at) AS archived_at,${effectiveRead} AS is_unread,${unknownSql} AS is_unknown_sender
+        FROM visible c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
+        LEFT JOIN communication_conversation_reads r ON r.conversation_id=c.id AND r.user_id=?
+        WHERE (${classification}) AND ${spamSqlFor(userId)}=${suite==='spam'?1:0} ${suite==='groups'?`AND ${groupSql(scope)} AND NOT ${unknownSql}`:['email','sms'].includes(suite)?`AND c.channel='${suite}' AND NOT ${unknownSql} AND NOT ${groupSql(scope)}`:suite==='unknown'?`AND ${unknownSql}`:suite==='all'?`AND NOT ${unknownSql}`:''}
+        ${filter==='unread'?`AND ${effectiveRead}`:filter==='needs'?"AND c.status IN('new','needs_reply')":filter==='sent'?`AND ${sentSql(userId)}`:''}
+        ${beforeAt?(beforeKey?"AND (COALESCE(c.last_message_at,c.created_at)<? OR (COALESCE(c.last_message_at,c.created_at)=? AND CONCAT(c.channel,':',LPAD(c.id,20,'0'))<?))":'AND COALESCE(c.last_message_at,c.created_at)<=?'):''}
+        ORDER BY sort_at DESC,c.channel DESC,c.id DESC LIMIT 101
+      )
+      SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.id,c.agency_id,c.inbox_id,page.mobile_spam,page.is_group,c.channel,c.subject,c.status,c.external_thread_id,
+        ${groupNameSql} AS group_name,i.from_email AS destination_account,c.last_message_preview,page.sort_at,
+        page.archived_at,page.is_unread,${sentSql(userId)} AS has_sent,page.is_unknown_sender,
+        (SELECT p.display_name FROM communication_participants p WHERE p.conversation_id=c.id ORDER BY p.is_primary DESC,p.id LIMIT 1) AS sender_name,
+        ${senderAddress} AS sender_email,
+        (SELECT m.auto_reply_kind FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND m.auto_reply_kind='school_group_notification' LIMIT 1) AS latest_kind,
+        (SELECT m.from_json FROM communication_messages m WHERE m.conversation_id=c.id AND COALESCE(m.is_internal_note,0)=0 AND COALESCE(m.send_status,'sent') NOT IN('cancelled','preparing') ORDER BY m.id DESC LIMIT 1) AS latest_from
+      FROM mobile_page page JOIN communication_conversations c ON c.id=page.id
+      LEFT JOIN communication_inboxes i ON i.id=c.inbox_id
+      ORDER BY page.sort_at DESC,page.channel DESC,page.id DESC`,[userId,...scope.params,userId,...(beforeAt?(beforeKey?[new Date(beforeAt),new Date(beforeAt),beforeKey]:[new Date(beforeAt)]):[])]);
     const [schools,people,describedRows]=await Promise.all([mobileEmailSchoolIdentities(rows,{db}),mobileEmailPersonIdentities(rows,{db}),describeSmsConversations(rows,{db})]);
     return describedRows.map(r=>{
       let from=r.latest_from || {};if(typeof from==='string')try{from=JSON.parse(from);}catch{from={};}
