@@ -13,6 +13,8 @@ import { ageOn } from './guardianClinicalAccess.service.js';
 import Appointment from '../models/Appointment.model.js';
 import { encryptFamilyBilling, decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { sessionRsvpState } from './sessionReminderPolicy.js';
+import { localDay } from './familyPolicy.js';
 import { cancellationSeries, sameCancellationSeries, appointmentServiceKind } from '../utils/guardianCancellationScope.js';
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const context = (agencyId, appointmentId) => `guardian-appointment:${agencyId}:${appointmentId}`;
@@ -150,10 +152,9 @@ export async function appointmentRequests(appointmentId, db = pool) {
     reason: decryptFamilyBilling(row.reason_encrypted, context(row.agency_id, appointmentId))?.reason || '',
     decisionReason: row.decision_reason_encrypted ? decryptFamilyBilling(row.decision_reason_encrypted, context(row.agency_id, appointmentId))?.reason || '' : '' }));
 }
-export async function listGuardianAppointments({ userId, clientId, agencyId, serviceId }) {
+export async function listGuardianAppointments({ userId, clientId, agencyId, serviceId, responseToday = false }) {
   const client = await authorizedAppointmentClient(userId, clientId,{agencyId,serviceId});
-  const { clinicalAccess } = await import('./guardianClinicalAccess.service.js');
-  const commentAccess = await clinicalAccess({ userId, clientId, agencyId: client.agency_id });
+  if (responseToday && client.portal_access?.limited) return [];
   const params=[clientId,client.agency_id];
   let serviceFilter='';
   if(client.authorizedServices?.every(service=>service.service_kind==='tutoring')&&!client.service)serviceFilter+=" AND a.business_type IN ('learning','tutoring')";
@@ -163,11 +164,28 @@ export async function listGuardianAppointments({ userId, clientId, agencyId, ser
     else if(client.service.service_kind==='counseling')serviceFilter+=" AND (a.business_type IS NULL OR a.business_type IN ('mental_health','healthcare'))";
     else{serviceFilter+=' AND a.business_type=?';params.push(client.service.service_kind);}
   }
-  const selection = `SELECT DISTINCT a.video_room_mode AS videoRoomMode,a.external_meeting_url AS externalMeetingUrl,a.provider_schedule_event_id AS providerScheduleEventId,a.source,se.recurrence_series_id AS recurrenceSeriesId,oe.booking_plan_id AS officeBookingPlanId,a.office_location_id AS officeLocationId,a.room_id AS roomId,a.business_type AS businessType,a.agency_id AS agencyId,a.service_location_id AS serviceLocationId,a.office_event_id AS officeEventId,a.clinical_session_id AS clinicalSessionId,a.id,a.provider_user_id AS providerUserId,a.start_at AS startAt,a.end_at AS endAt,a.status,a.modality,a.audio_only AS audioOnly,a.learning_context_json AS learningContext,a.service_code AS serviceCode,ls.status AS learningStatus,ls.actual_started_at AS learningStartedAt,ls.actual_ended_at AS learningEndedAt,a.source_timezone AS timeZone,CASE WHEN a.video_room_mode='google_meet' THEN a.private_meet_url ELSE se.google_meet_link END AS googleMeetLink,a.cancellation_reason AS cancellationReason,CONCAT_WS(' ',p.first_name,p.last_name) AS providerName,CONCAT_WS(' ',u.first_name,u.last_name) AS canceledBy FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id=? LEFT JOIN provider_schedule_events se ON se.id=a.provider_schedule_event_id AND se.agency_id=a.agency_id LEFT JOIN office_events oe ON oe.id=a.office_event_id LEFT JOIN tutoring_appointment_sessions tl ON tl.appointment_id=a.id LEFT JOIN learning_class_sessions ls ON ls.id=tl.session_id AND ls.provider_user_id=a.provider_user_id AND EXISTS(SELECT 1 FROM learning_program_classes lc WHERE lc.id=ls.learning_class_id AND lc.organization_id=a.agency_id) LEFT JOIN users p ON p.id=a.provider_user_id LEFT JOIN users u ON u.id=a.canceled_by_user_id WHERE a.agency_id=? AND a.status<>'draft'${serviceFilter}`;
+  const selection = `SELECT DISTINCT a.video_room_mode AS videoRoomMode,a.external_meeting_url AS externalMeetingUrl,a.provider_schedule_event_id AS providerScheduleEventId,a.source,se.recurrence_series_id AS recurrenceSeriesId,oe.booking_plan_id AS officeBookingPlanId,a.office_location_id AS officeLocationId,a.room_id AS roomId,a.business_type AS businessType,a.agency_id AS agencyId,a.service_location_id AS serviceLocationId,a.office_event_id AS officeEventId,a.clinical_session_id AS clinicalSessionId,a.id,a.provider_user_id AS providerUserId,a.start_at AS startAt,a.end_at AS endAt,a.status,a.modality,a.audio_only AS audioOnly,a.learning_context_json AS learningContext,a.service_code AS serviceCode,ls.status AS learningStatus,ls.actual_started_at AS learningStartedAt,ls.actual_ended_at AS learningEndedAt,a.source_timezone AS timeZone,a.cancellation_recommendation_json AS cancellationRecommendationJson,
+  (SELECT COUNT(DISTINCT participant.client_id) FROM appointment_participants participant WHERE participant.appointment_id=a.id) AS responseRecipientCount,CASE WHEN a.video_room_mode='google_meet' THEN a.private_meet_url ELSE se.google_meet_link END AS googleMeetLink,a.cancellation_reason AS cancellationReason,CONCAT_WS(' ',p.first_name,p.last_name) AS providerName,CONCAT_WS(' ',u.first_name,u.last_name) AS canceledBy FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id AND ap.client_id=? LEFT JOIN provider_schedule_events se ON se.id=a.provider_schedule_event_id AND se.agency_id=a.agency_id LEFT JOIN office_events oe ON oe.id=a.office_event_id LEFT JOIN tutoring_appointment_sessions tl ON tl.appointment_id=a.id LEFT JOIN learning_class_sessions ls ON ls.id=tl.session_id AND ls.provider_user_id=a.provider_user_id AND EXISTS(SELECT 1 FROM learning_program_classes lc WHERE lc.id=ls.learning_class_id AND lc.organization_id=a.agency_id) LEFT JOIN users p ON p.id=a.provider_user_id LEFT JOIN users u ON u.id=a.canceled_by_user_id WHERE a.agency_id=? AND a.status<>'draft'${serviceFilter}`;
   // This is a display window only: keep the provider's future reservation intact.
   // Query upcoming and history independently, so far-future rows cannot crowd out either.
   const [upcoming] = await pool.execute(`${selection} AND a.start_at>=UTC_TIMESTAMP()
-    AND a.status IN ('scheduled','confirmed','client_confirmed') AND ls.actual_ended_at IS NULL ORDER BY a.start_at ASC,a.id ASC LIMIT 6`, params);
+    AND a.status IN ('scheduled','confirmed','client_confirmed') AND ls.actual_ended_at IS NULL
+    ${responseToday ? 'AND a.start_at<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 26 HOUR)' : ''}
+    ORDER BY a.start_at ASC,a.id ASC LIMIT ${responseToday ? 30 : 6}`, params);
+  if (responseToday) {
+    const now = new Date(), pending = [];
+    for (const row of upcoming) {
+      if (Number(row.responseRecipientCount) !== 1 || sessionRsvpState(row) !== 'unanswered' || !guardianContextAllowsAppointment(client,row)) continue;
+      const setting = await resolveAppointmentServiceSetting(row);
+      const timeZone = row.timeZone || setting.timeZone || 'America/Denver';
+      if (setting.isSchool || localDay(parseUtcDate(row.startAt),timeZone) !== localDay(now,timeZone)) continue;
+      if ((await appointmentRequests(row.id)).some(request => request.status === 'pending')) continue;
+      pending.push({ id: row.id, startAt: row.startAt, providerName: row.providerName, timeZone });
+    }
+    return pending;
+  }
+  const { clinicalAccess } = await import('./guardianClinicalAccess.service.js');
+  const commentAccess = await clinicalAccess({ userId, clientId, agencyId: client.agency_id });
   const [history] = await pool.execute(`${selection} AND (a.start_at<UTC_TIMESTAMP() OR ls.actual_ended_at IS NOT NULL OR a.status IN ('completed','ended','no_show','no_show_pending','canceled_by_provider','canceled_by_client','canceled_by_guardian','canceled_by_organization','late_canceled','rescheduled'))
     AND a.start_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 YEAR) ORDER BY a.start_at DESC,a.id DESC LIMIT 100`, params);
   const rows = [...upcoming, ...history].filter(a=>guardianContextAllowsAppointment(client,a));
@@ -212,6 +230,10 @@ export async function listGuardianAppointments({ userId, clientId, agencyId, ser
     delete row.googleMeetLink;
     row.requests = (await appointmentRequests(row.id)).filter(r => Number(r.clientId) === Number(clientId));
     row.serviceSetting = await resolveAppointmentServiceSetting(row);
+    row.rsvp = sessionRsvpState(row);
+    row.canConfirm = Number(row.responseRecipientCount) === 1 && !row.serviceSetting.isSchool;
+    delete row.responseRecipientCount;
+    delete row.cancellationRecommendationJson;
     if (String(row.source || '').startsWith('replacement_offer:')) {
       row.attendanceDetails = await (await import('./replacementBookingConfirmation.service.js')).replacementAttendanceDetails(row);
     }

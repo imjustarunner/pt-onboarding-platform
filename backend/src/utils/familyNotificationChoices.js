@@ -1,3 +1,7 @@
+import crypto from 'node:crypto';
+
+export const familyContactHash = value => crypto.createHash('sha256').update(String(value || '').trim().toLowerCase()).digest('hex');
+
 export const FAMILY_CHOICE_VERSION='2026-10-21.1';
 export const FAMILY_NOTIFICATION_CATEGORIES=[
   {key:'appointments',label:'Appointment reminders',detail:'All scheduled appointments for the services you are enrolled in'},

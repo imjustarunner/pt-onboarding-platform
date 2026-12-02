@@ -570,6 +570,15 @@ export const inboundSmsWebhook = async (req, res, next) => {
       notifyUserIds = withSmsInbound;
     }
 
+    if (agencyId && inboundLog?.sms_thread_key && !keyword) {
+      try {
+        const { syncSmsThreads } = await import('../services/channelInboxAdapter.service.js');
+        await syncSmsThreads({ agencyId, threadKey: inboundLog.sms_thread_key, limit: 1 });
+      } catch (error) {
+        console.warn('[Inbound SMS] Conversa conversation preparation needs retry:', error.code || 'sync_failed');
+      }
+    }
+
     if (agencyId && notifyUserIds.length > 0) {
       const clinicianName = ownerUser ? `${ownerUser.first_name} ${ownerUser.last_name?.slice(0, 1) || ''}.` : 'assigned clinician';
       const apptCtx = appointmentReplyContext?.needsSupport

@@ -24,7 +24,8 @@ it('files only the exact guardian reply received at the configured SSO work mail
  const [sql,args]=m.execute.mock.calls[1];
  expect(sql).toContain('m.internet_message_id=?');expect(sql).toContain("$.schoolContactAutomation.workflowId");
  expect(sql).toContain("JSON_CONTAINS(LOWER(CAST(m.to_json AS CHAR)),JSON_OBJECT('email',?))");
- expect(args).toEqual([450,1490,1490,incoming.inReplyTo,1490,'qa-inbox@itsco.health','guardian@example.org','guardian@example.org','guardian@example.org']);
+ expect(sql).toContain("JSON_CONTAINS(LOWER(CAST(m.bcc_json AS CHAR)),JSON_OBJECT('email',LOWER(?)))");
+ expect(args).toEqual([450,1490,1490,incoming.inReplyTo,1490,'qa-inbox@itsco.health','qa-inbox@itsco.health','guardian@example.org','guardian@example.org','guardian@example.org']);
 });
 it('leaves ordinary SSO email alone even when its subject and sender resemble a known client',async()=>{
  expect(await ingestSchoolContactWorkReply({...incoming,inReplyTo:null,referencesHeader:null})).toEqual({ingested:false});

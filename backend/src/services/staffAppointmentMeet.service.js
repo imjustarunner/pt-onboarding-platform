@@ -6,6 +6,8 @@ import { appointmentHasStarted } from '../utils/appointmentVideoPolicy.js';
 import { googleSpaceConference } from '../utils/googleMeetingConference.js';
 import { allowGoogleSessionGuests, createGoogleSession, readGoogleSession, retireGoogleSession } from './auricwell/sessionTransports.js';
 import { managedDomain } from './managedWorkspaceGroupPolicy.js';
+import { nluTutoringVideoChoice } from './nluTutoringVideoChoice.service.js';
+import { assertClinicalWorkActive } from './clinicalWorkArchiveRead.service.js';
 import { usesGoogleSchedule } from './scheduleCalendarPolicy.service.js';
 
 const activeStatuses = ['scheduled', 'confirmed', 'client_confirmed', 'in_progress'];
@@ -54,7 +56,7 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
       const organizer = await providerMeetOrganizer(current.providerUserId,current.agencyId,db);
       if(!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.');
       const room = await createGoogleSession(organizer,{privateAccess:true,guestAccess:true});
-      return {type:'google_meet',url:room.url,spaceName:room.spaceName || room.name,organizer,retire:()=>retireGoogleSession(room)};
+      return {type:'google_meet',url:room.url,spaceName:room.spaceName || room.name,organizer,guestVerified:true,retire:()=>retireGoogleSession(room)};
     }, meetingCode(saved?.private_meet_url) ? {type:'google_meet',url:saved.private_meet_url,organizer:await providerMeetOrganizer(current.providerUserId,current.agencyId,db)} : null);
     if(shared){
       if(allowGuests && shared.type==='google_meet')await allowGoogleSessionGuests({organizer:shared.organizer || await providerMeetOrganizer(current.providerUserId,current.agencyId,db),meetingCode:meetingCode(shared.url),expectedLink:shared.url});
@@ -93,6 +95,68 @@ export async function prepareStaffAppointmentMeet(appointment, lockedConnection 
       try { if (acquired) await db.execute('SELECT RELEASE_LOCK(?)', [lockName]); }
       finally { db.release(); }
     }
+  }
+}
+
+export async function regenerateStaffAppointmentMeet(appointment, actorUserId, { expectedRevision = 0, onlyUnverified = false } = {}) {
+  await assertClinicalWorkActive({ id:appointment.id, agencyId:appointment.agencyId, archiveResourceType:'appointment' });
+  const db = await pool.getConnection();
+  const lockName = `counseling_appointment:${appointment.id}`;
+  let acquired = false;
+  try {
+    const [[claim]] = await db.execute('SELECT GET_LOCK(?, 8) AS acquired', [lockName]);
+    acquired = Number(claim?.acquired) === 1;
+    if (!acquired) throw conflict('The meeting link is being updated. Try again shortly.');
+    const load = async () => {
+      const current = await Appointment.findById(appointment.id, {executor:db});
+      if (!current || Number(current.agencyId) !== Number(appointment.agencyId)
+          || Number(current.providerUserId) !== Number(appointment.providerUserId)
+          || !activeStatuses.includes(current.status) || appointmentHasStarted(current.startAt)) {
+        throw conflict('This appointment changed. Reload it before generating a link.');
+      }
+      if (current.videoRoomMode === 'google_meet') return current;
+      const [[policy]] = await db.execute('SELECT video_room_mode FROM appointments WHERE id=?', [current.id]);
+      if (policy?.video_room_mode || !current.providerScheduleEventId || await nluTutoringVideoChoice(current)) {
+        throw conflict('This appointment does not use Google Meet.');
+      }
+      const [[event]] = await db.execute('SELECT google_meet_link FROM provider_schedule_events WHERE id=? AND agency_id=? AND provider_id=?',
+        [current.providerScheduleEventId, current.agencyId, current.providerUserId]);
+      if (!meetingCode(event?.google_meet_link)) throw conflict('This appointment has no saved Google Meet link.');
+      return { ...current, videoRoomMode:null, googleMeetLink:event.google_meet_link };
+    };
+    const current = await load();
+    const result = await appointmentVirtualRooms.regenerate(current, db, async () => {
+      const organizer = await providerMeetOrganizer(current.providerUserId, current.agencyId, db);
+      if (!organizer) throw conflict('Google Meet is unavailable for this provider’s workspace.');
+      const room = await createGoogleSession(organizer, { privateAccess:true, guestAccess:true });
+      return { type:'google_meet', ...room, guestVerified:true, retire:() => retireGoogleSession(room) };
+    }, actorUserId, expectedRevision, {onlyUnverified,
+      verifyGuestAccess:async room => {
+        const found = await readGoogleSession({organizer:room.organizer,meetingCode:meetingCode(room.url)});
+        if (found.name !== room.spaceName || found.meetingUri !== room.url) throw conflict('The saved Google meeting could not be verified.');
+        return found.config?.accessType === 'OPEN' && ['ALL',undefined].includes(found.config?.entryPointAccess);
+      },
+      verifyCurrent:async()=>{
+      const fresh = await load();
+      if (String(fresh.startAt) !== String(current.startAt) || String(fresh.videoRoomMode) !== String(current.videoRoomMode)) {
+        throw conflict('This appointment changed while the new room was being prepared.');
+      }
+    }});
+    // The new revision is durable before trying to close the previous space.
+    // Legacy Calendar links can be shared with unrelated events and are left alone.
+    const previous = result.previous;
+    if (previous?.type === 'google_meet' && previous.spaceName && previous.organizer) {
+      try {
+        const old = await readGoogleSession({organizer:previous.organizer,meetingCode:meetingCode(previous.url)});
+        if (old.name !== previous.spaceName || old.meetingUri !== previous.url || old.activeConference) return { generated:true, previousRoomNeedsReview:true };
+        await retireGoogleSession(previous);
+      }
+      catch { return { generated:true, previousRoomNeedsReview:true }; }
+    }
+    return { generated:result.generated === true, skipped:result.skipped === true };
+  } finally {
+    try { if (acquired) await db.execute('SELECT RELEASE_LOCK(?)', [lockName]); }
+    finally { db.release(); }
   }
 }
 

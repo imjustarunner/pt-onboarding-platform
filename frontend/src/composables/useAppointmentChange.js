@@ -208,7 +208,8 @@ export function useAppointmentChange({identity,recoverOperations=true}={}) {
   function toggleReason(id) {
     const i = facts.reasons.indexOf(id);
     if (i >= 0) facts.reasons.splice(i, 1);
-    else facts.reasons.push(id);
+    else if (id === 'no_reason_provided') facts.reasons = [id];
+    else facts.reasons = [...facts.reasons.filter(reason => reason !== 'no_reason_provided'), id];
   }
 
   function toggleOutreach(id) {

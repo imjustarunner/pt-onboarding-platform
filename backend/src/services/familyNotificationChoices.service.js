@@ -5,8 +5,9 @@ import pool from '../config/database.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import {normalizeSmsPhone} from '../utils/smsThreadIdentity.js';
 import {dateToMysqlUtcDateTime,utcMysqlToIso} from '../utils/zonedWallTime.util.js';
-import {FAMILY_CHOICE_VERSION,FAMILY_CHOICE_DISCLOSURE,FAMILY_NOTIFICATION_CATEGORIES,normalizeFamilyChoices,normalizeAccountUpdateChoices,defaultFamilyChoices,choiceAllows,familyNotificationCategory} from '../utils/familyNotificationChoices.js';
-export const familyContactHash=value=>crypto.createHash('sha256').update(String(value||'').trim().toLowerCase()).digest('hex');
+import {familyContactHash,FAMILY_CHOICE_VERSION,FAMILY_CHOICE_DISCLOSURE,FAMILY_NOTIFICATION_CATEGORIES,normalizeFamilyChoices,normalizeAccountUpdateChoices,defaultFamilyChoices,choiceAllows,familyNotificationCategory} from '../utils/familyNotificationChoices.js';
+import { readSchedulingEmailChoice } from './guardianSchedulingEmailPreferences.service.js';
+export { familyContactHash };
 const parse=value=>typeof value==='string'?JSON.parse(value):value;
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const unavailable=()=>fail('This preference link is unavailable or has expired. Ask your care team for a new link.',410);
@@ -124,8 +125,14 @@ export async function latestFamilyEmailSchedulingChoice({agencyId,clientId,to,af
   if(!to)return null;
   const [rows]=await db.execute(`SELECT guardian_user_id,choices_json,updated_at FROM family_notification_choices
     WHERE agency_id=? AND client_id=? AND recipient_hash=?${guardianUserId ? ' AND guardian_user_id=?' : ''}`,[agencyId,clientId,familyContactHash(to),...(guardianUserId ? [guardianUserId] : [])]);
-  if(rows.length!==1)return null;
-  const row=rows[0],updated=new Date(row.updated_at instanceof Date?row.updated_at:utcMysqlToIso(row.updated_at));
+  const scheduling = await readSchedulingEmailChoice({ agencyId, clientId, to, guardianUserId, after }, db);
+  const row = rows.length === 1 ? rows[0] : null;
+  const timestamp = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
+  if (scheduling && (!row || timestamp(scheduling.updatedAt) > timestamp(row.updated_at))) {
+    return { guardianUserId: scheduling.guardianUserId, email: scheduling.enabled, accountChoice: true };
+  }
+  if (!row) return null;
+  const updated=new Date(row.updated_at instanceof Date?row.updated_at:utcMysqlToIso(row.updated_at));
   if(after&&+updated<=new Date(after).getTime())return null;
   const choices=parse(row.choices_json);
   return {guardianUserId:row.guardian_user_id,email:['appointments','school_sessions','schedule_changes'].some(k=>choiceAllows(choices[k],'email'))};
@@ -146,8 +153,17 @@ export async function familyNotificationDeliveryGate({agencyId,clientId,to,chann
   if (channel === 'email' && Number(clientId) && Number(agencyId)) {
     const {latestIntakeCommunicationChoices}=await import('./intakeCommunicationChoices.service.js');
     intake=await latestIntakeCommunicationChoices(clientId,agencyId,null,to);
-    if (intake?.noAutomaticEmail === true && familyContactHash(intake.recipientEmail) === familyContactHash(to))
-      return {allowed:false,reason:'enrollment_automatic_email_off'};
+    if (intake?.noAutomaticEmail === true && familyContactHash(intake.recipientEmail) === familyContactHash(to)) {
+      const category = notificationCategory || familyNotificationCategory(templateType);
+      const [[signedChoice]] = category ? await db.execute(`SELECT choices_json,created_at FROM family_notification_choice_events
+        WHERE agency_id=? AND client_id=? AND recipient_hash=? AND disclosure_version=?
+        ORDER BY revision DESC LIMIT 1`, [agencyId,clientId,familyContactHash(to),FAMILY_CHOICE_VERSION]) : [[]];
+      const choiceTime = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
+      if (!signedChoice || !(choiceTime(signedChoice.created_at) > choiceTime(intake.signedAt || intake.submittedAt))
+          || !choiceAllows(parse(signedChoice.choices_json)?.[category], 'email')) {
+        return {allowed:false,reason:'enrollment_automatic_email_off'};
+      }
+    }
   }
   if (String(templateType || '').replace(/^trigger:/,'') === 'enrollment_submission_confirmation') return {allowed:true};
   const category=notificationCategory||(String(templateType).replace(/^trigger:/,'')==='care_reenrollment'?'documents':familyNotificationCategory(templateType));
@@ -171,6 +187,13 @@ export async function familyNotificationDeliveryGate({agencyId,clientId,to,chann
   const column=channel==='sms'?'phone_hash':'recipient_hash';
   const [rows]=await db.execute(`SELECT choices_json,updated_at FROM family_notification_choices WHERE agency_id=? AND ${column}=?${clientId?' AND client_id=?':''}`,
     [Number(agencyId),familyContactHash(address),...(clientId?[Number(clientId)]:[])]);
+  if (channel === 'email' && Number(clientId) && ['appointments','school_sessions','schedule_changes'].includes(category)) {
+    const time = value => value instanceof Date ? +value : Date.parse(utcMysqlToIso(value) || value);
+    const dates = [intake?.signedAt || intake?.submittedAt, ...rows.map(row => row.updated_at)].filter(Boolean);
+    const after = dates.sort((a, b) => time(b) - time(a))[0];
+    const scheduling = await readSchedulingEmailChoice({ agencyId, clientId, to: address, after }, db);
+    if (scheduling) return { allowed: scheduling.enabled, ...(!scheduling.enabled ? { reason: 'guardian_scheduling_email_off' } : {}) };
+  }
   if(channel==='email'&&Number(clientId)) {
     const signedAt=new Date(intake?.signedAt||intake?.submittedAt||0).getTime();
     const laterIntake=!rows.length||rows.every(row=>signedAt>new Date(row.updated_at instanceof Date?row.updated_at:utcMysqlToIso(row.updated_at)).getTime());

@@ -21,7 +21,7 @@
         <button v-if="entry.setup?.smsStatus==='needs_phone'" type="button" @click="editContact=!editContact">{{ ft("Update my phone number") }}</button>
         <template v-if="entry.setup?.textConsent && ['needs_consent','awaiting_review'].includes(entry.setup.smsStatus)">
           <p>{{ entry.setup.textConsent.disclosure }}</p>
-          <p>{{ ft('This agreement applies to your displayed profiles with this agency.') }}</p>
+          <p>{{ ft('This agreement covers your saved phone and all dependents linked to your account in this campaign.') }}</p>
           <p>{{ ft('Appointment reminders') }}: {{ entry.setup.textConsent.senderNumbers.reminders }}<br />{{ ft('Provider texting') }}: {{ entry.setup.textConsent.senderNumbers.care }}</p>
           <button type="button" :disabled="busy" @click="beginConsent(entry)">{{ ft('I agree — activate both text services') }}</button>
         </template>

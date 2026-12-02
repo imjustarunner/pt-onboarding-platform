@@ -34,7 +34,9 @@ export async function createAppointmentEmailLink({appointment,clientId,to,contex
   if (!participant) throw fail('Appointment unavailable.',404);
   const [guardians] = await pool.execute(`SELECT u.id,u.email,cg.relationship_type,cg.permissions_json,c.date_of_birth FROM users u
     JOIN client_guardians cg ON cg.guardian_user_id=u.id JOIN clients c ON c.id=cg.client_id
-    WHERE cg.client_id=? AND c.agency_id=? AND cg.access_enabled=1 AND NULLIF(TRIM(u.email),'') IS NOT NULL AND u.is_active=1
+    WHERE cg.client_id=? AND (c.agency_id=? OR EXISTS (
+      SELECT 1 FROM client_agency_assignments ca WHERE ca.client_id=c.id AND ca.agency_id=? AND ca.is_active=1))
+      AND cg.access_enabled=1 AND NULLIF(TRIM(u.email),'') IS NOT NULL AND u.is_active=1
       AND COALESCE(u.is_archived,0)=0 AND u.terminated_at IS NULL
       AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
       AND c.guardian_portal_enabled=1 AND c.status NOT IN ('ARCHIVED','INACTIVE','TERMINATED')
@@ -42,7 +44,7 @@ export async function createAppointmentEmailLink({appointment,clientId,to,contex
     ORDER BY CASE
       WHEN cg.relationship_type='self' THEN 0
       WHEN JSON_UNQUOTE(JSON_EXTRACT(c.onboarding_docs_json,'$.paperProcessing.guardian1Id'))=CAST(u.id AS CHAR) THEN 1
-      ELSE 2 END, cg.created_at, u.id`,[clientId,appointment.agencyId]);
+      ELSE 2 END, cg.created_at, u.id`,[clientId,appointment.agencyId,appointment.agencyId]);
   const destination = normalizeEmail(to);
   const matches = guardians.filter(guardian => normalizeEmail(guardian.email) === destination);
   const recipient = matches.length === 1 ? matches[0] : null;
@@ -65,6 +67,9 @@ export async function createAppointmentEmailLink({appointment,clientId,to,contex
       if (await isSchoolSessionEmailOptedOut({agencyId:appointment.agencyId,clientId,to:email})) continue;
     } else if (prefs.optionalRemindersEnabled === false || prefs.confirmationRequestsEnabled === false) continue;
     if (tutoring && !await allowsTutoringEmailResponse(appointment,clientId,guardian.id)) continue;
+    const { familyNotificationDeliveryGate } = await import('./familyNotificationChoices.service.js');
+    const gate = await familyNotificationDeliveryGate({agencyId:appointment.agencyId,clientId,to:email,notificationCategory:isSchool?'school_sessions':'appointments'});
+    if (!gate.allowed) continue;
     selected = guardian;
     break;
   }
@@ -196,13 +201,13 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
     .replace(/^Please confirm your appointment\b/i, ask && actionUrl ? 'Please confirm your appointment' : 'Reminder for your appointment');
   const intro=setting.isSchool?`${schoolAppointmentReminderText} Scheduled session: ${when}.`:(emailMessage || `${confirmed?'A friendly reminder: your':'Your'} ${context.learning?'tutoring session':'appointment'} with ${name} is scheduled for ${when}.${confirmed?' We look forward to seeing you.':''}`)+(tutorName?` Your tutor: ${tutorName}.`:'');
   const actions=appointmentEmailActions(setting.isSchool).filter(action=>action!=='confirm'||ask);
-  const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],action,url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:'Open your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}`)}];
+  const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],action,url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:ask?'Review and respond in your portal':'Review this appointment in your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointment.id}`)}];
   const join=includeJoinLink ? await appointmentJoinEmail({appointment,clientId,to,context,recipientUserId:guardianUserId}) : null;
   const portalLink = context.clinical && context.client
     ? await import('./clinicalPortalSetupEmail.service.js').then(({clinicalEmailPortalLink})=>clinicalEmailPortalLink({context,to})).catch(()=>null)
     : null;
-  const displayedLinks=appointmentEmailLinks(appointment,portalLink ? [...(actionUrl ? links : []), portalLink] : links,join);
-  const footer=setting.isSchool?`${actionUrl?'If your dependent cannot attend, use the cancel button.':'This is an informational notice. Contact the guardian or care team about a cancellation.'} Please report school absences directly to the school as usual.`:actionUrl?context.learning?'Use the buttons to respond. No sign-in is needed to respond. Any cancellation policy still applies. For help, reply to this email to contact Support.':`${ask?'Confirm directly from this email. ':''}Cancellation and new-time requests open a review page. No sign-in is needed. Any cancellation policy will still apply.`:'Sign in to view your appointment or contact your team about a change.';
+  const displayedLinks=appointmentEmailLinks(appointment,portalLink ? [...links, portalLink] : links,join);
+  const footer=setting.isSchool?`${actionUrl?'If your dependent cannot attend, use the cancel button.':'This is an informational notice. Contact the guardian or care team about a cancellation.'} Please report school absences directly to the school as usual.`:actionUrl?context.learning?'Use the buttons to respond. No sign-in is needed to respond. Any cancellation policy still applies. For help, reply to this email to contact Support.':`${ask?'Confirm directly from this email. ':''}Cancellation and new-time requests open a review page. No sign-in is needed. Any cancellation policy will still apply.`:'Open the appointment in your portal to confirm, cancel, or request a new time. You can also reply to this email to reach Support.';
   return {context,subject,...(setting.isSchool?{templateType:SCHOOL_EMAIL_TEMPLATE,schoolSessionScopeKey:schoolOptOut?.scopeKey}:{}),text:`${intro}\n\n${displayedLinks.map(l=>`${l.label}:\n${l.url}`).join('\n\n')}${join?.detailsText?`\n\n${join.detailsText}`:''}\n\n${footer}${optOut.text}`,
     html:`<h2 style="font-size:22px">${setting.isSchool?'School session notice':'Your upcoming appointment'}</h2><p>${e(intro)}</p>${appointmentActionsHtml(displayedLinks,{tutoring:context.learning&&!setting.isSchool})}${join?.detailsHtml||''}<p>${e(footer)}</p>${optOut.html}`};
 }

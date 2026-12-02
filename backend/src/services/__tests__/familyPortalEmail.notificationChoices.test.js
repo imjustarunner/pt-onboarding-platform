@@ -23,6 +23,7 @@ beforeEach(()=>{
     if(sql.includes('FROM family_notification_invitations'))return [[...(args[0]===familyContactHash(token)?[scope]:[])]];
     if(sql.includes('FROM client_guardians'))return [[...(recipient?[recipient]:[])]];
     if(sql.includes('FROM users'))return [[{email}]];
+    if(sql.includes('FROM family_notification_choice_events'))return [[]];
     if(sql.includes('FROM family_notification_choices'))return [[...(saved?[saved]:[])]];
     if(sql.includes('FROM school_session_email_preferences'))return [[...(school?[school]:[])]];
     return [{affectedRows:1}];
@@ -202,4 +203,16 @@ it.each(['enrollment_submission_confirmation','hub_portal_invite','session_remin
  const input={agencyId:2,clientId:22,to:email,templateType};expect(await familyNotificationDeliveryGate(input,db)).toEqual({allowed:false,reason:'enrollment_automatic_email_off'});
  expect(await familyNotificationDeliveryGate({...input,templateType:'password_reset'},db)).toEqual({allowed:true});
  expect(await familyNotificationDeliveryGate({...input,to:'+17195550100',channel:'sms',templateType:'session_reminder'},db)).toEqual({allowed:true});
+});
+
+it('requires a newer signed choice to restore email after a confidential intake decline',async()=>{
+ const signedAt=new Date('2026-11-13T20:00:00Z'), createdAt=new Date('2026-12-01T20:00:00Z');
+ m.intake.mockResolvedValue({recipientEmail:email,emailPreference:'no',noAutomaticEmail:true,signedAt});
+ saved={choices_json:{...all('off'),appointments:'email'},updated_at:createdAt};
+ const execute=db.execute.getMockImplementation();
+ db.execute.mockImplementation((sql,args)=>sql.includes('FROM family_notification_choice_events')
+  ? [[{choices_json:saved.choices_json,created_at:createdAt}]] : execute(sql,args));
+ const input={agencyId:2,clientId:22,to:email,templateType:'session_reminder'};
+ expect(await familyNotificationDeliveryGate(input,db)).toEqual({allowed:true});
+ expect(await familyNotificationDeliveryGate({...input,templateType:'guardian_plan_review'},db)).toEqual({allowed:false,reason:'enrollment_automatic_email_off'});
 });

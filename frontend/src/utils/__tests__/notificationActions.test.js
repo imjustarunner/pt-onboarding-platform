@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { notificationDestination, notificationDismissPayload } from '../notificationActions';
 
 describe('notificationActions', () => {
+  it('opens the original inbound text in Conversa through the recipient notification', () => {
+    expect(notificationDestination({id:48,type:'inbound_client_message',related_entity_type:'message_log',related_entity_id:37,agency_id:2},
+      {organizationSlug:'practice',role:'provider'})).toEqual({path:'/practice/messages',query:{smsNotificationId:'48',agencyId:'2'}});
+  });
   it('opens the coaching agency’s request list even when another agency is selected',()=>{
     expect(notificationDestination({type:'new_prospective_inquiry',related_entity_type:'coaching_inquiry',agency_id:432,audience_json:'{"practiceSlug":"kimi"}'},{organizationSlug:'nlu'})).toBe('/kimi/admin/business-account#consultation-requests');
   });

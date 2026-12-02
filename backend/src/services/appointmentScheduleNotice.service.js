@@ -126,7 +126,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
       || (eventType === 'no_show' && !attendanceOutcome) || facts.notificationMode === 'none';
     const clientIds = [...new Set((await d.participants(a.id)).map(p => Number(p.clientId)).filter(Boolean))];
     const tenant = suppressed ? null : await d.tenant(a.agencyId);
-    const allowedChannels = ['email', ...(tenant?.channelsEnabled?.sms === true && tenant?.changeNotify?.channels?.includes('sms') ? ['sms'] : [])]
+    const allowedChannels = ['email', ...(tenant?.channelsEnabled?.sms === true && (channels?.includes('sms') || tenant?.changeNotify?.channels?.includes('sms')) ? ['sms'] : [])]
       .filter(ch => (!channels || channels.includes(ch)) && ((!facts.emailOnly&&!serviceEnding) || ch === 'email'));
     for (const clientId of clientIds) {
       const individualCancellationReview=!suppressed && eventType==='canceled' && actorUserId && !facts.guardianCancellationOperationId && !facts.reviewedCancellation && !facts.notificationRecipients
@@ -212,6 +212,11 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             : eventType === 'created' ? 'Booking confirmation queued for the next upcoming appointment. Current appointment details are checked before sending.'
             : 'Schedule update queued. Related edits for this client and provider will be combined; the final appointment details are checked before sending.';
         await audit(row, state, explanation, { scheduledFor: state === 'pending' ? due.toISOString() : null });
+        if (state === 'pending' && channels?.includes('sms') && allowedChannels.includes('sms')
+            && (!selectedContacts || selectedContacts.channels.includes('sms'))) {
+          await audit(row, 'pending', 'Text update queued. The recipient’s current text enrollment is checked before sending.',
+            { channel:'sms', scheduledFor:due.toISOString() });
+        }
         if (payload.offerUnavailableReason) await audit(row, 'review', payload.offerUnavailableReason);
         if (clientSuppressed && !laterOccurrence) await d.communication({ agencyId:a.agencyId,clientId,templateType:'session_change',channel:'in_app',
           subject:'Schedule record updated without notification',body:explanation,deliveryStatus:'skipped',generatedByUserId:actorUserId,metadata:{appointmentId:a.id,scheduleNoticeId:row.id,scheduleNoticeType:appointmentNoticeKind(eventType)} });
@@ -340,7 +345,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
           const permitted = !serviceStopped && guardianAuthorized && (!target || !selectedContacts || await d.reviewedRecipientAllowed(seed.client_id,seed.agency_id,target,channel,review)) && channel !== 'in_app' && recipient
             && (individualEmail ? individualAllowed : operational ? Object.hasOwn(consent,'emailAddress') : consent[channel]) && prefs.schedulingChangesEnabled !== false && prefs.providerPushedUpdatesEnabled !== false
             && (individualEmail || operational || prefs.isDefault || prefs.channels?.[channel] !== false)
-            && (channel !== 'sms' || (tenant?.channelsEnabled?.sms === true && tenant?.changeNotify?.channels?.includes('sms')));
+            && (channel !== 'sms' || tenant?.channelsEnabled?.sms === true);
           if (permitted && channel === 'email' && !providerCopy && recipient && !signedLetter?.text
               && !target?.operationalOnly && entries.every(entry => !entry.payload.facts?.absenceSource && !entry.payload.facts?.guardianSummary)
               && (!target?.userId || family.recipients.some(member => Number(member.userId) === Number(target.userId)))) {
@@ -402,7 +407,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             } else {
               const from = await d.smsSender({agencyId:seed.agency_id,purpose:'reminders'});
               if (!from) { status='held'; reason='No registered SMS sender. Review before contacting the client.'; }
-              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,
+              else { attempted=true; result=await d.sendSms({agencyId:seed.agency_id,clientId:seed.client_id,recipientUserId:target?.userId || null,
                 appointmentReplyIntent: entries.every(entry => entry.payload.eventType === 'canceled') ? 'cancel' : null, notificationCategory:'schedule_changes',purpose:'reminders',from,to:recipient,body}); }
             }
             if (result) {

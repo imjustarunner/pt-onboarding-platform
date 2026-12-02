@@ -17,6 +17,8 @@
         <button class="more-family" type="button" @click="navigatePortal('family')">{{ ft(familyHomeLabel) }} <span>{{ familyMembers.length }}</span></button>
       </div>
     </template>
+    <GuardianAppointmentResponsePrompt v-if="!loading && !isSuperadminPreview && !route.query.appointmentAction"
+      :profiles="readableFamilyProfiles" @change-appointment="openAppointmentResponse" />
     <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
     <PlatformPreviewBanner
       v-if="isSuperadminPreview"
@@ -134,7 +136,7 @@
               </ul>
               <p v-else-if="!regCatalogLoading" class="hint" style="margin: 0;">{{ standardsLearningVisible ? 'No tutoring programs are open for registration right now. Book a session or message your tutoring office.' : 'No programs are open for registration right now. Contact your team for the next options.' }} <button type="button" @click="navigatePortal('appointments')">{{ ft("View appointments") }}</button></p>
             </template>
-            <template v-else-if="activePanel === 'appointments'"><p v-if="isSuperadminPreview">{{ ft("Appointment details are available in the signed-in guardian account.") }}</p><GuardianAppointmentsPanel @help="navigatePortal('help')" family-notifications @service-ended="serviceEnded" @notifications="navigatePortal('notifications')" v-else :client-id="selectedChildId" /></template>
+            <template v-else-if="activePanel === 'appointments'"><p v-if="isSuperadminPreview">{{ ft("Appointment details are available in the signed-in guardian account.") }}</p><GuardianAppointmentsPanel @help="navigatePortal('help')" family-notifications @service-ended="serviceEnded" @notifications="navigatePortal('notifications')" v-else :client-id="selectedChildId" :agency-id="selectedChildAgencyId" /></template>
             <GuardianProgressRecords v-else-if="['checkins','evaluations'].includes(activePanel) && !isSuperadminPreview" :client-id="selectedChildId" :client-name="selectedFirstName" :kind="activePanel" :learning="standardsLearningVisible" @help="navigatePortal('help')"/>
             <template v-else-if="activePanel === 'documents'">
               <p v-if="isSuperadminPreview">{{ ft("Documents are available in the signed-in family account.") }}</p>
@@ -647,6 +649,7 @@ import FamilyPendingDocuments from '../../components/guardian/FamilyPendingDocum
 import GuardianClientDetails from '../../components/guardian/GuardianClientDetails.vue';
 import GuardianLearningInvitations from '../../components/guardian/GuardianLearningInvitations.vue';
 import GuardianCareAccess from '../../components/guardian/GuardianCareAccess.vue';
+import GuardianAppointmentResponsePrompt from '../../components/guardian/GuardianAppointmentResponsePrompt.vue';
 import GuardianAppointmentsPanel from '../../components/guardian/GuardianAppointmentsPanel.vue';
 import GuardianProgramSelector from '../../components/GuardianProgramSelector.vue';
 import PlatformPreviewBanner from '../../components/admin/PlatformPreviewBanner.vue';
@@ -987,7 +990,7 @@ const careAgencyMark = computed(() => nluCompactMark(
 ));
 const careAgencyLogo = computed(() => profileAgencyLogo(selectedChild.value) || programLogoUrl.value || tenantAgencyLogoUrl.value || '');
 function profileLabel(profile) { return profile ? `${childDisplayName(profile)}${profile.relationship_type === 'self' ? ' (you)' : ''}` : 'Choose a profile'; }
-async function chooseFamilyProfile(id, panel = null, agencyId = null, serviceId = null) {
+async function chooseFamilyProfile(id, panel = null, agencyId = null, serviceId = null, queryOverrides = {}) {
   const profile = allFamilyProfiles.value.find(p => Number(p.client_id) === Number(id));
   const contexts=profile?.care_contexts?.length?profile.care_contexts:(profile?[{...profile,services:profile.services||[]}]:[]);
   const aid=agencyId||(contexts.some(c=>Number(c.agency_id)===currentAgencyId.value)?currentAgencyId.value:profile?.agency_id);
@@ -1001,8 +1004,12 @@ async function chooseFamilyProfile(id, panel = null, agencyId = null, serviceId 
   const service=services.find(s=>Number(s.id)===Number(wanted))||defaultFamilyService(services);selectedServiceId.value=Number(service?.id)||null;
   if(selectedServiceId.value)rememberedServiceByProfile.set(`${aid}:${profile.client_id}`,selectedServiceId.value);
   activePanel.value = panel || ((service?service.service_kind==='tutoring':['learning','tutoring'].includes(profile.client_type)) ? 'tutoring' : 'overview');
-  await router.replace({path:`/${encodeURIComponent(agency.slug)}/guardian`,query:{portal:agency.slug,clientId:profile.client_id,serviceId:selectedServiceId.value||undefined,panel:activePanel.value}});
+  await router.replace({path:`/${encodeURIComponent(agency.slug)}/guardian`,query:{portal:agency.slug,clientId:profile.client_id,serviceId:selectedServiceId.value||undefined,panel:activePanel.value,...queryOverrides}});
   scrollPortalTop();
+}
+function openAppointmentResponse(appointment, action) {
+  return chooseFamilyProfile(appointment.clientId, 'appointments', appointment.agencyId, null,
+    { appointmentId:appointment.id, appointmentAction:action });
 }
 function chooseAgency(id) {
   const profiles=familyPortalClients(allFamilyProfiles.value,{id,organization_type:'agency'});
@@ -1097,6 +1104,13 @@ const portalNavigation = computed(() => {
     && !(selectedGuardianPermissions.value.canViewDocs===false && i.key==='documents'));
   return available.map(i=>({...i,secondary:['overview','registrations','past_providers','notification_history','billing','updates','checkins','evaluations','assistance','enroll','contact','messages','payment_methods','notifications'].includes(i.key),label:ft(i.label),group:i.key==='signout'?ft('Account'):accountKeys.includes(i.key)?ft('Family & account'):`${ft('Viewing')} ${selectedFirstName.value}`}));
 });
+const activityAreas = new Set(['family','overview','appointments','documents','plan','notifications','notification_history',
+  'messages','family_messages','account','billing','family_billing','payment_methods','onboarding','updates','help','tutoring','checkins','records']);
+watch([activePanel, loading], ([area, isLoading], previous) => {
+  if (!isLoading && !isSuperadminPreview.value && activityAreas.has(area) && (area !== previous?.[0] || previous?.[1])) {
+    void api.post('/guardian-portal/activity', {area}, {skipGlobalLoading:true}).catch(() => {});
+  }
+}, {flush:'post'});
 watch(billingOnlyAccess,limited=>{if(limited&&!['family','family_billing','billing','payment_methods','notifications','account','help'].includes(activePanel.value))activePanel.value='billing';});
 const portalTitle = computed(() => limitedServicePortal.value ? ft(selectedServiceAccess.value.statusLabel) : activePanel.value === 'onboarding' ? 'Welcome to your new portal' : activePanel.value === 'family' ? familyHomeLabel.value : ['overview','tutoring'].includes(activePanel.value) ? `${familyLocale.value === 'es' ? 'Bienvenido' : 'Welcome'}${(authStore.user?.first_name || authStore.user?.firstName) ? ', ' + (authStore.user.first_name || authStore.user.firstName) : ''}!` : portalNavigation.value.find(t => t.key === activePanel.value)?.label || 'Your portal');
 const portalSubtitle = computed(() => limitedServicePortal.value ? 'Billing, receipts, records, and account support remain available.' : ['overview','tutoring'].includes(activePanel.value) ? (familyLocale.value === 'es' ? `El proceso de ${standardsLearningVisible.value ? 'aprendizaje' : 'atención'} de ${selectedFirstName.value}, sus citas y próximos pasos.` : `${selectedFirstName.value}’s ${standardsLearningVisible.value ? 'learning' : 'care'} journey, appointments, and next steps.`) : ({schoolcarebridge:'Your school, service day, provider, and release of information.',billing:'Your assigned balances, payment plans, and downloadable receipts.',payment_methods:learningOnlySelectedProfile.value?'Manage your saved payment methods.':'Manage your private insurance coverage and payment methods.',plan:'Review the goals and progress shared with your account.',documents:'Complete forms, review documents, and stay up to date.',family_messages:'Choose a family member and service from the conversations you are authorized to use.',messages:learningOnlySelectedProfile.value?'A shared conversation with authorized guardians and your learning team.':'A shared conversation with authorized guardians and your care team.'}[activePanel.value] || 'Manage the information shared with your account.'));

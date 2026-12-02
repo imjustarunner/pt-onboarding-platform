@@ -1,4 +1,4 @@
-import {getVirtualRoom,prepareVirtualRoom,replaceVirtualRoom,virtualLinkRecipients,sendVirtualLink} from '../controllers/appointmentVirtualRoom.controller.js';
+import {getVirtualRoom,prepareVirtualRoom,replaceVirtualRoom,regenerateVirtualRoom,reconcileUpcomingGoogleRooms,virtualLinkRecipients,sendVirtualLink} from '../controllers/appointmentVirtualRoom.controller.js';
 import { recordAppointmentCadence } from '../services/appointmentRecurrence.service.js';
 import { appointmentSeriesDates } from '../services/appointmentSeriesDates.service.js';
 import { recoverAppointmentCalendarCopy } from '../services/appointmentCalendarRecovery.service.js';
@@ -73,7 +73,9 @@ router.get('/replacement-slots/:slotId', replacementSlotDetails);
 // This endpoint exposes only the authenticated provider's own benefit balance,
 // with agency and assignment checks in the handler; client billing redaction does not apply.
 router.get('/:id/change/school-support', getAppointmentSchoolSupportHandler);
+router.post('/virtual-rooms/repair-upcoming',reconcileUpcomingGoogleRooms);
 router.get('/:id/virtual-room',getVirtualRoom);
+router.post('/:id/virtual-room/regenerate',regenerateVirtualRoom);
 router.post('/:id/virtual-room/prepare',prepareVirtualRoom);
 router.put('/:id/virtual-room',replaceVirtualRoom);
 router.get('/:id/virtual-room/recipients',virtualLinkRecipients);

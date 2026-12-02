@@ -35,8 +35,9 @@ export async function guardianNotificationSetup({ userId, clientId, agencyId: se
     if (rows.length) smsStatus = 'awaiting_review';
   }
   const programs = await clientTextPrograms(agencyId);
-  if (phone && smsStatus !== 'stopped' && (!programs.reminders || !programs.care)) smsStatus = 'unavailable';
-  const textConsent = programs.reminders && programs.care ? { version: CLIENT_TEXT_CONSENT_VERSION, disclosure: clientTextDisclosure(programs.reminders), phone, senderNumbers: Object.fromEntries(Object.entries(programs).map(([p,s]) => [p,s.phone_number])) } : null;
+  const paired = programs.reminders && programs.care && programs.reminders.scope === programs.care.scope;
+  if (phone && smsStatus !== 'stopped' && !paired) smsStatus = 'unavailable';
+  const textConsent = paired ? { version: CLIENT_TEXT_CONSENT_VERSION, disclosure: clientTextDisclosure(programs.reminders), phone, senderNumbers: Object.fromEntries(Object.entries(programs).map(([p,s]) => [p,s.phone_number])) } : null;
   const [permissions] = sender && phone ? await pool.execute("SELECT purpose,status FROM sms_recipient_permissions WHERE scope_key=? AND phone=? AND purpose IN ('reminders','care')",[sender.scope,phone]) : [[]];
   const programStatuses={};
   for(const purpose of ['reminders','care']) {
@@ -49,6 +50,10 @@ export async function guardianNotificationSetup({ userId, clientId, agencyId: se
 
 export async function beginGuardianSmsConsent({ userId, clientId, agencyId: selectedAgencyId, input }) {
   const clientIds = input?.clientIds || [clientId];
+  const purpose = input?.purpose;
+  if (purpose != null && !['reminders','care'].includes(purpose)) {
+    throw Object.assign(new Error('Choose an available texting category.'), {status:400});
+  }
   if (!Array.isArray(clientIds) || !clientIds.length || clientIds.length > 100
       || !clientIds.includes(clientId) || clientIds.some(id => !Number.isSafeInteger(Number(id)) || Number(id) < 1)) {
     throw Object.assign(new Error('Choose the current client profiles before confirming.'), { status: 409 });
@@ -61,7 +66,7 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     if (!phone || !sender) throw Object.assign(new Error('Ask your care team to check your phone number and text enrollment availability.'), { status: 409 });
     if (await isSmsSuppressed(sender, phone)) throw Object.assign(new Error('Texts are stopped. Contact your care team for help with the program’s re-enrollment instructions.'), { status: 409 });
     const programs = await clientTextPrograms(agencyId);
-    if (!programs.reminders || !programs.care || !/^[a-f0-9-]{36}$/i.test(input?.requestKey || '') || input?.confirm !== 'yes' || input.version !== CLIENT_TEXT_CONSENT_VERSION
+    if (!programs.reminders || !programs.care || programs.reminders.scope !== programs.care.scope || !/^[a-f0-9-]{36}$/i.test(input?.requestKey || '') || input?.confirm !== 'yes' || input.version !== CLIENT_TEXT_CONSENT_VERSION
         || input.disclosure !== clientTextDisclosure(programs.reminders) || normalizeSmsPhone(input.phone) !== phone
         || contexts.some(c => c.agencyId !== agencyId || c.phone !== phone)) {
       throw Object.assign(new Error('Reload and confirm the current texting disclosure for your saved phone.'), { status: 409 });
@@ -69,10 +74,14 @@ export async function beginGuardianSmsConsent({ userId, clientId, agencyId: sele
     contexts.push({ ...context, clientId: id });
   }
   const collectedAt=new Date().toISOString();
-  const evidence = c => ({ agencyId: c.agencyId, clientId: c.clientId, recipientUserId: userId, phone: c.phone, source: 'portal_preferences',
-    reference: `${userId}:${c.clientId}:${input.requestKey}`, version: input.version, disclosure: input.disclosure, collectedAt, restoreCategories: true });
-  const options = c => input.campaignChoice === true ? {beforeRecord:db=>enableCampaignReminderPreferences({...evidence(c),defaultEmail:c.preferences.channels?.email!==false},db)} : {};
-  if (contexts.length === 1) return input.campaignChoice === true ? recordAffirmativeClientTexts(evidence(contexts[0]),options(contexts[0])) : recordAffirmativeClientTexts(evidence(contexts[0]));
+  const evidence = c => ({ agencyId: c.agencyId, clientId: c.clientId, recipientUserId: userId, phone: c.phone, source: 'portal_preferences', guardianAccountScope:true,
+    ...(purpose ? { purposes:[purpose] } : {}), reference: `${userId}:${c.clientId}:${input.requestKey}`, version: input.version, disclosure: input.disclosure, collectedAt, restoreCategories: true });
+  const options = c => input.campaignChoice === true && (!purpose || purpose === 'reminders') ? {beforeRecord:db=>enableCampaignReminderPreferences({...evidence(c),defaultEmail:c.preferences.channels?.email!==false},db)} : {};
+  if (contexts.length === 1) {
+    const context = contexts[0];
+    const overrides = options(context);
+    return Object.keys(overrides).length ? recordAffirmativeClientTexts(evidence(context),overrides) : recordAffirmativeClientTexts(evidence(context));
+  }
   // One agency agreement covers the displayed, individually authorized profiles.
   // Its purpose-specific confirmations contain no client details and are sent once.
   const receipts = new Map(), clients = [];

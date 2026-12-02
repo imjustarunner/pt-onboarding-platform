@@ -1422,6 +1422,9 @@ export const getMyClientIntakeSignedDocumentDownloadUrl = async (req, res, next)
 
     const url = await StorageService.getSignedUrl(doc.signed_pdf_path, 60 * 30);
     const safeName = String(doc.signed_pdf_path || '').split('/').pop() || `intake-doc-${documentId}.pdf`;
+    const { logAuditEvent } = await import('../services/auditEvent.service.js');
+    await logAuditEvent(req, {actionType:'guardian_signed_document_accessed', agencyId:doc.agency_id || null,
+      targetType:'intake_document', targetId:documentId, metadata:{clientId}});
     res.json({ url, filename: safeName });
   } catch (e) {
     next(e);
@@ -1712,6 +1715,11 @@ export const postGuardianPlanRating = async (req, res, next) => {
 export const postGuardianPlanAcknowledgment = async (req, res, next) => {
   try {
     const { signGuardianPlan } = await import('../services/guardianPlanProgress.service.js');
-    return res.json(await signGuardianPlan(guardianPlanRequestContext(req), { ...req.body, linkId: parsePositiveInt(req.params.linkId) }));
+    const context = guardianPlanRequestContext(req), linkId = parsePositiveInt(req.params.linkId);
+    const result = await signGuardianPlan(context, { ...req.body, linkId });
+    const { logAuditEvent } = await import('../services/auditEvent.service.js');
+    await logAuditEvent(req, { actionType:'guardian_plan_signed', agencyId:context.agencyId,
+      targetType:'plan_signature', targetId:linkId, metadata:{clientId:context.clientId} });
+    return res.json(result);
   } catch (e) { next(e); }
 };

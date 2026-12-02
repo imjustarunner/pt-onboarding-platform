@@ -45,7 +45,8 @@ export async function workCalendarEvents(userId,agencyId,from,to,{summaryOnly=fa
   for(const o of uniqueOfficeReservations(office)){
     const utc=v=>{if(Number(o.events_stored_utc)===1)return parseUtcDate(v);const d=parseUtcDate(v);return zonedWallTimeToUtc({year:d.getUTCFullYear(),month:d.getUTCMonth()+1,day:d.getUTCDate(),hour:d.getUTCHours(),minute:d.getUTCMinutes(),timeZone:o.timezone || 'America/Denver'});};
     const s=utc(o.start_at),e=utc(o.end_at);if(e<=start || s>=end)continue;
-    const officeReservation = includeOfficeSyncMetadata && !summaryOnly && !o.client_id && !o.clinical_session_id && o.slot_state === 'ASSIGNED_BOOKED'
+    const officeReservation = includeOfficeSyncMetadata && !summaryOnly && o.slot_state === 'ASSIGNED_BOOKED'
+      && Boolean(o.client_id) === Boolean(o.clinical_session_id)
       ? {id:o.id,roomId:o.room_id,buildingId:o.office_location_id,googleEventId:o.google_provider_event_id,calendarEmail:o.google_provider_calendar_id,roomResourceEmail:o.google_room_resource_email}
       : null;
     const room = o.room_number ? `Room ${o.room_number}` : o.room_label || o.room_name || (o.room_id ? `Room #${o.room_id}` : '');

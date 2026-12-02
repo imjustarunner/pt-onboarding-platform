@@ -1506,6 +1506,11 @@ export async function sendEmailFromIdentity({
   try {
     await protectOutboundEmail({ ...deliveryEnvelope, actorUserId: generatedByUserId });
     await assertVerifiedGmailSender(gmail, identity.from_email);
+    if (source === 'manual' && templateType === 'hub_email' && generatedByUserId && !redirected.redirected
+        && identity.identity_key === `personal_${generatedByUserId}`) {
+      const { ensureAffiliatedSchoolEmailPosting } = await import('../affiliatedSchoolEmail.service.js');
+      await ensureAffiliatedSchoolEmailPosting({identity,userId:generatedByUserId,recipients:[deliveryEnvelope.to,deliveryEnvelope.cc,deliveryEnvelope.bcc]});
+    }
     await guardSessionCommentNotice({ templateType, userId, agencyId:identity.agency_id, to, cc, bcc, communicationId:comm?.id || null, claim:true });
     result = await deliverWorkspaceMime({ gmail, fromEmail: identity.from_email, requestBody, communicationId: comm?.id });
   } catch (sendErr) {

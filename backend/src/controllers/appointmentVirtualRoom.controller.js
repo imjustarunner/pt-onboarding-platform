@@ -1,7 +1,7 @@
 import staffTools from '../services/appointmentStaffTools.service.js';
 import pool from '../config/database.js';
 import {appointmentVirtualRooms} from '../services/appointmentVirtualRoom.service.js';
-import {prepareStaffAppointmentMeet,savedStaffAppointmentMeet} from '../services/staffAppointmentMeet.service.js';
+import {prepareStaffAppointmentMeet,regenerateStaffAppointmentMeet,savedStaffAppointmentMeet} from '../services/staffAppointmentMeet.service.js';
 import {buildDeliveryPlan} from '../services/sessionNotification.service.js';
 import {authorizedAppointmentClient} from '../services/guardianAppointments.service.js';
 import {guardianContextAllowsAppointment} from '../services/clientServiceEnrollment.service.js';
@@ -37,7 +37,7 @@ async function details(appointment,user,{reveal=false}={}) {
   const scope=await appointmentVirtualRooms.scope(appointment);
   const room=scope?await appointmentVirtualRooms.read(appointment):null;
   const url=room?.url || await savedStaffAppointmentMeet(appointment);
-  return {available:!!scope,recurring:!!scope?.recurring,ready:!!url,type:room?.type||'google_meet',revision:room?.revision||0,canReveal,canReplace:canReveal,
+  return {available:!!scope,recurring:!!scope?.recurring,ready:!!url,type:room?.type||'google_meet',revision:room?.revision||0,canReveal,canReplace:canReveal,canUseDoxy:canReveal && !scope?.group,
     ...(reveal?{url}:{}),scopeLabel:scope?.recurring?'This client’s recurring series':'This appointment'};
 }
 export const getVirtualRoom=async(req,res,next)=>{try{res.set?.('Cache-Control','no-store');const a=await staffTools.authorize(req.user,Number(req.params.id));res.json(await details(a,req.user,{reveal:req.query.reveal==='1'}));}catch(e){next(e);}};
@@ -48,6 +48,59 @@ export const replaceVirtualRoom=async(req,res,next)=>{try{
   if(!Number.isInteger(req.body.revision)||req.body.confirmFuture!==true)throw fail(400,'Review and confirm the room change for future sessions.');
   await appointmentVirtualRooms.replace(a,req.body.url,req.user.id,req.body.revision);res.json(await details(a,req.user));
 }catch(e){next(e);}};
+export const regenerateVirtualRoom = async (req, res, next) => {
+  try {
+    const appointment = await roomOperationsAccess(req.user, Number(req.params.id));
+    if (Number(req.user.id) !== Number(appointment.providerUserId)) throw fail(403,'Only the assigned provider can generate a new room link.');
+    if (!Number.isSafeInteger(req.body.revision) || req.body.revision < 0 || req.body.confirmFuture !== true) {
+      throw fail(400,'Review and confirm the room change for future sessions.');
+    }
+    const result = await regenerateStaffAppointmentMeet(appointment, req.user.id, {expectedRevision:req.body.revision});
+    res.set('Cache-Control','no-store').json({ ...await details(appointment,req.user), ...result });
+  } catch (error) { next(error); }
+};
+
+export const reconcileUpcomingGoogleRooms = async (req, res, next) => {
+  try {
+    const agencyId = Number(req.body.agencyId), userId = Number(req.user.id);
+    const providerId = Number(req.body.providerId || userId);
+    const cursor = Number(req.body.afterId || 0);
+    if (![agencyId,providerId].every(id => Number.isSafeInteger(id) && id > 0) || !Number.isSafeInteger(cursor) || cursor < 0
+        || req.body.confirmFuture !== true) throw fail(400,'Confirm upcoming Google Meet repairs for the selected provider and practice.');
+    if (providerId !== userId && !['admin','super_admin','agency_admin','backoffice_admin','scheduler'].includes(req.user.role)) {
+      throw fail(403,'Only the assigned provider or a scheduling administrator can repair upcoming meeting links.');
+    }
+    const { default: User } = await import('../models/User.model.js');
+    if (req.user.role !== 'super_admin' && !(await User.getAgencies(userId)).some(agency => Number(agency.id) === agencyId)) {
+      throw fail(403,'Practice access is required.');
+    }
+    const batchSize = 15;
+    const [rows] = await pool.execute(`SELECT a.id FROM appointments a
+      LEFT JOIN provider_schedule_events se ON se.id=a.provider_schedule_event_id
+        AND se.agency_id=a.agency_id AND se.provider_id=a.provider_user_id
+      WHERE a.agency_id=? AND a.provider_user_id=? AND a.id>? AND a.start_at>UTC_TIMESTAMP()
+        AND a.status IN ('scheduled','confirmed','client_confirmed')
+        AND a.modality IN ('VIRTUAL','TELEHEALTH','VIDEO','ONLINE') AND COALESCE(a.audio_only,0)=0
+        AND (a.video_room_mode='google_meet' OR (a.video_room_mode IS NULL AND se.google_meet_link LIKE 'https://meet.google.com/%'))
+      ORDER BY a.id LIMIT ?`, [agencyId,providerId,cursor,batchSize + 1]);
+    const batch = rows.slice(0,batchSize);
+    const results = [];
+    // Limit simultaneous calls to the organizer's external account.
+    for (let index = 0; index < batch.length; index += 3) {
+      results.push(...await Promise.all(batch.slice(index,index+3).map(async ({id}) => {
+        try {
+          const appointment = await roomOperationsAccess(req.user, id);
+          if (Number(appointment.agencyId) !== agencyId || Number(appointment.providerUserId) !== providerId) throw fail(409,'Appointment changed.');
+          return { id, ...await regenerateStaffAppointmentMeet(appointment, userId, {onlyUnverified:true}) };
+        } catch (error) {
+          return { id, needsReview:true, message:error.status && error.status < 500 ? error.message : 'Google Meet did not confirm a new room.' };
+        }
+      })));
+    }
+    res.set('Cache-Control','no-store').json({results,nextAfterId:rows.length > batchSize ? Number(batch.at(-1).id) : null});
+  } catch (error) { next(error); }
+};
+
 export const virtualLinkRecipients=async(req,res,next)=>{try{res.set?.('Cache-Control','no-store');const a=await roomOperationsAccess(req.user,Number(req.params.id));res.json({recipients:await recipients(a)});}catch(e){next(e);}};
 export const sendVirtualLink=async(req,res,next)=>{try{
   const a=await roomOperationsAccess(req.user,Number(req.params.id));
