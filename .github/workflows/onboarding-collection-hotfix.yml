@@ -64,7 +64,7 @@ jobs:
           npm rebuild --prefix backend bcrypt
       - name: Verify fixture isolation and actual online-form schema
         run: |
-          node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
+          node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/portal-transition-readonly-preflight.test.mjs backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.hiring-workspace.config.js backend/src/services/__tests__/hire.onboardingWorkbench.mysql.test.js backend/src/services/__tests__/hire.onboardingSourcePacket.test.js --maxWorkers=2 --testTimeout=20000 --reporter=default --reporter=json --outputFile=/tmp/nlu-loader-backend.json
       - name: Verify packet review interface
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.hiring-workspace.config.js frontend/src/views/admin/__tests__/OnboardingWorkbench.test.js frontend/src/views/__tests__/hire.setup.test.js --maxWorkers=2 --reporter=default --reporter=json --outputFile=/tmp/nlu-loader-frontend.json
