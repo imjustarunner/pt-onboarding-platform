@@ -400,14 +400,22 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const care=mysql.createPool({...connection,user:'root',database:other,multipleStatements:true});
   try{
    await care.query(`CREATE TABLE clinical_notes LIKE ${database}.clinical_notes;CREATE TABLE clinical_treatment_plans LIKE ${database}.clinical_treatment_plans;
-    INSERT INTO clinical_treatment_plans SELECT * FROM ${database}.clinical_treatment_plans;`);
+    INSERT INTO clinical_treatment_plans SELECT * FROM ${database}.clinical_treatment_plans;
+    CREATE TABLE client_outcome_measure_responses(id INT PRIMARY KEY,client_id INT,agency_id INT);
+    INSERT INTO client_outcome_measure_responses VALUES(91,2,450);`);
    await state.pool.query('DELETE FROM clinical_treatment_plans');state.clinicalOverride=care;
+   const stale=await schoolPreview(1);
+   await care.query('INSERT INTO client_outcome_measure_responses VALUES(92,2,450)');
+   await expect(schoolMerge(1,stale)).rejects.toThrow('Reopen the comparison');
+   await care.query('DELETE FROM client_outcome_measure_responses WHERE id=92');
    const reviewed=await schoolPreview(1);
    await state.pool.query("CREATE TRIGGER fail_two_schema_merge BEFORE UPDATE ON clients FOR EACH ROW BEGIN IF NEW.status='ARCHIVED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic two-schema failure'; END IF; END");
    try{await expect(schoolMerge(1,reviewed)).rejects.toThrow('Synthetic two-schema failure');}finally{await state.pool.query('DROP TRIGGER fail_two_schema_merge');}
    let [[plan]]=await care.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(2);
+   let [[outcome]]=await care.query('SELECT client_id FROM client_outcome_measure_responses');expect(outcome.client_id).toBe(2);
    let [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ACTIVE');
    await schoolMerge(1,await schoolPreview(1));[[plan]]=await care.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(1);
+   [[outcome]]=await care.query('SELECT client_id FROM client_outcome_measure_responses');expect(outcome.client_id).toBe(1);
    [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ARCHIVED');
   }finally{state.clinicalOverride=null;await care.end();await admin.query(`DROP DATABASE ${other}`);}
  });
