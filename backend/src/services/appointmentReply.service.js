@@ -237,10 +237,8 @@ export async function applyAppointmentReply({
       if (!evaluation.allowed) throw new Error(evaluation.blockReason || 'Cancellation needs staff review.');
       if (Number(evaluation.recommendedFeeCents) > 0) {
         if (serviceSetting.isSchool) throw new Error('The school cancellation needs staff review before a fee can be assessed.');
-        const Agency = (await import('../models/Agency.model.js')).default;
-        const { buildPublicAppUrl } = await import('../utils/publicPortalUrl.js');
-        const agency = await Agency.findById(aid);
-        const portal = `${buildPublicAppUrl(agency, 'guardian')}?panel=appointments&clientId=${Number(clientId)||''}&appointmentId=${appt.id}`;
+        const {clientFamilyPortalUrl}=await import('./clientPortalContext.service.js');
+        const portal=await clientFamilyPortalUrl({agencyId:aid,clientId,path:`guardian?panel=appointments&clientId=${Number(clientId)||''}&appointmentId=${appt.id}`});
         const amount = (evaluation.recommendedFeeCents / 100).toFixed(2);
         await notifyProviderInApp(appt, 'Cancellation awaiting fee acknowledgment',
           `The family requested cancellation of appointment #${appt.id}. They must acknowledge the $${amount} fee before it is canceled.`);

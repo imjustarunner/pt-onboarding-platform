@@ -1,0 +1,8 @@
+{
+  "endpoint": "https://app.itsco.health/api/app-version",
+  "scope": "Public build metadata only. No authentication, account records or configuration secrets accessed.",
+  "buildId": "9b48b0780af8367b943d4b3d26cc2d89d31c8e43",
+  "revision": "onboarding-backend-g46775136201a1",
+  "ready": true,
+  "comparison": "The audit branch started at this exact live backend commit. SSO sender policy was validated from that source. No individual production account flags or message headers were inspected."
+}

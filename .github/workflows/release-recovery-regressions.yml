@@ -80,4 +80,12 @@ jobs:
           ./frontend/node_modules/.bin/vitest run --config backend/vitest.clinical-workflow-followup.config.js
           ./frontend/node_modules/.bin/vitest run --config frontend/vitest.clinical-workflow-followup.config.js
           node --test backend/src/services/__tests__/noteAidTermination.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js
+      - name: Family email destinations and SSO sender policy
+        env:
+          SKIP_DB_CONNECT: '1'
+          NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
+        run: |
+          ./frontend/node_modules/.bin/vitest run --config backend/vitest.family-email-links.config.js
+          ./frontend/node_modules/.bin/vitest run --config backend/vitest.sso-message-routing-audit.config.js
+          ./frontend/node_modules/.bin/vitest run --config frontend/vitest.sso-message-routing-audit.config.js
       - run: node --test scripts/check-production-release.test.mjs scripts/check-paired-release.test.mjs

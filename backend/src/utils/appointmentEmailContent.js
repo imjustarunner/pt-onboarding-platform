@@ -35,3 +35,9 @@ export function appointmentActionsHtml(links, {tutoring = false} = {}) {
     return `<p style="margin:${primary ? '24px 0 14px' : '10px 0'}"><a data-appointment-action="${primary ? 'primary' : 'secondary'}" href="${e(url)}" style="display:block;text-align:center;text-decoration:none;border:1px solid ${primary ? '#16457c' : '#cbd6e3'};border-radius:8px;background:${primary ? '#16457c' : '#ffffff'};color:${primary ? '#ffffff' : '#40536b'};padding:${primary ? '18px 24px' : '9px 14px'};font-size:${primary ? '18px' : '13px'};font-weight:${primary ? '700' : '400'}">${e(label)}</a></p>`;
   }).join('');
 }
+
+export function appointmentPortalActionHtml({label='Review my appointments',url}, options={}) {
+  if(!url)return '';
+  return appointmentCta({label,url,action:'review'},{primary:true,tutoring:false,...options})
+    + `<p data-appointment-fallback="true" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere">If the button does not open, use this link: <a href="${e(url)}">${e(url)}</a></p>`;
+}

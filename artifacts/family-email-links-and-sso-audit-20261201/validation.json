@@ -1,0 +1,60 @@
+{
+  "familyEmail": {
+    "config": "backend/vitest.family-email-links.config.js",
+    "passed": 750,
+    "failed": 0,
+    "skipped": 40,
+    "filesPassed": 63,
+    "skipReason": "Four existing opt-in MySQL integration suites require their isolated fixtures: accountSecurity, securityEvidence, schoolPortalEmail and familyPortalEmail.recipient."
+  },
+  "ssoBackend": {
+    "config": "backend/vitest.sso-message-routing-audit.config.js",
+    "passed": 127,
+    "failed": 0,
+    "skipped": 0,
+    "filesPassed": 9
+  },
+  "frontend": {
+    "config": "frontend/vitest.sso-message-routing-audit.config.js",
+    "passed": 152,
+    "failed": 0,
+    "skipped": 0,
+    "filesPassed": 5
+  },
+  "browser": {
+    "checksPassed": 4,
+    "viewports": [
+      1000,
+      375
+    ],
+    "evidence": "browser-acceptance.json",
+    "transport": "Fresh isolated headless Chrome loading fictional generated HTML. External requests blocked. No application sign-in or email send."
+  },
+  "productionBundle": {
+    "command": "NODE_OPTIONS=--max-old-space-size=8192 node node_modules/vite/bin/vite.js build",
+    "directory": "frontend",
+    "status": "passed",
+    "warnings": [
+      "Existing large-chunk and mixed static/dynamic import warnings"
+    ]
+  },
+  "otherValidation": [
+    "git diff --check",
+    "JavaScript syntax checks",
+    "Workflow YAML parsed"
+  ],
+  "earlierFailuresResolved": [
+    "Sparse checkout initially omitted migration fixtures and a required public frontend SVG. Added those existing repository paths.",
+    "Updated the fee-acknowledgment fixture to exercise the new family portal helper and expected AuricWell host.",
+    "An escaped regex in the initial legacy-navigation helper failed syntax validation and was corrected before the final passing tests.",
+    "Restarted one local build after adding the final other-tenant redirect guard. No deployment was canceled.",
+    "The new pending-family cancellation test initially used a mismatched mocked consent email. It now verifies the exact recipient-checked address and passes."
+  ],
+  "limits": [
+    "40 native MySQL cases were skipped locally; no production database was used.",
+    "Remote CI and the paired deployed end-to-end checks belong to the separate release chat.",
+    "Vite validates the application bundle; unchanged standalone marketing-site packaging is not rerun in this task.",
+    "Existing emails are not resent and account setup is not changed. Tonight\u2019s separate invitation process still handles account invitations."
+  ],
+  "publicLiveMetadata": "live-version-check.json"
+}

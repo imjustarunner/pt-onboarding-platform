@@ -1,4 +1,4 @@
-import { appointmentCta } from '../utils/appointmentEmailContent.js';
+import { appointmentCta,appointmentPortalActionHtml } from '../utils/appointmentEmailContent.js';
 import { batchAppointmentNoticeKind } from '../utils/appointmentNoticeKind.js';
 import { FAMILY_APPOINTMENT_LOGIN, familyCancellationAttribution } from './appointmentCancellationCopy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
@@ -81,7 +81,7 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
     const entry = visibleEntries[index], url = entry.portalUrl || portalUrl;
     const label = `Review appointment on ${appointmentTimeLabel(entry.appointment.startAt, entry.appointment.sourceTimezone || 'America/Denver')}`;
     return { ...section, text: `${section.text}\n${label}: ${url}`,
-      html: `${section.html}<p><a href="${escapeNoticeHtml(url)}">${escapeNoticeHtml(label)}</a></p>` };
+      html: `${section.html}${appointmentCta({label,url},{tutoring:false})}` };
   });
   const tutoring=visibleEntries.every(e=>!e.cancellation&&['learning','tutoring'].includes(e.appointment.businessType));
   const footer = entries.every(e => e.payload.facts?.absenceSource) ? '' : tutoring ? `${visibleEntries.every(e=>e.hasResponseActions)?'Use the buttons to respond. No sign-in is needed to respond. Any cancellation policy still applies. ':''}For help, reply to this email to contact Support.` : 'Please reply to this email to reach our support team. Use the secure portal for appointment details.';
@@ -91,9 +91,7 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
   const portalHref = tutoringReview || portalLink?.url || visibleEntries.at(-1)?.portalUrl || portalUrl;
   const remindersText = textReminderUrl ? `\n\nWant appointment reminders by text? Set up text reminders: ${textReminderUrl}` : '';
   const remindersHtml = textReminderUrl ? `<p style="margin-top:24px"><a href="${escapeNoticeHtml(textReminderUrl)}" style="display:inline-block;padding:10px 15px;border:1px solid #163b65;border-radius:8px;color:#163b65;text-decoration:none;font-weight:bold">Set up text reminders</a></p>` : '';
-  const reviewHtml = tutoring
-    ? appointmentCta({label:portalLabel,url:portalHref})
-    : `<p><a href="${escapeNoticeHtml(portalHref)}">${escapeNoticeHtml(portalLabel)}</a></p>`;
+  const reviewHtml = appointmentPortalActionHtml({label:portalLabel,url:portalHref},{tutoring,primary:!tutoring&&!visibleEntries.some(entry=>entry.actionHtml)});
   return {
     subject: sections.length === 1 ? sections[0].subject : batchAppointmentNoticeKind(entries) === 'appointment_scheduled' ? 'Your appointments are scheduled' : 'Your appointment schedule has been updated',
     text: `${linkedSections.map(s => s.text).join('\n\n')}\n\n${scheduleLabel}: ${portalHref}\n\n${footer}${remindersText}`,

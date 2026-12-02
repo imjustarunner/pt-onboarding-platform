@@ -8,9 +8,17 @@ import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNote
 import { futureAppointment, scheduleNoticeDeadline, buildScheduleNoticeMessage } from './scheduleNoticeMessage.service.js';
 import { cancellationEmailReceipts, needsCancellationReceipt, appendCancellationReceipt } from './cancellationEmailReceipt.service.js';
 import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.service.js';
-import {appointmentEmailLinks,appointmentActionsHtml} from '../utils/appointmentEmailContent.js';
+import {appointmentEmailLinks,appointmentActionsHtml,appointmentPortalActionHtml} from '../utils/appointmentEmailContent.js';
 
 const sqlDate = d => d.toISOString().slice(0, 19).replace('T', ' ');
+function reviewedLetterMessage(message, letter, link) {
+  const text=String(letter.text);
+  const html=`<p>${text.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])).replaceAll('\n','<br>')}</p>`;
+  return {...message,subject:letter.subject||message.subject,
+    text:link?.url?`${text}\n\n${link.label}: ${link.url}`:text,
+    html:html+appointmentPortalActionHtml(link||{})};
+}
+
 async function textOptedInParent(d, { agencyId, clientId, target, facts, portalUrl, actorUserId }) {
   const allowed = await d.reviewedRecipientAllowed(clientId, agencyId, target, 'sms', {
     reviewedCancellationToken: facts.reviewedCancellationToken, reviewedCancellationItemKey: facts.reviewedCancellationItemKey, actorUserId });
@@ -68,14 +76,13 @@ const defaults = {
   offers: async () => (await import('./appointmentReplacementOffer.service.js')).replacementOffers,
   cancellationMessage: async (...args) => (await import('./appointmentCancellationNotification.service.js')).buildCancellationNotification(...args),
   portal: async (agencyId, clientId, appointmentId, appointment) => {
-    const agency = await (await import('../models/Agency.model.js')).default.findById(agencyId);
     const { listClientServices, serviceMatchesAppointment } = await import('./clientServiceEnrollment.service.js');
     const matches = appointment ? (await listClientServices(clientId, agencyId)).filter(service => serviceMatchesAppointment(service, appointment)) : [];
     // An ambiguous service must be selected in the authenticated portal. Do not
     // silently open the first (possibly clinical) service for a tutoring visit.
     const serviceQuery = matches.length === 1 ? `&serviceId=${matches[0].id}` : '';
-    return (await import('../utils/publicPortalUrl.js')).buildPublicAppUrl(agency,
-      `guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointmentId}${serviceQuery}`);
+    return (await import('./clientPortalContext.service.js')).clientFamilyPortalUrl({agencyId,clientId,
+      path:`guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointmentId}${serviceQuery}`});
   }
 };
 
@@ -316,8 +323,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             return {};
           });const url=providerCopy?providerTutoringOutcomeUrl(portalUrl,appointment.id):portalUrl;recipientMessage=buildTutoringMissedNotice(appointment,url,{...names,providerCopy,clientMessage:entries[0].cancellation?.clientFacingReason});}
         const signedLetter = entries[0]?.payload?.facts?.reviewedMessage?.[target?.role === 'client' ? 'client' : target?.role === 'guardian' ? 'guardian' : ''];
-        if (signedLetter?.text) recipientMessage = { ...recipientMessage, subject: signedLetter.subject || recipientMessage.subject, text: signedLetter.text,
-          html: `<p>${String(signedLetter.text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])).replaceAll('\n', '<br>')}</p>` };
+        if (signedLetter?.text) recipientMessage = reviewedLetterMessage(recipientMessage,signedLetter,{label:'Review my appointments',url:portalUrl});
         let body = channel === 'sms' ? recipientMessage.sms : recipientMessage.text;
         const [delivery] = await db.execute(`INSERT INTO appointment_schedule_notice_deliveries (batch_id,channel,message_json,recipient_key) VALUES (?,?,?,?)`, [batchId,channel,d.encrypt(JSON.stringify(recipientMessage)),target?.key || 'default']);
         try {
@@ -346,28 +352,32 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             && (individualEmail ? individualAllowed : operational ? Object.hasOwn(consent,'emailAddress') : consent[channel]) && prefs.schedulingChangesEnabled !== false && prefs.providerPushedUpdatesEnabled !== false
             && (individualEmail || operational || prefs.isDefault || prefs.channels?.[channel] !== false)
             && (channel !== 'sms' || tenant?.channelsEnabled?.sms === true);
-          if (permitted && channel === 'email' && !providerCopy && recipient && !signedLetter?.text
+          if (permitted && channel === 'email' && !providerCopy && recipient
               && !target?.operationalOnly && entries.every(entry => !entry.payload.facts?.absenceSource && !entry.payload.facts?.guardianSummary)
               && (!target?.userId || family.recipients.some(member => Number(member.userId) === Number(target.userId)))) {
-            let addedJoin=false;const recipientEntries=[];
+            let addedJoin=false,textReminderUrl=null;const recipientEntries=[];
             const portalLink=await d.portalAccess({appointment:entries[0].appointment,clientId:seed.client_id,to:recipient}).catch(()=>null);
             const deliveryPortalUrl=portalLink?.url||portalUrl;
-            for(const entry of entries){
-              if (entry.cancellation) { recipientEntries.push(entry); continue; }
-              const input={appointment:entry.appointment,clientId:seed.client_id,to:recipient,guardianUserId:target?.userId};
-              const response=await d.tutoringResponse(input)||await d.officeResponse(input).catch(()=>null);
-              const join=await d.joinEmail({appointment:entry.appointment,clientId:seed.client_id,to:recipient});
-              if(response?.links){
-                const links=appointmentEmailLinks(entry.appointment,response.links,join,+d.now());
-                recipientEntries.push({...entry,portalUrl:response.reviewUrl,tutorName:response.tutorName,hasResponseActions:true,
-                  actionText:links.map(link=>`${link.label}: ${link.url}`).join('\n')+(join?.detailsText?'\n'+join.detailsText:''),
-                  actionHtml:appointmentActionsHtml(links,{tutoring:['learning','tutoring'].includes(entry.appointment.businessType)})+(join?.detailsHtml||'')});
-              }else recipientEntries.push({...entry,actionText:[response?.text,join?.text].filter(Boolean).join('\n\n'),actionHtml:(response?.html||'')+(join?.html||'')});
-              if(response||join)addedJoin=true;
+            if(signedLetter?.text){
+              if(portalLink)recipientMessage=reviewedLetterMessage(recipientMessage,signedLetter,portalLink);
+            }else{
+              for(const entry of entries){
+                if (entry.cancellation) { recipientEntries.push(entry); continue; }
+                const input={appointment:entry.appointment,clientId:seed.client_id,to:recipient,guardianUserId:target?.userId};
+                const response=await d.tutoringResponse(input)||await d.officeResponse(input).catch(()=>null);
+                const join=await d.joinEmail({appointment:entry.appointment,clientId:seed.client_id,to:recipient});
+                if(response?.links){
+                  const links=appointmentEmailLinks(entry.appointment,response.links,join,+d.now());
+                  recipientEntries.push({...entry,portalUrl:response.reviewUrl,tutorName:response.tutorName,hasResponseActions:true,
+                    actionText:links.map(link=>`${link.label}: ${link.url}`).join('\n')+(join?.detailsText?'\n'+join.detailsText:''),
+                    actionHtml:appointmentActionsHtml(links,{tutoring:['learning','tutoring'].includes(entry.appointment.businessType)})+(join?.detailsHtml||'')});
+                }else recipientEntries.push({...entry,actionText:[response?.text,join?.text].filter(Boolean).join('\n\n'),actionHtml:(response?.html||'')+(join?.html||'')});
+                if(response||join)addedJoin=true;
+              }
+              textReminderUrl = target?.userId && !target.operationalOnly && entries.some(entry => entry.cancellation && !entry.payload.facts?.guardianSummary && !entry.payload.facts?.absenceSource)
+                ? await d.textReminderSetup({agencyId:seed.agency_id,clientId:seed.client_id,userId:target.userId}).catch(() => null) : null;
+              recipientMessage=buildScheduleNoticeMessage(recipientEntries,recipientEntries.at(-1)?.portalUrl||deliveryPortalUrl,{recipientUserId:target?.userId||null,portalLink,textReminderUrl});
             }
-            const textReminderUrl = target?.userId && !target.operationalOnly && entries.some(entry => entry.cancellation && !entry.payload.facts?.guardianSummary && !entry.payload.facts?.absenceSource)
-              ? await d.textReminderSetup({agencyId:seed.agency_id,clientId:seed.client_id,userId:target.userId}).catch(() => null) : null;
-            recipientMessage=buildScheduleNoticeMessage(recipientEntries,recipientEntries.at(-1)?.portalUrl||deliveryPortalUrl,{recipientUserId:target?.userId||null,portalLink,textReminderUrl});
             body=recipientMessage.text;
             if(addedJoin||portalLink||textReminderUrl)await db.execute('UPDATE appointment_schedule_notice_deliveries SET message_json=? WHERE id=?',[d.encrypt(JSON.stringify(recipientMessage)),delivery.insertId]);
           }

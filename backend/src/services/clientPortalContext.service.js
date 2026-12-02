@@ -97,3 +97,12 @@ export async function intakePortalForClients(agency, {clients=[], ...options}={}
   }));
   return intakeClientPortal(agency,{...options,clients:scoped});
 }
+
+/** Family appointment links need chart/tenant context, not the staff app host. */
+export async function clientFamilyPortalUrl({agencyId,clientId,path='guardian'}) {
+  const Client=(await import('../models/Client.model.js')).default;
+  const client=await Client.findById(clientId);
+  if(!client)throw fail('The client’s portal context is unavailable.');
+  const {portal}=await resolveClientPortalContext(client,{agencyId:Number(agencyId)});
+  return clientPortalAppUrl(portal,path);
+}

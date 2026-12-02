@@ -117,3 +117,19 @@ it('requires the verified work address and ITSCO sender for appointment routing'
   resolveMessagesSendMailbox.mockResolvedValue({ identity: { id: 8, agency_id: 2 }, fromEmail: 'support@itsco.health' });
   await expect(resolveEmailSendMailbox({ agencyId: 2, userId: 5, inbox, appointmentReplyRouting: true })).rejects.toMatchObject({ status: 400 });
 });
+
+it('keeps SSO replies in Messages even if a saved tenant identity has a stale individual Reply-To',async()=>{
+ User.getAgencies.mockResolvedValue([managedAgency]);workspaceMailboxType.mockResolvedValue('user');
+ User.findById.mockResolvedValue({id:5,sso_password_override:0,login_is_group_email:0,personal_email:'private@example.test'});
+ resolveMessagesSendMailbox.mockResolvedValue({identity:{id:8,agency_id:2,is_active:1,reply_to:'private@example.test'},fromEmail:'messages@itsco.health',replyTo:'private@example.test',inbox:{id:99}});
+ const mailbox=await resolveEmailSendMailbox({agencyId:2,userId:5,inbox});
+ expect(mailbox).toMatchObject({fromEmail:'messages@itsco.health',replyTo:'messages@itsco.health',routing:'workspace_user',inbox:{id:10,owner_user_id:5}});
+ expect(mailbox.replyTo).not.toBe('private@example.test');
+});
+it('keeps an explicitly selected Messages reply on Messages for an unconverted SSO mailbox',async()=>{
+ User.getAgencies.mockResolvedValue([managedAgency]);workspaceMailboxType.mockResolvedValue('user');
+ findPersonalInbox.mockResolvedValue(inbox);
+ Identity.findById.mockResolvedValue({id:8,agency_id:2,is_active:1,identity_key:'messages',from_email:'messages@itsco.health',reply_to:'private@example.test'});
+ const selected={id:99,agency_id:2,kind:'shared',sender_identity_id:8,from_email:'messages@itsco.health'};
+ expect(await resolveEmailSendMailbox({agencyId:2,userId:5,inbox:selected,keepMessagesRoute:true})).toMatchObject({fromEmail:'messages@itsco.health',replyTo:'messages@itsco.health',inbox:{id:99}});
+});

@@ -1,0 +1,71 @@
+{
+  "status": "Awaiting the separate release chat. Not deployed.",
+  "source": {
+    "branch": "codex/family-email-links-and-sso-audit-20261201",
+    "implementationCommit": "01e426406bd6ae67935c82f1331b78e8546aa944",
+    "baseAndObservedLiveBackendCommit": "9b48b0780af8367b943d4b3d26cc2d89d31c8e43",
+    "finalTip": "The subsequent handoff-only commit is the final source tip; its full immutable SHA is supplied in the final chat."
+  },
+  "scope": "SSO sender/signature/reply routing audit plus clinical family email destinations, buttons, existing-link recovery and recipient-checked setup actions.",
+  "findings": [
+    "The owner clarified that SSO replies should return to Messages and remain in the app. Current live-source routing already uses messages@ for SSO manual Messages sends, preserves the staff signature and keeps Reply-To on messages@. No sender-policy production change was necessary.",
+    "The signature and sender tests include owned Workspace users, transitioned work Groups, stale identity Reply-To settings, mailbox ownership, scheduled sends and thread recovery. No individual production account flags were inspected or changed.",
+    "The supervision screenshot shows the supervisee signature recorded and supervisor signature pending. It is separate from email sender/portal URL selection; no agreement records were opened or changed.",
+    "Appointment notice fallback URLs used the staff/public app URL builder. Reviewed cancellation letters could also bypass the existing recipient-checked portal setup/sign-in action and render only plain links."
+  ],
+  "changes": [
+    "Appointment notice and fee-acknowledgment family links use the existing chart-aware client portal context. Clinical destinations use https://auricwell.com/<tenant>/guardian with client, appointment, service, query and fragment context retained.",
+    "Clinical family HTML and plain-text transport repairs recognized legacy same-tenant family links in queued/reviewed content. Staff routes, other-tenant destinations, learning-only portals and external Google Meet destinations are preserved.",
+    "Cancellation, reviewed-letter, batch and normal schedule notices include styled appointment buttons plus visible fallback links. Existing action hierarchy is retained for tutoring/response controls.",
+    "Authorized reviewed family letters can use the existing recipient-checked setup/sign-in action. Signed narrative text is retained; system action links are appended. Operational-only contacts do not gain portal access.",
+    "Previously sent ITSCO /guardian and /itsco/guardian links, including login redirects retaining a guardian destination, recover to AuricWell in the frontend guard. Staff sessions, previews, explicit other portals and unrelated hosts are excluded.",
+    "Added CI recovery checks, synthetic HTML/MIME previews, desktop/phone screenshots and SSO/composer/legacy navigation regressions."
+  ],
+  "validation": {
+    "report": "validation.json",
+    "familyEmailPassed": 750,
+    "ssoBackendPassed": 127,
+    "frontendPassed": 152,
+    "browserChecksPassed": 4,
+    "frontendProductionBundle": "passed with NODE_OPTIONS=--max-old-space-size=8192",
+    "finalFailures": 0,
+    "skipped": 40,
+    "skips": "Four existing opt-in MySQL integration suites require isolated fixtures. Native MySQL and deployed sign-in/send verification remain for release.",
+    "earlierFailures": "Resolved sparse-checkout fixture/asset omissions, an initial regex syntax issue and a mismatched mocked recipient. Complete details are recorded in validation.json.",
+    "remoteCI": "Not manually triggered. Combined integration/release CI remains with the release coordinator."
+  },
+  "deploymentRequirements": {
+    "pairedBackendFrontend": true,
+    "target": "ptonboard-dev/us-west3",
+    "backend": "onboarding-backend",
+    "frontend": "onboarding-frontend",
+    "migrations": [],
+    "newEnvironmentVariables": [],
+    "configurationChanges": [],
+    "localBuild": "Vite application production bundle passed. Unchanged standalone marketing-site packaging was not rerun."
+  },
+  "releaseChecks": [
+    "Integrate the final feature tip with other prepared work and run combined CI, including the extended recovery regression job.",
+    "Verify provider-authored cancellation and ordinary schedule emails render a visible button and fallback on auricwell.com in both HTML and plain text.",
+    "Verify existing family account sign-in and pending-family setup actions through normal authorized sign-in. Account setup remains governed by existing relationship, privacy, status and token checks.",
+    "Coordinate with tonight’s separately planned family invitation process; this feature chat did not run it or send invitations.",
+    "Verify previously sent ITSCO family links recover to AuricWell while staff sign-in, school routes and superadministrator previews remain in their intended workspace.",
+    "Verify clinical virtual-session portal links use the clinical host and actual Google Meet links retain the separate meeting-link implementation being handled elsewhere.",
+    "Verify SSO manual Messages mail uses messages@, staff signature and Reply-To messages@ with inbound replies in the correct owned app thread; verify transitioned work Groups retain their owned work sender."
+  ],
+  "executionReceipt": {
+    "identity": "Codex Automation <codex@localhost> for Git; local fictional fixtures and fresh isolated headless Chrome for testing.",
+    "productionReads": "One anonymous public /api/app-version request, returning build/revision/readiness metadata only; see live-version-check.json.",
+    "applicationRecordsRead": 0,
+    "productionRecordsWritten": 0,
+    "emailsSent": 0,
+    "applicationIdentityAssumed": false,
+    "deploymentActions": 0
+  },
+  "storage": {
+    "temporaryCheckout": "/private/tmp/pt-sso-message-routing-audit-20261201",
+    "dependencies": "Reused existing backend/frontend dependencies through symlinks; no dependencies copied.",
+    "buildArtifacts": "Task-generated frontend/dist removed after validation.",
+    "cleanup": "After verifying the remote feature SHA, remove only task symlinks, temporary logs and clean checkout via ordinary git worktree remove. Retain all evidence on the named branch."
+  }
+}

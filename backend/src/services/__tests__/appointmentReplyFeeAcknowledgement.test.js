@@ -1,5 +1,6 @@
 import {beforeEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({execute:vi.fn(),find:vi.fn(),update:vi.fn(),evaluate:vi.fn(),cancel:vi.fn(),notify:vi.fn(),authorize:vi.fn()}));
+const m=vi.hoisted(()=>({execute:vi.fn(),find:vi.fn(),update:vi.fn(),evaluate:vi.fn(),cancel:vi.fn(),notify:vi.fn(),authorize:vi.fn(),portalUrl:vi.fn()}));
+vi.mock('../clientPortalContext.service.js',async original=>({...await original(),clientFamilyPortalUrl:m.portalUrl}));
 vi.mock('../guardianAppointments.service.js',()=>({requireGuardianCancellation:m.authorize}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute}}));
 vi.mock('../../models/Appointment.model.js',()=>({default:{findById:m.find,update:m.update}}));
@@ -10,10 +11,10 @@ vi.mock('../bookingCancellationPolicy.service.js',()=>({evaluateCancel:m.evaluat
 vi.mock('../appointment.service.js',()=>({cancelAppointment:m.cancel}));
 vi.mock('../notificationDispatcher.service.js',()=>({default:{createNotificationAndDispatch:m.notify}}));
 import {applyAppointmentReply,escalateUnknownAppointmentReply} from '../appointmentReply.service.js';
-beforeEach(()=>{vi.resetAllMocks();m.execute.mockResolvedValue([{insertId:91}]);m.find.mockResolvedValue({id:68,status:'scheduled',agencyId:450,providerUserId:1433,startAt:'2099-11-02 17:00:00'});m.evaluate.mockResolvedValue({allowed:true,recommendedFeeCents:8000});});
+beforeEach(()=>{vi.resetAllMocks();m.portalUrl.mockResolvedValue('https://auricwell.com/auricwell-qa-demo/guardian?panel=appointments&clientId=2271&appointmentId=68');m.execute.mockResolvedValue([{insertId:91}]);m.find.mockResolvedValue({id:68,status:'scheduled',agencyId:450,providerUserId:1433,startAt:'2099-11-02 17:00:00'});m.evaluate.mockResolvedValue({allowed:true,recommendedFeeCents:8000});});
 it('keeps a late cancellation scheduled until the family acknowledges the exact fee',async()=>{
  const result=await applyAppointmentReply({appointmentId:68,agencyId:450,clientId:2271,rawBody:'N'});
- expect(result.status).toBe('pending_review');expect(result.ackMessage).toContain('$80.00');expect(result.ackMessage).toContain('https://app.itsco.health/auricwell-qa-demo/guardian?panel=appointments&clientId=2271&appointmentId=68');expect(m.cancel).not.toHaveBeenCalled();expect(m.update).not.toHaveBeenCalled();
+ expect(m.portalUrl).toHaveBeenCalledWith({agencyId:450,clientId:2271,path:'guardian?panel=appointments&clientId=2271&appointmentId=68'});expect(result.status).toBe('pending_review');expect(result.ackMessage).toContain('$80.00');expect(result.ackMessage).toContain('https://auricwell.com/auricwell-qa-demo/guardian?panel=appointments&clientId=2271&appointmentId=68');expect(m.cancel).not.toHaveBeenCalled();expect(m.update).not.toHaveBeenCalled();
 });
 it('cancels a fee-free reply with a zero-fee race guard',async()=>{
  m.evaluate.mockResolvedValue({allowed:true,recommendedFeeCents:0});
