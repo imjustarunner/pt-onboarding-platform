@@ -1,0 +1,76 @@
+name: Scheduling clinical release acceptance
+on:
+  push:
+    branches: [codex/clinical-release-20261202]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      NARRIVA_MYSQL_SOCKET: /tmp/clinical-release-mysql.sock
+      EVIDENCE_TEST_SOCKET: /tmp/clinical-release-mysql.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies without builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Prepare isolated synthetic MySQL8 socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          socat UNIX-LISTEN:$NARRIVA_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33326 &
+          for attempt in {1..20}; do
+            if [ -S "$NARRIVA_MYSQL_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$NARRIVA_MYSQL_SOCKET"
+      - name: Integrated backend and actual two-plane MySQL8 cases
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduling-clinical-merge.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-release-backend.json
+      - name: Integrated clinical and scheduling interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.scheduling-clinical-merge.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-release-frontend.json
+      - name: Verify native precedence and CI barriers
+        run: node --test backend/src/services/__tests__/treatmentPlanPrecedence.test.js scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs
+      - name: Require all integrated cases without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [suite,minimum,files]of [['backend',201,18],['frontend',198,12]]){
+            const r=JSON.parse(fs.readFileSync('/tmp/clinical-release-'+suite+'.json'));
+            assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=minimum);assert.equal(r.testResults.length,files);
+            console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduling-clinical-release-results
+          path: /tmp/clinical-release-*.json
+          retention-days: 14
