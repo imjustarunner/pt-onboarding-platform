@@ -4020,7 +4020,7 @@ export async function sendHubPortalInvitation({
 
       built = migration
         ? (await import('./portalMigrationContent.js')).buildPortalMigrationEmail({username:guardian.email || guardian.username,firstName:firstName || guardian.first_name,
-          agencyName:agency.name,clients:included.length ? included : [client],existingAccount,url:setupUrl,
+          agencyName:agency.name,agencySlug:agency.portal_url || agency.slug,clients:included.length ? included : [client],existingAccount,url:setupUrl,
           portalUrl:emailContext.url('guardian'),school:included.some(c=>c.organization_type==='school'),locale:enrollmentLocale,documents:migrationDocuments})
         : buildClientEnrollmentEmail({username:guardian.email || guardian.username,firstName:firstName || guardian.first_name,
           agencyName:agency.name,clients:Array.isArray(selectedClientIds) && included.length ? included : [client],learning:portalContext.learning,existingAccount,url:setupUrl});

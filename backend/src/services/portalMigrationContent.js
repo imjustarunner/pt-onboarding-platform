@@ -11,10 +11,29 @@ export function migrationChecklist({insurance,coverageKnown=false,paymentReady=f
   if(coverageKnown&&!medicaid){items.push({key:'authorization',title:'Review your payment authorization',panel:'billing',complete:authorizationReady,detail:'Review and sign any payment setup task assigned by billing. Saving a card does not by itself authorize automatic payments.'});items.push({key:'payment',title:'Set up your payment method',panel:'payment_methods',complete:paymentReady,detail:'Payment cards from the previous system are not transferred. Use a card already saved to your account with this agency, or add one securely. Select which clients you are responsible for and authorize their eligible payments; you do not need a new card for each dependent.'});}
   return items;
 }
-export function buildPortalMigrationEmail({firstName,agencyName,clients=[],url,portalUrl,existingAccount=false,school=false,username=null,resetPassword=false,locale='en',documents=[]}) {
-  if(locale==='es')return buildSpanishPortalMigrationEmail({firstName,agencyName,clients,url,portalUrl,existingAccount,username,resetPassword,documents});
+const transitionGuides = new Map([
+  ['itsco', 'https://www.itsco.health/auricwell-transition'],
+  ['nlu', 'https://nextleveluplcc.com/auricwell-transition'],
+  ['nextlevelup', 'https://nextleveluplcc.com/auricwell-transition'],
+  ['nextleveluplcc', 'https://nextleveluplcc.com/auricwell-transition'],
+  ['next-level-up', 'https://nextleveluplcc.com/auricwell-transition']
+]);
+
+function transitionGuideBlock(agencySlug, locale) {
+  const url = transitionGuides.get(String(agencySlug || '').trim().toLowerCase());
+  if (!url) return { text: '', html: '' };
+  const label = locale === 'es' ? 'Guía de transición a AuricWell (en inglés)' : 'Read your guide to the AuricWell transition';
+  return {
+    text: `\n\n${label}: ${url}`,
+    html: `<p><a href="${url}">${label}</a></p>`
+  };
+}
+
+export function buildPortalMigrationEmail({firstName,agencyName,agencySlug,clients=[],url,portalUrl,existingAccount=false,school=false,username=null,resetPassword=false,locale='en',documents=[]}) {
+  const guide = transitionGuideBlock(agencySlug, locale);
+  if(locale==='es')return buildSpanishPortalMigrationEmail({firstName,agencyName,clients,url,portalUrl,existingAccount,username,resetPassword,documents,guide});
   const subject=`${agencyName}: welcome to your new AuricWell portal`;
-  const intro=`${agencyName} is moving from TherapyNotes to AuricWell, your new home for care information, appointments, documents and billing.`;
+  const intro=`${agencyName} is moving from TherapyPortal to AuricWell at auricwell.com. Use your new portal for care information, appointments, documents and billing.`;
   const appreciation='Thank you for taking a few minutes to make this move with us. We know learning a new portal takes time. We are building a simpler, more connected experience for you and your family, and we appreciate your patience and feedback.';
   const detail='Your agency and care team remain the same. We are moving accounts in small groups with our providers, so more information will appear as your record is updated. You can use one login for your own care and your authorized dependents, switching between their profiles.';
   const steps='Once you sign in, verify each profile’s information, choose your notifications and review the treatment plan your provider has shared. We will show only the setup tasks that apply: a missing commercial insurance card, payment authorization or payment method. Medicaid cards and routine payment cards are not requested for Medicaid-covered care.';
@@ -28,12 +47,12 @@ export function buildPortalMigrationEmail({firstName,agencyName,clients=[],url,p
   const pendingForms=documents.length?`\n\nForms and documents in your portal:\n${documents.map(item=>`• ${item.title}`).join('\n')}\nPlease complete the forms and signatures shown after signing in.`:'';
   const formsHtml=documents.length?`<h3>Forms and documents in your portal</h3><ul>${documents.map(item=>`<li>${e(item.title)}</li>`).join('')}</ul><p>Please complete the forms and signatures shown after signing in.</p>`:'';
   const badge=school?'<div style="padding:16px;background:#eff7f3;border:1px solid #d9e9e2;border-radius:10px;margin-top:24px"><img src="https://mh4kidz.org/assets/schoolcarebridge/logo.png" alt="SchoolCareBridge" width="140" style="max-width:100%;height:auto"><p style="font-size:13px">School coordination through SchoolCareBridge. Your clinical care and documents remain in AuricWell.</p></div>':'';
-  return {subject,linkUrl:url,text:`Hi ${firstName||'there'},\n\n${intro}\n\n${appreciation}\n\n${labels?`Your profiles with ${agencyName}: ${labels}.\n\n`:''}${detail}\n\n${username?`Your sign-in email (username): ${username}\n\n`:''}${action}: ${url}\n\n${nextTime?`${nextTime}\n\n`:''}${steps}${pendingForms}\n\n${history}\n\n${privacy}\n\nLearn about your AuricWell portal (sign-in required): ${learnUrl}\n\n${beta}\n\nAlready have a password? Sign in: ${portalUrl}`,html:`<div lang="en"><p>Hi ${e(firstName||'there')},</p><h2>A new home for your care</h2><p>${e(intro)}</p><p>${e(appreciation)}</p>${labels?`<p>Your profiles with ${e(agencyName)}: <strong>${e(labels)}</strong></p>`:''}<p>${e(detail)}</p>${username?`<p>Your sign-in email (username): <strong>${e(username)}</strong></p>`:''}${portalActionHtml(action,url)}${nextTime?`<p>${e(nextTime)}</p>`:''}<h3>A few steps, tailored to you</h3><p>${e(steps)}</p>${formsHtml}<p>${e(history)}</p><div style="padding:18px;border:1px solid #d6e3ef;border-radius:10px;margin:24px 0"><h3 style="margin-top:0">Your information and your choices</h3><p>${e(privacy)}</p><a href="${e(learnUrl.toString())}">Learn about your AuricWell portal</a><span style="font-size:12px"> · Sign-in required</span></div><p><strong style="padding:4px 9px;border-radius:12px;background:#edf4fc;color:#24567d">AuricWell · Beta</strong></p><p>${e(beta)}</p><p>Already have a password? <a href="${e(portalUrl)}">Sign in to AuricWell</a>.</p>${badge}</div>`};
+  return {subject,linkUrl:url,text:`Hi ${firstName||'there'},\n\n${intro}\n\n${appreciation}\n\n${labels?`Your profiles with ${agencyName}: ${labels}.\n\n`:''}${detail}\n\n${username?`Your sign-in email (username): ${username}\n\n`:''}${action}: ${url}${guide.text}\n\n${nextTime?`${nextTime}\n\n`:''}${steps}${pendingForms}\n\n${history}\n\n${privacy}\n\nLearn about your AuricWell portal (sign-in required): ${learnUrl}\n\n${beta}\n\nAlready have a password? Sign in: ${portalUrl}`,html:`<div lang="en"><p>Hi ${e(firstName||'there')},</p><h2>A new home for your care</h2><p>${e(intro)}</p><p>${e(appreciation)}</p>${labels?`<p>Your profiles with ${e(agencyName)}: <strong>${e(labels)}</strong></p>`:''}<p>${e(detail)}</p>${username?`<p>Your sign-in email (username): <strong>${e(username)}</strong></p>`:''}${portalActionHtml(action,url)}${guide.html}${nextTime?`<p>${e(nextTime)}</p>`:''}<h3>A few steps, tailored to you</h3><p>${e(steps)}</p>${formsHtml}<p>${e(history)}</p><div style="padding:18px;border:1px solid #d6e3ef;border-radius:10px;margin:24px 0"><h3 style="margin-top:0">Your information and your choices</h3><p>${e(privacy)}</p><a href="${e(learnUrl.toString())}">Learn about your AuricWell portal</a><span style="font-size:12px"> · Sign-in required</span></div><p><strong style="padding:4px 9px;border-radius:12px;background:#edf4fc;color:#24567d">AuricWell · Beta</strong></p><p>${e(beta)}</p><p>Already have a password? <a href="${e(portalUrl)}">Sign in to AuricWell</a>.</p>${badge}</div>`};
 }
 
-function buildSpanishPortalMigrationEmail({firstName,agencyName,clients,url,portalUrl,existingAccount,username,resetPassword,documents}) {
+function buildSpanishPortalMigrationEmail({firstName,agencyName,clients,url,portalUrl,existingAccount,username,resetPassword,documents,guide}) {
   const action=existingAccount?'Inicie sesión en su portal':resetPassword?'Restablezca la contraseña de su portal':'Cree la contraseña de su portal';
-  const paragraphs=[`Hola ${firstName||''},`,`${agencyName} está cambiando de TherapyNotes a AuricWell, su nuevo portal para la atención, las citas, los documentos y la facturación.`,
+  const paragraphs=[`Hola ${firstName||''},`,`${agencyName} está cambiando de TherapyPortal a AuricWell en auricwell.com. Use su nuevo portal para la atención, las citas, los documentos y la facturación.`,
     'Gracias por dedicar unos minutos a este cambio. Su agencia y su equipo de atención siguen siendo los mismos. Estamos actualizando las cuentas por grupos; aparecerá más información a medida que se actualice su expediente.',
     clients.length?`Sus perfiles con ${agencyName}: ${clients.map(clientEmailLabel).join(', ')}.`:'',username?`Su correo para iniciar sesión es: ${username}`:'',
     `${action}: ${url}`,existingAccount?'':'Después de guardar su contraseña, iniciará sesión automáticamente. La próxima vez, use su correo y contraseña en el botón Portal de nuestro sitio web.',
@@ -44,6 +63,6 @@ function buildSpanishPortalMigrationEmail({firstName,agencyName,clients,url,port
     'Si tiene tareas pendientes y sus preferencias permiten correos, recibirá recordatorios como máximo cada 48 horas. Los documentos y la información clínica solo están disponibles para las cuentas autorizadas.',
     'AuricWell se estableció en 2026 y actualmente está en Beta. Use «Informar un problema del portal» si necesita ayuda o desea adjuntar una captura de pantalla.',
     `¿Ya tiene contraseña? Inicie sesión: ${portalUrl}`].filter(Boolean);
-  return {subject:`${agencyName}: bienvenido a su nuevo portal AuricWell`,linkUrl:url,text:paragraphs.join('\n\n'),html:`<div lang="es">${paragraphs.map(paragraph=>`<p>${e(paragraph).replaceAll('\n','<br>')}</p>`).join('')}${portalActionHtml(action,url)}</div>`};
+  return {subject:`${agencyName}: bienvenido a su nuevo portal AuricWell`,linkUrl:url,text:paragraphs.join('\n\n')+guide.text,html:`<div lang="es">${paragraphs.map(paragraph=>`<p>${e(paragraph).replaceAll('\n','<br>')}</p>`).join('')}${portalActionHtml(action,url)}${guide.html}</div>`};
 }
 export function spanishFormTitle(item) {return ({notifications:'Preferencias de comunicación',payment_authorization:'Autorización de pago y tarjeta',school_roi:'Autorización para compartir información con la escuela',disclosure:'Declaración de divulgación actualizada'})[item.kind]||item.title;}
