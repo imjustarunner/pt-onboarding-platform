@@ -10,7 +10,7 @@ export async function healthElectionDraft(company){
  const ink=rgb(.08,.23,.18);let y=745;
  const line=(text,size=10,strong=false)=>{const face=strong?bold:font,words=text.split(/\s+/);let row='';for(const word of words){if(face.widthOfTextAtSize(row+' '+word,size)>500){page.drawText(row,{x:54,y,size,font:face,color:ink});y-=16;row=word;}else row+=(row?' ':'')+word;}if(row){page.drawText(row,{x:54,y,size,font:face,color:ink});y-=20;}};
  line(company.name,18,true);line('Health insurance participation election',16,true);line('DRAFT - BENEFITS REVIEW REQUIRED BEFORE ASSIGNMENT',10,true);
- line('This draft adapts the supplied ITSCO election for this employer. People Operations must confirm the current carrier, coverage, eligibility and contribution terms before enabling it for new hires.');
+ line('This election is for employees of the organization named above. People Operations must confirm the current carrier, coverage, eligibility and contribution terms before enabling it for new hires.');
  line('Supplied eligibility terms',12,true);line('Eligibility is based on billable hours per week (direct and indirect service credits or hours, whichever is greater). The supplied policy begins eligibility one month after the start date.');
  line('6-12 hours: employee pays 100%. 13-24 hours: employer pays 25%, employee pays 75%. 25 or more hours: employer pays 50%, employee pays 50%. Employee deductions are biweekly.');
  line('Enrollment requires the current insurer application. Final premiums and coverage must be supplied by People Operations; a 2022 benefits summary does not confirm current coverage.');
