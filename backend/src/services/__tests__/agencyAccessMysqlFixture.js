@@ -9,6 +9,8 @@ export function agencyAccessMysqlOptions() {
     return { socketPath: socket, user: 'root' };
   }
   assert.equal(process.env.CI, 'true');
-  assert.equal(Number(process.env.AGENCY_ACCESS_TEST_MYSQL_PORT), 33326);
-  return { host: '127.0.0.1', port: 33326, user: 'root' };
+  // The fax suites share their disposable database on the existing fax fixture port.
+  const port = process.env.FAX_APPOINTMENT_RELEASE_MYSQL_TEST === '1' ? 33316 : 33326;
+  assert.equal(Number(process.env.AGENCY_ACCESS_TEST_MYSQL_PORT), port);
+  return { host: '127.0.0.1', port, user: 'root' };
 }
