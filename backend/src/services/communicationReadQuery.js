@@ -7,22 +7,11 @@ export function createCommunicationReadScheduler({ maxActive = 2, maxQueued = 32
   const busy = () => Object.assign(new Error('The inbox is busy. Please try again shortly.'), {
     code: 'COMMUNICATIONS_READ_BUSY', status: 503, statusCode: 503
   });
-  function start(task) {
-    active++;
-    return Promise.resolve().then(task).finally(() => {
-      active--;
-      const next = queue.shift();
-      if (next) {
-        clearTimeout(next.timer);
-        start(next.task).then(next.resolve, next.reject);
-      }
-    });
-  }
-  return task => {
-    if (active < maxActive) return start(task);
-    if (queue.length >= maxQueued) return Promise.reject(busy());
-    return new Promise((resolve, reject) => {
-      const entry = { task, resolve, reject };
+  async function acquire() {
+    if (active < maxActive) { active++; return; }
+    if (queue.length >= maxQueued) throw busy();
+    await new Promise((resolve, reject) => {
+      const entry = { resolve, reject };
       entry.timer = setTimeout(() => {
         const index = queue.indexOf(entry);
         if (index >= 0) queue.splice(index, 1);
@@ -31,6 +20,17 @@ export function createCommunicationReadScheduler({ maxActive = 2, maxQueued = 32
       entry.timer.unref?.();
       queue.push(entry);
     });
+  }
+  return async task => {
+    // Await the slot inside the caller's async context. Running a queued callback
+    // inside the previous request would give SQL tracing the wrong audit context.
+    await acquire();
+    try { return await task(); }
+    finally {
+      const next = queue.shift();
+      if (next) { clearTimeout(next.timer); next.resolve(); }
+      else active--;
+    }
   };
 }
 const scheduleRead = createCommunicationReadScheduler();

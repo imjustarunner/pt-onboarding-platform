@@ -1,4 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {createCommunicationReadScheduler} from '../communicationReadQuery.js';
 afterEach(()=>vi.useRealTimers());
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
@@ -19,4 +20,11 @@ it('rejects overflow without executing unauthorized or fabricated queued work',a
 it('expires queued work without running it later and leaves active reads untouched',async()=>{
  vi.useFakeTimers();const schedule=createCommunicationReadScheduler({maxActive:1,queueTimeoutMs:100});const d=deferred(),expired=vi.fn();const first=schedule(()=>d.promise),queued=schedule(expired),failure=expect(queued).rejects.toMatchObject({code:'COMMUNICATIONS_READ_BUSY',status:503});
  await vi.advanceTimersByTimeAsync(100);await failure;expect(expired).not.toHaveBeenCalled();d.resolve('active result');expect(await first).toBe('active result');expect(await schedule(async()=>['current'])).toEqual(['current']);
+});
+
+it('preserves each queued request identity and audit context when the previous request releases capacity',async()=>{
+ const context=new AsyncLocalStorage(),schedule=createCommunicationReadScheduler({maxActive:1}),d=deferred(),seen=[];
+ const first=context.run('first-request',()=>schedule(async()=>{seen.push(context.getStore());await d.promise;return context.getStore();}));
+ const second=context.run('second-request',()=>schedule(async()=>{seen.push(context.getStore());return context.getStore();}));
+ d.resolve();expect(await Promise.all([first,second])).toEqual(['first-request','second-request']);expect(seen).toEqual(['first-request','second-request']);
 });
