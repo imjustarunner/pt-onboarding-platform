@@ -20,6 +20,11 @@
       </div>
     </div>
 
+    <div v-if="mergeError" ref="mergeAlert" class="cnd-merge-alert" role="alert" tabindex="-1">
+      <strong>{{ mergeError }}</strong>
+      <span v-if="mergeRequestId">Request reference: {{ mergeRequestId }}</span>
+      <button v-if="activeMergeGroup && mergePreview" type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="reviewMerge(activeMergeGroup)">Refresh comparison</button>
+    </div>
     <div v-if="linkedAgencyCharts.length" class="cnd-merge-review" role="status">
       <p>Linked as the same client. Each agency keeps its own chart. Open either chart to switch agencies from the client profile.</p>
       <div class="cnd-merge-controls">
@@ -106,6 +111,11 @@
               <p><strong>School care status: {{ mergePreview.schoolReconciliation.careSource.status }}</strong> · from older school chart #{{ mergePreview.schoolReconciliation.careSource.id }}.</p>
               <p>School: {{ mergePreview.schoolReconciliation.careSource.school || 'Retain school links' }} · Provider: {{ mergePreview.schoolReconciliation.careSource.provider || 'Not assigned' }}. School/provider assignments and service days are preserved.</p>
               <p>Bring up to date: retain work from chart #{{ mergePreview.schoolReconciliation.updateSource.id }}{{ mergePreview.schoolReconciliation.updateSource.complete ? ' · Completed' : '' }}. Imported records, private files and guardian links are retained.</p>
+              <section v-if="mergePreview.schoolReconciliation.paperwork?.items?.length" aria-label="Combined paperwork checklist">
+                <h4>Combined paperwork checklist</h4>
+                <p>Overlapping categories use chart #{{ mergePreview.schoolReconciliation.paperwork.updateSourceId }}, the selected update chart. Categories found on only one chart are retained. Original source checklists and paperwork history are retained.</p>
+                <ul><li v-for="item in mergePreview.schoolReconciliation.paperwork.items" :key="item.paperworkStatusId">{{ item.label }}: {{ item.isNeeded ? 'Needed' : 'Received' }} · Chart #{{ item.sourceClientId }}</li></ul>
+              </section>
               <label v-if="mergePreview.schoolReconciliation.updateOptions?.length">Update work to use when sections overlap<select :value="String(mergePreview.schoolReconciliation.updateSource.id)" :disabled="merging||mergeBusy" @change="chooseUpdateSource(group,$event.target.value)"><option v-for="option in mergePreview.schoolReconciliation.updateOptions" :key="option.id" :value="String(option.id)">Chart #{{ option.id }}{{ option.complete ? ' · Completed update' : '' }}</option></select></label>
               <p v-if="mergePreview.schoolReconciliation.identity.missingBirthDate">A birth date is missing on a chart. Verify the shown birth date against the original school and enrollment records before confirming this pair.</p>
               <p v-if="!mergePreview.schoolReconciliation.identity.birthDate" role="alert">Save a verified birth date on one chart before merging this pair.</p>
@@ -133,8 +143,6 @@
             <label class="cnd-include"><input v-model="identityConfirmed" type="checkbox" /> {{ mergePreview.schoolReconciliation?.identity.requiresSourceVerification ? 'I verified the identity and birth date against the original school/enrollment records and confirmed these are the same person.' : 'I compared the records and confirmed they are the same person.' }}</label>
             <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || (mergePreview.guardianAccessDifferences?.length && !keepCurrentGuardianAccess) || merging || mergeBusy || (!!mergePreview.schoolReconciliation && !mergePreview.schoolReconciliation.identity.birthDate)" @click="applyMerge(group)">{{ merging ? 'Merging…' : 'Merge client records' }}</button></div>
           </template>
-          <p v-if="mergeError" class="cnd-error" role="alert">{{ mergeError }}</p>
-          <button v-if="mergeError && mergePreview" type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="reviewMerge(group)">Refresh comparison</button>
           <div v-if="mergeError && !mergePreview" class="cnd-merge-controls">
             <button v-for="chart in selectedCharts(group)" :key="chart.id" type="button" class="btn btn-secondary btn-sm"
               @click="retainChart(group, chart.id)">{{ Number(keepByGroup[group.key]) === Number(chart.id) ? 'Retry comparison' : `Keep chart #${chart.id}` }}</button>
@@ -147,7 +155,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import api from '../../services/api';
 import DirectorySortControls from './DirectorySortControls.vue';
 import { sortDirectoryRows } from '../../utils/directorySort.js';
@@ -188,6 +196,16 @@ const keepCurrentGuardianAccess=ref(false);
 const updateChoiceId=ref(null);
 let reviewGeneration=0;
 const mergeGroupKey = ref(null), mergePreview = ref(null), mergeError = ref(''), mergeBusy = ref(false), merging = ref(false), identityConfirmed = ref(false), completedOrganizationIds = ref([]);
+const mergeAlert=ref(null),mergeRequestId=ref('');
+const activeMergeGroup=computed(()=>visibleGroups.value.find(group=>group.key===mergeGroupKey.value));
+async function showMergeError(error,fallback){
+  mergeError.value=error?.response?.data?.error?.message || error?.message || fallback;
+  const reference=error?.response?.headers?.['x-request-id'];
+  mergeRequestId.value=typeof reference==='string'&&/^[a-zA-Z0-9-]{1,100}$/.test(reference)?reference:'';
+  await nextTick();
+  mergeAlert.value?.focus({preventScroll:true});
+  mergeAlert.value?.scrollIntoView?.({block:'nearest'});
+}
 const priorPrograms = computed(() => [...new Map((mergePreview.value?.affiliations || []).filter(row => ['program','clinical'].includes(String(row.organization_type).toLowerCase()) && !(Number(row.client_id) === Number(mergePreview.value?.keep.id) && Number(row.is_primary) === 1)).map(row => [Number(row.organization_id),row])).values()]);
 const comparisonRows = computed(() => (mergePreview.value?.fields || []).map(field => {
   const keepId = mergePreview.value.keep.id;
@@ -229,10 +247,10 @@ function chooseChart(group, member, checked) {
   keepByGroup[group.key] = mostRecentChart(group.members.filter(row => ids.includes(Number(row.id))));
   cancelMerge();
 }
-function cancelMerge() { reviewGeneration++;mergeGroupKey.value=null;mergePreview.value=null;mergeError.value='';identityConfirmed.value=false;mergeBusy.value=false;updateChoiceId.value=null; }
+function cancelMerge() { reviewGeneration++;mergeGroupKey.value=null;mergePreview.value=null;mergeError.value='';mergeRequestId.value='';identityConfirmed.value=false;mergeBusy.value=false;updateChoiceId.value=null; }
 async function reviewMerge(group) {
   const generation=++reviewGeneration;
-  mergeGroupKey.value=group.key;mergeBusy.value=true;mergeError.value='';
+  mergeGroupKey.value=group.key;mergeBusy.value=true;mergeError.value='';mergeRequestId.value='';
   keepCurrentGuardianAccess.value = false;
   mergePreview.value = null;
   identityConfirmed.value = false;
@@ -241,7 +259,7 @@ async function reviewMerge(group) {
   const selected=selectedCharts(group);
   const schoolReconciliation=!isCrossAgency(group)&&selected.some(row=>row.client_type==='school'||row.organization_type==='school');
   try { const {data}=await api.post('/clients/merge/preview',{keepId:Number(keepByGroup[group.key]),sourceIds:selected.map(row => Number(row.id)).filter(id => id!==Number(keepByGroup[group.key])),fieldChoices:{...fieldChoices},...(schoolReconciliation?{schoolReconciliation:true,...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})}:{})},{skipGlobalLoading:true});if(generation===reviewGeneration)mergePreview.value=data; }
-  catch(e){if(generation===reviewGeneration)mergeError.value=e.response?.data?.error?.message || 'Unable to load the merge comparison.';}
+  catch(e){if(generation===reviewGeneration)await showMergeError(e,'Unable to load the merge comparison.');}
   finally{if(generation===reviewGeneration)mergeBusy.value=false;}
 }
 async function retainChart(group, id) {
@@ -251,7 +269,7 @@ async function retainChart(group, id) {
 async function chooseUpdateSource(group,id){updateChoiceId.value=Number(id);await reviewMerge(group);}
 async function applyMerge(group) {
   if(!identityConfirmed.value || merging.value)return;
-  merging.value=true;mergeError.value='';
+  merging.value=true;mergeError.value='';mergeRequestId.value='';
   emit('busy', true);
   try {
     const keepId = Number(keepByGroup[group.key]);
@@ -275,7 +293,7 @@ async function applyMerge(group) {
     if (!manualGroup.value) await loadGroups();
     emit('merged');
   }
-  catch(e){mergeError.value=e.response?.data?.error?.message || e.message || 'The merge could not finish. Your review is still here.';}
+  catch(e){await showMergeError(e,'The merge could not finish. Your review is still here.');}
   finally{merging.value=false;emit('busy', false);}
 }
 const loading = ref(false);
@@ -351,6 +369,9 @@ defineExpose({ loadGroups, groups });
 
 <style scoped>
 .cnd-panel { display: grid; gap: 16px; }
+.cnd-merge-alert { position: sticky; top: 0; z-index: 2; display: grid; gap: 8px; padding: 14px; border: 2px solid #b91c1c; border-radius: 8px; background: #fff1f2; color: #991b1b; overflow-wrap: anywhere; }
+.cnd-merge-alert:focus { outline: 3px solid #991b1b; outline-offset: 2px; }
+.cnd-merge-alert .btn { justify-self: start; }
 .cnd-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 .cnd-title { margin: 0 0 4px; font-size: 1.15rem; }
 .cnd-sub { margin: 0; color: var(--text-secondary, #6b7280); font-size: 13px; max-width: 46rem; }

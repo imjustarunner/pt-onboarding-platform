@@ -122,9 +122,17 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
 
   await state.pool.query("ALTER TABLE client_guardians ADD relationship_title VARCHAR(100)");
   await state.pool.query(await readFile(new URL('../../../../database/migrations/1910_client_merge_operations.sql',import.meta.url),'utf8'));
+  const paperworkDDL=await readFile(new URL('../../../../database/migrations/127_bulk_client_upload_foundation.sql',import.meta.url),'utf8');
+  await state.pool.query(paperworkDDL.match(/CREATE TABLE IF NOT EXISTS paperwork_statuses[\s\S]*?;/)[0]);
+  await state.pool.query(await readFile(new URL('../../../../database/migrations/273_create_client_paperwork_items.sql',import.meta.url),'utf8'));
+  await state.pool.query(`ALTER TABLE clients ADD paperwork_status_id INT,ADD paperwork_received_at DATETIME;
+   CREATE TABLE client_paperwork_history(id INT PRIMARY KEY,client_id INT,paperwork_status_id INT,note TEXT,changed_by_user_id INT);
+   INSERT INTO paperwork_statuses(id,agency_id,status_key,label) VALUES
+    (1,450,'roi','ROI'),(2,450,'new_insurance','Insurance'),(3,450,'renewal','Renewal'),(4,450,'completed','Completed'),(5,450,'new_docs','New documents'),(99,2,'roi','Other agency ROI');`);
  });
  beforeEach(async () => {
   state.clinicalUnavailable = false;state.clinicalOverride=null;
+  await state.pool.query('DELETE FROM client_paperwork_items;DELETE FROM client_paperwork_history');
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
   for (const table of ['client_merge_operations','client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
   await state.pool.query(`
@@ -329,8 +337,67 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const payload=encryptDemographicsPayload({context:'450:2:plan_source_92:0',value:{text:'Original imported plan'}});
   await state.pool.execute('INSERT INTO client_chart_import_records(agency_id,client_id,section_key,owner_user_id,payload_enc,updated_by_user_id) VALUES(450,2,?,0,?,40)',['plan_source_92',JSON.stringify(payload)]);
  }
- const schoolPreview=keepId=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true});
- const schoolMerge=(keepId,preview)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken});
+ const schoolPreview=(keepId,schoolUpdateSourceId)=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true,schoolUpdateSourceId});
+ const schoolMerge=(keepId,preview,schoolUpdateSourceId)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken,schoolUpdateSourceId});
+ async function schoolPaperwork(){
+  await state.pool.query(`INSERT INTO client_paperwork_items(client_id,paperwork_status_id,is_needed,received_at,received_by_user_id) VALUES
+   (1,1,1,NULL,NULL),(1,2,0,'2025-10-03 12:00:00',8),(1,3,1,NULL,NULL),
+   (2,1,0,'2026-11-27 12:00:00',9),(2,2,1,NULL,NULL),(2,5,0,'2026-11-27 13:00:00',9);
+   INSERT INTO client_paperwork_history VALUES(1,1,2,'Original school receipt',8),(2,2,1,'Original update receipt',9);`);
+ }
+ it.each([1,2])('reconciles overlapping paperwork using the reviewed update source while preserving evidence with keeper %s',async keepId=>{
+  await schoolPair();await schoolPaperwork();
+  const sourceId=keepId===1?2:1;
+  const [originalSource]=await state.pool.query('SELECT * FROM client_paperwork_items WHERE client_id=? ORDER BY id',[sourceId]);
+  const [originalHistory]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');
+  const preview=await schoolPreview(keepId);
+  expect(preview.schoolReconciliation.paperwork).toMatchObject({updateSourceId:2,neededCount:2,overlapCount:2});
+  expect(preview.schoolReconciliation.paperwork.items.map(item=>[item.paperworkStatusId,item.sourceClientId,item.isNeeded]))
+    .toEqual([[1,2,false],[2,2,true],[3,1,true],[5,2,false]]);
+  await schoolMerge(keepId,preview);
+  const [items]=await state.pool.query('SELECT paperwork_status_id,is_needed,received_at,received_by_user_id FROM client_paperwork_items WHERE client_id=? ORDER BY paperwork_status_id',[keepId]);
+  expect(items.map(row=>[row.paperwork_status_id,row.is_needed,row.received_by_user_id])).toEqual([[1,0,9],[2,1,null],[3,1,null],[5,0,9]]);
+  expect(items[0].received_at).toEqual(new Date(2026,10,27,12));
+  const [source]=await state.pool.query('SELECT * FROM client_paperwork_items WHERE client_id=? ORDER BY id',[sourceId]);expect(source).toEqual(originalSource);
+  const [history]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');expect(history).toEqual(originalHistory);
+  const [[chart]]=await state.pool.query('SELECT client_status_id,paperwork_status_id,paperwork_received_at FROM clients WHERE id=?',[keepId]);
+  expect(chart).toEqual({client_status_id:2,paperwork_status_id:null,paperwork_received_at:null});
+  const [[audit]]=await state.pool.query("SELECT * FROM client_status_history WHERE field_changed='school_paperwork_reconciliation'");
+  expect(audit.changed_by_user_id).toBe(40);expect(JSON.parse(audit.from_value).items).toHaveLength(6);
+  expect(JSON.parse(audit.to_value).updateSourceId).toBe(2);
+ });
+ it.each([1,2])('honors a deliberately selected older update checklist with keeper %s',async keepId=>{
+  await schoolPair();await schoolPaperwork();
+  const preview=await schoolPreview(keepId,1);await schoolMerge(keepId,preview,1);
+  const [items]=await state.pool.query('SELECT paperwork_status_id,is_needed,received_by_user_id FROM client_paperwork_items WHERE client_id=? ORDER BY paperwork_status_id',[keepId]);
+  expect(items.map(row=>[row.paperwork_status_id,row.is_needed,row.received_by_user_id])).toEqual([[1,1,null],[2,0,8],[3,1,null],[5,0,9]]);
+ });
+ it.each([1,2])('recomputes completed paperwork from actual receipts without changing older care status with keeper %s',async keepId=>{
+  await schoolPair();await schoolPaperwork();
+  await state.pool.query("UPDATE client_paperwork_items SET is_needed=0,received_at='2026-11-28 12:00:00',received_by_user_id=9");
+  await schoolMerge(keepId,await schoolPreview(keepId));
+  const [[chart]]=await state.pool.query('SELECT client_status_id,paperwork_status_id,paperwork_received_at FROM clients WHERE id=?',[keepId]);
+  expect(chart).toEqual({client_status_id:2,paperwork_status_id:4,paperwork_received_at:new Date(2026,10,28,12)});
+ });
+ it('uses the single pending paperwork category for the reporting rollup',async()=>{
+  await schoolPair();await schoolPaperwork();
+  await state.pool.query("UPDATE client_paperwork_items SET is_needed=0,received_at='2026-11-27 12:00:00',received_by_user_id=8 WHERE client_id=1 AND paperwork_status_id=3");
+  await schoolMerge(1,await schoolPreview(1));
+  const [[chart]]=await state.pool.query('SELECT paperwork_status_id,paperwork_received_at FROM clients WHERE id=1');
+  expect(chart).toEqual({paperwork_status_id:2,paperwork_received_at:null});
+ });
+ it('rejects a checklist edit after review even when row counts are unchanged',async()=>{
+  await schoolPair();await schoolPaperwork();const preview=await schoolPreview(1);
+  await state.pool.query('UPDATE client_paperwork_items SET is_needed=1,received_at=NULL,received_by_user_id=NULL WHERE client_id=2 AND paperwork_status_id=1');
+  await expect(schoolMerge(1,preview)).rejects.toMatchObject({status:409});
+  const [[chart]]=await state.pool.query('SELECT full_name FROM clients WHERE id=1');expect(chart.full_name).toBe('SamRiv');
+  const [[source]]=await state.pool.query('SELECT status FROM clients WHERE id=2');expect(source.status).toBe('ACTIVE');
+  const [[audit]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
+ });
+ it('rejects paperwork categories belonging to another agency',async()=>{
+  await schoolPair();await state.pool.query('INSERT INTO client_paperwork_items(client_id,paperwork_status_id) VALUES(2,99)');
+  await expect(schoolPreview(1)).rejects.toMatchObject({status:409});
+ });
  it('recognizes school affiliation when legacy charts have no client type through identity review and transactional merge',async()=>{
   await schoolPair();await state.pool.query('UPDATE clients SET client_type=NULL');
   const actor={id:40,role:'support'};
@@ -377,13 +444,18 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await state.pool.query("UPDATE clients SET date_of_birth='2016-07-17' WHERE id=1");await expect(schoolPreview(1)).rejects.toMatchObject({status:409});
  });
  it('retains every source record and rolls back imported-plan movement if a late merge write fails',async()=>{
-  await schoolPair();const preview=await schoolPreview(1);
+  await schoolPair();await schoolPaperwork();const preview=await schoolPreview(1);
+  const [originalItems]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');
+  const [originalHistory]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');
   await state.pool.query("CREATE TRIGGER block_school_archive BEFORE UPDATE ON clients FOR EACH ROW BEGIN IF NEW.status='ARCHIVED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic late merge failure'; END IF; END");
   try{await expect(schoolMerge(1,preview)).rejects.toThrow('Synthetic late merge failure');}finally{await state.pool.query('DROP TRIGGER block_school_archive');}
   const [[chart]]=await state.pool.query('SELECT full_name,onboarding_docs_json FROM clients WHERE id=1');expect(chart.full_name).toBe('SamRiv');expect(chart.onboarding_docs_json.recordsImport.status).toBe('pending');
   const [[plan]]=await state.pool.query('SELECT client_id FROM clinical_treatment_plans');expect(plan.client_id).toBe(2);
   const [[file]]=await state.pool.query('SELECT client_id,encryption_source_client_id FROM client_phi_documents');expect(file).toEqual({client_id:2,encryption_source_client_id:null});
   const [[source]]=await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(source).toEqual({status:'ACTIVE',identifier_code:'100002'});
+  const [items]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');expect(items).toEqual(originalItems);
+  const [history]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');expect(history).toEqual(originalHistory);
+  const [[audit]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
  });
  it('preserves signed source notes and reports a conflict instead of changing their identity',async()=>{
   await schoolPair();await state.pool.query("INSERT INTO clinical_notes VALUES(7,450,2,NOW(),0)");

@@ -14,6 +14,18 @@ const preview=()=>({keep:{id:1},others:[{id:2}],fields:[
 ],schoolReconciliation:{careSource:{id:1,status:'Being Seen',school:'Example School',provider:'Prior Provider'},updateSource:{id:2,complete:true},identity:{birthDate:'2016-07-16',missingBirthDate:true,requiresSourceVerification:true},previewToken:'fixture-review-token'}});
 beforeEach(()=>{api.get.mockReset();api.post.mockReset();api.post.mockImplementation(async path=>({data:path.endsWith('/preview')?preview():{ok:true,result:{keepId:1}}}));});
 afterEach(()=>wrapper?.unmount());
+it('focuses a visible merge alert with the server conflict and request reference while keeping the review',async()=>{
+ wrapper=mount(Panel,{props:{selectedRecords:charts()},attachTo:document.body});await flushPromises();
+ const message='Both charts contain overlapping paperwork items. Resolve that overlap before merging; no records were changed.';
+ api.post.mockRejectedValueOnce({response:{status:409,data:{error:{message}},headers:{'x-request-id':'64793590-2677-4145-ad07-1cb95cb8db29'}}});
+ await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
+ await wrapper.findAll('button').find(button=>button.text()==='Merge client records').trigger('click');await flushPromises();
+ const alert=wrapper.get('[role="alert"]');
+ expect(alert.text()).toContain(message);expect(alert.text()).toContain('64793590-2677-4145-ad07-1cb95cb8db29');
+ expect(document.activeElement).toBe(alert.element);expect(wrapper.emitted('merged')).toBeUndefined();
+ expect(wrapper.text()).toContain('School care status: Being Seen');
+ expect(wrapper.get('.cnd-panel').element.children[1]).toBe(alert.element);
+});
 it('defaults to the older school chart and shows its Being Seen status beside the completed newer update',async()=>{
  wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
  expect(api.post).toHaveBeenCalledWith('/clients/merge/preview',{keepId:1,sourceIds:[2],fieldChoices:{},schoolReconciliation:true},{skipGlobalLoading:true});
@@ -38,6 +50,17 @@ it('offers a fresh comparison after a stale-review rejection, retaining both ori
  expect(wrapper.text()).toContain('assignments changed');expect(wrapper.emitted('merged')).toBeUndefined();
  await wrapper.findAll('button').find(button=>button.text()==='Refresh comparison').trigger('click');await flushPromises();
  expect(api.post).toHaveBeenLastCalledWith('/clients/merge/preview',expect.objectContaining({keepId:1,sourceIds:[2]}),expect.anything());
+});
+it('shows the planned paperwork state and refreshes it when the selected update chart changes',async()=>{
+ const data=preview();data.schoolReconciliation.updateOptions=[{id:1},{id:2,complete:true}];
+ data.schoolReconciliation.paperwork={updateSourceId:2,items:[{paperworkStatusId:1,label:'ROI',isNeeded:false,sourceClientId:2},{paperworkStatusId:2,label:'Insurance',isNeeded:true,sourceClientId:2}]};
+ api.post.mockResolvedValueOnce({data});wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
+ expect(wrapper.get('[aria-label="Combined paperwork checklist"]').text()).toContain('ROI: Received · Chart #2');
+ expect(wrapper.get('[aria-label="Combined paperwork checklist"]').text()).toContain('Insurance: Needed · Chart #2');
+ const refreshed=preview();refreshed.schoolReconciliation.paperwork={updateSourceId:1,items:[{paperworkStatusId:1,label:'ROI',isNeeded:true,sourceClientId:1}]};
+ api.post.mockResolvedValueOnce({data:refreshed});await wrapper.get('.cnd-school-plan select').setValue('1');await flushPromises();
+ expect(api.post).toHaveBeenLastCalledWith('/clients/merge/preview',expect.objectContaining({schoolUpdateSourceId:1}),expect.anything());
+ expect(wrapper.get('[aria-label="Combined paperwork checklist"]').text()).toContain('ROI: Needed · Chart #1');
 });
 it('keeps conflicting or absent identity information out of an enabled merge action',async()=>{
  const incomplete=preview();incomplete.schoolReconciliation.identity.birthDate=null;api.post.mockResolvedValue({data:incomplete});
