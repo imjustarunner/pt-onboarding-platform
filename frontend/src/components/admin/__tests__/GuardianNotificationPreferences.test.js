@@ -11,7 +11,7 @@ it('shows inherited category channels and the actual NOREMIND state without turn
  expect(w.text()).toContain('NOREMIND');expect(w.findAll('tbody tr')).toHaveLength(4);
  expect(w.findAll('tbody tr')[0].text()).toContain('Off · NOREMIND');expect(w.findAll('tbody tr')[3].text()).toContain('On');
  await w.get('button').trigger('click');await flushPromises();
- expect(api.put).toHaveBeenCalledWith('/users/20/guardian-session-preferences/4',expect.objectContaining({optionalRemindersEnabled:true,channels:{email:true,sms:true,in_app:true,phone:false}}),{skipGlobalLoading:true});
+ expect(api.put.mock.calls.some(([url])=>url.includes('/guardian-session-preferences/'))).toBe(false); // Unchanged inherited choices must not be rewritten.
  expect(api.put.mock.calls.some(([url])=>url.includes('consent'))).toBe(false);expect(w.get('button').attributes('disabled')).toBeUndefined();w.unmount();
 });
 it('keeps explicit category opt-outs while enabling a master channel',async()=>{
@@ -50,7 +50,14 @@ it('preserves active reminder SMS when a guardian changes a category after START
   await w.get('button').trigger('click');
   await flushPromises();
   expect(api.put).toHaveBeenCalledWith('/users/20/guardian-session-preferences/4',
-    expect.objectContaining({ optionalRemindersEnabled: false, channels: expect.objectContaining({ sms: true }) }),
+    { optionalRemindersEnabled: false },
     { skipGlobalLoading: true });
   w.unmount();
+});
+
+it('changes SMS channels only when staff explicitly changes the master SMS choice',async()=>{
+ api.get.mockImplementation(async url=>({data:url.endsWith('/preferences')?{email_enabled:true,sms_enabled:false}:url.includes('reminder-text-consent')?{recipients:[]}:{agencyId:2,channels:{sms:false},optionalRemindersEnabled:true}}));
+ const w=mount(Preferences,{props:{guardianId:20,clients:[{client_id:4}],canEdit:true}});await flushPromises();
+ await w.findAll('.channel-cards input')[1].setValue(true);await w.get('button').trigger('click');await flushPromises();
+ expect(api.put).toHaveBeenCalledWith('/users/20/guardian-session-preferences/4',{channels:{email:true,sms:true}},{skipGlobalLoading:true});w.unmount();
 });

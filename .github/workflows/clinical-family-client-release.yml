@@ -1,0 +1,110 @@
+name: Clinical family client release acceptance
+on:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
+  NODE_ENV: test
+  SKIP_DB_CONNECT: '1'
+  SKIP_CLINICAL_DB_CONNECT: '1'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  DB_HOST: 127.0.0.1
+  DB_PORT: '1'
+  DB_NAME: never_production
+  DB_USER: fixture_only
+  DB_PASSWORD: unused
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies without builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Combined clinical, consent and room unit regressions
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-family-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-family-backend.json
+      - name: Combined clinical, guardian, messaging and directory interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-family-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-family-frontend.json
+      - name: Native termination, plan workflow and duplicate identity checks
+        run: node --test backend/src/services/__tests__/noteAidTermination.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js
+      - name: Require focused cases without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [suite,min]of [['backend',822],['frontend',483]]){
+            const r=JSON.parse(fs.readFileSync('/tmp/clinical-family-'+suite+'.json'));
+            assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
+            const required=suite==='backend'?['clinicalWorkflowFollowup.test.js','clientTextConsent.test.js','familyPortalEmail.notificationChoices.test.js','affiliatedSchoolEmail.test.js','schoolContactReplyRouting.test.js','appointmentVirtualRoom.test.js']:['ClinicalWorkflowFollowup.test.js','GuardianNotificationPreferences.test.js','FamilyNotificationTextConsent.test.js','ClientManagementView.setup.test.js','ClientNameDuplicatesPanel.workspace.test.js','OfficeClients.workspace.test.js'];
+            for(const suffix of required){const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length);assert.ok(file.assertionResults.every(t=>t.status==='passed'));}
+            console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
+          }
+          NODE
+  mysql8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      CLINICAL_FAMILY_RELEASE_MYSQL_PORT: '33326'
+      RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
+      RECOVERY_TEST_MYSQL_PORT: '33326'
+      SERIES_ROOMS_MYSQL_SOCKET: /private/tmp/pt-series-rooms-mysql.release.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install dependencies without builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Prepare task-only loopback MySQL fixture socket
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:33326 &
+          for attempt in {1..20}; do
+            if [ -S "$SERIES_ROOMS_MYSQL_SOCKET" ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Exact migrations, native search/intake, family privacy and concurrent room persistence
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-family-release-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-family-mysql.json
+      - name: Require all real MySQL8 cases without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync('/tmp/clinical-family-mysql.json'));
+          assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.equal(r.testResults.length,3);
+          for(const [suffix,min]of [['clinicalFamilyRelease.mysql.test.js',22],['clientEnrollmentStatus.mysql.test.js',6],['appointmentVirtualRoom.mysql.test.js',4]]){
+            const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>=min);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
+          }
+          console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,guardedMigrationCases:8}));
+          NODE
+  sms-carrier:
+    uses: ./.github/workflows/sms-carrier-boundaries.yml

@@ -29,3 +29,10 @@ it('reports a partial profile activation or uncertain confirmation for care-team
  await w.findAll('button').find(b=>b.text().includes('activate both')).trigger('click');await flushPromises();
  expect(w.text()).toContain('A profile or confirmation needs care-team review');w.unmount();
 });
+
+it('keeps insurance controls and clinical insurance copy out of Learning-only preferences',async()=>{
+ const get=api.get.getMockImplementation();api.get.mockImplementation(async url=>{const result=await get(url);return url.includes('notification-setup')?result:{data:{...result.data,categories:[...result.data.categories,{key:'insurance',label:'Insurance-card requests',emailOnly:true}],choices:{...result.data.choices,insurance:'email'}}};});
+ const w=mount(Choices,{props:{profiles,learning:true}});await flushPromises();
+ expect(w.text()).toContain('Appointment reminders');expect(w.text()).not.toContain('Insurance-card requests');expect(w.text()).not.toContain('insurance-card requests use email only');
+ expect(w.findAll('input[name="insurance"]')).toHaveLength(0);await save(w);expect(api.put.mock.calls.every(([,body])=>body.preferences.choices.insurance==='off')).toBe(true);w.unmount();
+});

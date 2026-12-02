@@ -7,6 +7,10 @@ on:
     paths: ['backend/src/**/interview*','backend/src/**/Interview*','backend/src/**/hiring*','backend/src/**/Hiring*','backend/src/**/jobInterview*','frontend/src/components/hiring/**','frontend/src/views/admin/InterviewHubView.vue','frontend/src/views/admin/CareersView.vue','backend/src/**/hire.jobInterview*','database/migrations/1849_job_interview_question_defaults.sql','**/vitest.job-interview-questions.config.js','.github/workflows/job-interview-questions.yml']
   workflow_dispatch:
     inputs:
+      clinical_family_release:
+        description: Run coordinated clinical, family, directory and guarded MySQL8 release acceptance
+        type: boolean
+        default: false
       onboarding_release:
         description: Run coordinated onboarding packet preflight, MySQL8 and production build
         type: boolean
@@ -14,11 +18,14 @@ on:
 permissions:
   contents: read
 jobs:
+  clinical-family-release:
+    if: ${{ inputs.clinical_family_release == true }}
+    uses: ./.github/workflows/clinical-family-client-release.yml
   onboarding-release:
-    if: ${{ inputs.onboarding_release == true }}
+    if: ${{ inputs.onboarding_release == true && inputs.clinical_family_release != true }}
     uses: ./.github/workflows/onboarding-packet-release.yml
   guides:
-    if: ${{ inputs.onboarding_release != true }}
+    if: ${{ inputs.onboarding_release != true && inputs.clinical_family_release != true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
