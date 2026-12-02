@@ -27,3 +27,23 @@ describe('migration checklist and standard email',()=>{
  it('thanks transitioning families, explains Beta and links to the authenticated portal guide without advertising an unconfigured mailbox',()=>{const mail=buildPortalMigrationEmail({agencyName:'ITSCO',url:'https://auricwell.com/setup?token=test',portalUrl:'https://auricwell.com/itsco/guardian',existingAccount:true});expect(mail.html).toContain('Thank you for taking a few minutes');expect(mail.text).toContain('established in 2026');expect(mail.html).toContain('AuricWell · Beta');expect(mail.html).toContain('welcome=learn-more');expect(mail.html).toContain('Sign-in required');expect(mail.text).toContain('Report a portal issue');expect(mail.text).not.toContain('technology@');expect(mail.html).not.toContain('Create your portal password');expect(mail.html).not.toMatch(/HIPAA.certified|guarantee/i);});
  it('billing email provides button and no automatic service cutoff',()=>{const mail=buildBillingBenefitsEmail({agencyName:'ITSCO',client:{full_name:'Riley Bennett'},facts:facts().facts,url:'https://auricwell.com/itsco/guardian?panel=billing',billingEmail:'billing@itsco.health'});expect(mail.html).toContain('Review billing and next steps');expect(mail.text).toContain('Services are not automatically stopped');expect(mail.text).toContain('Saving a card alone does not authorize');expect(mail.html).not.toContain('giving up');});
 });
+
+it.each([
+  ['itsco', 'en', 'https://auricwell.com/itscotransition'],
+  ['nlu', 'en', 'https://auricwell.com/nlutransition'],
+  ['nextleveluplcc', 'es', 'https://auricwell.com/nlutransition']
+])('links the right public transition guide for %s in %s', (agencySlug, locale, guideUrl) => {
+  const setupUrl = 'https://auricwell.com/example/new_account/sample';
+  const mail = buildPortalMigrationEmail({
+    agencySlug, locale, agencyName: 'Example Practice', url: setupUrl, portalUrl: 'https://auricwell.com/example/login'
+  });
+  expect(mail.html).toContain(`href="${guideUrl}"`);
+  expect(mail.text).toContain(guideUrl);
+  expect(mail.html).toContain('href="https://auricwell.com/"');
+  expect(mail.html).toContain('https://auricwell.com/auricwell/mark.png');
+  expect(mail.html.lastIndexOf('href="https://auricwell.com/"')).toBeGreaterThan(mail.html.indexOf(`href="${guideUrl}"`));
+  expect(mail.text).toContain('https://auricwell.com/');
+  expect(mail.linkUrl).toBe(setupUrl);
+  expect(validateOutboundEmailQuality({ ...mail, source: 'manual', templateType: 'hub_portal_invite' }))
+    .toEqual({ ok: true, flags: [] });
+});

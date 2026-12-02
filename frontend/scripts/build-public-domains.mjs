@@ -8,6 +8,7 @@ import {sstcNginxServer} from './build-sstc-website.mjs';
 import { itscoLegalLinks } from '../src/content/itscoLegalDocuments.js';
 import { renderItscoLegalHtml, itscoLegalTypeForPath } from '../src/utils/itscoLegalHtml.js';
 import { tenantLegalProfiles } from '../src/content/tenantLegalProfiles.js';
+import { agencyPortalTransitionUrl } from '../src/content/agencyPortalTransition.js';
 import {PUBLIC_CARE_SLUGS} from '../src/utils/publicCareEntry.js';
 import { legalRouteEntries } from '../src/utils/tenantLegalRoutes.js';
 import { skillBuildersPages, skillBuildersPath } from '../src/content/skillBuildersWebsite.js';
@@ -44,7 +45,15 @@ function careLocations(slug,origin) {
  lines.push(`location = /referral { return 301 ${origin}/make-a-referral$is_args$args; }`);
  return lines.join('\n');
 }
+function transitionLocations(slug) {
+ const url = agencyPortalTransitionUrl(slug);
+ if (!url) return '';
+ // Keep previously shared agency-site links working at the new canonical home.
+ return `location = /auricwell-transition { return 301 ${url}$is_args$args; }
+ location = /auricwell-transition/ { return 301 ${url}$is_args$args; }`;
+}
 locations.push(careLocations('itsco',ITSCO_ORIGIN));
+locations.push(transitionLocations('itsco'));
 const redirects = Object.entries(ITSCO_REDIRECTS).map(([from,to])=>`location = ${from} { return 301 ${ITSCO_ORIGIN}${to}$is_args$args; }`).join('\n');
 const skillBuildersLocations = Object.keys(skillBuildersPages).map(key => {
  const path = skillBuildersPath(key);
@@ -165,6 +174,7 @@ server {
  ${slug === 'mh4kidz' ? 'location = /schoolcarebridge { add_header Cache-Control "no-cache"; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location = /schoolcarebridge/app { add_header Cache-Control \"no-store\"; add_header X-Robots-Tag \"noindex\" always; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location ^~ /schoolcarebridge/app/ { add_header Cache-Control \"no-store\"; add_header X-Robots-Tag \"noindex\" always; try_files /_public-sites/schoolcarebridge/home.html =404; }\n location ^~ /schoolcarebridge/ { add_header Cache-Control "no-store"; try_files /_public-sites/schoolcarebridge/home.html =404; }' : ''}
  ${legalLocations}
  ${careLocations(slug,`https://${domain}`)}
+ ${transitionLocations(slug)}
  ${slug === 'ptco' ? plotlineLocations : ''}
  location = /fundthred { return 302 https://plottwisthq.com/fundthred$is_args$args; }
  location ^~ /fundthred/ { return 302 https://plottwisthq.com$request_uri; }

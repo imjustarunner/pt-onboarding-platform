@@ -1,5 +1,5 @@
 // Public, illustrative content only. No account data, messaging client or API calls.
-function conversationExample() {
+export function conversationExample() {
   return `<figure class="connection-example">
     <div class="connection-example-top"><span class="connection-monogram" aria-hidden="true">aw</span><div><strong>Your practice. Your conversation.</strong><span>Assigned provider · Illustrative SMS</span></div><span class="connection-channel">SMS</span></div>
     <div class="connection-conversation">
@@ -12,7 +12,7 @@ function conversationExample() {
   </figure>`;
 }
 
-function guardianExample() {
+export function guardianExample() {
   return `<figure class="guardian-example">
     <figcaption><span class="eyebrow">ONE CHILD · AUTHORIZED ACCESS</span><strong>Connected to care.<br>Signed in as themselves.</strong></figcaption>
     <div class="guardian-accounts">
@@ -25,7 +25,7 @@ function guardianExample() {
   </figure>`;
 }
 
-function appointmentExample() {
+export function appointmentExample() {
   return `<figure class="connection-example appointment-example">
     <div class="connection-example-top"><span class="connection-monogram" aria-hidden="true">aw</span><div><strong>An appointment. A simple reply.</strong><span>Appointment reminders · Illustrative example</span></div><span class="connection-channel">SMS</span></div>
     <div class="connection-conversation">
