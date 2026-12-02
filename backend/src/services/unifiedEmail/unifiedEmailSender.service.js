@@ -650,6 +650,7 @@ export async function sendNotificationEmail({
   replyToOverride = null,
   afterHoursReplyContext = null
 }) {
+  if ((templateType || triggerKey) === 'portal_transition_campaign') throw new Error('Transition campaigns require their scheduled dispatcher.');
   assertSchoolStatusEmailAudience({templateType,triggerKey});
   await assertPeopleOperationsSubmissionRecipient({templateType:templateType || triggerKey,agencyId,to});
   if (templateType === 'vacation_auto_reply' && (!afterHoursReplyContext || !await eligibleVacationReply({...afterHoursReplyContext,ownerUserId:generatedByUserId,fromEmail:to}))) return {skipped:true,reason:'vacation_reply_not_allowed'};
@@ -1071,7 +1072,8 @@ export async function sendEmailFromIdentity({
   reviewedCancellationItemKey = null,
   blindClientRecipient = false,
   privateDocumentDeliveryId = null,
-  qaDocumentRedirect = false
+  qaDocumentRedirect = false,
+  portalTransitionDeliveryId = null
 }) {
   if (templateType === 'vacation_auto_reply' && (!afterHoursReplyContext || !await eligibleVacationReply({...afterHoursReplyContext,ownerUserId:generatedByUserId,fromEmail:to}))) return {skipped:true,reason:'vacation_reply_not_allowed'};
   if (templateType === 'client_ooo_auto_reply' && (!afterHoursReplyContext || !await eligibleClientAfterHoursReply({ ...afterHoursReplyContext, ownerUserId: generatedByUserId, fromEmail: to }))) return { skipped: true, reason: 'after_hours_reply_not_allowed' };
@@ -1080,6 +1082,18 @@ export async function sendEmailFromIdentity({
   await managedGroupEnvelope({ to, cc, bcc, actorUserId: generatedByUserId });
   const identity = await EmailSenderIdentity.findById(senderIdentityId);
   if (!identity) throw new Error('Sender identity not found');
+  const transitionCampaign = templateType === 'portal_transition_campaign';
+  let transitionAudit = {};
+  const checkTransition = async () => {
+    if (!transitionCampaign) return;
+    if (!preloggedReceipt) throw new Error('Transition delivery requires its reserved receipt.');
+    const {assertTransitionTransport} = await import('../portalTransitionCampaign.service.js');
+    const item = await assertTransitionTransport({queueId:portalTransitionDeliveryId,identity,to,userId,clientId,generatedByUserId,
+      source,communicationId:existingCommunicationId,cc,bcc,replyTo:replyToOverride});
+    transitionAudit = {source:'auto',actor:{kind:'automation',source:'auricwell_transition_campaign'},
+      approvalReference:item.approval_reference,campaignQueueId:item.id,window:item.last_window};
+  };
+  await checkTransition();
   const inboxAgencyId=Number(appInboxAgencyId||identity.agency_id);
   if(appInboxAgencyId!=null&&inboxAgencyId!==Number(identity.agency_id)){
     const {transitionTrainingGuestHomeAgency}=await import('../transitionMeetingGuestAccess.service.js');
@@ -1454,6 +1468,10 @@ export async function sendEmailFromIdentity({
       templateType: resolvedTemplateType,
       usedFallbackSender
     }));
+  if (needsApproval && transitionCampaign) {
+    await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",[comm.id]);
+    return {skipped:true,reason:'requires_approval',communicationId:comm.id};
+  }
   if (needsApproval) {
     notifyTestingInboxOfHeldEmail({
       communicationId: comm.id,
@@ -1516,6 +1534,7 @@ export async function sendEmailFromIdentity({
       await ensureAffiliatedSchoolEmailPosting({identity,userId:generatedByUserId,recipients:[deliveryEnvelope.to,deliveryEnvelope.cc,deliveryEnvelope.bcc]});
     }
     await guardSessionCommentNotice({ templateType, userId, agencyId:identity.agency_id, to, cc, bcc, communicationId:comm?.id || null, claim:true });
+    await checkTransition();
     result = await deliverWorkspaceMime({ gmail, fromEmail: identity.from_email, requestBody, communicationId: comm?.id });
   } catch (sendErr) {
     const agencyIdForFail = identity?.agency_id || null;
@@ -1560,6 +1579,7 @@ export async function sendEmailFromIdentity({
 
   if (comm?.id && messageId) {
     await CommunicationLoggingService.markAsSent(comm.id, messageId, {
+      ...transitionAudit,
       threadId: finalThreadId,
       internetMessageId,
       ...(result.data?.relay ? { relay: result.data.relay } : {}),

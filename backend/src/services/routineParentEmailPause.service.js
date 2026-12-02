@@ -11,7 +11,7 @@ function addresses(value) {
   if(value && typeof value==='object') return addresses(value.email || value.address);
   return (String(value || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/ig) || []).map(email);
 }
-const familyTypes = new Set(['portal_onboarding_reminder','hub_portal_invite','portal_migration_invite','co_guardian_invite','co_guardian_invite_failed','guardian_plan_review',
+const familyTypes = new Set(['portal_onboarding_reminder','hub_portal_invite','portal_migration_invite','portal_transition_campaign','co_guardian_invite','co_guardian_invite_failed','guardian_plan_review',
   'adaptive_full_intake_invite','intake_packet_completion','intake_summary_pdf_copy','insurance_card_followup',
   'session_reminder','session_confirmation','session_change','session_cancellation','school_session_notice','auricwell_session_reminder',
   'client_renewal','provider_waitlist_update','learning_client_message','school_roi_signer_completion','school_roi_signing','smart_school_roi']);

@@ -98,6 +98,7 @@ class EmailService {
     usedFallbackSender = null,
     schoolSessionScopeKey = null
   }) {
+    if (templateType === 'portal_transition_campaign') throw new Error('Transition campaigns require their scheduled dispatcher.');
     const isManual = String(source || '').trim().toLowerCase() === 'manual';
     const resolvedUserIdEarly = userId || null;
     const willRedirectToTestInbox =
