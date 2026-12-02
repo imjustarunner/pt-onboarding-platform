@@ -50,6 +50,11 @@ jobs:
             console.log(JSON.stringify({suite,passed:r.numPassedTests,skipped:r.numPendingTests}));
           }
           NODE
+      - name: Install production PDF runtime dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ghostscript
+          gs --version
       - name: New onboarding, family links, payroll and disabled campaign regressions
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.onboarding-family-payroll-release.config.js --reporter=default --reporter=json --outputFile=/tmp/onboarding-family-payroll-backend.json
