@@ -43,9 +43,9 @@ export function buildMergedAffiliations({ affiliations, keepId, completedOrganiz
   return [...merged.values()];
 }
 
-export async function preserveMergedAffiliations({ database, keepId, sourceIds, completedOrganizationIds = [], actorUserId = null }) {
-  const affiliations = await listMergeAffiliations(database, [keepId, ...sourceIds]);
-  const merged = buildMergedAffiliations({ affiliations, keepId, completedOrganizationIds });
+export async function preserveMergedAffiliations({ database, keepId, sourceIds, completedOrganizationIds = [], actorUserId = null, primaryClientId = keepId, reviewedAffiliations = null }) {
+  const affiliations = reviewedAffiliations || await listMergeAffiliations(database, [keepId, ...sourceIds]);
+  const merged = buildMergedAffiliations({ affiliations, keepId:primaryClientId, completedOrganizationIds });
   for (const row of merged) {
     await database.execute(`INSERT INTO client_organization_assignments
       (client_id,organization_id,is_primary,is_active) VALUES (?,?,?,?)

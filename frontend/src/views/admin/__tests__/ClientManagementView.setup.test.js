@@ -234,3 +234,13 @@ it('filters Current across authorized agencies using the client-status key', asy
     clearClientManagementWorkspaces();
   }
 });
+
+it('opens bulk provider assignment from multi-selection and retains only unsuccessful selections afterward',async()=>{
+ const wrapper=await assignmentDirectory();try{
+  wrapper.vm.selectedIds=new Set([71,72]);wrapper.vm.selectedClientRecords=new Map([[71,{id:71,agency_id:2,full_name:'First Client'}],[72,{id:72,agency_id:2,full_name:'Second Client'}]]);await flushPromises();
+  const button=wrapper.findAll('button').find(button=>button.text()==='Change provider…');expect(button).toBeDefined();await button.trigger('click');await flushPromises();
+  const editor=wrapper.getComponent({name:'BulkClientProviderAssignment'});expect(editor.props('clients').map(client=>client.id)).toEqual([71,72]);
+  editor.vm.$emit('updated',{successfulIds:[71],items:[{clientId:71,status:'updated'},{clientId:72,status:'failed'}]});await flushPromises();
+  expect([...wrapper.vm.selectedIds]).toEqual([72]);expect(wrapper.vm.selectedClientRecords.has(72)).toBe(true);
+ }finally{wrapper.unmount();}
+});

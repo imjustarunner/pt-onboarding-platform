@@ -7,7 +7,7 @@ import {
   looksLikeInitialsOnly,
   groupClientsByFirstLastName,
   requireMatchingClientIdentities,
-  flaggedClientIdsFromGroups
+  flaggedClientIdsFromGroups,schoolReconciliationIdentity
 } from '../clientNameDuplicate.js';
 
 describe('parseFullName', () => {
@@ -84,4 +84,42 @@ it('flags legacy variants with matching initials and birth dates, leaving legal 
   assert.equal(group.evidence, 'initials_and_birth_date');
   assert.deepEqual([...flaggedClientIdsFromGroups([group])], [1, 2]);
   assert.throws(() => requireMatchingClientIdentities(group.members), { status: 409 });
+});
+
+const schoolLegacy={id:11,agency_id:5,organization_id:9,client_type:'school',full_name:'SamRiv',initials:'SamRiv'};
+const schoolFull={id:22,agency_id:5,organization_id:9,client_type:'school',full_name:'Samuel Rivera',initials:'Sam Riv',date_of_birth:'2016-07-16'};
+it('flags a legacy school chart with missing DOB beside the full chart, without weakening generic identity rules',()=>{
+ const groups=groupClientsByFirstLastName([schoolLegacy,schoolFull]);assert.equal(groups.length,1);
+ assert.equal(groups[0].evidence,'school_initials_missing_birth_date');assert.equal(groups[0].confidence,'low');
+ assert.deepEqual([...flaggedClientIdsFromGroups(groups)],[11,22]);assert.throws(()=>requireMatchingClientIdentities(groups[0].members),{status:409});
+ assert.deepEqual(schoolReconciliationIdentity(groups[0].members),{kind:'initials_and_school',initials:'samriv',birthDate:'2016-07-16',missingBirthDate:true,requiresSourceVerification:true});
+});
+it('finds legacy school charts from standard name prefixes when the imported chart has no stored initials',()=>{
+ const groups=groupClientsByFirstLastName([schoolLegacy,{...schoolFull,initials:null}]);assert.equal(groups.length,1);
+});
+it('labels and sorts derived-initial groups when the full chart appears first and has no initials',()=>{
+ const groups=groupClientsByFirstLastName([
+  {...schoolFull,initials:null},schoolLegacy,
+  {...schoolFull,id:33,initials:null,full_name:'Jordan Smith'},
+  {...schoolLegacy,id:44,full_name:'JorSmi',initials:'JorSmi'}
+ ]);
+ assert.equal(groups.length,2);assert.deepEqual(groups.map(group=>group.firstName),['jorsmi','samriv']);
+});
+it('recognizes punctuation/case variants when both birth dates match',()=>{
+ const pair=[{...schoolLegacy,date_of_birth:'2016-07-16'}, {...schoolFull,initials:'SAM-RIV'}];
+ assert.equal(schoolReconciliationIdentity(pair).kind,'initials_and_birth_date');
+ assert.equal(groupClientsByFirstLastName(pair)[0].evidence,'initials_and_birth_date');
+});
+it('does not use initials to reconcile conflicting birth dates or different complete legal names',()=>{
+ assert.equal(schoolReconciliationIdentity([{...schoolLegacy,date_of_birth:'2016-07-17'},schoolFull]),null);
+ assert.equal(schoolReconciliationIdentity([{...schoolFull,id:11,full_name:'Samira Rivers'},schoolFull]),null);
+ assert.equal(groupClientsByFirstLastName([{...schoolLegacy,date_of_birth:'2016-07-17'},schoolFull]).length,0);
+});
+it('does not connect a missing-DOB school chart to another agency or another school',()=>{
+ assert.equal(groupClientsByFirstLastName([schoolLegacy,{...schoolFull,agency_id:6}]).length,0);
+ assert.equal(groupClientsByFirstLastName([schoolLegacy,{...schoolFull,organization_id:10}]).length,0);
+});
+it('keeps ambiguous missing-DOB matches pairwise rather than merging a connected group of children',()=>{
+ const groups=groupClientsByFirstLastName([schoolLegacy,schoolFull,{...schoolFull,id:33,full_name:'Samira Rivers',date_of_birth:'2017-03-12'}]);
+ assert.equal(groups.length,2);assert.equal(groups.every(group=>group.memberCount===2),true);
 });

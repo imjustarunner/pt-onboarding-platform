@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { requireMatchingClientIdentities } from '../utils/clientNameDuplicate.js';
+import { requireMatchingClientIdentities,schoolReconciliationIdentity } from '../utils/clientNameDuplicate.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { resolveClientRecordAccess } from './clientRecordAccess.service.js';
@@ -21,8 +21,9 @@ export async function clientDuplicateReviewAgencies(user) {
 }
 
 async function loadReviewRecords(db, ids, lock = false) {
-  const [rows] = await db.execute(`SELECT c.id, c.status, c.agency_id, c.full_name, c.date_of_birth, a.name AS agency_name, i.identity_id
+  const [rows] = await db.execute(`SELECT c.id, c.status, c.agency_id, c.full_name, c.date_of_birth,c.initials,c.client_type,c.organization_id, org.organization_type, a.name AS agency_name, i.identity_id
     FROM clients c JOIN agencies a ON a.id=c.agency_id
+    LEFT JOIN agencies org ON org.id=c.organization_id
     LEFT JOIN client_chart_identity_members i ON i.client_id=c.id
     WHERE c.id IN (${ids.map(() => '?').join(',')}) ORDER BY c.id${lock ? ' FOR UPDATE' : ''}`, ids);
   return rows;
@@ -56,7 +57,7 @@ async function identitySets(db, records, allowed, lock = false) {
   return groups;
 }
 
-export async function reviewClientChartIdentity(user, keepId, sourceIds) {
+export async function reviewClientChartIdentity(user, keepId, sourceIds, {schoolReconciliation=false}={}) {
   if (!linkRoles.has(user?.role)) throw fail(403, 'Client identity review requires merge access.');
   const ids = [...new Set([keepId, ...sourceIds].map(Number))];
   if (ids.length < 2 || ids.length > 20 || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
@@ -65,8 +66,8 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds) {
   const allowed = new Set((await clientDuplicateReviewAgencies(user)).map(a => a.id));
   const records = await loadReviewRecords(pool, ids);
   assertReviewableRecords(records, allowed, ids.length);
-  requireMatchingClientIdentities(records);
   const crossAgency = new Set(records.map(record => Number(record.agency_id))).size > 1;
+  if(!schoolReconciliation || crossAgency || !schoolReconciliationIdentity(records))requireMatchingClientIdentities(records);
   if (crossAgency) await identitySets(pool, records, allowed);
   return { ids, records, allowed, crossAgency };
 }

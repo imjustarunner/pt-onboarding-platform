@@ -64,7 +64,7 @@ export function normalizeDob(value) {
   return dt.toISOString().slice(0, 10);
 }
 
-function validBirthDate(value) {
+export function validBirthDate(value) {
   const date = normalizeDob(value);
   if (!date || date.startsWith('0000-')) return '';
   const parsed = new Date(`${date}T00:00:00Z`);
@@ -99,13 +99,47 @@ function confidenceForMembers(members) {
   return 'low';
 }
 
-function initialsMatchKey(value) {
+export function initialsMatchKey(value) {
   return normalizeNamePart(value).replace(/[^\p{L}]/gu, '');
+}
+
+export function isSchoolChart(row) {
+  return row?.client_type === 'school' || row?.organization_type === 'school';
+}
+
+export function clientInitialsKeys(row) {
+  const values=new Set();
+  const stored=initialsMatchKey(row.initials || (looksLikeInitialsOnly(row.full_name)?row.full_name:''));
+  if(stored.length>=2)values.add(stored);
+  const parsed=!looksLikeInitialsOnly(row.full_name,row.initials)&&parseFullName(row.full_name);
+  if(parsed)values.add(initialsMatchKey(parsed.first.slice(0,3)+parsed.last.slice(0,3)));
+  return [...values];
+}
+
+/** A review candidate is not permission to merge. Missing DOB requires source verification. */
+export function schoolReconciliationIdentity(records) {
+  if (records.length !== 2 || !records.some(isSchoolChart)
+    || !Number(records[0].agency_id) || Number(records[0].agency_id) !== Number(records[1].agency_id)) return null;
+  const [a,b] = records;
+  const aDob=validBirthDate(a.date_of_birth),bDob=validBirthDate(b.date_of_birth);
+  if (aDob && bDob && aDob !== bDob) return null;
+  const aKeys=clientInitialsKeys(a),bKeys=new Set(clientInitialsKeys(b));
+  const matchingKey=aKeys.find(key=>bKeys.has(key));
+  const exact=hasMatchingClientIdentity(a,b);
+  const initialsMatch=!!matchingKey;
+  const oneLegacy=looksLikeInitialsOnly(a.full_name,a.initials) || looksLikeInitialsOnly(b.full_name,b.initials);
+  const sameSchool=Number(a.organization_id)>0 && Number(a.organization_id)===Number(b.organization_id);
+  // Different complete legal names cannot be reconciled through an initials shortcut.
+  if (!exact && (!initialsMatch || !oneLegacy || (!(aDob && bDob) && !sameSchool))) return null;
+  return {kind:exact?'legal_name_and_birth_date':aDob && bDob?'initials_and_birth_date':'initials_and_school',
+    initials:matchingKey||aKeys[0]||null,birthDate:aDob || bDob || null,missingBirthDate:!aDob || !bDob,
+    requiresSourceVerification:!exact};
 }
 
 export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) {
   const names = new Map();
   const initialsAndBirthDates = new Map();
+  const schoolInitials = new Map();
   const nameKeysById = new Map();
   const add = (groups, key, client) => {
     if (!groups.has(key)) groups.set(key, []);
@@ -120,10 +154,13 @@ export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) 
     }
 
     // Older charts sometimes store the initials in the name field.
-    const initials = initialsMatchKey(client.initials ||
-      (looksLikeInitialsOnly(client.full_name) ? client.full_name : ''));
     const dob = validBirthDate(client.date_of_birth);
+    for(const initials of clientInitialsKeys(client)){
     if (initials.length >= 2 && dob) add(initialsAndBirthDates, `${initials}|${dob}`, client);
+    if (initials.length >= 2 && Number(client.agency_id)>0 && Number(client.organization_id)>0) {
+      add(schoolInitials,`${client.agency_id}:${client.organization_id}:${initials}`,client);
+    }
+    }
   }
 
   const groups = [];
@@ -138,9 +175,22 @@ export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) 
     const firstNameKey = nameKeysById.get(members[0].id);
     if (firstNameKey && names.get(firstNameKey).length === members.length
       && members.every((member) => nameKeysById.get(member.id) === firstNameKey)) continue;
+    if(groups.some(group=>group.members.length===members.length&&group.members.every(row=>members.some(other=>Number(other.id)===Number(row.id)))))continue;
     // Use a chart ID for the group identifier so the key carries no birth date.
     groups.push({ key: `initials:${members[0].id}`, firstName: key.split('|')[0], lastName: '',
       evidence: 'initials_and_birth_date', confidence: 'medium', memberCount: members.length, members });
+  }
+
+  // Do not connect missing-DOB charts transitively to unrelated children sharing initials.
+  // Present each legacy/full-chart pair separately so every identity is reviewed.
+  const seenPairs=new Set(groups.flatMap(group=>group.members.flatMap((a,i)=>group.members.slice(i+1).map(b=>[Number(a.id),Number(b.id)].sort((x,y)=>x-y).join(':')))));
+  for (const members of schoolInitials.values()) for (let i=0;i<members.length;i++) for (let j=i+1;j<members.length;j++) {
+    const pair=[members[i],members[j]],identity=schoolReconciliationIdentity(pair);
+    const key=pair.map(row=>Number(row.id)).sort((a,b)=>a-b).join(':');
+    if (!identity || !identity.missingBirthDate || seenPairs.has(key)) continue;
+    seenPairs.add(key);
+    groups.push({key:`school-initials:${key}`,firstName:identity.initials || '',lastName:'',
+      evidence:'school_initials_missing_birth_date',confidence:'low',memberCount:2,members:pair});
   }
 
   const rank = { high: 0, medium: 1, low: 2 };

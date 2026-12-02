@@ -154,6 +154,7 @@ import {
   postConfirmServicesStarted
 } from '../controllers/clientLifecycle.controller.js';
 import { authenticate, requireBackofficeAdmin, requireGuardianListAccess } from '../middleware/auth.middleware.js';
+import {previewBulkProviders,applyBulkProviders} from '../controllers/bulkClientProviderAssignment.controller.js';
 import {
   getPeopleDuplicates as getClientDuplicates,
   getPeopleTests as getClientTests,
@@ -233,6 +234,8 @@ router.post('/note-aid/claim-unassigned', postNoteAidClaimUnassigned);
 router.post('/bulk/promote-school-year', bulkPromoteSchoolYear);
 router.post('/bulk/rollover-school-year', rolloverSchoolYear);
 router.post('/bulk/renewals', requireBackofficeAdmin, bulkCreateClientRenewals);
+router.post('/bulk/provider-preview',previewBulkProviders);
+router.post('/bulk/provider-assignments',applyBulkProviders);
 
 router.post('/demographics/preview', previewNewClientDemographics);
 

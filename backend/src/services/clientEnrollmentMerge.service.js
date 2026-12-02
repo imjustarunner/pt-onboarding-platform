@@ -8,6 +8,7 @@ export async function authorizeClientMerge(user, keepId, sourceIds, deps = { db:
   if (ids.length < 2 || ids.length > 20 || ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw fail('Select 2–20 valid client records.', 400);
   const [rows] = await deps.db.execute(`SELECT id, agency_id FROM clients WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
   const agencyId = Number(rows[0]?.agency_id);
+  if(user.scopedAgencyId&&Number(user.scopedAgencyId)!==agencyId)throw fail('These clients are outside your authorized agency scope.',403);
   if (rows.length !== ids.length || !agencyId || rows.some(row => Number(row.agency_id) !== agencyId)) throw fail('Every record must belong to the same agency.', 403);
   if (user.role !== 'super_admin' && !(await deps.users.getAgencies(user.id)).some(a => Number(a.id) === agencyId)) throw fail('These clients are outside your agency.', 403);
   return agencyId;
