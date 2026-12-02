@@ -26,6 +26,13 @@ export const getAllModules = async (req, res, next) => {
       return res.json(modules.filter(module => !Number(module.is_archived)));
     }
     
+    const requestedAgency = Number(req.query.agencyId);
+    if (Number.isSafeInteger(requestedAgency) && requestedAgency > 0 && isPrivileged) {
+      if (req.user.role !== 'super_admin' &&
+          !(await User.getAgencies(req.user.id)).some(agency => Number(agency.id) === requestedAgency)) return res.sendStatus(403);
+      return res.json(await Module.findByAgency(requestedAgency, includeInactive));
+    }
+
     // Super Admin sees all modules
     if (req.user.role === 'super_admin') {
       const modules = await Module.findAll(includeInactive, filters);
@@ -118,7 +125,8 @@ export const createModule = async (req, res, next) => {
       isStandalone,
       standaloneCategory,
       estimatedTimeMinutes,
-      iconId
+      iconId,
+      publishStatus
     } = req.body;
     
     let finalAgencyId = req.plotlineCompanyId || agencyId || null;
@@ -162,7 +170,9 @@ export const createModule = async (req, res, next) => {
       isStandalone: isStandalone || false,
       standaloneCategory: standaloneCategory || null,
       estimatedTimeMinutes: estimatedTimeMinutes === '' ? null : estimatedTimeMinutes,
-      iconId: iconId || null
+      iconId: iconId || null,
+      publishStatus,
+      appendCourseStep: !!trackId
     });
     res.status(201).json(module);
   } catch (error) {

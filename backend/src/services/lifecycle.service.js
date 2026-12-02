@@ -37,6 +37,7 @@ export const EDITABLE_MILESTONE_FIELD_KEYS = Object.freeze([
 const MILESTONE_FIELD_KEYS = [
   ...EDITABLE_MILESTONE_FIELD_KEYS,
   'probation_end_date',
+  'orientation_date',
 ];
 
 /**
@@ -154,6 +155,7 @@ function buildTimeline(user, dates, firstSupervisionDate) {
     add('Hired / Pre-Hire Started', user.hired_at);
   }
   add('Start Date', dates.start_date || user.provider_start_date || dates.first_client_date);
+  add('New hire orientation', dates.orientation_date);
   add('First Supervision', firstSupervisionDate);
   add('First Client Seen', dates.first_client_date);
   add('Employment Agreement', dates.employment_agreement_date);

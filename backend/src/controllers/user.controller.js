@@ -10359,7 +10359,7 @@ export const markUserComplete = async (req, res, next) => {
     const { id } = req.params;
     
     // Only admins/super_admins/support can mark users as complete
-    if (req.user.role !== 'admin' && req.user.role !== 'super_admin' && req.user.role !== 'support') {
+    if (!req.internalOnboardingAgencyId && req.user.role !== 'admin' && req.user.role !== 'super_admin' && req.user.role !== 'support') {
       return res.status(403).json({ error: { message: 'Admin access required' } });
     }
     
@@ -10367,6 +10367,10 @@ export const markUserComplete = async (req, res, next) => {
     const user = await User.findById(id);
     if (!user) {
       return res.status(404).json({ error: { message: 'User not found' } });
+    }
+
+    if (req.internalOnboardingAgencyId && user.status !== 'ONBOARDING') {
+      return res.status(409).json({ error: { message: 'The employee status changed. Refresh their hire package.' } });
     }
 
     const {assertAppHireActivationReady}=await import('../services/hireAppAccount.service.js');
@@ -10454,7 +10458,12 @@ export const markUserComplete = async (req, res, next) => {
       });
     }
     
-    const updatedUser = await User.updateStatus(id, 'ACTIVE_EMPLOYEE', req.user.id);
+    const updatedUser = await User.updateStatus(id, 'ACTIVE_EMPLOYEE', req.user.id, req.internalOnboardingAgencyId ? {
+      agencyId: req.internalOnboardingAgencyId, source: 'internal_onboarding',
+      reason: 'Assigned reviewer completed the internal onboarding checklist.',
+      internalReviewChecklist: req.body?.checked
+    } : {});
+
     if (!updatedUser) {
       return res.status(404).json({ error: { message: 'User not found' } });
     }
@@ -10494,7 +10503,7 @@ export const markUserComplete = async (req, res, next) => {
     
     res.json({
       message: 'User marked as active employee',
-      user: updatedUser
+      user: req.internalOnboardingAgencyId ? { id: updatedUser.id, status: updatedUser.status } : updatedUser
     });
   } catch (error) {
     next(error);

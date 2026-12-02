@@ -4,6 +4,7 @@
       <div><p class="eyebrow">YOUR WORKSPACE</p><h1>My Meetings</h1><p>Your meetings, shared records, and personal notes in one place.</p></div>
       <RouterLink class="schedule-link" :to="`${prefix}/my-schedule`"><CalendarDays :size="18" /> My schedule</RouterLink>
     </header>
+    <RouterLink v-if="auth.user?.role === 'clinical_practice_assistant'" :to="`${prefix}/hire-orientation`">New hire orientation</RouterLink>
     <ManualMeetingLog :agency-id="agencyId" @saved="load(false)" />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template v-if="!selected">

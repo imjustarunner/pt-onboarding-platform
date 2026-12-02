@@ -42,12 +42,12 @@ async function resolveDocumentTask(userId, integrationRef, itemKey) {
          AND t.task_type = 'document'
          AND t.status = 'completed'
          AND (
-           LOWER(COALESCE(dt.lifecycle_item_key, '')) = ?
-           OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.lifecycleItemKey'))) = ?
+           LOWER(COALESCE(dt.lifecycle_item_key, '')) IN (?, ?)
+           OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(t.metadata, '$.lifecycleItemKey'))) IN (?, ?)
          )
        ORDER BY t.completed_at DESC
        LIMIT 1`,
-      [userId, key, key]
+      [userId, key, integrationRef || key, key, integrationRef || key]
     );
     const exact = exactRows?.[0];
     if (exact) return { completed: true, completedAt: exact.completed_at || null };
@@ -226,6 +226,12 @@ export async function syncLifecycleItems(userId) {
   const definitions = await LifecycleChecklistDefinition.findAll();
 
   for (const def of definitions) {
+    if (def.item_key === 'completed_new_hire_orientation') {
+      const [[orientation]] = await pool.execute(`SELECT completed_at FROM hire_followup
+        WHERE user_id=? AND phase='orientation' AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1`, [uid]);
+      if (orientation) await UserLifecycleChecklistItem.autoComplete(uid, def.id, true, orientation.completed_at);
+      continue;
+    }
     if (def.integration_type === 'manual') continue;
 
     let result = { completed: false, completedAt: null };

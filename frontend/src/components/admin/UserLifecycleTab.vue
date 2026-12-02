@@ -304,6 +304,15 @@
             />
           </section>
 
+          <section v-for="followup in data.onboarding.followup || []" :key="followup.phase" class="lc-followup">
+            <h3>{{ followup.phase === 'internal_review' ? 'Internal onboarding' : 'New hire orientation' }}</h3>
+            <p>{{ followup.completedAt ? 'Complete' : 'Assigned' }} · {{ followup.assignee }}</p>
+            <ul>
+              <li v-for="item in followup.checklist.filter(item => item.applicable)" :key="item.label">{{ item.label }} · {{ item.complete ? 'Complete' : 'Pending' }}</li>
+            </ul>
+            <p v-if="followup.noticeStatus === 'held'">Assignment email needs review.</p>
+            <p v-if="followup.welcomeStatus === 'held'">Welcome email needs review.</p>
+          </section>
           <template v-for="group in data.onboarding.groups" :key="group.category">
             <div
               v-if="activeGroupItems(group).length || group.category === 'equipment'"
@@ -1309,6 +1318,7 @@ watch(() => props.userId, () => {
 </script>
 
 <style scoped>
+.lc-followup { padding: 14px 18px; border: 1px solid #d9e6dd; border-radius: 10px; margin-bottom: 14px; }
 .user-lifecycle-tab {
   padding: 0 0 40px;
 }

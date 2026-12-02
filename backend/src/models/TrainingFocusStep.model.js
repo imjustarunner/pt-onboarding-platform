@@ -126,12 +126,21 @@ class TrainingFocusStep {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
+      await conn.execute('SELECT id FROM training_tracks WHERE id=? FOR UPDATE', [trainingFocusId]);
+      const [current] = await conn.execute('SELECT id FROM training_focus_steps WHERE training_focus_id=? FOR UPDATE', [trainingFocusId]);
+      const currentIds = new Set(current.map(step => Number(step.id)));
+      if (currentIds.size !== stepIdsInOrder.length || stepIdsInOrder.some(id => !currentIds.delete(Number(id)))) {
+        throw Object.assign(new Error('The lesson list changed. Refresh it before reordering.'), { status: 409 });
+      }
       for (let i = 0; i < stepIdsInOrder.length; i++) {
         await conn.execute(
           'UPDATE training_focus_steps SET order_index = ? WHERE id = ? AND training_focus_id = ?',
           [i, stepIdsInOrder[i], trainingFocusId]
         );
       }
+      await conn.execute(`UPDATE track_modules m JOIN training_focus_steps s
+        ON s.training_focus_id=m.track_id AND s.reference_id=m.module_id AND s.step_type='module'
+        SET m.order_index=s.order_index WHERE m.track_id=?`, [trainingFocusId]);
       await conn.commit();
     } catch (err) {
       await conn.rollback();

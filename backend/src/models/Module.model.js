@@ -311,7 +311,8 @@ class Module {
       standaloneCategory,
       estimatedTimeMinutes,
       iconId,
-      publishStatus
+      publishStatus,
+      appendCourseStep
     } = moduleData;
 
     const resolvedPublish =
@@ -319,7 +320,7 @@ class Module {
         ? publishStatus
         : (isActive === false ? 'draft' : 'published');
     
-    const [result] = await pool.execute(
+    const insertModule = db => db.execute(
       `INSERT INTO modules (
         title, description, order_index, is_active, publish_status,
         agency_id, track_id, is_shared, source_module_id, created_by_user_id,
@@ -344,7 +345,36 @@ class Module {
         iconId || null
       ]
     );
-    return this.findById(result.insertId);
+    if (!appendCourseStep) {
+      const [result] = await insertModule(pool);
+      return this.findById(result.insertId);
+    }
+
+    const db = await pool.getConnection();
+    let moduleId;
+    try {
+      await db.beginTransaction();
+      const [[course]] = await db.execute(`SELECT id FROM training_tracks
+        WHERE id=? AND agency_id <=> ? AND COALESCE(is_archived,0)=0 FOR UPDATE`, [trackId, agencyId || null]);
+      if (!course) throw Object.assign(new Error('Choose an active course from the lesson’s company.'), { status: 409 });
+      const [created] = await insertModule(db);
+      moduleId = created.insertId;
+      const [[last]] = await db.execute(`SELECT COALESCE(MAX(order_index),-1) AS last_step
+        FROM training_focus_steps WHERE training_focus_id=?`, [trackId]);
+      const [[legacy]] = await db.execute(`SELECT COALESCE(MAX(order_index),-1) AS last_lesson
+        FROM track_modules WHERE track_id=?`, [trackId]);
+      const index = Math.max(Number(last.last_step), Number(legacy.last_lesson)) + 1;
+      await db.execute('INSERT INTO track_modules (track_id,module_id,order_index) VALUES (?,?,?)', [trackId, moduleId, index]);
+      await db.execute(`INSERT INTO training_focus_steps (training_focus_id,step_type,reference_id,order_index)
+        VALUES (?,'module',?,?)`, [trackId, moduleId, index]);
+      await db.commit();
+    } catch (error) {
+      await db.rollback();
+      throw error;
+    } finally {
+      db.release();
+    }
+    return this.findById(moduleId);
   }
 
   static async update(id, moduleData) {

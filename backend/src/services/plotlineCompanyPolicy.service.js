@@ -7,7 +7,7 @@ export function assertPlotlineCareersPublished(agency){
  const flags=parse(agency?.feature_flags);
  if(flags.plotlineOnly===true && flags.plotlineCareersPublished!==true)throw plotlineFailure(404,'CAREERS_NOT_PUBLISHED','This company’s careers page is not published.');
 }
-export const plotlineApiAllowed=(path,method='GET')=>/^\/api\/(?:plotline|auth|account-security|passkeys|session-security|sessions|users|agencies|branding|platform-branding|fonts|uploads|icons|notifications|hiring|contracts|evaluations|employee-relations|lifecycle|prehire-portal|modules|tracks|tasks|documents|training|onboarding|learning|user-activity|preferences|public-intake|public|intake-links)(?:\/|$)/.test(path)
+export const plotlineApiAllowed=(path,method='GET')=>/^\/api\/(?:plotline|auth|account-security|passkeys|session-security|sessions|users|agencies|branding|platform-branding|fonts|uploads|icons|notifications|hiring|contracts|evaluations|employee-relations|lifecycle|prehire-portal|modules|tracks|training-focuses|tasks|documents|training|onboarding|learning|user-activity|preferences|public-intake|public|intake-links)(?:\/|$)/.test(path)
   || (method === 'GET' && /^\/api\/(?:progress|acknowledgments\/\d+(?:\/details)?|quizzes\/\d+\/attempts)\/?$/.test(path))
   || (method === 'POST' && /^\/api\/(?:progress\/(?:start|complete|time)|acknowledgments|quizzes\/\d+\/submit)\/?$/.test(path))
   || (method === 'GET' && /^\/api\/provider-update\/handbook\/(?:library|workspace|reference|history(?:\/\d+)?)\/?$/.test(path))

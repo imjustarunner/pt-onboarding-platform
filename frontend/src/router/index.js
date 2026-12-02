@@ -2142,6 +2142,12 @@ const routes = [
     meta: { requiresAuth: true, organizationSlug: true }
   },
   {
+    path: '/:organizationSlug/hire-orientation',
+    name: 'OrganizationHireOrientation',
+    component: () => import('../views/HireOrientationView.vue'),
+    meta: { requiresAuth: true, organizationSlug: true }
+  },
+  {
     path: '/:organizationSlug/my-meetings',
     name: 'OrganizationMyMeetings',
     component: () => import('../views/MyMeetingsView.vue'),
@@ -3851,6 +3857,12 @@ const routes = [
     path: '/office/review',
     name: 'OfficeReviewLegacy2',
     redirect: '/buildings/review',
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/hire-orientation',
+    name: 'HireOrientation',
+    component: () => import('../views/HireOrientationView.vue'),
     meta: { requiresAuth: true }
   },
   {

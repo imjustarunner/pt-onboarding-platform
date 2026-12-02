@@ -25,6 +25,10 @@ beforeEach(() => {
     if (sql.includes('FROM hiring_profiles')) return [[{ applied_role: 'Provider' }]];
     if (sql.includes('FROM onboarding_packages')) return [[collection]];
     if (sql.includes('FROM document_templates')) return [[{ id: values[0], agency_id: 2, is_active: 1 }]];
+    if (sql.includes('FROM hire_portal_submissions s JOIN hire_journeys j')) {
+      expect(values.slice(0, 2)).toEqual([2, 8]);
+      return [[]];
+    }
     if (sql.includes('FROM hire_portal_submissions')) {
       // The submission table is scoped by user and phase, not an agency_id column.
       expect(sql).not.toContain('agency_id'); return [completed];

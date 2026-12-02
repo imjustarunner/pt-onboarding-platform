@@ -113,5 +113,5 @@ it('rechecks both current signatures at activation even after employee submissio
  mocks.assertSupervision.mockRejectedValueOnce(Object.assign(new Error('Awaiting the required supervision signatures'),{status:409}));
  await expect(requireOnboardingSubmitted(8)).rejects.toMatchObject({status:409});
  expect(mocks.assertSupervision).toHaveBeenCalledWith(8,2);
- mocks.assertSupervision.mockResolvedValueOnce();await expect(requireOnboardingSubmitted(8)).resolves.toBeUndefined();
+ mocks.assertSupervision.mockResolvedValueOnce();await expect(requireOnboardingSubmitted(8)).resolves.toMatchObject({ agencyId: 2 });
 });

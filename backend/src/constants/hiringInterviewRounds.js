@@ -1,5 +1,6 @@
 /** Preset interview round keys for multi-round hiring. */
 export const HIRING_INTERVIEW_ROUNDS = [
+  { key: 'screener', label: 'Screener call' },
   { key: 'initial', label: 'Initial interview' },
   { key: 'second', label: 'Second interview' },
   { key: 'third', label: 'Third interview' },
@@ -28,7 +29,8 @@ export function isValidInterviewRoundKey(key) {
 /** Suggest the next round from prior scheduled/completed interviews for this candidate. */
 export function suggestInterviewRound(existingInterviews = []) {
   const active = (existingInterviews || []).filter(
-    (iv) => String(iv?.status || '').toLowerCase() !== 'cancelled'
+    (iv) => String(iv?.status || '').toLowerCase() !== 'cancelled' &&
+      String(iv?.interview_round || iv?.interviewRound || '').toLowerCase() !== 'screener'
   );
   const order = ['initial', 'second', 'third', 'panel'];
   const idx = Math.min(active.length, order.length - 1);

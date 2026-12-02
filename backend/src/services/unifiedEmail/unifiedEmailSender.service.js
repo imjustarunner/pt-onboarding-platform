@@ -11,6 +11,7 @@ import { schoolSessionEmailDeliveryGate } from '../schoolSessionEmailPreferences
 import { routineParentEmailGate } from '../routineParentEmailPause.service.js';
 import { reviewedDayCancellationContext } from '../dayCancellationEmail.service.js';
 import { individualCancellationEmailContext } from '../appointmentCancellationEmail.service.js';
+import { assertHireMonitorDelivery, HIRE_MONITOR_TEMPLATE } from '../hireMonitor.service.js';
 import {assertApplicantAdminNotice} from '../applicantAdminNotices.service.js';
 import {assertHiringMilestoneNotice} from '../hiringMilestoneNotices.service.js';
 import {assertPeopleOperationsSubmissionRecipient} from '../peopleOperationsSubmissionNotifications.service.js';
@@ -650,6 +651,7 @@ export async function sendNotificationEmail({
   replyToOverride = null,
   afterHoursReplyContext = null
 }) {
+  if ((templateType || triggerKey) === HIRE_MONITOR_TEMPLATE) throw new Error('Hiring monitor notices require their saved delivery record.');
   if ((templateType || triggerKey) === 'portal_transition_campaign') throw new Error('Transition campaigns require their scheduled dispatcher.');
   assertSchoolStatusEmailAudience({templateType,triggerKey});
   await assertPeopleOperationsSubmissionRecipient({templateType:templateType || triggerKey,agencyId,to});
@@ -1109,6 +1111,7 @@ export async function sendEmailFromIdentity({
   await assertPeopleOperationsSubmissionRecipient({templateType,agencyId:identity.agency_id,senderIdentityId:identity.id,to,cc,bcc,existingCommunicationId});
   await assertReferenceReceiptRecipient({templateType,agencyId:identity.agency_id,senderIdentityId:identity.id,userId,to,cc,bcc,existingCommunicationId});
   await assertApplicantAdminNotice({templateType,agencyId:identity.agency_id,senderIdentityId:identity.id,to,cc,bcc,existingCommunicationId});
+  await assertHireMonitorDelivery({templateType,agencyId:identity.agency_id,senderIdentityId:identity.id,to,cc,bcc,existingCommunicationId});
   await assertHiringMilestoneNotice({templateType,agencyId:identity.agency_id,senderIdentityId:identity.id,to,cc,bcc,existingCommunicationId});
   const operational=await reviewedDayCancellationContext({agencyId:identity.agency_id,clientId,to,cc,bcc,templateType,
     reviewedCancellationToken,reviewedCancellationItemKey,existingCommunicationId,generatedByUserId},{verifyEnvelope:true})

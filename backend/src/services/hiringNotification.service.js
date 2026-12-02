@@ -51,7 +51,11 @@ export async function queueHiringNotification({userId,agencyId,key,type,emailAlr
  await db.execute(`INSERT IGNORE INTO hire_communication_preferences(user_id,agency_id) VALUES (?,?)`,[userId,agencyId]);
  await db.execute(`INSERT IGNORE INTO hire_notification_events(user_id,agency_id,event_key,event_type,email_status,sms_status)
    VALUES (?,?,?,?,?,?)`,[userId,agencyId,key,type,emailAlreadyHandled||skipDelivery?'handled':'pending',skipDelivery?'skipped':'pending']);
- if(['prehire_complete','onboarding_complete'].includes(type))await queuePeopleOperationsSubmission({agencyId,userId,kind:type,id:userId},db);
+ if(['prehire_complete','onboarding_complete'].includes(type)) {
+  await queuePeopleOperationsSubmission({agencyId,userId,kind:type,id:userId},db);
+  const {queueHireMonitor}=await import('./hireMonitor.service.js');
+  await queueHireMonitor({agencyId,userId,type},db);
+ }
 }
 export async function runHiringNotifications(){
  const db=await pool.getConnection();let locked=false;
@@ -115,5 +119,9 @@ export async function runHiringNotifications(){
   await runApplicantAdminNotices(db);
   const {runHiringMilestoneNotices}=await import('./hiringMilestoneNotices.service.js');
   await runHiringMilestoneNotices(db);
+  const { deliverHireFollowupNotices } = await import('./hireFollowup.service.js');
+  await deliverHireFollowupNotices(db);
+  const { deliverHireMonitorNotices } = await import('./hireMonitor.service.js');
+  await deliverHireMonitorNotices(db);
  }finally{try{if(locked)await db.execute("SELECT RELEASE_LOCK('hiring-notification-worker')");}finally{db.release();}}
 }

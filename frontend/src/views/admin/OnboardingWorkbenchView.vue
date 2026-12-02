@@ -13,7 +13,7 @@
     <p>Optional elections and tax forms can be added to a role packet without making them required for everyone.</p><a :href="`${prefix}/admin/documents?agencyId=${agencyId}`">Open document library ↗</a>
    </section>
    <section v-else-if="section==='training'">
-    <h2>Learning that’s ready to assign</h2><p>Imported and unfinished learning stays out of new-hire choices until you preview and approve this version. Existing assignments and completion history are preserved.</p>
+    <h2>Learning that’s ready to assign</h2><RouterLink v-if="prefix" :to="`${prefix}/admin/modules/studio`">Open Training Studio ↗</RouterLink><p>Imported and unfinished learning stays out of new-hire choices until you preview and approve this version. Existing assignments and completion history are preserved.</p>
     <label>Find learning<input v-model="search" type="search" placeholder="Title or guide name"/></label>
     <label><input v-model="needsReviewOnly" type="checkbox"/> Needs review only</label>
     <div class="learning"><article v-for="item in filteredTraining" :key="item.key"><header><div><small>{{ {module:'Lesson',track:'Training collection',guide:'Company guide'}[item.kind] }}</small><h3>{{ item.title }}</h3></div><span class="badge">{{ item.ready?'Ready to assign':'Needs review' }}</span></header>

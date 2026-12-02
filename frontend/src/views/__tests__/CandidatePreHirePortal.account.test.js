@@ -71,3 +71,37 @@ it('keeps group username provisioning on its existing external-account route',as
   await flushPromises();await wrapper.find('button.btn-primary').trigger('click');await flushPromises();
   expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/account/provision',{workEmail:'staff@itsco.health'});wrapper.unmount();
 });
+
+it('keeps direct-deposit answers available when the embedded PDF is unavailable and confirms a retained signature', async () => {
+  state.tasks = [{ id: 9, title: 'Direct deposit', taskType: 'document', actionType: 'signature', status: 'pending' }];
+  const detail = {
+    document: { templateType: 'pdf', fieldDefinitions: [
+      { id: 'bank', type: 'text', label: 'Bank name', required: true, x: 20, y: 20, width: 150, height: 20 }
+    ] },
+    auditTrail: { portalConsent: { given: true } }
+  };
+  let posted = false;
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/tasks/9')
+    ? (posted ? { ...detail, signedFileUrl: '/prehire-portal/fixture/tasks/9/signed-file' } : detail) : state }));
+  api.post.mockImplementation(async () => { posted = true; throw new Error('Request timed out'); });
+  const wrapper = shallowMount(Portal, { global: { stubs: {
+    HirePortalWorkspace: { props: ['data'], template: '<button class="open-task" @click="$emit(\'document\',data.tasks[0])">Open form</button>' },
+    AdaptiveSignatureCapture: { template: '<button class="signature-fixture" @click="$emit(\'update:modelValue\', \'Sample Employee\')">Sign fixture</button>' }
+  } } });
+  await flushPromises();
+  await wrapper.get('.open-task').trigger('click');
+  await flushPromises();
+  const advance = () => wrapper.findAll('button').find(button => button.text().includes('Continue to signature'));
+  expect(advance().attributes('disabled')).toBeDefined();
+  await wrapper.get('#hire-doc-bank').setValue('Fictional Bank');
+  await wrapper.get('.doc-entry-choice a').trigger('click');
+  await wrapper.get('.doc-entry-choice input[type=checkbox]').setValue(true);
+  await advance().trigger('click');
+  await wrapper.get('.signature-fixture').trigger('click');
+  await wrapper.findAll('button').find(button => button.text() === 'Submit signature').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/tasks/9/sign',
+    expect.objectContaining({ fieldValues: { bank: 'Fictional Bank' } }), { timeout: 90000 });
+  expect(wrapper.get('.document-save-receipt').text()).toContain('Direct deposit was signed and saved');
+  wrapper.unmount();
+});

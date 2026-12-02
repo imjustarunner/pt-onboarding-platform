@@ -4704,6 +4704,7 @@ export const listOnboardingCandidates = async (req, res, next) => {
       `SELECT
          u.id, u.first_name, u.last_name, u.email, u.personal_email, u.work_email,
          u.status, u.hired_at, u.created_at, hj.onboarding_started_at, hj.onboarding_completed_at,
+         EXISTS (SELECT 1 FROM hire_followup f WHERE f.user_id=u.id AND f.agency_id=hj.agency_id AND f.phase='internal_review') AS internal_review_required,
          hp.applied_role AS job_title,
          (SELECT COUNT(*) FROM supervisor_assignments sa
           JOIN supervision_agreements agreement ON agreement.assignment_id=sa.id
@@ -4909,6 +4910,98 @@ export const candidateHirePackages = async (req, res, next) => {
     const { getHirePackageWorkspace, saveHirePackageWorkspace } = await import('../services/hirePackageWorkspace.service.js');
     res.set('Cache-Control', 'private, no-store');
     if (req.method === 'PUT') return res.json(await saveHirePackageWorkspace({ userId, agencyId, actorId: req.user.id, phase: req.params.phase, input: req.body || {} }));
-    res.json(await getHirePackageWorkspace(userId, agencyId));
+    const { internalReviewForHire } = await import('../services/hireFollowup.service.js');
+    const [workspace, internalReview] = await Promise.all([
+      getHirePackageWorkspace(userId, agencyId), internalReviewForHire(userId, agencyId, req.user.id)
+    ]);
+    res.json({ ...workspace, internalReview });
   } catch (error) { next(error); }
 };
+
+
+async function followupCompany(req) {
+  const agencyId = Number(req.query.agencyId || req.user.agencyId);
+  const { hiringWorkspaceCompanies } = await import('../services/hiringWorkspace.service.js');
+  if (!Number.isSafeInteger(agencyId) || agencyId < 1 ||
+      (req.plotlineCompanyId && Number(req.plotlineCompanyId) !== agencyId) ||
+      !(await hiringWorkspaceCompanies(req.user.id)).some(company => Number(company.id) === agencyId)) {
+    throw Object.assign(new Error('Hiring access is required for this company.'), { status: 403 });
+  }
+  await ensureAgencyAccess(req, agencyId);
+  return agencyId;
+}
+
+export async function hiringFollowupSettings(req, res, next) {
+  try {
+    const agencyId = await followupCompany(req);
+    const { followupSettings, saveFollowupSettings, orientationHosts } = await import('../services/hireFollowup.service.js');
+    const canConfigure = ['admin','super_admin'].includes(req.user.role);
+    if (req.method === 'PUT') {
+      if (!canConfigure) return res.status(403).json({ error: { message: 'A company administrator must configure onboarding assignments.' } });
+      return res.json(await saveFollowupSettings(agencyId, req.user.id, req.body || {}));
+    }
+    const { hiringAssigneesForAgency } = await import('../services/hiringAssignees.service.js');
+    const [settings, reviewers, hosts] = await Promise.all([
+      followupSettings(agencyId), hiringAssigneesForAgency(agencyId), orientationHosts(agencyId)
+    ]);
+    const userOption = user => ({ id: user.id, name: [user.first_name, user.last_name].filter(Boolean).join(' ') });
+    res.json({ ...settings, canConfigure, reviewers: reviewers.map(userOption), hosts: hosts.map(userOption) });
+  } catch (error) { next(error); }
+}
+
+export async function completeInternalOnboarding(req, res, next) {
+  try {
+    const agencyId = await followupCompany(req);
+    const userId = Number(req.params.userId);
+    const { internalReviewForHire } = await import('../services/hireFollowup.service.js');
+    const review = await internalReviewForHire(userId, agencyId, req.user.id);
+    if (!review?.assignedToMe || !await ensureCandidateInAgency(userId, agencyId)) return res.sendStatus(404);
+    if (review.completedAt) return res.json({ message: 'Internal onboarding is complete and the employee was activated.' });
+    const [[journey]] = await pool.execute(`SELECT j.user_id FROM hire_journeys j
+      JOIN users u ON u.id=j.user_id AND u.status='ONBOARDING'
+      JOIN user_agencies ua ON ua.user_id=j.user_id AND ua.agency_id=j.agency_id AND ua.is_active=1
+      WHERE j.user_id=? AND j.agency_id=? AND j.onboarding_completed_at IS NOT NULL`, [userId, agencyId]);
+    if (!journey) return res.status(409).json({ error: { message: 'The employee must submit onboarding before activation.' } });
+    req.params.id = String(userId);
+    req.internalOnboardingAgencyId = agencyId;
+    const { markUserComplete } = await import('./user.controller.js');
+    return markUserComplete(req, res, next);
+  } catch (error) { next(error); }
+}
+
+export async function hireOrientation(req, res, next) {
+  try {
+    const agencyId = Number(req.query.agencyId || req.user.agencyId);
+    if (!Number.isSafeInteger(agencyId) || agencyId < 1 ||
+        (req.plotlineCompanyId && Number(req.plotlineCompanyId) !== agencyId)) return res.sendStatus(400);
+    await ensureAgencyAccess(req, agencyId);
+    const { listAssignedOrientations, saveAssignedOrientation } = await import('../services/hireFollowup.service.js');
+    if (req.method === 'GET') return res.json(await listAssignedOrientations(agencyId, req.user.id));
+    const userId = Number(req.params.userId);
+    if (!Number.isSafeInteger(userId) || userId < 1) return res.sendStatus(404);
+    await saveAssignedOrientation({ agencyId, userId, actorId: req.user.id, body: req.body || {}, complete: req.method === 'POST' });
+    return res.sendStatus(204);
+  } catch (error) { next(error); }
+}
+
+export async function downloadHirePackageArtifact(req, res, next) {
+  try {
+    const agencyId = await followupCompany(req);
+    const userId = Number(req.params.userId);
+    if (!Number.isSafeInteger(userId) || userId < 1 || !await ensureCandidateInAgency(userId, agencyId)) return res.sendStatus(404);
+    if (!['admin','super_admin','support'].includes(req.user.role)) {
+      const { internalReviewForHire } = await import('../services/hireFollowup.service.js');
+      if (!(await internalReviewForHire(userId, agencyId, req.user.id))?.assignedToMe) return res.sendStatus(403);
+    }
+    const { readHirePackageArtifact } = await import('../services/hirePackageWorkspace.service.js');
+    const artifact = await readHirePackageArtifact({ userId, agencyId, kind: req.params.kind, id: req.params.artifactId });
+    if (!artifact) return res.sendStatus(404);
+    await pool.execute(`INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata) VALUES (?,?,?,?)`,
+      ['hire_package_artifact_viewed', req.user.id, agencyId, JSON.stringify({
+        targetUserId: userId, artifactType: req.params.kind, artifactId: req.params.artifactId
+      })]);
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    const filename = String(artifact.filename || 'hire-document').replace(/[\/\\\x00-\x1f\x7f]/g, '_').slice(0, 180);
+    res.attachment(filename).type(artifact.contentType).send(artifact.bytes);
+  } catch (error) { next(error); }
+}

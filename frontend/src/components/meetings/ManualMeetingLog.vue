@@ -39,14 +39,17 @@ const api = useSubmitApi();
 const submitContext = useSubmitContext();
 import { computed, nextTick, ref, watch } from 'vue';
 import { useSubmitApi, useSubmitContext } from '../../composables/useSubmitContext';
-const props=defineProps({agencyId:[Number,String]});
+const props=defineProps({ agencyId:[Number,String], initialAttendeeId:[Number,String], initialTitle:String });
 const emit=defineEmits(['saved']);
 const options=ref(null), optionsError=ref(false), dialog=ref(null), form=ref(null), selectedPerson=ref(''), preview=ref(null), matches=ref([]), result=ref(null), error=ref(''), busy=ref(false);
 let loadVersion=0;
 async function loadOptions(){const version=++loadVersion;options.value=null;optionsError.value=false;if(!props.agencyId)return;try{const {data}=await api.get('/team-meetings/manual-log/options',{params:{agencyId:props.agencyId},skipGlobalLoading:true});if(version===loadVersion)options.value=data;}catch{if(version===loadVersion)optionsError.value=true;}}
 watch(()=>props.agencyId,()=>{dialog.value?.close();form.value=null;void loadOptions();},{immediate:true});
 const localDateTime=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
-async function openForm(){const end=new Date(),start=new Date(end.getTime()-30*60000);form.value={agencyId:Number(props.agencyId),requestId:crypto.randomUUID(),type:'primary',title:'',reason:'offline',platform:'in_person',start:localDateTime(start),end:localDateTime(end),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Denver',summary:'',transcript:'',people:[{userId:options.value.actorId,minutes:30,covered:false}],facilitatorId:options.value.actorId,eventId:null,attested:false};preview.value=null;matches.value=[];result.value=null;error.value='';await nextTick();dialog.value.showModal();}
+async function openForm(){const end=new Date(),start=new Date(end.getTime()-30*60000);form.value={agencyId:Number(props.agencyId),requestId:crypto.randomUUID(),type:'primary',title:props.initialTitle || '',reason:'offline',platform:'in_person',start:localDateTime(start),end:localDateTime(end),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Denver',summary:'',transcript:'',people:[{userId:options.value.actorId,minutes:30,covered:false}],facilitatorId:options.value.actorId,eventId:null,attested:false};
+ const attendee = availablePeople.value.find(person => Number(person.id) === Number(props.initialAttendeeId));
+ if (attendee) form.value.people.push({ userId:Number(attendee.id),minutes:30,covered:false });
+ preview.value=null;matches.value=[];result.value=null;error.value='';await nextTick();dialog.value.showModal();}
 const duration=computed(()=>form.value?Math.max(0,Math.round((new Date(form.value.end)-new Date(form.value.start))/60000)):0);
 const availablePeople=computed(()=> (options.value?.people || []).filter(p=>!form.value?.people.some(person=>person.userId===Number(p.id)) && (options.value.actorRole==='clinical_practice_assistant' || (form.value.type==='primary'?['intern','intern_plus'].includes(p.role):['admin','super_admin','superadmin','supervisor'].includes(p.role)||Number(p.is_supervisor)===1))));
 const personName=id=>options.value?.people.find(p=>Number(p.id)===Number(id))?.name || 'Attendee';

@@ -39,6 +39,8 @@
       :hiring-path="orgPath('/admin/hiring')"
     />
 
+    <HireFollowupSettings v-if="effectiveAgencyId" :agency-id="effectiveAgencyId" />
+
     <div v-if="error" class="hd-error">{{ error }}</div>
 
     <div class="hd-kpi-row">
@@ -204,6 +206,7 @@
 
 <script setup>
 import '../../styles/plotlinePeopleOperations.css';
+import HireFollowupSettings from '../../components/hiring/HireFollowupSettings.vue';
 import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';

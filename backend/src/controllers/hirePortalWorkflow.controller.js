@@ -146,7 +146,7 @@ export async function viewWorkflowFile(req, res, next) {
 export async function previewPortalDocument(req, res, next) {
   try {
     let detail;
-    await getPortalTask(req, { json: (data) => { detail = data; }, status: () => ({ json: () => fail('Document not found.', 404) }) }, (e) => { throw e; });
+    await getPortalTask(req, { json: (data) => { detail = data; }, status: () => ({ json: () => fail('Document not found.', 404) }) }, (e) => { throw e; }, { previewOnly: true });
     if (!detail?.document || detail.taskType !== 'document') fail('Document not found.', 404);
     if (detail.status === 'completed' && detail.signedFileUrl) return viewPortalSignedFile(req, res, next);
     let bytes;

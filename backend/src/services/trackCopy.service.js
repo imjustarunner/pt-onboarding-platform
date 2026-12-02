@@ -104,6 +104,7 @@ class TrackCopyService {
     const newTrack = await TrainingTrack.create({
       name: trackName,
       description: trackDescription,
+      ...(Array.isArray(sourceTrack.tags) ? { tags: sourceTrack.tags } : {}),
       orderIndex: sourceTrack.order_index || 0,
       assignmentLevel: sourceTrack.assignment_level || 'agency',
       agencyId: targetAgencyId,

@@ -252,8 +252,6 @@ ${originalStyles}
         }
         
         pdfDoc = await loadSigningPdf(templateBuffer);
-        // Final copies must not retain blank editable widgets over the saved answers.
-        pdfDoc.getForm().flatten();
         console.log(`DocumentSigningService.generateFinalizedPDF: PDF template loaded successfully`);
       } else if (templateType === 'html' && htmlContent) {
         console.log(`DocumentSigningService.generateFinalizedPDF: Converting HTML to PDF...`);
@@ -299,8 +297,12 @@ ${originalStyles}
 
       // Add custom field values to the original document
       if (Array.isArray(fieldDefinitions) && fieldDefinitions.length > 0) {
-        await this.addFieldValuesToPDF(pdfDoc, fieldDefinitions, fieldValues);
+        await this.addFieldValuesToPDF(pdfDoc, fieldDefinitions, fieldValues, { flattenNative: false });
       }
+
+      // Native fields must be filled before flattening. The saved PDF is the
+      // retained record and must not expose editable fields.
+      if (templateType === 'pdf') pdfDoc.getForm().flatten();
 
       let contractLayout = null;
       if (options.employmentContract) {
@@ -1003,7 +1005,7 @@ ${originalStyles}
   /**
    * Render custom field values onto the PDF.
    */
-  static async addFieldValuesToPDF(pdfDoc, fieldDefinitions = [], fieldValues = {}) {
+  static async addFieldValuesToPDF(pdfDoc, fieldDefinitions = [], fieldValues = {}, { flattenNative = true } = {}) {
     if (!Array.isArray(fieldDefinitions) || fieldDefinitions.length === 0) return;
     const pages = pdfDoc.getPages();
     const font = await pdfDoc.embedFont('Helvetica');
@@ -1037,11 +1039,13 @@ ${originalStyles}
       if (def.type === 'date' && def.autoToday && def.dateFormat === 'MM/DD/YYYY') value = new Date().toLocaleDateString('en-US', { timeZone: 'America/Denver' });
       if (def.nativeFieldName) {
         const field = pdfDoc.getForm().getField(def.nativeFieldName);
-        if (def.type === 'checkbox') {
+        hasNativeFields = true;
+        if (def.type === 'radio') {
+          if (value) field.select(String(value));
+        } else if (def.type === 'checkbox') {
           if ([true, 1, '1', 'true', 'yes', 'on', 'checked'].includes(value)) field.check(); else field.uncheck();
         } else if (def.type === 'select') { if (value) field.select(String(value)); }
         else { field.setText(sanitizeForPdf(String(value ?? ''))); field.setFontSize(0); }
-        hasNativeFields = true;
         continue;
       }
       if (def.type === 'checkbox') {
@@ -1110,7 +1114,7 @@ ${originalStyles}
         size: fitted.size, lineHeight: fitted.lineHeight, font, color: rgb(0, 0, 0)
       });
     }
-    if (hasNativeFields) { pdfDoc.getForm().updateFieldAppearances(font); pdfDoc.getForm().flatten(); }
+    if (flattenNative && hasNativeFields) pdfDoc.getForm().flatten();
   }
 
   /**
@@ -1681,7 +1685,8 @@ ${originalStyles}
     );
 
     await pool.execute(
-      'UPDATE signed_documents SET signed_pdf_path = ?, pdf_hash = ?, audit_trail = ? WHERE id = ?',
+      `UPDATE signed_documents SET signed_pdf_path = ?, pdf_hash = ?, audit_trail = ?
+       WHERE id = ? AND (signed_pdf_path IS NULL OR signed_pdf_path = '')`,
       [storageResult.relativePath, pdfHash, JSON.stringify(mergedAuditTrail), signedDoc.id]
     );
 

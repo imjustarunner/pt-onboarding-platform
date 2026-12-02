@@ -9,14 +9,55 @@ import TrainingFocusProgressService from '../services/trainingFocusProgress.serv
 import { UserTrainingFocusProgress } from '../models/UserTrainingFocusProgress.model.js';
 import { validationResult } from 'express-validator';
 
+async function canManageCourseAgency(user, agencyId) {
+  if (user.role === 'super_admin') return true;
+  if (!agencyId) return false;
+  const agencies = await User.getAgencies(user.id);
+  return agencies.some(agency => Number(agency.id) === Number(agencyId) && agency.is_active !== 0);
+}
+
+export const reorderCourses = async (req, res, next) => {
+  try {
+    const agencyId = Number(req.body?.agencyId);
+    const ids = req.body?.orderedIds;
+    if (!Number.isSafeInteger(agencyId) || agencyId < 1 || !Array.isArray(ids) ||
+        ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
+      return res.status(400).json({ error: { message: 'Choose a company and supply its complete course order.' } });
+    }
+    if (!await canManageCourseAgency(req.user, agencyId)) return res.sendStatus(403);
+    await TrainingTrack.reorder(agencyId, ids);
+    res.sendStatus(204);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteEmptyCourse = async (req, res, next) => {
+  try {
+    const course = await TrainingTrack.findById(req.params.id);
+    if (!course?.agency_id || (req.plotlineCompanyId && Number(course.agency_id) !== Number(req.plotlineCompanyId)) || !await canManageCourseAgency(req.user, course.agency_id)) return res.sendStatus(404);
+    if (!await TrainingTrack.deleteEmpty(course.id, course.agency_id)) {
+      return res.status(409).json({ error: { message: 'This course has content, assignments, or history. Archive it to preserve those records.' } });
+    }
+    res.sendStatus(204);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getAllTracks = async (req, res, next) => {
   try {
+    const includeAssignedTemplates = req.query.includeAssignedTemplates === 'true';
+    if (req.plotlineCompanyId) {
+      return res.json(await TrainingTrack.findAll({ agencyId: req.plotlineCompanyId, includeInactive: true, includeAssignedTemplates }));
+    }
     // For non-super_admin users, filter by their agencies
     let tracks;
     if (req.user.role === 'super_admin') {
       // Super admins see all training focuses
       const filters = {
         agencyId: req.query.agencyId ? parseInt(req.query.agencyId) : undefined,
+        includeAssignedTemplates,
         assignmentLevel: req.query.assignmentLevel,
         role: req.query.role,
         isTemplate: req.query.isTemplate !== undefined ? req.query.isTemplate === 'true' : undefined,
@@ -41,6 +82,7 @@ export const getAllTracks = async (req, res, next) => {
         // User has access, filter to that specific agency
         const filters = {
           agencyId: requestedAgencyId,
+          includeAssignedTemplates,
           assignmentLevel: req.query.assignmentLevel,
           role: req.query.role,
           isTemplate: req.query.isTemplate !== undefined ? req.query.isTemplate === 'true' : undefined,
@@ -185,8 +227,11 @@ export const createTrack = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Validation failed', errors: errors.array() } });
     }
 
-    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, isTemplate, iconId } = req.body;
+    const { name, description, orderIndex, assignmentLevel, role, isActive, isTemplate, iconId, tags } = req.body;
+    const agencyId = req.plotlineCompanyId || req.body.agencyId;
+    if (!await canManageCourseAgency(req.user, agencyId)) return res.sendStatus(403);
     const track = await TrainingTrack.create({ 
+      tags,
       name, 
       description, 
       orderIndex, 
@@ -211,7 +256,7 @@ export const updateTrack = async (req, res, next) => {
     }
 
     const { id } = req.params;
-    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, iconId, cascadeDeactivateModules } = req.body;
+    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, iconId, tags, cascadeDeactivateModules } = req.body;
     
     // Get current track state to check if we're deactivating
     const currentTrack = await TrainingTrack.findById(id);
@@ -219,6 +264,10 @@ export const updateTrack = async (req, res, next) => {
       return res.status(404).json({ error: { message: 'Training Focus not found' } });
     }
     
+    if ((req.plotlineCompanyId && Number(currentTrack.agency_id) !== Number(req.plotlineCompanyId)) ||
+        !await canManageCourseAgency(req.user, currentTrack.agency_id) ||
+        (agencyId !== undefined && !await canManageCourseAgency(req.user, agencyId))) return res.sendStatus(403);
+
     // If deactivating and cascade is requested, deactivate all associated modules
     // Check if currently active (MySQL returns 1/0, so check for both true and 1)
     const isCurrentlyActive = currentTrack.is_active === true || currentTrack.is_active === 1;
@@ -232,7 +281,7 @@ export const updateTrack = async (req, res, next) => {
       }
     }
     
-    const track = await TrainingTrack.update(id, { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, iconId });
+    const track = await TrainingTrack.update(id, { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, iconId, tags });
     if (!track) {
       return res.status(404).json({ error: { message: 'Training Focus not found' } });
     }
@@ -1000,7 +1049,11 @@ export const reorderTrainingFocusSteps = async (req, res, next) => {
   try {
     const focusId = parseInt(req.params.id, 10);
     const { stepIds } = req.body;
-    if (!Array.isArray(stepIds)) {
+    const course = await TrainingTrack.findById(focusId);
+    if (!course || (req.plotlineCompanyId && Number(course.agency_id) !== Number(req.plotlineCompanyId)) ||
+        !await canManageCourseAgency(req.user, course.agency_id)) return res.sendStatus(404);
+    if (!Array.isArray(stepIds) || stepIds.some(id => !Number.isSafeInteger(id) || id < 1) ||
+        new Set(stepIds).size !== stepIds.length) {
       return res.status(400).json({ error: { message: 'stepIds array is required' } });
     }
     const steps = await TrainingFocusStepsService.reorderSteps(focusId, stepIds);
