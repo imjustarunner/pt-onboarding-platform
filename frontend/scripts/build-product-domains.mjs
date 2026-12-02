@@ -4,6 +4,7 @@ import { renderItscoLegalHtml } from '../src/utils/itscoLegalHtml.js';
 import {readFileSync, writeFileSync, mkdirSync, appendFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {renderWebsite, pages as auricwellPages} from '../src/auricwell/website/render.mjs';
+import { agencyPortalTransitionUrl, renderAgencyPortalTransition } from '../src/content/agencyPortalTransition.js';
 import {pages as michaelPages, renderSite} from '../src/michael/site.mjs';
 import {plotlinePages} from '../src/content/plotlineWebsite.js';
 import {plotlineLegalPages} from '../src/content/plotlineLegal.js';
@@ -73,6 +74,12 @@ const michaelLocations=Object.keys(michaelPages).map(section=>{
 server('michaelvmendez.com',michaelLocations);
 redirect('www.michaelvmendez.com','https://michaelvmendez.com');
 const auricwellLocations=Object.keys(auricwellPages).map(section=>location(section?`/${section}`:'/',page('auricwell-domain',section||'home',renderWebsite(section,{base:'',email:'support@auricwell.com',origin:'https://auricwell.com',canonicalBase:''})))).join('\n');
+const familyTransitionLocations = ['itsco', 'nlu'].map(slug => {
+ const url = agencyPortalTransitionUrl(slug);
+ const { pathname } = new URL(url);
+ return location(pathname, page('auricwell-domain', `${slug}-transition`, renderAgencyPortalTransition(slug)))
+   + `\n location = ${pathname}/ { return 301 ${url}$is_args$args; }`;
+}).join('\n');
 // Static SPA entry: crawlers do not execute Vue. No shared og:url/canonical:
 // each private office retains its requested URL, without identifiers in metadata.
 page('tenant-office','index',injectShareMetaIntoHtml(shell,buildShareMeta({host:'plottwisthq.com',path:'/join/my-room/office'})));
@@ -85,6 +92,7 @@ const auricwellLegalLocations = legalRouteEntries(tenantLegalProfiles.auricwell)
    + `\n location = ${entry.path}/ { return 301 ${canonical}$is_args$args; }`;
 }).join('\n');
 server('auricwell.com',`${auricwellLocations}
+ ${familyTransitionLocations}
  location ^~ /conversa/ { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex, nofollow" always; try_files ${conversaShell} =404; }
  location = /mobile { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex" always; try_files /mobile.html =404; }
  location ^~ /mobile/ { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex" always; try_files /mobile.html =404; }

@@ -29,9 +29,9 @@ describe('migration checklist and standard email',()=>{
 });
 
 it.each([
-  ['itsco', 'en', 'https://www.itsco.health/auricwell-transition'],
-  ['nlu', 'en', 'https://nextleveluplcc.com/auricwell-transition'],
-  ['nextleveluplcc', 'es', 'https://nextleveluplcc.com/auricwell-transition']
+  ['itsco', 'en', 'https://auricwell.com/itscotransition'],
+  ['nlu', 'en', 'https://auricwell.com/nlutransition'],
+  ['nextleveluplcc', 'es', 'https://auricwell.com/nlutransition']
 ])('links the right public transition guide for %s in %s', (agencySlug, locale, guideUrl) => {
   const setupUrl = 'https://auricwell.com/example/new_account/sample';
   const mail = buildPortalMigrationEmail({
@@ -39,6 +39,10 @@ it.each([
   });
   expect(mail.html).toContain(`href="${guideUrl}"`);
   expect(mail.text).toContain(guideUrl);
+  expect(mail.html).toContain('href="https://auricwell.com/"');
+  expect(mail.html).toContain('https://auricwell.com/auricwell/mark.png');
+  expect(mail.html.lastIndexOf('href="https://auricwell.com/"')).toBeGreaterThan(mail.html.indexOf(`href="${guideUrl}"`));
+  expect(mail.text).toContain('https://auricwell.com/');
   expect(mail.linkUrl).toBe(setupUrl);
   expect(validateOutboundEmailQuality({ ...mail, source: 'manual', templateType: 'hub_portal_invite' }))
     .toEqual({ ok: true, flags: [] });

@@ -8,7 +8,7 @@ import {sstcNginxServer} from './build-sstc-website.mjs';
 import { itscoLegalLinks } from '../src/content/itscoLegalDocuments.js';
 import { renderItscoLegalHtml, itscoLegalTypeForPath } from '../src/utils/itscoLegalHtml.js';
 import { tenantLegalProfiles } from '../src/content/tenantLegalProfiles.js';
-import { agencyPortalTransitionUrl, renderAgencyPortalTransition } from '../src/content/agencyPortalTransition.js';
+import { agencyPortalTransitionUrl } from '../src/content/agencyPortalTransition.js';
 import {PUBLIC_CARE_SLUGS} from '../src/utils/publicCareEntry.js';
 import { legalRouteEntries } from '../src/utils/tenantLegalRoutes.js';
 import { skillBuildersPages, skillBuildersPath } from '../src/content/skillBuildersWebsite.js';
@@ -48,11 +48,9 @@ function careLocations(slug,origin) {
 function transitionLocations(slug) {
  const url = agencyPortalTransitionUrl(slug);
  if (!url) return '';
- const { pathname } = new URL(url);
- const file = `/_public-sites/${slug}/auricwell-transition.html`;
- writeFileSync(`${dist}${file}`, renderAgencyPortalTransition(slug));
- return `location = ${pathname} { add_header Cache-Control "no-cache"; try_files ${file} =404; }
- location = ${pathname}/ { return 301 ${url}$is_args$args; }`;
+ // Keep previously shared agency-site links working at the new canonical home.
+ return `location = /auricwell-transition { return 301 ${url}$is_args$args; }
+ location = /auricwell-transition/ { return 301 ${url}$is_args$args; }`;
 }
 locations.push(careLocations('itsco',ITSCO_ORIGIN));
 locations.push(transitionLocations('itsco'));
