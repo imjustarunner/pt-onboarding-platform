@@ -2120,11 +2120,10 @@
                               Set primary
                             </button>
                             <button
-                              v-if="!row.is_primary"
                               type="button"
                               class="btn btn-danger btn-sm"
                               :disabled="savingAffiliation"
-                              @click="removeAffiliation(row.organization_id)"
+                              @click="removeAffiliation(row.organization_id, a.agency_id)"
                             >
                               Remove
                             </button>
@@ -4530,7 +4529,7 @@ const profileQuickActions = computed(() => [...clientProfileActions({
   canPortalDocuments: ['support','admin','super_admin','provider','provider_plus','intern','intern_plus','supervisor','facilitator','qbha'].includes(roleNorm.value),
   canRequestUpdates: canEditAccount.value && ['super_admin', 'admin', 'support'].includes(roleNorm.value),
   canSecureMessage: canOpenClientSecureMessage.value, canEmail: canOpenClientSecureMessage.value, needsEmail: !props.client.email && canEditClientEmail.value,
-  canUpload: canEditPaperwork.value && (paperProcessingAvailable.value || roleNorm.value !== 'support'),
+  canUpload: canEditPaperwork.value && (isSchoolClientType.value || paperProcessingAvailable.value || roleNorm.value !== 'support'),
   canProcessPaper: paperProcessingAvailable.value
 }), { id: 'follow-up', label: 'Follow-up task', icon: 'calendar' }]);
 function onProfileQuickAction(action) {
@@ -4975,7 +4974,7 @@ const canEditPaperwork = computed(() => {
   return ['super_admin', 'admin', 'support', 'staff'].includes(r) && hasAgencyAccess.value;
 });
 
-const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&(isSchoolClientType.value||isPaperPacketClient(props.client)));
+const paperProcessingAvailable=computed(()=>canEditPaperwork.value&&isPaperPacketClient(props.client));
 
 const clientPaperwork = useClientPaperwork(
   computed(() => props.client),
@@ -5967,12 +5966,18 @@ const setPrimaryAffiliation = async (orgId) => {
   }
 };
 
-const removeAffiliation = async (orgId) => {
+const removeAffiliation = async (orgId, agencyId = props.client.agency_id) => {
   if (!canEditAccount.value) { assignmentsError.value = 'Your account cannot edit program assignments for this agency.'; return; }
   const id = Number(orgId);
   if (!id) return;
-  const program = affiliations.value.find(row => Number(row.organization_id) === id)?.organization_type === 'program';
+  const affiliation = affiliations.value.find(row => Number(row.organization_id) === id);
+  const program = affiliation?.organization_type === 'program';
+  const school = affiliation?.organization_type === 'school';
+  if (school && Number(agencyId) !== Number(props.client.agency_id)) {
+    assignmentsError.value = 'Open this client in their home agency to remove the school.'; return;
+  }
   const message = program ? 'Remove this program? The client will keep their agency services and provider.' :
+    school ? 'Remove this school and its school provider assignments? The client keeps their agency membership. A primary school will be cleared; scheduling defaults tied to this school will be cleared.' :
     'Remove this affiliation? This will also remove any provider assignments for it.';
   if (!window.confirm(message)) return;
   try {
@@ -5980,6 +5985,8 @@ const removeAffiliation = async (orgId) => {
     assignmentsError.value = '';
     await api.delete(`/clients/${props.client.id}/affiliations/${id}`, program ? {
       headers: {'X-Agency-Id':String(props.client.agency_id)}, params:{removeProgram:'true'}
+    } : school ? {
+      headers: {'X-Agency-Id': String(agencyId)}, params: {importAgencyId: Number(agencyId), replacementSchoolId: 0}
     } : undefined);
     if (String(selectedAssignmentOrgId.value) === String(id)) selectedAssignmentOrgId.value = '';
     await Promise.all([fetchClientAffiliations(), loadChartTypes()]);

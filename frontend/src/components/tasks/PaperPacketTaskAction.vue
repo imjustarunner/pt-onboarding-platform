@@ -7,7 +7,7 @@
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <ReferralUpload v-if="opened && packet && !packet.clientId" :organization-slug="packet.organizationSlug" :initial-draft="packet" @submitted="attached" @close="opened=false" />
     <Teleport to="body"><div v-if="opened && packet?.clientId" class="paper-task-overlay"><div class="paper-task-dialog" role="dialog" aria-label="Paper packet enrollment">
-      <SchoolPaperPacketWorkflow :client-id="packet.clientId" @close="opened=false" @processed="$emit('processed')" />
+      <SchoolPaperPacketWorkflow :client-id="packet.clientId" @close="opened=false" @processed="$emit('processed')" @reclassified="$emit('processed')" />
     </div></div></Teleport>
   </section>
 </template>

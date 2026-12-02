@@ -1,7 +1,7 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 const m = vi.hoisted(() => ({client: vi.fn(), agencies: vi.fn(), document: vi.fn(), list: vi.fn(), execute: vi.fn(), read: vi.fn(), decrypt: vi.fn(), audit: vi.fn()}));
 vi.mock('../../models/Client.model.js', () => ({default: {findById: m.client}}));
-vi.mock('../../models/User.model.js', () => ({default: {getAgencies: m.agencies}}));
+vi.mock('../../models/User.model.js', () => ({default: {getAgencies: m.agencies,findById:vi.fn(async()=>({}))}}));
 vi.mock('../../models/ClientPhiDocument.model.js', () => ({default: {findById: m.document}}));
 vi.mock('../../config/database.js', () => ({default: {execute: m.execute}}));
 vi.mock('../../services/schoolChartAttachment.service.js', () => ({schoolChartAttachments: m.list, handleSchoolChartAttachment: vi.fn()}));
@@ -14,6 +14,7 @@ vi.mock('../../middleware/clientDocumentUpload.middleware.js', () => ({receiveCl
 vi.mock('../../services/clientChartArtifacts.service.js', () => ({assembleClientChartArtifacts: vi.fn(), renderChartArtifactView: vi.fn()}));
 import {viewSchoolChartAttachment} from '../schoolChartAttachment.controller.js';
 import {viewPhiDocument} from '../phiDocuments.controller.js';
+import ClientSchoolStaffRoiAccess from '../../models/ClientSchoolStaffRoiAccess.model.js';
 const request = () => ({user: {id: 1434, role: 'support'}, params: {docId: '4364'}, headers: {}, ip: '192.0.2.4'});
 const response = () => ({status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn(), send: vi.fn()});
 beforeEach(() => {
@@ -66,4 +67,26 @@ it('does not disclose the document-client association to an unauthorized caller 
  m.agencies.mockResolvedValue([]);
  for(const clientId of ['2449','2553','latest']){const req=request();req.query={clientId};const res=response();await viewPhiDocument(req,res,vi.fn());expect(res.status).toHaveBeenCalledWith(403);expect(res.json).toHaveBeenCalledWith({error:{message:'Access denied'}});}
  expect(m.read).not.toHaveBeenCalled();expect(m.decrypt).not.toHaveBeenCalled();expect(m.audit).not.toHaveBeenCalled();
+});
+
+it('opens a corrected supporting document through the same private audited reader',async()=>{
+ const doc=await m.document();m.document.mockResolvedValue({...doc,document_type:'school_supporting_document',scan_status:'clean'});
+ const res=response(),next=vi.fn();await viewSchoolChartAttachment(request(),res,next);
+ expect(next).not.toHaveBeenCalled();expect(m.read).toHaveBeenCalledOnce();expect(m.audit).toHaveBeenCalled();expect(res.send).toHaveBeenCalled();
+});
+it.each(['pending','infected'])('keeps a corrected document with %s file status out of the reader',async scan=>{
+ const doc=await m.document();m.document.mockResolvedValue({...doc,document_type:'school_supporting_document',scan_status:scan});
+ const res=response();await viewSchoolChartAttachment(request(),res,vi.fn());expect(res.status).toHaveBeenCalledWith(409);expect(m.read).not.toHaveBeenCalled();expect(m.audit).not.toHaveBeenCalled();
+});
+
+it('lets ROI Speak staff view their own corrected supporting upload while retaining the packet boundary',async()=>{
+ const access=vi.spyOn(ClientSchoolStaffRoiAccess,'resolveSchoolStaffClientAccessState').mockResolvedValue('roi');
+ const client=await m.client();m.client.mockResolvedValue({...client,roi_expires_at:new Date(Date.now()+86400000).toISOString()});
+ const doc=await m.document();m.document.mockResolvedValue({...doc,document_type:'school_supporting_document',scan_status:'clean',uploaded_by_user_id:1434,referral_draft_id:99,storage_path:'referrals_quarantine/retained-source.pdf'});
+ const req=request();req.user.role='school_staff';let res=response();await viewPhiDocument(req,res,vi.fn());
+ expect(res.send).toHaveBeenCalled();expect(m.read).toHaveBeenCalledWith('referrals_quarantine/retained-source.pdf');
+ m.document.mockResolvedValue({...doc,document_type:'school_supporting_document',scan_status:'clean',uploaded_by_user_id:999});res=response();m.read.mockClear();await viewPhiDocument(req,res,vi.fn());
+ expect(res.status).toHaveBeenCalledWith(403);expect(m.read).not.toHaveBeenCalled();
+ m.document.mockResolvedValue({...doc,uploaded_by_user_id:1434,referral_draft_id:99});res=response();m.read.mockClear();await viewPhiDocument(req,res,vi.fn());
+ expect(res.status).toHaveBeenCalledWith(403);expect(m.read).not.toHaveBeenCalled();access.mockRestore();
 });

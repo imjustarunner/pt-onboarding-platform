@@ -29,3 +29,7 @@ describe('isPaperPacketClient', () => {
     expect(isPaperPacketClient({ source: 'ADMIN_CREATED', status: 'PACKET' })).toBe(false);
   });
 });
+
+it('stops treating a corrected supporting upload as a paper packet while retaining its original source',()=>{
+ expect(isPaperPacketClient({source:'SCHOOL_UPLOAD',document_status:'PACKET',onboarding_docs_json:JSON.stringify({paperPacketSource:{documentId:40,draftId:30,classification:'supporting_document'}})})).toBe(false);
+});

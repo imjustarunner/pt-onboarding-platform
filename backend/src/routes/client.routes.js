@@ -25,6 +25,7 @@ import { getClientCareBillingSummary, getClientCareInsuranceLabels, getClientCov
 import { previewClientPaymentFollowup, requestClientPaymentFollowup } from '../controllers/clientPaymentFollowup.controller.js';
 import { getClientAccountSupport, getClientOperationalStatus } from '../controllers/clientAccountSupport.controller.js';
 import {caseloadSessionDates,clientQuickViewTasks} from '../controllers/clientQuickView.controller.js';
+import { postSchoolDocumentClassification } from '../controllers/clientOnboarding.controller.js';
 import {clientCareOverview,clientOverviewEssentials,saveClientFiscalBaseline,clientChartAppointments,waiveClientAttendanceStrike} from '../controllers/clientCareOverview.controller.js';
 import {requireClinicalChart} from '../middleware/medicalBilling.middleware.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
@@ -420,6 +421,7 @@ router.get('/:id/paper-packet-documents', listPaperPacketDocuments);
 router.get('/:id/paper-packet-processing', getPaperProcessing);
 router.get('/:id/paper-packet-processing/documents/:docId/view', viewPaperProcessingDocument);
 router.post('/:id/paper-packet-processing/documents/:docId/check', checkPaperProcessingDocument);
+router.post('/:id/paper-packet-processing/documents/:docId/classification', postSchoolDocumentClassification);
 router.put('/:id/paper-packet-processing', putPaperProcessing);
 router.post('/:id/paper-packet-processing/complete', postPaperProcessing);
 router.post('/:id/onboarding/waive-new-packet', postWaiveNewPacketFlag);

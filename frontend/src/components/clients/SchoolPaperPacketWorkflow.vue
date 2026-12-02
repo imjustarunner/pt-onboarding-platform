@@ -109,6 +109,15 @@
         </div>
       </div>
       <aside class="paper-source" aria-label="Uploaded paper packet">
+        <div v-if="context.canClassify && documentId && !state.processedAt" class="paper-classification">
+          <button v-if="!confirmSupporting" type="button" class="btn btn-secondary" :disabled="busy || checkingFile || fileCheckQueued || selectedDocument?.scan_status !== 'clean'" @click="confirmSupporting=true">This is a supporting document</button>
+          <p v-if="selectedDocument?.scan_status !== 'clean'">Complete the private file check before saving this upload as a supporting document.</p>
+          <div v-else role="group" aria-label="Confirm supporting document">
+            <p>Save this upload as a supporting document, such as a schedule? The original file will stay in Documents and its paper-packet processing task will close. This does not record consent or complete enrollment.</p>
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="classifySupporting">Save as supporting document</button>
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="confirmSupporting=false">Keep as paper packet</button>
+          </div>
+        </div>
         <strong class="paper-source-identity">{{ context.client.full_name || 'Uploaded client packet' }}</strong><details class="paper-reference-details"><summary>Packet reference</summary>Client {{ String(clientId).padStart(6,'0') }}<template v-if="documentId"> · Document #{{ documentId }}</template><template v-if="context.packetRead?.id"> · Evaluation #{{ context.packetRead.id }}</template></details>
         <details v-if="state.previousPackets?.length"><summary>Previous packet reviews retained</summary><ul><li v-for="(previous,index) in state.previousPackets" :key="`${previous.documentId}-${index}`">Document #{{ previous.documentId }}<template v-if="previous.consentReview?.versionLabel"> · Version {{ previous.consentReview.versionLabel }}</template><template v-if="previous.processedAt"> · Processed {{ new Date(previous.processedAt).toLocaleString() }}</template><template v-else> · Earlier review retained</template></li></ul><p>Earlier source and invitation history remain on file. The current source still needs its own review.</p></details>
         <label>Uploaded packet<select v-model="documentId" :disabled="busy || !!state.processedAt" @change="changePacket"><option value="">Select the uploaded packet</option><option v-for="doc in documents" :key="doc.id" :value="String(doc.id)">{{ doc.document_title || doc.original_name || 'Paper packet' }}{{ doc.scan_status === 'clean' ? '' : ' — file check pending' }}</option></select></label>
@@ -136,7 +145,22 @@ import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 import ClientOnboardingRoiStaffPanel from './ClientOnboardingRoiStaffPanel.vue';
 import ClientTransitionInvitation from './ClientTransitionInvitation.vue';
 const props=defineProps({clientId:{type:[Number,String],required:true}});
-const emit=defineEmits(['close','processed']);
+const emit=defineEmits(['close','processed','reclassified']);
+const confirmSupporting=ref(false);
+async function classifySupporting(){
+ if(busy.value || checkingFile.value || fileCheckQueued.value || !documentId.value || state.value.processedAt)return;
+ const generation=contextGeneration,url=endpoint.value,selectedId=Number(documentId.value);
+ busy.value=true;error.value='';clearTimeout(draftTimer);
+ try{
+  await draftQueue.catch(()=>{});
+  if(generation!==contextGeneration)return;
+  const {data}=await api.post(`${url}/documents/${selectedId}/classification`,{classification:'supporting_document'},{skipGlobalLoading:true});
+  if(generation!==contextGeneration)return;
+  hydrated=false;draftDirty=false;draftGeneration++;confirmSupporting.value=false;
+  emit('reclassified',data);emit('close');
+ }catch(e){if(generation===contextGeneration)error.value=e.response?.data?.error?.message||'The document classification could not be saved.';}
+ finally{if(generation===contextGeneration)busy.value=false;}
+}
 const labels=['Client demographics','Parent 1 portal account','Other parent and contacts','School and custody','Insurance','Paper consents and release','Review'];
 const keys=['demographics','guardian1','guardian2','school','insurance','consents'];
 const context=ref(null), state=ref({completedSteps:[],invitations:{}}), stage=ref(0), loading=ref(true),busy=ref(false),error=ref('');

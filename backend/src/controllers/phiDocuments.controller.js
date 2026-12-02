@@ -193,8 +193,9 @@ function schoolStaffMayUsePhi(state) {
 
 function isReferralPacketPhiDocument(doc) {
   if (!doc) return false;
-  if (doc.referral_draft_id || doc.intake_submission_id) return true;
   const type = String(doc.document_type || '').toLowerCase();
+  if (type === 'school_supporting_document') return false;
+  if (doc.referral_draft_id || doc.intake_submission_id) return true;
   if (type.includes('referral') || type.includes('packet')) return true;
   const path = String(doc.storage_path || '').toLowerCase();
   if (path.includes('referrals_quarantine') || path.includes('intake-packet') || path.includes('intake_packet')) {
@@ -784,6 +785,9 @@ export const viewPhiDocument = async (req, res, next) => {
       const expected=Number(req.query.clientId);
       if(!Number.isSafeInteger(expected)||expected<1)return res.status(400).json({error:{message:'A valid client is required for this document.'}});
       if(expected!==Number(doc.client_id))return res.status(404).json({error:{message:'This document does not belong to the selected client.'}});
+    }
+    if (doc.document_type === 'school_supporting_document' && doc.scan_status !== 'clean') {
+      return res.status(409).json({error:{message:'This supporting document must pass its private file check before it can be opened.'}});
     }
     // Log access (best-effort)
     try {

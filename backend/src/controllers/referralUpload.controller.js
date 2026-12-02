@@ -553,6 +553,9 @@ export const getReferralPacketForProcessing = async (req, res, next) => {
     if (!organization || !doc || doc.removed_at || Number(doc.agency_id) !== Number(draft.agency_id)) {
       return res.status(409).json({error:{message:'The saved packet source is not available. Review the upload before continuing.'}});
     }
+    if (doc.document_type === 'school_supporting_document') {
+      return res.status(409).json({error:{message:'This upload is a supporting document. Open it from the client’s Documents.'}});
+    }
     if (draft.created_client_id) {
       const client = await Client.findById(draft.created_client_id);
       if (!client || draft.status !== 'submitted' || Number(client.agency_id) !== Number(draft.agency_id)

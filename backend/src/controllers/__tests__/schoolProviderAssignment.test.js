@@ -105,7 +105,7 @@ it('removes only the selected school and promotes its explicit replacement in th
  expect(next).not.toHaveBeenCalled();
  expect(res.json).toHaveBeenCalledWith({ok:true,organizationId:238});
  expect(h.adjust).toHaveBeenCalledWith(h,{providerUserId:99,schoolId:237,dayOfWeek:'Tuesday',delta:1});
- expect(h.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE clients SET organization_id'),[238,88,'Monday',501,2152,2]);
+ expect(h.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE clients SET organization_id'),[238,88,'Monday',false,501,2152,2]);
  expect(h.execute).toHaveBeenCalledWith(expect.stringContaining("delivery_status='obsolete'"),[2152,237]);
  expect(h.execute).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO client_status_history'),[2152,501,'237','238',expect.any(String)]);
  expect(h.commit).toHaveBeenCalledOnce();
@@ -128,6 +128,6 @@ it('does not leave the removed school provider on the chart when its primary sch
  await removeClientAffiliation(req,res,next);
  expect(next).not.toHaveBeenCalled();
  expect(h.adjust).not.toHaveBeenCalled();
- expect(h.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE clients SET organization_id'),[238,null,null,501,2152,2]);
+ expect(h.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE clients SET organization_id'),[238,null,null,false,501,2152,2]);
  expect(res.json).toHaveBeenCalledWith({ok:true,organizationId:238});
 });

@@ -82,3 +82,8 @@ it.each([undefined,0,31])('keeps the task pending without a matching reviewed si
  expect(await completePaperPacketTask({clientId:55,state:{processedAt:'2026-11-09',documentId:30,signatureSourceDocumentId}},db)).toBe(false);
  expect(db.execute).not.toHaveBeenCalled();
 });
+
+it('does not recreate packet work for a reclassified supporting document',async()=>{
+ const original=db.execute.getMockImplementation();db.execute.mockImplementation(async sql=>sql.includes('FROM client_phi_documents')?[[{document_type:'school_supporting_document'}]]:original(sql));
+ await expect(ensurePaperPacketTask({draft},{db,tasks})).resolves.toBeNull();expect(tasks.create).not.toHaveBeenCalled();expect(conn.release).toHaveBeenCalledOnce();
+});

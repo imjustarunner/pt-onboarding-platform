@@ -924,6 +924,7 @@ export async function listProviderOnboardingQueue({ agencyId, providerUserId, li
        c.insurance_type_id,
        c.provider_id,
        c.service_day,
+       c.onboarding_docs_json,
        c.source,
        c.status,
        c.document_status,

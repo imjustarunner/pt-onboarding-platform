@@ -1755,7 +1755,7 @@ const onQuickChecklistSaved = () => {
 
 const snapshotLabel=(client,key)=>{
   const item=props.sessionSnapshots[sessionSnapshotKey(client)];
-  return item?.unavailable?'Unavailable':sessionDateLabel(item?.[key]);
+  return item?.loading?'Loading…':item?.unavailable?'Unavailable':sessionDateLabel(item?.[key]);
 };
 const sortValue = (client, key) => {
   if (key==='agency_name') return client.agency_name || '';

@@ -219,3 +219,22 @@ it('defaults a new second parent to a contact without preparing a portal account
  context.state={completedSteps:['demographics','guardian1'],documentId:9,guardian1Id:20};context.guardians=[guardian(20)];
  await render();expect(w.vm.guardianForms[1].preparePortalAccount).toBe(false);
 });
+
+it('corrects a schedule upload without completing enrollment or deleting the source',async()=>{
+ context.canClassify=true;await render();
+ await w.findAll('button').find(button=>button.text()==='This is a supporting document').trigger('click');
+ expect(w.get('[aria-label="Confirm supporting document"]').text()).toContain('original file will stay in Documents');
+ await w.findAll('button').find(button=>button.text()==='Save as supporting document').trigger('click');await flushPromises();
+ expect(api.post).toHaveBeenCalledExactlyOnceWith('/clients/4/paper-packet-processing/documents/9/classification',{classification:'supporting_document'},{skipGlobalLoading:true});
+ expect(w.emitted('reclassified')).toHaveLength(1);expect(w.emitted('close')).toHaveLength(1);expect(w.emitted('processed')).toBeUndefined();
+});
+it('keeps the upload open when correction fails, and preserves the processing history',async()=>{
+ context.canClassify=true;await render();api.post.mockRejectedValueOnce({response:{data:{error:{message:'The packet source changed.'}}}});
+ await w.findAll('button').find(button=>button.text()==='This is a supporting document').trigger('click');
+ await w.findAll('button').find(button=>button.text()==='Save as supporting document').trigger('click');await flushPromises();
+ expect(w.text()).toContain('The packet source changed.');expect(w.emitted('close')).toBeUndefined();expect(w.emitted('reclassified')).toBeUndefined();
+});
+it('does not offer classification changes after a packet has been processed',async()=>{
+ context.canClassify=true;context.state.processedAt='2026-12-01T00:00:00Z';await render();
+ expect(w.text()).not.toContain('This is a supporting document');
+});

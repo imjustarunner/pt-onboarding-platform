@@ -8481,8 +8481,8 @@ export const removeClientAffiliation = async (req, res, next) => {
             ORDER BY a.is_primary DESC,a.id LIMIT 1`, [clientId, nextOrganizationId]
         ) : [[]];
         await connection.execute(
-          'UPDATE clients SET organization_id=?,provider_id=?,service_day=?,updated_by_user_id=? WHERE id=? AND agency_id=?',
-          [nextOrganizationId, provider?.provider_user_id || null, provider?.service_day || null, userId, clientId, importAgencyId]
+          "UPDATE clients SET organization_id=?,provider_id=?,service_day=?,client_type=IF(client_type='school' AND ?,'clinical',client_type),updated_by_user_id=? WHERE id=? AND agency_id=?",
+          [nextOrganizationId, provider?.provider_user_id || null, provider?.service_day || null, nextOrganizationId === importAgencyId, userId, clientId, importAgencyId]
         );
       }
 
@@ -8515,8 +8515,8 @@ export const removeClientAffiliation = async (req, res, next) => {
         await connection.execute(
           `INSERT INTO client_status_history (client_id,changed_by_user_id,field_changed,from_value,to_value,note)
            VALUES (?,?,'school_affiliation',?,?,?)`,
-          [clientId, userId, String(orgId), isPrimary && replacementSchoolId ? String(replacementSchoolId) : null,
-            'Removed a school affiliation during records import.']
+          [clientId, userId, String(orgId), isPrimary && replacementSchoolId ? String(replacementSchoolId) : 'removed',
+            'Removed a school affiliation.']
         );
       }
 

@@ -13,11 +13,12 @@ export async function ensurePaperPacketTask({ draft, clientId = null }, { db = p
     const [[result]] = await conn.execute('SELECT GET_LOCK(?,10) AS acquired', [lock]);
     if (!result.acquired) throw new Error('Packet task is being prepared. Refresh before retrying.');
     const [[existing]] = await conn.execute("SELECT id FROM tasks WHERE source_ref_type='paper_packet_processing' AND source_ref_id=? AND assigned_to_agency_id=? LIMIT 1", [String(draft.id), draft.agency_id]);
-    const [[source]] = await db.execute(`SELECT d.original_name, a.name AS school_name, c.initials
+    const [[source]] = await db.execute(`SELECT d.original_name,d.document_type, a.name AS school_name, c.initials
       FROM client_phi_documents d JOIN clients c ON c.id=d.client_id AND c.agency_id=d.agency_id
       JOIN agencies a ON a.id=? WHERE d.id=? AND d.client_id=? AND d.agency_id=? AND d.school_organization_id=? AND d.removed_at IS NULL`,
       [draft.organization_id, draft.phi_document_id, linkedClientId, draft.agency_id, draft.organization_id]);
     if (!source) throw new Error('The packet must finish attaching to this client before creating its Support task.');
+    if (source.document_type === 'school_supporting_document') return null;
     const childLabel = source.initials || draft.initials || `Record ${linkedClientId}`;
     const title = `Process paper packet enrollment · ${childLabel} · #${linkedClientId} · ${source.original_name || 'Paper packet'}`.slice(0,255);
     const metadata = { referralDraftId: Number(draft.id), schoolOrganizationId: Number(draft.organization_id),
