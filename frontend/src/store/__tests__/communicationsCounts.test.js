@@ -21,7 +21,7 @@ describe('message navigation unread count', () => {
     const store = useCommunicationsCountsStore();
     await store.fetchCounts();
     expect(store.unreadMessagesCount).toBe(45);
-    expect(api.get).toHaveBeenCalledWith('/communications/attention-summary', expect.objectContaining({ params: { agencyId: 2, hubScope: 1 } }));
+    expect(api.get).toHaveBeenCalledWith('/communications/attention-summary', expect.objectContaining({ params: { agencyId: 2, hubScope: 1, unreadOnly: '1' } }));
     expect(api.get).toHaveBeenCalledTimes(1);
   });
   it('clears the badge when no agency is selected', async () => {
@@ -40,6 +40,7 @@ describe('message navigation unread count', () => {
     const calls = [store.fetchCounts(), store.fetchCounts(), store.fetchCounts()];
     expect(api.get).toHaveBeenCalledTimes(3);
     expect(api.get.mock.calls.some(([url]) => url === '/communications/pending-count')).toBe(false);
+    expect(api.get).toHaveBeenCalledWith('/communications/center-summary', expect.objectContaining({ params: { agencyId: 2, navigation: '1' } }));
     pending.forEach(resolve => resolve({ data: {
       tickets: { open: 2, in_progress: 3 }, engagement: { pendingCount: 8, qualityIssuesCount: 4 },
       summary: { unread: 6 }, count: 5

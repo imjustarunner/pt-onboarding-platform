@@ -109,6 +109,7 @@ export async function getUnifiedAttentionSummary(req, res, next) {
       agencyId,
       userId: req.user.id,
       scopeToUserId,
+      unreadOnly: hubScope && req.query.unreadOnly === '1',
       includeResponseTime: !hubScope,
       hideSupportReminderSms: hubScope || !isBackofficeRole(req.user),
       includeGlobal: req.query.includeGlobal !== '0',

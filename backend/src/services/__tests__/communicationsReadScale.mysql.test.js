@@ -7,6 +7,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {messageInboxPolicySql,messageInboxPolicyCteSql,messageEvidenceKeySql} from '../messageInboxPolicy.js';
 import {mailboxAccessCteSql,privateMailboxVisibilitySql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
 import {performance} from 'node:perf_hooks';
+import {loadSchoolEventStaffing,loadSchoolEventWarningCounts} from '../schoolEventStaffingRead.js';
 const state=vi.hoisted(()=>({db:null,queries:[],plans:[]}));
 vi.mock('../../config/database.js',()=>({default:{execute:async(sql,params)=>{state.queries.push([sql,params]);
  if(process.env.COMMUNICATIONS_EXPLAIN && sql.startsWith('WITH')){const [[plan]]=await state.db.execute('EXPLAIN FORMAT=JSON '+sql,params);state.plans.push(JSON.parse(plan.EXPLAIN));}
@@ -269,4 +270,60 @@ it('serves concurrent synthetic HTTP reads and recovers after a database failure
   const recovered=await fetch(`${origin}/summary`);expect(recovered.status).toBe(200);expect((await recovered.json()).unread).toBeGreaterThan(0);
   measurements.concurrentHttp={requests:16,successes:16,ms:Math.round(performance.now()-t),maxRequestMs:Math.max(...durations),failedReadStatus:500,recoveredStatus:200,fixtureAdapters:true};
  }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
+it('keeps navigation unread counts identical under tenant, mailbox, channel and department filters', async () => {
+ const cases = [
+  { agencyId:10,userId:1,scopeToUserId:1,includeGlobal:false },
+  { agencyId:10,userId:2,scopeToUserId:2,includeGlobal:false },
+  { agencyId:20,userId:601,scopeToUserId:601,includeGlobal:false },
+  { agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[],includeGlobal:true },
+  { agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[3],includeGlobal:false },
+  { agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[3],groupOnly:true,includeGlobal:false },
+  { agencyId:10,userId:1,scopeToUserId:1,channel:'email',includeGlobal:false },
+  { agencyId:10,userId:1,scopeToUserId:1,channel:'sms',hideSupportReminderSms:true,includeGlobal:false }
+ ];
+ for(const opts of cases){
+  const full=await Conversation.attentionSummary(opts),nav=await Conversation.attentionSummary({...opts,unreadOnly:true});
+  expect(nav.unread).toBe(full.unread);
+  expect(Object.fromEntries(Object.entries(nav.unreadByChannel).filter(([,n])=>n))).toEqual(Object.fromEntries(Object.entries(full.unreadByChannel).filter(([,n])=>n)));
+ }
+ const opts=cases[0],before=await Conversation.attentionSummary({...opts,unreadOnly:true});
+ const [visible]=await Conversation.list({...opts,filter:'unread',limit:1});
+ expect(visible).toBeDefined();await Conversation.markRead(visible.id,1);
+ expect((await Conversation.attentionSummary({...opts,unreadOnly:true})).unread).toBe(before.unread-1);
+ await Conversation.markUnread(visible.id,1);
+ expect((await Conversation.attentionSummary({...opts,unreadOnly:true})).unread).toBe(before.unread);
+});
+
+it('loads event staffing with real distinct previews, full counts and independent request totals',async()=>{
+ await db.query(`CREATE TABLE company_event_session_dates(id INT PRIMARY KEY,company_event_id INT);
+ CREATE TABLE company_event_session_providers(session_date_id INT,provider_user_id INT);
+ CREATE TABLE company_event_session_provider_requests(session_date_id INT,status VARCHAR(30));
+ INSERT INTO company_event_session_dates VALUES(1,21),(2,21),(3,22),(4,999);
+ INSERT INTO company_event_session_provider_requests VALUES(1,'pending'),(1,'APPROVED'),(2,'PENDING'),(3,'PENDING'),(4,'PENDING')`);
+ await rows('INSERT INTO company_event_session_providers(session_date_id,provider_user_id)',[
+  ...Array.from({length:12},(_,i)=>[1,i+1]),[2,1],[2,2],[3,15],[4,20]
+ ]);
+ const reads=[];const result=await loadSchoolEventStaffing({execute:async(...args)=>{reads.push(args);return db.execute(...args);}},[21,22,23]);
+ expect(reads).toHaveLength(3);expect(result.get(21).assigned).toBe(12);expect(result.get(21).assignedProviders).toHaveLength(8);
+ expect(new Set(result.get(21).assignedProviders.map(r=>r.id)).size).toBe(8);expect(result.get(21).pending).toBe(2);
+ expect(result.get(22).assigned).toBe(1);expect(result.get(22).pending).toBe(1);expect(result.get(23)).toEqual({assigned:0,assignedProviders:[],pending:0});
+ expect(result.has(999)).toBe(false);
+ const warnings=await loadSchoolEventWarningCounts(db,[21,22,23]);
+ expect(warnings.get(21)).toEqual({assigned:14,pending:2});expect(warnings.get(22)).toEqual({assigned:1,pending:1});
+ measurements.schoolEventStaffing={events:3,queries:reads.length,previewLimit:8,trueDistinctCount:12};
+});
+
+it('measures navigation after most correspondence has been read without changing counts or caching access',async()=>{
+ await db.query(`INSERT INTO communication_conversation_reads(conversation_id,user_id,last_read_at,forced_unread)
+  SELECT id,1,NOW(),0 FROM communication_conversations
+  ON DUPLICATE KEY UPDATE last_read_at=NOW(),forced_unread=0`);
+ await db.query('UPDATE communication_conversation_reads SET forced_unread=1 WHERE user_id=1 AND conversation_id IN(1,3,4,5)');
+ const opts={agencyId:10,userId:1,scopeToUserId:1,includeGlobal:false};
+ const full=await timed('navigationFullSummary',()=>Conversation.attentionSummary(opts));
+ const nav=await timed('navigationUnreadOnly',()=>Conversation.attentionSummary({...opts,unreadOnly:true}));
+ expect(nav.unread).toBe(full.unread);expect(nav.unread).toBeGreaterThan(0);
+ measurements.navigation={fullUnread:full.unread,navigationUnread:nav.unread,
+  speedup:measurements.timings.navigationFullSummary.ms/measurements.timings.navigationUnreadOnly.ms};
 });

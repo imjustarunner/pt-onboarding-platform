@@ -1,5 +1,6 @@
 import {sendCommunicationRecord,recordCommunicationSent,communicationRecordAttachments} from '../services/communicationRecordDelivery.service.js';
 import pool from '../config/database.js';
+import { countBadgeCommunicationQualityIssues } from '../services/communicationBadgeQuality.service.js';
 import { appCommunicationVisibilitySql, isExternalTestingHistory } from '../utils/externalTestingEmail.js';
 import { activeCommunicationFailureSql } from '../utils/communicationFailureQueue.js';
 import UserCommunication from '../models/UserCommunication.model.js';
@@ -707,7 +708,7 @@ export const getPendingCommunicationsCount = async (req, res, next) => {
     const count = Number(rows?.[0]?.cnt || 0);
     let qualityIssuesCount = 0;
     try {
-      qualityIssuesCount = await countMultiAgencyCommunicationQualityIssues(agencyIds, { pool });
+      qualityIssuesCount = await countBadgeCommunicationQualityIssues(agencyIds);
     } catch {
       qualityIssuesCount = 0;
     }

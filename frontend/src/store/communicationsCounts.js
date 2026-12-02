@@ -53,7 +53,7 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
       const canFetchOpenTicketCount = role === 'school_staff' || canAccessTicketDesk(authStore.user, agencyStore.currentAgency?.id);
       
       const agencyId = agencyStore.currentAgency?.id;
-      const params = agencyId ? { agencyId } : {};
+      const params = agencyId ? { agencyId, navigation: '1' } : { navigation: '1' };
       // Backend pending-count is admin/support/staff/super_admin only — skip for providers etc.
       const canFetchPendingDelivery =
         role === 'admin' ||
@@ -78,7 +78,7 @@ export const useCommunicationsCountsStore = defineStore('communicationsCounts', 
           ? getStartupData('/communications/center-summary', { params, skipGlobalLoading: true, skipAuthRedirect: true })
           : Promise.resolve({ data: {} }),
         agencyId && !isFamilyAccount && role !== 'school_staff'
-          ? api.get('/communications/attention-summary', { params: { agencyId, hubScope: 1 }, timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })
+          ? api.get('/communications/attention-summary', { params: { agencyId, hubScope: 1, unreadOnly: '1' }, timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })
           : Promise.resolve({ data: { summary: { unread: 0 } } }),
         canFetchOpenTicketCount
           ? api.get('/support-tickets/count', { params: { status: 'open' }, timeout: 30000, skipGlobalLoading: true, skipAuthRedirect: true })

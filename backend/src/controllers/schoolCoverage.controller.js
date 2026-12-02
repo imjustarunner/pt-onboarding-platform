@@ -1,3 +1,4 @@
+import { loadSchoolEventStaffing } from '../services/schoolEventStaffingRead.js';
 import { isDistrictCalendarDate } from '../services/districtCalendarDates.service.js';
 import Agency from '../models/Agency.model.js';
 import {
@@ -284,6 +285,7 @@ export const listHubEvents = async (req, res, next) => {
       rows = result || [];
     }
 
+    const staffing = await loadSchoolEventStaffing(pool, (rows || []).map(row => row.id));
     const events = [];
     for (const r of rows || []) {
       let assigned = 0;
@@ -309,51 +311,7 @@ export const listHubEvents = async (req, res, next) => {
         staffingEnabled = true;
         providerSignupEnabled = true;
       }
-      try {
-        const [aRows] = await pool.execute(
-          `SELECT DISTINCT u.id, u.first_name, u.last_name
-           FROM company_event_session_providers csp
-           JOIN company_event_session_dates csd ON csd.id = csp.session_date_id
-           JOIN users u ON u.id = csp.provider_user_id
-           WHERE csd.company_event_id = ?
-           ORDER BY u.last_name ASC, u.first_name ASC
-           LIMIT 8`,
-          [r.id]
-        );
-        assignedProviders = (aRows || []).map((p) => ({
-          id: Number(p.id),
-          firstName: p.first_name || '',
-          lastName: p.last_name || '',
-          name: `${p.first_name || ''} ${p.last_name || ''}`.trim() || `Provider ${p.id}`
-        }));
-        assigned = assignedProviders.length;
-        // If truncated, get true distinct count
-        if (assignedProviders.length >= 8) {
-          const [cRows] = await pool.execute(
-            `SELECT COUNT(DISTINCT csp.provider_user_id) AS cnt
-             FROM company_event_session_providers csp
-             JOIN company_event_session_dates csd ON csd.id = csp.session_date_id
-             WHERE csd.company_event_id = ?`,
-            [r.id]
-          );
-          assigned = Number(cRows?.[0]?.cnt || assigned);
-        }
-      } catch {
-        assigned = 0;
-        assignedProviders = [];
-      }
-      try {
-        const [pRows] = await pool.execute(
-          `SELECT COUNT(*) AS cnt
-           FROM company_event_session_provider_requests req
-           JOIN company_event_session_dates csd ON csd.id = req.session_date_id
-           WHERE csd.company_event_id = ? AND UPPER(req.status) = 'PENDING'`,
-          [r.id]
-        );
-        pending = Number(pRows?.[0]?.cnt || 0);
-      } catch {
-        pending = 0;
-      }
+      ({ assigned = 0, assignedProviders = [], pending = 0 } = staffing.get(Number(r.id)) || {});
       const remaining = staffingEnabled ? Math.max(0, requested - assigned) : 0;
       const now = Date.now();
       const startMs = r.starts_at ? new Date(r.starts_at).getTime() : NaN;
