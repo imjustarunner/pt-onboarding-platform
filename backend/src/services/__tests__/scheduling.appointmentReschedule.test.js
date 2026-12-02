@@ -100,3 +100,15 @@ it('moves recurring Tuesdays to Thursdays across DST while retaining the local 5
   expect(shiftedAppointmentWindow('2026-11-04 00:00:00', { originalStartAt: '2026-10-28 23:00:00', startAt: '2026-10-30 23:00:00', endAt: '2026-10-31 00:00:00', timeZone: 'America/Denver' }))
     .toEqual({ startAt: '2026-11-06 00:00:00', endAt: '2026-11-06 01:00:00' });
 });
+it('corrects a past office visit without materializing or reserving any rooms',async()=>{
+ const result=await createAppointmentRescheduleService(h).options(appointment,{startAt:'2026-11-17T17:00:00',endAt:'2026-11-17T18:00:00'});
+ expect(result).toMatchObject({isPast:true,requiresOfficeRoom:false,rooms:[],selectedRoomId:null,conflicts:[]});expect(h.roomOptions).not.toHaveBeenCalled();expect(h.availability.computeWeekAvailability).not.toHaveBeenCalled();
+});
+it('returns a reviewable overlap without losing future-room choices',async()=>{
+ h.assertAvailable.mockImplementation(async(_a,window)=>window.collectTimeConflict({key:'current',reason:'a client appointment',allowOverlap:true}));
+ h.roomOptions.mockResolvedValue([{id:7,buildingId:3,needsRequest:true}]);
+ expect(await createAppointmentRescheduleService(h).options(appointment,input)).toMatchObject({isPast:false,requiresOfficeRoom:true,conflicts:[{key:'current'}],rooms:[{id:7}]});
+});
+it('ignores a stale physical room reference for a virtual visit',async()=>{
+ expect(await createAppointmentRescheduleService(h).options({...appointment,modality:'TELEHEALTH'},input)).toMatchObject({requiresOfficeRoom:false,rooms:[]});expect(h.roomOptions).not.toHaveBeenCalled();
+});

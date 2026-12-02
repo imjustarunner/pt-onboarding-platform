@@ -78,7 +78,7 @@
         </div>
 
         <p
-          v-if="hasObjectiveScale(obj) && displayQuestion(obj)"
+          v-if="canRateObjectiveScale(obj) && displayQuestion(obj)"
           class="na-obj-kiosk-q"
           :class="{ faded: !kioskShareEnabled && (raterKind === 'client' || raterKind === 'other') }"
         >
@@ -96,7 +96,8 @@
           <textarea :id="`objective-observation-${obj.id}`" :value="alternateObservations[entryKey(obj.id)] ?? entry(obj.id)?.notes ?? ''" :disabled="disabled" :readonly="readOnlyText" @focus="readOnlyText && $emit('text-entry-attempt')" maxlength="1000" rows="3" @input="alternateObservations[entryKey(obj.id)] = $event.target.value" />
           <button type="button" class="na-disp-btn" :disabled="disabled || !String(alternateObservations[entryKey(obj.id)] ?? entry(obj.id)?.notes ?? '').trim()" @click="recordObservation(obj, goal)">Record observation</button>
         </div>
-        <div v-if="hasObjectiveScale(obj)" class="na-scale-row" role="group" :aria-label="`Scale for objective ${obj.id}`">
+        <p v-if="!usesAlternateObjectiveMeasure(obj) && !hasObjectiveScale(obj)" role="status" class="na-field-hint">{{ canRateObjectiveScale(obj) ? 'This imported objective has a 1–10 scale in its text. Its baseline or target was not recorded separately; you can record today’s rating.' : 'This objective has no recorded numeric scale. Review its measurement in the treatment plan, or record a disposition for this session.' }}</p>
+        <div v-if="canRateObjectiveScale(obj)" class="na-scale-row" role="group" :aria-label="`Scale for objective ${obj.id}`">
           <button
             v-for="n in 10"
             :key="n"
@@ -142,6 +143,7 @@ import { objectiveTargetReached } from '../../utils/treatmentGoalAchievement.js'
 import {
   computeProgressLabel,
   hasObjectiveScale,
+  canRateObjectiveScale,
   targetScaleValue,
   usesAlternateObjectiveMeasure,
   kioskPromptForObjective,

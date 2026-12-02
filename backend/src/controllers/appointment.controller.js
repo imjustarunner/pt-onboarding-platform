@@ -376,7 +376,7 @@ export const updateAppointmentHandler = async (req, res, next) => {
       const participants = req.body.participants || await Appointment.listParticipants(id);
       if (!await confirmSameDayServiceWarnings(req,res,{agencyId:existing.agencyId,tenantServiceId:req.body?.tenantServiceId||existing.tenantServiceId,participants,occurrences:[{startAt:req.body.startAt || existing.startAt}],timeZone:req.body.timeZone || existing.sourceTimezone,excludeAppointmentId:id})) return;
     }
-    const bundle = await updateAppointment(id, req.body || {}, { actorUserId: req.user?.id || null, noticeOptions: req.appointmentMoveNoticeOptions });
+    const bundle = await updateAppointment(id, req.body || {}, { actorUserId: req.user?.id || null, noticeOptions: req.appointmentMoveNoticeOptions, roomFreeMove: req.appointmentRoomFreeMove === true, detachCalendarOccurrence: req.appointmentDetachOccurrence === true });
     if (bundle.videoRoomMode === 'google_meet' && existing.videoRoomMode !== 'google_meet' && !appointmentHasStarted(bundle.endAt) && await nluTutoringVideoChoice(bundle)) {
       try {
         const { prepareStaffAppointmentMeet } = await import('../services/staffAppointmentMeet.service.js');

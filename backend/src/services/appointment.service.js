@@ -561,7 +561,8 @@ export async function updateAppointment(appointmentId, patch = {}, options = {})
     return updateLockedAppointment(appointmentId, patch, options);
   });
 }
-async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false, noticeOptions = {} } = {}) {
+async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId = null, settleOutcome = true, guardianCancellationClientId = null, expectedScheduleFingerprint = null, expectedParticipantClientId = null, deferScheduleNotice = false, allowPendingNoShow = false, detachCalendarOccurrence = false, roomFreeMove = false, noticeOptions = {} } = {}) {
+  delete patch.releaseOfficeLink;
   if (patch.customReminders !== undefined) patch.customReminders = patch.notificationMode === 'off' ? [] : normalizeCustomSessionReminders(patch.customReminders);
   const existing = await Appointment.findById(appointmentId);
   if (existing && patch.customReminders !== undefined) {
@@ -569,6 +570,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
     await validateCustomReminderChannels(existing.agencyId, patch.customReminders);
   }
   if (!existing) return null;
+  roomFreeMove = roomFreeMove || !!existing.officeEventId && patch.modality !== undefined && ['VIRTUAL','TELEHEALTH'].includes(String(patch.modality).toUpperCase());
   const nluVideoChoice = await nluTutoringVideoChoice(existing);
   if (nluVideoChoice && ['videoRoomMode','externalMeetingUrl'].some(key=>patch[key]!==undefined&&String(patch[key]??'')!==String(existing[key]??''))) {
     const { assertAppointmentCanMove } = await import('./appointmentScheduleSync.service.js');
@@ -747,7 +749,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
     }, existing.id);
   }
   if(moved||patch.participants)await assertTutoringStudentWindow(pool,{businessType:existing.businessType,clientIds:(patch.participants||await Appointment.listParticipants(appointmentId)).map(p=>p.clientId||p.client_id),startAt:nextStartAt,endAt:nextEndAt,appointmentId});
-  if (moved && existing.officeEventId) {
+  if (moved && existing.officeEventId && !roomFreeMove) {
     const { moveAppointmentOffice } = await import('./appointmentCalendarMaintenance.service.js');
     await moveAppointmentOffice(existing,
       patch.startAt != null ? toMysqlDateTime(patch.startAt, sourceZoneForEdit) : existing.startAt,
@@ -770,6 +772,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
   const prevStatus = String(existing.status || '').toLowerCase();
   const updatePatch = {
     ...patch,
+    ...(roomFreeMove ? { officeEventId: null, roomId: null, releaseOfficeLink: true } : {}),
     videoRoomMode: appointmentVideoRoomMode({ modality: patch.modality || existing.modality, businessType: existing.businessType, videoRoomMode: patch.videoRoomMode ?? existing.videoRoomMode, nluVideoChoice }),
     startAt,
     endAt,
@@ -792,6 +795,7 @@ async function updateLockedAppointment(appointmentId, patch = {}, { actorUserId 
       && !moved && patch.providerUserId === undefined && patch.tenantServiceId === undefined && patch.participants === undefined;
     if (!cancellationOnly) assertPackageExpiration(ent?.pricingSnapshot,ent?.activatedAt,updatePatch.startAt||existing.startAt);
   }
+  if(roomFreeMove && existing.officeEventId)await ensureAppointmentClinicalLink(appointmentId,actorUserId);
   if (expectedScheduleFingerprint) {
     await Appointment.update(appointmentId, updatePatch, { expectedSchedule: { ...existing, expectedParticipantClientId } });
   } else {

@@ -26,10 +26,12 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   priorKey=process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=Buffer.alloc(32,11).toString('base64');
   admin=await mysql.createConnection(settings);await admin.query('CREATE DATABASE IF NOT EXISTS narriva_service_change_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
   db=mysql.createPool({...settings,database:'narriva_service_change_test',connectionLimit:6});
-  await db.query(`DROP TABLE IF EXISTS clinical_sessions,clinical_notes,clinical_claims,appointments,appointment_participants,office_events,office_locations,office_location_agencies,clinical_note_drafts,note_aid_work_queue_items,agency_medical_service_codes,scheduling_service_codes,credential_service_code_eligibility;
+  await db.query(`DROP TABLE IF EXISTS clinical_sessions,clinical_notes,clinical_claims,claimmd_claim_events,clinical_claim_change_requests,appointments,appointment_participants,office_events,office_locations,office_location_agencies,clinical_note_drafts,note_aid_work_queue_items,agency_medical_service_codes,scheduling_service_codes,credential_service_code_eligibility;
    CREATE TABLE clinical_sessions(id INT PRIMARY KEY,agency_id INT,client_id INT,provider_user_id INT,appointment_id INT,office_event_id INT,billing_encounter_id INT,service_code VARCHAR(32),duration_minutes INT,is_telehealth TINYINT,place_of_service VARCHAR(8),encounter_status VARCHAR(32),metadata_json JSON,scheduled_start_at DATETIME,scheduled_end_at DATETIME,source_timezone VARCHAR(80),effective_service_code VARCHAR(32),billed_units INT,claim_blocked_reason VARCHAR(500),updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
    CREATE TABLE clinical_notes(id INT PRIMARY KEY,clinical_session_id INT,created_by_user_id INT,provider_signed_at DATETIME,supervisor_cosigned_at DATETIME,content_review_source VARCHAR(80),is_legal_hold TINYINT DEFAULT 0,note_payload LONGTEXT,metadata_json JSON,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-   CREATE TABLE clinical_claims(id INT PRIMARY KEY,clinical_session_id INT,is_deleted TINYINT DEFAULT 0);
+   CREATE TABLE clinical_claims(id INT PRIMARY KEY,clinical_session_id INT,is_deleted TINYINT DEFAULT 0,claim_lifecycle VARCHAR(40) DEFAULT 'draft',claim_status VARCHAR(60) DEFAULT 'PENDING',claimmd_submitted_at DATETIME,claimmd_claim_id VARCHAR(120),claimmd_connection_id VARCHAR(120),is_legal_hold TINYINT DEFAULT 0,deleted_at DATETIME,deleted_by_user_id INT,metadata_json JSON,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
+   CREATE TABLE claimmd_claim_events(id INT PRIMARY KEY,clinical_claim_id INT);
+   CREATE TABLE clinical_claim_change_requests(id INT PRIMARY KEY,clinical_session_id INT,status VARCHAR(40));
    CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,clinical_session_id INT,office_event_id INT,service_code VARCHAR(32),addon_service_codes_json JSON,status VARCHAR(32),package_entitlement_id INT,product_origin VARCHAR(80),updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
    CREATE TABLE appointment_participants(appointment_id INT,client_id INT);
    CREATE TABLE office_events(id INT PRIMARY KEY,office_location_id INT,client_id INT,booked_provider_id INT,assigned_provider_id INT,service_code VARCHAR(32),session_context_json JSON);
@@ -43,7 +45,7 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
  });
  afterAll(async()=>{if(priorKey===undefined)delete process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;else process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=priorKey;if(db)await db.end();if(admin)await admin.end();});
  beforeEach(async()=>{
-  await db.query(`DELETE FROM clinical_sessions;DELETE FROM clinical_notes;DELETE FROM clinical_claims;DELETE FROM appointments;DELETE FROM appointment_participants;DELETE FROM office_events;DELETE FROM office_locations;DELETE FROM office_location_agencies;DELETE FROM clinical_note_drafts;DELETE FROM note_aid_work_queue_items;DELETE FROM agency_medical_service_codes;DELETE FROM scheduling_service_codes;DELETE FROM credential_service_code_eligibility;
+  await db.query(`DELETE FROM clinical_sessions;DELETE FROM clinical_notes;DELETE FROM clinical_claims;DELETE FROM claimmd_claim_events;DELETE FROM clinical_claim_change_requests;DELETE FROM appointments;DELETE FROM appointment_participants;DELETE FROM office_events;DELETE FROM office_locations;DELETE FROM office_location_agencies;DELETE FROM clinical_note_drafts;DELETE FROM note_aid_work_queue_items;DELETE FROM agency_medical_service_codes;DELETE FROM scheduling_service_codes;DELETE FROM credential_service_code_eligibility;
    INSERT INTO clinical_sessions VALUES(10,1,20,7,30,40,NULL,'H0004',60,0,'11','completed','{"sessionContext":{"serviceCode":"H0004"}}','2026-11-06 15:00:00','2026-11-06 16:00:00','America/Denver','H0004',4,NULL,CURRENT_TIMESTAMP);
    INSERT INTO appointments(id,agency_id,provider_user_id,clinical_session_id,office_event_id,service_code,addon_service_codes_json,status,product_origin) VALUES(30,1,7,10,40,'H0004','["90785","99051"]','completed','full_suite');
    INSERT INTO appointment_participants VALUES(30,20);INSERT INTO office_locations VALUES(50,1,'America/Denver');INSERT INTO office_events VALUES(40,50,20,7,NULL,'H0004','{"serviceCode":"H0004","unchanged":true}');
@@ -66,6 +68,20 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   expect([draft.service_code,work.service_code,note.metadata_json.serviceCode]).toEqual(['H2011','H2011','H2011']);for(const encrypted of [draft.output_json,note.note_payload])expect(JSON.parse(maybeDecryptNotePayload(encrypted))).toMatchObject({sections:{Narrative:'Preserve authored session content.'},meta:{serviceCode:'H2011',sessionContext:{serviceCode:'H2011'}}});
   expect(await changeClinicalSessionService(actor,input,d)).toMatchObject({changed:false,serviceCode:'H2011'});expect((await state()).session.metadata_json.serviceCodeChanges).toHaveLength(1);
  });
+
+ it('retires an unsubmitted provisional claim while preserving its history and correcting the unsigned service',async()=>{
+  await db.execute("INSERT INTO clinical_claims(id,clinical_session_id,metadata_json) VALUES(90,10,?)",[JSON.stringify({originalEvidence:'preserved'})]);
+  expect(await changeClinicalSessionService(actor,input,d)).toMatchObject({changed:true});
+  const [[claim]]=await db.execute('SELECT * FROM clinical_claims WHERE id=90');
+  expect(claim.is_deleted).toBe(1);expect(claim.deleted_by_user_id).toBe(7);
+  expect(claim.metadata_json).toMatchObject({originalEvidence:'preserved',unsignedEncounterCorrection:{reason:'service_code_changed',rebuildRequired:true}});
+ });
+ it('keeps a draft with submission evidence locked and preserves its original service',async()=>{
+  await db.execute('INSERT INTO clinical_claims(id,clinical_session_id) VALUES(90,10)');
+  await db.execute('INSERT INTO claimmd_claim_events VALUES(91,90)');
+  await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({code:'CLINICAL_CLAIM_CORRECTION_REQUIRED'});
+  expect((await state()).session.service_code).toBe('H0004');
+ });
  it('requires explicit confirmation and a reason; never applies an AI suggestion automatically',async()=>{
   for(const replacement of [{confirmed:false},{justification:''},{previousServiceCode:'90837'},{expectedOldServiceCode:'90837'}])await expect(changeClinicalSessionService(actor,{...input,...replacement},d)).rejects.toMatchObject({status:expect.any(Number)});
   expect((await state()).appointment.service_code).toBe('H0004');expect(d.setServiceCodes).not.toHaveBeenCalled();
@@ -74,6 +90,10 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
   d.readEligibility.mockResolvedValueOnce({canProvideCare:true,credentialTier:'unknown'});await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({code:'SERVICE_CODE_NOT_ALLOWED'});
   d.readEligibility.mockResolvedValueOnce({canProvideCare:false,credentialTier:'bachelors'});await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:403});
   await db.execute("UPDATE agency_medical_service_codes SET is_active=0");await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({code:'SERVICE_CODE_NOT_ALLOWED'});expect(d.setServiceCodes).not.toHaveBeenCalled();
+ });
+ it('records a later actual start on the same scheduled day without moving the original appointment',async()=>{
+  const result=await recordActualTreatmentTime(actor,{agencyId:1,sessionId:10,appointmentId:30,startAt:'2026-11-06T15:15:00Z',endAt:'2026-11-06T16:00:00Z'},{...d,now:()=> '2026-11-06T19:00:00.000Z'});
+  expect(result.durationMinutes).toBe(45);expect(result.scheduledStartAt).toBe('2026-11-06T15:00:00.000Z');
  });
  it('records actual treatment once without moving the booked visit and protects reviewed changes',async()=>{
   const data={agencyId:1,sessionId:10,appointmentId:30,startAt:'2026-11-06T15:00:00Z',endAt:'2026-11-06T16:28:00Z'};
@@ -117,7 +137,7 @@ suite('explicit clinical service correction across MySQL data planes',()=>{
  });
  it('preserves signed, held and billing-linked content and rejects multi-client source changes',async()=>{
   await db.execute('UPDATE clinical_notes SET provider_signed_at=CURRENT_TIMESTAMP');await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});await db.execute('UPDATE clinical_notes SET provider_signed_at=NULL,is_legal_hold=1');await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});await db.execute('UPDATE clinical_notes SET is_legal_hold=0');
-  await db.execute('INSERT INTO clinical_claims VALUES(90,10,0)');await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});await db.execute('DELETE FROM clinical_claims');await db.execute('INSERT INTO appointment_participants VALUES(30,21)');await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});expect(d.setServiceCodes).not.toHaveBeenCalled();
+  await db.execute("INSERT INTO clinical_claims(id,clinical_session_id,is_deleted,claim_lifecycle) VALUES(90,10,0,'submitted')");await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});await db.execute('DELETE FROM clinical_claims');await db.execute('INSERT INTO appointment_participants VALUES(30,21)');await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});expect(d.setServiceCodes).not.toHaveBeenCalled();
  });
  it('rejects an in-flight concurrent service correction using the real database advisory lock',async()=>{
   const connection=await db.getConnection();try{await connection.execute("SELECT GET_LOCK('narriva-service:1:10',0)");await expect(changeClinicalSessionService(actor,input,d)).rejects.toMatchObject({status:409});expect(d.setServiceCodes).not.toHaveBeenCalled();}finally{await connection.execute("SELECT RELEASE_LOCK('narriva-service:1:10')");connection.release();}

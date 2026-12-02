@@ -29,9 +29,15 @@ export async function rescheduleAppointment(req, res, next) {
       return res.status(409).json({ error: { message: 'This session changed. Refresh the schedule before moving it.' } });
     }
     const noticeChoice = req.body?.noticeChoice;
-    const noticeOptions = moveNoticeOptions(noticeChoice);
+    let noticeOptions = moveNoticeOptions(noticeChoice);
     const plan = await appointmentReschedule.options(appointment, req.body || {});
-    if (noticeChoice) plan.noticeOptions = noticeOptions;
+    if (plan.isPast) noticeOptions = moveNoticeOptions({ timing: 'none', channel: 'default' });
+    plan.noticeOptions = noticeOptions;
+    plan.acknowledgedTimeConflicts = Array.isArray(req.body?.acknowledgedTimeConflicts) ? req.body.acknowledgedTimeConflicts : [];
+    const acknowledgedTimeConflicts = Array.isArray(req.body?.acknowledgedTimeConflicts) ? req.body.acknowledgedTimeConflicts : [];
+    if (plan.conflicts.some(conflict => !conflict.allowOverlap || !acknowledgedTimeConflicts.includes(conflict.key))) {
+      return res.status(409).json({ error: { code: 'REVIEW_MOVE_OVERLAP', message: 'This time overlaps an existing commitment. Review the conflict before moving.', conflicts: plan.conflicts } });
+    }
     const scope = req.body?.scope;
     if(scope==='future' && +parseUtcDate(plan.startAt)<=Date.now())return res.status(409).json({error:{message:'Choose Just this session to correct an unsigned visit in the past. Recurring future dates require a future starting time.'}});
     if (!['single', 'future'].includes(scope) || scope === 'future' && !plan.canMoveSeries) {
@@ -52,17 +58,19 @@ export async function rescheduleAppointment(req, res, next) {
       const zone = office?.timezone || plan.timeZone;
       req.params = { officeId: String(appointment.officeLocationId), eventId: String(appointment.officeEventId) };
       req.body = { startAt: utcToZonedMysqlWall(plan.startAt, zone), endAt: utcToZonedMysqlWall(plan.endAt, zone),
-        roomId: room.id, scope, noticeChoice, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: room.needsRequest === true, reason: String(req.body.reason || '') };
+        roomId: room.id, scope, noticeChoice: plan.isPast ? { timing: 'none', channel: 'default' } : noticeChoice, acknowledgedTimeConflicts, moveClientSeries: scope === 'future', reuseOwnReservations: true, requestRoom: room.needsRequest === true, reason: String(req.body.reason || '') };
       return rescheduleOfficeEvent(req, res, next);
     }
-    if (appointment.providerScheduleEventId) {
+    if (appointment.providerScheduleEventId && !plan.isPast && !appointment.officeEventId) {
       const { updateUserScheduleEvent } = await import('./user.controller.js');
       req.params = { id: String(appointment.providerUserId), eventId: String(appointment.providerScheduleEventId) };
       req.body = { startAt: req.body.startAt, endAt: req.body.endAt, timeZone: plan.timeZone, scope };
-      req.appointmentReschedule = { noticeOptions, originalStartAt: appointment.startAt, startAt: plan.startAt, endAt: plan.endAt, timeZone: plan.timeZone };
+      req.appointmentReschedule = { noticeOptions: { ...noticeOptions, acknowledgedTimeConflicts }, acknowledgedTimeConflicts, originalStartAt: appointment.startAt, startAt: plan.startAt, endAt: plan.endAt, timeZone: plan.timeZone };
       return updateUserScheduleEvent(req, res, next);
     }
-    req.body = { startAt: req.body.startAt, endAt: req.body.endAt, timeZone: plan.timeZone };
+    req.body = { startAt: req.body.startAt, endAt: req.body.endAt, timeZone: plan.timeZone, acknowledgedTimeConflicts };
+    req.appointmentRoomFreeMove = !plan.requiresOfficeRoom;
+    req.appointmentDetachOccurrence = scope === 'single';
     req.appointmentMoveNoticeOptions = noticeOptions;
     return updateAppointmentHandler(req, res, next);
   } catch (error) { next(error); }
