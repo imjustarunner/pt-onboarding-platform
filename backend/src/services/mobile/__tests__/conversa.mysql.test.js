@@ -14,10 +14,10 @@ it('normalizes swipe and shortcut preferences without accepting unsupported dest
  expect(normalizeMobilePreferences({swipeLeft:'delete-everything',pinnedNavigation:['mywork','admin','mywork','home'],usage:{admin:100,home:4}})).toMatchObject({swipeLeft:'archive',swipeRight:'read',pinnedNavigation:['mywork','home'],usage:{home:4}});
 });
 it('keeps four ordered bottom shortcuts and validates slot counts',()=>{expect(normalizeMobilePreferences({navigationMode:'pinned',navigationSlots:4,pinnedNavigation:['home','notifications','tasks','mywork']})).toMatchObject({navigationSlots:4,pinnedNavigation:['home','notifications','tasks','mywork']});expect(normalizeMobilePreferences({navigationSlots:99})).toMatchObject({navigationSlots:4});});
-it('shares fresh email authorization within one inbox request and rechecks on the next',async()=>{let reads=0;const db={execute:async()=>[[]]},store=createMobileConversaStore(db,{listAgencies:async()=>{reads++;return {agencies:[{id:2}]};}});expect(await store.emailInbox(1,{suite:'email'})).toEqual([[],[]]);expect(reads).toBe(1);await store.emailInbox(1,{suite:'all'});expect(reads).toBe(2);});
+it('shares fresh email authorization within one inbox request and rechecks on the next',async()=>{let reads=0;const db={execute:async()=>[[{id:null,_mobile_counts:[]}]]},store=createMobileConversaStore(db,{listAgencies:async()=>{reads++;return {agencies:[{id:2}]};}});expect(await store.emailInbox(1,{suite:'email'})).toEqual([[],[]]);expect(reads).toBe(1);await store.emailInbox(1,{suite:'all'});expect(reads).toBe(2);});
 it('skips aggregate email queries for a folder when current counts are already loaded',async()=>{const execute=vi.fn(async()=>[[]]),store=createMobileConversaStore({execute});expect(await store.emailInbox(1,{suite:'email',includeCounts:false})).toEqual([[],[]]);expect(execute).toHaveBeenCalledTimes(1);expect(execute.mock.calls[0][0]).not.toContain('COUNT(*) AS total');});
 it('shares current departmental rights per agency, then rechecks them for the next request',async()=>{
- let allowed=true;const lookups=vi.fn(async()=>allowed?['support','payroll']:[]),execute=vi.fn(async sql=>sql.startsWith('SELECT * FROM communication_inboxes')?[[{id:10,agency_id:2,kind:'shared',identity_key:'support',from_email:'support@example.invalid'},{id:11,agency_id:2,kind:'shared',identity_key:'payroll',from_email:'payroll@example.invalid'},{id:20,agency_id:3,kind:'shared',identity_key:'support',from_email:'support@other.invalid'}]]:[[]]);
+ let allowed=true;const lookups=vi.fn(async()=>allowed?['support','payroll']:[]),execute=vi.fn(async sql=>sql.startsWith('SELECT * FROM communication_inboxes')?[[{id:10,agency_id:2,kind:'shared',identity_key:'support',from_email:'support@example.invalid'},{id:11,agency_id:2,kind:'shared',identity_key:'payroll',from_email:'payroll@example.invalid'},{id:20,agency_id:3,kind:'shared',identity_key:'support',from_email:'support@other.invalid'}]]:sql.includes('_mobile_counts')?[[{id:null,_mobile_counts:[]}]]:[[]]);
  const store=createMobileConversaStore({execute},{listAgencies:async()=>({agencies:[{id:2},{id:3}]}),groupKeys:lookups});await store.emailInbox(1,{suite:'groups'});expect(lookups.mock.calls.map(call=>call[0].agencyId)).toEqual([2,3]);const firstSql=execute.mock.calls.find(([sql])=>sql.includes('c.id,c.agency_id,c.inbox_id'))[0];expect(firstSql).toContain('COALESCE(c.inbox_id,0) IN(10,11,20)');
  allowed=false;execute.mockClear();await store.emailInbox(1,{suite:'groups',includeCounts:false});expect(lookups.mock.calls.map(call=>call[0].agencyId)).toEqual([2,3,2,3]);expect(execute.mock.calls.find(([sql])=>sql.includes('c.id,c.agency_id,c.inbox_id'))[0]).not.toContain('COALESCE(c.inbox_id,0) IN(10,11,20)');expect(execute.mock.calls.find(([sql])=>sql.includes('c.id,c.agency_id,c.inbox_id'))[0]).toContain('NOT IN(?,?,?)');
 });
@@ -95,6 +95,20 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
     expect.objectContaining({unread:3,unknown:false}),expect.objectContaining({unread:1,unknown:true})
   ]));
 
+ });
+ it('keeps combined lists and badges identical to independent reads across folders, filters and empty pages',async()=>{
+  for(const [id,options] of [[1,{}],[2,{status:'resolved'}],[3,{unknown:true}],[4,{channel:'sms'}],[5,{owner:2,inbox:2}]])await mail(id,options);
+  await db.query("INSERT INTO communication_inboxes(id,agency_id,kind,identity_key,display_name,from_email) VALUES(5,10,'shared','support','Support','support@example.invalid')");
+  await mail(6,{inbox:5});await mail(7);await db.query('UPDATE communication_conversations SET is_spam=1 WHERE id=7');
+  await db.query("UPDATE communication_messages SET direction='outbound',author_user_id=1 WHERE id=2;INSERT INTO communication_conversation_reads VALUES(1,1,0,'2026-11-07')");
+  const grouped=createMobileConversaStore(db,{listAgencies:async()=>({agencies:[{id:10}]}),groupAccess:async()=>true});
+  const sorted=rows=>rows.toSorted((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  for(const suite of ['all','email','sms','groups','notices','spam','unknown'])for(const filter of ['all','unread','sent','needs']){
+   const options={suite,filter};const expectedItems=await grouped.emails(1,options),expectedCounts=await grouped.emailCounts(1);
+   const [items,counts]=await grouped.emailInbox(1,options);expect(items).toEqual(expectedItems);expect(sorted(counts)).toEqual(sorted(expectedCounts));
+  }
+  const [empty,counts]=await grouped.emailInbox(1,{suite:'all',beforeAt:'1970-01-01'});expect(empty).toEqual([]);expect(counts.some(row=>row.total>0)).toBe(true);
+  expect(await grouped.emailInbox(1,{suite:'all',includeCounts:false})).toEqual([await grouped.emails(1,{suite:'all'}),[]]);
  });
  it('uses the exact school recipient logo with mixed collations, not a school named in the subject',async()=>{
   await mail(1);

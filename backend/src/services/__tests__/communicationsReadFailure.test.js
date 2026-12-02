@@ -46,7 +46,7 @@ it('propagates inbox/list and mobile count failures and permits a fresh request'
  pool.execute.mockRejectedValueOnce(failure);await expect(Inbox.listForAgency({agencyId:10,userId:1})).rejects.toBe(failure);
  pool.execute.mockRejectedValueOnce(failure);await expect(Conversation.list({agencyId:10,userId:1})).rejects.toBe(failure);
  const execute=vi.fn(async sql=>{if(sql.includes('COUNT(*) AS total'))throw failure;return [[]];});const store=createMobileConversaStore({execute});
- await expect(store.emailInbox(1,{agencyId:10})).rejects.toBe(failure);execute.mockResolvedValue([[]]);await expect(store.emailInbox(1,{agencyId:10})).resolves.toEqual([[],[]]);
+ await expect(store.emailInbox(1,{agencyId:10})).rejects.toBe(failure);execute.mockResolvedValue([[{id:null,_mobile_counts:[]}]]);await expect(store.emailInbox(1,{agencyId:10})).resolves.toEqual([[],[]]);
 });
 
 it('uses parameterized text reads and rejects placeholder mismatches before executing SQL',async()=>{
@@ -54,4 +54,10 @@ it('uses parameterized text reads and rejects placeholder mismatches before exec
  await communicationReadQuery(db,'SELECT ? AS n',["quote\" and question? and apostrophe'"]);
  expect(db.query).toHaveBeenCalledWith('SELECT ? AS n',["quote\" and question? and apostrophe'"]);expect(db.execute).not.toHaveBeenCalled();
  expect(()=>communicationReadQuery(db,"SELECT '?' AS n",[])).toThrow('placeholder mismatch');
+});
+
+it('rejects an incomplete combined mobile result instead of inventing empty badges',async()=>{
+ const execute=vi.fn(async()=>[[]]);const store=createMobileConversaStore({execute});
+ await expect(store.emailInbox(1,{agencyId:10})).rejects.toMatchObject({code:'COMMUNICATIONS_READ_RESULT_INVALID'});
+ execute.mockResolvedValue([[{id:null,_mobile_counts:'[]'}]]);await expect(store.emailInbox(1,{agencyId:10})).resolves.toEqual([[],[]]);
 });

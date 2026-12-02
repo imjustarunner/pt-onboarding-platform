@@ -34,6 +34,7 @@ beforeEach(()=>{
  m.execute.mockImplementation(async(sql,args)=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
   if(sql.includes('FROM appointment_email_actions'))return [[...(args[0]===hash(token)?[row]:[])]];
+  if(sql.includes('FROM client_portal_independence'))return [[]]; // This fixture has no independent-client transition.
   if(sql.includes('SELECT u.email'))return [[...(access?[access]:[])]];
   if(sql.includes('SELECT u.id,u.email,cg.relationship_type'))return [guardians];
   if(sql.includes('FROM appointment_participants'))return [[{id:11}]];
@@ -165,7 +166,7 @@ it('sends both guardians reminders with response buttons only for the primary re
  const inserts=m.execute.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO appointment_email_actions'));
  expect(inserts).toHaveLength(1);
  expect(inserts[0][1].slice(1,6)).toEqual([44,2,22,9,hash(email)]);
- expect(m.execute).toHaveBeenCalledWith(expect.stringContaining("$.paperProcessing.guardian1Id"),[22,2]);
+ expect(m.execute).toHaveBeenCalledWith(expect.stringContaining("$.paperProcessing.guardian1Id"),[22,2,2]);
 });
 
 it.each(['email consent','email channel','reminders','confirmation requests','billing only','alternate email','tutoring service'])(

@@ -64,6 +64,7 @@ jobs:
           --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       CLINICAL_FAMILY_RELEASE_MYSQL_PORT: '33326'
+      EVIDENCE_TEST_MYSQL_PORT: '33326'
       RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
       RECOVERY_TEST_MYSQL_PORT: '33326'
       SERIES_ROOMS_MYSQL_SOCKET: /private/tmp/pt-series-rooms-mysql.release.sock
@@ -100,8 +101,8 @@ jobs:
           node --input-type=module <<'NODE'
           import fs from 'node:fs';import assert from 'node:assert/strict';
           const r=JSON.parse(fs.readFileSync('/tmp/clinical-family-mysql.json'));
-          assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.equal(r.testResults.length,3);
-          for(const [suffix,min]of [['clinicalFamilyRelease.mysql.test.js',22],['clientEnrollmentStatus.mysql.test.js',6],['appointmentVirtualRoom.mysql.test.js',4]]){
+          assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.equal(r.testResults.length,5);
+          for(const [suffix,min]of [['clinicalFamilyRelease.mysql.test.js',22],['clientEnrollmentStatus.mysql.test.js',6],['appointmentVirtualRoom.mysql.test.js',4],['familyPortalEmail.recipient.mysql.test.js',9],['familyEnrollment.mysql.test.js',13]]){
             const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length>=min);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
           }
           console.log(JSON.stringify({suite:'mysql8',passed:r.numPassedTests,skipped:r.numPendingTests,guardedMigrationCases:8}));
