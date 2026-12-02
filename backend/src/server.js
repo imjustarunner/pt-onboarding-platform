@@ -12,6 +12,7 @@ import publicAppointmentResponseRoutes from './routes/publicAppointmentResponse.
 import publicCancellationReceiptRoutes from './routes/publicCancellationReceipt.routes.js';
 import publicSchoolSessionEmailPreferencesRoutes from './routes/publicSchoolSessionEmailPreferences.routes.js';
 import publicFamilyNotificationsRoutes from './routes/publicFamilyNotifications.routes.js';
+import publicPortalTransitionTextsRoutes from './routes/publicPortalTransitionTexts.routes.js';
 import publicExchangePreferencesRoutes from './routes/publicExchangePreferences.routes.js';
 import { publicRouter as publicSchoolVisitRoutes, staffRouter as schoolVisitRoutes } from './routes/schoolVisit.routes.js';
 import { recordsError } from './services/recordsRequests/errors.js';
@@ -920,6 +921,7 @@ app.use('/api/public/appointment-response', publicAppointmentResponseRoutes);
 app.use('/api/public/cancellation-receipt', publicCancellationReceiptRoutes);
 app.use('/api/public/school-session-emails', publicSchoolSessionEmailPreferencesRoutes);
 app.use('/api/public/family-notifications', publicFamilyNotificationsRoutes);
+app.use('/api/public/portal-transition-texts', publicPortalTransitionTextsRoutes);
 app.use('/api/public/exchange-preferences', publicExchangePreferencesRoutes);
 app.use('/api/public/admin-updates', publicAdminUpdateRoutes);
 app.use('/api/admin-updates', adminUpdateMeRoutes);
@@ -1744,6 +1746,16 @@ if (shouldStartServerBackgroundJobs()) {
   };
   processAdminUpdates();
   setInterval(processAdminUpdates, 60 * 1000);
+  let transitionCampaignBusy = false;
+  const transitionCampaignTick = async () => {
+    if (transitionCampaignBusy) return;
+    transitionCampaignBusy = true;
+    try {await (await import('./services/portalTransitionCampaign.service.js')).processPortalTransitionCampaign();}
+    catch(error) {console.error('[portal transition campaign]',error.code || 'processing_failed');}
+    finally {transitionCampaignBusy = false;}
+  };
+  void transitionCampaignTick();
+  setInterval(transitionCampaignTick,60*1000).unref();
   let portalOnboardingBusy = false;
   const processPortalOnboarding = async () => {
     if (portalOnboardingBusy) return;

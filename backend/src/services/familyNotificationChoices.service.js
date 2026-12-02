@@ -204,7 +204,7 @@ export async function familyNotificationDeliveryGate({agencyId,clientId,to,chann
   }
   // An invitation to review preferences is separate from unfinished enrollment.
   // It remains blocked when every optional email is off and by an intake decline.
-  const invitation=['family_notification_invitation','portal_migration_invite'].includes(String(templateType||'').replace(/^trigger:/,''));
+  const invitation=['family_notification_invitation','portal_migration_invite','portal_transition_campaign'].includes(String(templateType||'').replace(/^trigger:/,''));
   const allowed=rows.every(row=>invitation&&channel==='email'
     ?Object.values(parse(row.choices_json)||{}).some(choice=>choiceAllows(choice,'email'))
     :choiceAllows(parse(row.choices_json)?.[category],channel));
