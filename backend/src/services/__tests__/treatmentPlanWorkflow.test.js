@@ -121,3 +121,16 @@ test('renewal suggests a missing focus from the last five signed sessions with v
   assert.equal(result.proposed.effectiveDate, null);
   assert.equal(result.newFocusSuggestions[0].requiresProviderReview, true);
 });
+
+test('renewal uses configured writer guidance and approved intake themes without sending intake identifiers',async t=>{
+ t.mock.method(clinicalPool,'execute',async()=>[[]]);
+ let checked=false;
+ await proposeTreatmentPlanUpdate({agencyId:4,clientId:50,currentPlan:{goals:[{objectives:[{id:900,objective_text:'Practice coping',scale_start:2,scale_target:8}]}]},
+  writingGuidance:'CONFIGURED_WRITER_REQUIREMENTS',intakeEvidence:'PrivateSyntheticName reported trauma reminders and sleep disruption.',generate:async options=>{
+   assert.ok(options.prompt.includes('CONFIGURED_WRITER_REQUIREMENTS'));
+   assert.ok(options.prompt.includes('trauma recovery and stabilization'));
+   assert.ok(!options.prompt.includes('PrivateSyntheticName'));checked=true;
+   return {text:JSON.stringify({recommendation:'Review grounding practice.'})};
+  }});
+ assert.ok(checked);
+});

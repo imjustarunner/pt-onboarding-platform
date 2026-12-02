@@ -185,7 +185,7 @@
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Search clients, providers, schools, codes…"
+            placeholder="Search name, birthdate, phone, guardian, provider, or code…"
             class="search-input cm-search-input"
             @input="onSearchInput"
             @keydown.enter.prevent="applyFilters"

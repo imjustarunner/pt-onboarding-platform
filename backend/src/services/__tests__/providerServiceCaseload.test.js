@@ -55,6 +55,14 @@ db.executescript(schema)
 db.executescript('''
 ALTER TABLE agencies ADD is_active INTEGER DEFAULT 1;
 ALTER TABLE agencies ADD is_archived INTEGER DEFAULT 0;
+CREATE TABLE client_guardians(client_id INTEGER,guardian_user_id INTEGER);
+ALTER TABLE clients ADD email TEXT;
+ALTER TABLE clients ADD contact_phone TEXT;
+ALTER TABLE clients ADD date_of_birth TEXT;
+ALTER TABLE users ADD email TEXT;
+ALTER TABLE users ADD phone_number TEXT;
+ALTER TABLE users ADD personal_phone TEXT;
+ALTER TABLE users ADD work_phone TEXT;
 ALTER TABLE clients ADD default_service_location_id INTEGER;
 ALTER TABLE clients ADD is_demo INTEGER DEFAULT 0;
 ALTER TABLE clients ADD created_via_dev_fill INTEGER DEFAULT 0;

@@ -1,4 +1,5 @@
 <template>
+  <ClinicalDurationReview :decision="bookingDurationDecision" @decide="decideBookingDurationCode" />
   <div class="schedule-stage-shell">
   <Teleport to="body" :disabled="!fullscreenFallback">
   <div
@@ -6212,6 +6213,8 @@ import PersonSearchSelect from './PersonSearchSelect.vue';
 import AppointmentEditorShell from './AppointmentEditorShell.vue';
 import AppointmentChangeWizard from './AppointmentChangeWizard.vue';
 import AppointmentReschedulePanel from './AppointmentReschedulePanel.vue';
+import ClinicalDurationReview from './ClinicalDurationReview.vue';
+import {suggestPsychotherapyCodeForDuration,normalizePsychotherapyServiceCode,psychotherapyCodeOptionLabel} from '../../utils/noteAidSessionQueue.js';
 import ScheduleQuickRsvp from './ScheduleQuickRsvp.vue';
 const ScheduleInterviewPanel = defineAsyncComponent(() => import('./ScheduleInterviewPanel.vue'));
 import { endMinutesForClock, sessionEndWall } from '../../utils/sessionClockRange';
@@ -13787,6 +13790,24 @@ const bookingAppointmentType = ref(DEFAULT_BOOKING_TYPE);
 const bookingAppointmentSubtype = ref('');
 const bookingServiceCode = ref('');
 const bookingServiceLocationId = ref(0);
+const bookingDurationDecision=ref(null);
+let bookingDurationResolve=null;
+function decideBookingDurationCode(accept){
+  const decision=bookingDurationDecision.value;
+  if(accept && decision?.proposedCode)bookingServiceCode.value=decision.proposedCode;
+  if(!accept)modalError.value='Review the entered time and service code before saving.';
+  bookingDurationDecision.value=null;
+  const resolve=bookingDurationResolve;bookingDurationResolve=null;resolve?.(!!accept);
+}
+async function reviewBookingDurationCode(){
+  if(!editorIsClinical.value || !['90832','90834','90837'].includes(String(bookingServiceCode.value)))return true;
+  const minutes=modalSessionDurationMinutes.value;
+  const raw=suggestPsychotherapyCodeForDuration(minutes),proposedCode=normalizePsychotherapyServiceCode(raw);
+  if(proposedCode===bookingServiceCode.value)return true;
+  if(bookingDurationResolve)return false;
+  bookingDurationDecision.value={minutes,currentCode:bookingServiceCode.value,proposedCode,proposedLabel:psychotherapyCodeOptionLabel(raw)};
+  return new Promise(resolve=>{bookingDurationResolve=resolve;});
+}
 const bookingUnitPreview = ref('');
 let bookingUnitPreviewTimer = null;
 onUnmounted(() => {
@@ -15261,15 +15282,25 @@ async function bookOutcomeMakeup(appointment) {
 }
 
 const makeupAppointment=ref(null);
-watch(showRequestModal,()=>{makeupAppointment.value=null;});
+watch(showRequestModal,open=>{makeupAppointment.value=null;if(!open && bookingDurationDecision.value)decideBookingDurationCode(false);});
 const editorStatus = ref('scheduled');
 const editorStatusBaseline = ref('scheduled');
 const editorCanPrepareClinicalSession = computed(() => editorIsClinical.value
   && Number(editorAppointmentId.value) > 0 && Number(editorInfoClientId.value) > 0
   && ['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed'].includes(editorStatusBaseline.value));
 
-const editorOutcomeReadOnly=computed(()=>Number(editorAppointmentId.value||0)>0&&['completed','ended','no_show','no_show_pending','canceled','cancelled','canceled_by_client','canceled_by_guardian','canceled_by_provider','canceled_by_organization','late_canceled','rescheduled','voided'].includes(String(editorStatus.value).toLowerCase()));
-const editorPublicStatusOptions=computed(()=>APPOINTMENT_EDITOR_STATUS_OPTIONS.filter(option=>!['draft','booked','assigned','temporary','no_show','no_show_pending'].includes(String(option.value||option.id||option).toLowerCase())));
+const editorOutcomeReadOnly=computed(()=>{
+  const status=String(editorStatusBaseline.value).toLowerCase();
+  if(editorIsClinical.value && ['completed','ended'].includes(status))return !!(modalContext.value?.hasSignedNote || editorAppointmentBaseline.value?.hasSignedNote);
+  return Number(editorAppointmentId.value||0)>0&&['completed','ended','no_show','no_show_pending','canceled','cancelled','canceled_by_client','canceled_by_guardian','canceled_by_provider','canceled_by_organization','late_canceled','rescheduled','voided'].includes(status);
+});
+const editorPublicStatusOptions=computed(()=>APPOINTMENT_EDITOR_STATUS_OPTIONS.filter(option=>{
+  const value=String(option.value||option.id||option).toLowerCase();
+  if(['draft','booked','assigned','temporary','no_show','no_show_pending','client_confirmed'].includes(value))return false;
+  if(editorIsClinical.value && editorSeriesStartsInPast.value && ['confirmed','in_progress'].includes(value))return false;
+  if(!editorSeriesStartsInPast.value && value==='completed')return false;
+  return true;
+}));
 const editorAppointmentBaseline=ref(null);
 const editorHydratingAppointment=ref(false);
 const schoolAssignmentReview=ref(null);
@@ -18288,6 +18319,10 @@ const preferDefaultServiceLocation = ({ force = false, preferSchool = false } = 
   editorSchoolOrganizationId.value=Number(hit?.schoolOrganizationId || 0);
 };
 
+watch(modalSessionDurationMinutes,(minutes,previous)=>{
+  if(!showRequestModal.value || !Number(editorAppointmentId.value) || editorHydratingAppointment.value || !editorAppointmentBaseline.value?.hydrated || !previous || minutes===previous || bookingDurationDecision.value)return;
+  void reviewBookingDurationCode();
+});
 let bookingUnitPreviewGeneration = 0;
 const refreshBookingUnitPreview = async () => {
   const generation = ++bookingUnitPreviewGeneration;
@@ -23945,6 +23980,7 @@ const completePlatformVirtualSessionBooking = async ({
 
 const submitRequest = async () => {
   if (submitting.value) return;
+  if(!await reviewBookingDurationCode())return;
   if (virtualSessionBookingResult.value) {
     if (virtualSessionBookingResult.value.linked) {
       if (virtualSessionShareUrl.value) await openBookedVirtualRoom(); else await dismissVirtualSessionBooking();
@@ -28081,6 +28117,7 @@ const cancelEditScheduleStackItem = () => {
 };
 
 const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false } = {}) => {
+  if(!await reviewBookingDurationCode())return;
   const eid = Number(item?.eventId || scheduleEventEditId.value || 0);
   // Meetings may appear on an attendee's calendar; edits must target the host provider.
   const uid = Number(

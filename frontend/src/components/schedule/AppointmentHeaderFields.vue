@@ -224,7 +224,7 @@
         </div>
 
         <div v-if="showStatus" class="ahf-field">
-          <span class="ahf-label">Status</span>
+          <span class="ahf-label">{{ seriesStarted ? 'Attendance status' : 'Scheduling status' }}</span>
           <select
             v-if="statusOptions.length"
             class="ahf-input"
@@ -237,6 +237,7 @@
             </option>
           </select>
           <span v-else class="ahf-value">{{ status || 'Scheduled' }}</span>
+          <small class="ahf-status-help">{{ seriesStarted ? 'Record what happened. Scheduled means the attendance outcome has not been recorded.' : 'Scheduled means booked; it does not mean the client has confirmed. Confirmed records a confirmation and stops further confirmation requests; eligible reminders still apply.' }}</small>
         </div>
 
         <div v-if="showOccurrenceCount" class="ahf-field">

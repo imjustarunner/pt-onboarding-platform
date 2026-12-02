@@ -54,7 +54,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       { path: `${prefix}/therapy-notes-generator`, component: { template: '<div />' } }
     ] });
     await router.push({ path: `${organizationSlug ? `/${organizationSlug}` : ''}/note-aid`, query });
-    const wrapper = shallowMount(View, { props: { demoPresentation }, global: { plugins: [router, createPinia()], stubs: { ClinicalWorkspaceFrame: realFrame ? false : { template: '<section><slot /></section>' }, NarrivaModeChooser: realWriterChooser ? false : true, RouterLink: false } } });
+    const wrapper = shallowMount(View, { props: { demoPresentation }, global: { plugins: [router, createPinia()], stubs: { Teleport:false, ClinicalWorkspaceFrame: realFrame ? false : { template: '<section><slot /></section>' }, NarrivaModeChooser: realWriterChooser ? false : true, RouterLink: false } } });
     await flushPromises();
     const state = wrapper.vm.$.setupState;
     state.derivedTier = 'intern_plus';
@@ -1279,6 +1279,55 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('opens termination as a document with no encounter bar, session alerts, or tool switching',async()=>{
+    const {wrapper,state}=await workspace('termination',{realWriterChooser:true});
+    try {
+      state.selectedClientId=22;state.terminationReason='transfer';state.terminationRecommendation='Continue with the receiving provider.';await nextTick();
+      expect(state.isTerminationAid).toBe(true);expect(state.actualServiceCode).toBe('');
+      expect(wrapper.findComponent({name:'NoteAidQuickSessionBar'}).exists()).toBe(false);
+      expect(wrapper.findComponent({name:'ClinicalAppointmentAlertGate'}).exists()).toBe(false);
+      expect(wrapper.findComponent({name:'ClinicalNoteNavigator'}).exists()).toBe(false);
+      expect(wrapper.find('.na-change-aid').exists()).toBe(false);
+      expect(wrapper.findComponent({name:'NarrivaModeChooser'}).props('hideSmart')).toBe(true);
+      state.contextError='This client is not available in the selected practice.';await nextTick();expect(wrapper.find('[aria-label="Service and billing setup"]').exists()).toBe(false);
+      state.applyTerminationQuickNote('before_services');await nextTick();
+      expect(state.outputObj.sections['Treatment Goals and Outcome']).toContain('treatment was not initiated');
+      expect(state.outputObj.meta.terminationNarrativeKind).toBe('before_services');
+      state.terminationReason='client_choice';await nextTick();expect(state.displayPanels.find(panel=>panel.id==='Reason for Termination').text).toContain('Client elected');
+      expect(wrapper.findComponent({name:'TerminationTreatmentHistory'}).exists()).toBe(true);
+    }finally{wrapper.unmount();}
+  });
+
+  it('submits requested revisions to a generated termination note even when a saved encounter receipt exists',async()=>{
+    const {wrapper,state}=await workspace('termination');
+    try {
+      state.selectedClientId=22;await flushPromises();
+      state.noteWriterMode='narriva';state.sessionClinicalSessionId=44;state.terminationReason='transfer';state.terminationRecommendation='Continue care with the receiving provider.';
+      state.inputText='Care ended for transfer.';state.outputObj={sections:{'Reason for Termination':'Transfer of care'},meta:{toolId:'clinical_termination',generationReceipt:{id:'saved-receipt'}}};
+      state.revisionInstruction='Clarify the recommendation for ongoing care.';await nextTick();
+      expect(state.finalizedNarriva).toBe(true);api.post.mockClear();
+      api.post.mockResolvedValue({data:{outputJson:{sections:{'Reason for Termination':'Transfer of care','Recommendations':'Continue with receiving provider.'},meta:{toolId:'clinical_termination'}}}});
+      await state.generateNote();
+      const request=api.post.mock.calls.find(([url])=>url==='/clinical-notes/generate');
+      expect(request).toBeTruthy();expect(request[1].get('revisionInstruction')).toContain('ongoing care');expect(request[1].get('serviceCode')).toBeNull();
+    }finally{wrapper.unmount();}
+  });
+
+  it('seeds a new treatment plan with presenting problem and diagnoses from the approved intake context',async()=>{
+    const {wrapper,state}=await workspace('termination');
+    try {
+      state.selectedQueueAgencyId=7;state.selectedClientId=22;
+      api.get.mockImplementation(async url=>({data:url.includes('/chart')?{latestPlan:null,diagnoses:[{icd10_code:'F41.1',description:'Anxiety',justification:'Documented impairment',is_active:1}],intakeContext:{presentingProblem:'Worry disrupts school functioning.',diagnosticJustification:'Documented impairment'}}:{}}));
+      await flushPromises();
+      expect(state.chartAgencyCandidates()).toContain(7);
+      await state.loadClientTreatmentPlan(22);
+      expect(state.chartIntakeContext?.presentingProblem).toBe('Worry disrupts school functioning.');
+      await state.openTreatmentPlanUpdater();
+      expect(state.planDraftInitialPlan.presentingProblem).toBe('Worry disrupts school functioning.');
+      expect(state.planDraftInitialPlan.diagnoses).toHaveLength(1);
+    }finally{wrapper.unmount();}
+  });
+
   it('asks before crossing a CPT band; No restores timing and Yes persists the chosen code', async () => {
     const { wrapper, state } = await workspace();
     try {
@@ -1289,7 +1338,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       expect(state.actualServiceCode).toBe('90837');
       state.sessionDurationMinutes = 52;
       await nextTick();
-      expect(wrapper.find('[role="alertdialog"]').text()).toContain('90834');
+      expect(document.body.querySelector('[role="alertdialog"]')?.textContent).toContain('90834');
       expect(state.actualServiceCode).toBe('90837');
       api.patch.mockClear();
       await state.autosave();

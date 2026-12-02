@@ -147,14 +147,14 @@ export const NOTE_AID_CATEGORIES = [
       },
       {
         id: 'termination',
-        label: 'Termination Note Writer',
+        label: 'Termination note',
         toolId: 'clinical_termination',
         serviceCode: null,
         kind: 'termination',
         attachMode: 'client_chart',
         documentationFlow: 'review',
         requiresBillableEvent: false,
-        sessionless: false,
+        sessionless: true,
         skipMse: true,
         diagnosisMode: 'none',
         guidance:

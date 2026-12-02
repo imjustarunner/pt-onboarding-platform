@@ -32,6 +32,7 @@ import {
   generateClinicalNote,
   generateInteractiveComplexitySentence,
   getTerminationOutcomeStats,
+  getTerminationTreatmentHistory,
   recordNoteAidAudit
 } from '../controllers/clinicalNoteGenerator.controller.js';
 import {
@@ -93,6 +94,7 @@ router.get('/context', clinicalWorkspaceLimiter, [query('agencyId').isInt({ min:
 router.get('/drafts/:draftId/pdf', clinicalWorkspaceLimiter, downloadClinicalDraftPdf);
 router.get('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
 router.post('/drafts/:draftId/appointment',clinicalWorkspaceLimiter,repairClinicalDraftAppointment);
+router.get('/termination-treatment-history', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, getTerminationTreatmentHistory);
 router.get('/termination-outcomes', clinicalWorkspaceLimiter, getTerminationOutcomeStats);
 router.post('/interactive-complexity', noteAidLimiter, generateInteractiveComplexitySentence);
 

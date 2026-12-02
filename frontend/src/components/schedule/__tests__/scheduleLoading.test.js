@@ -956,3 +956,16 @@ it('submits every canonical appointment through durable background booking with 
  const result=await state.postScheduledAppointments({agencyId:2,providerUserId:7,modality:'TELEHEALTH',startAt:'2027-01-04T08:00:00',endAt:'2027-01-04T09:00:00',timeZone:'America/Denver'});
  expect(result.data.job.status).toBe('queued');expect(m.post).toHaveBeenCalledWith('/appointments',expect.objectContaining({backgroundBooking:true,clientRequestId:expect.stringMatching(/^[a-f0-9-]{36}$/i),reviewBookingConflicts:true}),{skipGlobalLoading:true});
 });
+
+it('shows a foreground code review after correcting the time of an existing unsigned past session',async()=>{
+ const state=await mount();state.selfScheduleAgencyOptions=[{id:450,organization_type:'agency',feature_flags:{medicalBillingEnabled:true}}];state.selectedActionAgencyId=450;state.requestType='individual_session';state.showRequestModal=true;await flushPromises();
+ state.editorHydratingAppointment=true;state.editorAppointmentId=101;state.editorPracticeCategory='mental_health';state.bookingServiceCode='90837';state.modalDay='Monday';state.modalStartHour=9;state.modalStartMinute=0;state.modalEndHour=10;state.modalEndMinute=0;state.editorAppointmentBaseline={id:101,hydrated:true,serviceCode:'90837',status:'scheduled'};await flushPromises();state.editorHydratingAppointment=false;
+ state.onEditorEndTime('09:45');await flushPromises();
+ expect(state.bookingDurationDecision).toMatchObject({minutes:45,currentCode:'90837',proposedCode:'90834'});expect(state.bookingServiceCode).toBe('90837');
+ state.decideBookingDurationCode(true);await flushPromises();expect(state.bookingServiceCode).toBe('90834');expect(state.editorEndTime).toBe('09:45');
+});
+it('offers attendance choices for past clinical visits and confirmation only for a future visit',async()=>{
+ const state=await mount();state.requestType='individual_session';state.showRequestModal=true;await flushPromises();state.editorPracticeCategory='mental_health';state.modalDay='Monday';state.modalStartHour=9;
+ expect(state.editorPublicStatusOptions.some(row=>row.value==='confirmed')).toBe(false);expect(state.editorPublicStatusOptions.some(row=>row.value==='client_confirmed')).toBe(false);
+ state.modalDay='Friday';await flushPromises();expect(state.editorPublicStatusOptions.some(row=>row.value==='confirmed')).toBe(true);expect(state.editorPublicStatusOptions.some(row=>row.value==='completed')).toBe(false);
+});

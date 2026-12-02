@@ -3,6 +3,12 @@
 const DOMAINS = [
   ['communication with your partner', /\b(?:wife|husband|spouse|partner)\b/i, /communicat|interaction|conflict/i],
   ['communication', /communicat|assertiv|conversation/i],
+  ['trauma recovery and stabilization', /trauma|post.?traumatic|ptsd|flashback|hypervigil|dissociat/i],
+  ['grief and adjustment to loss', /grief|bereavement|mourning|loss of/i],
+  ['substance use recovery', /substance|sobriety|alcohol|addiction|relapse/i],
+  ['safety and crisis coping', /safety plan|self.harm|suicid|crisis/i],
+  ['boundaries and assertiveness', /boundar|assertiv/i],
+  ['pain and chronic illness coping', /chronic|pain|illness/i],
   ['anxiety management', /anxi|worry|worried|panic/i],
   ['mood', /depress|mood|sadness/i],
   ['coping with intrusive thoughts', /obsess|ruminat|intrusive/i],

@@ -12,6 +12,8 @@ const props = defineProps({
   transport: Object,
   endpoint: { type: String, default: '/clinical-notes/dictation' },
   disabled: Boolean,
+  label:{type:String,default:'Talk My Note'},
+  description:{type:String,default:'Dictate your own note'},
   compact: Boolean,
   autoInsert: Boolean,
   limit: { type: Number, default: 12000 }
@@ -253,7 +255,7 @@ onBeforeUnmount(() => {
     <button v-if="state === 'idle'" type="button" class="dictation-launch" :class="{ compact }"
       :disabled="disabled || !supported" @click="start">
       <Mic :size="compact ? 16 : 23" aria-hidden="true" />
-      <span><strong>Talk My Note</strong><small v-if="!compact">Dictate your own note</small></span>
+      <span><strong>{{ label }}</strong><small v-if="!compact">{{ description }}</small></span>
     </button>
     <template v-else>
       <div class="dictation-actions">

@@ -1,0 +1,8 @@
+
+ RUN  v4.1.12 /private/tmp/pt-clinical-workflow-followup-20261201/backend
+
+
+ Test Files  12 passed (12)
+      Tests  174 passed (174)
+   Start at  15:44:28
+   Duration  8.63s (transform 2.35s, setup 0ms, import 5.77s, tests 1.82s, environment 1ms)

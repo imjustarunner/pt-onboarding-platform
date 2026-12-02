@@ -1,0 +1,9 @@
+Not implemented: Window's scrollTo() method
+Not implemented: Window's scrollTo() method
+[1m[33m[@vue/compiler-sfc][0m[33m `defineExpose` is a compiler macro and no longer needs to be imported.[0m
+
+
+ Test Files  9 passed (9)
+      Tests  261 passed (261)
+   Start at  15:45:34
+   Duration  15.59s (transform 3.96s, setup 0ms, import 4.06s, tests 8.68s, environment 2.06s)

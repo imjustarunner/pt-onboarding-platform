@@ -1,0 +1,108 @@
+{
+  "releaseStatus": "Awaiting the separate release chat. Not deployed.",
+  "source": {
+    "branch": "codex/clinical-workflow-followup-20261201",
+    "implementationCommit": "3ea1631be3c54b14c65acf0fe28ba69eadad8bea",
+    "baseCommit": "f44a943c29818daff114fdf6e7b65b1fa63d1d56",
+    "handoffCommit": "The final feature-branch tip includes this handoff only; its immutable full SHA is provided in the final chat. Product code and validation correspond to implementationCommit."
+  },
+  "ownerReleaseBoundary": "Implementation chat implements, tests and pushes its feature branch only. The separate release chat integrates and deploys. No main push/merge, deployment/workflow invocation, production data change or human application identity was used here.",
+  "requestCoverage": [
+    {
+      "item": 1,
+      "result": "Past unsigned session corrections remain allowed. A teleported foreground duration/code decision requires explicit acceptance and updates the selected service. Existing canonical appointment edit/reschedule paths persist the actual start/end and refresh the clinical encounter. Signed-note guards remain enforced.",
+      "validation": "scheduleLoading, scheduling.clinicalEdit, scheduling.appointmentReschedule, scheduling.calendarSync and browser foreground checks"
+    },
+    {
+      "item": 2,
+      "result": "Status is wired to attendance, confirmation requests and reminder policy. Scheduled means booked with no confirmation/attendance outcome recorded. Past clinical editors offer attendance choices and cannot newly mark confirmed. A future appointment may be confirmed; this suppresses confirmation requests while eligible reminders continue. The backend rejects a new past confirmation before any participant/billing/calendar write.",
+      "validation": "Past/future editor status tests, past confirmation rejection and canonical appointment tests"
+    },
+    {
+      "item": 3,
+      "result": "Approved intake presenting problem and all confirmed diagnoses are available to initial plan seeding and AI context. Fixed the no-existing-plan selection bug that discarded chart data. Latest finalized imported or signed initial intake is selected; unapproved, additional and restricted assessments are excluded.",
+      "validation": "Intake extraction/finality/primary diagnosis tests, chart-import regressions and no-plan workspace seeding test"
+    },
+    {
+      "item": 4,
+      "result": "Texting consent attestations use explicit checkbox/text layout with readable wrapping at desktop and mobile widths.",
+      "validation": "Consent component tests and browser screenshots at 1440px and 375px"
+    },
+    {
+      "item": 5,
+      "result": "Providers ending their own assigned care continue directly to their termination note. Self-assignment checkbox is replaced with clear next-step language. Other-provider documentation assignment remains available.",
+      "validation": "ClientTerminationWorkflow and controller regressions"
+    },
+    {
+      "item": 6,
+      "result": "Termination does not render encounter-only appointment alert gates. Its history endpoint accepts the exact outgoing provider termination task when the active care assignment has ended, and denies unrelated providers, other agencies, support and family staff-endpoint access.",
+      "validation": "terminationTreatmentHistory and supportClinicalRoutes authorization tests"
+    },
+    {
+      "item": 7,
+      "result": "Termination is sessionless; encounter/billing/header navigation is hidden. Termination date remains available.",
+      "validation": "Note workspace termination regression"
+    },
+    {
+      "item": 8,
+      "result": "Label is Termination note; Change tool is hidden within the termination workflow.",
+      "validation": "Workspace configuration and termination UI tests"
+    },
+    {
+      "item": 9,
+      "result": "Two editable professional quick narratives cover termination before services began and before progress was identified, after selecting a reason. Neither imposes session-count limits. Reason edits refresh the reason narrative.",
+      "validation": "Termination narrative and workspace regressions"
+    },
+    {
+      "item": 10,
+      "result": "Manual termination uses reason, treatment modalities/interventions, treatment goals/outcomes and recommendations. Both manual and Narriva display dated treatment objective trends and evidence gaps; Narriva receives the same treatment history. Explicit revision instructions can update generated termination content.",
+      "validation": "History graph/browser checks, termination service tests and generated-note revision regression"
+    },
+    {
+      "item": 11,
+      "result": "Platform and office client directories accept ISO or US-formatted birthdates, normalized client/guardian phone numbers, guardian names/email and client email. Existing identifier search and tenant/caseload restrictions are retained.",
+      "validation": "Actual SQLite search execution, office directory test cases and provider caseload tests"
+    },
+    {
+      "item": 12,
+      "result": "Termination uses course-of-care labels and Dictate termination history. Session narrative/recording directions and the floating encounter navigator are removed for termination. Smart Notes is unavailable in that workflow.",
+      "validation": "Termination workspace and writer-mode regressions"
+    },
+    {
+      "item": 13,
+      "result": "Post-release retry email is prepared for Glendy. Send only after the separate release chat verifies the live paired release. No email was sent by this implementation chat.",
+      "action": "post-release-email.json"
+    },
+    {
+      "item": 14,
+      "result": "Treatment plan writer/updater accepts instructions for selected goals/objectives or adding a goal. Only selected goals are sent/applied; unselected content and recorded baselines are preserved. Requested targets/durations are honored. Missing response sections are rejected before edits. Both targeted and general update paths use configured practice writing guidance and approved intake themes.",
+      "validation": "Selected-goal isolation, incomplete-response, individual-goal/objective target regressions; AI privacy/theme/guidance and native plan workflow tests"
+    }
+  ],
+  "validation": "validation.json plus concise suite summaries and browser-acceptance.json in this folder",
+  "deploymentRequirements": {
+    "pairedRelease": true,
+    "backend": "onboarding-backend",
+    "frontend": "onboarding-frontend",
+    "target": "ptonboard-dev/us-west3",
+    "migrations": [],
+    "newEnvironmentVariables": [],
+    "newConfiguration": [],
+    "buildMemory": "The local full frontend build required NODE_OPTIONS=--max-old-space-size=8192; no application runtime setting is required."
+  },
+  "releaseVerification": [
+    "Integrate the final feature tip with other coordinated changes and run the combined release checks, including the extended recovery regression workflow.",
+    "Complete actual MySQL8 validation in the established release/CI environment; six optional isolated enrollment fixture tests were skipped locally.",
+    "Verify unsigned past session time/code corrections and signed-note rejection; confirm future status/reminder behavior.",
+    "Verify an approved pasted intake seeds a new treatment plan and selected AI edits preserve unselected goals using normal authorized provider access.",
+    "Verify provider termination after assignment removal, manual/Narriva treatment history, quick narratives, generated revisions and no Smart Notes/session header.",
+    "Verify consent layout and DOB/client/guardian directory searches.",
+    "Send and verify Glendy’s email using post-release-email.json once live readiness is confirmed."
+  ],
+  "storage": {
+    "temporaryCheckout": "/private/tmp/pt-clinical-workflow-followup-20261201",
+    "generatedBuildFolders": "Removed after final validation. No dependencies were copied; existing dependencies were symlinked.",
+    "closeout": "After remote SHA verification, remove only this task’s dependency symlinks, temporary logs and clean checkout with ordinary git worktree remove. The branch retains the synthetic screenshots, receipts and browser fixture."
+  },
+  "identity": "Git author: Codex Automation <codex@localhost>. Tests use local fictional records/mocks, not production human application sessions."
+}

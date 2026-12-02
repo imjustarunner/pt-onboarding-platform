@@ -151,7 +151,7 @@ export async function loadTerminationHistory({ agencyId, clientId, throughDate =
   const text = treatmentHistoryText({ notes, plans: plans.filter(Boolean), ratings, diagnoses: diagnosisResult[0] || [] });
   // Fail explicitly rather than quietly drop the earlier course of treatment.
   if (text.length > 1500000) throw Object.assign(new Error('The full treatment history exceeds the generation limit. Review and consolidate the course of therapy before generating.'), { status: 413 });
-  return { text, counts: { notes: notes.length, plans: plans.length, ratings: ratings.length } };
+  return { text, outcomes: terminationObjectiveOutcomes(plans,ratings), chartContext: terminationChartContext({notes,plans,diagnoses:diagnosisResult[0] || []}), counts: { notes: notes.length, plans: plans.length, ratings: ratings.length } };
 }
 
 export function achievementAnnouncement(providerName) {

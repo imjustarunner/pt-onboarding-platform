@@ -71,4 +71,13 @@ jobs:
         working-directory: frontend
       - run: ./frontend/node_modules/.bin/vitest run --config backend/vitest.release-recovery.config.js
       - run: ./frontend/node_modules/.bin/vitest run --config backend/vitest.client-totals-hygiene.config.js
+      - name: Clinical workflow followup regressions
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
+          SKIP_DB_CONNECT: '1'
+          NODE_ENV: test
+        run: |
+          ./frontend/node_modules/.bin/vitest run --config backend/vitest.clinical-workflow-followup.config.js
+          ./frontend/node_modules/.bin/vitest run --config frontend/vitest.clinical-workflow-followup.config.js
+          node --test backend/src/services/__tests__/noteAidTermination.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js
       - run: node --test scripts/check-production-release.test.mjs scripts/check-paired-release.test.mjs

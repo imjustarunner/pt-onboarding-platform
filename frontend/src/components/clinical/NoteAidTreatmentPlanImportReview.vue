@@ -84,6 +84,14 @@
           <p class="hint">Keep at least two objectives on a 1–10 scale. Use your assessment to set each baseline.</p>
           <p v-if="draftNotice && draftNotice !== 'Draft saved.'" role="status">{{ draftNotice }}</p>
         </div>
+        <section v-if="planAuthoring && !manualOnly && !guidedItem && model.goals.some(goal=>goal.goalText.trim())" class="na-plan-assist" aria-label="Revise selected treatment goals">
+          <h3>Revise selected goals with Narriva</h3>
+          <p>Choose the goals to change and describe exactly how. Only the selected goals and their objectives will be rewritten. Other goals stay as written.</p>
+          <label v-for="(goal,index) in model.goals" :key="goal.editorKey" class="na-check"><input v-model="revisionGoalKeys" type="checkbox" :value="goal.editorKey" :disabled="!!activeSuggestion" /><span>Goal {{ index+1 }}: {{ goal.goalText || 'Untitled goal' }}</span></label>
+          <label class="na-label">What should change?<textarea v-model="providerNarrative" class="na-textarea" rows="3" placeholder="For example: focus goal 1 and its objectives on trauma recovery and grounding. Keep its current baseline." /></label>
+          <button type="button" class="na-btn-primary" :disabled="!!activeSuggestion || !revisionGoalKeys.length || !providerNarrative.trim()" @click="reviseSelectedGoals">Rewrite selected goals and objectives</button>
+          <button type="button" class="na-btn-outline" :disabled="!!activeSuggestion" @click="startPlanAction('add_goal')">Add a goal with instructions</button>
+        </section>
         <section v-show="!guidedItem" class="na-plan-section" :id="sectionId('overview')" tabindex="-1">
           <h2>Plan overview</h2>
           <p class="hint hint-block">Sign the plan before sharing it for client acknowledgment. A supervisor signs when clinical supervision is required.</p>
@@ -542,6 +550,7 @@ let editorKey = 0;
 const diagnosisQuery = ref('');
 const pasteText = ref('');
 const providerNarrative = ref('');
+const revisionGoalKeys = ref([]);
 const changeSummary = ref('');
 const model = ref(null);
 const guidedItems = computed(() => props.guidedImportReview ? (model.value?.goals || []).flatMap(goal => [
@@ -1301,6 +1310,7 @@ function applyAllRenewalChanges() {
 }
 
 async function runUpdaterPropose() {
+  if (providerNarrative.value.trim()) return reviseSelectedGoals();
   if (!model.value || proposingUpdate.value) return;
   const scope = editScope;
   const existingSourceDate = sourceEffectiveDate.value;
@@ -1358,6 +1368,46 @@ async function runUpdaterPropose() {
   }
 }
 
+function applyRequestedObjective(target, suggestion, goal) {
+  if (!target || !suggestion?.objectiveText) return;
+  const months=suggestion.durationMonths || target.durationMonths || goal.durationMonths;
+  if(scoreEntered(suggestion.target) && Number(suggestion.target)!==Number(target.scaleCurrent))target.scaleTarget=suggestion.target;
+  Object.assign(target,{objectiveText:withoutReviewPreamble(suggestion.objectiveText),reviewStatus:'pending',
+    interventions:suggestion.interventions?.length ? [...suggestion.interventions] : [...(target.interventions || [])],
+    durationMonths:months,projectedCompletion:completionDateFromDurationMonths(months,model.value.effectiveDate) || target.projectedCompletion || '',
+    kioskPrompt:suggestion.clientQuestion || target.kioskPrompt,
+    kioskPromptOther:includeOtherQuestions.value ? suggestion.otherQuestion || target.kioskPromptOther : ''});
+}
+async function reviseSelectedGoals() {
+  if (!model.value || activeSuggestion.value) return;
+  const working=model.value,selected=working.goals.filter(goal=>revisionGoalKeys.value.includes(goal.editorKey));
+  if (!selected.length || !providerNarrative.value.trim()) {error.value='Choose the goals to update and describe the changes first.';return;}
+  const snapshot=JSON.stringify(draftPayload()),scope=editScope,request=startPlanSuggestion();
+  if(!request)return;
+  error.value='';suggestingPlan.value=true;
+  try {
+    const {data}=await requestPlanSuggestion(request,'/medical-billing/treatment-plans/narriva-suggestions',{
+      agencyId:Number(props.agencyId),clientId:Number(props.clientId),planId:loadedPlanId.value,chartDraft:usesChartDraft.value,
+      sourceIntakeNoteId:props.sourceIntakeNoteId || props.initialPlan?.sourceIntakeNoteId || undefined,
+      draft:draftPayload(selected),action:'update_goal',includeOther:includeOtherQuestions.value,revisionInstructions:providerNarrative.value.trim()
+    });
+    if(activeSuggestion.value!==request || scope!==editScope || working!==model.value)return;
+    if(snapshot!==JSON.stringify(draftPayload()))throw new Error('The plan changed while Narriva was working. Submit your selected changes again.');
+    const proposal=data?.proposal || {};
+    // Validate the entire response before touching any selected goal.
+    for(let index=0;index<selected.length;index++){
+      if(!proposal.goals?.some(goal=>String(goal.ref)===String(index+1)&&goal.goalText?.trim()) || selected[index].objectives.some((objective,oi)=>!proposal.objectives?.some(row=>String(row.ref)===`${index+1}.${oi+1}` && row.objectiveText?.trim())))throw new Error('Narriva did not return every selected goal and objective. Retry or edit the selected goal directly.');
+    }
+    selected.forEach((goal,index)=>{
+      goal.goalText=withoutReviewPreamble(proposal.goals.find(row=>String(row.ref)===String(index+1)).goalText);
+      goal.reviewStatus='pending';
+      goal.objectives.forEach((objective,oi)=>applyRequestedObjective(objective,proposal.objectives?.find(row=>String(row.ref)===`${index+1}.${oi+1}`),goal));
+    });
+    aiContentUsed.value=true;draftNotice.value='Only your selected goals and objectives were updated. Review the changes before signing.';
+  } catch(e){if(activeSuggestion.value===request)error.value=e.response?.data?.error?.message || e.message || 'Could not revise the selected goals.';}
+  finally{endPlanSuggestion(request);}
+}
+
 async function applyPlanAction() {
   const action = planAction.value;
   const instructions = actionInstructions.value.trim();
@@ -1393,6 +1443,7 @@ async function applyPlanAction() {
     if (type === 'update_goal') {
       targetGoal.goalText = withoutReviewPreamble(title);
       targetGoal.reviewStatus = 'pending';
+      targetGoal.objectives.forEach((item,index)=>applyRequestedObjective(item,proposal.objectives?.find(row=>String(row.ref)===`1.${index+1}`),targetGoal));
     } else {
       const targetObjective = objective || mapGoal({ objectives: [{}] }, working.effectiveDate).objectives[0];
       const months = suggestion.durationMonths || targetObjective.durationMonths || targetGoal.durationMonths;
@@ -1401,7 +1452,7 @@ async function applyPlanAction() {
         objectiveText: withoutReviewPreamble(suggestion.objectiveText),
         reviewStatus: 'pending',
         skipScale: sourceObjective.skipScale === true,
-        scaleTarget: scoreEntered(targetObjective.scaleTarget) ? targetObjective.scaleTarget : suggestion.target,
+        scaleTarget: scoreEntered(suggestion.target) ? suggestion.target : targetObjective.scaleTarget,
         kioskPrompt: suggestion.clientQuestion || targetObjective.kioskPrompt,
         kioskPromptOther: suggestion.otherQuestion || targetObjective.kioskPromptOther,
         durationMonths: months,
@@ -1489,7 +1540,8 @@ watch(
     savedDraftFingerprint.value = '';
     if (!open) return;
     pasteText.value = props.initialText || '';
-    providerNarrative.value = props.renewalReason || '';
+    providerNarrative.value = '';
+    revisionGoalKeys.value = [];
     changeSummary.value = '';
     model.value = null;
     importedSourceText.value = '';
