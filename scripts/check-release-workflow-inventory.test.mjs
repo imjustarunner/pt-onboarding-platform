@@ -2,8 +2,8 @@ import{test}from'node:test';import assert from'node:assert/strict';
 import{releaseWorkflowInventory}from'./check-release-workflow-inventory.mjs';
 const sha='a'.repeat(40),repository='owner/repo',base='https://api.github.com/repos/'+repository+'/';
 const run=(id,extra={})=>({id,head_sha:sha,head_branch:'main',event:'push',path:'.github/workflows/check-'+id+'.yml',run_attempt:1,status:'completed',conclusion:'success',check_suite_id:id+100,...extra});
-const suite=id=>({id:id+100,head_sha:sha,head_branch:'main',app:{slug:'github-actions'}});
-function fixture({listed=[],suites=[],checks={},direct={}}={}){const calls=[];return{calls,fetchImpl:async url=>{calls.push(url);const p=url.slice(base.length);let d;
+const suite=id=>({id:id+100,head_sha:sha,head_branch:'main',app:{slug:'github-actions'},status:'completed',conclusion:'success'});
+function fixture({listed=[],suites=[],checks={},direct={}}={}){const calls=[];return{calls,state:new Map(),fetchImpl:async url=>{calls.push(url);const p=url.slice(base.length);let d;
  if(p.startsWith('actions/runs?'))d={total_count:listed.length,workflow_runs:listed};
  else if(p.startsWith('commits/'))d={total_count:suites.length,check_suites:suites};
  else if(p.startsWith('check-suites/')){const id=p.split('/')[1],rows=checks[id]||[];d={total_count:rows.length,check_runs:rows};}
@@ -33,4 +33,30 @@ test('failure and rerun evidence survive discovery; contradictory identities are
 test('incomplete pagination and either API failure stop production rather than returning partial success',async()=>{
  for(const target of ['actions/runs?','commits/'])await assert.rejects(releaseWorkflowInventory({...options,fetchImpl:async url=>url.includes(target)?{ok:false,status:503}:{ok:true,json:async()=>url.includes('commits/')?{total_count:0,check_suites:[]}:{total_count:0,workflow_runs:[]}}}),/blocked/);
  await assert.rejects(releaseWorkflowInventory({...options,fetchImpl:async url=>({ok:true,json:async()=>url.includes('commits/')?{total_count:101,check_suites:[]}:{total_count:0,workflow_runs:[]}})}),/truncation/);
+});
+
+test('a long pending interval stays within a bounded request budget and refreshes every final result',async()=>{
+ let done=false,calls=0,directCalls=0;const state=new Map(),ids=Array.from({length:13},(_,i)=>i+1);
+ const fetchImpl=async url=>{calls++;const p=url.slice(base.length);let value;
+  if(p.startsWith('actions/runs?'))value={total_count:0,workflow_runs:[]};
+  else if(p.startsWith('commits/'))value={total_count:ids.length,check_suites:ids.map(id=>({...suite(id),...(id===13&&!done?{status:'in_progress',conclusion:null}:{})}))};
+  else if(p.startsWith('check-suites/')){const id=Number(p.split('/')[1])-100;value={total_count:1,check_runs:[check(id)]};}
+  else{directCalls++;const id=Number(p.split('/')[2]);value=run(id,{...(id===1?{path:'.github/workflows/communications-read-regressions.yml'}:{}),...(id===13&&!done?{status:'in_progress',conclusion:null}:{})});}
+  return{ok:true,json:async()=>value};};
+ for(let i=0;i<50;i++){const r=await releaseWorkflowInventory({...options,state,fetchImpl});assert.equal(r.runs.find(x=>x.id===13).status,'in_progress');}
+ assert.ok(calls<200,`Unexpected request amplification: ${calls}`);done=true;const before=directCalls,r=await releaseWorkflowInventory({...options,state,fetchImpl});assert.equal(directCalls-before,13);assert.ok(r.runs.every(x=>x.conclusion==='success'));
+});
+test('a rerun that completes between pending polls is freshly observed before approval',async()=>{
+ let finished=false;const state=new Map();const fetchImpl=async url=>{const p=url.slice(base.length);let d;if(p.startsWith('actions/runs?'))d={total_count:0,workflow_runs:[]};else if(p.startsWith('commits/'))d={total_count:1,check_suites:[{...suite(1),...(!finished?{status:'in_progress',conclusion:null}:{})}]};else if(p.startsWith('check-suites/'))d={total_count:1,check_runs:[check(1)]};else d=run(1,finished?{run_attempt:2}:{status:'in_progress',conclusion:null});return{ok:true,json:async()=>d};};
+ await releaseWorkflowInventory({...options,state,fetchImpl});finished=true;const latest=await releaseWorkflowInventory({...options,state,fetchImpl});assert.equal(latest.runs[0].run_attempt,2);
+});
+test('HTTP failures classify safe rate/permission metadata without printing raw response content',async()=>{
+ for(const [message,remaining,category]of [['private synthetic secret', '0','rate_limit'],['Resource not accessible by integration private synthetic', '10','permission'],['You have exceeded a secondary rate limit private synthetic','10','secondary_rate_limit']]){
+  await assert.rejects(releaseWorkflowInventory({...options,state:new Map(),fetchImpl:async()=>({ok:false,status:403,headers:{get:n=>n==='x-ratelimit-remaining'?remaining:null},json:async()=>({message})})}),e=>e.category===category&&!e.message.includes('private synthetic'));
+ }
+});
+
+test('real-network poll cadence is bounded without delaying injected test clocks',async()=>{
+ let clock=0;const delays=[],f=fixture();const opts={...options,...f,minimumPollMs:30000,now:()=>clock,pause:async ms=>{delays.push(ms);clock+=ms;}};
+ await releaseWorkflowInventory(opts);clock+=10000;await releaseWorkflowInventory(opts);assert.deepEqual(delays,[20000]);
 });
