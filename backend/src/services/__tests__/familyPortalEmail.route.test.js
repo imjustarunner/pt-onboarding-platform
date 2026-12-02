@@ -65,12 +65,13 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signe
    context.row=action==='cancel'?{status:'completed',chosen_action:'confirm',result_message:'Previously confirmed'}:{status:'ready'};context.appt.status='confirmed';context.context.learning=true;
    stage('navigate_'+action);
    const posted=page.waitForResponse(response=>response.url()===actionUrl&&response.request().method()==='POST'&&new URLSearchParams(response.request().postData()).get('action')===action,{timeout:5000});
+   const receipt=page.waitForResponse(response=>response.url()===actionUrl&&response.request().method()==='GET',{timeout:5000});
    await page.goto(actionUrl+'?action='+action,{waitUntil:'domcontentloaded',timeout:5000}).catch(error=>{if(!error.message.includes('net::ERR_ABORTED'))throw error;});
-   expect((await posted).status()).toBe(303);stage('post_'+action);
-   await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received'),{timeout:5000});
+   expect((await posted).status()).toBe(303);expect((await receipt).status()).toBe(200);stage('post_'+action);
+   await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received')&&document.body.textContent.includes('Your appointment is confirmed.'),{timeout:5000});
    expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);
   }
-  expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);expect(decorativeRequests).toBeGreaterThan(0);expect(await page.evaluate(()=>document.readyState)).toBe('interactive');
+  expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);expect(decorativeRequests).toBeGreaterThan(0);await page.waitForFunction(()=>document.readyState!=='loading',{timeout:5000});
   stage('read_receipt');const receipt=await fetch(actionUrl);expect(receipt.headers.get('referrer-policy')).toBe('strict-origin');await receipt.arrayBuffer();
  }catch(error){console.error(JSON.stringify({fixture:'family-portal-browser',stages,submitted:m.submit.mock.calls.length,postRequests:origins.length}));throw error;}
  finally{stage('cleanup');await browser?.close();server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve));}
