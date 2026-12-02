@@ -280,7 +280,8 @@ async function applyMerge() {
       persona: props.persona,
       keepId: mergeKeepId.value,
       sourceIds: mergeSourceIds.value,
-      fieldChoices: { ...fieldChoices }
+      fieldChoices: { ...fieldChoices },
+      ...(props.persona === 'clients' ? {retentionReviewToken:mergePreview.value?.retentionReviewToken} : {})
     });
     mergePreview.value = null;
     emit('changed');

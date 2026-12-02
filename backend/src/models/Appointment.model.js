@@ -1,3 +1,4 @@
+import { releaseMovedAppointmentOffice } from '../services/appointmentRoomFreeMove.service.js';
 import { appointmentAttendanceView } from '../utils/appointmentPresentation.js';
 import {assertAppointmentOutcomePreserved} from '../utils/appointmentOutcomeGuard.js';
 import {assertLearningScheduleEditable} from '../utils/learningScheduleGuard.js';
@@ -530,6 +531,9 @@ class Appointment {
     if (patch.status !== undefined || patch.startAt !== undefined || patch.endAt !== undefined) {
       const {reconcileAppointmentEnrollmentStatuses}=await import('../services/clientEnrollmentStatus.service.js');
       await reconcileAppointmentEnrollmentStatuses(id,{db:executor,actorUserId:patch.updatedByUserId || null});
+    }
+    if (patch.releaseOfficeLink && existing.officeEventId && next.officeEventId == null) {
+      await releaseMovedAppointmentOffice(executor,Number(id),existing.officeEventId);
     }
     return this.findById(id, { executor });
   }

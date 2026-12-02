@@ -1266,6 +1266,7 @@
                   <div class="sched-day-card__title">
                     <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" />
                   <span v-else-if="b.videoVisit" class="schedule-video-badge">Video</span>
+                  <span v-if="b.scheduleOverlap" class="schedule-overlap-badge" role="status">Overlap · review schedule</span>
                     <span v-if="b.recurrenceSeriesId" role="img" :aria-label="sessionRecurrenceLabel(b)" :title="sessionRecurrenceLabel(b)">↻ </span>
                     <template v-if="b.kind === 'supv-signup'">
                       <span class="cell-block-signup-headline">OPEN GROUP SUPERVISION</span>
@@ -1635,6 +1636,7 @@
                   <span v-if="b.viewerIsPresenter" class="cell-block-presenter-badge">PRESENTER</span>
                   <AppointmentSessionActions v-if="nluJoinable(b)" :key="b.appointmentId" :appointment-id="Number(b.appointmentId)" :agency-id="Number(b.agencyId || b._agencyId)" :mode="b.videoRoomMode" />
                   <span v-else-if="b.videoVisit" class="schedule-video-badge">Video</span>
+                  <span v-if="b.scheduleOverlap" class="schedule-overlap-badge" role="status">Overlap · review schedule</span>
                   <span
                     v-if="b.confirmationState === 'confirmed'"
                     class="cell-block-confirm-chip cell-block-confirm-chip--ok"
@@ -6113,6 +6115,7 @@
 </template>
 
 <script setup>
+import { scheduleAppointmentOverlaps } from '../../utils/scheduleAppointmentOverlaps.js';
 import { appointmentLocationChoices } from '../../utils/appointmentLocationChoices.js';
 import '../../styles/appointmentWorkspace.css';
 import RoomReservationQuickActions from './RoomReservationQuickActions.vue';
@@ -11600,6 +11603,7 @@ async function joinScheduleVideo(block, dayName, hour) {
   const event = summary.value?.scheduleEvents?.find(row => Number(row.appointmentId) === Number(block.appointmentId));
   if (event) void openAppointmentEditInScheduleModal({ item: buildScheduleStackItemFromEvent(event), dayName, hour });
 }
+const overlappingAppointmentIds = computed(() => scheduleAppointmentOverlaps(summary.value?.scheduleEvents || []));
 const scheduleEventsInCell = (dayName, hour, minute = 0) => {
   const s = summary.value;
   if (!s) return [];
@@ -12873,6 +12877,7 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       key: ev.teamAvailabilityOnly ? `team-busy:${ev.startAt}:${ev.endAt}` : `sevt-${String(ev?.id || ev?.googleEventId || ev?.title || 'event')}`,
       peerOnly: !!ev.teamAvailabilityOnly,
       kind: 'sevt',
+      scheduleOverlap: overlappingAppointmentIds.value.has(Number(ev.appointmentId)),
       eventKind: String(ev?.kind || '').trim().toUpperCase(),
       meetingSubtype: normalizeMeetingSubtype(ev?.meetingSubtype),
       videoRoomMode: ev.videoRoomMode,
@@ -22324,6 +22329,7 @@ function meetingTypePalette(b, dark) {
 }
 
 const cellBlockStyle = (b) => {
+  if (b?.scheduleOverlap) return { '--blockFill':'#fff7ed', '--blockBorder':'#c2410c', '--blockText':'#7c2d12', outline:'2px solid #c2410c', outlineOffset:'-2px' };
   if (b?.kind === 'school-closure') return { '--blockFill': '#fff1e8', '--blockBorder': '#e9b493', '--blockText': '#9a3412', borderLeft: '3px solid #c96b32' };
   const kind = String(b?.kind || '');
   const style = {zIndex:3};
@@ -29686,6 +29692,7 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 .nr-selected-reservation--occupied, .cell-block-office.cell-block-office--occupied { background: #dcf7ed; border-color: #40856b; color: #193e33; }
 .nr-selected-reservation--vacant, .cell-block-office.cell-block-office--vacant { background: #fff0d2; border-color: #bb8629; color: #573910; }
 .room-usage-badge { align-self: flex-start; font-size: .83rem; font-weight: 700; border: 1px solid currentColor; border-radius: 999px; padding: 3px 9px; }
+.schedule-overlap-badge { display:inline-block; padding:2px 5px; border-radius:5px; background:#9a3412; color:#fff; font-weight:700; font-size:.74rem; }
 .schedule-video-badge { display: inline-block; font-size: .73rem; font-weight: 650; border: 1px solid currentColor; border-radius: 6px; padding: 2px 5px; }
 .sched-span-switch button { min-height: 36px; min-width: 52px; font-size: .875rem; }
 .nr-selected-reservation strong { font-size: 17px; }

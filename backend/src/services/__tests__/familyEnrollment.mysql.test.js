@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({ pool: null, clinicalUnavailable: false,clinica
 vi.mock('../../config/database.js', () => ({ default: {
  execute: (...args) => state.pool.execute(...args), getConnection: () => state.pool.getConnection()
 }, onTableWrite: vi.fn() }));
-vi.mock('../../config/clinicalDatabase.js', () => ({ default: { getConnection: async () => {
+vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute:(...args)=>{if(state.clinicalUnavailable)throw Object.assign(new Error('Synthetic clinical store unavailable'),{status:503});return (state.clinicalOverride||state.pool).execute(...args);}, getConnection: async () => {
  if (state.clinicalUnavailable) throw new Error('Synthetic clinical store unavailable');
  // A shared-database deployment still has an available clinical connection.
  // Use a separate connection so each service retains its own transaction.
@@ -25,6 +25,7 @@ import { enrollmentOptions } from '../guardianEnrollmentStart.service.js';
 import { CLIENT_MERGE_FIELDS } from '../../utils/identityHygiene.js';
 import {previewBulkClientProviderAssignment,applyBulkClientProviderAssignment} from '../bulkClientProviderAssignment.service.js';
 
+const reviewedMerge=async input=>mergeClients({...input,retentionReviewToken:(await previewClientMerge(input)).retentionReviewToken});
 const connection = process.env.EVIDENCE_TEST_SOCKET ? { socketPath: process.env.EVIDENCE_TEST_SOCKET }
  : { host: '127.0.0.1', port: Number(process.env.EVIDENCE_TEST_MYSQL_PORT) };
 describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_MYSQL_PORT)('family enrollment SQL integration', () => {
@@ -101,7 +102,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
     ALTER TABLE client_provider_assignments ADD is_primary BOOLEAN DEFAULT 0;
     CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_primary BOOLEAN DEFAULT 1,is_active BOOLEAN DEFAULT 1,PRIMARY KEY(client_id,agency_id));
     CREATE TABLE client_intake_note_drafts(id INT PRIMARY KEY,client_id INT,agency_id INT,status VARCHAR(30),note_body_enc TEXT);
-    CREATE TABLE clinical_treatment_plans(id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(30),source_tool_id VARCHAR(100));
+    CREATE TABLE clinical_treatment_plans(id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(30),source_tool_id VARCHAR(100),created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE referral_packet_upload_drafts(id INT PRIMARY KEY,agency_id INT,created_client_id INT);
     CREATE TABLE tasks(id INT PRIMARY KEY,assigned_to_agency_id INT,metadata JSON,updated_at DATETIME);
     CREATE TABLE client_schedule_termination_jobs(id INT PRIMARY KEY,client_id INT,completed_at DATETIME);
@@ -119,11 +120,13 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const yearsDDL=(await readFile(new URL('../../../../database/migrations/1205_client_school_years.sql',import.meta.url),'utf8')).match(/CREATE TABLE IF NOT EXISTS client_school_years[\s\S]*?;/)[0];await state.pool.query(yearsDDL);
 
 
+  await state.pool.query("ALTER TABLE client_guardians ADD relationship_title VARCHAR(100)");
+  await state.pool.query(await readFile(new URL('../../../../database/migrations/1910_client_merge_operations.sql',import.meta.url),'utf8'));
  });
  beforeEach(async () => {
   state.clinicalUnavailable = false;state.clinicalOverride=null;
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
-  for (const table of ['client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
+  for (const table of ['client_merge_operations','client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
   await state.pool.query(`
    INSERT INTO clients (id,agency_id,full_name,date_of_birth,status,identifier_code) VALUES (1,450,'Synthetic Child','2015-01-01','PACKET','100001'),(2,450,'Synthetic Child','2015-01-01','PACKET','100002');
    INSERT INTO client_guardians (client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES (1,8,'guardian',1,'{}'),(2,8,'guardian',1,'{}'),(2,9,'guardian',1,'{}');
@@ -239,7 +242,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  });
  it('blocks merging or linking charts with conflicting birth dates even when their names match', async () => {
   await state.pool.query("UPDATE clients SET date_of_birth='2015-01-02' WHERE id=2");
-  await expect(mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('same legal name and birth date');
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('same legal name and birth date');
   const [[document]] = await state.pool.query('SELECT client_id FROM intake_submission_documents WHERE id=1');
   expect(document.client_id).toBe(2);
   await state.pool.query("UPDATE clients SET agency_id=2, date_of_birth='2015-01-01' WHERE id=2");
@@ -251,7 +254,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   expect(history.n).toBe(0);
  });
  it('merges a repeated enrollment and preserves both parents, every signed copy, pending invites, and audit', async () => {
-  await mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 });
+  await reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 });
   const [links] = await state.pool.query('SELECT client_id,guardian_user_id FROM client_guardians ORDER BY guardian_user_id');
   expect(links).toEqual([{ client_id: 1, guardian_user_id: 8 }, { client_id: 1, guardian_user_id: 9 }]);
   const [copies] = await state.pool.query('SELECT s.guardian_user_id, c.bundle_pdf_path FROM intake_submissions s JOIN intake_submission_clients c ON c.intake_submission_id=s.id WHERE c.client_id=1 ORDER BY s.id');
@@ -261,21 +264,35 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [[profile]] = await state.pool.query('SELECT client_id,profile_encrypted FROM client_guardian_intake_profiles');expect(profile).toEqual({ client_id: 1, profile_encrypted: 'encrypted-snapshot' });
   const [[audit]] = await state.pool.query('SELECT changed_by_user_id,to_value FROM client_status_history');expect(audit).toEqual({ changed_by_user_id: 40, to_value: '1' });
  });
+ it('links signed charts as one family identity while retaining both guardians and original signed chart ownership',async()=>{
+  await state.pool.execute("INSERT INTO clinical_notes(id,agency_id,client_id,provider_signed_at) VALUES(99,450,2,'2026-12-01')");
+  const review=await reviewClientChartIdentity({id:40,role:'super_admin'},1,[2]);expect(review).toMatchObject({crossAgency:false,preserveClinicalCharts:true});
+  await linkClientChartIdentity({review,actorUserId:40});
+  const [links]=await state.pool.query('SELECT client_id,guardian_user_id FROM client_guardians ORDER BY client_id,guardian_user_id');
+  expect(links).toEqual([{client_id:1,guardian_user_id:8},{client_id:1,guardian_user_id:9},{client_id:2,guardian_user_id:8},{client_id:2,guardian_user_id:9}]);
+  expect((await state.pool.query('SELECT client_id FROM clinical_notes WHERE id=99'))[0][0].client_id).toBe(2);
+  expect(new Set((await state.pool.query('SELECT identity_id FROM client_chart_identity_members WHERE client_id IN (1,2)'))[0].map(row=>row.identity_id)).size).toBe(1);
+ });
+ it('rejects stale retention review after a document arrives',async()=>{
+  const token=(await previewClientMerge({keepId:1,sourceIds:[2]})).retentionReviewToken;
+  await state.pool.query("INSERT INTO client_phi_documents VALUES(9,2,'new-signed.pdf')");
+  await expect(mergeClients({keepId:1,sourceIds:[2],actorUserId:40,retentionReviewToken:token})).rejects.toThrow('Reopen the comparison');
+ });
  it('rolls back the whole merge on a guardian-permission conflict', async () => {
   await state.pool.query('UPDATE client_guardians SET access_enabled=0 WHERE client_id=2 AND guardian_user_id=8');
-  await expect(mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('Guardian access differs');
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('Guardian access differs');
   const [[client]] = await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(client).toEqual({ status: 'PACKET', identifier_code: '100002' });
   const [[copy]] = await state.pool.query('SELECT client_id FROM intake_submissions WHERE id=102');expect(copy.client_id).toBe(2);
   const [[audit]] = await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
  });
  it('rolls back source archival and documents when clients belong to different agencies', async () => {
   await state.pool.query('UPDATE clients SET agency_id=2 WHERE id=2');
-  await expect(mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('different agencies');
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toThrow('different agencies');
   const [[client]] = await state.pool.query('SELECT status FROM clients WHERE id=2');expect(client.status).toBe('PACKET');
  });
  it('preserves enrollment, source identity and signed clinical records when a source note is signed', async () => {
   await state.pool.query("INSERT INTO clinical_notes(id,agency_id,client_id,provider_signed_at,is_deleted) VALUES(7,450,2,'2026-10-01 12:00:00',1)");
-  await expect(mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 409);
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 409);
   const [[client]] = await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(client).toEqual({status:'PACKET',identifier_code:'100002'});
   const [[copy]] = await state.pool.query('SELECT client_id,signed_pdf_path FROM intake_submission_documents WHERE id=1');expect(copy).toEqual({client_id:2,signed_pdf_path:'a-signed.pdf'});
   const [[note]] = await state.pool.query('SELECT client_id,is_deleted FROM clinical_notes WHERE id=7');expect(note).toEqual({client_id:2,is_deleted:1});
@@ -283,7 +300,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  });
  it('fails closed without modifying enrollment when clinical storage is genuinely unavailable', async () => {
   state.clinicalUnavailable = true;
-  await expect(mergeClients({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 503);
+  await expect(reviewedMerge({ keepId: 1, sourceIds: [2], actorUserId: 40 })).rejects.toHaveProperty('status', 503);
   const [[client]] = await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(client).toEqual({status:'PACKET',identifier_code:'100002'});
   const [[copy]] = await state.pool.query('SELECT client_id FROM intake_submissions WHERE id=102');expect(copy.client_id).toBe(2);
   const [[audit]] = await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
@@ -300,7 +317,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
    INSERT INTO client_provider_assignments(id,client_id,organization_id,provider_user_id,service_day,is_active,is_primary) VALUES(77,1,451,8,'Tuesday',1,1);
    INSERT INTO client_service_enrollments(id,client_id,agency_id,service_kind,provider_user_id,organization_id,is_active,label) VALUES(88,1,450,'counseling',8,451,1,'Counseling');
    INSERT INTO client_intake_note_drafts VALUES(91,2,450,'draft','Original imported intake');
-   INSERT INTO clinical_treatment_plans VALUES(92,450,2,'draft','client_records_import:fixture');
+   INSERT INTO clinical_treatment_plans(id,agency_id,client_id,status,source_tool_id) VALUES(92,450,2,'draft','client_records_import:fixture');
    UPDATE client_phi_documents SET is_encrypted=1,document_type='private_client_medical_history',original_name='Original history.pdf' WHERE id=1;
    INSERT INTO referral_packet_upload_drafts VALUES(93,450,2);
    INSERT INTO tasks VALUES(94,450,JSON_OBJECT('clientId',2,'agencyId',450,'kind','records_import'),NOW());`);
@@ -313,7 +330,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await state.pool.execute('INSERT INTO client_chart_import_records(agency_id,client_id,section_key,owner_user_id,payload_enc,updated_by_user_id) VALUES(450,2,?,0,?,40)',['plan_source_92',JSON.stringify(payload)]);
  }
  const schoolPreview=keepId=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true});
- const schoolMerge=(keepId,preview)=>mergeClients({keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken});
+ const schoolMerge=(keepId,preview)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken});
  it('recognizes school affiliation when legacy charts have no client type through identity review and transactional merge',async()=>{
   await schoolPair();await state.pool.query('UPDATE clients SET client_type=NULL');
   const actor={id:40,role:'support'};

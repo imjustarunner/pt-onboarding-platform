@@ -2631,7 +2631,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
       }
       let movedEventIds;
       try {
-        movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
+        movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, acknowledgedTimeConflicts: req.body?.acknowledgedTimeConflicts || [], eventId: event.id, newRoomId, startAt, endAt, timeZone,
           futureAppointments: true, expectedEventIds, requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role),
           actorUserId: req.user.id, reason: String(req.body.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
       } catch (error) {
@@ -2668,7 +2668,7 @@ export const rescheduleOfficeEvent = async (req, res, next) => {
           assigned_provider_id: event.assigned_provider_id }], summary: `Move this occurrence to ${startWall}–${endWall}. Current reservation remains until approval.` }) });
       return res.status(202).json({ ok: true, pendingApproval: true, request, message: 'Change requested. Your current reservation remains in place until approval.' });
     }
-    const movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, eventId: event.id, newRoomId, startAt, endAt, timeZone,
+    const movedEventIds = await moveOfficeSessionOccurrence({ noticeOptions, acknowledgedTimeConflicts: req.body?.acknowledgedTimeConflicts || [], eventId: event.id, newRoomId, startAt, endAt, timeZone,
       requireOwnReservation: !sessionMove && !canManageSchedule(req.user.role), actorUserId: req.user.id, reason: String(req.body?.reason || '').trim(), approvalRequestId: req.officeMoveApprovalId || null });
     OfficeScheduleMaterializer.invalidateOffice(officeLocationId);
     const warnings = await refreshMovedOfficeNotifications(movedEventIds);

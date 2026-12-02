@@ -125,7 +125,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
     const a = await d.appointment(appointmentId);
     if (!a) return null;
     const providerId = Number(a.providerUserId) || 0;
-    const retrospect = !futureAppointment(before || a, d.now());
+    const retrospect = !futureAppointment(before || a, d.now()) || eventType === 'moved' && !futureAppointment(a, d.now());
     const attendanceOutcome = eventType === 'no_show' && facts.reviewedAttendanceOutcome === true
       && a.status === 'no_show' && parseUtcDate(a.endAt) && +parseUtcDate(a.endAt) <= +d.now();
     const serviceEnding=!!facts.guardianCancellationOperationId&&facts.guardianSummary?.endsService===true;

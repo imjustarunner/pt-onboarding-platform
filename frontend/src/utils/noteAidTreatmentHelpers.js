@@ -95,6 +95,13 @@ export function usesAlternateObjectiveMeasure(objective = {}) {
   return objective.skipScale === true || /^alternate measure:/i.test(objective.measurement_method || objective.measurementMethod || '');
 }
 
+export function canRateObjectiveScale(objective = {}) {
+  // Imported legacy objectives may describe their scale without structured anchors.
+  // Show the recorded scale without inventing a baseline or target.
+  return !usesAlternateObjectiveMeasure(objective) && (hasObjectiveScale(objective)
+    || /(?:1\s*[–−-]\s*10|1\s+to\s+10|out\s+of\s+10|\b[1-9]\s*\/\s*10)/i.test(objective.objective_text || objective.objectiveText || ''));
+}
+
 export function hasObjectiveScale(objective) {
   return !usesAlternateObjectiveMeasure(objective) && startScaleValue(objective) != null && targetScaleValue(objective) != null;
 }

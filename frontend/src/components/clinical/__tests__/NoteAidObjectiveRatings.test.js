@@ -87,3 +87,14 @@ it('keeps alternate-measure typing locked when the parent requires spoken input'
  expect(w.get('textarea').element.readOnly).toBe(true); await w.get('textarea').trigger('focus');
  expect(w.emitted('text-entry-attempt')).toHaveLength(1); expect(w.vm.getRatings()).toEqual([]); w.unmount();
 });
+it('lets a legacy imported objective be rated on its recorded 1–10 scale without inventing structured anchors', async()=>{
+ const w=mount(Ratings,{props:{goals:[{id:1,objectives:[{id:11,objective_text:'Client will practice coping skills on a 1-10 scale from a current level of 3 to a goal of 8.',scale_start:null,scale_target:null}]}]}});
+ expect(w.findAll('.na-scale-btn')).toHaveLength(10);expect(w.text()).toContain('not recorded separately');
+ await w.findAll('.na-scale-btn')[5].trigger('click');
+ const rating=w.emitted('update:ratings').at(-1)[0][0];expect(rating).toMatchObject({scaleValue:6,scaleStart:null,scaleTarget:null,progressLabel:null});
+ w.unmount();
+});
+it('explains an objective with no numeric or alternate measure instead of silently hiding its controls',()=>{
+ const w=mount(Ratings,{props:{goals:[{id:1,objectives:[{id:11,objective_text:'Practice new skills.'}]}]}});
+ expect(w.findAll('.na-scale-btn')).toHaveLength(0);expect(w.text()).toContain('no recorded numeric scale');expect(w.text()).toContain('Deferred');w.unmount();
+});

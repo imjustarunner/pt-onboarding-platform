@@ -3,6 +3,7 @@ import {schoolReconciliationIdentity,looksLikeInitialsOnly,isSchoolChart} from '
 import {encryptDemographicsPayload,decryptDemographicsPayload} from './demographicsImport.service.js';
 import {encryptFamilyBilling,decryptFamilyBilling} from './familyBillingEncryption.service.js';
 import {chartRecordContext} from './clientChartRecordRead.service.js';
+import {clinicalTables} from './clientClinicalMerge.service.js';
 
 const fail=message=>Object.assign(new Error(message),{status:409});
 const object=value=>{const parsed=typeof value==='string'?JSON.parse(value):value;return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};};
@@ -83,7 +84,14 @@ export async function atomicSchoolClinicalConnection(main,clinical){
     throw fail('School reconciliation needs both chart stores on the same database server for an atomic merge. No records were changed.');
   }
   const schema=`\`${careInfo.database_name}\``;
-  return {execute:(sql,params)=>main.execute(sql.replace(/\b(FROM|JOIN|UPDATE|INTO)\s+(clinical_[a-zA-Z0-9_]+)\b/g,`$1 ${schema}.$2`),params),
+  return {execute:(sql,params)=>{
+    // Inventory metadata must describe the clinical schema even though the
+    // physical connection remains in main for this single atomic transaction.
+    const scoped=sql.replace(/\bTABLE_SCHEMA\s*=\s*DATABASE\(\)/gi,`TABLE_SCHEMA='${careInfo.database_name}'`)
+      .replace(/\b(FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_]+)\b/g,(match,verb,table)=>
+        table.startsWith('clinical_')||Object.hasOwn(clinicalTables,table)?`${verb} ${schema}.${table}`:match);
+    return main.execute(scoped,params);
+  },
     beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release:()=>{}};
 }
 

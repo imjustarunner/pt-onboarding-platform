@@ -477,7 +477,8 @@
           </div>
         </div>
 
-        <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && (narrivaServicePending || narrivaServiceLoading || narrivaServiceError || sessionOfficeEventId && !sessionClinicalSessionId)" class="narriva-encounter-confirmation narriva-service-confirm"><p v-if="narrivaServiceLoading" role="status">Verifying the scheduled service…</p><p v-if="narrivaServiceError" role="alert">{{ narrivaServiceError }}</p><button v-if="narrivaServiceError || !sessionClinicalSessionId" type="button" class="na-btn-outline" @click="verifyNarrivaEncounter">Verify encounter service</button><template v-if="narrivaServicePending"><h3>{{ narrivaPendingConfirmation ? 'Finish pending service change' : 'Confirm service-code change' }}</h3><p v-if="narrivaPendingConfirmation">The prior confirmation is pending. Review its preserved service and reason, then explicitly retry it.</p><p v-else-if="narrivaServiceSnapshot.pendingServiceChange">A service change is pending. Its author must finish it before this note can proceed.</p><p>The scheduled encounter still uses {{ narrivaServiceSnapshot.serviceCode || 'its original service' }}. Narriva does not change the billed service automatically.</p><label v-if="narrivaNeedsExtendedReview"><input v-model="narrivaExtendedUnitsReviewed" type="checkbox" /> I verified this payer permits two units of 90834 for this visit’s treatment time and scheduling circumstances.</label><label>Reason / crisis justification<textarea v-model="narrivaServiceReason" :readonly="!!narrivaPendingConfirmation || narrivaServiceSnapshot.pendingServiceChange" class="na-textarea" rows="3" minlength="5" maxlength="4000" /></label><button type="button" class="na-btn-outline" :disabled="narrivaServiceSaving || narrivaNeedsExtendedReview && !narrivaExtendedUnitsReviewed || narrivaServiceSnapshot.pendingServiceChange && !narrivaPendingConfirmation || narrivaServiceReason.trim().length<5" @click="confirmNarrivaService">{{ narrivaServiceSaving?'Checking eligibility…':narrivaPendingConfirmation?'Retry confirmation':'Confirm service change' }}</button></template></section>
+        <p v-if="narrivaServicePending && !signedNoteViewerId" role="status">An encounter service change needs your confirmation. <button type="button" class="na-btn-outline" @click="focusServiceConfirmation">Review service change</button></p>
+        <section id="encounter-service-confirmation" tabindex="-1" v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && (narrivaServicePending || narrivaServiceLoading || narrivaServiceError || sessionOfficeEventId && !sessionClinicalSessionId)" class="narriva-encounter-confirmation narriva-service-confirm"><p v-if="narrivaServiceLoading" role="status">Verifying the scheduled service…</p><p v-if="narrivaServiceError" role="alert">{{ narrivaServiceError }}</p><button v-if="narrivaServiceError || !sessionClinicalSessionId" type="button" class="na-btn-outline" @click="verifyNarrivaEncounter">Verify encounter service</button><template v-if="narrivaServicePending"><h3>{{ narrivaPendingConfirmation ? 'Finish pending service change' : 'Confirm service-code change' }}</h3><p v-if="narrivaPendingConfirmation">The prior confirmation is pending. Review its preserved service and reason, then explicitly retry it.</p><p v-else-if="narrivaServiceSnapshot.pendingServiceChange">A service change is pending. Its author must finish it before this note can proceed.</p><p>The scheduled encounter still uses {{ narrivaServiceSnapshot.serviceCode || 'its original service' }}. Narriva does not change the billed service automatically.</p><label v-if="narrivaNeedsExtendedReview"><input v-model="narrivaExtendedUnitsReviewed" type="checkbox" /> I verified this payer permits two units of 90834 for this visit’s treatment time and scheduling circumstances.</label><label>Reason / crisis justification<textarea v-model="narrivaServiceReason" :readonly="!!narrivaPendingConfirmation || narrivaServiceSnapshot.pendingServiceChange" class="na-textarea" rows="3" minlength="5" maxlength="4000" /></label><button type="button" class="na-btn-outline" :disabled="narrivaServiceSaving || narrivaNeedsExtendedReview && !narrivaExtendedUnitsReviewed || narrivaServiceSnapshot.pendingServiceChange && !narrivaPendingConfirmation || narrivaServiceReason.trim().length<5" @click="confirmNarrivaService">{{ narrivaServiceSaving?'Checking eligibility…':narrivaPendingConfirmation?'Retry confirmation':'Confirm service change' }}</button></template></section>
 
         <p v-if="narrivaMappingError" class="error" role="alert">{{ narrivaMappingError }}</p>
         <p v-if="narrivaServiceSnapshot?.durationReview?.requiresReview" class="narriva-encounter-confirmation narriva-duration-review" role="status">{{ narrivaServiceSnapshot.durationReview.reason }}</p>
@@ -1622,6 +1623,7 @@
 </template>
 
 <script setup>
+import { documentedTreatmentWindow } from '../../utils/narrivaActualTreatmentTime.js';
 import NarrivaClinicalAssist from '../../components/clinical/NarrivaClinicalAssist.vue';
 import ExternalClinicalDiagnosis from '../../components/clinical/ExternalClinicalDiagnosis.vue';
 import ClinicalActionButton from '../../components/clinical/ClinicalActionButton.vue';
@@ -3775,7 +3777,49 @@ async function applyNarrivaEncounterCorrection(patch) {
 }
 async function loadNarrivaEncounterService(){const sessionId=Number(sessionClinicalSessionId.value),agencyId=Number(noteAidAgencyId.value || currentAgencyId.value),request=++narrivaServiceRequest;narrivaServiceSnapshot.value=null;narrivaPendingConfirmation.value=null;narrivaServiceError.value='';narrivaServiceReason.value='';narrivaExtendedUnitsReviewed.value=false;if(!sessionId || !agencyId || signedNoteViewerId.value || isClientChartAid.value)return;narrivaServiceLoading.value=true;try{const {data}=await api.get(`/narriva/sessions/${sessionId}/service`,{params:{agencyId},skipGlobalLoading:true});if(request===narrivaServiceRequest && (data.session || data.serviceCode)){narrivaServiceSnapshot.value={...(data.session || {}),id:sessionId,pendingServiceChange:data.pendingServiceChange || data.session?.pendingServiceChange,serviceCode:data.serviceCode || data.session?.serviceCode || ''};inheritScheduledLocation(narrivaServiceSnapshot.value);inheritActualSessionSource(narrivaServiceSnapshot.value);narrivaPendingConfirmation.value=data.pendingConfirmation || data.session?.pendingConfirmation || null;if(narrivaPendingConfirmation.value){selectedServiceCode.value=narrivaPendingConfirmation.value.serviceCode;otherServiceCode.value='';narrivaServiceReason.value=narrivaPendingConfirmation.value.justification;narrivaExtendedUnitsReviewed.value=narrivaPendingConfirmation.value.extendedUnitsReviewed===true;}}}catch{if(request===narrivaServiceRequest)narrivaServiceError.value='The encounter service could not be verified. Reload its current service before changing it.';}finally{if(request===narrivaServiceRequest)narrivaServiceLoading.value=false;}}
 async function verifyNarrivaEncounter(){try{await ensureClinicalSessionForApproval();await loadNarrivaEncounterService();}catch(e){narrivaServiceError.value=e.response?.data?.error?.message || 'The scheduled encounter could not be linked.';}}
-async function confirmNarrivaService(){if(!narrivaServicePending.value || narrivaNeedsExtendedReview.value && !narrivaExtendedUnitsReviewed.value || narrivaServiceSaving.value || narrivaServiceReason.value.trim().length<5)return;narrivaServiceSaving.value=true;narrivaServiceError.value='';try{const {data}=await api.post(`/narriva/sessions/${sessionClinicalSessionId.value}/service`,{agencyId:Number(noteAidAgencyId.value || currentAgencyId.value),serviceCode:narrivaPendingConfirmation.value?.serviceCode || actualServiceCode.value,expectedOldServiceCode:narrivaPendingConfirmation.value?.expectedOldServiceCode || narrivaServiceSnapshot.value.serviceCode,confirmed:true,extendedUnitsReviewed:narrivaNeedsExtendedReview.value && narrivaExtendedUnitsReviewed.value,justification:narrivaPendingConfirmation.value?.justification || narrivaServiceReason.value.trim(),durationMinutes:Number(sessionDurationMinutes.value),modality:narrivaModality.value},{skipGlobalLoading:true});narrivaServiceSnapshot.value={...narrivaServiceSnapshot.value,...data.session,serviceCode:data.serviceCode || data.session?.serviceCode || actualServiceCode.value};selectedServiceCode.value=data.serviceCode || data.session?.serviceCode || actualServiceCode.value;narrivaPendingConfirmation.value=null;narrivaServiceSnapshot.value.pendingServiceChange=false;narrivaServiceReason.value='';approvalError.value='';invalidateNarrivaReview();await autosave();}catch(e){narrivaServiceError.value=e.response?.data?.error?.message || 'The encounter service was not changed. Your note and selection are preserved.';}finally{narrivaServiceSaving.value=false;}}
+function focusServiceConfirmation() { document.getElementById('encounter-service-confirmation')?.focus(); }
+async function persistNarrivaActualTime() {
+  const snapshot=narrivaServiceSnapshot.value;
+  const sessionId=Number(sessionClinicalSessionId.value);
+  if(!snapshot || !sessionAppointmentId.value || chartNoteReadOnly.value || signedNoteViewerId.value)return;
+  const window=documentedTreatmentWindow({date:dateOfService.value,start:sessionStartTimeLocal.value,end:sessionEndTimeLocal.value,
+    timeZone:sessionSourceTimezone.value || snapshot.sourceTimezone || 'America/Denver',durationMinutes:sessionDurationMinutes.value});
+  if(!window)throw new Error('Review the documented start, end, and duration in Encounter details.');
+  const prior=snapshot.actualTreatmentTime;
+  const originalStart=prior?.startAt || snapshot.scheduledStartAt || sessionScheduledStart.value;
+  const originalEnd=prior?.endAt || snapshot.scheduledEndAt || sessionScheduledEnd.value;
+  if(Date.parse(window.startAt)===Date.parse(originalStart) && Date.parse(window.endAt)===Date.parse(originalEnd))return;
+  const {data}=await api.patch(`/narriva/sessions/${sessionClinicalSessionId.value}/actual-time`,{
+    agencyId:Number(noteAidAgencyId.value || currentAgencyId.value),appointmentId:Number(sessionAppointmentId.value),
+    clientId:Number(effectiveClientId.value),startAt:window.startAt,endAt:window.endAt,expectedRecordedAt:prior?.recordedAt ?? null
+  },{skipGlobalLoading:true});
+  if(Number(sessionClinicalSessionId.value)!==sessionId)throw new Error('The prior visit’s treatment time was saved. Review the visit now open before continuing.');
+  narrivaServiceSnapshot.value={...snapshot,...data};
+  recordedTreatmentTime.value={...data.actualTreatmentTime,sessionId:Number(sessionClinicalSessionId.value)};
+}
+async function confirmNarrivaService(){
+  if(!narrivaServicePending.value || narrivaNeedsExtendedReview.value && !narrivaExtendedUnitsReviewed.value || narrivaServiceSaving.value || narrivaServiceReason.value.trim().length<5)return;
+  narrivaServiceSaving.value=true;narrivaServiceError.value='';
+  const sessionAtConfirmation=Number(sessionClinicalSessionId.value);
+  try{
+    await persistNarrivaActualTime();
+    if(Number(sessionClinicalSessionId.value)!==sessionAtConfirmation)return;
+    const {data}=await api.post(`/narriva/sessions/${sessionAtConfirmation}/service`,{
+      agencyId:Number(noteAidAgencyId.value || currentAgencyId.value),serviceCode:narrivaPendingConfirmation.value?.serviceCode || actualServiceCode.value,
+      expectedOldServiceCode:narrivaPendingConfirmation.value?.expectedOldServiceCode || narrivaServiceSnapshot.value.serviceCode,
+      confirmed:true,extendedUnitsReviewed:narrivaNeedsExtendedReview.value && narrivaExtendedUnitsReviewed.value,
+      justification:narrivaPendingConfirmation.value?.justification || narrivaServiceReason.value.trim(),
+      durationMinutes:Number(sessionDurationMinutes.value),modality:narrivaModality.value
+    },{skipGlobalLoading:true});
+    if(Number(sessionClinicalSessionId.value)!==sessionAtConfirmation)return;
+    narrivaServiceSnapshot.value={...narrivaServiceSnapshot.value,...data.session,serviceCode:data.serviceCode || data.session?.serviceCode || actualServiceCode.value};
+    selectedServiceCode.value=data.serviceCode || data.session?.serviceCode || actualServiceCode.value;
+    narrivaPendingConfirmation.value=null;narrivaServiceSnapshot.value.pendingServiceChange=false;
+    narrivaServiceReason.value='';approvalError.value='';invalidateNarrivaReview();await autosave();
+  }catch(e){narrivaServiceError.value=e.response?.data?.error?.message || e.message || 'The encounter service was not changed. Your note and selection are preserved.';}
+  finally{narrivaServiceSaving.value=false;}
+}
+
 async function loadNarrivaRecording(){
   const recordingId=Number(route.query.recordingId),clientId=Number(effectiveClientId.value),agencyId=Number(noteAidAgencyId.value || currentAgencyId.value);
   if(!recordingId || !clientId || !(sessionClinicalSessionId.value || sessionOfficeEventId.value))return;
@@ -6021,7 +6065,7 @@ function draftPayloadFingerprint(payload) {
 const autosave = async ({ forApproval = false } = {}) => {
   if ((approvingNote.value && !forApproval) || treatmentSummaryProviderSignedAt.value) return;
   if (needsActualProgressSession.value) return;
-  if(narrivaServicePending.value){approvalError.value='Confirm the encounter service-code change before saving.';return;}
+  if(narrivaServicePending.value)return;
   // The public demo never persists authored content, including interval autosaves.
   if (props.demoPresentation) return;
   if (autosaveBusy) { autosaveRequested = true; return; }
@@ -6134,11 +6178,12 @@ async function ensureConfidentialDraft() {
 
 async function saveDraftNow() {
   if (needsActualProgressSession.value) { approvalError.value = 'Choose an actual session from the client’s to-do list before starting a progress note.'; return; }
-  if(narrivaServicePending.value){approvalError.value='Confirm the encounter service-code change before saving.';return;}
+  if(narrivaServicePending.value){approvalError.value='Confirm the encounter service-code change below before saving.';document.getElementById('encounter-service-confirmation')?.focus();return;}
   if (savingDraftManual.value || isWorkspaceHydrating()) return;
   savingDraftManual.value = true;
   approvalError.value = '';
   try {
+    await persistNarrivaActualTime();
     const saved = await autosave();
     if (saved && draftId.value && lastSavedAt.value) {
       approvalMessage.value = `Draft saved (${lastSavedAt.value}).`;
@@ -6146,6 +6191,7 @@ async function saveDraftNow() {
       approvalMessage.value =
         'Add a client, initials, or note text, then Save — date of service alone won’t create a draft.';
     }
+  } catch(error) { approvalError.value=error.response?.data?.error?.message || error.message || 'Treatment time could not be saved.';
   } finally {
     savingDraftManual.value = false;
   }

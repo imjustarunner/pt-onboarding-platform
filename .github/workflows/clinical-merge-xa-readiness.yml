@@ -1,0 +1,121 @@
+name: Clinical merge production XA readiness
+on:
+  push:
+    branches: [codex/clinical-release-20261202]
+    paths: ['backend/src/scripts/verifyClientMergeXaReadiness.mjs','backend/src/scripts/portalTransitionDeliveryStatus.mjs','.github/workflows/clinical-merge-xa-readiness.yml']
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [probe, migrate1910]
+        default: probe
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: clinical-merge-production-xa-readiness
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Authenticate using established CI identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install database transport dependencies without builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/transition-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          "$RUNNER_TEMP/transition-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/transition-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/transition-proxy.pid"
+          python3 - <<'PY'
+          import socket,time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Read-only database transport unavailable')
+          PY
+      - name: Probe actual authorized database identities with isolated synthetic fixtures
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          CLINICAL_DB_NAME: onboarding_stage_clinical
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          CLINICAL_DB_USER: ${{ secrets.CLINICAL_DB_USER }}
+          CLINICAL_DB_PASSWORD: ${{ secrets.CLINICAL_DB_PASSWORD }}
+          CLIENT_MERGE_XA_PROBE_APPROVAL: owner-release-20261202
+          CLIENT_MERGE_XA_RESULT_FILE: ${{ runner.temp }}/client-merge-xa-result.json
+        run: node src/scripts/verifyClientMergeXaReadiness.mjs
+      - name: Apply the approved empty main-plane migration1910 once
+        if: github.event_name == 'workflow_dispatch' && inputs.operation == 'migrate1910'
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          CLIENT_MERGE_MIGRATION_APPROVAL: owner-release-20261202-1910
+          CLIENT_MERGE_MIGRATION_RESULT_FILE: ${{ runner.temp }}/client-merge-migration-result.json
+        run: node src/scripts/applyClientMergeJournalMigration.mjs
+      - name: Retain approved schema migration receipt
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.operation == 'migrate1910'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinical-merge-migration1910
+          path: ${{ runner.temp }}/client-merge-migration-result.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Read only approved transition queue and provider receipt counts
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          PORTAL_TRANSITION_STATUS_RESULT_FILE: ${{ runner.temp }}/portal-transition-status.json
+        run: node src/scripts/portalTransitionDeliveryStatus.mjs
+      - name: Retain aggregate campaign delivery status
+        uses: actions/upload-artifact@v4
+        with:
+          name: portal-transition-delivery-status
+          path: ${{ runner.temp }}/portal-transition-status.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain aggregate probe receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinical-merge-xa-readiness
+          path: ${{ runner.temp }}/client-merge-xa-result.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retire task transport and temporary non-secret files
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,signal
+          base=pathlib.Path(os.environ['RUNNER_TEMP']);pidfile=base/'transition-proxy.pid'
+          if pidfile.exists():
+              pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['client-merge-xa-result.json','portal-transition-status.json','client-merge-migration-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          print('Probe transport retired; no identities, IAM grants or application credentials created.')
+          PY

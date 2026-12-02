@@ -1,3 +1,4 @@
+import { withRecordedObjectiveScale } from '../../services/treatmentPlanImport.service.js';
 import { upsertClinicalDiagnosis } from '../../services/clinicalDiagnosisAttach.service.js';
 import { persistTreatmentPlanSections } from '../../services/treatmentPlanSectionStorage.service.js';
 import { splitTreatmentPlanSections } from '../../services/treatmentPlanSections.service.js';
@@ -307,7 +308,7 @@ class ClinicalTreatmentPlan {
       outGoals.push({
         ...g,
         objectives: (objs || []).map((o) => ({
-          ...o,
+          ...withRecordedObjectiveScale(o),
           interventions: parseInterventionsField(o.interventions_json)
         }))
       });

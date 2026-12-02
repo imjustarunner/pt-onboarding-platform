@@ -1,3 +1,6 @@
+import {createHash} from 'node:crypto';
+import { beginClientMergeTransaction } from './clientMergeTransaction.service.js';
+import { mergeClinicalInventory, moveClinicalMergeRecords, preserveMergeProviders, mainMergeInventory, moveMainClientRecords, preserveMergeAgencyAssignments, preserveMergeServices } from './clientClinicalMerge.service.js';
 import { hasMatchingClientIdentity, requireMatchingClientIdentities } from '../utils/clientNameDuplicate.js';
 import { listMergeAffiliations, preserveMergedAffiliations } from './clientAffiliationMerge.service.js';
 import pool from '../config/database.js';
@@ -268,13 +271,22 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
   const schoolPlan=schoolReconciliation?buildSchoolReconciliation([keep,...others],keepId,{updateSourceId:schoolUpdateSourceId}):null;
   if(!schoolPlan)requireMatchingClientIdentities([keep, ...others]);
   const [guardianRows]=await pool.execute(`SELECT g.client_id,g.guardian_user_id,g.access_enabled,g.permissions_json,g.relationship_type,u.first_name,u.last_name
-    FROM client_guardians g JOIN users u ON u.id=g.guardian_user_id WHERE g.client_id IN (${[keep.id,...others.map(row=>row.id)].map(()=>'?').join(',')})`,[keep.id,...others.map(row=>row.id)]);
+    FROM client_guardians g JOIN users u ON u.id=g.guardian_user_id WHERE g.client_id IN (${[keep.id,...others.map(row=>row.id)].map(()=>'?').join(',')}) ORDER BY g.client_id,g.guardian_user_id`,[keep.id,...others.map(row=>row.id)]);
   const guardianAccessDifferences=guardianRows.filter(row=>Number(row.client_id)!==Number(keep.id)).flatMap(row=>{
     const current=guardianRows.find(other=>Number(other.client_id)===Number(keep.id) && Number(other.guardian_user_id)===Number(row.guardian_user_id));
     if(!current)return [];
     try{assertCompatibleGuardianLinks(current,row);return [];}catch{/* Explicit review retains the current access policy. */}
     return [{sourceClientId:Number(row.client_id),guardianUserId:Number(row.guardian_user_id),name:[row.first_name,row.last_name].filter(Boolean).join(' '),currentAccessEnabled:Number(current.access_enabled)===1,priorAccessEnabled:Number(row.access_enabled)===1}];
   });
+  const ids=[keep.id,...others.map(row=>row.id)];
+  const clinicalPool = (await import('../config/clinicalDatabase.js')).default;
+  const clinicalInventory=await mergeClinicalInventory(clinicalPool,ids);
+  const mainInventory=await mainMergeInventory(pool,ids);
+  const retention=[...mainInventory];
+  for(const [table,label] of [['intake_submission_documents','Enrollment documents'],['client_phi_documents','Uploaded chart documents'],['client_guardians','Portal relationships'],['client_provider_assignments','Provider assignments'],['client_service_enrollments','Service enrollments']]) {
+    const [rows]=await pool.execute(`SELECT client_id,COUNT(*) AS count FROM ${table} WHERE client_id IN (${ids.map(()=>'?')}) GROUP BY client_id`,ids);
+    retention.push({label,counts:ids.map(clientId=>({clientId:Number(clientId),count:Number(rows.find(row=>Number(row.client_id)===Number(clientId))?.count)||0}))});
+  }
   // Support needs demographic merge choices, not unrelated chart content.
   const publicRow = row => Object.fromEntries(['id', 'agency_id', ...CLIENT_MERGE_FIELDS.map(f => f.key)]
     .map(key => [key, row[key]]));
@@ -297,6 +309,9 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
   return {
     ...(schoolSummary?{schoolReconciliation:schoolSummary}:{}),
     guardianAccessDifferences,
+    retention: [...retention,...clinicalInventory.records],
+    currentTreatmentPlan: clinicalInventory.currentPlan,
+    retentionReviewToken: createHash('sha256').update(JSON.stringify({ids,retention,records:clinicalInventory.records,plans:clinicalInventory.plans,guardians:guardianRows,affiliations:await listMergeAffiliations(pool,ids)})).digest('hex'),
     affiliations: await listMergeAffiliations(pool, [keep.id, ...others.map(row => row.id)]),
     keep: publicRow(keep),
     others: others.map(publicRow),
@@ -308,7 +323,7 @@ async function execIgnore(sql, params, conn = pool) {
   try {
     await conn.execute(sql, params);
   } catch {
-    /* table or constraint may not exist */
+    /* Legacy user-merge compatibility; client transfers use strict operations. */
   }
 }
 
@@ -376,12 +391,13 @@ export async function assertClientMergePreservesSignedNotes(database, sourceIds)
 }
 
 export async function mergeClients(args) {
-  const { keepId, sourceIds, fieldChoices = {}, completedOrganizationIds = [], guardianAccessResolution = null, actorUserId = null, reviewedClientCharts = null, schoolReconciliation = false, confirmSchoolIdentity = false, schoolPreviewToken = null,schoolUpdateSourceId=null }=args;
+  const { keepId, sourceIds, fieldChoices = {}, completedOrganizationIds = [], guardianAccessResolution = null, actorUserId = null, reviewedClientCharts = null, schoolReconciliation = false, confirmSchoolIdentity = false, schoolPreviewToken = null,schoolUpdateSourceId=null,retentionReviewToken=null }=args;
   if(schoolReconciliation&&!args.schoolSchedulingLockHeld)return withClientSchedulingLock([keepId,...sourceIds],()=>mergeClients({...args,schoolSchedulingLockHeld:true}));
   const preview = await previewClientMerge({ keepId, sourceIds, fieldChoices,schoolReconciliation,schoolUpdateSourceId });
   if(schoolReconciliation&&(!confirmSchoolIdentity||!schoolPreviewToken||schoolPreviewToken!==preview.schoolReconciliation.previewToken)){
     throw Object.assign(new Error('Verify the school records and refresh the comparison before merging.'),{status:409});
   }
+  if(!retentionReviewToken || retentionReviewToken!==preview.retentionReviewToken)throw Object.assign(new Error('The records retained in this merge changed or have not been reviewed. Reopen the comparison before merging.'),{status:409});
   const conn = await pool.getConnection();
   const execReviewed=schoolReconciliation?async(sql,params,db)=>{
     try{
@@ -398,7 +414,7 @@ export async function mergeClients(args) {
       throw error;
     }
   }:execIgnore;
-  let clinicalConn = null,physicalClinicalConn=null,schoolResult=null;
+  let clinicalConn = null,physicalClinicalConn=null,schoolResult=null,mergeTransaction=null;
   try {
     try {
       const clinicalPool = (await import('../config/clinicalDatabase.js')).default;
@@ -408,8 +424,14 @@ export async function mergeClients(args) {
     } catch (error) {
       throw Object.assign(new Error('Clinical records are unavailable. Retry the client merge after clinical storage is available.'), { status: 503, cause: error });
     }
-    await conn.beginTransaction();
-    if (clinicalConn) await clinicalConn.beginTransaction();
+    if(schoolReconciliation){
+      // A reviewed school merge uses one physical main connection across both
+      // verified schemas. Ordinary clinical merges retain durable XA recovery.
+      await conn.beginTransaction();
+      mergeTransaction={commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:async()=>{}};
+    }else{
+      mergeTransaction=await beginClientMergeTransaction({journal:pool,main:conn,clinical:clinicalConn,keepId,sourceIds,actorUserId,manifest:{retention:preview.retention,currentTreatmentPlan:preview.currentTreatmentPlan}});
+    }
     const ids = [Number(keepId), ...preview.others.map(row => Number(row.id))];
     const [locked] = await conn.execute(schoolReconciliation
       ? `SELECT c.*,org.organization_type FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id WHERE c.id IN (${ids.map(()=>'?').join(',')}) ORDER BY c.id FOR UPDATE`
@@ -434,13 +456,18 @@ export async function mergeClients(args) {
     }
     await assertClientMergePreservesSignedNotes(clinicalConn || conn, preview.others.map(row => row.id));
     if(schoolPlan){await assertClientMergePreservesSignedNotes(conn,preview.others.map(row=>row.id));await assertSchoolMergeSourceCanMove(conn,preview.others.map(row=>row.id));}
+    const clinicalInventory=await mergeClinicalInventory(clinicalConn,ids,{lock:true});
+    const mainInventory=await mainMergeInventory(conn,ids,{lock:true});
+    await assertClientMergePreservesSignedNotes(clinicalConn,preview.others.map(row=>row.id));
+    if(JSON.stringify(clinicalInventory.records)!==JSON.stringify(preview.retention.filter(row=>row.table && !mainInventory.some(main=>main.table===row.table))) || JSON.stringify(clinicalInventory.currentPlan)!==JSON.stringify(preview.currentTreatmentPlan))throw Object.assign(new Error('Clinical records changed. Reopen the merge review.'),{status:409});
+    await preserveMergeProviders(conn,keepId,preview.others.map(row=>row.id),actorUserId);
+    await moveClinicalMergeRecords(clinicalConn,keepId,preview.others.map(row=>row.id),clinicalInventory);
 
     // Free unique identifier_code on sources before any keep-field update that might adopt one.
     for (const other of preview.others) {
-      await execReviewed(
+      await conn.execute(
         `UPDATE clients SET identifier_code = CONCAT('X', LPAD(?, 5, '0')) WHERE id = ?`,
-        [other.id % 100000, other.id],
-        conn
+        [other.id % 100000, other.id]
       );
     }
 
@@ -466,37 +493,11 @@ export async function mergeClients(args) {
     for (const other of preview.others) {
       if(schoolPlan)await preserveSchoolMergeReferences(conn,keepId,other.id,{agencyId:preview.keep.agency_id,actorUserId});
       await moveEnrollmentRecords(conn, keepId, other.id, {guardianAccessResolution,actorUserId});
-      await execReviewed(`UPDATE client_agency_assignments SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(`UPDATE client_notes SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(`UPDATE note_aid_work_queue_items SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(`UPDATE appointment_participants SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(`UPDATE appointments SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(`UPDATE office_event_clients SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      await execReviewed(
-        `UPDATE client_intake_note_drafts SET client_id = ? WHERE client_id = ?`,
-        [keepId, other.id],
-        conn
-      );
+      await preserveMergeAgencyAssignments(conn,keepId,other.id);
+      await preserveMergeServices(conn,keepId,other.id);
+      await moveMainClientRecords(conn,keepId,other.id,mainInventory);
 
-      if (clinicalConn) {
-        await execReviewed(`UPDATE clinical_sessions SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-        await execReviewed(`UPDATE clinical_notes SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-        await execReviewed(`UPDATE clinical_note_drafts SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-        await execReviewed(`UPDATE clinical_treatment_plans SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-        await execReviewed(`UPDATE clinical_diagnoses SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-        await execReviewed(
-          `UPDATE clinical_treatment_objective_ratings SET client_id = ? WHERE client_id = ?`,
-          [keepId, other.id],
-          clinicalConn
-        );
-        await execReviewed(`UPDATE clinical_claims SET client_id = ? WHERE client_id = ?`, [keepId, other.id], clinicalConn);
-      } else {
-        // Legacy single-DB installs may still host clinical_* on the main pool.
-        await execReviewed(`UPDATE clinical_sessions SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-        await execReviewed(`UPDATE clinical_notes SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-        await execReviewed(`UPDATE clinical_note_drafts SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-        await execReviewed(`UPDATE clinical_treatment_plans SET client_id = ? WHERE client_id = ?`, [keepId, other.id], conn);
-      }
+      if(schoolPlan)await execReviewed('UPDATE clinical_note_drafts SET client_id=? WHERE client_id=?',[keepId,other.id],clinicalConn);
 
       await conn.execute(
         `UPDATE clients
@@ -509,19 +510,17 @@ export async function mergeClients(args) {
         VALUES (?, ?, 'merged_into_client', ?, ?, 'Duplicate reviewed and merged; signed enrollment files and signer ownership retained')`,
       [other.id, actorUserId, String(other.id), String(keepId)]);
     }
-    await conn.commit();
-    if (clinicalConn) await clinicalConn.commit();
+    await mergeTransaction.commit();
   } catch (err) {
-    await conn.rollback();
-    if (clinicalConn) {
-      try { await clinicalConn.rollback(); } catch { /* ignore */ }
-    }
+    if(mergeTransaction) await mergeTransaction.rollback();
+    if(schoolReconciliation && err.code==='ER_DUP_ENTRY')throw Object.assign(new Error('The charts have overlapping linked records that need review. No records were merged; retain the original charts and refresh the comparison.'),{status:409,cause:err});
     throw err;
   } finally {
+    if(mergeTransaction)await mergeTransaction.release();
     conn.release();
     if (physicalClinicalConn) physicalClinicalConn.release();
   }
-  return { keepId, mergedSourceIds: sourceIds, actorUserId,...(schoolResult?{schoolReconciliation:schoolResult}:{} ) };
+  return { keepId, mergedSourceIds: sourceIds, actorUserId, retention: preview.retention, currentTreatmentPlan: preview.currentTreatmentPlan,...(schoolResult?{schoolReconciliation:schoolResult}:{}) };
 }
 
 export async function setUserDemoFlag(userId, isDemo) {

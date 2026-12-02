@@ -1,0 +1,34 @@
+name: Clinical journal migration guard
+on:
+  push:
+    branches: [codex/clinical-release-20261202]
+    paths: ['backend/src/scripts/*ClientMergeJournalMigration.mjs','.github/workflows/clinical-merge-migration-guard.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['33326:3306']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Actual MySQL apply, no-replay and shape mismatch cases
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '33326'
+          DB_USER: root
+          MIGRATION_GUARD_SYNTHETIC_ONLY: '1'
+        run: node backend/src/scripts/testClientMergeJournalMigration.mjs

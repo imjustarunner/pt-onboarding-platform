@@ -81,7 +81,7 @@ export async function previewPeopleMerge(req, res, next) {
     }
     if (persona === 'clients') {
       const review = await reviewClientChartIdentity(req.user, keepId, sourceIds,{schoolReconciliation:req.body?.schoolReconciliation===true});
-      if (review.crossAgency) return res.json({ crossAgency: true, records: review.records.map(({ id, agency_name }) => ({ id, agency_name })) });
+      if (review.crossAgency || review.preserveClinicalCharts) return res.json({ crossAgency: true, preserveClinicalCharts: review.preserveClinicalCharts, records: review.records.map(({ id, agency_name }) => ({ id, agency_name })) });
       if (review.records.some(row => Number(row.id) !== keepId && row.identity_id)) {
         return res.status(409).json({ error: { message: 'Keep the chart that is already linked to another agency.' } });
       }
@@ -109,7 +109,7 @@ export async function applyPeopleMerge(req, res, next) {
     }
     if (persona === 'clients') {
       const review = await reviewClientChartIdentity(req.user, keepId, sourceIds,{schoolReconciliation:req.body?.schoolReconciliation===true});
-      if (review.crossAgency) {
+      if (review.crossAgency || review.preserveClinicalCharts) {
         if (req.body?.confirmIdentity !== true) return res.status(400).json({ error: { message: 'Confirm the charts belong to the same person.' } });
         return res.json({ ok: true, result: await linkClientChartIdentity({ review, actorUserId: req.user.id }) });
       }
@@ -120,7 +120,7 @@ export async function applyPeopleMerge(req, res, next) {
       reviewedClientCharts = review.records;
     }
     const result = persona === 'clients'
-      ? await mergeClients({ keepId, sourceIds, fieldChoices, completedOrganizationIds: parseIds(req.body?.completedOrganizationIds), guardianAccessResolution:req.body?.guardianAccessResolution === 'keep_current' ? 'keep_current' : null, actorUserId: req.user.id, reviewedClientCharts,
+      ? await mergeClients({ keepId, sourceIds, fieldChoices, completedOrganizationIds: parseIds(req.body?.completedOrganizationIds), guardianAccessResolution:req.body?.guardianAccessResolution === 'keep_current' ? 'keep_current' : null, actorUserId: req.user.id, reviewedClientCharts,retentionReviewToken:req.body?.retentionReviewToken,
         schoolReconciliation:req.body?.schoolReconciliation===true,confirmSchoolIdentity:req.body?.confirmSchoolIdentity===true,schoolPreviewToken:req.body?.schoolPreviewToken,schoolUpdateSourceId:req.body?.schoolUpdateSourceId??null })
       : await mergeUsers({ keepId, sourceIds, fieldChoices, actorUserId: req.user.id });
     return res.json({ ok: true, result });

@@ -112,7 +112,7 @@ export function createAppointmentOfficeReservations({ db = pool, access = staffT
       // Keep the school-origin appointment's calendar and clinical identity. The
       // reserved building and room associate it with the office in the calendar.
       const updated = await update(id, {
-        startAt: start.toISOString(), endAt: end.toISOString(), timeZone: plan.timeZone,
+        startAt: start.toISOString(), endAt: end.toISOString(), timeZone: plan.timeZone, acknowledgedTimeConflicts:plan.acknowledgedTimeConflicts,
         roomId: room.id, officeLocationId: room.buildingId, serviceLocationId: location ? Number(location.id) : null
       }, { actorUserId: user.id, noticeOptions: plan.noticeOptions, expectedScheduleFingerprint: record.fingerprint, detachCalendarOccurrence: plan.hasSeries });
       return { ok: true, appointment: updated };
