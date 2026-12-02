@@ -1,9 +1,9 @@
 import pool from '../config/database.js';
 
 class PayrollAdjustment {
-  static async _hasImatterColumns() {
+  static async _hasImatterColumns(executor = pool) {
     try {
-      const [cols] = await pool.execute(
+      const [cols] = await executor.execute(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payroll_adjustments' AND COLUMN_NAME IN ('imatter_amount','missed_appointments_amount')"
       );
       const set = new Set((cols || []).map((c) => c.COLUMN_NAME));
@@ -16,9 +16,9 @@ class PayrollAdjustment {
     }
   }
 
-  static async _hasOtherRateHoursColumns() {
+  static async _hasOtherRateHoursColumns(executor = pool) {
     try {
-      const [cols] = await pool.execute(
+      const [cols] = await executor.execute(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payroll_adjustments' AND COLUMN_NAME IN ('other_rate_1_hours','other_rate_2_hours','other_rate_3_hours')"
       );
       const set = new Set((cols || []).map((c) => c.COLUMN_NAME));
@@ -32,9 +32,9 @@ class PayrollAdjustment {
     }
   }
 
-  static async _hasTuitionReimbursementColumn() {
+  static async _hasTuitionReimbursementColumn(executor = pool) {
     try {
-      const [cols] = await pool.execute(
+      const [cols] = await executor.execute(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payroll_adjustments' AND COLUMN_NAME = 'tuition_reimbursement_amount'"
       );
       return (cols || []).length > 0;
@@ -64,10 +64,10 @@ class PayrollAdjustment {
     trainingPtoHours = 0,
     ptoRate = 0,
     updatedByUserId
-  }) {
-    const { hasImatter, hasMissed } = await this._hasImatterColumns();
-    const { hasOther1, hasOther2, hasOther3 } = await this._hasOtherRateHoursColumns();
-    const hasTuition = await this._hasTuitionReimbursementColumn();
+  }, executor = pool) {
+    const { hasImatter, hasMissed } = await this._hasImatterColumns(executor);
+    const { hasOther1, hasOther2, hasOther3 } = await this._hasOtherRateHoursColumns(executor);
+    const hasTuition = await this._hasTuitionReimbursementColumn(executor);
     const fields = [
       'payroll_period_id',
       'agency_id',
@@ -134,7 +134,7 @@ class PayrollAdjustment {
       updatedByUserId
     ];
 
-    await pool.execute(
+    await executor.execute(
       `INSERT INTO payroll_adjustments
        (${fields.join(', ')})
        VALUES (${placeholders})

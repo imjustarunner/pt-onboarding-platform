@@ -20,6 +20,7 @@ export const CONVERSA_TYPES = Object.freeze({
   secure: { label: 'Secure message', icon: 'LockKeyhole', tone: 'blue' },
   internal: { label: 'Direct message', icon: 'UserRound', tone: 'slate' },
   email: { label: 'Email', icon: 'Mail', tone: 'blue' },
+  email_notification: { label: 'Email notification', icon: 'Mail', tone: 'green' },
   group: { label: 'Group message', icon: 'Users', tone: 'teal' },
   chat: { label: 'Chat', icon: 'MessageCircle', tone: 'blue' },
   thread: { label: 'Thread', icon: 'MessagesSquare', tone: 'purple' },

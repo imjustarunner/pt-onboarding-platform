@@ -13,6 +13,15 @@ vi.mock('../hiringInviteDelivery.service.js', () => ({
 import {sendCommunicationRecord,recordCommunicationSent,communicationRecordAttachments} from '../communicationRecordDelivery.service.js';
 import {validateOutboundEmailQuality} from '../outboundEmailQuality.service.js';
 const comm={id:100,agency_id:2,user_id:5,client_id:8,recipient_address:'payer@example.com',subject:'Receipt R-2-91',body:'<p>Your receipt is attached.</p>',template_type:'family_payment_receipt'};
+it('preserves both Payroll CC and Founders BCC when approving a bonus notification', async () => {
+  const bonus = { ...comm, client_id: null, template_type: 'payroll_bonus_applied' };
+  await sendCommunicationRecord(bonus, { senderIdentityId: 7, cc: 'payroll@agency.example', bcc: 'founders@agency.example' }, 501);
+  expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({ templateType: 'payroll_bonus_applied',
+    cc: 'payroll@agency.example', bcc: 'founders@agency.example', existingCommunicationId: 100 }));
+  m.identity.mockClear();
+  await expect(sendCommunicationRecord(bonus, { senderIdentityId: 7, cc: 'payroll@agency.example' }, 501)).rejects.toMatchObject({ status: 409 });
+  expect(m.identity).not.toHaveBeenCalled();
+});
 beforeEach(()=>{vi.clearAllMocks();m.attachments.mockResolvedValue([{filename:'R-2-91.pdf',contentType:'application/pdf',contentBase64:'JVBERg=='}]);m.identity.mockResolvedValue({id:'gmail-91',threadId:'gmail-thread'});});
 it('preserves the real PDF when a queued receipt is approved or retried',async()=>{await sendCommunicationRecord(comm,{senderIdentityId:7,replyTo:'billing@example.com'},501);expect(m.attachments).toHaveBeenCalledWith({communication:comm,actorUserId:501,senderIdentityId:7});expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({existingCommunicationId:100,to:'payer@example.com',senderIdentityId:7,attachments:[expect.objectContaining({filename:'R-2-91.pdf',contentBase64:'JVBERg=='})]}));});
 it('never falls back to a bare email if the linked PDF or its permission is unavailable',async()=>{m.attachments.mockRejectedValue(Object.assign(Error('Denied'),{status:403}));await expect(sendCommunicationRecord(comm,{senderIdentityId:7},501)).rejects.toMatchObject({status:403});expect(m.identity).not.toHaveBeenCalled();expect(m.legacy).not.toHaveBeenCalled();});

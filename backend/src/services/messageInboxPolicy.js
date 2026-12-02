@@ -3,7 +3,7 @@
 // This view overlaps correspondence. Claimed unread mail stays in the ordinary inbox.
 export const CLAIMED_TICKET_NOTICE_CATEGORY = 'claimed_ticket_notices';
 export const claimedTicketEmailSql = "(c.channel='email' AND t.id IS NOT NULL AND t.claimed_by_user_id IS NOT NULL)";
-export const INBOX_REVIEW_CATEGORIES = Object.freeze(['provider_assignments', 'enrollment_packets']);
+export const INBOX_REVIEW_CATEGORIES = Object.freeze(['provider_assignments', 'enrollment_packets', 'email_notifications']);
 export const RACHEL_SCHOOL_EMAIL = 'rachel@itsco.health';
 const ids = values => [...new Set((values || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))];
 
@@ -83,7 +83,7 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     FROM user_communications pu
     WHERE pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
       'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
-      'intake_packet_completion','enrollment_submission_confirmation')
+      'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied')
       AND pu.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
     LIMIT 18446744073709551615
   ),inbox_policy_message_candidates AS (
@@ -108,6 +108,7 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
       COALESCE(MAX(template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview')),0) AS demo_template,
       COALESCE(MAX(template_type IN ('client_assigned','client_exchange_assigned','school_provider_assignment')),0) AS assignment_template,
       COALESCE(MAX(template_type IN ('school_enrollment_packet_status','intake_packet_completion','enrollment_submission_confirmation')),0) AS enrollment_template,
+      COALESCE(MAX(template_type='payroll_bonus_applied'),0) AS bonus_template,
       MAX(mf.trusted_demo) AS trusted_demo,MAX(mf.trusted_assignment) AS trusted_assignment,
       MAX(mf.trusted_enrollment) AS trusted_enrollment,MAX(mf.human_reply) AS human_reply,
       MAX(mf.trusted_demo_name) AS trusted_demo_name,MAX(mf.testing_address) AS testing_address
@@ -134,7 +135,8 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
   const loggedTemplate = templates => {
     if (materializedEvidence) {
       const flag = templates[0] === 'client_exchange_demo_audit' ? 'demo_template'
-        : templates[0] === 'client_assigned' ? 'assignment_template' : 'enrollment_template';
+        : templates[0] === 'client_assigned' ? 'assignment_template'
+        : templates[0] === 'payroll_bonus_applied' ? 'bonus_template' : 'enrollment_template';
       return `COALESCE(inbox_policy.${flag},0)`;
     }
     return `(${templates.map(template => `EXISTS (SELECT 1 FROM user_communications pu WHERE pu.agency_id=c.agency_id
@@ -162,6 +164,7 @@ export function messageInboxPolicySql({ userId, schoolGroupInboxIds = [], materi
   const category = `(CASE WHEN c.channel<>'email' THEN 'correspondence'
     WHEN ${demo} THEN 'demo'
     WHEN ${humanReply} THEN 'correspondence'
+    WHEN ${loggedTemplate(['payroll_bonus_applied'])} THEN 'email_notifications'
     WHEN (${loggedTemplate(['client_assigned', 'client_exchange_assigned', 'school_provider_assignment'])}
       OR ${trustedSubject('provider assignment|provider assigned|clinician assigned|new client has been added to your caseload','trusted_assignment')}) THEN 'provider_assignments'
     WHEN (${loggedTemplate(['school_enrollment_packet_status', 'intake_packet_completion', 'enrollment_submission_confirmation'])}

@@ -29,8 +29,12 @@ export async function sendCommunicationRecord(comm,meta,userId,{attachments=null
   }
   const subject=String(comm.subject||'').trim(),body=String(comm.body||'').trim(),looksLikeHtml=/<[a-z][\s\S]*>/i.test(body);
   const senderIdentityId=Number(meta.senderIdentityId||meta.sender_identity_id||0)||null,linkUrl=meta.linkUrl||meta.link_url||null;
+  if (comm.template_type === 'payroll_bonus_applied' && (!senderIdentityId || !meta.cc || !meta.bcc)) {
+    throw Object.assign(new Error('This bonus email needs its Payroll sender, Payroll copy and Founders blind copy before delivery.'), { status: 409 });
+  }
   attachments||=await communicationRecordAttachments(comm,meta,userId);
   const message={to:comm.recipient_address,cc:meta.cc||null,subject:subject||'Notification',text:looksLikeHtml?null:body,html:looksLikeHtml?body:null,
+    ...(comm.template_type === 'payroll_bonus_applied' ? { bcc: meta.bcc } : {}),
     source:'manual',clientId:comm.client_id||null,userId:comm.user_id||null,templateType:comm.template_type||null,templateId:comm.template_id||null,
     generatedByUserId:userId||null,existingCommunicationId:comm.id,linkUrl,attachments,schoolSessionScopeKey:meta.schoolSessionScopeKey||null,
     reviewedCancellationToken:meta.reviewedCancellationToken||null,reviewedCancellationItemKey:meta.reviewedCancellationItemKey||null};
