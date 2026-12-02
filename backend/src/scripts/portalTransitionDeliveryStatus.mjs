@@ -12,7 +12,7 @@ try{
   WHERE q.approval_reference=? AND LOWER(a.slug) IN ('itsco','nlu','nextlevelup','nextleveluplcc','next-level-up')
   GROUP BY LOWER(a.slug),q.state`,[approval]);
  const [windows]=await db.query('SELECT window_key,attempts,started_at,completed_at FROM portal_transition_campaign_windows ORDER BY window_key DESC LIMIT 6');
- const knownStates=new Set(['pending','sending','sent','held','unknown','skipped','queued','ready','failed']);
+ const knownStates=new Set(['waiting','pending','sending','sent','held','unknown','skipped','queued','ready','failed']);
  assert.ok(rows.every(r=>knownStates.has(r.state)&&Number.isSafeInteger(Number(r.count))));
  const proof={checkedAt:new Date().toISOString(),approvalReference:approval,readOnly:true,sessionReadOnlyEnforced:true,
   rows:rows.map(r=>({agency:r.agency,state:r.state,count:Number(r.count),providerReceipts:Number(r.provider_receipts)})),windows,

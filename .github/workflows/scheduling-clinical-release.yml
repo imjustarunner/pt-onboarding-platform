@@ -1,7 +1,7 @@
 name: Scheduling clinical release acceptance
 on:
   push:
-    branches: [codex/clinical-release-20261202]
+    branches: [main, codex/clinical-release-20261202]
     paths:
       - 'frontend/**'
       - 'backend/**'
