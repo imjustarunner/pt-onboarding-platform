@@ -42,11 +42,15 @@ jobs:
       - name: Configure isolated MySQL test port
         env:
           ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: |
           python3 - <<'PYPORT'
           import os
           port = os.environ['ASSIGNED_MYSQL_PORT']
           assert port.isdigit() and 0 < int(port) < 65536
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('WORKFLOW_MYSQL_SERVICE_ID=' + os.environ['MYSQL_SERVICE_ID'] + '\n')
+              env.write('WORKFLOW_MYSQL_ASSIGNED_PORT=' + port + '\n')
           names = ['RECOVERY_TEST_MYSQL_PORT', 'SCHEDULING_TEST_MYSQL_PORT', 'FAMILY_WELCOME_TEST_MYSQL_PORT']
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               for name in names:
@@ -62,6 +66,8 @@ jobs:
             frontend/package-lock.json
       - name: Install PDF test runtime
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ghostscript
+      - name: Verify isolated MySQL service identity boundaries
+        run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
       - name: Install test dependencies
         run: |
           npm ci --prefix backend
@@ -104,7 +110,7 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.ticket-mysql.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.ticket-attachment.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.coverage-synthetic.config.js
-          NARRIVA_MYSQL_TEST=1 NARRIVA_MYSQL_PORT=33316 node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-service-change.config.js
+          NARRIVA_MYSQL_TEST=1 NARRIVA_MYSQL_PORT="$RECOVERY_TEST_MYSQL_PORT" node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-service-change.config.js
           node --test backend/src/services/__tests__/serviceCodeUnits.service.test.js backend/src/utils/__tests__/auricwellQaPolicy.test.js
       - name: School session recovery preserves the open workspace
         working-directory: frontend

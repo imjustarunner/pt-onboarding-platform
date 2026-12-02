@@ -43,11 +43,15 @@ jobs:
       - name: Configure isolated MySQL test port
         env:
           ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: |
           python3 - <<'PYPORT'
           import os
           port = os.environ['ASSIGNED_MYSQL_PORT']
           assert port.isdigit() and 0 < int(port) < 65536
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('WORKFLOW_MYSQL_SERVICE_ID=' + os.environ['MYSQL_SERVICE_ID'] + '\n')
+              env.write('WORKFLOW_MYSQL_ASSIGNED_PORT=' + port + '\n')
           names = ['COMMUNICATIONS_MYSQL_PORT', 'MOBILE_MYSQL_PORT', 'RECOVERY_TEST_MYSQL_PORT', 'CALENDAR_PERFORMANCE_MYSQL_PORT']
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               for name in names:
@@ -61,6 +65,8 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             backend/package-lock.json
+      - name: Verify isolated MySQL service identity boundaries
+        run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
       - name: Install test dependencies without builds or browser downloads
         run: |
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund

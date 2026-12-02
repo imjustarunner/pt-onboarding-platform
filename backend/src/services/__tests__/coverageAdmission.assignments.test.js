@@ -1,3 +1,4 @@
+import {assertIsolatedMysqlPort} from './fixtures/isolatedMysqlPort.mjs';
 import {it,expect,vi,beforeEach} from 'vitest';
 import mysql from 'mysql2/promise';
 import {randomUUID} from 'node:crypto';
@@ -30,7 +31,7 @@ it('uses the same seven-day review window as claim submission and invalidates ch
 
 it.skipIf(!process.env.BILLING_TEST_MYSQL_SOCKET && process.env.BILLING_FOLLOWUP_MYSQL_TEST!=='1' && !process.env.RECOVERY_TEST_MYSQL_HOST)('MySQL admission blocks new insured assignment, preserves existing care and retains deferred public intake',async()=>{
  const recoveryPort=Number(process.env.RECOVERY_TEST_MYSQL_PORT);
- if(process.env.RECOVERY_TEST_MYSQL_HOST&&(process.env.RECOVERY_TEST_MYSQL_HOST!=='127.0.0.1'||![33319,33316,33320,33326].includes(recoveryPort)))throw Error('Explicit isolated loopback test database required.');
+ if(process.env.RECOVERY_TEST_MYSQL_HOST)assertIsolatedMysqlPort({host:process.env.RECOVERY_TEST_MYSQL_HOST,port:recoveryPort,legacyPorts:[33319,33316,33320,33326]});
  const recovery=process.env.RECOVERY_TEST_MYSQL_HOST?{host:'127.0.0.1',port:recoveryPort,user:'root',password:'',timezone:'+00:00'}:null;
  const db=await mysql.createConnection(recovery||(process.env.BILLING_TEST_MYSQL_SOCKET?{socketPath:process.env.BILLING_TEST_MYSQL_SOCKET,user:'root',timezone:'+00:00'}:{host:'127.0.0.1',port:33316,user:'root',password:'synthetic-root-only',timezone:'+00:00'})),schema=`coverage_assign_${randomUUID().replaceAll('-','')}`;
  try{

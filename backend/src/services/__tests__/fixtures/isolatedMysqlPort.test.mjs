@@ -1,0 +1,10 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {assertIsolatedMysqlPort as verify} from './isolatedMysqlPort.mjs';
+const id='a'.repeat(64),legacyPorts=[33316,33319,33320,33326];
+const env={GITHUB_ACTIONS:'true',WORKFLOW_MYSQL_SERVICE_ID:id,WORKFLOW_MYSQL_ASSIGNED_PORT:'32768'};
+const base={host:'127.0.0.1',port:32768,legacyPorts,env};
+test('explicit legacy loopback fixtures retain their approved connection',()=>assert.doesNotThrow(()=>verify({...base,port:33316,env:{},readPublishedPort:()=>{throw Error('not needed')}})));
+test('assigned port requires the actual named Docker service binding',()=>assert.doesNotThrow(()=>verify({...base,readPublishedPort:value=>{assert.equal(value,id);return '0.0.0.0:32768\n[::]:32768\n'}})));
+test('application ports and non-loopback hosts fail before any Docker or database access',()=>{for(const change of [{host:'db.example.test'},{port:3306},{port:3307},{port:0},{port:65536},{port:1.5}])assert.throws(()=>verify({...base,...change,readPublishedPort:()=>assert.fail('not allowed')}));});
+test('missing, wrong or untrusted service identities and port assignments fail closed',()=>{for(const change of [{GITHUB_ACTIONS:'false'},{WORKFLOW_MYSQL_SERVICE_ID:''},{WORKFLOW_MYSQL_SERVICE_ID:'arbitrary-container'},{WORKFLOW_MYSQL_ASSIGNED_PORT:'32769'}])assert.throws(()=>verify({...base,env:{...env,...change},readPublishedPort:()=>assert.fail('not allowed')}));});
+test('mismatched bindings or unavailable Docker never permit a connection',()=>{for(const readPublishedPort of [()=>'',()=>'0.0.0.0:32769',()=>'10.0.0.1:32768',()=>{throw Error('Docker unavailable')}])assert.throws(()=>verify({...base,readPublishedPort}));});
