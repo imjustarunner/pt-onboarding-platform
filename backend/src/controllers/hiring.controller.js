@@ -4179,8 +4179,10 @@ export const sendPreHire = async (req, res, next) => {
 
     // 1. Promote to PENDING_SETUP (or keep if already there)
     let tokenResult = null;
+    await User.updateStatus(candidateUserId,user.status==='PREHIRE_OPEN'?'PREHIRE_OPEN':'PENDING_SETUP',req.user.id,{
+      agencyId,source:'hiring_send_prehire',reason:'Prepare the approved pre-hire packet and restore restricted candidate portal access.',ensurePrehireAccess:true
+    });
     if (user.status === 'PROSPECTIVE' || user.status === 'PENDING_SETUP') {
-      await User.updateStatus(candidateUserId, 'PENDING_SETUP', req.user.id);
       // Best-effort: stamp hired_at if the column exists
       try {
         await pool.execute(

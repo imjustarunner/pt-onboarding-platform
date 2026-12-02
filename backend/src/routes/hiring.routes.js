@@ -1,3 +1,4 @@
+import { previewHiringPortalReminder, sendHiringPortalReminder } from '../controllers/hiringPortalReminder.controller.js';
 import {getWorkbench,getCollection,createCollection,putStandards,postTrainingReview,getTrainingPreview,getCandidateReadiness} from '../controllers/onboardingWorkbench.controller.js';
 import {agreementEvidence,agreementEvidenceOptions,viewAgreementEvidence} from '../controllers/hireAgreementEvidence.controller.js';
 import {hiringWorkspace,hiringTimeline} from '../controllers/hiringWorkspace.controller.js';
@@ -251,6 +252,8 @@ router.get('/candidates/:userId/prehire-preview/handbook', previewCandidateHandb
 router.get('/candidates/:userId/prehire-link', getCandidatePrehireLink);
 router.post('/candidates/:userId/send-prehire', sendPreHire);
 router.post('/candidates/:userId/email-prehire-link', emailPrehirePortalLink);
+router.post('/candidates/:userId/portal-reminder/preview', previewHiringPortalReminder);
+router.post('/candidates/:userId/portal-reminder', sendHiringPortalReminder);
 router.post('/candidates/:userId/email-prehire-staff-copy', emailPrehireStaffCopy);
 router.post('/candidates/:userId/send-document', sendDocumentToCandidate);
 router.get('/prehire-candidates', listPrehireCandidates);

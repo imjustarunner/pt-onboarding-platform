@@ -23,8 +23,8 @@ export async function prepareHirePacket({ userId, agencyId, body }) {
   const fail = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
   if (!job || (!String(job.description_text || '').trim() && !Object.keys(jsonObject(job.description_sections_json)).length)) fail('Attach the job description this person is being hired for before sending pre-hire.');
   if (workflow.supervisorUserId) {
-    const [[supervisor]] = await pool.execute(`SELECT u.first_name, u.last_name, u.role, u.status, u.is_active, u.has_supervisor_privileges FROM users u JOIN user_agencies ua ON ua.user_id = u.id
-      WHERE u.id = ? AND ua.agency_id = ? AND COALESCE(ua.is_active, 1) = 1 AND u.is_active = 1`, [workflow.supervisorUserId, agencyId]);
+    const [[supervisor]] = await pool.execute(`SELECT u.first_name, u.last_name, u.role, u.status, u.is_active, u.is_archived, u.has_supervisor_privileges FROM users u JOIN user_agencies ua ON ua.user_id = u.id
+      WHERE u.id = ? AND ua.agency_id = ? AND COALESCE(ua.is_active, 1) = 1 AND u.is_active = 1 AND COALESCE(u.is_archived,0)=0`, [workflow.supervisorUserId, agencyId]);
     if (!isAssignableSupervisor(supervisor) || Number(workflow.supervisorUserId) === Number(userId)) fail('Choose an active employee marked as a supervisor in this organization.');
     workflow.supervisorName = `${supervisor.first_name} ${supervisor.last_name}`.trim();
   }
@@ -72,9 +72,15 @@ export async function retainHirePacket({ userId, agencyId, packet, actorId }) {
   const db = await pool.getConnection();
   try {
     await db.beginTransaction();
-    const [[user]] = await db.execute('SELECT status FROM users WHERE id = ? FOR UPDATE', [userId]);
+    const [[user]] = await db.execute('SELECT status,is_active,is_archived FROM users WHERE id = ? FOR UPDATE', [userId]);
     const [[journey]] = await db.execute('SELECT prehire_completed_at FROM hire_journeys WHERE user_id = ?', [userId]);
-    if (!['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN'].includes(user.status) || journey?.prehire_completed_at) throw Object.assign(new Error('The pre-hire packet is closed. Reopen it before changing its contents.'), { status: 409 });
+    if (!['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN'].includes(user?.status) || journey?.prehire_completed_at) throw Object.assign(new Error('The pre-hire packet is closed. Reopen it before changing its contents.'), { status: 409 });
+    if (Number(user.is_active)!==1 || Number(user.is_archived)===1) throw Object.assign(new Error('Restore this applicant’s restricted pre-hire access before saving the packet.'), {status:409});
+    if (packet.workflow.supervisorUserId) {
+      const [[supervisor]] = await db.execute(`SELECT u.role,u.status,u.is_active,u.is_archived,u.has_supervisor_privileges FROM users u
+        JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=? AND COALESCE(ua.is_active,1)=1 WHERE u.id=? FOR UPDATE`,[agencyId,packet.workflow.supervisorUserId]);
+      if (!isAssignableSupervisor(supervisor) || Number(supervisor?.is_archived)===1 || Number(packet.workflow.supervisorUserId)===Number(userId)) throw Object.assign(new Error('Choose an active supervisor in this organization before sending the pre-hire packet.'),{status:409});
+    }
     const [[existingPacket]] = await db.execute('SELECT agency_id, config_json FROM hire_portal_packets WHERE user_id = ?', [userId]);
     if (existingPacket && Number(existingPacket.agency_id) !== Number(agencyId)) throw Object.assign(new Error('The hire package belongs to another organization.'), { status: 403 });
     const prepared = jsonObject(existingPacket?.config_json);

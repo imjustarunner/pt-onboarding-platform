@@ -1,0 +1,21 @@
+{
+  "baseCommit": "121008db006502de13be242ee1420839e6c1a54a",
+  "backend": {
+    "passedFiles": 131,
+    "passedTests": 1239,
+    "skippedTests": 48,
+    "skippedOptionalSuites": 6,
+    "includesNativeMysql": true
+  },
+  "frontend": {
+    "passedFiles": 15,
+    "passedTests": 110
+  },
+  "syntax": "PASS",
+  "diffWhitespace": "PASS",
+  "productionReads": "Owner-approved READ ONLY; receipt attached",
+  "productionWrites": 0,
+  "liveCandidateSends": 0,
+  "deployment": "Separate coordinator; pending",
+  "migration": "1910_hiring_portal_reminders.sql"
+}

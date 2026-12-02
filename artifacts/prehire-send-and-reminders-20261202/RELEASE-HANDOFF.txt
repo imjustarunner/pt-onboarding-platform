@@ -1,0 +1,108 @@
+PRE-HIRE SEND REPAIR AND MANUAL PORTAL REMINDERS — DECEMBER 2, 2026
+Implementation handoff. The separate designated release coordinator owns integration and deployment.
+
+SOURCE
+Branch: codex/prehire-send-and-reminders-20261202
+Base: 121008db006502de13be242ee1420839e6c1a54a (origin/main at implementation)
+Final commit: supplied in COMMIT.txt beside this handoff after commit/push.
+Target: shared ptonboard-dev / us-west3 / onboarding-backend + onboarding-frontend.
+Integrate with current main and preserve other chats' released work.
+
+CONFIRMED PRODUCTION INCIDENT
+POST /api/hiring/candidates/715/send-prehire?agencyId=2
+Request: 32e08d6c-5fd5-4aea-b9be-22fa9a494bfa
+Trace: 23e9926c7caba3c575eede5c1bf635ab
+Failure: December 2, 2026, 1:34:01 PM MST (20:34:01 UTC).
+Observed revision: onboarding-backend-g46928184289a1-campaign.
+The database raised ER_SIGNAL_EXCEPTION / SQLSTATE 45000:
+  Inactive users cannot have current supervisor assignments
+at retainHirePacket, while inserting the clinical supervisor assignment.
+This request failed before its invitation-email attempt.
+
+Approved read-only check at 20:55:32 UTC (1:55:32 PM MST):
+- Candidate 715: PENDING_SETUP, is_active=0, is_archived=0; membership in ITSCO 2 active.
+- Hiring profile 21: hired, job 15. Draft revision 79 selected supervisor 507.
+- Supervisor 507: ACTIVE_EMPLOYEE, active, not archived, supervisory privilege and company membership active.
+- No retained packet for this candidate/company; unsigned generated contract 73 / task 3088 already exists.
+- No matching pre-hire invitation/update/onboarding-invitation rows in the bounded delivery query.
+- Active People Operations sender identities: ITSCO 2 / identity 13 and NLU 6 / identity 38.
+  Their existing From/Reply-To addresses are PO@itsco.health and PO@nextleveluplcc.com.
+These are observed flags and settings, not permission to bulk change accounts or send candidate emails.
+
+REPAIR
+The Start pre-hire action previously set the lifecycle status but retained an inactive account flag.
+After packet/reference/contract-preview validation, it now requests restricted pre-hire access through
+User.updateStatus and the existing transactional account lifecycle audit. It restores is_active only
+for an eligible, unarchived hiring candidate in PROSPECTIVE/PENDING_SETUP/PREHIRE_OPEN with active
+membership and a hiring profile in the chosen company. It does not set ACTIVE_EMPLOYEE, change roles,
+grant clinical privileges, clear archive history, bypass references, or manufacture signatures.
+Closed/archived/not-hired/family/assistant accounts and revoked membership are rejected.
+Other callers of updateStatus retain their existing behavior.
+
+Packet retention now rechecks active candidate and supervisor eligibility under transaction locks.
+An account disabled between preparation and retention returns a helpful 409 and preserves the packet,
+instead of relying on the database trigger to generate a generic 500. The trigger remains intact.
+Normal retry uses the existing generator's unsigned-contract reuse behavior and preserves signed content.
+No production candidate flag or contract was changed by this implementation chat.
+
+MANUAL REMINDERS
+Pre-Hire and Onboarding now expose Send portal reminder directly from the company list; pre-hire
+also offers it in its detail view. This opens a branded preview with recipient, subject, agency PO
+From/Reply-To, optional personal note, previous request status and delivery reference.
+Sending is explicit; loading/editing/previewing never dispatches mail.
+- Plotline + employer logo/name/colors; A People Operations Platform; clear Continue button.
+- Professional reminder, saved-work reassurance, and linked agency People Operations contact.
+- Existing private link is preserved/extended to 14 days by the established token method.
+- No packet regeneration, progress reset, signature modification, employment activation, bulk send or SMS.
+- Submitted people still in ONBOARDING may receive a link; text says not to repeat submitted work.
+- A failed initial setup with neither retained packet nor journey must finish preparation first.
+- Fresh company hiring permission, host/company match, candidate membership, status, recipient and preview
+  hash are checked at send. Foreign packets/jobs/journeys and family/guardian accounts are rejected.
+- One durable request ID, per-person database lock, 10-minute cooldown, and persistent sending/held/
+  uncertain receipts prevent blind resends. A network retry retains the same request ID.
+- Held email approval is respected. Sent/delivered/cancelled/skipped receipt projections are scoped to
+  the same company, recipient user and template; existing email evidence is not rewritten.
+- A transport-uncertain/crashed request stays blocked for delivery review. Do not clear its ledger
+  merely to retry; inspect the mail/relay receipt first. A sent status is not inbox-receipt proof.
+- Native configured PO sender is required; no fall back to another company or personal mailbox.
+- Request intent and authenticated operator attribution are recorded before dispatch.
+Existing initial-invitation and automation templates/rules remain available. No worker was enabled.
+
+RELEASE REQUIREMENTS
+1. Apply main database migration 1910_hiring_portal_reminders.sql before exposing the new UI/API.
+   It creates an EMPTY request ledger only; it never enrolls or sends to anyone.
+   Coordinator may renumber if a concurrently integrated migration uses 1910.
+2. Release the paired backend and frontend through the established shared process.
+3. No clinical migration, Google Workspace change, secret, sender provisioning or data backfill is required.
+4. Candidate 715's restricted flag repair occurs through the owner's normal, authorized Start pre-hire
+   retry after deployment; do not apply an unattributed SQL flag fix or send on the owner's behalf.
+5. Keep the existing supervisor inactivity guard. Do not disable it to make the incident pass.
+
+VALIDATION
+Final backend hiring suite: 131 files passed, 1,239 tests passed, 48 skipped; 6 optional suites skipped.
+This includes disposable native MySQL workbench/reminder fixtures with the real 1910 DDL and the exact
+1510 supervisor insert guard. Native regressions reproduce the original error before repair and confirm
+restricted access, audit before/after state, supervisor assignment, and retained packet after repair.
+Final frontend hiring suite: 15 files passed, 110 tests passed.
+Node syntax and git diff whitespace checks passed.
+Regression coverage includes inactive/archive/guardian/not-hired/closed states; fresh company access;
+stale recipient/note; native migration/receipt SQL; audit failure; concurrent/repeated requests; network
+retry; held and ambiguous mail results; actual list entry actions; and signed-work/activation boundaries.
+No full production-sized build or live candidate sends were performed by this implementation chat.
+
+REQUIRED LIVE ACCEPTANCE AFTER COORDINATED RELEASE
+- Verify paired release source and migration receipt.
+- Owner normally signs in with hiring permission for ITSCO 2; reopen saved candidate 715 setup.
+  Review offer/packet/supervisor and preview before one deliberate send attempt.
+- Confirm the request succeeds, candidate is PENDING_SETUP/PREHIRE_OPEN and active for the candidate
+  portal (not activated employee), supervisor assignment is correct, saved packet exists, existing
+  contract/signatures are preserved, and the lifecycle audit names the actual initiating staff user.
+- Confirm one invitation receipt and inbox receipt; do not duplicate an uncertain request.
+- With retained synthetic people, preview reminders in Pre-Hire and Onboarding for ITSCO/NLU (or their
+  approved QA counterparts). Confirm company logo/name, PO sender/Reply-To, optional note, correct
+  private link and unchanged completed/signed work. All synthetic sends go to the approved QA inbox.
+- Confirm a repeat click/timeout replay does not create a second message; staff without that company's
+  hiring permission and a foreign company/job/guardian remain denied.
+- Confirm held approval and uncertain-delivery states remain visible and suppress blind resends.
+- Test mobile preview and ordinary keyboard close/focus behavior.
+Until these checks are completed, report IMPLEMENTED/TESTED, RELEASE AND LIVE ACCEPTANCE PENDING.
