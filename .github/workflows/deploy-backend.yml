@@ -23,6 +23,7 @@ on:
       - 'scripts/check-plotline-support-release*.mjs'
       - '.github/workflows/deploy-backend.yml'
       - '.github/workflows/deploy-frontend.yml'
+      - '.github/workflows/recovered-workflows.yml'
   workflow_dispatch:
 
 concurrency:

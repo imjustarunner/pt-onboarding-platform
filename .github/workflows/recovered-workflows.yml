@@ -19,7 +19,7 @@ jobs:
         image: mysql:8.0.44
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-        ports: ['33316:3306', '33326:3306']
+        ports: ['3306/tcp']
         options: >-
           --health-cmd="mysqladmin ping --silent"
           --health-interval=10s --health-timeout=5s --health-retries=12
@@ -33,13 +33,25 @@ jobs:
       DB_PASSWORD: unused
       DB_NAME: never_production
       RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
-      RECOVERY_TEST_MYSQL_PORT: '33316'
       RECOVERY_TEST_MYSQL_USER: root
       RECOVERY_TEST_MYSQL_PASSWORD: ''
-      SCHEDULING_TEST_MYSQL_PORT: '33316'
-      FAMILY_WELCOME_TEST_MYSQL_PORT: '33316'
       PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
+      # Let Docker reserve a free host port; fixed333xx ports can collide with
+      # an outbound ephemeral socket before any test has started.
+      - name: Configure isolated MySQL test port
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          python3 - <<'PYPORT'
+          import os
+          port = os.environ['ASSIGNED_MYSQL_PORT']
+          assert port.isdigit() and 0 < int(port) < 65536
+          names = ['RECOVERY_TEST_MYSQL_PORT', 'SCHEDULING_TEST_MYSQL_PORT', 'FAMILY_WELCOME_TEST_MYSQL_PORT']
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              for name in names:
+                  env.write(name + '=' + port + '\n')
+          PYPORT
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -118,8 +130,6 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.people-operations-notifications.config.js
 
       - name: Audited packet views and persistent file-access review
-        env:
-          RECOVERY_TEST_MYSQL_PORT: '33326'
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.security-evidence.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.file-review.config.js

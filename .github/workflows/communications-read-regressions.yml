@@ -17,7 +17,7 @@ jobs:
         image: mysql:8.0.44
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-        ports: ['33326:3306']
+        ports: ['3306/tcp']
         options: >-
           --health-cmd="mysqladmin ping"
           --health-interval=5s --health-timeout=5s --health-retries=12
@@ -31,17 +31,28 @@ jobs:
       DB_USER: fixture_only
       DB_PASSWORD: fixture_only
       NODE_OPTIONS: --experimental-sqlite
-      COMMUNICATIONS_MYSQL_PORT: '33326'
       COMMUNICATIONS_SCALE: '50000'
       COMMUNICATIONS_RESULTS: '/tmp/communications-read-results.json'
       COMMUNICATIONS_EXPLAIN: '1'
       MOBILE_MYSQL_TEST: '1'
-      MOBILE_MYSQL_PORT: '33326'
       RECOVERY_TEST_MYSQL_HOST: '127.0.0.1'
-      RECOVERY_TEST_MYSQL_PORT: '33326'
       CALENDAR_PERFORMANCE_MYSQL_HOST: '127.0.0.1'
-      CALENDAR_PERFORMANCE_MYSQL_PORT: '33326'
     steps:
+      # Let Docker reserve a free host port; fixed333xx ports can collide with
+      # an outbound ephemeral socket before any test has started.
+      - name: Configure isolated MySQL test port
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          python3 - <<'PYPORT'
+          import os
+          port = os.environ['ASSIGNED_MYSQL_PORT']
+          assert port.isdigit() and 0 < int(port) < 65536
+          names = ['COMMUNICATIONS_MYSQL_PORT', 'MOBILE_MYSQL_PORT', 'RECOVERY_TEST_MYSQL_PORT', 'CALENDAR_PERFORMANCE_MYSQL_PORT']
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              for name in names:
+                  env.write(name + '=' + port + '\n')
+          PYPORT
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
