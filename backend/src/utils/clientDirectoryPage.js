@@ -8,7 +8,9 @@ const sorts = {
   provider_name: "LOWER(CASE WHEN provider.first_name IS NOT NULL AND provider.last_name IS NOT NULL THEN CONCAT(provider.first_name,' ',provider.last_name) ELSE '' END)",
   insurance_type_label: "LOWER(COALESCE(it.label,''))",
   submission_date: 'COALESCE(c.submission_date,0)',
-  last_activity_at: 'COALESCE(c.last_activity_at,0)'
+  last_activity_at: 'COALESCE(c.last_activity_at,0)',
+  terminated_at: 'COALESCE(c.terminated_at,0)',
+  previous_provider: "LOWER(COALESCE(NULLIF(c.termination_last_provider_name,''), NULLIF(TRIM(CONCAT_WS(' ',provider.first_name,provider.last_name)),''),''))"
 };
 export const supportsDirectorySort = sort => !sort || Object.hasOwn(sorts,sort);
 export function directoryPageQueries({ query, values, hasChecklist, page=1, perPage=50, sort='', order='desc', summaryTone='' }) {

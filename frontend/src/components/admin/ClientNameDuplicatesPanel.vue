@@ -2,12 +2,13 @@
   <div class="cnd-panel">
     <div class="cnd-header">
       <div>
-        <h2 class="cnd-title">Possible name duplicates</h2>
+        <h2 class="cnd-title">{{ manualGroup ? 'Merge selected accounts' : 'Possible duplicates' }}</h2>
         <p class="cnd-sub">
-          Select the charts you want to compare before merging or linking them.
+          {{ manualGroup ? 'Compare the two selected charts and choose which chart to keep.' : 'Compare charts flagged by name or by initials and birth date.' }}
         </p>
       </div>
-      <div class="cnd-merge-controls">
+      <button v-if="manualGroup" type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="$emit('close')">Close</button>
+      <div v-else class="cnd-merge-controls">
         <label v-if="directoryAgency === undefined">Agency
           <select v-model="agencyFilter" :disabled="merging">
             <option :value="null">All agencies</option>
@@ -15,6 +16,7 @@
           </select>
         </label>
         <label class="cnd-include"><input v-model="includeArchived" type="checkbox" :disabled="merging" /> Include archived</label>
+        <DirectorySortControls v-model:field="groupSort" v-model:order="groupOrder" :fields="groupSortFields" label="Sort duplicate groups" />
       </div>
     </div>
 
@@ -24,19 +26,23 @@
         <button v-for="chart in linkedAgencyCharts" :key="chart.id" type="button" class="cnd-open" @click="$emit('open-client', chart)">Open {{ chart.agency_name || 'agency' }} chart</button>
       </div>
     </div>
-    <p v-if="loading" class="cnd-empty">Scanning names…</p>
+    <div v-if="mergedManualChart" class="cnd-merge-review" role="status">
+      <p>The client records were merged.</p>
+      <button type="button" class="cnd-open" @click="$emit('open-client', mergedManualChart)">Open combined chart</button>
+    </div>
+    <p v-else-if="loading" class="cnd-empty">Scanning client records…</p>
     <p v-else-if="error" class="cnd-error">{{ error }}</p>
-    <p v-else-if="!groups.length" class="cnd-empty">No unresolved matching names found.</p>
+    <p v-else-if="!visibleGroups.length && !linkedAgencyCharts.length" class="cnd-empty">No unresolved duplicate candidates found.</p>
 
     <div v-else class="cnd-groups">
-      <article v-for="group in groups" :key="group.key" class="cnd-group">
+      <article v-for="group in visibleGroups" :key="group.key" class="cnd-group">
         <header class="cnd-group-head">
           <div>
             <strong class="cnd-name">{{ displayName(group) }}</strong>
             <span class="cnd-count">{{ group.memberCount }} records</span>
           </div>
           <span class="cnd-confidence" :class="`cnd-confidence--${group.confidence}`">
-            {{ confidenceLabel(group.confidence) }}
+            {{ confidenceLabel(group) }}
           </span>
         </header>
         <table class="cnd-table">
@@ -56,7 +62,7 @@
             <tr v-for="member in group.members" :key="member.id">
               <td>
                 <input
-                  v-if="String(member.status).toUpperCase() !== 'ARCHIVED'"
+                  v-if="!manualGroup && String(member.status).toUpperCase() !== 'ARCHIVED'"
                   type="checkbox"
                   :aria-label="`Compare chart ${member.id}`"
                   :checked="selectedCharts(group).includes(member)"
@@ -72,12 +78,12 @@
               <td>{{ member.client_status_label || member.status || '—' }}</td>
               <td>{{ member.provider_name || '—' }}</td>
               <td>
-                <button type="button" class="cnd-open" @click="$emit('open-client', member)">Open</button>
+                <button type="button" class="cnd-open" :disabled="merging" @click="$emit('open-client', member)">Open</button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div class="cnd-merge-controls">
+        <div v-if="mergeGroupKey !== group.key" class="cnd-merge-controls">
           <button type="button" class="btn btn-secondary btn-sm" :disabled="merging || mergeBusy || selectedCharts(group).length < 2" @click="reviewMerge(group)">{{ isCrossAgency(group) ? 'Review chart link' : 'Review merge' }}</button>
         </div>
         <section v-if="mergeGroupKey === group.key" class="cnd-merge-review" aria-label="Review client merge">
@@ -106,6 +112,11 @@
             <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || (mergePreview.guardianAccessDifferences?.length && !keepCurrentGuardianAccess) || merging || mergeBusy" @click="applyMerge(group)">{{ merging ? 'Merging…' : 'Merge client records' }}</button></div>
           </template>
           <p v-if="mergeError" class="cnd-error" role="alert">{{ mergeError }}</p>
+          <div v-if="mergeError && !mergePreview" class="cnd-merge-controls">
+            <button v-for="chart in selectedCharts(group)" :key="chart.id" type="button" class="btn btn-secondary btn-sm"
+              @click="retainChart(group, chart.id)">{{ Number(keepByGroup[group.key]) === Number(chart.id) ? 'Retry comparison' : `Keep chart #${chart.id}` }}</button>
+            <button v-if="!manualGroup" type="button" class="btn btn-secondary btn-sm" @click="cancelMerge">Cancel</button>
+          </div>
         </section>
       </article>
     </div>
@@ -115,14 +126,37 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import api from '../../services/api';
+import DirectorySortControls from './DirectorySortControls.vue';
+import { sortDirectoryRows } from '../../utils/directorySort.js';
 import RecordFieldComparison from './clientChart/RecordFieldComparison.vue';
 
-const emit = defineEmits(['open-client', 'merged']);
+const emit = defineEmits(['open-client', 'merged', 'close', 'busy']);
 
 const groups = ref([]);
 const linkedAgencyCharts = ref([]);
 const agencies = ref([]);
-const props = defineProps({ directoryAgency: String });
+const props = defineProps({ directoryAgency: String, selectedRecords: Array });
+const manualGroup = computed(() => props.selectedRecords?.length === 2
+  ? { key: 'selected-records', memberCount: 2, members: props.selectedRecords }
+  : null);
+const mergedManualChart = ref(null);
+const groupSort = ref('confidence');
+const groupOrder = ref('asc');
+const groupSortFields = {
+  confidence: { label: 'Match strength', value: group => ({ high: 0, medium: 1, low: 2 })[group.confidence] },
+  name: { label: 'Name / initials', value: group => displayName(group) },
+  agency: { label: 'Agency', value: group => group.members[0]?.agency_name },
+  organization: { label: 'Affiliation', value: group => group.members[0]?.organization_name },
+  dob: { label: 'Birth date', value: group => group.members[0]?.date_of_birth },
+  status: { label: 'Client status', value: group => group.members[0]?.client_status_label || group.members[0]?.status },
+  provider: { label: 'Provider', value: group => group.members[0]?.provider_name },
+  updated: { label: 'Last updated', value: group => Math.max(...group.members.map(row => Date.parse(row.updated_at || row.created_at || '') || 0)) },
+  records: { label: 'Number of charts', value: group => group.memberCount }
+};
+const visibleGroups = computed(() => {
+  if (manualGroup.value) return mergedManualChart.value || linkedAgencyCharts.value.length ? [] : [manualGroup.value];
+  return sortDirectoryRows(groups.value, groupSortFields[groupSort.value].value, groupOrder.value);
+});
 const scopedAgency = computed(() => props.directoryAgency === 'all' ? null : (props.directoryAgency || agencyFilter.value));
 const agencyFilter = ref(null);
 const keepByGroup = reactive({}), fieldChoices = reactive({});
@@ -182,6 +216,7 @@ async function retainChart(group, id) {
 async function applyMerge(group) {
   if(!identityConfirmed.value || merging.value)return;
   merging.value=true;mergeError.value='';
+  emit('busy', true);
   try {
     const keepId = Number(keepByGroup[group.key]);
     const crossAgency = mergePreview.value.crossAgency;
@@ -194,12 +229,13 @@ async function applyMerge(group) {
       if (data?.result?.linked !== true) throw Error('The agency chart link could not be confirmed.');
       linkedAgencyCharts.value = chartsToLink;
     }
+    if (manualGroup.value && !crossAgency) mergedManualChart.value = group.members.find(row => Number(row.id) === keepId);
     cancelMerge();
-    await loadGroups();
+    if (!manualGroup.value) await loadGroups();
     emit('merged');
   }
   catch(e){mergeError.value=e.response?.data?.error?.message || e.message || 'The merge could not finish. Your review is still here.';}
-  finally{merging.value=false;}
+  finally{merging.value=false;emit('busy', false);}
 }
 const loading = ref(false);
 const error = ref('');
@@ -207,16 +243,18 @@ const includeArchived = ref(false);
 let scan = 0;
 
 function displayName(group) {
-  const fullName = String(group?.members?.[0]?.full_name || '').trim();
+  const fullName = String(group?.members?.[0]?.full_name || group?.members?.[0]?.initials || '').trim();
   if (fullName) return fullName;
   const first = String(group?.firstName || '');
   const last = String(group?.lastName || '');
   return `${first} ${last}`.trim().replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-function confidenceLabel(value) {
-  if (value === 'high') return 'Same name + DOB';
-  if (value === 'medium') return 'Same name + school';
+function confidenceLabel(group) {
+  if (group === manualGroup.value) return 'Selected charts';
+  if (group.evidence === 'initials_and_birth_date') return 'Same initials and birth date';
+  if (group.confidence === 'high') return 'Same name and birth date';
+  if (group.confidence === 'medium') return 'Same name and affiliation';
   return 'Matching full name';
 }
 
@@ -252,7 +290,18 @@ async function loadGroups() {
   }
 }
 
-watch([scopedAgency, includeArchived], () => { linkedAgencyCharts.value=[]; cancelMerge(); return loadGroups(); }, { immediate: true });
+watch([scopedAgency, includeArchived], () => {
+  if (manualGroup.value) return;
+  linkedAgencyCharts.value = [];
+  cancelMerge();
+  return loadGroups();
+}, { immediate: true });
+watch(manualGroup, group => {
+  if (!group) return;
+  checkedCharts[group.key] = group.members.map(row => Number(row.id));
+  keepByGroup[group.key] = mostRecentChart(group.members);
+  reviewMerge(group);
+}, { immediate: true });
 
 defineExpose({ loadGroups, groups });
 </script>

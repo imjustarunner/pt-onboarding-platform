@@ -90,7 +90,8 @@
 
 
 
-      <select v-model="sortOrder" aria-label="Sort exchange listings"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="agency">Agency A–Z</option></select>
+      <DirectorySortControls v-if="activeTab !== 'schools'" v-model:field="sortField" v-model:order="sortOrder"
+        :fields="sortFields" label="Sort exchange listings" />
       <div v-if="activeTab !== 'schools'" class="cep-search-wrap">
         <span class="cep-search-icon" aria-hidden="true">⌕</span>
         <input
@@ -368,6 +369,8 @@ import {
   matchesQueueSearch
 } from '../../utils/clientQueueSearch.js';
 import api from '../../services/api';
+import DirectorySortControls from '../admin/DirectorySortControls.vue';
+import { sortDirectoryRows } from '../../utils/directorySort.js';
 import ExchangeMatchStatus from './ExchangeMatchStatus.vue';
 import ExchangeMatchingAudit from './ExchangeMatchingAudit.vue';
 import ListingCard from './ListingCard.vue';
@@ -399,11 +402,41 @@ const showPostModal = ref(false);
 const selectedListingId = ref(null);
 const detailScroll = ref(null);
 const searchQuery = ref('');
-const sortOrder=ref('newest');
-const viewPreferenceKey=`exchange-view-v2:${authStore.user?.id || 'anon'}`;
-try{const saved=JSON.parse(localStorage.getItem(viewPreferenceKey)||'{}');if(['newest','oldest','agency'].includes(saved.sort))sortOrder.value=saved.sort;if(['open','closed','requests','mine'].includes(saved.tab))activeTab.value=saved.tab;}catch{}
-watch([activeTab,sortOrder],()=>{try{localStorage.setItem(viewPreferenceKey,JSON.stringify({tab:activeTab.value,sort:sortOrder.value}));}catch{}});
-const sortedListings=computed(()=>[...listings.value].sort((a,b)=>sortOrder.value==='agency' ? String(agencies.value.find(row=>Number(row.id)===Number(a.agencyId))?.name||'').localeCompare(String(agencies.value.find(row=>Number(row.id)===Number(b.agencyId))?.name||'')) || Number(b.id)-Number(a.id) : (sortOrder.value==='oldest'?1:-1)*(Number(a.id)-Number(b.id))));
+const sortField = ref('fit');
+const sortOrder = ref('asc');
+const agencyNames = computed(() => new Map(agencies.value.map(agency => [Number(agency.id), agency.name])));
+const sortFields = {
+  fit: { label: 'Match for my caseload', value: exchangeListingFitRank },
+  created: { label: 'Date posted', value: row => Date.parse(row.createdAt) || Number(row.id) },
+  activity: { label: 'Last updated', value: row => Date.parse(row.updatedAt) },
+  client: { label: 'Client initials', value: row => row.clientInitials },
+  agency: { label: 'Agency', value: row => agencyNames.value.get(Number(row.agencyId)) },
+  status: { label: 'Listing status', value: row => row.status },
+  provider: { label: 'Current provider', value: row => row.currentProviderName },
+  type: { label: 'Service type', value: row => row.serviceType },
+  referral: { label: 'Referral type', value: row => row.referralKind },
+  requests: { label: 'Pending requests', value: row => Number(row.pendingRequestCount || 0) }
+};
+const viewPreferenceKey = `exchange-view-v2:${authStore.user?.id || 'anon'}`;
+try {
+  const saved = JSON.parse(localStorage.getItem(viewPreferenceKey) || '{}');
+  const olderField = { newest: 'created', oldest: 'created', agency: 'agency' }[saved.sort];
+  if (Object.hasOwn(sortFields, saved.field || olderField)) {
+    sortField.value = saved.field || olderField;
+    sortOrder.value = saved.order === 'desc' || saved.sort === 'newest' ? 'desc' : 'asc';
+  }
+  if (['open', 'closed', 'requests', 'mine'].includes(saved.tab)) activeTab.value = saved.tab;
+} catch {}
+watch([activeTab, sortField, sortOrder], () => {
+  try {
+    localStorage.setItem(viewPreferenceKey, JSON.stringify({ tab: activeTab.value, field: sortField.value, order: sortOrder.value }));
+  } catch {}
+});
+const sortedListings = computed(() => sortDirectoryRows(
+  [...listings.value].sort((a, b) => b.id - a.id),
+  (sortFields[sortField.value] || sortFields.fit).value,
+  sortOrder.value
+));
 const actionPending = ref(false);
 const postingReceipt = ref('');
 const auditRevision = ref(0);
@@ -450,8 +483,7 @@ function matchSearch(listing) {
   });
 }
 
-const filteredOpen = computed(() => openListings.value.filter(matchSearch)
-  .sort((a, b) => exchangeListingFitRank(a) - exchangeListingFitRank(b)));
+const filteredOpen = computed(() => openListings.value.filter(matchSearch));
 const profileIndex = computed(() => currentTabList.value.findIndex(row => row.id === selectedListingId.value));
 const selectedRequest = computed(() => myRequests.value
   .filter(request => request.listingId === selectedListingId.value)

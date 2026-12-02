@@ -208,15 +208,11 @@
       </div>
 
       <div class="filter-group cm-filter-row">
-        <!-- Per-agency custom statuses when a tenant is scoped -->
-        <select v-if="clientStatuses.length > 0" v-model="clientStatusFilter" @change="applyFilters" class="filter-select">
+        <select v-model="clientStatusFilter" @change="applyFilters" class="filter-select" aria-label="Client status">
           <option value="">All Client Statuses</option>
-          <option v-for="s in clientStatuses" :key="s.id" :value="String(s.id)">
-            {{ s.label }}
-          </option>
+          <option v-for="status in directoryStatusOptions" :key="status.value" :value="status.value">{{ status.label }}</option>
         </select>
-        <!-- Workflow status filter: shown in platform mode (no per-agency statuses loaded) or always as a secondary filter -->
-        <select v-model="workflowStatusFilter" @change="applyFilters" class="filter-select">
+        <select v-model="workflowStatusFilter" @change="applyFilters" class="filter-select" aria-label="Workflow status">
           <option value="">All Workflow Statuses</option>
           <option v-for="ws in WORKFLOW_STATUS_OPTIONS" :key="ws.value" :value="ws.value">
             {{ ws.label }}
@@ -422,6 +418,7 @@
           <button class="btn btn-secondary btn-sm" type="button" @click="clearSelection">Clear</button>
         </div>
         <div class="bulk-right">
+          <button v-if="selectedMergePair.length === 2" class="btn btn-secondary btn-sm" type="button" :disabled="bulkWorking || loading" @click="manualMergeCharts = selectedMergePair">Merge accounts</button>
           <button v-if="canInvitePortal" class="btn btn-primary btn-sm" type="button" :disabled="selectedIds.size > 200 || loading" @click="openPortalInvites(selectedIds)">Invite selected to portal</button>
           <div class="bulk-group">
             <select v-model="bulkPromoteYear" class="filter-select">
@@ -1313,6 +1310,12 @@
       </section>
     </div>
 
+    <dialog v-if="manualMergeCharts" ref="manualMergeDialog" class="cm-merge-dialog" aria-label="Merge selected accounts"
+      @cancel.prevent="closeManualMerge">
+      <ClientNameDuplicatesPanel :selected-records="manualMergeCharts" @open-client="openManualMergeChart"
+        @close="closeManualMerge" @merged="finishManualMerge" @busy="manualMergeBusy = $event" />
+    </dialog>
+
     <IdentityReviewDrawer
       v-if="identityReviewMode"
       persona="clients"
@@ -1784,6 +1787,18 @@ const creating = ref(false);
 const linkedOrganizations = ref([]);
 const loadingOrganizations = ref(false);
 const clientStatuses = ref([]);
+const directoryStatusCatalog = ref([]);
+const directoryStatusOptions = computed(() => {
+  if (effectiveAgencyScopeId.value && clientStatuses.value.length) {
+    return clientStatuses.value.map(status => ({ value: String(status.id), label: status.label }));
+  }
+  const byKey = new Map([['current', 'Current']]);
+  for (const status of directoryStatusCatalog.value) {
+    const key = String(status.status_key || '').toLowerCase();
+    if (key && !byKey.has(key)) byKey.set(key, status.label);
+  }
+  return [...byKey].map(([key, label]) => ({ value: `key:${key}`, label })).sort((a, b) => a.label.localeCompare(b.label));
+});
 
 // Create-client: Insurance (optional)
 const createInsuranceTypes = ref([]);
@@ -1997,6 +2012,25 @@ const serverTotal = ref(0);
 const selectedIds = ref(new Set());
 const followUpTask = ref(null);
 const selectedClientRecords = ref(new Map());
+const manualMergeCharts = ref(null);
+const manualMergeDialog = ref(null);
+const manualMergeBusy = ref(false);
+const selectedMergePair = computed(() => {
+  if (!canMarkInactive.value || selectedIds.value.size !== 2) return [];
+  return [...selectedIds.value].map(id => selectedClientRecords.value.get(id))
+    .filter(chart => chart && String(chart.status).toUpperCase() !== 'ARCHIVED');
+});
+watch(manualMergeDialog, dialog => dialog?.showModal(), { flush: 'post' });
+function closeManualMerge() { if (!manualMergeBusy.value) manualMergeCharts.value = null; }
+function openManualMergeChart(chart) {
+  closeManualMerge();
+  openClientDetail(chart);
+}
+function finishManualMerge() {
+  clearSelection();
+  fetchClients();
+  loadSideCounts();
+}
 const selectingAllMatching = ref(false);
 const bulkWorking = ref(false);
 const showBulkDeleteDevFillModal = ref(false);
@@ -2519,7 +2553,9 @@ const fetchClients = async ({ background = false } = {}) => {
     if (scopedAgencyId) params.append('agency_id', String(scopedAgencyId));
     if (canBackofficeEdit.value) params.set('includeInactive', String(includeInactive.value));
     if (referralEntryFilter.value) { params.append('referral_entry_id', referralEntryFilter.value); params.append('referral_direction', referralDirectionFilter.value); }
-    if (clientStatusFilter.value) params.append('client_status_id', clientStatusFilter.value);
+    const statusFilter = clientStatusFilter.value;
+    if (statusFilter.startsWith('key:')) params.append('client_status_key', statusFilter.slice(4));
+    else if (statusFilter) params.append('client_status_id', statusFilter);
     if (workflowStatusFilter.value) params.append('status', workflowStatusFilter.value);
     if (summaryFilter.value) params.append('summary_tone', summaryFilter.value);
     if (devFillFilter.value === 'only') params.append('demo', 'only');
@@ -2601,18 +2637,18 @@ const fetchClients = async ({ background = false } = {}) => {
   }
 };
 
+let statusRequestSequence = 0;
 const fetchClientStatuses = async () => {
-  try {
-    const agencyId = effectiveAgencyScopeId.value;
-    if (!agencyId) {
-      clientStatuses.value = [];
-      return;
-    }
-    const response = await api.get('/client-settings/client-statuses', { params: { agencyId }, skipGlobalLoading: true });
-    clientStatuses.value = (response.data || []).filter((s) => s && (s.is_active === undefined || s.is_active === 1 || s.is_active === true));
-  } catch (err) {
-    clientStatuses.value = [];
-  }
+  const request = ++statusRequestSequence;
+  const agencyId = effectiveAgencyScopeId.value;
+  const results = await Promise.allSettled(directoryAgencyIds.value.map(async id => {
+    const { data } = await api.get('/client-settings/client-statuses', { params: { agencyId: id }, skipGlobalLoading: true });
+    return data.filter(status => status && (status.is_active === undefined || status.is_active === 1 || status.is_active === true));
+  }));
+  if (request !== statusRequestSequence) return;
+  const catalog = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  clientStatuses.value = agencyId ? catalog : [];
+  directoryStatusCatalog.value = catalog;
 };
 
 const fetchProviders = async () => {
@@ -3464,7 +3500,7 @@ function restoreListPreferences() {
 watch(() => Object.fromEntries(Object.entries(listPreferences).map(([key,target]) => [key,target.value])), value => { try { localStorage.setItem(listPreferencesKey.value,JSON.stringify(value)); } catch {} }, { deep:true });
 watch(displayMode, () => { if (usingServerPagination.value && sortParts().field === 'initials') fetchClients(); });
 const workspaceState = {
-  clients, clientStatuses, availableProviders, linkedOrganizations, serverTotal, serverSummary,
+  clients, clientStatuses, directoryStatusCatalog, availableProviders, linkedOrganizations, serverTotal, serverSummary,
   searchQuery, parsedSearch, clientStatusFilter, workflowStatusFilter, devFillFilter,
   organizationFilter, providerFilter, skillsOnly, includeInactive, sortBy, currentPage, pageSize, platformTenantFilter,
   renewalFlagFilter, cmViewMode, pendingIntakeCount, exchangeListingCount, nameDuplicateGroupCount,
@@ -3528,9 +3564,9 @@ onMounted(async () => {
   // Deep-link: /admin/clients?client_status_key=prospective
   const statusKeyQ = String(route.query?.client_status_key || route.query?.clientStatusKey || '').trim().toLowerCase();
   if (statusKeyQ) await pickersReady;
-  if (statusKeyQ && Array.isArray(clientStatuses.value) && clientStatuses.value.length) {
-    const match = clientStatuses.value.find((s) => String(s.status_key || '').toLowerCase() === statusKeyQ);
-    if (match?.id) clientStatusFilter.value = String(match.id);
+  if (statusKeyQ) {
+    const match = clientStatuses.value.find(status => String(status.status_key || '').toLowerCase() === statusKeyQ);
+    clientStatusFilter.value = match ? String(match.id) : `key:${statusKeyQ}`;
   }
   await nextTick();
   workspaceReady.value = true;
@@ -3653,6 +3689,9 @@ watch(() => currentPage.value, (newPage, oldPage) => {
 </script>
 
 <style scoped>
+.cm-merge-dialog { width: min(960px, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border, #d9e2ef); border-radius: 12px; color: var(--text-primary); background: var(--card-bg, white); }
+.cm-merge-dialog::backdrop { background: rgb(15 23 42 / 52%); }
+
 .cm-inline-checkbox { display: inline-flex; align-items: center; gap: 8px; }
 .cm-clients-table .cm-client-row--inactive td { background: #eef0f3; }
 [data-theme="dark"] .cm-clients-table .cm-client-row--inactive td { background: #29323c; }

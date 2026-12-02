@@ -64,11 +64,16 @@ export function normalizeDob(value) {
   return dt.toISOString().slice(0, 10);
 }
 
-export function hasMatchingClientBirthDate(a, b) {
-  const date = normalizeDob(a.date_of_birth);
-  if (!date || date.startsWith('0000-') || date !== normalizeDob(b.date_of_birth)) return false;
+function validBirthDate(value) {
+  const date = normalizeDob(value);
+  if (!date || date.startsWith('0000-')) return '';
   const parsed = new Date(`${date}T00:00:00Z`);
-  return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date;
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : '';
+}
+
+export function hasMatchingClientBirthDate(a, b) {
+  const date = validBirthDate(a.date_of_birth);
+  return Boolean(date && date === validBirthDate(b.date_of_birth));
 }
 
 export function hasMatchingClientIdentity(a, b) {
@@ -86,37 +91,56 @@ export function requireMatchingClientIdentities(records) {
 }
 
 function confidenceForMembers(members) {
-  const dobs = members.map((m) => normalizeDob(m.date_of_birth)).filter(Boolean);
+  const dobs = members.map((member) => validBirthDate(member.date_of_birth)).filter(Boolean);
   const uniqueDobs = new Set(dobs);
-  if (dobs.length >= 2 && uniqueDobs.size === 1) return 'high';
-  const orgs = new Set(members.map((m) => Number(m.organization_id)).filter((n) => n > 0));
-  if (orgs.size === 1) return 'medium';
+  if (dobs.length === members.length && uniqueDobs.size === 1) return 'high';
+  const org = Number(members[0].organization_id);
+  if (org > 0 && uniqueDobs.size < 2 && members.every((member) => Number(member.organization_id) === org)) return 'medium';
   return 'low';
 }
 
+function initialsMatchKey(value) {
+  return normalizeNamePart(value).replace(/[^\p{L}]/gu, '');
+}
+
 export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) {
-  const byKey = new Map();
+  const names = new Map();
+  const initialsAndBirthDates = new Map();
+  const nameKeysById = new Map();
+  const add = (groups, key, client) => {
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(client);
+  };
+
   for (const client of clients || []) {
-    if (looksLikeInitialsOnly(client?.full_name, client?.initials)) continue;
-    if (!parseFullName(client?.full_name)) continue;
-    const key = fullNameMatchKey(client?.full_name);
-    if (!key) continue;
-    if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key).push(client);
+    if (!looksLikeInitialsOnly(client.full_name, client.initials) && parseFullName(client.full_name)) {
+      const name = fullNameMatchKey(client.full_name);
+      nameKeysById.set(client.id, name);
+      add(names, name, client);
+    }
+
+    // Older charts sometimes store the initials in the name field.
+    const initials = initialsMatchKey(client.initials ||
+      (looksLikeInitialsOnly(client.full_name) ? client.full_name : ''));
+    const dob = validBirthDate(client.date_of_birth);
+    if (initials.length >= 2 && dob) add(initialsAndBirthDates, `${initials}|${dob}`, client);
   }
 
   const groups = [];
-  for (const [key, members] of byKey) {
+  for (const [key, members] of names) {
     if (members.length < minGroupSize) continue;
     const { first: firstName, last: lastName } = parseFullName(members[0].full_name);
-    groups.push({
-      key,
-      firstName,
-      lastName,
-      confidence: confidenceForMembers(members),
-      memberCount: members.length,
-      members
-    });
+    groups.push({ key, firstName, lastName, confidence: confidenceForMembers(members), memberCount: members.length, members });
+  }
+
+  for (const [key, members] of initialsAndBirthDates) {
+    if (members.length < minGroupSize) continue;
+    const firstNameKey = nameKeysById.get(members[0].id);
+    if (firstNameKey && names.get(firstNameKey).length === members.length
+      && members.every((member) => nameKeysById.get(member.id) === firstNameKey)) continue;
+    // Use a chart ID for the group identifier so the key carries no birth date.
+    groups.push({ key: `initials:${members[0].id}`, firstName: key.split('|')[0], lastName: '',
+      evidence: 'initials_and_birth_date', confidence: 'medium', memberCount: members.length, members });
   }
 
   const rank = { high: 0, medium: 1, low: 2 };

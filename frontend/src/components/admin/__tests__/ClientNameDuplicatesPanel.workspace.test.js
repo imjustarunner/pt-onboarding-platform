@@ -55,3 +55,32 @@ it('preselects the most recently updated chart and changes a field without anoth
   expect(api.post).toHaveBeenCalledWith('/clients/merge', expect.objectContaining({ keepId: 2, fieldChoices: { email: 1 } }), expect.anything());
   w.unmount();
 });
+
+it('opens the same comparison directly from two selected charts outside the duplicate list', async () => {
+  vi.clearAllMocks();
+  const charts = [
+    { id: 71, status: 'ACTIVE', full_name: 'Synthetic Student', organization_name: 'Office' },
+    { id: 72, status: 'ACTIVE', full_name: 'Synthetic Student', organization_name: 'School' }
+  ];
+  api.post.mockImplementation(async path => ({ data: path.endsWith('preview')
+    ? { keep: { id: 71 }, others: [{ id: 72 }], fields: [] }
+    : { ok: true }
+  }));
+  const wrapper = mount(Panel, { props: { selectedRecords: charts } });
+  try {
+    await flushPromises();
+    expect(api.get).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/clients/merge/preview', {
+      keepId: 71, sourceIds: [72], fieldChoices: {}
+    }, { skipGlobalLoading: true });
+    const merge = wrapper.findAll('button').find(button => button.text() === 'Merge client records');
+    expect(merge.attributes('disabled')).toBeDefined();
+    await wrapper.findAll('label').find(label => label.text().includes('confirmed they are the same person')).get('input').setValue(true);
+    await merge.trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('merged')).toHaveLength(1);
+    expect(wrapper.text()).toContain('Open combined chart');
+  } finally {
+    wrapper.unmount();
+  }
+});
