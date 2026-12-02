@@ -45,16 +45,20 @@ jobs:
       - name: Configure isolated native MySQL8 transport
         env:
           ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends socat
           echo "HIRING_ONBOARDING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "WORKFLOW_MYSQL_ASSIGNED_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "WORKFLOW_MYSQL_SERVICE_ID=$MYSQL_SERVICE_ID" >> "$GITHUB_ENV"
           socat UNIX-LISTEN:$HUB_SCOPE_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$HUB_SCOPE_MYSQL_SOCKET" ]; then break; fi
             sleep 1
           done
           test -S "$HUB_SCOPE_MYSQL_SOCKET"
+          socat TCP-LISTEN:15306,bind=127.0.0.1,reuseaddr,fork TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
       - name: Combined backend, school atomicity, encryption and prehire incident regressions
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.coordinated-school-release.config.js --reporter=default --reporter=json --outputFile=/tmp/coordinated-backend.json
       - name: Combined portal, bulk-provider, navigation and hiring interfaces
@@ -70,6 +74,31 @@ jobs:
             assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
             console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));
           }
+          NODE
+      - name: Verify exact release migration guards against isolated MySQL8
+        env:
+          DB_USER: root
+          DB_PASSWORD: ''
+          CLINICAL_DB_USER: root
+          CLINICAL_DB_PASSWORD: ''
+          COORDINATED_RELEASE_APPROVAL: owner-release-20261202
+          COORDINATED_RELEASE_OPERATION: apply
+          COORDINATED_RELEASE_RESULT_FILE: /tmp/coordinated-migration-guard.json
+        run: |
+          node --input-type=module <<'NODE'
+          import mysql from './backend/node_modules/mysql2/promise.js';
+          import {spawnSync} from 'node:child_process';import fs from 'node:fs';import assert from 'node:assert/strict';
+          const db=await mysql.createConnection({host:'127.0.0.1',port:15306,user:'root',multipleStatements:true});
+          try{
+            await db.query('CREATE DATABASE onboarding_stage;CREATE DATABASE onboarding_stage_clinical;USE onboarding_stage;CREATE TABLE migrations_log(id INT AUTO_INCREMENT PRIMARY KEY,migration_name VARCHAR(255),execution_time_ms INT,success BOOLEAN,error_message TEXT);CREATE TABLE client_phi_documents(id INT PRIMARY KEY);CREATE TABLE agencies(id INT PRIMARY KEY,slug VARCHAR(50));CREATE TABLE portal_transition_campaign_queue(id INT,agency_id INT,state VARCHAR(20),external_message_id VARCHAR(255),sent_at DATETIME,approval_reference VARCHAR(200));CREATE TABLE portal_transition_campaign_windows(window_key VARCHAR(16),attempts INT,started_at DATETIME,completed_at DATETIME)');
+            for(let n=0;n<2;n++){
+              const r=spawnSync(process.execPath,['backend/src/scripts/coordinatedSchoolRelease.mjs'],{env:process.env,encoding:'utf8'});
+              assert.equal(r.status,0,r.stdout+r.stderr);const p=JSON.parse(fs.readFileSync(process.env.COORDINATED_RELEASE_RESULT_FILE));
+              assert.equal(p.passed,true);assert.equal(p.syntheticFixtureRetired,true);assert.ok(p.migrations.every(m=>m.applied===(n===0)&&m.alreadyApplied===(n===1)));
+            }
+            const [[ledger]]=await db.query('SELECT COUNT(*) AS n FROM migrations_log');assert.equal(ledger.n,2);
+            console.log(JSON.stringify({migrationGuardPassed:true,exactSqlAppliedOnce:true,repeatedApplySkipped:true,crossSchemaCommitRollbackPassed:true}));
+          }finally{await db.query('DROP DATABASE onboarding_stage;DROP DATABASE onboarding_stage_clinical');await db.end();}
           NODE
       - uses: actions/upload-artifact@v4
         if: always()

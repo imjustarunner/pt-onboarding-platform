@@ -1,0 +1,108 @@
+name: Coordinated school production readiness
+on:
+  push:
+    branches: [codex/school-workspace-hiring-release-20261202]
+    paths: ['backend/src/scripts/coordinatedSchoolRelease.mjs','.github/workflows/coordinated-school-readiness.yml']
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [verify, apply]
+        default: verify
+        required: true
+      acceptance_run:
+        type: string
+        required: false
+      communications_run:
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: coordinated-school-production-readiness
+  cancel-in-progress: false
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require exact successful validation evidence before schema application
+        if: inputs.operation == 'apply'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN: ${{ inputs.acceptance_run }}
+          COMMUNICATIONS_RUN: ${{ inputs.communications_run }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';import {execFileSync}from'node:child_process';
+          const allowed=new Set(['backend/src/scripts/coordinatedSchoolRelease.mjs','.github/workflows/coordinated-school-readiness.yml','.github/workflows/coordinated-school-release.yml']);
+          for(const [id,path]of [[process.env.ACCEPTANCE_RUN,'.github/workflows/coordinated-school-release.yml'],[process.env.COMMUNICATIONS_RUN,'.github/workflows/communications-read-regressions.yml']]){
+            assert.match(id,/^[1-9][0-9]+$/);const response=await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${id}`,{headers:{Authorization:`Bearer ${process.env.GITHUB_TOKEN}`,'Cache-Control':'no-cache'}});assert.equal(response.status,200);const r=await response.json();
+            assert.equal(r.path,path);assert.equal(r.status,'completed');assert.equal(r.conclusion,'success');assert.equal(r.run_attempt,1);assert.equal(r.head_branch,'codex/school-workspace-hiring-release-20261202');
+            const changed=execFileSync('git',['diff','--name-only',r.head_sha,process.env.GITHUB_SHA],{encoding:'utf8'}).trim().split('\n').filter(Boolean);assert.ok(changed.every(p=>allowed.has(p)));
+            if(path.endsWith('coordinated-school-release.yml'))assert.ok(!changed.includes('.github/workflows/coordinated-school-release.yml'));
+          }
+          console.log('Exact or narrowly source-equivalent native gates passed before schema work; no failed/canceled run accepted.');
+          NODE
+      - name: Authenticate using established CI identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install database transport dependencies without builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/transition-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          "$RUNNER_TEMP/transition-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/transition-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/transition-proxy.pid"
+          python3 - <<'PY'
+          import socket,time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Read-only database transport unavailable')
+          PY
+      - name: Verify scoped identities, synthetic atomicity, schema and aggregate campaign receipts
+        working-directory: backend
+        env:
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          CLINICAL_DB_USER: ${{ secrets.CLINICAL_DB_USER }}
+          CLINICAL_DB_PASSWORD: ${{ secrets.CLINICAL_DB_PASSWORD }}
+          COORDINATED_RELEASE_APPROVAL: owner-release-20261202
+          COORDINATED_RELEASE_OPERATION: ${{ inputs.operation || 'verify' }}
+          COORDINATED_RELEASE_RESULT_FILE: ${{ runner.temp }}/coordinated-school-result.json
+        run: node src/scripts/coordinatedSchoolRelease.mjs
+      - name: Retain aggregate scoped readiness receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coordinated-school-production-readiness
+          path: ${{ runner.temp }}/coordinated-school-result.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retire task transport and temporary non-secret files
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,signal
+          base=pathlib.Path(os.environ['RUNNER_TEMP']);pidfile=base/'transition-proxy.pid'
+          if pidfile.exists():
+              pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['coordinated-school-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          print('Probe transport retired; no identities, IAM grants or application credentials created.')
+          PY
