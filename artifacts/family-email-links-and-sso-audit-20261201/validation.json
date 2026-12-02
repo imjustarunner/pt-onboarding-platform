@@ -1,7 +1,7 @@
 {
   "familyEmail": {
     "config": "backend/vitest.family-email-links.config.js",
-    "passed": 749,
+    "passed": 750,
     "failed": 0,
     "skipped": 40,
     "filesPassed": 63,
@@ -47,7 +47,8 @@
     "Sparse checkout initially omitted migration fixtures and a required public frontend SVG. Added those existing repository paths.",
     "Updated the fee-acknowledgment fixture to exercise the new family portal helper and expected AuricWell host.",
     "An escaped regex in the initial legacy-navigation helper failed syntax validation and was corrected before the final passing tests.",
-    "Restarted one local build after adding the final other-tenant redirect guard. No deployment was canceled."
+    "Restarted one local build after adding the final other-tenant redirect guard. No deployment was canceled.",
+    "The new pending-family cancellation test initially used a mismatched mocked consent email. It now verifies the exact recipient-checked address and passes."
   ],
   "limits": [
     "40 native MySQL cases were skipped locally; no production database was used.",
