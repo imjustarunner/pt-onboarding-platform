@@ -1,0 +1,36 @@
+import{test}from'node:test';import assert from'node:assert/strict';
+import{releaseWorkflowInventory}from'./check-release-workflow-inventory.mjs';
+const sha='a'.repeat(40),repository='owner/repo',base='https://api.github.com/repos/'+repository+'/';
+const run=(id,extra={})=>({id,head_sha:sha,head_branch:'main',event:'push',path:'.github/workflows/check-'+id+'.yml',run_attempt:1,status:'completed',conclusion:'success',check_suite_id:id+100,...extra});
+const suite=id=>({id:id+100,head_sha:sha,head_branch:'main',app:{slug:'github-actions'}});
+function fixture({listed=[],suites=[],checks={},direct={}}={}){const calls=[];return{calls,fetchImpl:async url=>{calls.push(url);const p=url.slice(base.length);let d;
+ if(p.startsWith('actions/runs?'))d={total_count:listed.length,workflow_runs:listed};
+ else if(p.startsWith('commits/'))d={total_count:suites.length,check_suites:suites};
+ else if(p.startsWith('check-suites/')){const id=p.split('/')[1],rows=checks[id]||[];d={total_count:rows.length,check_runs:rows};}
+ else if(p.startsWith('actions/runs/'))d=direct[p.split('/')[2]];
+ if(!d)throw Error('Unexpected fetch '+p);return{ok:true,json:async()=>d};}};}
+const check=id=>({details_url:'https://github.com/'+repository+'/actions/runs/'+id+'/job/1'});
+const options={candidate:sha,repository,token:'synthetic only'};
+test('finds omitted exact-main results through actual check suites and verified direct workflow records',async()=>{
+ const f=fixture({listed:[run(1)],suites:[suite(1),suite(2)],checks:{101:[check(1)],102:[check(2)]},direct:{1:run(1),2:run(2)}});const r=await releaseWorkflowInventory({...options,...f});assert.deepEqual(r.runs.map(x=>x.id),[1,2]);assert.deepEqual(r.unresolvedMainCheckSuites,[]);
+});
+test('manual workflow identity is retained for the existing gates to exclude without creating a dependency cycle',async()=>{
+ const f=fixture({suites:[suite(3)],checks:{103:[check(3)]},direct:{3:run(3,{event:'workflow_dispatch'})}});const r=await releaseWorkflowInventory({...options,...f});assert.equal(r.runs[0].event,'workflow_dispatch');
+});
+test('a queued main suite with no visible jobs cannot disappear from readiness',async()=>{
+ const r=await releaseWorkflowInventory({...options,...fixture({listed:[run(1)],suites:[suite(2)]})});assert.deepEqual(r.unresolvedMainCheckSuites,[102]);
+});
+test('foreign-source, foreign-branch and mismatched check-suite workflow records fail closed',async()=>{
+ for(const extra of [{head_sha:'b'.repeat(40)},{head_branch:'feature'},{check_suite_id:777}])await assert.rejects(releaseWorkflowInventory({...options,...fixture({suites:[suite(1)],checks:{101:[check(1)]},direct:{1:run(1,extra)}})}),/does not match/);
+});
+test('untrusted URLs cannot redirect token-bearing workflow discovery',async()=>{
+ const f=fixture({suites:[suite(1)],checks:{101:[{details_url:'https://other.invalid/owner/repo/actions/runs/1'}]}});await assert.rejects(releaseWorkflowInventory({...options,...f}),/Untrusted/);assert.equal(f.calls.some(x=>x.includes('other.invalid')),false);
+});
+test('failure and rerun evidence survive discovery; contradictory identities are rejected',async()=>{
+ const bad=run(1,{conclusion:'failure',run_attempt:2});const r=await releaseWorkflowInventory({...options,...fixture({suites:[suite(1)],checks:{101:[check(1)]},direct:{1:bad}})});assert.equal(r.runs[0].conclusion,'failure');assert.equal(r.runs[0].run_attempt,2);
+ await assert.rejects(releaseWorkflowInventory({...options,...fixture({listed:[run(1)],suites:[suite(1)],checks:{101:[check(1)]},direct:{1:bad}})}),/Inconsistent/);
+});
+test('incomplete pagination and either API failure stop production rather than returning partial success',async()=>{
+ for(const target of ['actions/runs?','commits/'])await assert.rejects(releaseWorkflowInventory({...options,fetchImpl:async url=>url.includes(target)?{ok:false,status:503}:{ok:true,json:async()=>url.includes('commits/')?{total_count:0,check_suites:[]}:{total_count:0,workflow_runs:[]}}}),/blocked/);
+ await assert.rejects(releaseWorkflowInventory({...options,fetchImpl:async url=>({ok:true,json:async()=>url.includes('commits/')?{total_count:101,check_suites:[]}:{total_count:0,workflow_runs:[]}})}),/truncation/);
+});

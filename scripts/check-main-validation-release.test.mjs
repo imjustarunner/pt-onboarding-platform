@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mainValidationState,verifyMainValidation} from './check-main-validation-release.mjs';
+import {mainValidationState,verifyMainValidation as implementation} from './check-main-validation-release.mjs';
+const verifyMainValidation=options=>implementation({...options,fetchImpl:async(url,init)=>url.includes('/check-suites?')?{ok:true,json:async()=>({total_count:0,check_suites:[]})}:options.fetchImpl(url,init)});
 const sha='a'.repeat(40),created='2026-12-01T12:00:00Z',now=Date.parse(created)+120000;
 const run=(id,path,extra={})=>({id,name:path,path,head_sha:sha,head_branch:'main',event:'push',status:'completed',conclusion:'success',run_attempt:1,created_at:created,...extra});
 const comm=()=>run(1,'.github/workflows/communications-read-regressions.yml');

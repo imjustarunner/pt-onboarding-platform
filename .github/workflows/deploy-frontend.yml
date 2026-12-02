@@ -42,6 +42,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       statuses: read
       id-token: write
 

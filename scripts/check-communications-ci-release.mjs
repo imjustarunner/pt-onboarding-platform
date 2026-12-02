@@ -1,3 +1,4 @@
+import {releaseWorkflowInventory} from './check-release-workflow-inventory.mjs';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -18,9 +19,7 @@ export async function verifyCommunicationCi({candidate,repository,token,required
  if(!/^[a-f0-9]{40}$/i.test(candidate||'')||!/^[-\w.]+\/[-\w.]+$/.test(repository||'')||!token)throw Error('Exact source, repository and scoped Actions token are required.');
  const started=now();
  while(true){
-  const response=await fetchImpl(`https://api.github.com/repos/${repository}/actions/runs?head_sha=${candidate}&event=push&per_page=100`,{headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(20000),redirect:'error'});
-  if(!response.ok)throw Error(`Cannot verify communications CI (${response.status}); production promotion is blocked.`);
-  const data=await response.json();if(!Array.isArray(data.workflow_runs))throw Error('Actions returned no verifiable workflow result.');
+  const inventory=await releaseWorkflowInventory({candidate,repository,token,fetchImpl});const data={workflow_runs:inventory.runs};
   const state=communicationRunState(data.workflow_runs,candidate);
   if(state.state==='passed')return {communicationsMainCiPassed:true,candidate,runId:state.runId,url:state.url};
   if(state.state==='missing'&&!required)return {communicationsMainCiRequired:false,candidate,reason:'No communications inputs changed and no main communications run exists.'};

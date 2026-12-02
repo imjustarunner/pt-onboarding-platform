@@ -4,6 +4,7 @@ on:
 permissions:
   contents: read
   actions: read
+  checks: read
 concurrency:
   group: transition-campaign-readonly-readiness
   cancel-in-progress: false

@@ -1,3 +1,4 @@
+import {releaseWorkflowInventory} from './check-release-workflow-inventory.mjs';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -27,15 +28,11 @@ export async function verifyMainValidation({candidate,repository,token,fetchImpl
  if(!/^[a-f0-9]{40}$/i.test(candidate||'')||!/^[-\w.]+\/[-\w.]+$/.test(repository||'')||!token)throw Error('Exact source, repository and scoped Actions token are required.');
  const started=now();let fingerprint=null,stableSince=now(),lastReport=0;
  while(true){
-  const response=await fetchImpl(`https://api.github.com/repos/${repository}/actions/runs?head_sha=${candidate}&event=push&branch=main&per_page=100`,{
-   headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000),redirect:'error'});
-  if(!response.ok)throw Error(`Main validation metadata unavailable (${response.status}); production work is blocked.`);
-  const data=await response.json();
-  if(!Array.isArray(data.workflow_runs)||Number(data.total_count)>100||Number(data.total_count)!==data.workflow_runs.length)throw Error('Complete main validation metadata is required; production work is blocked.');
+  const inventory=await releaseWorkflowInventory({candidate,repository,token,fetchImpl});const data={workflow_runs:inventory.runs};
   const state=mainValidationState(data.workflow_runs,candidate,{now:now(),requireCommunications});
   const current=data.workflow_runs.filter(r=>r.head_sha===candidate&&r.head_branch==='main'&&r.event==='push'&&!deployments.has(r.path)).map(r=>r.id).sort().join(',');
   if(current!==fingerprint){fingerprint=current;stableSince=now();}
-  if(state.state==='passed'&&now()-stableSince>=stableMs)return {allObservedMainValidationsPassed:true,candidate,workflowCount:state.runs.length,indexStableMs:now()-stableSince,runs:state.runs};
+  if(state.state==='passed'&&!inventory.unresolvedMainCheckSuites.length&&now()-stableSince>=stableMs)return {allObservedMainValidationsPassed:true,candidate,workflowCount:state.runs.length,indexStableMs:now()-stableSince,runs:state.runs};
   if(now()-started>=maxWaitMs)throw Error('Main validations are still missing or pending; production work is blocked.');
   if(now()-lastReport>=30000){console.log(JSON.stringify({mainValidationPending:true,candidate,pendingCount:state.pending?.length??null,indexSettled:now()-stableSince>=stableMs}));lastReport=now();}
   await pause(pollMs);

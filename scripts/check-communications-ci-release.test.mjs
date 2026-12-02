@@ -1,8 +1,9 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {communicationPathsChanged,communicationRunState,verifyCommunicationCi} from './check-communications-ci-release.mjs';
+import {communicationPathsChanged,communicationRunState,verifyCommunicationCi as implementation} from './check-communications-ci-release.mjs';
+const verifyCommunicationCi=options=>implementation({...options,fetchImpl:async(url,init)=>url.includes('/check-suites?')?{ok:true,json:async()=>({total_count:0,check_suites:[]})}:options.fetchImpl(url,init)});
 const sha='a'.repeat(40),base={id:1,path:'.github/workflows/communications-read-regressions.yml',event:'push',head_branch:'main',head_sha:sha,run_attempt:1,status:'completed',conclusion:'success',html_url:'https://example.invalid/1'};
 const options={candidate:sha,repository:'owner/repository',token:'synthetic-only',pause:async()=>{}};
-const response=runs=>({ok:true,json:async()=>({workflow_runs:runs})});
+const response=runs=>({ok:true,json:async()=>({total_count:runs.length,workflow_runs:runs})});
 test('maps the communications workflow input paths without requiring unrelated frontend changes',()=>{
  for(const p of ['backend/src/services/mobile/conversa.service.js','backend/src/models/CommunicationConversation.model.js','backend/vitest.communications-read.config.js','frontend/src/components/messages/X.vue','.github/workflows/communications-read-regressions.yml'])assert.equal(communicationPathsChanged([p]),true);
  assert.equal(communicationPathsChanged(['frontend/src/components/schedule/X.vue','docs/note.txt']),false);
