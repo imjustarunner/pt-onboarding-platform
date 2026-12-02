@@ -1,0 +1,19 @@
+{
+  "backend": {
+    "passed": 1180,
+    "optionalSkipped": 61,
+    "filesPassed": 128,
+    "filesSkipped": 8
+  },
+  "frontend": {
+    "passed": 101,
+    "filesPassed": 13
+  },
+  "nativeMysql": {
+    "passed": 6,
+    "productionDataUsed": false
+  },
+  "vueCompile": "Both changed components passed",
+  "fullIntegratedBuild": "Release coordinator validation required",
+  "deployed": false
+}

@@ -145,7 +145,8 @@
             <td class="ona-td ona-td-muted">{{ fmtDate(e.hired_at) }}</td>
             <td class="ona-td ona-td-muted">{{ fmtDate(e.created_at) }}</td>
             <td class="ona-td">
-              <div v-if="e.progress_pct === 100" class="ona-complete-row">
+              <div v-if="e.onboarding_completed_at && e.awaiting_supervisor_count" class="ona-progress-cell"><strong>Submitted · awaiting supervisor signature</strong><small>The employee’s part is complete. Final activation is waiting on the supervisor.</small></div>
+              <div v-else-if="e.progress_pct === 100" class="ona-complete-row">
                 <div class="ona-progress-bar-wrap">
                   <div class="ona-progress-bar-fill ona-progress-bar-complete" style="width:100%"></div>
                 </div>
@@ -169,7 +170,7 @@
               <div class="ona-row-actions">
                 <button class="ona-invite-btn" :disabled="portalOpening === e.id" @click="openPortal(e)">{{ portalOpening === e.id ? 'Opening…' : 'View onboarding portal ↗' }}</button>
                 <router-link :to="packagesRoute(e.id)" class="ona-invite-btn">Manage hire packages</router-link>
-                <button v-if="e.onboarding_completed_at" class="ona-invite-btn" @click.stop="activate(e)">Mark active</button>
+                <button v-if="e.onboarding_completed_at" class="ona-invite-btn" :disabled="!!e.awaiting_supervisor_count" :title="e.awaiting_supervisor_count ? 'The supervisor must countersign before activation.' : 'Review and activate this employee'" @click.stop="activate(e)">Mark active</button>
                 <button class="ona-invite-btn" @click.stop="openInviteMenu(e.id)">Send Invite ▾</button>
                 <div v-if="inviteMenu === e.id" class="ona-invite-dropdown" @mouseleave="inviteMenu = null">
                   <button class="ona-action-item" @click="sendInvite(e, 'token'); inviteMenu = null">

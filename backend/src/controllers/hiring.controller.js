@@ -4685,6 +4685,7 @@ export const listPrehireCandidates = async (req, res, next) => {
 // Returns ONBOARDING status users with task progress.
 export const listOnboardingCandidates = async (req, res, next) => {
   try {
+    const {SUPERVISION_AGREEMENT_VERSION}=await import('../content/supervisionAgreement.en.js');
     const agencyId = resolveHiringAgencyId(req);
     if (agencyId) {
       try {
@@ -4702,6 +4703,13 @@ export const listOnboardingCandidates = async (req, res, next) => {
          u.id, u.first_name, u.last_name, u.email, u.personal_email, u.work_email,
          u.status, u.hired_at, u.created_at, hj.onboarding_started_at, hj.onboarding_completed_at,
          hp.applied_role AS job_title,
+         (SELECT COUNT(*) FROM supervisor_assignments sa
+          JOIN supervision_agreements agreement ON agreement.assignment_id=sa.id
+            AND agreement.supervisor_user_id=sa.supervisor_id AND agreement.supervisee_user_id=sa.supervisee_id
+            AND agreement.agency_id=sa.agency_id AND agreement.version=? AND agreement.revoked_at IS NULL
+          WHERE sa.supervisee_id=u.id AND sa.agency_id=hj.agency_id AND (? IS NULL OR sa.agency_id=?)
+            AND COALESCE(sa.supervisor_type,'clinical') IN ('clinical','billing')
+            AND agreement.supervisee_signed_at IS NOT NULL AND agreement.supervisor_signed_at IS NULL) AS awaiting_supervisor_count,
          (
            SELECT COUNT(*) FROM tasks t
            WHERE t.assigned_to_user_id = u.id
@@ -4741,7 +4749,7 @@ export const listOnboardingCandidates = async (req, res, next) => {
          ${agencyClause}
        GROUP BY u.id, hp.id
        ORDER BY u.hired_at DESC, u.created_at DESC`,
-      []
+      [SUPERVISION_AGREEMENT_VERSION,agencyId,agencyId]
     );
 
     const result = rows.map((r) => {
@@ -4751,6 +4759,7 @@ export const listOnboardingCandidates = async (req, res, next) => {
         ...r,
         task_total: total,
         task_completed: completed,
+        awaiting_supervisor_count: Number(r.awaiting_supervisor_count)||0,
         overdue_count: parseInt(r.overdue_count, 10) || 0,
         progress_pct: total > 0 ? Math.round((completed / total) * 100) : 0
       };

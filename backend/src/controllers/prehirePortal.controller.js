@@ -670,7 +670,7 @@ export const portalComplete = async (req, res, next) => {
         return res.status(400).json({ error: { message: 'Set your password before submitting onboarding.' } });
       }
       const journey = await completeOnboarding(req.portalUser.id, requiredSubmissionKeys(state.workflow.steps.onboarding, !!state.candidate.workEmail));
-      return res.json({ ok: true, journey, advancedTo: 'ONBOARDING', message: 'Onboarding submitted. People Operations will review and activate your account. Recorded time was submitted to payroll.' });
+      return res.json({ ok: true, journey, advancedTo: 'ONBOARDING', message: state.progress.awaitingSupervisor ? 'Your part is complete and submitted. Awaiting supervisor signature before final approval. Recorded time was submitted to payroll.' : 'Onboarding submitted. People Operations will review and activate your account. Recorded time was submitted to payroll.' });
     }
     const {completePrehireForReview}=await import('../services/hirePrehireCompletion.service.js');
     res.json(await completePrehireForReview({userId:req.portalUser.id}));

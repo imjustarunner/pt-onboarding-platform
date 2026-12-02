@@ -1,0 +1,108 @@
+ONBOARDING EMPLOYEE SUBMISSION / SUPERVISOR WAIT — DECEMBER 1, 2026
+
+Branch: codex/onboarding-await-supervisor-20261201
+Base/dependency: 111208cd8f0f94ace9941aecc1cde64179e2a6f0
+That parent supplies the signature visibility, private signer notices, scoped
+agreement access and contract defaults. It depends on ffc727617a6caad6fa15dfbb4892bd1560d70540
+and its earlier hiring prerequisite 4dcaff5bbc8f03833efbd1ca3d066a3ba0f62117.
+The separate designated release coordinator integrates these dependencies with
+the latest released source, resolves overlaps without losing other chats' work,
+runs the affected validation/full integrated build, and releases backend/frontend
+together. No merge or production deployment was performed by this chat.
+Target: ptonboard-dev/us-west3, onboarding-backend and onboarding-frontend.
+No migration, signature backfill, data reset, new role or manual activation.
+
+BEHAVIOR
+- An employee's saved individual signature is sufficient for that supervision
+  step in THEIR submission/progress and password setup. The two-party agreement
+  remains incomplete until the supervisor also personally signs.
+- They can complete all other required paperwork, profiles and training, prepare
+  their password and submit to People Operations while the countersignature waits.
+- Submitted portal: 'Your part is complete' / 'Awaiting supervisor signature', with
+  clear wording that another signature is required and the employee need not sign
+  again. The document and its real signer states remain visible and refreshable.
+- Staff onboarding queue shows 'Submitted · awaiting supervisor signature' even
+  at 100% employee task progress. Activation is visibly disabled while that wait
+  exists and becomes available on refresh when the supervisor has signed.
+- Final activation also checks BOTH signatures on the current assigned agreement
+  on the server. A direct request, stale staff UI, old agreement version, changed
+  assignment or missing employee signature cannot substitute for those signatures.
+- The current saved supervision contract/assignment requirements remain in effect.
+  A required missing clinical supervisor still needs People Operations review.
+  Legacy NULL clinical assignment types follow the same guard as explicit clinical.
+- Existing required forms, training quizzes, handbook, employee signature, payroll
+  submission transaction, password setup prerequisites, status and normal final
+  People Operations approval remain in place. No account is auto-activated.
+- Existing onboarding_completed_at continues to denote employee submission, as
+  the review interface already uses it. It does not assert a completed supervisor
+  agreement or an active employee. No existing timestamp or signature was changed.
+- Candidate notification wording now says information submitted for review, with
+  a separate supervisor wait. A supervisor signature is never recorded by merely
+  reading, refreshing, submitting, sending an email or clearing a notification.
+- The new shared pure-JS progress helper is explicitly copied into the backend
+  container image; retain that Dockerfile addition during integration.
+
+VALIDATION
+Backend hiring/supervision regression: 1180 passed, 61 optional skipped;
+128 files passed and 8 skipped, 1241 total.
+NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.supervision-onboarding.config.js --maxWorkers=4 --testTimeout=20000
+
+Frontend hiring regression: 101 tests / 13 files passed.
+frontend/node_modules/.bin/vitest run
+ --config frontend/vitest.hiring-workspace.config.js --maxWorkers=4
+New portal cases exercise enabled submission with only the supervisor pending,
+missing-own-signature refusal, retained submitted state and fresh countersignature
+state. Staff UI test checks pending at 100%, disabled activation, then refreshed
+activation after the remaining signature is saved.
+
+Native disposable LOCAL MySQL: 6 passed. Tests use real migrations/task foreign
+keys and actual signature/submission guard SQL. They exercise both signing orders,
+signed-copy rollback/retry, standard assignment notices, own-signature submission
+versus strict activation, legacy NULL assignment type, current version enforcement,
+and the real staff queue query with same-company and other-company parameters.
+SUPERVISION_AGREEMENT_TEST_SOCKET=/private/tmp/supervision-signing-test.<id>/mysql.sock
+ NODE_OPTIONS=--experimental-sqlite frontend/node_modules/.bin/vitest run
+ --config backend/vitest.supervision-onboarding.config.js
+ backend/src/services/__tests__/meetingSupervisionAgreementSigning.mysql.test.js
+ --maxWorkers=1 --testTimeout=20000
+The local server and data directory were shut down/removed after validation.
+Both changed Vue components also compiled with compiler-sfc. git diff --check passed.
+No full integrated production-app build or live onboarding/signature change is claimed.
+
+OWNER-REQUESTED STAFF MESSAGES
+The owner explicitly authorized one thank-you / signing-direction email each to
+Lillian and Brittany. Their stored destinations were read only for those two IDs
+and ITSCO company 2. Agreement 503 still has the employee signature and lacks the
+supervisor countersignature; no signature was applied or changed by the agent.
+Two separate mail requests used the Codex Assistant preflight and send endpoints,
+with the same request IDs from preflight through verification. Sender and Reply-To:
+technology@itsco.health. Execution identity codex-assistant-mail@ptonboard-dev.iam.gserviceaccount.com;
+application actor codex_assistant, with the owner recorded separately as approver.
+Google issued a narrowly scoped ID token; no human app session, forged JWT, stored
+password, signing secret, IAM grant or service-account access token was used.
+The initial broad gcloud token helper was denied; the existing narrow Google
+OpenID-token capability worked. No IAM permission was changed.
+Messages explicitly say the software correction is tested and awaiting the release
+coordinator, not already live. Brittany's link opens her normal staff agreement page:
+https://app.itsco.health/itsco/supervision/agreements?agreementId=503
+Lillian is told her signature is saved, how to continue her remaining steps now,
+and that final submission may wait until release or the supervisor signs.
+See MAIL-RECEIPT.json. Transport/durable 'sent' is verified; inbox reading/receipt
+has not been observed. Do not resend merely to gather an inbox screenshot.
+Temporary local SQL access is closed after the scoped receipt verification.
+
+POST-RELEASE LIVE CHECKS (NORMAL AUTHENTICATED OWNER / NAMED SIGNERS)
+1. A synthetic supervised hire signs their own agreement, completes every other
+   required item and sets their password. Supervisor stays unsigned. Submit once:
+   employee package closes, time submits once, account remains ONBOARDING.
+2. Employee sees their part complete with supervisor wait. People Operations sees
+   that wait at 100% and cannot activate via UI or direct normal authorized action.
+3. The named supervisor personally reviews/signs the current agreement. Refresh
+   both views: saved signatures remain, wait clears, normal staff activation works
+   only after the other existing approval/account-readiness checks.
+4. Repeat missing-own-signature, required form/training incomplete, changed/revoked
+   assignment and retired version negatives. Repeat submission: no duplicate payroll
+   claim, notification or document signature. No one signs for another person.
+5. Preserve Lillian/Brittany's real records. They may use agreement 503 normally;
+   this implementation does not claim Brittany has signed or the employee is active.

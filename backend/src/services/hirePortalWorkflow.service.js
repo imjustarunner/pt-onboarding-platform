@@ -234,7 +234,7 @@ export async function buildPortalWorkflow({ user, agencyId, tasks, prehireTasks,
     if(contractDefaults?.supervisionRequired && await isMentalHealthAgency(agencyId) && !agreements.some(a=>Number(a.supervisee_user_id)===Number(user.id)))add('onboarding',{key:'supervision-assignment',kind:'supervision-assignment',title:'Confirm your clinical supervisor',complete:false,instructions:'Your employment agreement requires clinical supervision. People Operations must confirm your assigned supervisor before the supervision agreement can be signed.'});
     for (const row of agreements.filter(a => Number(a.supervisee_user_id) === Number(user.id))) {
       const agreement = agreementPublic(row,user.id);
-      add('onboarding', {key:`supervision-agreement-${row.id}`,kind:'supervision-agreement',title:`Supervision agreement · ${agreement.document.parties[0].name}`,agreement,complete:agreement.complete});
+      add('onboarding', {key:`supervision-agreement-${row.id}`,kind:'supervision-agreement',title:`Supervision agreement · ${agreement.document.parties[0].name}`,agreement,complete:agreement.complete,submissionComplete:!row.revoked_at && !!agreement.superviseeSignedAt});
     }
   }
   if (onboardingClosed && stored('onboarding', 'clinical-profile')) {

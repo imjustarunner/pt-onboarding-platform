@@ -110,7 +110,7 @@ export async function supervisionRecordingConsent(session, db = pool) {
   return {allowed:true};
 }
 
-export async function assertOnboardingSupervisionAgreements(userId, agencyId, db = pool) {
+export async function assertOnboardingSupervisionAgreements(userId, agencyId, db = pool, { employeeSubmission = false } = {}) {
   if (!await isMentalHealthAgency(agencyId,db)) return;
   const {hireContractOnboardingDefaults,assertContractSupervisorAssigned}=await import('./hireContractOnboarding.service.js');
   const [[packet]]=await db.execute('SELECT config_json FROM hire_portal_packets WHERE user_id=? AND agency_id=?',[userId,agencyId]);
@@ -119,8 +119,8 @@ export async function assertOnboardingSupervisionAgreements(userId, agencyId, db
   const [rows] = await db.execute(`SELECT sa.id FROM supervisor_assignments sa JOIN users u ON u.id=sa.supervisee_id
     LEFT JOIN supervision_agreements a ON a.assignment_id=sa.id AND a.supervisor_user_id=sa.supervisor_id
       AND a.supervisee_user_id=sa.supervisee_id AND a.version=? AND a.revoked_at IS NULL
-    WHERE sa.supervisee_id=? AND sa.agency_id=? AND sa.supervisor_type IN ('clinical','billing')
+    WHERE sa.supervisee_id=? AND sa.agency_id=? AND COALESCE(sa.supervisor_type,'clinical') IN ('clinical','billing')
       AND u.role IN ('provider','provider_plus','supervisor','intern','intern_plus','clinician','clinical_practice_assistant','facilitator','qbha')
-      AND (a.supervisor_signed_at IS NULL OR a.supervisee_signed_at IS NULL) LIMIT 1`,[SUPERVISION_AGREEMENT_VERSION,userId,agencyId]);
-  if(rows.length) fail('The supervision agreement needs both your signature and your assigned supervisor’s signature before onboarding is complete.',409);
+      AND (a.supervisee_signed_at IS NULL${employeeSubmission ? '' : ' OR a.supervisor_signed_at IS NULL'}) LIMIT 1`,[SUPERVISION_AGREEMENT_VERSION,userId,agencyId]);
+  if(rows.length) fail(employeeSubmission ? 'Sign your current supervision agreement before submitting onboarding. Your supervisor can countersign separately.' : 'Awaiting the required supervision signatures. Both the employee and assigned supervisor must sign the current agreement before final approval and activation.',409);
 }
