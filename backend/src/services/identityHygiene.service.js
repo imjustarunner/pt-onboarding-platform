@@ -9,6 +9,7 @@ import User from '../models/User.model.js';
 import { assertCompatibleGuardianLinks, moveEnrollmentRecords } from './clientEnrollmentMerge.service.js';
 import {buildSchoolReconciliation,schoolReconciliationSnapshot,schoolReconciliationSummary,applySchoolUpdateRecords,preserveSchoolMergeReferences,atomicSchoolClinicalConnection,assertSchoolMergeSourceCanMove} from './schoolClientReconciliation.service.js';
 import {withClientSchedulingLock} from './clientSchedulingGuard.service.js';
+import {reconcileSchoolPaperwork} from './schoolPaperworkMerge.service.js';
 import {
   CLIENT_MERGE_FIELDS,
   USER_MERGE_FIELDS,
@@ -439,10 +440,11 @@ export async function mergeClients(args) {
     if (locked.length !== ids.length || locked.some(row => Number(row.agency_id) !== Number(preview.keep.agency_id) || row.status === 'ARCHIVED')) {
       throw Object.assign(new Error('Client records changed or belong to different agencies. Refresh the merge review.'), { status: 409 });
     }
-    let schoolPlan=null;
+    let schoolPlan=null,schoolSnapshot=null;
     if(schoolReconciliation){
       schoolPlan=buildSchoolReconciliation(locked,keepId,{updateSourceId:schoolUpdateSourceId});
       const reviewed=await schoolReconciliationSnapshot(conn,schoolPlan,{lock:true});
+      schoolSnapshot=reviewed.snapshot;
       if(reviewed.token!==schoolPreviewToken)throw Object.assign(new Error('A chart or its assignments changed. Refresh the school comparison; no records were merged.'),{status:409});
       if(!schoolPlan.identity.birthDate)throw Object.assign(new Error('Verify and save a birth date on one chart before merging this school pair.'),{status:409});
     }else requireMatchingClientIdentities(locked);
@@ -488,7 +490,10 @@ export async function mergeClients(args) {
     if (sets.length) {
       await conn.execute(`UPDATE clients SET ${sets.join(', ')} WHERE id = ?`, values);
     }
-    if(schoolPlan)schoolResult=await applySchoolUpdateRecords(conn,schoolPlan,{actorUserId,fieldChoices});
+    if(schoolPlan){
+      schoolResult=await applySchoolUpdateRecords(conn,schoolPlan,{actorUserId,fieldChoices});
+      schoolResult.paperwork=await reconcileSchoolPaperwork(conn,schoolPlan,schoolSnapshot,{actorUserId});
+    }
     await preserveMergedAffiliations({ database:conn,keepId,sourceIds:preview.others.map(row => row.id),completedOrganizationIds,actorUserId,primaryClientId:schoolPlan?.care.id||keepId,reviewedAffiliations:schoolPlan?preview.affiliations:null });
     for (const other of preview.others) {
       if(schoolPlan)await preserveSchoolMergeReferences(conn,keepId,other.id,{agencyId:preview.keep.agency_id,actorUserId});
