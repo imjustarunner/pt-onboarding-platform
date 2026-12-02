@@ -2,9 +2,9 @@ name: Production validation barrier
 on:
   push:
     branches: [main]
-    paths: ['scripts/check-main-validation-release*.mjs','.github/workflows/production-validation-barrier.yml','.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']
+    paths: ['scripts/check-main-validation-release*.mjs','scripts/portal-transition-readonly-preflight*.mjs','.github/workflows/portal-transition-readonly-readiness.yml','.github/workflows/production-validation-barrier.yml','.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']
   pull_request:
-    paths: ['scripts/check-main-validation-release*.mjs','.github/workflows/production-validation-barrier.yml','.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']
+    paths: ['scripts/check-main-validation-release*.mjs','scripts/portal-transition-readonly-preflight*.mjs','.github/workflows/portal-transition-readonly-readiness.yml','.github/workflows/production-validation-barrier.yml','.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,4 +17,4 @@ jobs:
         with:
           node-version: '22'
       - name: Failed, pending, late, duplicate and wrong-source validations fail closed
-        run: node --test scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs
+        run: node --test scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/portal-transition-readonly-preflight.test.mjs

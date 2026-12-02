@@ -1,3 +1,4 @@
+import {readStoredSignedArtifact,isSignedArtifactStateError} from '../services/storedSignedArtifact.service.js';
 import { documentSignerAccess, requireAssignedDocumentSigner, requireCurrentSignatureRequest, requireValidPrimarySignature } from '../utils/documentSignerAccess.js';
 import { requireEmployeeCompensationSignatureAccess } from '../services/employeeCompensationSigning.service.js';
 import { isEmploymentContract, addContractSignatureFields, signContractField } from '../utils/contractSignatureFields.js';
@@ -1353,13 +1354,14 @@ export const viewSignedDocument = async (req, res, next) => {
     const pathInfo = StorageService.parseSignedDocumentPath(signedDoc.signed_pdf_path);
     
     if (!pathInfo) {
-      console.error(`viewSignedDocument: Invalid path format: ${signedDoc.signed_pdf_path}`);
-      return res.status(500).json({ 
-        error: { 
-          message: 'Invalid document path format',
-          path: signedDoc.signed_pdf_path
-        } 
+      const fileBuffer = await readStoredSignedArtifact(signedDoc, {
+        expectedSignerUserId: task.assigned_to_user_id,
+        readObjectBuffer: StorageService.readObjectBuffer.bind(StorageService)
       });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="signed-document-${taskId}.pdf"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.send(fileBuffer);
     }
 
     // If old format, migrate it
@@ -1437,6 +1439,10 @@ export const viewSignedDocument = async (req, res, next) => {
     res.setHeader('Content-Disposition', `inline; filename="signed-document-${taskId}.pdf"`); // inline for viewing, not attachment
     res.send(fileBuffer);
   } catch (error) {
+    if (isSignedArtifactStateError(error)) {
+      console.warn('viewSignedDocument: Stored signed artifact needs review', {code:error.code});
+      return res.status(error.status).json({error:{code:error.code,message:error.message}});
+    }
     console.error('viewSignedDocument: Error:', error);
     console.error('viewSignedDocument: Error stack:', error.stack);
     return res.status(Number(error?.status || error?.statusCode) || 500).json({
@@ -1510,13 +1516,14 @@ export const downloadSignedDocument = async (req, res, next) => {
     const pathInfo = StorageService.parseSignedDocumentPath(signedDoc.signed_pdf_path);
     
     if (!pathInfo) {
-      console.error(`downloadSignedDocument: Invalid path format: ${signedDoc.signed_pdf_path}`);
-      return res.status(500).json({ 
-        error: { 
-          message: 'Invalid document path format',
-          path: signedDoc.signed_pdf_path
-        } 
+      const fileBuffer = await readStoredSignedArtifact(signedDoc, {
+        expectedSignerUserId: task.assigned_to_user_id,
+        readObjectBuffer: StorageService.readObjectBuffer.bind(StorageService)
       });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="signed-document-${taskId}.pdf"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.send(fileBuffer);
     }
 
     // If old format, migrate it
@@ -1566,6 +1573,10 @@ export const downloadSignedDocument = async (req, res, next) => {
     res.setHeader('Content-Disposition', `attachment; filename="signed-document-${taskId}.pdf"`);
     res.send(fileBuffer);
   } catch (error) {
+    if (isSignedArtifactStateError(error)) {
+      console.warn('downloadSignedDocument: Stored signed artifact needs review', {code:error.code});
+      return res.status(error.status).json({error:{code:error.code,message:error.message}});
+    }
     console.error('downloadSignedDocument: Error:', error);
     console.error('downloadSignedDocument: Error stack:', error.stack);
     console.error('downloadSignedDocument: Error details:', {

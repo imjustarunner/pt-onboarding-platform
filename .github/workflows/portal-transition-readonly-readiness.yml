@@ -1,0 +1,119 @@
+name: Read-only transition campaign readiness
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: transition-campaign-readonly-readiness
+  cancel-in-progress: false
+jobs:
+  readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require exact main validations before operational access
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/portal-transition-readonly-preflight.test.mjs
+          node --input-type=module <<'NODE'
+          import {execFileSync}from'node:child_process';
+          import {verifyMainValidation}from'./scripts/check-main-validation-release.mjs';
+          import {communicationPathsChanged}from'./scripts/check-communications-ci-release.mjs';
+          const paths=execFileSync('git',['diff','--name-only','HEAD^',process.env.GITHUB_SHA],{encoding:'utf8'}).trim().split('\n');
+          console.log(JSON.stringify(await verifyMainValidation({candidate:process.env.GITHUB_SHA,repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN,requireCommunications:communicationPathsChanged(paths)})));
+          NODE
+      - name: Authenticate using established CI identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Read only non-secret runtime settings and credential-reference presence
+        run: |
+          python3 - <<'PY'
+          import subprocess,json,os
+          def cloud(args,fields):
+              return json.loads(subprocess.check_output(['gcloud',*args,'--project=ptonboard-dev','--region=us-west3','--format=json('+fields+')'],text=True))
+          actor=subprocess.check_output(['gcloud','auth','list','--filter=status:ACTIVE','--format=value(account)'],text=True).strip()
+          assert actor=='github-deployer@ptonboard-dev.iam.gserviceaccount.com'
+          service=cloud(['run','services','describe','onboarding-backend'],'status.traffic')
+          live=[t for t in service['status']['traffic']if t.get('percent',0)>0]
+          assert len(live)==1 and live[0]['percent']==100
+          revision=live[0]['revisionName']
+          allowed={'NOTIFYRE_ENABLED','NOTIFYRE_BAA_REFERENCE','NOTIFYRE_CLIENT_CAMPAIGNS_JSON','EMAIL_SENDING_MODE','EMAIL_NOTIFICATIONS_ENABLED'}
+          rows=cloud(['run','revisions','list','--service=onboarding-backend','--flatten=spec.containers[].env[]','--filter=metadata.name='+revision+' AND spec.containers.env.name=('+' '.join(sorted(allowed))+')'],'spec.containers.env.name,spec.containers.env.value')
+          values={}
+          for row in rows:
+              e=row['spec']['containers']['env'];assert e['name']in allowed and isinstance(e.get('value'),str)
+              values[e['name']]=e['value']
+          if 'NOTIFYRE_CLIENT_CAMPAIGNS_JSON'in values:
+              raw=json.loads(values['NOTIFYRE_CLIENT_CAMPAIGNS_JSON'])
+              values['NOTIFYRE_CLIENT_CAMPAIGNS_JSON']=json.dumps({k:{'brandId':v['brandId'],'campaignId':v['campaignId']}for k,v in raw.items()})
+          refs=cloud(['run','revisions','describe',revision,'--flatten=spec.containers[].env[]'],'spec.containers.env.name,spec.containers.env.valueFrom')
+          names={'NOTIFYRE_API_TOKEN','NOTIFYRE_WEBHOOK_SECRET'}
+          presence={name:any(x['spec']['containers']['env']['name']==name and bool(x['spec']['containers']['env'].get('valueFrom',{}).get('secretKeyRef'))for x in refs)for name in names}
+          with open(os.environ['RUNNER_TEMP']+'/transition-runtime-metadata.json','w')as f:json.dump({'values':values,'secretReferences':presence,'liveRevision':revision,'identity':actor},f)
+          print('Read non-secret campaign bindings and configured secret-reference presence; no secret payload accessed.')
+          PY
+      - name: Install command dependencies without frontend builds
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm rebuild --prefix backend bcrypt
+      - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/transition-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          "$RUNNER_TEMP/transition-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/transition-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/transition-proxy.pid"
+          python3 - <<'PY'
+          import socket,time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Read-only database transport unavailable')
+          PY
+      - name: Run scoped read-only aggregate check using existing protected DB login
+        working-directory: backend
+        env:
+          NODE_ENV: production
+          DB_HOST: 127.0.0.1
+          DB_PORT: '15306'
+          DB_NAME: onboarding_stage
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          TRANSITION_RUNTIME_METADATA_FILE: ${{ runner.temp }}/transition-runtime-metadata.json
+          TRANSITION_SAFE_RESULT_FILE: ${{ runner.temp }}/transition-readiness-result.json
+        run: node ../scripts/portal-transition-readonly-preflight.mjs
+      - name: Retain validated aggregate result only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transition-readonly-readiness
+          path: ${{ runner.temp }}/transition-readiness-result.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Retire task transport and temporary non-secret files
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,signal
+          base=pathlib.Path(os.environ['RUNNER_TEMP']);pidfile=base/'transition-proxy.pid'
+          if pidfile.exists():
+              pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['transition-runtime-metadata.json','transition-readiness-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          print('Read-only transport retired; no identities, IAM grants, credentials or production settings created or changed.')
+          PY
