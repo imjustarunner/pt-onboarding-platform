@@ -47,20 +47,33 @@ it('accepts an explicit same-origin response and redirects to its receipt',async
  await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm');expect(res.redirect).toHaveBeenCalledWith(303,`${req.baseUrl}/${req.params.token}`);
 });
 it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signed-out browser POST without a null Origin',async()=>{
- const app=express();app.use(express.urlencoded({extended:false}));app.use('/api/public/appointment-response',router);
+ const stages=[],started=Date.now(),stage=name=>stages.push({name,elapsedMs:Date.now()-started});
+ const app=express();let decorativeRequests=0;const decorativeUrl='https://assets.example.test/fixture-logo.png';
+ app.use(express.urlencoded({extended:false}));app.use('/api/public/appointment-response',router);
  const server=await new Promise(resolve=>{const server=app.listen(0,'127.0.0.1',()=>resolve(server));});
- const origin='http://127.0.0.1:'+server.address().port;
- const context={row:{status:'ready'},appt:{},setting:{isSchool:false},context:{tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[]},url:()=>origin}};
+ const origin='http://127.0.0.1:'+server.address().port,actionUrl=origin+'/api/public/appointment-response/'+req.params.token;
+ const context={row:{status:'ready'},appt:{},setting:{isSchool:false},context:{tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[],agencyLogo:decorativeUrl},url:()=>origin}};
  m.context.mockImplementation(async()=>context);m.submit.mockImplementation(async()=>{context.row={status:'completed',result_message:'Your appointment is confirmed.'};});
- const {default:puppeteer}=await import('puppeteer');
- const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
- try{const page=await browser.newPage();await page.setRequestInterception(true);page.on('request',request=>request.url().startsWith(origin+'/')?request.continue():request.abort());const origins=[];page.on('request',request=>{if(request.method()==='POST')origins.push(request.headers().origin);});
-  for(const action of ['confirm','cancel','reschedule']){context.row=action==='cancel'?{status:'completed',chosen_action:'confirm',result_message:'Previously confirmed'}:{status:'ready'};context.appt.status='confirmed';context.context.learning=true;await page.goto(origin+'/api/public/appointment-response/'+req.params.token+'?action='+action);
-  await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received'));
-  expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);}
-  expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);
-  expect((await fetch(origin+'/api/public/appointment-response/'+req.params.token)).headers.get('referrer-policy')).toBe('strict-origin');
- }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+ let browser;const origins=[];
+ try{
+  stage('launch');const {default:puppeteer}=await import('puppeteer');
+  browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
+  const page=await browser.newPage();await page.bringToFront();await page.setRequestInterception(true);
+  // Keep a permitted decorative image pending without making an external request.
+  page.on('request',request=>{if(request.url()===decorativeUrl){decorativeRequests++;return;}if(request.method()==='POST')origins.push(request.headers().origin);return request.url().startsWith(origin+'/')?request.continue():request.abort();});
+  for(const action of ['confirm','cancel','reschedule']){
+   context.row=action==='cancel'?{status:'completed',chosen_action:'confirm',result_message:'Previously confirmed'}:{status:'ready'};context.appt.status='confirmed';context.context.learning=true;
+   stage('navigate_'+action);
+   const posted=page.waitForResponse(response=>response.url()===actionUrl&&response.request().method()==='POST'&&new URLSearchParams(response.request().postData()).get('action')===action,{timeout:5000});
+   await page.goto(actionUrl+'?action='+action,{waitUntil:'domcontentloaded',timeout:5000}).catch(error=>{if(!error.message.includes('net::ERR_ABORTED'))throw error;});
+   expect((await posted).status()).toBe(303);stage('post_'+action);
+   await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received'),{timeout:5000});
+   expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);
+  }
+  expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);expect(decorativeRequests).toBeGreaterThan(0);expect(await page.evaluate(()=>document.readyState)).toBe('interactive');
+  stage('read_receipt');const receipt=await fetch(actionUrl);expect(receipt.headers.get('referrer-policy')).toBe('strict-origin');await receipt.arrayBuffer();
+ }catch(error){console.error(JSON.stringify({fixture:'family-portal-browser',stages,submitted:m.submit.mock.calls.length,postRequests:origins.length}));throw error;}
+ finally{stage('cleanup');await browser?.close();server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve));}
 },20000);
 
 it('reviews the exact tutoring appointment and join action without signing in or changing it',async()=>{m.context.mockResolvedValue({row:{status:'ready',client_id:2545,guardian_user_id:1785},appt:{id:498,businessType:'tutoring',modality:'VIRTUAL',status:'scheduled',startAt:'2030-01-02T20:00:00Z',endAt:'2030-01-02T21:00:00Z'},setting:{isSchool:false},context:{learning:true,tenant:{name:'NLU QA'},brand:{name:'NLU QA',products:[]}}});req.query={action:'review'};await handler('get')(req,res);const html=res.send.mock.lastCall[0];expect(html).toContain('Appointment #498');expect(html).toContain('Finley QA');expect(html).toContain('60 minutes');expect(html).toContain('Join tutoring session');expect(html).not.toContain('<script');expect(m.submit).not.toHaveBeenCalled();});

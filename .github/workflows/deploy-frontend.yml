@@ -13,6 +13,7 @@ on:
       - 'database/clinical_migrations/**'
       - 'scripts/check-school-demo-release.test.mjs'
       - 'scripts/check-communications-ci-release*.mjs'
+      - 'scripts/check-main-validation-release*.mjs'
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'
@@ -49,6 +50,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Require all main validations before production work
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-main-validation-release.test.mjs
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
 
       - name: Check public school demo and homepage navigation
         run: node --test scripts/check-school-demo-release.test.mjs
@@ -138,6 +146,7 @@ jobs:
       - name: Deploy to Cloud Run
         env:
           SCOPED_RELEASE_ACTIONS_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           CANDIDATE_SUFFIX="g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
@@ -166,6 +175,7 @@ jobs:
           node scripts/check-bulk-scheduler-migration.mjs
           # Verify again after the build; a concurrent release must never be overwritten.
           node scripts/check-production-release.mjs "$GITHUB_SHA"
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
           gcloud run services update-traffic $SERVICE_NAME \
             --region $REGION \
             --to-revisions="${CANDIDATE_REVISION}=100"

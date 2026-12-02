@@ -15,6 +15,7 @@ on:
       - '.dockerignore'
       - 'scripts/build-backend-image*'
       - 'scripts/check-communications-ci-release*.mjs'
+      - 'scripts/check-main-validation-release*.mjs'
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'
@@ -57,6 +58,13 @@ jobs:
         run: |
           node --test scripts/check-communications-ci-release.test.mjs
           node scripts/check-communications-ci-release.mjs "$GITHUB_SHA"
+
+      - name: Require all main validations before production work
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-main-validation-release.test.mjs
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
 
       - name: Check public school demo and homepage navigation
         run: node --test scripts/check-school-demo-release.test.mjs
@@ -609,6 +617,8 @@ jobs:
           done
 
       - name: Candidate health gate — preserve live traffic if startup fails
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           CANDIDATE_REVISION="${SERVICE_NAME}-${CANDIDATE_SUFFIX}"
@@ -641,6 +651,7 @@ jobs:
           node scripts/check-plotline-support-release.mjs "$SERVICE_URL" "$GITHUB_SHA"
           node scripts/check-paired-release.mjs frontend-staged "$GITHUB_SHA"
           node scripts/check-production-release.mjs "$GITHUB_SHA"
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
           gcloud run services update-traffic "$SERVICE_NAME" --region "$REGION" \
             --to-revisions="${CANDIDATE_REVISION}=100"
           echo "Candidate readiness passed; promoted ${CANDIDATE_REVISION}."

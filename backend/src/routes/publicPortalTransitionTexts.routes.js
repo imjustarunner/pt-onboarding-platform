@@ -21,7 +21,8 @@ export function transitionTextsPage(context,path,{saved=false,review=false}={}) 
 }
 const router=express.Router();
 router.use(publicIntakeLimiter);
-router.use((req,res,next)=>{res.set({'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY',
+// Hide the capability path while preserving Origin on the browser's same-origin POST.
+router.use((req,res,next)=>{res.set({'Cache-Control':'private, no-store','Referrer-Policy':'strict-origin','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY',
   'Content-Security-Policy':"default-src 'none'; img-src https://auricwell.com; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});next();});
 const errorPage=(res,error)=>res.status(error.status||503).type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Text enrollment · AuricWell</title><body><main><h1>Text enrollment</h1><p>${e(error.status?error.message:'Enrollment is temporarily unavailable. Please try again or contact your care team.')}</p><a href="https://auricwell.com">Visit AuricWell</a></main></body></html>`);
 router.get('/:token',async(req,res)=>{try {res.type('html').send(transitionTextsPage(await transitionTextContext(req.params.token),`${req.baseUrl}/${req.params.token}`));}catch(error){errorPage(res,error);}});

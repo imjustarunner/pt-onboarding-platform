@@ -14,7 +14,7 @@ afterAll(async()=>{server?.closeAllConnections();if(server)await new Promise(res
 beforeEach(()=>{vi.clearAllMocks();m.context.mockResolvedValue(context);m.confirm.mockResolvedValue({activated:true});});
 it('GET is read-only, private, responsive and contains an explicit opt-in action',async()=>{
   const res=await fetch(`${origin}/api/public/portal-transition-texts/synthetic`);const html=await res.text();
-  expect(res.status).toBe(200);expect(res.headers.get('cache-control')).toBe('private, no-store');expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(res.status).toBe(200);expect(res.headers.get('cache-control')).toBe('private, no-store');expect(res.headers.get('referrer-policy')).toBe('strict-origin');
   expect(res.headers.get('content-security-policy')).toContain("form-action 'self'");expect(html).toContain('phone ending <strong>0100</strong>');
   expect(html).not.toContain(context.phone);expect(html).toContain('method="post"');expect(html).toContain('activate both text services');
   expect(m.confirm).not.toHaveBeenCalled();
@@ -37,3 +37,23 @@ it('hides internal errors and keeps error responses private',async()=>{
   m.context.mockRejectedValue(Error('private diagnostic detail'));const res=await fetch(`${origin}/api/public/portal-transition-texts/synthetic`);
   expect(res.status).toBe(503);expect(await res.text()).not.toContain('private diagnostic');expect(res.headers.get('cache-control')).toContain('no-store');
 });
+it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('accepts an actual signed-out browser agreement without exposing the private link in referrers',async()=>{
+ const {default:puppeteer}=await import('puppeteer');
+ const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:'new',args:['--no-sandbox']});
+ const publicOrigin='https://auricwell.com',path='/api/public/portal-transition-texts/synthetic';let postedOrigin,postedReferrer;
+ try{
+  const page=await browser.newPage();await page.bringToFront();await page.setRequestInterception(true);
+  page.on('request',async request=>{
+   if(!request.url().startsWith(publicOrigin+path))return request.abort();
+   const headers={};if(request.headers().origin)headers.Origin=request.headers().origin;
+   if(request.method()==='POST'){postedOrigin=request.headers().origin;postedReferrer=request.headers().referer;headers['Content-Type']='application/x-www-form-urlencoded';}
+   const response=await fetch(origin+new URL(request.url()).pathname,{method:request.method(),headers,body:request.method()==='POST'?request.postData():undefined});
+   const body=await response.text();await request.respond({status:response.status,headers:Object.fromEntries(response.headers),body});
+  });
+  await page.goto(publicOrigin+path,{waitUntil:'domcontentloaded',timeout:5000});expect(m.confirm).not.toHaveBeenCalled();
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:5000}),page.click('button[name="confirm"]')]);
+  expect(postedOrigin).toBe(publicOrigin);expect(postedReferrer).toBe(publicOrigin+'/');
+  expect(await page.$eval('body',node=>node.textContent)).toContain('Your text consent is saved');
+  expect(m.confirm).toHaveBeenCalledExactlyOnceWith({token:'synthetic',input:{version:'current',revision:'safe-revision',confirm:'yes'}});
+ }finally{await browser.close();}
+},20000);
