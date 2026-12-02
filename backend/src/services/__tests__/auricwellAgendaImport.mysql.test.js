@@ -32,7 +32,7 @@ suite('agenda fingerprints and import locks against disposable MySQL', () => {
         FOREIGN KEY(appointment_id) REFERENCES appointments(id),FOREIGN KEY(client_id) REFERENCES clients(id)) ENGINE=InnoDB`,
       `CREATE TABLE provider_schedule_events (id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,start_at DATETIME,end_at DATETIME,
         status VARCHAR(32),kind VARCHAR(32),reason_code VARCHAR(64)) ENGINE=InnoDB`,
-      `CREATE TABLE clinical_sessions (id INT AUTO_INCREMENT PRIMARY KEY, agency_id INT, client_id INT, appointment_id INT,
+      `CREATE TABLE clinical_sessions (id INT AUTO_INCREMENT PRIMARY KEY, agency_id INT, client_id INT, appointment_id INT, office_event_id INT NULL,
         provider_user_id INT, rendering_provider_user_id INT, source_timezone VARCHAR(80), scheduled_start_at DATETIME,
         scheduled_end_at DATETIME, service_code VARCHAR(32), duration_minutes INT, is_telehealth BOOLEAN, metadata_json JSON,
         created_by_user_id INT, service_location_id INT, billing_office_location_id INT, place_of_service VARCHAR(8),
