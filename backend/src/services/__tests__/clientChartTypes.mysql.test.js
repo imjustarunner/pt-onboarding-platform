@@ -235,7 +235,9 @@ describe.skipIf(!socketPath&&!port)('chart services and client email on isolated
     const school=await read();
     expect(school).toMatchObject({name:'Pine School',status:'current',providers:[{name:'Pat',service_day:'Tuesday'}]});
     expect(school.staff.map(staff=>[staff.name,staff.access_state])).toEqual([['Alex','roi'],['Blair','denied'],['Casey','none']]);
-    await state.db.query('UPDATE clients SET roi_expires_at=DATE_SUB(CURDATE(),INTERVAL 1 DAY) WHERE id=210');
+    // The database server and the application may be on different calendar days.
+    // This case verifies an expired release, independent of either clock's zone.
+    await state.db.query("UPDATE clients SET roi_expires_at='2000-01-01' WHERE id=210");
     expect((await read()).staff[0].access_state).toBe('expired');
   });
 });
