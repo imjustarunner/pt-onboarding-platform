@@ -1,0 +1,22 @@
+import {afterEach,expect,it,vi} from 'vitest';
+import {createCommunicationReadScheduler} from '../communicationReadQuery.js';
+afterEach(()=>vi.useRealTimers());
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
+it('bounds expensive reads while accepting all16 concurrent requests and preserving each result',async()=>{
+ const schedule=createCommunicationReadScheduler();let active=0,max=0;const release=[];
+ const results=Array.from({length:16},(_,id)=>schedule(async()=>{active++;max=Math.max(active,max);const d=deferred();release.push(d);await d.promise;active--;return id;}));
+ for(let i=0;i<8;i++){await vi.waitFor(()=>expect(release).toHaveLength((i+1)*2));release[i*2].resolve();release[i*2+1].resolve();}
+ expect(await Promise.all(results)).toEqual(Array.from({length:16},(_,id)=>id));expect(max).toBe(2);
+});
+it('propagates the original SQL error and releases capacity for the next read',async()=>{
+ const schedule=createCommunicationReadScheduler({maxActive:1});const d=deferred(),error=Object.assign(new Error('synthetic deadline'),{code:'ER_QUERY_TIMEOUT'});
+ const first=schedule(()=>d.promise),rejection=expect(first).rejects.toBe(error);const next=vi.fn(async()=>['fresh']);const second=schedule(next);expect(next).not.toHaveBeenCalled();d.reject(error);await rejection;expect(await second).toEqual(['fresh']);
+});
+it('rejects overflow without executing unauthorized or fabricated queued work',async()=>{
+ const schedule=createCommunicationReadScheduler({maxActive:1,maxQueued:1});const d=deferred();const first=schedule(()=>d.promise),second=schedule(async()=>2),overflow=vi.fn();
+ await expect(schedule(overflow)).rejects.toMatchObject({code:'COMMUNICATIONS_READ_BUSY',status:503});expect(overflow).not.toHaveBeenCalled();d.resolve(1);expect(await Promise.all([first,second])).toEqual([1,2]);
+});
+it('expires queued work without running it later and leaves active reads untouched',async()=>{
+ vi.useFakeTimers();const schedule=createCommunicationReadScheduler({maxActive:1,queueTimeoutMs:100});const d=deferred(),expired=vi.fn();const first=schedule(()=>d.promise),queued=schedule(expired),failure=expect(queued).rejects.toMatchObject({code:'COMMUNICATIONS_READ_BUSY',status:503});
+ await vi.advanceTimersByTimeAsync(100);await failure;expect(expired).not.toHaveBeenCalled();d.resolve('active result');expect(await first).toBe('active result');expect(await schedule(async()=>['current'])).toEqual(['current']);
+});

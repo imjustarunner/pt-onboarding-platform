@@ -37,7 +37,7 @@ jobs:
       - name: Combined clinical, guardian, messaging and directory interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-family-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-family-frontend.json
       - name: Native termination, plan workflow and duplicate identity checks
-        run: node --test backend/src/services/__tests__/noteAidTermination.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js
+        run: node --test backend/src/services/__tests__/noteAidTermination.test.js backend/src/services/__tests__/treatmentPlanWorkflow.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js scripts/check-communications-ci-release.test.mjs
       - name: Require focused cases without skips
         run: |
           node --input-type=module <<'NODE'

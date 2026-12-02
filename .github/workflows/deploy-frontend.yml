@@ -12,6 +12,7 @@ on:
       - 'database/migrations/**'
       - 'database/clinical_migrations/**'
       - 'scripts/check-school-demo-release.test.mjs'
+      - 'scripts/check-communications-ci-release*.mjs'
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'

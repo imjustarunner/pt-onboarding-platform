@@ -14,6 +14,7 @@ on:
       - 'scripts/provision-mfa-secret*'
       - '.dockerignore'
       - 'scripts/build-backend-image*'
+      - 'scripts/check-communications-ci-release*.mjs'
       - 'scripts/check-production-release*.mjs'
       - 'scripts/check-paired-release*.mjs'
       - 'scripts/check-scoped-termination-release*.mjs'
@@ -41,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       id-token: write
 
     steps:
@@ -48,6 +50,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Require exact main communications CI before production work
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-communications-ci-release.test.mjs
+          node scripts/check-communications-ci-release.mjs "$GITHUB_SHA"
 
       - name: Check public school demo and homepage navigation
         run: node --test scripts/check-school-demo-release.test.mjs
