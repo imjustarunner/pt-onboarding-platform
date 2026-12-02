@@ -37,7 +37,7 @@ it('fails the shared summary statement and recovers with correspondence and noti
  ]]);
  const summary=await Conversation.attentionSummary({agencyId:10,userId:1});
  expect(summary.unread).toBe(7);expect(summary.channels.all).toBe(9);
- expect(summary.reviewByCategory).toEqual({provider_assignments:3,enrollment_packets:0});
+ expect(summary.reviewByCategory).toEqual({provider_assignments:3,enrollment_packets:0,email_notifications:0});
  expect(pool.execute).toHaveBeenCalledTimes(1);
  expect(pool.execute.mock.calls[0][0]).toContain('MAX_EXECUTION_TIME(12000)');
 });

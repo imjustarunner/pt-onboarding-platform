@@ -337,9 +337,9 @@
                 <span class="msg-hub-compact-subject" :title="c.subject">{{ c.channel === 'sms' ? (c.sms?.relationship && c.sms?.clientName ? c.sms.relationship + ' for ' + c.sms.clientName : '') : c.subject }}</span>
                 <span class="msg-hub-compact-preview">{{ emailPreviewText(c.last_message_preview || '') }}</span>
                 <span class="msg-hub-compact-status">
-                  <ConversaBadge :type="c.channel || c.hubKind" :label="c.hubChannelLabel || undefined" />
+                  <ConversaBadge :type="c.message_category === 'email_notifications' ? 'email_notification' : c.channel || c.hubKind" :label="c.message_category === 'email_notifications' ? undefined : c.hubChannelLabel || undefined" />
                   <span v-if="c.is_unread" :class="needsNoticeReview(c) ? 'msg-hub-review-count' : 'msg-hub-unread-pill'">{{ needsNoticeReview(c) ? 'To review' : 'Unread' }}</span>
-                  <span v-if="c.support_ticket_id" class="msg-hub-claim-pill">{{ c.ticket_claimed_by_user_id ? 'Claimed' : 'Unclaimed' }}</span>
+                  <span v-if="c.support_ticket_id && c.message_category !== 'email_notifications'" class="msg-hub-claim-pill">{{ c.ticket_claimed_by_user_id ? 'Claimed' : 'Unclaimed' }}</span>
                 </span>
                 <time v-if="c.last_message_at">{{ formatTime(c.last_message_at) }}</time>
               </div>
@@ -363,11 +363,11 @@
               <div class="msg-hub-row-body">
                 <div class="msg-hub-row-top">
                   <strong>{{ conversationThreadTitle(c) }}</strong>
-                  <ConversaBadge :type="c.channel || c.hubKind" :label="c.hubChannelLabel || undefined" />
+                  <ConversaBadge :type="c.message_category === 'email_notifications' ? 'email_notification' : c.channel || c.hubKind" :label="c.message_category === 'email_notifications' ? undefined : c.hubChannelLabel || undefined" />
                   <span v-if="c.is_unread" :class="needsNoticeReview(c) ? 'msg-hub-review-count' : 'msg-hub-unread-pill'">
                     {{ needsNoticeReview(c) ? 'To review' : c.unreadCount > 1 ? `${c.unreadCount} unread` : 'Unread' }}
                   </span>
-                  <span v-if="c.support_ticket_id" class="msg-hub-claim-pill">{{ c.ticket_claimed_by_user_id ? 'Claimed' : 'Unclaimed' }}</span>
+                  <span v-if="c.support_ticket_id && c.message_category !== 'email_notifications'" class="msg-hub-claim-pill">{{ c.ticket_claimed_by_user_id ? 'Claimed' : 'Unclaimed' }}</span>
                   <span v-if="c.last_message_at && c.channel !== 'sms'" class="msg-hub-time">{{ formatTime(c.last_message_at) }}</span>
                 </div>
                 <p v-if="c.channel === 'email'" class="msg-hub-snippet"><strong>{{ c.subject || '(No subject)' }}</strong></p>
@@ -378,7 +378,7 @@
                   <p class="msg-hub-sms-meta">{{ smsLineLabel(c.sms) || 'Text conversation' }}<template v-if="c.last_message_at"> · {{ formatTime(c.last_message_at) }}</template></p>
                 </template>
                 <ConversaMailbox v-else :conversation="c" />
-                <div v-if="c.support_ticket_id" class="msg-hub-ticket-label">
+                <div v-if="c.support_ticket_id && c.message_category !== 'email_notifications'" class="msg-hub-ticket-label">
                   <GroupEmailBadge v-if="isTicketedGroup(c)" :mailbox="c" />
                   <span>Ticket #{{ c.support_ticket_id }}</span>
                   <span v-if="c.ticket_replied">Replied</span>
@@ -1312,7 +1312,7 @@
                 </button>
               </div>
             </header>
-            <div v-if="ticketedEmailPreview" class="msg-hub-ticket-panel" role="status">
+            <div v-if="ticketedEmailPreview && selectedConversation?.message_category !== 'email_notifications'" class="msg-hub-ticket-panel" role="status">
               <GroupEmailBadge v-if="isTicketedGroup(conversationPreview.conversation)" :mailbox="conversationPreview.conversation" />
               <strong v-if="conversationPreview.conversation.support_ticket_id">Support ticket #{{ conversationPreview.conversation.support_ticket_id }}</strong>
               <span v-if="['closed','resolved','done'].includes(conversationPreview.conversation.ticket_status)">Closed</span>
@@ -1324,6 +1324,7 @@
               <button v-if="conversationPreview.conversation.support_ticket_id" type="button" class="btn btn-primary" @click="openPreviewTicket">Open ticket #{{ conversationPreview.conversation.support_ticket_id }}</button>
               <button v-if="canArchivePreviewTicket" type="button" class="btn btn-secondary" :disabled="closingPreviewTicket" @click="closePreviewTicketWithoutReply">{{ closingPreviewTicket ? 'Closing…' : archivePreviewLabel }}</button>
             </div>
+            <ConversaBadge v-else-if="selectedConversation?.message_category === 'email_notifications'" type="email_notification" />
             <div v-if="isUnknownConversation" class="msg-hub-unknown-banner">
               <div>
                 <strong>Unknown sender</strong>
@@ -1830,7 +1831,7 @@ function openGroupClaimedTicketNotices() {
 }
 
 const selectedReviewCategory = ref(null), reviewingNotices = ref(false), closingPreviewTicket = ref(false);
-const reviewCategories = [{ id: 'provider_assignments', label: 'Provider Assignments' }, { id: 'enrollment_packets', label: 'Submitted Enrollment Packets' }];
+const reviewCategories = [{ id: 'provider_assignments', label: 'Provider Assignments' }, { id: 'enrollment_packets', label: 'Submitted Enrollment Packets' }, { id: 'email_notifications', label: 'Email Notifications' }];
 const groupFiltersId = useId();
 const groupFilters = ref(null), groupFilterToggle = ref(null), groupFilterOptions = ref(null);
 const groupFiltersCollapsed = ref(false);

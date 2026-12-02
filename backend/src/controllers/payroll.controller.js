@@ -1,3 +1,4 @@
+import { saveAdjustmentsWithBonusNotice, listBonusNotices } from '../services/payrollBonusNotifications.service.js';
 import { saveSupervisionResolution } from '../services/payrollSupervisionResolution.service.js';
 import { savePayrollDraftBatch } from '../services/payrollDraftBatch.service.js';
 import { savePayrollImportProcessing } from '../services/payrollImportRowEdit.service.js';
@@ -15234,6 +15235,7 @@ export const getPayrollAdjustmentsForUser = async (req, res, next) => {
 
     res.json({
       ...base,
+      bonus_notifications: await listBonusNotices({ agencyId: period.agency_id, userId, periodId: payrollPeriodId }),
       salary_effective_amount: Number(salaryEffectiveAmount || 0),
       salary_effective_source: salaryEffectiveSource,
       salary_per_pay_period: Number(salaryPerPayPeriod || 0),
@@ -15299,7 +15301,7 @@ export const upsertPayrollAdjustmentsForUser = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'All adjustment fields must be non-negative numbers' } });
     }
 
-    await PayrollAdjustment.upsert({
+    await saveAdjustmentsWithBonusNotice({
       payrollPeriodId,
       agencyId: period.agency_id,
       userId,
@@ -15320,6 +15322,10 @@ export const upsertPayrollAdjustmentsForUser = async (req, res, next) => {
       ptoHours,
       ptoRate,
       updatedByUserId: req.user.id
+    }, {
+      previousAmount: body.bonusPreviousAmount,
+      reason: body.bonusReason,
+      awardedBy: body.bonusAwardedBy
     });
 
     // If payroll has already been run, apply add-ons immediately by recomputing summaries,
@@ -23831,4 +23837,14 @@ export const listPayrollCorrectionResolutions = async(req,res,next)=>{
     const [rows]=await pool.execute(`SELECT r.id,r.source_payroll_period_id,r.baseline_row_id,r.compare_row_id,r.resolution,r.reason,r.created_at,r.reviewed_by_user_id,u.first_name,u.last_name FROM payroll_correction_resolutions r LEFT JOIN users u ON u.id=r.reviewed_by_user_id WHERE r.agency_id=? AND r.payroll_period_id=?`,[Number(period.agency_id),Number(period.id)]);
     res.set('Cache-Control','no-store').json({resolutions:rows});
   }catch(error){next(error);}
+};
+
+export const getMyBonusNotices = async (req, res, next) => {
+  try {
+    const agencyId = await resolvePayrollAgencyId(Number(req.query.agencyId));
+    if (!agencyId) return res.status(400).json({ error: { message: 'Choose a company.' } });
+    const [memberships] = await pool.execute('SELECT 1 FROM user_agencies WHERE agency_id=? AND user_id=? AND is_active=1 LIMIT 1', [agencyId, req.user.id]);
+    if (!memberships.length) return res.status(403).json({ error: { message: 'Access denied.' } });
+    res.json(await listBonusNotices({ agencyId, userId: req.user.id }));
+  } catch (error) { next(error); }
 };

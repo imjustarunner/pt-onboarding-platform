@@ -1,3 +1,4 @@
+import { getMyBonusNotices } from '../controllers/payroll.controller.js';
 import { savePayrollDraftDecisions } from '../controllers/payroll.controller.js';
 import { getPayrollCorrectionReview, postPayrollCorrectionReview, postPayrollCorrectionAddition, savePayrollCorrectionResolution, listPayrollCorrectionResolutions } from '../controllers/payroll.controller.js';
 import { getPayrollEventTravelReport, reviewPayrollEventTravelReport } from '../controllers/payroll.controller.js';
@@ -540,6 +541,7 @@ router.patch('/users/:userId/pay-system-flags', updateUserPaySystemFlags);
 router.get('/users/:userId/periods', listUserPayroll);
 router.get('/me/periods', listMyPayroll);
 router.get('/me/dashboard-summary', getMyDashboardSummary);
+router.get('/me/bonus-notices', getMyBonusNotices);
 router.get('/supervisee/:superviseeId/dashboard-summary', getSuperviseeDashboardSummary);
 router.get('/me/current-tier', getMyCurrentTier);
 router.get('/users/:userId/current-tier', getUserCurrentTier);

@@ -4363,8 +4363,10 @@
                 <input v-model="adjustments.missedAppointmentsAmount" type="number" step="0.01" :disabled="isPeriodPosted" />
               </div>
             <div class="field">
-              <label>Bonus ($)</label>
+              <label>Bonus total for this pay period ($)</label>
               <input v-model="adjustments.bonusAmount" type="number" step="0.01" :disabled="isPeriodPosted" />
+              <PayrollBonusFields :amount="Number(adjustments.bonusAmount)" :previous-amount="savedBonusAmount"
+                v-model:reason="bonusReason" v-model:awarded-by="bonusAwardedBy" :latest-notice="latestBonusNotice" :disabled="isPeriodPosted" />
               <div class="hint" style="margin-top: 4px;">
                 Approved Holiday Bonus (auto): {{ approvedHolidayBonusClaimsLoading ? 'Loading…' : fmtMoney(approvedHolidayBonusClaimsAmount || 0) }}
               </div>
@@ -4668,8 +4670,10 @@
                     <input v-model="adjustments.otherTaxableAmount" type="number" step="0.01" :disabled="isPeriodPosted" />
                   </div>
                   <div class="field">
-                    <label>Bonus ($)</label>
+                    <label>Bonus total for this pay period ($)</label>
                     <input v-model="adjustments.bonusAmount" type="number" step="0.01" :disabled="isPeriodPosted" />
+                    <PayrollBonusFields :amount="Number(adjustments.bonusAmount)" :previous-amount="savedBonusAmount"
+                      v-model:reason="bonusReason" v-model:awarded-by="bonusAwardedBy" :latest-notice="latestBonusNotice" :disabled="isPeriodPosted" />
                     <div class="hint" style="margin-top: 4px;">
                       Approved Holiday Bonus (auto): {{ approvedHolidayBonusClaimsLoading ? 'Loading…' : fmtMoney(approvedHolidayBonusClaimsAmount || 0) }}
                     </div>
@@ -6552,6 +6556,7 @@
 </template>
 
 <script setup>
+import PayrollBonusFields from '../../components/payroll/PayrollBonusFields.vue';
 import PtoApprovalHours from '../../components/payroll/PtoApprovalHours.vue';
 import FundThredPayrollBrand from '../../components/payroll/FundThredPayrollBrand.vue';
 import { useFundThredBranding } from '../../composables/useFundThredBranding';
@@ -7316,6 +7321,11 @@ const manualCarryover = ref({
   serviceCode: '',
   oldDoneNotesUnits: ''
 });
+
+const savedBonusAmount = ref(0);
+const bonusReason = ref('');
+const bonusAwardedBy = ref('');
+const latestBonusNotice = ref(null);
 
 const adjustments = ref({
   mileageAmount: 0,
@@ -14270,6 +14280,10 @@ const loadAdjustments = async () => {
     adjustmentsError.value = '';
     const resp = await api.get(`/payroll/periods/${selectedPeriodId.value}/adjustments`, { params: { userId: uid } });
     const a = resp.data || {};
+    savedBonusAmount.value = Number(a.bonus_amount || 0);
+    bonusReason.value = '';
+    latestBonusNotice.value = a.bonus_notifications?.[0] || null;
+    bonusAwardedBy.value = '';
     adjustments.value = {
       mileageAmount: Number(a.mileage_amount || 0),
       medcancelAmount: Number(a.medcancel_amount || 0),
@@ -14304,6 +14318,11 @@ const loadAdjustments = async () => {
 const saveAdjustments = async () => {
   const uid = selectedUserId.value;
   if (!uid || !selectedPeriodId.value) return;
+  if (Math.round(Number(adjustments.value.bonusAmount || 0) * 100) !== Math.round(savedBonusAmount.value * 100)
+      && (!bonusReason.value.trim() || !bonusAwardedBy.value.trim())) {
+    adjustmentsError.value = 'Enter who the bonus is from and a reason before applying it.';
+    return;
+  }
   try {
     savingAdjustments.value = true;
     adjustmentsError.value = '';
@@ -14314,6 +14333,9 @@ const saveAdjustments = async () => {
       imatterAmount: Number(adjustments.value.imatterAmount || 0),
       missedAppointmentsAmount: Number(adjustments.value.missedAppointmentsAmount || 0),
       bonusAmount: Number(adjustments.value.bonusAmount || 0),
+      bonusPreviousAmount: savedBonusAmount.value,
+      bonusReason: bonusReason.value,
+      bonusAwardedBy: bonusAwardedBy.value,
       reimbursementAmount: Number(adjustments.value.reimbursementAmount || 0),
       tuitionReimbursementAmount: Number(adjustments.value.tuitionReimbursementAmount || 0),
       otherRate1Hours: Number(adjustments.value.otherRate1Hours || 0),
@@ -14325,6 +14347,9 @@ const saveAdjustments = async () => {
       ptoHours: Number(adjustments.value.ptoHours || 0),
       ptoRate: Number(adjustments.value.ptoRate || 0)
     });
+    savedBonusAmount.value = Number(adjustments.value.bonusAmount || 0);
+    bonusReason.value = '';
+    bonusAwardedBy.value = '';
     // If backend returned refreshed summaries (period already ran), update without wiping the run.
     if (resp?.data?.period || resp?.data?.summaries) {
       if (resp.data?.period) selectedPeriod.value = resp.data.period;
@@ -14346,6 +14371,7 @@ const saveAdjustments = async () => {
     } else {
       await loadPeriodDetails();
     }
+    await loadAdjustments();
   } catch (e) {
     adjustmentsError.value = e.response?.data?.error?.message || e.message || 'Failed to save adjustments';
   } finally {

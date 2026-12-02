@@ -651,7 +651,7 @@ class CommunicationConversation {
       SUM(is_unread AND open_ticket) AS unread_tickets,
       SUM(is_unread AND claimed_ticket AND NOT unknown_sender) AS claimed_ticket_notices
       FROM (SELECT c.inbox_id,c.inbox_read_category,
-        (CASE WHEN c.inbox_read_category IN ('provider_assignments','enrollment_packets') THEN NOT EXISTS
+        (CASE WHEN c.inbox_read_category IN ('provider_assignments','enrollment_packets','email_notifications') THEN NOT EXISTS
           (SELECT 1 FROM communication_conversation_reads nr WHERE nr.conversation_id=c.id AND nr.user_id=${uid}
             AND nr.last_read_at>=COALESCE(c.last_message_at,c.created_at) AND COALESCE(nr.forced_unread,0)=0) ELSE 0 END) AS notice_unread,
         CASE WHEN ${groupSql.isGroup} THEN 'group' ELSE c.channel END AS channel,c.status,COALESCE(c.starred,0) AS starred,
@@ -668,7 +668,7 @@ class CommunicationConversation {
         FROM classified_conversations c
         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-        WHERE c.inbox_read_category IN ('correspondence','provider_assignments','enrollment_packets')
+        WHERE c.inbox_read_category IN ('correspondence','provider_assignments','enrollment_packets','email_notifications')
         LIMIT 18446744073709551615) visible
       GROUP BY inbox_id,channel,inbox_read_category`,params);
     const summary = { needsAttention:0,waitingOnOthers:0,followUpsDue:0,assignedToYou:0,unknownSenders:0,snoozed:0,unread:0,

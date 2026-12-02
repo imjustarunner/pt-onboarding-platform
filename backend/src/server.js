@@ -2818,6 +2818,19 @@ if (shouldStartServerBackgroundJobs()) {
   };
   setInterval(flushClinicalFormNotifications,60_000).unref();
 
+  let bonusEmailsBusy = false;
+  const sendPendingBonusEmails = async () => {
+    if (bonusEmailsBusy) return;
+    bonusEmailsBusy = true;
+    try {
+      const { default: bonusEmails } = await import('./services/payrollBonusNotifications.service.js');
+      await bonusEmails.tick();
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') console.warn('[Payroll bonus emails]', error.code || 'retry_pending');
+    } finally { bonusEmailsBusy = false; }
+  };
+  setInterval(sendPendingBonusEmails, 60_000).unref();
+
   // Unified Inbox scheduled / undo-delayed outbound email + Hub secure/SMS queue
   const scheduleUnifiedOutbound = async () => {
     try {

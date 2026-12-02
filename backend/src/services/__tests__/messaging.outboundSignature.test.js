@@ -14,6 +14,21 @@ import { getGmailClient } from '../unifiedEmail/gmailClient.js';
 import { buildStaffSignatureHtml, buildStaffSignatureText } from '../staffHtmlEmailSignature.service.js';
 import { wrapOutboundHtmlWithTenantChrome } from '../tenantEmailChrome.service.js';
 import { schoolPasswordRecoveryEmail } from '../schoolPasswordRecoveryEmail.service.js';
+import { buildPayrollBonusEmail } from '../payrollBonusEmail.js';
+
+it.each(['auto', 'manual'])('preserves the complete bonus design and joint credit for %s delivery', async source => {
+  const content = buildPayrollBonusEmail({ agency: { name: 'NLU', slug: 'nlu' }, recipientName: 'Test', amount: 20,
+    reason: 'We appreciate your help.', awardedBy: 'Michael and Rachel', periodLabel: 'Dec 1–14',
+    payrollEmail: 'payroll@agency.example', appUrl: 'https://app.example/dashboard?tab=my&my=payroll', assetBaseUrl: 'https://app.example' });
+  const result = await finalizeOutboundContent({ ...content, source, templateType: 'payroll_bonus_applied',
+    agencyId: 2, generatedByUserId: 5, to: 'test@example.org', previewOnly: true,
+    identity: { id: 7, agency_id: 2, identity_key: 'payroll', from_email: 'payroll@agency.example' } });
+  expect(result.html).toContain('data-payroll-bonus-email="1"');
+  expect(result.html).toContain('Michael and Rachel');
+  expect(result.html).toContain('background:#2458a6');
+  expect(result.html).not.toContain('pt-staff-html-signature');
+  expect(result.html).not.toContain('pt-department-html-signature');
+});
 
 it('keeps school recovery branding and links through the actual outbound finalizer', async () => {
   const mail = schoolPasswordRecoveryEmail({user:{first_name:'Jamie'},organization:{id:451,slug:'demo-school',name:'Cedar Grove',organization_type:'school'},token:'test-reset',loginEmail:'jamie@example.test',firstSet:false,expiresInHours:48});

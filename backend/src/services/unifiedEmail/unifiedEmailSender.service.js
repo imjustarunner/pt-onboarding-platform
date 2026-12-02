@@ -254,6 +254,7 @@ export async function finalizeOutboundContent({
   if (!html && src === 'manual' && /https?:\/\//i.test(text || '') && messageLinkParts(text).some(part => part.url)) {
     html = plainEmailHtml(text);
   }
+  const bonusEmail = tt === 'payroll_bonus_applied' && String(html || '').includes('data-payroll-bonus-email="1"');
   const providerUpdateReceipt = tt === 'provider_update_completion_receipt';
   // A mailbox is the transport, not the author. Human-authored Hub email gets
   // exactly the staff signature; department automations keep their own branding.
@@ -273,7 +274,7 @@ export async function finalizeOutboundContent({
       !['billing', 'collections'].includes(identity?.identity_key)
     )
   );
-  if (!['hub_email','plotline_email_verification'].includes(tt) && (src === 'auto' || tt) && typeof html==='string' && /<a\b[^>]+style\s*=/i.test(html)) {
+  if (!['hub_email','plotline_email_verification','payroll_bonus_applied'].includes(tt) && (src === 'auto' || tt) && typeof html==='string' && /<a\b[^>]+style\s*=/i.test(html)) {
     const {default:Agency}=await import('../../models/Agency.model.js');
     const agency=aid ? await Agency.findById(aid) : null;
     html=standardizeEmailButtons(html,agencyActionColor(agency));
@@ -284,7 +285,9 @@ export async function finalizeOutboundContent({
   const { usesDepartmentHtmlSignature, appendDepartmentHtmlSignature } = await import('../staffHtmlEmailSignature.service.js');
   const preferDepartmentHtml = usesDepartmentHtmlSignature(identity);
 
-  if (portalEmailBrand) {
+  if (bonusEmail) {
+    signed = { text, html };
+  } else if (portalEmailBrand) {
     signed = { text, html: renderPortalEmail({brand:portalEmailBrand,text,html}) };
   } else if (framedPortal) {
     // Approval-held messages already contain the reviewed portal frame.
@@ -944,7 +947,7 @@ export async function sendNotificationEmail({
     replyTo,
     attachments
   });
-  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
+  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : templateType === 'payroll_bonus_applied' ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
 
   let result;
   try {
@@ -1417,6 +1420,7 @@ export async function sendEmailFromIdentity({
           ...(schoolSessionScopeKey ? {schoolSessionScopeKey} : {}),
           ...operationalMetadata,
           ...(internetMessageIdOverride ? { internetMessageIdOverride } : {}),
+          ...(templateType === 'payroll_bonus_applied' && bcc ? { bcc } : {}),
           source,
           threadId,
           ...(linkUrl ? { linkUrl } : {}),
@@ -1499,7 +1503,7 @@ export async function sendEmailFromIdentity({
     references,
     attachments
   });
-  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
+  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : templateType === 'payroll_bonus_applied' ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
 
   const requestBody = threadId ? { raw, threadId } : { raw };
   let result;

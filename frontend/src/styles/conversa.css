@@ -40,6 +40,8 @@
 }
 .conversa-tone--blue { --conversa-tone-ink: var(--conversa-blue); --conversa-tone-bg: var(--conversa-blue-soft); }
 .conversa-tone--teal { --conversa-tone-ink: var(--conversa-teal); --conversa-tone-bg: var(--conversa-teal-soft); }
+.conversa-tone--green { --conversa-tone-ink: #22603d; --conversa-tone-bg: #e7f5eb; }
+[data-theme='dark'] .conversa-tone--green { --conversa-tone-ink: #8bdfaa; --conversa-tone-bg: #193e2b; }
 .conversa-tone--purple { --conversa-tone-ink: var(--conversa-purple); --conversa-tone-bg: var(--conversa-purple-soft); }
 .conversa-tone--gold { --conversa-tone-ink: #8a6100; --conversa-tone-bg: var(--conversa-gold-soft); }
 .conversa-tone--rose { --conversa-tone-ink: var(--conversa-rose); --conversa-tone-bg: var(--conversa-rose-soft); }

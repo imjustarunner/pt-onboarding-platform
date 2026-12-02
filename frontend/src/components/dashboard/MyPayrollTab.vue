@@ -14,6 +14,7 @@
     <template #after-filters>
       <FundthredBalances :agency-id="agencyId" :refresh-key="schoolSupportRefreshKey" @request="requestLeave" @submit="goToSubmit" @updated="refreshSchoolSupport(false)" />
 
+      <MyBonusNotices :agency-id="agencyId" :refresh-key="schoolSupportRefreshKey" />
       <RecurringPayments :agency-id="agencyId" />
       <AccountabilityWorkspace v-if="canDiscoverAccountability(authStore.user?.id)" :agency-id="agencyId" />
       <div v-if="currentTierBanner" class="pay-tier-banner" :class="`pay-tier-banner--${currentTierBanner.kind}`">
@@ -2474,6 +2475,7 @@
 </template>
 
 <script setup>
+import MyBonusNotices from '../payroll/MyBonusNotices.vue';
 import {canDiscoverAccountability} from '../../utils/accountabilityDiscovery';
 import PayrollAdjustmentDetails from '../payroll/PayrollAdjustmentDetails.vue';
 const api = useSubmitApi();
