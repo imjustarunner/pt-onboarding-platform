@@ -2835,6 +2835,7 @@ if (shouldStartServerBackgroundJobs()) {
     if (bonusEmailsBusy) return;
     bonusEmailsBusy = true;
     try {
+      if (!await canRunServerBackgroundTick()) return;
       const { default: bonusEmails } = await import('./services/payrollBonusNotifications.service.js');
       await bonusEmails.tick();
     } catch (error) {
