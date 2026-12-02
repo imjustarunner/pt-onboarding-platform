@@ -60,3 +60,34 @@ test('real-network poll cadence is bounded without delaying injected test clocks
  let clock=0;const delays=[],f=fixture();const opts={...options,...f,minimumPollMs:30000,now:()=>clock,pause:async ms=>{delays.push(ms);clock+=ms;}};
  await releaseWorkflowInventory(opts);clock+=10000;await releaseWorkflowInventory(opts);assert.deepEqual(delays,[20000]);
 });
+
+test('a transient GET transport failure retries the actual request without returning cached success',async()=>{
+ const f=fixture(),delays=[];let attempts=0;
+ const fetchImpl=async url=>{if(url.includes('actions/runs?')&&attempts++===0)throw new TypeError('fetch failed');return f.fetchImpl(url);};
+ const r=await releaseWorkflowInventory({...options,state:f.state,fetchImpl,pause:async ms=>delays.push(ms)});
+ assert.equal(attempts,2);assert.deepEqual(delays,[1000]);assert.deepEqual(r.runs,[]);
+});
+
+test('transport exhaustion stops after two retries and keeps raw error content out of diagnostics',async()=>{
+ const f=fixture(),delays=[];let attempts=0;
+ const fetchImpl=async url=>{if(url.includes('actions/runs?')){attempts++;throw new TypeError('private synthetic token');}return f.fetchImpl(url);};
+ await assert.rejects(releaseWorkflowInventory({...options,state:f.state,fetchImpl,pause:async ms=>delays.push(ms)}),e=>e.code==='GITHUB_METADATA_UNAVAILABLE'&&e.category==='transport'&&!e.message.includes('private synthetic'));
+ assert.equal(attempts,3);assert.deepEqual(delays,[1000,2000]);
+});
+
+test('HTTP permission failure is never retried as a transport failure',async()=>{
+ const f=fixture(),delays=[];let attempts=0;
+ const fetchImpl=async url=>{if(url.includes('actions/runs?')){attempts++;return{ok:false,status:403,headers:{get:()=>null},json:async()=>({message:'Resource not accessible by integration'})};}return f.fetchImpl(url);};
+ await assert.rejects(releaseWorkflowInventory({...options,state:f.state,fetchImpl,pause:async ms=>delays.push(ms)}),e=>e.category==='permission');
+ assert.equal(attempts,1);assert.deepEqual(delays,[]);
+});
+
+test('a retried final direct refresh still exposes a validation failure instead of cached success',async()=>{
+ const suites=[{...suite(1),status:'in_progress',conclusion:null}],direct={1:run(1,{status:'in_progress',conclusion:null})};
+ const f=fixture({suites,checks:{101:[check(1)]},direct}),delays=[];let done=false,retries=0;
+ const fetchImpl=async url=>{if(done&&url.endsWith('actions/runs/1')&&retries++===0)throw new TypeError('fetch failed');return f.fetchImpl(url);};
+ await releaseWorkflowInventory({...options,state:f.state,fetchImpl,pause:async ms=>delays.push(ms)});
+ done=true;suites[0]=suite(1);direct[1]=run(1,{conclusion:'failure'});
+ const r=await releaseWorkflowInventory({...options,state:f.state,fetchImpl,pause:async ms=>delays.push(ms)});
+ assert.equal(r.runs[0].conclusion,'failure');assert.deepEqual(delays,[1000]);assert.equal(retries,2);
+});

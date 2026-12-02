@@ -7,7 +7,16 @@ export async function releaseWorkflowInventory({candidate,repository,token,fetch
  const pollKey=`${repository}:${candidate}:last-read-start`,previousRead=state.get(pollKey);if(Number.isFinite(previousRead)&&now()-previousRead<minimumPollMs)await pause(minimumPollMs-(now()-previousRead));state.set(pollKey,now());
  const base=`https://api.github.com/repos/${repository}/`;
  const get=async path=>{
-  const r=await fetchImpl(base+path,{headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000),redirect:'error'});
+  let r;
+  for(let attempt=0;;attempt++){
+   try{r=await fetchImpl(base+path,{headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','Cache-Control':'no-cache'},signal:AbortSignal.timeout(20000),redirect:'error'});break;}
+   catch(error){
+    if(!['TypeError','AbortError','TimeoutError'].includes(error?.name))throw error;
+    if(attempt===2)throw Object.assign(Error('Cannot verify release workflows (transport); production work is blocked.'),{code:'GITHUB_METADATA_UNAVAILABLE',category:'transport'});
+    console.warn(`GitHub metadata transport unavailable; retrying verified GET (${attempt+1}/2).`);
+    await pause(1000*(attempt+1));
+   }
+  }
   if(!r.ok){
    let message='';try{message=String((await r.json()).message||'').toLowerCase();}catch{}
    const value=name=>{const s=r.headers?.get?.(name);return /^[0-9]{1,16}$/.test(s||'')?Number(s):null;};
