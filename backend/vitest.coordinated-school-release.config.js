@@ -6,4 +6,5 @@ export default {...portal,test:{...portal.test,fileParallelism:false,testTimeout
  include:[...new Set([...portal.test.include,...reconcile.test.include,...speed.test.include,...clinical.test.include,
  'src/services/__tests__/hire.packetRetention.test.js','src/services/__tests__/hire.prehireCandidateAccess.test.js',
  'src/services/__tests__/hire.portalReminder.test.js','src/services/__tests__/hire.portalReminder.mysql.test.js',
- 'src/controllers/__tests__/appointmentClinicalWriteAccess.test.js'])]}};
+ 'src/controllers/__tests__/appointmentClinicalWriteAccess.test.js',
+ 'src/controllers/__tests__/scheduling.appointmentReschedule.test.js'])]}};

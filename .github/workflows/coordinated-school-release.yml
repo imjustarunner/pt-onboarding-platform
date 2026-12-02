@@ -73,7 +73,7 @@ jobs:
           for(const [suite,min]of [['backend',400],['frontend',400]]){
             const r=JSON.parse(fs.readFileSync('/tmp/coordinated-'+suite+'.json'));
             assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
-            for(const suffix of suite==='backend'?['clientClinicalMerge.mysql.test.js','familyEnrollment.mysql.test.js','clinicalSessionServiceChange.mysql.test.js']:['ClinicalNoteGeneratorView.smoke.test.js','ClientNameDuplicatesPanel.school.test.js']){
+            for(const suffix of suite==='backend'?['clientClinicalMerge.mysql.test.js','familyEnrollment.mysql.test.js','clinicalSessionServiceChange.mysql.test.js','controllers/__tests__/appointmentClinicalWriteAccess.test.js','controllers/__tests__/scheduling.appointmentReschedule.test.js']:['ClinicalNoteGeneratorView.smoke.test.js','ClientNameDuplicatesPanel.school.test.js']){
               const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
             }
             console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));

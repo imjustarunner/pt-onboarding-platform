@@ -18,7 +18,7 @@ let req, res, next, appointment, plan;
 beforeEach(() => {
   vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-18T15:00:00Z'));
   appointment = { id: 18, agencyId: 2, providerUserId: 501, startAt: '2026-11-18 00:00:00', endAt: '2026-11-18 01:00:00', officeLocationId: 3, officeEventId: 20 };
-  plan = { inPerson: true, requiresOfficeRoom: true, canMoveSeries: true, timeZone: 'America/Denver', startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', rooms: [{ id: 10, buildingId: 3, needsRequest: false }] };
+  plan = { inPerson: true, requiresOfficeRoom: true, canMoveSeries: true, conflicts: [], timeZone: 'America/Denver', startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', rooms: [{ id: 10, buildingId: 3, needsRequest: false }] };
   Appointment.findById.mockImplementation(async () => appointment);
   appointmentReschedule.options.mockImplementation(async () => plan);
   assertAppointmentChangeAccess.mockResolvedValue();
@@ -40,7 +40,7 @@ it('requests an unassigned room explicitly while leaving the original appointmen
   expect(updateAppointmentHandler).not.toHaveBeenCalled();
 });
 it('moves virtual series through the calendar adapter without an office operation', async () => {
-  plan.inPerson = false; plan.requiresOfficeRoom = false; appointment.providerScheduleEventId = 44; req.body.scope = 'future';
+  plan.inPerson = false; plan.requiresOfficeRoom = false; appointment.providerScheduleEventId = 44; appointment.officeEventId = null; req.body.scope = 'future';
   await rescheduleAppointment(req, res, next);
   expect(updateUserScheduleEvent).toHaveBeenCalledWith(req, res, next);
   expect(req.params).toEqual({ id: '501', eventId: '44' });
