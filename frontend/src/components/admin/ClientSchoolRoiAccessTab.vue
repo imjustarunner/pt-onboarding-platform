@@ -55,7 +55,7 @@
       <strong>Review the uploaded paper packet before granting staff access.</strong>
       <p>The upload is on file, but its signatures, version and staff choices must be confirmed together. Open the packet review below; a signed page or an OCR match alone does not complete this review.</p>
       <button v-if="!paperWorkflowOpen" type="button" class="btn btn-primary" @click="paperWorkflowOpen = true">Process paper packet</button>
-      <SchoolPaperPacketWorkflow v-else :key="client.id" :client-id="client.id" @close="paperWorkflowOpen = false" @processed="onPaperProcessed" />
+      <SchoolPaperPacketWorkflow v-else :key="client.id" :client-id="client.id" @close="paperWorkflowOpen = false" @processed="onPaperProcessed" @reclassified="onPaperProcessed" />
     </section>
 
     <div v-if="paperPacketVisionApplied && !paperPacketReviewRequired" class="success-card paper-packet-vision-notice">

@@ -1078,11 +1078,11 @@ const agencyMatches=c=>rosterAgencyId.value==='all' || [c,...(c.linkedCaseloadCh
 const hasOfficeRosterContext=c=>officeChartRows.value.some(row=>Number(row.id)===Number(c.id) || (c.linkedCaseloadCharts||[]).some(chart=>Number(chart.id)===Number(row.id)));
 const feedbackClients=computed(()=>combinedClientsList.value.filter(hasOfficeRosterContext));
 const {snapshots:sessionSnapshots,error:sessionDatesError,refresh:refreshSessionSnapshots}=useClientSessionSnapshots(combinedClientsList);
-const unreadLabel=c=>{const s=sessionSnapshots.value[sessionSnapshotKey(c)];return !s || s.messagesUnavailable ? 'Unavailable' : ((s.unreadFamilyMessages||0)+(s.unreadCorrespondence||0)) ? `${(s.unreadFamilyMessages||0)+(s.unreadCorrespondence||0)} unread${s.correspondenceUnavailable?' +':''}` : s.correspondenceUnavailable?'Not fully checked':'—';};
+const unreadLabel=c=>{const s=sessionSnapshots.value[sessionSnapshotKey(c)];return s?.messagesLoading ? 'Loading…' : !s || s.messagesUnavailable ? 'Unavailable' : ((s.unreadFamilyMessages||0)+(s.unreadCorrespondence||0)) ? `${(s.unreadFamilyMessages||0)+(s.unreadCorrespondence||0)} unread${s.correspondenceUnavailable?' +':''}` : s.correspondenceUnavailable?'Not fully checked':'—';};
 const appointmentColumns=[{key:'nextAt',label:'Next appointment'},{key:'lastAt',label:'Last scheduled'},{key:'lastCompletedAt',label:'Last completed'}];
 const appointmentLabel=(client,key)=>{
   const value=sessionSnapshots.value[sessionSnapshotKey(client)];
-  return value?.unavailable ? 'Unavailable' : sessionDateLabel(value?.[key]);
+  return value?.loading ? 'Loading…' : value?.unavailable ? 'Unavailable' : sessionDateLabel(value?.[key]);
 };
 const visibleOfficeClients=computed(()=>{
   const field=allSortBy.value,dir=allSortDir.value==='desc'?-1:1;

@@ -15,6 +15,23 @@ import {
 import { logAuditEvent } from '../services/auditEvent.service.js';
 import { paperProcessingContext, paperProcessingSourceDocument, savePaperProcessingStep, completePaperProcessing } from '../services/paperPacketProcessing.service.js';
 import { completePaperPacketTask, listPaperPacketTasks } from '../services/paperPacketTask.service.js';
+import { classifySchoolSupportingDocument } from '../services/schoolDocumentClassification.service.js';
+
+export const postSchoolDocumentClassification = async (req, res, next) => {
+  try {
+    if (!['super_admin','admin','support','staff'].includes(req.user?.role)) return res.status(403).json({error:{message:'Backoffice access required'}});
+    const clientId = Number(req.params.id), documentId = Number(req.params.docId);
+    if (!Number.isSafeInteger(clientId) || clientId < 1 || !Number.isSafeInteger(documentId) || documentId < 1
+      || req.body?.classification !== 'supporting_document') return res.status(400).json({error:{message:'Choose a school upload and supporting document classification.'}});
+    const access = await requireClientAccess(req, clientId);
+    if (!access.ok) return res.status(access.status).json({error:{message:access.message}});
+    if (req.user.scopedAgencyId && Number(req.user.scopedAgencyId) !== Number(access.client.agency_id)) return res.status(403).json({error:{message:'Client not available in this agency.'}});
+    const result = await classifySchoolSupportingDocument({clientId,agencyId:access.client.agency_id,documentId,actorId:Number(req.user.id)});
+    await logAuditEvent(req,{actionType:'school_document_classified',agencyId:access.client.agency_id,targetType:'client',targetId:clientId,
+      metadata:{documentId,classification:'supporting_document',alreadyClassified:!!result.alreadyClassified}});
+    return res.set('Cache-Control','no-store').json(result);
+  } catch (error) { next(error); }
+};
 
 const paperProcessingHandler = action => async (req, res, next) => {
   try {
@@ -33,7 +50,9 @@ const paperProcessingHandler = action => async (req, res, next) => {
       }
       return res.set('Cache-Control','no-store').json({tasks,tasksUnavailable,documents:documents.filter(doc=>!doc.removed_at && Number(doc.client_id)===clientId && Number(doc.agency_id)===Number(access.client.agency_id)).map(doc=>({id:doc.id,original_name:doc.original_name,mime_type:doc.mime_type,scan_status:doc.scan_status,uploaded_at:doc.uploaded_at,created_at:doc.created_at}))});
     }
-    if (action === 'read') return res.set('Cache-Control','no-store').json(await paperProcessingContext(clientId));
+    if (action === 'read') return res.set('Cache-Control','no-store').json({
+      ...await paperProcessingContext(clientId), canClassify: ['super_admin','admin','support','staff'].includes(req.user?.role)
+    });
     if (action === 'check') {
       const { checkPaperPacketFile } = await import('../services/paperPacketScan.service.js');
       const result = await checkPaperPacketFile({clientId,documentId:Number(req.params.docId),actorId,...(req.body?.reread===true?{reread:true}:{})});

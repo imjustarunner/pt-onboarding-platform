@@ -2303,6 +2303,8 @@ import { CONVERSA_ICON_URL } from './constants/conversa';
 import { clinicalWorkspaceActive } from './composables/useClinicalWorkspace';
 import { isSecureCommunicationRouteExcluded } from './utils/secureCommunicationRoute';
 import SchoolCareBridgeBrand from './components/schoolcarebridge/SchoolCareBridgeBrand.vue';
+import { schoolCareBridgeBrowserBrand } from './composables/useSchoolCareBridgeBranding.js';
+import { schoolPortalLoaderLogo } from './utils/schoolPortalLoader.js';
 import AppearanceSelect from './components/AppearanceSelect.vue';
 import { PLATFORM_BRAND } from './config/platformBrand.js';
 import { settingsLocationForAgency } from './navigation/settingsDestinations.js';
@@ -2764,6 +2766,8 @@ function isPlatformHqRoute(r) {
 
 // Loading follows the active organization identity and appearance.
 const loaderLogoUrl = computed(() => {
+  const schoolLogo = schoolPortalLoaderLogo(route, window.location.hostname, schoolCareBridgeBrowserBrand.value);
+  if (schoolLogo) return schoolLogo;
   if (isPlatformLevelLoader.value) return PLATFORM_BRAND.logo;
   const chrome = brandingStore.displayChromeIconUrl;
   if (chrome) return chrome;

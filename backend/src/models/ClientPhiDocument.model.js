@@ -98,7 +98,7 @@ class ClientPhiDocument {
        JOIN referral_packet_upload_drafts d ON d.phi_document_id = p.id
          AND d.created_client_id = p.client_id AND d.agency_id = p.agency_id
          AND d.status = 'submitted'
-       WHERE p.client_id = ? ${documentId ? 'AND p.id = ?' : ''}
+       WHERE p.client_id = ? AND COALESCE(p.document_type,'') <> 'school_supporting_document' ${documentId ? 'AND p.id = ?' : ''}
        ORDER BY p.uploaded_at DESC, p.id DESC`,
       documentId ? [clientId, documentId] : [clientId]
     );

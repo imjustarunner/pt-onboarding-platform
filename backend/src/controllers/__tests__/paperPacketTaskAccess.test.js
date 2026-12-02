@@ -40,3 +40,8 @@ it('does not turn a historical source task into the current replacement when a l
  const t=setup({client:{onboarding_docs_json:null}});t.deps.ClientPhiDocument.findSchoolPaperPacketsForClient.mockResolvedValue([{id:31,client_id:55,agency_id:450},{id:30,client_id:55,agency_id:450}]);
  await t.run();expect(t.res.status).toHaveBeenCalledWith(409);
 });
+
+it('directs a retained notification to Documents after its source was reclassified',async()=>{
+ const s=setup({doc:{document_type:'school_supporting_document'}});await s.run();
+ expect(s.res.status).toHaveBeenCalledWith(409);expect(s.res.json).toHaveBeenCalledWith({error:{message:'This upload is a supporting document. Open it from the client’s Documents.'}});
+});

@@ -47,7 +47,7 @@ export async function removeClientProgram({ clientId, agencyId, organizationId, 
       if (other) await connection.execute('UPDATE client_organization_assignments SET is_primary=1 WHERE client_id=? AND organization_id=? AND is_active=1', [clientId, target]);
     }
     await connection.execute(`INSERT INTO client_status_history(client_id,changed_by_user_id,field_changed,from_value,to_value,note)
-      VALUES(?,?,'program_affiliation',?,NULL,?)`, [clientId, actorUserId, String(organizationId), 'Program removed. Agency services and provider assignments retained.']);
+      VALUES(?,?,'program_affiliation',?,'removed',?)`, [clientId, actorUserId, String(organizationId), 'Program removed. Agency services and provider assignments retained.']);
     await connection.commit();
     return { ok: true, servicesRetained: services.length };
   } catch (error) {

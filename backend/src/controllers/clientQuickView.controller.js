@@ -22,24 +22,35 @@ export async function caseloadSessionDates(req,res,next) {
   try {
     const agencyId=Number(req.body?.agencyId);
     const clientIds=Array.isArray(req.body?.clientIds)?[...new Set(req.body.clientIds)]:[];
-    if (!Number.isSafeInteger(agencyId) || agencyId<1 || !Array.isArray(req.body?.clientIds) ||
+    const detail = req.body?.detail || 'all';
+    if (!['all','dates','messages'].includes(detail) || !Number.isSafeInteger(agencyId) || agencyId<1 || !Array.isArray(req.body?.clientIds) ||
         clientIds.length>200 || clientIds.some(id=>!Number.isSafeInteger(id)||id<1)) {
       return res.status(400).json({error:{message:'Choose an agency and up to 200 clients.'}});
     }
-    const allowed=[];
-    for (const id of clientIds) {
-      try { await requireOverviewAccess(req.user,id,agencyId); allowed.push(id); }
-      catch(error) { if (![403,404].includes(error.status)) throw error; }
-    }
-    const items=await clientSessionSnapshots(agencyId,allowed,undefined,undefined,
-      ['provider','provider_plus','intern','intern_plus','clinical_practice_assistant'].includes(req.user.role)?Number(req.user.id):null);
+    // Keep every chart's existing authorization, with bounded parallel work.
+    // A large roster must not serialize hundreds of database round trips.
+    const permitted = new Set();
+    let offset = 0;
+    await Promise.all(Array.from({length:Math.min(6,clientIds.length)},async()=>{
+      while(offset<clientIds.length){
+        const id=clientIds[offset++];
+        try { await requireOverviewAccess(req.user,id,agencyId); permitted.add(id); }
+        catch(error) { if (![403,404].includes(error.status)) throw error; }
+      }
+    }));
+    const allowed=clientIds.filter(id=>permitted.has(id));
+    const items=detail==='messages' ? allowed.map(clientId=>({clientId}))
+      : await clientSessionSnapshots(agencyId,allowed,undefined,undefined,
+        ['provider','provider_plus','intern','intern_plus','clinical_practice_assistant'].includes(req.user.role)?Number(req.user.id):null);
     for(const item of items)item.agencyId=agencyId;
-    try {const counts=await clientUnreadFamilyCounts({agencyId,clientIds:allowed,userId:req.user.id});
+    if(detail!=='dates')await Promise.all([
+    (async()=>{try {const counts=await clientUnreadFamilyCounts({agencyId,clientIds:allowed,userId:req.user.id});
       for(const item of items){item.unreadFamilyMessages=counts.get(item.clientId)||0;item.messagesUnavailable=false;}
-    } catch {for(const item of items){item.unreadFamilyMessages=null;item.messagesUnavailable=true;}}
-    try {const result=await clientUnreadCorrespondenceCounts({agencyId,clientIds:allowed,userId:req.user.id});
+    } catch {for(const item of items){item.unreadFamilyMessages=null;item.messagesUnavailable=true;}}})(),
+    (async()=>{try {const result=await clientUnreadCorrespondenceCounts({agencyId,clientIds:allowed,userId:req.user.id});
       for(const item of items){item.unreadCorrespondence=result.counts.get(item.clientId)||0;item.correspondenceUnavailable=result.partial;}
-    } catch {for(const item of items){item.unreadCorrespondence=null;item.correspondenceUnavailable=true;}}
+    } catch {for(const item of items){item.unreadCorrespondence=null;item.correspondenceUnavailable=true;}}})()
+    ]);
     res.set('Cache-Control','private, no-store').json({items});
   } catch(error) { next(error); }
 }

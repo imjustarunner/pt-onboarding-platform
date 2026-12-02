@@ -4,8 +4,8 @@ import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 import {shallowMount,flushPromises} from '@vue/test-utils';
 import {createPinia} from 'pinia';
 import ClientDetailPanel from '../ClientDetailPanel.vue';
-const {get,put}=vi.hoisted(()=>({get:vi.fn(),put:vi.fn()}));
-vi.mock('../../../services/api',()=>({default:{get,put,post:vi.fn().mockResolvedValue({data:{}}),defaults:{baseURL:'/api'}}}));
+const {get,put,remove}=vi.hoisted(()=>({get:vi.fn(),put:vi.fn(),remove:vi.fn()}));
+vi.mock('../../../services/api',()=>({default:{get,put,delete:remove,post:vi.fn().mockResolvedValue({data:{}}),defaults:{baseURL:'/api'}}}));
 vi.mock('vue-router',()=>({onBeforeRouteLeave:vi.fn(),useRoute:()=>({params:{},query:{},path:'/admin/clients'}),useRouter:()=>({push:vi.fn(),replace:vi.fn(),hasRoute:()=>false})}));
 let wrapper;
 beforeEach(()=>{localStorage.clear();localStorage.setItem('user',JSON.stringify({id:4,role:'support'}));get.mockReset().mockResolvedValue({data:[]});put.mockReset().mockResolvedValue({data:{}});window.alert=vi.fn();Element.prototype.scrollIntoView=vi.fn();});
@@ -134,4 +134,22 @@ it('reloads the chart classification for a linked agency without showing the own
  expect(get).toHaveBeenCalledWith('/clients/7/chart-types',expect.objectContaining({params:{agencyId:3},headers:{'X-Agency-Id':'3'}}));
  expect(wrapper.vm.activeTypes).toEqual(['learning']);
  expect(wrapper.vm.primaryRoleLabel).toBe('Primary learning provider');
+});
+
+it('shows a removal button for the primary school and uses the scoped school-removal flow for support',async()=>{
+ await renderAssignments();await wrapper.setProps({client:{id:2111,agency_id:2,client_type:'school',organization_id:8,organization_type:'school'}});
+ wrapper.vm.affiliations=[{organization_id:8,organization_name:'Grant',organization_type:'school',is_primary:1}];
+ wrapper.vm.affiliatedOrgsByAgencyId={'2':[{id:8,name:'Grant',organization_type:'school'}]};await flushPromises();
+ const schoolRow=wrapper.findAll('.casg-affil-list li').find(row=>row.text().includes('Grant'));
+ expect(schoolRow.findAll('button').some(button=>button.text()==='Remove')).toBe(true);
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);remove.mockResolvedValue({data:{ok:true,organizationId:2}});
+ await schoolRow.findAll('button').find(button=>button.text()==='Remove').trigger('click');await flushPromises();
+ expect(remove).toHaveBeenCalledWith('/clients/2111/affiliations/8',{headers:{'X-Agency-Id':'2'},params:{importAgencyId:2,replacementSchoolId:0}});
+ confirm.mockRestore();
+});
+
+it('removes the processing prompt for a school upload corrected to a supporting document',async()=>{
+ await render();await wrapper.setProps({client:{id:7,agency_id:2,client_type:'school',source:'SCHOOL_UPLOAD',
+  onboarding_docs_json:{paperPacketSource:{documentId:40,draftId:30,classification:'supporting_document'}}}});await flushPromises();
+ expect(wrapper.vm.paperProcessingAvailable).toBe(false);expect(wrapper.vm.profileQuickActions.some(action=>action.id==='upload')).toBe(true);
 });
