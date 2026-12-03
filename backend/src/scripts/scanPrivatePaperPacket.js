@@ -11,6 +11,7 @@ import { evaluateAndApplyPaperPacketVision } from '../services/paperPacketVision
 import { scanPrivateChartHistory } from '../services/clientChartHistory.service.js';
 import { scanPrivateClinicalMaterial } from '../services/privateClinicalMaterialScan.service.js';
 import {scanPrivateReferralRoi} from '../services/privateReferralScan.service.js';
+import {verifyPrivateReferralScanner} from '../services/privateReferralScannerReadiness.service.js';
 
 const clientId=Number(process.env.PACKET_SCAN_CLIENT_ID),documentId=Number(process.env.PACKET_SCAN_DOCUMENT_ID),actorId=Number(process.env.PACKET_SCAN_ACTOR_ID)||null;
 const marker=process.env.PACKET_SCAN_MARKER;
@@ -44,6 +45,11 @@ try {
     const infected=await scanSessionMaterial(sample,{socketPath:'/tmp/pt-clamav/clamd.sock'});
     console.log(JSON.stringify({event:'private_packet_scanner_self_test',clean:clean.status,antivirusTest:infected.status}));
     if(clean.status!=='clean'||infected.status!=='infected')process.exitCode=1;
+    if(process.env.REFERRAL_SCAN_READINESS==='1'){
+      if(process.exitCode)throw Error('Antivirus prerequisites failed.');
+      const proof=await verifyPrivateReferralScanner({scan:bytes=>scanSessionMaterial(bytes,{socketPath:'/tmp/pt-clamav/clamd.sock'})});
+      console.log(JSON.stringify({event:'private_referral_scanner_readiness',...proof}));
+    }
   }else if(kind==='referral_permission'){
     const result=await scanPrivateReferralRoi({id:process.env.SECURE_REFERRAL_REQUEST_ID,marker},{scan:async bytes=>{await startScanner();return scanSessionMaterial(bytes,{socketPath:'/tmp/pt-clamav/clamd.sock'});}});
     console.log(JSON.stringify({event:'private_referral_scan_finished',status:result.status}));

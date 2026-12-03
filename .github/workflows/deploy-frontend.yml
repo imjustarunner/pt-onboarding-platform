@@ -171,6 +171,9 @@ jobs:
             --min-instances=0
 
           node scripts/check-scoped-termination-release.mjs frontend "$GITHUB_SHA"
+          # The existing private worker must support encrypted referrals before
+          # any new public intake page receives production traffic.
+          node scripts/ensure-private-referral-scanner.mjs "$GITHUB_SHA"
           # The new backend must be live before1901. Keep the staged frontend
           # unpromoted until the coordinator verifies the guarded SQL operation.
           node scripts/check-bulk-scheduler-migration.mjs

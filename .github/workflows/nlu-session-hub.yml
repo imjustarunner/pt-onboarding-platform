@@ -93,3 +93,11 @@ jobs:
           NODE_ENV: production
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build
+
+      - name: Verify packaged secure referral routes and compiled public pages
+        if: ${{ !inputs.skip_completed_build }}
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          node scripts/validate-provider-referral-routes.mjs
+          node scripts/validate-provider-referrals-browser.mjs

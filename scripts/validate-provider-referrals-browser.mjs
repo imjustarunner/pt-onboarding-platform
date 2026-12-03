@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const require=createRequire(new URL('../backend/package.json',import.meta.url));
 const puppeteer=require('puppeteer');
-const profile=await mkdtemp('/private/tmp/pt-provider-referrals-browser-');
+const profile=await mkdtemp(path.join(process.env.RUNNER_TEMP||'/private/tmp','pt-provider-referrals-browser-'));
 let browser;
 const server=http.createServer(async(req,res)=>{
  try{
@@ -26,8 +26,8 @@ const server=http.createServer(async(req,res)=>{
 });
 try{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin=`http://127.0.0.1:${server.address().port}`;
- const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
- browser=await puppeteer.launch({headless:true,userDataDir:profile,...(await stat(chrome).catch(()=>null)?{executablePath:chrome}:{})});
+ const chrome=process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+ browser=await puppeteer.launch({headless:true,userDataDir:profile,args:process.env.CI?['--no-sandbox']:[],...(await stat(chrome).catch(()=>null)?{executablePath:chrome}:{})});
  const page=await browser.newPage();await page.setViewport({width:1100,height:900});await page.setRequestInterception(true);
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  page.on('request',request=>{

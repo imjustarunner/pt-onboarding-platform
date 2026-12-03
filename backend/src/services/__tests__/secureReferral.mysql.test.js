@@ -14,6 +14,7 @@ import {fileSecureReferral} from '../secureReferralFiling.service.js';
 import {validateSecureReferral,SECURE_REFERRAL_SITES,REFERRAL_CONSENT_VERSION} from '../secureReferralPolicy.js';
 import {decryptGuardianIntake} from '../guardianIntakeEncryption.service.js';
 import {scanPrivateReferralRoi} from '../privateReferralScan.service.js';
+import {verifyPrivateReferralScanner} from '../privateReferralScannerReadiness.service.js';
 
 const socket=process.env.PROVIDER_REFERRAL_TEST_SOCKET,syntheticKey=Buffer.alloc(32,41),staff={id:40,role:'admin',scopedAgencyId:1};
 const input=()=>({referrerName:'Synthetic Professional',referrerOrganization:'Synthetic Clinic',referrerEmail:'professional@example.com',referrerPhone:'5555550101',personName:'Synthetic River',contactName:'Synthetic Guardian',contactEmail:'recipient@example.com',service:'counseling',consentPath:'request_signature',authorityAttested:true,captchaToken:'fixture'});
@@ -54,6 +55,15 @@ describe.skipIf(!socket)('secure referral SQL lifecycle with encrypted synthetic
  });
  async function signedRequest(overrides={}){const receipt=await service.submit('itsco',{...input(),...overrides},request()),token=send.mock.calls[0][0].token,document=await service.review(token,request());await service.respond({token,reviewHash:document.reviewHash,consentVersion:REFERRAL_CONSENT_VERSION,decision:'accept',signerName:'Synthetic Guardian',signerKind:'guardian',dateOfBirth:'2010-01-01',authorityConfirmed:true,electronicSignatureAccepted:true,briefRequest:'Support finding a service'},request());return {receipt,token,document};}
  async function roiRequest(){return service.submit('itsco',{...input(),consentPath:'existing_roi',roiPdf:pdfBytes.toString('base64'),briefRequest:'Limited referral request'},request());}
+ it('proves private-worker encryption, handler and automation audit using only temporary synthetic rows',async()=>{
+  const proof=await verifyPrivateReferralScanner({db:state.pool,service,scan:async bytes=>{expect(bytes.toString()).toBe('Synthetic referral worker readiness check');return {status:'clean'};}});
+  expect(proof).toMatchObject({referralHandlerPassed:true,actualKmsRoundTripPassed:true,persistentRowsWritten:0,temporaryFixtureRetired:true});
+  expect((await state.pool.query('SELECT COUNT(*) n FROM secure_referral_requests'))[0][0].n).toBe(0);expect((await state.pool.query('SELECT COUNT(*) n FROM secure_referral_events'))[0][0].n).toBe(0);
+ });
+ it('blocks private-worker readiness on an incomplete scan without writing persistent rows',async()=>{
+  await expect(verifyPrivateReferralScanner({db:state.pool,service,scan:async()=>({status:'pending'})})).rejects.toThrow();
+  expect((await state.pool.query('SELECT COUNT(*) n FROM secure_referral_events'))[0][0].n).toBe(0);
+ });
  it('encrypts the minimal pending request, sends only a private token to the delivery dependency, and creates no client or intake ticket',async()=>{
   const receipt=await service.submit('itsco',input(),request());expect(receipt).toMatchObject({status:'awaiting_signature',deliveryState:'sent'});expect(receipt.token).toBeUndefined();
   const [[row]]=await state.pool.query('SELECT * FROM secure_referral_requests');expect(row.payload_encrypted.toString()).not.toContain('Synthetic River');expect(row.token_digest.length).toBe(32);
