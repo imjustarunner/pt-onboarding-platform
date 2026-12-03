@@ -7,6 +7,24 @@ export function clinicalNoteRecordSections(sections = {}) {
   ));
 }
 
+export function noteSectionKind(title) {
+  const key = String(title).trim().toLowerCase();
+  if (/^(?:current )?mental status(?: exam(?:ination)?)?$|^mse$/.test(key)) return 'mse';
+  if (/^(?:primary )?diagnos(?:is|es)(?: on file)?$/.test(key)) return 'diagnosis';
+  if (key === 'diagnostic justification') return 'justification';
+  if (key === 'presenting problem') return 'presenting';
+  if (/^consent (?:for services|to participate)$/.test(key)) return 'consent';
+  if (key === 'medical necessity') return 'necessity';
+  if (/^(?:treatment plan(?: draft| review)?|(?:treatment )?goals?(?: and objectives| \/ objectives)?|(?:goal|objective|interventions?) \d+(?:\.\d+)?|projected time(?: to completion)?(?: \d+)?|discharge plan|prescribed frequency)$/.test(key)) return 'plan';
+  return '';
+}
+
+export function orderClinicalNoteSections(sections) {
+  const order = { presenting: -3, mse: -2, consent: -1, necessity: 1, diagnosis: 2, justification: 3 };
+  return Object.fromEntries(Object.entries(sections).sort(([left], [right]) =>
+    (order[noteSectionKind(left)] || 0) - (order[noteSectionKind(right)] || 0)));
+}
+
 export function initialAssessmentDocumentationApplies(serviceCode, assessmentKind) {
   return ['90791', 'H0031'].includes(String(serviceCode || '').toUpperCase()) && assessmentKind !== 'additional';
 }

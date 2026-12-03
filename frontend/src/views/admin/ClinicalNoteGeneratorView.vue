@@ -156,8 +156,14 @@
           @open-full="supervisorReviewFullPage = true"
           @close="closeSupervisorReview"
         />
+        <section v-if="guidedPlanSignatureId && planReviewResume" class="na-session-card">
+          <h2>Complete treatment plan signature</h2>
+          <p v-if="approvalError" class="error" role="alert">{{ approvalError }}</p>
+          <TreatmentPlanApprovalPanel :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId"
+            :plan-id="guidedPlanSignatureId" @updated="resumeAfterGuidedPlan" />
+        </section>
         <NoteAidTreatmentPlanImportReview
-          v-if="showTreatmentPlanWorkspace"
+          v-else-if="showTreatmentPlanWorkspace"
           full-page
           :client-label="intakePlanWork?.clientName || selectedClient?.full_name || selectedClient?.fullName || ''"
           :intake-date="intakePlanWork?.date || ''"
@@ -175,15 +181,16 @@
           :progress-excerpt="planUpdaterProgressExcerpt"
           :return-to-chart="!!clientProfileHref && !embedded && !reviewingTransitionPlan"
           :guided-import-review="reviewingTransitionPlan"
+          :guided-plan-update="reviewingTransitionPlan"
           @return-to-chart="returnToTreatmentPlanChart"
           @close="intakePlanWork ? closeNoteWorkspace() : closePlanDraftEditor()"
           @saved="onPlanImportSaved"
         />
         <p v-if="checkingTransitionPlan && !showTreatmentPlanWorkspace" role="status">Checking the client’s treatment plan…</p>
         <section v-if="pendingTransitionPlan && !showTreatmentPlanWorkspace" class="na-empty-card" aria-label="Imported treatment plan review">
-          <h2>Review the imported treatment plan first</h2>
-          <p>Confirm the goals and objectives, then sign the plan to return to this session note.</p>
-          <button type="button" class="na-btn-primary" @click="openTransitionPlanReview">Review treatment plan</button>
+          <h2>Review the imported intake first</h2>
+          <p>Approve the intake, then update and sign the treatment plan before writing this session note.</p>
+          <button type="button" class="na-btn-primary" @click="openTransitionIntake">Review intake</button>
         </section>
         <div v-show="!supervisorReviewItem && !showTreatmentPlanWorkspace && !pendingTransitionPlan && !checkingTransitionPlan">
         <ClinicalNoteReviewRequests
@@ -387,8 +394,6 @@
             <label v-if="assessmentKind !== (assessmentContext?.automaticKind || 'initial')" class="na-sign-check"><input v-model="assessmentKindConfirmed" type="checkbox" /> I confirm this assessment type matches the service performed.</label>
           </div></template>
         </NoteAidQuickSessionBar>
-        <NarrivaSessionConfirmations v-if="finalizedNarriva && !chartNoteReadOnly && narrivaComplianceRequired && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid"
-          consent-only :client-present="sessionClientPresent" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" />
         <section v-if="audioOnlyNote && !chartNoteReadOnly && !signedNoteViewerId" class="narriva-encounter-confirmation">
           <label for="note-audio-only-reason"><strong>Audio only</strong> · Why was this format used?</label>
           <textarea id="note-audio-only-reason" ref="audioOnlyReasonField" v-model="audioOnlyReason" class="na-textarea"
@@ -929,8 +934,26 @@
           </aside>
 
           <div class="na-write-main" :inert="appointmentAlertBlocked">
+        <section v-if="isProgressAid && chartPresentingProblem && !signedNoteViewerId" class="na-session-card" aria-label="Presenting problem">
+          <h2>Presenting problem</h2>
+          <p>{{ chartPresentingProblem }}</p>
+        </section>
         <p v-if="generateError===objectiveReviewMessage" role="alert" class="error">{{objectiveReviewMessage}}</p>
+        <details v-if="showObjectiveRatings && !isTerminationAid && !signedNoteViewerId && notePlanHistory.length > 1" class="na-review-disclosure">
+          <summary>Treatment plan history</summary>
+          <label class="na-label">Plan used for this note
+            <select class="na-input" :value="requestedNotePlanId || ''" :disabled="loadingNotePlanHistory || generating" @change="chooseNotePlan">
+              <option value="">Newest applicable plan</option>
+              <option v-for="plan in notePlanHistory" :key="plan.id" :value="plan.id">
+                {{ treatmentPlanDate(plan.effective_date || plan.created_at) }} · {{ plan.title || 'Treatment plan' }} · #{{ plan.id }}
+              </option>
+            </select>
+          </label>
+          <p v-if="notePlanHistoryError" class="error" role="alert">{{ notePlanHistoryError }}</p>
+          <p v-else-if="requestedNotePlanId" class="hint">Objective ratings are based on the selected version.</p>
+        </details>
         <NoteAidObjectiveRatings
+          :key="notePlanOverride?.id || latestTreatmentPlan?.id"
           data-note-section="Treatment plan"
           v-if="showObjectiveRatings && (isTerminationAid || notePathway !== 'csNoteBuild') && !signedNoteViewerId"
           :goals="activeTreatmentGoals"
@@ -1018,34 +1041,15 @@
 
           <section v-if="noteWriterMode === 'manual' && !signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" class="na-session-card">
             <h2>Session details</h2>
-            <NarrivaSessionConfirmations :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" v-model:risk="narrivaRiskIncluded" />
+            <NarrivaSessionConfirmations risk-only :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-model:risk="narrivaRiskIncluded" />
             <button v-if="effectiveClientId && displayPanels.length" type="button" class="na-btn-outline" :disabled="enrollmentLoading" @click="loadManualEnrollment">{{ enrollmentLoading ? 'Loading enrollment…' : 'Load enrollment information' }}</button>
             <p v-if="enrollmentNotice" role="status">{{ enrollmentNotice }}</p>
           </section>
-          <section v-if="showStructuredChartPanel && chartDiagnosisMode !== 'none' && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-session-card" data-note-section="Diagnoses">
-            <h2>Diagnoses and clinical justification</h2>
-            <NarrivaClinicalAssist v-if="clinicalContextDiagnosisMode !== 'none' && !finalizedNarriva" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" :diagnosis-mode="actualServiceCode === 'H0031' ? 'zr_only' : clinicalContextDiagnosisMode" :date-of-service="dateOfService" @apply="applyClinicalAssist" />
-            <ExternalClinicalDiagnosis v-if="effectiveClientId" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :date-of-service="dateOfService" @saved="recordOutsideDiagnosis" />
-            <ClinicalDiagnosisSearch v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
-            <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length" :model-value="structuredChartDiagnoses" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateIntakeDiagnoses" />
-            <p v-else>No chart diagnoses on file.</p>
-            <div v-if="missingProgressPrimaryDiagnosis" class="na-plan-fields">
-              <template v-if="canRecordProgressPrimaryDiagnosis">
-                <ClinicalDiagnosisSearch v-model="progressDiagnosisQuery" label="Select the primary diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="canSelectProgressDiagnosis" @select="progressDiagnosisSelection = $event" />
-                <label v-if="progressDiagnosisSelection">Clinical justification<textarea v-model="progressDiagnosisJustification" class="na-textarea" rows="4" /></label>
-                <button v-if="progressDiagnosisSelection" type="button" class="na-btn-outline" :disabled="!progressDiagnosisJustification.trim() || savingProgressDiagnosis" @click="recordProgressDiagnosis">{{ savingProgressDiagnosis ? 'Saving diagnosis…' : 'Save primary diagnosis to chart' }}</button>
-              </template>
-              <p v-else>Ask the assigned clinician or supervisor to document the primary diagnosis and its justification in the chart.</p>
-              <button type="button" class="na-btn-outline" @click="reloadProgressDiagnoses">Reload chart diagnoses</button>
-              <p v-if="progressDiagnosisError" class="error" role="alert">{{ progressDiagnosisError }}</p>
-            </div>
-            <label v-if="assessmentContext?.requiresDiagnosisConfirmation" class="na-sign-check"><input v-model="diagnosesConfirmed" type="checkbox" /> I reviewed and confirm the diagnoses and clinical justifications carried from the client’s file, including any updates.</label>
-            <p v-if="chartDiagnosticJustification && !structuredChartDiagnoses.some(d => d.justification)">{{ chartDiagnosticJustification }}</p>
-            <button v-if="intakeDiagnosesPending && intakeDiagnosisRecommendations.some(diagnosis => /^F(?:84|90)\./.test(diagnosis.icd10_code) && !diagnosis.id)" type="button" class="na-btn-outline" :disabled="applyingIntakeDiagnoses" @click="reviewAndApplyIntakeDiagnoses">
-              {{ applyingIntakeDiagnoses ? 'Saving diagnoses…' : 'Save diagnoses for evidence review' }}
-            </button>
-            <ClinicalDiagnosisReviewPanel v-if="effectiveClientId && (chartAgencyIdForSave || noteAidAgencyId)" embedded :client-id="effectiveClientId" :agency-id="chartAgencyIdForSave || noteAidAgencyId" @changed="loadClientTreatmentPlan(effectiveClientId)" />
-          </section>
+          <section ref="noteAssessmentStart" tabindex="-1" class="na-assessment-start">
+            <aside v-if="mseFirstHelper && !skipMentalStatusExam && !signedNoteViewerId" class="na-mse-helper" aria-label="Mental status exam reminder">
+              <strong>Please fill out the mental status exam first.</strong>
+              <button type="button" class="na-btn-outline" @click="dismissMseFirstHelper">Dismiss forever</button>
+            </aside>
           <NoteAidStructuredChartPanel
             v-if="showStructuredChartPanel && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)"
             id="narriva-assessment"
@@ -1064,6 +1068,11 @@
             @mse-all-normal="onMseAllNormal"
             @mse-all-not-assessed="onMseAllNotAssessed"
           />
+          </section>
+          <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" class="na-session-card" aria-label="Consent to participate">
+            <h2>Consent to participate</h2>
+            <NarrivaSessionConfirmations consent-only :client-present="sessionClientPresent" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" />
+          </section>
           <label v-if="showStructuredChartPanel && (narrivaRiskIncluded || narrivaRiskRequired) && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-sign-check">
             <input v-model="narrivaRiskCompleted" type="checkbox" :disabled="!isRiskAssessmentComplete(chartRiskAssessment)" /> I completed and reviewed the risk assessment.
           </label>
@@ -1089,7 +1098,7 @@
           <textarea ref="narrativeInput" v-model="inputText" :aria-label="isTerminationAid ? 'Termination history' : 'Session Narrative'" class="na-textarea" rows="8" :maxlength="isTerminationAid ? 1500000 : 12000" :placeholder="isTerminationAid ? 'Describe the reason for termination, treatment provided, outcomes, and any corrections to the documented history.' : isTreatmentSummaryAid ? 'Add clinically relevant participation, impressions and history using roles instead of names.' : 'Describe what occurred, interventions used, the response, progress, and the next plan…'" />
           <p v-if="narrivaRecordingError" role="alert" class="error">{{ narrivaRecordingError }}</p><div v-if="narrivaRecordingText" class="narriva-privacy-hint"><p>A reviewed recording narrative is ready for this encounter.</p><button type="button" class="na-btn-outline" @click="applyNarrivaRecording(true)">Append recording narrative</button><button type="button" class="na-btn-outline" @click="applyNarrivaRecording(false)">Replace with recording narrative</button></div>
 
-          <NarrivaSessionConfirmations :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-if="!isClientChartAid && !isReviewOnlyAid && !isTerminationAid" v-model:consent="narrivaConsentConfirmed" v-model:risk="narrivaRiskIncluded" />
+          <NarrivaSessionConfirmations risk-only :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-if="!isClientChartAid && !isReviewOnlyAid && !isTerminationAid" v-model:risk="narrivaRiskIncluded" />
           <div class="na-input-footer">
             <span class="na-char-count">{{ String(inputText || '').length }} / {{ isTerminationAid ? 1500000 : 12000 }}</span>
             <label
@@ -1141,7 +1150,7 @@
             <small v-if="morning99051NeedsReview" class="muted">Weekday mornings are outside regular hours, but 99051 requires Billing to verify payer authorization.</small>
             <ClinicalActionButton action="generate" class="na-generate-action" :disabled="csGenerateDisabled" :busy="generating" @click="generateNote({ backgroundReview: true })" />
           </div>
-          <NarrivaSessionConfirmations :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-model:consent="narrivaConsentConfirmed" v-model:risk="narrivaRiskIncluded" />
+          <NarrivaSessionConfirmations risk-only :client-present="sessionClientPresent" :risk-required="sessionClientPresent !== false && narrivaRiskRequired" :location="sessionLocationModel" v-model:risk="narrivaRiskIncluded" />
           <p v-if="csGenerateDisabled && !generating" class="na-generate-hint" role="status">{{ csGenerateReason }}</p>
           <small v-if="generateError" class="error">{{ generateError }}</small>
         </section>
@@ -1185,7 +1194,7 @@
         </section>
 
         <section
-          v-else-if="displayPanels.length && (!narrivaPreGenerationRequired || aiContentGenerated || outputObj?.meta?.model)"
+          v-else-if="showGeneratedNotePanel"
           :inert="appointmentAlertBlocked"
           ref="naGeneratedOutputEl"
           class="na-output"
@@ -1211,6 +1220,11 @@
             <span v-if="includeInteractiveComplexity && showInteractiveComplexityOption" class="na-tag na-tag--accent">Interactive Complexity</span>
           </div>
 
+          <div v-if="showNoteMedicalNecessity" class="na-plan-fields" data-note-section="Medical necessity">
+            <label for="na-medical-necessity">Medical necessity</label>
+            <textarea id="na-medical-necessity" v-model="noteMedicalNecessity" class="na-textarea" rows="3"
+              :readonly="chartNoteReadOnly" placeholder="Document the symptoms, functional impact, and clinical reason for this service." />
+          </div>
           <div class="na-soap-list">
             <div v-for="panel in displayPanels" :key="panel.id" :data-note-section="noteSectionNavigationLabel(panel.title)" class="na-soap-card" :class="{ 'na-soap-card--achieved': treatmentPanelAchieved(panel) }">
               <div class="na-soap-header">
@@ -1355,6 +1369,30 @@
             <textarea id="na-termination-recommendation" v-model="terminationRecommendation" class="na-textarea" rows="3" placeholder="Recommendations tied to the reason for termination" />
             <small class="hint">Review or edit this recommendation before completing review. It is included in the completed termination note.</small>
           </div>
+          <section v-if="showStructuredChartPanel && chartDiagnosisMode !== 'none' && !chartNoteReadOnly && !signedNoteViewerId && (!narrivaPreGenerationRequired || displayPanels.length)" class="na-session-card" data-note-section="Diagnoses">
+            <h2>Diagnoses and clinical justification</h2>
+            <NarrivaClinicalAssist v-if="clinicalContextDiagnosisMode !== 'none' && !finalizedNarriva" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" :diagnosis-mode="actualServiceCode === 'H0031' ? 'zr_only' : clinicalContextDiagnosisMode" :date-of-service="dateOfService" @apply="applyClinicalAssist" />
+            <ExternalClinicalDiagnosis v-if="effectiveClientId" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :date-of-service="dateOfService" @saved="recordOutsideDiagnosis" />
+            <ClinicalDiagnosisSearch v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
+            <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length" :model-value="structuredChartDiagnoses" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateIntakeDiagnoses" />
+            <p v-else>No chart diagnoses on file.</p>
+            <div v-if="missingProgressPrimaryDiagnosis" class="na-plan-fields">
+              <template v-if="canRecordProgressPrimaryDiagnosis">
+                <ClinicalDiagnosisSearch v-model="progressDiagnosisQuery" label="Select the primary diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="canSelectProgressDiagnosis" @select="progressDiagnosisSelection = $event" />
+                <label v-if="progressDiagnosisSelection">Clinical justification<textarea v-model="progressDiagnosisJustification" class="na-textarea" rows="4" /></label>
+                <button v-if="progressDiagnosisSelection" type="button" class="na-btn-outline" :disabled="!progressDiagnosisJustification.trim() || savingProgressDiagnosis" @click="recordProgressDiagnosis">{{ savingProgressDiagnosis ? 'Saving diagnosis…' : 'Save primary diagnosis to chart' }}</button>
+              </template>
+              <p v-else>Ask the assigned clinician or supervisor to document the primary diagnosis and its justification in the chart.</p>
+              <button type="button" class="na-btn-outline" @click="reloadProgressDiagnoses">Reload chart diagnoses</button>
+              <p v-if="progressDiagnosisError" class="error" role="alert">{{ progressDiagnosisError }}</p>
+            </div>
+            <label v-if="assessmentContext?.requiresDiagnosisConfirmation" class="na-sign-check"><input v-model="diagnosesConfirmed" type="checkbox" /> I reviewed and confirm the diagnoses and clinical justifications carried from the client’s file, including any updates.</label>
+            <p v-if="chartDiagnosticJustification && !structuredChartDiagnoses.some(d => d.justification)">{{ chartDiagnosticJustification }}</p>
+            <button v-if="intakeDiagnosesPending && intakeDiagnosisRecommendations.some(diagnosis => /^F(?:84|90)\./.test(diagnosis.icd10_code) && !diagnosis.id)" type="button" class="na-btn-outline" :disabled="applyingIntakeDiagnoses" @click="reviewAndApplyIntakeDiagnoses">
+              {{ applyingIntakeDiagnoses ? 'Saving diagnoses…' : 'Save diagnoses for evidence review' }}
+            </button>
+            <ClinicalDiagnosisReviewPanel v-if="effectiveClientId && (chartAgencyIdForSave || noteAidAgencyId)" embedded :client-id="effectiveClientId" :agency-id="chartAgencyIdForSave || noteAidAgencyId" @changed="loadClientTreatmentPlan(effectiveClientId)" />
+          </section>
           <div v-if="canApproveToClinicalRecord && !chartNoteReadOnly" class="na-sign-attest" data-note-section="Signature">
             <p class="na-sign-attest-lead">
               <template v-if="isReviewOnlyAid">
@@ -1661,7 +1699,7 @@ import NoteAidClientPicker from '../../components/clinical/NoteAidClientPicker.v
 import ClinicalNoteNavigator from '../../components/clinical/ClinicalNoteNavigator.vue';
 import { noteSectionNavigationLabel } from '../../utils/clinicalNoteNavigation.js';
 import ClinicalNoteChartPreview from '../../components/clinical/ClinicalNoteChartPreview.vue';
-import { applyIntakeDocumentationReview, clinicalNoteRecordSections, initialAssessmentDocumentationApplies } from '../../utils/clinicalNoteRecordSections.js';
+import { applyIntakeDocumentationReview, clinicalNoteRecordSections, noteSectionKind, orderClinicalNoteSections, initialAssessmentDocumentationApplies } from '../../utils/clinicalNoteRecordSections.js';
 import NarrivaEncounterPrompts from '../../components/clinical/NarrivaEncounterPrompts.vue';
 import NarrivaSessionConfirmations from '../../components/clinical/NarrivaSessionConfirmations.vue';
 import { planObjectiveReview, objectiveReviewMessage } from '../../utils/narrivaObjectiveReview.js';
@@ -1674,7 +1712,7 @@ import ServiceInformation from '../../components/notes/ServiceInformation.vue';
 import { isProBonoFundingCode, underlyingClinicalServiceOptions } from '../../utils/clinicalServiceReference.js';
 import TreatmentPlanApprovalPanel from '../../components/clinical/TreatmentPlanApprovalPanel.vue';
 import { mergeSessionDiagnosis, sessionDiagnosisEntryMode, canSelectSessionDiagnosis } from '../../utils/narrivaClinicalContext.js';
-import { evaluateTreatmentPlanForEncounter } from '../../utils/treatmentPlanEncounterEligibility.js';
+import { compareTreatmentPlanVersions, evaluateTreatmentPlanForEncounter, isEncounterPlanReference, treatmentPlanDate } from '../../utils/treatmentPlanEncounterEligibility.js';
 import { resolveNarrivaToolForService } from '../../utils/narrivaGeneratorMappings.js';
 import { normalizeHistoricalMse } from '../../utils/noteAidMseHistory.js';
 import { objectiveTargetReached } from '../../utils/treatmentGoalAchievement.js';
@@ -1778,7 +1816,7 @@ import {
   noteAidPrefersLearningSponsor,
   resolveNoteAidAgencyId
 } from '../../utils/noteAidTreatmentHelpers.js';
-import { savedNoteRouteQuery, toDateOfService } from '../../utils/noteAidLaunch.js';
+import { buildNoteAidQuery, planReviewResumeQuery, savedNoteRouteQuery, toDateOfService } from '../../utils/noteAidLaunch.js';
 import { ensureHourlySessionForNoteAid } from '../../utils/noteAidIndirectSession.js';
 import {
   PHI_PRIVACY_BANNER,
@@ -1937,7 +1975,7 @@ const retentionClientId = computed(
 const effectiveClientId = computed(
   () => Number(selectedClientId.value || 0) || null
 );
-const activeTreatmentGoals = computed(() => activePlanGoals(latestTreatmentPlan.value));
+const activeTreatmentGoals = computed(() => activePlanGoals(notePlanOverride.value || latestTreatmentPlan.value));
 const primaryChartDiagnosis = computed(() => {
   if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.length) return intakeDiagnosisRecommendations.value[0];
   const plan = latestTreatmentPlan.value;
@@ -2120,25 +2158,83 @@ const pendingTransitionPlan = computed(() => {
     && Number(plan.client_id) === Number(effectiveClientId.value));
   const imported = scopedPlans.filter(plan => plan.status === 'draft'
     && !plan.providerApproved
-    && (String(plan.source_tool_id || '').startsWith('client_records_import:') || plan.source_tool_id === 'client_creation_record_import'))
+    && String(plan.source_tool_id || '').startsWith('client_records_import:'))
     .sort((a, b) => Number(b.id) - Number(a.id))[0];
   return imported && !scopedPlans.some(plan => (['active', 'final'].includes(plan.status) || plan.providerApproved)
     && Number(plan.id) >= Number(imported.id)) ? imported : null;
 });
 
-function openTransitionPlanReview() {
-  const plan = pendingTransitionPlan.value;
-  if (!plan || loadingClientPlan.value || showPlanImportReview.value) return;
-  reviewingTransitionPlan.value = true;
-  planDraftEditorId.value = plan.id;
-  planDraftEditorMode.value = 'draft';
-  planDraftInitialPlan.value = plan;
-  pastedPlanText.value = '';
-  showPlanImportReview.value = true;
+const guidedPlanSignatureId = ref(null);
+const planReviewResume = computed(() => route.query.launchIntent === 'update_treatment_plan' && planReviewResumeQuery(route.query, {
+  clientId: route.query.clientId, agencyId: route.query.agencyId
+}));
+async function openTransitionIntake() {
+  if (!pendingTransitionPlan.value || !clientProfileHref.value) return;
+  const target = new URL(clientProfileHref.value, window.location.origin);
+  const agencyId = chartAgencyIdForSave.value;
+  const resume = buildNoteAidQuery({
+    launchIntent: 'progress_note',
+    agencyId,
+    clientId: effectiveClientId.value,
+    draftId: draftId.value,
+    clinicalSessionId: sessionClinicalSessionId.value || bookingContext.value.clinicalSessionId,
+    officeEventId: sessionOfficeEventId.value || bookingContext.value.officeEventId,
+    dateOfService: dateOfService.value,
+    serviceCode: actualServiceCode.value
+  });
+  if (!planReviewResumeQuery({ resumeSession: JSON.stringify(resume) }, { clientId: effectiveClientId.value, agencyId })) return;
+  const query = { ...Object.fromEntries(target.searchParams), agencyId: String(agencyId), tab: 'intake-note',
+    planReview: 'intake', reviewPlanId: String(pendingTransitionPlan.value.id), resumeSession: JSON.stringify(resume) };
+  if (isAuricWell.value) {
+    // The preview chart exposes read-only records. Continue in the full chart editor.
+    window.location.assign(`/${route.params.organizationSlug}/admin/clients/${effectiveClientId.value}?${new URLSearchParams(query)}`);
+    return;
+  }
+  await router.push({ path: target.pathname, query });
 }
 const treatmentPlanRenewalPolicy = ref({ ...DEFAULT_RENEWAL_POLICY });
 const chartTreatmentPlans = ref([]);
-const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: chartTreatmentPlans.value.length ? chartTreatmentPlans.value : latestTreatmentPlan.value ? [latestTreatmentPlan.value] : [], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
+const notePlanOverride = ref(null);
+const requestedNotePlanId = ref(null);
+const loadingNotePlanHistory = ref(false);
+const notePlanHistoryError = ref('');
+const encounterPlans = computed(() => chartTreatmentPlans.value.filter(plan =>
+  Number(plan.agency_id) === Number(chartAgencyIdForSave.value) && Number(plan.client_id) === effectiveClientId.value));
+const notePlanHistory = computed(() => encounterPlans.value.filter(plan =>
+  isEncounterPlanReference(plan, dateOfService.value)).sort(compareTreatmentPlanVersions));
+let historyRequest = 0;
+async function loadNotePlanHistorySelection(id) {
+  const request = ++historyRequest;
+  const plan = notePlanHistory.value.find(row => Number(row.id) === Number(id));
+  notePlanHistoryError.value = '';
+  loadingNotePlanHistory.value = !!plan;
+  if (!plan) { notePlanOverride.value = null; return false; }
+  try {
+    const { data } = Array.isArray(plan.goals) ? { data: { plan } } : await api.get(`/medical-billing/treatment-plans/${plan.id}`, {
+      params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true
+    });
+    if (request !== historyRequest) return false;
+    if (!activePlanGoals(data?.plan).length) throw new Error('This version has no usable objectives.');
+    notePlanOverride.value = data.plan;
+    return true;
+  } catch (error) {
+    if (request === historyRequest) notePlanHistoryError.value = error.response?.data?.error?.message || error.message;
+    return false;
+  } finally {
+    if (request === historyRequest) loadingNotePlanHistory.value = false;
+  }
+}
+async function chooseNotePlan(event) {
+  const id = Number(event.target.value) || null;
+  event.target.value = requestedNotePlanId.value || '';
+  if (id && !await loadNotePlanHistorySelection(id)) return;
+  if (!id) await loadNotePlanHistorySelection(null);
+  requestedNotePlanId.value = id;
+  const objectiveIds = new Set(activeTreatmentGoals.value.flatMap(goal => goal.objectives).map(objective => Number(objective.id)));
+  sessionObjectiveRatings.value = sessionObjectiveRatings.value.filter(rating => objectiveIds.has(Number(rating.objectiveId)));
+  scheduleAutosave(600);
+}
+const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: encounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
 const planAwaitingReview = computed(() => {
   const eligibleId = Number(encounterPlanEligibility.value.planId);
   if (encounterPlanEligibility.value.eligible && eligibleId) {
@@ -2176,9 +2272,9 @@ async function openRequiredRenewal() {
   if (pendingTransitionPlan.value) {
     const key = [chartAgencyIdForSave.value, effectiveClientId.value, sessionClinicalSessionId.value,
       draftId.value || activeWorkQueueItemId.value, pendingTransitionPlan.value.id].join(':');
-    if (!loadingClientPlan.value && !showPlanImportReview.value && key !== lastTransitionPrompt) {
+    if (!loadingClientPlan.value && !showPlanImportReview.value && !!(draftId.value || sessionClinicalSessionId.value || sessionOfficeEventId.value || bookingContext.value.clinicalSessionId || bookingContext.value.officeEventId) && key !== lastTransitionPrompt) {
       lastTransitionPrompt = key;
-      openTransitionPlanReview();
+      await openTransitionIntake();
     }
     return;
   }
@@ -2189,7 +2285,7 @@ async function openRequiredRenewal() {
   await openTreatmentPlanUpdater({ renewalReason: `Required renewal: this treatment plan is ${planRenewalStatus.value.ageDays} days old. Review progress on every goal and objective.`, preserveSession: true });
 }
 const showObjectiveRatings = computed(() => {
-  if (!effectiveClientId.value || !activeTreatmentGoals.value.length) return false;
+  if (!effectiveClientId.value || loadingClientPlan.value || !activeTreatmentGoals.value.length) return false;
   if (isTerminationAid.value) return true;
   if (!clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals) return false;
   const kind = aidKind(selectedAid.value);
@@ -2956,6 +3052,11 @@ const chartAgencyIdForSave = computed(() => {
   return resolved || null;
 });
 
+watch([effectiveClientId, dateOfService, chartAgencyIdForSave], () => {
+  if (!notePlanOverride.value || notePlanHistory.value.some(plan => Number(plan.id) === Number(notePlanOverride.value.id))) return;
+  requestedNotePlanId.value = null;
+  void loadNotePlanHistorySelection(null);
+});
 function chartAgencyCandidates() {
   if (isAuricWell.value) return [Number(currentAgencyId.value)];
   return [...new Set(
@@ -3364,6 +3465,22 @@ watch(showTreatmentPlanWorkspace, async open => {
   await nextTick();
   naMainEl.value?.scrollTo?.({ top: 0 });
 });
+const showGeneratedNotePanel = computed(() => !signedNoteViewerId.value && !!displayPanels.value.length
+  && (!narrivaPreGenerationRequired.value || aiContentGenerated.value || !!outputObj.value?.meta?.model));
+const noteAssessmentStart = ref(null);
+const mseFirstHelper = ref(false);
+const mseHelperPreferenceKey = () => `note-workspace:mse-first-dismissed:${authStore.user?.id || 'local'}`;
+function dismissMseFirstHelper() {
+  mseFirstHelper.value = false;
+  try { window.localStorage.setItem(mseHelperPreferenceKey(), '1'); } catch { /* Current page dismissal still applies. */ }
+}
+async function focusGeneratedAssessment() {
+  try { mseFirstHelper.value = window.localStorage.getItem(mseHelperPreferenceKey()) !== '1'; }
+  catch { mseFirstHelper.value = true; }
+  await nextTick();
+  noteAssessmentStart.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  noteAssessmentStart.value?.focus({ preventScroll: true });
+}
 const naGeneratedOutputEl = ref(null);
 const generatedOutputFresh = ref(false);
 let generatedOutputFreshTimer = null;
@@ -5414,6 +5531,13 @@ const sectionEntries = computed(() => {
 
 const sectionOverrides = reactive({});
 const sectionEditing = reactive({});
+const showNoteMedicalNecessity = computed(() => (isProgressAid.value || isIntakeOutput.value)
+  && !isReviewOnlyAid.value && !isClientChartAid.value);
+const noteMedicalNecessity = computed({
+  get: () => sectionOverrides['Medical Necessity']
+    ?? sectionEntries.value.find(([title]) => noteSectionKind(title) === 'necessity')?.[1] ?? '',
+  set: value => { sectionOverrides['Medical Necessity'] = value; }
+});
 
 const mergedSectionEntries = computed(() =>
   sectionEntries.value.map(([title, base]) => {
@@ -5424,6 +5548,13 @@ const mergedSectionEntries = computed(() =>
 
 const displayPanels = computed(() => {
   const sections = Object.fromEntries(mergedSectionEntries.value || []);
+  const hasStructuredDiagnosis = structuredChartDiagnoses.value.length > 0;
+  for (const title of Object.keys(sections)) {
+    const kind = noteSectionKind(title);
+    if ((isProgressAid.value && (kind === 'plan' || (kind === 'presenting' && chartPresentingProblem.value))) || (showNoteMedicalNecessity.value && kind === 'necessity')
+      || (showStructuredChartPanel.value && ['mse', 'consent'].includes(kind))
+      || (hasStructuredDiagnosis && ['diagnosis', 'justification'].includes(kind))) delete sections[title];
+  }
   if (isTerminationAid.value && Object.keys(sections).length) {
     const labels = { goals_achieved: 'Treatment goals achieved', client_choice: 'Client elected to end treatment', lost_contact: 'Lost contact / discontinued attendance', transfer: 'Transfer to another provider or level of care', client_exchange: 'Referred to the Client Exchange for a new provider', lack_of_progress: 'Lack of progress', other: 'Other' };
     if (terminationReason.value) sections['Reason for Termination'] = outputObj.value?.meta?.terminationNarrativeKind
@@ -6011,6 +6142,7 @@ function draftSavePayload() {
         underlyingServiceCode:narrivaUnderlyingCode.value || null,
         narrivaContext: narrivaContext(),
         objectiveRatings: sessionObjectiveRatings.value,
+        selectedTreatmentPlanId: requestedNotePlanId.value,
         writerMode: noteWriterMode.value,
         smartNotes: useCsNoteBuildPathway.value ? csNoteBuildState.value : undefined,
         structuredChart: draftStructuredChart(),
@@ -6024,7 +6156,8 @@ function draftSavePayload() {
         interactiveComplexityPending: interactiveComplexityPromptOpen.value,
         interactiveComplexityReason: interactiveComplexityReason.value
       },
-      sections: finalizedNarriva.value ? chartRecordSections.value : isIntakeOutput.value ? currentRecordSections() : Object.fromEntries(mergedSectionEntries.value || [])
+      sections: finalizedNarriva.value ? chartRecordSections.value : outputObj.value ? currentRecordSections()
+        : Object.fromEntries(mergedSectionEntries.value || [])
     };
   } else if (sessionLocationLabel.value || sessionDurationMinutes.value != null) {
     payload.outputJson = {
@@ -7152,7 +7285,8 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
         narrivaChecksSubmitted.value=false;
         invalidateNarrivaReview();
       }
-      await scrollGeneratedOutputIntoView();
+      if (noteWriterMode.value === 'narriva' && !skipMentalStatusExam.value && showStructuredChartPanel.value) await focusGeneratedAssessment();
+      else await scrollGeneratedOutputIntoView();
       if (directDraft && noteWriterMode.value === 'narriva' && narrivaComplianceRequired.value && narrivaFeatures.value.compliance !== false) {
         narrivaReviewPhase.value = 'output';
         void startNarrivaReview({ draftId: Number(draftId.value), phase: 'output', backgroundQuality: true });
@@ -7242,6 +7376,19 @@ function currentRecordSections() {
       ...sessionLocationModel.value, consentConfirmed: true, clientPresent: sessionClientPresent.value
     });
   }
+  if (showNoteMedicalNecessity.value) {
+    for (const title of Object.keys(sections)) if (noteSectionKind(title) === 'necessity') delete sections[title];
+    if (noteMedicalNecessity.value.trim()) sections['Medical Necessity'] = noteMedicalNecessity.value.trim();
+  }
+  if (isProgressAid.value) {
+    for (const title of Object.keys(sections)) if (noteSectionKind(title) === 'plan') delete sections[title];
+    const context = progressContextSections({ ...narrivaInlineContext.value, diagnosesReferenceOnly: chartDiagnosisMode.value === 'chart' });
+    for (const title of Object.keys(sections)) {
+      const kind = noteSectionKind(title);
+      if (Object.keys(context).some(key => noteSectionKind(key) === kind)) delete sections[title];
+    }
+    Object.assign(sections, context);
+  }
   if (isIntakeOutput.value || showStructuredChartPanel.value) sections = intakeSectionsForRecord(sections, {
     mentalStatusExam: skipMentalStatusExam.value ? null : chartMentalStatus.value, skipMse: skipMentalStatusExam.value, riskAssessment: chartRiskAssessment.value,
     ...(isIntakeOutput.value ? { diagnoses: structuredChartDiagnoses.value, diagnosticJustification: chartDiagnosticJustification.value } : {})
@@ -7262,7 +7409,7 @@ const chartRecordSections = computed(() => {
     });
   }
   if (audioOnlyNote.value && audioOnlyReason.value.trim()) sections['Reason for Audio Only'] = audioOnlyReason.value.trim();
-  return sections;
+  return orderClinicalNoteSections(sections);
 });
 const buildApprovedPayloadText = () => Object.keys(chartRecordSections.value).length
   ? JSON.stringify({ sections: chartRecordSections.value }, null, 2) : '';
@@ -7468,6 +7615,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
         presentingProblem:chartPresentingProblem.value || '',
         sessionContext:{...sessionLocationMetadata(),sourceTimezone:sessionSourceTimezone.value || null,locationLabel:sessionLocationLabel.value || null,durationMinutes:sessionDurationMinutes.value,startTimeLocal:sessionStartTimeLocal.value || null,endTimeLocal:sessionEndTimeLocal.value || null,participants:sessionParticipants.value,participantsDetail:sessionParticipantsDetail.value || null,serviceCode:serviceCodeForMetadata},
         objectiveRatings:sessionObjectiveRatings.value,
+        treatmentPlanId: notePlanOverride.value?.id || latestTreatmentPlan.value?.id || null,
         model: manualSections ? null : (outputObj.value?.meta?.model || null),
         toolId: outputObj.value?.meta?.toolId || selectedAid.value?.toolId || null,
         aidId: outputObj.value?.meta?.aidId || selectedAid.value?.id || null,
@@ -7871,6 +8019,7 @@ const resetClientClinicalContext = () => {
   chartIntakeContext.value = null;
   sessionPresentingProblemOverride.value = null;
   narrivaChecksSubmitted.value=false;
+  mseFirstHelper.value = false;
   narrivaUnderlyingServiceCode.value='';narrivaConsentConfirmed.value=false;intakeDocumentationReviewed.value=null;narrivaModality.value='';audioOnlyReason.value='';audioOnlyReasonMissing.value=false;narrivaRiskIncluded.value=false;narrivaRiskRequired.value=false;narrivaRiskCompleted.value=false;narrivaAssessmentEvidence.value=[];showNarrivaAssessmentEvidence.value=false;invalidateNarrivaReview();
   chartPlanLoadSeq += 1;
   intakeLoadSeq += 1;
@@ -7923,6 +8072,8 @@ const loadClientTreatmentPlan = async (clientId) => {
   const requestSeq = ++chartPlanLoadSeq;
   const cid = Number(clientId || 0);
   chartTreatmentPlans.value = [];
+  requestedNotePlanId.value = null;
+  void loadNotePlanHistorySelection(null);
   chartMseHistory.value = [];
   chartIntakeContext.value = null;
   if (!cid) {
@@ -7995,9 +8146,13 @@ const loadClientTreatmentPlan = async (clientId) => {
     const rows = [...allPlans.values()];
     const cutoff = dateOfService.value ? new Date(`${dateOfService.value}T12:00:00Z`) : new Date();
     cutoff.setUTCDate(cutoff.getUTCDate() + 7);
-    const candidates = rows.filter(plan => String(plan.effective_date || plan.created_at || '').slice(0, 10) <= cutoff.toISOString().slice(0, 10))
-      .sort((a, b) => String(b.effective_date || b.created_at || '').localeCompare(String(a.effective_date || a.created_at || '')));
-    const needed = [...candidates.filter(plan => plan.status !== 'draft').slice(0, 5), ...rows.filter(plan => plan.status === 'draft').slice(0, 3)];
+    const candidates = rows.filter(plan => {
+      const effective = treatmentPlanDate(plan.effective_date || plan.created_at);
+      return effective && effective <= cutoff.toISOString().slice(0, 10);
+    }).sort(compareTreatmentPlanVersions);
+    const scoped = plan => Number(plan.agency_id) === Number(chartAgencyIdForSave.value);
+    const needed = [...candidates.filter(plan => scoped(plan) && plan.status !== 'draft').slice(0, 5),
+      ...rows.filter(plan => scoped(plan) && plan.status === 'draft').sort(compareTreatmentPlanVersions).slice(0, 3)];
     await Promise.all(needed.filter(plan => !Array.isArray(plan.goals)).map(async plan => {
       try {
         const { data } = await api.get(`/medical-billing/treatment-plans/${plan.id}`, { params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true });
@@ -8006,9 +8161,15 @@ const loadClientTreatmentPlan = async (clientId) => {
     }));
     if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
     chartTreatmentPlans.value = [...allPlans.values()];
-    const eligibility = evaluateTreatmentPlanForEncounter({ plans: chartTreatmentPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    const eligibility = evaluateTreatmentPlanForEncounter({ plans: encounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
     const approved = chartTreatmentPlans.value.find(plan => Number(plan.id) === Number(eligibility.planId) && plan.status !== 'draft');
-    latestTreatmentPlan.value = approved || (bestPlan && bestPlan.status !== 'draft' ? bestPlan : null);
+    latestTreatmentPlan.value = approved || encounterPlans.value.filter(plan =>
+      ['active', 'final', 'finalized'].includes(plan.status) && Array.isArray(plan.goals)).sort(compareTreatmentPlanVersions)[0] || null;
+    if (requestedNotePlanId.value && !await loadNotePlanHistorySelection(requestedNotePlanId.value)) {
+      requestedNotePlanId.value = null;
+      notePlanOverride.value = null;
+    }
+    if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
     chartDiagnoses.value = bestDiagnoses;
     chartObjectiveRatings.value = bestRatings;
     chartSessions.value = bestSessions;
@@ -8420,6 +8581,15 @@ function planSignedMessage(approval) {
     : 'Treatment plan signed. Supervisor review is next.';
 }
 
+async function resumeAfterGuidedPlan(approval) {
+  if (!approval?.providerApproved || !planReviewResume.value) return;
+  const resume = planReviewResume.value;
+  guidedPlanSignatureId.value = null;
+  showPlanImportReview.value = false;
+  await router.replace({ path: route.path, query: resume });
+  if (approval.ready === false) approvalMessage.value = planSignedMessage(approval);
+}
+
 const onPlanImportSaved = async (plan, { finalized = false, approval = null, approvalError: signatureError = null } = {}) => {
   if (intakePlanWork.value && plan?.id) {
     patchActiveWorkQueueStatus(DOC_STATUS.STARTED, { treatmentPlanId: plan.id, treatmentPlanPrepared: finalized });
@@ -8436,7 +8606,18 @@ const onPlanImportSaved = async (plan, { finalized = false, approval = null, app
   // from the launch URL showed the old text even though the save succeeded.
   const planLaunch = String(route.query?.noteAid || route.query?.note_aid || '') === 'psychotherapy_plan'
     || String(route.query?.launchIntent || route.query?.launch_intent || '') === 'update_treatment_plan';
-  if (plan?.id && planLaunch && route.query.revision === '1') {
+  if (plan?.id && planReviewResume.value) {
+    if (approval?.providerApproved) {
+      await resumeAfterGuidedPlan(approval);
+      return;
+    }
+    if (finalized) {
+      guidedPlanSignatureId.value = plan.id;
+      approvalError.value = signatureError || '';
+    } else approvalMessage.value = 'Treatment plan draft saved.';
+    return;
+  }
+  if (plan?.id && planLaunch && route.query.revision === '1' && !planReviewResume.value) {
     await returnToTreatmentPlanChart();
     return;
   }
@@ -8500,12 +8681,26 @@ const openPlanImportReview = () => {
   showPlanImportReview.value = true;
 };
 
+function returnToGuidedIntakeChart(tab = 'intake-note') {
+  const resume = planReviewResumeQuery(route.query, { clientId: effectiveClientId.value, agencyId: route.query.agencyId });
+  if (!resume || !Number(route.query.reviewPlanId) || !clientProfileHref.value) return false;
+  const target = new URL(clientProfileHref.value, window.location.origin);
+  const query = {
+    ...Object.fromEntries(target.searchParams), agencyId: resume.agencyId, tab,
+    planReview: tab === 'intake-note' ? 'intake' : 'plan', reviewPlanId: route.query.reviewPlanId,
+    resumeSession: route.query.resumeSession
+  };
+  void router.push({ path: target.pathname, query });
+  return true;
+}
 const closeIntakeDraftEditor = () => {
+  if (returnToGuidedIntakeChart()) return;
   showIntakeDraftEditor.value = false;
   intakeDraftEditorId.value = null;
 };
 
 const onIntakeDraftEditorFinalized = async (payload) => {
+  if (returnToGuidedIntakeChart('treatment-plans')) return;
   intakeImportedOnce.value = true;
   intakeDraftFinalized.value = true;
   if (payload?.treatmentPlan?.id) {
@@ -8530,6 +8725,7 @@ const onIntakeDraftEditorFinalized = async (payload) => {
 };
 
 const onIntakeEditorOpenPlan = async ({ planId } = {}) => {
+  if (returnToGuidedIntakeChart('treatment-plans')) return;
   showIntakeDraftEditor.value = false;
   const pid = Number(planId || latestTreatmentPlan.value?.id || 0);
   planDraftEditorId.value = pid || null;
@@ -9595,7 +9791,8 @@ const openClientChartIntake = () => {
 const persistSessionObjectiveRatings = async ({beforeCheck=false}={}) => {
   const cid = Number(effectiveClientId.value || 0);
   const aid = Number(noteAidAgencyId.value || currentAgencyId.value || 0);
-  const ratings = Array.isArray(sessionObjectiveRatings.value) ? sessionObjectiveRatings.value : [];
+  const objectiveIds = new Set(activeTreatmentGoals.value.flatMap(goal => goal.objectives).map(objective => Number(objective.id)));
+  const ratings = sessionObjectiveRatings.value.filter(rating => objectiveIds.has(Number(rating.objectiveId)));
   if (!ratings.length) return;
   if (!cid || !aid) { if(beforeCheck) throw new Error('Missing rating context'); return; }
   const sourceDraftId=draftId.value, sourceDate=dateOfService.value;
@@ -9971,6 +10168,7 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   skipAiAid.value = loadedMode === 'manual' && noteAidAllowManualWrite.value;
   notePathway.value = loadedMode === 'smart_notes' && showCsNoteBuildPathway.value ? 'csNoteBuild' : 'standard';
   narrivaUnderlyingServiceCode.value = savedMeta.underlyingServiceCode || savedMeta.narrivaContext?.underlyingServiceCode || '';
+  requestedNotePlanId.value = Number(savedMeta.selectedTreatmentPlanId) || null;
   sessionObjectiveRatings.value = Array.isArray(savedMeta.objectiveRatings) ? savedMeta.objectiveRatings : [];
   narrivaConsentConfirmed.value = savedMeta.narrivaContext?.consentConfirmed === true;
   intakeDocumentationReviewed.value = savedMeta.narrivaContext?.intakeDocumentationReviewed ?? null;
@@ -10667,6 +10865,7 @@ async function openRoutedTreatmentPlan() {
     }
     if (selectionChanged()) return;
     const isRevision = request.revision === '1' || (selectedPlan && (selectedPlan.status !== 'draft' || selectedPlan.providerApproved));
+    reviewingTransitionPlan.value = !!planReviewResume.value && String(selectedPlan?.source_tool_id || '').startsWith('client_records_import:');
     planDraftEditorId.value = selectedPlanId;
     planDraftEditorMode.value = isRevision ? 'update' : 'draft';
     planDraftInitialPlan.value = selectedPlan;
@@ -13262,6 +13461,8 @@ a.na-chip--link {
   .na-shell--supervisor-review .na-main { min-height: 0; padding: 8px; }
 }
 
+.na-assessment-start { scroll-margin-top: 20px; }
+.na-mse-helper { padding: 12px; margin-bottom: 10px; border-left: 4px solid #376b91; background: #edf6ff; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .narriva-narrative-label{display:flex;align-items:center;gap:10px;font-size:18px;color:#173754;margin:0 0 8px}.narriva-narrative-label img{width:30px;height:30px;object-fit:contain}.narriva-privacy-hint{font-size:12px;line-height:1.6;color:#60778c;background:#f1f6fb;border-left:3px solid #c4a04b;padding:10px 12px}.narriva-consent-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.5;margin:12px 0}.narriva-modality{display:flex;align-items:center;gap:12px;font-size:13px;margin:12px 0}.narriva-modality select{max-width:220px}.narriva-recording-link{font-size:12px;color:#657e91;line-height:1.6}.narriva-risk-choice{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0 0 35px;font-size:12px}.narriva-risk-choice label{display:flex;align-items:center;gap:6px}.narriva-risk-complete{width:100%}@media(max-width:600px){.narriva-risk-choice{margin-left:0}.narriva-modality{align-items:flex-start;flex-direction:column;gap:5px}}
 .na-workspace-quick-aids { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 12px; }
 .na-addendums {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1rem;align-items:start;margin:1rem 0}

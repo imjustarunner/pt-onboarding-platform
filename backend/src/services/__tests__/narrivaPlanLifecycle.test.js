@@ -188,3 +188,18 @@ test('working draft normalization preserves each existing template selection wit
   }
   assert.equal(normalizeNarrivaPlanDraft({planAidId:'unrecognized',goals:[]}).planAidId,undefined);
 });
+
+test('the latest same-day plan is the default and a previous version can supply scoped ratings', async () => {
+  const prior = { ...plan, status: 'superseded' };
+  const newest = { ...plan, id: 11, goals: [{ id: 21, objectives: [{ id: 31, scale_start: 5, scale_target: 9 }] }] };
+  const plans = [prior, newest];
+  const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-17', includePlan: true,
+    policyLoader: async () => ({}), planModel: { listByClient: async () => plans, findById: async id => plans.find(row => row.id === id) } };
+  const selected = await loadEncounterTreatmentPlanEligibility({ ...options, referencePlanId: prior.id });
+  assert.equal(selected.plan.id, newest.id);
+  assert.equal(selected.plan.goals[0].objectives[0].scale_start, 5);
+  assert.equal(selected.referencePlan.id, prior.id);
+  const replacedImport = { ...prior, source_tool_id: 'client_records_import:legacy' };
+  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [replacedImport], dateOfService: options.dateOfService }).eligible, false);
+  await assert.rejects(loadEncounterTreatmentPlanEligibility({ ...options, referencePlanId: 101 }), { status: 409 });
+});

@@ -5,6 +5,8 @@ import { maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { agencyDocumentPresentation } from './documentAgencyBranding.js';
+import { noteSectionKind, orderClinicalNoteSections } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
+import { encounterConsentStatement } from '../../../frontend/src/utils/narrivaProgressContext.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const parse = value => { if (value && typeof value === 'object') return value; try { return JSON.parse(value); } catch { return value; } };
@@ -34,13 +36,15 @@ export function clinicalValueHtml(value, depth = 0, dateOnly = null) {
   return `<span>${escape(typeof value === 'boolean' ? value ? 'Yes' : 'No' : value).replace(/\n/g, '<br/>')}</span>`;
 }
 const decodedPayload = payload => maybeDecryptNotePayload(payload && typeof payload === 'object' ? JSON.stringify(payload) : payload);
-export function clinicalPayloadHtml(payload) {
-  const plain = decodedPayload(payload);
-  const value = parse(plain);
-  if (value?.sections && typeof value.sections === 'object') return Object.entries(value.sections).map(([title, body]) => {
+function sectionsHtml(sections) {
+  return Object.entries(sections).map(([title, body]) => {
     const content = clinicalValueHtml(body);
     return content ? `<section class="note-section${/mental status|^mse$/i.test(title) ? ' note-section--mse' : ''}"><h3>${escape(humanize(title))}</h3>${content}</section>` : '';
   }).join('');
+}
+export function clinicalPayloadHtml(payload) {
+  const value = parse(decodedPayload(payload));
+  if (value?.sections && typeof value.sections === 'object') return sectionsHtml(value.sections);
   return clinicalValueHtml(value?.text || value);
 }
 function signatureHtml(note, names = {}, recordType = 'clinical') {
@@ -96,12 +100,53 @@ export function documentedClinicalContext(note, metadata = {}) {
       (diagnoses || []).filter(diagnosis => diagnosis.justification).map(diagnosis => `${diagnosis.code || diagnosis.icd10_code || ''}: ${diagnosis.justification}`).join('\n') || 'Not recorded in this note.' };
 }
 
+function clinicalNotePrintContent(note, payload, metadata) {
+  const chart = metadata.structuredChart || {}, context = metadata.narrivaContext || {}, encounter = metadata.sessionContext || {};
+  const clinicalContext = documentedClinicalContext(note, metadata);
+  const sections = {};
+  const seen = new Set();
+  for (const [title, value] of Object.entries(payload?.sections || {})) {
+    if (value == null || value === '') continue;
+    const kind = noteSectionKind(title);
+    if (kind && kind !== 'plan') {
+      if (seen.has(kind)) continue;
+      seen.add(kind);
+    }
+    sections[title] = value;
+  }
+  if (!payload?.sections && (payload?.text || typeof payload === 'string')) sections['Clinical narrative'] = payload?.text || payload;
+  if (!seen.has('presenting') && clinicalContext.presentingProblem !== 'Not recorded in this note.') {
+    sections['Presenting Problem'] = clinicalContext.presentingProblem;
+  }
+  if (!seen.has('mse') && (chart.mentalStatusExam || chart.skippedMseReason || metadata.mse)) {
+    sections['Mental Status Exam'] = chart.mentalStatusExam || chart.skippedMseReason || metadata.mse;
+  }
+  if (!seen.has('consent')) {
+    const consent = encounterConsentStatement({ ...context, ...encounter,
+      consentConfirmed: context.consentConfirmed === true || metadata.consentConfirmed === true });
+    if (consent) sections['Consent for services'] = consent;
+  }
+  if (!seen.has('necessity') && metadata.attestation?.medicallyNecessary === true) {
+    sections['Medical Necessity'] = 'The treating clinician attested that this service was medically necessary.';
+  }
+  if (!seen.has('diagnosis') && clinicalContext.diagnoses !== 'Not recorded in this note.') sections.Diagnosis = Array.isArray(clinicalContext.diagnoses)
+    ? clinicalContext.diagnoses.map(row => typeof row === 'string' ? row : [row.code || row.icd10Code || row.icd10_code, row.description].filter(Boolean).join(' — ')).join('\n')
+    : clinicalContext.diagnoses;
+  if (!seen.has('justification') && clinicalContext.diagnosticJustification !== 'Not recorded in this note.') sections['Diagnostic Justification'] = clinicalContext.diagnosticJustification;
+  const ordered = orderClinicalNoteSections(sections);
+  const diagnosis = Object.fromEntries(Object.entries(ordered).filter(([title]) => ['diagnosis', 'justification'].includes(noteSectionKind(title))));
+  for (const title of Object.keys(diagnosis)) delete ordered[title];
+  return { body: sectionsHtml(ordered), diagnosis: sectionsHtml(diagnosis) };
+}
+
 export function buildClinicalRecordHtml({ client = {}, agency = {}, notes = [], plans = [], diagnoses = [], manifest = [], names = {}, exportedAt = new Date().toISOString(), recordTitle = 'Medical record', includeDrafts = false, singleDocument = false, recordType = 'clinical', sample = false } = {}) {
   const colors = brandColors(agency);
   const clientName = client.full_name || client.recordDemographics?.fullName || [client.first_name, client.last_name].filter(Boolean).join(' ') || 'Client';
   const body = notes.map(({ note, session = {}, addenda = [], revisions = [] }, index) => {
     const metadata = parse(note.metadata_json) || {}, chart = metadata.structuredChart || {}, encounter = metadata.sessionContext || {};
     const payload = parse(decodedPayload(note.note_payload));
+    const isClinical = recordType !== 'tutoring';
+    const printContent = isClinical ? clinicalNotePrintContent(note, payload, metadata) : { body: clinicalPayloadHtml(note.note_payload), diagnosis: '' };
     const draft = !note.provider_signed_at && !(recordType === 'tutoring' && note.saved_at);
     const header = { dateOfService: metadata.dateOfService || metadata.date_of_service || encounter.dateOfService || session.scheduled_start_at,
       serviceCode: metadata.serviceCode || session.service_code, startTime: chart.startTime || encounter.startTimeLocal || session.scheduled_start_at,
@@ -116,14 +161,14 @@ export function buildClinicalRecordHtml({ client = {}, agency = {}, notes = [], 
       for (const key of ['startTime', 'endTime', 'durationMinutes', 'timeZone']) delete header[key];
     }
     const metadataLabels = { structuredChart: recordType === 'tutoring' ? 'Learning evidence and responses' : 'Structured clinical findings', sessionContext: 'Confirmed encounter details', narrivaContext: 'Provider-confirmed clinical context', narrivaPreflight: 'Clinical review exceptions', smartGuide: 'Clinician guided responses', smartNoteGuide: 'Clinician guided responses', termination: 'Termination details' };
-    const repeatedHeaderFields = new Set(['durationMinutes', 'participants', 'locationLabel', 'startTime', 'endTime', 'startTimeLocal', 'endTimeLocal', 'placeOfService', 'participantsDetail', ...(recordType === 'tutoring' ? [] : ['diagnoses', 'intakeDiagnoses', 'diagnosticJustification', 'presentingProblem'])]);
-    const clinicalMetadata = Object.fromEntries(['structuredChart', 'sessionContext', 'narrivaContext', 'narrivaPreflight', 'consentConfirmed', 'interactiveComplexity', 'interactiveComplexityReason', 'riskAssessment', 'mse', 'smartGuide', 'smartNoteGuide', 'questionnaireResponses', 'formAnswers', 'structuredResponses', 'treatmentGoals', 'goalRatings', 'termination'].filter(key => metadata[key] != null).map(key => {
-      const value = ['structuredChart', 'sessionContext', 'narrivaContext'].includes(key) && typeof metadata[key] === 'object' ? Object.fromEntries(Object.entries(metadata[key]).filter(([field]) => !repeatedHeaderFields.has(field))) : metadata[key];
+    const repeatedHeaderFields = new Set(['durationMinutes', 'participants', 'locationLabel', 'startTime', 'endTime', 'startTimeLocal', 'endTimeLocal', 'placeOfService', 'participantsDetail', ...(recordType === 'tutoring' ? [] : ['diagnoses', 'intakeDiagnoses', 'primaryDiagnosis', 'diagnosticJustification', 'presentingProblem', 'mentalStatusExam', 'skippedMseReason', 'clinicalContext', 'consentConfirmed'])]);
+    const clinicalMetadata = Object.fromEntries(['structuredChart', 'sessionContext', 'narrivaContext', 'narrivaPreflight', 'consentConfirmed', 'interactiveComplexity', 'interactiveComplexityReason', 'riskAssessment', 'mse', 'smartGuide', 'smartNoteGuide', 'questionnaireResponses', 'formAnswers', 'structuredResponses', 'treatmentGoals', 'goalRatings', 'termination'].filter(key => metadata[key] != null && (!isClinical || !['mse', 'consentConfirmed'].includes(key))).map(key => {
+      const value = ['structuredChart', 'sessionContext', 'narrivaContext', 'narrivaPreflight'].includes(key) && typeof metadata[key] === 'object' ? Object.fromEntries(Object.entries(metadata[key]).filter(([field]) => !repeatedHeaderFields.has(field))) : metadata[key];
       return [metadataLabels[key] || key, value];
     }));
     const entries = addenda.map(entry => `<section class="amendment"><h3>${escape(recordType === 'tutoring' ? 'Earlier session documentation' : ({ addendum: 'Addendum', correction: 'Amendment / correction', late_entry: 'Late entry' })[entry.entry_kind] || 'Historical entry')}</h3><p>Entered ${escape(entry.created_at)} by ${escape(names[entry.created_by_user_id] || `User ${entry.created_by_user_id}`)}${recordType === 'tutoring' ? '' : entry.author_signed_at ? ` · author signed ${escape(entry.author_signed_at)}` : ' · signature not recorded'}</p>${entry.entry_reason ? `<p><strong>Reason:</strong> ${escape(entry.entry_reason)}</p>` : ''}${clinicalPayloadHtml(entry.body)}</section>`).join('');
     const history = revisions.filter(revision => Number(revision.id) !== Number(note.clinical_version_id) && (revision.approval || revision.status === 'original' || includeDrafts)).map(revision => `<section class="amendment"><h3>Clinical version ${escape(revision.revisionNumber)} — ${escape(revision.status)}</h3><p>${escape(revision.reason || 'Original clinical record')} · entered ${escape(revision.createdAt)}</p>${clinicalPayloadHtml(revision.snapshot?.notePayload)}${clinicalValueHtml({ approval: revision.approval, signatures: revision.signatures?.map(signature => ({ action: signature.action, signedBy: names[signature.actorUserId] || `User ${signature.actorUserId}`, signedAt: signature.signedAt })) })}</section>`).join('');
-    return `<article class="note${draft ? ' draft' : ''}${singleDocument && index === 0 ? ' single-document-note' : ''}"><p class="eyebrow">${draft ? 'UNSIGNED DRAFT — NOT A SIGNED CLINICAL RECORD' : recordType === 'tutoring' ? 'Tutoring note' : 'Clinical note'}${note.clinical_version_number ? ` · approved version ${escape(note.clinical_version_number)}` : ''}</p>${singleDocument && index === 0 ? '' : `<h2>${escape(note.title || 'Clinical note')}</h2>`}<div class="encounter-header">${clinicalValueHtml(header)}</div>${recordType === 'tutoring' ? '' : `<section class="clinical-context">${clinicalValueHtml(documentedClinicalContext(note, metadata))}</section>`}<section>${clinicalPayloadHtml(note.note_payload)}</section>${payload?.meta ? `<h3>Documented responses</h3>${clinicalValueHtml(payload.meta)}` : ''}${Object.entries(clinicalMetadata).map(([label, value]) => label === metadataLabels.structuredChart || label === metadataLabels.sessionContext ? clinicalValueHtml(value) : clinicalValueHtml({ [label]: value })).filter(Boolean).map(content => `<section class="structured-responses">${content}</section>`).join('')}${signatureHtml(note, names, recordType)}${entries}${history}</article>`;
+    return `<article class="note${draft ? ' draft' : ''}${singleDocument && index === 0 ? ' single-document-note' : ''}"><p class="eyebrow">${draft ? 'UNSIGNED DRAFT — NOT A SIGNED CLINICAL RECORD' : recordType === 'tutoring' ? 'Tutoring note' : 'Clinical note'}${note.clinical_version_number ? ` · approved version ${escape(note.clinical_version_number)}` : ''}</p>${singleDocument && index === 0 ? '' : `<h2>${escape(note.title || 'Clinical note')}</h2>`}<div class="encounter-header">${clinicalValueHtml(header)}</div><section>${printContent.body}</section>${payload?.meta ? `<h3>Documented responses</h3>${clinicalValueHtml(payload.meta)}` : ''}${Object.entries(clinicalMetadata).map(([label, value]) => label === metadataLabels.structuredChart || label === metadataLabels.sessionContext ? clinicalValueHtml(value) : clinicalValueHtml({ [label]: value })).filter(Boolean).map(content => `<section class="structured-responses">${content}</section>`).join('')}${printContent.diagnosis}${signatureHtml(note, names, recordType)}${entries}${history}</article>`;
   }).join('');
   const planDate = date => utcDateToZonedYmd(date, agency.timezone || 'America/Denver');
   const planBody = plans.map((plan, index) => `<article class="note${singleDocument && index === 0 ? ' single-document-plan' : ''}${plan.status === 'draft' ? ' draft' : ''}"><p class="eyebrow">Treatment plan · ${escape(plan.status)}${!plan.provider_signed_at ? ' · provider signature not recorded' : ''}</p><h2>${escape(plan.title || 'Treatment plan')}</h2>${clinicalValueHtml({ effectiveDate: plan.effective_date, presentingProblem: plan.presentingProblem || plan.presenting_problem, diagnosis: plan.planDiagnoses?.map(diagnosis => ({ code: diagnosis.icd10_code, description: diagnosis.description, justification: diagnosis.justification })), diagnosticJustification: plan.diagnosticJustification || plan.diagnostic_justification, prescribedFrequency: plan.prescribedFrequency || plan.prescribed_frequency, goals: plan.goals, dischargePlan: plan.dischargePlan || plan.discharge_plan, providerSignedAt: plan.provider_signed_at, supervisorSignedAt: plan.supervisor_signed_at || plan.supervisor_cosigned_at, providerSignoff: plan.providerSignoff, supervisorSignoff: plan.supervisorSignoff, historicalRecordOnFile: plan.legacyRecordOnFile }, 0, planDate)}</article>`).join('');

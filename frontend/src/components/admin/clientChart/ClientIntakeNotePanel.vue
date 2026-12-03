@@ -112,12 +112,17 @@
         <!-- Main column -->
         <main class="cin-main">
           <!-- Diagnosis -->
-          <section v-if="activeDiagnosis || draft.recordsImport" class="cin-panel cin-dx">
+          <section v-if="activeDiagnosis || draft.recordsImport" ref="diagnosisAnchor" class="cin-panel cin-dx">
             <div class="cin-panel__head">
               <h4>Diagnosis</h4>
               <span v-if="diagnosisConfirmed" class="cin-chip cin-chip--ok" role="status">Diagnosis confirmed</span>
               <span v-else-if="diagnosisPending && draft.status !== 'final'" class="cin-chip cin-chip--warn">Review diagnosis</span>
             </div>
+            <aside v-if="guidedReview && reviewStep === 'diagnosis' && activeDiagnosis?.code" class="cin-review-guide" aria-label="Review imported diagnosis">
+              <p>Please accept this diagnosis if accurate. It was copied directly from your most recent intake note.</p>
+              <button type="button" class="cdp-btn-primary" :disabled="busy" @click="acceptGuidedDiagnosis">Accept {{ activeDiagnosis.code }}</button>
+              <button type="button" class="cdp-btn-soft" @click="reviewStep = ''">Review or edit</button>
+            </aside>
             <p v-if="!activeDiagnosis?.code">No diagnosis is documented in this intake.</p>
             <ul v-else class="cin-diagnoses">
               <li v-for="dx in activeDiagnosis.diagnoses?.length ? activeDiagnosis.diagnoses : [activeDiagnosis]" :key="dx.code">
@@ -169,6 +174,13 @@
             <pre class="cin-section__body">{{ sec.body || '—' }}</pre>
           </section>
 
+          <aside v-if="guidedReview && !isHistoricalView" ref="intakeApprovalAnchor" class="cin-review-guide" aria-label="Intake approval">
+            <template v-if="reviewStep === 'intake'">
+              <p>Do you approve this intake? Review the imported note and the diagnosis copied from it before continuing.</p>
+              <button type="button" class="cdp-btn-soft" @click="reviewStep = ''">No, review or edit</button>
+            </template>
+            <button v-if="draft.status === 'final'" type="button" class="cdp-btn-primary" @click="openGuidedPlan">Approve intake and continue to treatment plan</button>
+          </aside>
           <section v-if="draft.status !== 'final' && !isHistoricalView" class="cin-panel cin-finalize">
             <h4>Finalize intake</h4>
             <template v-if="!draft.recordsImport">
@@ -185,7 +197,7 @@
             <label class="cin-review-check"><input v-model="sourceCompared" type="checkbox" :disabled="busy" /> Confirm all sections. I reviewed the complete note against the source and corrected unsupported claims.</label>
             <p v-if="diagnosisPending && draft.recordsImport" class="muted">Confirm or update the documented diagnosis above before finalizing.</p>
             <button type="button" class="cdp-btn-primary" :disabled="busy || !canFinalize" @click="finalize">
-              {{ busyAction === 'finalize' ? 'Finalizing…' : draft.recordsImport ? 'Finalize intake' : 'Finalize intake only' }}
+              {{ busyAction === 'finalize' ? 'Finalizing…' : guidedReview ? 'Approve intake and continue to treatment plan' : draft.recordsImport ? 'Finalize intake' : 'Finalize intake only' }}
             </button>
             <button v-if="!draft.recordsImport" type="button" class="cdp-btn-soft" :disabled="busy || !canFinalize" @click="finalizeAndEditPlan">Finalize &amp; edit treatment plan</button>
           </section>
@@ -306,11 +318,11 @@
 <script setup>
 import { getActivePinia } from 'pinia';
 import { useAuthStore } from '../../../store/auth';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '../../../services/api';
 import { useAgencyStore } from '../../../store/agency';
-import { treatmentPlanUpdaterQuery, intakeDraftEditorQuery, noteAidPath } from '../../../utils/noteAidLaunch.js';
+import { treatmentPlanUpdaterQuery, intakeDraftEditorQuery, noteAidPath, planReviewResumeQuery } from '../../../utils/noteAidLaunch.js';
 import NoteAidIntakeImportReview from '../../clinical/NoteAidIntakeImportReview.vue';
 import ClientChartAvatar from './ClientChartAvatar.vue';
 
@@ -322,9 +334,16 @@ const props = defineProps({
   phiBanner: { type: Boolean, default: false },
   client: { type: Object, default: null }
 });
+const guidedReview = computed(() => chartQuery.value.planReview === 'intake' && Number(chartQuery.value.reviewPlanId) > 0
+  && !!planReviewResumeQuery(chartQuery.value, { clientId: props.clientId, agencyId: chartQuery.value.agencyId }));
+const diagnosisAnchor = ref(null);
+const intakeApprovalAnchor = ref(null);
+const reviewStep = ref('');
+const guidedReviewStarted = ref(false);
 const emit=defineEmits(['navigate','removed','review-updated']);
 
 const router = useRouter();
+const chartQuery = computed(() => router.currentRoute?.value?.query || {});
 const agencyStore = useAgencyStore();
 const auth=getActivePinia()?useAuthStore():null;
 const canRemoveImported=computed(()=>draft.value?.removableImported && ['admin','super_admin'].includes(auth?.user?.role));
@@ -520,6 +539,10 @@ async function load(opts = {}) {
       || options.find(option => savedAppointment && String(option.appointmentId) === String(savedAppointment));
     selectedClinicalSessionId.value = match ? String(match.clinicalSessionId) : '';
     syncDxEditFromDraft();
+    if (guidedReview.value && !draftId && draft.value?.recordsImport && !reviewStep.value && !guidedReviewStarted.value) {
+      guidedReviewStarted.value = true;
+      reviewStep.value = activeDiagnosis.value?.code ? 'diagnosis' : 'intake';
+    }
 
     if (draftId) {
       viewingHistoryId.value = Number(draftId);
@@ -539,7 +562,27 @@ async function load(opts = {}) {
     }
   } finally {
     loading.value = false;
+    if (guidedReview.value && reviewStep.value) {
+      await nextTick();
+      const anchor = reviewStep.value === 'diagnosis' ? diagnosisAnchor.value : intakeApprovalAnchor.value;
+      anchor?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }
   }
+}
+
+async function acceptGuidedDiagnosis() {
+  if (draft.value.status !== 'final' && !diagnosisConfirmed.value) {
+    await confirmDx('confirmed');
+    if (!diagnosisConfirmed.value) return;
+  }
+  reviewStep.value = 'intake';
+  await nextTick();
+  intakeApprovalAnchor.value?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+}
+
+function openGuidedPlan() {
+  if (!guidedReview.value || draft.value?.status !== 'final') return;
+  return router.replace({ query: { ...chartQuery.value, tab: 'treatment-plans', planReview: 'plan' } });
 }
 
 async function removeImported(){
@@ -628,6 +671,7 @@ async function finalize() {
     if (!isHistoricalView.value) {
       latestDraftId.value = draft.value?.id || latestDraftId.value;
     }
+    if (guidedReview.value) await openGuidedPlan();
   } catch (e) {
     error.value = e.response?.data?.error?.message || 'Failed to finalize intake note';
   } finally {
@@ -650,6 +694,11 @@ function openNoteAidIntake() {
     intakeDraftId: draft.value?.id,
     serviceCode: draft.value?.serviceCode || props.suggestedCode || '90791'
   });
+  if (guidedReview.value) {
+    query.agencyId = chartQuery.value.agencyId;
+    query.reviewPlanId = chartQuery.value.reviewPlanId;
+    query.resumeSession = chartQuery.value.resumeSession;
+  }
   router.push({ path: noteAidPath({ organizationSlug: slug }), query });
 }
 
@@ -756,6 +805,8 @@ watch(() => [props.clientId,props.initialDraftId], () => {
 </script>
 
 <style scoped>
+.cin-review-guide { padding: 14px; margin: 10px 0; border: 1px solid #87a9c5; border-left-width: 4px; border-radius: 8px; background: #edf6ff; }
+.cin-review-guide button { margin: 4px 8px 0 0; }
 .cin {
   --cin-primary: var(--primary, #166534);
   color: var(--text-primary, #0f172a);

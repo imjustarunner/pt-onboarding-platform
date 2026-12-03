@@ -213,12 +213,13 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
   const {configuration} = await loadNarrivaSettings();
   const tool = resolveClinicalToolId({serviceCode:documentationCode, programId:source.program_id},configuration);
   if (clinicalServiceRequirements({serviceCode:documentationCode,assessmentKind:assessmentContext?.assessmentKind}).requireExistingGoals && (isProgressNoteToolId(tool) || isProgressNoteToolId(meta.toolId))) {
-   const eligible = await loadEncounterTreatmentPlanEligibility({agencyId,clientId:client.id,dateOfService:source.date_of_service || meta.dateOfService,includePlan:true});
+   const eligible = await loadEncounterTreatmentPlanEligibility({agencyId,clientId:client.id,dateOfService:source.date_of_service || meta.dateOfService,includePlan:true,referencePlanId:positiveId(meta.selectedTreatmentPlanId)});
+   const objectivesPlan = eligible.referencePlan || eligible.plan;
    const previousScores=await ClinicalTreatmentObjectiveRating.previousClinicianScores({agencyId,clientId:client.id,dateOfService:eligible.dateOfService,
-    objectiveIds:(eligible.plan?.goals || []).flatMap(goal=>(goal.objectives || []).map(o=>o.id))},clinicalDb);
-   planReview = {planId:eligible.planId, eligible:eligible.eligible, message:eligible.message,
+    objectiveIds:(objectivesPlan?.goals || []).flatMap(goal=>(goal.objectives || []).map(o=>o.id))},clinicalDb);
+   planReview = {planId:objectivesPlan?.id || eligible.planId, eligible:eligible.eligible, message:eligible.message,
     ...(eligible.plan?.presentingProblem ? {presentingProblem:eligible.plan.presentingProblem} : {}),
-    ...planObjectiveReview(eligible.plan?.goals,meta.objectiveRatings,previousScores)};
+    ...planObjectiveReview(objectivesPlan?.goals,meta.objectiveRatings,previousScores)};
   }
  }
  const hashMeta={...meta,narrivaContext:{...meta.narrivaContext}};

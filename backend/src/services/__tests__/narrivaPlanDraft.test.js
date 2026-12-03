@@ -162,3 +162,35 @@ it('applies an explicitly requested target and duration to a selected goal witho
  expect(result.objectives[0]).not.toHaveProperty('baseline');
  expect(generate.mock.calls[0][0].prompt).toContain('trauma recovery and stabilization');
 });
+
+it('requires a reviewed and scaled first objective for each imported goal', () => {
+  const imported = plan();
+  imported.goals.forEach(goal => {
+    goal.reviewStatus = 'accepted';
+    goal.objectives[0].reviewStatus = 'edited';
+  });
+  imported.goals[1].objectives.push(objective('Alternate observation', { skipScale: true, reviewStatus: 'accepted' }));
+  const options = { finalize: true, importedReview: true };
+  expect(normalizeNarrivaPlanDraft(imported, options).goals[1].objectives[1].skipScale).toBe(true);
+  imported.goals[1].objectives[0].skipScale = true;
+  expect(() => normalizeNarrivaPlanDraft(imported, options)).toThrow(/Objective 2\.1 requires a 1–10 scale/);
+  imported.goals[1].objectives[0].skipScale = false;
+  imported.goals[1].reviewStatus = null;
+  expect(() => normalizeNarrivaPlanDraft(imported, options)).toThrow(/Accept, edit, or remove goal 2/);
+});
+
+it('rewrites the whole plan using the selected writing guidance and documented diagnoses', async () => {
+  const input = plan();
+  const generate = vi.fn(async () => ({ text: JSON.stringify({
+    goals: [{ ref: '1', goalText: 'Practice coping' }, { ref: '2', goalText: 'Communicate needs' }],
+    objectives: [{ ref: '1.1', objectiveText: 'Practice a strategy daily' }, { ref: '2.1', objectiveText: 'Practice a request each week' }],
+    dischargePlan: 'Sustain use of both skills.'
+  }) }));
+  const result = await suggestNarrivaPlanDraft({ input, action: 'rewrite_plan', writingGuidance: 'Selected writing guidelines.', generate });
+  const prompt = generate.mock.calls[0][0].prompt;
+  expect(prompt).toContain('Selected writing guidelines.');
+  expect(prompt).toContain('"diagnosisContext":[{"code":"F41.1"');
+  expect(prompt).not.toContain('Pat Synthetic');
+  expect(result.goals.map(goal => goal.goalText)).toEqual(['Practice coping', 'Communicate needs']);
+  expect(result.dischargePlan).toBe('Sustain use of both skills.');
+});

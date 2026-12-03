@@ -5,6 +5,20 @@ export function treatmentPlanDate(value) {
   const date = raw.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date ? date : null;
 }
+export function compareTreatmentPlanVersions(a, b) {
+  const effective = plan => treatmentPlanDate(plan.effective_date || plan.effectiveDate || plan.created_at) || '';
+  return effective(b).localeCompare(effective(a)) || Number(b.id || 0) - Number(a.id || 0);
+}
+function isRecordedPlanVersion(plan) {
+  const status = String(plan?.status || '').toLowerCase();
+  return APPROVED.has(status) && !(status === 'superseded' &&
+    /^(?:client_records_import:|client_creation_record_import$|intake_packet_bootstrap$)/.test(String(plan.source_tool_id || '')));
+}
+export function isEncounterPlanReference(plan, dateOfService) {
+  const date = treatmentPlanDate(dateOfService);
+  const effective = treatmentPlanDate(plan?.effective_date || plan?.effectiveDate || plan?.created_at);
+  return !!date && !!effective && isRecordedPlanVersion(plan) && daysBetween(date, effective) <= 7;
+}
 const daysBetween = (first, last) => Math.round((Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY);
 function addDays(date, days) { return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10); }
 function addMonths(date, months) {
@@ -34,10 +48,10 @@ export function evaluateTreatmentPlanForEncounter({ plans = [], dateOfService, p
   if (!date) return { eligible: false, code: 'treatment_plan_service_date_required', message: 'Choose the session date before checking its treatment plan.', dateOfService: null };
   const maxAge = Number(policy.renewAfterDays || policy.treatmentPlanMaxAgeDays || 90);
   const window = Math.max(0, Math.min(7, Number(latePlanWindowDays) || 0));
-  const approved = plans.filter(plan => APPROVED.has(String(plan?.status || '').toLowerCase()))
+  const approved = plans.filter(isRecordedPlanVersion)
     .map(plan => ({ plan, date: treatmentPlanDate(plan.effective_date || plan.effectiveDate || plan.created_at) }))
     .filter(item => item.date && daysBetween(date, item.date) <= window)
-    .sort((a, b) => b.date.localeCompare(a.date) || Number(b.plan.id || 0) - Number(a.plan.id || 0));
+    .sort((a, b) => compareTreatmentPlanVersions(a.plan, b.plan));
   const currentRecords = approved.filter(item => {
     const supersededAt = treatmentPlanDate(item.plan.superseded_at);
     return !supersededAt || date < supersededAt;

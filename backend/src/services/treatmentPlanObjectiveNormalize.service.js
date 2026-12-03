@@ -241,7 +241,12 @@ export async function suggestDischargeCriteria({
     .filter(Boolean)
     .slice(0, 6);
   const goalLines = (goals || [])
-    .map((g, i) => `G${i + 1}: ${stripPlanBoilerplateLabels(g.goalText || g.goal_text || '')}`)
+    .map((goal, index) => {
+      const title = stripPlanBoilerplateLabels(goal.goalText || goal.goal_text || '').slice(0, 500);
+      const objectives = (Array.isArray(goal.objectives) ? goal.objectives : []).slice(0, 6)
+        .map(objective => stripPlanBoilerplateLabels(objective?.objectiveText || '').slice(0, 500)).filter(Boolean);
+      return `G${index + 1}: ${[title, ...objectives].filter(Boolean).join(' | ')}`;
+    })
     .filter((l) => l.length > 4)
     .slice(0, 6);
 

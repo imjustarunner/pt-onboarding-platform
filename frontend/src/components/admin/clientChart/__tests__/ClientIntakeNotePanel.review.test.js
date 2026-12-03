@@ -1,16 +1,16 @@
 import {mount,flushPromises} from '@vue/test-utils';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),push:vi.fn()}));
+const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),push:vi.fn(),replace:vi.fn(),query:{}}));
 vi.mock('../../../../services/api',()=>({default:{get:mocks.get,post:mocks.post}}));
 vi.mock('../../../../store/agency',()=>({useAgencyStore:()=>({currentAgency:{slug:'demo'}})}));
-vi.mock('vue-router',()=>({useRouter:()=>({push:mocks.push})}));
+vi.mock('vue-router',()=>({useRouter:()=>({push:mocks.push,replace:mocks.replace,currentRoute:{value:{query:mocks.query}}})}));
 vi.mock('../../../clinical/NoteAidIntakeImportReview.vue',()=>({default:{template:'<div />'}}));
 vi.mock('../ClientChartAvatar.vue',()=>({default:{template:'<div />'}}));
 import Panel from '../ClientIntakeNotePanel.vue';
 const draft={id:1,status:'ready',serviceCode:'90791',diagnosisAction:'confirmed',confirmedDiagnosis:{code:'R69'},sections:[{key:'mse',label:'Mental Status Examination',body:'Not observed. '.repeat(30)},{key:'risk',label:'Risk Assessment',body:'Not assessed.'}],sourceReview:{fingerprint:'current',sourceText:'Guardian reports sleep concerns.'}};
 let wrapper;
 const mountPanel=()=>{wrapper=mount(Panel,{props:{clientId:2304,assignedProvider:true,client:{full_name:'QA',date_of_birth:'2015-05-18T00:00:00.000Z',gender:'F'}}});return wrapper;};
-beforeEach(()=>{vi.clearAllMocks();mocks.get.mockResolvedValue({data:{draft:structuredClone(draft),history:[],appointmentOptions:[{clinicalSessionId:77,appointmentId:135,startsAt:'2026-11-03T23:00:00Z',timeZone:'America/Denver',serviceCode:'90791'}]}});mocks.post.mockResolvedValue({data:{draft:{...draft,status:'final'}}});});
+beforeEach(()=>{vi.clearAllMocks();mocks.query={};mocks.get.mockResolvedValue({data:{draft:structuredClone(draft),history:[],appointmentOptions:[{clinicalSessionId:77,appointmentId:135,startsAt:'2026-11-03T23:00:00Z',timeZone:'America/Denver',serviceCode:'90791'}]}});mocks.post.mockResolvedValue({data:{draft:{...draft,status:'final'}}});});
 afterEach(()=>wrapper?.unmount());
 it('finalizes an imported note with one review and no appointment or diagnosis when the source has none', async () => {
  const imported={...draft,status:'draft',recordsImport:true,nonBillable:true,diagnosisAction:'confirmed',confirmedDiagnosis:{},suggestedDiagnosis:null};
@@ -62,4 +62,24 @@ it('renders imported sections for an authorized admin without a clinician and se
 });
 it('opens the exact intake selected in Notes or Medical record',async()=>{
  mountPanel();await wrapper.setProps({initialDraftId:23});await flushPromises();expect(mocks.get).toHaveBeenLastCalledWith('/clients/2304/intake-note',{params:{draftId:23},skipGlobalLoading:true});
+});
+
+it('reviews the imported diagnosis before intake approval and lets the provider decline the helper', async () => {
+ const imported = { ...draft, status: 'draft', recordsImport: true, diagnosisAction: null, confirmedDiagnosis: null, suggestedDiagnosis: { code: 'F90.2' } };
+ mocks.query = { planReview: 'intake', reviewPlanId: '45', agencyId: '7', resumeSession: JSON.stringify({ agencyId: 7, clientId: 2304, clinicalSessionId: 77, launchIntent: 'progress_note' }) };
+ mocks.get.mockResolvedValue({ data: { draft: imported } });
+ mocks.post.mockResolvedValueOnce({ data: { draft: { ...imported, diagnosisAction: 'confirmed', confirmedDiagnosis: { code: 'F90.2' } } } })
+   .mockResolvedValueOnce({ data: { draft: { ...imported, status: 'final' } } });
+ mountPanel();
+ await flushPromises();
+ await wrapper.get('[aria-label="Review imported diagnosis"] button').trigger('click');
+ await flushPromises();
+ expect(mocks.post).toHaveBeenCalledWith('/clients/2304/intake-note/1/diagnosis', { action: 'confirmed' });
+ expect(wrapper.get('[aria-label="Intake approval"]').text()).toContain('Do you approve this intake?');
+ await wrapper.get('[aria-label="Intake approval"] button').trigger('click');
+ expect(mocks.replace).not.toHaveBeenCalled();
+ await wrapper.get('.cin-finalize input[type="checkbox"]').setValue(true);
+ await wrapper.get('.cin-finalize button').trigger('click');
+ await flushPromises();
+ expect(mocks.replace).toHaveBeenCalledWith({ query: { ...mocks.query, tab: 'treatment-plans', planReview: 'plan' } });
 });

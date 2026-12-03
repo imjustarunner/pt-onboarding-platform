@@ -166,6 +166,20 @@ export function intakeDraftEditorQuery(clientId, extra = {}) {
   return query;
 }
 
+// Carry only encounter identifiers and launch fields between the chart and Note Workspace.
+export function planReviewResumeQuery(query, { clientId, agencyId } = {}) {
+  let resume;
+  try {
+    resume = JSON.parse(String(query?.resumeSession || ''));
+  } catch {
+    return null;
+  }
+  if (!cleanId(clientId) || !cleanId(agencyId) || !resume || resume.launchIntent !== 'progress_note' || cleanId(clientId) !== cleanId(resume.clientId)
+      || cleanId(agencyId) !== cleanId(resume.agencyId)
+      || !(cleanId(resume.draftId) || cleanId(resume.clinicalSessionId) || cleanId(resume.officeEventId))) return null;
+  return buildNoteAidQuery(resume);
+}
+
 export default {
   buildNoteAidQuery,
   navigateToNoteAid,

@@ -397,7 +397,7 @@ class ClinicalTreatmentPlan {
                 status, source_tool_id, primary_diagnosis_id, created_at, updated_at
          FROM clinical_treatment_plans
          WHERE agency_id = ? AND client_id = ?
-         ORDER BY COALESCE(effective_date, DATE(created_at)) DESC, created_at DESC`,
+         ORDER BY COALESCE(effective_date, DATE(created_at)) DESC, id DESC`,
         [agencyId, clientId]
       );
       return rows || [];

@@ -24,13 +24,18 @@
       </div>
     </div>
 
+    <aside v-if="guidedPlanId" class="ctp-review-guide" aria-label="Next step">
+      <strong>Update the imported treatment plan</strong>
+      <p>Review and edit the plan as needed. Add 1–10 scales, accept the goals and objectives, then sign.</p>
+      <button type="button" class="cdp-btn-primary" :disabled="loading || !plans.some(plan => Number(plan.id) === guidedPlanId && plan.status === 'draft' && String(plan.source_tool_id || '').startsWith('client_records_import:'))" @click="openNoteAidUpdater(guidedPlanId)">Open treatment plan updater</button>
+    </aside>
     <div v-if="error" class="error">{{ error }}</div>
     <div v-else-if="loading && !plans.length" class="muted">
       Loading {{ isLearning ? 'learning' : 'treatment' }} plans…
     </div>
     <div v-else-if="!plans.length" class="muted">
       No {{ isLearning ? 'learning' : 'treatment' }} plans on file yet.
-      <button type="button" class="cdp-text-link" style="margin-left: 6px;" @click="openNoteAidUpdater">
+      <button type="button" class="cdp-text-link" style="margin-left: 6px;" @click="openNoteAidUpdater()">
         Write a plan in Note Workspace →
       </button>
     </div>
@@ -111,7 +116,7 @@
               Share via kiosk
             </label>
             <button v-if="isEditingEligible" type="button" class="cdp-btn-primary" @click="editingDraft=true">Edit draft in chart</button>
-            <button v-else type="button" class="ctp-revision-button" @click="openNoteAidUpdater">
+            <button v-else type="button" class="ctp-revision-button" @click="openNoteAidUpdater()">
               <img :src="NARRIVA_BRAND.icon" alt="" /> {{ isLearning ? 'Update learning plan' : 'Revise plan with Narriva' }}
             </button>
             <button
@@ -336,7 +341,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '../../../services/api';
 import { activePlanGoals, stripPlanHeadingPrefix } from '../../../utils/noteAidTreatmentHelpers.js';
-import { treatmentPlanUpdaterQuery, noteAidPath } from '../../../utils/noteAidLaunch.js';
+import { treatmentPlanUpdaterQuery, noteAidPath, planReviewResumeQuery } from '../../../utils/noteAidLaunch.js';
 import { useAuthStore } from '../../../store/auth';
 import { useAgencyStore } from '../../../store/agency';
 import ClientChartAvatar from './ClientChartAvatar.vue';
@@ -354,6 +359,9 @@ const props = defineProps({
 const emit=defineEmits(['navigate','updated']);
 
 const router = useRouter();
+const chartQuery = computed(() => router.currentRoute?.value?.query || {});
+const guidedPlanId = computed(() => chartQuery.value.planReview === 'plan'
+  && planReviewResumeQuery(chartQuery.value, props) ? Number(chartQuery.value.reviewPlanId) || null : null);
 const agencyStore = useAgencyStore();
 const authStore = useAuthStore();
 const goalProgressBusy = ref(null);
@@ -680,11 +688,11 @@ async function selectPlan(id) {
   }
 }
 
-function openNoteAidUpdater() {
+function openNoteAidUpdater(guidedId = null) {
   const matchingAgency=(agencyStore.userAgencies||[]).find(a=>Number(a.id)===Number(props.agencyId));
   const slug = matchingAgency?.portal_url || matchingAgency?.slug || (Number(agencyStore.currentAgency?.id)===Number(props.agencyId) ? agencyStore.currentAgency?.slug || agencyStore.currentAgency?.organization_slug : null) || router.currentRoute?.value?.params?.organizationSlug;
-  const planId = Number(detailPlan.value?.id || latestPlan.value?.id || 0) || null;
-  const status = String(detailPlan.value?.status || latestPlan.value?.status || '').toLowerCase();
+  const planId = Number(guidedId || detailPlan.value?.id || latestPlan.value?.id || 0) || null;
+  const status = String((guidedId ? plans.value.find(plan => Number(plan.id) === guidedId) : detailPlan.value || latestPlan.value)?.status || '').toLowerCase();
   const usable = planId && !['superseded', 'inactive', 'discarded'].includes(status);
   const query = treatmentPlanUpdaterQuery(props.clientId, {
     planId: usable ? planId : null,
@@ -692,7 +700,8 @@ function openNoteAidUpdater() {
     // Never pass a psychotherapy CPT — treatment plan writer is sessionless / non-billable.
     serviceCode: null
   });
-  if (usable && (!isDiscardableDraft(detailPlan.value) || detailPlan.value?.providerApproved)) query.revision = '1';
+  if (guidedId && guidedId === guidedPlanId.value) query.resumeSession = chartQuery.value.resumeSession;
+  else if (usable && (!isDiscardableDraft(detailPlan.value) || detailPlan.value?.providerApproved)) query.revision = '1';
   router.push({ path: noteAidPath({ organizationSlug: slug }), query });
 }
 
@@ -867,6 +876,7 @@ watch(selectedId, () => { goalProgressHistory.value = []; goalProgressHistoryErr
 </script>
 
 <style scoped>
+.ctp-review-guide { margin: 12px 0; padding: 16px; border: 1px solid #87a9c5; border-left-width: 4px; border-radius: 8px; background: #edf6ff; }
 .ctp-progress-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:10px 0}.ctp-progress-controls label{display:flex;align-items:center;gap:8px}.ctp-progress-controls select{padding:8px;border:1px solid #cbd5e1;border-radius:6px}.ctp-progress-controls p{flex-basis:100%;margin:0}
 
 .ctp-plan-section { padding:14px; margin:12px 0; }

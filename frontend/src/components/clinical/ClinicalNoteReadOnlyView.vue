@@ -103,23 +103,9 @@
       </ul>
     </section>
 
-    <section v-if="diagnosisRows.length || diagnosticJustification" class="ccn-block" aria-label="Diagnosis" data-note-section="Diagnoses">
-      <div class="ccn-block-head">
-        <h4 class="ccn-block-title">Diagnosis</h4>
-        <button
-          v-if="diagnosisCopyText"
-          type="button"
-          class="ccn-copy-btn"
-          @click="copyText(diagnosisCopyText, 'dx')"
-        >
-          {{ copiedKey === 'dx' ? 'Copied' : 'Copy' }}
-        </button>
-      </div>
-      <p v-if="diagnosisRows.length" class="ccn-dx-line"><strong>{{ diagnosisRows.map(d => [d.code,d.description].filter(Boolean).join(' — ')).join('; ') }}</strong></p>
-      <div v-for="diagnosis in diagnosisRows" :key="diagnosis.code" class="ccn-subblock">
-        <p class="ccn-prose"><strong>{{ diagnosis.code }}:</strong> {{ diagnosis.justification || 'Justification not recorded in this signed version.' }}</p>
-      </div>
-      <p v-if="!diagnosisRows.length && diagnosticJustification" class="ccn-prose">{{ diagnosticJustification }}</p>
+    <section v-if="presentingProblemText" class="ccn-block" aria-label="Presenting problem">
+      <h4 class="ccn-block-title">Presenting problem</h4>
+      <p class="ccn-prose">{{ presentingProblemText }}</p>
     </section>
 
     <section v-if="objectiveRatings.length" class="ccn-block" aria-label="Treatment objective ratings" data-note-section="Treatment plan">
@@ -181,6 +167,14 @@
           <span v-if="line.detail" class="ccn-mse-detail">{{ line.detail }}</span>
         </li>
       </ul>
+    </section>
+    <section v-if="consentText" class="ccn-block" aria-label="Consent for services">
+      <h4 class="ccn-block-title">Consent for services</h4>
+      <p class="ccn-prose">{{ consentText }}</p>
+    </section>
+    <section v-if="medicalNecessityText" class="ccn-block" aria-label="Medical necessity">
+      <h4 class="ccn-block-title">Medical necessity</h4>
+      <p class="ccn-prose">{{ medicalNecessityText }}</p>
     </section>
 
     <section v-if="riskCopyText" class="ccn-block" aria-label="Risk assessment" data-note-section="Risk assessment">
@@ -265,6 +259,25 @@
           <pre>{{ panel.text }}</pre>
         </article>
       </template>
+    </section>
+
+    <section v-if="diagnosisRows.length || diagnosticJustification" class="ccn-block" aria-label="Diagnosis" data-note-section="Diagnoses">
+      <div class="ccn-block-head">
+        <h4 class="ccn-block-title">Diagnosis</h4>
+        <button
+          v-if="diagnosisCopyText"
+          type="button"
+          class="ccn-copy-btn"
+          @click="copyText(diagnosisCopyText, 'dx')"
+        >
+          {{ copiedKey === 'dx' ? 'Copied' : 'Copy' }}
+        </button>
+      </div>
+      <div v-for="diagnosis in diagnosisRows" :key="diagnosis.code" class="ccn-subblock">
+        <p class="ccn-dx-line"><strong>{{ [diagnosis.code, diagnosis.description].filter(Boolean).join(' — ') }}</strong></p>
+        <p class="ccn-prose">{{ diagnosis.justification || 'Justification not recorded in this signed version.' }}</p>
+      </div>
+      <p v-if="!diagnosisRows.length && diagnosticJustification" class="ccn-prose">{{ diagnosticJustification }}</p>
     </section>
 
     <section v-if="!compact && (providerAttestationStatement || supervisorCosignStatement || pastCosigns.length)" class="ccn-block ccn-esign" aria-label="Electronic signatures" data-note-section="Signature">
@@ -403,6 +416,7 @@ import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
 import ConfidentialClinicalEntries from './ConfidentialClinicalEntries.vue';
 import SessionSupportingMaterials from './SessionSupportingMaterials.vue';
 import ClinicalNoteVersionHistory from './ClinicalNoteVersionHistory.vue';
+import { noteSectionKind } from '../../utils/clinicalNoteRecordSections.js';
 import { noteSectionNavigationLabel } from '../../utils/clinicalNoteNavigation.js';
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api.js';
@@ -586,8 +600,19 @@ const locationDisplay = computed(
   () => props.note?.effectiveServiceDetails?.locationLabel || props.note?.sessionTiming?.locationLabel || props.note?.locationLabel || structuredChart.value?.locationLabel || ''
 );
 
+const noteSections = computed(() => extractSections(props.note?.outputJson || {}));
+const sectionText = kind => Object.entries(noteSections.value).find(([title]) => noteSectionKind(title) === kind)?.[1] || '';
+const presentingProblemText = computed(() => sectionText('presenting'));
+const consentText = computed(() => sectionText('consent'));
+const medicalNecessityText = computed(() => sectionText('necessity'));
 const panels = computed(() => {
-  const sections = extractSections(props.note?.outputJson || {});
+  const sections = Object.fromEntries(Object.entries(noteSections.value).filter(([title]) => {
+    const kind = noteSectionKind(title);
+    if (['presenting', 'consent', 'necessity'].includes(kind)) return false;
+    if (kind === 'mse' && showMse.value) return false;
+    if (['diagnosis', 'justification'].includes(kind) && (diagnosisRows.value.length || diagnosticJustification.value)) return false;
+    return true;
+  }));
   const built = buildDisplaySections(sections);
   return built.map((p) => {
     const def = SOAP_SECTION_DEFS.find((d) => d.key === p.id || d.key === p.title);
@@ -828,7 +853,14 @@ async function copyText(text, key) {
 async function copyFullNote() {
   const text = formatChartClinicalNoteCopy({
     note: { ...props.note, addenda: addenda.value, supervisorCosignHistory: pastCosigns.value, ...(amendmentPending.value ? { supervisorCosign: null, needsSupervisorCosign: true } : {}) },
-    panels: panels.value,
+    panels: [
+      ...[
+        { title: 'Presenting problem', text: presentingProblemText.value },
+        { title: 'Consent for services', text: consentText.value },
+        { title: 'Medical necessity', text: medicalNecessityText.value }
+      ].filter(panel => panel.text),
+      ...panels.value
+    ],
     mseDomains: MSE_DOMAINS
   });
   await copyText(text, 'full');

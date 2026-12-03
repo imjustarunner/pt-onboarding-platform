@@ -160,3 +160,23 @@ describe('clinical record PDF content and attachments', () => {
   });
 
 });
+
+it('prints one presenting problem, mental status, consent, and diagnosis in the clinical note order', () => {
+  const html = buildClinicalRecordHtml({ notes: [{ note: {
+    provider_signed_at: '2026-12-02', metadata_json: {
+      structuredChart: { mentalStatusExam: { findings: 'Repeated stored assessment' } },
+      narrivaPreflight: { clinicalContext: { presentingProblem: 'Repeated stored reason', diagnoses: [{ code: 'F90.2' }] } }
+    },
+    note_payload: JSON.stringify({ sections: { Diagnosis: 'F90.2', 'Diagnostic Justification': 'Documented rationale',
+      Subjective: 'Reported session details', 'Mental Status Exam': 'Clinician assessment', 'Consent for services': 'Consent documented',
+      'Medical Necessity': 'Functional impact documented', 'Presenting Problem': 'Clinician recorded reason' } })
+  } }] });
+  expect(html.match(/<h3>Mental Status Exam<\/h3>/g)).toHaveLength(1);
+  expect(html.match(/F90\.2/g)).toHaveLength(1);
+  expect(html).not.toContain('Repeated stored');
+  const labels = ['Presenting Problem', 'Mental Status Exam', 'Consent for services', 'Subjective', 'Medical Necessity', 'Diagnosis', 'Diagnostic Justification'];
+  const positions = labels.map(label => html.indexOf(`<h3>${label}</h3>`));
+  expect(positions.every(position => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  expect(positions.at(-1)).toBeLessThan(html.indexOf('Signature record'));
+});
