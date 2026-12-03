@@ -14,7 +14,7 @@
           :disabled="busy"
           @click="openNoteAidIntake"
         >
-          Edit Note
+          {{ draft.status === 'final' ? 'Amend intake sections' : 'Edit Note' }}
         </button>
         <div v-if="assignedProvider" class="cin-more-wrap">
           <button
@@ -49,6 +49,8 @@
       </div>
     </header>
 
+    <IntakeSectionAmendments v-if="draft?.status === 'final'" ref="sectionAmendments" :client-id="clientId" :intake-draft-id="draft.id" :agency-id="client?.agency_id || agencyStore.currentAgency?.id" :confirmed-diagnoses="draft.confirmedDiagnosis?.diagnoses || (draft.confirmedDiagnosis ? [draft.confirmedDiagnosis] : [])" @updated="load({draftId:draft.id})" />
+    <ClientClinicalContextEditor v-if="draft?.status === 'final' && client?.agency_id" :agency-id="client.agency_id" :client-id="clientId" :presenting-problem="draft.sections?.find(section=>/presenting[ _]problem/i.test(section.key))?.body" />
     <div v-if="phiBanner" class="phi-warning cin-phi">
       <strong>PHI access</strong>
       <span class="muted"> Chart demographics stay on this page.</span>
@@ -316,6 +318,8 @@
 </template>
 
 <script setup>
+import IntakeSectionAmendments from '../../clinical/IntakeSectionAmendments.vue';
+import ClientClinicalContextEditor from '../../clinical/ClientClinicalContextEditor.vue';
 import { getActivePinia } from 'pinia';
 import { useAuthStore } from '../../../store/auth';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -687,7 +691,9 @@ async function finalizeAndEditPlan() {
   }
 }
 
+const sectionAmendments = ref(null);
 function openNoteAidIntake() {
+  if (draft.value?.status === 'final') { void sectionAmendments.value?.open(); return; }
   showMoreMenu.value = false;
   const slug = agencyStore.currentAgency?.slug || agencyStore.currentAgency?.organization_slug;
   const query = intakeDraftEditorQuery(props.clientId, {

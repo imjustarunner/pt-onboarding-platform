@@ -7,6 +7,7 @@ import User from '../models/User.model.js';
 import { validationResult } from 'express-validator';
 import StorageService from '../services/storage.service.js';
 import DocumentVariableService from '../services/documentVariable.service.js';
+import { syncTreatmentPlanAchievementTasks } from '../services/treatmentPlanAchievement.service.js';
 import { providerUpdateTasks } from '../services/providerUpdateTasks.service.js';
 import { canAdministerTask, assertTaskAdministration, administratorTaskAgency, scopeTaskAssignment } from '../services/taskAdministratorAccess.service.js';
 
@@ -311,6 +312,7 @@ export const getUserTasks = async (req, res, next) => {
   try {
     const userId = req.user.id;
     await providerUpdateTasks.syncUser(userId);
+    await syncTreatmentPlanAchievementTasks(userId);
     const {
       taskType,
       status,
@@ -457,6 +459,7 @@ export const getTaskCounts = async (req, res, next) => {
   try {
     const userId = req.user.id;
     await providerUpdateTasks.syncUser(userId);
+    await syncTreatmentPlanAchievementTasks(userId);
     const role = String(req.user.role || '').toLowerCase();
     const canViewAll =
       role === 'admin' ||

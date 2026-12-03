@@ -1,0 +1,68 @@
+<template>
+ <section class="intake-amendments" aria-label="Intake section amendments">
+  <button v-if="!editing" type="button" :disabled="busy" @click="open">Amend intake sections</button>
+  <p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+  <form v-if="editing" @submit.prevent="sign">
+   <h3>Amend the finalized intake</h3>
+   <p>Edit the sections you need to correct. The original text and each signed amendment stay in this record.</p>
+   <label v-for="section in fields" :key="section.key">{{section.label}}<textarea v-model="section.body" rows="5" maxlength="100000" :disabled="busy" /></label>
+   <details><summary>Correct diagnosis codes and justification</summary>
+    <p>Select the codes and clinical justification you confirm in this amendment.</p>
+    <label class="attest"><input v-model="changeDiagnoses" type="checkbox" /> Amend the confirmed diagnoses</label>
+    <template v-if="changeDiagnoses">
+     <ClinicalDiagnosisSearch v-model="query" :agency-id="agencyId" show-common @select="addDiagnosis" />
+     <article v-for="(diagnosis,index) in diagnoses" :key="index">
+      <strong>{{diagnosis.icd10Code}} · {{diagnosis.description}}</strong><button type="button" @click="diagnoses.splice(index,1)">Remove</button>
+      <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" /></label>
+     </article>
+    </template>
+   </details>
+   <label>Reason for amendment<textarea v-model="reason" required maxlength="2000" rows="2" :disabled="busy" /></label>
+   <label class="attest"><input v-model="attested" type="checkbox" :disabled="busy" /> I reviewed these changes and sign this section amendment as accurate.</label>
+   <button type="submit" :disabled="busy || !attested || !reason.trim()">Sign section amendment</button>
+   <button type="button" :disabled="busy" @click="editing=false">Cancel</button>
+  </form>
+  <details v-if="history.length" open><summary>Amendment history</summary>
+   <article v-for="amendment in history" :key="amendment.id">
+    <strong>Amendment #{{amendment.id}} · {{amendment.approved_at ? 'Approved' : 'Awaiting supervisor review'}}</strong>
+    <p>{{amendment.reason}}</p><small>Signed {{new Date(amendment.signed_at).toLocaleString()}} · Author #{{amendment.author_user_id}}</small>
+    <details v-for="change in amendment.changes" :key="change.key"><summary>{{change.label}}</summary><h4>Previous text</h4><p class="clinical-text">{{change.before}}</p><h4>Amended text</h4><p class="clinical-text">{{change.after}}</p></details>
+    <button v-if="!amendment.approved_at && Number(amendment.supervisor_user_id)===Number(auth.user?.id)" type="button" :disabled="busy" @click="approve(amendment)">Review and cosign this amendment</button>
+   </article>
+  </details>
+ </section>
+</template>
+<script setup>
+import {ref,watch,onBeforeUnmount} from 'vue';
+import api from '../../services/api';
+import ClinicalDiagnosisSearch from './ClinicalDiagnosisSearch.vue';
+import {useAuthStore} from '../../store/auth';
+const props=defineProps({clientId:[Number,String],intakeDraftId:[Number,String],agencyId:[Number,String],confirmedDiagnoses:{type:Array,default:()=>[]}});
+const emit=defineEmits(['updated']);
+const auth=useAuthStore(),editing=ref(false),busy=ref(false),error=ref(''),notice=ref(''),history=ref([]),fields=ref([]),reason=ref(''),attested=ref(false),sourceHash=ref('');
+const changeDiagnoses=ref(false),diagnoses=ref([]),query=ref('');
+function addDiagnosis(row){if(!diagnoses.value.some(d=>d.icd10Code===row.code))diagnoses.value.push({icd10Code:row.code,description:row.description,justification:''});query.value='';}
+let generation=0;
+const endpoint=()=>`/clients/${props.clientId}/intake-note/${props.intakeDraftId}/amendments`;
+async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
+async function open(){await load();if(error.value)return;editing.value=true;reason.value='';attested.value=false;changeDiagnoses.value=false;diagnoses.value=props.confirmedDiagnoses.map(d=>({icd10Code:d.icd10Code || d.code,description:d.description || '',justification:d.justification || ''}));}
+async function sign(){
+ const own=generation;busy.value=true;error.value='';
+ try{const {data}=await api.post(endpoint(),{sections:fields.value,sourceHash:sourceHash.value,reason:reason.value,attested:attested.value,...(changeDiagnoses.value?{diagnoses:diagnoses.value.map((d,index)=>({...d,isPrimary:index===0}))}:{})},{skipGlobalLoading:true});if(own!==generation)return;editing.value=false;notice.value=data.awaitingSupervisor?'Amendment signed and awaiting supervisor review.':'Section amendment signed and saved.';await load();emit('updated');}
+ catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not sign the amendment. Your edits are preserved.';}
+ finally{busy.value=false;}
+}
+async function approve(amendment){
+ if(!window.confirm('I reviewed the previous and amended sections and electronically cosign this exact amendment as accurate.'))return;
+ busy.value=true;error.value='';
+ try{await api.post(`${endpoint()}/${amendment.id}/approve`,{contentHash:amendment.content_hash,attested:true},{skipGlobalLoading:true});notice.value='Amendment approved.';await load();emit('updated');}
+ catch(e){error.value=e.response?.data?.error?.message || 'Could not approve the amendment.';}
+ finally{busy.value=false;}
+}
+watch(()=>[props.clientId,props.intakeDraftId],()=>{editing.value=false;notice.value='';void load();},{immediate:true});
+onBeforeUnmount(()=>generation++);
+defineExpose({open});
+</script>
+<style scoped>
+.intake-amendments{padding:14px;margin:12px 0;border:1px solid #b4cad9;border-radius:10px;background:#f5f9fd;color:#193b56}label{display:grid;gap:6px;margin:12px 0}textarea{font:inherit;width:100%;box-sizing:border-box;padding:10px;border:1px solid #aec2d1;border-radius:7px}.attest{display:flex;align-items:flex-start}button{font:inherit;padding:9px 13px;margin:4px 8px 4px 0;cursor:pointer;border:1px solid #acc0d1;border-radius:7px;background:white;color:inherit}article{padding:12px 0;border-top:1px solid #c5d5df}.clinical-text{white-space:pre-wrap}summary{cursor:pointer}small{display:block}h4{margin-bottom:4px}
+</style>

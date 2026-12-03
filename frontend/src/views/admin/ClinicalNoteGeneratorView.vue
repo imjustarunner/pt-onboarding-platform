@@ -4,6 +4,7 @@
     <section v-if="contextError && !isTerminationAid && !showTreatmentPlanWorkspace && !intakePlanWork" role="status" class="na-status na-context-notice" aria-label="Service and billing setup">
       <strong>Service and billing setup</strong>
       <p>{{ contextError }}</p>
+      <button type="button" class="na-btn-outline" :disabled="loadingContext" @click="loadContext">Retry setup</button>
       <p v-if="signedNoteViewerId || chartNoteReadOnly">This setup notice does not change the saved note. Ask the practice’s billing team to review the payer and coverage settings before preparing a claim.</p>
     </section>
     <header v-if="!isEmbedded" v-show="!supervisorReviewItem" class="na-topbar">
@@ -352,8 +353,8 @@
               <input v-model="acknowledgePlanException" type="checkbox" />
               I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.
             </label>
-            <button v-if="pendingTransitionPlan && !progressPlanIsCurrent && !clientPlanError" type="button" class="na-btn-primary" @click="openTransitionIntake">
-              Review imported intake and treatment plan
+            <button v-if="pendingTransitionPlan && !clientPlanError" type="button" class="na-btn-primary" @click="openTransitionIntake">
+              {{ chartIntakeNotes.some(note => note.records_import && note.status !== 'final') ? 'Review imported intake and treatment plan' : 'Review imported treatment plan' }}
             </button>
             <button v-if="!progressPlanIsCurrent && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
               @click="openEncounterTreatmentPlan">
@@ -973,10 +974,9 @@
           </aside>
 
           <div class="na-write-main" :inert="appointmentAlertBlocked">
-        <section v-if="isProgressAid && chartPresentingProblem && !signedNoteViewerId" class="na-session-card" aria-label="Presenting problem">
-          <h2>Presenting problem</h2>
-          <p>{{ chartPresentingProblem }}</p>
-        </section>
+        <ClientClinicalContextEditor v-if="effectiveClientId && !signedNoteViewerId && !chartNoteReadOnly"
+          :agency-id="chartAgencyIdForSave" :client-id="effectiveClientId" :presenting-problem="chartPresentingProblem"
+          :disabled="generating || preparingNarrivaCheck" @saved="onClinicalContextSaved" />
         <p v-if="generateError===objectiveReviewMessage" role="alert" class="error">{{objectiveReviewMessage}}</p>
         <NoteAidObjectiveRatings
           :key="notePlanOverride?.id || latestTreatmentPlan?.id"
@@ -1055,14 +1055,7 @@
           <button type="button" class="na-btn-outline" @click="openTreatmentPlanUpdater({ renewalReason: 'Review every goal and objective for renewal.', preserveSession: true })">Update treatment plan</button>
         </div>
         <div v-if="suggestUpdateTreatmentPlan" class="na-renew-banner" role="status">
-          <span>{{ renewalSuggestReason || 'Consider updating the treatment plan based on progress.' }}</span>
-          <button
-            type="button"
-            class="na-btn-outline"
-            @click="openTreatmentPlanUpdater({ renewalReason: renewalSuggestReason, progressExcerpt: lastProgressNoteExcerpt })"
-          >
-            Update treatment plan
-          </button>
+          <span>{{ renewalSuggestReason || 'An objective reached its target. A task will remind you to review and update it after signing this note.' }}</span>
         </div>
 
           <section v-if="noteWriterMode === 'manual' && !signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && !isReviewOnlyAid && !isTerminationAid" class="na-session-card">
@@ -1118,7 +1111,7 @@
               </li>
             </ul>
           </div>
-          <p v-else-if="phiNameHits.length" class="na-phi-warn" role="alert">Possible identifying name detected. Replace it with the person’s role before generating.</p>
+          <p v-else-if="phiNameHits.length" class="na-phi-warn" role="alert">Identifying details will be replaced with roles or redacted when you submit.</p>
           <ClinicalDictationButton v-if="!chartNoteReadOnly" v-model="inputText" :agency-id="noteAidAgencyId || currentAgencyId"
             :label="isTerminationAid ? 'Dictate termination history' : 'Talk My Note'" :description="isTerminationAid ? 'Dictate course of care and termination details' : 'Dictate your own note'" :disabled="generating" :limit="isTerminationAid ? 1500000 : 12000" />
           <textarea ref="narrativeInput" v-model="inputText" :aria-label="isTerminationAid ? 'Termination history' : 'Session Narrative'" class="na-textarea" rows="8" :maxlength="isTerminationAid ? 1500000 : 12000" :placeholder="isTerminationAid ? 'Describe the reason for termination, treatment provided, outcomes, and any corrections to the documented history.' : isTreatmentSummaryAid ? 'Add clinically relevant participation, impressions and history using roles instead of names.' : 'Describe what occurred, interventions used, the response, progress, and the next plan…'" />
@@ -1157,6 +1150,8 @@
             This older amendment draft must be added to original note #{{ amendmentParentNoteId }} using its Addenda and amendments form. Open the signed note, describe the correction, and sign the new entry for supervisor approval.
           </small>
           <small v-if="billingRulesBanner" class="hint na-generate-hint">{{ billingRulesBanner }}</small>
+          <p v-if="scrubbingIdentifiers" role="status">Checking and removing identifying details…</p>
+          <p v-if="privacyNotice" role="status">{{ privacyNotice }}</p>
           <small v-if="generateError" class="error">{{ generateError }}</small>
         </section>
 
@@ -1729,6 +1724,7 @@ import { applyIntakeDocumentationReview, clinicalNoteRecordSections, noteSection
 import NarrivaEncounterPrompts from '../../components/clinical/NarrivaEncounterPrompts.vue';
 import NarrivaSessionConfirmations from '../../components/clinical/NarrivaSessionConfirmations.vue';
 import { planObjectiveReview, objectiveReviewMessage } from '../../utils/narrivaObjectiveReview.js';
+import ClientClinicalContextEditor from '../../components/clinical/ClientClinicalContextEditor.vue';
 import NoteAidObjectiveRatings from '../../components/clinical/NoteAidObjectiveRatings.vue';
 import NoteAidClientContextPanel from '../../components/clinical/NoteAidClientContextPanel.vue';
 import ClinicalDictationButton from '../../components/clinical/ClinicalDictationButton.vue';
@@ -2017,8 +2013,16 @@ const primaryChartDiagnosis = computed(() => {
 });
 
 const sessionPresentingProblemOverride = ref(null);
+const currentChartPresentingProblem = ref(null);
+function onClinicalContextSaved(context) {
+  currentChartPresentingProblem.value = context.presentingProblem;
+  sessionPresentingProblemOverride.value = context.presentingProblem;
+  chartDiagnoses.value = context.diagnoses;
+  chartDiagnosticJustification.value = context.diagnoses.find(d=>Number(d.is_primary)===1)?.justification || '';
+  void autosave();
+}
 const chartIntakeContext = ref(null);
-const chartPresentingProblem = computed(() => sessionPresentingProblemOverride.value ?? (splitTreatmentPlanSections(latestTreatmentPlan.value || {}).presentingProblem || chartIntakeContext.value?.presentingProblem || ''));
+const chartPresentingProblem = computed(() => sessionPresentingProblemOverride.value ?? currentChartPresentingProblem.value ?? (splitTreatmentPlanSections(latestTreatmentPlan.value || {}).presentingProblem || chartIntakeContext.value?.presentingProblem || ''));
 const chartPrescribedFrequency = computed(() => splitTreatmentPlanSections(latestTreatmentPlan.value || {}).prescribedFrequency);
 
 const chartIntakeNotes = ref([]);
@@ -2072,6 +2076,43 @@ const planFrequencyBaseline = ref('');
 const clinicalCosignSupervisor = ref(null);
 
 const narrativeInput = ref(null);
+const scrubbingIdentifiers = ref(false);
+const privacyNotice = ref('');
+let lastPrivacySnapshot = '';
+async function scrubCurrentNoteText() {
+  if (scrubbingIdentifiers.value) return false;
+  const bindings = [];
+  const add = (key, read, write) => { if (String(read() || '').trim()) bindings.push({key, read, write}); };
+  add('narrative', () => inputText.value, value => inputText.value = value);
+  add('transcript', () => liveTranscript.value, value => liveTranscript.value = value);
+  add('revision', () => revisionInstruction.value, value => revisionInstruction.value = value);
+  add('presentingProblem', () => chartPresentingProblem.value, value => sessionPresentingProblemOverride.value = value);
+  add('justification', () => chartDiagnosticJustification.value, value => chartDiagnosticJustification.value = value);
+  chartDiagnoses.value.forEach((diagnosis,index) => add(`diagnosis-${index}`, () => diagnosis.justification, value => diagnosis.justification = value));
+  for (const [key] of mergedSectionEntries.value || []) add(`section-${key}`,
+    () => (mergedSectionEntries.value || []).find(([title]) => title === key)?.[1], value => sectionOverrides[key] = value);
+  const read = () => Object.fromEntries(bindings.map(field => [field.key, String(field.read() || '')]));
+  const fields = read(), clientId = Number(effectiveClientId.value), agencyId = Number(noteAidAgencyId.value || currentAgencyId.value);
+  const snapshot = JSON.stringify([clientId, agencyId, fields]);
+  if (!clientId || snapshot === lastPrivacySnapshot || !Object.keys(fields).length) return true;
+  scrubbingIdentifiers.value = true;
+  try {
+    const {data} = await api.post('/clinical-notes/scrub-input', {agencyId,clientId,fields}, {skipGlobalLoading:true});
+    if (Number(effectiveClientId.value) !== clientId || Number(noteAidAgencyId.value || currentAgencyId.value) !== agencyId || JSON.stringify(fields) !== JSON.stringify(read())) {
+      generateError.value = 'The note changed during privacy inspection. Submit the current text again.';
+      return false;
+    }
+    if (!data?.fields || bindings.some(field => typeof data.fields[field.key] !== 'string')) throw new Error('Privacy inspection returned incomplete text. Retry submission.');
+    for (const field of bindings) if (fields[field.key] !== data.fields[field.key]) field.write(data.fields[field.key]);
+    lastPrivacySnapshot = JSON.stringify([clientId, agencyId, data.fields]);
+    privacyNotice.value = data.changed ? 'Identifying details were replaced with roles or redacted in the current note. Review the updated text.' : '';
+    generateError.value = '';
+    return true;
+  } catch (error) {
+    generateError.value = error.response?.data?.error?.message || error.message || 'Privacy inspection is unavailable. Retry with your saved text.';
+    return false;
+  } finally { scrubbingIdentifiers.value = false; }
+}
 const narrativeIdentifierHits = computed(() => narrivaIdentifierMatches(inputText.value, phiExtraNames.value));
 function selectNarrativeIdentifier(match) {
   narrativeInput.value?.focus();
@@ -2165,8 +2206,7 @@ const canReviewTransitionPlan = computed(() => !props.demoPresentation && !!effe
   && !chartNoteReadOnly.value && !supervisorReviewItem.value && !intakePlanWork.value
   && clinicalServiceRequirements({ serviceCode: actualServiceCode.value, assessmentKind: assessmentKind.value }).requireExistingGoals);
 const pendingTransitionPlan = computed(() => {
-  if (!canReviewTransitionPlan.value || !chartIntakeNotes.value.some(note => note.records_import
-    && ['draft', 'diagnosis_pending', 'ready'].includes(note.status))) return null;
+  if (!canReviewTransitionPlan.value) return null;
   const scopedPlans = chartTreatmentPlans.value.filter(plan =>
     Number(plan.agency_id) === Number(chartAgencyIdForSave.value)
     && Number(plan.client_id) === Number(effectiveClientId.value));
@@ -2201,6 +2241,10 @@ async function openTransitionIntake() {
     serviceCode: actualServiceCode.value
   });
   if (!planReviewResumeQuery({ resumeSession: JSON.stringify(resume) }, { clientId: effectiveClientId.value, agencyId })) return;
+  if (!chartIntakeNotes.value.some(note => note.records_import && ['draft','ready','diagnosis_pending'].includes(note.status))) {
+    return router.push({path:route.path,query:{clientId:String(effectiveClientId.value),agencyId:String(agencyId),
+      planId:String(pendingTransitionPlan.value.id),launchIntent:'update_treatment_plan',resumeSession:JSON.stringify(resume)}});
+  }
   const query = { ...Object.fromEntries(target.searchParams), agencyId: String(agencyId), tab: 'intake-note',
     planReview: 'intake', reviewPlanId: String(pendingTransitionPlan.value.id), resumeSession: JSON.stringify(resume) };
   if (isAuricWell.value) {
@@ -3839,11 +3883,6 @@ async function runNarrivaChecks({ phase = narrivaReviewPhase.value, forSigning =
   if (!narrivaComplianceRequired.value || preparingNarrivaCheck.value || narrivaReviewBusy.value || signedNoteViewerId.value) return;
   if (phase !== 'pre_generation' && !outputObj.value) return;
   if (narrivaFeatures.value.compliance === false) { narrivaReviewError.value = 'Narriva checks are not enabled for this workspace. Your note is preserved.'; return; }
-  if (phase === 'pre_generation' && narrativeIdentifierHits.value.length) {
-    generateError.value = 'Remove the highlighted identifying details before submitting for compliance check.';
-    selectNarrativeIdentifier(narrativeIdentifierHits.value[0]);
-    return;
-  }
   if (phase === 'pre_generation' && !String(inputText.value || '').trim()) { narrivaReviewError.value = 'Add the session narrative before submitting it for compliance check.'; return; }
   if (phase === 'pre_generation' && showObjectiveRatings.value && planObjectiveReview(activeTreatmentGoals.value, sessionObjectiveRatings.value).missing.length) {
     generateError.value = objectiveReviewMessage;
@@ -3857,6 +3896,7 @@ async function runNarrivaChecks({ phase = narrivaReviewPhase.value, forSigning =
   narrivaChecksSubmitted.value=true;
   preparingNarrivaCheck.value=true;
   try {
+    if (!await scrubCurrentNoteText()) return;
     if (phase==='pre_generation') {
       await nextTick();
       document.querySelector('.narriva-review-workspace')?.scrollIntoView?.({block:'center'});
@@ -6070,6 +6110,21 @@ function syncMappedNarrivaTool() {
   if (hit?.aid && aidIsEligible(hit.aid)) { selectedAidId.value = hit.aid.id; selectedNoteCategory.value = hit.category?.id || selectedNoteCategory.value; autoSelectCode.value = false; }
   narrivaMappingError.value = '';
 }
+let pendingContextRead = null;
+async function readWriterContext(agencyId) {
+  if (pendingContextRead?.agencyId === agencyId) return pendingContextRead.promise;
+  const request = {agencyId,promise:null};
+  request.promise = (async () => {
+    for (let attempt=0;attempt<2;attempt++) {
+      try { return await api.get('/clinical-notes/context',{params:{agencyId},skipGlobalLoading:true,timeout:15000}); }
+      catch (error) {
+        if (attempt || error.response?.status && error.response.status < 500 && ![408,429].includes(error.response.status)) throw error;
+      }
+    }
+  })();
+  pendingContextRead=request;
+  try{return await request.promise;}finally{if(pendingContextRead===request)pendingContextRead=null;}
+}
 const loadContext = async () => {
   const requestId=++contextRequestSequence;
   const agencyId=currentAgencyId.value;
@@ -6079,11 +6134,7 @@ const loadContext = async () => {
     if (!canUseTool.value) return;
     loadingContext.value = true;
     contextError.value = '';
-    const res = await api.get('/clinical-notes/context', {
-      params: { agencyId: currentAgencyId.value },
-      skipGlobalLoading: true,
-      timeout: 15000
-    });
+    const res = await readWriterContext(agencyId);
     if(requestId!==contextRequestSequence || agencyId!==currentAgencyId.value)return;
     therapyNotesWriterPolicy.value = res?.data?.therapyNotesQuickCopyEnabled === true
       ? { agencyId, writerOnly: res.data.therapyNotesWriterOnly === true }
@@ -6103,7 +6154,7 @@ const loadContext = async () => {
   } catch (e) {
     if(requestId!==contextRequestSequence || agencyId!==currentAgencyId.value)return;
     therapyNotesWriterPolicy.value = null;
-    contextError.value = e.response?.data?.error?.message || 'Failed to load user context';
+    contextError.value = e.response?.data?.error?.message || 'Could not load your clinical permissions. Retry service and billing setup.';
     providerCredentialText.value = '';
     derivedTier.value = 'unknown';
     planPathways.value = null;
@@ -7044,14 +7095,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     }
   }
 
-  const nameHits = detectKnownNamesInText(
-    [inputText.value, liveTranscript.value, revisionInstruction.value].map((t) => String(t || '')).join('\n'),
-    phiExtraNames.value
-  );
-  if (nameHits.length) {
-    generateError.value = 'Possible identifying information was detected. Replace names with roles before generating. Your text has not been sent.';
-    return;
-  }
+  if (!await scrubCurrentNoteText()) return;
 
   if (showObjectiveRatings.value && (directDraft || !useCsNoteBuildPathway.value && !isRevisionPass)) {
     const needed = [];
@@ -7316,9 +7360,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
         lastProgressNoteExcerpt.value = bits.join('\n\n').slice(0, 2500);
         // Soft suggest: progress notes may inform goal additions even without "improved".
         if (effectiveClientId.value && activeTreatmentGoals.value.length) {
-          suggestUpdateTreatmentPlan.value =
-            suggestUpdateTreatmentPlan.value ||
-            (sessionObjectiveRatings.value || []).some((r) => r.progressLabel === 'improved');
+          suggestUpdateTreatmentPlan.value = sessionObjectiveRatings.value.some(r => r.targetAchieved === true);
         }
       } catch {
         // ignore excerpt parse failures
@@ -8146,6 +8188,7 @@ const loadClientTreatmentPlan = async (clientId) => {
   void loadNotePlanHistorySelection(null);
   chartMseHistory.value = [];
   chartIntakeContext.value = null;
+  currentChartPresentingProblem.value = null;
   chartIntakeNotes.value = [];
   chartTreatmentPlanIntakeStatus.value = '';
   if (!cid) {
@@ -8192,6 +8235,7 @@ const loadClientTreatmentPlan = async (clientId) => {
         if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
         if (Number(aid) === Number(chartAgencyIdForSave.value)) {
           encounterChartLoaded = true;
+          currentChartPresentingProblem.value = res.data?.presentingProblem ?? null;
           encounterDiagnoses = Array.isArray(res.data?.diagnoses) ? res.data.diagnoses : [];
           encounterIntakeNotes = Array.isArray(res.data?.intakeNotes) ? res.data.intakeNotes : [];
           encounterIntakeStatus = res.data?.treatmentPlanIntakeStatus || '';
@@ -9766,10 +9810,10 @@ function deriveInitialsFromNameSafe(name) {
   return String(name || 'TBD').replace(/[^A-Za-z]/g, '').slice(0, 6).toUpperCase() || 'TBD';
 }
 
-const onObjectiveImproved = () => {
-  suggestUpdateTreatmentPlan.value = true;
+const onObjectiveImproved = achieved => {
+  suggestUpdateTreatmentPlan.value = achieved;
   renewalSuggestReason.value =
-    'One or more objectives reached the goal scale. Update the treatment plan (goals, objectives, diagnosis, and diagnostic justification).';
+    'An objective reached its target. A follow-up task will remain in Tasks after the note is signed until the objective is updated.';
 };
 
 const openTreatmentPlanUpdater = async ({
@@ -9901,16 +9945,11 @@ const persistSessionObjectiveRatings = async ({beforeCheck=false}={}) => {
       if (beforeCheck) throw error;
     }
   }
-  if (anyImproved && effectiveClientId.value == cid && draftId.value === sourceDraftId) {
-    suggestUpdateTreatmentPlan.value = true;
+  if (effectiveClientId.value == cid && draftId.value === sourceDraftId) {
+    suggestUpdateTreatmentPlan.value = anyImproved;
     renewalSuggestReason.value =
-      'One or more objectives reached the goal scale. Update goals, objectives, diagnosis, and diagnostic justification.';
-    if (!beforeCheck && window.confirm('An objective reached its goal. Open the treatment plan updater with chart context?')) {
-      await openTreatmentPlanUpdater({
-        renewalReason: renewalSuggestReason.value,
-        progressExcerpt: lastProgressNoteExcerpt.value
-      });
-    }
+      'An objective reached its target. A follow-up task will remain in Tasks after the note is signed until the objective is updated.';
+
   }
 };
 

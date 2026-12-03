@@ -13,7 +13,7 @@ export async function ensureTreatmentPlanAchievementTask({ agencyId, clientId, p
       description: 'A treatment objective or goal was achieved. Review the last three to five sessions, update the plan as appropriate, and obtain provider and supervisor review before sharing the new version.',
       assignedToUserId: providerUserId, assignedToAgencyId: agencyId, assignedByUserId: null,
       sourceRefType: 'treatment_plan_achievement', sourceRefId, categories: ['client'], isRequired: true,
-      metadata: { source: 'narriva_goal_achievement', agencyId, clientId, treatmentPlanId: planId, goalId, objectiveId, sourceNoteId, action: 'update_treatment_plan' } });
+      metadata: { managedCompletion:true, source: 'narriva_goal_achievement', agencyId, clientId, treatmentPlanId: planId, goalId, objectiveId, sourceNoteId, action: 'update_treatment_plan' } });
     return { taskId: task.id || task.insertId, deduped: false };
   } catch (error) {
     if (error.code !== 'ER_DUP_ENTRY') throw error;
@@ -29,10 +29,50 @@ export async function queueSignedObjectiveAchievements(note, { database = clinic
     JOIN clinical_treatment_plan_objectives o ON o.id=r.objective_id
     JOIN clinical_treatment_plan_goals g ON g.id=o.goal_id
     WHERE r.agency_id=? AND r.client_id=? AND r.clinical_note_id=?
-      AND COALESCE(r.rater_kind,'clinician')='clinician' AND r.disposition='rated'`, [note.agency_id, note.client_id, note.id]);
+      AND COALESCE(r.rater_kind,'clinician')='clinician'
+      AND NOT EXISTS (SELECT 1 FROM clinical_treatment_objective_ratings newer WHERE newer.clinical_note_id=r.clinical_note_id
+        AND newer.objective_id=r.objective_id AND COALESCE(newer.rater_kind,'clinician')='clinician' AND newer.id>r.id)`, [note.agency_id, note.client_id, note.id]);
   const tasks = [];
-  for (const rating of ratings) if (objectiveTargetReached({ value: rating.scale_value, target: rating.scale_target_at_rating ?? rating.current_target, direction: rating.scale_direction, baseline: rating.scale_start })) {
+  for (const rating of ratings) if ((!rating.disposition || rating.disposition === 'rated') && objectiveTargetReached({ value: rating.scale_value, target: rating.scale_target_at_rating ?? rating.current_target, direction: rating.scale_direction, baseline: rating.scale_start })) {
     tasks.push(await ensureTask({ agencyId: note.agency_id, clientId: note.client_id, planId: rating.plan_id, providerUserId: note.created_by_user_id, goalId: rating.goal_id, objectiveId: rating.objective_id, sourceNoteId: note.id }));
   }
   return tasks;
+}
+
+const metadataOf = task => { try { return typeof task.metadata === 'string' ? JSON.parse(task.metadata) : task.metadata || {}; } catch { return {}; } };
+const objectiveFingerprint = row => JSON.stringify([row.objective_text, row.scale_start, row.scale_target,
+  row.scale_direction, row.measurement_method].map(value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase()));
+
+export async function syncTreatmentPlanAchievementTasks(userId, {database=pool, clinical=clinicalPool}={}) {
+  const [tasks] = await database.execute("SELECT id,status,metadata FROM tasks WHERE assigned_to_user_id=? AND source_ref_type='treatment_plan_achievement'", [userId]);
+  for (const task of tasks) {
+    const meta = metadataOf(task);
+    if (!meta.treatmentPlanId || !meta.clientId || !meta.agencyId) continue;
+    const [original] = await clinical.execute(`SELECT o.*,g.goal_text,p.created_by_user_id
+      FROM clinical_treatment_plan_objectives o JOIN clinical_treatment_plan_goals g ON g.id=o.goal_id
+      JOIN clinical_treatment_plans p ON p.id=g.treatment_plan_id
+      WHERE p.id=? AND p.agency_id=? AND p.client_id=? AND (? IS NULL OR o.id=?) AND (? IS NOT NULL OR g.id=?)`,
+      [meta.treatmentPlanId,meta.agencyId,meta.clientId,meta.objectiveId || null,meta.objectiveId || null,meta.objectiveId || null,meta.goalId]);
+    if (!original.length) continue;
+    const [replacement] = await clinical.execute(`SELECT o.*,g.goal_text FROM clinical_treatment_plans p
+      JOIN clinical_treatment_plan_goals g ON g.treatment_plan_id=p.id
+      JOIN clinical_treatment_plan_objectives o ON o.goal_id=g.id
+      WHERE p.agency_id=? AND p.client_id=? AND p.created_by_user_id=? AND p.id>?
+        AND p.status IN ('active','final','finalized') AND o.superseded_at IS NULL`,
+      [meta.agencyId,meta.clientId,original[0].created_by_user_id,meta.treatmentPlanId]);
+    // An unrelated edit retains the same achieved objective and its follow-up.
+    const changed = replacement.length && original.some(row => !replacement.some(next => objectiveFingerprint(row) === objectiveFingerprint(next)));
+    const status = changed ? 'completed' : 'pending';
+    if (task.status === status) continue;
+    await database.execute(`UPDATE tasks SET status=?,completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at,CURRENT_TIMESTAMP) ELSE NULL END WHERE id=?`, [status,status,task.id]);
+  }
+}
+
+export async function assertAchievementTaskStatus(taskId, status, database=pool) {
+  const [[task]] = await database.execute("SELECT assigned_to_user_id,status FROM tasks WHERE id=? AND source_ref_type='treatment_plan_achievement'", [taskId]);
+  if (!task) return;
+  await syncTreatmentPlanAchievementTasks(task.assigned_to_user_id, {database});
+  const [[current]] = await database.execute('SELECT status FROM tasks WHERE id=?', [taskId]);
+  if (status === 'completed' && current.status === 'completed') return;
+  throw Object.assign(new Error('Update the achieved goal or objective in a reviewed treatment-plan version. This task closes when that update is approved.'), {status:409});
 }

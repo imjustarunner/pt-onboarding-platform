@@ -1,0 +1,128 @@
+import crypto from 'node:crypto';
+import clinicalPool from '../config/clinicalDatabase.js';
+import ClientIntakeNoteDraft from '../models/ClientIntakeNoteDraft.model.js';
+import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
+import { intakeDraftContext } from './intakeDraftReview.service.js';
+import { parseNoteSections } from './clinicalNoteSections.service.js';
+import { requireNarrivaClient } from './narrivaAccess.service.js';
+import { requireStaffCareEligibility } from './staffCareEligibility.service.js';
+import { resolveNoteDocumentationPolicy } from './supervisedBillingPolicy.service.js';
+import { isFullyLicensedCredentialText } from '../utils/credentialNormalization.js';
+import { assertClinicalSigner } from './clinicalNoteSigningToken.service.js';
+import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
+import { validateDiagnosisWrite } from './clinicalDiagnosisPolicy.service.js';
+import { publishPresentingProblem, publishReviewedDiagnoses } from './clientClinicalContext.service.js';
+
+const fail = (message,status=409) => Object.assign(new Error(message),{status});
+const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const parse = value => { try { return JSON.parse(value); } catch { return null; } };
+function sourceSections(row) {
+ const saved=parse(maybeDecryptNotePayload(row.note_sections_json_enc));
+ if(Array.isArray(saved))return saved.map((row,index)=>({key:String(row.key || row.label || `section_${index+1}`),label:String(row.label || row.key || `Section ${index+1}`),body:String(row.body ?? row.content ?? '')}));
+ if(saved && typeof saved==='object')return Object.entries(saved).map(([key,body])=>({key,label:key,body:String(body ?? '')}));
+ const body=maybeDecryptNotePayload(row.note_body_enc) || '';
+ return body ? [{key:'body',label:'Note',body}] : [];
+}
+export function applyIntakeAmendments(sections, amendments) {
+ const values=sections.map(row=>({...row}));
+ for(const amendment of amendments) if(amendment.approved_at) for(const change of amendment.changes || []) {
+  const target=values.find(section=>section.key===change.key);
+  if(target)target.body=change.after;
+ }
+ return values;
+}
+export async function readIntakeAmendments({agencyId,clientId,intakeDraftId,source}, db=clinicalPool) {
+ const [rows]=await db.execute(`SELECT a.*,v.approved_at,v.actor_user_id AS approved_by_user_id FROM clinical_intake_amendments a
+  LEFT JOIN clinical_intake_amendment_approvals v ON v.amendment_id=a.id
+  WHERE a.agency_id=? AND a.client_id=? AND a.intake_draft_id=? ORDER BY a.id`,[agencyId,clientId,intakeDraftId]);
+ const amendments=rows.map(row=>({...row,changes:parse(maybeDecryptNotePayload(row.changes_enc)) || []}));
+ const original=sourceSections(source),sections=applyIntakeAmendments(original,amendments);
+ return {sourceHash:hash([source.id,source.note_body_enc,source.note_sections_json_enc,amendments.filter(a=>a.approved_at).map(a=>a.content_hash)]),
+  original,sections,amendments:amendments.map(({changes_enc,...row})=>row)};
+}
+async function sourceFor(user,agencyId,clientId,intakeDraftId) {
+ await requireNarrivaClient(user,agencyId,clientId);
+ const source=await ClientIntakeNoteDraft.findForClient({agencyId,clientId,draftId:intakeDraftId});
+ if(!source || source.status!=='final' || intakeDraftContext(source).removedImport)throw fail('Open the finalized intake record before amending a section.',404);
+ return source;
+}
+export async function getIntakeSectionAmendments(user,scope) {
+ const source=await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);
+ return readIntakeAmendments({...scope,source});
+}
+async function publishAmendedProblem(scope, changes, db) {
+ const change=changes.find(change=>/^presenting[ _]problem$/i.test(change.key) || /^presenting problem$/i.test(change.label));
+ if(change)await publishPresentingProblem({...scope,presentingProblem:change.after},db);
+ const diagnosisChange=changes.find(change=>change.key==='__diagnoses');
+ if(diagnosisChange){
+  await publishReviewedDiagnoses({...scope,diagnoses:parse(diagnosisChange.after)},db);
+  await db.execute('UPDATE clinical_client_context SET revision=revision+1,updated_by_user_id=? WHERE agency_id=? AND client_id=?',[scope.actorUserId,scope.agencyId,scope.clientId]);
+ }
+ const rationale=changes.find(change=>/diagnostic[ _]justification|diagnostic rationale/i.test(change.key+' '+change.label));
+ if(rationale && !diagnosisChange){
+  await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1',[rationale.after,scope.agencyId,scope.clientId]);
+ }
+}
+export async function signIntakeSectionAmendment(user,scope,input,{database=clinicalPool}={}) {
+ const source=await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);
+ assertClinicalSigner(user);
+ const care=await requireStaffCareEligibility(user.id,scope.agencyId);
+ if(input.attested!==true || !String(input.reason || '').trim() || input.reason.length>2000)throw fail('Enter the reason and confirm the amendment before signing.',400);
+ const policy=await resolveNoteDocumentationPolicy({agency_id:scope.agencyId,client_id:scope.clientId,created_by_user_id:user.id});
+ if(!policy.supervisorUserId && (!isFullyLicensedCredentialText(care.credential) || ['intern','intern_plus'].includes(care.agencyRole)))throw fail('Assign the responsible clinical supervisor before signing an intake amendment.');
+ const db=await database.getConnection();
+ try{
+  await db.beginTransaction();
+  await db.execute('INSERT IGNORE INTO clinical_intake_amendment_heads (agency_id,intake_draft_id) VALUES (?,?)',[scope.agencyId,scope.intakeDraftId]);
+  const [[head]]=await db.execute('SELECT * FROM clinical_intake_amendment_heads WHERE agency_id=? AND intake_draft_id=? FOR UPDATE',[scope.agencyId,scope.intakeDraftId]);
+  if(head.pending_id)throw fail('Review the pending intake amendment before creating another version.');
+  const current=await readIntakeAmendments({...scope,source},db);
+  if(current.sourceHash!==input.sourceHash)throw fail('This intake changed. Reload its sections before signing.');
+  if(!Array.isArray(input.sections) || !input.sections.length || input.sections.length>50)throw fail('Select the intake sections to amend.',400);
+  const keys=new Set(),changes=[];
+  for(const section of input.sections){
+   const before=current.sections.find(row=>row.key===section.key);
+   if(!before || keys.has(section.key) || typeof section.body!=='string' || section.body.length>100000)throw fail('Use the saved intake section fields.',400);
+   keys.add(section.key);
+   if(before.body!==section.body)changes.push({key:section.key,label:before.label,before:before.body,after:section.body});
+  }
+  if(input.diagnoses !== undefined){
+   const diagnoses=normalizeTreatmentPlanDiagnoses(input.diagnoses);
+   if(!Array.isArray(input.diagnoses) || diagnoses.length!==input.diagnoses.length || diagnoses.length>20)throw fail('Review the diagnosis codes being amended.',400);
+   for(const diagnosis of diagnoses)await validateDiagnosisWrite({...scope,createdByUserId:user.id,...diagnosis});
+   const previous=current.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1)?.after || source.confirmed_dx_json || '{}';
+   if(JSON.stringify(diagnoses)!==previous)changes.push({key:'__diagnoses',label:'Confirmed diagnoses and justification',before:previous,after:JSON.stringify(diagnoses)});
+  }
+  if(!changes.length)throw fail('Change at least one intake section before signing.',400);
+  const contentHash=hash({scope,sourceHash:current.sourceHash,reason:input.reason.trim(),changes,authorUserId:user.id});
+  const [saved]=await db.execute(`INSERT INTO clinical_intake_amendments
+   (agency_id,client_id,intake_draft_id,parent_id,author_user_id,supervisor_user_id,reason,changes_enc,content_hash) VALUES (?,?,?,?,?,?,?,?,?)`,
+   [scope.agencyId,scope.clientId,scope.intakeDraftId,head.effective_id,user.id,policy.supervisorUserId || null,input.reason.trim(),maybeEncryptNotePayload(JSON.stringify(changes)),contentHash]);
+  if(policy.supervisorUserId){
+   await db.execute('UPDATE clinical_intake_amendment_heads SET pending_id=? WHERE agency_id=? AND intake_draft_id=?',[saved.insertId,scope.agencyId,scope.intakeDraftId]);
+  }else{
+   await db.execute('INSERT INTO clinical_intake_amendment_approvals (amendment_id,actor_user_id,content_hash) VALUES (?,?,?)',[saved.insertId,user.id,contentHash]);
+   await db.execute('UPDATE clinical_intake_amendment_heads SET effective_id=? WHERE agency_id=? AND intake_draft_id=?',[saved.insertId,scope.agencyId,scope.intakeDraftId]);
+   await publishAmendedProblem({...scope,actorUserId:user.id},changes,db);
+  }
+  await db.commit();
+  return {amendmentId:saved.insertId,awaitingSupervisor:!!policy.supervisorUserId,contentHash};
+ }catch(error){await db.rollback();throw error;}finally{db.release();}
+}
+export async function approveIntakeSectionAmendment(user,scope,input) {
+ await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);
+ await requireStaffCareEligibility(user.id,scope.agencyId);
+ const db=await clinicalPool.getConnection();
+ try{
+  await db.beginTransaction();
+  const [[head]]=await db.execute('SELECT * FROM clinical_intake_amendment_heads WHERE agency_id=? AND intake_draft_id=? FOR UPDATE',[scope.agencyId,scope.intakeDraftId]);
+  const [[row]]=await db.execute('SELECT * FROM clinical_intake_amendments WHERE id=? AND agency_id=? AND client_id=? AND intake_draft_id=?', [input.amendmentId,scope.agencyId,scope.clientId,scope.intakeDraftId]);
+  if(!row || Number(head?.pending_id)!==Number(row.id) || input.attested!==true || input.contentHash!==row.content_hash)throw fail('Review the current pending amendment before signing.');
+  const policy=await resolveNoteDocumentationPolicy({agency_id:scope.agencyId,client_id:scope.clientId,created_by_user_id:row.author_user_id});
+  if(Number(policy.supervisorUserId)!==Number(user.id) || Number(row.supervisor_user_id)!==Number(user.id))throw fail('The responsible supervisor must review this amendment.',403);
+  await db.execute('INSERT INTO clinical_intake_amendment_approvals (amendment_id,actor_user_id,content_hash) VALUES (?,?,?)',[row.id,user.id,row.content_hash]);
+  await db.execute('UPDATE clinical_intake_amendment_heads SET effective_id=?,pending_id=NULL WHERE agency_id=? AND intake_draft_id=?',[row.id,scope.agencyId,scope.intakeDraftId]);
+  await publishAmendedProblem({...scope,actorUserId:user.id},parse(maybeDecryptNotePayload(row.changes_enc)) || [],db);
+  await db.commit();return {approved:true,amendmentId:row.id};
+ }catch(error){await db.rollback();throw error;}finally{db.release();}
+}

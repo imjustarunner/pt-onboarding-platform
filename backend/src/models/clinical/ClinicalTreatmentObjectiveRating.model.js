@@ -235,13 +235,13 @@ class ClinicalTreatmentObjectiveRating {
   static async findLatestForDedupe({
     objectiveId,
     raterKind = 'clinician',
-    dateOfService = null
+    dateOfService = null, ratedByUserId = null, draftId = null, raterLabel = null
   }) {
     const oid = safeInt(objectiveId);
     if (!oid) return null;
     const kind = String(raterKind || 'clinician').trim().toLowerCase();
     const dos = dateOfService ? String(dateOfService).slice(0, 10) : null;
-    const params = [oid, kind];
+    const params = [oid, kind, safeInt(ratedByUserId), safeInt(draftId), kind, raterLabel || ''];
     let dosSql = ' AND date_of_service IS NULL';
     if (dos) {
       dosSql = ' AND date_of_service = ?';
@@ -253,6 +253,8 @@ class ClinicalTreatmentObjectiveRating {
          FROM clinical_treatment_objective_ratings
          WHERE objective_id = ?
            AND COALESCE(rater_kind, 'clinician') = ?
+           AND rated_by_user_id <=> ? AND draft_id <=> ? AND clinical_note_id IS NULL
+           AND (? <> 'other' OR LOWER(TRIM(COALESCE(rater_label,''))) = LOWER(TRIM(?)))
            ${dosSql}
          ORDER BY rated_at DESC, id DESC
          LIMIT 1`,
@@ -319,7 +321,9 @@ class ClinicalTreatmentObjectiveRating {
        ORDER BY g.goal_index ASC, o.objective_index ASC, r.rater_kind ASC, r.id ASC`,
       params
     );
-    return rows || [];
+    const latest = new Map();
+    for (const row of rows || []) latest.set(`${row.objective_id}:${row.rater_kind || 'clinician'}:${row.rater_kind === 'other' ? row.rater_label || '' : ''}`, row);
+    return [...latest.values()];
   }
 
   /** Attach session ratings to a chart note after approve/sign. */

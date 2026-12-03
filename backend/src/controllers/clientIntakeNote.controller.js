@@ -1,3 +1,4 @@
+import { readIntakeAmendments } from '../services/intakeSectionAmendment.service.js';
 import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess } from '../services/clientRecordAccess.service.js';
 import { assertClientDiagnosisPolicy } from '../services/clinicalDiagnosisPolicy.service.js';
 import { withIntakeDraftMutationLock } from '../services/intakeDraftMutationLock.service.js';
@@ -847,7 +848,16 @@ export const getClientIntakeNote = async (req, res, next) => {
         console.warn('[clientIntakeNote] Appointment review unavailable:', error?.code || error?.name || 'unknown');
       }
     }
-    res.json({ draft: formatDraftResponse(row), treatmentPlan, history, appointmentOptions, appointmentOptionsUnavailable });
+    const draft = formatDraftResponse(row);
+    if (row?.status === 'final') {
+      const amendments = await readIntakeAmendments({agencyId,clientId,intakeDraftId:row.id,source:row});
+      draft.sections = amendments.sections;
+      const diagnosisChange=amendments.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
+      if(diagnosisChange){const diagnoses=JSON.parse(diagnosisChange.after);draft.confirmedDiagnosis=diagnoses.length?{...diagnoses[0],code:diagnoses[0].icd10Code,diagnoses:diagnoses.map(d=>({...d,code:d.icd10Code}))}:null;}
+      draft.amendments = amendments.amendments;
+      draft.amendmentSourceHash = amendments.sourceHash;
+    }
+    res.json({ draft, treatmentPlan, history, appointmentOptions, appointmentOptionsUnavailable });
   } catch (e) {
     next(e);
   }

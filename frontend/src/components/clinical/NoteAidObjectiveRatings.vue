@@ -18,8 +18,8 @@
           </li>
         </ul>
       </div>
-      <button type="button" class="na-obj-toggle" @click="sectionCollapsed = !sectionCollapsed">
-        {{ sectionCollapsed ? 'Expand' : 'Collapse' }}
+      <button type="button" class="na-obj-toggle" @click="toggleSection">
+        {{ sectionCollapsed ? 'Edit / expand ratings' : 'Collapse' }}
       </button>
       <span v-if="suggestUpdatePlan && !sectionCollapsed" class="na-obj-suggest">Update treatment plan suggested</span>
     </header>
@@ -68,7 +68,7 @@
               :class="collapsedParts(obj, goal).progressClass"
             >{{ collapsedParts(obj, goal).progress }}</span>
           </span>
-          <button type="button" class="na-obj-edit-btn" :disabled="disabled" :aria-expanded="collapsibleObjectives?false:undefined" @click="expandObjective(obj.id)">{{ collapsibleObjectives?'Expand':'Edit' }}</button>
+          <button type="button" class="na-obj-edit-btn" :disabled="disabled" :aria-expanded="collapsibleObjectives?false:undefined" @click="expandObjective(obj.id)">Edit rating</button>
         </div>
         <template v-else>
         <div class="na-obj-text">
@@ -109,7 +109,8 @@
               prev: previousRated(obj) === n,
               selected: entry(obj.id)?.disposition === 'rated' && Number(entry(obj.id)?.scaleValue) === n
             }"
-            :disabled="disabled || isNonNumeric(obj.id)"
+            :disabled="disabled"
+            :aria-pressed="entry(obj.id)?.disposition === 'rated' && Number(entry(obj.id)?.scaleValue) === n"
             :title="scaleTitle(obj, n)"
             @click="rate(obj, goal, n)"
           >
@@ -172,6 +173,14 @@ const raterKind = ref('clinician');
 const otherLabel = ref('');
 const sectionCollapsed = ref(false);
 const collapsedObjectives = reactive(new Set());
+const editingObjectives = new Set();
+function toggleSection() {
+  sectionCollapsed.value = !sectionCollapsed.value;
+  if (!sectionCollapsed.value) for (const id of flatObjectiveIds()) {
+    collapsedObjectives.delete(String(id));
+    editingObjectives.add(String(id));
+  }
+}
 
 const compactLines = computed(() => {
   const lines = [];
@@ -191,10 +200,11 @@ function isObjectiveCollapsed(objectiveId) {
 
 function collapseObjective(objectiveId) {
   collapsedObjectives.add(String(objectiveId));
-  maybeCollapseSection();
+  if (!editingObjectives.size) maybeCollapseSection();
 }
 
 function expandObjective(objectiveId) {
+  editingObjectives.add(String(objectiveId));
   collapsedObjectives.delete(String(objectiveId));
   sectionCollapsed.value = false;
 }
@@ -263,11 +273,13 @@ watch(() => props.sessionRatings, rows => {
 }, { immediate: true });
 function objectiveAchieved(objective) {
   const observed = byObjective[entryKey(objective.id, 'clinician')];
-  return objectiveTargetReached({ status: objective.status, value: observed?.disposition === 'rated' ? observed.scaleValue : null,
+  return objectiveTargetReached({ status: observed ? null : objective.status, value: observed?.disposition === 'rated' ? observed.scaleValue : null,
     target: objective.scale_target ?? objective.scaleTarget, direction: objective.scale_direction || objective.scaleDirection, baseline: startValue(objective) });
 }
 function goalAchieved(goal) {
-  return ['achieved', 'completed', 'met'].includes(String(goal.status || '').toLowerCase()) || !!goal.objectives?.length && goal.objectives.every(objectiveAchieved);
+  return goal.objectives?.some(obj => byObjective[entryKey(obj.id, 'clinician')])
+    ? goal.objectives.every(objectiveAchieved)
+    : ['achieved', 'completed', 'met'].includes(String(goal.status || '').toLowerCase());
 }
 
 const suggestUpdatePlan = computed(() =>
@@ -344,9 +356,7 @@ function dispositionCopy(d) {
 function emitAll() {
   const list = Object.values(byObjective).filter(Boolean);
   emit('update:ratings', list);
-  if (list.some((e) => e.progressLabel === 'improved')) {
-    emit('improved', true);
-  }
+  emit('improved', props.goals.some(goal => goal.objectives?.some(objectiveAchieved)));
 }
 
 const alternateObservations = reactive({});
@@ -391,8 +401,7 @@ function rate(obj, goal, n) {
         : (otherLabel.value || 'other')
   };
   emitAll();
-  collapseObjective(obj.id);
-  bounceToNextObjective(obj.id);
+  if (!editingObjectives.has(String(obj.id))) { collapseObjective(obj.id); bounceToNextObjective(obj.id); }
 }
 
 function setDisposition(obj, goal, disposition) {
@@ -413,8 +422,7 @@ function setDisposition(obj, goal, disposition) {
     raterLabel: raterKind.value === 'clinician' ? 'clinical observation' : raterKind.value
   };
   emitAll();
-  collapseObjective(obj.id);
-  bounceToNextObjective(obj.id);
+  if (!editingObjectives.has(String(obj.id))) { collapseObjective(obj.id); bounceToNextObjective(obj.id); }
 }
 
 function flatObjectiveIds() {

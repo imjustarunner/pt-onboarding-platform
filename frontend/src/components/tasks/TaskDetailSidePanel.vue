@@ -44,6 +44,13 @@
           <p>Follow up with this client using the note and due date on this task.</p>
           <router-link class="btn btn-primary btn-sm" :to="followUpClientLocation">Open client profile</router-link>
         </section>
+        <section v-if="item.source_ref_type === 'treatment_plan_achievement'" class="client-action-banner">
+          <p>Update the achieved goal or objective. This task closes after the updated plan has the required signatures.</p>
+          <router-link class="btn btn-primary" :to="{path:'/note-aid',query:{agencyId:parseTaskMetadata(item).agencyId,clientId:parseTaskMetadata(item).clientId,planId:parseTaskMetadata(item).treatmentPlanId,launchIntent:'update_treatment_plan',revision:'1'}}">Review and update treatment plan</router-link>
+        </section>
+        <section v-if="item.source_ref_type === 'intake_section_amendment'" class="client-action-banner">
+          <router-link class="btn btn-primary" :to="{path:`${route.params.organizationSlug ? '/'+route.params.organizationSlug : ''}/admin/clients/${parseTaskMetadata(item).clientId}`,query:{tab:'intake-note',intakeDraftId:parseTaskMetadata(item).intakeDraftId}}">Review intake amendment</router-link>
+        </section>
         <PaperPacketTaskAction :key="item.source_ref_id" v-if="item.source_ref_type === 'paper_packet_processing'" :draft-id="item.source_ref_id" :metadata="parseTaskMetadata(item)" :client-record-url="parseTaskMetadata(item).clientId ? `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/clients/${parseTaskMetadata(item).clientId}?tab=records` : ''" />
         <section v-if="item.document_action_type === 'countersignature'" class="client-action-banner">
           <p>Review the employee’s signed document and add your agency signature. This task closes automatically after countersigning.</p>

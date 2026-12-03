@@ -179,8 +179,7 @@ async function previousOutputEvidence(source,review,requestHash) {
 }
 export async function inspectNarrivaFacts(source,{model=callPrivateSessionText,knowledge=getKnowledgeBaseContext,review,onProgress=async()=>{}}={}) {
  if(!source.narrative?.trim())throw narrivaError(422,'Write or generate the note before checking it.');
- requireNarrivaIdentifierCorrection(source.narrative,source.identifiers);
- requireNarrivaIdentifierCorrection(source.modelSessionNarrative || source.inputText,source.identifiers);
+ // Every model request passes through the private redaction context below.
  const {guidance,guidanceHash,serviceReferenceHash,mappedGeneratorId}=await loadNarrivaGuidance(source,knowledge);
  if(source.phase==='output' && review){const finalized=await reviewedFinalization(source,review,guidanceHash,serviceReferenceHash);if(finalized)return {...finalized,guidanceHash,serviceReferenceHash};}
  const privacyInputs={identifiers:source.identifiers,clientNames:[source.client.first_name,source.client.last_name,source.client.full_name,source.client.initials],providerNames:[source.provider?.first_name,source.provider?.last_name]};
@@ -412,7 +411,14 @@ async function savedNarrivaWriterContext(source,actorUserId) {
  const rawDiagnoses=chart.diagnoses || chart.intakeDiagnoses || source.meta.diagnoses || [];
  const confirmed=parse(source.confirmedClinicalContext);
  const clinicalContext={presentingProblem:context.presentingProblem || source.meta.presentingProblem || chart.presentingProblem || confirmed.presentingProblem || '',diagnosticJustification:chart.diagnosticJustification || source.meta.diagnosticJustification || confirmed.diagnosticJustification || '',diagnoses:Array.isArray(confirmed.diagnoses)?confirmed.diagnoses:(Array.isArray(rawDiagnoses)?rawDiagnoses:[]).map(diagnosis=>typeof diagnosis==='string'?{code:diagnosis}:{code:diagnosis.icd10_code || diagnosis.code || '',description:diagnosis.description || diagnosis.diagnosis || '',justification:diagnosis.justification || ''}),...(confirmed.diagnosesReferenceOnly?{diagnosesReferenceOnly:true}:{})};
- requireNarrivaIdentifierCorrection(JSON.stringify(clinicalContext),source.identifiers);
+ const privacy = createSessionPrivacyContext({identifiers:source.identifiers,
+  clientNames:[source.client.full_name,source.client.first_name,source.client.last_name,source.client.initials],
+  providerNames:[source.provider?.first_name,source.provider?.last_name]});
+ clinicalContext.presentingProblem = await privacy.redact(clinicalContext.presentingProblem);
+ clinicalContext.diagnosticJustification = await privacy.redact(clinicalContext.diagnosticJustification);
+ for (const diagnosis of clinicalContext.diagnoses) {
+  diagnosis.justification = await privacy.redact(diagnosis.justification || '');
+ }
  const documentationStatement=await initialAssessmentDocumentationStatement(source,actorUserId);
  return {consentStatement,clinicalContext,documentationStatement};
 }

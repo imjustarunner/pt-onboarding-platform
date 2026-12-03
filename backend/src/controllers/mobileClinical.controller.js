@@ -1,3 +1,4 @@
+import { readClientClinicalContext } from '../services/clientClinicalContext.service.js';
 import {loadEncounterTreatmentPlanEligibility} from '../services/treatmentPlanEncounterEligibility.service.js';
 import {isProgressNoteToolId} from '../config/clinicalNotePlanOutput.js';
 import {resolveClinicalToolId} from '../config/clinicalNoteToolRouting.js';
@@ -172,7 +173,8 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   );
   const diagnoses = diagnosisRows.filter(row=>row.icd10_code)
    .map(row=>({id:row.id,code:row.icd10_code,description:row.description,justification:row.justification}));
-  const clinicalContext={diagnoses,diagnosticJustification:diagnoses[0]?.justification || '',presentingProblem:treatmentPlan?.presentingProblem || ''};
+  const currentClinicalContext = await readClientClinicalContext({agencyId,clientId});
+  const clinicalContext={diagnoses,diagnosticJustification:diagnoses[0]?.justification || '',presentingProblem:currentClinicalContext.presentingProblem ?? treatmentPlan?.presentingProblem ?? ''};
   let recordingNarrative=null;if(req.query.recordingId)recordingNarrative=await getAuthorizedRecordingNarrative({user:req.user,agencyId,clientId,clinicalSessionId:sessionId,officeEventId,recordingId:checkedId(req.query.recordingId,'recording')});
   let scheduledParticipants='';
   if(session?.appointment_id){const [people]=await pool.execute('SELECT role FROM appointment_participants WHERE appointment_id=? ORDER BY sort_order,id',[session.appointment_id]);const roles=people.map(p=>String(p.role).toLowerCase());if(roles.includes('client'))scheduledParticipants=roles.some(role=>['guardian','parent','caregiver'].includes(role))?'Client and Parent/Guardian':roles.some(role=>!['client','provider','clinician'].includes(role))?'Client and Other Participants':'Client Only';else if(roles.some(role=>['guardian','parent','caregiver'].includes(role)))scheduledParticipants='Parent/Guardian without Client';}
