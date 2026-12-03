@@ -95,7 +95,7 @@ jobs:
           }
           NODE
       - name: Plan precedence, Narriva lifecycle and public directory boundaries
-        run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js
+        run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs
       - uses: actions/upload-artifact@v4
