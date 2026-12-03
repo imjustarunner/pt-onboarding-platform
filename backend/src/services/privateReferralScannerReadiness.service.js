@@ -9,7 +9,7 @@ import {scanPrivateReferralRoi} from './privateReferralScan.service.js';
 export async function verifyPrivateReferralScanner({db=pool,service=secureReferralService,scan}={}){
  assert.equal(typeof scan,'function');const connection=await db.getConnection();
  const suffix=randomBytes(8).toString('hex'),requests='tmp_referral_requests_'+suffix,events='tmp_referral_events_'+suffix;
- const id=randomUUID(),marker='secure_roi_scan:'+Date.now()+':'+randomUUID(),row={id,agency_id:2147483647};
+ const id=randomUUID(),marker='secure_roi_scan:'+Date.now()+':'+randomUUID(),row={id,agency_id:2147483647,website_slug:'synthetic'};
  const bytes=Buffer.from('Synthetic referral worker readiness check');let madeRequests=false,madeEvents=false;
  try{
   // Verify actual persistent-table permissions with zero matched/inserted rows.
