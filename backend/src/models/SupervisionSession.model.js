@@ -427,7 +427,9 @@ class SupervisionSession {
            OR ssa.user_id IS NOT NULL
          )
          ${whereAgency}
-         AND (ss.status IS NULL OR ss.status <> 'CANCELLED')
+         AND (ss.status IS NULL OR ss.status IN ('SCHEDULED', 'IN_PROGRESS'))
+         AND ss.live_ended_at IS NULL
+         AND ss.finalized_at IS NULL
          AND ss.end_at >= ?
          AND ss.start_at <= DATE_ADD(?, INTERVAL 5 MINUTE)
        ORDER BY ss.start_at ASC`,

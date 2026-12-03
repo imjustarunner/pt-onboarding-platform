@@ -10,7 +10,8 @@
       :closed-by-name="meetingClosedByName"
       :closed-at="liveEndedAt"
       :can-end-meeting="isSupervisor && canEndForEveryone && !sessionHasEnded"
-      :ending="endingFromExit"
+      :ending="endingSession"
+      :action-error="endError"
       @end-meeting="endFromExit"
       @rejoin="rejoinSession"
       @go-to-schedule="goToScheduleFromExit"
@@ -51,6 +52,7 @@
       :session-meta="sessionMeta"
       :is-supervisor="isSupervisor"
       :can-end-for-everyone="canEndForEveryone"
+      :ending="endingSession"
       :is-presenter="isPresenter"
       :is-in-lobby="isInLobby"
       :lobby-enabled-for-session="lobbyEnabledForSession"
@@ -74,6 +76,10 @@
       @guest-login="goLogin"
     />
     <div v-else class="join-placeholder">Loading…</div>
+    <Teleport to="body">
+      <p v-if="endingSession" class="join-session-action" role="status">{{ endStatus }}</p>
+      <p v-else-if="endError && !sessionExit" class="join-session-action join-session-action--error" role="alert">{{ endError }}</p>
+    </Teleport>
   </div>
 </template>
 
@@ -138,9 +144,15 @@ const videoConnected = ref(false);
 const liveEndedAt = ref(null);
 const meetingClosedByName = ref('');
 const participantJoinUrl = ref('');
+const endingSession = ref(false);
+const endStatus = ref('');
+const endError = ref('');
+let disconnectedWhileEnding = false;
 let joinInFlight = false;
 let admissionInFlight = false;
 let presenceInFlight = false;
+let admissionGeneration = 0;
+let presenceGeneration = 0;
 let joinRetryTimer = null;
 let disposed = false;
 
@@ -170,7 +182,7 @@ function showJoinError(e, fallback) {
 const sessionHasEnded = computed(() => !!liveEndedAt.value);
 
 function applyClosurePayload(data = {}) {
-  const closedAt = data.meetingClosedAt || data.liveEndedAt || data.live_ended_at || null;
+  const closedAt = data.meetingClosedAt || data.liveEndedAt || data.live_ended_at || data.closedAt || null;
   if (closedAt) liveEndedAt.value = closedAt;
   const closedBy = String(
     data.meetingClosedByName
@@ -236,6 +248,8 @@ function applyTokenPayload(data) {
 }
 
 function stopAdmissionPolling() {
+  admissionGeneration++;
+  admissionInFlight = false;
   if (admissionPollInterval.value) {
     clearInterval(admissionPollInterval.value);
     admissionPollInterval.value = null;
@@ -243,6 +257,8 @@ function stopAdmissionPolling() {
 }
 
 function stopPresenceHeartbeat() {
+  presenceGeneration++;
+  presenceInFlight = false;
   if (presencePollInterval.value) {
     clearInterval(presencePollInterval.value);
     presencePollInterval.value = null;
@@ -256,17 +272,18 @@ function startAdmissionPolling() {
 
 async function pollAdmissionStatus() {
   const sid = sessionId.value;
-  if (!sid || !isInLobby.value || admissionInFlight || isApiRateLimited()) return;
+  if (disposed || intentionalLeave.value || !sid || !isInLobby.value || admissionInFlight || isApiRateLimited()) return;
+  const generation = admissionGeneration;
   admissionInFlight = true;
   try {
     const resp = await api.get(`/supervision/sessions/${encodeURIComponent(sid)}/admission-status`, {
       skipAuthRedirect: true,
       skipGlobalLoading: true
     });
+    if (disposed || intentionalLeave.value || generation !== admissionGeneration) return;
     const data = resp?.data || {};
     if (data.roomMode === 'ended' || data.sessionEnded) {
-      stopAdmissionPolling();
-      void finishLeave({ variant: 'host-ended', canRejoin: false });
+      onMeetingEnded(data);
       return;
     }
     if (Object.prototype.hasOwnProperty.call(data, 'hostPresent')) {
@@ -286,21 +303,21 @@ async function pollAdmissionStatus() {
       startPresenceHeartbeat();
     }
   } catch (e) {
-    if (Number(e?.response?.status) === 410) {
-      stopAdmissionPolling();
-      void finishLeave({ variant: 'host-ended', canRejoin: false });
+    if (!disposed && !intentionalLeave.value && generation === admissionGeneration && Number(e?.response?.status) === 410) {
+      onMeetingEnded(e?.response?.data);
     }
   } finally {
-    admissionInFlight = false;
+    if (generation === admissionGeneration) admissionInFlight = false;
   }
 }
 
 function startPresenceHeartbeat() {
   stopPresenceHeartbeat();
+  const generation = presenceGeneration;
   const tick = async () => {
     const sid = numericSessionId.value || sessionId.value;
     const identity = joinIdentity.value;
-    if (!sid || !identity || presenceInFlight || isApiRateLimited()) return;
+    if (disposed || intentionalLeave.value || generation !== presenceGeneration || !sid || !identity || presenceInFlight || isApiRateLimited()) return;
     presenceInFlight = true;
     try {
       const { data } = await api.post(
@@ -313,11 +330,14 @@ function startPresenceHeartbeat() {
         },
         { skipAuthRedirect: true, skipGlobalLoading: true }
       );
-      if (!intentionalLeave.value) canEndForEveryone.value = data?.canEndForEveryone === true;
-    } catch {
-      if (!intentionalLeave.value) canEndForEveryone.value = false;
+      if (!disposed && !intentionalLeave.value && generation === presenceGeneration) canEndForEveryone.value = data?.canEndForEveryone === true;
+    } catch (e) {
+      if (!disposed && !intentionalLeave.value && generation === presenceGeneration) {
+        if (Number(e?.response?.status) === 410) onMeetingEnded(e?.response?.data);
+        else canEndForEveryone.value = false;
+      }
     } finally {
-      presenceInFlight = false;
+      if (generation === presenceGeneration) presenceInFlight = false;
     }
   };
   void tick();
@@ -333,19 +353,20 @@ async function leavePresence() {
     await api.post(
       `/supervision/sessions/${encodeURIComponent(sid)}/join-presence`,
       { identity, action: 'leave' },
-      { skipAuthRedirect: true, skipGlobalLoading: true }
+      { skipAuthRedirect: true, skipGlobalLoading: true, timeout: 10000 }
     );
   } catch { /* ignore */ }
 }
 
-async function teardownLiveSession({ keepHostEndPermission = false } = {}) {
+function teardownLiveSession({ keepHostEndPermission = false } = {}) {
   if (!keepHostEndPermission) canEndForEveryone.value = false;
   stopAdmissionPolling();
   stopPresenceHeartbeat();
   try {
-    liveRoomRef.value?.disconnect?.();
+    liveRoomRef.value?.disconnect?.(false);
   } catch { /* ignore */ }
-  await leavePresence();
+  // Release media and show the exit immediately, even if attendance is slow.
+  void leavePresence();
   token.value = '';
   vonageSessionId.value = '';
   roomName.value = '';
@@ -353,7 +374,7 @@ async function teardownLiveSession({ keepHostEndPermission = false } = {}) {
 }
 
 function showSessionExit({ variant = 'left', canRejoin = true } = {}) {
-  sessionExit.value = { variant, canRejoin: !!canRejoin };
+  sessionExit.value = { variant, canRejoin: !!canRejoin && !sessionHasEnded.value };
   exitBannerDismissed.value = false;
 }
 
@@ -380,7 +401,8 @@ function goToScheduleFromExit() {
 }
 
 async function rejoinSession() {
-  if (joinInFlight || joinRetrySeconds.value > 0) return;
+  if (endingSession.value || joinInFlight || joinRetrySeconds.value > 0) return;
+  endError.value = '';
   clearJoinRetry();
   if (sessionHasEnded.value) {
     showSessionExit({ variant: 'host-ended', canRejoin: false });
@@ -395,36 +417,43 @@ async function rejoinSession() {
   await fetchTokenAndJoin();
 }
 
-const endingFromExit = ref(false);
 async function endFromExit() {
-  if (endingFromExit.value || !isSupervisor.value || sessionHasEnded.value) return;
-  endingFromExit.value = true;
-  try {
-    if (await endLiveSessionForEveryone()) {
-      liveEndedAt.value = liveEndedAt.value || new Date().toISOString();
-      await finishLeave({ variant: 'ended-by-you', canRejoin: false });
-    }
-  } finally { endingFromExit.value = false; }
+  if (!isSupervisor.value || sessionHasEnded.value) return;
+  await endLiveSessionForEveryone();
 }
 async function endLiveSessionForEveryone() {
+  if (endingSession.value) return;
   if (!canEndForEveryone.value) {
-    window.alert('Only the assigned supervisor can end this meeting for everyone. You can leave without ending it.');
-    return false;
+    endError.value = 'Only the assigned supervisor can end this meeting for everyone. You can leave without ending it.';
+    return;
   }
   const sid = numericSessionId.value || sessionId.value;
-  if (!sid || !window.confirm('Are you sure you want to end this meeting for everyone?')) return false;
+  if (!sid || !window.confirm('Are you sure you want to end this meeting for everyone?')) return;
+  endingSession.value = true;
+  disconnectedWhileEnding = false;
+  endError.value = '';
+  endStatus.value = 'Saving transcript before ending the session…';
   try {
     await finishMeetingTranscription(`/supervision/sessions/${encodeURIComponent(sid)}`);
+    if (disposed || sessionHasEnded.value) return;
+    endStatus.value = 'Ending the session for everyone…';
     const { data } = await api.post(`/supervision/sessions/${encodeURIComponent(sid)}/end-live`, {}, {
       skipGlobalLoading: true,
-      skipAuthRedirect: true
+      skipAuthRedirect: true,
+      timeout: 20000
     });
+    if (disposed) return;
     applyClosurePayload(data || {});
-    return true;
+    liveEndedAt.value = liveEndedAt.value || new Date().toISOString();
+    await finishLeave({ variant: 'ended-by-you', canRejoin: false });
   } catch (e) {
+    if (disposed || sessionHasEnded.value) return;
     if ([403, 409].includes(Number(e?.response?.status))) canEndForEveryone.value = false;
-    window.alert(e?.response?.data?.error?.message || e?.message || 'Unable to end the session. Please retry.');
-    return false;
+    endError.value = e?.response?.data?.error?.message || e?.message || 'Unable to end the session. Please retry.';
+    if (disconnectedWhileEnding) await finishLeave({ variant: 'connection-lost', canRejoin: true });
+  } finally {
+    endingSession.value = false;
+    endStatus.value = '';
   }
 }
 
@@ -433,38 +462,45 @@ async function finishLeave({ variant = 'left', canRejoin = true } = {}) {
   // Losing camera/microphone or the video connection must not strand the host.
   // This retains only the last server-verified UI capability; transcript/end
   // endpoints independently recheck current assignment and membership on click.
-  await teardownLiveSession({keepHostEndPermission:isSupervisor.value && canRejoin && !sessionHasEnded.value});
+  teardownLiveSession({keepHostEndPermission:isSupervisor.value && canRejoin && !sessionHasEnded.value});
   showSessionExit({ variant, canRejoin });
 }
 
 async function onLeaveRequest(payload = {}) {
-  if (intentionalLeave.value || sessionExit.value) return;
+  if (endingSession.value || intentionalLeave.value || sessionExit.value) return;
   const endForAll = payload?.endForAll === true;
   if (endForAll) {
-    if (!await endLiveSessionForEveryone()) return;
-    liveEndedAt.value = liveEndedAt.value || new Date().toISOString();
-    await finishLeave({ variant: 'ended-by-you', canRejoin: false });
+    await endLiveSessionForEveryone();
     return;
   }
   await finishLeave({ variant: 'left', canRejoin: !sessionHasEnded.value });
 }
 
 function onMeetingEnded(payload = {}) {
-  if (sessionExit.value || intentionalLeave.value) return;
+  if (disposed) return;
   applyClosurePayload(payload || {});
   liveEndedAt.value = liveEndedAt.value || new Date().toISOString();
+  endError.value = '';
+  endingSession.value = false;
+  endStatus.value = '';
+  if (['host-ended', 'ended-by-you'].includes(sessionExit.value?.variant)) return;
   void finishLeave({ variant: 'host-ended', canRejoin: false });
 }
 
 function onVideoDisconnected(payload = {}) {
-  if (intentionalLeave.value || sessionExit.value) return;
+  if (disposed || intentionalLeave.value || sessionExit.value) return;
   videoConnected.value = false;
+  if (endingSession.value) {
+    disconnectedWhileEnding = true;
+    return;
+  }
   const variant = payload?.reason === 'alone-timeout' ? 'alone-timeout'
     : ['networkDisconnected', 'serverRotation'].includes(payload?.reason) ? 'connection-lost' : 'left';
   void finishLeave({ variant, canRejoin: !sessionHasEnded.value });
 }
 
 function onVideoConnected() {
+  if (disposed || intentionalLeave.value) return;
   videoConnected.value = true;
   startPresenceHeartbeat();
 }
@@ -696,6 +732,23 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--bg-primary, #0f0f0f);
 }
+.join-session-action {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10400;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 14px 20px;
+  border: 1px solid #6ee7b7;
+  border-radius: 12px;
+  background: #123d34;
+  color: #fff;
+  box-shadow: 0 4px 20px #0004;
+}
+.join-session-action--error { background: #7f1d1d; border-color: #fca5a5; }
 .join-placeholder {
   flex: 1;
   display: flex;

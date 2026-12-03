@@ -223,7 +223,7 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduled-training.config.js
           npm test --prefix frontend -- --run src/utils/__tests__/scheduledTraining.test.js src/utils/__tests__/teamMeetingInvitationAccess.test.js src/components/meetings/__tests__/ScheduledTrainingPanel.test.js src/components/video/__tests__/VideoSessionRoom.test.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.meeting-launch.config.js backend/src/controllers/__tests__/meetingEndAuthority.test.js backend/src/services/__tests__/meetingEndPermission.test.js backend/src/services/__tests__/meetingLastHostCompletion.test.js
-          npm test --prefix frontend -- --run src/views/teamMeeting/__tests__/TeamMeetingLeave.test.js src/views/supervision/__tests__/SupervisionLeave.test.js src/components/supervision/__tests__/SupervisionLeaveControls.test.js
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.supervision-exit.config.js
       - name: Personal meeting links without app login
         run: >-
           node frontend/node_modules/vitest/vitest.mjs run
@@ -476,6 +476,8 @@ jobs:
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-integrations.config.js backend/src/services/__tests__/clinicalIntegration.mysql.test.js backend/src/services/__tests__/guardianCancellation.mysql.test.js
       - name: External meeting migration and atomic appointment persistence
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.scheduling.config.js backend/src/services/__tests__/scheduling.externalMeeting.mysql.test.js
+      - name: Ended supervision dashboard prompts and room closure permissions
+        run: TZ=UTC node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.supervision-exit.config.js
       - name: One-session alert persistence and concurrent workers
         env:
           PORTAL_ACTIVITY_MYSQL_PORT: '3306'

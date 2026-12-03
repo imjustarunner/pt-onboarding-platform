@@ -58,6 +58,7 @@ const roomProps = computed(() => ({
   sessionMeta: props.sessionMeta,
   isSupervisor: props.isSupervisor,
   canEndForEveryone: props.canEndForEveryone,
+  ending: props.ending,
   isPresenter: props.isPresenter,
   isInLobby: props.isInLobby,
   lobbyEnabledForSession: props.lobbyEnabledForSession,

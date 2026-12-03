@@ -1,6 +1,19 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import MeetingSessionExitPanel from '../MeetingSessionExitPanel.vue';
+it('prevents conflicting exit actions while ending is pending, then restores them after a failure', async () => {
+  const wrapper = mount(MeetingSessionExitPanel, { props: { variant: 'left', canRejoin: true, canEndMeeting: true, ending: true } });
+  for (const button of wrapper.findAll('button')) {
+    expect(button.element.disabled).toBe(true);
+    await button.trigger('click');
+  }
+  expect(wrapper.emitted('rejoin')).toBeUndefined();
+  expect(wrapper.emitted('go-to-schedule')).toBeUndefined();
+  await wrapper.setProps({ ending: false, actionError: 'Could not end the session. Try again.' });
+  expect(wrapper.get('[role="alert"]').text()).toContain('Try again');
+  expect(wrapper.findAll('button').every(button => !button.element.disabled)).toBe(true);
+  wrapper.unmount();
+});
 it.each(['left','alone-timeout','connection-lost'])('offers explicit End to a server-authorized host after %s',async variant=>{
  const w=mount(MeetingSessionExitPanel,{props:{variant,canEndMeeting:true,canRejoin:true}});const end=w.findAll('button').find(b=>b.text()==='End meeting for everyone');expect(end).toBeTruthy();await end.trigger('click');expect(w.emitted('end-meeting')).toHaveLength(1);w.unmount();
 });
