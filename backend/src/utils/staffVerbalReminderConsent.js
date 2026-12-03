@@ -1,3 +1,6 @@
+import { notifyreCampaignForAgency } from './smsCarrierPolicy.js';
+import { validateSmsRegistration } from './smsCompliancePolicy.js';
+
 export const VERBAL_REMINDER_CONSENT_VERSION = '2026-11-01.1';
 export const VERBAL_PROVIDER_CONSENT_VERSION = '2026-11-28.1';
 export const VERBAL_CLIENT_TEXT_CONSENT_VERSION = '2026-11-28.2';
@@ -16,6 +19,43 @@ export function verbalReminderProgramReady(registration, purpose = 'reminders', 
   if (version === null) return separateApproved || combinedApproved;
   if (version === program.version) return separateApproved;
   return version === VERBAL_CLIENT_TEXT_CONSENT_VERSION && combinedApproved;
+}
+
+// The owner confirmed these practices' verbal methods on their Notifyre client
+// campaigns. Use the linked lines and the same campaign binding as delivery.
+const agencyVerbalConsentSlugs = Object.freeze({ 2: 'itsco', 6: 'nlu', 377: 'tisi' });
+
+export function usesAgencyVerbalConsent(sender, purpose) {
+  const registration = sender?.registration;
+  if (!Object.hasOwn(VERBAL_TEXT_PROGRAMS, purpose)) return false;
+  const agencySlug = agencyVerbalConsentSlugs[Number(sender?.agency_id)];
+  if (!agencySlug || sender.agency_slug !== agencySlug || Number(sender.is_active) !== 1 || sender.status === 'released'
+      || registration?.provider !== 'notifyre' || registration.interviewOnly || validateSmsRegistration(registration).length
+      || !registration.purposes.includes(purpose)) return false;
+  let flags = sender.agency_feature_flags;
+  if (typeof flags === 'string') {
+    try { flags = JSON.parse(flags); } catch { return false; }
+  }
+  const reminderId = Number(flags?.smsReminderNumberId);
+  const providerId = Number(flags?.smsSharedCareNumberId);
+  if (![reminderId, providerId].every(id => Number.isSafeInteger(id) && id > 0) || reminderId === providerId
+      || Number(sender.id) !== (purpose === 'care' ? providerId : reminderId)) return false;
+  if (purpose === 'care' && (sender.status !== 'active' || sender.number_purpose !== 'clinical_care')) return false;
+  try {
+    const campaign = notifyreCampaignForAgency(sender.agency_id);
+    return !!campaign && sender.campaign_id === campaign.campaignId
+      && registration.campaignId === campaign.campaignId && registration.brandId === campaign.brandId;
+  } catch (error) {
+    if (error.code === 'notifyre_campaign_configuration_invalid') return false;
+    throw error;
+  }
+}
+
+export function staffVerbalProgramReadyForSender(sender, purpose, version = null) {
+  if (verbalReminderProgramReady(sender?.registration, purpose, version)) return true;
+  const program = VERBAL_TEXT_PROGRAMS[purpose];
+  return !!program && (version === null || version === program.version || version === VERBAL_CLIENT_TEXT_CONSENT_VERSION)
+    && usesAgencyVerbalConsent(sender, purpose);
 }
 
 export function verbalClientTextDisclosure(agency, registration = {}) {

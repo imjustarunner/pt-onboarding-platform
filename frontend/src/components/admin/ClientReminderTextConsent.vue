@@ -106,6 +106,9 @@
               </div>
             </template>
             <template v-if="selectedPrograms.length">
+              <p v-if="selectedPrograms.every(program => !program.activationBlocked)">
+                Saving the agreement turns on the agreed texts and sends a confirmation from each newly enabled number.
+              </p>
               <label>How consent was obtained<select v-model="method" :disabled="busy"><option value="phone">Phone call</option><option value="in_person">In person</option></select></label>
               <label>When they agreed<input v-model="collectedAt" type="datetime-local" step="1" required :disabled="busy" /><small>Use the actual conversation time in your local time zone.</small></label>
               <label class="check"><input v-model="phoneConfirmed" type="checkbox" :disabled="busy" /><span>I verified that the recipient controls this phone.</span></label>

@@ -3,7 +3,6 @@ import { flushPromises, mount } from '@vue/test-utils';
 vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 import api from '../../../services/api';
 import SmsCampaignReadiness from '../SmsCampaignReadiness.vue';
-import SmsCombinedVerbalApproval from '../SmsCombinedVerbalApproval.vue';
 beforeEach(() => {
   vi.resetAllMocks();
   api.get.mockImplementation(async (url) => ({ data: url.endsWith('/registrations')
@@ -31,28 +30,15 @@ describe('signed consent administration', () => {
   });
 });
 
-it('records the approved disclosure for both lines only after explicit review', async () => {
-  const review = {
-    campaignId: 'synthetic', version: '2026-11-28.2', revision: 'current-review', approved: false,
-    disclosure: 'Synthetic consent for both lines.',
-    numbers: [{ numberId: 3, purpose: 'reminders', phoneNumber: '+13035550100' },
-      { numberId: 5, purpose: 'care', phoneNumber: '+13035550101' }]
-  };
-  api.get.mockResolvedValue({ data: review });
-  api.put.mockResolvedValue({ data: { ...review, approved: true } });
-  const wrapper = mount(SmsCombinedVerbalApproval, { props: { agencyId: 2 } });
-  wrapper.get('details').element.open = true;
-  await wrapper.get('details').trigger('toggle');
+it('shows the configured campaign as sufficient for verbal consent', async () => {
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/registrations') ? [{
+    numberId: 3, phoneNumber: '+13035550100', usesAgencyVerbalApproval: true,
+    registration: { provider: 'notifyre', purposes: ['care', 'reminders'], approved: true, numberLinked: true }
+  }] : [] }));
+  const wrapper = mount(SmsCampaignReadiness, { props: { agencyId: 2 } });
   await flushPromises();
-  expect(wrapper.get('blockquote').text()).toBe(review.disclosure);
-  expect(wrapper.text()).toContain('Appointment reminders · +13035550100');
-  expect(wrapper.text()).toContain('Provider texting · +13035550101');
-  expect(wrapper.get('button[type=submit]').element.disabled).toBe(true);
-  await wrapper.get('input').setValue(true);
-  await wrapper.get('form').trigger('submit');
-  await flushPromises();
-  expect(api.put).toHaveBeenCalledOnce();
-  expect(api.put).toHaveBeenCalledWith('/sms-numbers/agency/2/combined-verbal-approval', { verified: true, revision: review.revision });
-  expect(wrapper.text()).toContain('Approval is recorded for both numbers');
+  await wrapper.get('select').setValue(3);
+  expect(wrapper.text()).toContain('uses the agency’s approved Notifyre campaign for verbal opt-in');
+  expect(wrapper.text()).not.toContain('I verified carrier approval of the combined verbal opt-in');
   wrapper.unmount();
 });

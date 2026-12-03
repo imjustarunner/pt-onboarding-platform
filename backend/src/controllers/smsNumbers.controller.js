@@ -1,3 +1,4 @@
+import { VERBAL_TEXT_PROGRAMS, usesAgencyVerbalConsent } from '../utils/staffVerbalReminderConsent.js';
 import { DEFAULT_STALE_TEXT_HOURS } from '../utils/staleTextPolicy.js';
 import pool from '../config/database.js';
 import Agency from '../models/Agency.model.js';
@@ -8,7 +9,6 @@ import PhoneNumberAssignment from '../models/PhoneNumberAssignment.model.js';
 import PhoneNumberRule from '../models/PhoneNumberRule.model.js';
 import SmsOptInState from '../models/SmsOptInState.model.js';
 import VonageService from '../services/vonage.service.js';
-import { getSmsVerbalCampaignApproval, recordSmsVerbalCampaignApproval } from '../services/smsVerbalCampaignApproval.service.js';
 import { saveSmsRegistration, enrollSmsRecipient } from '../services/smsEnrollment.service.js';
 import { getSmsSender, recordSmsPermission } from '../services/smsCompliance.service.js';
 import { resolveOutboundNumber, resolveReminderNumber } from '../services/communicationRouting.service.js';
@@ -32,11 +32,18 @@ const normalizeUrl = (value) => {
 export const getAgencySmsRegistrations = async (req, res, next) => {
   try {
     const [rows] = await pool.execute(
-      `SELECT n.id AS numberId, n.phone_number AS phoneNumber, r.registration_json AS registration
-       FROM twilio_numbers n LEFT JOIN sms_sender_registrations r ON r.number_id = n.id
+      `SELECT n.id, n.agency_id, n.phone_number, n.status, n.is_active, n.number_purpose, r.campaign_id,
+              r.registration_json, a.slug AS agency_slug, a.feature_flags AS agency_feature_flags
+       FROM twilio_numbers n JOIN agencies a ON a.id = n.agency_id
+       LEFT JOIN sms_sender_registrations r ON r.number_id = n.id
        WHERE n.agency_id = ? AND n.is_active = TRUE`, [Number(req.params.agencyId)]
     );
-    res.json(rows.map((r) => ({ ...r, registration: typeof r.registration === 'string' ? JSON.parse(r.registration) : r.registration })));
+    res.json(rows.map(row => {
+      const registration = typeof row.registration_json === 'string' ? JSON.parse(row.registration_json) : row.registration_json;
+      const usesAgencyVerbalApproval = Object.keys(VERBAL_TEXT_PROGRAMS)
+        .some(purpose => usesAgencyVerbalConsent({ ...row, registration }, purpose));
+      return { numberId: row.id, phoneNumber: row.phone_number, registration, usesAgencyVerbalApproval };
+    }));
   } catch (error) { next(error); }
 };
 
@@ -47,22 +54,6 @@ export const saveAgencySmsRegistration = async (req, res, next) => {
     if (!number || Number(number.agency_id) !== Number(req.params.agencyId)) return res.status(404).json({ error: { message: 'Number not found in this agency' } });
     await saveSmsRegistration({ numberId: number.id, registration: req.body.registration, actorUserId: req.user.id });
     res.json({ saved: true });
-  } catch (error) { next(error); }
-};
-
-export const agencyCombinedVerbalApproval = async (req, res, next) => {
-  try {
-    if (req.user?.role !== 'super_admin' || req.user.switchedFromUserId || req.user.demoMode || req.guardianPreviewMode) {
-      return res.status(403).json({ error: { message: 'Campaign approval requires a platform administrator in their own account.' } });
-    }
-    const agencyId = Number(req.params.agencyId);
-    if (!Number.isSafeInteger(agencyId) || agencyId <= 0) {
-      return res.status(400).json({ error: { message: 'Choose an agency.' } });
-    }
-    const review = req.method === 'PUT'
-      ? await recordSmsVerbalCampaignApproval({ agencyId, actorUserId: Number(req.user.id), revision: req.body?.revision, verified: req.body?.verified })
-      : await getSmsVerbalCampaignApproval(agencyId);
-    return res.json(review);
   } catch (error) { next(error); }
 };
 

@@ -4,7 +4,6 @@
     <p>Each independent business needs its own approved carrier brand and linked campaign. Client appointment texts use Notifyre; workforce texts use the separate staff program. Saving these details does not submit a registration to either carrier.</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <SmsCombinedVerbalApproval v-if="canRecordCampaignApproval && agencyId" :key="agencyId" :agency-id="agencyId" @saved="onCombinedApprovalSaved" />
     <label>Sending number
       <select v-model="numberId" @change="selectNumber">
         <option value="">Select a number</option>
@@ -73,22 +72,25 @@
         <label>Who sends STOP / START / HELP responses?
           <select v-model="registration.keywordOwner"><option value="application">AuricWell</option><option value="vonage">Vonage Opt-Out Assist (verified enabled)</option><option value="notifyre">Notifyre-managed keywords (verified enabled)</option></select>
         </label>
-        <template v-if="registration.provider === 'notifyre' && registration.purposes?.includes('reminders')">
-          <label><input v-model="registration.verbalReminderConsentApproved" type="checkbox" /> I verified carrier approval of the verbal appointment-reminder opt-in script (version {{ VERBAL_REMINDER_CONSENT_VERSION }})</label>
+        <template v-if="supportsClientTextConsent">
+          <p v-if="usesAgencyVerbalApproval">
+            This number uses the agency’s approved Notifyre campaign for verbal opt-in. Staff can record the recipient’s agreement directly in the client chart or guardian preferences.
+          </p>
+          <template v-else>
+            <label v-if="registration.purposes.includes('reminders')">
+              <input v-model="registration.verbalReminderConsentApproved" type="checkbox" />
+              I verified carrier approval of the verbal appointment-reminder opt-in script (version {{ VERBAL_REMINDER_CONSENT_VERSION }})
+            </label>
+            <label v-if="registration.purposes.includes('care')">
+              <input v-model="registration.verbalProviderConsentApproved" type="checkbox" />
+              I verified carrier approval of the verbal provider texting opt-in script (version {{ VERBAL_PROVIDER_CONSENT_VERSION }})
+            </label>
+            <label>
+              <input v-model="registration.verbalClientTextConsentApproved" type="checkbox" />
+              I verified carrier approval of the combined verbal opt-in for appointment reminders and provider texting (version {{ VERBAL_CLIENT_TEXT_CONSENT_VERSION }})
+            </label>
+          </template>
         </template>
-        <label v-if="registration.provider === 'notifyre' && registration.purposes?.includes('care')">
-          <input v-model="registration.verbalProviderConsentApproved" type="checkbox" />
-          I verified carrier approval of the verbal provider texting opt-in script for this number (version {{ VERBAL_PROVIDER_CONSENT_VERSION }})
-        </label>
-        <p v-if="registration.provider === 'notifyre' && registration.purposes?.some(purpose => ['reminders','care'].includes(purpose))">
-          Record approval on each number that will send texts under the combined disclosure.
-        </p>
-        <label v-if="supportsClientTextConsent">
-          <input v-model="registration.verbalClientTextConsentApproved" type="checkbox" />
-          I verified carrier approval of the combined verbal opt-in for appointment reminders and provider texting (version {{ VERBAL_CLIENT_TEXT_CONSENT_VERSION }})
-        </label>
-        <p v-if="supportsClientTextConsent">Staff can record one verbal consent from the client chart or guardian preferences.
-        </p>
         <label><input v-model="registration.allowRestart" type="checkbox" /> {{ registration.provider === 'notifyre' && !registration.startEnrollment ? 'START / UNSTOP enrollment for registered reminder/provider texts is documented in the message flow' : 'START / UNSTOP reactivation is documented in the registered message flow' }}</label>
         <fieldset v-if="registration.provider === 'notifyre' && registration.startEnrollment">
           <legend>First-time family START enrollment</legend>
@@ -133,10 +135,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
-import SmsCombinedVerbalApproval from './SmsCombinedVerbalApproval.vue';
 import SmsCampaignPacketBuilder from './SmsCampaignPacketBuilder.vue';
 import SmsPhoneEnrollmentQueue from './SmsPhoneEnrollmentQueue.vue';
-const props = defineProps({ agencyId: { type: [String, Number], required: true }, canRecordCampaignApproval: Boolean });
+const props = defineProps({ agencyId: { type: [String, Number], required: true } });
 const rows = ref([]), numberId = ref(''), error = ref(''), notice = ref(''), busy = ref(false), collectedAt = ref('');
 const requests = ref([]), signaturePhone = ref(''), signerRole = ref('client'), signingUrl = ref('');
 const reviewed = ref({});
@@ -153,6 +154,8 @@ const blankRegistration = () => ({ purposes: [], keywordOwner: 'application', ap
 const registration = ref(blankRegistration());
 const supportsClientTextConsent = computed(() => registration.value.provider === 'notifyre'
   && registration.value.purposes?.some(purpose => ['reminders', 'care'].includes(purpose)));
+const usesAgencyVerbalApproval = computed(() => rows.value.some(row =>
+  Number(row.numberId) === Number(numberId.value) && row.usesAgencyVerbalApproval === true));
 const publicEvidenceUrl = computed(() => { try { const url = new URL(registration.value.evidenceUrl); return url.protocol === 'https:' && !url.username && !url.password ? url.href : null; } catch { return null; } });
 function usePublishedProfile(profile) {
   if (!numberId.value) { error.value = 'Select a sending number first.'; return; }
@@ -223,17 +226,6 @@ async function sendMarketing() {
     notice.value = 'Vonage accepted the promotional text. Delivery is confirmed by its receipt.';
     marketingBody.value = '';
   } catch (e) { failure(e); } finally { busy.value = false; }
-}
-function onCombinedApprovalSaved(review) {
-  const ids = new Set(review.numbers.map(line => line.numberId));
-  const approval = {
-    verbalClientTextConsentApproved: true,
-    verbalClientTextConsentVersion: review.version
-  };
-  for (const row of rows.value) {
-    if (row.registration && ids.has(Number(row.numberId))) Object.assign(row.registration, approval);
-  }
-  if (ids.has(Number(numberId.value))) Object.assign(registration.value, approval);
 }
 function selectNumber() {
   intakeEvidenceSelected.value = false;

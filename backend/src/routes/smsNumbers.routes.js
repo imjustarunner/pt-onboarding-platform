@@ -31,7 +31,7 @@ import {
   updateNumberPurpose,
   upsertNumberRules
 } from '../controllers/smsNumbers.controller.js';
-import { agencyCombinedVerbalApproval, getAgencySmsRegistrations, saveAgencySmsRegistration, recordAgencySmsConsent, sendAgencyMarketingSms } from '../controllers/smsNumbers.controller.js';
+import { getAgencySmsRegistrations, saveAgencySmsRegistration, recordAgencySmsConsent, sendAgencyMarketingSms } from '../controllers/smsNumbers.controller.js';
 import { getIntakeConsentAudit, getIntakeConsentEvidence, listConsentRequests, createConsentRequest, reviewConsentRequest, downloadConsentEvidence } from './smsConsent.routes.js';
 
 const router = express.Router();
@@ -52,8 +52,6 @@ router.get('/agency/:agencyId/settings', requireAgencyAccess, getAgencySmsSettin
 router.put('/agency/:agencyId/settings', requireAgencyAdmin, updateAgencySmsSettings);
 router.get('/agency/:agencyId/registrations', requireAgencyAdmin, getAgencySmsRegistrations);
 router.put('/agency/:agencyId/registrations', requireAgencyAdmin, saveAgencySmsRegistration);
-router.get('/agency/:agencyId/combined-verbal-approval', requireAgencyAdmin, agencyCombinedVerbalApproval);
-router.put('/agency/:agencyId/combined-verbal-approval', requireAgencyAdmin, agencyCombinedVerbalApproval);
 router.post('/agency/:agencyId/consents', requireAgencyAdmin, recordAgencySmsConsent);
 router.post('/agency/:agencyId/marketing-send', requireAgencyAdmin, sendAgencyMarketingSms);
 router.get('/agency/:agencyId/consent-requests', requireAgencyAdmin, listConsentRequests);

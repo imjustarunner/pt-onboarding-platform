@@ -9,7 +9,7 @@ import { getSmsSender, resolveRegisteredSmsSender, isSmsSuppressed } from './sms
 import { clientStartPurposes, clientSmsStartAllowed } from './clientSmsStartConsent.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { contactReminderConsentLock, contactReminderPhoneHash } from '../utils/contactReminderConsent.js';
-import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, VERBAL_TEXT_PROGRAMS, verbalClientTextDisclosure, verbalReminderProgramReady, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
+import { VERBAL_CLIENT_TEXT_CONSENT_VERSION, VERBAL_TEXT_PROGRAMS, verbalClientTextDisclosure, staffVerbalProgramReadyForSender, verbalReminderDisclosure, verbalProviderDisclosure, verbalTextConfirmation } from '../utils/staffVerbalReminderConsent.js';
 import { validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
 import { smsTransport } from './notifyre.service.js';
 import { latestIntakeCommunicationChoices } from './intakeCommunicationChoices.service.js';
@@ -74,7 +74,7 @@ async function program(agency, purpose, sharedNumber, reminderFrom) {
     }
   }
   const deliveryReady = !reason;
-  if (deliveryReady && !verbalReminderProgramReady(registration, purpose, version)) {
+  if (deliveryReady && !staffVerbalProgramReadyForSender(sender, purpose, version)) {
     reason = `A platform administrator needs to record that the carrier approved the verbal script for ${label} in SMS Numbers.`;
   }
   const disclosure = (purpose === 'reminders' ? verbalReminderDisclosure : verbalProviderDisclosure)(agency, registration);
@@ -98,8 +98,8 @@ async function programsFor(agencyId) {
     const version = VERBAL_CLIENT_TEXT_CONSENT_VERSION;
     entry.combined = {
       ...entry, version, disclosure: combinedDisclosure,
-      reason: entry.deliveryBlocked || (verbalReminderProgramReady(entry.sender?.registration, purpose, version)
-        ? null : `AuricWell has no current verification of carrier approval for the combined verbal script (version ${version}). A platform administrator can record it in SMS Numbers. Then reopen this chart and choose Activate saved consent.`)
+      reason: entry.deliveryBlocked || (staffVerbalProgramReadyForSender(entry.sender, purpose, version)
+        ? null : 'The combined verbal texting script needs carrier approval recorded in SMS Numbers.')
     };
   }
   return programs;
@@ -444,7 +444,7 @@ export async function reviewedVerbalReminderGrant({ evidence, agencyId, clientId
     const recorded = parse(event?.evidence_json);
     const identity = { id: grant.recipientUserId, phone: normalized };
     const validVersion = sender
-      ? !!recorded.version && verbalReminderProgramReady(sender.registration, purpose, recorded.version)
+      ? !!recorded.version && staffVerbalProgramReadyForSender(sender, purpose, recorded.version)
       : recorded.version === VERBAL_TEXT_PROGRAMS[purpose].version;
     if (!validVersion || !matchesAttestation(recorded, { client, person: identity, version: recorded.version })) continue;
     const person = (await recipients(client)).find(r => r.id === grant.recipientUserId && r.phone === normalized);
