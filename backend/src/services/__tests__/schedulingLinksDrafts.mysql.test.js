@@ -16,6 +16,9 @@ const schema=`links_drafts_test_${process.pid}`;
   if([3306,3307].includes(port))throw new Error('Disposable local MySQL only');
   const config={host:'127.0.0.1',port,user:'root',password:'',timezone:'+00:00',dateStrings:true};
   admin=await mysql.createConnection(config);await admin.query(`CREATE DATABASE ${schema}`);db=mysql.createPool({...config,database:schema,connectionLimit:5});
+  // Reconciliation deliberately ignores visits older than one day. Pin the
+  // disposable server sessions to the fixture date, including newly pooled connections.
+  db.on('connection',connection=>connection.query('SET timestamp=1796223600'));
   for(const sql of [
    `CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(32),modality VARCHAR(20),office_event_id INT,room_id INT,office_location_id INT,service_location_id INT,clinical_session_id INT,source VARCHAR(100) DEFAULT 'staff_grid')`,
    'CREATE TABLE office_events(id INT PRIMARY KEY,room_id INT,office_location_id INT,booked_provider_id INT,assigned_provider_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(20),slot_state VARCHAR(40),client_id INT,clinical_session_id INT,note_context_id INT,billing_context_id INT,session_context_json JSON)',
@@ -30,6 +33,7 @@ const schema=`links_drafts_test_${process.pid}`;
  });
  afterAll(async()=>{if(db)await db.end();if(admin){await admin.query(`DROP DATABASE IF EXISTS ${schema}`);await admin.end();}if(previousKey===undefined)delete process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64;else process.env.CLIENT_CHAT_ENCRYPTION_KEY_BASE64=previousKey;});
  beforeEach(async()=>{
+  expect((await db.query('SELECT UTC_TIMESTAMP() AS fixtureNow'))[0][0].fixtureNow).toBe('2026-12-02 15:00:00');
   for(const table of ['scheduling_work_drafts','appointment_communications','appointments','office_events','office_rooms','office_locations','office_location_agencies','agency_service_locations'])await db.query(`DELETE FROM ${table}`);
   await db.query('INSERT INTO office_locations(id,physical_office_location_id,is_active) VALUES(8,NULL,1)');await db.query('INSERT INTO office_rooms(id,location_id,is_active) VALUES(10,8,1),(11,8,1)');await db.query('INSERT INTO office_location_agencies VALUES(8,2)');
   await db.query("INSERT INTO agency_service_locations VALUES(5,2,8,1,'11')");
