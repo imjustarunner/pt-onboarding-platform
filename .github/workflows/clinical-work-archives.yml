@@ -216,10 +216,10 @@ jobs:
           import assert from 'node:assert/strict';
           const report = JSON.parse(fs.readFileSync('/tmp/night-release-mysql.json', 'utf8'));
           assert.equal(report.success, true);
-          assert.equal(report.numTotalTests, 5);
-          assert.equal(report.numPassedTests, 5);
+          assert.equal(report.numTotalTests, 7);
+          assert.equal(report.numPassedTests, 7);
           assert.equal(report.numPendingTests, 0);
-          console.log(JSON.stringify({ nightReleaseMysql8Passed: 5, skipped: 0 }));
+          console.log(JSON.stringify({ nightReleaseMysql8Passed: 7, skipped: 0 }));
           NODE
       - name: Plan lifecycle, risk, session integrity and termination regressions
         run: |
@@ -229,6 +229,7 @@ jobs:
       - name: AM retest interfaces
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.am-retest.config.js --maxWorkers=2
       - name: Build the integrated frontend and public sites
+        if: ${{ !inputs.night_only }}
         working-directory: frontend
         env:
           NODE_ENV: production
