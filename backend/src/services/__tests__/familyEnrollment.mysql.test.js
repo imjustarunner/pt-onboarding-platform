@@ -339,6 +339,29 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  }
  const schoolPreview=(keepId,schoolUpdateSourceId)=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true,schoolUpdateSourceId});
  const schoolMerge=(keepId,preview,schoolUpdateSourceId)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken,schoolUpdateSourceId});
+ it.each([1,2])('merges school charts with null and nonnumeric task references, moving only exact source references with keeper %s',async keepId=>{
+  await schoolPair();const sourceId=keepId===1?2:1;
+  const metadata=[null,{}, {clientId:null}, {clientId:'null'}, {clientId:''}, {clientId:'unrelated-reference'},
+   {clientId:String(sourceId)+'other'}, {clientId:'0'+sourceId}, {clientId:sourceId+.5}, {clientId:true},
+   {clientId:[sourceId]}, {clientId:{value:sourceId}}, {clientId:keepId}, {clientId:999},
+   {clientId:sourceId,nested:{clientId:sourceId},kind:'synthetic'}, {clientId:String(sourceId),kind:'legacy-string'},
+   {clientId:sourceId,kind:'other-agency'}];
+  for(let i=0;i<metadata.length;i++)await state.pool.execute('INSERT INTO tasks(id,assigned_to_agency_id,metadata,updated_at) VALUES(?,?,?,?)',
+   [200+i,i===metadata.length-1?2:450,metadata[i]===null?null:JSON.stringify(metadata[i]),'2020-01-01 00:00:00']);
+  await state.pool.execute('INSERT INTO tasks(id,assigned_to_agency_id,metadata,updated_at) VALUES(250,450,?,?)',['null','2020-01-01 00:00:00']);
+  const [before]=await state.pool.query('SELECT * FROM tasks WHERE id>=200 ORDER BY id');
+  await schoolMerge(keepId,await schoolPreview(keepId));
+  const [after]=await state.pool.query('SELECT * FROM tasks WHERE id>=200 ORDER BY id');
+  for(let i=0;i<after.length;i++){
+   if([214,215].includes(after[i].id)){
+    expect(after[i].metadata).toEqual({...before[i].metadata,clientId:keepId});
+    expect(after[i].updated_at).not.toEqual(before[i].updated_at);
+   }else expect(after[i]).toEqual(before[i]);
+  }
+  const [[chart]]=await state.pool.query('SELECT full_name,client_status_id,provider_id FROM clients WHERE id=?',[keepId]);
+  expect(chart).toEqual({full_name:'Samuel Rivera',client_status_id:2,provider_id:8});
+  const [[archived]]=await state.pool.query('SELECT status FROM clients WHERE id=?',[sourceId]);expect(archived.status).toBe('ARCHIVED');
+ });
  async function schoolPaperwork(){
   await state.pool.query(`INSERT INTO client_paperwork_items(client_id,paperwork_status_id,is_needed,received_at,received_by_user_id) VALUES
    (1,1,1,NULL,NULL),(1,2,0,'2025-10-03 12:00:00',8),(1,3,1,NULL,NULL),
@@ -447,6 +470,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await schoolPair();await schoolPaperwork();const preview=await schoolPreview(1);
   const [originalItems]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');
   const [originalHistory]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');
+  const [originalTasks]=await state.pool.query('SELECT * FROM tasks ORDER BY id');
   await state.pool.query("CREATE TRIGGER block_school_archive BEFORE UPDATE ON clients FOR EACH ROW BEGIN IF NEW.status='ARCHIVED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic late merge failure'; END IF; END");
   try{await expect(schoolMerge(1,preview)).rejects.toThrow('Synthetic late merge failure');}finally{await state.pool.query('DROP TRIGGER block_school_archive');}
   const [[chart]]=await state.pool.query('SELECT full_name,onboarding_docs_json FROM clients WHERE id=1');expect(chart.full_name).toBe('SamRiv');expect(chart.onboarding_docs_json.recordsImport.status).toBe('pending');
@@ -455,6 +479,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [[source]]=await state.pool.query('SELECT status,identifier_code FROM clients WHERE id=2');expect(source).toEqual({status:'ACTIVE',identifier_code:'100002'});
   const [items]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');expect(items).toEqual(originalItems);
   const [history]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');expect(history).toEqual(originalHistory);
+  const [tasks]=await state.pool.query('SELECT * FROM tasks ORDER BY id');expect(tasks).toEqual(originalTasks);
   const [[audit]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
  });
  it('preserves signed source notes and reports a conflict instead of changing their identity',async()=>{
