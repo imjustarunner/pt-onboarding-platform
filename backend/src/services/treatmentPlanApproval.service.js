@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
+import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
 import pool from '../config/database.js';
 import {agencyPlanToday} from './providerTreatmentPlan.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -134,6 +136,19 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
+    const planDiagnoses = (latest.planDiagnoses || []).filter(row => !['R69', 'Z03.89'].includes(row.icd10_code));
+    if (latest.status === 'draft' && planDiagnoses.length) {
+      const documentationDate = treatmentPlanDate(latest.effective_date || latest.created_at);
+      const scope = { agencyId: latest.agency_id, clientId: latest.client_id, documentationDate };
+      if (documentationDate && await mayPublishChartDiagnoses(scope, connection)) {
+        for (const row of planDiagnoses) {
+          await upsertClinicalDiagnosis({
+            ...scope, createdByUserId: latest.created_by_user_id, icd10Code: row.icd10_code,
+            description: row.description, justification: row.justification, setPrimary: Number(row.is_primary) === 1
+          }, { transaction: connection, documentationDate });
+        }
+      }
+    }
     const [defaults]=await connection.execute(`SELECT a.* FROM clinical_provider_treatment_plan_assignments a
       JOIN clinical_treatment_plans p ON p.id=a.treatment_plan_id
       WHERE p.agency_id=? AND p.client_id=? AND p.created_by_user_id=? AND p.id<>?

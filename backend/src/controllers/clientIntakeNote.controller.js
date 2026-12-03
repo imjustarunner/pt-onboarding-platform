@@ -14,7 +14,7 @@ import ClientIntakeNoteDraft from '../models/ClientIntakeNoteDraft.model.js';
 import ClientDiagnosisConfirmation from '../models/ClientDiagnosisConfirmation.model.js';
 import ClinicalTreatmentPlan from '../models/clinical/ClinicalTreatmentPlan.model.js';
 import {
-  upsertPrimaryClinicalDiagnosis,
+  mayPublishChartDiagnoses,
   upsertClinicalDiagnosis,
   attachDiagnosisToTreatmentPlan
 } from '../services/clinicalDiagnosisAttach.service.js';
@@ -31,6 +31,7 @@ import { scrubIntakeTextForNoteWriter } from '../services/phiScrubber.service.js
 import { collectClientPhiNames } from '../services/clientPhiNames.service.js';
 import { buildClinicalSummaryText, buildIntakeAnswersText } from './publicIntake.controller.js';
 import { parseIntakeDiagnoses } from '../services/intakeImport.service.js';
+import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1318,68 +1319,38 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
         }
         diagnosticJustification = String(confirmedDx?.justification || '').trim() || null;
 
+        const documentationDate = treatmentPlanDate(reviewedContext?.dateOfService);
+        if (allDiagnoses.length) {
+          const connection = await clinicalPool.getConnection();
+          try {
+            await connection.beginTransaction();
+            const psychosocial = String(draftNow.service_code || '').toUpperCase() === 'H0031';
+            const publish = documentationDate
+              && await mayPublishChartDiagnoses({ agencyId, clientId, documentationDate, psychosocial }, connection);
+            for (const dx of allDiagnoses) {
+              const code = String(dx?.code || '').trim().toUpperCase();
+              if (!code || (psychosocial && !/^[RZ]/.test(code))) continue;
+              const isPrimary = !planDiagnosesLinks.length;
+              const justification = isPrimary ? diagnosticJustification : dx.justification || null;
+              const diagnosis = { agencyId, clientId, icd10Code: code, description: dx.description, justification, createdByUserId: req.user.id };
+              const diagnosisId = await upsertClinicalDiagnosis(diagnosis, { transaction: connection, snapshotOnly: true });
+              if (publish && !['R69', 'Z03.89'].includes(code)) {
+                await upsertClinicalDiagnosis({ ...diagnosis, setPrimary: isPrimary }, { transaction: connection, documentationDate });
+              }
+              if (isPrimary) primaryDiagnosisId = diagnosisId;
+              planDiagnosesLinks.push({ diagnosisId, isPrimary, justification, sortOrder: planDiagnosesLinks.length + 1 });
+            }
+            await connection.commit();
+          } catch (error) {
+            await connection.rollback();
+            throw error;
+          } finally {
+            connection.release();
+          }
+        }
         if (authoritativePlan) {
-          // Treatment plan already on file: keep its primary dx / justification / presenting problem.
-          // Still add any new intake codes as non-primary chart diagnoses for reference.
-          for (let i = 0; i < allDiagnoses.length; i += 1) {
-            const dx = allDiagnoses[i];
-            if (!dx?.code) continue;
-            await upsertClinicalDiagnosis({
-              agencyId,
-              clientId,
-              icd10Code: dx.code,
-              description: dx.description || null,
-              justification: null,
-              createdByUserId: req.user.id,
-              setPrimary: false
-            });
-          }
           treatmentPlan = authoritativePlan;
-          primaryDiagnosisId = authoritativePlan.primary_diagnosis_id || null;
-          diagnosticJustification = authoritativePlan.diagnostic_justification || diagnosticJustification;
         } else {
-          for (let i = 0; i < allDiagnoses.length; i += 1) {
-            const dx = allDiagnoses[i];
-            if (!dx?.code) continue;
-            const dxId = await upsertClinicalDiagnosis({
-              agencyId,
-              clientId,
-              icd10Code: dx.code,
-              description: dx.description || null,
-              justification: i === 0 ? diagnosticJustification : dx.justification || null,
-              createdByUserId: req.user.id,
-              setPrimary: i === 0
-            });
-            if (i === 0) primaryDiagnosisId = dxId;
-            if (dxId) {
-              planDiagnosesLinks.push({
-                diagnosisId: dxId,
-                isPrimary: i === 0,
-                justification: i === 0 ? diagnosticJustification : dx.justification || null,
-                sortOrder: i + 1
-              });
-            }
-          }
-
-          if (!primaryDiagnosisId && confirmedDx?.code) {
-            primaryDiagnosisId = await upsertPrimaryClinicalDiagnosis({
-              agencyId,
-              clientId,
-              icd10Code: confirmedDx.code,
-              description: confirmedDx.description || null,
-              justification: diagnosticJustification,
-              createdByUserId: req.user.id
-            });
-            if (primaryDiagnosisId) {
-              planDiagnosesLinks.push({
-                diagnosisId: primaryDiagnosisId,
-                isPrimary: true,
-                justification: diagnosticJustification,
-                sortOrder: 1
-              });
-            }
-          }
-
           // Refresh or create linked Treatment Plan Draft from finalized intake content.
           const {
             refreshTreatmentPlanDraftFromIntake

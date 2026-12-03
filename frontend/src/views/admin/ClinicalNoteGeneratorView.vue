@@ -173,6 +173,8 @@
           :credential-tier="derivedTier"
           :source-intake-note-id="intakePlanWork?.sourceIntakeNoteId || null"
           :signed-intake-href="signedPlanIntakeHref"
+          :client-chart-href="clientProfileHref"
+          :intake-status="chartTreatmentPlanIntakeStatus"
           :initial-text="pastedPlanText"
           :plan-id="planDraftEditorId"
           :mode="planImportReviewMode"
@@ -353,7 +355,7 @@
             <button v-if="pendingTransitionPlan && !progressPlanIsCurrent && !clientPlanError" type="button" class="na-btn-primary" @click="openTransitionIntake">
               Review imported intake and treatment plan
             </button>
-            <button v-else-if="!progressPlanIsCurrent && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
+            <button v-if="!progressPlanIsCurrent && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
               @click="openEncounterTreatmentPlan">
               {{ planRenewalStatus.required ? 'Review and renew treatment plan' : planAwaitingReview?.status === 'draft' ? 'Continue treatment plan' : latestTreatmentPlan ? 'Review treatment plan' : 'Create treatment plan' }}
             </button>
@@ -1397,12 +1399,12 @@
             <h2>Diagnoses and clinical justification</h2>
             <NarrivaClinicalAssist v-if="clinicalContextDiagnosisMode !== 'none' && !finalizedNarriva" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" :diagnosis-mode="actualServiceCode === 'H0031' ? 'zr_only' : clinicalContextDiagnosisMode" :date-of-service="dateOfService" @apply="applyClinicalAssist" />
             <ExternalClinicalDiagnosis v-if="effectiveClientId" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :date-of-service="dateOfService" @saved="recordOutsideDiagnosis" />
-            <ClinicalDiagnosisSearch v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
+            <ClinicalDiagnosisSearch show-common v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
             <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length" :model-value="structuredChartDiagnoses" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateIntakeDiagnoses" />
             <p v-else>No chart diagnoses on file.</p>
             <div v-if="missingProgressPrimaryDiagnosis" class="na-plan-fields">
               <template v-if="canRecordProgressPrimaryDiagnosis">
-                <ClinicalDiagnosisSearch v-model="progressDiagnosisQuery" label="Select the primary diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="canSelectProgressDiagnosis" @select="progressDiagnosisSelection = $event" />
+                <ClinicalDiagnosisSearch show-common v-model="progressDiagnosisQuery" label="Select the primary diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="canSelectProgressDiagnosis" @select="progressDiagnosisSelection = $event" />
                 <label v-if="progressDiagnosisSelection">Clinical justification<textarea v-model="progressDiagnosisJustification" class="na-textarea" rows="4" /></label>
                 <button v-if="progressDiagnosisSelection" type="button" class="na-btn-outline" :disabled="!progressDiagnosisJustification.trim() || savingProgressDiagnosis" @click="recordProgressDiagnosis">{{ savingProgressDiagnosis ? 'Saving diagnosis…' : 'Save primary diagnosis to chart' }}</button>
               </template>
@@ -2003,28 +2005,15 @@ const activeNotePlan = computed(() => notePlanOverride.value || latestTreatmentP
 const activeTreatmentGoals = computed(() => activePlanGoals(activeNotePlan.value));
 const primaryChartDiagnosis = computed(() => {
   if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.length) return intakeDiagnosisRecommendations.value[0];
+  const activeDiagnoses = (chartDiagnoses.value || []).filter(d => d && (d.is_active == null || Number(d.is_active) === 1));
+  const primary = activeDiagnoses.find(d => Number(d.is_primary) === 1);
+  if (primary) return primary;
+
   const plan = latestTreatmentPlan.value;
-  const list = chartDiagnoses.value || [];
   const planDxId = Number(plan?.primary_diagnosis_id || plan?.primaryDiagnosisId || 0);
-  const planJust = String(plan?.diagnostic_justification || plan?.diagnosticJustification || '').trim();
-  if (planDxId) {
-    const fromPlan = list.find((d) => Number(d?.id) === planDxId);
-    if (fromPlan) {
-      return {
-        ...fromPlan,
-        is_primary: 1,
-        justification: planJust || fromPlan.justification || null
-      };
-    }
-  }
-  const primary = list.find((d) => d && Number(d.is_primary) === 1 && (d.is_active == null || Number(d.is_active) === 1));
-  if (primary) {
-    return {
-      ...primary,
-      justification: planJust || primary.justification || null
-    };
-  }
-  return list.find((d) => d && (d.is_active == null || Number(d.is_active) === 1)) || null;
+  const fromPlan = activeDiagnoses.find(d => Number(d.id) === planDxId);
+  if (fromPlan) return { ...fromPlan, is_primary: 1, justification: fromPlan.justification || plan.diagnostic_justification || plan.diagnosticJustification || null };
+  return activeDiagnoses[0] || null;
 });
 
 const sessionPresentingProblemOverride = ref(null);
@@ -2033,6 +2022,7 @@ const chartPresentingProblem = computed(() => sessionPresentingProblemOverride.v
 const chartPrescribedFrequency = computed(() => splitTreatmentPlanSections(latestTreatmentPlan.value || {}).prescribedFrequency);
 
 const chartIntakeNotes = ref([]);
+const chartTreatmentPlanIntakeStatus = ref('');
 const noteTreatmentRecommendation = ref('continue');
 const terminationNextStep = ref('');
 const terminationTodoKey = ref('');
@@ -2175,7 +2165,8 @@ const canReviewTransitionPlan = computed(() => !props.demoPresentation && !!effe
   && !chartNoteReadOnly.value && !supervisorReviewItem.value && !intakePlanWork.value
   && clinicalServiceRequirements({ serviceCode: actualServiceCode.value, assessmentKind: assessmentKind.value }).requireExistingGoals);
 const pendingTransitionPlan = computed(() => {
-  if (!canReviewTransitionPlan.value) return null;
+  if (!canReviewTransitionPlan.value || !chartIntakeNotes.value.some(note => note.records_import
+    && ['draft', 'diagnosis_pending', 'ready'].includes(note.status))) return null;
   const scopedPlans = chartTreatmentPlans.value.filter(plan =>
     Number(plan.agency_id) === Number(chartAgencyIdForSave.value)
     && Number(plan.client_id) === Number(effectiveClientId.value));
@@ -8112,6 +8103,7 @@ const resetClientClinicalContext = () => {
   planDraftEditorMode.value = 'import';
   chartObjectiveRatings.value = [];
   chartIntakeNotes.value = [];
+  chartTreatmentPlanIntakeStatus.value = '';
   chartDiagnosticJustification.value = '';
   chartMentalStatus.value = defaultMentalStatusExam();
   chartRiskAssessment.value = defaultRiskAssessment();
@@ -8154,6 +8146,8 @@ const loadClientTreatmentPlan = async (clientId) => {
   void loadNotePlanHistorySelection(null);
   chartMseHistory.value = [];
   chartIntakeContext.value = null;
+  chartIntakeNotes.value = [];
+  chartTreatmentPlanIntakeStatus.value = '';
   if (!cid) {
     latestTreatmentPlan.value = null;
     chartDiagnoses.value = [];
@@ -8180,6 +8174,9 @@ const loadClientTreatmentPlan = async (clientId) => {
     let bestSessions = [];
     let bestNotes = [];
     let bestIntakeNotes = [];
+    let encounterIntakeNotes = null;
+    let encounterDiagnoses = null;
+    let encounterIntakeStatus = '';
     let bestIntakeContext = null;
     let lastError = null;
     let encounterChartLoaded = false;
@@ -8195,6 +8192,9 @@ const loadClientTreatmentPlan = async (clientId) => {
         if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
         if (Number(aid) === Number(chartAgencyIdForSave.value)) {
           encounterChartLoaded = true;
+          encounterDiagnoses = Array.isArray(res.data?.diagnoses) ? res.data.diagnoses : [];
+          encounterIntakeNotes = Array.isArray(res.data?.intakeNotes) ? res.data.intakeNotes : [];
+          encounterIntakeStatus = res.data?.treatmentPlanIntakeStatus || '';
           treatmentPlanRenewalPolicy.value = res.data?.treatmentPlanRenewalPolicy || {
             ...DEFAULT_RENEWAL_POLICY, renewAfterDays: Number(res.data?.treatmentPlanMaxAgeDays) || 90
           };
@@ -8254,7 +8254,7 @@ const loadClientTreatmentPlan = async (clientId) => {
       notePlanOverride.value = null;
     }
     if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
-    chartDiagnoses.value = bestDiagnoses;
+    chartDiagnoses.value = encounterDiagnoses ?? bestDiagnoses;
     chartObjectiveRatings.value = bestRatings;
     chartSessions.value = bestSessions;
     chartNotesMeta.value = bestNotes;
@@ -8265,8 +8265,9 @@ const loadClientTreatmentPlan = async (clientId) => {
     if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
     chartMseHistory.value = [...new Map(histories.flat().map(row => [String(row.noteId), row])).values()];
     chartIntakeContext.value = bestIntakeContext;
-    chartIntakeNotes.value = bestIntakeNotes;
-    if (bestIntakeNotes.some((n) => {
+    chartIntakeNotes.value = encounterIntakeNotes ?? bestIntakeNotes;
+    chartTreatmentPlanIntakeStatus.value = encounterIntakeStatus;
+    if (chartIntakeNotes.value.some((n) => {
       const st = String(n.status || '').toLowerCase();
       return st === 'final' || !!n.finalized_at || !!n.finalizedAt;
     })) {
@@ -8279,16 +8280,8 @@ const loadClientTreatmentPlan = async (clientId) => {
       notePrescribedFrequency.value = freq || '';
     }
     noteTreatmentRecommendation.value = 'continue';
-    // Prefer plan diagnostic justification over whatever intake last wrote on the dx row.
-    const planJust = String(
-      latestTreatmentPlan.value?.diagnostic_justification || latestTreatmentPlan.value?.diagnosticJustification || ''
-    ).trim();
-    if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.length) {
-      // Current intake recommendations take precedence while this note is being reviewed.
-    } else if (planJust) {
-      chartDiagnosticJustification.value = planJust;
-    } else if (primaryChartDiagnosis.value?.justification) {
-      chartDiagnosticJustification.value = String(primaryChartDiagnosis.value.justification);
+    if (!isIntakeOutput.value || !intakeDiagnosisRecommendations.value.length) {
+      chartDiagnosticJustification.value = primaryChartDiagnosis.value?.justification || '';
     }
     if (!encounterChartLoaded && lastError) {
       clientPlanError.value =
@@ -9829,7 +9822,7 @@ const openTreatmentPlanUpdater = async ({
     planDraftInitialPlan.value = {
       title: 'Treatment plan',
       sourceIntakeNoteId: chartIntakeContext.value?.sourceIntakeNoteId || null,
-      diagnosticJustification: chartIntakeContext.value?.diagnosticJustification || '',
+      diagnosticJustification: primaryChartDiagnosis.value?.justification || '',
       diagnoses: chartDiagnoses.value.filter(diagnosis => diagnosis && (diagnosis.is_active == null || Number(diagnosis.is_active) === 1)),
       presentingProblem: String(chartPresentingProblem.value || ''),
       goals: []

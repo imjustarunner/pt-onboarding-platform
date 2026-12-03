@@ -166,12 +166,13 @@ export const getMobileClinicalContext=async(req,res,next)=>{
   let treatmentPlan=null;
   if(plan){if(Number(plan.agency_id)!==agencyId||Number(plan.client_id)!==clientId)throw narrivaError(409,'Treatment plan context changed.');const previousScores=await ClinicalTreatmentObjectiveRating.previousClinicianScores({agencyId,clientId,dateOfService:eligibility.dateOfService,objectiveIds:(plan.goals || []).flatMap(goal=>(goal.objectives || []).map(objective=>objective.id))});
    const goals=[];for(const goal of plan.goals||[]){if(goal.superseded_at || goal.status==='superseded')continue;const objectives=[];for(const objective of goal.objectives||[]){if(objective.superseded_at || objective.status==='superseded')continue;objectives.push({id:objective.id,title:objective.objective_text,scaleStart:objective.scale_start,scaleTarget:objective.scale_target,measurementMethod:objective.measurement_method,previousScore:previousScores[objective.id]??null});}goals.push({id:goal.id,title:goal.goal_text,objectives});}treatmentPlan={id:plan.id,goals,presentingProblem:plan.presentingProblem||'',diagnosticJustification:plan.diagnostic_justification||'',diagnoses:(plan.planDiagnoses||[]).map(dx=>({id:dx.diagnosis_id,code:dx.icd10_code,description:dx.description,justification:dx.justification}))};}
-  let diagnoses=treatmentPlan?.diagnoses || [];
-  if(!diagnoses.length) {
-   const [rows]=await clinicalPool.execute('SELECT id,icd10_code,description,justification FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC LIMIT 100',[agencyId,clientId]);
-   diagnoses=rows.filter(row=>row.icd10_code).map(row=>({id:row.id,code:row.icd10_code,description:row.description,justification:row.justification}));
-  }
-  const clinicalContext={diagnoses,diagnosticJustification:treatmentPlan?.diagnosticJustification || (diagnoses.length===1?diagnoses[0].justification:'') || '',presentingProblem:treatmentPlan?.presentingProblem || ''};
+  const [diagnosisRows] = await clinicalPool.execute(
+   'SELECT id,icd10_code,description,justification FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC LIMIT 100',
+   [agencyId,clientId]
+  );
+  const diagnoses = diagnosisRows.filter(row=>row.icd10_code)
+   .map(row=>({id:row.id,code:row.icd10_code,description:row.description,justification:row.justification}));
+  const clinicalContext={diagnoses,diagnosticJustification:diagnoses[0]?.justification || '',presentingProblem:treatmentPlan?.presentingProblem || ''};
   let recordingNarrative=null;if(req.query.recordingId)recordingNarrative=await getAuthorizedRecordingNarrative({user:req.user,agencyId,clientId,clinicalSessionId:sessionId,officeEventId,recordingId:checkedId(req.query.recordingId,'recording')});
   let scheduledParticipants='';
   if(session?.appointment_id){const [people]=await pool.execute('SELECT role FROM appointment_participants WHERE appointment_id=? ORDER BY sort_order,id',[session.appointment_id]);const roles=people.map(p=>String(p.role).toLowerCase());if(roles.includes('client'))scheduledParticipants=roles.some(role=>['guardian','parent','caregiver'].includes(role))?'Client and Parent/Guardian':roles.some(role=>!['client','provider','clinician'].includes(role))?'Client and Other Participants':'Client Only';else if(roles.some(role=>['guardian','parent','caregiver'].includes(role)))scheduledParticipants='Parent/Guardian without Client';}

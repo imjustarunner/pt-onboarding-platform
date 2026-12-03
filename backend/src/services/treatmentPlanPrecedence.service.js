@@ -1,5 +1,4 @@
 /**
- * Treatment-plan clinical fields take precedence over intake when both exist.
  * Documentation Hub imports use source_tool_id = note_aid_plan_import.
  */
 
@@ -59,12 +58,14 @@ export function presentingProblemFromPlan(plan) {
 
 /**
  * Resolve which diagnosis row should display as primary given an authoritative plan.
- * Plan primary_diagnosis_id + diagnostic_justification win over intake-promoted is_primary flags.
+ * Prefer the current documented primary and preserve matching legacy plan rationale.
  */
 export function resolvePrimaryDiagnosisForChart({ diagnoses = [], plan = null } = {}) {
   const list = (Array.isArray(diagnoses) ? diagnoses : []).filter(
     (d) => d && (d.is_active == null || Number(d.is_active) === 1)
   );
+  const flagged = list.find((d) => Number(d.is_primary) === 1);
+  if (flagged?.documentation_date) return flagged;
   const planId = Number(plan?.primary_diagnosis_id || plan?.primaryDiagnosisId || 0);
   const planJust = String(plan?.diagnostic_justification || plan?.diagnosticJustification || '').trim();
   if (planId) {
@@ -77,14 +78,7 @@ export function resolvePrimaryDiagnosisForChart({ diagnoses = [], plan = null } 
       };
     }
   }
-  const flagged = list.find((d) => Number(d.is_primary) === 1);
-  if (flagged) {
-    return {
-      ...flagged,
-      justification: planJust || flagged.justification || null
-    };
-  }
-  return list[0] || null;
+  return flagged || list[0] || null;
 }
 
 

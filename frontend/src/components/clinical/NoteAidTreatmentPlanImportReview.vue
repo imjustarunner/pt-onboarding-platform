@@ -91,7 +91,7 @@
           </button>
           <label class="na-check"><input v-model="includeOtherQuestions" type="checkbox" /> Include third-person rating questions</label>
           <button v-if="aiContentUsed" type="button" class="na-btn-outline" :disabled="saving" @click="startManualPlan">Wipe and write myself</button>
-          <p v-if="!guidedPlanReview" class="hint">Keep at least two objectives on a 1–10 scale. Use your assessment to set each baseline.</p>
+          <p v-if="!guidedPlanReview && !model.assessmentFirst" class="hint">Keep at least two objectives on a 1–10 scale. Use your assessment to set each baseline.</p>
           <p v-if="draftNotice && draftNotice !== 'Draft saved.'" role="status">{{ draftNotice }}</p>
         </div>
         <details v-if="planAuthoring && !manualOnly && !guidedItem && model.goals.some(hasGoalContent)" class="na-plan-assist" aria-label="Revise selected treatment goals">
@@ -109,6 +109,9 @@
           <button type="button" class="na-btn-primary" :disabled="!!activeSuggestion || !revisionGoalKeys.length || !providerNarrative.trim()" @click="reviseSelectedGoals(false)">Rewrite selected goals and objectives</button>
           <button type="button" class="na-btn-outline" :disabled="!!activeSuggestion" @click="startPlanAction('add_goal')">Add a goal with instructions</button>
         </details>
+        <p v-if="suggestionSources.length" class="na-plan-intake-status" role="status">
+          Narriva used {{ suggestionSources.join(' · ') }}. Review the suggestions before signing.
+        </p>
         <section v-show="!guidedItem" class="na-plan-section na-plan-overview" :class="{ 'na-plan-incomplete': guidedPlanReview && issuesBySection.overview?.length }" :id="sectionId('overview')" tabindex="-1">
           <h2>Plan overview</h2>
           <p class="hint hint-block">Sign the plan before sharing it for client acknowledgment. A supervisor signs when clinical supervision is required.</p>
@@ -144,15 +147,26 @@
             :agency-id="agencyId"
             :date-of-service="model.effectiveDate"
             :filter-results="isNewDiagnosis"
+            show-common
             :input-id="sectionId('diagnosis-search')"
             label="Add diagnosis"
             @select="addChartDiagnosis"
           />
-          <p v-if="!model.diagnoses.length" class="na-field-error">Select a diagnosis or documented reason for the encounter.</p>
-          <details v-if="!model.diagnoses.length" class="na-plan-assist">
-            <summary>No diagnosis established?</summary>
-            <p>If your assessment did not establish a diagnosis, use the diagnosis search to select the code that describes the documented reason for the encounter. Add the clinical justification before signing.</p>
-          </details>
+          <aside v-if="inPage" class="na-plan-intake-status" aria-label="Intake status">
+            <strong>{{ intakeStateText }}</strong>
+            <a v-if="clientChartHref" :href="clientChartHref" target="_blank" rel="noopener noreferrer">Review the client’s file ↗</a>
+            <label class="na-check">
+              <input v-model="model.assessmentFirst" type="checkbox" />
+              {{ intakeState === 'signed' ? 'Use an assessment-first plan' : 'Continue before the intake is signed' }}
+            </label>
+            <p v-if="model.assessmentFirst">Record what you will assess, when you will reassess, and how you will measure completion.</p>
+            <label v-if="model.assessmentFirst && !model.diagnoses.length" class="na-label">
+              Diagnosis deferred
+              <textarea v-model="model.diagnosisDeferralReason" :id="sectionId('diagnosis-deferred')" class="na-textarea" rows="2" maxlength="4000"
+                placeholder="Document why diagnosis is deferred and what assessment is still needed." />
+            </label>
+          </aside>
+          <p v-if="!model.diagnoses.length && !model.assessmentFirst" class="na-field-error">Select a diagnosis or document why diagnosis is deferred.</p>
           <article v-for="(d, di) in model.diagnoses" :key="d.icd10Code" class="na-plan-diagnosis">
             <div class="na-plan-diagnosis-row">
               <div class="na-plan-diagnosis-title">
@@ -171,6 +185,8 @@
               <textarea v-model="d.justification" :id="sectionId(`dx-${d.icd10Code}`)" class="na-textarea na-reading-text" rows="3" :required="inPage" :aria-invalid="inPage && !d.justification.trim()" />
               <span v-if="inPage && !d.justification.trim()" class="na-field-error">Add the findings that support this diagnosis.</span>
             </label>
+            <PlanDiagnosisJustification v-if="inPage && !manualOnly" :agency-id="agencyId" :client-id="clientId"
+              :code="d.icd10Code" :effective-date="model.effectiveDate" @apply="d.justification = $event; aiContentUsed = true" />
           </article>
           <details v-if="model.legacyDiagnosisNarrative" class="na-plan-assist">
             <summary>Original diagnostic narrative</summary>
@@ -302,6 +318,10 @@
                 </label>
                 <p v-if="guidedPlanReview && oi === 0" class="hint">The first objective for every goal requires a 1–10 scale.</p>
                 <label v-else-if="!guidedPlanReview || o.skipScale || completeScale(g.objectives[0])" class="na-check"><input v-model="o.skipScale" type="checkbox" @change="markEdited(o)" /> Use an alternate measure for this objective</label>
+                <label v-if="o.skipScale && model.assessmentFirst" class="na-label">How you will measure completion
+                  <input v-model="o.scaleExemption" :id="sectionId(`objective-${o.editorKey}-measure`)" class="na-input" maxlength="230"
+                    placeholder="e.g., Review and document the completed assessment with the client" @input="markEdited(o)" />
+                </label>
               </div>
               <div v-if="!o.skipScale" class="na-import-scale">
                 <label class="na-label na-label--scale">
@@ -509,6 +529,7 @@ import { todayCalendarDate } from '../../utils/formatDate.js';
 import NoteAidInterventionPicker from './NoteAidInterventionPicker.vue';
 import NoteAidFrequencySelect from './NoteAidFrequencySelect.vue';
 import ClinicalDiagnosisSearch from './ClinicalDiagnosisSearch.vue';
+import PlanDiagnosisJustification from './PlanDiagnosisJustification.vue';
 import { intakeDiagnoses } from '../../utils/noteAidIntakeIntegration.js';
 import { CLINICAL_INTERVENTION_SEED } from '../../config/clinicalInterventionSeed.js';
 import {
@@ -545,6 +566,8 @@ const props = defineProps({
   initialPlan: { type: Object, default: null },
   sourceIntakeNoteId: { type: Number, default: null },
   signedIntakeHref: { type: String, default: '' },
+  clientChartHref: String,
+  intakeStatus: String,
   renewalReason: { type: String, default: '' },
   progressExcerpt: { type: String, default: '' }
 });
@@ -568,6 +591,25 @@ function jumpToSection(section, field = section) {
 }
 let editorKey = 0;
 const diagnosisQuery = ref('');
+const planIntakeStatus = ref('');
+const suggestionSources = ref([]);
+const intakeState = computed(() => planIntakeStatus.value || props.intakeStatus);
+const intakeStateText = computed(() => ({
+  signed: 'Signed intake on file',
+  imported_available: 'Imported intake available for clinical review',
+  draft: 'Intake draft on file',
+  none: 'No intake on file'
+})[intakeState.value] || 'Intake status unavailable');
+
+async function loadPlanIntakeStatus(scope) {
+  if (!inPage.value || props.intakeStatus) return;
+  try {
+    const { data } = await api.get('/medical-billing/treatment-plans/authoring-context', {
+      params: { agencyId:Number(props.agencyId), clientId:Number(props.clientId) }, skipGlobalLoading:true
+    });
+    if (scope === editScope) planIntakeStatus.value = data.intakeStatus || '';
+  } catch { /* Keep the plan editable while intake status is unavailable. */ }
+}
 const pasteText = ref('');
 const providerNarrative = ref('');
 const revisionGoalKeys = ref([]);
@@ -697,7 +739,7 @@ function invalidObjectiveDate(objective, goal) {
   const date = objective.projectedCompletion || goal.projectedCompletion;
   return !date || date < model.value.effectiveDate;
 }
-const planAuthoring = computed(() => guidedPlanReview.value || props.embedded || usesChartDraft.value || isUpdaterMode.value || props.mode === 'generated' || !!props.sourceIntakeNoteId);
+const planAuthoring = computed(() => guidedPlanReview.value || props.embedded || usesChartDraft.value || isUpdaterMode.value || props.mode === 'generated' || (inPage.value && isDraftEditor.value) || !!props.sourceIntakeNoteId);
 // A removed or reordered objective can become the required first objective.
 watch(() => guidedPlanReview.value && model.value?.goals.map(goal => goal.objectives[0]), firstObjectives => {
   if (!firstObjectives) return;
@@ -960,7 +1002,10 @@ function applyPlanRecord(plan) {
   const freqMatch = discharge.match(/Prescribed Frequency(?: of Treatment)?\n([\s\S]*?)(?=\n\nDischarge Criteria|$)/i);
   const discMatch = discharge.match(/Discharge Criteria\s*\/\s*Planning\n([\s\S]*)$/i)
     || discharge.match(/Discharge Plan\n([\s\S]*)$/i);
+  const assessmentFirst = String(plan.source_tool_id || '').startsWith('note_aid_assessment_first');
   model.value = reactive({
+    assessmentFirst,
+    diagnosisDeferralReason: assessmentFirst && !linkedDiagnoses.length ? sharedJustification : '',
     planAidId: plan.plan_aid_id || plan.planAidId || treatmentPlanPathway({ sourceToolId: plan.source_tool_id || plan.sourceToolId || '', credentialTier: props.credentialTier }).id,
     effectiveDate: String(plan.source_tool_id||'').startsWith('client_records_import:') ? todayIsoDate() : (plan.effective_date || plan.effectiveDate || '').toString().slice(0, 10) || todayIsoDate(),
     presentingProblem: plan.presenting_problem || presentMatch?.[1]?.trim() || plan.presentingProblem || '',
@@ -1040,11 +1085,17 @@ function removeDiagnosis(index) {
   if (model.value.diagnoses.length) setPrimary(0);
 }
 function isNewDiagnosis(row) {
+  if (inPage.value && row.code === 'R69') return !model.value?.diagnoses.length;
+  if (inPage.value && row.code === 'Z03.89' && model.value?.assessmentFirst) return false;
   return !model.value?.diagnoses.some(d => d.icd10Code === row.code);
 }
 function addChartDiagnosis(diagnosis) {
   diagnosisQuery.value = '';
   if (!model.value || !isNewDiagnosis(diagnosis)) return;
+  if (diagnosis.code === 'R69' && inPage.value) {
+    model.value.assessmentFirst = true;
+    return;
+  }
   model.value.diagnoses.push({
     icd10Code: diagnosis.code,
     description: diagnosis.description,
@@ -1161,7 +1212,7 @@ watch(() => guidedItem.value?.item, objective => {
 
 function draftPayload(goals = model.value.goals) {
   return {
-    ...Object.fromEntries(['effectiveDate','presentingProblem','prescribedFrequency','dischargePlan','diagnoses','legacyDiagnosisNarrative'].map(field=>[field,model.value[field]])),
+    ...Object.fromEntries(['effectiveDate','presentingProblem','prescribedFrequency','dischargePlan','diagnoses','legacyDiagnosisNarrative','assessmentFirst','diagnosisDeferralReason'].map(field=>[field,model.value[field]])),
     planAidId: model.value.planAidId,
     diagnosticJustification: primaryJustification(),
     manualOnly: manualOnly.value,
@@ -1204,6 +1255,7 @@ async function runNarrivaPlan(gi, oi, revisionInstructions = '') {
     if (activeSuggestion.value !== request || run!==editScope || model.value!==working || (single && working.goals[gi]?.objectives[oi]!==selected)) return;
     if (JSON.stringify(draftPayload(selectedGoals))!==snapshot || includeOtherQuestions.value!==includeOther) throw new Error('The draft changed while Narriva was working. Request suggestions again for the updated text.');
     const proposal = data?.proposal || {};
+    suggestionSources.value = Array.isArray(data?.sources) ? data.sources : [];
     const revisionRefs = Array.from(revisionInstructions.matchAll(/\b(?:goal|objective)\s+(\d+(?:\.\d+)?)/gi), match=>match[1]);
     const goals = single ? selectedGoals : working.goals;
     for (const goalSuggestion of proposal.goals || []) {
@@ -1249,7 +1301,9 @@ async function runNarrivaPlan(gi, oi, revisionInstructions = '') {
       dischargeBasis.value = goalStructure.value;
     }
     aiContentUsed.value=true;
-    draftNotice.value='Review the proposed plan and enter any missing baselines before signing.';
+    draftNotice.value = working.assessmentFirst
+      ? 'Review the assessment objectives and how you will measure completion.'
+      : 'Review the proposed plan and enter any missing baselines before signing.';
     return true;
   } catch(e) {
     if (activeSuggestion.value === request) error.value=e.response?.data?.error?.message || e.message || 'Narriva suggestions are unavailable.';
@@ -1476,6 +1530,7 @@ async function reviseSelectedGoals(entirePlan) {
       working.dischargePlan = withoutReviewPreamble(proposal.dischargePlan);
       dischargeBasis.value = goalStructure.value;
     }
+    suggestionSources.value = Array.isArray(data?.sources) ? data.sources : [];
     aiContentUsed.value = true;
     draftNotice.value = entirePlan
       ? 'Narriva updated the plan. Review the goals, objectives, and discharge criteria before signing.'
@@ -1540,6 +1595,7 @@ async function applyPlanAction() {
       if (!objective) targetGoal.objectives.push(targetObjective);
     }
     if (!goal) working.goals.push(targetGoal);
+    suggestionSources.value = Array.isArray(data?.sources) ? data.sources : [];
     aiContentUsed.value = true;
     planAction.value = null;
     await nextTick();
@@ -1627,6 +1683,9 @@ watch(
     dischargeBasis.value = '';
     dischargeDismissed.value = false;
     diagnosisQuery.value = '';
+    planIntakeStatus.value = '';
+    suggestionSources.value = [];
+    void loadPlanIntakeStatus(editScope);
     attemptedFinalize.value = false;
     bulkDurationMonths.value = 0;
     saving.value = false;
@@ -1667,7 +1726,10 @@ const finalizationIssues = computed(() => {
   const add = (section, message, field = section) => issues.push({ section, message, field });
   if (!draft.effectiveDate) add('overview', 'Choose an effective date.', 'effective-date');
   if (planAuthoring.value && !draft.presentingProblem.trim()) add('overview', 'Enter the presenting problem.', 'presenting-problem');
-  if (planAuthoring.value && !draft.diagnoses.length) add('diagnoses', 'Select a diagnosis or documented reason for the encounter.', 'diagnosis-search');
+  if (planAuthoring.value && !draft.diagnoses.length) {
+    if (!draft.assessmentFirst) add('diagnoses', 'Select a diagnosis or document why diagnosis is deferred.', 'diagnosis-search');
+    else if (!String(draft.diagnosisDeferralReason || '').trim()) add('diagnoses', 'Document why diagnosis is deferred and what assessment is still needed.', 'diagnosis-deferred');
+  }
   if (inPage.value) for (const diagnosis of draft.diagnoses) {
     if (!diagnosis.justification.trim()) add('diagnoses', `Enter clinical justification for ${diagnosis.icd10Code}.`, `dx-${diagnosis.icd10Code}`);
   }
@@ -1687,13 +1749,16 @@ const finalizationIssues = computed(() => {
       if (planAuthoring.value && invalidObjectiveDate(objective, goal)) {
         add('goals', `${label} needs a target date on or after the effective date.`, `${target}-date`);
       }
-      if (objective.skipScale && !(guidedPlanReview.value && oi === 0)) continue;
+      if (objective.skipScale && !(guidedPlanReview.value && oi === 0)) {
+        if (draft.assessmentFirst && !objective.scaleExemption.trim()) add('goals', `${label} needs a way to measure completion.`, `${target}-measure`);
+        continue;
+      }
       if (!scoreEntered(objective.scaleCurrent)) add('goals', `${label} needs a baseline from 1 to 10.`, `${target}-baseline`);
       if (invalidTarget(objective)) add('goals', `${label} needs a target from 1 to 10 different from its baseline.`, `${target}-target`);
       if (invalidDirection(objective)) add('goals', `${label} needs a direction that matches the baseline and target.`, `${target}-direction`);
     }
   }
-  if (planAuthoring.value && !guidedPlanReview.value && draft.goals.flatMap(goal => goal.objectives).filter(o => !o.skipScale && isObjectiveScaleValid(o.scaleCurrent, o.scaleTarget)).length < 2) {
+  if (planAuthoring.value && !guidedPlanReview.value && !draft.assessmentFirst && draft.goals.flatMap(goal => goal.objectives).filter(o => !o.skipScale && isObjectiveScaleValid(o.scaleCurrent, o.scaleTarget)).length < 2) {
     add('goals', 'Keep at least two objectives with a complete 1–10 scale.');
   }
   if (planAuthoring.value && !draft.prescribedFrequency.trim()) add('care', 'Select or enter the prescribed frequency.', 'frequency');
@@ -1768,7 +1833,7 @@ async function save({ finalize = true, autosave = false } = {}) {
       presentingProblem: model.value.presentingProblem || null,
       prescribedFrequency: model.value.prescribedFrequency || null,
       planAidId: model.value.planAidId,
-      sourceToolId: props.allowImportedDraft ? 'client_creation_record_import' : props.mode === 'generated' ? (props.initialPlan?.sourceToolId || 'note_aid_generated_plan') : (asDraft ? 'intake_packet_bootstrap' : 'note_aid_plan_import'),
+      sourceToolId: props.allowImportedDraft ? 'client_creation_record_import' : props.mode === 'generated' ? (props.initialPlan?.sourceToolId || 'note_aid_generated_plan') : (asDraft ? 'narriva_chart_plan_draft' : 'note_aid_plan_import'),
       icd10Code: primary?.icd10Code || null,
       diagnosisDescription: primary?.description || null,
       diagnosticJustification: primaryJustification() || null,
@@ -1811,11 +1876,11 @@ async function save({ finalize = true, autosave = false } = {}) {
     emit('saved', plan, { finalized: !!finalize, approval: res?.data?.providerApproval, approvalError: res?.data?.providerApprovalError });
   } catch (e) {
     if (scope !== editScope) return;
-    const code = e.response?.data?.error?.code;
-    if (code === 'intake_not_finalized') {
-      error.value = 'Finalize the intake note before finalizing the treatment plan.';
-    } else {
-      error.value = e.response?.data?.error?.message || e.message || 'Save failed';
+    const issue = e.response?.data?.error;
+    error.value = issue?.message || e.message || 'Save failed';
+    if (issue?.code === 'PLAN_INTAKE_REVIEW') {
+      planIntakeStatus.value = issue.intakeStatus || planIntakeStatus.value;
+      jumpToSection('diagnoses');
     }
   } finally {
     if (scope === editScope) {
@@ -1851,6 +1916,8 @@ async function discardDraft() {
 </script>
 
 <style scoped>
+.na-plan-intake-status{display:grid;gap:8px;margin:12px 0;padding:12px;border-left:4px solid #376b91;background:#edf5fc;color:#183953}
+.na-plan-intake-status p{margin:0}
 .na-plan-overview { background: #f0f6fb; border-left: 5px solid #376b91; }
 .na-goal-options { display: grid; gap: 8px; margin: 12px 0; }
 .na-goal-option { display: flex; align-items: flex-start; gap: 10px; background: white; border: 1px solid #cddce8; border-radius: 8px; padding: 10px 12px; }
