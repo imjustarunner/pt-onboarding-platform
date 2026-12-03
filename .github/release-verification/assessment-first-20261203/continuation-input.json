@@ -1,11 +1,15 @@
 {
-  "originalRun": 47130247971,
-  "originalHeadCommit": "1b94126a466046344b702cec7b2a8bf2eb62574c",
-  "artifactId": 15738923066,
-  "artifactSha256": "4c78b971103a7ada88ee98675d803154678ac900b8c108075364ae77993c94fb",
+  "originalRun": 47138740792,
+  "originalHeadCommit": "65ce4ab805187c79a94f19000dfa583be044aedf",
+  "artifactId": 15743705424,
+  "artifactSha256": "8f183476592eae2d3fab28872c44a1d85de1d35f753477f239cc63ed1fd8c0da",
   "applicationCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
   "expectedObservationStart": "2026-12-03T15:07:02Z",
   "eventTimestamp": "2026-12-03T15:14:16.834290Z",
   "eventPayloadSha256": "5eae868c7512047229cfa3730a52e4527a60c77c800c0f672c4b0aa91638f947",
-  "sourceBlob": "60fb39d2b3de7fb9b64e23a0309f68003a8d3a1e"
+  "sourceBlob": "60fb39d2b3de7fb9b64e23a0309f68003a8d3a1e",
+  "recoveryStart": "2026-12-03T15:22:27Z",
+  "lastObservedInboxError": "2026-12-03T15:21:26.433492Z",
+  "bookingEventTimestamp": "2026-12-03T15:29:06.226592Z",
+  "bookingPayloadSha256": "3290b15ae905c6ca0f547708fb5fd098cfccf9cdbfffb407131d0f260afc0619"
 }

@@ -31,6 +31,7 @@ jobs:
       - name: Install database transport without application builds
         run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
       - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        id: transport
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
@@ -51,6 +52,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 .github/release-verification/assessment-first-20261203/verify-entry.py
       - name: Verify clinical schema and existing Narriva writing settings
+        if: ${{ always() && steps.transport.outcome == 'success' }}
         env:
           DB_USER: ${{ secrets.DB_USER }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}

@@ -1,4 +1,4 @@
-"""Resume the fixed live release's original observation; never rebuild or reset it."""
+"""Preserve the failed initial observation and verify a separate fixed recovery interval."""
 from pathlib import Path
 import datetime,hashlib,io,json,os,subprocess,sys,zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +18,7 @@ assert original['head_sha']==inputs['originalHeadCommit'] and original['conclusi
 artifact=next(x for x in api.read_json(base+'/artifacts?per_page=100')['artifacts']if x['id']==inputs['artifactId'])
 response=subprocess.run(['curl','-fsSL','--max-time','60','-H','@-',artifact['archive_download_url']],input=('Authorization: Bearer '+api._token+'\n').encode(),capture_output=True)
 assert response.returncode==0 and hashlib.sha256(response.stdout).hexdigest()==inputs['artifactSha256']
-restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json'}
+restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','chart-not-found-http-classification.json'}
 with zipfile.ZipFile(io.BytesIO(response.stdout))as z:
     index={Path(n).name:n for n in z.namelist()if n.endswith('.json')}
     for name in restore:
@@ -48,8 +48,19 @@ def execute(name):
         (out/'verification-failure.json').write_text(json.dumps({'phase':name,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'exitCode':p.returncode,'originalWindowPreserved':True},indent=2)+'\n')
         subprocess.run([sys.executable,str(out/'triage-live-errors.py')],cwd=repo,capture_output=True,text=True)
         raise SystemExit(p.returncode)
-execute('classify-chart-not-found.py');execute('finish-production.py');execute('refresh-worker-platform-proof.py');execute('verify-private-worker-receipt.py')
-assert read('completed-production-observation.json')['passed']and read('private-worker-production-verification.json')['passed']
+execute('verify-production.py')
+execute('capture-live.py')
+node = r"""import fs from 'node:fs';const out=process.argv[1],repo=process.argv[2];const read=n=>JSON.parse(fs.readFileSync(out+'/'+n));const r=read('release-receipt.json');const {scopedWorkerProblems}=await import(repo+'/scripts/check-scoped-termination-release.mjs');const run=read('deployment-'+read('deployment-targets.json').backendRun+'.json').run;const version=read('production-verification.json').results.backend;const problems=scopedWorkerProblems({candidate:r.candidateCommit,service:read('worker-service.json'),version,revisions:read('worker-revisions.json'),backendRun:run});if(problems.length)throw Error(problems.join('; '));fs.writeFileSync(out+'/independent-worker-verification.json',JSON.stringify({verifiedAt:new Date().toISOString(),releaseCommit:r.candidateCommit,passed:true,backendRevision:version.revision,backendWorkflow:run.id,backendWorkflowSucceeded:true,allOldReadyWorkersRetired:true,minimumRetiredSeconds:60,applicationRecordsRead:false},null,2)+'\n');"""
+subprocess.run(['node', '--input-type=module', '-e', node, str(out), Path(receipt['checkout']).as_uri()], check=True, capture_output=True, text=True)
+
+execute('review-inbox-incident.py')
+execute('classify-booking-policy.py')
+execute('monitor-recovery.py')
+assert read('completed-production-recovery.json')['passed']
+execute('refresh-worker-platform-proof.py')
+execute('verify-private-worker-receipt.py')
+assert read('private-worker-production-verification.json')['passed']
 assert read('production-observation-start.json')['startedAt']==inputs['expectedObservationStart']
-summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'originalFailedRunPreserved':inputs['originalRun'],'originalArtifactSha256':inputs['artifactSha256'],'originalObservationWindowPreserved':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'known404RequiresSourceAndHttpEvidence':True,'noHttp5xxExemption':True}
+assert read('original-production-monitoring.json')['passed'] is False
+summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'originalFailedRunPreserved':inputs['originalRun'],'originalArtifactSha256':inputs['artifactSha256'],'originalObservationWindowPreserved':True,'initialObservationFailed':True,'recoveryObservationStart':inputs['recoveryStart'],'recoveryPassed':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'noHttp5xxExemption':True}
 (out/'verification-summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary),flush=True)
