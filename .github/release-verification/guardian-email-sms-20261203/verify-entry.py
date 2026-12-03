@@ -31,7 +31,7 @@ artifact=next(a for a in api.read_json(base+'/artifacts?per_page=100')['artifact
 p=subprocess.run(['curl','-fsSL','--max-time','60','-H','@-',artifact['archive_download_url']],input=('Authorization: Bearer '+api._token+'\n').encode(),capture_output=True);assert p.returncode==0 and hashlib.sha256(p.stdout).hexdigest()==inputs['artifactSha256']
 with zipfile.ZipFile(io.BytesIO(p.stdout))as z:
  index={Path(n).name:n for n in z.namelist()if n.endswith('.json')}
- for name in ['main-ci-final-verification.json','production-observation-start.json','deployment-47149582072.json','deployment-47149583661.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json']:
+ for name in ['main-ci-final-verification.json','production-observation-start.json','deployment-47149582072.json','deployment-47149583661.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','deployment-targets.json']:
   data=z.read(index[name]);json.loads(data);(out/name).write_bytes(data)
  for name in ['production-monitoring.json','verification-failure.json','observation-error-triage.json']:(out/('original-'+name)).write_bytes(z.read(index[name]))
 assert read('production-observation-start.json')['startedAt']==inputs['observationStart']
@@ -42,20 +42,7 @@ def fresh(rid):
 with ThreadPoolExecutor(max_workers=4)as pool:confirmed=list(pool.map(fresh,ids))
 (out/'fresh-main-run-confirmation.json').write_text(json.dumps({'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'passed':True,'runs':confirmed},indent=2)+'\n')
 execute('classify-ended-meeting.py')
-targets={'releaseCommit':sha}
-for kind in ['backend','frontend']:
- for attempt in range(30):
-  rows=api.read_json('https://api.github.com/repos/imjustarunner/pt-onboarding-platform/actions/workflows/deploy-'+kind+'.yml/runs?per_page=10')['workflow_runs']
-  matches=[r for r in rows if r['head_sha']==sha and r['head_branch']=='main'and r['event']=='push']
-  if matches:break
-  time.sleep(10)
- assert len(matches)==1 and matches[0]['run_attempt']==1,'Expected one original exact-main paired deployment'
- targets[kind+'Run']=matches[0]['id']
-(out/'deployment-targets.json').write_text(json.dumps(targets,indent=2)+'\n')
-execute('finish-production.py')
+execute('diagnose-inbox.py')
 execute('refresh-worker-platform-proof.py')
 execute('verify-private-worker-receipt.py')
-health=read('completed-production-observation.json');assert health['passed'] and health['observationSeconds']>=600
-assert read('independent-worker-verification.json')['passed']and read('private-worker-production-verification.json')['passed']
-summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'applicationRecordsReadOrWritten':0,'messagesSent':0,'notifyreApprovalRecorded':False,'noHttp5xxExemption':True,'originalFailedVerificationRunPreserved':inputs['originalRun'],'originalObservationStartUnchanged':inputs['observationStart'],'endedMeetingActualHttp410Verified':True}
-(out/'verification-summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary),flush=True)
+(out/'incident-diagnostics-summary.json').write_text(json.dumps({'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'diagnosticsCompleted':True,'productionObservationPassed':False,'changesMade':False,'noHttp5xxExemption':True},indent=2)+'\n')
