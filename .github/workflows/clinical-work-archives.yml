@@ -42,6 +42,11 @@ on:
       - '.github/workflows/clinical-work-archives.yml'
   workflow_dispatch:
     inputs:
+      night_only:
+        description: Run only the legacy temporary-table MySQL approval and AM correction gate; retain completed unchanged jobs and builds
+        type: boolean
+        required: false
+        default: false
       early_only:
         description: Run only the changed EARLY/school fixtures; retain verified completed unchanged jobs and build
         type: boolean
@@ -64,22 +69,22 @@ on:
         default: false
 jobs:
   early-chart-school:
-    if: ${{ !inputs.archive_only }}
+    if: ${{ !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/early-chart-school-release.yml
   agenda-learning-transfer:
-    if: ${{ !inputs.early_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/agenda-learning-transfer-release.yml
   fax-appointment:
-    if: ${{ !inputs.early_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/fax-appointment-workspace-release.yml
   rooms-night-learning:
-    if: ${{ !inputs.early_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/rooms-night-learning-release.yml
   pm-learning-kimi-support:
-    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/pm-learning-kimi-support-release.yml
   kimi-launch-readiness:
-    if: ${{ !inputs.early_only && !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.pm_only && !inputs.archive_only && !inputs.night_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -136,7 +141,7 @@ jobs:
       - name: Kimi seed and example-address delivery routing boundaries
         run: node --test backend/src/services/__tests__/kimiCoaching.test.js backend/src/utils/__tests__/hogwartsTestEmail.test.js
   validate-recovered-features:
-    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only && !inputs.night_only }}
     uses: ./.github/workflows/release-recovery-regressions.yml
   auricwell-night-retest:
     if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.archive_only }}
@@ -230,7 +235,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run build
   archive-and-restore:
-    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only }}
+    if: ${{ !inputs.early_only && !inputs.kimi_only && !inputs.pm_only && !inputs.night_only }}
     runs-on: ubuntu-latest
     services:
       mysql:
