@@ -368,6 +368,7 @@
           <div v-if="isInterviewMeeting" class="join-workspace__body join-workspace__body--stack">
             <InterviewLiveWorkspace
               brief-target="#interview-candidate-brief"
+              :capture-photo="captureInterviewerPhoto"
               :event-id="resolvedEventId"
               :agency-id="agencyStore.currentAgency?.id || authStore.user?.agencyId || null"
               :dark="true"
@@ -804,6 +805,7 @@ const interviewRecordId = ref(null);
 const sessionExit = ref(null);
 const exitBannerDismissed = ref(false);
 const videoRoomRef = ref(null);
+const captureInterviewerPhoto = () => videoRoomRef.value?.captureLocalCameraPhoto?.();
 const attendancePanelRef = ref(null);
 /** When the participant entered the main room (for chat/polls visibility). */
 const joinedMainAt = ref(null);

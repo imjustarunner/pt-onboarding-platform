@@ -2237,7 +2237,7 @@ export const signClinicalNote = async (req, res, next) => {
     if (isProgressClinicalNote(note, meta)) {
       const sessionMetadata = parseObject(lockedSession?.metadata_json);
       const serviceDate = meta.dateOfService || sessionMetadata.serviceDate || (lockedSession?.scheduled_start_at ? new Intl.DateTimeFormat('en-CA', { timeZone: lockedSession.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(lockedSession.scheduled_start_at)) : null);
-      if(clinicalServiceRequirements({serviceCode:meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code}).requireExistingGoals)meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId: note.agency_id, clientId: note.client_id, providerUserId:note.created_by_user_id, dateOfService: serviceDate });
+      if(clinicalServiceRequirements({serviceCode:meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code}).requireExistingGoals)meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId: note.agency_id, clientId: note.client_id, providerUserId:note.created_by_user_id, dateOfService: serviceDate, referencePlanId: Number(meta.selectedTreatmentPlanId) || null });
       if (!note.primary_diagnosis_id && !meta.primaryDiagnosisId) {
         meta.flags = { ...(meta.flags || {}), missingDiagnosis: true };
       }

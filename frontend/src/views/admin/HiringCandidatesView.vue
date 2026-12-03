@@ -122,7 +122,7 @@
                 <div>
                   <div class="detail-title-row">
                     <h3 class="detail-name">{{ candidateName }}</h3>
-                    <span class="pill" :class="stagePillClass(detail.profile)">{{ detail.profile?.stage_label || stageLabel(detail.profile) }}</span>
+                    <span class="pill" :class="stagePillClass(detail.profile)">{{ detail.hireStage?.label || detail.profile?.stage_label || stageLabel(detail.profile) }}</span>
                   </div>
                   <div class="detail-role muted">
                     {{ detail.jobDescription?.title || detail.profile?.applied_role || 'Applicant' }}
@@ -136,7 +136,7 @@
                 </div>
               </div>
               <div class="detail-actions" data-tour="hiring-detail-actions">
-                <div class="stage-move">
+                <div v-if="!detail.hireStage?.label" class="stage-move">
                   <select
                     class="input"
                     :value="currentMoveStage"
@@ -147,11 +147,11 @@
                     <option value="applied">Applied</option>
                     <option value="review">Review</option>
                     <option value="interview">Interview</option>
-                    <option value="offered">Offered</option>
+                    <option value="offered">Offer made outside Plotline</option>
                   </select>
                 </div>
-                <button class="btn btn-primary" @click="showReferenceGate" :disabled="!selectedId">
-                  Start pre-hire
+                <button v-if="detail.hireStage?.canPrepareOffer" class="btn btn-primary" @click="showReferenceGate" :disabled="!selectedId">
+                  Prepare job offer
                 </button>
                 <div class="more-actions">
                   <button type="button" class="btn btn-secondary" @click="showMoreActions = !showMoreActions">···</button>
@@ -186,6 +186,7 @@
 
             <div class="tabs" data-tour="hiring-detail-tabs">
               <button class="tab" :class="{ active: tab === 'overview' }" @click="tab = 'overview'">Overview</button>
+              <button v-if="detail.hireStage?.label" class="tab" :class="{ active: tab === 'history' }" @click="tab = 'history'">Application history</button>
               <button class="tab" :class="{ active: tab === 'assessment' }" @click="openAssessment('resume')">Candidate Assessment</button>
               <button class="tab" :class="{ active: tab === 'notes' }" @click="tab = 'notes'">Notes</button>
               <button class="tab" :class="{ active: tab === 'tasks' }" @click="tab = 'tasks'">Tasks</button>
@@ -196,7 +197,19 @@
             </div>
 
             <!-- Overview -->
-            <div v-if="tab === 'overview'" class="tab-body">
+            <div v-if="tab === 'overview' && detail.hireStage?.label" class="tab-body">
+              <CandidateHireOverview
+                :stage="detail.hireStage"
+                :package-location="hirePackageLocation"
+                :checklist-location="prehireChecklistLocation"
+                :candidate-id="detail.user.id"
+                :role="detail.jobDescription?.title || detail.profile?.applied_role || ''"
+                :email="detail.user.personal_email || detail.user.email || ''"
+                :work-email="detail.user.work_email || ''"
+                :phone="detail.user.phone_number || ''"
+              />
+            </div>
+            <div v-else-if="tab === 'overview' || tab === 'history'" class="tab-body">
               <CandidateOverviewPanel
                 :profile="detail.profile"
                 :user="detail.user"
@@ -358,6 +371,7 @@
                 :candidate-name="candidateName"
                 :job-title="detail.jobDescription?.title || detail.profile?.applied_role || ''"
                 :schedule-pulse="interviewSchedulePulse"
+                :initial-interview-id="embeddedInterviewId"
                 @interviews-updated="onHubInterviewsUpdated"
               />
               <div v-if="!hasLegacyInterviewData && !showLegacyInterview" class="muted small" style="margin-top:12px;">
@@ -676,6 +690,7 @@ import { useAgencyStore } from '../../store/agency';
 import { useAuthStore } from '../../store/auth';
 import { buildPublicIntakeUrl } from '../../utils/publicIntakeUrl';
 import UserAvatar from '../../components/common/UserAvatar.vue';
+import CandidateHireOverview from '../../components/hiring/CandidateHireOverview.vue';
 import CandidateOverviewPanel from '../../components/hiring/CandidateOverviewPanel.vue';
 import CandidateAssessmentWorkspace from '../../components/hiring/CandidateAssessmentWorkspace.vue';
 import CandidateInterviewPanel from '../../components/hiring/CandidateInterviewPanel.vue';
@@ -686,6 +701,7 @@ const props = defineProps({
   embeddedDetailOnly: { type: Boolean, default: false },
   createOnOpen: { type: Boolean, default: false },
   embeddedCandidateUserId: { type: [Number, String], default: null },
+  embeddedInterviewId: { type: [Number, String], default: null },
   embeddedAgencyId: { type: [Number, String], default: null },
   embeddedInitialTab: { type: String, default: 'interview' }
 });
@@ -779,6 +795,16 @@ const detail = ref({
 });
 
 const tab = ref('overview');
+const hirePackageLocation = computed(() => ({
+  path: orgPath(`/admin/hiring/people/${detail.value.user?.id}/packages`),
+  query: { agencyId: String(effectiveAgencyId.value), phase: detail.value.hireStage?.phase },
+  hash: detail.value.hireStage?.internalReview ? '#internal-onboarding' : ''
+}));
+
+const prehireChecklistLocation = computed(() => detail.value.hireStage?.phase === 'pre_hire' ? {
+  path: orgPath('/admin/pre-hire'),
+  query: { agencyId: String(effectiveAgencyId.value), candidateId: String(detail.value.user?.id) }
+} : null);
 
 const stageTabs = computed(() => {
   const sc = dashboardStats.value?.stageCounts || {};
@@ -1472,6 +1498,7 @@ const lastHireTokenLink = ref('');
 const referenceGateCandidateId = ref(null);
 const referenceGateAgencyId = ref(null);
 function showReferenceGate() {
+  if (!detail.value.hireStage?.canPrepareOffer) return;
   referenceGateAgencyId.value = Number(effectiveAgencyId.value);
   referenceGateCandidateId.value = selectedId.value;
 }

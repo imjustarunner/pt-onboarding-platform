@@ -17,6 +17,7 @@
           </span>
         </p>
       </div>
+      <button v-if="agencyRecord && canEmailGuardian" type="button" class="btn btn-primary" @click="$emit('email-guardian')">Email guardian</button>
       <button v-if="agencyRecord" type="button" class="btn btn-secondary" @click="printRecord()">Print / Download communication record</button>
       <div class="filter-controls" v-if="!loading && items.length">
         <select v-model="channelFilter" class="form-select">
@@ -391,7 +392,9 @@ const schoolViewer = computed(() => viewerRole.value === 'school_staff');
 const familyViewer = computed(() => viewerRole.value === 'client_guardian' || viewerRole.value === 'client');
 const agencyRecord = computed(() => !schoolViewer.value && !familyViewer.value);
 
+defineEmits(['email-guardian']);
 const props = defineProps({
+  canEmailGuardian: Boolean,
   clientId: { type: Number, required: true },
   organizationId: { type: [Number, String], default: 0 },
   agencyId: { type: [Number, String], default: 0 }

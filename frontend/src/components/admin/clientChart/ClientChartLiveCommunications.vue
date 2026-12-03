@@ -2,7 +2,7 @@
   <section class="live-comms" aria-label="Comments, tickets, and texts">
     <div class="live-comms-switch" role="tablist">
       <button v-if="showTexts" type="button" :class="{ on: lane === 'texts' }" @click="lane = 'texts'">Texts</button>
-      <button v-if="showSchoolLanes" type="button" :class="{ on: lane === 'comments' }" @click="lane = 'comments'">Comments</button>
+      <button v-if="showSchoolLanes" type="button" :class="{ on: lane === 'comments' }" @click="lane = 'comments'">School Care Bridge comments</button>
       <button v-if="canSeeTickets" type="button" :class="{ on: lane === 'tickets' }" @click="lane = 'tickets'">School tickets</button>
     </div>
 
@@ -21,7 +21,8 @@
           </li>
         </ul>
       </article>
-      <form v-if="canText" class="composer" @submit.prevent="sendText">
+      <p v-if="canText && !hasClientPhone && !eligibleGuardians.length" class="muted">No eligible text recipient is on file.</p>
+      <form v-else-if="canText" class="composer" @submit.prevent="sendText">
         <label>Recipient<select v-model="recipientId"><option value="" :disabled="!hasClientPhone">{{ hasClientPhone ? 'Client’s own phone' : 'Choose a guardian with care access' }}</option><option v-for="guardian in eligibleGuardians" :key="guardian.id" :value="String(guardian.id)">{{ guardian.name }} · {{ guardian.relationshipTitle }} · {{ guardian.phone }}</option></select></label>
         <label>
           Message
@@ -35,7 +36,7 @@
     </div>
 
     <div v-else-if="lane === 'comments' && showSchoolLanes">
-      <p class="muted small">Comments stay on the client file. School staff see a comment only while their own ROI covered the time it was written.</p>
+      <p class="muted small">Use these comments for non-clinical coordination in School Care Bridge. School staff can see comments covered by their own release of information (ROI).</p>
       <p v-if="!organizationId" class="muted">Comments need a school on this client.</p>
       <p v-else-if="commentsLoading" class="muted">Loading comments…</p>
       <p v-else-if="commentsError" class="error">{{ commentsError }}</p>
@@ -49,7 +50,7 @@
       <form v-if="organizationId && canComment" class="composer" @submit.prevent="sendComment">
         <label>
           Add a comment
-          <textarea v-model="commentDraft" rows="3" maxlength="500" placeholder="A short non-clinical note for the people on this file." />
+          <textarea v-model="commentDraft" rows="3" maxlength="500" placeholder="Write a school coordination comment." />
         </label>
         <button type="submit" class="btn btn-primary btn-sm" :disabled="commentSending || !commentDraft.trim()">
           {{ commentSending ? 'Saving…' : 'Save comment' }}

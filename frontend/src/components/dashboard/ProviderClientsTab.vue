@@ -509,6 +509,7 @@
         <ClientDetailPanel
           :key="`pct-client-${profileClient.id}`"
           :client="profileClient"
+          :client-label-mode="clientLabelMode"
           :initial-tab="profileInitialTab"
           :overview-snapshot="sessionSnapshots[sessionSnapshotKey(profileClient)]"
           :school-organization-id="profileClient.organization_id"

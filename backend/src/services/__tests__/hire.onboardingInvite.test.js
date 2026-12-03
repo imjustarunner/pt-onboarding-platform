@@ -9,7 +9,7 @@ const args = { agencyId: 2, user: { id: 42, first_name: 'Sam', email: 'work@agen
   portalLink: 'https://app.itsco.health/pre-hire/controlled-test-token', generatedByUserId: 501 };
 beforeEach(() => {
   vi.clearAllMocks();
-  m.agency.mockResolvedValue({ slug: 'nlu' });
+  m.agency.mockResolvedValue({ slug: 'nlu', name: 'Next Level Up' });
   m.identity.mockResolvedValue({ id: 18, agency_id: 2, from_email: 'PO@nextleveluplcc.com' });
   m.send.mockResolvedValue({ id: 'provider-receipt', communicationId: 99 });
   m.receipt.mockResolvedValue({ id: 'staff-receipt' });
@@ -26,12 +26,19 @@ it('uses the selected agency People Operations rule and logs the candidate and i
   expect(m.receipt).toHaveBeenCalledWith(expect.objectContaining({
     to: 'po@nextleveluplcc.com', bcc: 'founders@nextleveluplcc.com', templateType: 'onboarding_invitation_receipt'
   }));
+  expect(m.send.mock.calls[0][0].html).toContain('Open your onboarding portal');
+  expect(m.send.mock.calls[0][0].html).toContain('Next Level Up');
+  expect(m.send.mock.calls[0][0].html).toContain('alt="Plotline"');
+  expect(m.send.mock.calls[0][0].html).toContain(args.portalLink);
+  expect(m.receipt.mock.calls[0][0].html).toContain('data-portal-email="v2"');
+  expect(m.receipt.mock.calls[0][0].html).toContain('Staff copy');
+  expect(m.receipt.mock.calls[0][0].html).toContain('alt="Plotline"');
   expect(JSON.stringify(m.receipt.mock.calls[0][0])).not.toContain(args.portalLink);
 });
 
 it('preserves promotion wording and the same portal link', async () => {
   await sendOnboardingPortalInviteEmail({ ...args, promoted: true });
-  expect(m.send.mock.calls[0][0]).toMatchObject({ subject: 'Your onboarding portal is ready', text: expect.stringContaining('same personal link') });
+  expect(m.send.mock.calls[0][0]).toMatchObject({ subject: 'Your onboarding portal is ready', text: expect.stringContaining('Your pre-hire package is complete') });
 });
 
 it.each([

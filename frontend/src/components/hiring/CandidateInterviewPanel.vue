@@ -189,6 +189,7 @@
         <div class="v">#{{ selected.provider_schedule_event_id }}</div>
       </div>
 
+      <InterviewPhotoDocuments :interview-id="selected.id" />
       <div v-if="artifactLoading" class="loading">Loading results…</div>
       <template v-else-if="artifact">
         <div class="kv" v-if="artifact.average_score != null">
@@ -283,6 +284,7 @@
 </template>
 
 <script setup>
+import InterviewPhotoDocuments from './InterviewPhotoDocuments.vue';
 import InterviewInvitePreview from './InterviewInvitePreview.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -304,7 +306,8 @@ const props = defineProps({
   hiringProfileId: { type: [Number, String], default: null },
   candidateName: { type: String, default: '' },
   jobTitle: { type: String, default: '' },
-  schedulePulse: { type: Number, default: 0 }
+  schedulePulse: { type: Number, default: 0 },
+  initialInterviewId: { type: [Number, String], default: null }
 });
 
 const authStore = useAuthStore();
@@ -485,7 +488,8 @@ async function loadInterviews() {
     }
     if (showSchedule.value) suggestRoundFromExisting();
     if (interviews.value.length && !selectedId.value) {
-      await selectInterview(interviews.value[0]);
+      const requested = interviews.value.find(interview => Number(interview.id) === Number(props.initialInterviewId));
+      await selectInterview(requested || interviews.value[0]);
     }
     emit('interviews-updated', interviews.value);
   } catch {

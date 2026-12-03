@@ -3826,7 +3826,24 @@ function unlockAllMics() {
   sendSessionSignal('mic_unlock', {});
 }
 
+async function captureLocalCameraPhoto() {
+  if (!publishVideo.value || !publisher || interviewCameraUnavailable.value || !props.interviewRoom) return null;
+  const media = mediaElement(publisher);
+  const video = media?.tagName === 'VIDEO' ? media : media?.querySelector('video');
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+
+  const photo = document.createElement('canvas');
+  const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+  photo.width = Math.max(1, Math.round(video.videoWidth * scale));
+  photo.height = Math.max(1, Math.round(video.videoHeight * scale));
+  const context = photo.getContext('2d');
+  if (!context) return null;
+  context.drawImage(video, 0, 0, photo.width, photo.height);
+  return new Promise(resolve => photo.toBlob(resolve, 'image/jpeg', 0.86));
+}
+
 defineExpose({
+  captureLocalCameraPhoto,
   getTranscriptionStream: () => {
     const track = publisher?.getAudioSource?.();
     return publishAudio.value && track?.readyState === 'live' ? new MediaStream([track]) : null;

@@ -20,3 +20,20 @@ it('opens Email client with the verified client contact and chart filing selecte
     window.removeEventListener('open-email-composer',compose);
   }
 });
+
+it('composes email to a linked guardian without portal care access and files it to the chart', async () => {
+  m.get.mockImplementation(async url => ({ data: url === '/clients/2542/guardians' ? [{
+    guardian_user_id: 44, first_name: 'Sample', last_name: 'Guardian', relationship_type: 'guardian',
+    email: 'guardian@example.test', access_enabled: false, permissions_json: { canMessage: false }
+  }] : [] }));
+  await open({id:2542,agency_id:450,client_type:'school',status:'ACTIVE'});
+  const compose = vi.fn(event => event.preventDefault());
+  window.addEventListener('open-email-composer', compose, {once:true});
+  try {
+    await w.vm.onProfileQuickAction({id:'email-guardian'});
+    w.vm.composeGuardianEmail();
+    expect(compose.mock.calls[0][0].detail).toMatchObject({mode:'new',clientId:2542,agencyId:450,to:'guardian@example.test'});
+  } finally {
+    window.removeEventListener('open-email-composer',compose);
+  }
+});

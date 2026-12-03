@@ -1,6 +1,7 @@
 import { assertCompatibleGuardianLinks } from './clientEnrollmentMerge.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
+import {schoolProtectedEvidence,schoolKeeperRequirement} from './schoolMergeOverlap.service.js';
 import { requireMatchingClientIdentities,schoolReconciliationIdentity } from '../utils/clientNameDuplicate.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
@@ -23,7 +24,9 @@ export async function clientDuplicateReviewAgencies(user) {
 }
 
 async function loadReviewRecords(db, ids, lock = false) {
-  const [rows] = await db.execute(`SELECT c.id, c.status, c.agency_id, c.full_name, c.date_of_birth,c.initials,c.client_type,c.organization_id, org.organization_type, a.name AS agency_name, i.identity_id
+  const [rows] = await db.execute(`SELECT c.id, c.status, c.agency_id, c.full_name, c.date_of_birth,c.initials,c.client_type,c.organization_id, org.organization_type, a.name AS agency_name, i.identity_id,
+    EXISTS(SELECT 1 FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
+      WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school') AS has_school_assignment
     FROM clients c JOIN agencies a ON a.id=c.agency_id
     LEFT JOIN agencies org ON org.id=c.organization_id
     LEFT JOIN client_chart_identity_members i ON i.client_id=c.id
@@ -69,20 +72,27 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds, {school
   const records = await loadReviewRecords(pool, ids);
   assertReviewableRecords(records, allowed, ids.length);
   const crossAgency = new Set(records.map(record => Number(record.agency_id))).size > 1;
-  if(!schoolReconciliation || crossAgency || !schoolReconciliationIdentity(records))requireMatchingClientIdentities(records);
+  // Authorized database rows decide whether this is a school reconciliation;
+  // directory projections and older callers may omit the school-mode flag.
+  schoolReconciliation=!crossAgency && Boolean(schoolReconciliationIdentity(records));
+  if(!schoolReconciliation)requireMatchingClientIdentities(records);
   const [signed] = crossAgency ? [[]] : await clinicalPool.execute(`SELECT id FROM clinical_notes WHERE client_id IN (${sourceIds.map(()=>'?')}) AND provider_signed_at IS NOT NULL LIMIT 1`, sourceIds);
   let claims=[];
   if(!crossAgency){
     try{[claims]=await clinicalPool.execute(`SELECT id FROM clinical_claims WHERE client_id IN (${sourceIds.map(()=>'?')}) LIMIT 1`,sourceIds);}
     catch(error){if(error.code!=='ER_NO_SUCH_TABLE')throw error;}
   }
-  const preserveClinicalCharts = !schoolReconciliation && (signed.length > 0 || claims.length > 0);
+  const schoolIdentity=schoolReconciliation?schoolReconciliationIdentity(records):null;
+  const evidence=schoolReconciliation?await schoolProtectedEvidence(pool,ids,{clinicalDb:clinicalPool}):null;
+  const preserveClinicalCharts = schoolReconciliation?schoolKeeperRequirement(evidence).blocked:(signed.length > 0 || claims.length > 0);
+  const schoolLinkReviewToken=schoolReconciliation&&preserveClinicalCharts?createHash('sha256').update(JSON.stringify({ids,records,evidence})).digest('hex'):null;
   if (crossAgency || preserveClinicalCharts) await identitySets(pool, records, allowed);
-  return { ids, records, allowed, crossAgency, preserveClinicalCharts };
+  return { ids, records, allowed, crossAgency, preserveClinicalCharts, schoolReconciliation,schoolIdentity,schoolLinkReviewToken };
 }
 
-export async function linkClientChartIdentity({ review, actorUserId }) {
+export async function linkClientChartIdentity({ review, actorUserId,confirmSchoolIdentity=false,schoolLinkReviewToken=null }) {
   if (!review.crossAgency && !review.preserveClinicalCharts) throw fail(409, 'Choose charts that need to retain separate clinical histories.');
+  if(review.schoolReconciliation && (!confirmSchoolIdentity || !review.schoolIdentity?.birthDate || !schoolLinkReviewToken || schoolLinkReviewToken!==review.schoolLinkReviewToken))throw fail(409,'Verify the school identity and birth date and refresh the chart-link comparison before continuing.');
   const db = await pool.getConnection();
   try {
     await db.beginTransaction();
@@ -91,7 +101,9 @@ export async function linkClientChartIdentity({ review, actorUserId }) {
     if (records.some(row => Number(row.agency_id) !== Number(review.records.find(prior => Number(prior.id) === Number(row.id))?.agency_id))) {
       throw fail(409, 'An agency assignment changed. Reopen the duplicate review.');
     }
-    requireMatchingClientIdentities(records);
+    if(review.schoolReconciliation){
+      if(!schoolReconciliationIdentity(records)?.birthDate || JSON.stringify(records)!==JSON.stringify(review.records))throw fail(409,'School chart identity details changed. Refresh the chart-link comparison before continuing.');
+    }else requireMatchingClientIdentities(records);
     const groups = await identitySets(db, records, review.allowed, true);
     const identityId = groups[0] || randomUUID();
     if (review.preserveClinicalCharts && !review.crossAgency) await copyLinkedChartGuardians(db, review.ids);

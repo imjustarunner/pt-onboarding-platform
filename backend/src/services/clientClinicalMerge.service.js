@@ -108,7 +108,7 @@ export async function preserveMergeAgencyAssignments(db,keepId,sourceId) {
   SELECT ?,src.agency_id,0,src.is_active FROM client_agency_assignments src WHERE src.client_id=?
   ON DUPLICATE KEY UPDATE is_active=GREATEST(client_agency_assignments.is_active,VALUES(is_active))`,[keepId,sourceId]);
 }
-export async function preserveMergeServices(db,keepId,sourceId) {
+export async function preserveMergeServices(db,keepId,sourceId,{preferredClientId=null,actorUserId=null}={}) {
  const [rows]=await db.execute('SELECT * FROM client_service_enrollments WHERE client_id IN (?,?) ORDER BY id FOR UPDATE',[keepId,sourceId]);
  for(const row of rows.filter(r=>Number(r.client_id)===Number(sourceId))) {
   const existing=rows.find(r=>Number(r.client_id)===Number(keepId)&&Number(r.agency_id)===Number(row.agency_id)&&r.service_kind===row.service_kind&&Number(r.provider_user_id)===Number(row.provider_user_id)&&Number(r.organization_id)===Number(row.organization_id));
@@ -116,11 +116,21 @@ export async function preserveMergeServices(db,keepId,sourceId) {
   // Different service policies/statuses cannot be silently selected by a demographic merge.
   const ignored=new Set(['id','client_id','created_by_user_id','updated_by_user_id','created_at','updated_at']);
   const normalized=r=>JSON.stringify(Object.entries(r).filter(([key])=>!ignored.has(key)).sort(([a],[b])=>a.localeCompare(b)));
-  if(normalized(existing)!==normalized(row))throw Object.assign(new Error('Matching service enrollments have different settings or statuses. Review those services before merging.'),{status:409});
+  if(preferredClientId){
+    const chosen=Number(row.client_id)===Number(preferredClientId)?row:existing;
+    await db.execute(`INSERT INTO client_status_history(client_id,changed_by_user_id,field_changed,from_value,to_value,note)
+      VALUES (?,?,'school_service_merge',?,?,?)`,[keepId,actorUserId,JSON.stringify([existing,row]),JSON.stringify({enrollmentId:existing.id,careSourceId:Number(preferredClientId),chosenSourceId:Number(chosen.client_id)}),
+      'Reviewed school merge: overlapping service enrollment retains the older school care settings; source enrollment and original references recorded.']);
+    const fields=Object.keys(chosen).filter(key=>!ignored.has(key)&&!['agency_id','service_kind','provider_user_id','organization_id'].includes(key));
+    if(fields.length)await db.execute(`UPDATE client_service_enrollments SET ${fields.map(key=>`${key}=?`).join(',')},updated_by_user_id=? WHERE id=?`,[...fields.map(key=>chosen[key]),actorUserId,existing.id]);
+  }else if(normalized(existing)!==normalized(row))throw Object.assign(new Error('Matching service enrollments have different settings or statuses. Review those services before merging.'),{status:409});
   await db.execute(`UPDATE appointments SET learning_context_json=JSON_SET(learning_context_json,'$.serviceEnrollmentId',?)
    WHERE JSON_EXTRACT(learning_context_json,'$.serviceEnrollmentId')=?`,[existing.id,row.id]);
   const [references]=await db.execute("SELECT TABLE_NAME AS tableName FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='service_enrollment_id'");
-  for(const {tableName} of references.filter(row=>['chat_threads','client_service_return_requests','client_service_provider_history'].includes(row.tableName))){await db.execute(`UPDATE ${tableName} SET service_enrollment_id=? WHERE service_enrollment_id=?`,[existing.id,row.id]);}
+  // School episode history keeps its original enrollment identity. Collapsing
+  // two episodes onto one ID can collide on an equal end date and lose evidence.
+  const mutableReferences=preferredClientId?['chat_threads','client_service_return_requests']:['chat_threads','client_service_return_requests','client_service_provider_history'];
+  for(const {tableName} of references.filter(row=>mutableReferences.includes(row.tableName))){await db.execute(`UPDATE ${tableName} SET service_enrollment_id=? WHERE service_enrollment_id=?`,[existing.id,row.id]);}
   await db.execute('UPDATE client_service_enrollments SET is_active=0 WHERE id=?',[row.id]);
  }
 }

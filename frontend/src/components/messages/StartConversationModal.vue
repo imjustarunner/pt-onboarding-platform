@@ -20,7 +20,7 @@
             type="search"
             class="scm-search"
             @keydown.enter.prevent
-            :placeholder="activeChip === 'my_clients' ? 'Search my clients…' : 'Search people, groups, or enter an email address…'"
+            :placeholder="activeChip === 'my_clients' ? 'Search my clients…' : 'Search people, a client’s name to find guardians, or an email…'"
             @input="onSearchInput"
           />
         </div>

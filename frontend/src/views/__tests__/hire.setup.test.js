@@ -318,14 +318,14 @@ describe('hire setup wizards', () => {
     await reviewed.setValue(true);
     await reviewCandidateSteps();
     await wrapper.findAll('.sph-steps button')[5].trigger('click');
-    expect(button('Prepare and send').attributes('disabled')).toBeUndefined();
+    expect(button('Send offer and pre-hire invitation').attributes('disabled')).toBeUndefined();
     await wrapper.findAll('.sph-steps button').find(button => button.text().includes('Contract & cosigners')).trigger('click');
     await wrapper.findAll('label').find(l => l.text().startsWith('Minimum direct service hours per week')).get('input').setValue('10');
     expect(wrapper.text()).toContain('Required available-to-book time: 13 hours / week. Expected to schedule: 13 hours / week');
     expect(wrapper.text()).toContain('Values changed. Update the preview');
     await reviewCandidateSteps();
     await wrapper.findAll('.sph-steps button')[5].trigger('click');
-    expect(button('Prepare and send').attributes('disabled')).toBeDefined();
+    expect(button('Send offer and pre-hire invitation').attributes('disabled')).toBeDefined();
     expect(http.post.mock.calls.map(([url]) => url)).toEqual(['/contracts/candidates/2/preview', '/hiring/candidates/2/prehire-preview']);
   });
   it('shows failed delivery and retries just the email without recreating the prehire packet', async () => {
@@ -338,7 +338,7 @@ describe('hire setup wizards', () => {
     await reviewCandidateSteps();
     await wrapper.findAll('.sph-steps button')[5].trigger('click');
     http.post.mockResolvedValueOnce({ data: { passwordlessTokenLink: 'https://app.itsco.health/pre-hire/created', email: { status: 'failed', reason: 'send_failed' } } });
-    await button('Prepare and send').trigger('click'); await flushPromises();
+    await button('Send offer and pre-hire invitation').trigger('click'); await flushPromises();
     expect(wrapper.findAll('[role="status"]').map(node => node.text()).join(" ")).toContain('invitation was not sent');
     expect(wrapper.findAll('[role="status"]').map(node => node.text()).join(" ")).not.toContain('Invitation emailed');
     http.post.mockResolvedValueOnce({ data: { passwordlessTokenLink: 'https://app.itsco.health/pre-hire/refreshed', email: { status: 'sent', redirected: true, deliveredTo: 'testing@itsco.health' } } });
@@ -358,7 +358,7 @@ describe('hire setup wizards', () => {
     expect(wrapper.get('dialog[open] iframe').attributes('srcdoc')).toContain('Plotline invitation');
     expect(http.post.mock.calls.map(([url]) => url)).toEqual(['/hiring/candidates/2/prehire-preview']);
     expect(http.post.mock.calls[0][1]).toMatchObject({ kind: 'email', msgSubject: 'Welcome to the team', msgNote: 'See you Monday' });
-    expect(button('Prepare and send').attributes('disabled')).toBeDefined();
+    expect(button('Send offer and pre-hire invitation').attributes('disabled')).toBeDefined();
   });
   it('onboarding offers only onboarding collections and requires review before promotion', async () => {
     const get = http.get.getMockImplementation();

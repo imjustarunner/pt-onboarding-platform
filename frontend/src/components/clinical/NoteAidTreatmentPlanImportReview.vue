@@ -353,7 +353,7 @@
               />
               <div class="na-import-obj-actions">
                 <span class="muted tiny na-scale-hint">{{ directionHint(o) }}</span>
-                <button v-if="guidedPlanReview && !reviewed(o)" :id="sectionId(`objective-${o.editorKey}-accept`)" type="button" class="na-btn-outline" :disabled="!o.objectiveText.trim() || (!o.skipScale && !completeScale(o))" @click="acceptPlanItem(o)">Accept objective {{ gi + 1 }}.{{ oi + 1 }}</button>
+                <button v-if="guidedPlanReview && !reviewed(o)" :id="sectionId(`objective-${o.editorKey}-accept`)" type="button" class="na-btn-primary" :disabled="!o.objectiveText.trim() || (!o.skipScale && !completeScale(o))" @click="acceptPlanItem(o)">Accept objective {{ gi + 1 }}.{{ oi + 1 }}</button>
                 <button v-if="!guidedItem" type="button" class="na-link-btn" @click="g.objectives.splice(oi, 1)">Remove</button>
                 <button v-if="guidedItem?.item === o" :id="sectionId(`objective-${o.editorKey}-accept`)" type="button" class="na-btn-primary"
                   :disabled="!o.objectiveText.trim() || !!activeSuggestion || (!o.skipScale && (invalidTarget(o) || !scoreEntered(o.scaleCurrent) || invalidDirection(o)))"

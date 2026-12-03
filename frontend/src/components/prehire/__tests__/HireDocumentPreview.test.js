@@ -54,6 +54,21 @@ describe('hire document preview recovery', () => {
     expect(wrapper.emitted('ready').at(-1)).toEqual([false]);
   });
 
+  it('exposes the already-downloaded PDF as soon as the inline renderer reports an error', async () => {
+    const get = vi.fn().mockResolvedValue(pdfResponse());
+    mountPreview(get);
+    await flushPromises();
+    wrapper.findComponent({ name: 'PDFPreview' }).vm.$emit('preview-error');
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('could not be displayed here');
+    const link = wrapper.get('a');
+    expect(link.attributes('href')).toBe('blob:fixture');
+    await link.trigger('click');
+    expect(wrapper.emitted('opened')).toHaveLength(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([false, true])('clears the deadline when the PDF is ready (editable=%s)', async editable => {
     mountPreview(vi.fn().mockResolvedValue(pdfResponse()), { editable });
     await flushPromises();

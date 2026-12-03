@@ -4,7 +4,7 @@ import { isEmploymentContract, addContractSignatureFields } from '../utils/contr
 import {validateFocus} from '../../../frontend/src/navigation/providerFocus.js';
 import { validateHireUserSetup } from '../services/hireUserSetup.service.js';
 import { randomUUID } from 'node:crypto';
-import { portalStateForUser, getPortalTask, viewPortalSignedFile } from './prehirePortal.controller.js';
+import { portalStateForUser, findHirePortalAgency, getPortalTask, viewPortalSignedFile } from './prehirePortal.controller.js';
 import { savePortalStep, portalStepSubmissions, validatePreemployment } from '../services/hirePortalWorkflow.service.js';
 import { safePortalUrl } from '../utils/hirePortalWorkflow.js';
 import StorageService from '../services/storage.service.js';
@@ -149,19 +149,21 @@ export async function previewPortalDocument(req, res, next) {
     await getPortalTask(req, { json: (data) => { detail = data; }, status: () => ({ json: () => fail('Document not found.', 404) }) }, (e) => { throw e; }, { previewOnly: true });
     if (!detail?.document || detail.taskType !== 'document') fail('Document not found.', 404);
     if (detail.status === 'completed' && detail.signedFileUrl) return viewPortalSignedFile(req, res, next);
+    const employmentContract = isEmploymentContract(detail.metadata);
+    const needsBrand = detail.document.templateType !== 'pdf' || !detail.document.filePath;
+    const agency = needsBrand || employmentContract ? await findHirePortalAgency(req.portalUser.id, req.hireAgencyId) : null;
+    if ((needsBrand || employmentContract) && !agency) fail('Pre-hire organization not found.', 404);
     let bytes;
-    if (detail.document.templateType === 'pdf' && detail.document.filePath) bytes = await StorageService.readObject(detail.document.filePath);
+    if (detail.document.templateType === 'pdf' && detail.document.filePath) bytes = await StorageService.readObjectBuffer(detail.document.filePath);
     else if (detail.document.htmlContent) {
-      const state = await portalStateForUser(req.portalUser.id);
-      const branded = await DocumentSigningService.applyPacketBrandChromeToHtml(detail.document.htmlContent, { agencyId: state.agency.id });
+      const branded = await DocumentSigningService.applyPacketBrandChromeToHtml(detail.document.htmlContent, { agencyId: agency.id });
       bytes = await DocumentSigningService.convertHTMLToPDF(branded.html, { ...branded.pdfOptions, disableFallback: true });
     } else fail('People Operations needs to attach the document before you can review it.');
-    if (isEmploymentContract(detail.metadata)) {
-      const state = await portalStateForUser(req.portalUser.id);
+    if (employmentContract) {
       const pdf = await PDFDocument.load(bytes);
       await addContractSignatureFields(pdf, {
-        employeeName: `${state.candidate.firstName || ''} ${state.candidate.lastName || ''}`.trim(),
-        agencyName: state.agency.officialName || state.agency.name, documentName: detail.title
+        employeeName: `${req.portalUser.first_name || ''} ${req.portalUser.last_name || ''}`.trim(),
+        agencyName: agency.official_name || agency.name, documentName: detail.title
       });
       bytes = await pdf.save();
     }

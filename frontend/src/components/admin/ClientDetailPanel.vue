@@ -37,17 +37,9 @@
                   title="Open full client profile"
                   @click="openFullClientRecord"
                 >
-                  <template v-if="canSeeClientFullName && client.full_name">
-                    {{ client.full_name }}
-                    <span class="cdp-title-initials">({{ client.initials || '—' }})</span>
-                  </template>
-                  <template v-else>{{ client.initials || '—' }}</template>
+                  {{ chartTitleName }}
                 </button>
-                <template v-else-if="canSeeClientFullName && client.full_name">
-                  {{ client.full_name }}
-                  <span class="cdp-title-initials">({{ client.initials || '—' }})</span>
-                </template>
-                <template v-else>{{ client.initials || '—' }}</template>
+                <template v-else>{{ chartTitleName }}</template>
               </h2>
               <span v-if="headerCollapsed" class="mono cdp-compact-id">ID {{ client.identifier_code || client.id }}</span>
               <div v-show="!headerCollapsed" class="cdp-identity-line">
@@ -170,6 +162,16 @@
     </template>
 
         <p v-if="clientEmailError" role="alert" class="error">{{ clientEmailError }}</p>
+        <form v-if="showGuardianEmail" class="cdp-guardian-email" @submit.prevent="composeGuardianEmail">
+          <label>Guardian email
+            <select v-model="selectedGuardianEmail" required>
+              <option value="" disabled>Choose a guardian</option>
+              <option v-for="person in chartGuardianEmails" :key="person.email" :value="person.email">{{ person.name }} · {{ person.email }}</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary" :disabled="!selectedGuardianEmail">Open email draft</button>
+          <button type="button" class="btn btn-secondary" @click="showGuardianEmail = false">Cancel</button>
+        </form>
         <section v-if="providerAssignmentOpen && canManageServiceEnrollments" ref="providerAssignmentSection" class="detail-section" aria-label="Assign client provider">
           <div class="cdp-overview-toolbar">
             <h3>Assign provider</h3>
@@ -1583,6 +1585,8 @@
             :key="`${client.id}:${activeChartAgencyId}:${communicationSchoolId}`"
             :organization-id="communicationSchoolId"
             :agency-id="activeChartAgencyId"
+            :can-email-guardian="canOpenClientSecureMessage && canViewGuardians && showDependentFields"
+            @email-guardian="openGuardianEmail"
           />
         </div>
 
@@ -2836,7 +2840,7 @@ import ClientPortalOverview from '../clients/ClientPortalOverview.vue';
 import DependentPortalSharing from './DependentPortalSharing.vue';
 import ClientServiceEnrollments from './ClientServiceEnrollments.vue';
 import ClientContactEmail from '../clients/ClientContactEmail.vue';
-import { resolveClientEmail, composeClientEmail } from '../../utils/clientEmailComposer';
+import { resolveClientEmail, composeClientEmail, guardianEmailRecipients } from '../../utils/clientEmailComposer';
 import ClientTypeEditor from './clientChart/ClientTypeEditor.vue';
 import { useClientChartTypes } from '../../composables/useClientChartTypes';
 import { meaningfulProgram, chartOrganizationLabel } from '../../utils/clientRosterContext.js';
@@ -2944,6 +2948,7 @@ import ClientHeaderSummary from '../dashboard/ClientHeaderSummary.vue';
 const props = defineProps({
   overviewSnapshot: {type:Object,default:null},
   returnLabel: { type: String, default: '' },
+  clientLabelMode: { type: String, default: '' },
   client: {
     type: Object,
     required: true
@@ -3555,7 +3560,7 @@ const isSelfProviderRole = computed(() =>
 const viewerIsAssignedProvider = computed(() => {
   const me = Number(authStore.user?.id || 0);
   if (!me) return false;
-  if (props.client?.user_is_assigned_provider) return true;
+  if (props.client?.user_is_assigned_provider || Number(props.client?.directory_provider_id) === me) return true;
   if (Number(props.client?.provider_id) === me) return true;
   const ids = String(props.client?.provider_ids || '')
     .split(',')
@@ -3631,12 +3636,40 @@ function openClientSecureMessage(){
 }
 
 const demographicsEmailEditor = ref(null), clientEmailError = ref('');
+const showGuardianEmail = ref(false);
+const selectedGuardianEmail = ref('');
+const chartGuardianEmails = computed(() => guardianEmailRecipients(guardians.value, {
+  intakeEmail: guardianIntakeEmail.value,
+  intakeName: guardianIntakeName.value,
+  intakeIsSelf: isSelfIntakeContact.value
+}));
+async function openGuardianEmail() {
+  const id = Number(props.client.id);
+  clientEmailError.value = '';
+  await guardianContactLoader.load();
+  if (id !== Number(props.client.id) || !canOpenClientSecureMessage.value) return;
+  if (guardiansError.value) {
+    clientEmailError.value = guardiansError.value;
+    return;
+  }
+  if (!chartGuardianEmails.value.length) {
+    clientEmailError.value = 'No guardian email is on file. Review the guardian contact details on this chart.';
+    return;
+  }
+  selectedGuardianEmail.value = chartGuardianEmails.value.length === 1 ? chartGuardianEmails.value[0].email : '';
+  showGuardianEmail.value = true;
+}
+function composeGuardianEmail() {
+  if (!canOpenClientSecureMessage.value || !chartGuardianEmails.value.some(person => person.email === selectedGuardianEmail.value)) return;
+  composeClientEmail(router, { agencyId: Number(props.client.agency_id), clientId: Number(props.client.id), email: selectedGuardianEmail.value });
+  showGuardianEmail.value = false;
+}
 const canEditClientEmail = computed(() => ['super_admin','admin','support','staff'].includes(roleNorm.value) &&
   (isSuperAdmin.value || myAgencies.value.some(a => Number(a.id) === Number(props.client.agency_id))));
 function onClientEmailSaved({clientId,email}) {
   if (Number(clientId) === Number(props.client.id)) emit('updated',{keepOpen:true,client:{...props.client,email}});
 }
-watch(() => props.client.id, () => {clientEmailError.value = '';});
+watch(() => props.client.id, () => { clientEmailError.value = ''; showGuardianEmail.value = false; selectedGuardianEmail.value = ''; });
 async function openClientEmail() {
   const id = Number(props.client.id), agencyId = Number(props.client.agency_id);
   clientEmailError.value = '';
@@ -4144,9 +4177,20 @@ const savedOrganizationLabel = computed(() => {
   if (name || !client?.organization_id) return name || 'None';
   return Number(client.organization_id) === Number(client.agency_id) ? client.agency_name || `Agency #${client.agency_id}` : `Organization #${client.organization_id}`;
 });
-const canSeeClientFullName = computed(() => {
-  // Backoffice roles only see full name. School staff and other portal roles stay on initials/code.
-  return ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm.value);
+const canSeeClientFullName = computed(() =>
+  ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm.value) ||
+  (isSelfProviderRole.value && viewerIsAssignedProvider.value) ||
+  (roleNorm.value === 'supervisor' && canViewMedicalRecord.value)
+);
+const chartTitleName = computed(() => {
+  const { client, clientLabelMode } = props;
+  if (roleNorm.value === 'school_staff') return getClientLabel(client);
+  if (clientLabelMode === 'full_name' && canSeeClientFullName.value && client.full_name) return client.full_name;
+  if (clientLabelMode === 'codes') return client.identifier_code || client.initials || `Client #${client.id}`;
+  if (clientLabelMode) return client.initials || client.identifier_code || `Client #${client.id}`;
+  return getClientLabel(canSeeClientFullName.value ? client : {
+    id: client.id, initials: client.initials, identifier_code: client.identifier_code
+  });
 });
 
 const avatarText = computed(() => {
@@ -4528,13 +4572,14 @@ const profileQuickActions = computed(() => [...clientProfileActions({
   canDocuments: roleNorm.value !== 'support',
   canPortalDocuments: ['support','admin','super_admin','provider','provider_plus','intern','intern_plus','supervisor','facilitator','qbha'].includes(roleNorm.value),
   canRequestUpdates: canEditAccount.value && ['super_admin', 'admin', 'support'].includes(roleNorm.value),
-  canSecureMessage: canOpenClientSecureMessage.value, canEmail: canOpenClientSecureMessage.value, needsEmail: !props.client.email && canEditClientEmail.value,
+  canSecureMessage: canOpenClientSecureMessage.value, canEmail: canOpenClientSecureMessage.value, canEmailGuardian: canOpenClientSecureMessage.value && canViewGuardians.value && showDependentFields.value, needsEmail: !props.client.email && canEditClientEmail.value,
   canUpload: canEditPaperwork.value && (isSchoolClientType.value || paperProcessingAvailable.value || roleNorm.value !== 'support'),
   canProcessPaper: paperProcessingAvailable.value
 }), { id: 'follow-up', label: 'Follow-up task', icon: 'calendar' }]);
 function onProfileQuickAction(action) {
   if (action.id === 'follow-up') { followUpTask.value?.open(props.client); return; }
   if (action.id === 'email-client') return openClientEmail();
+  if (action.id === 'email-guardian') return openGuardianEmail();
   if (action.id === 'secure-message') return openClientSecureMessage();
   if (action.id === 'upload') return openDocumentUpload();
   if (action.id === 'process-paper') return openClientActions('process');

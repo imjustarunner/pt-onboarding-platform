@@ -1,6 +1,7 @@
 import { saveFingerprintingDefaultInstructions } from '../services/hireFingerprintingGuide.service.js';
 import { getSharedHireDefaults, saveSharedHireDefaults, validateJobHireDefaults } from '../services/hireJobDefaults.service.js';
 import { getPrehireDraft, savePrehireDraft } from '../services/prehireDraft.service.js';
+import { getCandidateHireStage, getHireInvitations, prehireSetupAvailable } from '../services/hiringCandidateStage.service.js';
 import { candidatePrehireProgress } from '../services/hireCandidateProgress.service.js';
 import { referenceQuestionnaire, legacyReferenceQuestionnaire, normalizeReferenceAnswers } from '../utils/hiringReferenceQuestionnaire.js';
 import { listReferenceContacts, saveReferenceContact } from '../models/HiringReferenceContact.model.js';
@@ -1403,8 +1404,10 @@ export const getCandidate = async (req, res, next) => {
       if (e?.code !== 'ER_NO_SUCH_TABLE' && e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
     }
 
+    const hireStage = await getCandidateHireStage(user, agencyId, profile);
     res.json({
       user,
+      hireStage,
       profile: profile
         ? {
             ...profile,
@@ -4135,6 +4138,8 @@ export const getPrehireReferenceStatus = async (req, res, next) => {
 };
 
 export const sendPreHire = async (req, res, next) => {
+  let lockConnection;
+  let lockName;
   try {
     const agencyId = parseIntParam(req.query.agencyId || req.user?.agencyId);
     await ensureAgencyAccess(req, agencyId);
@@ -4145,11 +4150,25 @@ export const sendPreHire = async (req, res, next) => {
     const inAgency = await ensureCandidateInAgency(candidateUserId, agencyId);
     if (!inAgency) return res.status(404).json({ error: { message: 'Candidate not found in this agency' } });
 
+    lockConnection = await pool.getConnection();
+    const key = `hiring-offer:${candidateUserId}`;
+    const [[lock]] = await lockConnection.execute('SELECT GET_LOCK(?, 0) AS acquired', [key]);
+    if (Number(lock.acquired) !== 1) return res.status(409).json({ error: { message: 'An offer is already being prepared for this candidate. Refresh their record before retrying.' } });
+    lockName = key;
+
     const user = await User.findById(candidateUserId);
     if (!user) return res.status(404).json({ error: { message: 'Candidate not found' } });
 
-    if (!['PROSPECTIVE','PENDING_SETUP','PREHIRE_OPEN'].includes(user.status)) return res.status(409).json({ error: { message: 'This pre-hire packet is closed. Reopen it before changing or resending it.' } });
+    const [invitations, [[journey]], [[existingPacket]]] = await Promise.all([
+      getHireInvitations(candidateUserId, agencyId),
+      pool.execute('SELECT prehire_completed_at AS prehireCompletedAt FROM hire_journeys WHERE user_id=?', [candidateUserId]),
+      pool.execute('SELECT agency_id FROM hire_portal_packets WHERE user_id=?', [candidateUserId])
+    ]);
+    if ((existingPacket && Number(existingPacket.agency_id) !== agencyId) || !prehireSetupAvailable(user.status, invitations, journey)) {
+      return res.status(409).json({ error: { message: 'Pre-hire is already underway or the invitation is awaiting delivery. Open the existing pre-hire record to review progress or send the link again.', code: 'PREHIRE_ALREADY_STARTED' } });
+    }
     const [agency, profile] = await Promise.all([Agency.findById(agencyId), HiringProfile.findByCandidateUserId(candidateUserId)]);
+    if (profile?.stage === 'not_hired') return res.status(409).json({ error: { message: 'Reopen the application before preparing an offer.' } });
     const references = await prehireReferenceStatus({ agencyId, user, profile, agency });
     if (!references.ready) return res.status(409).json({ error: { message: references.message, code: 'PREHIRE_REFERENCES_REQUIRED' } });
     const preparedPacket = await prepareHirePacket({ userId: candidateUserId, agencyId, body: req.body });
@@ -4178,27 +4197,13 @@ export const sendPreHire = async (req, res, next) => {
     req.body.contractConfigId = configId;
 
     // 1. Promote to PENDING_SETUP (or keep if already there)
-    let tokenResult = null;
-    await User.updateStatus(candidateUserId,user.status==='PREHIRE_OPEN'?'PREHIRE_OPEN':'PENDING_SETUP',req.user.id,{
+    await User.updateStatus(candidateUserId,'PENDING_SETUP',req.user.id,{
       agencyId,source:'hiring_send_prehire',reason:'Prepare the approved pre-hire packet and restore restricted candidate portal access.',ensurePrehireAccess:true
     });
-    if (user.status === 'PROSPECTIVE' || user.status === 'PENDING_SETUP') {
-      // Best-effort: stamp hired_at if the column exists
-      try {
-        await pool.execute(
-          `UPDATE users SET hired_at = NOW() WHERE id = ? AND hired_at IS NULL`,
-          [candidateUserId]
-        );
-      } catch { /* column may not exist yet */ }
-      try {
-        await HiringProfile.upsert({ candidateUserId, stage: 'hired' });
-      } catch { /* ignore */ }
-      tokenResult = await User.generatePasswordlessToken(candidateUserId, 7 * 24, 'prehire_portal');
-      await ensureAssignedJobDescriptionDocument(candidateUserId, req.user.id);
-    } else {
-      // Already promoted — extend the existing personal portal token
-      try { tokenResult = await User.generatePasswordlessToken(candidateUserId, 7 * 24, 'prehire_portal'); } catch { /* ignore */ }
-    }
+    await pool.execute('UPDATE users SET hired_at = NOW() WHERE id = ? AND hired_at IS NULL', [candidateUserId]);
+    await HiringProfile.upsert({ candidateUserId, stage: 'hired' });
+    const tokenResult = await User.generatePasswordlessToken(candidateUserId, 7 * 24, 'prehire_portal');
+    await ensureAssignedJobDescriptionDocument(candidateUserId, req.user.id);
 
     // Link goes directly to the pre-hire portal, not the regular passwordless login
     const tokenLink = tokenResult
@@ -4586,6 +4591,17 @@ export const sendPreHire = async (req, res, next) => {
       contractWarning: contractWarning || null
     });
   } catch (e) { next(e); }
+  finally {
+    if (lockName) {
+      try {
+        await lockConnection.execute('SELECT RELEASE_LOCK(?)', [lockName]);
+      } catch {
+        lockConnection.destroy();
+        lockConnection = null;
+      }
+    }
+    lockConnection?.release();
+  }
 };
 
 // ─── Send onboarding invite to existing ONBOARDING user ──────────────────────

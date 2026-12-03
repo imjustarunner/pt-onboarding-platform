@@ -127,6 +127,22 @@ async function loadSupportTeam(req, agencyId) {
   }
 }
 
+export async function findHirePortalAgency(userId, agencyId = null) {
+  const [[agency]] = await pool.execute(
+    `SELECT a.id, a.name, a.official_name, a.logo_url, a.logo_path, a.color_palette, a.theme_settings,
+            a.phone_number, a.portal_url, a.slug, a.custom_domain, a.organization_type, a.feature_flags,
+            a.street_address, a.city, a.state, a.postal_code
+     FROM agencies a
+     JOIN user_agencies ua ON ua.agency_id = a.id
+     LEFT JOIN hire_portal_packets hp ON hp.user_id = ua.user_id AND hp.agency_id = a.id
+     WHERE ua.user_id = ? AND (? IS NULL OR a.id = ?)
+     ORDER BY (hp.user_id IS NOT NULL) DESC, a.id
+     LIMIT 1`,
+    [userId, agencyId, agencyId]
+  );
+  return agency || null;
+}
+
 // ─── GET /api/prehire-portal/:token ─────────────────────────────────────────
 // Returns portal state: candidate info, org info, tasks, overall progress.
 
@@ -143,19 +159,7 @@ export const getPortal = async (req, res, next) => {
     let agencyRaw = null;
     let supportTeam = { label: 'People Operations', members: [] };
     try {
-      const [agRows] = await pool.execute(
-        `SELECT a.id, a.name, a.official_name, a.logo_url, a.logo_path, a.color_palette, a.theme_settings,
-                a.phone_number, a.portal_url, a.slug, a.custom_domain, a.organization_type, a.feature_flags,
-                a.street_address, a.city, a.state, a.postal_code
-         FROM agencies a
-         JOIN user_agencies ua ON ua.agency_id = a.id
-         LEFT JOIN hire_portal_packets hp ON hp.user_id = ua.user_id AND hp.agency_id = a.id
-         WHERE ua.user_id = ? AND (? IS NULL OR a.id = ?)
-         ORDER BY (hp.user_id IS NOT NULL) DESC, a.id
-         LIMIT 1`,
-        [userId, req.hireAgencyId || null, req.hireAgencyId || null]
-      );
-      agencyRaw = agRows[0] || null;
+      agencyRaw = await findHirePortalAgency(userId, req.hireAgencyId);
       if (agencyRaw) {
         agency = buildAgencyBranding(req, agencyRaw);
         supportTeam = await loadSupportTeam(req, agencyRaw.id);

@@ -246,13 +246,13 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await nextTick();
       expect(state.sessionDurationMinutes).toBe(88);
       expect(state.sessionEndTimeLocal).toBe('10:28');
-      expect(state.pendingDurationChange?.proposedLabel).toBe('90834 × 2');
+      expect(state.durationCodeMismatch?.proposedLabel).toBe('90834 × 2');
       expect(state.sessionScheduledEnd).toBe('2026-11-24T17:00:00Z');
     } finally { wrapper.unmount(); }
   });
 
 
-  it('saves shortened treatment time before confirming a service change in the manual writer',async()=>{
+  it('saves shortened treatment time and applies the selected code with one action in the manual writer',async()=>{
     const {wrapper,state}=await workspace();
     try{
       state.inputText='Synthetic manual session narrative.';state.sessionClinicalSessionId=82;await flushPromises();
@@ -262,7 +262,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       state.narrivaServiceReason='The actual session was shorter due to school testing.';
       vi.mocked(api.patch).mockClear().mockResolvedValue({data:{durationMinutes:45,actualTreatmentTime:{startAt:'2026-12-01T17:20:00Z',endAt:'2026-12-01T18:05:00Z',durationMinutes:45,recordedAt:'2026-12-02T14:00:00Z'}}});
       vi.mocked(api.post).mockClear().mockImplementation(async url=>({data:url.endsWith('/service')?{serviceCode:'90834',session:{id:82,serviceCode:'90834',durationMinutes:45}}:{draft:{id:65}}}));
-      await state.confirmNarrivaService();
+      await state.selectEncounterService('90834', 45);
       expect(api.patch).toHaveBeenCalledWith('/narriva/sessions/82/actual-time',expect.objectContaining({appointmentId:91,startAt:'2026-12-01T17:20:00.000Z',endAt:'2026-12-01T18:05:00.000Z'}),{skipGlobalLoading:true});
       expect(api.post).toHaveBeenCalledWith('/narriva/sessions/82/service',expect.objectContaining({expectedOldServiceCode:'90837',serviceCode:'90834',durationMinutes:45}),{skipGlobalLoading:true});
       expect(state.narrivaServicePending).toBe(false);
@@ -1062,6 +1062,35 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     wrapper.unmount();
   });
 
+  it('exposes a single approved plan as a fallback before writing and uses it for this visit', async () => {
+    const { wrapper, state } = await workspace('psychotherapy');
+    try {
+      state.sessionClinicalSessionId = 90;
+      state.sessionAppointmentId = 190;
+      state.selectedClientId = 202;
+      state.selectedClient = { id: 202, agency_id: 7 };
+      state.dateOfService = '2026-11-16';
+      await flushPromises();
+      state.documentationPlanKeys = new Set();
+      state.chartTreatmentPlans = [{
+        id: 11, agency_id: 7, client_id: 202, created_by_user_id: 502, title: 'Shared approved plan',
+        status: 'active', effective_date: '2026-11-15',
+        goals: [{ id: 30, goal_text: 'Build coping skills', objectives: [{ id: 31, objective_text: 'Practice coping' }] }]
+      }, { id: 12, agency_id: 7, client_id: 202, status: 'draft', effective_date: '2026-11-15' }];
+      await nextTick();
+      const panel = wrapper.get('[aria-label="Treatment plan for this session"]');
+      expect(panel.text()).toContain('Choose an approved plan');
+      expect(wrapper.get('.na-wizard-step2').element.style.display).toBe('none');
+      expect(panel.findAll('option').map(option => option.element.value)).toEqual(['', '11']);
+      await panel.get('select').setValue('11');
+      await flushPromises();
+      expect(state.requestedNotePlanId).toBe(11);
+      expect(state.encounterPlanEligibility).toMatchObject({ eligible: true, planId: 11 });
+      expect(state.progressPlanBlocksWriting).toBe(false);
+      expect(wrapper.get('.na-wizard-step2').element.style.display).not.toBe('none');
+    } finally { wrapper.unmount(); }
+  });
+
   it('feeds MSE history from authorized signed findings and excludes later sessions', async () => {
     const { wrapper, state } = await workspace('psychotherapy');
     state.dateOfService = '2026-11-16';
@@ -1278,13 +1307,13 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await nextTick();
       state.sessionDurationMinutes = null;
       await nextTick();
-      expect(state.pendingDurationChange).toBeNull();
+      expect(state.durationCodeMismatch).toBeNull();
       expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
       state.sessionDurationMinutes = 60;
       await nextTick();
       state.sessionDurationMinutes = '';
       await nextTick();
-      expect(state.pendingDurationChange).toBeNull();
+      expect(state.durationCodeMismatch).toBeNull();
     } finally { wrapper.unmount(); }
   });
 
@@ -1296,18 +1325,17 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await nextTick();
       state.sessionDurationMinutes = 45;
       await nextTick();
-      expect(state.pendingDurationChange).toMatchObject({ currentCode: '90837', minutes: 45 });
+      expect(state.durationCodeMismatch).toMatchObject({ currentCode: '90837', minutes: 45 });
       state.onLibrarySelect({ aid: { id: 'h0004_note', serviceCode: 'H0004' }, categoryId: 'universal' });
       await flushPromises();
       expect(state.actualServiceCode).toBe('H0004');
-      expect(state.pendingDurationChange).toBeNull();
       expect(state.durationCodeMismatch).toBeNull();
       expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
       state.startNewNote();
       state.onLibrarySelect({ aid: { id: 'h0004_note', serviceCode: 'H0004' }, categoryId: 'universal' });
       await flushPromises();
       expect(state.actualServiceCode).toBe('H0004');
-      expect(state.pendingDurationChange).toBeNull();
+      expect(state.durationCodeMismatch).toBeNull();
     } finally { wrapper.unmount(); }
   });
 
@@ -1360,30 +1388,24 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     }finally{wrapper.unmount();}
   });
 
-  it('asks before crossing a CPT band; No restores timing and Yes persists the chosen code', async () => {
+  it('offers a visible single action at a CPT band change and preserves the entered timing', async () => {
     const { wrapper, state } = await workspace();
     try {
       await state.loadDraftIntoWorkspace({ id: 295, agency_id: 7, clinical_session_id: 295, office_event_id: 1295, service_code: '90837', input_text: 'Preserve source.', output_json: { meta: { sessionContext: { serviceCode: '90837', durationMinutes: 60, startTimeLocal: '12:00', endTimeLocal: '13:00' } } } });
       state.sessionDurationMinutes = 55;
       await nextTick();
-      expect(state.pendingDurationChange).toBeNull();
+      expect(state.durationCodeMismatch).toBeNull();
       expect(state.actualServiceCode).toBe('90837');
       state.sessionDurationMinutes = 52;
       await nextTick();
-      expect(document.body.querySelector('[role="alertdialog"]')?.textContent).toContain('90834');
+      expect(wrapper.get('.na-duration-mismatch button').text()).toBe('Use 90834 for 52 minutes');
+      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
       expect(state.actualServiceCode).toBe('90837');
       api.patch.mockClear();
       await state.autosave();
       expect(api.patch).not.toHaveBeenCalled();
-      state.decideDurationCodeChange(false);
-      await nextTick();
-      expect(state.sessionDurationMinutes).toBe(55);
-      expect(state.sessionEndTimeLocal).toBe('12:55');
-      expect(state.actualServiceCode).toBe('90837');
-      state.sessionDurationMinutes = 52;
-      await nextTick();
-      state.decideDurationCodeChange(true);
-      await nextTick();
+      await wrapper.get('.na-duration-mismatch button').trigger('click');
+      await flushPromises();
       expect(state.actualServiceCode).toBe('90834');
       expect(state.sessionDurationMinutes).toBe(52);
       expect(state.sessionEndTimeLocal).toBe('12:52');
@@ -1398,15 +1420,15 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       await state.loadDraftIntoWorkspace({id:294,agency_id:7,service_code:'90837',clinical_session_id:170,office_event_id:1170,input_text:'Keep this retained source.'},{preferredServiceCode:'90834',preferredScheduledStart:'2026-11-02T15:15:00Z',preferredScheduledEnd:'2026-11-02T16:00:00Z'});
       await nextTick();
       expect(state.actualServiceCode).toBe('90837');expect(state.sessionDurationMinutes).toBe(45);
-      expect(state.pendingDurationChange).toMatchObject({previousMinutes:null,proposedCode:'90834'});expect(state.generateDisabled).toBe(true);
+      expect(state.durationCodeMismatch).toMatchObject({proposedCode:'90834'});expect(state.generateDisabled).toBe(true);
       api.patch.mockClear();await state.autosave();expect(api.patch).not.toHaveBeenCalled();
-      state.decideDurationCodeChange(false);await nextTick();
+      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
       expect(state.sessionDurationMinutes).toBe(45);expect(state.actualServiceCode).toBe('90837');expect(state.generateDisabled).toBe(true);
-      expect(wrapper.find('[role="alert"]').text()).toContain('Correct the duration');
+      expect(wrapper.get('.na-duration-mismatch').text()).toContain('Use 90834 for 45 minutes');
       await state.approveNoteOutput();expect(state.approvalError).toContain('Review the duration');
       // Reopen and explicitly accept the matching code. Authored text and session link survive.
       await state.loadDraftIntoWorkspace({id:294,agency_id:7,service_code:'90837',clinical_session_id:170,office_event_id:1170,input_text:'Keep this retained source.'},{preferredScheduledStart:'2026-11-02T15:15:00Z',preferredScheduledEnd:'2026-11-02T16:00:00Z'});
-      state.decideDurationCodeChange(true);await nextTick();await state.autosave();
+      await state.applyDurationServiceCode();await nextTick();await state.autosave();
       expect(api.patch).toHaveBeenCalledWith('/clinical-notes/drafts/294',expect.objectContaining({serviceCode:'90834',inputText:'Keep this retained source.',outputJson:expect.objectContaining({meta:expect.objectContaining({sessionContext:expect.objectContaining({durationMinutes:45,serviceCode:'90834'})})})}),expect.anything());
       expect(state.sessionClinicalSessionId).toBe(170);
       expect(api.patch.mock.calls.at(-1)[1]).not.toHaveProperty('clinicalSessionId');

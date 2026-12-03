@@ -4978,11 +4978,30 @@ async function clientBelongsToOrg({ clientId, orgId }) {
   }
 }
 
-async function providerAssignedToClientInOrg({ providerUserId, clientId, orgId }) {
+async function providerAssignedToClientInOrg({ providerUserId, clientId, orgId, includeCounseling = false }) {
   const pid = parseInt(String(providerUserId), 10);
   const cid = parseInt(String(clientId), 10);
   const oid = parseInt(String(orgId), 10);
   if (!pid || !cid || !oid) return false;
+
+  // The caller has already verified that the client belongs to this school
+  // and that the provider can access the school organization.
+  if (includeCounseling) {
+    const [services] = await pool.execute(
+      `SELECT 1
+       FROM clients c
+       JOIN client_service_enrollments s ON s.client_id=c.id AND s.agency_id=c.agency_id
+       JOIN user_agencies member ON member.user_id=s.provider_user_id AND member.agency_id=s.agency_id AND member.is_active=1
+       WHERE c.id=? AND s.provider_user_id=? AND s.is_active=1
+         AND s.service_kind='counseling' AND s.service_status='active'
+         AND (s.organization_id IN (0, ?) OR EXISTS (
+           SELECT 1 FROM agencies office
+           WHERE office.id=s.organization_id AND office.organization_type IN ('agency','clinical','office')))
+       LIMIT 1`,
+      [cid, pid, oid]
+    );
+    if (services.length) return true;
+  }
 
   // Prefer org-matched CPA; school assignments sometimes omit/mismatch organization_id,
   // so also accept any active CPA when the client belongs to this org (caller verifies belonging).
@@ -5271,7 +5290,7 @@ export const listClientComments = async (req, res, next) => {
     });
     // Providers may only view comments for clients assigned to them in this org.
     if (roleNorm === 'provider' || roleNorm === 'provider_plus') {
-      const assigned = await providerAssignedToClientInOrg({ providerUserId: userId, clientId, orgId });
+      const assigned = await providerAssignedToClientInOrg({ providerUserId: userId, clientId, orgId, includeCounseling: true });
       if (!assigned) return res.status(403).json({ error: { message: 'Access denied' } });
     }
     // Supervisor-only (not admin/super_admin) are scoped to clients assigned to their supervisees.
@@ -5449,7 +5468,7 @@ export const createClientComment = async (req, res, next) => {
     const isSupervisorOnly = await isSupervisorOnlyActor({ userId, role: roleNorm, user: req.user });
     // Providers may only comment for clients assigned to them in this org.
     if (roleNorm === 'provider' || roleNorm === 'provider_plus') {
-      const assigned = await providerAssignedToClientInOrg({ providerUserId: userId, clientId, orgId });
+      const assigned = await providerAssignedToClientInOrg({ providerUserId: userId, clientId, orgId, includeCounseling: true });
       if (!assigned) return res.status(403).json({ error: { message: 'Access denied' } });
     }
     // Supervisor-only (not admin/super_admin) are scoped to clients assigned to their supervisees.

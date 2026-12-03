@@ -1,10 +1,26 @@
-<template><div class="pdf-preview"><p v-if="loading" role="status">Preparing your branded document…</p><div v-else-if="error" role="alert"><p>{{ error }}</p><a v-if="blobUrl" :href="blobUrl" target="_blank" rel="noopener">Open full PDF</a><button type="button" @click="load">Try again</button></div><template v-else><PDFDocumentFillEditor v-if="editable" :pdf-url="blobUrl" :model-value="modelValue" :signature-data="signatureData" :field-definitions="fieldDefinitions" :field-values="fieldValues" @update:field-values="emit('update:fieldValues', $event)" @update:model-value="emit('update:modelValue', $event)" @ready="handleReady" /><PDFPreview v-else :pdf-url="blobUrl" @loaded="handleReady(true)" /><a :href="blobUrl" target="_blank" rel="noopener">Open full PDF</a></template></div></template>
+<template>
+  <div class="pdf-preview">
+    <p v-if="loading" role="status">Preparing your branded document…</p>
+    <div v-else-if="error" role="alert">
+      <p>{{ error }}</p>
+      <button type="button" @click="load">Try again</button>
+    </div>
+    <template v-else>
+      <PDFDocumentFillEditor v-if="editable" :pdf-url="blobUrl" :model-value="modelValue"
+        :signature-data="signatureData" :field-definitions="fieldDefinitions" :field-values="fieldValues"
+        @update:field-values="emit('update:fieldValues', $event)" @update:model-value="emit('update:modelValue', $event)"
+        @ready="handleReady" @preview-error="handlePreviewError" />
+      <PDFPreview v-else :pdf-url="blobUrl" @loaded="handleReady(true)" @preview-error="handlePreviewError" />
+    </template>
+    <a v-if="blobUrl" :href="blobUrl" target="_blank" rel="noopener" @click="emit('opened')">Open full PDF</a>
+  </div>
+</template>
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import PDFDocumentFillEditor from '../documents/PDFDocumentFillEditor.vue';
 import PDFPreview from '../documents/PDFPreview.vue';
 const props = defineProps({ http: Object, url: String, title: String, editable: Boolean, modelValue: { type: Array, default: () => [] }, signatureData: String, fieldDefinitions: { type: Array, default: () => [] }, fieldValues: { type: Object, default: () => ({}) } });
-const emit = defineEmits(['ready', 'update:modelValue', 'update:fieldValues']);
+const emit = defineEmits(['ready', 'opened', 'update:modelValue', 'update:fieldValues']);
 const loading = ref(true), error = ref(''), blobUrl = ref('');
 let generation = 0;
 const previewTimeoutMs = 90000;
@@ -29,6 +45,11 @@ function handleReady(ready) {
   if (ready) clearPreviewTimer();
   else startPreviewTimer();
   emit('ready', ready);
+}
+function handlePreviewError() {
+  clearPreviewTimer();
+  error.value = 'The document could not be displayed here. Open the full PDF or try again.';
+  emit('ready', false);
 }
 async function load() {
   controller?.abort();

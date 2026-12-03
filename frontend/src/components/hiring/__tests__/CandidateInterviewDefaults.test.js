@@ -63,3 +63,14 @@ it('displays the exact interview ID and does not contradict a linked job guide',
  wrapper=mount(Panel,{props:{candidateUserId:31,agencyId:463,jobDescriptionId:42},global:{stubs:{RouterLink:true}}});await flushPromises();
  expect(wrapper.get('.cip-detail').text()).toContain('Interview#81');expect(wrapper.text()).not.toContain('No job description is linked yet');
 });
+
+it('opens the documents on the interview selected in the hub, including an earlier interview', async () => {
+ const get = api.get.getMockImplementation();
+ api.get.mockImplementation(async url => url.endsWith('/candidates/31/interviews') ? {
+   data: { data: [{ id: 15, status: 'completed' }, { id: 9, status: 'completed' }] }
+ } : get(url));
+ wrapper = mount(Panel, {props:{candidateUserId:31,agencyId:6,initialInterviewId:9},global:{stubs:{RouterLink:true}}});
+ await flushPromises();
+ expect(api.get).toHaveBeenCalledWith('/hiring/interview-hub/interviews/9/photos', {skipGlobalLoading:true});
+ expect(api.get.mock.calls.some(([url]) => url.endsWith('/interviews/15/photos'))).toBe(false);
+});

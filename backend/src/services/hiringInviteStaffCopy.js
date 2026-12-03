@@ -28,11 +28,13 @@ export function hiringInviteStaffCopy(message, fallback) {
     return result;
   }
   const alreadyCopy = subject.startsWith(subjectPrefix);
+  const banner = `<p style="font:14px Arial,sans-serif;color:#526469;">${caption}</p>`;
+  const bodyMarker = '<!-- hire-invitation-body -->';
+  const staffHtml = alreadyCopy ? html : html.includes(bodyMarker) ? html.replace(bodyMarker, banner) : banner + html;
   const staffSubject = redact(subject, '[private link]');
   return {
     subject: (alreadyCopy ? staffSubject : subjectPrefix + staffSubject).slice(0, 240),
     text: text ? (alreadyCopy ? '' : `${caption}\n\n`) + redact(text, '[private link]') : html ? null : fallback.text,
-    html: html ? (alreadyCopy ? '' : `<p style="font:14px Arial,sans-serif;color:#526469;">${caption}</p>`)
-      + redact(html.replace(trackingImage, ''), '#private-candidate-link') : null
+    html: html ? redact(staffHtml.replace(trackingImage, ''), '#private-candidate-link') : null
   };
 }

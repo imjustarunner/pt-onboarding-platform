@@ -99,6 +99,7 @@
     <div v-if="loading" class="ilw-empty">Loading interview workspace…</div>
     <div v-if="error" class="ilw-error" role="alert">{{ error }} <button class="ilw-btn" @click="saveArtifacts">Retry save</button></div>
     <template v-if="!loading && interviewId">
+      <InterviewPhotoDocuments v-if="capturePhoto" :interview-id="interviewId" :capture-photo="capturePhoto" />
       <!-- Flow -->
       <div v-show="activeTab === 'flow'" class="ilw-panel">
         <div class="ilw-section-head">
@@ -263,6 +264,7 @@
 </template>
 
 <script setup>
+import InterviewPhotoDocuments from './InterviewPhotoDocuments.vue';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
@@ -274,7 +276,8 @@ const props = defineProps({
   eventId: { type: [Number, String], required: true },
   agencyId: { type: [Number, String], default: null },
   dark: { type: Boolean, default: true },
-  briefTarget: { type: String, default: null }
+  briefTarget: { type: String, default: null },
+  capturePhoto: { type: Function, default: null }
 });
 
 const emit = defineEmits(['finalized', 'loaded', 'guest-access-ended', 'shared-question']);

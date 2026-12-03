@@ -1,5 +1,6 @@
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
+import { hireStageLabel, prehireSentAtSql } from './hiringCandidateStage.service.js';
 import {isStaffAccount} from '../utils/staffEligibility.js';
 import { readAgencyAccess, accessProfileSchemaReady } from './agencyAccessProfiles.service.js';
 
@@ -37,11 +38,21 @@ export function workspaceCandidate(row, now=new Date()) {
   const pending=pendingStatuses.includes(row.candidate_status);
   const closed=stage==='not_hired'||stage==='hired'&&!pending;
   const overdue=Number(row.overdue_tasks || 0);
-  const next=overdue ? 'Overdue hiring task' : Number(row.open_tasks)>0 ? (pending?'Complete required setup tasks':'Complete hiring task')
+  const currentPhase = stage === 'not_hired' ? null : hireStageLabel(row.candidate_status, {
+    prehireSentAt: row.prehire_sent_at, onboardingCompletedAt: row.onboarding_completed_at
+  });
+  const phaseAction = {
+    PENDING_SETUP: row.prehire_sent_at ? 'Awaiting applicant' : 'Prepare or send the offer',
+    PREHIRE_OPEN: 'Review pre-hire progress',
+    PREHIRE_REVIEW: 'Review pre-hire submission',
+    ONBOARDING: row.onboarding_completed_at ? 'Complete internal onboarding' : 'Review onboarding progress',
+    ACTIVE_EMPLOYEE: 'View employee record'
+  }[row.candidate_status];
+  const next= currentPhase && phaseAction ? phaseAction : overdue ? 'Overdue hiring task' : Number(row.open_tasks)>0 ? (pending?'Complete required setup tasks':'Complete hiring task')
     : stage==='applied' ? 'Review application' : stage==='review' ? 'Record a decision'
     : stage==='interview' ? (row.interview_starts_at && +(date(row.interview_starts_at))>+now ? 'Prepare for interview' : 'Record interview feedback')
     : stage==='offered' ? 'Awaiting offer decision' : stage==='not_hired' ? 'Decision recorded' : row.candidate_status==='ONBOARDING' ? 'Complete onboarding requirements' : row.candidate_status==='PREHIRE_REVIEW' ? 'Review pre-hire submission' : pending ? 'Review pre-hire requirements' : 'Continue employee setup';
-  return {...row,stage,stage_label:stageNames[stage] || stage,days_since_activity:days,needs_attention:!closed&&(overdue>0||days>=7||row.candidate_status==='PREHIRE_REVIEW'),
+  return {...row,stage,stage_label:currentPhase || stageNames[stage] || stage,days_since_activity:days,needs_attention:!closed&&(overdue>0||days>=7||row.candidate_status==='PREHIRE_REVIEW'),
     attention_reason:!closed&&overdue>0?'Overdue task':!closed&&row.candidate_status==='PREHIRE_REVIEW'?'Pre-hire ready for review':!closed&&days>=7?'No recorded activity for 7+ days':null,
     next_action:next,average_rating:row.average_rating==null?null:Number(row.average_rating),rating_count:Number(row.rating_count||0),
     overdue_tasks:overdue,open_tasks:Number(row.open_tasks||0)};
@@ -68,6 +79,7 @@ export async function loadHiringWorkspace({userId,query={},companyId=null}, depe
   const base=`FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND COALESCE(ua.is_active,1)=1
     JOIN agencies a ON a.id=ua.agency_id
     JOIN hiring_profiles hp ON hp.candidate_user_id=u.id
+    LEFT JOIN hire_journeys hj ON hj.user_id=u.id AND hj.agency_id=a.id
     LEFT JOIN hiring_job_descriptions jd ON jd.id=hp.job_description_id AND jd.agency_id=a.id
     WHERE a.id IN (${placeholders}) AND COALESCE(u.is_archived,0)=0 AND u.status!='ARCHIVED'
       AND u.role NOT IN ('client','client_guardian','guardian','parent','family_member','school_staff','school_admin','kiosk','athlete')
@@ -78,9 +90,13 @@ export async function loadHiringWorkspace({userId,query={},companyId=null}, depe
   const taskPredicate=`${taskScope} AND t.status NOT IN ('completed','cancelled','deleted')`;
   const activity=`GREATEST(COALESCE(hp.updated_at,hp.created_at),COALESCE((SELECT MAX(n.created_at) FROM hiring_notes n WHERE n.candidate_user_id=u.id),hp.created_at),
     COALESCE((SELECT MAX(r.created_at) FROM hiring_candidate_reviews r WHERE r.candidate_user_id=u.id AND r.agency_id=a.id),hp.created_at),
-    COALESCE((SELECT MAX(t.updated_at) FROM tasks t WHERE ${taskScope}),hp.created_at))`;
+    COALESCE((SELECT MAX(t.updated_at) FROM tasks t WHERE ${taskScope}),hp.created_at),
+    COALESCE((SELECT MAX(i.updated_at) FROM hiring_interviews i WHERE i.candidate_user_id=u.id AND i.agency_id=a.id),hp.created_at),
+    COALESCE(hj.prehire_completed_at,hp.created_at),COALESCE(hj.onboarding_started_at,hp.created_at),
+    COALESCE(hj.onboarding_completed_at,hp.created_at),COALESCE(${prehireSentAtSql},hp.created_at))`;
   const projection=`SELECT u.id AS candidate_id,u.first_name,u.last_name,u.status AS candidate_status,COALESCE(NULLIF(u.personal_email,''),u.email) AS email,
     a.id AS agency_id,a.name AS agency_name,hp.id AS profile_id,LOWER(COALESCE(hp.stage,'applied')) AS stage,COALESCE(jd.title,hp.applied_role,'No job selected') AS job_title,
+    ${prehireSentAtSql} AS prehire_sent_at,hj.onboarding_completed_at,
     hp.job_description_id,hp.created_at AS applied_at,hp.updated_at AS stage_updated_at,hp.interview_starts_at,${activity} AS last_activity_at,
     (SELECT AVG(r.rating) FROM hiring_candidate_reviews r WHERE r.candidate_user_id=u.id AND r.agency_id=a.id) AS average_rating,
     (SELECT COUNT(*) FROM hiring_candidate_reviews r WHERE r.candidate_user_id=u.id AND r.agency_id=a.id) AS rating_count,
@@ -99,7 +115,7 @@ export async function loadHiringWorkspace({userId,query={},companyId=null}, depe
   else if(query.attention)throw fail(400,'Choose a valid follow-up filter.');
   const [counts]=await db.execute(`SELECT stage,COUNT(*) AS count,SUM(${activeCondition}) AS active,SUM(overdue_tasks>0 AND ${activeCondition}) AS overdue,SUM(${attentionCondition} AND ${activeCondition}) AS needs_attention FROM (${projection}) candidates GROUP BY stage`,ids);
   const [[total]]=await db.execute(`SELECT COUNT(*) AS total FROM (${projection}) candidates${filter}`,params);
-  const [rows]=await db.execute(`SELECT * FROM (${projection}) candidates${filter} ORDER BY ${ordering[query.sort]||ordering.attention},agency_id,candidate_id LIMIT ${limit} OFFSET ${offset}`,params);
+  const [rows]=await db.execute(`SELECT * FROM (${projection}) candidates${filter} ORDER BY ${Object.hasOwn(ordering, query.sort) ? ordering[query.sort] : ordering.updated},agency_id,candidate_id LIMIT ${limit} OFFSET ${offset}`,params);
   const stageCounts=Object.fromEntries(counts.map(r=>[r.stage,Number(r.count)]));
   return {companies,rows:rows.map(r=>workspaceCandidate(r)),total:Number(total.total),page,pageSize:limit,stageCounts,
     summary:{active:counts.reduce((sum,r)=>sum+Number(r.active||0),0),needsAttention:counts.reduce((sum,r)=>sum+Number(r.needs_attention||0),0),overdue:counts.reduce((sum,r)=>sum+Number(r.overdue||0),0),notHired:stageCounts.not_hired||0}};

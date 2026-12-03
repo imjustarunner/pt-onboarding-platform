@@ -57,8 +57,8 @@
           </div>
           <section v-if="filingChoices.length" class="attachment-warning" aria-label="Client records for this email">
             <p>Which client or clients is this conversation about? Select every child discussed.</p>
-            <label v-for="client in filingChoices" :key="client.id"><input type="checkbox" v-model="draft.clientIds" :value="client.id" /> {{ client.name }}</label>
-            <button type="button" @click="draft.clientIds=filingChoices.map(c=>c.id)">Select all listed children</button>
+            <label v-for="client in filingChoices" :key="client.id" class="filing-client"><input type="checkbox" v-model="draft.clientIds" :value="client.id" /> <span>{{ client.name }}</span></label>
+            <button v-if="filingChoices.length > 1" type="button" @click="draft.clientIds=filingChoices.map(c=>c.id)">Select all listed children</button>
             <button v-if="filingRequired" type="button" :disabled="!draft.clientIds?.length" @click="send({confirmMissingAttachment:true})">Continue sending</button>
             <button v-if="filingRequired" type="button" @click="deferFiling">Send and flag for filing review</button>
           </section>
@@ -368,4 +368,6 @@ defineExpose({save,saveAndClose,preparePopout});
 .composer-heading{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.composer-heading h1{font-size:18px}.email-composer header{flex-wrap:wrap;gap:12px}
 
 fieldset{border:0;padding:0;margin:0;min-width:0}.email-composer{max-width:1050px;margin:auto;padding:24px;color:var(--text-primary,#20352b);background:var(--bg-primary,#fff);min-height:100vh}header,footer,.recipients,.to-row{display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap}h1{font-size:1.5rem}label{display:flex;flex-direction:column;gap:6px;margin:12px 0;flex:1}input,textarea,select,button{font:inherit;color:inherit;border:1px solid #a5b9af;border-radius:6px;padding:10px;background:transparent}textarea{min-height:250px;resize:vertical;line-height:1.5;width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.5}.send{background:#0047b3;color:white;min-width:120px}.error{color:#af2929}.status{font-size:.85rem;color:#47755f}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}details{margin-top:24px;border-top:1px solid #a5b9af;padding-top:14px;opacity:.85}footer{justify-content:flex-start}@media(max-width:600px){.email-composer{padding:12px}.recipients{display:block}}
+.filing-client { flex-direction: row; align-items: center; gap: 8px; width: fit-content; }
+.filing-client input { margin: 0; flex: none; }
 </style>

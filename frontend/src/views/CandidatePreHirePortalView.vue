@@ -450,7 +450,7 @@
                 <iframe v-if="isContractTask && activeTaskDetail?.document?.htmlContent" ref="contractFrame" class="contract-html-preview" :srcdoc="contractPreviewHtml" sandbox="allow-scripts" :title="activeTask.title || 'Employment agreement'" @load="previewReady = true" />
                 <div v-if="showFieldEntryChoice" class="doc-entry-choice" aria-label="Document entry method">
                   <button type="button" :aria-pressed="entryMode === 'form'" @click="entryMode = 'form'">Fill in fields</button>
-                  <button type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Type on the page</button>
+                  <button v-if="onDocumentFields.length" type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Type on the page</button>
                   <p>{{ requiredFieldProgress }}</p>
                   <p>Your entries are saved when you submit your signature.</p>
                   <template v-if="entryMode === 'form'">
@@ -459,7 +459,7 @@
                   </template>
                 </div>
                 <HireDocumentPreview v-if="activeTaskDetail?.document && !(isContractTask && activeTaskDetail.document.htmlContent)" :key="activeTask.id" :http="portalApi"
-                  :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || entryMode === 'page' && onDocumentFields.length > 0)" :field-definitions="entryMode === 'page' ? onDocumentFields : []" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" />
+                  :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || entryMode === 'page' && onDocumentFields.length > 0)" :field-definitions="entryMode === 'page' ? onDocumentFields : []" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" @opened="openedFormPreview = true" />
                 <div v-if="detachedFields.length && activeTask.status !== 'completed'" class="doc-form-fields">
                   <div v-if="!activeTaskDetail?.document?.htmlContent" class="doc-form-intro">
                     <div class="doc-form-title">{{ activeTask.title }}</div>
@@ -1413,7 +1413,7 @@ const fillableFields = computed(() => {
 const onDocumentFields = computed(() => activeTaskDetail.value?.document?.templateType === 'pdf' ? fillableFields.value.filter(canFillOnDocument) : []);
 const entryMode = ref('page');
 const showFieldEntryChoice = computed(() => activeTask.value?.status !== 'completed' &&
-  activeTask.value?.actionType !== 'review' && !isContractTask.value && onDocumentFields.value.length > 0);
+  activeTask.value?.actionType !== 'review' && !isContractTask.value && fillableFields.value.length > 0);
 const taskPreviewUrl = computed(() => `${portalApi.defaults?.baseURL || '/api'}/prehire-portal/${token.value}/tasks/${activeTask.value?.id}/preview`);
 const canReviewAndSign = computed(() => previewReady.value || (
   showFieldEntryChoice.value && entryMode.value === 'form' && reviewedFormPreview.value
@@ -1490,6 +1490,7 @@ const selectTask = async (task) => {
     if (activeTaskId.value !== task.id) return;
     activeTaskDetail.value = res.data;
     initFieldValues(activeTaskDetail.value);
+    if (!onDocumentFields.value.length && fillableFields.value.length) entryMode.value = 'form';
     if (task.status === 'completed' || activeTaskDetail.value?.auditTrail?.portalConsent?.given) {
       panelStep.value = 'review';
     }
