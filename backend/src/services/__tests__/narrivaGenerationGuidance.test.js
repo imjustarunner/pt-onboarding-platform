@@ -29,8 +29,8 @@ vi.mock('../noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:m.audit}));
 // and preflight. Keep real treatment-plan eligibility rules with approved source
 // records; preflight authorization has its own exact-content integration suite.
 vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js',()=>({default:{
- listByClient:async()=>[{id:31,status:'active'}],
- findById:async()=>({id:31,agency_id:2,client_id:10,status:'active',effective_date:'2026-11-01',goals:[]})
+ listByClient:async()=>[{id:31,status:'active',created_by_user_id:7}],
+ findById:async()=>({id:31,agency_id:2,client_id:10,status:'active',created_by_user_id:7,effective_date:'2026-11-01',goals:[]})
 }}));
 vi.mock('../treatmentPlanRenewal.service.js',async importOriginal=>({...await importOriginal(),loadRenewalPolicy:async()=>({renewAfterDays:90})}));
 vi.mock('../narrivaReview.service.js',()=>({recordNarrivaFinalization:vi.fn(async()=>{}),assertNarrivaPreGeneration:vi.fn(async()=>({reviewId:81,keptAsIs:false,decisions:[],consentStatement:null}))}));
