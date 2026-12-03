@@ -32,6 +32,7 @@ jobs:
       DB_PASSWORD: unused
       HUB_SCOPE_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       PROVIDER_REFERRAL_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
+      BILLING_TEST_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
       NARRIVA_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.coordinated-release.sock
@@ -97,7 +98,7 @@ jobs:
       - name: Plan precedence, Narriva lifecycle and public directory boundaries
         run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js backend/src/services/__tests__/unfinishedDigitalForms.service.test.js
       - name: Preserve strict release validation and dependency gates
-        run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs
+        run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
