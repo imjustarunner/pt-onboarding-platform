@@ -18,3 +18,25 @@ it('ignores stale results and retains typed text after a search failure',async()
  await w.get('input').setValue('gene');await vi.advanceTimersByTimeAsync(250);await vi.dynamicImportSettled();await w.get('input').setValue('depress');reply({data:{items:[{code:'F41.1',description:'Stale match'}]}});await flushPromises();expect(w.text()).not.toContain('Stale match');
  api.post.mockRejectedValueOnce({response:{data:{error:{message:'Search unavailable'}}}});await vi.advanceTimersByTimeAsync(250);await vi.dynamicImportSettled();await flushPromises();expect(w.get('input').element.value).toBe('depress');expect(w.text()).toContain('Search unavailable');w.unmount();
 });
+
+it('browses common choices while respecting the encounter diagnosis filter', async () => {
+ const search = vi.fn(async () => ({ items: [
+   { code: 'F41.9', description: 'Anxiety disorder, unspecified' },
+   { code: 'R45.89', description: 'Other symptoms involving emotional state' },
+   { code: 'Z59.41', description: 'Food insecurity' }
+ ] }));
+ const wrapper = mount(Search, { props: {
+   agencyId: 2, modelValue: '', dateOfService: '2026-12-03', showCommon: true,
+   search, filterResults: item => /^[RZ]/.test(item.code)
+ } });
+ wrapper.get('details').element.open = true;
+ await wrapper.get('details').trigger('toggle');
+ await flushPromises();
+ expect(search).toHaveBeenCalledWith(expect.objectContaining({ common: true, dateOfService: '2026-12-03' }));
+ expect(wrapper.text()).not.toContain('F41.9');
+ expect(wrapper.text()).toContain('R45.89');
+ await wrapper.findAll('button').find(button => button.text().includes('Z59.41')).trigger('click');
+ expect(wrapper.emitted('select')[0][0].code).toBe('Z59.41');
+ expect(wrapper.get('details').element.open).toBe(false);
+ wrapper.unmount();
+});

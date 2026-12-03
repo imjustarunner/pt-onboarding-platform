@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {searchClinicalDiagnoses} from '../clinicalDiagnosisSearch.service.js';
+import {commonClinicalDiagnoses,searchClinicalDiagnoses} from '../clinicalDiagnosisSearch.service.js';
 import {isBillableDiagnosisCode} from '../clinicalDiagnosisCatalog.js';
 describe('versioned CMS diagnosis search',()=>{
  it.each(['gene','generalized anx','anxeity','GAD','F41.1','F411'])('finds canonical generalized anxiety matches for %s',query=>{
@@ -18,4 +18,11 @@ describe('versioned CMS diagnosis search',()=>{
   expect(searchClinicalDiagnoses('zzzzzxyzzzzz',{dateOfService:'2026-11-09'}).items).toEqual([]);
   expect(()=>searchClinicalDiagnoses('F41',{dateOfService:'2020-01-01'})).toThrow('No ICD-10-CM edition');
  });
+});
+
+it('offers canonical common F, R, and Z choices for the active ICD-10-CM edition', () => {
+ const date = '2026-11-09';
+ const { items } = commonClinicalDiagnoses(date);
+ expect(items.map(item => item.code)).toEqual(expect.arrayContaining(['F41.9', 'F32.A', 'R69', 'Z59.41']));
+ expect(items.every(item => item.description && isBillableDiagnosisCode(item.code, date))).toBe(true);
 });

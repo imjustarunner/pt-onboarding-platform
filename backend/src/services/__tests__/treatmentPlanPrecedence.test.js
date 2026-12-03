@@ -79,3 +79,11 @@ test('presentingProblemFromPlan reads discharge_plan block', () => {
   };
   assert.match(presentingProblemFromPlan(plan), /Anxiety at school/);
 });
+
+test('the latest signed assessment takes precedence over the earlier plan diagnosis and rationale', () => {
+  const diagnoses = [
+    { id: 1, icd10_code: 'F41.9', justification: 'Earlier plan.', is_active: 1, is_primary: 0 },
+    { id: 2, icd10_code: 'F41.1', justification: 'New clinical assessment.', is_active: 1, is_primary: 1, documentation_date: '2026-12-03' }
+  ];
+  assert.equal(resolvePrimaryDiagnosisForChart({ diagnoses, plan: { primary_diagnosis_id: 1, diagnostic_justification: 'Earlier plan.' } }), diagnoses[1]);
+});

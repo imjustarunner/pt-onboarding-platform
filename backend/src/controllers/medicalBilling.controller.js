@@ -704,8 +704,8 @@ async function saveTreatmentPlanRequest(req,res,next) {
       dischargePlan: req.body.dischargePlan ? String(req.body.dischargePlan) : null,
       presentingProblem: req.body.presentingProblem || null,
       prescribedFrequency: req.body.prescribedFrequency || null,
-      sourceToolId: assessmentFirst ? assessmentFirstSource
-        : revisionSourceTool || (req.body.sourceToolId && req.body.sourceToolId !== assessmentFirstSource ? String(req.body.sourceToolId) : null),
+      sourceToolId: revisionSourceTool || (assessmentFirst ? assessmentFirstSource
+        : (req.body.sourceToolId && req.body.sourceToolId !== assessmentFirstSource ? String(req.body.sourceToolId) : null)),
       planAidId: planPathway?.id || null,
       createdByUserId: req.user.id,
       primaryDiagnosisId,

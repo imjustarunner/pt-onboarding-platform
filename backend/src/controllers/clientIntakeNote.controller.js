@@ -32,6 +32,7 @@ import { collectClientPhiNames } from '../services/clientPhiNames.service.js';
 import { buildClinicalSummaryText, buildIntakeAnswersText } from './publicIntake.controller.js';
 import { parseIntakeDiagnoses } from '../services/intakeImport.service.js';
 import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
+import { utcToZonedMysqlWall } from '../utils/officeEventDateTime.util.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1222,7 +1223,8 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
         if ((options.length && !selected) || (selectedId && !selected)) {
           return res.status(409).json({ error: { code: 'INTAKE_APPOINTMENT_REVIEW_REQUIRED', message: 'Select the matching intake appointment in the client chart. The appointment must belong to this client, provider and organization.' } });
         }
-        reviewedContext = { ...intakeDraftContext(draft), clinicalSessionId: selected?.clinicalSessionId || null,
+        reviewedContext = { ...context, clinicalSessionId: selected?.clinicalSessionId || null,
+          dateOfService: selected?.startsAt ? utcToZonedMysqlWall(selected.startsAt, selected.timeZone)?.slice(0, 10) : context.dateOfService,
           appointmentId: selected?.appointmentId || null, officeEventId: selected?.officeEventId || null,
           sourceReview: { fingerprint: review.fingerprint, sectionKeys: sections.map(section => section.key),
             reviewedByUserId: req.user.id, reviewedAt: new Date().toISOString(),
@@ -1325,7 +1327,7 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
           try {
             await connection.beginTransaction();
             const psychosocial = String(draftNow.service_code || '').toUpperCase() === 'H0031';
-            const publish = documentationDate
+            const publish = documentationDate && ['confirmed', 'updated'].includes(draftNow.diagnosis_action)
               && await mayPublishChartDiagnoses({ agencyId, clientId, documentationDate, psychosocial }, connection);
             for (const dx of allDiagnoses) {
               const code = String(dx?.code || '').trim().toUpperCase();

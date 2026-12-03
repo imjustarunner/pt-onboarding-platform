@@ -270,3 +270,30 @@ it('keeps imported ratings and saves manually reviewed wording and scores withou
   expect(wrapper.emitted('saved')?.[0]?.[1]?.approval?.providerApproved).toBe(true);
   wrapper.unmount();
 });
+
+it('signs a plan with a measurable assessment objective and defers diagnosis when there is no intake', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { intakeStatus: 'none' } });
+  vi.mocked(api.post).mockResolvedValue({ data: { plan: { id: 18 }, providerApproval: { providerApproved: true, ready: true } } });
+  const wrapper = mount(PlanEditor, { props: { open: true, fullPage: true, mode: 'generated', agencyId: 7, clientId: 9,
+    clientChartHref: '/admin/clients/9', initialPlan: {
+      effectiveDate: '2026-12-03', presentingProblem: 'The client describes disrupted sleep.',
+      prescribedFrequency: 'Weekly', dischargePlan: 'Review findings and agree on the next plan.',
+      goals: [{ goalText: 'Clarify assessment needs', durationMonths: 1, objectives: [
+        { objectiveText: 'Complete an assessment at the next visit.', projectedCompletion: '2027-01-03', skipScale: true }
+      ] }]
+    } } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('No intake on file');
+  expect(wrapper.find('a[href="/admin/clients/9"]').exists()).toBe(true);
+  await wrapper.get('[aria-label="Intake status"] input[type="checkbox"]').setValue(true);
+  await wrapper.get('textarea[id$="diagnosis-deferred"]').setValue('Additional assessment is needed to clarify the reported concerns.');
+  await wrapper.get('input[id$="-measure"]').setValue('Document completion of the assessment and review findings.');
+  await wrapper.findAll('button').find(button => button.text() === 'Sign treatment plan').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans', expect.objectContaining({
+    assessmentFirst: true, diagnoses: [], diagnosisDeferralReason: expect.stringContaining('Additional assessment'),
+    finalize: true, signPlan: true, icd10Code: null
+  }));
+  expect(wrapper.emitted('saved')?.[0]?.[1]).toMatchObject({ finalized: true, approval: { ready: true } });
+  wrapper.unmount();
+});

@@ -683,6 +683,40 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('loads the signed assessment-first plan and its ratings into the same office session without an intake', async () => {
+    const { wrapper, state, router } = await workspace('');
+    let plan;
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/medical-billing/clients/2104/chart'
+      ? { plans: plan ? [plan] : [], latestPlan: plan || null, intakeNotes: [], treatmentPlanIntakeStatus: 'none' } : {} }));
+    try {
+      await state.onDocumentationQueueSelect({
+        clinicalSessionId: 214, officeEventId: 40, agencyId: 7, clientId: 2104, providerUserId: 501,
+        clientName: 'Synthetic client', serviceCode: '90834', dateOfService: '2026-11-30', noteStatus: 'none'
+      });
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('Review imported intake and treatment plan');
+      const create = wrapper.findAll('button').find(button => button.text() === 'Create treatment plan');
+      expect(create?.isVisible()).toBe(true);
+      await create.trigger('click');
+      await flushPromises();
+      const editor = wrapper.getComponent({ name: 'NoteAidTreatmentPlanImportReview' });
+      expect(editor.props()).toMatchObject({ guidedImportReview: false, intakeStatus: 'none', clientId: 2104 });
+      plan = { id: 45, agency_id: 7, client_id: 2104, created_by_user_id: 501, status: 'active', providerApproved: true,
+        effective_date: '2026-11-29', source_tool_id: 'note_aid_assessment_first',
+        goals: [{ id: 12, goal_text: 'Assess the reported concern', objectives: [
+          { id: 13, objective_text: 'Record the client’s baseline rating', scale_start: 2, scale_target: 5 }
+        ] }] };
+      editor.vm.$emit('saved', plan, { finalized: true, approval: { providerApproved: true, ready: true, supervisorRequired: false } });
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/note-aid');
+      expect(state.sessionClinicalSessionId).toBe(214);
+      expect(state.activeTreatmentGoals).toEqual(expect.arrayContaining([expect.objectContaining({
+        id: 12, objectives: expect.arrayContaining([expect.objectContaining({ id: 13 })])
+      })]));
+      expect(state.showObjectiveRatings).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
   it('opens the Bring Up to Date intake first and returns to the same encounter after plan signature', async () => {
     const { wrapper, state, router } = await workspace('');
     let plan = { id: 45, agency_id: 7, client_id: 2104, status: 'draft', source_tool_id: 'client_records_import:sample', goals: [] };

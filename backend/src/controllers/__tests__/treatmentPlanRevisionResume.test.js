@@ -1,16 +1,19 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const m=vi.hoisted(()=>({clinical:vi.fn(),find:vi.fn(),chart:vi.fn(),access:vi.fn(),create:vi.fn(),care:vi.fn(),agency:vi.fn()}));
+const m=vi.hoisted(()=>({clinical:vi.fn(),find:vi.fn(),chart:vi.fn(),access:vi.fn(),create:vi.fn(),care:vi.fn(),agency:vi.fn(),sign:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(async()=>[[]])},onTableWrite:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.clinical}}));
-vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js',()=>({default:{findById:m.find,create:m.create}}));
+vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js',()=>({default:{findById:m.find,create:m.create,voidPacketBootstrapDrafts:vi.fn()}}));
 vi.mock('../../services/clinicalEligibility.service.js',()=>({default:{ensureAgencyAccess:vi.fn()}}));
-vi.mock('../../services/treatmentPlanApproval.service.js',async original=>({...await original(),getTreatmentPlanApproval:async()=>({providerApproved:false})}));
+vi.mock('../../services/treatmentPlanApproval.service.js',async original=>({...await original(),getTreatmentPlanApproval:async()=>({providerApproved:false}),finalizeTreatmentPlanProviderSignature:m.sign}));
 vi.mock('../../services/clientChartRecordRead.service.js',()=>({readChartRecord:m.chart}));
 vi.mock('../../services/safetyPlans/access.js',()=>({clientAccess:m.access}));
 vi.mock('../../services/noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:vi.fn()}));
 vi.mock('../../services/ehrHistoricalImportLock.service.js',()=>({withHistoricalImportLock:async(_agency,_client,_kind,callback)=>callback()}));
 vi.mock('../../services/staffCareEligibility.service.js',()=>({readStaffCareEligibility:m.care,requireStaffCareEligibility:vi.fn()}));
 vi.mock('../../models/Agency.model.js',()=>({default:{findById:m.agency}}));
+vi.mock('../../services/treatmentPlanIntakeStatus.service.js', async original => ({
+ ...await original(), readPlanIntakeStatus: vi.fn(async () => 'none')
+}));
 import {getTreatmentPlanById,saveTreatmentPlanToChart} from '../medicalBilling.controller.js';
 const parent={id:10,agency_id:2,client_id:17,created_by_user_id:7,status:'active',prescribed_frequency:'Weekly'};
 beforeEach(()=>{vi.clearAllMocks();m.access.mockResolvedValue({id:17,agency_id:2});m.clinical.mockResolvedValue([[{id:11}]]);m.chart.mockResolvedValue({revision:3,value:{prescribedFrequency:'Monthly',goals:[]}});m.find.mockImplementation(async id=>Number(id)===10?{...parent}:{...parent,id:11,status:'draft',source_tool_id:'note_aid_revision:10',prescribed_frequency:'Biweekly'});});
@@ -36,4 +39,33 @@ it.each([
  const {next,res}=await save({planAidId:requested});
  expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(201);
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({sourceToolId:'note_aid_revision:10',planAidId:expected}));
+});
+
+it('saves and signs an assessment-first plan without an intake or encounter diagnosis', async () => {
+ const draft = {...parent, id: 11, status: 'draft', goals: []};
+ m.create.mockResolvedValue(draft);
+ m.sign.mockResolvedValue({ plan: {...draft, status:'active'}, approval: { ready: true, providerApproved: true } });
+ const reason = 'Assess the client’s reported difficulty sleeping before confirming a diagnosis.';
+ const { res, next } = await save({
+  status: 'active', finalize: true, signPlan: true, revisionOfPlanId: null, assessmentFirst: true,
+  effectiveDate: '2026-12-03', diagnoses: [], diagnosisDeferralReason: reason,
+  presentingProblem: 'The client reports difficulty sleeping.', dischargePlan: 'Review findings at the next care review.',
+  goals: [{ goalText: 'Review the client’s assessment needs', objectives: [
+   { objectiveText: 'Complete and review the assessment.', projectedCompletion: '2027-01-03', skipScale: true, scaleExemption: 'Document completion and review findings.' }
+  ] }]
+ });
+ expect(next).not.toHaveBeenCalled();
+ expect(res.status).toHaveBeenCalledWith(201);
+ expect(m.create).toHaveBeenCalledWith(expect.objectContaining({
+  sourceToolId: 'note_aid_assessment_first', diagnoses: [], primaryDiagnosisId: null,
+  clinicalSessionId: null, diagnosticJustification: reason
+ }));
+ expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ providerApproval: { ready: true, providerApproved: true } }));
+});
+
+it('reserves assessment-first for chart plans without a billing encounter', async () => {
+ const { res, next } = await save({ assessmentFirst: true, clinicalSessionId: 23, revisionOfPlanId: null });
+ expect(next).not.toHaveBeenCalled();
+ expect(res.status).toHaveBeenCalledWith(400);
+ expect(m.create).not.toHaveBeenCalled();
 });

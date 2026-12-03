@@ -39,12 +39,12 @@ export async function draftPlanDiagnosisJustification({ input, client, user }, {
   let proposed;
   try { proposed = JSON.parse(String(result?.text || '').trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,'')); }
   catch { throw fail(502, 'Narriva did not return a complete justification preview. You can continue editing.'); }
-  const matched = (Array.isArray(proposed?.evidence) ? proposed.evidence : [])
-    .filter(fact => typeof fact === 'string' && fact.trim().length >= 8 && clinicalFacts.includes(fact.trim()))
-    .slice(0, 8);
+  const excerpts = Array.isArray(proposed?.evidence) ? proposed.evidence : [];
+  const matched = excerpts.filter(fact => typeof fact === 'string' && fact.trim().length >= 8 && clinicalFacts.includes(fact.trim()));
+  const allEvidenceVerified = matched.length > 0 && matched.length === excerpts.length;
   const gaps = (Array.isArray(proposed?.gaps) ? proposed.gaps : [])
     .filter(gap => typeof gap === 'string').slice(0, 6).map(gap => gap.slice(0, 400));
   return { code, source: input.source,
-    justification: matched.length && typeof proposed.justification === 'string' ? proposed.justification.trim().slice(0, 4000) : '',
-    evidence: matched, gaps };
+    justification: allEvidenceVerified && typeof proposed.justification === 'string' ? proposed.justification.trim().slice(0, 4000) : '',
+    evidence: matched.slice(0, 8), gaps };
 }
