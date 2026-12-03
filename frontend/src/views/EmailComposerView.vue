@@ -1,6 +1,15 @@
 <template>
-  <main class="email-composer conversa-surface">
-    <header><div class="composer-heading"><ConversaBrand compact /><h1>{{ title }}</h1></div><button type="button" :disabled="busy || loading" @click="saveAndClose">Save &amp; close ×</button></header>
+  <main class="email-composer conversa-surface" :class="{ 'inline-composer': inline }">
+    <header v-if="!docked || record?.state === 'editing'" class="composer-toolbar">
+      <div v-if="!docked" class="composer-heading"><ConversaBrand compact /><h1>{{ title }}</h1></div>
+      <div class="composer-actions">
+        <button v-if="record?.state === 'editing'" class="send" :form="sendFormId" type="submit"
+          :disabled="busy || loading || recipientBlocked || (isCaseloadEmail && !record.audience?.count)">
+          {{ busy ? 'Working…' : `Send · ${draft.undoDelaySeconds}s Undo` }}
+        </button>
+        <button v-if="!docked" type="button" :disabled="busy || loading" @click="saveAndClose">Save &amp; close ×</button>
+      </div>
+    </header>
     <p v-if="error" role="alert" class="error">{{ error }} <button v-if="status==='Draft not saved'" type="button" :disabled="busy" @click="retrySave">Retry saving</button></p>
     <p v-if="loading" role="status">Opening draft…</p>
     <form v-else-if="!record && caseloadAgencies?.length" @submit.prevent="openDraft">
@@ -20,7 +29,7 @@
       <p class="status" role="status">{{ status }}<span v-if="senderPreview?.fromEmail"> · From {{ senderPreview.fromEmail }} · Replies to {{ senderPreview.replyTo }}</span></p>
       <p v-if="senderPreviewUnavailable" role="status">Sender details are temporarily unavailable. Your draft can still be saved; sending will recheck the mailbox.</p>
       <template v-if="record.state === 'editing'">
-        <form @submit.prevent="send"><fieldset :disabled="busy">
+        <form :id="sendFormId" @submit.prevent="send"><fieldset :disabled="busy">
           <section v-if="isCaseloadEmail && record.audience" class="caseload-audience" aria-label="Recipients">
             <strong>{{ record.audience.agencyName || 'My clients' }}</strong>
             <p>{{ record.audience.count }} {{ record.audience.count === 1 ? 'address' : 'addresses' }} will receive a separate Bcc copy.</p>
@@ -50,22 +59,24 @@
           <MessageLinkControl :textarea="bodyInput" :disabled="busy" />
           <label v-if="!isCaseloadEmail" class="files">Attach files<input type="file" multiple @change="attach" /></label>
           <ul v-if="draft.attachments.length"><li v-for="(a,i) in draft.attachments" :key="i">{{ a.filename }} <button type="button" @click="draft.attachments.splice(i,1)">Remove</button></li></ul>
-          <div v-if="confirmAttachment" class="attachment-warning" role="alert">
+          <div v-if="confirmAttachment" ref="attachmentReview" tabindex="-1" class="attachment-warning" role="alert">
             <p>Your message mentions an attachment, but no file is attached.</p>
             <button type="button" @click="send({confirmMissingAttachment:true})">Send without an attachment</button>
             <button type="button" @click="confirmAttachment=false">Keep editing</button>
           </div>
-          <section v-if="filingChoices.length" class="attachment-warning" aria-label="Client records for this email">
+          <section v-if="filingChoices.length" ref="filingReview" tabindex="-1" class="attachment-warning" aria-label="Client records for this email">
             <p>Which client or clients is this conversation about? Select every child discussed.</p>
             <label v-for="client in filingChoices" :key="client.id" class="filing-client"><input type="checkbox" v-model="draft.clientIds" :value="client.id" /> <span>{{ client.name }}</span></label>
             <button v-if="filingChoices.length > 1" type="button" @click="draft.clientIds=filingChoices.map(c=>c.id)">Select all listed children</button>
             <button v-if="filingRequired" type="button" :disabled="!draft.clientIds?.length" @click="send({confirmMissingAttachment:true})">Continue sending</button>
             <button v-if="filingRequired" type="button" @click="deferFiling">Send and flag for filing review</button>
           </section>
-          <EmailDeliveryChoice :info="availabilityPrompt" :busy="busy" @choose="send({confirmMissingAttachment:true,deliveryChoice:$event})" @cancel="availabilityPrompt=null" />
+          <div v-show="availabilityPrompt" ref="deliveryReview" tabindex="-1">
+            <EmailDeliveryChoice :info="availabilityPrompt" :busy="busy" @choose="send({confirmMissingAttachment:true,deliveryChoice:$event})" @cancel="availabilityPrompt=null" />
+          </div>
           <label>Send delay<select v-model.number="draft.undoDelaySeconds"><option v-if="![5,10,20,30,60,120,300,600].includes(draft.undoDelaySeconds)" :value="draft.undoDelaySeconds">{{ draft.undoDelaySeconds }} seconds</option><option :value="5">5 seconds</option><option :value="10">10 seconds</option><option :value="20">20 seconds</option><option :value="30">30 seconds</option><option :value="60">1 minute</option><option :value="120">2 minutes</option><option :value="300">5 minutes</option><option :value="600">10 minutes</option></select></label>
           <p>You can undo during the {{ draft.undoDelaySeconds }}-second delay. If delivery is scheduled for later, you can cancel until sending begins.</p>
-          <footer><button class="send" :disabled="busy || recipientBlocked || (isCaseloadEmail && !record.audience?.count)" type="submit">{{ busy ? 'Working…' : `Send · ${draft.undoDelaySeconds}s Undo` }}</button><button :disabled="busy" type="button" @click="discard">Discard draft</button></footer>
+          <footer><button :disabled="busy" type="button" @click="discard">Discard draft</button></footer>
           <details v-if="draft.quotedHtml || draft.quotedText"><summary>Full email history and formatting</summary><div v-if="draft.quotedHtml" class="quoted-email" v-html="readableEmailHtml({body_html:draft.quotedHtml},{collapseQuotes:false})" /><pre v-else v-html="readableEmailHtml({body_text:draft.quotedText})" /></details>
         </fieldset></form>
       </template>
@@ -88,7 +99,7 @@ import ConversaBrand from '../components/conversa/ConversaBrand.vue';
 import EmailRecipientField from '../components/messages/EmailRecipientField.vue';
 import EmailRecipientCheck from '../components/messages/EmailRecipientCheck.vue';
 import EmailDeliveryChoice from '../components/messages/EmailDeliveryChoice.vue';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import axios from 'axios';
 import api, { messagingRequestOptions } from '../services/messagingApi';
@@ -96,7 +107,7 @@ import { emailReplyRecipients } from '../utils/messageThreads';
 import { emailPreviewText, quoteEmailHistory, quoteEmailHistoryHtml } from '../utils/emailReading';
 import { readableEmailHtml } from '../utils/emailPresentation';
 import { encodeEmailFiles } from '../utils/communicationAttachments';
-const props=defineProps({composeContext:{type:Object,default:null}});
+const props=defineProps({composeContext:{type:Object,default:null},inline:Boolean,docked:Boolean});
 const emit=defineEmits(['close','composer-state']);
 const recipientBlocked = ref(false);
 const schoolGroups = ref([]);
@@ -141,6 +152,7 @@ function replaceRecipient({field,address,replacement}) {
     .map(value => value.toLowerCase() === address.toLowerCase() ? replacement : value).join(', ');
 }
 const route=useRoute(); const router=useRouter(); const context=props.composeContext || route.query; const qv=props.composeContext ? !!context.quickView : route.meta.publicQuickView === true;
+const sendFormId = `email-send-${useId()}`;
 const setDraftRoute=id=>props.composeContext ? Promise.resolve() : router.replace({query:{draftId:id}});
 const record=ref(null),draft=ref({to:'',cc:'',bcc:'',subject:'',text:'',quotedText:'',quotedHtml:'',attachments:[],undoDelaySeconds:undefined});
 const error=ref(''),status=ref(''),loading=ref(true),busy=ref(false),fromEmail=ref(''),bodyInput=ref(null),sendResult=ref(null);
@@ -160,6 +172,12 @@ async function loadFilingChoices(){
 }
 async function deferFiling(){draft.value.deferClientFiling=true;draft.value.clientIds=[];await send({confirmMissingAttachment:true});}
 const showCopyFields=ref(false),confirmAttachment=ref(false),availabilityPrompt=ref(null),confirmedDelivery=ref('');
+const attachmentReview = ref(null), filingReview = ref(null), deliveryReview = ref(null);
+watch([confirmAttachment, filingRequired, availabilityPrompt], ([attachment, filing, availability], previous) => {
+  if (attachment && !previous[0]) attachmentReview.value?.focus();
+  else if (filing && !previous[1]) filingReview.value?.focus();
+  else if (availability && availability !== previous[2]) deliveryReview.value?.focus();
+}, { flush: 'post' });
 async function fetchDelivery(receipt) {
   const path = receipt.batchCount ? `/drafts/${record.value.id}/caseload-delivery`
     : `/conversations/${receipt.conversationId}/messages/${receipt.messageId}/delivery`;
@@ -337,7 +355,7 @@ onMounted(()=>{
   window.addEventListener('beforeunload',beforeUnload);window.addEventListener('online',retrySave);document.addEventListener('visibilitychange',onHidden);
   void openDraft();
 });
-onUnmounted(()=>{clearTimeout(timer);window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('online',retrySave);document.removeEventListener('visibilitychange',onHidden);});
+onUnmounted(()=>{clearTimeout(timer);if(props.inline)save().catch(()=>{});window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('online',retrySave);document.removeEventListener('visibilitychange',onHidden);});
 async function preparePopout(){if(busy.value||loading.value)return null;busy.value=true;try{await save();return record.value?.id;}finally{busy.value=false;}}
 watch([status,error,busy,loading,()=>record.value?.id,()=>draft.value.subject,()=>draft.value.to],()=>emit('composer-state',{draftId:record.value?.id,conversationId:record.value?.conversation_id,mode:record.value?.mode,subject:draft.value.subject,recipient:isCaseloadEmail.value?'My clients':draft.value.to,status:error.value?'Needs attention':status.value,busy:busy.value,loading:loading.value}),{immediate:true});
 watch(() => record.value?.agency_id, async (agencyId, _, onCleanup) => {
@@ -368,6 +386,10 @@ defineExpose({save,saveAndClose,preparePopout});
 .composer-heading{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.composer-heading h1{font-size:18px}.email-composer header{flex-wrap:wrap;gap:12px}
 
 fieldset{border:0;padding:0;margin:0;min-width:0}.email-composer{max-width:1050px;margin:auto;padding:24px;color:var(--text-primary,#20352b);background:var(--bg-primary,#fff);min-height:100vh}header,footer,.recipients,.to-row{display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap}h1{font-size:1.5rem}label{display:flex;flex-direction:column;gap:6px;margin:12px 0;flex:1}input,textarea,select,button{font:inherit;color:inherit;border:1px solid #a5b9af;border-radius:6px;padding:10px;background:transparent}textarea{min-height:250px;resize:vertical;line-height:1.5;width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.5}.send{background:#0047b3;color:white;min-width:120px}.error{color:#af2929}.status{font-size:.85rem;color:#47755f}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}details{margin-top:24px;border-top:1px solid #a5b9af;padding-top:14px;opacity:.85}footer{justify-content:flex-start}@media(max-width:600px){.email-composer{padding:12px}.recipients{display:block}}
+.email-composer.inline-composer { min-height: 0; }
+.email-composer .composer-toolbar { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--bg-primary, #fff); border-bottom: 1px solid var(--border, #cbd5e1); }
+.attachment-warning, [tabindex="-1"] { scroll-margin-top: 84px; }
+.composer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .filing-client { flex-direction: row; align-items: center; gap: 8px; width: fit-content; }
 .filing-client input { margin: 0; flex: none; }
 </style>

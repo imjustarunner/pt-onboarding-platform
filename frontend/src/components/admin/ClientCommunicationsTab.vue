@@ -17,7 +17,7 @@
           </span>
         </p>
       </div>
-      <button v-if="agencyRecord && canEmailGuardian" type="button" class="btn btn-primary" @click="$emit('email-guardian')">Email guardian</button>
+      <button v-if="agencyRecord && canEmailGuardian" type="button" class="btn btn-primary" @click="goToGuardianEmail">Email guardian</button>
       <button v-if="agencyRecord" type="button" class="btn btn-secondary" @click="printRecord()">Print / Download communication record</button>
       <div class="filter-controls" v-if="!loading && items.length">
         <select v-model="channelFilter" class="form-select">
@@ -45,9 +45,27 @@
       :agency-id="agencyId"
       :guardians="guardians" :has-client-phone="hasClientPhone"
       :sms-items="agencyRecord ? auditItems : []"
+      :can-review-recipient-consent="canReviewRecipientConsent"
+      :recipient-consent-agency-id="recipientConsentAgencyId"
       @sent="loadSmsAudit"
     />
     <template v-if="agencyRecord">
+    <div v-if="guardians.length" ref="guardianContacts" class="guardian-summary" tabindex="-1">
+      <span class="muted" style="font-weight: 700;">On this client's account:</span>
+      <span
+        v-for="g in guardians"
+        :key="`g-${g.id}`"
+        class="guardian-chip"
+        :title="g.email || ''"
+      >
+        {{ g.relationshipTitle || 'Guardian' }}: {{ g.name || g.email || `User #${g.id}` }}
+      </span>
+    </div>
+
+    <GuardianContactCard v-for="guardian in guardians" :key="guardian.id" :guardian-id="Number(guardian.id)"
+      :client-id="clientId" show-account-link inline-email
+      @email-updated="loadClientConversations" @disconnected="loadCommunications" />
+
     <SecureSessionCommentHistory v-if="canUseSessionComments(viewerRole)" :client-id="clientId" :family="familyViewer" />
     <ClientSecureMessageRecords :client-id="clientId" />
     <SchoolAbsenceRecords v-if="organizationId" :client-id="clientId" />
@@ -75,20 +93,6 @@
         </template>
       </dl>
     </section>
-
-    <div v-if="guardians.length" class="guardian-summary">
-      <span class="muted" style="font-weight: 700;">On this client's account:</span>
-      <span
-        v-for="g in guardians"
-        :key="`g-${g.id}`"
-        class="guardian-chip"
-        :title="g.email || ''"
-      >
-        {{ g.relationshipTitle || 'Guardian' }}: {{ g.name || g.email || `User #${g.id}` }}
-      </span>
-    </div>
-
-    <GuardianContactCard v-for="guardian in guardians" :key="guardian.id" :guardian-id="Number(guardian.id)" :client-id="clientId" show-account-link @disconnected="loadCommunications" />
 
     <section class="sms-audit-card">
       <div class="sms-audit-head">
@@ -392,9 +396,11 @@ const schoolViewer = computed(() => viewerRole.value === 'school_staff');
 const familyViewer = computed(() => viewerRole.value === 'client_guardian' || viewerRole.value === 'client');
 const agencyRecord = computed(() => !schoolViewer.value && !familyViewer.value);
 
-defineEmits(['email-guardian']);
+const emit = defineEmits(['email-guardian']);
 const props = defineProps({
   canEmailGuardian: Boolean,
+  canReviewRecipientConsent: Boolean,
+  recipientConsentAgencyId: { type: Number, default: null },
   clientId: { type: Number, required: true },
   organizationId: { type: [Number, String], default: 0 },
   agencyId: { type: [Number, String], default: 0 }
@@ -407,6 +413,14 @@ async function openClientThread(thread){try{const {data}=await api.get(`/clients
 async function printRecord(conversationId=null){try{await openCommunicationPrint(()=>api.get(`/clients/${props.clientId}/communications/export`,{params:{conversationId:conversationId || undefined},responseType:'text'}),`client-${props.clientId}-communications.html`);}catch(e){error.value=e.response?.data?.error?.message || 'Could not prepare the communication record';}}
 const items = ref([]);
 const guardians = ref([]);
+const guardianContacts = ref(null);
+function goToGuardianEmail() {
+  if (guardianContacts.value && guardians.value.some(guardian => guardian.email)) {
+    guardianContacts.value.focus();
+  } else {
+    emit('email-guardian');
+  }
+}
 const hasClientPhone = ref(false);
 const counts = ref({ total: 0, email: 0, sms: 0, opened: 0, failed: 0 });
 const loading = ref(false);
@@ -476,27 +490,32 @@ const titleFor = (item) => {
 };
 
 let communicationLoadGeneration = 0;
-const loadCommunications = async () => {
+const loadClientConversations = () => loadCommunications({ historyOnly: true });
+const loadCommunications = async ({ historyOnly = false } = {}) => {
   const generation = ++communicationLoadGeneration;
   const clientId = props.clientId;
   if (!props.clientId) return;
   loading.value = true;
   error.value = '';
-  items.value = [];
-  guardians.value = [];
-  hasClientPhone.value = false;
-  conversations.value = [];
-  counts.value = { total:0,email:0,sms:0,opened:0,failed:0 };
-  viewingThread.value = null;
-  viewingEmail.value = null;
+  if (!historyOnly) {
+    items.value = [];
+    guardians.value = [];
+    hasClientPhone.value = false;
+    conversations.value = [];
+    counts.value = { total:0,email:0,sms:0,opened:0,failed:0 };
+    viewingThread.value = null;
+    viewingEmail.value = null;
+  }
   try {
     const resp = await api.get(`/clients/${clientId}/communications`);
     if (generation !== communicationLoadGeneration || clientId !== props.clientId) return;
     const data = resp.data || {};
     conversations.value = data.conversations || [];
     items.value = Array.isArray(data.items) ? data.items : [];
-    hasClientPhone.value = data.client?.hasContactPhone === true;
-    guardians.value = Array.isArray(data.guardians) ? data.guardians : [];
+    if (!historyOnly) {
+      hasClientPhone.value = data.client?.hasContactPhone === true;
+      guardians.value = Array.isArray(data.guardians) ? data.guardians : [];
+    }
     counts.value = data.counts || { total: 0, email: 0, sms: 0, opened: 0, failed: 0 };
   } catch (err) {
     if (generation !== communicationLoadGeneration || clientId !== props.clientId) return;

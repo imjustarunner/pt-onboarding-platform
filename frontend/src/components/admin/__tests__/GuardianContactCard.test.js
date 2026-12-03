@@ -64,3 +64,28 @@ it('shows a valid account with no linked clients without offering client outreac
  expect(w.find('button').exists()).toBe(false);
  w.unmount();
 });
+
+it('opens the full composer inside Messages with the selected agency and client records', async () => {
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/voicemails') ? { conversations: [] } : {
+    guardian: { id: 30, name: 'Synthetic Guardian', email: 'guardian@example.test' },
+    clients: [1, 2].map(id => ({ id, name: `Client ${id}`, agencyId: 4, agencyName: 'Synthetic Practice' }))
+  } }));
+  openEmailComposer.mockClear();
+  const wrapper = mount(Card, {
+    props: { guardianId: 30, clientId: 1, inlineEmail: true },
+    global: { stubs: { EmailComposer: { name: 'EmailComposer', props: ['composeContext'], emits: ['close'], template: '<button type="button" @click="$emit(\'close\')">Save & close</button>' } } }
+  });
+  await flushPromises();
+  await wrapper.findAll('input')[1].setValue(true);
+  await wrapper.get('button').trigger('click');
+  await flushPromises();
+  const editor = wrapper.getComponent({ name: 'EmailComposer' });
+  expect(wrapper.get('.guardian-email-composer').element.contains(editor.element)).toBe(true);
+  expect(editor.props('composeContext')).toEqual({ mode: 'new', agencyId: 4, to: 'guardian@example.test', clientIds: '1,2' });
+  expect(openEmailComposer).not.toHaveBeenCalled();
+  expect(wrapper.findAll('input').every(input => input.element.disabled)).toBe(true);
+  await editor.get('button').trigger('click');
+  expect(wrapper.find('.guardian-email-composer').exists()).toBe(false);
+  expect(wrapper.emitted('email-updated')).toHaveLength(1);
+  wrapper.unmount();
+});
