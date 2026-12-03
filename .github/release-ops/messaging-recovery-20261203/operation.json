@@ -1,7 +1,9 @@
 {
-  "operation": "verify",
+  "operation": "apply",
   "candidateCommit": "c24640991f7e6b635efc5a665bef9fbe1de24a1c",
   "expectedMain": "94c663a257327e5a80744f6475598ca7f32e3459",
   "acceptanceRun": 47175565142,
-  "authorization": "Owner supplied release handoffs and standing release coordinator authorization"
+  "authorization": "Owner supplied release handoffs and standing release coordinator authorization",
+  "verifiedPreflightRun": 47177666988,
+  "verifiedPreflightArtifactSha256": "d4a34b1286107824c89af1b411c6bdf4ef572386660b80ec8c03b4e73be27a83"
 }
