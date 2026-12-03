@@ -1022,6 +1022,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === '/clinical-notes/generate')).toBe(false);
     state.latestTreatmentPlan = { id: 81, agency_id: 7, client_id: 202, status: 'active', effective_date: '2020-01-01', goals: [{ goal_text: 'Coping', objectives: [{ objective_text: 'Practice coping' }] }] };
     expect(state.generateDisabled).toBe(true);
+    state.documentationPlanKeys = new Set(['7:202:81']);
     state.chartTreatmentPlans = [state.latestTreatmentPlan];
     expect(state.encounterPlanEligibility.code).toBe('treatment_plan_expired');
     wrapper.unmount();
@@ -1033,6 +1034,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.dateOfService = '2026-11-16';
     await flushPromises();
     const approved = { id: 10, agency_id: 7, client_id: 202, status: 'active', effective_date: '2026-11-17', goals: [{ id: 1, goal_text: 'A goal', objectives: [{ id: 2, objective_text: 'An objective' }] }] };
+    state.documentationPlanKeys = new Set(['7:202:10', '7:202:11', '7:202:12']);
     state.chartTreatmentPlans = [{ ...approved, id: 12, status: 'draft', effective_date: '2026-11-19' }, { ...approved, id: 11, status: 'draft', effective_date: '2026-11-18' }, approved];
     state.planDraftEditorId = 11;
     state.latestTreatmentPlan = approved;
@@ -1046,6 +1048,17 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.dateOfService = '2026-11-09';
     await nextTick();
     expect(state.progressPlanIsCurrent).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('retains shared plan history while automatic eligibility obeys the provider default', async () => {
+    const { wrapper, state } = await workspace('psychotherapy');
+    state.selectedClientId = 202; state.dateOfService = '2026-11-16'; await flushPromises();
+    const own = { id: 10, agency_id: 7, client_id: 202, created_by_user_id: 501, status: 'active', effective_date: '2026-11-14', goals: [] };
+    const other = { ...own, id: 11, created_by_user_id: 502, effective_date: '2026-11-15' };
+    state.documentationPlanKeys = new Set(['7:202:10']); state.chartTreatmentPlans = [own, other]; await nextTick();
+    expect(state.encounterPlanEligibility.planId).toBe(10); expect(state.notePlanHistory.map(plan=>plan.id)).toEqual([11, 10]);
+    state.documentationPlanKeys = new Set(); await nextTick(); expect(state.encounterPlanEligibility.eligible).toBe(false);
     wrapper.unmount();
   });
 
