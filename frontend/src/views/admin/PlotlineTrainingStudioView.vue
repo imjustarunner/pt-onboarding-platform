@@ -31,6 +31,10 @@
       </div>
     </form>
 
+    <nav v-if="!teamView" class="pl-actions studio-nav" aria-label="Training tools">
+      <router-link :to="`/${route.params.organizationSlug}/admin/modules`">Courses &amp; learning paths</router-link>
+      <router-link :to="`/${route.params.organizationSlug}/admin/hiring/onboarding-library?agencyId=${companyId}`">Onboarding library</router-link>
+    </nav>
     <section class="studio-library" aria-labelledby="lesson-library-heading">
       <div class="library-toolbar">
         <h2 id="lesson-library-heading">Lessons <span>{{ lessons.length }}</span></h2>
@@ -70,7 +74,8 @@ import { plotlineLessonStarters as lessonStarters } from '../../utils/plotlineLe
 const route = useRoute();
 const router = useRouter();
 const teamView = computed(() => !!route.meta?.plotlineTeamTraining);
-const { company: agency, companyId } = usePlotlineCompanyScope(route, useAgencyStore());
+const { company: agency } = usePlotlineCompanyScope(route, useAgencyStore());
+const companyId = computed(() => Number(agency.value?.id) || null);
 const lessons = ref([]);
 const loading = ref(true);
 const error = ref('');
@@ -85,7 +90,7 @@ const titleInput = ref(null);
 const stateOf = lesson => lesson.publish_status || (lesson.is_active ? 'published' : 'draft');
 const filtered = computed(() => lessons.value.filter(lesson =>
   (!status.value || stateOf(lesson) === status.value) &&
-  lesson.title.toLowerCase().includes(query.value.trim().toLowerCase())
+  [lesson.title, lesson.description].some(value => String(value || '').toLowerCase().includes(query.value.trim().toLowerCase()))
 ));
 const builderLink = id => `/${route.params.organizationSlug}/admin/modules/${id}/builder`;
 
@@ -111,7 +116,7 @@ watch([companyId, () => route.params.organizationSlug, teamView], async ([id]) =
   if (!id) return;
   try {
     const { data } = await api.get('/modules', { params: { agencyId: id } });
-    if (current === request) lessons.value = data.filter(lesson => Number(lesson.agency_id) === id && (!teamView.value || stateOf(lesson) === 'published'));
+    if (current === request) lessons.value = data.filter(lesson => Number(lesson.agency_id) === id && !Number(lesson.is_archived) && !Number(lesson.is_custom_input_module) && (!teamView.value || stateOf(lesson) === 'published'));
   } catch (e) {
     if (current === request) error.value = e.response?.data?.error?.message || 'Lessons could not be loaded.';
   } finally {
@@ -144,6 +149,7 @@ async function create() {
 .studio-home { max-width: 1220px; margin: auto; padding: clamp(16px, 4vw, 48px); }
 .studio-hero { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 18px; padding: clamp(22px, 4vw, 42px); background: #eaf1e9; border-radius: var(--pl-company-radius); border: 1px solid #d6e4d7; }
 .studio-hero h1 { font-size: clamp(2rem, 5vw, 3.3rem); margin: 8px 0; }
+.studio-nav { margin: 18px 0; gap: 20px; }
 .studio-hero p, .create-lesson h2 { margin: 0; }
 .create-lesson { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 24px 0; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

@@ -9,7 +9,10 @@
         v-for="(step, index) in steps"
         :key="step.id"
         class="step-item"
+        @dragover="canEdit && $event.preventDefault()"
+        @drop.prevent="dropOn(step.id)"
       >
+        <span v-if="canEdit" draggable="true" class="drag-handle" aria-hidden="true" title="Drag to reorder" @dragstart="startDrag(step.id, $event)" @dragend="dragged = null">⠿</span>
         <div class="step-order">{{ index + 1 }}</div>
         <div class="step-type-badge">{{ stepTypeLabel(step.stepType) }}</div>
         <div class="step-info">
@@ -69,13 +72,31 @@
 </template>
 
 <script setup>
-defineProps({
+import { ref } from 'vue';
+const props = defineProps({
   steps: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
   canEdit: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['move', 'remove', 'edit-module', 'update-due-days']);
+const emit = defineEmits(['move', 'remove', 'edit-module', 'update-due-days', 'reorder']);
+const dragged = ref(null);
+
+function startDrag(id, event) {
+  dragged.value = id;
+  event.dataTransfer.setData('text/plain', String(id));
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+function dropOn(target) {
+  const ids = props.steps.map(step => step.id);
+  const source = ids.indexOf(dragged.value), destination = ids.indexOf(target);
+  dragged.value = null;
+  if (!props.canEdit || source < 0 || destination < 0 || source === destination) return;
+  const [id] = ids.splice(source, 1);
+  ids.splice(destination, 0, id);
+  emit('reorder', ids);
+}
 
 const stepTypeLabel = (type) => {
   if (type === 'module') return 'Lesson';
@@ -92,6 +113,7 @@ const onDueDaysChange = (step, event) => {
 </script>
 
 <style scoped>
+.drag-handle { cursor: grab; padding: 6px; }
 .steps-list {
   padding: 0;
 }

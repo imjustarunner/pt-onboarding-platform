@@ -22,6 +22,10 @@ describe('buildHiringInterviewTitle', () => {
 });
 
 describe('suggestInterviewRound', () => {
+  it('keeps the initial interview next after a screener call', () => {
+    expect(suggestInterviewRound([{ status: 'completed', interview_round: 'screener' }])).toBe('initial');
+  });
+
   it('advances through initial, second, third, panel', () => {
     expect(suggestInterviewRound([])).toBe('initial');
     expect(suggestInterviewRound([{ status: 'completed' }])).toBe('second');

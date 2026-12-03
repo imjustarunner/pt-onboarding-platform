@@ -2,14 +2,14 @@
   <div class="add-step-menu">
     <div class="add-step-row">
       <select v-model="selectedModuleId" class="filter-select">
-        <option value="">Link module…</option>
+        <option value="">Link lesson…</option>
         <option v-for="m in availableModules" :key="m.id" :value="m.id">{{ m.title }}</option>
       </select>
       <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedModuleId" @click="addStep('module', selectedModuleId)">
-        Add module
+        Add lesson
       </button>
     </div>
-    <div class="add-step-row">
+    <div v-if="allowPaperwork" class="add-step-row">
       <select v-model="selectedChecklistId" class="filter-select">
         <option value="">Link checklist item…</option>
         <option v-for="item in availableChecklistItems" :key="item.id" :value="item.id">{{ item.item_label }}</option>
@@ -18,7 +18,7 @@
         Add checklist
       </button>
     </div>
-    <div class="add-step-row">
+    <div v-if="allowPaperwork" class="add-step-row">
       <select v-model="selectedDocumentId" class="filter-select">
         <option value="">Link document…</option>
         <option v-for="doc in availableDocuments" :key="doc.id" :value="doc.id">{{ doc.name }}</option>
@@ -32,8 +32,8 @@
       </button>
     </div>
     <div class="add-step-row add-step-actions">
-      <button type="button" class="btn btn-secondary btn-sm" @click="$emit('create-module')">Create new module</button>
-      <button type="button" class="btn btn-secondary btn-sm" @click="$emit('focus-settings')">Focus settings…</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="$emit('create-module')">Create lesson</button>
+      <button type="button" class="btn btn-secondary btn-sm" @click="$emit('focus-settings')">Course settings</button>
     </div>
   </div>
 </template>
@@ -42,6 +42,7 @@
 import { ref } from 'vue';
 
 defineProps({
+  allowPaperwork: { type: Boolean, default: true },
   availableModules: { type: Array, default: () => [] },
   availableChecklistItems: { type: Array, default: () => [] },
   availableDocuments: { type: Array, default: () => [] }

@@ -6,9 +6,27 @@
     <template v-if="state && !loading">
       <nav class="phase-tabs" aria-label="Person’s hire package"><button v-for="p in phases" :key="p.key" :aria-pressed="phase === p.key" @click="switchPhase(p.key)"><strong>{{ p.label }}</strong><span>{{ state.phases[p.key].closed ? 'Submitted · retained' : state.phases[p.key].preparing ? 'Prepare for later' : 'In progress' }}{{ isDirty(p.key) ? ' · Unsaved' : '' }}</span></button></nav>
       <section class="package-heading"><div><h2>{{ phaseLabel }} package</h2><p>Changes here apply to {{ personName }}. Switch packages above without leaving their record.</p></div><a :href="settingsUrl" target="_blank" rel="noopener">Edit {{ phaseLabel.toLowerCase() }} defaults ↗</a></section>
-      <p v-if="current.closed" class="notice">This submitted package is retained for review. Completed documents and responses remain available from the employee profile.</p>
+      <p v-if="current.closed" class="notice">This submitted package is retained for review. Open the submitted documents below.</p>
       <p v-else-if="current.preparing" class="notice">Prepare and save onboarding now. These steps become available to the employee when People Operations moves them to onboarding after pre-hire review.</p>
+      <p v-if="current.activityTime" class="notice">
+        Recorded onboarding time · {{ Math.round(current.activityTime.seconds / 60) }} min.
+        {{ current.activityTime.claims ? `${current.activityTime.claims} payroll claim${current.activityTime.claims === 1 ? '' : 's'} submitted for review.` : '' }}
+      </p>
       <p v-if="saved" class="success" role="status">{{ saved }}</p>
+      <section v-if="phase === 'onboarding' && state.internalReview" id="internal-onboarding" class="card">
+        <h3>Internal onboarding</h3>
+        <p v-if="state.internalReview.completedAt">Review completed and employee activated.</p>
+        <p v-else-if="!state.internalReview.assignedToMe">Waiting for the assigned reviewer to complete internal onboarding.</p>
+        <form v-else @submit.prevent="activate">
+          <p>Review signed documents in both packages and confirm each staff step. Completing this review activates the account and assigns orientation.</p>
+          <label v-for="(item, index) in state.internalReview.checklist" :key="item.label" class="review-check">
+            <input v-model="internalChecks" type="checkbox" :value="index" :disabled="activating" />{{ item.label }}
+          </label>
+          <button type="submit" class="primary" :disabled="activating || internalChecks.length !== state.internalReview.checklist.length">
+            {{ activating ? 'Activating…' : 'Complete internal onboarding and activate' }}
+          </button>
+        </form>
+      </section>
       <form @submit.prevent="save">
         <fieldset :disabled="current.closed || saving">
           <section class="card"><h3>Document and training collection</h3><label>Collection for {{ personName }}<select v-model="draft.packageId"><option :value="null">Individual steps only</option><option v-for="pkg in phasePackages" :key="pkg.id" :value="pkg.id">{{ pkg.name }}{{ Number(pkg.id) === Number(current.suggestedPackageId) ? ' · Suggested' : '' }}</option></select></label><p v-if="!current.preparing">Applying another collection adds its assignments. Previously assigned documents, training and completion records stay with this person.</p><p v-else>Choose the shared collection to assign when onboarding starts.</p></section>
@@ -31,16 +49,16 @@
         <p>Candidate response · {{ current.credentialReview.confirmed || 'No credentials listed' }}</p>
         <p v-if="current.credentialReview.agreement !== current.credentialReview.confirmed">Review the updated credentials before confirming the person’s credential record.</p>
       </section>
-      <section v-if="phase === 'pre_hire' && (current.files?.length || signedPrehireTasks.length)" class="card">
-        <h3>Retained pre-hire documents</h3>
+      <section v-if="current.files?.length || signedTasks.length" class="card">
+        <h3>Submitted {{ phaseLabel.toLowerCase() }} documents</h3>
         <ul class="assignments">
-          <li v-for="file in current.files || []" :key="`file-${file.id}`"><span>{{ file.title }}</span><button type="button" @click="downloadHireFile(`/users/${userId}/admin-docs/${file.id}/view`, file.title)">Download</button></li>
-          <li v-for="task in signedPrehireTasks" :key="`task-${task.id}`"><span>{{ task.title }}</span><button type="button" @click="downloadHireFile(`/document-signing/${task.id}/view`, `${task.title}.pdf`)">Download signed PDF</button></li>
+          <li v-for="file in current.files || []" :key="`${file.kind}-${file.id}`">
+            <span>{{ file.title }}</span><button type="button" @click="downloadArtifact(file.kind || 'receipt', file.id, file.title)">Download</button>
+          </li>
+          <li v-for="task in signedTasks" :key="`task-${task.id}`">
+            <span>{{ task.title }}</span><button type="button" @click="downloadArtifact('signed', task.id, `${task.title}.pdf`)">Download signed PDF</button>
+          </li>
         </ul>
-      </section>
-      <section v-if="phase === 'pre_hire' && employmentAgreement" class="card">
-        <h3>Employment agreement</h3>
-        <button type="button" @click="downloadHireFile(`/document-signing/${employmentAgreement.id}/view`, 'Employment agreement.pdf')">Download signed agreement PDF</button>
       </section>
       <section v-if="phase === 'onboarding' && current.preparing" class="card start-onboarding"><h3>Start onboarding</h3><p v-if="state.candidate.status !== 'PREHIRE_REVIEW'">Available after the employee submits pre-hire for review.</p><p v-else>Review the saved package and access details before starting onboarding.</p><button class="primary" :disabled="state.candidate.status !== 'PREHIRE_REVIEW' || anyDirty || saving" @click="showPromote = true">Review &amp; move to onboarding</button><p v-if="anyDirty">Save your package changes before continuing.</p></section>
     </template>
@@ -67,10 +85,14 @@ const phases = [{ key: 'pre_hire', label: 'Pre-hire' }, { key: 'onboarding', lab
 const phase = ref(route.query.phase === 'onboarding' ? 'onboarding' : 'pre_hire');
 const phaseLabel = computed(() => phases.find(p => p.key === phase.value).label);
 const state = ref(null), drafts = ref({}), originals = ref({}), packages = ref([]), templates = ref([]);
+const internalChecks = ref([]), activating = ref(false);
 const loading = ref(false), saving = ref(false), error = ref(''), saved = ref(''), showPromote = ref(false);
 const current = computed(() => state.value?.phases[phase.value]);
-const signedPrehireTasks = computed(() => (current.value?.tasks || []).filter(task => task.status === 'completed' && task.signed));
-const employmentAgreement = computed(() => signedPrehireTasks.value.find(task => task.employmentAgreement));
+const signedTasks = computed(() => (current.value?.tasks || []).filter(task => task.status === 'completed' && task.signed));
+
+function downloadArtifact(kind, id, name) {
+  return downloadHireFile(`/hiring/candidates/${userId.value}/hire-artifacts/${kind}/${encodeURIComponent(id)}`, name);
+}
 async function downloadHireFile(path, title) {
   error.value = '';
   try {
@@ -121,14 +143,28 @@ async function save() {
   } catch (e) { error.value = e.response?.data?.error?.message || 'Could not save the package. Your edits are still here.'; }
   finally { saving.value = false; }
 }
+async function activate() {
+  activating.value = true;
+  error.value = '';
+  try {
+    await api.post(`/hiring/candidates/${userId.value}/internal-onboarding/complete`,
+      { checked: internalChecks.value }, { params: { agencyId: agencyId.value } });
+    await load();
+    saved.value = 'Internal onboarding completed. The employee is active and orientation is assigned.';
+  } catch (e) {
+    error.value = e.response?.data?.error?.message || 'Could not complete internal onboarding.';
+  } finally {
+    activating.value = false;
+  }
+}
 async function promoted() { showPromote.value = false; phase.value = 'onboarding'; await load(); }
 watch(() => route.query.phase, value => { phase.value = value === 'onboarding' ? 'onboarding' : 'pre_hire'; });
-watch([userId, agencyId], load, { immediate: true });
+watch([userId, agencyId], () => { internalChecks.value = []; load(); }, { immediate: true });
 const canLeave = () => !saving.value && (!anyDirty.value || window.confirm('Leave without saving your package changes?'));
 onBeforeRouteLeave(canLeave);
 onBeforeRouteUpdate((to, from) => to.params.userId === from.params.userId && to.query.agencyId === from.query.agencyId ? true : canLeave());
 </script>
 <style scoped>
 .hire-packages{max-width:1180px;margin:auto;padding:28px;color:#243b53;font:14px/1.6 'Plotline Inter',Inter,system-ui,sans-serif}header,.package-heading{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:24px}h1{font-size:30px}h1,h2,h3{color:#243b53;margin:0 0 8px}p{color:#5c6d82;margin:6px 0 14px}.eyebrow{text-transform:uppercase;font-size:11px;letter-spacing:.12em}a{color:#345d86}.phase-tabs{display:flex;gap:8px;padding:6px;background:#eef3f8;border-radius:12px;margin:24px 0}.phase-tabs button{flex:1;text-align:left;border:0;background:transparent;padding:15px 20px}.phase-tabs span{display:block;font-size:12px;font-weight:400;color:#5c6d82}.phase-tabs [aria-pressed=true]{background:white;box-shadow:0 2px 6px #15243b12}.card{padding:24px;background:white;border:1px solid #dfe5ed;border-radius:12px;margin:20px 0}.notice{padding:16px 20px;background:#eef3f8;border-radius:10px}.error{padding:14px;background:#fff1f0;color:#922d25}.success{padding:14px;background:#edf5ef;color:#28543a}fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{opacity:.8}label{display:block;font-weight:600}select{display:block;width:100%;padding:11px;border:1px solid #ccd6e1;border-radius:7px;margin-top:7px;background:white;font:inherit}button{font:inherit;cursor:pointer;border:1px solid #ccd6e1;background:white;color:#243b53;border-radius:8px;padding:10px 16px}button:disabled{opacity:.55;cursor:default}.primary{background:#243b53;color:white;border-color:#243b53}.save-row{display:flex;gap:16px;align-items:center;margin:24px 0}.save-row span{font-size:12px;color:#5c6d82}.assignments{list-style:none;padding:0}.assignments li{display:flex;justify-content:space-between;gap:20px;border-bottom:1px solid #e5eaf0;padding:12px 0}.task-status{color:#5c6d82;font-size:12px}button:focus-visible,a:focus-visible{outline:3px solid #88a7c5;outline-offset:3px}@media(max-width:650px){.hire-packages{padding:16px}header,.package-heading,.save-row{align-items:flex-start;flex-direction:column}.card{padding:16px}.phase-tabs button{padding:12px}}
-.profile-answer{white-space:pre-wrap;margin:0 0 12px;overflow-wrap:anywhere}
+.review-check{display:flex;align-items:center;gap:8px;margin:10px 0;font-weight:500}.profile-answer{white-space:pre-wrap;margin:0 0 12px;overflow-wrap:anywhere}
 </style>

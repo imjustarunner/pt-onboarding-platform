@@ -55,6 +55,8 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
     AND status NOT IN ('deleted','archived','overridden') ORDER BY created_at, id`, [userId, agencyId]);
   const [submissions] = await db.execute('SELECT phase, step_key FROM hire_portal_submissions WHERE user_id = ? AND completed_at IS NOT NULL', [userId]);
   const prehireFiles = await listPrehireReceiptFiles(userId, agencyId, db);
+  const workflowFiles = ctx.journey.onboarding_completed_at || ctx.journey.prehire_completed_at
+    ? await submittedWorkflowFiles(userId, agencyId, null, db) : [];
   let credentialReview = null;
   if (submissions.some(item => item.phase === 'pre_hire' && item.step_key === 'profile')) {
     const [[submitted]] = await db.execute(`SELECT encrypted_value FROM hire_portal_submissions
@@ -79,17 +81,25 @@ export async function getHirePackageWorkspace(userId, agencyId, db = pool) {
       WHERE user_id = ? AND phase = 'onboarding' AND step_key = 'user-setup' AND completed_at IS NOT NULL`, [userId]);
     if (submitted?.encrypted_value) profileExperience = jsonObject(decryptGuardianIntake(jsonObject(submitted.encrypted_value))).serviceExperience || null;
   }
+  const [[recorded]] = ctx.journey.onboarding_started_at ? await db.execute(`SELECT
+    COALESCE(SUM(t.seconds),0) AS seconds, COUNT(t.payroll_claim_id) AS claims
+    FROM hire_onboarding_time t JOIN hire_journeys j ON j.user_id=t.user_id AND j.agency_id=?
+    WHERE t.user_id=?`, [agencyId, userId]) : [[]];
   return { candidate: ctx.user, fingerprintingAvailable, ...(fingerprintingAvailable ? { fingerprintingInstructions: ctx.fingerprintingInstructions } : {}), revision: revisionOf(ctx.packet), phases: Object.fromEntries(['pre_hire','onboarding'].map(phase => [phase, {
     closed: packageClosed(phase, ctx.user, ctx.journey), preparing: phase === 'onboarding' && ctx.preparing,
     training: phase === 'onboarding' ? ctx.training : null,
     ...(phase === 'onboarding' ? { standardDocuments, standardDocumentsError, serviceProfiles, contractDefaults,
+      ...(recorded ? { activityTime: { seconds: Number(recorded.seconds || 0), claims: Number(recorded.claims || 0) } } : {}),
       selectedServiceProfiles: ctx.packet.onboardingServiceProfiles ?? (serviceProfiles ? contractDefaults?.serviceProfiles : null) ?? (serviceProfiles && ctx.preparing && needsClinicalProfile(ctx.user) ? ['clinical'] : []), profileExperience } : {}),
     packageId: ctx.packet[packetKey(phase)] || null,
     suggestedPackageId: phase === 'onboarding' ? ctx.suggestedOnboardingPackageId : null,
     workflow: { resources: ctx.workflow.resources.filter(r => r.phase === phase), excludedResourceIds: ctx.workflow.excludedResourceIds || [] },
     completedResourceIds: submissions.filter(s => s.phase === phase).map(s => s.step_key),
     credentialReview: phase === 'pre_hire' ? credentialReview : null,
-    files: phase === 'pre_hire' ? prehireFiles : [],
+    files: [
+      ...(phase === 'pre_hire' ? prehireFiles : []),
+      ...workflowFiles.filter(file => file.phase === phase).map(({ id, title }) => ({ id, title, kind: 'workflow' }))
+    ],
     tasks: tasks.filter(t => taskPhase(t, ctx.user.status) === phase).map(t => ({
       id: t.id, title: t.title, status: t.status, type: t.task_type,
       signed: !!Number(t.signed), employmentAgreement: isEmploymentContract(t.metadata)
@@ -150,4 +160,55 @@ export async function saveHirePackageWorkspace({ userId, agencyId, actorId, phas
     return { revision: revisionOf(packet) };
   } catch (error) { await db.rollback(); throw error; }
   finally { db.release(); }
+}
+
+
+async function submittedWorkflowFiles(userId, agencyId, id, db) {
+  const [rows] = await db.execute(`SELECT s.phase,s.step_key,s.encrypted_value
+    FROM hire_portal_submissions s JOIN hire_journeys j ON j.user_id=s.user_id AND j.agency_id=?
+    WHERE s.user_id=? AND s.completed_at IS NOT NULL AND s.encrypted_value IS NOT NULL
+      AND (s.phase='onboarding' AND j.onboarding_completed_at IS NOT NULL OR s.phase='pre_hire' AND j.prehire_completed_at IS NOT NULL)
+      AND (? IS NULL OR CONCAT(s.phase, ':', s.step_key)=?)`, [agencyId, userId, id, id]);
+  const files = [];
+  for (const row of rows) {
+    const value = jsonObject(decryptGuardianIntake(jsonObject(row.encrypted_value)));
+    const path = value.path || value.receiptPath;
+    if (typeof path !== 'string' || !path) continue;
+    files.push({ id: `${row.phase}:${row.step_key}`, phase: row.phase,
+      title: value.title || value.name || row.step_key, path, contentType: value.mime || value.mimeType || (value.receiptPath ? 'application/pdf' : null) });
+  }
+  return files;
+}
+
+export async function readHirePackageArtifact({ userId, agencyId, kind, id }, db = pool) {
+  const StorageService = (await import('./storage.service.js')).default;
+  if (kind === 'signed') {
+    if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) return null;
+    const [[row]] = await db.execute(`SELECT s.user_id,s.signed_pdf_path,s.pdf_hash,s.signed_at,t.title
+      FROM tasks t JOIN signed_documents s ON s.task_id=t.id AND s.user_id=t.assigned_to_user_id
+      WHERE t.id=? AND t.assigned_to_user_id=? AND t.assigned_to_agency_id=?
+        AND t.task_type='document' AND t.status='completed' AND s.signed_pdf_path IS NOT NULL
+      ORDER BY s.signed_at DESC,s.id DESC LIMIT 1`, [id, userId, agencyId]);
+    if (!row) return null;
+    const { readStoredSignedArtifact } = await import('./storedSignedArtifact.service.js');
+    const bytes = await readStoredSignedArtifact(row, {
+      expectedSignerUserId: userId, readObjectBuffer: StorageService.readObjectBuffer.bind(StorageService)
+    });
+    return { bytes, filename: `${row.title}.pdf`, contentType: 'application/pdf' };
+  }
+  if (kind === 'workflow') {
+    const [file] = await submittedWorkflowFiles(userId, agencyId, id, db);
+    if (!file) return null;
+    return { bytes: await StorageService.readObject(file.path), filename: file.title,
+      contentType: file.contentType || 'application/octet-stream' };
+  }
+  if (kind === 'receipt') {
+    const files = await listPrehireReceiptFiles(userId, agencyId, db);
+    const file = files.find(file => Number(file.id) === Number(id));
+    if (!file) return null;
+    const [[row]] = await db.execute('SELECT storage_path FROM user_admin_docs WHERE id=? AND user_id=? AND COALESCE(is_deleted,0)=0', [id, userId]);
+    if (!row?.storage_path) return null;
+    return { bytes: await StorageService.readObject(row.storage_path), filename: file.title, contentType: 'application/octet-stream' };
+  }
+  return null;
 }

@@ -53,6 +53,7 @@
         </div>
         <p v-if="!task.has_encrypted_description" class="task-description">{{ task.description || 'No description' }}</p>
         <p v-else class="task-description">PHI locked — open to confirm and view</p>
+        <RouterLink v-if="hireTaskLink(task)" :to="hireTaskLink(task)" @click.stop>Open hiring assignment</RouterLink>
         <div
           v-if="getSubtasks(task).length > 0"
           class="task-subtasks"
@@ -147,6 +148,20 @@ import api from '../../services/api';
 
 const router = useRouter();
 const route = useRoute();
+function hireTaskLink(task) {
+  let metadata = task.metadata;
+  try { if (typeof metadata === 'string') metadata = JSON.parse(metadata); } catch { return null; }
+  if (metadata?.source !== 'hire_followup') return null;
+  const userId = Number(metadata.hireUserId), agencyId = Number(task.assigned_to_agency_id);
+  if (![userId, agencyId].every(id => Number.isSafeInteger(id) && id > 0)) return null;
+  const prefix = route.params?.organizationSlug ? `/${route.params.organizationSlug}` : '';
+  if (metadata.phase === 'internal_review') return {
+    path: `${prefix}/admin/hiring/people/${userId}/packages`, query: { agencyId, phase: 'onboarding' }, hash: '#internal-onboarding'
+  };
+  if (metadata.phase === 'orientation') return { path: `${prefix}/hire-orientation`, query: { agencyId, hire: userId } };
+  return null;
+}
+
 const tasksStore = useTasksStore();
 const authStore = useAuthStore();
 

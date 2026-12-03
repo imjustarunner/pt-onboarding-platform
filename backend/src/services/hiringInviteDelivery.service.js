@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import Agency from '../models/Agency.model.js';
 import EmailSenderIdentity from '../models/EmailSenderIdentity.model.js';
 import User from '../models/User.model.js';
@@ -10,7 +11,8 @@ import { sendEmailFromIdentity, sendNotificationEmail } from './unifiedEmail/uni
 const mailbox = value => String(value || '').trim().toLowerCase();
 const validMailbox = email => /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email);
 const isCandidateAddress = (address, routing) => validMailbox(address)
-  && address !== routing.peopleOperationsEmail && address !== routing.foundersEmail;
+  && address !== routing.peopleOperationsEmail && address !== routing.foundersEmail
+  && address !== `monitor@${routing.peopleOperationsEmail.split('@')[1]}`;
 const missingSender = { status: 'failed', blocked: true, reason: 'no_people_operations_sender' };
 
 export async function resolveHiringInviteRouting(agencyId, agency = null) {
@@ -68,6 +70,16 @@ export async function sendHiringInviteReceipt({
 }
 
 export async function copySuccessfulHiringInvite(input) {
+  if (input.deliveryId && hiringInviteReceiptTemplate(input.templateType)) {
+    try {
+      const { queueHireMonitor } = await import('./hireMonitor.service.js');
+      const type = input.templateType === PREHIRE_PORTAL_ACCESS_TRIGGER ? 'prehire_invite' : 'onboarding_invite';
+      const digest = createHash('sha256').update(String(input.deliveryId)).digest('hex');
+      await queueHireMonitor({ agencyId: input.agencyId, userId: input.userId, type, key: `${type}:${digest}` });
+    } catch (error) {
+      console.warn('[hire-monitor] Could not queue the invitation receipt', input.agencyId, error.code || error.name);
+    }
+  }
   try {
     return await sendHiringInviteReceipt(input);
   } catch (error) {
@@ -93,7 +105,7 @@ export async function sendHiringPortalInvitation(options, { user, routing } = {}
   const delivery = hiringInviteDelivery(result, to);
   if (delivery.status !== 'sent' || result.redirected) return delivery;
   const peopleOperationsCopy = await copySuccessfulHiringInvite({
-    routing: sender, agencyId, user, userId, templateType, generatedByUserId, source, message: options
+    routing: sender, agencyId, user, userId, templateType, generatedByUserId, source, message: options, deliveryId: result.id
   });
   return { ...delivery, peopleOperationsCopy };
 }

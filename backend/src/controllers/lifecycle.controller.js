@@ -1,3 +1,4 @@
+import User from '../models/User.model.js';
 /**
  * lifecycle.controller.js
  *
@@ -128,6 +129,12 @@ export const getUserLifecycle = async (req, res, next) => {
     }
 
     const data = await getLifecycleData(userId);
+    const agencyId = await resolveAgencyIdForUser(userId, req.user?.scopedAgencyId || req.user?.agencyId);
+    const { hireFollowupLifecycle } = await import('../services/hireFollowup.service.js');
+    const actorAgencies = await User.getAgencies(req.user.id);
+    if (agencyId && (req.user.role === 'super_admin' || actorAgencies.some(agency => Number(agency.id) === Number(agencyId)))) {
+      data.onboarding.followup = await hireFollowupLifecycle(userId, agencyId);
+    }
     res.json(data);
   } catch (err) {
     if (err.status === 404) return res.status(404).json({ error: { message: err.message } });

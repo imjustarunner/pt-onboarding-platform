@@ -3,6 +3,7 @@ import EmailService from './email.service.js';
 import UserCommunication from '../models/UserCommunication.model.js';
 import {sendEmailFromIdentity} from './unifiedEmail/unifiedEmailSender.service.js';
 import { storedHiringInviteMessage } from './hiringInviteStaffCopy.js';
+import { HIRE_MONITOR_TEMPLATE, recordHireMonitorDelivered } from './hireMonitor.service.js';
 import { hiringInviteReceiptTemplate, hiringInviteTemplateForReceipt } from './hiringInviteMailPolicy.js';
 
 export async function communicationRecordAttachments(comm,meta,userId){
@@ -34,7 +35,7 @@ export async function sendCommunicationRecord(comm,meta,userId,{attachments=null
   }
   attachments||=await communicationRecordAttachments(comm,meta,userId);
   const message={to:comm.recipient_address,cc:meta.cc||null,subject:subject||'Notification',text:looksLikeHtml?null:body,html:looksLikeHtml?body:null,
-    ...(comm.template_type === 'payroll_bonus_applied' ? { bcc: meta.bcc } : {}),
+    ...(['payroll_bonus_applied', HIRE_MONITOR_TEMPLATE].includes(comm.template_type) ? { bcc: meta.bcc } : {}),
     source:'manual',clientId:comm.client_id||null,userId:comm.user_id||null,templateType:comm.template_type||null,templateId:comm.template_id||null,
     generatedByUserId:userId||null,existingCommunicationId:comm.id,linkUrl,attachments,schoolSessionScopeKey:meta.schoolSessionScopeKey||null,
     reviewedCancellationToken:meta.reviewedCancellationToken||null,reviewedCancellationItemKey:meta.reviewedCancellationItemKey||null};
@@ -80,11 +81,12 @@ export async function recordCommunicationSent(comm,meta,result,actorUserId,{appr
   for(const key of ['privateDocumentEnvelope','qualityFlags','qualityBlockedAt','failedListRemovedAt','failedListRemovedByUserId'])delete sentMeta[key];
   // The fourth model argument is a delivery timestamp, never Gmail's thread ID.
   const updated = await UserCommunication.updateDeliveryStatus(comm.id,'sent',providerMessageId,null,null,sentMeta);
+  if (updated && !result.redirected && comm.template_type === HIRE_MONITOR_TEMPLATE) await recordHireMonitorDelivered(comm.id);
   if (updated && !result.redirected && hiringInviteReceiptTemplate(comm.template_type)) {
     const { copySuccessfulHiringInvite } = await import('./hiringInviteDelivery.service.js');
     const peopleOperationsCopy = await copySuccessfulHiringInvite({
       agencyId: comm.agency_id, userId: comm.user_id, templateType: comm.template_type,
-      generatedByUserId: actorUserId, source: 'manual', message: storedHiringInviteMessage(comm)
+      generatedByUserId: actorUserId, source: 'manual', message: storedHiringInviteMessage(comm), deliveryId: providerMessageId
     });
     return { ...updated, peopleOperationsCopy };
   }

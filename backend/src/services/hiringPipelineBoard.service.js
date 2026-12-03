@@ -28,6 +28,9 @@ function bucketForRow(row) {
   const pendingSig = Number(row.pending_signatures || 0);
   const pendingDocs = Number(row.pending_docs || 0);
 
+  if (status === 'ACTIVE_EMPLOYEE' && row.orientation_created) return row.orientation_completed_at ? 'orientationComplete' : 'orientation';
+  if (status === 'ONBOARDING' && row.onboarding_completed_at) return 'internalOnboarding';
+  if (status === 'ONBOARDING') return 'onboarding';
   if (pendingSig > 0) return 'pendingSignature';
   if (status === 'PREHIRE_REVIEW' || (status === 'PREHIRE_OPEN' && pendingDocs === 0 && pendingSig === 0)) {
     return 'readyForOnboarding';
@@ -46,7 +49,11 @@ function nextStepFor(bucket, row) {
     inPrehire: 'Continue pre-hire',
     awaitingDocuments: 'Awaiting documents',
     readyForOnboarding: 'Ready for onboarding',
-    pendingSignature: 'Pending signature'
+    pendingSignature: 'Pending signature',
+    onboarding: 'Employee onboarding in progress',
+    internalOnboarding: 'Review submitted onboarding',
+    orientation: 'Orientation assigned',
+    orientationComplete: 'Orientation completed'
   };
   if (bucket === 'pendingSignature' && Number(row.pending_signatures || 0) > 1) {
     return `${row.pending_signatures} signatures remaining`;
@@ -55,9 +62,9 @@ function nextStepFor(bucket, row) {
 }
 
 function attentionTab(bucket, days) {
-  if (['newApplicants', 'awaitingDocuments', 'pendingSignature'].includes(bucket)) return 'needs';
+  if (['newApplicants', 'awaitingDocuments', 'pendingSignature', 'internalOnboarding'].includes(bucket)) return 'needs';
   if (bucket === 'readyForOnboarding' && days >= 3) return 'needs';
-  if (bucket === 'readyForOnboarding') return 'completed';
+  if (['readyForOnboarding', 'orientationComplete'].includes(bucket)) return 'completed';
   return 'progress';
 }
 
@@ -124,6 +131,9 @@ export async function loadPipelineBoard({ userId, role, agencyId = null } = {}) 
        u.status,
        u.created_at,
        u.hired_at,
+       hj.onboarding_completed_at,
+       orientation.created_at AS orientation_created,
+       orientation.completed_at AS orientation_completed_at,
        hp.stage,
        hp.applied_role,
        hp.updated_at AS profile_updated_at,
@@ -149,6 +159,8 @@ export async function loadPipelineBoard({ userId, role, agencyId = null } = {}) 
      FROM users u
      JOIN user_agencies ua ON ua.user_id = u.id
      JOIN agencies a ON a.id = ua.agency_id
+     LEFT JOIN hire_journeys hj ON hj.user_id=u.id AND hj.agency_id=a.id
+     LEFT JOIN hire_followup orientation ON orientation.user_id=u.id AND orientation.agency_id=a.id AND orientation.phase='orientation'
      LEFT JOIN hiring_profiles hp ON hp.id = (
        SELECT hp_latest.id FROM hiring_profiles hp_latest
        WHERE hp_latest.candidate_user_id = u.id
@@ -166,6 +178,7 @@ export async function loadPipelineBoard({ userId, role, agencyId = null } = {}) 
        AND (
          u.status IN ('PROSPECTIVE', 'PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING')
          OR hp.id IS NOT NULL
+         OR (u.status='ACTIVE_EMPLOYEE' AND orientation.user_id IS NOT NULL)
        )
        AND LOWER(COALESCE(hp.stage, 'applied')) != 'not_hired'
      ORDER BY COALESCE(hp.updated_at, u.hired_at, u.created_at) DESC
@@ -185,7 +198,7 @@ export async function loadPipelineBoard({ userId, role, agencyId = null } = {}) 
 
   for (const row of rows || []) {
     const status = String(row.status || '').toUpperCase();
-    if (!HIRE_STATUSES.has(status) && !row.stage) continue;
+    if (!HIRE_STATUSES.has(status) && !row.stage && !row.orientation_created) continue;
     const key = `${row.user_id}:${row.agency_id}`;
     if (seen.has(key)) continue;
     seen.add(key);

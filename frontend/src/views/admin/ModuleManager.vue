@@ -3,12 +3,15 @@
     <div class="page-header">
       <div>
         <router-link to="/admin" class="back-link">← Back to Dashboard</router-link>
+        <PlotlineSignature context="Training" product="PO" />
         <h1>{{ viewMode === 'hierarchy' ? 'Courses & Learning Paths' : 'Lessons' }}</h1>
       </div>
       <div class="header-actions">
-        <router-link to="/admin/checklist-items" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center;">
+        <router-link v-if="!tenantAgency" to="/admin/checklist-items" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center;">
           📋 Checklist Items
         </router-link>
+        <router-link v-if="tenantAgency?.slug" :to="`/${tenantAgency.slug}/admin/modules/studio`" class="btn btn-primary">Training Studio</router-link>
+        <router-link v-if="tenantAgency?.slug && canManageHiring" :to="`/${tenantAgency.slug}/admin/hiring/onboarding-library?agencyId=${tenantAgency.id}`" class="btn btn-secondary">Onboarding library</router-link>
         <input
           ref="specFileInput"
           type="file"
@@ -17,7 +20,7 @@
           @change="onSpecFileSelected"
         />
         <button
-          v-if="userRole === 'super_admin'"
+          v-if="userRole === 'super_admin' && !tenantAgency"
           type="button"
           class="btn btn-secondary"
           @click="runFormSpecSync"
@@ -27,7 +30,7 @@
           {{ syncingFormSpec ? 'Syncing Forms…' : 'Sync Forms (Spec)' }}
         </button>
         <button
-          v-if="userRole === 'super_admin'"
+          v-if="userRole === 'super_admin' && !tenantAgency"
           type="button"
           class="btn btn-secondary"
           @click="specFileInput?.click()"
@@ -44,7 +47,7 @@
         </button>
         <button 
           v-if="canCreateEdit" 
-          @click="showCreateTrainingFocusModal = true" 
+          @click="openCourseCreate"
           class="btn btn-secondary"
         >
           Create Course
@@ -115,6 +118,12 @@
       </template>
     </div>
     
+    <div v-if="viewMode === 'hierarchy'" class="course-filters">
+      <label>Find a course <input v-model="courseSearch" type="search" placeholder="Name, description, or tag" /></label>
+      <label>Tag <select v-model="courseTag"><option value="">All tags</option><option v-for="tag in courseTags" :key="tag">{{ tag }}</option></select></label>
+      <label>Sort <select v-model="courseSort"><option value="custom">Custom order</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option></select></label>
+    </div>
+    <p v-if="courseActionError" class="error-message" role="alert">{{ courseActionError }}</p>
     <!-- Filters for Hierarchy View (Training Focus View) -->
     <div class="filters" v-if="!loading && viewMode === 'hierarchy' && trainingFocuses.length > 0">
       <div class="filter-group">
@@ -145,7 +154,7 @@
           class="filter-select"
           :disabled="isAgencyFilterLocked"
         >
-          <option value="">All Agencies</option>
+          <option v-if="!tenantAgency" value="">All Agencies</option>
           <option v-for="agency in availableAgencies" :key="agency.id" :value="agency.id">
             {{ agency.name }}
           </option>
@@ -215,7 +224,7 @@
           class="filter-select"
           :disabled="isAgencyFilterLocked"
         >
-          <option value="">All Agencies</option>
+          <option v-if="!tenantAgency" value="">All Agencies</option>
           <option v-for="agency in availableAgencies" :key="agency.id" :value="agency.id">
             {{ agency.name }}
           </option>
@@ -251,7 +260,7 @@
     <!-- Training Focus Hierarchy View -->
     <div v-else-if="viewMode === 'hierarchy'" class="training-focus-hierarchy">
       <div v-if="filteredTrainingFocuses.length === 0" class="empty-state">
-        <p>No training focuses found{{ statusFilter !== 'all' ? ` (filtered by ${statusFilter} status)` : '' }}. Create one to get started.</p>
+        <p>No courses match these filters.</p>
       </div>
       <div v-else class="focus-list">
         <div 
@@ -259,11 +268,14 @@
           :key="focus.id"
           class="focus-item"
           :class="{ 'expanded': expandedFocuses.includes(focus.id) }"
+          @dragover="canReorderCourses && $event.preventDefault()"
+          @drop.prevent="dropCourse(focus.id)"
         >
           <div 
             class="focus-header"
             @click="toggleFocus(focus.id)"
           >
+            <span v-if="canReorderCourses" class="course-grip" draggable="true" title="Drag to reorder" aria-hidden="true" @dragstart.stop="startCourseDrag(focus.id, $event)" @dragend="draggedCourse = null" @click.stop>⠿</span>
             <span class="expand-icon">{{ expandedFocuses.includes(focus.id) ? '▼' : '▶' }}</span>
             <img 
               v-if="focus.icon_id && getTrainingFocusIconUrl(focus)" 
@@ -273,19 +285,24 @@
             />
             <div class="focus-info">
               <h3>{{ focus.name }}</h3>
+              <p v-if="focus.description" class="course-description">{{ focus.description }}</p>
+              <span v-for="tag in tagsOf(focus)" :key="tag" class="course-tag">{{ tag }}</span>
               <p class="focus-meta">
                 <span v-if="focus.agency_id" class="badge badge-secondary">{{ getAgencyName(focus.agency_id) }}</span>
                 <span v-else class="badge badge-warning">Platform Template</span>
                 <span :class="['badge', (focus.is_active === true || focus.is_active === 1) ? 'badge-success' : 'badge-secondary']">
                   {{ (focus.is_active === true || focus.is_active === 1) ? 'Active' : 'Inactive' }}
                 </span>
-                <span class="module-count">{{ getModuleCountForFocus(focus.id) }} modules</span>
+                <span class="module-count">{{ getModuleCountForFocus(focus.id) }} lessons</span>
                 <span v-if="getChecklistItemCountForFocus(focus.id) > 0" class="checklist-count" style="margin-left: 8px;">
                   📋 {{ getChecklistItemCountForFocus(focus.id) }} checklist items
                 </span>
               </p>
             </div>
             <div class="focus-actions" @click.stop>
+              <button v-if="canReorderCourses" class="btn btn-sm" :disabled="filteredTrainingFocuses[0]?.id === focus.id" :aria-label="`Move ${focus.name} up`" @click="moveCourse(focus.id, -1)">↑</button>
+              <button v-if="canReorderCourses" class="btn btn-sm" :disabled="filteredTrainingFocuses.at(-1)?.id === focus.id" :aria-label="`Move ${focus.name} down`" @click="moveCourse(focus.id, 1)">↓</button>
+              <button v-if="canCreateEdit && focus.agency_id && !getModuleCountForFocus(focus.id)" type="button" class="btn btn-sm" @click="deleteEmptyCourse(focus)">Delete empty course</button>
               <button 
                 v-if="canCreateEdit"
                 @click.stop="editTrainingFocus(focus)" 
@@ -348,8 +365,9 @@
               <TrainingFocusAddStepMenu
                 v-if="canCreateEdit"
                 :available-modules="getAvailableModulesForFocus(focus)"
-                :available-checklist-items="getAvailableChecklistForFocusSteps(focus)"
-                :available-documents="getAvailableDocumentsForFocusSteps(focus)"
+                :allow-paperwork="!tenantAgency"
+                :available-checklist-items="tenantAgency ? [] : getAvailableChecklistForFocusSteps(focus)"
+                :available-documents="tenantAgency ? [] : getAvailableDocumentsForFocusSteps(focus)"
                 @add-step="(payload) => addFocusStep(focus, payload)"
                 @create-module="createModuleForFocusInline(focus)"
                 @focus-settings="editTrainingFocus(focus)"
@@ -359,6 +377,7 @@
                 :loading="loadingFocusSteps[focus.id]"
                 :can-edit="canCreateEdit"
                 @move="(stepId, dir) => moveFocusStep(focus, stepId, dir)"
+                @reorder="(ids) => saveFocusStepOrder(focus, ids)"
                 @remove="(stepId) => removeFocusStep(focus, stepId)"
                 @edit-module="editModuleFromStep"
                 @update-due-days="(stepId, days) => updateFocusStepDueDays(focus, stepId, days)"
@@ -507,8 +526,8 @@
     <!-- Create/Edit Modal -->
     <div v-if="showCreateModal || editingModule" class="modal-overlay" @click="closeModal">
       <div class="modal-content" @click.stop>
-        <h2>{{ editingModule ? 'Edit Module' : 'Create New Module' }}</h2>
-        <form @submit.prevent="saveModule">
+        <h2>{{ editingModule ? 'Edit Lesson' : 'Create Lesson' }}</h2>
+        <form @submit.prevent="saveModule(!editingModule)">
           <div class="form-group">
             <label>Title *</label>
             <input v-model="moduleForm.title" type="text" required />
@@ -518,7 +537,7 @@
             <textarea v-model="moduleForm.description" rows="4"></textarea>
           </div>
           <div class="form-group">
-            <IconSelector v-model="moduleForm.iconId" label="Select Module Icon" />
+            <IconSelector v-model="moduleForm.iconId" label="Select Lesson Icon" />
           </div>
           <div class="form-group" v-if="userRole !== 'super_admin'">
             <label>Agency *</label>
@@ -622,17 +641,8 @@
           </div>
           <div class="modal-actions">
             <button type="button" @click="closeModal" class="btn btn-secondary">Cancel</button>
-            <button 
-              v-if="!editingModule" 
-              type="button" 
-              @click="saveModuleAndContinue" 
-              class="btn btn-success" 
-              :disabled="saving"
-            >
-              {{ saving ? 'Saving...' : 'Next' }}
-            </button>
             <button type="submit" class="btn btn-primary" :disabled="saving">
-              {{ saving ? 'Saving...' : 'Save' }}
+              {{ saving ? 'Saving…' : editingModule ? 'Save changes' : 'Create draft and open builder' }}
             </button>
           </div>
         </form>
@@ -658,20 +668,21 @@
     <!-- Create/Edit Training Focus Modal -->
     <div v-if="showCreateTrainingFocusModal || showEditTrainingFocusModal" class="modal-overlay" @click="closeTrainingFocusModal">
       <div class="modal-content" @click.stop>
-        <h3>{{ editingTrainingFocus ? 'Edit Training Focus' : 'Create Training Focus' }}</h3>
+        <PlotlineSignature context="Training" product="PO" />
+        <h3>{{ editingTrainingFocus ? 'Edit Course' : 'Create Course' }}</h3>
         <form @submit.prevent="saveTrainingFocus">
-          <div class="form-group" v-if="userRole === 'super_admin'">
+          <div class="form-group" v-if="userRole === 'super_admin' && !tenantAgency && !editingTrainingFocus">
             <label>Type *</label>
             <select v-model="trainingFocusForm.templateType" @change="handleTemplateTypeChange">
-              <option value="template">Training Focus Template (Platform-wide, reusable)</option>
-              <option value="agency">Agency Training Focus (Specific to an agency)</option>
+              <option value="template">Course template (platform-wide)</option>
+              <option value="agency">Company course</option>
             </select>
             <small style="display: block; margin-top: 4px; color: var(--text-secondary);">
               <span v-if="trainingFocusForm.templateType === 'template'">Templates can be copied to agencies. Leave agency empty.</span>
               <span v-else>This will be created directly in the selected agency.</span>
             </small>
           </div>
-          <div class="form-group" v-if="userRole === 'super_admin' && trainingFocusForm.templateType === 'agency'">
+          <div class="form-group" v-if="userRole === 'super_admin' && !tenantAgency && trainingFocusForm.templateType === 'agency'">
             <label>Agency *</label>
             <select v-model="trainingFocusForm.agencyId" required>
               <option value="">Select agency</option>
@@ -680,11 +691,11 @@
               </option>
             </select>
           </div>
-          <div class="form-group" v-else-if="userRole === 'admin'">
+          <div class="form-group" v-else-if="userRole !== 'super_admin' && !tenantAgency">
             <label>Agency *</label>
             <select v-model="trainingFocusForm.agencyId" required>
               <option value="">Select agency</option>
-              <option v-for="agency in (agencyStore.userAgencies || agencies)" :key="agency.id" :value="agency.id">
+              <option v-for="agency in availableAgencies" :key="agency.id" :value="agency.id">
                 {{ agency.name }}
               </option>
             </select>
@@ -698,11 +709,12 @@
             <textarea v-model="trainingFocusForm.description" rows="3"></textarea>
           </div>
           <div class="form-group">
-            <IconSelector v-model="trainingFocusForm.iconId" label="Select Training Focus Icon" />
+            <IconSelector v-model="trainingFocusForm.iconId" label="Course icon" />
           </div>
           <div class="form-group">
-            <label>Order Index</label>
-            <input v-model.number="trainingFocusForm.orderIndex" type="number" min="0" />
+            <label for="course-tags">Tags</label>
+            <input id="course-tags" v-model="trainingFocusForm.tagText" type="text" placeholder="New hire, company policies" maxlength="655" />
+            <small>Separate up to 16 tags with commas.</small>
           </div>
           <div class="form-group">
             <label>
@@ -711,10 +723,11 @@
             </label>
           </div>
           <div class="form-group">
-            <label>Add Module</label>
+            <label>Add lessons</label>
             <div style="border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: #f8f9fa;">
-              <div v-if="editingTrainingFocus && trainingFocusModulesInModal.length === 0" class="empty-state" style="padding: 16px; text-align: center; color: var(--text-secondary);">
-                No modules linked to this training focus yet.
+              <p v-if="editingTrainingFocus && loadingModules[editingTrainingFocus.id]" role="status">Loading lessons…</p>
+              <div v-else-if="editingTrainingFocus && trainingFocusModulesInModal.length === 0" class="empty-state" style="padding: 16px; text-align: center; color: var(--text-secondary);">
+                No lessons in this course yet.
               </div>
               <div v-else-if="editingTrainingFocus" style="margin-bottom: 12px;">
                 <div
@@ -735,7 +748,7 @@
 
               <div style="display: flex; gap: 8px; align-items: flex-start;">
                 <select v-model="trainingFocusForm.linkedModuleId" class="filter-select" style="flex: 1;">
-                  <option :value="null">Select Module</option>
+                  <option :value="null">Select Lesson</option>
                   <option v-for="module in availableModulesForTrainingFocus" :key="module.id" :value="module.id">
                     {{ module.title }}
                   </option>
@@ -753,15 +766,15 @@
                   @click="createModuleForTrainingFocus"
                   class="btn btn-secondary btn-sm"
                 >
-                  Create New Module
+                  Create Lesson
                 </button>
               </div>
             </div>
             <small style="display: block; margin-top: 4px; color: var(--text-secondary);">
-              Select a module and click Add. You can repeat this to add multiple modules.
+              Select a lesson and click Add.
             </small>
           </div>
-          <div v-if="editingTrainingFocus" class="form-group">
+          <div v-if="editingTrainingFocus && !tenantAgency" class="form-group">
             <label>Checklist Items</label>
             <div style="border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: #f8f9fa;">
               <div v-if="trainingFocusChecklistItems.length === 0" class="empty-state" style="padding: 16px; text-align: center; color: var(--text-secondary);">
@@ -828,7 +841,7 @@
           <div class="modal-actions">
             <button type="button" @click="closeTrainingFocusModal" class="btn btn-secondary">Cancel</button>
             <button type="submit" class="btn btn-primary" :disabled="savingTrainingFocus">
-              {{ savingTrainingFocus ? (editingTrainingFocus ? 'Saving...' : 'Creating...') : (editingTrainingFocus ? 'Save Changes' : 'Create Training Focus') }}
+              {{ savingTrainingFocus ? (editingTrainingFocus ? 'Saving...' : 'Creating...') : (editingTrainingFocus ? 'Save Changes' : 'Create Course') }}
             </button>
           </div>
         </form>
@@ -912,6 +925,7 @@ import TrainingKnowledgeBaseSettings from '../../components/admin/TrainingKnowle
 import TrainingModuleAiWizard from '../../components/admin/TrainingModuleAiWizard.vue';
 import TrainingFocusStepList from '../../components/admin/TrainingFocusStepList.vue';
 import TrainingFocusAddStepMenu from '../../components/admin/TrainingFocusAddStepMenu.vue';
+import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
 import CourseTemplatePickerModal from '../../components/admin/CourseTemplatePickerModal.vue';
 
 const authStore = useAuthStore();
@@ -986,12 +1000,23 @@ const onSpecFileSelected = async (evt) => {
   }
 };
 
+const tenantAgency = computed(() => {
+  const slug = String(route.params.organizationSlug || '');
+  const current = agencyStore.currentAgency;
+  if (!slug) return agencyStore.platformMode ? null : current;
+  return [current, ...(agencyStore.userAgencies || []), ...(agencies.value || [])]
+    .find(agency => agency && [agency.slug, agency.portal_url, agency.portalUrl].includes(slug)) || null;
+});
+const canManageHiring = computed(() => user.value?.capabilities?.canManageHiring || userRole.value === 'admin' || userRole.value === 'super_admin');
 const availableAgencies = computed(() => {
+  if (tenantAgency.value) return [tenantAgency.value];
+  if (route.params.organizationSlug) return [];
   if (userRole.value === 'super_admin') return agencies.value || [];
   return agencyStore.userAgencies || [];
 });
 
 const singleAgencyId = computed(() => {
+  if (tenantAgency.value) return Number(tenantAgency.value.id);
   if (userRole.value === 'super_admin') return null;
   const list = availableAgencies.value || [];
   return list.length === 1 ? list[0].id : null;
@@ -999,12 +1024,14 @@ const singleAgencyId = computed(() => {
 
 const isAgencyFilterLocked = computed(() => {
   // "Gray out" the selector when the user only has one agency affiliation.
+  if (tenantAgency.value || route.params.organizationSlug) return true;
   if (userRole.value === 'super_admin') return false;
   return (availableAgencies.value || []).length <= 1;
 });
 
 const isAgencySelectionLocked = computed(() => {
   // For module create/edit: lock agency selection if user only has one agency.
+  if (tenantAgency.value || route.params.organizationSlug) return true;
   if (userRole.value === 'super_admin') return false;
   return (availableAgencies.value || []).length <= 1;
 });
@@ -1042,6 +1069,7 @@ const editingTrainingFocus = ref(null);
 const trainingFocusForm = ref({
   name: '',
   description: '',
+  tagText: '',
   agencyId: null,
   templateType: 'template', // 'template' or 'agency'
   orderIndex: 0,
@@ -1053,6 +1081,81 @@ const trainingFocusForm = ref({
 const savingOnDemandTrainingFocus = ref(false);
 const route = useRoute();
 const router = useRouter();
+const courseSearch = ref('');
+const courseTag = ref('');
+const courseSort = ref('custom');
+const draggedCourse = ref(null);
+const movingCourses = ref(false);
+const courseActionError = ref('');
+const tagsOf = course => Array.isArray(course.tags) ? course.tags : [];
+const courseTags = computed(() => [...new Set(trainingFocuses.value
+  .filter(course => !filterAgencyIdForFocus.value || Number(course.agency_id) === Number(filterAgencyIdForFocus.value))
+  .flatMap(tagsOf))].sort((a, b) => a.localeCompare(b)));
+const canReorderCourses = computed(() => canCreateEdit.value && !!filterAgencyIdForFocus.value &&
+  !courseSearch.value.trim() && !courseTag.value &&
+  !showOnDemandOnly.value && courseSort.value === 'custom' && !movingCourses.value);
+
+function openCourseCreate() {
+  const agencyId = singleAgencyId.value || Number(filterAgencyIdForFocus.value) || null;
+  trainingFocusForm.value.agencyId = agencyId;
+  trainingFocusForm.value.templateType = agencyId || userRole.value !== 'super_admin' ? 'agency' : 'template';
+  showCreateTrainingFocusModal.value = true;
+}
+
+function startCourseDrag(id, event) {
+  draggedCourse.value = id;
+  event.dataTransfer.setData('text/plain', String(id));
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+function dropCourse(targetId) {
+  const id = draggedCourse.value;
+  draggedCourse.value = null;
+  if (!canReorderCourses.value || !id || id === targetId) return;
+  persistCourseOrder(id, targetId);
+}
+
+function moveCourse(id, direction) {
+  const courses = filteredTrainingFocuses.value;
+  const target = courses[courses.findIndex(course => course.id === id) + direction];
+  if (target) persistCourseOrder(id, target.id);
+}
+
+async function persistCourseOrder(id, targetId) {
+  if (!canReorderCourses.value) return;
+  const agencyId = Number(filterAgencyIdForFocus.value);
+  const visible = filteredTrainingFocuses.value.map(course => course.id);
+  const index = visible.indexOf(id), target = visible.indexOf(targetId);
+  if (index < 0 || target < 0) return;
+  const visibleIds = new Set(visible);
+  visible.splice(index, 1);
+  visible.splice(target, 0, id);
+  const ids = trainingFocuses.value.filter(course => Number(course.agency_id) === agencyId)
+    .sort(compareCourseOrder).map(course => visibleIds.has(course.id) ? visible.shift() : course.id);
+  movingCourses.value = true;
+  courseActionError.value = '';
+  try {
+    await api.put('/training-focuses/course-order', { agencyId, orderedIds: ids });
+    await fetchTrainingFocuses();
+  } catch (err) {
+    courseActionError.value = err.response?.data?.error?.message || 'Could not save the course order.';
+  } finally {
+    movingCourses.value = false;
+  }
+}
+
+async function deleteEmptyCourse(course) {
+  if (!window.confirm(`Permanently delete “${course.name}”?`)) return;
+  courseActionError.value = '';
+  try {
+    await api.delete(`/training-focuses/${course.id}/empty`);
+    await fetchTrainingFocuses();
+  } catch (err) {
+    courseActionError.value = err.response?.data?.error?.message || 'Could not delete this course.';
+  }
+}
+
+const compareCourseOrder = (a, b) => Number(a.order_index || 0) - Number(b.order_index || 0) || a.name.localeCompare(b.name) || a.id - b.id;
 const filterType = ref(route.query.filter || 'all');
 const filterAgencyId = ref('');
 const filterTrainingFocusId = ref('');
@@ -1164,7 +1267,7 @@ const isCustomInputModule = (m) => {
   return isTruthyFlag(m?.is_custom_input_module);
 };
 
-const moduleTypeFilter = ref('all'); // 'all' | 'traditional' | 'custom'
+const moduleTypeFilter = ref('traditional'); // 'all' | 'traditional' | 'custom'
 
 const moduleForm = ref({
   title: '',
@@ -1264,23 +1367,13 @@ const moduleTableRows = computed(() => {
 const fetchModules = async () => {
   try {
     loading.value = true;
-    const response = await api.get('/modules');
+    const response = await api.get('/modules', tenantAgency.value ? { params: { agencyId: tenantAgency.value.id } } : undefined);
     const modulesData = response.data;
-    modules.value = modulesData;
+    modules.value = tenantAgency.value ? modulesData.filter(module => Number(module.agency_id) === Number(tenantAgency.value.id)) : modulesData;
   } catch (err) {
     error.value = err.response?.data?.error?.message || 'Failed to load modules';
   } finally {
     loading.value = false;
-  }
-};
-
-const applyDefaultAgencyContext = async () => {
-  // If a user only has one agency, default filters to it (and the UI will be disabled).
-  if (singleAgencyId.value) {
-    filterAgencyId.value = String(singleAgencyId.value);
-    filterAgencyIdForFocus.value = String(singleAgencyId.value);
-    // Ensure on-demand assignments are loaded for that agency (used by table toggle + modal)
-    await fetchOnDemandForAgency(singleAgencyId.value);
   }
 };
 
@@ -1321,7 +1414,7 @@ const loadModulesForFocus = async (focusId) => {
     focusModuleLoadErrors.value[focusId] = null;
 
     // Prefer the dedicated modules endpoint for stability/clarity
-    const response = await api.get(`/training-focuses/${focusId}/modules`);
+    const response = await api.get(`/training-focuses/${focusId}/modules`, { skipGlobalLoading: true });
     // Be defensive about response shape: some endpoints return { modules: [...] }
     const loadedModules = Array.isArray(response.data)
       ? response.data
@@ -1329,8 +1422,7 @@ const loadModulesForFocus = async (focusId) => {
 
     focusModules.value[focusId] = loadedModules;
     
-    await loadStepsForFocus(focusId);
-    await fetchChecklistItemsForFocus(focusId);
+    await Promise.all([loadStepsForFocus(focusId), fetchChecklistItemsForFocus(focusId)]);
   } catch (err) {
     console.error(`Failed to load modules for training focus ${focusId}:`, err);
     // Don't blow away already-loaded data on transient errors
@@ -1350,7 +1442,7 @@ const loadModulesForFocus = async (focusId) => {
 const loadStepsForFocus = async (focusId) => {
   try {
     loadingFocusSteps.value[focusId] = true;
-    const response = await api.get(`/training-focuses/${focusId}/steps`);
+    const response = await api.get(`/training-focuses/${focusId}/steps`, { skipGlobalLoading: true });
     focusSteps.value[focusId] = response.data?.steps || [];
   } catch (err) {
     console.error(`Failed to load steps for focus ${focusId}:`, err);
@@ -1416,16 +1508,23 @@ const moveFocusStep = async (focus, stepId, direction) => {
   const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
   if (swapIdx < 0 || swapIdx >= steps.length) return;
   [steps[idx], steps[swapIdx]] = [steps[swapIdx], steps[idx]];
+  await saveFocusStepOrder(focus, steps.map(step => step.id));
+};
+
+const savingStepOrders = new Set();
+async function saveFocusStepOrder(focus, stepIds) {
+  if (savingStepOrders.has(focus.id)) return;
+  savingStepOrders.add(focus.id);
   try {
-    await api.put(`/training-focuses/${focus.id}/steps/reorder`, {
-      stepIds: steps.map((s) => s.id)
-    });
-    focusSteps.value[focus.id] = steps;
+    await api.put(`/training-focuses/${focus.id}/steps/reorder`, { stepIds });
+    await loadStepsForFocus(focus.id);
   } catch (err) {
     alert(err.response?.data?.error?.message || 'Failed to reorder steps');
     await loadStepsForFocus(focus.id);
+  } finally {
+    savingStepOrders.delete(focus.id);
   }
-};
+}
 
 const orgModulesPath = (suffix = '') => {
   const org = route.params.organizationSlug;
@@ -1527,7 +1626,7 @@ const filteredTrainingFocuses = computed(() => {
       // When on-demand filter is OFF: Show only training focuses that belong to this agency
       // AND are NOT assigned as on-demand for this agency
       filtered = filtered.filter(f => {
-        const belongsToAgency = f.agency_id === agencyId;
+        const belongsToAgency = Number(f.agency_id) === agencyId;
         const isOnDemand = isTrainingFocusOnDemand(f.id, agencyId);
         return belongsToAgency && !isOnDemand;
       });
@@ -1537,7 +1636,12 @@ const filteredTrainingFocuses = computed(() => {
     filtered = filtered.filter((f) => isTrainingFocusOnDemand(f.id));
   }
   
-  return filtered;
+  const query = courseSearch.value.trim().toLowerCase();
+  return filtered.filter(course =>
+    (!courseTag.value || tagsOf(course).includes(courseTag.value)) &&
+    (!query || [course.name, course.description, ...tagsOf(course)].some(value => String(value || '').toLowerCase().includes(query)))
+  ).sort((a, b) => courseSort.value === 'custom' ? compareCourseOrder(a, b) :
+    (courseSort.value === 'reverse' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name)));
 });
 
 const trainingFocusChecklistCounts = ref({}); // { focusId: count }
@@ -1545,7 +1649,7 @@ const allChecklistItems = ref([]); // All checklist items for lookup
 
 const fetchAllChecklistItems = async () => {
   try {
-    const response = await api.get('/custom-checklist-items');
+    const response = await api.get('/custom-checklist-items', { skipGlobalLoading: true });
     allChecklistItems.value = response.data || [];
   } catch (err) {
     console.error('Failed to load checklist items:', err);
@@ -2214,12 +2318,14 @@ const saveModule = async (openContentEditor = false) => {
         return;
       }
     }
+    if (!moduleForm.value.title.trim()) return;
     const data = {
-      title: moduleForm.value.title,
+      title: moduleForm.value.title.trim(),
       description: moduleForm.value.description,
       orderIndex: moduleForm.value.orderIndex,
       estimatedTimeMinutes: moduleForm.value.estimatedTimeMinutes,
-      isActive: moduleForm.value.isActive,
+      isActive: editingModule.value ? moduleForm.value.isActive : false,
+      ...(!editingModule.value ? { publishStatus: 'draft' } : {}),
       agencyId: moduleForm.value.agencyId,
       trackId: moduleForm.value.trackId || null,
       iconId: moduleForm.value.iconId || null
@@ -2279,10 +2385,6 @@ const saveModule = async (openContentEditor = false) => {
   } finally {
     saving.value = false;
   }
-};
-
-const saveModuleAndContinue = async () => {
-  await saveModule(true);
 };
 
 const handleTemplateTypeChange = () => {
@@ -2370,6 +2472,7 @@ const closeModal = () => {
 watch(showCreateModal, (isOpen) => {
   if (!isOpen) return;
   if (editingModule.value) return;
+  if (moduleForm.value.trackId) return;
   // Default agency assignment when opening the create modal.
   if (userRole.value !== 'super_admin') {
     moduleForm.value.agencyId = singleAgencyId.value || (filterAgencyId.value ? parseInt(filterAgencyId.value, 10) : null);
@@ -2464,8 +2567,10 @@ const fetchAgencies = async () => {
 
 const fetchTrainingFocuses = async () => {
   try {
-    const response = await api.get('/training-focuses');
-    trainingFocuses.value = response.data;
+    const scoped = tenantAgency.value?.id;
+    const response = await api.get('/training-focuses', scoped ? { params: { agencyId: scoped, includeAssignedTemplates: true } } : undefined);
+    if (Number(tenantAgency.value?.id || 0) !== Number(scoped || 0)) return;
+    trainingFocuses.value = scoped ? response.data.filter(course => !course.agency_id || Number(course.agency_id) === Number(scoped)) : response.data;
   } catch (err) {
     console.error('Failed to load training focuses:', err);
   }
@@ -2490,7 +2595,8 @@ const availableModulesForTrainingFocus = computed(() => {
     if (!m?.id) return false;
     if (currentIds.has(m.id)) return false;
     // Only allow standalone modules (track_id null) to avoid unintentionally moving modules between focuses.
-    return !m.track_id;
+    return !m.track_id && !isCustomInputModule(m) &&
+      Number(m.agency_id || 0) === Number(trainingFocusForm.value.agencyId || 0);
   });
 });
 
@@ -2579,6 +2685,7 @@ const editTrainingFocus = async (focus) => {
   trainingFocusForm.value = {
     name: focus.name,
     description: focus.description || '',
+    tagText: tagsOf(focus).join(', '),
     agencyId: focus.agency_id || null,
     templateType: focus.is_template ? 'template' : 'agency',
     orderIndex: focus.order_index || 0,
@@ -2594,22 +2701,10 @@ const editTrainingFocus = async (focus) => {
   }
 
   // Fetch checklist items for this training focus
-  await fetchTrainingFocusChecklistItems(focus.id);
+  if (!tenantAgency.value) await fetchTrainingFocusChecklistItems(focus.id);
   
-  // Fetch on-demand assignments for all agencies to check status
-  if (userRole.value !== 'super_admin' && agencyStore.userAgencies && agencyStore.userAgencies.length > 0) {
-    await fetchOnDemandAssignments();
-  } else if (userRole.value === 'super_admin') {
-    // For super admin, fetch for all agencies
-    if (agencies.value.length === 0) {
-      await fetchAgencies();
-    }
-    for (const agency of agencies.value) {
-      if (!onDemandAssignments.value[agency.id]) {
-        await fetchOnDemandForAgency(agency.id);
-      }
-    }
-  }
+  // On-demand settings load only when a company is chosen in that control.
+
 };
 
 const addModuleToTrainingFocus = async () => {
@@ -2625,6 +2720,7 @@ const addModuleToTrainingFocus = async () => {
       const data = {
         name: trainingFocusForm.value.name.trim(),
         description: trainingFocusForm.value.description?.trim() || null,
+      tags: [...new Set((trainingFocusForm.value.tagText || '').split(',').map(tag => tag.trim()).filter(Boolean))],
         orderIndex: trainingFocusForm.value.orderIndex || 0,
         assignmentLevel: trainingFocusForm.value.agencyId ? 'agency' : 'platform',
         isActive: trainingFocusForm.value.isActive !== false,
@@ -2693,6 +2789,7 @@ const closeTrainingFocusModal = () => {
   trainingFocusForm.value = {
     name: '',
     description: '',
+    tagText: '',
     agencyId: null,
     templateType: 'template',
     orderIndex: 0,
@@ -2709,7 +2806,7 @@ const getAvailableModulesForFocus = (focus) => {
   if (!focusId) return [];
   const currentIds = new Set((focusModules.value[focusId] || []).map((m) => m.id));
   return (modules.value || []).filter((m) => {
-    if (!m?.id || currentIds.has(m.id)) return false;
+    if (!m?.id || currentIds.has(m.id) || isCustomInputModule(m) || Number(m.agency_id || 0) !== Number(focus.agency_id || 0)) return false;
     if (m.track_id && Number(m.track_id) !== Number(focusId)) return false;
     return true;
   });
@@ -2745,6 +2842,7 @@ const linkModuleToFocusInline = async (focus) => {
 
 const createModuleForFocusInline = (focus) => {
   if (!focus?.id) return;
+  closeModal();
   moduleForm.value.trackId = focus.id;
   moduleForm.value.agencyId =
     focus.agency_id ||
@@ -2764,6 +2862,7 @@ const createModuleForTrainingFocus = async () => {
       const data = {
         name: trainingFocusForm.value.name.trim(),
         description: trainingFocusForm.value.description?.trim() || null,
+      tags: [...new Set((trainingFocusForm.value.tagText || '').split(',').map(tag => tag.trim()).filter(Boolean))],
         orderIndex: trainingFocusForm.value.orderIndex || 0,
         assignmentLevel: trainingFocusForm.value.agencyId ? 'agency' : 'platform',
         isActive: trainingFocusForm.value.isActive !== false,
@@ -2792,13 +2891,10 @@ const createModuleForTrainingFocus = async () => {
     }
   }
   
-  // Now open module creation modal with the training focus pre-selected
-  if (editingTrainingFocus.value) {
+  const course = editingTrainingFocus.value;
+  if (course) {
     closeTrainingFocusModal();
-    moduleForm.value.trackId = editingTrainingFocus.value.id;
-    // Default agency based on the training focus agency (or user's only agency)
-    moduleForm.value.agencyId = editingTrainingFocus.value.agency_id || singleAgencyId.value || moduleForm.value.agencyId;
-    showCreateModal.value = true;
+    createModuleForFocusInline(course);
   }
 };
 
@@ -2880,6 +2976,7 @@ const saveTrainingFocus = async () => {
     const data = {
       name: trainingFocusForm.value.name.trim(),
       description: trainingFocusForm.value.description?.trim() || null,
+      tags: [...new Set((trainingFocusForm.value.tagText || '').split(',').map(tag => tag.trim()).filter(Boolean))],
       orderIndex: trainingFocusForm.value.orderIndex || 0,
       assignmentLevel: trainingFocusForm.value.agencyId ? 'agency' : 'platform',
       isActive: trainingFocusForm.value.isActive !== false,
@@ -2971,19 +3068,20 @@ const handleClickOutside = (event) => {
 onMounted(async () => {
   try {
     await agencyStore.fetchAgencies(user.value?.id);
-    if (userRole.value !== 'super_admin') {
-      await agencyStore.fetchUserAgencies();
-    }
+    if (userRole.value !== 'super_admin') await agencyStore.fetchUserAgencies();
     await fetchAgencies();
-    await fetchTrainingFocuses();
-    await fetchAllChecklistItems(); // Load all checklist items for lookup
-    await fetchDocumentTemplates();
-    fetchModules();
-    await applyDefaultAgencyContext();
+    if (singleAgencyId.value) {
+      filterAgencyId.value = String(singleAgencyId.value);
+      filterAgencyIdForFocus.value = String(singleAgencyId.value);
+    }
+    await Promise.all([
+      fetchTrainingFocuses(), fetchAllChecklistItems(), fetchModules(),
+      ...(!tenantAgency.value ? [fetchDocumentTemplates()] : [])
+    ]);
     // Only fetch on-demand assignments if user has agencies
     if (userRole.value !== 'super_admin' && agencyStore.userAgencies && agencyStore.userAgencies.length > 0) {
-      await fetchOnDemandAssignments();
-    } else if (userRole.value === 'super_admin') {
+      if (!tenantAgency.value) await fetchOnDemandAssignments();
+    } else if (userRole.value === 'super_admin' && !tenantAgency.value) {
       // Super admins can see all, but we'll fetch on-demand assignments when they select an agency
       onDemandAssignments.value = {};
     }
@@ -3279,6 +3377,12 @@ th {
   border-radius: 10px;
 }
 
+.course-filters { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+.course-filters label { min-width: 130px; }
+.course-filters label:first-child { flex: 1; }
+.course-description { color: var(--text-secondary); margin: 5px 0; }
+.course-grip { cursor: grab; padding: 8px; }
+.course-tag { display: inline-block; border-radius: 5px; background: #eaf0eb; color: #254b3b; padding: 2px 8px; margin: 3px 5px 5px 0; }
 /* Training Focus Hierarchy View Styles */
 .training-focus-hierarchy {
   background: white;

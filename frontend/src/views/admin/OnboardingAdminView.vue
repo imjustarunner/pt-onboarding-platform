@@ -170,7 +170,8 @@
               <div class="ona-row-actions">
                 <button class="ona-invite-btn" :disabled="portalOpening === e.id" @click="openPortal(e)">{{ portalOpening === e.id ? 'Opening…' : 'View onboarding portal ↗' }}</button>
                 <router-link :to="packagesRoute(e.id)" class="ona-invite-btn">Manage hire packages</router-link>
-                <button v-if="e.onboarding_completed_at" class="ona-invite-btn" :disabled="!!e.awaiting_supervisor_count" :title="e.awaiting_supervisor_count ? 'The supervisor must countersign before activation.' : 'Review and activate this employee'" @click.stop="activate(e)">Mark active</button>
+                <router-link v-if="e.internal_review_required && e.onboarding_completed_at" :to="{...packagesRoute(e.id), hash:'#internal-onboarding'}" class="ona-invite-btn">Internal onboarding</router-link>
+                <button v-else-if="e.onboarding_completed_at" class="ona-invite-btn" :disabled="!!e.awaiting_supervisor_count" :title="e.awaiting_supervisor_count ? 'The supervisor must countersign before activation.' : 'Review and activate this employee'" @click.stop="activate(e)">Mark active</button>
                 <button class="ona-invite-btn" @click.stop="reminderCandidate = e">Send portal reminder</button>
                 <div class="ona-actions-wrap">
                   <button class="ona-action-btn" @click.stop="toggleMenu(e.id)">⋮</button>

@@ -224,6 +224,8 @@ export async function completeOnboarding(userId, requiredStepKeys = []) {
       [JSON.stringify({ tasks, questionnairesEncrypted, completedAt: new Date().toISOString() }), userId]);
     const {queueHiringNotification}=await import('./hiringNotification.service.js');
     await queueHiringNotification({userId,agencyId:journey.agency_id,key:'onboarding_complete',type:'onboarding_complete'},db);
+    const { queueInternalHireReview } = await import('./hireFollowup.service.js');
+    await queueInternalHireReview(userId, journey.agency_id, db);
     await db.commit();
     return getJourney(userId);
   } catch (e) { await db.rollback(); throw e; }
@@ -240,4 +242,5 @@ export async function requireOnboardingSubmitted(userId) {
   // every CURRENT supervision agreement to have both individual signatures.
   const {assertOnboardingSupervisionAgreements}=await import('./supervisionAgreement.service.js');
   await assertOnboardingSupervisionAgreements(userId,journey.agencyId);
+  return journey;
 }

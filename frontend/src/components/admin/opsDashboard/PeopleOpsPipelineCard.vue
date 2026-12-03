@@ -124,7 +124,8 @@ const kpiCards = computed(() => [
   { key: 'inPrehire', label: 'In Prehire', count: filteredCounts.value.inPrehire || 0 },
   { key: 'awaitingDocuments', label: 'Awaiting Documents', count: filteredCounts.value.awaitingDocuments || 0 },
   { key: 'readyForOnboarding', label: 'Ready for Onboarding', count: filteredCounts.value.readyForOnboarding || 0 },
-  { key: 'pendingSignature', label: 'Pending Signature', count: filteredCounts.value.pendingSignature || 0 }
+  { key: 'pendingSignature', label: 'Pending Signature', count: filteredCounts.value.pendingSignature || 0 },
+  { key: 'internalOnboarding', label: 'Internal Onboarding', count: filteredCounts.value.internalOnboarding || 0 }
 ]);
 
 const agencyFiltered = computed(() => {
@@ -139,7 +140,8 @@ const filteredCounts = computed(() => {
     inPrehire: 0,
     awaitingDocuments: 0,
     readyForOnboarding: 0,
-    pendingSignature: 0
+    pendingSignature: 0,
+    internalOnboarding: 0
   };
   for (const c of agencyFiltered.value) {
     if (next[c.bucket] != null) next[c.bucket] += 1;
@@ -189,6 +191,13 @@ function orgPath(path) {
 }
 
 function openCandidate(row) {
+  if (['onboarding', 'internalOnboarding', 'orientation', 'orientationComplete'].includes(row.bucket)) {
+    return router.push({
+      path: orgPath(`/admin/hiring/people/${row.userId}/packages`),
+      query: { agencyId: String(row.agencyId), phase: 'onboarding' },
+      hash: row.bucket === 'internalOnboarding' ? '#internal-onboarding' : ''
+    });
+  }
   router.push({
     path: orgPath('/admin/hiring/applicants'),
     query: {

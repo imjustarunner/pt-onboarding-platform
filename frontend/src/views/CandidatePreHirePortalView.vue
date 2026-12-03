@@ -9,6 +9,7 @@
     </div>
     <div v-else-if="!previewData && portalIdle.locked.value" class="portal-splash" role="dialog" aria-modal="true" aria-label="Portal paused"><h2>Your portal is paused</h2><p>We hid your information after 15 minutes without activity. Saved work is retained; unsaved entries may need to be entered again.</p><button class="btn-primary" @click="resumePortal">Continue securely</button></div>
     <template v-else-if="portalData">
+      <p v-if="documentSaved" class="document-save-receipt" role="status">{{ documentSaved }}</p>
       <p v-if="submissionError && !showSubmitConfirm" class="panel-error" role="alert">{{ submissionError }}</p>
       <HirePortalWorkspace :data="portalData" :token="String(token)" :http="portalApi" :preview="!!previewData"
         @phase="selectedProcess = $event" @section="onWorkspaceSection" @reload="reloadPortal"
@@ -424,7 +425,7 @@
               <button class="panel-close" type="button" aria-label="Close document" @click="closePanel">×</button>
             </div>
 
-            <div class="task-panel-body">
+            <div class="task-panel-body" :aria-busy="panelLoading">
               <p v-if="panelError" class="panel-error" role="alert">{{ panelError }}</p>
               <div v-if="activeTask.status === 'completed'" class="task-done-msg">
                 <div class="task-done-check">✓</div>
@@ -451,6 +452,11 @@
                   <button type="button" :aria-pressed="entryMode === 'form'" @click="entryMode = 'form'">Fill in fields</button>
                   <button type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Type on the page</button>
                   <p>{{ requiredFieldProgress }}</p>
+                  <p>Your entries are saved when you submit your signature.</p>
+                  <template v-if="entryMode === 'form'">
+                    <a :href="taskPreviewUrl" target="_blank" rel="noopener noreferrer" @click="openedFormPreview = true">Open PDF in a new tab ↗</a>
+                    <label v-if="openedFormPreview && !previewReady"><input v-model="reviewedFormPreview" type="checkbox" /> I reviewed the PDF in the separate tab.</label>
+                  </template>
                 </div>
                 <HireDocumentPreview v-if="activeTaskDetail?.document && !(isContractTask && activeTaskDetail.document.htmlContent)" :key="activeTask.id" :http="portalApi"
                   :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || entryMode === 'page' && onDocumentFields.length > 0)" :field-definitions="entryMode === 'page' ? onDocumentFields : []" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" />
@@ -545,7 +551,7 @@
                     </button>
                   </div>
                   <div v-else-if="panelStep !== 'sign'">
-                    <button class="btn-primary" :disabled="!previewReady" @click="goToSignStep">
+                    <button class="btn-primary" :disabled="!canReviewAndSign || panelLoading" @click="goToSignStep">
                       {{ isContractTask ? 'Sign employee signature field →' : 'Continue to signature →' }}
                     </button>
                     <div v-if="fieldValidationError" class="panel-error">{{ fieldValidationError }}</div>
@@ -566,7 +572,6 @@
                       {{ panelLoading ? 'Signing…' : 'Submit signature' }}
                     </button>
                   </div>
-                  <div v-if="panelError" class="panel-error">{{ panelError }}</div>
                 </div>
               </div>
             </div>
@@ -698,6 +703,9 @@ const copyPortalLink = async () => {
 const supportTeam = computed(() => portalData.value?.supportTeam || { label: 'People Operations', members: [] });
 const selectedProcess = ref('');
 const previewReady = ref(false);
+const documentSaved = ref('');
+const openedFormPreview = ref(false);
+const reviewedFormPreview = ref(false);
 const embeddedTraining = ref(false);
 const embeddedVideoPlaying = ref(false);
 function onWorkspaceSection(section, step) {
@@ -1406,6 +1414,10 @@ const onDocumentFields = computed(() => activeTaskDetail.value?.document?.templa
 const entryMode = ref('page');
 const showFieldEntryChoice = computed(() => activeTask.value?.status !== 'completed' &&
   activeTask.value?.actionType !== 'review' && !isContractTask.value && onDocumentFields.value.length > 0);
+const taskPreviewUrl = computed(() => `${portalApi.defaults?.baseURL || '/api'}/prehire-portal/${token.value}/tasks/${activeTask.value?.id}/preview`);
+const canReviewAndSign = computed(() => previewReady.value || (
+  showFieldEntryChoice.value && entryMode.value === 'form' && reviewedFormPreview.value
+));
 const detachedFields = computed(() => entryMode.value === 'form'
   ? fillableFields.value : fillableFields.value.filter(field => !onDocumentFields.value.includes(field)));
 const requiredFieldProgress = computed(() => {
@@ -1459,6 +1471,9 @@ const pillLabel = (t) => {
 };
 
 const selectTask = async (task) => {
+  documentSaved.value = '';
+  openedFormPreview.value = false;
+  reviewedFormPreview.value = false;
   previewReady.value = false;
   entryMode.value = isOnboardingPortal.value ? 'form' : 'page';
   documentAnnotations.value = [];
@@ -1472,15 +1487,19 @@ const selectTask = async (task) => {
   fieldValidationError.value = '';
   try {
     const res = await portalApi.get(`/prehire-portal/${token.value}/tasks/${task.id}`);
+    if (activeTaskId.value !== task.id) return;
     activeTaskDetail.value = res.data;
     initFieldValues(activeTaskDetail.value);
     if (task.status === 'completed' || activeTaskDetail.value?.auditTrail?.portalConsent?.given) {
       panelStep.value = 'review';
     }
-  } catch (e) { panelError.value = e.response?.data?.error?.message || 'Unable to load this document. Close it and try again.'; }
+  } catch (e) {
+    if (activeTaskId.value === task.id) panelError.value = e.response?.data?.error?.message || 'Unable to load this document. Close it and try again.';
+  }
 };
 
 const closePanel = () => {
+  if (panelLoading.value) return;
   activeTaskId.value = null; selectedDocument.value = null;
   taskSignature.value = '';
 };
@@ -1518,6 +1537,7 @@ const submitAcknowledge = async () => {
   try {
     await portalApi.post(`/prehire-portal/${token.value}/tasks/${activeTask.value.id}/acknowledge`);
     await reloadPortal();
+    panelLoading.value = false;
     closePanel();
   } catch (e) {
     panelError.value = e.response?.data?.error?.message || 'Failed to save acknowledgment.';
@@ -1528,7 +1548,7 @@ const submitAcknowledge = async () => {
 
 const taskSignature = ref('');
 const submitSign = async () => {
-  if (!taskSignature.value || panelLoading.value) return;
+  if (!taskSignature.value || panelLoading.value || !canReviewAndSign.value) return;
   if (!canProceedToSign.value) {
     fieldValidationError.value = 'Please complete all required fields before signing.';
     panelStep.value = 'review';
@@ -1536,16 +1556,26 @@ const submitSign = async () => {
   }
   panelLoading.value = true;
   panelError.value = '';
+  const task = activeTask.value;
+  const path = `/prehire-portal/${token.value}/tasks/${task.id}`;
   try {
-    await portalApi.post(`/prehire-portal/${token.value}/tasks/${activeTask.value.id}/sign`, {
-      signatureData: taskSignature.value,
-      fieldValues: fieldValues.value,
-      documentAnnotations: isContractTask.value ? [] : documentAnnotations.value
-    });
+    try {
+      await portalApi.post(`${path}/sign`, {
+        signatureData: taskSignature.value,
+        fieldValues: fieldValues.value,
+        documentAnnotations: isContractTask.value ? [] : documentAnnotations.value
+      }, { timeout: 90000 });
+    } catch (e) {
+      if (e.response && e.response.status < 500) throw e;
+      const receipt = await portalApi.get(path, { timeout: 12000 }).catch(() => null);
+      if (!receipt?.data?.signedFileUrl) throw e;
+    }
+    documentSaved.value = `${task.title} was signed and saved to your hire record.`;
     await reloadPortal();
+    panelLoading.value = false;
     closePanel();
   } catch (e) {
-    panelError.value = e.response?.data?.error?.message || 'Failed to submit signature. Please try again.';
+    panelError.value = e.response?.data?.error?.message || 'We could not confirm that your signature saved. Your entries are still here. Try submitting again to check or finish saving.';
   } finally {
     panelLoading.value = false;
   }
@@ -1619,7 +1649,8 @@ const reloadPortal = async () => {
   try {
     const res = await portalApi.get(`/prehire-portal/${token.value}`);
     portalData.value = res.data;
-  } catch { submissionError.value = 'Your update may have saved, but progress could not refresh. Reload your portal before continuing.'; }
+    if (submissionError.value.startsWith('Progress could not refresh')) submissionError.value = '';
+  } catch { submissionError.value = 'Progress could not refresh. Reload your portal to see the latest status.'; }
 };
 
 onMounted(async () => {
@@ -1628,6 +1659,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.document-save-receipt { padding: 12px 16px; margin: 12px auto; max-width: 1120px; background: #e7f5eb; color: #164b33; border-radius: 8px; }
 .portal-agreement-preview { width: 100%; min-height: 65vh; border: 1px solid #dbe5e1; background: white; }
 .journey-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
 .journey-switch button, .journey-switch > div { text-align: left; border: 1px solid #dbe5e1; border-radius: 12px; padding: 16px; background: white; color: #203d35; }

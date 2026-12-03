@@ -316,7 +316,7 @@ export const getPortal = async (req, res, next) => {
 // ─── GET /api/prehire-portal/:token/tasks/:taskId ────────────────────────────
 // Get a single task for document signing — verifies the task belongs to this candidate.
 
-export const getPortalTask = async (req, res, next) => {
+export const getPortalTask = async (req, res, next, { previewOnly = false } = {}) => {
   try {
     const { id: userId } = req.portalUser;
     const taskId = parseInt(req.params.taskId, 10);
@@ -381,14 +381,14 @@ export const getPortalTask = async (req, res, next) => {
       && (metadata.contractGeneration || metadata.employmentContract || metadata.autoFromSendPreHire)) {
       return res.status(409).json({ error: { message: 'People Operations needs to regenerate this employment agreement with your completed details before you can review and sign it.' } });
     }
-    if (task.status !== 'completed' && templateType === 'pdf' && filePath && !fieldDefs?.length) {
+    if (!previewOnly && task.status !== 'completed' && templateType === 'pdf' && filePath && !fieldDefs?.length) {
       const StorageService = (await import('../services/storage.service.js')).default;
       const { detectPdfFormFields } = await import('../utils/pdfFormFields.js');
       fieldDefs = await detectPdfFormFields(await StorageService.readObject(filePath));
     }
 
     const cosigners = [];
-    try {
+    if (!previewOnly) try {
       const [csRows] = await pool.execute(
         `SELECT t.id, t.status, t.audit_trail, t.countersign_signed_at, t.countersign_role_label, t.countersign_signer_user_id,
                 u.first_name, u.last_name
@@ -535,6 +535,7 @@ export const portalIntent = async (req, res, next) => {
 // Delegates to the existing DocumentSigningService for PDF generation.
 
 export const portalSign = async (req, res, next) => {
+  let lockConnection, lockName;
   try {
     const { id: userId, first_name, last_name } = req.portalUser;
     const taskId = parseInt(req.params.taskId, 10);
@@ -544,6 +545,15 @@ export const portalSign = async (req, res, next) => {
     if (!signatureData) {
       return res.status(400).json({ error: { message: 'Signature data is required.' } });
     }
+
+    // Cross-replica retries must share the same retained signature.
+    lockConnection = await pool.getConnection();
+    const name = `hire-portal-sign:${taskId}`;
+    const [[lock]] = await lockConnection.execute('SELECT GET_LOCK(?, 0) AS acquired', [name]);
+    if (Number(lock?.acquired) !== 1) {
+      return res.status(409).json({ error: { message: 'Your signature is already being saved. Wait a moment and check the document again.' } });
+    }
+    lockName = name;
 
     // Delegate to document signing service — same logic as authenticated staff signing
     const DocumentSigningService = (await import('../services/documentSigning.service.js')).default;
@@ -560,15 +570,15 @@ export const portalSign = async (req, res, next) => {
     });
 
     // Mark task complete
-    await pool.execute(
-      `UPDATE tasks SET status = 'completed', completed_at = NOW() WHERE id = ?`,
+    const [completion] = await pool.execute(
+      `UPDATE tasks SET status = 'completed', completed_at = COALESCE(completed_at, NOW()) WHERE id = ? AND status <> 'completed'`,
       [taskId]
     );
 
     try {
       const [metaRows] = await pool.execute(`SELECT title, metadata FROM tasks WHERE id = ? LIMIT 1`, [taskId]);
       const meta = parseJson(metaRows[0]?.metadata);
-      if (meta.contractGeneration || meta.autoFromSendPreHire) {
+      if (completion.affectedRows && (meta.contractGeneration || meta.autoFromSendPreHire)) {
         const title = metaRows[0]?.title || 'Employment agreement';
         try {
           await pool.execute(
@@ -582,14 +592,16 @@ export const portalSign = async (req, res, next) => {
       }
     } catch { /* ignore */ }
 
-    // Sync lifecycle checklist so the staff-facing lifecycle tab reflects the signed document
-    setImmediate(() => syncLifecycleItems(userId).catch(() => {}));
-
-    // Check if all candidate tasks are now done — if so advance status
     await maybeAdvanceCandidateStatus(userId);
-
-    res.json({ ok: true, signedAt: new Date().toISOString(), result });
+    res.json({ ok: true, taskId, signedAt: result.signedDocument?.signed_at, alreadyFinalized: !!result.alreadyFinalized });
   } catch (e) { next(e); }
+  finally {
+    if (lockConnection) {
+      try { if (lockName) await lockConnection.execute('SELECT RELEASE_LOCK(?)', [lockName]); }
+      catch { lockConnection.destroy(); lockConnection = null; }
+      finally { lockConnection?.release(); }
+    }
+  }
 };
 
 // ─── POST /api/prehire-portal/:token/tasks/:taskId/acknowledge ──────────────

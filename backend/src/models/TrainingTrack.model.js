@@ -14,7 +14,7 @@ class TrainingFocus {
       console.error('Error checking for icon_id column:', err);
     }
 
-    const { agencyId, assignmentLevel, role, includeInactive, isTemplate, includeArchived } = filters;
+    const { agencyId, assignmentLevel, role, includeInactive, isTemplate, includeArchived, includeAssignedTemplates } = filters;
     const moduleCountSql = `(
       SELECT COUNT(DISTINCT m.id)
       FROM modules m
@@ -37,6 +37,12 @@ class TrainingFocus {
     if (agencyId !== undefined) {
       if (agencyId === null) {
         conditions.push(hasIconColumn ? 'tt.agency_id IS NULL' : 'agency_id IS NULL');
+      } else if (includeAssignedTemplates) {
+        conditions.push(`(tt.agency_id = ? OR (tt.agency_id IS NULL AND EXISTS (
+          SELECT 1 FROM agency_public_training_focuses public_focus
+          WHERE public_focus.agency_id = ? AND public_focus.training_focus_id = tt.id
+        )))`);
+        params.push(agencyId, agencyId);
       } else {
         conditions.push(hasIconColumn ? 'tt.agency_id = ?' : 'agency_id = ?');
         params.push(agencyId);
@@ -113,16 +119,18 @@ class TrainingFocus {
   }
 
   static async create(trackData) {
-    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, sourceTrackId, isTemplate, iconId } = trackData;
+    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, sourceTrackId, isTemplate, iconId, tags } = trackData;
+    const values = [name, description || null, orderIndex || 0, assignmentLevel || 'platform', agencyId || null, role || null,
+      isActive !== undefined ? isActive : true, sourceTrackId || null, isTemplate !== undefined ? isTemplate : false, iconId || null];
+    if (tags !== undefined) values.push(JSON.stringify(tags));
     const [result] = await pool.execute(
-      'INSERT INTO training_tracks (name, description, order_index, assignment_level, agency_id, role, is_active, source_track_id, is_template, icon_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [name, description || null, orderIndex || 0, assignmentLevel || 'platform', agencyId || null, role || null, isActive !== undefined ? isActive : true, sourceTrackId || null, isTemplate !== undefined ? isTemplate : false, iconId || null]
-    );
+      `INSERT INTO training_tracks (name, description, order_index, assignment_level, agency_id, role, is_active, source_track_id, is_template, icon_id${tags === undefined ? '' : ', tags'})
+       VALUES (${values.map(() => '?').join(', ')})`, values);
     return this.findById(result.insertId);
   }
 
   static async update(id, trackData) {
-    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, sourceTrackId, isTemplate, iconId } = trackData;
+    const { name, description, orderIndex, assignmentLevel, agencyId, role, isActive, sourceTrackId, isTemplate, iconId, tags } = trackData;
     const updates = [];
     const values = [];
 
@@ -166,9 +174,9 @@ class TrainingFocus {
       updates.push('icon_id = ?');
       values.push(iconId);
     }
-    if (iconId !== undefined) {
-      updates.push('icon_id = ?');
-      values.push(iconId);
+    if (tags !== undefined) {
+      updates.push('tags = ?');
+      values.push(JSON.stringify(tags));
     }
 
     if (updates.length === 0) return this.findById(id);
@@ -179,6 +187,44 @@ class TrainingFocus {
       values
     );
     return this.findById(id);
+  }
+
+  static async reorder(agencyId, orderedIds) {
+    const db = await pool.getConnection();
+    try {
+      await db.beginTransaction();
+      const [rows] = await db.execute(`SELECT id FROM training_tracks
+        WHERE agency_id = ? AND COALESCE(is_archived, 0) = 0 ORDER BY id FOR UPDATE`, [agencyId]);
+      const ids = new Set(rows.map(row => Number(row.id)));
+      if (ids.size !== orderedIds.length || orderedIds.some(id => !ids.delete(id))) {
+        throw Object.assign(new Error('The course list changed. Refresh it before reordering.'), { status: 409 });
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await db.execute('UPDATE training_tracks SET order_index = ? WHERE id = ?', [index, id]);
+      }
+      await db.commit();
+    } catch (error) {
+      await db.rollback();
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
+  static async deleteEmpty(id, agencyId) {
+    const [result] = await pool.execute(`DELETE t FROM training_tracks t
+      WHERE t.id = ? AND t.agency_id = ?
+        AND NOT EXISTS (SELECT 1 FROM modules m WHERE m.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM track_modules m WHERE m.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM training_focus_steps s WHERE s.training_focus_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM custom_checklist_items c WHERE c.training_focus_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM user_tracks u WHERE u.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM user_training_focus_progress p WHERE p.training_focus_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM onboarding_package_training_focuses p WHERE p.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM agency_public_training_focuses a WHERE a.training_focus_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM notification_email_rules e WHERE e.training_track_id = t.id)`,
+    [id, agencyId]);
+    return result.affectedRows > 0;
   }
 
   static async addModule(trackId, moduleId, orderIndex) {

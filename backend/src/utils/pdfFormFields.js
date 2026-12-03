@@ -1,4 +1,4 @@
-import { PDFDocument, PDFTextField, PDFCheckBox, PDFDropdown, PDFOptionList, PDFSignature } from 'pdf-lib';
+import { PDFDocument, PDFTextField, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFSignature } from 'pdf-lib';
 
 // Reuse fields already authored in a PDF. Flat/scanned pages need a reusable
 // template: guessing where a person should sign is not reliable.
@@ -11,17 +11,24 @@ export async function detectPdfFormFields(bytes) {
     const type = field instanceof PDFTextField ? (field.isMultiline() ? 'textarea' : 'text')
       : field instanceof PDFCheckBox ? 'checkbox'
         : field instanceof PDFDropdown || field instanceof PDFOptionList ? 'select'
-          : field instanceof PDFSignature ? 'signature' : null;
+          : field instanceof PDFRadioGroup ? 'radio'
+            : field instanceof PDFSignature ? 'signature' : null;
     if (!type) continue;
     const widget = field.acroField.getWidgets()[0];
     if (!widget) continue;
-    const pageIndex = pages.findIndex(page => widget.P()?.toString() === page.ref.toString()
-      || page.node.Annots()?.asArray().some(ref => document.context.lookup(ref) === widget.dict));
+    const pageOf = item => pages.findIndex(page => item.P()?.toString() === page.ref.toString()
+      || page.node.Annots()?.asArray().some(ref => document.context.lookup(ref) === item.dict));
+    const pageIndex = pageOf(widget);
     if (pageIndex < 0) continue;
     const rect = widget.getRectangle();
     definitions.push({ id: `pdf-${definitions.length + 1}`, nativeFieldName: field.getName(), label: field.getName().replace(/[_\.]+/g, ' '),
       type, page: pageIndex + 1, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-      required: field.isRequired(), ...(type === 'select' ? { options: field.getOptions().map(value => ({ value, label: value })) } : {}) });
+      required: field.isRequired(),
+      ...(type === 'select' ? { options: field.getOptions().map(value => ({ value, label: value })) } : {}),
+      ...(type === 'radio' ? { options: field.getOptions().map((value, index) => {
+        const option = field.acroField.getWidgets()[index];
+        return { value, label: value, ...(option ? { ...option.getRectangle(), page: pageOf(option) + 1 } : {}) };
+      }) } : {}) });
   }
   return definitions;
 }

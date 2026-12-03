@@ -3116,6 +3116,7 @@ class User {
       throw Object.assign(new Error('Pre-hire access cannot activate an employee account.'), { status:409 });
     }
     let completedHire = false;
+    let completedJourney;
     let preserveTestExpiration = false;
     let activationUser=null;
     if(['ACTIVE','COMPLETED','ACTIVE_EMPLOYEE'].includes(String(status||'').toUpperCase())){
@@ -3132,7 +3133,7 @@ class User {
       }
       if (current?.status === 'ONBOARDING') {
         const { requireOnboardingSubmitted } = await import('../services/hireJourney.service.js');
-        await requireOnboardingSubmitted(userId);
+        completedJourney = await requireOnboardingSubmitted(userId);
         completedHire = true;
       }
       // Group creation alone does not authorize Gmail to send from that address.
@@ -3243,6 +3244,15 @@ class User {
           await assertPrehireCandidateAccess({db:conn,userId,agencyId:audit.agencyId,before,targetStatus:status});
         }
         if (completedHire) {
+          if (audit.source === 'internal_onboarding' && before.status !== 'ONBOARDING') {
+            throw Object.assign(new Error('The employee status changed. Refresh their package.'), { status: 409 });
+          }
+          const { finalizeHireFollowup } = await import('../services/hireFollowup.service.js');
+          const agencyId = completedJourney?.agencyId || audit.agencyId;
+          if (audit.source === 'internal_onboarding' && Number(agencyId) !== Number(audit.agencyId)) {
+            throw Object.assign(new Error('This onboarding review belongs to another company.'), { status: 403 });
+          }
+          if (agencyId) await finalizeHireFollowup({ db: conn, userId, actorId: actorUserId, agencyId, checked: audit.internalReviewChecklist });
           const { enrollCompletedFutureHire } = await import('../services/futureHirePay.service.js');
           await enrollCompletedFutureHire({ db: conn, userId, before, actorUserId });
         }

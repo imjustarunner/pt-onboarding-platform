@@ -681,11 +681,11 @@ const allSections = computed(() => [
     cards: [
       {
         id: 'training-modules',
-        title: 'Training Modules',
-        shortDesc: 'Course builder and modules.',
-        desc: 'Build and manage training courses and modules.',
+        title: 'Training Studio',
+        shortDesc: 'Lessons, courses, and learning paths.',
+        desc: 'Build lessons and manage your company’s courses.',
         cta: 'Open →',
-        to: orgTo('/admin/modules'),
+        to: orgTo(orgSlug.value ? '/admin/modules/studio' : '/admin/modules'),
         tone: 'green',
         icon: icon.training,
         tour: 'people-ops-modules',
