@@ -14,7 +14,7 @@ const receipt=JSON.parse(fs.readFileSync(path.join(out,'release-receipt.json')))
 let db;
 try {
   db=await mysql.createConnection({host:'127.0.0.1',port:15306,user:process.env.DB_USER,password:process.env.DB_PASSWORD,database:'onboarding_stage',multipleStatements:false,connectTimeout:15000});
-  const query=(sql,values=[])=>db.execute({sql,values,timeout:12000});
+  const query=(sql,values=[])=>db.query({sql,values,timeout:12000});
   await query('SET SESSION TRANSACTION READ ONLY');
   await query('START TRANSACTION READ ONLY');
   const [[identity]]=await query('SELECT CURRENT_USER() AS identity');
