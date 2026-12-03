@@ -35,8 +35,8 @@ it('saves a single ordered primary and code-specific justifications within the p
   await Plan.create({ agencyId: 2, clientId: 42, createdByUserId: 10, diagnoses });
 
   expect(m.upsertDiagnosis.mock.calls).toEqual([
-    [expect.objectContaining({ icd10Code: 'F41.9', setPrimary: true, justification: 'Reviewed primary rationale.' }), { transaction: conn }],
-    [expect.objectContaining({ icd10Code: 'Z55.3', setPrimary: false, justification: 'Existing secondary rationale.' }), { transaction: conn }]
+    [expect.objectContaining({ icd10Code: 'F41.9', setPrimary: true, justification: 'Reviewed primary rationale.' }), { transaction: conn, snapshotOnly: false }],
+    [expect.objectContaining({ icd10Code: 'Z55.3', setPrimary: false, justification: 'Existing secondary rationale.' }), { transaction: conn, snapshotOnly: false }]
   ]);
   const planInsert = conn.execute.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO clinical_treatment_plans'));
   expect(planInsert[1].slice(-2)).toEqual([61, 'Reviewed primary rationale.']);
