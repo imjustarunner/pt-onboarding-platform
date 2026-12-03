@@ -26,7 +26,7 @@
       <button v-if="activeMergeGroup && mergePreview" type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="reviewMerge(activeMergeGroup)">Refresh comparison</button>
     </div>
     <div v-if="linkedAgencyCharts.length" class="cnd-merge-review" role="status">
-      <p>Linked as the same client. Each agency keeps its own chart. Open either chart to switch agencies from the client profile.</p>
+      <p>Linked as the same client. Original chart histories, appointments, and documents are retained. Open either chart to use the chart switcher in the client profile.</p>
       <div class="cnd-merge-controls">
         <button v-for="chart in linkedAgencyCharts" :key="chart.id" type="button" class="cnd-open" @click="$emit('open-client', chart)">Open {{ chart.agency_name || 'agency' }} chart</button>
       </div>
@@ -98,17 +98,26 @@
         <section v-if="mergeGroupKey === group.key" class="cnd-merge-review" aria-label="Review client merge">
           <p v-if="mergeBusy" role="status">Loading comparison…</p>
           <template v-if="mergePreview?.crossAgency">
-            <p v-if="mergePreview.preserveClinicalCharts">Signed clinical records stay on their original charts. These charts will appear as one person with each affiliation and provider available through the chart switcher. Existing guardian accounts are retained on both charts when their permissions agree.</p>
-            <h3>{{ mergePreview.preserveClinicalCharts ? 'Link these clinical charts' : 'Link these agency charts' }}</h3>
-            <p>Open either chart to switch between agencies you have access to. Each agency keeps its own records, assignments, and portal permissions.</p>
+            <div v-if="mergePreview.schoolLink" class="cnd-school-plan"><p>Both school charts contain protected appointment or clinical evidence. Link them as the same person while retaining both original histories.</p><p>Verify birth date: {{ mergePreview.schoolLink.identity.birthDate || 'Missing — save a verified birth date before linking' }}.</p><p v-if="mergePreview.schoolLink.identity.missingBirthDate">A chart is missing its birth date. Verify it against the original school/enrollment records before confirming.</p></div>
+            <p v-if="mergePreview.preserveClinicalCharts && !mergePreview.schoolLink">Signed clinical records stay on their original charts. These charts will appear as one person with each affiliation and provider available through the chart switcher. Existing guardian accounts are retained on both charts when their permissions agree.</p>
+            <h3>{{ mergePreview.schoolLink ? 'Link original school charts' : mergePreview.preserveClinicalCharts ? 'Link these clinical charts' : 'Link these agency charts' }}</h3>
+            <p v-if="mergePreview.schoolLink">Each original chart keeps its care status and paperwork history. Open either chart to switch between the linked histories. Existing guardian access is retained when its permissions agree.</p>
+            <p v-else>Open either chart to switch between agencies you have access to. Each agency keeps its own records, assignments, and portal permissions.</p>
             <ul><li v-for="record in mergePreview.records" :key="record.id">{{ record.agency_name }} · Chart #{{ record.id }}</li></ul>
-            <label class="cnd-include"><input v-model="identityConfirmed" type="checkbox" /> I compared the records and confirmed they are the same person.</label>
-            <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || merging" @click="applyMerge(group)">{{ merging ? 'Linking…' : 'Link agency charts' }}</button></div>
+            <label class="cnd-include"><input v-model="identityConfirmed" type="checkbox" /> {{ mergePreview.schoolLink ? 'I verified the identity and birth date against the original school/enrollment records and confirmed these are the same person.' : 'I compared the records and confirmed they are the same person.' }}</label>
+            <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || merging || (!!mergePreview.schoolLink && !mergePreview.schoolLink.identity.birthDate)" @click="applyMerge(group)">{{ merging ? 'Linking…' : mergePreview.schoolLink ? 'Link original school charts' : 'Link agency charts' }}</button></div>
           </template>
           <template v-else-if="mergePreview">
             <h3>Review the combined client record</h3>
             <div v-if="mergePreview.schoolReconciliation" class="cnd-school-plan" role="status">
               <p><strong>School care status: {{ mergePreview.schoolReconciliation.careSource.status }}</strong> · from older school chart #{{ mergePreview.schoolReconciliation.careSource.id }}.</p>
+              <p v-if="mergePreview.schoolReconciliation.keeper?.requiredKeepId">Keeping chart #{{ mergePreview.schoolReconciliation.keeper.requiredKeepId }} to preserve its existing appointment or finalized clinical evidence. Older school care status and newer update work are retained together.</p>
+              <p v-if="mergePreview.schoolReconciliation.keeper?.blocked" role="alert">Both charts have protected appointment or clinical evidence. Retain both original charts and review their chart links before combining them.</p>
+              <p v-if="mergePreview.schoolReconciliation.serviceSourceId">Overlapping service enrollments use the older school care settings from chart #{{ mergePreview.schoolReconciliation.serviceSourceId }}. Additional services and providers are retained.</p>
+              <section v-if="mergePreview.schoolReconciliation.staffAccess?.overlaps" aria-label="School staff access after merge">
+                <p>Overlapping school staff access retains the narrower permission level and any revocation. Merging does not grant additional consent.</p>
+                <ul><li v-for="staff in mergePreview.schoolReconciliation.staffAccess.items" :key="`${staff.schoolId}:${staff.staffId}`">Staff #{{ staff.staffId }} · {{ staff.active ? staff.level : 'Access revoked / inactive' }}</li></ul>
+              </section>
               <p>School: {{ mergePreview.schoolReconciliation.careSource.school || 'Retain school links' }} · Provider: {{ mergePreview.schoolReconciliation.careSource.provider || 'Not assigned' }}. School/provider assignments and service days are preserved.</p>
               <p>Bring up to date: retain work from chart #{{ mergePreview.schoolReconciliation.updateSource.id }}{{ mergePreview.schoolReconciliation.updateSource.complete ? ' · Completed' : '' }}. Imported records, private files and guardian links are retained.</p>
               <section v-if="mergePreview.schoolReconciliation.paperwork?.items?.length" aria-label="Combined paperwork checklist">
@@ -137,7 +146,7 @@
             <RecordFieldComparison :sources="comparisonSources(group)" :rows="comparisonRows" :disabled="merging || mergeBusy"
               @choose="(field, id) => fieldChoices[field] = Number(id)">
               <template #source="{ source }">
-                <button type="button" class="cnd-open" :disabled="merging || mergeBusy || Number(keepByGroup[group.key]) === Number(source.id)" @click="retainChart(group, source.id)">
+                <button type="button" class="cnd-open" :disabled="merging || mergeBusy || Number(keepByGroup[group.key]) === Number(source.id) || (!!mergePreview.schoolReconciliation?.keeper?.requiredKeepId && Number(source.id)!==Number(mergePreview.schoolReconciliation.keeper.requiredKeepId))" @click="retainChart(group, source.id)">
                   {{ Number(keepByGroup[group.key]) === Number(source.id) ? 'Chart to keep' : 'Keep this chart' }}
                 </button>
               </template>
@@ -145,7 +154,7 @@
             <fieldset v-if="mergePreview.guardianAccessDifferences?.length"><legend>Guardian access differs</legend><p v-for="row in mergePreview.guardianAccessDifferences" :key="`${row.sourceClientId}-${row.guardianUserId}`">{{ row.name }} · Current record: {{ row.currentAccessEnabled ? 'enabled' : 'pending / off' }} · Prior record: {{ row.priorAccessEnabled ? 'enabled' : 'off' }}</p><label><input v-model="keepCurrentGuardianAccess" type="checkbox" /> Retain the current record’s exact guardian access and keep prior permissions in audit history.</label></fieldset>
             <fieldset v-if="priorPrograms.length"><legend>Completed programs</legend><label v-for="program in priorPrograms" :key="program.organization_id"><input v-model="completedOrganizationIds" type="checkbox" :value="Number(program.organization_id)" /> {{ program.organization_name }} — retain as completed</label></fieldset>
             <label class="cnd-include"><input v-model="identityConfirmed" type="checkbox" /> {{ mergePreview.schoolReconciliation?.identity.requiresSourceVerification ? 'I verified the identity and birth date against the original school/enrollment records and confirmed these are the same person.' : 'I compared the records and confirmed they are the same person.' }}</label>
-            <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || (mergePreview.guardianAccessDifferences?.length && !keepCurrentGuardianAccess) || merging || mergeBusy || (!!mergePreview.schoolReconciliation && !mergePreview.schoolReconciliation.identity.birthDate)" @click="applyMerge(group)">{{ merging ? 'Merging…' : 'Merge client records' }}</button></div>
+            <div class="cnd-merge-controls"><button type="button" class="btn btn-secondary btn-sm" :disabled="merging" @click="cancelMerge">Cancel</button><button type="button" class="btn btn-primary btn-sm" :disabled="!identityConfirmed || (mergePreview.guardianAccessDifferences?.length && !keepCurrentGuardianAccess) || merging || mergeBusy || mergePreview.schoolReconciliation?.keeper?.blocked || (!!mergePreview.schoolReconciliation && !mergePreview.schoolReconciliation.identity.birthDate)" @click="applyMerge(group)">{{ merging ? 'Merging…' : 'Merge client records' }}</button></div>
           </template>
           <div v-if="mergeError && !mergePreview" class="cnd-merge-controls">
             <button v-for="chart in selectedCharts(group)" :key="chart.id" type="button" class="btn btn-secondary btn-sm"
@@ -262,7 +271,17 @@ async function reviewMerge(group) {
   Object.keys(fieldChoices).forEach(key => delete fieldChoices[key]);
   const selected=selectedCharts(group);
   const schoolReconciliation=!isCrossAgency(group)&&selected.some(row=>row.client_type==='school'||row.organization_type==='school');
-  try { const {data}=await api.post('/clients/merge/preview',{keepId:Number(keepByGroup[group.key]),sourceIds:selected.map(row => Number(row.id)).filter(id => id!==Number(keepByGroup[group.key])),fieldChoices:{...fieldChoices},...(schoolReconciliation?{schoolReconciliation:true,...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})}:{})},{skipGlobalLoading:true});if(generation===reviewGeneration)mergePreview.value=data; }
+  try {
+    const compare=keepId=>api.post('/clients/merge/preview',{keepId,sourceIds:selected.map(row=>Number(row.id)).filter(id=>id!==keepId),fieldChoices:{...fieldChoices},...(schoolReconciliation?{schoolReconciliation:true}:{}),...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})},{skipGlobalLoading:true});
+    let {data}=await compare(Number(keepByGroup[group.key]));
+    if(generation!==reviewGeneration)return;
+    const required=Number(data.schoolReconciliation?.keeper?.requiredKeepId);
+    if(required && required!==Number(keepByGroup[group.key]) && selected.some(row=>Number(row.id)===required)){
+      keepByGroup[group.key]=required;
+      ({data}=await compare(required));
+    }
+    if(generation===reviewGeneration)mergePreview.value=data;
+  }
   catch(e){if(generation===reviewGeneration)await showMergeError(e,'Unable to load the merge comparison.');}
   finally{if(generation===reviewGeneration)mergeBusy.value=false;}
 }
@@ -280,7 +299,8 @@ async function applyMerge(group) {
     const crossAgency = mergePreview.value.crossAgency;
     const chartsToLink = crossAgency ? selectedCharts(group) : [];
     const payload = crossAgency
-      ? { keepId, sourceIds: mergePreview.value.records.map(row => Number(row.id)).filter(id => id !== keepId), confirmIdentity: true }
+      ? { keepId, sourceIds: mergePreview.value.records.map(row => Number(row.id)).filter(id => id !== keepId), confirmIdentity: true,
+        ...(mergePreview.value.schoolLink?{confirmSchoolIdentity:true,schoolLinkReviewToken:mergePreview.value.schoolLink.previewToken}:{}) }
       : { keepId, sourceIds: mergePreview.value.others.map(row => row.id), fieldChoices: { ...fieldChoices }, completedOrganizationIds: completedOrganizationIds.value, ...(mergePreview.value.retentionReviewToken ? {retentionReviewToken:mergePreview.value.retentionReviewToken} : {}), guardianAccessResolution: keepCurrentGuardianAccess.value ? 'keep_current' : null,
         ...(mergePreview.value.schoolReconciliation?{schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:mergePreview.value.schoolReconciliation.previewToken,...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})}:{}) };
     const { data } = await api.post('/clients/merge', payload, { skipGlobalLoading: true });

@@ -24,6 +24,7 @@ import User from '../../models/User.model.js';
 import { enrollmentOptions } from '../guardianEnrollmentStart.service.js';
 import { CLIENT_MERGE_FIELDS } from '../../utils/identityHygiene.js';
 import {previewBulkClientProviderAssignment,applyBulkClientProviderAssignment} from '../bulkClientProviderAssignment.service.js';
+import {previewPeopleMerge,applyPeopleMerge} from '../../controllers/identityHygiene.controller.js';
 
 const reviewedMerge=async input=>mergeClients({...input,retentionReviewToken:(await previewClientMerge(input)).retentionReviewToken});
 const connection = process.env.EVIDENCE_TEST_SOCKET ? { socketPath: process.env.EVIDENCE_TEST_SOCKET }
@@ -125,6 +126,13 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const paperworkDDL=await readFile(new URL('../../../../database/migrations/127_bulk_client_upload_foundation.sql',import.meta.url),'utf8');
   await state.pool.query(paperworkDDL.match(/CREATE TABLE IF NOT EXISTS paperwork_statuses[\s\S]*?;/)[0]);
   await state.pool.query(await readFile(new URL('../../../../database/migrations/273_create_client_paperwork_items.sql',import.meta.url),'utf8'));
+  for(const file of ['540_client_school_staff_roi_access.sql','542_client_school_staff_roi_access_add_docs_level.sql','549_client_school_staff_roi_access_add_limited_level.sql'])
+   await state.pool.query(await readFile(new URL('../../../../database/migrations/'+file,import.meta.url),'utf8'));
+  await state.pool.query(`ALTER TABLE appointments ADD learning_context_json JSON;
+   CREATE TABLE clinical_claims(id INT PRIMARY KEY,client_id INT,agency_id INT);
+   CREATE TABLE school_schedule_appointment_links(appointment_id INT PRIMARY KEY,client_id INT,agency_id INT);
+   CREATE TRIGGER preserve_school_link_identity BEFORE UPDATE ON school_schedule_appointment_links FOR EACH ROW
+    BEGIN IF NEW.client_id<>OLD.client_id THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic immutable appointment identity'; END IF; END;`);
   await state.pool.query(`ALTER TABLE clients ADD paperwork_status_id INT,ADD paperwork_received_at DATETIME;
    CREATE TABLE client_paperwork_history(id INT PRIMARY KEY,client_id INT,paperwork_status_id INT,note TEXT,changed_by_user_id INT);
    INSERT INTO paperwork_statuses(id,agency_id,status_key,label) VALUES
@@ -132,6 +140,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  });
  beforeEach(async () => {
   state.clinicalUnavailable = false;state.clinicalOverride=null;
+  await state.pool.query('DELETE FROM client_school_staff_roi_access;DELETE FROM school_schedule_appointment_links;DELETE FROM clinical_claims');
   await state.pool.query('DELETE FROM client_paperwork_items;DELETE FROM client_paperwork_history');
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
   for (const table of ['client_merge_operations','client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
@@ -339,6 +348,112 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  }
  const schoolPreview=(keepId,schoolUpdateSourceId)=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true,schoolUpdateSourceId});
  const schoolMerge=(keepId,preview,schoolUpdateSourceId)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken,schoolUpdateSourceId});
+ it('recognizes school charts at the API boundary without a browser flag and accepts the same full name with one verified DOB',async()=>{
+  await schoolPair();await state.pool.query("UPDATE clients SET full_name='Samuel Rivera',client_type=NULL");
+  const agencies=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:450}]);
+  const req={baseUrl:'/api/clients',query:{},user:{id:40,role:'support'},body:{keepId:1,sourceIds:[2]}};
+  const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
+  try{
+   await previewPeopleMerge(req,res,next);expect(next).not.toHaveBeenCalled();
+   const preview=res.json.mock.calls[0][0];expect(preview.schoolReconciliation.identity).toMatchObject({kind:'legal_name_and_school',birthDate:'2016-07-16',requiresSourceVerification:true});
+   req.body={...req.body,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken,retentionReviewToken:preview.retentionReviewToken};res.json.mockClear();
+   await applyPeopleMerge(req,res,next);expect(next).not.toHaveBeenCalled();expect(res.json.mock.calls[0][0]).toMatchObject({ok:true,result:{keepId:1}});
+  }finally{agencies.mockRestore();}
+ });
+ it.each([1,2])('previews the required appointment keeper %s and preserves immutable appointment links when it is retained',async keepId=>{
+  await schoolPair();await state.pool.execute('INSERT INTO school_schedule_appointment_links VALUES(10,?,450)',[keepId]);
+  const wrong=await schoolPreview(keepId===1?2:1);expect(wrong.schoolReconciliation.keeper).toMatchObject({requiredKeepId:keepId,blocked:false});
+  await expect(schoolMerge(keepId===1?2:1,wrong)).rejects.toMatchObject({status:409});
+  await schoolMerge(keepId,await schoolPreview(keepId));
+  expect((await state.pool.query('SELECT client_id FROM school_schedule_appointment_links'))[0]).toEqual([{client_id:keepId}]);
+  const [[chart]]=await state.pool.query('SELECT full_name,client_status_id FROM clients WHERE id=?',[keepId]);expect(chart).toEqual({full_name:'Samuel Rivera',client_status_id:2});
+ });
+ it('previews and blocks evidence on both charts without changing or discarding either original',async()=>{
+  await schoolPair();await state.pool.query('INSERT INTO school_schedule_appointment_links VALUES(10,1,450),(11,2,450)');
+  const preview=await schoolPreview(1);expect(preview.schoolReconciliation.keeper.blocked).toBe(true);
+  await expect(schoolMerge(1,preview)).rejects.toMatchObject({status:409});
+  expect((await state.pool.query('SELECT client_id FROM school_schedule_appointment_links ORDER BY appointment_id'))[0]).toEqual([{client_id:1},{client_id:2}]);
+ });
+ it('keeps the chart containing clinical claims and retains each original claim identity',async()=>{
+  await schoolPair();await state.pool.query('INSERT INTO clinical_claims VALUES(10,2,450)');
+  const preview=await schoolPreview(2);expect(preview.schoolReconciliation.keeper.requiredKeepId).toBe(2);
+  await schoolMerge(2,preview);expect((await state.pool.query('SELECT * FROM clinical_claims'))[0]).toEqual([{id:10,client_id:2,agency_id:450}]);
+ });
+ it('offers and applies an explicitly verified school chart link when both charts have immutable evidence',async()=>{
+  await schoolPair();await state.pool.query('INSERT INTO school_schedule_appointment_links VALUES(10,1,450),(11,2,450)');
+  const agencies=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:450}]);
+  const req={baseUrl:'/api/clients',query:{},user:{id:40,role:'support'},body:{keepId:1,sourceIds:[2]}};
+  const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
+  try{
+   await previewPeopleMerge(req,res,next);expect(next).not.toHaveBeenCalled();const preview=res.json.mock.calls[0][0];
+   expect(preview).toMatchObject({crossAgency:true,preserveClinicalCharts:true,schoolLink:{identity:{birthDate:'2016-07-16'}}});
+   req.body={...req.body,confirmIdentity:true,confirmSchoolIdentity:true,schoolLinkReviewToken:preview.schoolLink.previewToken};res.json.mockClear();
+   await applyPeopleMerge(req,res,next);expect(next).not.toHaveBeenCalled();expect(res.json.mock.calls[0][0]).toMatchObject({ok:true,result:{linked:true}});
+   expect((await state.pool.query('SELECT COUNT(DISTINCT identity_id) AS n,COUNT(*) AS charts FROM client_chart_identity_members'))[0][0]).toEqual({n:1,charts:2});
+   expect((await state.pool.query('SELECT status FROM clients ORDER BY id'))[0]).toEqual([{status:'ACTIVE'},{status:'ACTIVE'}]);
+   expect((await state.pool.query('SELECT client_id FROM school_schedule_appointment_links ORDER BY appointment_id'))[0]).toEqual([{client_id:1},{client_id:2}]);
+   expect((await state.pool.query('SELECT client_id FROM client_phi_documents'))[0]).toEqual([{client_id:2}]);
+  }finally{agencies.mockRestore();}
+ });
+ it('rejects a school chart link without verification or after its identity changed',async()=>{
+  await schoolPair();await state.pool.query('INSERT INTO school_schedule_appointment_links VALUES(10,1,450),(11,2,450)');
+  const agencies=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:450}]);
+  try{
+   const review=await reviewClientChartIdentity({id:40,role:'support'},1,[2]);
+   await expect(linkClientChartIdentity({review,actorUserId:40})).rejects.toMatchObject({status:409});
+   await state.pool.query("UPDATE clients SET date_of_birth='2016-07-16' WHERE id=1");
+   await expect(linkClientChartIdentity({review,actorUserId:40,confirmSchoolIdentity:true,schoolLinkReviewToken:review.schoolLinkReviewToken})).rejects.toMatchObject({status:409});
+   expect((await state.pool.query('SELECT COUNT(*) AS n FROM client_chart_identity_members'))[0][0].n).toBe(0);
+  }finally{agencies.mockRestore();}
+ });
+ it('merges appointment, provider, service, staff access, paperwork and imported update overlaps together',async()=>{
+  await schoolPair();await schoolPaperwork();await state.pool.query(`INSERT INTO school_schedule_appointment_links VALUES(10,1,450);
+   INSERT INTO client_provider_assignments(client_id,organization_id,provider_user_id,service_day,is_active) VALUES(2,451,8,'Tuesday',1);
+   INSERT INTO client_service_enrollments(client_id,agency_id,service_kind,provider_user_id,organization_id,is_active,label) VALUES(2,450,'counseling',8,451,1,'Counseling');
+   INSERT INTO client_school_staff_roi_access(client_id,school_organization_id,school_staff_user_id,access_level) VALUES(1,451,8,'roi_docs'),(2,451,8,'roi');`);
+  await schoolMerge(1,await schoolPreview(1));
+  expect((await state.pool.query('SELECT client_id FROM school_schedule_appointment_links'))[0]).toEqual([{client_id:1}]);
+  expect((await state.pool.query('SELECT client_status_id,full_name FROM clients WHERE id=1'))[0][0]).toEqual({client_status_id:2,full_name:'Samuel Rivera'});
+  expect((await state.pool.query('SELECT COUNT(*) AS n FROM client_paperwork_items WHERE client_id=1'))[0][0].n).toBe(4);
+  expect((await state.pool.query('SELECT COUNT(*) AS n FROM client_service_enrollments WHERE client_id=1'))[0][0].n).toBe(1);
+  expect((await state.pool.query('SELECT access_level FROM client_school_staff_roi_access WHERE client_id=1'))[0][0].access_level).toBe('roi');
+  const [[record]]=await state.pool.query('SELECT client_id FROM client_chart_import_records WHERE client_id=1 LIMIT 1');expect(record.client_id).toBe(1);
+ });
+ it.each([1,2])('reconciles overlapping provider and service enrollments using older care with keeper %s',async keepId=>{
+  await schoolPair();await state.pool.query(`INSERT INTO client_provider_assignments(client_id,organization_id,provider_user_id,service_day,is_active) VALUES(2,451,8,'Tuesday',1);
+   INSERT INTO client_service_enrollments(id,client_id,agency_id,service_kind,provider_user_id,organization_id,is_active,label,service_status) VALUES(89,2,450,'counseling',8,451,0,'Newer chart label','discontinued');
+   INSERT INTO client_service_provider_history(service_enrollment_id,client_id,agency_id,provider_user_id,label,service_status,ended_at) VALUES
+    (88,1,450,8,'Original episode A','discontinued','2026-01-01'),(89,2,450,8,'Original episode B','discontinued','2026-01-01');`);
+  await schoolMerge(keepId,await schoolPreview(keepId));
+  const [services]=await state.pool.query('SELECT is_active,service_status,label FROM client_service_enrollments WHERE client_id=?',[keepId]);
+  expect(services).toEqual([{is_active:1,service_status:'active',label:'Counseling'}]);
+  const [providers]=await state.pool.query('SELECT provider_user_id,is_active FROM client_provider_assignments WHERE client_id=?',[keepId]);expect(providers).toEqual([{provider_user_id:8,is_active:1}]);
+  const [[audit]]=await state.pool.query("SELECT changed_by_user_id,from_value FROM client_status_history WHERE field_changed='school_service_merge'");expect(audit.changed_by_user_id).toBe(40);expect(JSON.parse(audit.from_value)).toHaveLength(2);
+  const [history]=await state.pool.query('SELECT service_enrollment_id,client_id,label FROM client_service_provider_history ORDER BY service_enrollment_id');
+  expect(history).toEqual([{service_enrollment_id:88,client_id:keepId,label:'Original episode A'},{service_enrollment_id:89,client_id:keepId,label:'Original episode B'}]);
+ });
+ it.each([[1,'roi_docs','roi',1,1,'roi',1],[2,'roi','roi_docs',1,1,'roi',1],[1,'roi_docs','packet',1,1,'packet',1],[2,'roi_docs','roi',1,0,'roi',0]])('preserves restrictive staff access with keeper %s and levels %s/%s',async(keepId,a,b,activeA,activeB,level,active)=>{
+  await schoolPair();await state.pool.execute(`INSERT INTO client_school_staff_roi_access(client_id,school_organization_id,school_staff_user_id,access_level,is_active,granted_by_user_id,revoked_by_user_id,revoked_at)
+    VALUES(1,451,8,?,?,40,NULL,NULL),(2,451,8,?,?,9,?,?)`,[a,activeA,b,activeB,activeB?null:9,activeB?null:'2026-11-01 00:00:00']);
+  const sourceId=keepId===1?2:1,[before]=await state.pool.query('SELECT * FROM client_school_staff_roi_access WHERE client_id=?',[sourceId]);
+  const preview=await schoolPreview(keepId);expect(preview.schoolReconciliation.staffAccess).toMatchObject({overlaps:1,items:[{level,active:!!active}]});
+  await schoolMerge(keepId,preview);
+  const [[access]]=await state.pool.query('SELECT access_level,is_active FROM client_school_staff_roi_access WHERE client_id=?',[keepId]);expect(access).toEqual({access_level:level,is_active:active});
+  expect((await state.pool.query('SELECT * FROM client_school_staff_roi_access WHERE client_id=?',[sourceId]))[0]).toEqual(before);
+  const [[audit]]=await state.pool.query("SELECT changed_by_user_id FROM client_status_history WHERE field_changed='school_staff_roi_merge'");expect(audit.changed_by_user_id).toBe(40);
+ });
+ it('rejects a staff access change after the comparison was reviewed',async()=>{
+  await schoolPair();await state.pool.query("INSERT INTO client_school_staff_roi_access(client_id,school_organization_id,school_staff_user_id,access_level) VALUES(2,451,8,'roi')");
+  const preview=await schoolPreview(1);await state.pool.query("UPDATE client_school_staff_roi_access SET access_level='packet'");
+  await expect(schoolMerge(1,preview)).rejects.toMatchObject({status:409});
+ });
+ it.each([1,2])('retains unique staff access with its original grant attribution when keeper %s is used',async keepId=>{
+  await schoolPair();const sourceId=keepId===1?2:1;
+  await state.pool.execute("INSERT INTO client_school_staff_roi_access(client_id,school_organization_id,school_staff_user_id,access_level,granted_by_user_id,granted_at) VALUES(?,451,8,'roi_docs',9,'2026-11-01 00:00:00')",[sourceId]);
+  const [[before]]=await state.pool.query('SELECT * FROM client_school_staff_roi_access');await schoolMerge(keepId,await schoolPreview(keepId));
+  const [[after]]=await state.pool.query('SELECT * FROM client_school_staff_roi_access');
+  expect(after).toMatchObject({...before,client_id:keepId,updated_at:expect.any(Date)});
+ });
  it.each([1,2])('merges school charts with null and nonnumeric task references, moving only exact source references with keeper %s',async keepId=>{
   await schoolPair();const sourceId=keepId===1?2:1;
   const metadata=[null,{}, {clientId:null}, {clientId:'null'}, {clientId:''}, {clientId:'unrelated-reference'},
@@ -467,7 +582,12 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await state.pool.query("UPDATE clients SET date_of_birth='2016-07-17' WHERE id=1");await expect(schoolPreview(1)).rejects.toMatchObject({status:409});
  });
  it('retains every source record and rolls back imported-plan movement if a late merge write fails',async()=>{
-  await schoolPair();await schoolPaperwork();const preview=await schoolPreview(1);
+  await schoolPair();await schoolPaperwork();
+  await state.pool.query(`INSERT INTO client_service_enrollments(client_id,agency_id,service_kind,provider_user_id,organization_id,is_active,label) VALUES(2,450,'counseling',8,451,1,'Counseling');
+   INSERT INTO client_school_staff_roi_access(client_id,school_organization_id,school_staff_user_id,access_level) VALUES(1,451,8,'roi_docs'),(2,451,8,'roi');`);
+  const preview=await schoolPreview(1);
+  const [originalAccess]=await state.pool.query('SELECT * FROM client_school_staff_roi_access ORDER BY id');
+  const [originalServices]=await state.pool.query('SELECT * FROM client_service_enrollments ORDER BY id');
   const [originalItems]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');
   const [originalHistory]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');
   const [originalTasks]=await state.pool.query('SELECT * FROM tasks ORDER BY id');
@@ -480,6 +600,8 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [items]=await state.pool.query('SELECT * FROM client_paperwork_items ORDER BY id');expect(items).toEqual(originalItems);
   const [history]=await state.pool.query('SELECT * FROM client_paperwork_history ORDER BY id');expect(history).toEqual(originalHistory);
   const [tasks]=await state.pool.query('SELECT * FROM tasks ORDER BY id');expect(tasks).toEqual(originalTasks);
+  expect((await state.pool.query('SELECT * FROM client_school_staff_roi_access ORDER BY id'))[0]).toEqual(originalAccess);
+  expect((await state.pool.query('SELECT * FROM client_service_enrollments ORDER BY id'))[0]).toEqual(originalServices);
   const [[audit]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_status_history');expect(audit.n).toBe(0);
  });
  it('preserves signed source notes and reports a conflict instead of changing their identity',async()=>{
@@ -539,7 +661,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const [[count]]=await state.pool.query('SELECT COUNT(*) AS n FROM client_service_enrollments WHERE client_id=2');expect(count.n).toBe(0);
  });
  it('keeps a bulk provider replacement blocked while the current provider has future appointments',async()=>{
-  await schoolPair();await state.pool.query("INSERT INTO appointments VALUES(123,450,1,8,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 DAY),'confirmed','mental_health');INSERT INTO appointment_participants VALUES(123,1,'client')");
+  await schoolPair();await state.pool.query("INSERT INTO appointments(id,agency_id,client_id,provider_user_id,start_at,status,business_type) VALUES(123,450,1,8,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 DAY),'confirmed','mental_health');INSERT INTO appointment_participants VALUES(123,1,'client')");
   const result=await previewBulkClientProviderAssignment({id:40,role:'support'},{agencyId:450,providerId:9,clientIds:[1]},bulkDeps());
   expect(result.items[0]).toMatchObject({status:'blocked'});expect(result.items[0].message).toContain('upcoming appointments');
   const [[appointment]]=await state.pool.query('SELECT provider_user_id,client_id FROM appointments');expect(appointment).toEqual({provider_user_id:8,client_id:1});

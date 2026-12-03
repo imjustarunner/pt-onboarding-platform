@@ -115,6 +115,18 @@ it('does not use initials to reconcile conflicting birth dates or different comp
  assert.equal(schoolReconciliationIdentity([{...schoolFull,id:11,full_name:'Samira Rivers'},schoolFull]),null);
  assert.equal(groupClientsByFirstLastName([{...schoolLegacy,date_of_birth:'2016-07-17'},schoolFull]).length,0);
 });
+it('allows an explicitly reviewed same-name school pair with one missing birth date',()=>{
+ const pair=[{...schoolFull,id:11,date_of_birth:null},schoolFull];
+ assert.equal(schoolReconciliationIdentity(pair).kind,'legal_name_and_school');
+ assert.equal(schoolReconciliationIdentity(pair).requiresSourceVerification,true);
+ assert.equal(schoolReconciliationIdentity([{...pair[0],date_of_birth:'2016-07-17'},schoolFull]),null);
+ assert.equal(schoolReconciliationIdentity([pair[0],{...schoolFull,organization_id:99}]),null);
+});
+it('recognizes database-confirmed school affiliations without a school client type',()=>{
+ const pair=[schoolLegacy,schoolFull].map(row=>({...row,client_type:null,organization_type:null,has_school_assignment:1}));
+ assert.equal(schoolReconciliationIdentity(pair).kind,'initials_and_school');
+ assert.equal(schoolReconciliationIdentity(pair.map(row=>({...row,has_school_assignment:0}))),null);
+});
 it('does not connect a missing-DOB school chart to another agency or another school',()=>{
  assert.equal(groupClientsByFirstLastName([schoolLegacy,{...schoolFull,agency_id:6}]).length,0);
  assert.equal(groupClientsByFirstLastName([schoolLegacy,{...schoolFull,organization_id:10}]).length,0);

@@ -14,6 +14,45 @@ const preview=()=>({keep:{id:1},others:[{id:2}],fields:[
 ],schoolReconciliation:{careSource:{id:1,status:'Being Seen',school:'Example School',provider:'Prior Provider'},updateSource:{id:2,complete:true},identity:{birthDate:'2016-07-16',missingBirthDate:true,requiresSourceVerification:true},previewToken:'fixture-review-token'}});
 beforeEach(()=>{api.get.mockReset();api.post.mockReset();api.post.mockImplementation(async path=>({data:path.endsWith('/preview')?preview():{ok:true,result:{keepId:1}}}));});
 afterEach(()=>wrapper?.unmount());
+it('automatically refreshes the comparison with the required appointment keeper before confirmation',async()=>{
+ const initial=preview();initial.schoolReconciliation.keeper={requiredKeepId:2,blocked:false};
+ const corrected={...preview(),keep:{id:2},others:[{id:1}],fields:[]};corrected.schoolReconciliation.keeper={requiredKeepId:2,blocked:false};
+ api.post.mockResolvedValueOnce({data:initial}).mockResolvedValueOnce({data:corrected}).mockResolvedValueOnce({data:{ok:true,result:{keepId:2}}});
+ wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
+ expect(api.post).toHaveBeenNthCalledWith(2,'/clients/merge/preview',expect.objectContaining({keepId:2,sourceIds:[1]}),expect.anything());
+ expect(wrapper.text()).toContain('Keeping chart #2');
+ await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
+ await wrapper.findAll('button').find(button=>button.text()==='Merge client records').trigger('click');await flushPromises();
+ expect(api.post).toHaveBeenLastCalledWith('/clients/merge',expect.objectContaining({keepId:2,sourceIds:[1],confirmSchoolIdentity:true}),expect.anything());
+ expect(wrapper.emitted('merged')).toHaveLength(1);
+});
+it('shows protected evidence on both charts before submission and keeps merging disabled',async()=>{
+ const data=preview();data.schoolReconciliation.keeper={blocked:true,requiredKeepId:null};api.post.mockResolvedValueOnce({data});
+ wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
+ await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
+ expect(wrapper.text()).toContain('Both charts have protected appointment or clinical evidence');
+ expect(wrapper.findAll('button').find(button=>button.text()==='Merge client records').element.disabled).toBe(true);
+ expect(api.post).toHaveBeenCalledTimes(1);
+});
+it('uses a server-recognized school preview even when directory rows have no school type',async()=>{
+ const selected=charts().map(({client_type,organization_type,...row})=>row);
+ wrapper=mount(Panel,{props:{selectedRecords:selected}});await flushPromises();
+ expect(api.post.mock.calls[0][1].schoolReconciliation).toBeUndefined();
+ expect(wrapper.text()).toContain('School care status: Being Seen');
+ await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
+ await wrapper.findAll('button').find(button=>button.text()==='Merge client records').trigger('click');await flushPromises();
+ expect(api.post).toHaveBeenLastCalledWith('/clients/merge',expect.objectContaining({schoolReconciliation:true,confirmSchoolIdentity:true}),expect.anything());
+});
+it('offers a verified link for school charts with protected evidence on both and preserves both chart links',async()=>{
+ const data={crossAgency:true,preserveClinicalCharts:true,records:[{id:1,agency_name:'Agency'},{id:2,agency_name:'Agency'}],schoolLink:{identity:{birthDate:'2016-07-16',missingBirthDate:true},previewToken:'link-review-token'}};
+ api.post.mockResolvedValueOnce({data}).mockResolvedValueOnce({data:{ok:true,result:{linked:true}}});
+ wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
+ const button=wrapper.findAll('button').find(button=>button.text()==='Link original school charts');expect(button.element.disabled).toBe(true);
+ await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
+ await button.trigger('click');await flushPromises();
+ expect(api.post).toHaveBeenLastCalledWith('/clients/merge',expect.objectContaining({confirmIdentity:true,confirmSchoolIdentity:true,schoolLinkReviewToken:'link-review-token'}),expect.anything());
+ expect(wrapper.text()).toContain('Original chart histories, appointments, and documents are retained');expect(wrapper.emitted('merged')).toHaveLength(1);
+});
 it('focuses a visible merge alert with the server conflict and request reference while keeping the review',async()=>{
  wrapper=mount(Panel,{props:{selectedRecords:charts()},attachTo:document.body});await flushPromises();
  const message='Both charts contain overlapping paperwork items. Resolve that overlap before merging; no records were changed.';

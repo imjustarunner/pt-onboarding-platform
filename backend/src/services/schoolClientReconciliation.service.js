@@ -5,6 +5,7 @@ import {encryptFamilyBilling,decryptFamilyBilling} from './familyBillingEncrypti
 import {chartRecordContext} from './clientChartRecordRead.service.js';
 import {clinicalTables} from './clientClinicalMerge.service.js';
 import {schoolPaperworkPlan,schoolPaperworkSummary} from './schoolPaperworkMerge.service.js';
+import {schoolOverlapSummary,schoolProtectedEvidence} from './schoolMergeOverlap.service.js';
 
 const fail=message=>Object.assign(new Error(message),{status:409});
 const object=value=>{const parsed=typeof value==='string'?JSON.parse(value):value;return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};};
@@ -53,15 +54,16 @@ export async function optionalRows(db,sql,params=[]){
   catch(error){if(error.code==='ER_NO_SUCH_TABLE')return [];throw error;}
 }
 
-export async function schoolReconciliationSnapshot(db,plan,{lock=false}={}){
+export async function schoolReconciliationSnapshot(db,plan,{lock=false,clinicalDb=db}={}){
   const ids=plan.records.map(row=>Number(row.id)).sort((a,b)=>a-b),marks=ids.map(()=>'?').join(','),suffix=lock?' FOR UPDATE':'';
   const snapshot={clients:[...plan.records].sort((a,b)=>Number(a.id)-Number(b.id))};
   for(const [name,table,order] of [['providers','client_provider_assignments','client_id,id'],['services','client_service_enrollments','client_id,id'],
     ['schools','client_organization_assignments','client_id,organization_id'],['imports','client_chart_import_records','client_id,section_key,owner_user_id'],
     ['guardians','client_guardians','client_id,guardian_user_id'],['memberships','client_agency_assignments','client_id,agency_id'],
-    ['paperworkItems','client_paperwork_items','client_id,paperwork_status_id']]){
+    ['paperworkItems','client_paperwork_items','client_id,paperwork_status_id'],['roiAccess','client_school_staff_roi_access','client_id,id']]){
     snapshot[name]=await optionalRows(db,`SELECT * FROM ${table} WHERE client_id IN (${marks}) ORDER BY ${order}${suffix}`,ids);
   }
+  Object.assign(snapshot,await schoolProtectedEvidence(db,ids,{lock,clinicalDb}));
   const paperworkIds=[...new Set(snapshot.paperworkItems.map(row=>Number(row.paperwork_status_id)))];
   snapshot.paperworkStatuses=paperworkIds.length?(await db.execute(`SELECT id,agency_id,status_key,label FROM paperwork_statuses
     WHERE id IN (${paperworkIds.map(()=>'?').join(',')}) OR (agency_id=? AND status_key='completed') ORDER BY id${suffix}`,
@@ -78,7 +80,7 @@ export function schoolReconciliationSummary(plan,snapshot,token){
     provider:row.provider_name||null,school:row.organization_name||null});
   return {careSource:chart(plan.care),updateSource:{id:Number(plan.updates.id),complete:object(plan.updates.onboarding_docs_json).recordsImport?.status==='complete'},
     updateOptions:plan.records.map(row=>({id:Number(row.id),complete:object(row.onboarding_docs_json).recordsImport?.status==='complete'})),
-    identity:plan.identity,previewToken:token,paperwork:schoolPaperworkSummary(plan,snapshot),
+    identity:plan.identity,previewToken:token,paperwork:schoolPaperworkSummary(plan,snapshot),...schoolOverlapSummary(plan,snapshot),
     counts:{schoolAssignments:snapshot.schools.filter(row=>Number(row.is_active)===1).length,
       providerAssignments:snapshot.providers.filter(row=>Number(row.is_active)===1).length,updateRecords:snapshot.imports.length}};
 }
@@ -149,8 +151,9 @@ export async function preserveSchoolMergeReferences(db,keepId,sourceId,{agencyId
   // before the authorized document link changes to the combined chart.
   await db.execute(`UPDATE client_phi_documents SET encryption_source_client_id=COALESCE(encryption_source_client_id,client_id)
     WHERE client_id=? AND agency_id=? AND is_encrypted=1 AND document_type IN ('private_client_medical_history','session_supporting_material')`,[sourceId,agencyId]);
-  for(const table of ['client_provider_assignments','client_service_enrollments','client_school_staff_roi_access',
-    'client_paper_packet_disclosures','client_renewals','client_agency_clearances','client_fall_confirmations','client_spring_updates','client_year_dispositions','soft_schedule_slots',
+  // Providers, service enrollments and staff access have dedicated reconciliation
+  // steps. A second bulk move here would collide with their retained source rows.
+  for(const table of ['client_paper_packet_disclosures','client_renewals','client_agency_clearances','client_fall_confirmations','client_spring_updates','client_year_dispositions','soft_schedule_slots',
     'client_onboarding_tasks']){
     const columns=await optionalRows(db,'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',[table,'client_id']);
     if(!columns.length)continue;

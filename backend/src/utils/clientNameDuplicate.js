@@ -104,7 +104,7 @@ export function initialsMatchKey(value) {
 }
 
 export function isSchoolChart(row) {
-  return row?.client_type === 'school' || row?.organization_type === 'school';
+  return row?.client_type === 'school' || row?.organization_type === 'school' || Number(row?.has_school_assignment) === 1;
 }
 
 export function clientInitialsKeys(row) {
@@ -126,12 +126,14 @@ export function schoolReconciliationIdentity(records) {
   const aKeys=clientInitialsKeys(a),bKeys=new Set(clientInitialsKeys(b));
   const matchingKey=aKeys.find(key=>bKeys.has(key));
   const exact=hasMatchingClientIdentity(a,b);
+  const sameLegalName=fullNameMatchKey(a.full_name) && fullNameMatchKey(a.full_name)===fullNameMatchKey(b.full_name)
+    && !looksLikeInitialsOnly(a.full_name,a.initials) && !looksLikeInitialsOnly(b.full_name,b.initials);
   const initialsMatch=!!matchingKey;
   const oneLegacy=looksLikeInitialsOnly(a.full_name,a.initials) || looksLikeInitialsOnly(b.full_name,b.initials);
   const sameSchool=Number(a.organization_id)>0 && Number(a.organization_id)===Number(b.organization_id);
   // Different complete legal names cannot be reconciled through an initials shortcut.
-  if (!exact && (!initialsMatch || !oneLegacy || (!(aDob && bDob) && !sameSchool))) return null;
-  return {kind:exact?'legal_name_and_birth_date':aDob && bDob?'initials_and_birth_date':'initials_and_school',
+  if (!exact && !(sameLegalName && sameSchool) && (!initialsMatch || !oneLegacy || (!(aDob && bDob) && !sameSchool))) return null;
+  return {kind:exact?'legal_name_and_birth_date':sameLegalName?'legal_name_and_school':aDob && bDob?'initials_and_birth_date':'initials_and_school',
     initials:matchingKey||aKeys[0]||null,birthDate:aDob || bDob || null,missingBirthDate:!aDob || !bDob,
     requiresSourceVerification:!exact};
 }
