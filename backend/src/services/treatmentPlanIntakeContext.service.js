@@ -24,8 +24,9 @@ export function treatmentPlanIntakeFields(row, { signed=false }={}) {
     icd10_code:d.icd10_code||d.icd10Code||d.code,description:d.description||'',
     justification:d.justification||'',is_primary:index===primaryIndex?1:0,is_active:1
   })).filter(d=>d.icd10_code);
-  const presentingProblem=chart.presentingProblem||context.presentingProblem||title(/presenting (?:problem|concern)|history of present|chief complaint/i);
-  const diagnosticJustification=chart.diagnosticJustification||title(/diagnostic justification/i)||diagnoses.find(d=>d.is_primary)?.justification||'';
+  const presentingSection=Object.entries(sections||{}).find(([key,value])=>/presenting (?:problem|concern)/i.test(key.replace(/[_-]/g,' ')) && typeof value==='string');
+  const presentingProblem=presentingSection ? presentingSection[1].trim() : chart.presentingProblem||context.presentingProblem||title(/history of present|chief complaint/i);
+  const diagnosticJustification=title(/diagnostic justification|diagnostic rationale/i)||chart.diagnosticJustification||diagnoses.find(d=>d.is_primary)?.justification||'';
   return {presentingProblem,diagnoses,diagnosticJustification,sourceIntakeNoteId:signed?Number(row.id):null,sourceImportedIntakeId:signed?null:Number(row.id),
     evidence:[presentingProblem,diagnosticJustification,...Object.values(sections||{}).filter(value=>typeof value==='string'),...diagnoses.map(d=>[d.description,d.justification].join(': '))].filter(Boolean).join('\n').slice(0,60000)};
 }
@@ -52,9 +53,11 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
       AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.privatePsychotherapyNote')),'false')<>'true'
     ORDER BY n.provider_signed_at DESC,n.id DESC LIMIT 10`,[agencyId,clientId]);
   const allowed=await visible(notes||[],{kind:'note'});
+  const {getEffectiveNote}=await import('./clinicalNoteVersion.service.js');
+  const effective=await Promise.all(allowed.map(note=>getEffectiveNote({note},clinical)));
   const candidates=[
     ...(imported?[{fields:imported,approvedAt:drafts[0].finalized_at}]:[]),
-    ...allowed.map(row=>({fields:treatmentPlanIntakeFields(row,{signed:true}),approvedAt:row.provider_signed_at}))
+    ...effective.map(row=>({fields:treatmentPlanIntakeFields(row,{signed:true}),approvedAt:row.provider_signed_at}))
   ].filter(row=>row.fields && (row.fields.presentingProblem||row.fields.diagnoses.length));
   candidates.sort((a,b)=>(Date.parse(b.approvedAt)||0)-(Date.parse(a.approvedAt)||0));
   return candidates[0]?.fields||null;

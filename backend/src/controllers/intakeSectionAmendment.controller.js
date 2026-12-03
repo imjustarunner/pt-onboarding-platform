@@ -3,6 +3,7 @@ import Client from '../models/Client.model.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
 import Task from '../models/Task.model.js';
 import clinicalPool from '../config/clinicalDatabase.js';
+import pool from '../config/database.js';
 
 export async function intakeSectionAmendments(req,res,next) {
  try{
@@ -20,6 +21,10 @@ export async function intakeSectionAmendments(req,res,next) {
     assignedToUserId:amendment.supervisor_user_id,assignedToAgencyId:scope.agencyId,assignedByUserId:null,
     sourceRefType:'intake_section_amendment',sourceRefId:String(result.amendmentId),isRequired:true,
     metadata:{...scope,amendmentId:result.amendmentId}});}catch(error){if(error.code!=='ER_DUP_ENTRY')result.reviewTaskPending=true;}
+  }
+  if(result.approved){
+   try{await pool.execute("UPDATE tasks SET status='completed',completed_at=COALESCE(completed_at,CURRENT_TIMESTAMP) WHERE source_ref_type='intake_section_amendment' AND source_ref_id=? AND assigned_to_agency_id=?",[String(result.amendmentId),scope.agencyId]);}
+   catch{result.reviewTaskPending=true;}
   }
   return res.set('Cache-Control','no-store').json(result);
  }catch(error){next(error);}

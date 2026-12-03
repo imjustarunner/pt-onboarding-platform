@@ -247,7 +247,6 @@ class ClinicalTreatmentObjectiveRating {
       dosSql = ' AND date_of_service = ?';
       params.push(dos);
     }
-    try {
       const [rows] = await clinicalPool.execute(
         `SELECT *
          FROM clinical_treatment_objective_ratings
@@ -261,19 +260,6 @@ class ClinicalTreatmentObjectiveRating {
         params
       );
       return rows?.[0] || null;
-    } catch (e) {
-      if (e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
-      const [rows] = await clinicalPool.execute(
-        `SELECT *
-         FROM clinical_treatment_objective_ratings
-         WHERE objective_id = ?
-           ${dos ? 'AND date_of_service = ?' : 'AND date_of_service IS NULL'}
-         ORDER BY rated_at DESC, id DESC
-         LIMIT 1`,
-        dos ? [oid, dos] : [oid]
-      );
-      return rows?.[0] || null;
-    }
   }
 
   /** Ratings tied to a signed note (by note id, draft id, or session DOS). */
@@ -296,11 +282,11 @@ class ClinicalTreatmentObjectiveRating {
       orParts.push('r.clinical_note_id = ?');
       params.push(nid);
     }
-    if (did) {
+    if (!nid && did) {
       orParts.push('(r.clinical_note_id IS NULL AND r.draft_id = ?)');
       params.push(did);
     }
-    if (dos) {
+    if (!nid && dos) {
       orParts.push('(r.clinical_note_id IS NULL AND r.draft_id IS NULL AND r.date_of_service = ?)');
       params.push(dos);
     }
@@ -332,7 +318,7 @@ class ClinicalTreatmentObjectiveRating {
     clientId,
     clinicalNoteId,
     draftId = null,
-    dateOfService = null
+    dateOfService = null, ratedByUserId = null
   }) {
     const agency = safeInt(agencyId);
     const client = safeInt(clientId);
@@ -341,13 +327,15 @@ class ClinicalTreatmentObjectiveRating {
     const did = safeInt(draftId);
     const dos = dateOfService ? String(dateOfService).slice(0, 10) : null;
     const orParts = [];
-    const params = [nid, agency, client];
+    const actor = safeInt(ratedByUserId);
+    if (!actor) return 0;
+    const params = [nid, agency, client, actor];
     if (did) {
       orParts.push('draft_id = ?');
       params.push(did);
     }
     if (dos) {
-      orParts.push('date_of_service = ?');
+      orParts.push('(draft_id IS NULL AND date_of_service = ?)');
       params.push(dos);
     }
     if (!orParts.length) return 0;
@@ -356,7 +344,7 @@ class ClinicalTreatmentObjectiveRating {
        SET clinical_note_id = ?
        WHERE clinical_note_id IS NULL
          AND agency_id = ?
-         AND client_id = ?
+         AND client_id = ? AND rated_by_user_id = ?
          AND (${orParts.join(' OR ')})`,
       params
     );

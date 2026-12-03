@@ -41,7 +41,7 @@ export async function queueSignedObjectiveAchievements(note, { database = clinic
 
 const metadataOf = task => { try { return typeof task.metadata === 'string' ? JSON.parse(task.metadata) : task.metadata || {}; } catch { return {}; } };
 const objectiveFingerprint = row => JSON.stringify([row.objective_text, row.scale_start, row.scale_target,
-  row.scale_direction, row.measurement_method].map(value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase()));
+  row.scale_direction, row.measurement_method, row.goal_text].map(value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase()));
 
 export async function syncTreatmentPlanAchievementTasks(userId, {database=pool, clinical=clinicalPool}={}) {
   const [tasks] = await database.execute("SELECT id,status,metadata FROM tasks WHERE assigned_to_user_id=? AND source_ref_type='treatment_plan_achievement'", [userId]);
@@ -58,7 +58,9 @@ export async function syncTreatmentPlanAchievementTasks(userId, {database=pool, 
       JOIN clinical_treatment_plan_goals g ON g.treatment_plan_id=p.id
       JOIN clinical_treatment_plan_objectives o ON o.goal_id=g.id
       WHERE p.agency_id=? AND p.client_id=? AND p.created_by_user_id=? AND p.id>?
-        AND p.status IN ('active','final','finalized') AND o.superseded_at IS NULL`,
+        AND p.status IN ('active','final','finalized') AND o.superseded_at IS NULL
+        AND p.id=(SELECT MAX(reviewed.id) FROM clinical_treatment_plans reviewed WHERE reviewed.agency_id=p.agency_id
+          AND reviewed.client_id=p.client_id AND reviewed.created_by_user_id=p.created_by_user_id AND reviewed.status IN ('active','final','finalized'))`,
       [meta.agencyId,meta.clientId,original[0].created_by_user_id,meta.treatmentPlanId]);
     // An unrelated edit retains the same achieved objective and its follow-up.
     const changed = replacement.length && original.some(row => !replacement.some(next => objectiveFingerprint(row) === objectiveFingerprint(next)));

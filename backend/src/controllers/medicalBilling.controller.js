@@ -1,4 +1,4 @@
-import { readClientClinicalContext, publishPresentingProblem } from '../services/clientClinicalContext.service.js';
+import { readClientClinicalContext, publishPresentingProblem, touchClinicalContext } from '../services/clientClinicalContext.service.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { objectiveTargetReached } from '../../../frontend/src/utils/treatmentGoalAchievement.js';
 import { treatmentPlanWritingGuidance } from '../services/treatmentPlanWritingGuidance.service.js';
@@ -1156,7 +1156,7 @@ export const listClientChart = async (req, res, next) => {
     const intakeContext = await loadTreatmentPlanIntakeContext({agencyId,clientId});
     if (!diagnoses.some(d=>Number(d.is_active)===1) && intakeContext?.diagnoses.length) diagnoses=intakeContext.diagnoses;
     const currentContext = await readClientClinicalContext({agencyId,clientId});
-    diagnoses = currentContext.diagnoses;
+    if (currentContext.revision || currentContext.diagnoses.length) diagnoses = currentContext.diagnoses;
     const presentingProblem = currentContext.presentingProblem ?? presentingProblemFromPlan(latestPlan) ?? intakeContext?.presentingProblem;
     const [sessions] = await clinicalPool.execute(
       `SELECT id, office_event_id, encounter_status, place_of_service, service_code, duration_minutes, is_telehealth,
@@ -1325,6 +1325,10 @@ export const createObjectiveRating = async (req, res, next) => {
       if (!draft || Number(draft.client_id) !== clientId || Number(draft.agency_id) !== agencyId) {
         return res.status(403).json({error:{message:'Open your own session draft to edit its ratings.'}});
       }
+      const [signed] = await clinicalPool.execute(`SELECT id FROM clinical_notes WHERE agency_id=? AND client_id=?
+        AND provider_signed_at IS NOT NULL AND is_deleted=0
+        AND JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.draftId'))=? LIMIT 1`,[agencyId,clientId,String(draftId)]);
+      if (signed.length) return res.status(409).json({error:{message:'Use the signed note correction workflow to change a signed observation.'}});
     }
     if (req.body.clinicalNoteId) {
       return res.status(409).json({error:{message:'Use the signed note correction workflow to change a signed observation.'}});
@@ -2487,6 +2491,7 @@ export const signClinicalNote = async (req, res, next) => {
         agencyId: note.agency_id,
         clientId: note.client_id,
         clinicalNoteId: noteId,
+        ratedByUserId: note.created_by_user_id,
         draftId: meta?.draftId || null,
         dateOfService: meta?.dateOfService || null
       });
@@ -2779,7 +2784,7 @@ export const upsertDiagnosis = async (req, res, next) => {
       externalDiagnosis:req.body.externalDiagnosis || null,
       concernKind
     }, {documentationDate:new Date().toISOString().slice(0,10)});
-    await clinicalPool.execute('UPDATE clinical_client_context SET revision=revision+1,updated_by_user_id=? WHERE agency_id=? AND client_id=?', [req.user.id,agencyId,clientId]);
+    await touchClinicalContext({agencyId,clientId,actorUserId:req.user.id});
     await logNoteAidChartEvent(req,{agencyId,clientId,action:req.body.externalDiagnosis?'external_diagnosis_recorded':'clinical_diagnosis_updated',metadata:{diagnosisId:id,icd10Code:code,externalDocumentation:req.body.externalDiagnosis?true:false}});
     return res.status(201).json({ id, icd10Code: code, concernKind });
   } catch (e) {

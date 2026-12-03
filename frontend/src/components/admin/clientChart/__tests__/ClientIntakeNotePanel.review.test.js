@@ -1,3 +1,4 @@
+import {createPinia,setActivePinia} from 'pinia';
 import {mount,flushPromises} from '@vue/test-utils';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),push:vi.fn(),replace:vi.fn(),query:{}}));
@@ -10,7 +11,7 @@ import Panel from '../ClientIntakeNotePanel.vue';
 const draft={id:1,status:'ready',serviceCode:'90791',diagnosisAction:'confirmed',confirmedDiagnosis:{code:'R69'},sections:[{key:'mse',label:'Mental Status Examination',body:'Not observed. '.repeat(30)},{key:'risk',label:'Risk Assessment',body:'Not assessed.'}],sourceReview:{fingerprint:'current',sourceText:'Guardian reports sleep concerns.'}};
 let wrapper;
 const mountPanel=()=>{wrapper=mount(Panel,{props:{clientId:2304,assignedProvider:true,client:{full_name:'QA',date_of_birth:'2015-05-18T00:00:00.000Z',gender:'F'}}});return wrapper;};
-beforeEach(()=>{vi.clearAllMocks();mocks.query={};mocks.get.mockResolvedValue({data:{draft:structuredClone(draft),history:[],appointmentOptions:[{clinicalSessionId:77,appointmentId:135,startsAt:'2026-11-03T23:00:00Z',timeZone:'America/Denver',serviceCode:'90791'}]}});mocks.post.mockResolvedValue({data:{draft:{...draft,status:'final'}}});});
+beforeEach(()=>{setActivePinia(createPinia());vi.clearAllMocks();mocks.query={};mocks.get.mockResolvedValue({data:{draft:structuredClone(draft),history:[],appointmentOptions:[{clinicalSessionId:77,appointmentId:135,startsAt:'2026-11-03T23:00:00Z',timeZone:'America/Denver',serviceCode:'90791'}]}});mocks.post.mockResolvedValue({data:{draft:{...draft,status:'final'}}});});
 afterEach(()=>wrapper?.unmount());
 it('finalizes an imported note with one review and no appointment or diagnosis when the source has none', async () => {
  const imported={...draft,status:'draft',recordsImport:true,nonBillable:true,diagnosisAction:'confirmed',confirmedDiagnosis:{},suggestedDiagnosis:null};

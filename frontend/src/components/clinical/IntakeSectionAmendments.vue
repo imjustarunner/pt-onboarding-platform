@@ -45,21 +45,21 @@ function addDiagnosis(row){if(!diagnoses.value.some(d=>d.icd10Code===row.code))d
 let generation=0;
 const endpoint=()=>`/clients/${props.clientId}/intake-note/${props.intakeDraftId}/amendments`;
 async function load(){const own=++generation;error.value='';try{const {data}=await api.get(endpoint(),{skipGlobalLoading:true});if(own!==generation)return;history.value=data.amendments || [];fields.value=(data.sections || []).map(section=>({...section}));sourceHash.value=data.sourceHash;}catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not load amendment history.';}}
-async function open(){await load();if(error.value)return;editing.value=true;reason.value='';attested.value=false;changeDiagnoses.value=false;diagnoses.value=props.confirmedDiagnoses.map(d=>({icd10Code:d.icd10Code || d.code,description:d.description || '',justification:d.justification || ''}));}
+async function open(){const source=endpoint();await load();if(error.value || source!==endpoint())return;editing.value=true;reason.value='';attested.value=false;changeDiagnoses.value=false;diagnoses.value=props.confirmedDiagnoses.map(d=>({icd10Code:d.icd10Code || d.code,description:d.description || '',justification:d.justification || ''}));}
 async function sign(){
  const own=generation;busy.value=true;error.value='';
  try{const {data}=await api.post(endpoint(),{sections:fields.value,sourceHash:sourceHash.value,reason:reason.value,attested:attested.value,...(changeDiagnoses.value?{diagnoses:diagnoses.value.map((d,index)=>({...d,isPrimary:index===0}))}:{})},{skipGlobalLoading:true});if(own!==generation)return;editing.value=false;notice.value=data.awaitingSupervisor?'Amendment signed and awaiting supervisor review.':'Section amendment signed and saved.';await load();emit('updated');}
  catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not sign the amendment. Your edits are preserved.';}
- finally{busy.value=false;}
+ finally{if(own===generation || own+1===generation)busy.value=false;}
 }
 async function approve(amendment){
  if(!window.confirm('I reviewed the previous and amended sections and electronically cosign this exact amendment as accurate.'))return;
- busy.value=true;error.value='';
- try{await api.post(`${endpoint()}/${amendment.id}/approve`,{contentHash:amendment.content_hash,attested:true},{skipGlobalLoading:true});notice.value='Amendment approved.';await load();emit('updated');}
- catch(e){error.value=e.response?.data?.error?.message || 'Could not approve the amendment.';}
- finally{busy.value=false;}
+ const own=generation;busy.value=true;error.value='';
+ try{await api.post(`${endpoint()}/${amendment.id}/approve`,{contentHash:amendment.content_hash,attested:true},{skipGlobalLoading:true});if(own!==generation)return;notice.value='Amendment approved.';await load();emit('updated');}
+ catch(e){if(own===generation)error.value=e.response?.data?.error?.message || 'Could not approve the amendment.';}
+ finally{if(own===generation || own+1===generation)busy.value=false;}
 }
-watch(()=>[props.clientId,props.intakeDraftId],()=>{editing.value=false;notice.value='';void load();},{immediate:true});
+watch(()=>[props.agencyId,props.clientId,props.intakeDraftId],()=>{busy.value=false;editing.value=false;notice.value='';void load();},{immediate:true});
 onBeforeUnmount(()=>generation++);
 defineExpose({open});
 </script>

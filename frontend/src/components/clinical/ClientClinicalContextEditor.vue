@@ -3,20 +3,20 @@
     <h3>Presenting problem and diagnoses</h3>
     <template v-if="!editing">
       <p>{{ presentingProblem || 'No presenting problem recorded.' }}</p>
-      <button type="button" :disabled="disabled" @click="open">Edit presenting problem or diagnoses</button>
+      <button type="button" :disabled="disabled || busy" @click="open">Edit presenting problem or diagnoses</button>
     </template>
-    <form v-else @submit.prevent="save">
+    <p v-if="error" role="alert">{{ error }}</p>
+    <form v-if="editing" @submit.prevent="save">
       <p>Saved changes are used for future notes. Review each diagnosis and its justification.</p>
       <label>Presenting problem<textarea v-model="problem" rows="4" maxlength="16000" :disabled="busy" /></label>
       <ClinicalDiagnosisSearch v-model="query" :agency-id="agencyId" show-common @select="addDiagnosis" />
       <article v-for="(diagnosis,index) in diagnoses" :key="diagnosis.icd10Code">
         <strong>{{ diagnosis.icd10Code }} · {{ diagnosis.description }}</strong>
-        <button v-if="index" type="button" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button>
+        <button v-if="index" type="button" :disabled="busy" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button>
         <span v-else>Primary</span>
         <button type="button" :disabled="busy" @click="diagnoses.splice(index,1)">Remove</button>
         <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" maxlength="16000" :disabled="busy" /></label>
       </article>
-      <p v-if="error" role="alert">{{ error }}</p>
       <button type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save to client file' }}</button>
       <button type="button" :disabled="busy" @click="editing=false">Cancel</button>
     </form>

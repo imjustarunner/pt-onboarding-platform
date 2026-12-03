@@ -8,7 +8,7 @@ vi.mock('../../models/Agency.model.js',()=>({default:{findById:m.agency}}));
 vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeEncryptNotePayload:s=>'sealed:'+s,maybeDecryptNotePayload:s=>s?.startsWith('sealed:')?s.slice(7):s}));
 vi.mock('../narrivaRiskAssessment.service.js',async original=>({...await original(),verifiedBoundNarrivaReview:m.bound}));
 vi.mock('../narrivaSource.service.js',()=>({loadNarrivaSource:m.load}));
-vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:input=>({testPrivacyInput:input})}));
+vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:input=>({testPrivacyInput:input,redact:async text=>String(text || '').replaceAll('Private Client','Client')})}));
 vi.mock('../clinicalKnowledgeBase.service.js',()=>({getKnowledgeBaseContext:m.knowledge,noteAidKnowledgeBaseOptions:v=>v}));
 vi.mock('../narrivaGuidance.service.js',()=>({loadNarrivaGuidanceContext:m.guidance}));
 vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPolicy:m.policy}));
@@ -101,10 +101,10 @@ describe('server-owned Narriva review and Quick Sign boundary',()=>{
    : {text:'Subjective\nSynthetic documented clinical concerns.',modelName:'synthetic-test',finishReason:'STOP'});
   await expect(inspectNarrivaFacts(draft,{model,review:{backgroundQuality:true}})).rejects.toMatchObject({code:'NARRIVA_ENCOUNTER_CHECK_UNAVAILABLE'});
  });
- it.each(['narrative','inputText'])('blocks known identifiers in %s before model dispatch and preserves the saved source',async field=>{
+ it.each(['narrative','inputText'])('passes %s through the private model boundary and preserves the saved source',async field=>{
   const original=source[field]+' Private Client';source[field]=original;
-  const review=await completedReview();expect(review.status).toBe('unavailable');expect(review.quickSignEligible).toBe(false);expect(review.message).toContain('identifying information');
-  expect(m.model).not.toHaveBeenCalled();expect(source[field]).toBe(original);
+  const review=await completedReview();expect(review.status).toBe('passed');
+  expect(m.model).toHaveBeenCalled();expect(m.model.mock.calls[0][0].privacyContext).toBeDefined();expect(source[field]).toBe(original);
  });
  it('ignores a client claim that all checks passed and begins as ineligible',async()=>{const pending=await createNarrivaReview(req(supervisor,{status:'passed',quickSignEligible:true,checks:Array.from({length:5},()=>({status:'passed'}))}));expect(pending.status).toBe('running');expect(pending.quickSignEligible).toBe(false);expect(pending.checks.every(c=>c.status==='pending')).toBe(true);await drain();});
  it('becomes Quick Sign eligible only after the persisted exact-note five-check review finishes',async()=>{const result=await completedReview();expect(result.status).toBe('passed');expect(result.checks).toHaveLength(5);expect(result.checks.map(c=>c.id)).toEqual(['risk_safety','service_code','encounter_consent','necessity_interventions','participation_plan']);expect(result.quickSignEligible).toBe(true);await expect(assertNarrivaQuickSign({user:supervisor,noteId:25,agencyId:2,reviewId:result.id})).resolves.toMatchObject({status:'passed'});});
@@ -403,10 +403,12 @@ describe('Narriva pre-generation review', () => {
     expect(result.clinicalContext).toEqual({presentingProblem:'Recent anxiety interferes with school attendance.',diagnosticJustification:'Persistent worry affects school attendance.',diagnoses:[{code:'F41.1',description:'Generalized anxiety disorder',justification:'Persistent worry affects school attendance.'}]});
     expect(JSON.stringify(result.clinicalContext)).not.toContain('999');
   });
-  it('blocks identifying text in a newly confirmed clinical-context field before writer dispatch',async()=>{
+  it('scrubs a newly confirmed clinical-context field before writer dispatch',async()=>{
     source.meta.narrivaContext={presentingProblem:'Private Client reports anxiety.'};
     const review=await preflight();
-    await expect(assertNarrivaPreGeneration({user:clinician,body:{preflightReviewId:review.id,draftApproval:approvalFor(review)}},{agencyId:2,clientId:10,draftId:42,clinicalSessionId:20,inputText:source.inputText})).rejects.toMatchObject({code:'PHI_INPUT_REQUIRES_CORRECTION'});
+    const result=await assertNarrivaPreGeneration({user:clinician,body:{preflightReviewId:review.id,draftApproval:approvalFor(review)}},{agencyId:2,clientId:10,draftId:42,clinicalSessionId:20,inputText:source.inputText});
+    expect(result.clinicalContext.presentingProblem).toBe('Client reports anxiety.');
+    expect(source.meta.narrivaContext.presentingProblem).toBe('Private Client reports anxiety.');
   });
   it('hands server-authorized existing chart diagnosis references to the writer for an aid with no authored diagnoses',async()=>{
     source.meta.structuredChart={diagnoses:[]};

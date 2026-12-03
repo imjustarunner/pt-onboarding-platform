@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import clinicalPool from '../config/clinicalDatabase.js';
 import ClientIntakeNoteDraft from '../models/ClientIntakeNoteDraft.model.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
-import { intakeDraftContext } from './intakeDraftReview.service.js';
+import { intakeDraftContext, intakeDiagnoses } from './intakeDraftReview.service.js';
 import { parseNoteSections } from './clinicalNoteSections.service.js';
 import { requireNarrivaClient } from './narrivaAccess.service.js';
 import { requireStaffCareEligibility } from './staffCareEligibility.service.js';
@@ -11,7 +11,7 @@ import { isFullyLicensedCredentialText } from '../utils/credentialNormalization.
 import { assertClinicalSigner } from './clinicalNoteSigningToken.service.js';
 import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.service.js';
 import { validateDiagnosisWrite } from './clinicalDiagnosisPolicy.service.js';
-import { publishPresentingProblem, publishReviewedDiagnoses } from './clientClinicalContext.service.js';
+import { publishPresentingProblem, publishReviewedDiagnoses, touchClinicalContext } from './clientClinicalContext.service.js';
 
 const fail = (message,status=409) => Object.assign(new Error(message),{status});
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -56,18 +56,19 @@ async function publishAmendedProblem(scope, changes, db) {
  const diagnosisChange=changes.find(change=>change.key==='__diagnoses');
  if(diagnosisChange){
   await publishReviewedDiagnoses({...scope,diagnoses:parse(diagnosisChange.after)},db);
-  await db.execute('UPDATE clinical_client_context SET revision=revision+1,updated_by_user_id=? WHERE agency_id=? AND client_id=?',[scope.actorUserId,scope.agencyId,scope.clientId]);
+  await touchClinicalContext(scope,db);
  }
  const rationale=changes.find(change=>/diagnostic[ _]justification|diagnostic rationale/i.test(change.key+' '+change.label));
- if(rationale && !diagnosisChange){
-  await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1',[rationale.after,scope.agencyId,scope.clientId]);
+ if(rationale?.diagnosisCode && !diagnosisChange){
+  await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1 AND icd10_code=?',[rationale.after,scope.agencyId,scope.clientId,rationale.diagnosisCode]);
+  await touchClinicalContext(scope,db);
  }
 }
 export async function signIntakeSectionAmendment(user,scope,input,{database=clinicalPool}={}) {
  const source=await sourceFor(user,scope.agencyId,scope.clientId,scope.intakeDraftId);
  assertClinicalSigner(user);
  const care=await requireStaffCareEligibility(user.id,scope.agencyId);
- if(input.attested!==true || !String(input.reason || '').trim() || input.reason.length>2000)throw fail('Enter the reason and confirm the amendment before signing.',400);
+ if(input.attested!==true || typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>2000)throw fail('Enter the reason and confirm the amendment before signing.',400);
  const policy=await resolveNoteDocumentationPolicy({agency_id:scope.agencyId,client_id:scope.clientId,created_by_user_id:user.id});
  if(!policy.supervisorUserId && (!isFullyLicensedCredentialText(care.credential) || ['intern','intern_plus'].includes(care.agencyRole)))throw fail('Assign the responsible clinical supervisor before signing an intake amendment.');
  const db=await database.getConnection();
@@ -84,7 +85,12 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
    const before=current.sections.find(row=>row.key===section.key);
    if(!before || keys.has(section.key) || typeof section.body!=='string' || section.body.length>100000)throw fail('Use the saved intake section fields.',400);
    keys.add(section.key);
-   if(before.body!==section.body)changes.push({key:section.key,label:before.label,before:before.body,after:section.body});
+   if(before.body!==section.body){
+    const confirmed=intakeDiagnoses(source.confirmed_dx_json);
+    const primary=confirmed.find(d=>d.isPrimary || Number(d.is_primary)===1) || (confirmed.length===1?confirmed[0]:null);
+    changes.push({key:section.key,label:before.label,before:before.body,after:section.body,
+      ...(/diagnostic[ _]justification|diagnostic rationale/i.test(section.key+' '+before.label) && primary?{diagnosisCode:primary.code || primary.icd10Code || primary.icd10_code}:{})});
+   }
   }
   if(input.diagnoses !== undefined){
    const diagnoses=normalizeTreatmentPlanDiagnoses(input.diagnoses);

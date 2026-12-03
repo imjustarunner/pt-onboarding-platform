@@ -1071,6 +1071,7 @@ class Task {
   static async deleteByIds(taskIds) {
     const ids = Array.isArray(taskIds) ? taskIds.filter(Boolean).map((x) => parseInt(x)) : [];
     if (ids.length === 0) return { deleted: 0 };
+    for (const id of ids) await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(id, 'deleted');
     const placeholders = ids.map(() => '?').join(',');
     const [result] = await pool.execute(`DELETE FROM tasks WHERE id IN (${placeholders})`, ids);
     return { deleted: Number(result.affectedRows || 0) };

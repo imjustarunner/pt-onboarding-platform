@@ -224,7 +224,7 @@
         </div>
 
         <div v-if="hasOpenNote" class="na-context-strip na-context-strip--soft">
-          <span><strong>Credential:</strong> {{ loadingContext ? 'Loading…' : (providerCredentialText || 'Not set') }}</span>
+          <span><strong>Credential:</strong> {{ loadingContext ? 'Loading…' : contextError ? 'Unavailable — retry setup' : (providerCredentialText || 'Not set') }}</span>
           <span v-if="dateOfService"><strong>Date of service</strong> {{ dateOfService }}</span>
           <span v-if="currentDraftCreatedAt"><strong>Created:</strong> {{ formatCreatedDisplay(currentDraftCreatedAt) }}</span>
           <span v-if="lastSavedAt"><strong>Saved:</strong> {{ lastSavedAt }}</span>
@@ -2093,18 +2093,19 @@ async function scrubCurrentNoteText() {
     () => (mergedSectionEntries.value || []).find(([title]) => title === key)?.[1], value => sectionOverrides[key] = value);
   const read = () => Object.fromEntries(bindings.map(field => [field.key, String(field.read() || '')]));
   const fields = read(), clientId = Number(effectiveClientId.value), agencyId = Number(noteAidAgencyId.value || currentAgencyId.value);
-  const snapshot = JSON.stringify([clientId, agencyId, fields]);
+  const source = JSON.stringify([draftId.value, sessionClinicalSessionId.value]);
+  const snapshot = JSON.stringify([clientId, agencyId, source, fields]);
   if (!clientId || snapshot === lastPrivacySnapshot || !Object.keys(fields).length) return true;
   scrubbingIdentifiers.value = true;
   try {
     const {data} = await api.post('/clinical-notes/scrub-input', {agencyId,clientId,fields}, {skipGlobalLoading:true});
-    if (Number(effectiveClientId.value) !== clientId || Number(noteAidAgencyId.value || currentAgencyId.value) !== agencyId || JSON.stringify(fields) !== JSON.stringify(read())) {
+    if (Number(effectiveClientId.value) !== clientId || Number(noteAidAgencyId.value || currentAgencyId.value) !== agencyId || source !== JSON.stringify([draftId.value, sessionClinicalSessionId.value]) || JSON.stringify(fields) !== JSON.stringify(read())) {
       generateError.value = 'The note changed during privacy inspection. Submit the current text again.';
       return false;
     }
     if (!data?.fields || bindings.some(field => typeof data.fields[field.key] !== 'string')) throw new Error('Privacy inspection returned incomplete text. Retry submission.');
     for (const field of bindings) if (fields[field.key] !== data.fields[field.key]) field.write(data.fields[field.key]);
-    lastPrivacySnapshot = JSON.stringify([clientId, agencyId, data.fields]);
+    lastPrivacySnapshot = JSON.stringify([clientId, agencyId, source, data.fields]);
     privacyNotice.value = data.changed ? 'Identifying details were replaced with roles or redacted in the current note. Review the updated text.' : '';
     generateError.value = '';
     return true;

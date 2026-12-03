@@ -2,6 +2,8 @@ import { beforeEach, it, expect, vi } from 'vitest';
 const m = vi.hoisted(() => ({ execute: vi.fn(), create: vi.fn(), previous: vi.fn(), latest: vi.fn(), access: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() }, onTableWrite: vi.fn() }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: m.execute } }));
+vi.mock('../../services/narrivaAccess.service.js',()=>({requireNarrivaClient:vi.fn(async()=>({id:7}))}));
+vi.mock('../../models/ClinicalNoteDraft.model.js',()=>({default:{findByIdForUser:vi.fn(async()=>({client_id:7,agency_id:2}))}}));
 vi.mock('../../services/clinicalEligibility.service.js', () => ({ default: { ensureAgencyAccess: m.access } }));
 vi.mock('../../models/clinical/ClinicalTreatmentObjectiveRating.model.js', async original => ({ ...await original(), default: { create: m.create, findPreviousSession: m.previous, findLatestForDedupe: m.latest } }));
 vi.mock('../../services/clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: s => `encrypted:${s}`, maybeDecryptNotePayload: s => s?.replace(/^encrypted:/, '') }));
@@ -24,4 +26,14 @@ it('preserves client scope', async () => { const { res } = await save({ clientId
 it('records changed observations but deduplicates identical retries', async () => {
  m.latest.mockResolvedValue({ id: 17, disposition: 'measured', notes: 'encrypted:Practiced twice' }); await save(); expect(m.create).toHaveBeenCalledTimes(1);
  m.create.mockClear(); m.latest.mockResolvedValue({ id: 18, disposition: 'measured', notes: 'encrypted:Practiced four times' }); const { res } = await save(); expect(res.status).toHaveBeenCalledWith(200); expect(m.create).not.toHaveBeenCalled();
+});
+
+it('binds corrected observations to the current author and unsigned draft',async()=>{
+ m.execute.mockResolvedValueOnce([[objective]]).mockResolvedValueOnce([[]]);
+ const {res,next}=await save({draftId:31});expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(201);
+ expect(m.latest).toHaveBeenCalledWith(expect.objectContaining({draftId:31,ratedByUserId:12}));
+});
+it('rejects signed-draft edits even when the request omits its signed note id',async()=>{
+ m.execute.mockResolvedValueOnce([[objective]]).mockResolvedValueOnce([[{id:41}]]);
+ const {res}=await save({draftId:31});expect(res.status).toHaveBeenCalledWith(409);expect(m.create).not.toHaveBeenCalled();
 });

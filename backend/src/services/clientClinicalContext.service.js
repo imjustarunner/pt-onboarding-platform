@@ -5,7 +5,7 @@ import { normalizeTreatmentPlanDiagnoses } from './treatmentPlanPrecedence.servi
 export async function readClientClinicalContext({agencyId,clientId}, db=clinicalPool) {
   const [[context]] = await db.execute('SELECT * FROM clinical_client_context WHERE agency_id=? AND client_id=?', [agencyId,clientId]);
   const [diagnoses] = await db.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC', [agencyId,clientId]);
-  return { revision:context?.revision || 0, presentingProblem:context ? context.presenting_problem || '' : null, diagnoses };
+  return { revision:context?.revision || 0, presentingProblem:context?.presenting_problem ?? null, diagnoses };
 }
 
 export async function publishPresentingProblem({agencyId,clientId,presentingProblem,actorUserId}, db=clinicalPool) {
@@ -53,5 +53,11 @@ export async function publishAmendedClinicalSections({agencyId,clientId,actorUse
     const code=diagnoses[0].icd10_code || diagnoses[0].icd10Code || diagnoses[0].code;
     await db.execute('UPDATE clinical_diagnoses SET justification=? WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1 AND icd10_code=?',
       [rationale[1],agencyId,clientId,code]);
+    await touchClinicalContext({agencyId,clientId,actorUserId},db);
   }
+}
+
+export async function touchClinicalContext({agencyId,clientId,actorUserId},db=clinicalPool) {
+ await db.execute(`INSERT INTO clinical_client_context (agency_id,client_id,presenting_problem,updated_by_user_id)
+  VALUES (?,?,NULL,?) ON DUPLICATE KEY UPDATE revision=revision+1,updated_by_user_id=VALUES(updated_by_user_id)`,[agencyId,clientId,actorUserId]);
 }

@@ -17,7 +17,6 @@ import clinicalAppointmentAlerts from '../services/clinicalAppointmentAlerts.ser
 import { resolveClinicalDraftSessionContext } from '../services/clinicalDraftSessionContext.service.js';
 import { fullProgressNoteRequiresSession, requireActualProgressSession } from '../services/clinicalProgressSessionGate.service.js';
 import { readStaffCareEligibility, requireStaffCareEligibility } from '../services/staffCareEligibility.service.js';
-import { requireNarrivaIdentifierCorrection } from '../services/narrivaInputPrivacy.service.js';
 import {loadNarrivaGuidanceContext} from '../services/narrivaGuidance.service.js';
 import {isProBonoServiceCode,resolveProBonoDocumentationService} from '../utils/clinicalFundingPolicy.js';
 import { maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
@@ -105,7 +104,7 @@ export async function scrubClinicalNoteInput(req, res, next) {
     const agencyId = safeInt(req.body.agencyId), clientId = safeInt(req.body.clientId);
     const client = await requireNarrivaClient(req.user, agencyId, clientId);
     const fields = req.body.fields;
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).length > 60
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).length > 100
       || Object.values(fields).some(value => typeof value !== 'string' || value.length > 160000)
       || Object.values(fields).reduce((total, value) => total + value.length, 0) > 300000) {
       return res.status(400).json({error:{message:'Use the current note text fields for privacy inspection.'}});
@@ -115,7 +114,12 @@ export async function scrubClinicalNoteInput(req, res, next) {
       providerNames:[req.user.first_name,req.user.last_name] });
     const cleaned = {};
     // A shared context consistently replaces a person's identity across fields.
-    for (const [key, value] of Object.entries(fields)) cleaned[key] = await privacy.redact(value);
+    const entries = Object.entries(fields);
+    for (let start = 0; start < entries.length; start += 4) {
+      await Promise.all(entries.slice(start,start+4).map(async ([key,value]) => {
+        Object.defineProperty(cleaned,key,{value:await privacy.redact(value),enumerable:true});
+      }));
+    }
     return res.set('Cache-Control','no-store').json({fields:cleaned, changed:Object.keys(fields).some(key => fields[key] !== cleaned[key])});
   } catch (error) { next(error); }
 }
