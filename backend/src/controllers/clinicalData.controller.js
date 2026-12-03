@@ -578,6 +578,7 @@ export const createSessionNote = async (req, res, next) => {
         agencyId: session.agency_id,
         clientId: session.client_id,
         clinicalNoteId: note.id,
+        ratedByUserId: note.created_by_user_id,
         draftId: metadata?.draftId || draftIdMeta || null,
         dateOfService: metadata?.dateOfService || null
       });

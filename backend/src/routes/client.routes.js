@@ -1,3 +1,4 @@
+import { intakeSectionAmendments } from '../controllers/intakeSectionAmendment.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { listClientRelationships, changeClientSibling } from '../controllers/clientRelationships.controller.js';
 import { getClientCreationDraft,saveClientCreationDraft } from '../controllers/clientCreationDraft.controller.js';
@@ -439,6 +440,9 @@ router.put('/:id/paper-packet-processing', putPaperProcessing);
 router.post('/:id/paper-packet-processing/complete', postPaperProcessing);
 
 // Intake note pipeline (90791 / H0031 AI-assisted drafting)
+router.get('/:id/intake-note/:draftId/amendments', excludeSupportClinicalContent, intakeSectionAmendments);
+router.post('/:id/intake-note/:draftId/amendments', excludeSupportClinicalContent, intakeSectionAmendments);
+router.post('/:id/intake-note/:draftId/amendments/:amendmentId/approve', excludeSupportClinicalContent, intakeSectionAmendments);
 router.delete('/:id/intake-note/:draftId', excludeSupportClinicalContent, removeImportedClientIntakeNote);
 router.get('/:id/intake-note', excludeSupportClinicalContent, getClientIntakeNote);
 router.post('/:id/intake-note/generate', excludeSupportClinicalContent, generateClientIntakeNote);

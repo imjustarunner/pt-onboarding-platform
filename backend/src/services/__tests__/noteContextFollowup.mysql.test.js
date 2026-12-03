@@ -1,0 +1,107 @@
+import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
+import mysql from 'mysql2/promise';
+import {randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+const fixture=vi.hoisted(()=>({db:null,source:null,supervisor:null}));
+vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:(...args)=>fixture.db.execute(...args),getConnection:()=>fixture.db.getConnection()}}));
+vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:vi.fn()}));
+vi.mock('../../models/ClientIntakeNoteDraft.model.js',()=>({default:{findForClient:vi.fn(async()=>fixture.source)}}));
+vi.mock('../narrivaAccess.service.js',()=>({requireNarrivaClient:vi.fn(async()=>({id:7}))}));
+vi.mock('../staffCareEligibility.service.js',()=>({requireStaffCareEligibility:vi.fn(async()=>({credential:'LPC',agencyRole:'provider'}))}));
+vi.mock('../clinicalNoteSigningToken.service.js',()=>({assertClinicalSigner:vi.fn()}));
+vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPolicy:vi.fn(async()=>({supervisorUserId:fixture.supervisor}))}));
+vi.mock('../clinicalDiagnosisPolicy.service.js',()=>({validateDiagnosisWrite:vi.fn(async()=>{}),saveDiagnosisReview:vi.fn()}));
+import {readClientClinicalContext,saveClientClinicalContext} from '../clientClinicalContext.service.js';
+import {getIntakeSectionAmendments,signIntakeSectionAmendment,approveIntakeSectionAmendment} from '../intakeSectionAmendment.service.js';
+import {maybeEncryptNotePayload} from '../clinicalNoteCrypto.service.js';
+import Rating from '../../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
+import {queueSignedObjectiveAchievements,syncTreatmentPlanAchievementTasks} from '../treatmentPlanAchievement.service.js';
+
+describe.skipIf(!process.env.NOTE_CONTEXT_TEST_SOCKET)('clinical context and intake amendments on isolated MySQL',()=>{
+ const scope={agencyId:2,clientId:7,intakeDraftId:21},user={id:12,role:'provider'};
+ let admin;const name='note_context_'+randomBytes(6).toString('hex');
+ beforeAll(async()=>{
+  const socketPath=process.env.NOTE_CONTEXT_TEST_SOCKET;
+  if(!socketPath.startsWith('/private/tmp/pt-note-followup-validation/'))throw new Error('Use the isolated synthetic test socket.');
+  admin=await mysql.createConnection({socketPath,user:'root'});await admin.query('CREATE DATABASE '+name);
+  fixture.db=mysql.createPool({socketPath,user:'root',database:name,connectionLimit:4,dateStrings:true});
+  for(const file of ['045_current_clinical_context.sql','046_intake_section_amendments.sql']){
+   const sql=await readFile(new URL('../../../../database/clinical_migrations/'+file,import.meta.url),'utf8');
+   for(const statement of sql.split(';').filter(s=>s.trim()))await fixture.db.query(statement);
+  }
+  await fixture.db.query(`CREATE TABLE clinical_diagnoses(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT,client_id INT,clinical_session_id BIGINT,clinical_note_id BIGINT,icd10_code VARCHAR(20),description VARCHAR(500),concern_kind VARCHAR(50),justification TEXT,is_primary INT,is_active INT,created_by_user_id INT,documentation_date DATE)`);
+  await fixture.db.query('CREATE TABLE clinical_treatment_plans(id BIGINT PRIMARY KEY,agency_id INT,client_id INT,created_by_user_id INT,status VARCHAR(32))');
+  await fixture.db.query('CREATE TABLE clinical_treatment_plan_goals(id BIGINT PRIMARY KEY,treatment_plan_id BIGINT,goal_text TEXT,goal_index INT)');
+  await fixture.db.query('CREATE TABLE clinical_treatment_plan_objectives(id BIGINT PRIMARY KEY,goal_id BIGINT,objective_text TEXT,objective_index INT,scale_start INT,scale_target INT,scale_current INT,measurement_method TEXT,scale_direction VARCHAR(12),superseded_at TIMESTAMP NULL)');
+  await fixture.db.query(`CREATE TABLE clinical_treatment_objective_ratings(id BIGINT AUTO_INCREMENT PRIMARY KEY,agency_id INT,client_id INT,objective_id BIGINT,goal_id BIGINT,treatment_plan_id BIGINT,rated_by_user_id INT,scale_value INT,scale_target_at_rating INT,disposition VARCHAR(32),progress_label VARCHAR(32),clinical_note_id BIGINT,draft_id BIGINT,date_of_service DATE,notes TEXT,rater_kind VARCHAR(32),rater_label VARCHAR(120),rated_at TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6))`);
+  vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,17).toString('base64'));
+ });
+ afterAll(async()=>{vi.unstubAllEnvs();if(fixture.db)await fixture.db.end();if(admin){await admin.query('DROP DATABASE '+name);await admin.end();}});
+ beforeEach(async()=>{
+  fixture.supervisor=null;
+  for(const table of ['clinical_intake_amendment_heads','clinical_intake_amendment_approvals','clinical_intake_amendments'])await fixture.db.query('TRUNCATE TABLE '+table);
+  fixture.source={id:21,status:'final',confirmed_dx_json:JSON.stringify({diagnoses:[{code:'F41.9',isPrimary:true,justification:'Original rationale'}]}),note_body_enc:maybeEncryptNotePayload('Original intake'),note_sections_json_enc:maybeEncryptNotePayload(JSON.stringify([{key:'presenting_problem',label:'Presenting Problem',body:'Original concern'},{key:'history',label:'History',body:'Original history'}]))};
+  await fixture.db.query('DELETE FROM clinical_client_context');await fixture.db.query('DELETE FROM clinical_diagnoses');
+ });
+ const input=async (sections,target=scope)=>({sourceHash:(await getIntakeSectionAmendments(user,target)).sourceHash,reason:'Correct the recorded source',attested:true,sections});
+ it('updates current context atomically and rejects a stale simultaneous editor',async()=>{
+  expect(await readClientClinicalContext(scope)).toMatchObject({revision:0,presentingProblem:null,diagnoses:[]});
+  const data={revision:0,presentingProblem:'Current concern',diagnoses:[{icd10Code:'F41.9',description:'Synthetic anxiety',justification:'Observed impact',isPrimary:true}]};
+  const results=await Promise.allSettled([1,2].map(()=>saveClientClinicalContext({...scope,actorUserId:12,input:data},fixture.db)));
+  expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(results.find(r=>r.status==='rejected').reason.status).toBe(409);
+  const current=await readClientClinicalContext(scope);expect(current).toMatchObject({revision:1,presentingProblem:'Current concern'});expect(current.diagnoses).toHaveLength(1);
+  await expect(saveClientClinicalContext({...scope,actorUserId:12,input:{...data,revision:0,presentingProblem:'Stale'}},fixture.db)).rejects.toMatchObject({status:409});
+  expect((await readClientClinicalContext(scope)).presentingProblem).toBe('Current concern');
+ });
+ it('signs an encrypted before/after section amendment without rewriting the original source',async()=>{
+  const original=structuredClone(fixture.source),changed=[{key:'presenting_problem',body:'Reviewed correction'}];
+  const saved=await signIntakeSectionAmendment(user,scope,await input(changed));expect(saved.awaitingSupervisor).toBe(false);
+  const current=await getIntakeSectionAmendments(user,scope);expect(current.sections[0].body).toBe('Reviewed correction');expect(current.original[0].body).toBe('Original concern');
+  expect(fixture.source).toEqual(original);expect((await readClientClinicalContext(scope)).presentingProblem).toBe('Reviewed correction');
+  const [[row]]=await fixture.db.query('SELECT changes_enc FROM clinical_intake_amendments WHERE id=?',[saved.amendmentId]);expect(row.changes_enc).not.toContain('Reviewed correction');
+  await expect(fixture.db.query('UPDATE clinical_intake_amendments SET reason=? WHERE id=?',['rewrite',saved.amendmentId])).rejects.toThrow('immutable');
+  await expect(fixture.db.query('DELETE FROM clinical_intake_amendment_approvals WHERE amendment_id=?',[saved.amendmentId])).rejects.toThrow('immutable');
+ });
+ it('preserves pending changes until the responsible supervisor approves the exact hash',async()=>{
+  fixture.supervisor=99;
+  const scoped={...scope,intakeDraftId:22};fixture.source.id=22;
+  const saved=await signIntakeSectionAmendment(user,scoped,await input([{key:'history',body:'Reviewed history'}],scoped));
+  const current=await getIntakeSectionAmendments(user,scoped);expect(current.sections[1].body).toBe('Original history');
+  await expect(approveIntakeSectionAmendment({id:98},scoped,{amendmentId:saved.amendmentId,contentHash:saved.contentHash,attested:true})).rejects.toMatchObject({status:403});
+  await expect(approveIntakeSectionAmendment({id:99},scoped,{amendmentId:saved.amendmentId,contentHash:'stale',attested:true})).rejects.toMatchObject({status:409});
+  await approveIntakeSectionAmendment({id:99},scoped,{amendmentId:saved.amendmentId,contentHash:saved.contentHash,attested:true});
+  expect((await getIntakeSectionAmendments(user,scoped)).sections[1].body).toBe('Reviewed history');
+ });
+ it('rejects unknown sections and stale source hashes with no partial publication',async()=>{
+  const scoped={...scope,intakeDraftId:23};const version=await getIntakeSectionAmendments(user,scoped);
+  await expect(signIntakeSectionAmendment(user,scoped,{sourceHash:version.sourceHash,reason:'Correction',attested:true,sections:[{key:'invented',body:'text'}]})).rejects.toMatchObject({status:400});
+  await expect(signIntakeSectionAmendment(user,scoped,{sourceHash:'stale',reason:'Correction',attested:true,sections:[{key:'history',body:'text'}]})).rejects.toMatchObject({status:409});
+  expect((await getIntakeSectionAmendments(user,scoped)).amendments).toEqual([]);expect((await readClientClinicalContext(scope)).revision).toBe(0);
+ });
+ it('keeps two providers ratings separate and signs only the latest correction for achievement decisions',async()=>{
+  await fixture.db.query("INSERT INTO clinical_treatment_plans VALUES(1,2,7,12,'active')");await fixture.db.query("INSERT INTO clinical_treatment_plan_goals VALUES(4,1,'Goal',1)");await fixture.db.query("INSERT INTO clinical_treatment_plan_objectives VALUES(9,4,'Objective',1,4,8,4,'Self report','increase',NULL)");
+  const rate=(actor,draft,value)=>Rating.create({agencyId:2,clientId:7,objectiveId:9,goalId:4,treatmentPlanId:1,ratedByUserId:actor,draftId:draft,scaleValue:value,scaleTargetAtRating:8,dateOfService:'2026-12-01'});
+  await rate(12,31,8);await rate(13,32,8);await rate(12,31,5);
+  expect((await Rating.findLatestForDedupe({objectiveId:9,ratedByUserId:12,draftId:31,dateOfService:'2026-12-01'})).scale_value).toBe(5);
+  expect(await Rating.linkToClinicalNote({agencyId:2,clientId:7,clinicalNoteId:41,draftId:31,ratedByUserId:12,dateOfService:'2026-12-01'})).toBe(2);
+  const [[other]]=await fixture.db.query('SELECT clinical_note_id FROM clinical_treatment_objective_ratings WHERE rated_by_user_id=13');expect(other.clinical_note_id).toBeNull();
+  const displayed=await Rating.listForClinicalNote({agencyId:2,clientId:7,clinicalNoteId:41,dateOfService:'2026-12-01'});expect(displayed).toHaveLength(1);expect(displayed[0].scale_value).toBe(5);
+  const tasks=vi.fn();await queueSignedObjectiveAchievements({id:41,agency_id:2,client_id:7,created_by_user_id:12,provider_signed_at:'2026-12-01'},{database:fixture.db,ensureTask:tasks});expect(tasks).not.toHaveBeenCalled();
+ });
+ it('keeps a follow-up open through unrelated plan edits and closes it after that objective is approved',async()=>{
+  await fixture.db.query('CREATE TABLE tasks(id BIGINT PRIMARY KEY,assigned_to_user_id INT,source_ref_type VARCHAR(80),status VARCHAR(20),metadata JSON,completed_at TIMESTAMP NULL)');
+  const metadata={agencyId:2,clientId:7,treatmentPlanId:10,goalId:40,objectiveId:90};
+  await fixture.db.execute("INSERT INTO tasks VALUES(81,12,'treatment_plan_achievement','pending',?,NULL)",[JSON.stringify(metadata)]);
+  await fixture.db.query("INSERT INTO clinical_treatment_plans VALUES(10,2,7,12,'active'),(11,2,7,12,'draft')");
+  await fixture.db.query("INSERT INTO clinical_treatment_plan_goals VALUES(40,10,'Coping',1),(41,11,'Coping',1)");
+  await fixture.db.query("INSERT INTO clinical_treatment_plan_objectives VALUES(90,40,'Use a coping skill',1,4,8,8,'Self report','increase',NULL),(91,41,'Use a coping skill',1,4,9,8,'Self report','increase',NULL)");
+  const status=async()=> (await fixture.db.query('SELECT status FROM tasks WHERE id=81'))[0][0].status;
+  await syncTreatmentPlanAchievementTasks(12,{database:fixture.db,clinical:fixture.db});expect(await status()).toBe('pending');
+  await fixture.db.query("UPDATE clinical_treatment_plans SET status='active' WHERE id=11");
+  await fixture.db.query('UPDATE clinical_treatment_plan_objectives SET scale_target=8 WHERE id=91');
+  await syncTreatmentPlanAchievementTasks(12,{database:fixture.db,clinical:fixture.db});expect(await status()).toBe('pending');
+  await fixture.db.query('UPDATE clinical_treatment_plan_objectives SET scale_target=9 WHERE id=91');
+  await syncTreatmentPlanAchievementTasks(12,{database:fixture.db,clinical:fixture.db});expect(await status()).toBe('completed');
+ });
+
+});

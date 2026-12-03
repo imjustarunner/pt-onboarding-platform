@@ -17,7 +17,6 @@ import clinicalAppointmentAlerts from '../services/clinicalAppointmentAlerts.ser
 import { resolveClinicalDraftSessionContext } from '../services/clinicalDraftSessionContext.service.js';
 import { fullProgressNoteRequiresSession, requireActualProgressSession } from '../services/clinicalProgressSessionGate.service.js';
 import { readStaffCareEligibility, requireStaffCareEligibility } from '../services/staffCareEligibility.service.js';
-import { requireNarrivaIdentifierCorrection } from '../services/narrivaInputPrivacy.service.js';
 import {loadNarrivaGuidanceContext} from '../services/narrivaGuidance.service.js';
 import {isProBonoServiceCode,resolveProBonoDocumentationService} from '../utils/clinicalFundingPolicy.js';
 import { maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
@@ -98,6 +97,31 @@ async function assertTerminationClientAccess(req, agencyId, clientId) {
     }
   }
   return client;
+}
+
+export async function scrubClinicalNoteInput(req, res, next) {
+  try {
+    const agencyId = safeInt(req.body.agencyId), clientId = safeInt(req.body.clientId);
+    const client = await requireNarrivaClient(req.user, agencyId, clientId);
+    const fields = req.body.fields;
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).length > 100
+      || Object.values(fields).some(value => typeof value !== 'string' || value.length > 160000)
+      || Object.values(fields).reduce((total, value) => total + value.length, 0) > 300000) {
+      return res.status(400).json({error:{message:'Use the current note text fields for privacy inspection.'}});
+    }
+    const privacy = createSessionPrivacyContext({ identifiers:await collectClientPhiNames(client),
+      clientNames:[client.full_name,client.first_name,client.last_name,client.initials],
+      providerNames:[req.user.first_name,req.user.last_name] });
+    const cleaned = {};
+    // A shared context consistently replaces a person's identity across fields.
+    const entries = Object.entries(fields);
+    for (let start = 0; start < entries.length; start += 4) {
+      await Promise.all(entries.slice(start,start+4).map(async ([key,value]) => {
+        Object.defineProperty(cleaned,key,{value:await privacy.redact(value),enumerable:true});
+      }));
+    }
+    return res.set('Cache-Control','no-store').json({fields:cleaned, changed:Object.keys(fields).some(key => fields[key] !== cleaned[key])});
+  } catch (error) { next(error); }
 }
 
 export const generateInteractiveComplexitySentence = async (req, res, next) => {
@@ -523,30 +547,29 @@ export const getClinicalNotesContext = async (req, res, next) => {
     if (!(await requireUserHasAgencyAccess(req, res, agencyId))) return;
     if (!(await requireClinicalNoteGeneratorEnabled(req, res, agencyId))) return;
 
-    const agency = await Agency.findById(agencyId);
+    const [agency, careEligibility] = await Promise.all([Agency.findById(agencyId),readStaffCareEligibility(req.user.id,agencyId)]);
     const featureFlags = { clientSessionBookingRollout: rolloutForPractice(agency || {}) };
-
-    const careEligibility = await readStaffCareEligibility(req.user.id, agencyId);
     const providerCredentialText = careEligibility.credential;
     const tier = careEligibility.credentialTier;
-    const policyEligibleCodes = await listEligiblePolicyServiceCodes({ agencyId, credentialTier: tier });
-    const serviceCodeCatalog = await getAgencyServiceCodeCatalog({ agencyId });
+    const [policyEligibleCodes,serviceCodeCatalog,credentialOverrides,grantedServiceCodes,audioAgreementTemplates,
+      conversionPending,accountReady] = await Promise.all([
+      listEligiblePolicyServiceCodes({agencyId,credentialTier:tier}),getAgencyServiceCodeCatalog({agencyId}),
+      loadCredentialOverrides('CO'),grantedServiceCodesForProvider(agencyId,req.user.id),listAgencyAudioAgreementTemplates({agencyId}),
+      providerConversionPending(agencyId,req.user.id),providerHasGroupPasswordAccess(agencyId,req.user.id)
+    ]);
     // Prefer policy-derived eligibility when present; otherwise fallback to catalog/tier rules.
     const eligibleServiceCodes = policyEligibleCodes.length
       ? policyEligibleCodes
       : (serviceCodeCatalog.length ? serviceCodeCatalog : eligibleServiceCodesForTier(tier)); // null means "all"
-    const credentialOverrides = await loadCredentialOverrides('CO');
-    const grantedServiceCodes = await grantedServiceCodesForProvider(agencyId, req.user.id);
     const visibleServiceCodes = Array.isArray(eligibleServiceCodes)
       ? filterServiceCodesForCredential(eligibleServiceCodes, tier, credentialOverrides, grantedServiceCodes)
       : eligibleServiceCodes;
-    const audioAgreementTemplates = await listAgencyAudioAgreementTemplates({ agencyId });
     let quickCopyEnabled = false;
     try {
       assertQuickCopyStaff(req.user);
       quickCopyEnabled = therapyNotesQuickGeneratorEnabled(agency, await NoteAidAgencyCatalog.listSettings(agencyId));
     } catch (error) { if (error.status !== 403) throw error; }
-    const writerPolicy = noteWriterContextPolicy({ agencyId, providerUserId:req.user.id, featureFlags, careEligibility, quickCopyEnabled, conversionPending:!!(await providerConversionPending(agencyId,req.user.id)),accountReady:await providerHasGroupPasswordAccess(agencyId,req.user.id) });
+    const writerPolicy = noteWriterContextPolicy({ agencyId, providerUserId:req.user.id, featureFlags, careEligibility, quickCopyEnabled, conversionPending:!!conversionPending,accountReady });
     res.json({
       providerCredentialText: providerCredentialText || '',
       derivedTier: tier,
@@ -1532,11 +1555,6 @@ export const generateClinicalNote = async (req, res, next) => {
       }
     }
     const privacyContext = createSessionPrivacyContext({identifiers:scrubExtraNames,clientNames:sessionClientNames,providerNames:[req.user.first_name,req.user.last_name,req.user.firstName,req.user.lastName]});
-    // Chart history is trusted source material that still passes through privacy
-    // inspection. Only newly entered text should require manual correction.
-    if(narrivaWorkflow)requireNarrivaIdentifierCorrection(terminationRequested
-      ? [providerInputText, termination.details, termination.recommendation].filter(Boolean).join('\n')
-      : inputText,scrubExtraNames);
     inputText = await privacyContext.redact(inputText);
     const scrubbedRevision = revisionInstruction
       ? revisionInstruction

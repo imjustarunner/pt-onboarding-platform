@@ -98,3 +98,12 @@ it('explains an objective with no numeric or alternate measure instead of silent
  const w=mount(Ratings,{props:{goals:[{id:1,objectives:[{id:11,objective_text:'Practice new skills.'}]}]}});
  expect(w.findAll('.na-scale-btn')).toHaveLength(0);expect(w.text()).toContain('no recorded numeric scale');expect(w.text()).toContain('Deferred');w.unmount();
 });
+it('makes a corrected five selectable and immediately clears an accidental achieved score',async()=>{
+ const w=mount(Ratings,{props:{goals:[{id:1,goal_text:'Goal',objectives:[{id:11,objective_text:'Coping skill',scale_start:4,scale_target:8,scale_direction:'increase'}]}]}});
+ await w.findAll('.na-scale-btn')[7].trigger('click');
+ expect(w.find('.na-obj-card--achieved').exists()).toBe(true);
+ await w.findAll('button').find(b=>b.text().includes('Edit / expand')).trigger('click');
+ const five=w.findAll('.na-scale-btn').find(b=>b.text().trim()==='5');expect(five.element.disabled).toBe(false);await five.trigger('click');
+ expect(w.vm.getRatings()[0].scaleValue).toBe(5);expect(w.find('.na-obj-card--achieved').exists()).toBe(false);expect(w.find('.na-obj-goal--achieved').exists()).toBe(false);
+ expect(w.emitted('improved').at(-1)[0]).toBe(false);expect(w.findAll('.na-scale-btn')).toHaveLength(10);w.unmount();
+});

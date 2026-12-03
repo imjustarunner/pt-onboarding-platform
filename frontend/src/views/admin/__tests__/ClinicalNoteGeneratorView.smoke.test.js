@@ -43,7 +43,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   beforeEach(() => {
     vi.stubGlobal('crypto', webcrypto);
     setActivePinia(createPinia());
-    vi.mocked(api.post).mockReset().mockResolvedValue({ data: {} });
+    vi.mocked(api.post).mockReset().mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:{}}));
     vi.mocked(api.get).mockReset().mockImplementation(async url => ({ data: url.endsWith('/termination-workflow') ? { workflows: [] } : {} }));
   });
 
@@ -391,18 +391,34 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(state.sessionLocationMetadata()).toMatchObject({placeOfService:'12',serviceLocationId:12});wrapper.unmount();
   });
 
-  it('blocks identified names before sending Narriva generation without a generate-anyway bypass', async () => {
-    const { wrapper, state } = await workspace();
-    state.noteWriterMode = 'narriva';
-    state.selectedClientId = 72;
-    state.selectedClient = {id:72,agency_id:7,full_name:'Synthetic Identifyingname'};
-    state.latestTreatmentPlan = {id:81,status:'active',effective_date:'2099-01-01',goals:[]};
-    state.initials='SYN'; state.inputText='Synthetic Identifyingname practiced grounding skills.';
+  it('scrubs narrative and presenting problem together and clears a previous privacy error', async () => {
+    const {wrapper,state}=await workspace();
+    state.selectedClientId=72;state.selectedClient={id:72,agency_id:7,full_name:'Synthetic Identifyingname'};
     await flushPromises();
-    vi.mocked(api.post).mockClear();
-    await state.generateNote();
-    expect(vi.mocked(api.post).mock.calls.some(([url]) => url === '/clinical-notes/generate')).toBe(false);
-    wrapper.unmount();
+    state.inputText='Synthetic Identifyingname practiced grounding.';
+    state.sessionPresentingProblemOverride='Synthetic Identifyingname reports worry.';
+    state.generateError='Previous privacy error';
+    api.post.mockImplementation(async (url,body)=>({data:{fields:Object.fromEntries(Object.entries(body.fields).map(([key,value])=>[key,value.replaceAll('Synthetic Identifyingname','Client')])),changed:true}}));
+    try{
+      expect(await state.scrubCurrentNoteText()).toBe(true);
+      expect(state.inputText).toBe('Client practiced grounding.');
+      expect(state.chartPresentingProblem).toBe('Client reports worry.');
+      expect(state.generateError).toBe('');
+      expect(state.privacyNotice).toContain('replaced');
+      expect(api.post.mock.calls.some(([url])=>url==='/medical-billing/clients/72/clinical-context')).toBe(false);
+    }finally{wrapper.unmount();}
+  });
+
+  it('preserves text edited while privacy inspection is running', async () => {
+    const {wrapper,state}=await workspace();state.selectedClientId=72;await flushPromises();
+    state.inputText='Original account of care.';let finish;
+    api.post.mockImplementation(async()=>await new Promise(resolve=>{finish=resolve;}));
+    try{
+      const scrubbing=state.scrubCurrentNoteText();await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+      state.inputText='New clinician text.';finish({data:{fields:{narrative:'Client'},changed:true}});
+      expect(await scrubbing).toBe(false);expect(state.inputText).toBe('New clinician text.');
+      expect(state.generateError).toContain('changed during privacy');
+    }finally{wrapper.unmount();}
   });
 
   it('saves a selected underlying clinical service without changing Pro Bono funding',async()=>{
@@ -431,11 +447,11 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   });
 
   it('keeps the legacy guidance aid on the explicit service without asking AI to choose a billed code',async()=>{
-    const {wrapper,state}=await workspace('code_decider');state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.noteWriterMode='narriva';await nextTick();state.selectedServiceCode='90837';state.initials='SYN';state.dateOfService='2026-11-06';state.inputText='Synthetic intervention and response.';await nextTick();expect(state.generateBlockedReason).toBe('');expect(state.generateDisabled).toBe(false);vi.mocked(api.post).mockImplementation(async url=>({data:url==='/clinical-notes/generate'?{outputJson:{sections:{Narrative:'Synthetic generated note.'}}}:{}}));state.narrivaReview={id:404,phase:'pre_generation',status:'passed',draftApprovalToken:'review-404'};state.narrivaDraftApproval={token:'review-404',sections:['Narrative']};await state.generateNote();const request=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/generate');expect(request).toBeTruthy();expect(request[1].get('preflightReviewId')).toBe('404');expect(request[1].get('autoSelectCode')).toBe('false');expect(request[1].get('serviceCode')).toBe('90837');expect(request[1].get('toolId')).toBeNull();wrapper.unmount();
+    const {wrapper,state}=await workspace('code_decider');state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.noteWriterMode='narriva';await nextTick();state.selectedServiceCode='90837';state.initials='SYN';state.dateOfService='2026-11-06';state.inputText='Synthetic intervention and response.';await nextTick();expect(state.generateBlockedReason).toBe('');expect(state.generateDisabled).toBe(false);vi.mocked(api.post).mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:url==='/clinical-notes/generate'?{outputJson:{sections:{Narrative:'Synthetic generated note.'}}}:{}}));state.narrivaReview={id:404,phase:'pre_generation',status:'passed',draftApprovalToken:'review-404'};state.narrivaDraftApproval={token:'review-404',sections:['Narrative']};await state.generateNote();const request=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/generate');expect(request).toBeTruthy();expect(request[1].get('preflightReviewId')).toBe('404');expect(request[1].get('autoSelectCode')).toBe('false');expect(request[1].get('serviceCode')).toBe('90837');expect(request[1].get('toolId')).toBeNull();wrapper.unmount();
   });
 
   it('generates Pro Bono documentation from the explicitly chosen clinical service while retaining its funding code',async()=>{
-    const {wrapper,state}=await workspace('code_decider');state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.noteWriterMode='narriva';await nextTick();state.otherServiceCode='PRO-BONO SERVICE';state.selectedServiceCode='__other__';state.narrivaUnderlyingServiceCode='90837';state.initials='SYN';state.dateOfService='2026-11-06';state.inputText='Synthetic intervention and response.';await nextTick();vi.mocked(api.post).mockImplementation(async url=>({data:url==='/clinical-notes/generate'?{outputJson:{sections:{Narrative:'Synthetic generated note.'}}}:{}}));state.narrivaReview={id:405,phase:'pre_generation',status:'passed',draftApprovalToken:'review-405'};state.narrivaDraftApproval={token:'review-405',sections:['Narrative']};await state.generateNote();const request=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/generate');expect(request).toBeTruthy();expect(request[1].get('preflightReviewId')).toBe('405');expect(request[1].get('serviceCode')).toBe('PRO-BONO SERVICE');expect(request[1].get('underlyingServiceCode')).toBe('90837');expect(request[1].get('autoSelectCode')).toBe('false');wrapper.unmount();
+    const {wrapper,state}=await workspace('code_decider');state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.noteWriterMode='narriva';await nextTick();state.otherServiceCode='PRO-BONO SERVICE';state.selectedServiceCode='__other__';state.narrivaUnderlyingServiceCode='90837';state.initials='SYN';state.dateOfService='2026-11-06';state.inputText='Synthetic intervention and response.';await nextTick();vi.mocked(api.post).mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:url==='/clinical-notes/generate'?{outputJson:{sections:{Narrative:'Synthetic generated note.'}}}:{}}));state.narrivaReview={id:405,phase:'pre_generation',status:'passed',draftApprovalToken:'review-405'};state.narrivaDraftApproval={token:'review-405',sections:['Narrative']};await state.generateNote();const request=vi.mocked(api.post).mock.calls.find(([url])=>url==='/clinical-notes/generate');expect(request).toBeTruthy();expect(request[1].get('preflightReviewId')).toBe('405');expect(request[1].get('serviceCode')).toBe('PRO-BONO SERVICE');expect(request[1].get('underlyingServiceCode')).toBe('90837');expect(request[1].get('autoSelectCode')).toBe('false');wrapper.unmount();
   });
 
   it('persists inline clinical context for the note, rechecks it, and restores it without changing the plan', async () => {
@@ -449,7 +465,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.latestTreatmentPlan = plan; state.chartDiagnoses = [existingDiagnosis]; state.inputText = 'The clinician documented the actual intervention and response.';
     await state.applyNarrivaInlineUpdate({ presentingProblem: 'Recent worry interferes with sleep and school participation.' });
     await state.applyNarrivaInlineUpdate({ diagnosis: { icd10_code: 'F41.1', description: 'Generalized anxiety disorder', justification: 'Provider confirmed duration, symptoms and functional impact.' } });
-    vi.mocked(api.post).mockImplementation(async url => ({ data: url === '/narriva/reviews' ? { review: { id: 72, phase: 'pre_generation', status: 'passed' } } : { draft: { id: 66, updated_at: '2026-11-06T12:00:00Z' } } }));
+    vi.mocked(api.post).mockImplementation(async (url,body) => ({ data: url === '/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:url === '/narriva/reviews' ? { review: { id: 72, phase: 'pre_generation', status: 'passed' } } : { draft: { id: 66, updated_at: '2026-11-06T12:00:00Z' } } }));
     await state.saveDraftNow();
     const saved = vi.mocked(api.post).mock.calls.find(([url]) => url === '/clinical-notes/drafts')[1];
     expect(saved.outputJson.meta.narrivaContext).toMatchObject({ presentingProblem: 'Recent worry interferes with sleep and school participation.', presentingProblemOverride: 'Recent worry interferes with sleep and school participation.' });
@@ -493,7 +509,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.narrivaReview = { id: 408, phase: 'pre_generation', status: 'passed', draftApprovalToken: 'review-408' };
     state.narrivaDraftApproval = { token: 'review-408', sections: ['Narrative'] };
     let finish;
-    vi.mocked(api.post).mockImplementation(async url => url === '/clinical-notes/generate'
+    vi.mocked(api.post).mockImplementation(async (url,body) => url === '/clinical-notes/scrub-input'?{data:{fields:body.fields,changed:false}}:url === '/clinical-notes/generate'
       ? await new Promise(resolve => { finish = resolve; }) : { data: {} });
     const generating = state.generateNote();
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
@@ -715,6 +731,30 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       })]));
       expect(state.showObjectiveRatings).toBe(true);
     } finally { wrapper.unmount(); }
+  });
+
+  it.each(['in_person','video'])('offers the imported-plan review for %s even without an unfinished intake',async modality=>{
+    const {wrapper,state,router}=await workspace('');
+    const plan={id:45,agency_id:7,client_id:2104,status:'draft',source_tool_id:'client_records_import:sample',goals:[]};
+    api.get.mockImplementation(async url=>({data:url==='/medical-billing/clients/2104/chart'?{plans:[plan],latestPlan:plan,intakeNotes:[]}:url==='/medical-billing/treatment-plans/45'?{plan}:{}}));
+    try{
+      await state.onDocumentationQueueSelect({clinicalSessionId:214,officeEventId:40,agencyId:7,clientId:2104,providerUserId:501,clientName:'Synthetic Client',serviceCode:'90834',dateOfService:'2026-11-30',noteStatus:'none',modality});
+      await flushPromises();
+      const review=wrapper.findAll('button').find(button=>button.text()==='Review imported treatment plan');
+      expect(review?.isVisible()).toBe(true);await review.trigger('click');await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/note-aid');expect(router.currentRoute.value.query).toMatchObject({planId:'45',launchIntent:'update_treatment_plan'});
+      expect(Number(JSON.parse(router.currentRoute.value.query.resumeSession).clinicalSessionId)).toBe(214);
+    }finally{wrapper.unmount();}
+  });
+
+  it('retries a transient permissions read while preserving explicit access failures',async()=>{
+    const {wrapper,state}=await workspace('');
+    try{
+      api.get.mockReset().mockRejectedValueOnce({response:{status:503}}).mockResolvedValueOnce({data:{credential:'LPC'}});
+      await state.readWriterContext(7);expect(api.get).toHaveBeenCalledTimes(2);
+      api.get.mockReset().mockRejectedValue({response:{status:403}});
+      await expect(state.readWriterContext(7)).rejects.toMatchObject({response:{status:403}});expect(api.get).toHaveBeenCalledTimes(1);
+    }finally{wrapper.unmount();}
   });
 
   it('opens the Bring Up to Date intake first and returns to the same encounter after plan signature', async () => {
@@ -1429,7 +1469,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       state.inputText='Care ended for transfer.';state.outputObj={sections:{'Reason for Termination':'Transfer of care'},meta:{toolId:'clinical_termination',generationReceipt:{id:'saved-receipt'}}};
       state.revisionInstruction='Clarify the recommendation for ongoing care.';await nextTick();
       expect(state.finalizedNarriva).toBe(true);api.post.mockClear();
-      api.post.mockResolvedValue({data:{outputJson:{sections:{'Reason for Termination':'Transfer of care','Recommendations':'Continue with receiving provider.'},meta:{toolId:'clinical_termination'}}}});
+      api.post.mockImplementation(async (url,body)=>({data:url==='/clinical-notes/scrub-input'?{fields:body.fields,changed:false}:{outputJson:{sections:{'Reason for Termination':'Transfer of care','Recommendations':'Continue with receiving provider.'},meta:{toolId:'clinical_termination'}}}}));
       await state.generateNote();
       const request=api.post.mock.calls.find(([url])=>url==='/clinical-notes/generate');
       expect(request).toBeTruthy();expect(request[1].get('revisionInstruction')).toContain('ongoing care');expect(request[1].get('serviceCode')).toBeNull();

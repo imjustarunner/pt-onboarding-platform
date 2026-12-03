@@ -1,3 +1,4 @@
+import { publishPresentingProblem } from './clientClinicalContext.service.js';
 import crypto from 'node:crypto';
 import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from './clinicalDiagnosisAttach.service.js';
@@ -136,6 +137,8 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
+    if (latest.status === 'draft') await publishPresentingProblem({agencyId:latest.agency_id,clientId:latest.client_id,
+      presentingProblem:latest.presentingProblem ?? latest.presenting_problem,actorUserId:latest.created_by_user_id},connection);
     const planDiagnoses = (latest.planDiagnoses || []).filter(row => !['R69', 'Z03.89'].includes(row.icd10_code));
     if (latest.status === 'draft' && planDiagnoses.length) {
       const documentationDate = treatmentPlanDate(latest.effective_date || latest.created_at);

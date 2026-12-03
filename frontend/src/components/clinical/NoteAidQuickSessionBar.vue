@@ -102,7 +102,7 @@
           :value="startTime"
           @input="$emit('update:startTime', $event.target.value)"
         />
-        <strong v-else>{{ startTime || '—' }}</strong>
+        <strong v-else>{{ displayTime(startTime) }}</strong>
       </div>
       <div class="na-quick-session__cell">
         <span class="lbl">End</span>
@@ -113,7 +113,7 @@
           :value="endTime"
           @input="$emit('update:endTime', $event.target.value)"
         />
-        <strong v-else>{{ endTime || '—' }}</strong>
+        <strong v-else>{{ displayTime(endTime) }}</strong>
       </div>
       <div class="na-quick-session__cell">
         <span class="lbl">Clinician</span>
@@ -180,6 +180,12 @@ import {
   psychotherapyCodeOptionLabel
 } from '../../utils/noteAidSessionQueue.js';
 
+function displayTime(value) {
+  const match=/^(\d{1,2}):(\d{2})/.exec(value || '');
+  if(!match)return value || '—';
+  const hour=Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? 'PM' : 'AM'}`;
+}
 const props = defineProps({
   clientLabel: { type: String, default: '' },
   clientLinked: { type: Boolean, default: false },

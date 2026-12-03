@@ -13,7 +13,7 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
   const syntheticCi = process.env.CI === 'true' && process.env.CLINICAL_NOTE_VERSION_MYSQL_CI === '1';
   const localPort = process.env.CLINICAL_NOTE_VERSION_MYSQL_LOCAL_PORT;
   if (localPort !== undefined) assert.equal(localPort, '33319', 'Only the explicitly isolated pilot server is allowed');
-  assert.ok(syntheticCi || localPort === '33319' || socketPath?.startsWith('/private/tmp/pt-immutable-note-mysql-20261103/'));
+  assert.ok(syntheticCi || localPort === '33319' || (socketPath?.startsWith('/private/tmp/pt-immutable-note-mysql-20261103/') || socketPath?.startsWith('/private/tmp/pt-note-followup-validation/')));
   const connection = syntheticCi
     ? { host: '127.0.0.1', port: 33316, user: 'root', password: 'synthetic-root-only', timezone: 'Z' }
     : localPort === '33319' ? { host: '127.0.0.1', port: 33319, user: 'root', password: '', timezone: 'Z' }
@@ -36,7 +36,7 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
       const sql = await readFile(new URL(`../../../../database/clinical_migrations/${file}`, import.meta.url), 'utf8');
       for (const statement of splitSqlStatements(stripSqlLineComments(sql))) await pool.query(statement);
     };
-    for (const file of ['001_create_clinical_data_plane.sql', '002_medical_billing_foundations.sql', '003_session_service_code_location.sql', '006_diagnosis_justification_and_plan_note_links.sql', '007_treatment_plan_effective_date_direction_diagnoses.sql', '013_addenda_interventions_billing_audit.sql', '018_claimmd_workflow.sql', '021_typed_note_entries.sql']) await apply(file);
+    for (const file of ['001_create_clinical_data_plane.sql', '002_medical_billing_foundations.sql', '003_session_service_code_location.sql', '006_diagnosis_justification_and_plan_note_links.sql', '007_treatment_plan_effective_date_direction_diagnoses.sql', '013_addenda_interventions_billing_audit.sql', '018_claimmd_workflow.sql', '021_typed_note_entries.sql','045_current_clinical_context.sql']) await apply(file);
     await pool.execute(`INSERT INTO clinical_sessions(id,agency_id,client_id,office_event_id,provider_user_id,source_timezone,scheduled_start_at,scheduled_end_at,duration_minutes,place_of_service,service_code,service_location_id,billing_office_location_id,metadata_json)
       VALUES(7,1,3,77,5,'America/Denver','2026-11-03 17:00:00','2026-11-03 17:45:00',45,'11','90834',10,11,?)`, [JSON.stringify({ locationLabel: 'Synthetic office' })]);
     const metadata = { serviceCode: '90834', dateOfService: '2026-11-03', clinicalValue: 'original', billingPrimaryUnits: 1, structuredChart: { durationMinutes: 45, startTime: '10:00', endTime: '10:45', locationLabel: 'Synthetic office', placeOfService: '11' } };
@@ -252,6 +252,16 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
       assert.deepEqual(revision.snapshot.metadataJson.structuredChart.locationSnapshot, locationSnapshot);
       await sign(revision, 5, 'author_sign'); await sign(revision, 9, 'supervisor_sign');
       assert.equal((await note()).metadata_json.dateOfService, '2026-11-03');
+    });
+    await t.test('an approved section amendment publishes the current problem while retaining the signed original',async()=>{
+      const revision=await proposal('provider',5,{notePayload:JSON.stringify({sections:{'Presenting Problem':'Corrected concern for future notes','Narrative':'Source history retained'}})});
+      await sign(revision,5,'author_sign');
+      const [[pending]]=await pool.execute('SELECT COUNT(*) AS n FROM clinical_client_context WHERE agency_id=1 AND client_id=3');
+      assert.equal(Number(pending.n),0);
+      await sign(revision,9,'supervisor_sign');
+      const [[current]]=await pool.execute('SELECT presenting_problem FROM clinical_client_context WHERE agency_id=1 AND client_id=3');
+      assert.equal(current.presenting_problem,'Corrected concern for future notes');
+      assert.equal((await note()).note_payload,'Original signed narrative');
     });
     await t.test('assistant review reads current approved versions through SELECT-only adapters on actual MySQL', async () => {
       const { buildClinicalReviewPacket, readSourceRevision } = await import('../assistantReviewPackets.service.js');

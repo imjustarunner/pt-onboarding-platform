@@ -31,6 +31,7 @@ import {
   transcribeClinicianDictation,
   generateClinicalNote,
   generateInteractiveComplexitySentence,
+  scrubClinicalNoteInput,
   getTerminationOutcomeStats,
   getTerminationTreatmentHistory,
   recordNoteAidAudit
@@ -80,6 +81,7 @@ router.post('/quick-copy/transcribe', apiLimiter, transcribeUpload.single('audio
 
 // Operational contact notes stay available above this clinical-content boundary.
 router.use(excludeSupportClinicalContent);
+router.post('/scrub-input', noteAidLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, scrubClinicalNoteInput);
 router.post('/dictation', noteAidLimiter, excludeFamilyClinicalWorkspace, clinicalSessionAudioUpload.single('audio'),
   requireClinicalChart, transcribeClinicianDictation);
 router.get('/clients/:clientId/confidential-entries', clinicalWorkspaceLimiter, excludeFamilyClinicalWorkspace, requireClinicalChart, confidential.listEntries);

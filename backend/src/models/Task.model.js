@@ -880,6 +880,7 @@ class Task {
   static async markComplete(taskId, userId) {
     await assertProviderNpiTaskStatus(taskId, 'completed', pool);
     await assertCountersignTaskCompletion(taskId);
+    await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, 'completed');
     await assertProviderUpdateTaskStatus(taskId, 'completed');
     await pool.execute(
       'UPDATE tasks SET status = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -889,6 +890,7 @@ class Task {
   }
 
   static async markIncomplete(taskId) {
+    await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, 'pending');
     await assertProviderUpdateTaskStatus(taskId, 'pending');
     await pool.execute(
       'UPDATE tasks SET status = ?, completed_at = NULL WHERE id = ?',
@@ -898,6 +900,7 @@ class Task {
   }
 
   static async override(taskId, userId) {
+    await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, 'overridden');
     await assertProviderUpdateTaskStatus(taskId, 'overridden');
     await pool.execute(
       'UPDATE tasks SET status = ?, completed_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -1059,6 +1062,7 @@ class Task {
   }
 
   static async deleteById(taskId) {
+    await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, 'deleted');
     if (!taskId) return false;
     const [result] = await pool.execute('DELETE FROM tasks WHERE id = ?', [parseInt(taskId)]);
     return result.affectedRows > 0;
@@ -1067,6 +1071,7 @@ class Task {
   static async deleteByIds(taskIds) {
     const ids = Array.isArray(taskIds) ? taskIds.filter(Boolean).map((x) => parseInt(x)) : [];
     if (ids.length === 0) return { deleted: 0 };
+    for (const id of ids) await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(id, 'deleted');
     const placeholders = ids.map(() => '?').join(',');
     const [result] = await pool.execute(`DELETE FROM tasks WHERE id IN (${placeholders})`, ids);
     return { deleted: Number(result.affectedRows || 0) };
@@ -1075,6 +1080,7 @@ class Task {
   static async updateStatus(taskId, status) {
     await assertProviderNpiTaskStatus(taskId, status, pool);
     if (status === 'completed') await assertCountersignTaskCompletion(taskId);
+    await (await import('../services/treatmentPlanAchievement.service.js')).assertAchievementTaskStatus(taskId, status);
     await assertProviderUpdateTaskStatus(taskId, status);
     await pool.execute(
       'UPDATE tasks SET status = ? WHERE id = ?',

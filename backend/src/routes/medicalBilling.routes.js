@@ -1,3 +1,4 @@
+import { clientClinicalContext } from '../controllers/clientClinicalContext.controller.js';
 import {providerPlanOptions,assignProviderPlan} from '../controllers/providerTreatmentPlan.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { getCobWorkspace, getCobPayers, createCob, reconcileCob } from '../controllers/stediCob.controller.js';
@@ -261,6 +262,8 @@ router.patch(
   updateClaimBillingMode
 );
 
+router.get('/clients/:clientId/clinical-context', excludeSupportClinicalContent, requireClinicalChart, clientClinicalContext);
+router.patch('/clients/:clientId/clinical-context', excludeSupportClinicalContent, requireClinicalChart, clientClinicalContext);
 router.get('/treatment-plans/authoring-context', excludeSupportClinicalContent, requireClinicalChart, getTreatmentPlanAuthoringContext);
 router.post('/treatment-plans/diagnosis-justification', excludeSupportClinicalContent, requireClinicalChart, proposePlanDiagnosisJustification);
 

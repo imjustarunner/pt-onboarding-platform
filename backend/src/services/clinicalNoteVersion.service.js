@@ -1,3 +1,5 @@
+import { publishAmendedClinicalSections } from './clientClinicalContext.service.js';
+import { parseNoteSections } from './clinicalNoteSections.service.js';
 import crypto from 'node:crypto';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { queueCommittedClinicalSourceChange } from './assistantClinicalSourceChange.service.js';
@@ -433,6 +435,12 @@ export async function signRevision(input, source = clinicalPool) {
       ? input.action === 'supervisor_sign'
       : actions.has('author_sign') && (!revision.requires_supervisor_cosign || actions.has('supervisor_sign'));
     if (approved) {
+      const previous=await revisionRow(db,note.id,note.agency_id,revision.parent_revision_id || revision.base_revision_id);
+      const snapshot=readableSnapshot(revision.snapshot_json), old=previous ? readableSnapshot(previous.snapshot_json) : {};
+      const sections=payload=>{const parsed=object(payload);return parsed.sections || (typeof payload==='string' ? parseNoteSections(payload) : parsed);};
+      await publishAmendedClinicalSections({agencyId:note.agency_id,clientId:note.client_id,actorUserId:input.actorUserId,
+        before:sections(old.notePayload),after:sections(snapshot.notePayload),diagnoses:snapshot.metadataJson?.structuredChart?.diagnoses},db);
+
       await db.execute(`INSERT INTO clinical_note_revision_approvals(revision_id,clinical_note_id,agency_id,approved_by_user_id,signature_id,content_hash)
         VALUES(?,?,?,?,?,?)`, [revision.id, note.id, note.agency_id, input.actorUserId, signatureId, revision.content_hash]);
       await db.execute('UPDATE clinical_note_revision_heads SET effective_revision_id=?,pending_revision_id=NULL WHERE clinical_note_id=? AND agency_id=?', [revision.id, note.id, note.agency_id]);

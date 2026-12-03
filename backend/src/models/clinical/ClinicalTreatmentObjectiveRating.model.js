@@ -235,43 +235,31 @@ class ClinicalTreatmentObjectiveRating {
   static async findLatestForDedupe({
     objectiveId,
     raterKind = 'clinician',
-    dateOfService = null
+    dateOfService = null, ratedByUserId = null, draftId = null, raterLabel = null
   }) {
     const oid = safeInt(objectiveId);
     if (!oid) return null;
     const kind = String(raterKind || 'clinician').trim().toLowerCase();
     const dos = dateOfService ? String(dateOfService).slice(0, 10) : null;
-    const params = [oid, kind];
+    const params = [oid, kind, safeInt(ratedByUserId), safeInt(draftId), kind, raterLabel || ''];
     let dosSql = ' AND date_of_service IS NULL';
     if (dos) {
       dosSql = ' AND date_of_service = ?';
       params.push(dos);
     }
-    try {
       const [rows] = await clinicalPool.execute(
         `SELECT *
          FROM clinical_treatment_objective_ratings
          WHERE objective_id = ?
            AND COALESCE(rater_kind, 'clinician') = ?
+           AND rated_by_user_id <=> ? AND draft_id <=> ? AND clinical_note_id IS NULL
+           AND (? <> 'other' OR LOWER(TRIM(COALESCE(rater_label,''))) = LOWER(TRIM(?)))
            ${dosSql}
          ORDER BY rated_at DESC, id DESC
          LIMIT 1`,
         params
       );
       return rows?.[0] || null;
-    } catch (e) {
-      if (e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
-      const [rows] = await clinicalPool.execute(
-        `SELECT *
-         FROM clinical_treatment_objective_ratings
-         WHERE objective_id = ?
-           ${dos ? 'AND date_of_service = ?' : 'AND date_of_service IS NULL'}
-         ORDER BY rated_at DESC, id DESC
-         LIMIT 1`,
-        dos ? [oid, dos] : [oid]
-      );
-      return rows?.[0] || null;
-    }
   }
 
   /** Ratings tied to a signed note (by note id, draft id, or session DOS). */
@@ -294,11 +282,11 @@ class ClinicalTreatmentObjectiveRating {
       orParts.push('r.clinical_note_id = ?');
       params.push(nid);
     }
-    if (did) {
+    if (!nid && did) {
       orParts.push('(r.clinical_note_id IS NULL AND r.draft_id = ?)');
       params.push(did);
     }
-    if (dos) {
+    if (!nid && dos) {
       orParts.push('(r.clinical_note_id IS NULL AND r.draft_id IS NULL AND r.date_of_service = ?)');
       params.push(dos);
     }
@@ -319,7 +307,9 @@ class ClinicalTreatmentObjectiveRating {
        ORDER BY g.goal_index ASC, o.objective_index ASC, r.rater_kind ASC, r.id ASC`,
       params
     );
-    return rows || [];
+    const latest = new Map();
+    for (const row of rows || []) latest.set(`${row.objective_id}:${row.rater_kind || 'clinician'}:${row.rater_kind === 'other' ? row.rater_label || '' : ''}`, row);
+    return [...latest.values()];
   }
 
   /** Attach session ratings to a chart note after approve/sign. */
@@ -328,7 +318,7 @@ class ClinicalTreatmentObjectiveRating {
     clientId,
     clinicalNoteId,
     draftId = null,
-    dateOfService = null
+    dateOfService = null, ratedByUserId = null
   }) {
     const agency = safeInt(agencyId);
     const client = safeInt(clientId);
@@ -337,13 +327,15 @@ class ClinicalTreatmentObjectiveRating {
     const did = safeInt(draftId);
     const dos = dateOfService ? String(dateOfService).slice(0, 10) : null;
     const orParts = [];
-    const params = [nid, agency, client];
+    const actor = safeInt(ratedByUserId);
+    if (!actor) return 0;
+    const params = [nid, agency, client, actor];
     if (did) {
       orParts.push('draft_id = ?');
       params.push(did);
     }
     if (dos) {
-      orParts.push('date_of_service = ?');
+      orParts.push('(draft_id IS NULL AND date_of_service = ?)');
       params.push(dos);
     }
     if (!orParts.length) return 0;
@@ -352,7 +344,7 @@ class ClinicalTreatmentObjectiveRating {
        SET clinical_note_id = ?
        WHERE clinical_note_id IS NULL
          AND agency_id = ?
-         AND client_id = ?
+         AND client_id = ? AND rated_by_user_id = ?
          AND (${orParts.join(' OR ')})`,
       params
     );
