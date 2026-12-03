@@ -8671,6 +8671,8 @@ const buildDraftSnapshot = () => ({
 
 let serverProgressTimer = null;
 const progressSaveError = ref('');
+let draftRevision = 0;
+let savedDraftRevision = 0;
 let progressSaveQueue = Promise.resolve();
 const buildServerProgressIntakeData = () => compactIntakeProgress({
   responses: intakeResponses || {},
@@ -8700,11 +8702,13 @@ const saveServerProgress = async ({ required = false } = {}) => {
     return;
   }
   const payload = { sessionToken: token, step: step.value, intakeData: JSON.parse(JSON.stringify(buildServerProgressIntakeData())) };
+  const revision = draftRevision;
   // Keep writes in order so an earlier background save cannot replace a later Continue.
   const pending = progressSaveQueue.catch(() => {}).then(() => api.post(`/public-intake/${publicKey}/progress`, payload, { skipGlobalLoading: true }));
   progressSaveQueue = pending;
   try {
     await pending;
+    savedDraftRevision = revision;
     if (progressSaveQueue === pending) progressSaveError.value = '';
   } catch (error) {
     progressSaveError.value = error?.response?.data?.error?.message || tx('Your latest changes could not be saved. Keep this tab open and try again.');
@@ -8734,6 +8738,7 @@ const persistDraftSnapshot = () => {
 
 const queueDraftPersist = () => {
   if (isRestoringDraft.value) return;
+  if (sessionToken.value && !loadingSavedProgress.value && !savedProgressLoadFailed.value) draftRevision++;
   if (draftPersistTimer) clearTimeout(draftPersistTimer);
   draftPersistTimer = setTimeout(() => {
     persistDraftSnapshot();
@@ -8741,9 +8746,17 @@ const queueDraftPersist = () => {
 };
 
 const persistDraftOnPageExit = () => {
-  if (isRestoringDraft.value) return;
+  if (isRestoringDraft.value || savedDraftRevision === draftRevision) return;
   clearPersistedDraft();
   saveServerProgress();
+};
+
+const warnBeforeLeavingUnsavedDraft = (event) => {
+  if (!sessionToken.value || draftRevision === savedDraftRevision || step.value >= 3
+    || loadingSavedProgress.value || savedProgressLoadFailed.value || enrollmentStopped.value) return;
+  persistDraftOnPageExit();
+  event.preventDefault();
+  event.returnValue = true;
 };
 
 const handleVisibilityDraftPersist = () => {
@@ -14698,7 +14711,7 @@ const handleEmbeddedPacketSectionCaptured = async (payload = {}) => {
 };
 
 onMounted(async () => {
-  window.addEventListener('beforeunload', persistDraftOnPageExit);
+  window.addEventListener('beforeunload', warnBeforeLeavingUnsavedDraft);
   window.addEventListener('pagehide', persistDraftOnPageExit);
   document.addEventListener('visibilitychange', handleVisibilityDraftPersist);
 
@@ -14777,10 +14790,10 @@ onBeforeUnmount(() => {
     clearTimeout(draftRestoredBannerTimer);
     draftRestoredBannerTimer = null;
   }
-  window.removeEventListener('beforeunload', persistDraftOnPageExit);
+  window.removeEventListener('beforeunload', warnBeforeLeavingUnsavedDraft);
   window.removeEventListener('pagehide', persistDraftOnPageExit);
   document.removeEventListener('visibilitychange', handleVisibilityDraftPersist);
-  persistDraftSnapshot();
+  persistDraftOnPageExit();
 
   if (registrationLookupTimer) {
     clearTimeout(registrationLookupTimer);

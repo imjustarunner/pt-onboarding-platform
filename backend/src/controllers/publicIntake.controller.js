@@ -7017,7 +7017,10 @@ const loadProgressSubmission = async (publicKey, sessionToken, req) => {
   await assertClientUpdateSubmissionContext(link,{coGuardianInviteId:submission.co_guardian_invite_id});
   if (isSubmissionExpired(submission)) {
     await deleteSubmissionData(submission.id);
-    return { error: { status: 410, message: 'This return link has expired. Please start a new intake.' } };
+    const message = isEnrollmentReminderLink(link)
+      ? 'This return link has expired. Contact the organization for help with your saved enrollment.'
+      : 'This return link has expired. Please start a new intake.';
+    return { error: { status: 410, message } };
   }
   return { link, submission };
 };
@@ -7079,8 +7082,18 @@ export const savePublicIntakeProgress = async (req, res, next) => {
       const first = String(g.firstName || '').trim().slice(0, 120);
       if (first) updates.reminder_first_name = first;
     }
-    const updated = await IntakeSubmission.updateById(submission.id, updates);
-    res.json({ ok: true, submissionId: updated?.id || submission.id });
+    const updated = await IntakeSubmission.updateById(submission.id, updates, {
+      draftSessionToken: sessionToken,
+      expectedIntakeDataHash: submission.intake_data_hash ?? null
+    });
+    if (!updated) {
+      const current = await IntakeSubmission.findBySessionToken(sessionToken);
+      if (current?.id === submission.id && current.status === 'submitted') {
+        return res.json({ ok: true, alreadyCompleted: true, submissionId: submission.id });
+      }
+      return res.status(409).json({ error: { message: 'Your latest changes could not be saved. Keep this tab open and try saving again.' } });
+    }
+    res.json({ ok: true, submissionId: updated.id });
   } catch (error) {
     next(error);
   }
