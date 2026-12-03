@@ -2,7 +2,7 @@
   <div class="pi-ins">
     <p v-if="fileError" class="pi-ins-inline-error" role="alert">{{ tx(fileError) }}</p>
     <p v-if="uploadingPhotos" role="status">{{ tx('Uploading insurance cards securely… Please wait before leaving this step.') }}</p>
-    <p v-else-if="Object.values(uploadedPhotoUrls).some(Boolean)" role="status">{{ tx('Insurance card uploads saved securely.') }}</p>
+    <p v-else-if="Object.keys(photoFiles).some(hasSavedCard)" role="status">{{ tx('Insurance card uploads saved securely.') }}</p>
     <!-- Step description + non-Medicaid disclaimer -->
     <p v-if="stepConfig.nonMedicaidDisclaimerText && !hasAnyMedicaid" class="pi-ins-disclaimer">
       {{ tx(stepConfig.nonMedicaidDisclaimerText) }}
@@ -152,6 +152,7 @@
           <div class="pi-ins-photo-area" role="button" tabindex="0" :aria-label="tx('Upload primary front of insurance card')" @keydown.enter.prevent="triggerUpload('primary_front')" @keydown.space.prevent="triggerUpload('primary_front')" @dragover.prevent @drop.prevent="onPhotoSelected({ target: { files: $event.dataTransfer.files } }, 'primary_front')" @click="triggerUpload('primary_front')">
             <span v-if="photoFiles.primary_front?.type === 'application/pdf'" class="pi-ins-file-name">{{ photoFiles.primary_front.name }}</span>
             <img v-else-if="primaryFrontPreview" :src="primaryFrontPreview" alt="Front of card" class="pi-ins-photo-img" />
+            <span v-else-if="hasSavedCard('primary_front')">{{ tx('Uploaded securely') }}</span>
             <div v-else class="pi-ins-photo-placeholder">
               <span aria-hidden="true">↑</span>
               <span>{{ tx('Choose file or drop here') }}</span>
@@ -165,7 +166,7 @@
             style="display:none"
             @change="(e) => onPhotoSelected(e, 'primary_front')"
           />
-          <button v-if="primaryFrontPreview" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('primary_front')">
+          <button v-if="primaryFrontPreview || photoFiles.primary_front || hasSavedCard('primary_front')" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('primary_front')">
             {{ tx('Remove') }}
           </button>
         </div>
@@ -174,6 +175,7 @@
           <div class="pi-ins-photo-area" role="button" tabindex="0" :aria-label="tx('Upload primary back of insurance card')" @keydown.enter.prevent="triggerUpload('primary_back')" @keydown.space.prevent="triggerUpload('primary_back')" @dragover.prevent @drop.prevent="onPhotoSelected({ target: { files: $event.dataTransfer.files } }, 'primary_back')" @click="triggerUpload('primary_back')">
             <span v-if="photoFiles.primary_back?.type === 'application/pdf'" class="pi-ins-file-name">{{ photoFiles.primary_back.name }}</span>
             <img v-else-if="primaryBackPreview" :src="primaryBackPreview" alt="Back of card" class="pi-ins-photo-img" />
+            <span v-else-if="hasSavedCard('primary_back')">{{ tx('Uploaded securely') }}</span>
             <div v-else class="pi-ins-photo-placeholder">
               <span aria-hidden="true">↑</span>
               <span>{{ tx('Choose file or drop here') }}</span>
@@ -187,7 +189,7 @@
             style="display:none"
             @change="(e) => onPhotoSelected(e, 'primary_back')"
           />
-          <button v-if="primaryBackPreview" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('primary_back')">
+          <button v-if="primaryBackPreview || photoFiles.primary_back || hasSavedCard('primary_back')" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('primary_back')">
             {{ tx('Remove') }}
           </button>
         </div>
@@ -296,22 +298,24 @@
           <div class="pi-ins-photo-area" role="button" tabindex="0" :aria-label="tx('Upload secondary front of insurance card')" @keydown.enter.prevent="triggerUpload('secondary_front')" @keydown.space.prevent="triggerUpload('secondary_front')" @dragover.prevent @drop.prevent="onPhotoSelected({ target: { files: $event.dataTransfer.files } }, 'secondary_front')" @click="triggerUpload('secondary_front')">
             <span v-if="photoFiles.secondary_front?.type === 'application/pdf'" class="pi-ins-file-name">{{ photoFiles.secondary_front.name }}</span>
             <img v-else-if="secondaryFrontPreview" :src="secondaryFrontPreview" alt="Front of secondary card" class="pi-ins-photo-img" />
+            <span v-else-if="hasSavedCard('secondary_front')">{{ tx('Uploaded securely') }}</span>
             <div v-else class="pi-ins-photo-placeholder"><span aria-hidden="true">↑</span><span>{{ tx('Choose file or drop here') }}</span></div>
           </div>
           <input ref="secondaryFrontInput" type="file" accept="image/jpeg,image/png,application/pdf"  style="display:none"
             @change="(e) => onPhotoSelected(e, 'secondary_front')" />
-          <button v-if="secondaryFrontPreview" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('secondary_front')">{{ tx('Remove') }}</button>
+          <button v-if="secondaryFrontPreview || photoFiles.secondary_front || hasSavedCard('secondary_front')" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('secondary_front')">{{ tx('Remove') }}</button>
         </div>
         <div class="pi-ins-photo-slot">
           <label class="pi-ins-lbl">{{ tx('Secondary card – back (optional)') }}</label>
           <div class="pi-ins-photo-area" role="button" tabindex="0" :aria-label="tx('Upload secondary back of insurance card')" @keydown.enter.prevent="triggerUpload('secondary_back')" @keydown.space.prevent="triggerUpload('secondary_back')" @dragover.prevent @drop.prevent="onPhotoSelected({ target: { files: $event.dataTransfer.files } }, 'secondary_back')" @click="triggerUpload('secondary_back')">
             <span v-if="photoFiles.secondary_back?.type === 'application/pdf'" class="pi-ins-file-name">{{ photoFiles.secondary_back.name }}</span>
             <img v-else-if="secondaryBackPreview" :src="secondaryBackPreview" alt="Back of secondary card" class="pi-ins-photo-img" />
+            <span v-else-if="hasSavedCard('secondary_back')">{{ tx('Uploaded securely') }}</span>
             <div v-else class="pi-ins-photo-placeholder"><span aria-hidden="true">↑</span><span>{{ tx('Choose file or drop here') }}</span></div>
           </div>
           <input ref="secondaryBackInput" type="file" accept="image/jpeg,image/png,application/pdf"  style="display:none"
             @change="(e) => onPhotoSelected(e, 'secondary_back')" />
-          <button v-if="secondaryBackPreview" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('secondary_back')">{{ tx('Remove') }}</button>
+          <button v-if="secondaryBackPreview || photoFiles.secondary_back || hasSavedCard('secondary_back')" type="button" class="pi-ins-remove-btn" @click.stop="clearPhoto('secondary_back')">{{ tx('Remove') }}</button>
         </div>
       </div>
     </div>
@@ -382,10 +386,11 @@
           <div class="pi-ins-photo-area" role="button" tabindex="0" :aria-label="tx('Upload identification')" @keydown.enter.prevent="triggerIdUpload" @keydown.space.prevent="triggerIdUpload" @dragover.prevent @drop.prevent="onIdSelected({ target: { files: $event.dataTransfer.files } })" @click="triggerIdUpload">
             <span v-if="idFile?.type === 'application/pdf'" class="pi-ins-file-name">{{ idFile.name }}</span>
             <img v-else-if="idPreview" :src="idPreview" alt="ID" class="pi-ins-photo-img" />
+            <span v-else-if="identityImageUrl">{{ tx('Uploaded securely') }}</span>
             <div v-else class="pi-ins-photo-placeholder"><span aria-hidden="true">↑</span><span>{{ tx('Choose file or drop here') }}</span></div>
           </div>
           <input ref="idInput" type="file" accept="image/jpeg,image/png,application/pdf"  style="display:none" @change="onIdSelected" />
-          <button v-if="idPreview" type="button" class="pi-ins-remove-btn" @click.stop="clearId">{{ tx('Remove') }}</button>
+          <button v-if="idPreview || idFile || identityImageUrl" type="button" class="pi-ins-remove-btn" @click.stop="clearId">{{ tx('Remove') }}</button>
         </div>
       </div>
       <p v-if="identityStatusMessage" class="pi-ins-identity-status" :class="{ ok: identityVerified === true }">
@@ -654,12 +659,15 @@ const medicaidByClient = ref(
 // preserve File objects even when its preview image was retained.
 const photoFiles = reactive({ primary_front: null, primary_back: null, secondary_front: null, secondary_back: null });
 const uploadedPhotoUrls = reactive({});
-const photoUploads = new Map();
+const photoUploads = reactive(new Map());
 const photoUploadErrors = new Map();
 const photoPreviewRequests = new Map();
-const photoUploadCount = ref(0);
 let photoUploadGeneration = 0;
-const uploadingPhotos = computed(() => photoUploadCount.value > 0);
+const uploadingPhotos = computed(() => photoUploads.size > 0);
+function hasSavedCard(slot) {
+  const key = `${slot}_url`;
+  return Boolean(Object.hasOwn(uploadedPhotoUrls, key) ? uploadedPhotoUrls[key] : props.modelValue?.[key]);
+}
 async function awaitPhotoUploads() {
   await Promise.all([...photoUploads.values()]);
   if (photoUploadErrors.size) throw new Error('An insurance card was not saved. Select that file again or remove it before continuing.');
@@ -668,7 +676,6 @@ function uploadPhoto(file, slot) {
   if (!props.publicKey || !props.submissionId) return;
   photoUploadErrors.delete(slot);
   const generation = photoUploadGeneration;
-  photoUploadCount.value++;
   let operation;
   operation = (async () => {
     try {
@@ -691,7 +698,6 @@ function uploadPhoto(file, slot) {
       photoUploadErrors.set(slot, true);
       fileError.value = error.response?.data?.error?.message || error.message || 'Card upload failed. Select the file again.';
     } finally {
-      if (generation === photoUploadGeneration) photoUploadCount.value--;
       if (photoUploads.get(slot) === operation) photoUploads.delete(slot);
     }
   })();
@@ -840,6 +846,7 @@ function onPhotoSelected(event, slot) {
 }
 function clearPhoto(slot) {
   photoPreviewRequests.delete(slot);
+  photoUploads.delete(slot);
   photoFiles[slot] = null;
   uploadedPhotoUrls[`${slot}_url`] = '';
   photoUploadErrors.delete(slot);
@@ -856,13 +863,8 @@ function onNoPrimaryCardToggle() {
     push();
     return;
   }
-  photoPreviewRequests.delete('primary_front');
-  photoPreviewRequests.delete('primary_back');
-  photoFiles.primary_front = null;
-  photoFiles.primary_back = null;
-  primaryFrontPreview.value = '';
-  primaryBackPreview.value = '';
-  push();
+  clearPhoto('primary_front');
+  clearPhoto('primary_back');
 }
 
 function fillPrimarySubscriberFromGuardian() {
@@ -905,7 +907,6 @@ function discardInsuranceCards() {
   photoUploads.clear();
   photoUploadErrors.clear();
   photoPreviewRequests.clear();
-  photoUploadCount.value = 0;
   fileError.value = '';
   for (const slot of Object.keys(photoFiles)) {
     photoFiles[slot] = null;
@@ -946,6 +947,13 @@ async function uploadSeparateCard(index, slot, event) {
 }
 
 // ── Emit helpers ─────────────────────────────────────────────────────────────
+function retainedCardPreview(slot, preview) {
+  // Older drafts can contain the only copy of a card in their saved preview.
+  // Keep that copy until it uploads or the parent removes or replaces it.
+  const saved = props.modelValue?.photos?.[`${slot}_preview`];
+  return !hasSavedCard(slot) && saved === preview ? saved : '';
+}
+
 function push() {
   // An upload finishing after payer choice unmounts this step cannot restore
   // the abandoned policy into the active enrollment.
@@ -973,10 +981,10 @@ function push() {
     primary: { ...local.primary, isMedicaid: primaryIsMedicaid.value },
     secondary: hasSecondary.value ? { ...local.secondary, isMedicaid: secondaryIsMedicaid.value } : null,
     photos: {
-      primary_front_preview: primaryFrontPreview.value,
-      primary_back_preview: primaryBackPreview.value,
-      secondary_front_preview: secondaryFrontPreview.value,
-      secondary_back_preview: secondaryBackPreview.value
+      primary_front_preview: retainedCardPreview('primary_front', primaryFrontPreview.value),
+      primary_back_preview: retainedCardPreview('primary_back', primaryBackPreview.value),
+      secondary_front_preview: retainedCardPreview('secondary_front', secondaryFrontPreview.value),
+      secondary_back_preview: retainedCardPreview('secondary_back', secondaryBackPreview.value)
     },
     noPrimaryCardAvailable: noPrimaryCardAvailable.value,
     hasSecondary: hasSecondary.value,
@@ -1000,7 +1008,7 @@ function push() {
       verified: identityVerified.value,
       skipped: !!identitySkipped.value,
       message: identityStatusMessage.value || '',
-      preview: idPreview.value || '',
+      preview: !identityImageUrl.value && idPreview.value === props.modelValue?.identity?.preview ? idPreview.value : '',
       imageUrl: identityImageUrl.value || ''
     }
   };

@@ -51,6 +51,7 @@ const emit=defineEmits(['signed','finished','open-main']);
 const route=useRoute(),router=useRouter(),context=ref(null),loading=ref(false),saving=ref(false),generating=ref(false),signing=ref(false),error=ref(''),notice=ref('');
 const api=computed(()=>mobileClinicalClient(props.apiBase,props.sessionToken));
 const treatmentPlanRequired=ref(false);
+const acknowledgePlanException = ref(false);
 const selection=computed(()=>Object.fromEntries(['workId','clinicalSessionId','officeEventId','clientId','draftId','noteId','recordingId'].filter(key=>route.query[key]).map(key=>[key,route.query[key]])));
 const agencyId=computed(()=>context.value?.agencyId),draftId=ref(null),mode=ref('manual'),defaultMode=ref('manual'),preferenceSaving=ref(false),preferenceError=ref('');
 const sessionPresentingProblemOverride=ref(null);
@@ -177,6 +178,13 @@ const recordingText=computed(()=>typeof context.value?.recordingNarrative==='str
 const allowComplexity=computed(()=>aidAllowsInteractiveComplexity(findNoteAidByToolOrCode({serviceCode:underlyingCode.value || encounter.serviceCode})?.aid)
   && resolveNoteAidBillingCodes({primaryCode:encounter.serviceCode,durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:true,metadata:output.value.meta}).allow90785);
 const selectedComplexity=computed(()=>allowComplexity.value && encounter.interactiveComplexitySelected===true);
+const unapprovedPlan = computed(() => clinicalServiceRequirements({
+  serviceCode: underlyingCode.value || encounter.serviceCode,
+  assessmentKind: assessmentKind.value
+}).requireExistingGoals && context.value?.treatmentPlanRequirement?.eligible === false);
+const mayAcknowledgePlan = computed(() => unapprovedPlan.value && context.value?.treatmentPlanRequirement?.exceptionAllowed);
+const planExceptionAccepted = computed(() => mayAcknowledgePlan.value && acknowledgePlanException.value);
+const blocksPlanDocumentation = computed(() => unapprovedPlan.value && !planExceptionAccepted.value);
 const goals=computed(()=>clinicalServiceRequirements({serviceCode:encounter.serviceCode,assessmentKind:assessmentKind.value}).requireExistingGoals?context.value?.treatmentPlan?.goals || []:[]);
 const smartSteps=computed(()=>['Focus','Interventions',...(clientPresent.value===false?[]:['Response']),'Necessity',...(goals.value.length?['Treatment plan']:[]),'Plan']);
 const smartContentComplete=computed(()=>!!(encounter.startTimeLocal && encounter.endTimeLocal
@@ -208,7 +216,7 @@ const blockingAlerts=computed(()=>(context.value?.alerts || []).filter(item=>ite
 const selectionKey=()=>JSON.stringify(selection.value);
 
 function currentRatings(){return Object.entries(ratings).filter(([,value])=>value!=='' && value!=null).map(([objectiveId,value])=>({objectiveId:Number(objectiveId),scaleValue:Object.hasOwn(objectiveDispositions,value)?null:Number(value),disposition:Object.hasOwn(objectiveDispositions,value)?value:'rated',raterKind:'clinician'}));}
-function metadata(){return {...(output.value.meta || {}),writerMode:mode.value,includeInteractiveComplexity:selectedComplexity.value,underlyingServiceCode:underlyingCode.value || null,smartNotes:smart.value,sessionContext:{...encounter,sourceTimezone:context.value?.session?.sourceTimezone},narrivaContext:{...(output.value.meta?.narrivaContext || {}),assessmentKind:assessmentKind.value,assessmentKindConfirmed:assessmentKindConfirmed.value,diagnosesConfirmed:diagnosesConfirmed.value,...(initialIntakeDocumentation.value && (intakeDocumentationReviewed.value!==null || !finalizedNarriva.value) ? {intakeDocumentationReviewed:intakeDocumentationReviewed.value===true} : {}),writerMode:mode.value,underlyingServiceCode:underlyingCode.value || null,assessmentEvidence:assessmentEvidence.value,consentConfirmed:encounter.consentConfirmed,modality:encounter.modality,participantsDetail:encounter.participantsDetail,clientLocationDescription:encounter.clientLocationDescription,presentingProblem:presentingProblem.value,presentingProblemOverride:sessionPresentingProblemOverride.value,interactiveComplexitySelected:selectedComplexity.value,riskAssessmentIncluded:riskIncluded.value,riskAssessmentRequired:requiredRisk.value,riskAssessmentCompleted:riskCompleted.value},structuredChart:{...(output.value.meta?.structuredChart || {}),diagnoses:output.value.meta?.structuredChart?.diagnoses ?? context.value?.clinicalContext?.diagnoses ?? context.value?.treatmentPlan?.diagnoses ?? [],diagnosticJustification:output.value.meta?.structuredChart?.diagnosticJustification ?? context.value?.clinicalContext?.diagnosticJustification ?? context.value?.treatmentPlan?.diagnosticJustification ?? '',riskAssessment:mode.value!=='smart_notes' ? (assessmentChart.value.riskAssessment || emptyRiskAssessment()) : {...(output.value.meta?.structuredChart?.riskAssessment || {}),patientDeniesAll:false,items:Object.fromEntries(riskDomains.map(key=>[key,{status:riskChoices[key]?'selected':'',option:riskChoices[key]}])),notes:riskText.value}},objectiveRatings:[...(output.value.meta?.objectiveRatings || []).filter(row=>row.raterKind && row.raterKind!=='clinician'),...currentRatings()]};}
+function metadata(){return {...(output.value.meta || {}),acknowledgePlanException:planExceptionAccepted.value,writerMode:mode.value,includeInteractiveComplexity:selectedComplexity.value,underlyingServiceCode:underlyingCode.value || null,smartNotes:smart.value,sessionContext:{...encounter,sourceTimezone:context.value?.session?.sourceTimezone},narrivaContext:{...(output.value.meta?.narrivaContext || {}),assessmentKind:assessmentKind.value,assessmentKindConfirmed:assessmentKindConfirmed.value,diagnosesConfirmed:diagnosesConfirmed.value,...(initialIntakeDocumentation.value && (intakeDocumentationReviewed.value!==null || !finalizedNarriva.value) ? {intakeDocumentationReviewed:intakeDocumentationReviewed.value===true} : {}),writerMode:mode.value,underlyingServiceCode:underlyingCode.value || null,assessmentEvidence:assessmentEvidence.value,consentConfirmed:encounter.consentConfirmed,modality:encounter.modality,participantsDetail:encounter.participantsDetail,clientLocationDescription:encounter.clientLocationDescription,presentingProblem:presentingProblem.value,presentingProblemOverride:sessionPresentingProblemOverride.value,interactiveComplexitySelected:selectedComplexity.value,riskAssessmentIncluded:riskIncluded.value,riskAssessmentRequired:requiredRisk.value,riskAssessmentCompleted:riskCompleted.value},structuredChart:{...(output.value.meta?.structuredChart || {}),diagnoses:output.value.meta?.structuredChart?.diagnoses ?? context.value?.clinicalContext?.diagnoses ?? context.value?.treatmentPlan?.diagnoses ?? [],diagnosticJustification:output.value.meta?.structuredChart?.diagnosticJustification ?? context.value?.clinicalContext?.diagnosticJustification ?? context.value?.treatmentPlan?.diagnosticJustification ?? '',riskAssessment:mode.value!=='smart_notes' ? (assessmentChart.value.riskAssessment || emptyRiskAssessment()) : {...(output.value.meta?.structuredChart?.riskAssessment || {}),patientDeniesAll:false,items:Object.fromEntries(riskDomains.map(key=>[key,{status:riskChoices[key]?'selected':'',option:riskChoices[key]}])),notes:riskText.value}},objectiveRatings:[...(output.value.meta?.objectiveRatings || []).filter(row=>row.raterKind && row.raterKind!=='clinician'),...currentRatings()]};}
 function authoredRecordSections() {
   return {
     ...sections.value,
@@ -268,6 +276,7 @@ async function load(){
   showReturnRequest.value=false;returnReason.value='';mobileCorrection.value={};mobileReviewAction.value='changes_needed';
   const current=++generation;treatmentPlanRequired.value=false;pendingAuthorSignature=null;savedRatingBatch=null;editingNoteSection.value='';clearTimeout(completionTimer);savedSignature.value=null;hydrating=true;loading.value=true;error.value='';notice.value='';context.value=null;sessionPresentingProblemOverride.value=null;receiptMatches.value=false;invalidate();clearTimeout(saveTimer);dirty.value=false;
   try{const {data}=await api.value.get('/context',{params:selection.value});if(current!==generation)return;context.value=data;const saved=data.draft?.outputJson || data.note?.outputJson || {sections:{Narrative:''},meta:{}};output.value=typeof saved==='string'?JSON.parse(saved):saved;output.value.sections ||= {Narrative:''};output.value.meta ||= {};
+    acknowledgePlanException.value = output.value.meta.acknowledgePlanException === true;
     sessionPresentingProblemOverride.value=typeof output.value.meta.narrivaContext?.presentingProblemOverride==='string'?output.value.meta.narrivaContext.presentingProblemOverride:null;
     draftId.value=data.draft?.id || null;defaultMode.value=data.preferences?.defaultMode || 'manual';mode.value=output.value.meta.writerMode || output.value.meta.narrivaContext?.writerMode || (data.draft || data.note?(output.value.meta.manualSections?'manual':'narriva'):defaultMode.value);if(!data.draft && !data.note && mode.value==='manual' && data.preferences?.features?.manualAllowed===false)mode.value='narriva';
     const session={...(data.session || {}),...(output.value.meta.sessionContext || {})},narriva=output.value.meta.narrivaContext || {};
@@ -353,6 +362,10 @@ async function saveRatings(){
   if(owner===generation)savedRatingBatch=batch;
 }
 async function generate(){
+  if (blocksPlanDocumentation.value) {
+    error.value = mayAcknowledgePlan.value ? 'Acknowledge the treatment plan status before generating.' : context.value.treatmentPlanRequirement.message;
+    return;
+  }
   if(finalizedNarriva.value)return;
  if(assessmentContext.value && encounter.serviceCode==='H0031' && assessmentKind.value!==assessmentContext.value.automaticKind && !assessmentKindConfirmed.value){error.value='Confirm the assessment type before continuing.';return;}
   if(generating.value || readOnly.value || blockingAlerts.value.length)return;
@@ -372,7 +385,7 @@ async function generate(){
   const input=generationInput();
   if(!input.trim()){error.value='Add the session content before generating.';return;}
   generating.value=true;error.value='';treatmentPlanRequired.value=false;const current=generation;
-  try{if(!await save(true))return;const requestRevision=revision;const {data}=await api.value.post('/generate',{...draftPayload(),durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:selectedComplexity.value,draftId:Number(draftId.value),backgroundReview:true,inputText:input,underlyingServiceCode:underlyingCode.value || undefined,aidId:output.value.meta?.aidId,toolId:mode.value==='smart_notes'?'clinical_cs_note_build':/^custom_\d+$/.test(String(output.value.meta?.aidId || ''))?output.value.meta?.toolId:undefined,treatmentPlanContext:context.value.treatmentPlan?.presentingProblem || '',objectiveRatingsContext:JSON.stringify(currentRatings())});if(current!==generation)return;if(requestRevision!==revision){dirty.value=true;await save();error.value='Your Session Narrative changed while generating. Your current text is preserved; generate again when ready.';return;}if(!data.outputJson?.sections)throw new Error('Generation was not completed');const preserved=metadata();
+  try{if(!await save(true))return;const requestRevision=revision;const {data}=await api.value.post('/generate',{...draftPayload(),...(planExceptionAccepted.value?{acknowledgePlanException:true}:{}),durationMinutes:encounter.durationMinutes,includeInteractiveComplexity:selectedComplexity.value,draftId:Number(draftId.value),backgroundReview:true,inputText:input,underlyingServiceCode:underlyingCode.value || undefined,aidId:output.value.meta?.aidId,toolId:mode.value==='smart_notes'?'clinical_cs_note_build':/^custom_\d+$/.test(String(output.value.meta?.aidId || ''))?output.value.meta?.toolId:undefined,treatmentPlanContext:context.value.treatmentPlan?.presentingProblem || '',objectiveRatingsContext:JSON.stringify(currentRatings())});if(current!==generation)return;if(requestRevision!==revision){dirty.value=true;await save();error.value='Your Session Narrative changed while generating. Your current text is preserved; generate again when ready.';return;}if(!data.outputJson?.sections)throw new Error('Generation was not completed');const preserved=metadata();
     if(aidKind(encounterAid.value)==='intake'){
       const diagnoses=intakeDiagnoses(data.outputJson.sections).filter(diagnosisAllowed);
       if (diagnoses.length) {
@@ -389,6 +402,10 @@ async function generate(){
   }}finally{if(current===generation)generating.value=false;}
 }
 async function sign(){
+  if (blocksPlanDocumentation.value) {
+    error.value = mayAcknowledgePlan.value ? 'Acknowledge the treatment plan status before signing.' : context.value.treatmentPlanRequirement.message;
+    return;
+  }
   if(assessmentPending.value)return;
   if (aidKind(encounterAid.value)==='intake' && clinicalDiagnoses.value.some(d => !String(d.justification || '').trim())) {
     error.value='Enter a clinical justification for each intake diagnosis before signing.';return;
@@ -443,7 +460,7 @@ async function sign(){
       return;
     }
     const signed=await api.value.post(`/notes/${note.id}/sign`,{
-      agencyId:agencyId.value,signingToken,accurateAndComplete:true,medicalNecessityAttested:true,contentReviewConfirmed:true
+      agencyId:agencyId.value,signingToken,accurateAndComplete:true,medicalNecessityAttested:true,contentReviewConfirmed:true,...(planExceptionAccepted.value?{acknowledgePlanException:true}:{})
     });
     if(current!==generation)return;
     if(!signed.data.signedAt)throw new Error('Signature was not confirmed');
@@ -560,7 +577,10 @@ watch(review,value=>{
 },{deep:true});
 async function loadAssessmentContext(){const current=++assessmentRequest;if(!context.value?.client?.id || !['90791','H0031'].includes(encounter.serviceCode)){assessmentContext.value=null;return;}try{const {data}=await api.value.get(`/clients/${context.value.client.id}/assessment-context`,{params:{agencyId:agencyId.value,serviceCode:encounter.serviceCode,dateOfService:encounter.dateOfService,clinicalSessionId:context.value.session?.id},skipGlobalLoading:true});if(current===assessmentRequest){assessmentContext.value=data;if(!assessmentKindConfirmed.value)assessmentKind.value=data.automaticKind || 'initial';}}catch{if(current===assessmentRequest)assessmentContext.value=null;}}
 watch(()=>[context.value?.client?.id,encounter.serviceCode,encounter.dateOfService],()=>{if(!hydrating)diagnosesConfirmed.value=false;void loadAssessmentContext();});
-watch([intakeDocumentationReviewed,assessmentKind,assessmentKindConfirmed,diagnosesConfirmed,sessionPresentingProblemOverride,narrative,output,smart,encounter,ratings,riskIncluded,riskCompleted,riskText,riskChoices,mode,assessmentEvidence,underlyingServiceCode],markDirty,{deep:true});
+watch(() => [context.value?.client?.id, encounter.serviceCode, encounter.dateOfService], () => {
+  if (!hydrating) acknowledgePlanException.value = false;
+}, { flush: 'sync' });
+watch([acknowledgePlanException,intakeDocumentationReviewed,assessmentKind,assessmentKindConfirmed,diagnosesConfirmed,sessionPresentingProblemOverride,narrative,output,smart,encounter,ratings,riskIncluded,riskCompleted,riskText,riskChoices,mode,assessmentEvidence,underlyingServiceCode],markDirty,{deep:true});
 watch(()=>JSON.stringify(selection.value),async()=>{if(dirty.value && !await save())return;await load();},{immediate:true});
 onBeforeRouteUpdate(async(to,from)=>{if(to.fullPath!==from.fullPath && dirty.value)return await save();});
 onBeforeRouteLeave(async()=>!dirty.value || await save());
@@ -571,6 +591,11 @@ onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(sav
 <template>
   <section class="mobile-note-workspace" data-note-workspace><div class="mn-return"><button type="button" class="mn-back" :disabled="saving || signing || generating" @click="back">{{context && !readOnly ? 'Save and close' : '← Back'}}</button><small v-if="saving" role="status">Saving draft…</small><small v-else-if="draftId && !dirty" role="status">Draft saved</small></div><header><div><p>Note Workspace</p><h1>{{ readOnly ? 'Finalized note' : 'Document this session' }}</h1></div><img :src="NARRIVA_BRAND.logo" alt="Narriva by AuricWell" /></header><p v-if="loading" role="status">Loading your session and note…</p><p v-if="error" class="mn-error" role="alert">{{ error }}</p><button v-if="treatmentPlanRequired && context?.client?.id" type="button" @click="openTreatmentPlan">Open client chart for treatment plan</button><p v-if="recoveryWarning" class="mn-alert" role="alert">{{ recoveryWarning }}</p><p v-if="notice" class="mn-notice" role="status">{{ saving?'Saving…':notice }}</p>
     <template v-if="context && !loading"><button type="button" class="mn-client" @click="openProfile"><strong>{{ context.client?.maskedName || 'Client' }}</strong><span>{{ context.client?.age != null ? `Age ${context.client.age}` : 'Age unavailable' }}</span><span>Contact &amp; profile ›</span></button><p v-for="(alert,index) in context.alerts" :key="alert.id || index" class="mn-alert">{{ alert.message || alert }}</p>
+      <aside v-if="unapprovedPlan && !readOnly" class="mn-card mn-plan-warning" aria-label="Treatment plan status">
+        <h2>Treatment plan status</h2>
+        <p>{{ context.treatmentPlanRequirement.message }}</p>
+        <label v-if="mayAcknowledgePlan"><input v-model="acknowledgePlanException" type="checkbox" /> I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.</label>
+      </aside>
       <section v-if="recoveryCopy && !readOnly" class="mn-card mn-recovery" role="status"><h2>Unsaved text is available</h2><p>Text from this same account and encounter was kept in this app’s memory when it locked. Nothing has replaced the current server draft.</p><p v-if="recoveryCopy.serverChanged">The server draft has also changed. Review the recovered copy before saving.</p><button type="button" @click="restoreRecovery">Restore unsaved draft</button><button type="button" @click="discardRecovery">Discard recovery copy</button></section>
       <NarrivaModeChooser compact v-if="!readOnly && !finalizedNarriva" v-model="mode" :default-mode="defaultMode" :allow-manual="context.preferences?.features?.manualAllowed !== false" :allow-narriva="context.preferences?.features?.writing !== false" :allow-smart="context.preferences?.features?.writing !== false" :saving="preferenceSaving" :error="preferenceError" @save-default="setDefault" />
       <ClinicalNoteNavigator />
@@ -707,4 +732,5 @@ onBeforeUnmount(()=>{stashRecovery();disposed=true;generation++;clearTimeout(sav
 .mn-paper{background:#fff;color:#1c2934;border:1px solid #d3dbe2;border-radius:2px}
 .mn-paper .mn-signed-section h3{font-size:.9rem;margin:4px 0}
 .mn-return{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem}
+.mn-plan-warning{border-inline-start:4px solid #b87b18;background:#fff5dc;color:#422b0c}
 </style>

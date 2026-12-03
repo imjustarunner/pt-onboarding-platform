@@ -1531,6 +1531,11 @@ export const getSchoolClients = async (req, res, next) => {
       // ignore
     }
 
+    const flaggedIds = String(userRole || '').toLowerCase() !== 'school_staff'
+      ? flaggedClientIdsFromGroups(groupClientsByFirstLastName(restrictedClients
+        .filter(client => client.identifier_code !== ('M' + String(Number(client.id) % 100000).padStart(5, '0')))
+        .map(client => orgType === 'school' ? { ...client, school_organization_ids: String(orgId) } : client)))
+      : null;
     restrictedClients = await applyRosterSearchAndYear(restrictedClients, clients, req, {
       defaultYearFilter: String(userRole || '').toLowerCase() === 'school_staff' ? 'current' : 'all',
       portalSchoolYear
@@ -1539,8 +1544,7 @@ export const getSchoolClients = async (req, res, next) => {
     const agencyId = await resolveActiveAgencyIdForOrg(orgId);
     logAuditEvent(req, { actionType: 'school_portal_roster_viewed', agencyId: agencyId || undefined }).catch(() => {});
 
-    if (String(userRole || '').toLowerCase() !== 'school_staff') {
-      const flaggedIds = flaggedClientIdsFromGroups(groupClientsByFirstLastName(restrictedClients));
+    if (flaggedIds) {
       restrictedClients = restrictedClients.map((client) => ({
         ...client,
         possible_name_duplicate: flaggedIds.has(Number(client.id))
@@ -1610,9 +1614,11 @@ export const getProviderMyRoster = async (req, res, next) => {
     }
 
     let schoolName = null;
+    let orgType = '';
     try {
       const org = await Agency.findById(orgId);
       schoolName = org?.name || null;
+      orgType = String(org?.organization_type || '').toLowerCase();
     } catch {
       schoolName = null;
     }
@@ -2286,6 +2292,11 @@ export const getProviderMyRoster = async (req, res, next) => {
       // ignore
     }
 
+    const flaggedIds = String(userRole || '').toLowerCase() !== 'school_staff'
+      ? flaggedClientIdsFromGroups(groupClientsByFirstLastName(restrictedClients
+        .filter(client => client.identifier_code !== ('M' + String(Number(client.id) % 100000).padStart(5, '0')))
+        .map(client => orgType === 'school' ? { ...client, school_organization_ids: String(orgId) } : client)))
+      : null;
     restrictedClients = await applyRosterSearchAndYear(restrictedClients, clients, req, {
       defaultYearFilter: 'all',
       portalSchoolYear
@@ -2294,8 +2305,7 @@ export const getProviderMyRoster = async (req, res, next) => {
     const agencyId = await resolveActiveAgencyIdForOrg(orgId);
     logAuditEvent(req, { actionType: 'school_portal_roster_viewed', agencyId: agencyId || undefined }).catch(() => {});
 
-    if (String(userRole || '').toLowerCase() !== 'school_staff') {
-      const flaggedIds = flaggedClientIdsFromGroups(groupClientsByFirstLastName(restrictedClients));
+    if (flaggedIds) {
       restrictedClients = restrictedClients.map((client) => ({
         ...client,
         possible_name_duplicate: flaggedIds.has(Number(client.id))

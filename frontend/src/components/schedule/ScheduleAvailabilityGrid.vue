@@ -1920,6 +1920,11 @@
               'supv-info-layout--with-workspace': showSupervisionAgendaWorkspace
             }"
           >
+            <aside v-if="isAppointmentEditMode && editorIsClinical && editorChartLoaded && !editorChartLatestPlan" class="booking-plan-reminder" role="status">
+              <strong>No treatment plan on file</strong>
+              <p>Complete a treatment plan as soon as possible before providing services.</p>
+              <button type="button" class="btn btn-secondary btn-sm" @click="openEditorTreatmentPlan">Create a treatment plan</button>
+            </aside>
             <GuardianAppointmentRequests v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" />
             <ClinicalRecordingButton v-if="editorMayRecordSession" @click="openEditorSessionRecorder" />
             <AppointmentScheduleCheck v-if="editorSavedSchedule?.id === Number(editorAppointmentId)" :appointment="editorSavedSchedule" :calendar-event="editorCalendarSchedule" :time-zone="bookingTimezoneIana" />
@@ -2314,6 +2319,9 @@
                   {{ c.displayName || c.fullName || `Client #${c.id}` }}
                 </option>
               </select>
+              <p v-if="editorChartLoaded && !editorChartLatestPlan" class="booking-plan-reminder" role="status">
+                No treatment plan on file. Complete one as soon as possible before providing services.
+              </p>
               <template v-if="!editorUseBookSessionLayout">
                 <select v-model="editorClinicalParticipantsMode" class="ahf-input aes-participants-mode">
                   <option value="Client Only">{{editorIsLearning?'Student only':'Client Only'}}</option>
@@ -15414,6 +15422,8 @@ const editorShowReminders = ref(false);
 const editorChartLoading = ref(false);
 const editorChartDiagnoses = ref([]);
 const editorChartLatestPlan = ref(null);
+const editorChartLoaded = ref(false);
+let editorChartRequest = 0;
 const showPushSessionUpdatePanel = ref(false);
 const pushSessionUpdateChanges = ref([]);
 
@@ -17427,11 +17437,14 @@ async function loadEditorReminders() {
 }
 
 async function loadEditorClinicalChart() {
+  const request = ++editorChartRequest;
+  editorChartLoaded.value = false;
   const clientId = Number(editorInfoClientId.value || 0);
   const agencyId = Number(editorAgencyId.value || selectedActionAgencyId.value || 0);
   if (!clientId || !agencyId || !editorIsClinical.value || editorIsLearning.value) {
     editorChartDiagnoses.value = [];
     editorChartLatestPlan.value = null;
+    editorChartLoading.value = false;
     return;
   }
   editorChartLoading.value = true;
@@ -17439,14 +17452,18 @@ async function loadEditorClinicalChart() {
     const res = await api.get(`/medical-billing/clients/${clientId}/chart`, {
       params: { agencyId }, skipGlobalLoading: true
     });
+    if (request !== editorChartRequest) return;
     const data = res?.data || {};
+    editorChartLoaded.value = true;
     editorChartDiagnoses.value = Array.isArray(data.diagnoses) ? data.diagnoses : [];
     editorChartLatestPlan.value = data.latestPlan || null;
   } catch {
-    editorChartDiagnoses.value = [];
-    editorChartLatestPlan.value = null;
+    if (request === editorChartRequest) {
+      editorChartDiagnoses.value = [];
+      editorChartLatestPlan.value = null;
+    }
   } finally {
-    editorChartLoading.value = false;
+    if (request === editorChartRequest) editorChartLoading.value = false;
   }
 }
 
@@ -17608,7 +17625,7 @@ function openEditorTreatmentPlan() {
   const clientId = Number(editorInfoClientId.value || 0);
   const planId = Number(editorChartLatestPlan.value?.id || 0);
   const agencyId = Number(editorAgencyId.value || selectedActionAgencyId.value || 0);
-  if (!clientId || !planId || !agencyId) return;
+  if (!clientId || !agencyId) return;
   const query = treatmentPlanUpdaterQuery(clientId, { planId, agencyId, practiceCategory: editorPracticeCategory.value });
   const slug = String(route.params?.organizationSlug || '').trim();
   router.push(slug ? { name: 'OrganizationNoteAid', params: { organizationSlug: slug }, query } : { name: 'NoteAid', query }).catch(() => {});
@@ -27870,9 +27887,7 @@ watch(
 watch(
   () => [editorWorkspaceTab.value, editorInfoClientId.value, editorAgencyId.value, editorIsClinical.value],
   ([tab, clientId, agencyId, clinical]) => {
-    if (!clinical) return;
-    if (!['info', 'clinical', 'billing'].includes(String(tab || ''))) return;
-    if (!Number(clientId || 0) || !Number(agencyId || 0)) return;
+    if (clinical && clientId && agencyId && !['info', 'clinical', 'billing'].includes(String(tab || ''))) return;
     void loadEditorClinicalChart();
   }
 );
@@ -35215,4 +35230,6 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 
 <style scoped>
 .nr-head-context .aw-comment-button:not(.aw-comment-button--icon){width:300px;flex-shrink:1}.nr-head-context{flex-wrap:wrap}.cell-block:has(> .copay-attendance){flex-wrap:wrap;align-content:flex-start;overflow:auto}.cell-block > .copay-attendance{flex:0 0 calc(100% - 12px);box-sizing:border-box;position:relative;z-index:7}.cell-block > .copay-attendance :deep(p){margin:3px 0}
+.booking-plan-reminder{padding:12px;border:1px solid #c7923e;border-inline-start-width:4px;border-radius:8px;background:#fff5dc;color:#422b0c}
+.booking-plan-reminder p{margin:6px 0}
 </style>

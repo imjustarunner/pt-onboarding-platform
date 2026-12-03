@@ -1,7 +1,7 @@
 name: Provider plans secure referrals release
 on:
   push:
-    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202]
+    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203]
     paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml']
   workflow_dispatch:
 permissions:
@@ -95,7 +95,7 @@ jobs:
           }
           NODE
       - name: Plan precedence, Narriva lifecycle and public directory boundaries
-        run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js
+        run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js backend/src/services/__tests__/unfinishedDigitalForms.service.test.js
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs
       - uses: actions/upload-artifact@v4

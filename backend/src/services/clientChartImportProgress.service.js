@@ -14,14 +14,15 @@ async function write(scope,state,db,expectedRevision){
  if(Number(result.affectedRows)!==1)throw fail(409,'This records import changed in another window. Reload its saved progress before finishing.');
  return state;
 }
-export async function beginClientChartImport(scope,sections,actorId,{db=pool,selectedSections=null,onlyIncomplete=false}={}){
+export async function beginClientChartImport(scope,sections,actorId,{db=pool,selectedSections=null,onlyIncomplete=false,preserveLifecycle=false}={}){
  if(!Array.isArray(sections)||sections.length>chartSections.length||sections.some(key=>!chartSections.includes(key)))throw fail(400,'Choose valid record sections to import.');
  const previous=await current(scope,db);
  if(onlyIncomplete&&previous.status==='complete')throw fail(409,'Records import was completed in another window. Open the chart to review it.');
  if(selectedSections!==null&&(!Array.isArray(selectedSections)||!selectedSections.length||selectedSections.some(key=>!chartSections.includes(key))))throw fail(400,'Select valid record sections to update.');
  const selection=selectedSections===null?(previous.status==='pending'?previous.selectedSections:null):[...new Set(selectedSections)];
  const revision=Number(previous.revision||0);
- return write(scope,{status:'pending',revision:revision+1,sections:[...new Set(sections)],...(selection?{selectedSections:[...new Set([...selection,...sections])]}:{}),startedAt:previous.startedAt||new Date().toISOString(),startedByUserId:previous.startedByUserId||actorId,updatedByUserId:actorId},db,revision);
+ const recovery = preserveLifecycle || (previous.status === 'pending' && previous.preserveLifecycle === true);
+ return write(scope,{status:'pending',revision:revision+1,...(recovery ? {preserveLifecycle:true} : {}),sections:[...new Set(sections)],...(selection?{selectedSections:[...new Set([...selection,...sections])]}:{}),startedAt:previous.startedAt||new Date().toISOString(),startedByUserId:previous.startedByUserId||actorId,updatedByUserId:actorId},db,revision);
 }
 export async function completeClientChartImport(scope,actorId,{db=pool,readRecord=null,allowedSections=chartSections,ifPending=false,keptBlankSections=[],inTransaction=false,setCurrent=markRecordsClientCurrent}={}){
  if(!inTransaction&&(db.getConnection||db.beginTransaction)){
@@ -52,5 +53,8 @@ export async function completeClientChartImport(scope,actorId,{db=pool,readRecor
  }
  const revision=Number(state.revision||0);
  const completed=await write(scope,{...state,status:'complete',revision:revision+1,keptBlankSections:[...new Set(keptBlankSections)],completedAt:new Date().toISOString(),completedByUserId:actorId},db,revision);
- return {...completed,clientStatus:await setCurrent(scope,actorId,db,{importRevision:completed.revision})};
+ const clientStatus = state.preserveLifecycle === true
+  ? await readRecordsClientStatus(scope,db)
+  : await setCurrent(scope,actorId,db,{importRevision:completed.revision});
+ return {...completed,clientStatus};
 }

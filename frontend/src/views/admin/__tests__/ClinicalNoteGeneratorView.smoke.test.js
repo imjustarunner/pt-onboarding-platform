@@ -51,6 +51,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     const prefix = organizationSlug ? '/:organizationSlug' : '';
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: `${prefix}/note-aid`, component: View },
+      { path: `${prefix}/my-schedule`, component: { template: '<div />' } },
       { path: `${prefix}/admin/clients/:clientId`, component: { template: '<div />' } },
       { path: `${prefix}/therapy-notes-generator`, component: { template: '<div />' } }
     ] });
@@ -82,6 +83,8 @@ describe('ClinicalNoteGeneratorView smoke', () => {
       const path = `${organizationSlug ? `/${organizationSlug}` : ''}/therapy-notes-generator`;
       const link = wrapper.get(`.na-topbar-actions a[href="${path}"]`);
       expect(link.text()).toBe('Therapy Notes AI Writer');
+      const schedulePath = `${organizationSlug ? `/${organizationSlug}` : ''}/my-schedule`;
+      expect(wrapper.get(`.na-topbar-actions a[href="${schedulePath}"]`).text()).toBe('My Schedule');
       expect(wrapper.findComponent({ name: 'NoteAidStartPage' }).exists()).toBe(true);
       expect(wrapper.findComponent({ name: 'TherapyNotesQuickGenerator' }).exists()).toBe(false);
       await link.trigger('click');
@@ -692,6 +695,11 @@ describe('ClinicalNoteGeneratorView smoke', () => {
         clientName: 'Synthetic Client', serviceCode: '90834', dateOfService: '2026-11-30', noteStatus: 'none'
       });
       await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/note-aid');
+      const review = wrapper.findAll('button').find(button => button.text() === 'Review imported intake and treatment plan');
+      expect(review?.isVisible()).toBe(true);
+      await review.trigger('click');
+      await flushPromises();
       expect(router.currentRoute.value.path).toBe('/admin/clients/2104');
       expect(router.currentRoute.value.query).toMatchObject({ tab: 'intake-note', planReview: 'intake', reviewPlanId: '45' });
       const resumeSession = router.currentRoute.value.query.resumeSession;
@@ -1028,6 +1036,27 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     wrapper.unmount();
   });
 
+  it('opens the progress note composer after acknowledging an unapproved plan', async () => {
+    const { wrapper, state } = await workspace('tpt_note');
+    vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/medical-billing/clients/202/chart'
+      ? { plans: [], treatmentPlanRenewalPolicy: { requireApprovedPlanForNotes:false, renewAfterDays:90 } }
+      : {} }));
+    state.sessionClinicalSessionId = 90;
+    state.sessionAppointmentId = 190;
+    state.selectedClientId = 202;
+    state.selectedClient = { id:202, agency_id:7 };
+    await flushPromises();
+    expect(state.progressPlanBlocksWriting).toBe(true);
+    const ack = wrapper.get('.na-plan-acknowledgment input');
+    await ack.setValue(true);
+    expect(state.progressPlanBlocksWriting).toBe(false);
+    expect(state.encounterPlanEligibility.eligible).toBe(false);
+    state.dateOfService = '2026-12-01';
+    await nextTick();
+    expect(state.acknowledgePlanException).toBe(false);
+    wrapper.unmount();
+  });
+
   it('uses the seven-day treatment-plan exception without backdating or selecting a pending revision', async () => {
     const { wrapper, state } = await workspace('psychotherapy');
     state.selectedClientId = 202;
@@ -1109,7 +1138,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.inputText = 'Unsaved progress note content.';
     state.latestTreatmentPlan = { id: 81, agency_id: 7, client_id: 202, status: 'active', effective_date: '2020-01-01', goals: [{ id: 1, goal_text: 'A goal', objectives: [{ id: 2, objective_text: 'An objective' }] }] };
     state.chartTreatmentPlans = [state.latestTreatmentPlan];
-    await state.openRequiredRenewal();
+    await state.openEncounterTreatmentPlan();
     expect(state.showPlanImportReview).toBe(true);
     expect(state.planDraftEditorId).toBe(81);
     expect(state.planUpdaterRenewalReason).toContain('Required renewal');
@@ -1661,6 +1690,12 @@ describe('ClinicalNoteGeneratorView smoke', () => {
 
   it('hides progress frequency on termination and opens the returned termination to-do after signing', async () => {
     const { wrapper, state } = await workspace('h0004_note');
+    vi.mocked(api.get).mockImplementation(async url => {
+      if (url.endsWith('/termination-workflow')) return { data: { workflows: [] } };
+      if (url !== '/medical-billing/clients/22/chart') return { data: {} };
+      const plan = { id:91, agency_id:7, client_id:22, status:'active', effective_date:'2026-10-20', goals:[] };
+      return { data: { latestPlan:plan, plans:[plan], documentationPlans:[plan] } };
+    });
     state.selectedClientId = 22;
     state.selectedClient = { id: 22, agency_id: 7 };
     await flushPromises();
@@ -1668,8 +1703,9 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.dateOfService = '2026-11-03';
     state.chartTreatmentPlans = [{ id: 91, agency_id: 7, client_id: 22, status: 'active', effective_date: '2026-10-20', goals: [] }];
     state.latestTreatmentPlan = state.chartTreatmentPlans[0];
+    state.documentationPlanKeys = new Set(['7:22:91']);
     state.outputObj = { sections: { Subjective: 'Client report.', Objective: 'Session observations.', Interventions: 'Skills practice', Plan: 'Terminate treatment.' }, meta: { manualSections: true } };
-    await nextTick();
+    await flushPromises();
     state.noteTreatmentRecommendation = 'terminate';
     state.planFrequencyBaseline = 'Weekly';
     state.notePrescribedFrequency = '';
@@ -1684,6 +1720,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     const todo = { id: 'termination_after_note_77', clientId: 22, agencyId: 7, noteKind: 'termination', status: 'not_started' };
     vi.mocked(api.post).mockImplementation(async (url) => ({ data: url.endsWith('/notes') ? { note: { id: 77, signingToken: 'DEMO QA saved snapshot token' } } : url.endsWith('/sign') ? { signedAt: '2026-11-03T17:12:34Z', terminationTodo: todo } : {} }));
     await state.approveNoteOutput({ afterSign: 'close' });
+    expect(state.approvalError).toBe('');
     expect(state.selectedAidId).toBe('termination');
     expect(state.activeWorkQueueItemId).toBe(todo.id);
     expect(state.approvalMessage).toContain('Progress note signed');
@@ -1704,12 +1741,18 @@ describe('ClinicalNoteGeneratorView smoke', () => {
   it('retries the desktop signature on the reviewed encounter without generating or checking another chart copy',async()=>{
     const {wrapper,state}=await workspace('h0004_note');
     try {
+      vi.mocked(api.get).mockImplementation(async url => {
+        if (url !== '/medical-billing/clients/22/chart') return { data: {} };
+        const plan = { id:91, agency_id:7, client_id:22, status:'active', effective_date:'2026-10-20', goals:[] };
+        return { data: { latestPlan:plan, plans:[plan], documentationPlans:[plan] } };
+      });
       state.selectedClientId=22;state.selectedClient={id:22,agency_id:7};
       await flushPromises();
       state.sessionClinicalSessionId=9; state.sessionAppointmentId=109;state.draftId=42;
       state.dateOfService='2026-11-03';state.noteWriterMode='narriva';
       state.chartTreatmentPlans=[{id:91,agency_id:7,client_id:22,status:'active',effective_date:'2026-10-20',goals:[]}];
       state.latestTreatmentPlan=state.chartTreatmentPlans[0];
+      state.documentationPlanKeys=new Set(['7:22:91']);
       state.inputText='Synthetic source entered before signing.';
       state.outputObj={sections:{Narrative:'Synthetic encounter.'},meta:{generationReceipt:'test'}};
       state.narrivaConsentConfirmed=true;

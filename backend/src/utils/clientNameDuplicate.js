@@ -104,7 +104,20 @@ export function initialsMatchKey(value) {
 }
 
 export function isSchoolChart(row) {
-  return row?.client_type === 'school' || row?.organization_type === 'school' || Number(row?.has_school_assignment) === 1;
+  return row?.client_type === 'school' || row?.organization_type === 'school' || Number(row?.has_school_assignment) === 1 || schoolChartOrganizationIds(row).length > 0;
+}
+
+export function schoolChartOrganizationIds(row) {
+  const ids = String(row?.school_organization_ids || '').split(',').map(Number).filter(id => id > 0);
+  if (row?.organization_type === 'school' || (row?.client_type === 'school' && !row.organization_type)) {
+    if (Number(row.organization_id) > 0) ids.push(Number(row.organization_id));
+  }
+  return [...new Set(ids)];
+}
+
+function sharesSchool(a, b) {
+  const schools = new Set(schoolChartOrganizationIds(a));
+  return schoolChartOrganizationIds(b).some(id => schools.has(id));
 }
 
 export function clientInitialsKeys(row) {
@@ -130,10 +143,14 @@ export function schoolReconciliationIdentity(records) {
     && !looksLikeInitialsOnly(a.full_name,a.initials) && !looksLikeInitialsOnly(b.full_name,b.initials);
   const initialsMatch=!!matchingKey;
   const oneLegacy=looksLikeInitialsOnly(a.full_name,a.initials) || looksLikeInitialsOnly(b.full_name,b.initials);
-  const sameSchool=Number(a.organization_id)>0 && Number(a.organization_id)===Number(b.organization_id);
+  const sameSchool = sharesSchool(a, b);
+  const namesDifferByMiddleName = !oneLegacy && sameSchool && aDob && bDob
+    && nameMatchKey(a.full_name) && nameMatchKey(a.full_name) === nameMatchKey(b.full_name)
+    && [a, b].some(row => fullNameMatchKey(row.full_name).split(' ').length === 2)
+    && [a, b].every(row => !fullNameMatchKey(row.full_name).split(' ').some(token => NAME_SUFFIXES.has(token)));
   // Different complete legal names cannot be reconciled through an initials shortcut.
-  if (!exact && !(sameLegalName && sameSchool) && (!initialsMatch || !oneLegacy || (!(aDob && bDob) && !sameSchool))) return null;
-  return {kind:exact?'legal_name_and_birth_date':sameLegalName?'legal_name_and_school':aDob && bDob?'initials_and_birth_date':'initials_and_school',
+  if (!exact && !namesDifferByMiddleName && !(sameLegalName && sameSchool) && (!initialsMatch || !oneLegacy || (!(aDob && bDob) && !sameSchool))) return null;
+  return {kind:exact?'legal_name_and_birth_date':sameLegalName?'legal_name_and_school':namesDifferByMiddleName?'school_name_and_birth_date':aDob && bDob?'initials_and_birth_date':'initials_and_school',
     initials:matchingKey||aKeys[0]||null,birthDate:aDob || bDob || null,missingBirthDate:!aDob || !bDob,
     requiresSourceVerification:!exact};
 }
@@ -159,8 +176,10 @@ export function groupClientsByFirstLastName(clients, { minGroupSize = 2 } = {}) 
     const dob = validBirthDate(client.date_of_birth);
     for(const initials of clientInitialsKeys(client)){
     if (initials.length >= 2 && dob) add(initialsAndBirthDates, `${initials}|${dob}`, client);
-    if (initials.length >= 2 && Number(client.agency_id)>0 && Number(client.organization_id)>0) {
-      add(schoolInitials,`${client.agency_id}:${client.organization_id}:${initials}`,client);
+    if (initials.length >= 2 && Number(client.agency_id) > 0) {
+      for (const schoolId of schoolChartOrganizationIds(client)) {
+        add(schoolInitials, `${client.agency_id}:${schoolId}:${initials}`, client);
+      }
     }
     }
   }

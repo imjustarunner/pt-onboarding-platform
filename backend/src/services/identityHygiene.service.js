@@ -7,6 +7,9 @@ import pool from '../config/database.js';
 import { changeAccountLifecycle } from './accountLifecycle.service.js';
 import User from '../models/User.model.js';
 import { assertCompatibleGuardianLinks, moveEnrollmentRecords } from './clientEnrollmentMerge.service.js';
+import { reconcileSchoolYearDispositions } from './schoolYearDispositionMerge.service.js';
+import { encryptDemographicsPayload } from './demographicsImport.service.js';
+import { schoolDuplicateChartColumns } from './clientNameDuplicate.service.js';
 import {buildSchoolReconciliation,schoolReconciliationSnapshot,schoolReconciliationSummary,applySchoolUpdateRecords,preserveSchoolMergeReferences,atomicSchoolClinicalConnection,assertSchoolMergeSourceCanMove} from './schoolClientReconciliation.service.js';
 import {withClientSchedulingLock} from './clientSchedulingGuard.service.js';
 import {reconcileSchoolPaperwork} from './schoolPaperworkMerge.service.js';
@@ -239,9 +242,8 @@ async function loadUserById(id) {
 
 async function loadClientById(id, {schoolReconciliation=false}={}) {
   const sql=schoolReconciliation
-    ? `SELECT c.*,org.organization_type,EXISTS(SELECT 1 FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
-      WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school') AS has_school_assignment
-      FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id WHERE c.id=? LIMIT 1`
+    ? `SELECT c.*,org.organization_type,cs.status_key AS client_status_key,cs.label AS client_status_label,${schoolDuplicateChartColumns}
+      FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN client_statuses cs ON cs.id=c.client_status_id WHERE c.id=? LIMIT 1`
     : 'SELECT * FROM clients WHERE id = ? LIMIT 1';
   const [rows] = await pool.execute(sql, [id]);
   return rows?.[0] || null;
@@ -440,11 +442,10 @@ export async function mergeClients(args) {
     }
     const ids = [Number(keepId), ...preview.others.map(row => Number(row.id))];
     const [locked] = await conn.execute(schoolReconciliation
-      ? `SELECT c.*,org.organization_type,EXISTS(SELECT 1 FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
-        WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school') AS has_school_assignment
-        FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id WHERE c.id IN (${ids.map(()=>'?').join(',')}) ORDER BY c.id FOR UPDATE`
+      ? `SELECT c.*,org.organization_type,cs.status_key AS client_status_key,cs.label AS client_status_label,${schoolDuplicateChartColumns}
+        FROM clients c LEFT JOIN agencies org ON org.id=c.organization_id LEFT JOIN client_statuses cs ON cs.id=c.client_status_id WHERE c.id IN (${ids.map(()=>'?').join(',')}) ORDER BY c.id FOR UPDATE`
       : `SELECT id,agency_id,status,full_name,date_of_birth FROM clients WHERE id IN (${ids.map(()=>'?').join(',')}) ORDER BY id FOR UPDATE`,ids);
-    if (locked.length !== ids.length || locked.some(row => Number(row.agency_id) !== Number(preview.keep.agency_id) || row.status === 'ARCHIVED')) {
+    if (locked.length !== ids.length || locked.some(row => Number(row.agency_id) !== Number(preview.keep.agency_id) || (schoolReconciliation ? row.merged_into_client_id : row.status === 'ARCHIVED'))) {
       throw Object.assign(new Error('Client records changed or belong to different agencies. Refresh the merge review.'), { status: 409 });
     }
     let schoolPlan=null,schoolSnapshot=null;
@@ -503,6 +504,9 @@ export async function mergeClients(args) {
     if(schoolPlan){
       schoolResult=await applySchoolUpdateRecords(conn,schoolPlan,{actorUserId,fieldChoices});
       schoolResult.paperwork=await reconcileSchoolPaperwork(conn,schoolPlan,schoolSnapshot,{actorUserId});
+      await reconcileSchoolYearDispositions(conn, schoolPlan, schoolSnapshot.yearDispositions, {
+        actorUserId, encryptEvidence: encryptDemographicsPayload
+      });
     }
     await preserveMergedAffiliations({ database:conn,keepId,sourceIds:preview.others.map(row => row.id),completedOrganizationIds,actorUserId,primaryClientId:schoolPlan?.care.id||keepId,reviewedAffiliations:schoolPlan?preview.affiliations:null });
     for (const other of preview.others) {

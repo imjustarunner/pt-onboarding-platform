@@ -70,6 +70,8 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
    INSERT INTO agency_office_intake_masters VALUES (450,10),(2,12);
    INSERT INTO agency_schools VALUES (450,451,1);
   `);
+  const lifecycleMigration = await readFile(new URL('../../../../database/migrations/1203_role_based_client_lifecycle_status.sql', import.meta.url), 'utf8');
+  await state.pool.query(lifecycleMigration.match(/CREATE TABLE IF NOT EXISTS client_year_dispositions[\s\S]+?;/)[0]);
   await state.pool.query(await readFile(new URL('../../../../database/migrations/1823_sequential_client_identifiers.sql',import.meta.url),'utf8'));
   await state.pool.query(await readFile(new URL('../../../../database/migrations/1858_client_chart_identity_members.sql',import.meta.url),'utf8'));
   await state.pool.query(`
@@ -143,7 +145,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   await state.pool.query('DELETE FROM client_school_staff_roi_access;DELETE FROM school_schedule_appointment_links;DELETE FROM clinical_claims');
   await state.pool.query('DELETE FROM client_paperwork_items;DELETE FROM client_paperwork_history');
   await state.pool.query("UPDATE client_identifier_sequences SET last_number=99999 WHERE sequence_key='client'");
-  for (const table of ['client_merge_operations','client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
+  for (const table of ['client_year_dispositions','client_merge_operations','client_school_years','provider_school_assignments','appointments','appointment_participants','client_service_provider_history','client_chart_import_records','client_intake_note_drafts','clinical_treatment_plans','client_agency_assignments','referral_packet_upload_drafts','tasks','client_service_enrollments','client_provider_assignments','office_client_assignment_events','client_organization_assignments','client_contact_affiliations','agency_contacts','clients','client_guardians','intake_submissions','intake_submission_clients','intake_submission_documents','client_phi_documents','co_guardian_invite_clients','client_guardian_intake_profiles','client_status_history','clinical_notes']) await state.pool.query(`DELETE FROM ${table}`);
   await state.pool.query(`
    INSERT INTO clients (id,agency_id,full_name,date_of_birth,status,identifier_code) VALUES (1,450,'Synthetic Child','2015-01-01','PACKET','100001'),(2,450,'Synthetic Child','2015-01-01','PACKET','100002');
    INSERT INTO client_guardians (client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES (1,8,'guardian',1,'{}'),(2,8,'guardian',1,'{}'),(2,9,'guardian',1,'{}');
@@ -665,6 +667,45 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   const result=await previewBulkClientProviderAssignment({id:40,role:'support'},{agencyId:450,providerId:9,clientIds:[1]},bulkDeps());
   expect(result.items[0]).toMatchObject({status:'blocked'});expect(result.items[0].message).toContain('upcoming appointments');
   const [[appointment]]=await state.pool.query('SELECT provider_user_id,client_id FROM appointments');expect(appointment).toEqual({provider_user_id:8,client_id:1});
+ });
+
+ it.each([1, 2])('reconciles overlapping school years while keeping chart %i', async keepId => {
+  await schoolPair();
+  await state.pool.query(`INSERT INTO client_year_dispositions
+    (client_id,agency_id,school_year,spring_outcome,fall_outcome,fall_comment,agency_cleared_at)
+    VALUES(1,450,'2026-2027','returning',NULL,NULL,NULL),
+          (2,450,'2026-2027','unknown','confirmed_returning','Synthetic fall evidence','2026-09-08'),
+          (2,450,'2027-2028','returning',NULL,NULL,NULL)`);
+  const preview = await schoolPreview(keepId);
+  expect(preview.schoolReconciliation.yearDispositions).toContainEqual({
+    schoolYear: '2026-2027', springSourceId: 1, fallSourceId: 2
+  });
+  await schoolMerge(keepId, preview);
+  const [[current]] = await state.pool.execute(`SELECT * FROM client_year_dispositions
+    WHERE client_id=? AND school_year='2026-2027'`, [keepId]);
+  expect(current).toMatchObject({ spring_outcome:'returning', fall_outcome:'confirmed_returning', fall_comment:'Synthetic fall evidence' });
+  expect(current.agency_cleared_at).toBeTruthy();
+  const [[past]] = await state.pool.execute(`SELECT * FROM client_year_dispositions
+    WHERE client_id=? AND school_year='2026-2027'`, [keepId === 1 ? 2 : 1]);
+  expect(past.spring_outcome).toBe(keepId === 1 ? 'unknown' : 'returning');
+  const [[audit]] = await state.pool.query(`SELECT from_value FROM client_status_history
+    WHERE field_changed='school_merge_year_disposition' AND JSON_VALID(to_value)
+      AND JSON_UNQUOTE(JSON_EXTRACT(to_value,'$.schoolYear'))='2026-2027'`);
+  expect(decryptDemographicsPayload(audit.from_value).dispositionBeforeMerge.spring_outcome).toBe(keepId === 1 ? 'returning' : 'unknown');
+ });
+
+ it.each([false, true])('merges without restoring inactive school charts, both inactive %s', async bothInactive => {
+  await schoolPair();
+  await state.pool.query(`UPDATE clients SET status='ARCHIVED',organization_id=NULL WHERE id=${bothInactive ? '1 OR id=2' : '2'}`);
+  const { groups } = await findNameDuplicateGroups({ agencyIds:[450], organizationId:451 });
+  expect(groups[0].members.map(row => row.id)).toEqual([1,2]);
+  const reviewer = { id:40, role:'super_admin' };
+  expect((await reviewClientChartIdentity(reviewer, 2, [1])).schoolReconciliation).toBe(true);
+  await schoolMerge(2, await schoolPreview(2));
+  const [[keeper]] = await state.pool.query('SELECT status,client_status_id,provider_id,service_day FROM clients WHERE id=2');
+  expect(keeper).toEqual({ status:bothInactive ? 'ARCHIVED' : 'ACTIVE', client_status_id:2, provider_id:8, service_day:'Tuesday' });
+  await expect(reviewClientChartIdentity(reviewer, 2, [1])).rejects.toThrow('already been merged');
+  expect((await findNameDuplicateGroups({ agencyIds:[450] })).groupCount).toBe(0);
  });
 
  it('includes school records that have only initials and neither a stored name nor DOB in the global duplicate scan',async()=>{

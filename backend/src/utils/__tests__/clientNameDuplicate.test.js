@@ -123,9 +123,9 @@ it('allows an explicitly reviewed same-name school pair with one missing birth d
  assert.equal(schoolReconciliationIdentity([pair[0],{...schoolFull,organization_id:99}]),null);
 });
 it('recognizes database-confirmed school affiliations without a school client type',()=>{
- const pair=[schoolLegacy,schoolFull].map(row=>({...row,client_type:null,organization_type:null,has_school_assignment:1}));
+ const pair=[schoolLegacy,schoolFull].map(row=>({...row,client_type:null,organization_type:null,has_school_assignment:1,school_organization_ids:'9'}));
  assert.equal(schoolReconciliationIdentity(pair).kind,'initials_and_school');
- assert.equal(schoolReconciliationIdentity(pair.map(row=>({...row,has_school_assignment:0}))),null);
+ assert.equal(schoolReconciliationIdentity(pair.map(row=>({...row,has_school_assignment:0,school_organization_ids:null}))),null);
 });
 it('does not connect a missing-DOB school chart to another agency or another school',()=>{
  assert.equal(groupClientsByFirstLastName([schoolLegacy,{...schoolFull,agency_id:6}]).length,0);

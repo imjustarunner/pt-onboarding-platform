@@ -2917,16 +2917,24 @@ export const unarchiveClient = async (req, res, next) => {
     const nextOrgId = req.body?.organization_id ? parseInt(req.body.organization_id, 10) : null;
     const nextProviderId = req.body?.provider_id === null ? null : (req.body?.provider_id ? parseInt(req.body.provider_id, 10) : undefined);
 
-    // Unarchive + optional reassignment. Status stays PENDING_REVIEW for staff review.
-    await Client.updateStatus(id, 'PENDING_REVIEW', userId, 'Unarchived');
-    const postUnarchivePatch = { needs_full_packet_renewal: 1 };
-    if (nextOrgId) postUnarchivePatch.organization_id = nextOrgId;
-    if (nextProviderId !== undefined) postUnarchivePatch.provider_id = nextProviderId;
-    await Client.update(id, postUnarchivePatch, userId);
+    return await withClientSchedulingLock([clientId], async () => {
+      const [mergedSources] = await pool.execute(`SELECT to_value FROM client_status_history
+        WHERE client_id=? AND field_changed='merged_into_client' ORDER BY id DESC LIMIT 1`, [clientId]);
+      if (mergedSources.length) {
+        return res.status(409).json({ error: { message: `This chart has already been merged. Open combined chart #${mergedSources[0].to_value}.` } });
+      }
 
-    logClientAccess(req, clientId, 'client_unarchived').catch(() => {});
-    const updated = await Client.findById(id, { includeSensitive: true });
-    res.json(updated);
+      // Unarchive + optional reassignment. Status stays PENDING_REVIEW for staff review.
+      await Client.updateStatus(id, 'PENDING_REVIEW', userId, 'Unarchived');
+      const postUnarchivePatch = { needs_full_packet_renewal: 1 };
+      if (nextOrgId) postUnarchivePatch.organization_id = nextOrgId;
+      if (nextProviderId !== undefined) postUnarchivePatch.provider_id = nextProviderId;
+      await Client.update(id, postUnarchivePatch, userId);
+
+      logClientAccess(req, clientId, 'client_unarchived').catch(() => {});
+      const updated = await Client.findById(id, { includeSensitive: true });
+      res.json(updated);
+    });
   } catch (e) {
     next(e);
   }

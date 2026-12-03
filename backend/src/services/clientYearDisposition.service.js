@@ -733,6 +733,7 @@ export async function applyJulyRolloverStatuses({ agencyId, actorUserId = null }
      WHERE d.agency_id = ?
        AND d.school_year = ?
        AND c.client_type = 'school'
+       AND UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'
        AND LOWER(COALESCE(cs.status_key, '')) NOT IN ('terminated', 'archived', 'being_seen', 'scheduled')`,
     [agencyId, year]
   );

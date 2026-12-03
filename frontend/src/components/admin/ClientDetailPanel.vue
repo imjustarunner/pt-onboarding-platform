@@ -241,7 +241,7 @@
               </section>
             </template>
           </ClientOverviewHub>
-          <section v-if="canLaunchRecordUpdate" class="quick-actions"><h3>Quick Actions</h3><div class="actions-grid"><ClientRecordsUpdateLauncher v-if="canLaunchRecordUpdate" :client-id="client.id" :agency-id="client.agency_id" :account-access="canEditAccount" @started="onRecordsUpdateStarted" /></div></section>
+          <section v-if="canLaunchRecordUpdate && !canLaunchAdminRecordUpdate" class="quick-actions"><h3>Quick Actions</h3><div class="actions-grid"><ClientRecordsUpdateLauncher v-if="canLaunchRecordUpdate" :client-id="client.id" :agency-id="client.agency_id" :account-access="canEditAccount" @started="onRecordsUpdateStarted" /></div></section>
           <p v-if="chartReceiptError && !showPanel('records')" class="error" role="alert">
             {{ chartReceiptError }}
             <a v-if="chartReceiptFallbackUrl" :href="chartReceiptFallbackUrl" target="_blank" rel="noopener">Open the enrollment receipt</a>
@@ -2736,6 +2736,10 @@
         />
 
 
+    <section v-if="canLaunchAdminRecordUpdate && !showPanel('bring-up-to-date')" class="detail-section" aria-label="Chart records update">
+      <ClientRecordsUpdateLauncher :client-id="client.id" :agency-id="client.agency_id" :account-access="canEditAccount" preserve-lifecycle @started="onRecordsUpdateStarted" />
+    </section>
+
     <template v-if="!props.fullPage" #footer>
       <footer class="cdp-footer">
         <div class="cdp-footer-left">
@@ -4417,6 +4421,8 @@ const overviewAlertItems = computed(() => {
 });
 
 const canLaunchRecordUpdate=computed(()=>hasAgencyAccess.value&&['super_admin','admin','support','provider','provider_plus'].includes(roleNorm.value)&&!isClientArchived.value&&!isClientTerminated.value);
+const canLaunchAdminRecordUpdate = computed(() => hasAgencyAccess.value && ['admin', 'super_admin'].includes(roleNorm.value)
+  && !isClientArchived.value && !props.client?.compliance_archived_at);
 async function onRecordsUpdateStarted(progress){recordsImportSetup.value={...recordsImportSetup.value,requiresRecordImport:true,recordsImportStatus:'pending',recordsImportSelectedSections:progress.selectedSections};setChartNav('bring-up-to-date');emit('updated',{keepOpen:true});}
 const recordsImportPanel=ref(null),savedAssignmentPanel=ref(null),pendingAssignmentDraft=ref(false),reviewAssignmentDraft=ref(false);
 let assignmentDraftRequest=0;

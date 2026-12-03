@@ -1198,6 +1198,19 @@ export const getClientDayAssignmentContext = async (req, res, next) => {
       assignRows = legacy || [];
     }
 
+    const [scheduledRows] = await pool.execute(`
+      SELECT s.provider_user_id, u.first_name, u.last_name, s.weekday AS service_day
+      FROM soft_schedule_slots s JOIN users u ON u.id=s.provider_user_id
+      WHERE s.school_organization_id=? AND s.client_id=?
+      UNION
+      SELECT l.provider_user_id, u.first_name, u.last_name, l.planning_weekday AS service_day
+      FROM school_schedule_appointment_links l
+      JOIN appointments a ON a.id=l.appointment_id
+      JOIN users u ON u.id=l.provider_user_id
+      WHERE l.school_organization_id=? AND l.client_id=? AND a.start_at>=UTC_TIMESTAMP()
+        AND a.status IN ('scheduled','confirmed','client_confirmed','checked_in')
+    `, [schoolId, clientId, schoolId, clientId]);
+
     // Group assignment rows by provider.
     const byProvider = new Map();
     for (const row of assignRows) {
@@ -1216,6 +1229,17 @@ export const getClientDayAssignmentContext = async (req, res, next) => {
         const list = byProvider.get(pid).assigned_days;
         if (!list.includes(day)) list.push(day);
       }
+    }
+
+    for (const row of scheduledRows) {
+      const pid = Number(row.provider_user_id);
+      if (!pid || !allowedDays.includes(row.service_day)) continue;
+      if (!byProvider.has(pid)) {
+        byProvider.set(pid, { provider_user_id: pid, first_name: row.first_name || '', last_name: row.last_name || '', assigned_days: [] });
+      }
+      const provider = byProvider.get(pid);
+      if (!provider.scheduled_days) provider.scheduled_days = [];
+      if (!provider.scheduled_days.includes(row.service_day)) provider.scheduled_days.push(row.service_day);
     }
 
     // If a focus provider was requested but has no assignment row yet, still include them.
@@ -1316,8 +1340,12 @@ export const getClientDayAssignmentContext = async (req, res, next) => {
         effectiveWorkRows = psaInactive || [];
       }
 
+      const workRowsByDay = new Map(effectiveWorkRows.map(row => [String(row.day_of_week), row]));
+      for (const day of assignedDays) {
+        if (!workRowsByDay.has(day)) workRowsByDay.set(day, { day_of_week: day });
+      }
       const workDays = filterWorkDaysForAssignment(
-        effectiveWorkRows.map((r) => ({
+        allowedDays.filter(day => workRowsByDay.has(day)).map(day => workRowsByDay.get(day)).map((r) => ({
           day_of_week: String(r.day_of_week),
           slots_total: r.slots_total == null ? null : Number(r.slots_total),
           slots_available: r.slots_available == null ? null : Number(r.slots_available),
@@ -1329,14 +1357,15 @@ export const getClientDayAssignmentContext = async (req, res, next) => {
         { allowFullDays: allowFullDaysForWaitlist }
       );
 
-      if (!workDays.length && !assignedDays.length) continue;
+      if (!workDays.length && !assignedDays.length && !p.scheduled_days?.length) continue;
 
       providersOut.push({
         provider_user_id: p.provider_user_id,
         first_name: p.first_name,
         last_name: p.last_name,
         work_days: workDays,
-        assigned_days: assignedDays
+        assigned_days: assignedDays,
+        scheduled_days: allowedDays.filter(day => p.scheduled_days?.includes(day))
       });
     }
 

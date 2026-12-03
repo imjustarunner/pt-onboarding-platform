@@ -42,6 +42,22 @@ describe('public intake progress session isolation', () => {
     expect(IntakeSubmission.updateById).not.toHaveBeenCalled();
   });
 
+  it('reports a lost guarded write as unsaved and acknowledges a concurrent final submission', async () => {
+    submission.intake_data_hash = 'prior-hash';
+    IntakeSubmission.updateById.mockResolvedValue(null);
+    await savePublicIntakeProgress(req, res, next);
+    expect(IntakeSubmission.updateById).toHaveBeenCalledWith(10, expect.any(Object), {
+      draftSessionToken: 'session-a', expectedIntakeDataHash: 'prior-hash'
+    });
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).not.toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+
+    IntakeSubmission.findBySessionToken.mockResolvedValueOnce(submission)
+      .mockResolvedValueOnce({ ...submission, status: 'submitted' });
+    await savePublicIntakeProgress(req, res, next);
+    expect(res.json).toHaveBeenLastCalledWith({ ok: true, alreadyCompleted: true, submissionId: 10 });
+  });
+
   it('does not return an already stored foreign snapshot', async () => {
     submission.intake_data = { progressSnapshot: { sessionToken: 'session-b' } };
     await getPublicIntakeProgress(req, res, next);

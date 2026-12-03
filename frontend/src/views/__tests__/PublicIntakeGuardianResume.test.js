@@ -83,6 +83,19 @@ it('does not autosave initial empty state while the saved enrollment is still lo
  finish({ data: progress }); await flushPromises();
  expect(wrapper.vm.embeddedSmartDisclosure).toEqual(capture);
 });
+it('warns about leaving while edited answers are still waiting for a save', async () => {
+ await render();
+ wrapper.vm.intakeResponses.clients[0].ownAnswer = 'Updated answer';
+ await flushPromises();
+ const leaving = new Event('beforeunload', { cancelable: true });
+ window.dispatchEvent(leaving);
+ expect(leaving.defaultPrevented).toBe(true);
+ await flushPromises();
+ expect(post.mock.calls.filter(([url]) => url.endsWith('/progress')).at(-1)[1].intakeData.responses.clients[0].ownAnswer).toBe('Updated answer');
+ const afterSave = new Event('beforeunload', { cancelable: true });
+ window.dispatchEvent(afterSave);
+ expect(afterSave.defaultPrevented).toBe(false);
+});
 it('preserves an existing signed roster including an old empty child placeholder', async () => {
  const snapshot = progress.intakeData.progressSnapshot;
  snapshot.clients.push({ firstName: '', lastName: '', dateOfBirth: '' });

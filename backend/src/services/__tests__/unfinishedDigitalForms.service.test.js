@@ -24,6 +24,7 @@ describe('unfinishedDigitalForms helpers', () => {
     assert.equal(resolveRowScope({ scope_type: 'agency', inherits_school_master: 1 }), 'school');
     assert.equal(resolveRowScope({ scope_type: 'agency', inherits_office_master: 1 }), 'office');
     assert.equal(resolveRowScope({ scope_type: 'agency' }), 'office');
+    assert.equal(resolveRowScope({ scope_type: 'agency', school_organization_id: 9 }), 'school');
   });
 
   it('resolves reminder currentStage', () => {

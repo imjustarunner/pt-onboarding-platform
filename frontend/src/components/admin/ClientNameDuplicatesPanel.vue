@@ -15,7 +15,7 @@
             <option v-for="agency in agencies" :key="agency.id" :value="agency.id">{{ agency.name }}</option>
           </select>
         </label>
-        <label class="cnd-include"><input v-model="includeArchived" type="checkbox" :disabled="merging" /> Include archived</label>
+        <label class="cnd-include"><input v-model="includeArchived" type="checkbox" :disabled="merging" /> Include archived non-school charts</label>
         <DirectorySortControls v-model:field="groupSort" v-model:order="groupOrder" :fields="groupSortFields" label="Sort duplicate groups" />
       </div>
     </div>
@@ -31,17 +31,17 @@
         <button v-for="chart in linkedAgencyCharts" :key="chart.id" type="button" class="cnd-open" @click="$emit('open-client', chart)">Open {{ chart.agency_name || 'agency' }} chart</button>
       </div>
     </div>
-    <div v-if="mergedManualChart" class="cnd-merge-review" role="status">
-      <p>The client records were merged.</p>
-      <button type="button" class="cnd-open" @click="$emit('open-client', mergedManualChart)">Open combined chart</button>
+    <div v-if="combinedChart" class="cnd-merge-review" role="status">
+      <p>The client records were merged into chart #{{ combinedChart.id }}.</p>
+      <button type="button" class="cnd-open" @click="$emit('open-client', combinedChart)">Open combined chart</button>
     </div>
-    <div v-if="retainedSources.length" class="cnd-merge-controls">
-      <span>Original source charts and their audit history are retained.</span>
+    <details v-if="retainedSources.length" class="cnd-merge-controls">
+      <summary>Original archived charts and audit history</summary>
       <button v-for="chart in retainedSources" :key="chart.id" type="button" class="cnd-open" @click="$emit('open-client',chart)">View retained chart #{{ chart.id }}</button>
-    </div>
-    <p v-else-if="loading" class="cnd-empty">Scanning client records…</p>
+    </details>
+    <p v-if="loading" class="cnd-empty">Scanning client records…</p>
     <p v-else-if="error" class="cnd-error">{{ error }}</p>
-    <p v-else-if="!visibleGroups.length && !linkedAgencyCharts.length" class="cnd-empty">No unresolved duplicate candidates found.</p>
+    <p v-else-if="!visibleGroups.length && !linkedAgencyCharts.length && !combinedChart" class="cnd-empty">No unresolved duplicate candidates found.</p>
 
     <div v-else class="cnd-groups">
       <article v-for="group in visibleGroups" :key="group.key" class="cnd-group">
@@ -71,7 +71,7 @@
             <tr v-for="member in group.members" :key="member.id">
               <td>
                 <input
-                  v-if="!manualGroup && String(member.status).toUpperCase() !== 'ARCHIVED'"
+                  v-if="!manualGroup && canCompareChart(member)"
                   type="checkbox"
                   :aria-label="`Compare chart ${member.id}`"
                   :checked="selectedCharts(group).includes(member)"
@@ -110,7 +110,7 @@
           <template v-else-if="mergePreview">
             <h3>Review the combined client record</h3>
             <div v-if="mergePreview.schoolReconciliation" class="cnd-school-plan" role="status">
-              <p><strong>School care status: {{ mergePreview.schoolReconciliation.careSource.status }}</strong> · from older school chart #{{ mergePreview.schoolReconciliation.careSource.id }}.</p>
+              <p><strong>School care status: {{ (mergePreview.schoolReconciliation.lifecycleSource || mergePreview.schoolReconciliation.careSource).status }}</strong> · from chart #{{ (mergePreview.schoolReconciliation.lifecycleSource || mergePreview.schoolReconciliation.careSource).id }}.</p>
               <p v-if="mergePreview.schoolReconciliation.keeper?.requiredKeepId">Keeping chart #{{ mergePreview.schoolReconciliation.keeper.requiredKeepId }} to preserve its existing appointment or finalized clinical evidence. Older school care status and newer update work are retained together.</p>
               <p v-if="mergePreview.schoolReconciliation.keeper?.blocked" role="alert">Both charts have protected appointment or clinical evidence. Retain both original charts and review their chart links before combining them.</p>
               <p v-if="mergePreview.schoolReconciliation.serviceSourceId">Overlapping service enrollments use the older school care settings from chart #{{ mergePreview.schoolReconciliation.serviceSourceId }}. Additional services and providers are retained.</p>
@@ -120,6 +120,10 @@
               </section>
               <p>School: {{ mergePreview.schoolReconciliation.careSource.school || 'Retain school links' }} · Provider: {{ mergePreview.schoolReconciliation.careSource.provider || 'Not assigned' }}. School/provider assignments and service days are preserved.</p>
               <p>Bring up to date: retain work from chart #{{ mergePreview.schoolReconciliation.updateSource.id }}{{ mergePreview.schoolReconciliation.updateSource.complete ? ' · Completed' : '' }}. Imported records, private files and guardian links are retained.</p>
+              <details v-if="mergePreview.schoolReconciliation.yearDispositions?.length">
+                <summary>School-year records retained</summary>
+                <ul><li v-for="year in mergePreview.schoolReconciliation.yearDispositions" :key="year.schoolYear">{{ year.schoolYear }} · Spring from chart #{{ year.springSourceId }} · Fall from chart #{{ year.fallSourceId }}</li></ul>
+              </details>
               <section v-if="mergePreview.schoolReconciliation.paperwork?.items?.length" aria-label="Combined paperwork checklist">
                 <h4>Combined paperwork checklist</h4>
                 <p>Overlapping categories use chart #{{ mergePreview.schoolReconciliation.paperwork.updateSourceId }}, the selected update chart. Categories found on only one chart are retained. Original source checklists and paperwork history are retained.</p>
@@ -183,7 +187,7 @@ const props = defineProps({ directoryAgency: String, selectedRecords: Array });
 const manualGroup = computed(() => props.selectedRecords?.length === 2
   ? { key: 'selected-records', memberCount: 2, members: props.selectedRecords }
   : null);
-const mergedManualChart = ref(null);
+const combinedChart = ref(null);
 const retainedSources=ref([]);
 const groupSort = ref('confidence');
 const groupOrder = ref('asc');
@@ -199,7 +203,7 @@ const groupSortFields = {
   records: { label: 'Number of charts', value: group => group.memberCount }
 };
 const visibleGroups = computed(() => {
-  if (manualGroup.value) return mergedManualChart.value || linkedAgencyCharts.value.length ? [] : [manualGroup.value];
+  if (manualGroup.value) return combinedChart.value || linkedAgencyCharts.value.length ? [] : [manualGroup.value];
   return sortDirectoryRows(groups.value, groupSortFields[groupSort.value].value, groupOrder.value);
 });
 const scopedAgency = computed(() => props.directoryAgency === 'all' ? null : (props.directoryAgency || agencyFilter.value));
@@ -238,8 +242,12 @@ function comparisonSources(group) {
       detail: [member.organization_name, Number.isFinite(+updated) ? `Updated ${updated.toLocaleDateString()}` : ''].filter(Boolean).join(' · ') };
   });
 }
+const isSchoolReviewChart = row => row.client_type === 'school' || row.organization_type === 'school'
+  || row.has_school_assignment || row.inactiveMergeEligible;
+const canCompareChart = row => !row.merged_into_client_id
+  && (String(row.status).toUpperCase() !== 'ARCHIVED' || isSchoolReviewChart(row));
 function mostRecentChart(members) {
-  const school=members.filter(row=>row.client_type==='school'||row.organization_type==='school');
+  const school=members.filter(row=>isSchoolReviewChart(row));
   if(school.length&&new Set(members.map(row=>Number(row.agency_id))).size===1){
     const stamp=row=>Date.parse(row.submission_date||row.created_at||'')||Infinity;
     return [...school].sort((a,b)=>stamp(a)-stamp(b)||Number(a.id)-Number(b.id))[0].id;
@@ -248,7 +256,7 @@ function mostRecentChart(members) {
   return [...members].sort((a, b) => timestamp(b) - timestamp(a) || Number(Boolean(b.provider_name)) - Number(Boolean(a.provider_name)) || Number(a.id) - Number(b.id))[0]?.id ?? null;
 }
 const checkedCharts = reactive({});
-const selectedCharts = group => group.members.filter(member => String(member.status).toUpperCase() !== 'ARCHIVED'
+const selectedCharts = group => group.members.filter(member => canCompareChart(member)
   && (checkedCharts[group.key] || []).includes(Number(member.id)));
 function isCrossAgency(group) {
   return new Set(selectedCharts(group).map(member => Number(member.agency_id))).size > 1;
@@ -270,7 +278,7 @@ async function reviewMerge(group) {
   completedOrganizationIds.value = [];
   Object.keys(fieldChoices).forEach(key => delete fieldChoices[key]);
   const selected=selectedCharts(group);
-  const schoolReconciliation=!isCrossAgency(group)&&selected.some(row=>row.client_type==='school'||row.organization_type==='school');
+  const schoolReconciliation=!isCrossAgency(group)&&selected.some(row=>isSchoolReviewChart(row));
   try {
     const compare=keepId=>api.post('/clients/merge/preview',{keepId,sourceIds:selected.map(row=>Number(row.id)).filter(id=>id!==keepId),fieldChoices:{...fieldChoices},...(schoolReconciliation?{schoolReconciliation:true}:{}),...(updateChoiceId.value?{schoolUpdateSourceId:Number(updateChoiceId.value)}:{})},{skipGlobalLoading:true});
     let {data}=await compare(Number(keepByGroup[group.key]));
@@ -309,9 +317,9 @@ async function applyMerge(group) {
       if (data?.result?.linked !== true) throw Error('The agency chart link could not be confirmed.');
       linkedAgencyCharts.value = chartsToLink;
     }
-    if (manualGroup.value && !crossAgency) mergedManualChart.value = {...group.members.find(row => Number(row.id) === keepId),
+    if (!crossAgency) combinedChart.value = {...group.members.find(row => Number(row.id) === keepId),
       ...Object.fromEntries((mergePreview.value.fields||[]).map(field=>[field.key,field.chosenValue])),
-      ...(mergePreview.value.schoolReconciliation?{client_status_label:mergePreview.value.schoolReconciliation.careSource.status,provider_name:mergePreview.value.schoolReconciliation.careSource.provider}:{})};
+      ...(mergePreview.value.schoolReconciliation?{client_status_label:(mergePreview.value.schoolReconciliation.lifecycleSource || mergePreview.value.schoolReconciliation.careSource).status,provider_name:mergePreview.value.schoolReconciliation.careSource.provider}:{})};
     if(!crossAgency)retainedSources.value=group.members.filter(row=>Number(row.id)!==keepId).map(row=>({...row,status:'ARCHIVED'}));
     cancelMerge();
     if (!manualGroup.value) await loadGroups();
@@ -361,7 +369,7 @@ async function loadGroups() {
     agencies.value = res.data?.agencies || [];
     groups.value = Array.isArray(res.data?.groups) ? res.data.groups : [];
     for (const group of groups.value) {
-      const active = group.members.filter(row => String(row.status).toUpperCase() !== 'ARCHIVED');
+      const active = group.members.filter(canCompareChart);
       checkedCharts[group.key] = active.length === 2 ? active.map(row => Number(row.id)) : [];
       keepByGroup[group.key] = mostRecentChart(active);
     }

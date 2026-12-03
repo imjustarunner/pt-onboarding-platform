@@ -6,7 +6,9 @@
     <label>Flag after days <input v-model.number="policy.flagAfterDays" type="number" min="1" :max="policy.renewAfterDays" /></label>
     <label>Renew after days <input v-model.number="policy.renewAfterDays" type="number" min="1" max="3650" /></label>
     <label>Optional renewal deadline <input v-model="policy.renewByDate" type="date" /></label>
-    <label><input v-model="policy.forceUpdate" type="checkbox" /> Require an updated plan before continuing progress notes</label>
+    <label><input v-model="policy.forceUpdate" type="checkbox" /> Require renewal of plans that exceed the agency’s renewal interval</label>
+    <label><input v-model="policy.requireApprovedPlanForNotes" type="checkbox" /> Require an eligible approved treatment plan for progress notes</label>
+    <p>When disabled, providers acknowledge a missing plan, pending supervisor approval or another plan eligibility issue before proceeding.</p>
     <label>Bring Up to Date treatment plan video
       <input v-model.trim="policy.importReviewVideoUrl" type="url" maxlength="2000" placeholder="https://…" />
     </label>

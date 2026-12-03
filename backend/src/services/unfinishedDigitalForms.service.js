@@ -25,6 +25,7 @@ export function normalizeReportScope(scope) {
 export function resolveRowScope(row) {
   const st = String(row?.scope_type || row?.scopeType || '').toLowerCase();
   if (st === 'school' || st === 'program') return 'school';
+  if (safeInt(row?.school_organization_id || row?.schoolOrganizationId)) return 'school';
   if (Number(row?.inherits_school_master || row?.inheritsSchoolMaster || 0) === 1) return 'school';
   if (Number(row?.is_school_master || row?.isSchoolMaster || 0) === 1) return 'school';
   if (st === 'agency' || Number(row?.inherits_office_master || row?.inheritsOfficeMaster || 0) === 1) {
@@ -64,10 +65,17 @@ function agencyMatchSql() {
   return `(
     CASE
       WHEN il.scope_type = 'agency' THEN il.organization_id
-      ELSE (
-        SELECT af.agency_id FROM agency_schools af
-        WHERE af.school_organization_id = il.organization_id AND af.is_active = 1
-        ORDER BY af.id ASC LIMIT 1
+      ELSE COALESCE(
+        CASE WHEN il.scope_type = 'school' THEN (
+          SELECT af.agency_id FROM agency_schools af
+          WHERE af.school_organization_id = il.organization_id AND af.is_active = 1
+          ORDER BY af.updated_at DESC, af.id DESC LIMIT 1
+        ) END,
+        (
+          SELECT oa.agency_id FROM organization_affiliations oa
+          WHERE oa.organization_id = il.organization_id AND oa.is_active = 1
+          ORDER BY oa.updated_at DESC, oa.id DESC LIMIT 1
+        )
       )
     END
   ) = ?`;
@@ -87,6 +95,7 @@ function scopeFilterSql(scope) {
       LOWER(COALESCE(il.scope_type, '')) = 'agency'
       AND COALESCE(il.inherits_school_master, 0) = 0
       AND COALESCE(il.is_school_master, 0) = 0
+      AND s.school_organization_id IS NULL
     )`;
   }
   return `(

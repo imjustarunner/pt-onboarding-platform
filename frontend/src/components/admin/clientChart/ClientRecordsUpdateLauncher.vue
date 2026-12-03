@@ -14,11 +14,11 @@
 import {computed,ref,watch} from 'vue';
 import api from '../../../services/api';
 import {CLIENT_RECORD_SECTIONS} from '../../../utils/clientRecordSections';
-const props=defineProps({clientId:[Number,String],agencyId:[Number,String],accountAccess:Boolean});const emit=defineEmits(['started']);
+const props=defineProps({clientId:[Number,String],agencyId:[Number,String],accountAccess:Boolean,preserveLifecycle:Boolean});const emit=defineEmits(['started']);
 const open=ref(false),selected=ref([]),busy=ref(false),error=ref('');let generation=0;
 const sections=computed(()=>CLIENT_RECORD_SECTIONS.filter(s=>s.key!=='payer'&&(props.accountAccess||!['insurance','billingComments'].includes(s.key))));
 async function start(){if(busy.value||!selected.value.length)return;const own=generation;busy.value=true;error.value='';try{
- const {data}=await api.post(`/clients/${props.clientId}/chart-import/start`,{sections:[],selectedSections:[...selected.value]},{skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.agencyId)}});
+ const {data}=await api.post(`/clients/${props.clientId}/chart-import/start`,{sections:[],selectedSections:[...selected.value],...(props.preserveLifecycle?{preserveLifecycle:true}:{})},{skipGlobalLoading:true,headers:{'X-Agency-Id':String(props.agencyId)}});
  if(own!==generation)return;open.value=false;emit('started',data.progress);
  }catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'The records update could not be opened. Please retry.';}finally{if(own===generation)busy.value=false;}}
 watch(()=>[props.clientId,props.agencyId],()=>{generation++;open.value=false;selected.value=[];error.value='';busy.value=false;});

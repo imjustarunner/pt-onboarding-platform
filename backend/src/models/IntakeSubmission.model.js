@@ -188,7 +188,7 @@ class IntakeSubmission {
     return row;
   }
 
-  static async updateById(id, updates) {
+  static async updateById(id, updates, { draftSessionToken, expectedIntakeDataHash = null } = {}) {
     if (!id || !updates) return this.findById(id);
     if (Object.hasOwn(updates, 'co_guardian_invite_id')) {
       throw Object.assign(new Error('An enrollment invitation binding cannot be edited.'), { status: 409 });
@@ -257,7 +257,13 @@ class IntakeSubmission {
     }
     if (!fields.length) return this.findById(id);
     values.push(id);
-    await pool.execute(`UPDATE intake_submissions SET ${fields.join(', ')} WHERE id = ?`, values);
+    const draftGuard = draftSessionToken
+      ? ` AND BINARY session_token = ? AND submitted_at IS NULL AND status <> 'submitted'
+          AND (draft_expires_at IS NULL OR draft_expires_at > NOW()) AND intake_data_hash <=> ?`
+      : '';
+    if (draftSessionToken) values.push(draftSessionToken, expectedIntakeDataHash);
+    const [result] = await pool.execute(`UPDATE intake_submissions SET ${fields.join(', ')} WHERE id = ?${draftGuard}`, values);
+    if (draftSessionToken && !result.affectedRows) return null;
     if (hasAnySensitive(updates) || updates.client_id || updates.status === 'submitted') {
       const { markIntakeRegistrationDemos } = await import('../services/clientTotalsHygiene.service.js');
       await markIntakeRegistrationDemos(id, { db: pool });

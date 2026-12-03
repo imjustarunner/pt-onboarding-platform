@@ -5,6 +5,7 @@ import {encryptFamilyBilling,decryptFamilyBilling} from './familyBillingEncrypti
 import {chartRecordContext} from './clientChartRecordRead.service.js';
 import {clinicalTables} from './clientClinicalMerge.service.js';
 import {schoolPaperworkPlan,schoolPaperworkSummary} from './schoolPaperworkMerge.service.js';
+import { planSchoolYearDispositions } from './schoolYearDispositionMerge.service.js';
 import {schoolOverlapSummary,schoolProtectedEvidence} from './schoolMergeOverlap.service.js';
 
 const fail=message=>Object.assign(new Error(message),{status:409});
@@ -13,6 +14,11 @@ const has=value=>value!==null&&value!==undefined&&value!=='';
 const time=value=>Number.isFinite(+new Date(value||''))?+new Date(value):Infinity;
 const canonical=value=>value instanceof Date?value.toISOString():Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const digest=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+
+function inactiveSchoolLifecycle(row) {
+  return ['archived', 'inactive', 'terminated', 'discharged', 'closed'].includes(String(row.status || '').toLowerCase())
+    || ['archived', 'inactive', 'terminated', 'discharged', 'closed'].includes(String(row.client_status_key || '').toLowerCase());
+}
 
 export const SCHOOL_CARE_FIELDS=['status','client_status_id','client_type','organization_id','provider_id','service_day','school_year',
   'submission_date',
@@ -36,8 +42,18 @@ export function buildSchoolReconciliation(records,keepId,{updateSourceId=null}={
   if(!updates)throw fail('Choose an update source from the two reviewed charts.');
   const keep=records.find(row=>Number(row.id)===Number(keepId));
   if(!keep)throw fail('Choose one of these charts to keep.');
+  const activeCare = ordered.find(row => !inactiveSchoolLifecycle(row) && (
+    ['being_seen', 'current', 'active_services'].includes(String(row.client_status_key || '').toLowerCase())
+    || Boolean(row.first_service_at)
+  ));
+  const lifecycle = inactiveSchoolLifecycle(care) && activeCare ? activeCare : care;
   const patch={};
   for(const key of SCHOOL_CARE_FIELDS)if(key in care)patch[key]=care[key];
+  if (lifecycle !== care) {
+    for (const key of ['status', 'client_status_id', 'first_service_at', 'compliance_archived_at']) {
+      if (key in lifecycle) patch[key] = lifecycle[key];
+    }
+  }
   for(const key of UPDATE_FIELDS){
     const donor=[updates,keep,...records].find(row=>has(row[key]));
     if(donor)patch[key]=donor[key];
@@ -45,7 +61,7 @@ export function buildSchoolReconciliation(records,keepId,{updateSourceId=null}={
   const legal=[updates,keep,...records].find(row=>row.full_name&&!looksLikeInitialsOnly(row.full_name,row.initials));
   if(legal)patch.full_name=legal.full_name;
   if(identity.birthDate)patch.date_of_birth=identity.birthDate;
-  return {records,keep,care,updates,identity,patch};
+  return {records,keep,care,lifecycle,updates,identity,patch};
 }
 
 /** Missing optional tables have no records to lose; operational SQL errors must propagate. */
@@ -60,7 +76,8 @@ export async function schoolReconciliationSnapshot(db,plan,{lock=false,clinicalD
   for(const [name,table,order] of [['providers','client_provider_assignments','client_id,id'],['services','client_service_enrollments','client_id,id'],
     ['schools','client_organization_assignments','client_id,organization_id'],['imports','client_chart_import_records','client_id,section_key,owner_user_id'],
     ['guardians','client_guardians','client_id,guardian_user_id'],['memberships','client_agency_assignments','client_id,agency_id'],
-    ['paperworkItems','client_paperwork_items','client_id,paperwork_status_id'],['roiAccess','client_school_staff_roi_access','client_id,id']]){
+    ['paperworkItems','client_paperwork_items','client_id,paperwork_status_id'],['roiAccess','client_school_staff_roi_access','client_id,id'],
+    ['yearDispositions','client_year_dispositions','client_id,school_year']]){
     snapshot[name]=await optionalRows(db,`SELECT * FROM ${table} WHERE client_id IN (${marks}) ORDER BY ${order}${suffix}`,ids);
   }
   Object.assign(snapshot,await schoolProtectedEvidence(db,ids,{lock,clinicalDb}));
@@ -69,16 +86,19 @@ export async function schoolReconciliationSnapshot(db,plan,{lock=false,clinicalD
     WHERE id IN (${paperworkIds.map(()=>'?').join(',')}) OR (agency_id=? AND status_key='completed') ORDER BY id${suffix}`,
     [...paperworkIds,Number(plan.keep.agency_id)]))[0]:[];
   schoolPaperworkPlan(plan,snapshot); // Fail closed on foreign/missing categories.
-  if([...snapshot.services,...snapshot.imports,...snapshot.memberships].some(row=>Number(row.agency_id)!==Number(plan.keep.agency_id))){
+  if([...snapshot.services,...snapshot.imports,...snapshot.memberships,...snapshot.yearDispositions].some(row=>Number(row.agency_id)!==Number(plan.keep.agency_id))){
     throw fail('These charts include another agency’s service records. Review those agency chart links before a school merge.');
   }
   return {snapshot,token:digest({keepId:Number(plan.keep.id),updateSourceId:Number(plan.updates.id),...snapshot})};
 }
 
 export function schoolReconciliationSummary(plan,snapshot,token){
-  const chart=row=>({id:Number(row.id),status:row.client_status_label||row.client_status_key||row.status,
+  const chart=row=>({id:Number(row.id),status: String(row.status).toUpperCase() === 'ARCHIVED' ? 'Inactive' : row.client_status_label||row.client_status_key||row.status,
     provider:row.provider_name||null,school:row.organization_name||null});
-  return {careSource:chart(plan.care),updateSource:{id:Number(plan.updates.id),complete:object(plan.updates.onboarding_docs_json).recordsImport?.status==='complete'},
+  return {careSource:chart(plan.care),lifecycleSource:chart(plan.lifecycle || plan.care),
+    yearDispositions:planSchoolYearDispositions(snapshot.yearDispositions || [],plan).map(year=>({
+      schoolYear:year.schoolYear,springSourceId:Number(year.spring.client_id),fallSourceId:Number(year.fall.client_id)
+    })),updateSource:{id:Number(plan.updates.id),complete:object(plan.updates.onboarding_docs_json).recordsImport?.status==='complete'},
     updateOptions:plan.records.map(row=>({id:Number(row.id),complete:object(row.onboarding_docs_json).recordsImport?.status==='complete'})),
     identity:plan.identity,previewToken:token,paperwork:schoolPaperworkSummary(plan,snapshot),...schoolOverlapSummary(plan,snapshot),
     counts:{schoolAssignments:snapshot.schools.filter(row=>Number(row.is_active)===1).length,
@@ -153,7 +173,7 @@ export async function preserveSchoolMergeReferences(db,keepId,sourceId,{agencyId
     WHERE client_id=? AND agency_id=? AND is_encrypted=1 AND document_type IN ('private_client_medical_history','session_supporting_material')`,[sourceId,agencyId]);
   // Providers, service enrollments and staff access have dedicated reconciliation
   // steps. A second bulk move here would collide with their retained source rows.
-  for(const table of ['client_paper_packet_disclosures','client_renewals','client_agency_clearances','client_fall_confirmations','client_spring_updates','client_year_dispositions','soft_schedule_slots',
+  for(const table of ['client_paper_packet_disclosures','client_renewals','client_agency_clearances','client_fall_confirmations','client_spring_updates','soft_schedule_slots',
     'client_onboarding_tasks']){
     const columns=await optionalRows(db,'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?',[table,'client_id']);
     if(!columns.length)continue;

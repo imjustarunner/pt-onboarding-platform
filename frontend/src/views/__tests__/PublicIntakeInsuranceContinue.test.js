@@ -117,6 +117,7 @@ describe('office insurance Continue and Back', () => {
     wrapper.vm.goBackPublicPage();
     await flushPromises();
     expect(wrapper.findComponent(SchoolInsurance).vm.getPhotoFiles().primary_front).toBeNull();
+    expect(wrapper.findComponent(SchoolInsurance).text()).toContain('Insurance card uploads saved securely.');
     expect(insurance()).toMatchObject(urls);
   });
   it('requires a fresh agreement after changing between commercial coverage and Self-Pay', async () => {
@@ -200,6 +201,43 @@ it('keeps enrollment on the insurance step when a selected card fails to upload'
   await wrapper.vm.handleCurrentFlowContinue(); await flushPromises();
   expect(wrapper.vm.currentFlowStep.type).toBe('insurance_info');
   expect(wrapper.vm.stepError).toContain('not saved');
+});
+
+it('saves both siblings’ TRICARE details when the parent defers a failed optional card upload', async () => {
+  await render({
+    school: true,
+    children: [{ firstName: 'One', lastName: 'QA' }, { firstName: 'Two', lastName: 'QA' }],
+    insuranceInfo: { primary: { insurerName: 'TRICARE', memberId: 'QA-MEMBER' } }
+  });
+  wrapper.vm.sessionToken = 'synthetic-session';
+  wrapper.vm.submissionId = 123;
+  await flushPromises();
+  const school = wrapper.findComponent(SchoolInsurance);
+  post.mockImplementation(async url => {
+    if (url.endsWith('/insurance-card-photos')) throw new Error('Storage unavailable');
+    return { data: { ok: true, submissionId: 123 } };
+  });
+  const photo = school.get('input[type="file"]');
+  Object.defineProperty(photo.element, 'files', {
+    configurable: true, value: [new File([new Uint8Array(4 * 1024 * 1024)], 'card.png', { type: 'image/png' })]
+  });
+  await photo.trigger('change');
+  await vi.waitFor(() => expect(school.find('img.pi-ins-photo-img').exists()).toBe(true));
+  await wrapper.vm.saveServerProgress({ required: true });
+  const progressRequest = post.mock.calls.filter(([url]) => url.endsWith('/progress')).at(-1)[1];
+  expect(JSON.stringify(progressRequest).length).toBeLessThan(20 * 1024);
+  expect(progressRequest.intakeData.clients).toHaveLength(2);
+  expect(progressRequest.intakeData.responses.submission.insuranceInfo.primary).toMatchObject({ insurerName: 'TRICARE', memberId: 'QA-MEMBER' });
+  expect(school.text()).toContain('Storage unavailable');
+
+  await school.get('.pi-ins-no-card input').setValue(true);
+  expect(school.text()).not.toContain('Storage unavailable');
+  await confirmCoverageIfShown();
+  wrapper.vm.lastSignatureData = 'data:image/png;base64,' + 'S'.repeat(100);
+  await flushPromises();
+  await school.get('.pi-ins-auth-apply').trigger('click');
+  await continueInsurance();
+  expect(insurance()).toMatchObject({ noPrimaryCardAvailable: true, authorizationAgreed: true });
 });
 
 it('completes school insurance after an email edit clears AOB and the signer explicitly applies a fresh signature', async () => {
