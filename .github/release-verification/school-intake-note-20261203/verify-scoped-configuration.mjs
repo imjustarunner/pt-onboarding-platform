@@ -9,6 +9,7 @@ const repo=process.env.GITHUB_WORKSPACE;
 const require=createRequire(path.join(repo,'backend/package.json'));
 const mysql=require('mysql2/promise');
 const {normalizeRenewalPolicy}=await import(path.join(repo,'backend/src/services/treatmentPlanRenewal.service.js'));
+const {default: importedPolicyPool}=await import(path.join(repo,'backend/src/config/database.js'));
 const {NON_CLIENT_INTAKE_FORM_TYPES}=await import(path.join(repo,'backend/src/utils/officeIntakeLink.js'));
 const receipt=JSON.parse(fs.readFileSync(path.join(out,'release-receipt.json')));
 let db;
@@ -55,4 +56,4 @@ try {
   const proof={at:new Date().toISOString(),applicationCommit:receipt.candidateCommit,executionIdentity:'github-deployer@ptonboard-dev.iam.gserviceaccount.com',automationActor:'release-coordinator-readonly-school-intake-20261203',approvedBy:'Owner standing release authorization and supplied McAuliffe verification request',databaseIdentitySha256:crypto.createHash('sha256').update(identity.identity).digest('hex'),readOnlyTransaction:true,recordsWritten:0,policies,schoolAggregateReport:report,schoolMatches:schools.length,scope:'Agency setting fields and named school aggregate counts only; no decrypted answers, family identities, tokens or document contents read',specificFamilyDraftVerified:false,authenticatedBrowserVerified:false,emailsSent:0,applicationIdentityAssumed:false};
   fs.writeFileSync(path.join(out,'scoped-configuration-verification.json'),JSON.stringify(proof,null,2)+'\n');
   console.log(JSON.stringify({scopedReadOnlyVerificationComplete:true,policies:policies.map(a=>({name:a.name,acknowledgmentEnabled:a.acknowledgmentEnabled,explicitSavedPolicy:a.explicitSavedPolicy})),schoolAggregateReport:report,specificFamilyDraftVerified:false,recordsWritten:0}));
-} finally {if(db)await db.end();}
+} finally {await Promise.all([db?.end(),importedPolicyPool.end()]);}

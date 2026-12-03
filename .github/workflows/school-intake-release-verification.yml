@@ -57,7 +57,7 @@ jobs:
           SKIP_DB_CONNECT: '1'
           SKIP_CLINICAL_DB_CONNECT: '1'
           NODE_ENV: production
-        run: node .github/release-verification/school-intake-note-20261203/verify-scoped-configuration.mjs
+        run: timeout 90s node .github/release-verification/school-intake-note-20261203/verify-scoped-configuration.mjs
       - name: Retain aggregate verification evidence without private payloads
         if: always()
         uses: actions/upload-artifact@v4
