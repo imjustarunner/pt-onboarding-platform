@@ -52,13 +52,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require all main validations before production work
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node --test scripts/check-main-validation-release.test.mjs
-          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
-
       - name: Check public school demo and homepage navigation
         run: node --test scripts/check-school-demo-release.test.mjs
 
@@ -143,6 +136,13 @@ jobs:
           done
           docker push $IMAGE_NAME:$GITHUB_SHA
           docker push $IMAGE_NAME:latest
+
+      - name: Require all main validations before production deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-main-validation-release.test.mjs
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
 
       - name: Deploy to Cloud Run
         env:

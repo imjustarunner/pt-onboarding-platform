@@ -59,6 +59,7 @@ export const PROGRESS_NOTE_OUTPUT_INSTRUCTIONS = [
   'Objective:',
   'Interventions:',
   'Plan:',
+  'After Plan, include a separate Medical Necessity: section when clinician-provided symptoms or functional impairment support the reason for this service. Omit unsupported findings.',
   'Long clinical titles are aliases only (they map to the same four copyable panels):',
   '"Symptom Description and Subjective Report" → Subjective,',
   '"Objective Content" → Objective,',
@@ -135,12 +136,12 @@ export const H0031_INTAKE_OUTPUT_INSTRUCTIONS = [
  */
 export const SOIP_STRUCTURE_CONTRACT = [
   'MACHINE OUTPUT CONTRACT (overrides conflicting section outlines in the style guide above):',
-  'Emit ONLY these four SOIP headers so panels stay independently copyable:',
+  'Use these four SOIP headers for independently copyable clinical narrative:',
   'Subjective:',
   'Objective:',
   'Interventions:',
   'Plan:',
-  'Keep this aid’s tone, vocabulary, and clinical directions, but map all content into these four panels.',
+  'After Plan, Medical Necessity may document the supported clinical reason for this service as a separate section. Use only evidence supplied by the clinician.',
   'Interventions must be a comma-separated list (not paragraphs).'
 ].join('\n');
 

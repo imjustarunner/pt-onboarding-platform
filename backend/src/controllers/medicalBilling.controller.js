@@ -375,8 +375,8 @@ export async function proposeNarrivaChartDraft(req,res,next) {
     const sourceId = parseIntValue(req.body.sourceIntakeNoteId);
     const intakeEvidence = sourceId ? await (await import('../services/intakeTreatmentPlanWork.service.js'))
       .intakeEvidenceForPlan({ noteId: sourceId, agencyId, clientId, userId: req.user.id }) : (await loadTreatmentPlanIntakeContext({agencyId,clientId}))?.evidence || '';
-    const action = ['add_goal', 'add_objective', 'update_goal', 'update_objective'].includes(req.body.action) ? req.body.action : '';
-    if (action && !String(req.body.revisionInstructions || '').trim()) {
+    const action = ['add_goal', 'add_objective', 'update_goal', 'update_objective', 'rewrite_plan'].includes(req.body.action) ? req.body.action : '';
+    if (action && action !== 'rewrite_plan' && !String(req.body.revisionInstructions || '').trim()) {
       return res.status(400).json({ error: { message: 'Describe exactly what Narriva should add or change.' } });
     }
     const { getNoteAidToolById } = await import('../config/noteAidTools.js');
@@ -535,7 +535,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
     const chartDraftPlanId = req.body.narrivaChartDraft===true ? parseIntValue(req.body.chartDraftPlanId) : null;
     if (req.body.narrivaChartDraft===true) {
       if (!chartDraftPlanId || !finalizeRequested) return res.status(400).json({error:{message:'Open the saved draft before preparing this version for review.'}});
-      await verifyNarrivaPlanEditor(req,agencyId,clientId,chartDraftPlanId);
+      const sourcePlan = await verifyNarrivaPlanEditor(req,agencyId,clientId,chartDraftPlanId);
       const { normalizeNarrivaPlanDraft }=await import('../services/narrivaPlanDraft.service.js');
       const { readChartRecord }=await import('../services/clientChartRecordRead.service.js');
       const saved=await readChartRecord({agencyId,clientId},`plan_edit_${chartDraftPlanId}`,0);
@@ -545,7 +545,10 @@ async function saveTreatmentPlanRequest(req,res,next) {
       if (sessionId || req.body.officeEventId || req.body.clinicalNoteId) {
         return res.status(400).json({error:{message:'A chart treatment plan draft is prepared without a billing or appointment link.'}});
       }
-      const normalized=normalizeNarrivaPlanDraft(saved.value,{finalize:true});
+      const normalized = normalizeNarrivaPlanDraft(saved.value, {
+        finalize: true,
+        importedReview: String(sourcePlan.source_tool_id || '').startsWith('client_records_import:')
+      });
       const primary=normalized.diagnoses.find(d=>d.isPrimary) || normalized.diagnoses[0];
       Object.assign(req.body, normalized,{sourceToolId:'narriva_chart_plan',primaryDiagnosisId:null,
         icd10Code:primary?.icd10Code || null,diagnosisDescription:primary?.description || null});

@@ -6,7 +6,7 @@ const aliases = new Map(Object.entries({
   's subjective': 'Subjective', 'objective content': 'Objective Content', 'o - objective': 'Objective',
   'o objective': 'Objective', 'interventions used': 'Interventions', 'i - interventions': 'Interventions',
   'i interventions': 'Interventions', 'p - plan': 'Plan', 'p plan': 'Plan',
-  'diagnoses': 'Diagnosis', 'history of present problems': 'History of Present Illness',
+  'diagnoses': 'Diagnosis', 'consent to participate': 'Consent for services', 'history of present problems': 'History of Present Illness',
   'history of present problem': 'History of Present Illness', 'medical conditions and history': 'Medical History',
   'medical conditions & history': 'Medical History', 'substance use': 'Substance Use History',
   'educational/vocational history': 'Educational / Occupational History',
@@ -15,7 +15,7 @@ const aliases = new Map(Object.entries({
   'current mental status': 'Mental Status Examination', 'mental status exam': 'Mental Status Examination'
 }));
 const titles = [...CANONICAL_INTAKE_SECTIONS, 'Subjective', 'Objective', 'Interventions', 'Plan',
-  'Objective Content', 'Educational / Occupational History', 'Additional Notes / Assessment',
+  'Objective Content', 'Medical Necessity', 'Consent for services', 'Educational / Occupational History', 'Additional Notes / Assessment',
   'Code', 'Rationale', 'Progress Note', 'Consultation Note', 'Reason for Termination',
   'Treatment Modality and Interventions', 'Treatment Goals and Outcome', 'Recommendations'];
 

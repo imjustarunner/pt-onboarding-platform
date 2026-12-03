@@ -51,6 +51,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     const prefix = organizationSlug ? '/:organizationSlug' : '';
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: `${prefix}/note-aid`, component: View },
+      { path: `${prefix}/admin/clients/:clientId`, component: { template: '<div />' } },
       { path: `${prefix}/therapy-notes-generator`, component: { template: '<div />' } }
     ] });
     await router.push({ path: `${organizationSlug ? `/${organizationSlug}` : ''}/note-aid`, query });
@@ -679,35 +680,33 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     } finally { wrapper.unmount(); }
   });
 
-  it('opens the imported plan before writing a session note and returns to that session after signing', async () => {
-    const { wrapper, state } = await workspace('');
+  it('opens the Bring Up to Date intake first and returns to the same encounter after plan signature', async () => {
+    const { wrapper, state, router } = await workspace('');
     let plan = { id: 45, agency_id: 7, client_id: 2104, status: 'draft', source_tool_id: 'client_records_import:sample', goals: [] };
     vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/medical-billing/clients/2104/chart'
       ? { plans: [plan], latestPlan: plan, intakeNotes: [{ status: 'draft', available_for_care: true, records_import: true }] }
-      : {} }));
+      : url === '/medical-billing/treatment-plans/45' ? { plan } : {} }));
     try {
       await state.onDocumentationQueueSelect({
         clinicalSessionId: 214, officeEventId: 40, agencyId: 7, clientId: 2104, providerUserId: 501,
         clientName: 'Synthetic Client', serviceCode: '90834', dateOfService: '2026-11-30', noteStatus: 'none'
       });
       await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/admin/clients/2104');
+      expect(router.currentRoute.value.query).toMatchObject({ tab: 'intake-note', planReview: 'intake', reviewPlanId: '45' });
+      const resumeSession = router.currentRoute.value.query.resumeSession;
+      expect(JSON.parse(resumeSession)).toMatchObject({ clinicalSessionId: '214', officeEventId: '40', clientId: '2104', agencyId: '7' });
+      expect(wrapper.findComponent({ name: 'NoteAidTreatmentPlanImportReview' }).exists()).toBe(false);
+
+      await router.push({ path: '/note-aid', query: { clientId: '2104', agencyId: '7', planId: '45', launchIntent: 'update_treatment_plan', resumeSession } });
+      await flushPromises();
       const editor = wrapper.getComponent({ name: 'NoteAidTreatmentPlanImportReview' });
-      expect(editor.props()).toMatchObject({ fullPage: true, guidedImportReview: true, planId: 45, clientId: 2104 });
-      expect(state.intakeOnFile).toBe(true);
-      expect(state.sessionClinicalSessionId).toBe(214);
-      editor.vm.$emit('close');
-      await flushPromises();
-      expect(wrapper.text()).toContain('Review the imported treatment plan first');
-      expect(wrapper.findComponent({ name: 'NoteAidTreatmentPlanImportReview' }).exists()).toBe(false);
-      await wrapper.get('section[aria-label="Imported treatment plan review"] button').trigger('click');
+      expect(editor.props()).toMatchObject({ guidedImportReview: true, guidedPlanUpdate: true, planId: 45, clientId: 2104 });
       plan = { ...plan, status: 'active', providerApproved: true };
-      wrapper.getComponent({ name: 'NoteAidTreatmentPlanImportReview' }).vm.$emit('saved', plan, {
-        finalized: true, approval: { providerApproved: true, ready: true, supervisorRequired: false }
-      });
+      editor.vm.$emit('saved', plan, { finalized: true, approval: { providerApproved: true, ready: true, supervisorRequired: false } });
       await flushPromises();
+      expect(router.currentRoute.value.query).toMatchObject({ clinicalSessionId: '214', officeEventId: '40', launchIntent: 'progress_note' });
       expect(wrapper.findComponent({ name: 'NoteAidTreatmentPlanImportReview' }).exists()).toBe(false);
-      expect(state.sessionClinicalSessionId).toBe(214);
-      expect(state.pendingTransitionPlan).toBeNull();
     } finally { wrapper.unmount(); }
   });
 
@@ -1021,8 +1020,9 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(state.generateBlockedReason).toContain('Complete a treatment plan');
     await state.generateNote();
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === '/clinical-notes/generate')).toBe(false);
-    state.latestTreatmentPlan = { id: 81, status: 'active', effective_date: '2020-01-01', goals: [{ goal_text: 'Coping', objectives: [{ objective_text: 'Practice coping' }] }] };
+    state.latestTreatmentPlan = { id: 81, agency_id: 7, client_id: 202, status: 'active', effective_date: '2020-01-01', goals: [{ goal_text: 'Coping', objectives: [{ objective_text: 'Practice coping' }] }] };
     expect(state.generateDisabled).toBe(true);
+    state.chartTreatmentPlans = [state.latestTreatmentPlan];
     expect(state.encounterPlanEligibility.code).toBe('treatment_plan_expired');
     wrapper.unmount();
   });
@@ -1066,6 +1066,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.draftId = 42;
     state.inputText = 'Unsaved progress note content.';
     state.latestTreatmentPlan = { id: 81, agency_id: 7, client_id: 202, status: 'active', effective_date: '2020-01-01', goals: [{ id: 1, goal_text: 'A goal', objectives: [{ id: 2, objective_text: 'An objective' }] }] };
+    state.chartTreatmentPlans = [state.latestTreatmentPlan];
     await state.openRequiredRenewal();
     expect(state.showPlanImportReview).toBe(true);
     expect(state.planDraftEditorId).toBe(81);

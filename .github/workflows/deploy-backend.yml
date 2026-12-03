@@ -54,20 +54,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require exact main communications CI before production work
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node --test scripts/check-communications-ci-release.test.mjs
-          node scripts/check-communications-ci-release.mjs "$GITHUB_SHA"
-
-      - name: Require all main validations before production work
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node --test scripts/check-main-validation-release.test.mjs
-          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
-
       - name: Check public school demo and homepage navigation
         run: node --test scripts/check-school-demo-release.test.mjs
 
@@ -126,24 +112,6 @@ jobs:
 
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker us-west3-docker.pkg.dev --quiet
-
-      - name: Verify security rollout prerequisite
-        run: |
-          set -euo pipefail
-          node --test scripts/preserve-deploy-secrets.test.mjs
-          node --test scripts/provision-mfa-secret.test.mjs
-          node scripts/provision-mfa-secret.mjs
-          # Inspect the reference only; never retrieve or print the encryption key.
-          # The provisioner preserves existing key material and pins the reference.
-          KEY_REF=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
-            | jq -ce '[.spec.template.spec.containers[0].env[]? | select(.name == "MFA_ENCRYPTION_KEY_BASE64") | .valueFrom.secretKeyRef] | if length == 1 then .[0] else null end')
-          if ! jq -e '(.name | type == "string" and length > 0) and (.key | type == "string" and test("^[1-9][0-9]*$"))' <<< "$KEY_REF" >/dev/null; then
-            echo 'A dedicated MFA encryption key with a pinned Secret Manager version must be provisioned before deployment.'
-            exit 1
-          fi
-          # Each run probes and promotes its own revision, never whichever happens to be latest.
-          echo "CANDIDATE_TAG=verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
-          echo "CANDIDATE_SUFFIX=g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
       - name: Check shared backend runtime imports and Docker packaging
         run: |
@@ -222,6 +190,38 @@ jobs:
               }
             })();
           "
+
+      - name: Require exact main communications CI before production deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-communications-ci-release.test.mjs
+          node scripts/check-communications-ci-release.mjs "$GITHUB_SHA"
+
+      - name: Require all main validations before production deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --test scripts/check-main-validation-release.test.mjs
+          node scripts/check-main-validation-release.mjs "$GITHUB_SHA"
+
+      - name: Verify security rollout prerequisite
+        run: |
+          set -euo pipefail
+          node --test scripts/preserve-deploy-secrets.test.mjs
+          node --test scripts/provision-mfa-secret.test.mjs
+          node scripts/provision-mfa-secret.mjs
+          # Inspect the reference only; never retrieve or print the encryption key.
+          # The provisioner preserves existing key material and pins the reference.
+          KEY_REF=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format=json \
+            | jq -ce '[.spec.template.spec.containers[0].env[]? | select(.name == "MFA_ENCRYPTION_KEY_BASE64") | .valueFrom.secretKeyRef] | if length == 1 then .[0] else null end')
+          if ! jq -e '(.name | type == "string" and length > 0) and (.key | type == "string" and test("^[1-9][0-9]*$"))' <<< "$KEY_REF" >/dev/null; then
+            echo 'A dedicated MFA encryption key with a pinned Secret Manager version must be provisioned before deployment.'
+            exit 1
+          fi
+          # Each run probes and promotes its own revision, never whichever happens to be latest.
+          echo "CANDIDATE_TAG=verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+          echo "CANDIDATE_SUFFIX=g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
       - name: Push Docker image
         run: |
