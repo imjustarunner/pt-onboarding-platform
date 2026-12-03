@@ -1,0 +1,6 @@
+{
+  "candidateCommit": "65cecf70873c89a17e0775c2487b6cf5bf668ca8",
+  "baselineProductionCommit": "4ea47b742bd3d68446e00bf575e81d3dfa204775",
+  "releaseBranch": "codex/hiring-school-provider-release-20261202",
+  "checkout": "."
+}

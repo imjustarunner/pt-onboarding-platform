@@ -1,0 +1,5 @@
+{
+  "releaseCommit": "65cecf70873c89a17e0775c2487b6cf5bf668ca8",
+  "startedAt": "2026-12-03T06:00:01Z",
+  "basis": "Actual automatic frontend traffic-promotion step completion; CI identity fallback must preserve this clock"
+}

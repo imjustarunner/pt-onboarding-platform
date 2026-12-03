@@ -1,0 +1,42 @@
+name: Hiring release read-only production verification
+on:
+  push:
+    branches: [codex/hiring-release-verification-20261202]
+    paths: ['.github/release-verification/**','.github/workflows/hiring-release-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  checks: read
+concurrency:
+  group: hiring-release-65ce-readonly-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use the established CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Read-only verification of the already deployed release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/release-verification/hiring-school-provider-20261202/verify-entry.py
+      - name: Retain aggregate verification evidence without private payloads
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hiring-release-readonly-proof
+          path: .github/release-verification/hiring-school-provider-20261202/*.json
+          retention-days: 14
+          if-no-files-found: error
