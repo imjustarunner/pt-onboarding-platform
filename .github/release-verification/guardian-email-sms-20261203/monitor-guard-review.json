@@ -1,0 +1,503 @@
+{
+  "releaseCommit": "94c663a257327e5a80744f6475598ca7f32e3459",
+  "retainedUnchangedSourceGuards": [
+    {
+      "name": "insurance-readiness",
+      "path": "backend/src/services/clientCoverageAdmission.service.js",
+      "message": "Billing must verify primary and any secondary insurance before provider assignment or Client Exchange posting.",
+      "status": 409,
+      "statusSource": "status: 409, code: 'INSURANCE_VERIFICATION_REQUIRED'",
+      "unchangedSourceBlob": "44d31557c503ce1ffdb63ac80ced30e496fcca91",
+      "priorReleaseSourceBlob": "44d31557c503ce1ffdb63ac80ced30e496fcca91",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "d44285a80c61e332d0e32ee0e67d59fe0a543f20bd499d4e54811cd57cbc892e",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "25005211d27e8688f0b2d33e4eb3cd2603fa506f9d0ef6f4bd9088312f8b85f0",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "existing-security-review-hold",
+      "path": "backend/src/services/activityProtection.service.js",
+      "message": "Additional downloads, exports, and printing are paused for security review. You can still view client documents. Request additional access in Security & sign-in activity.",
+      "status": 403,
+      "statusSource": "status:403,statusCode:403,code",
+      "unchangedSourceBlob": "480f733ea3c84a1c483a7635b212492aefd9ed6f",
+      "priorReleaseSourceBlob": "480f733ea3c84a1c483a7635b212492aefd9ed6f",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "a892691082db701eafb3a8645291e2d101586ed0de7ec88cf140480e5b0fcc98",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "1d751ef28fcbb7855aa42dabb18954ac8b87af873c151b9ffb96e7273de71c85",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "demo-paid-report-restriction",
+      "path": "backend/src/services/narrivaComplianceReports.service.js",
+      "message": "Paid compliance reports are not available to demo accounts.",
+      "status": 403,
+      "statusSource": "narrivaError(403,'Paid compliance reports are not available to demo accounts.')",
+      "unchangedSourceBlob": "81af41066e02c5456b54c59a5f5e7fe9f6415ce9",
+      "priorReleaseSourceBlob": "81af41066e02c5456b54c59a5f5e7fe9f6415ce9",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "10aedf35273b3e09a7d7ca634af69852e97e30ac2ddaaa8f86734387693d074e",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "9acdc72d9fabd631377fc332b20cdb5135faea3e7b85ee9e85dd29a1a95a3b01",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "assigned-provider-guardian-decision",
+      "path": "backend/src/services/guardianAppointments.service.js",
+      "message": "The assigned provider must approve or decline this guardian\u2019s request.",
+      "status": 403,
+      "statusSource": "throw fail('The assigned provider must approve or decline this guardian\u2019s request.', 403)",
+      "unchangedSourceBlob": "4e332cc0db28d4166b1a9c3910fa7f8f63c26057",
+      "baselineCommit": "2f6eae2c91f8944c41c60379162c990406f2d8e7",
+      "diagnosisEvidence": "postrelease-errors-sanitized-diagnosis.json",
+      "observedSanitizedMessageHashes": [
+        "d457bed60366fbdab9005b74c462dc2043c9a2dd7c9a7cefb950c2b8f8a04333"
+      ],
+      "reviewedEventCountAtClassification": 11,
+      "priorReleaseSourceBlob": "7c37c8a430d29e339622a7f0f1c4feb6c9f4387e",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "567e29a4ada801e34ba5fe11bc03ceed2c0a1c7f3ecaa3fe123cd6955181b6f9",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "566af3a9270a7f32da9423cedf23fa389852d2b96d01b1b3d9b1d9da0d546bda",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "assigned-provider-chart-import",
+      "path": "backend/src/services/clientChartImportAccess.service.js",
+      "message": "Assigned provider, support, or administrator access required",
+      "status": 403,
+      "statusSource": "{ status: 403 }",
+      "unchangedSourceBlob": "edf57017abed20af38fc4bed58d8f176dbd77eef",
+      "baselineCommit": "2f6eae2c91f8944c41c60379162c990406f2d8e7",
+      "diagnosisEvidence": "postrelease-errors-sanitized-diagnosis.json",
+      "observedSanitizedMessageHashes": [
+        "1ad166fef3bf346fe89042bd92c30f73bddc38f288041e20883807083907c6c1"
+      ],
+      "reviewedEventCountAtClassification": 3,
+      "priorReleaseSourceBlob": "edf57017abed20af38fc4bed58d8f176dbd77eef",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "d739767e59a649a334809d9e0aaa9da497fe9a39afd3dafb56ae85c4f1876bd6",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "c081795696a5861c4c9f673a2f53b0fdf5582464686bce80e06de660a96fa943",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "meeting-telephone-not-enabled",
+      "path": "backend/src/services/meetingDialInPolicy.js",
+      "message": "Phone dial-in is not enabled for this meeting.",
+      "status": 409,
+      "statusSource": "if (!meetingDialInEnabled(type, row)) throw dialInError('Phone dial-in is not enabled for this meeting.');",
+      "unchangedSourceBlob": "e5043958cea68e02ff7d285e6f78981508d36c8b",
+      "baselineCommit": "2f6eae2c91f8944c41c60379162c990406f2d8e7",
+      "diagnosisEvidence": "postrelease-errors-sanitized-diagnosis.json",
+      "observedSanitizedMessageHashes": [
+        "5ad22807342cbeeabcc1db09d4be7b455c1f255b53cc1995b7fdeaa6f4b750d8"
+      ],
+      "reviewedEventCountAtClassification": 2,
+      "priorReleaseSourceBlob": "e5043958cea68e02ff7d285e6f78981508d36c8b",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextSha256": "9fe6a25778787d2c772e064ff99523e896220e1be176c8e32d2b55f1c2406bc0",
+      "denialContextIdenticalToBaseline": true,
+      "currentGuardContextSha256": "ffd01428aba465c3ea5cd8527fb91a5959df19ae8e20d4616a8dc92027018cb1",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "tutoring-guest-expired-window",
+      "path": "backend/src/services/tutoringGuest.service.js",
+      "message": "This session link has expired.",
+      "status": 410,
+      "statusSource": "if(Date.now()>Date.parse(window.closesAt))throw fail(410,'This session link has expired.');",
+      "unchangedSourceBlob": "64a38917dd9268f1b6ae0a8ec881b93ff77cb8df",
+      "priorReleaseSourceBlob": "64a38917dd9268f1b6ae0a8ec881b93ff77cb8df",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextIdenticalToBaseline": true,
+      "diagnosisEvidence": "postrelease-expected-expired-link-classification.json",
+      "denialContextSha256": "ecd5e0e121315ac98fcf87309e20c00b1edd021331633019da075e7ad3b57413",
+      "currentGuardContextSha256": "475dd96d3296ebacb4e550a15139ac568e07f6135c863c4f51fc43d16b34150f",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "existing-active-company-access-denial",
+      "path": "backend/src/middleware/agencyAccessProfiles.middleware.js",
+      "message": "You do not have active access to this company.",
+      "status": 403,
+      "statusSource": "{ status: 403, code: 'AGENCY_ACCESS_REQUIRED' }",
+      "unchangedSourceBlob": "aa286f94772c6a99ccf1566865586d58c7c5a673",
+      "currentGuardMessageAndStatusVerified": true,
+      "basis": "Correct existing company-membership denial; no permission change or HTTP5xx exemption.",
+      "currentGuardContextSha256": "fd2843c3dd032f3d461e3078787440635a6bcf5253a23be8ea6a346a7c4638c2",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json",
+      "priorReleaseSourceBlob": "aa286f94772c6a99ccf1566865586d58c7c5a673"
+    },
+    {
+      "name": "existing-clinical-draft-service-mismatch",
+      "path": "backend/src/services/clinicalDraftSessionContext.service.js",
+      "message": "The note service does not match the selected session. Review the appointment service before continuing.",
+      "status": 409,
+      "statusSource": "const fail = (message, status = 409) => Object.assign(new Error(message), { status, code: 'NOTE_SESSION_CONTEXT_REQUIRED' });",
+      "unchangedSourceBlob": "97e8c4784ed761e0e7cd28484a685156fb9b6a0f",
+      "priorReleaseSourceBlob": "97e8c4784ed761e0e7cd28484a685156fb9b6a0f",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextIdenticalToBaseline": true,
+      "diagnosisEvidence": "postrelease-draft-service-mismatch-classification.json",
+      "currentGuardContextSha256": "d64a90d9fdc57dbb14065b88036c22e54d5d7cb1922d2560e0709979fe482c4c",
+      "currentGuardContextUnchangedFromBase": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json"
+    },
+    {
+      "name": "missing-tutoring-invitation-proof",
+      "path": "backend/src/services/tutoringGuest.service.js",
+      "message": "Open the session link from your invitation.",
+      "status": 401,
+      "statusSource": "throw fail(401,'Open the session link from your invitation.');",
+      "sourceUnchangedFromBase": true,
+      "unchangedSourceBlob": "64a38917dd9268f1b6ae0a8ec881b93ff77cb8df",
+      "currentGuardMessageAndStatusVerified": true,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json",
+      "priorReleaseSourceBlob": "64a38917dd9268f1b6ae0a8ec881b93ff77cb8df",
+      "currentGuardContextSha256": "0029e1b8d9270a2d435418e5d2492d89c6cdfec411f9326d5cdc2cdc400cd365",
+      "currentGuardContextUnchangedFromBase": true
+    },
+    {
+      "name": "school-email-group-membership",
+      "path": "backend/src/services/schoolPortalEmail.service.js",
+      "message": "School group membership is required to view these emails.",
+      "status": 403,
+      "statusSource": "if (Number(e.code) === 404) throw fail('School group membership is required to view these emails.', 403);",
+      "unchangedSourceBlob": "6f1dd49f58c5de3ada75bde508d6f73f55b31dd6",
+      "sourceUnchangedFromBase": true,
+      "sourceStatusVerified": true,
+      "classificationEvidence": "school-email-membership-guard-classification.json",
+      "existingBoundaryTestsPassed": 11,
+      "priorReview": "artifacts/assignment-onboarding-communications-release-20261201/postrelease-guard-review.json",
+      "priorReleaseSourceBlob": "6f1dd49f58c5de3ada75bde508d6f73f55b31dd6",
+      "currentGuardContextSha256": "f5978f7f75d3800d774fab39ff141ec01d1d1e1e4acb1e08eb5e392c471d557d",
+      "currentGuardContextUnchangedFromBase": true,
+      "review": "Literal inlined by family SSO audit; Directory 404 denies membership with 403; other Directory failures remain 503."
+    },
+    {
+      "name": "existing-diagnosis-policy-review",
+      "message": "clinicalDiagnosisPolicy.service.js:89:40",
+      "requiredLogMarkers": [
+        "clinicalDiagnosisPolicy.service.js:9:77",
+        "clinicalDiagnosisPolicy.service.js:89:40"
+      ],
+      "path": "backend/src/services/clinicalDiagnosisPolicy.service.js",
+      "status": 409,
+      "statusSource": "if(!result.ready)throw Object.assign(fail(409,result.blockers.join(' ')),{blockers:result.blockers,diagnosisAlerts:result.alerts});",
+      "unchangedSourceBlob": "233bf9a4211d6b480af73ff003642e13a452dc62",
+      "currentGuardMessageAndStatusVerified": true,
+      "messageIsPinnedSourceFrame": true,
+      "noPatientSpecificDiagnosisMessageExported": true,
+      "sourceUnchangedFromPriorProduction": true
+    },
+    {
+      "name": "existing-diagnosis-review-reason",
+      "message": "A review reason is required (up to 2,000 characters).",
+      "requiredLogMarkers": [
+        "A review reason is required (up to 2,000 characters).",
+        "clinicalDiagnosisPolicy.service.js:9:77",
+        "clinicalDiagnosisPolicy.service.js:123:42"
+      ],
+      "path": "backend/src/services/clinicalDiagnosisPolicy.service.js",
+      "status": 400,
+      "statusSource": "if(!reason || reason.length>2000)throw fail(400,'A review reason is required (up to 2,000 characters).');",
+      "unchangedSourceBlob": "233bf9a4211d6b480af73ff003642e13a452dc62",
+      "currentGuardMessageAndStatusVerified": true,
+      "messageIsPinnedSourceFrame": false,
+      "noPatientSpecificDiagnosisMessageExported": true,
+      "sourceUnchangedFromPriorProduction": true
+    },
+    {
+      "name": "agency-access-denial",
+      "path": "backend/src/middleware/agencyAccessProfiles.middleware.js",
+      "status": 403,
+      "message": "You do not have active access to this company.",
+      "requiredLogMarkers": [
+        "You do not have active access to this company.",
+        "agencyAccessProfiles.middleware.js:76:36"
+      ],
+      "unchangedSourceBlob": "aa286f94772c6a99ccf1566865586d58c7c5a673",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "office-decision-lock-conflict",
+      "path": "backend/src/services/officeApprovalWorkflow.service.js",
+      "status": 409,
+      "message": "Another office request is being decided. Please retry.",
+      "requiredLogMarkers": [
+        "Another office request is being decided. Please retry.",
+        "officeApprovalWorkflow.service.js:595:13"
+      ],
+      "unchangedSourceBlob": "ee318b7030e655b9477dc88d31aba9eaa0cf79c2",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "oauth-rejected-authorization-code",
+      "path": "backend/src/services/googleOAuth.service.js",
+      "status": 400,
+      "message": "invalid_grant",
+      "requiredLogMarkers": [
+        "invalid_grant",
+        "googleOAuth.service.js:83:22",
+        "auth.controller.js:1909:20"
+      ],
+      "unchangedSourceBlob": "c375c75fcd72cbdb313abef27879243eb325d4f1",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "appointment-conflict-review",
+      "path": "backend/src/services/appointmentConflict.service.js",
+      "status": 409,
+      "message": "a client appointment",
+      "requiredLogMarkers": [
+        "a client appointment",
+        "appointmentConflict.service.js:62:24",
+        "appointmentConflict.service.js:100:11"
+      ],
+      "unchangedSourceBlob": "4135d14c61bfe9f954968720c61d2a9474dfac41",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "clinical-session-alert-scope",
+      "path": "backend/src/services/clinicalAppointmentAlerts.service.js",
+      "status": 404,
+      "message": "Clinical session not found for this client.",
+      "requiredLogMarkers": [
+        "Clinical session not found for this client.",
+        "clinicalAppointmentAlerts.service.js:27:22"
+      ],
+      "unchangedSourceBlob": "78ed7ac55a12dfa7a3c559703fc283ba8fc252de",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "clinical-draft-session-scope",
+      "path": "backend/src/services/clinicalDraftSessionContext.service.js",
+      "status": 403,
+      "message": "The selected session does not belong to this client, provider and organization. Open the correct appointment from the schedule.",
+      "requiredLogMarkers": [
+        "The selected session does not belong to this client, provider and organization. Open the correct appointment from the schedule.",
+        "clinicalDraftSessionContext.service.js:18:11"
+      ],
+      "unchangedSourceBlob": "97e8c4784ed761e0e7cd28484a685156fb9b6a0f",
+      "currentGuardMessageAndStatusVerified": true,
+      "reviewEvidence": "observation-error-triage.json",
+      "requestStatusEvidence": "observation-error-status-correlation.json",
+      "statusEvidenceNote": "Static status and pinned stack source reviewed; request timing corroboration is not trace-level attribution. OAuth invalid_grant observed with HTTP400; all HTTP5xx remain unconditionally blocking."
+    },
+    {
+      "name": "meeting-phone-dial-in-disabled",
+      "path": "backend/src/services/meetingDialInPolicy.js",
+      "message": "Phone dial-in is not enabled for this meeting.",
+      "requiredLogMarkers": [
+        "Phone dial-in is not enabled for this meeting.",
+        "meetingDialInPolicy.js:72:47",
+        "meetingDialInContext.service.js:16:3"
+      ],
+      "status": 409,
+      "statusSource": "dialInError(message,status=409) at12; exact throw at72",
+      "unchangedSourceBlob": "e5043958cea68e02ff7d285e6f78981508d36c8b",
+      "evidence": "observation-error-triage.json",
+      "currentSourceMessageAndStatusReviewed": true
+    },
+    {
+      "name": "future-hire-pay-review",
+      "path": "backend/src/services/futureHirePay.service.js",
+      "message": "futureHirePay.service.js:50:25",
+      "requiredLogMarkers": [
+        "futureHirePay.service.js:7:41",
+        "futureHirePay.service.js:50:25",
+        "paySystem.service.js:683:14"
+      ],
+      "status": 409,
+      "statusSource": "review(message) creates code AMENDMENT_PAYROLL_REVIEW_REQUIRED,status409 at7; exact reviewed-pay guard at50",
+      "dynamicEmployeePayloadExported": false,
+      "unchangedSourceBlob": "c149fa70d7a54efac6afc6efb491bbc2b8d9092f",
+      "evidence": "observation-error-triage.json",
+      "currentSourceMessageAndStatusReviewed": true
+    },
+    {
+      "name": "observed-session-service-date-mismatch-409",
+      "path": "backend/src/services/clinicalDraftSessionContext.service.js",
+      "message": "The selected session is on a different service date. Reopen the correct appointment from the schedule.",
+      "status": 409,
+      "statusSource": "fail defaults to409 and sets NOTE_SESSION_CONTEXT_REQUIRED; matching same-time service-code-eligibility HTTP409 observed",
+      "unchangedSourceBlob": "97e8c4784ed761e0e7cd28484a685156fb9b6a0f",
+      "priorReleaseSourceBlob": "97e8c4784ed761e0e7cd28484a685156fb9b6a0f",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextIdenticalToBaseline": true,
+      "requiredLogMarkers": [
+        "The selected session is on a different service date. Reopen the correct appointment from the schedule.",
+        "src/services/clinicalDraftSessionContext.service.js:25:11",
+        "src/controllers/clientServiceCodeEligibility.controller.js:45:7"
+      ],
+      "observedTimestamps": [
+        "2026-12-03T03:43:27.659137Z",
+        "2026-12-03T03:46:42.472806Z"
+      ],
+      "observedPayloadSha256": "479e27755b5a37489ccb06c520492a645f2f32dfbd539be7c11a35adc02055d3",
+      "scope": "Only these two independently reviewed HTTP409 log timestamps are classified. New entries and all HTTP5xx remain blocking.",
+      "evidence": [
+        "observation-error-triage.json",
+        "date-mismatch-denial-http-evidence.json",
+        "date-mismatch-denials-http-verification.json"
+      ]
+    },
+    {
+      "name": "meeting-list-current-membership",
+      "path": "backend/src/services/myMeetings.service.js",
+      "message": "Meeting not found or you did not attend it",
+      "status": 403,
+      "statusSource": "{ status: 403 }",
+      "unchangedSourceBlob": "f3922603dc406330632d518953bc81b06ef0c054",
+      "priorReleaseSourceBlob": "f3922603dc406330632d518953bc81b06ef0c054",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextIdenticalToBaseline": true,
+      "requiredLogMarkers": [
+        "Meeting not found or you did not attend it",
+        "src/services/myMeetings.service.js:52:60",
+        "src/controllers/myMeetings.controller.js:3:55"
+      ],
+      "reviewedOccurrenceTimestamp": "2026-12-03T06:13:23.767915Z",
+      "actualHttpEvidence": "membership-denial-http-evidence.json",
+      "classificationScope": "Exact unchanged-source membership guard message and stack. Every HTTP5xx remains independently blocking."
+    },
+    {
+      "name": "manual-meeting-current-membership",
+      "path": "backend/src/services/manualMeetingLog.service.js",
+      "message": "Current agency membership is required.",
+      "status": 403,
+      "statusSource": "throw fail(403,'Current agency membership is required.')",
+      "unchangedSourceBlob": "6313baf02d39ce87f351ee279b0306ba2b9bc1db",
+      "priorReleaseSourceBlob": "6313baf02d39ce87f351ee279b0306ba2b9bc1db",
+      "currentGuardMessageAndStatusVerified": true,
+      "denialContextIdenticalToBaseline": true,
+      "requiredLogMarkers": [
+        "Current agency membership is required.",
+        "src/services/manualMeetingLog.service.js:22:66",
+        "src/controllers/manualMeetingLog.controller.js:7:14"
+      ],
+      "reviewedOccurrenceTimestamp": "2026-12-03T06:13:23.737862Z",
+      "actualHttpEvidence": "membership-denial-http-evidence.json",
+      "classificationScope": "Exact unchanged-source membership guard message and stack. Every HTTP5xx remains independently blocking."
+    },
+    {
+      "name": "existing-chart-not-found",
+      "path": "backend/src/services/clientChartIdentity.service.js",
+      "message": "Client chart unavailable.",
+      "status": 404,
+      "statusSource": "if (!source) throw fail(404, 'Client chart unavailable.');",
+      "unchangedSourceBlob": "60fb39d2b3de7fb9b64e23a0309f68003a8d3a1e",
+      "priorReleaseSourceBlob": "60fb39d2b3de7fb9b64e23a0309f68003a8d3a1e",
+      "currentGuardMessageAndStatusVerified": true,
+      "requiredLogMarkers": [
+        "Client chart unavailable.",
+        "src/services/clientChartIdentity.service.js:161:22",
+        "src/controllers/identityHygiene.controller.js:141:31"
+      ],
+      "reviewedOccurrenceTimestamp": "2026-12-03T15:14:16.834290Z",
+      "classificationEvidence": "chart-not-found-http-classification.json",
+      "scope": "Exact unchanged not-found guard and stack only; all HTTP5xx remain independently blocking"
+    },
+    {
+      "name": "existing-disabled-booking-workspace",
+      "path": "backend/src/services/guardianSessionBooking.service.js",
+      "message": "Online session booking is not enabled for this workspace.",
+      "status": 409,
+      "statusSource": "throw fail('Online session booking is not enabled for this workspace.', 409)",
+      "unchangedSourceBlob": "a0785ce640b3bf1c7d4b81f4e142f58deb570b11",
+      "priorReleaseSourceBlob": "a0785ce640b3bf1c7d4b81f4e142f58deb570b11",
+      "requiredLogMarkers": [
+        "Online session booking is not enabled for this workspace.",
+        "src/services/guardianSessionBooking.service.js:31:112",
+        "src/controllers/guardianSessionBooking.controller.js:5:12"
+      ],
+      "currentGuardMessageAndStatusVerified": true,
+      "classificationEvidence": "booking-policy-http-classification.json"
+    },
+    {
+      "name": "existing-office-request-lock-contention",
+      "path": "backend/src/services/officeRoomAllocation.service.js",
+      "message": "Another office request is being saved. Please retry.",
+      "status": 409,
+      "statusSource": "Object.assign(new Error(message), { status: 409, ...extra })",
+      "requiredLogMarkers": [
+        "Another office request is being saved. Please retry.",
+        "src/services/officeRoomAllocation.service.js:174:11",
+        "src/controllers/officeSchedule.controller.js:2808:21"
+      ],
+      "unchangedSourceBlob": "71c806ef6279dc4e1a3682b4283c1b6c8175d0f3",
+      "priorReleaseSourceBlob": "71c806ef6279dc4e1a3682b4283c1b6c8175d0f3",
+      "currentGuardMessageAndStatusVerified": true,
+      "classificationEvidence": "additional-guards-http-classification.json"
+    },
+    {
+      "name": "existing-disabled-childcare-workspace",
+      "path": "backend/src/services/childcare.service.js",
+      "message": "Childcare is not enabled for this organization.",
+      "status": 403,
+      "statusSource": "fail(403,'Childcare is not enabled for this organization.','CHILDCARE_ACCESS_DENIED')",
+      "requiredLogMarkers": [
+        "Childcare is not enabled for this organization.",
+        "src/services/childcare.service.js:53:15",
+        "src/routes/childcare.routes.js:6:52"
+      ],
+      "unchangedSourceBlob": "1498844b2efcad2ebc2b55a577e87f3cee2efa17",
+      "priorReleaseSourceBlob": "1498844b2efcad2ebc2b55a577e87f3cee2efa17",
+      "currentGuardMessageAndStatusVerified": true,
+      "classificationEvidence": "additional-guards-http-classification.json"
+    }
+  ],
+  "changedSourceGuardsRequireReview": [
+    {
+      "path": "backend/src/services/appointmentReschedule.service.js",
+      "message": "Choose a valid start and an end after the start.",
+      "name": null
+    },
+    {
+      "path": "backend/src/services/clinicalSessionServiceChange.service.js",
+      "message": "An existing claim requires the billing correction workflow before changing its service.",
+      "name": "existing-claim-service-correction"
+    },
+    {
+      "path": "backend/src/services/clinicalSessionServiceChange.service.js",
+      "message": "An existing claim requires the billing correction workflow before changing its service.",
+      "name": "claim-service-change-protection"
+    }
+  ],
+  "noHttp5xxExemption": true,
+  "reviewedAt": "2026-12-03T15:28:35.558862+00:00",
+  "excludedChangedSourceGuards": [
+    {
+      "name": "school-paperwork-overlap-review-required",
+      "path": "backend/src/services/schoolClientReconciliation.service.js"
+    }
+  ],
+  "changedSourceGuardsNotCarriedForward": [],
+  "reusedReviewBasis": "28 unchanged source guards reviewed against actualHTTP/source evidence in assessment-first release; everyHTTP5xx remains blocking"
+}

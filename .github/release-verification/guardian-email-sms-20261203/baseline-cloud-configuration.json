@@ -1,0 +1,589 @@
+{
+  "at": "2026-12-03T16:03:30.160462+00:00",
+  "releaseCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+  "services": {
+    "onboarding-backend": {
+      "service": {
+        "metadata": {
+          "annotations": {
+            "run.googleapis.com/client-name": "gcloud",
+            "run.googleapis.com/client-version": "591.0.0",
+            "run.googleapis.com/ingress": "all",
+            "run.googleapis.com/ingress-status": "all",
+            "run.googleapis.com/invoker-iam-disabled": "true",
+            "run.googleapis.com/maxScale": "2",
+            "run.googleapis.com/minScale": "1",
+            "run.googleapis.com/operation-id": "9b0df7ba-d88f-49c3-9dd4-6b25b34ed3c8",
+            "run.googleapis.com/urls": "[\"https://onboarding-backend-378990906760.us-west3.run.app\",\"https://onboarding-backend-65v3jdyqba-wm.a.run.app\"]",
+            "serving.knative.dev/creator": "github-deployer@ptonboard-dev.iam.gserviceaccount.com",
+            "serving.knative.dev/lastModifier": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+          }
+        },
+        "spec": {
+          "template": {
+            "metadata": {
+              "annotations": {
+                "autoscaling.knative.dev/maxScale": "2",
+                "run.googleapis.com/client-name": "gcloud",
+                "run.googleapis.com/client-version": "591.0.0",
+                "run.googleapis.com/cloudsql-instances": "ptonboard-dev:us-west3:ptonboard-mysql",
+                "run.googleapis.com/cpu-throttling": "false",
+                "run.googleapis.com/sessionAffinity": "false",
+                "run.googleapis.com/startup-cpu-boost": "true",
+                "run.googleapis.com/vpc-access-connector": "quickbooks",
+                "run.googleapis.com/vpc-access-egress": "private-ranges-only"
+              }
+            }
+          }
+        },
+        "status": {
+          "latestReadyRevisionName": "onboarding-backend-g47129823468a1",
+          "traffic": [
+            {
+              "percent": 100,
+              "revisionName": "onboarding-backend-g47129823468a1"
+            }
+          ],
+          "url": "https://onboarding-backend-65v3jdyqba-wm.a.run.app"
+        }
+      },
+      "revision": {
+        "metadata": {
+          "annotations": {
+            "autoscaling.knative.dev/maxScale": "2",
+            "run.googleapis.com/client-name": "gcloud",
+            "run.googleapis.com/client-version": "591.0.0",
+            "run.googleapis.com/cloudsql-instances": "ptonboard-dev:us-west3:ptonboard-mysql",
+            "run.googleapis.com/cpu-throttling": "false",
+            "run.googleapis.com/ingress": "all",
+            "run.googleapis.com/operation-id": "f34c4a38-8d73-40b5-9ffa-8f7fd1781507",
+            "run.googleapis.com/sessionAffinity": "false",
+            "run.googleapis.com/startup-cpu-boost": "true",
+            "run.googleapis.com/vpc-access-connector": "quickbooks",
+            "run.googleapis.com/vpc-access-egress": "private-ranges-only",
+            "serving.knative.dev/creator": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+          },
+          "name": "onboarding-backend-g47129823468a1"
+        },
+        "spec": {
+          "containerConcurrency": 40,
+          "containers": [
+            {
+              "image": "us-west3-docker.pkg.dev/ptonboard-dev/onboarding-backend/onboarding-backend@sha256:5425cb1b75dbfaddfb41f48850160956459b640260c88562d83628caaa806107",
+              "resources": {
+                "limits": {
+                  "cpu": "1",
+                  "memory": "4Gi"
+                }
+              }
+            }
+          ],
+          "serviceAccountName": "378990906760-compute@developer.gserviceaccount.com"
+        },
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "2026-12-03T15:01:54.474660Z",
+              "message": "Deploying revision succeeded in 2m25.55s.",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T15:00:12.348068Z",
+              "severity": "Info",
+              "status": "True",
+              "type": "Active"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T15:00:12.195697Z",
+              "message": "Containers became healthy in 26.31s.",
+              "status": "True",
+              "type": "ContainerHealthy"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:59:40.761639Z",
+              "message": "Container image import completed in 11.51s.",
+              "status": "True",
+              "type": "ContainerReady"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T15:01:54.418650Z",
+              "reason": "MinInstancesWarming",
+              "severity": "Info",
+              "status": "Unknown",
+              "type": "MinInstancesProvisioned"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:59:45.454902Z",
+              "message": "Provisioning imported containers completed in 4.69s. Checking container health. This will wait for up to 4m for the configured startup probe, including an initial delay of 0s.",
+              "status": "True",
+              "type": "ResourcesAvailable"
+            }
+          ]
+        }
+      },
+      "environmentNamesAndReferences": {
+        "RESTART_TS": null,
+        "NODE_ENV": null,
+        "NODE_OPTIONS": null,
+        "CORS_ORIGIN": null,
+        "FRONTEND_URL": null,
+        "DB_HOST": null,
+        "DB_PORT": null,
+        "DB_NAME": null,
+        "DB_USER": null,
+        "DB_PASSWORD": null,
+        "DB_CONNECTION_LIMIT": null,
+        "STORAGE_TYPE": null,
+        "GCS_PROJECT_ID": null,
+        "GCS_BUCKET_NAME": null,
+        "PTONBOARDFILES": null,
+        "CLIENT_CHAT_ENCRYPTION_KEY_ID": null,
+        "CLIENT_CHAT_ENCRYPTION_KEY_BASE64": null,
+        "INTAKE_RESPONSES_ENCRYPTION_KEY_ID": null,
+        "INTAKE_RESPONSES_ENCRYPTION_KEY_BASE64": null,
+        "GOOGLE_WORKSPACE_SERVICE_ACCOUNT_JSON_BASE64": null,
+        "GOOGLE_WORKSPACE_IMPERSONATE_USER": null,
+        "GMAIL_IMPERSONATE_USER": null,
+        "EXPENSE_RECEIPTS_DRIVE_FOLDER_ID": null,
+        "RECAPTCHA_SITE_KEY": null,
+        "RECAPTCHA_SITE_KEY_INTAKE": null,
+        "RECAPTCHA_ENTERPRISE_API_KEY": null,
+        "RECAPTCHA_ENTERPRISE_PROJECT_ID": null,
+        "RECAPTCHA_ENTERPRISE_USE_ADC": null,
+        "RECAPTCHA_REQUIRED_ORG_NAMES": null,
+        "RECAPTCHA_REQUIRED_FOR_ALL": null,
+        "GOOGLE_MAPS_API_KEY": null,
+        "GOOGLE_OAUTH_CLIENT_ID": null,
+        "GOOGLE_OAUTH_CLIENT_SECRET": null,
+        "GOOGLE_OAUTH_REDIRECT_URI": null,
+        "GOOGLE_OAUTH_ALLOWED_REDIRECT_HOSTS": null,
+        "GOOGLE_OAUTH_STATE_SECRET": null,
+        "EMAIL_AI_STATUS_DRAFTS_ENABLED": null,
+        "META_APP_ID": null,
+        "META_APP_SECRET": null,
+        "META_INSTAGRAM_REDIRECT_URI": null,
+        "BACKEND_PUBLIC_URL": null,
+        "TWILIO_ACCOUNT_SID": null,
+        "TWILIO_AUTH_TOKEN": null,
+        "TWILIO_API_KEY_SID": null,
+        "TWILIO_API_KEY_SECRET": null,
+        "TWILIO_SMS_WEBHOOK_URL": null,
+        "TWILIO_VOICE_WEBHOOK_URL": null,
+        "TWILIO_VIDEO_WEBHOOK_URL": null,
+        "TWILIO_VIDEO_TOKEN_FUNCTION_URL": null,
+        "TWILIO_VALIDATE_SIGNATURE": null,
+        "SMS_VOICE_RETENTION_DAYS": null,
+        "VONAGE_API_KEY": null,
+        "VONAGE_API_SECRET": null,
+        "VONAGE_SMS_WEBHOOK_URL": null,
+        "VONAGE_FROM": null,
+        "VONAGE_VALIDATE_SIGNATURE": null,
+        "VONAGE_SIGNATURE_SECRET": null,
+        "VONAGE_APPLICATION_ID": null,
+        "VONAGE_PRIVATE_KEY": null,
+        "CLINICAL_DB_HOST": null,
+        "CLINICAL_DB_PORT": null,
+        "CLINICAL_DB_NAME": null,
+        "CLINICAL_DB_USER": null,
+        "CLINICAL_DB_PASSWORD": null,
+        "CLINICAL_AUDIO_BUCKET": null,
+        "DEMO_MODE_ENABLED": null,
+        "DEMO_MODE_USER_ALLOWLIST": null,
+        "DEMO_MODE_FAKE_AGENCY_IDS": null,
+        "LEARNING_BILLING_RENEWAL_SECRET": null,
+        "BILLING_ENCRYPTION_KEY_BASE64": null,
+        "REFERRAL_KMS_KEY": null,
+        "GEMINI_API_KEY": null,
+        "VERTEX_AI_RESEARCH_TIMEOUT_MS": null,
+        "VERTEX_AI_RESEARCH_MAX_OUTPUT_TOKENS": null,
+        "QUICKBOOKS_CLIENT_ID": null,
+        "QUICKBOOKS_CLIENT_SECRET": null,
+        "QUICKBOOKS_REDIRECT_URI": null,
+        "QUICKBOOKS_OAUTH_STATE_SECRET": null,
+        "STRAVA_CLIENT_ID": null,
+        "STRAVA_CLIENT_SECRET": null,
+        "STRAVA_REDIRECT_URI": null,
+        "STRAVA_OAUTH_STATE_SECRET": null,
+        "STRIPE_CONNECT_RETURN_URL": null,
+        "STRIPE_CONNECT_REFRESH_URL": null,
+        "GOOGLE_WORKSPACE_DIRECTORY_IMPERSONATE_USER": null,
+        "APP_BUILD_ID": null,
+        "FAMILY_BILLING_ENCRYPTION_KEY_BASE64": null,
+        "FAMILY_BILLING_ENCRYPTION_KEY_ID": null,
+        "MFA_ENCRYPTION_KEY_ID": null,
+        "MFA_ENCRYPTION_KEY_BASE64": {
+          "secretKeyRef": {
+            "key": "3",
+            "name": "MFA_ENCRYPTION_KEY_BASE64"
+          }
+        },
+        "STRIPE_SECRET_KEY": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "STRIPE_SECRET_KEY"
+          }
+        },
+        "STRIPE_PUBLISHABLE_KEY": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "STRIPE_PUBLISHABLE_KEY"
+          }
+        },
+        "STRIPE_WEBHOOK_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "STRIPE_WEBHOOK_SECRET"
+          }
+        },
+        "STRIPE_CONNECT_WEBHOOK_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "STRIPE_CONNECT_WEBHOOK_SECRET"
+          }
+        },
+        "CLAIM_MD_ACCOUNT_ID": null,
+        "CLAIM_MD_AGENCY_IDS": null,
+        "CLAIM_MD_MODE": null,
+        "CLAIM_MD_ACCOUNT_KEY": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "CLAIM_MD_ACCOUNT_KEY"
+          }
+        },
+        "CLAIM_MD_MODE_2": null,
+        "CLAIM_MD_MODE_6": null,
+        "CLINICAL_AI_PRIVACY_APPROVED": null,
+        "VONAGE_VIDEO_CALLBACK_SECRET": null,
+        "SCHOOLCAREBRIDGE_PUBLIC_ORIGIN": null,
+        "SCHOOLCAREBRIDGE_LEGACY_REDIRECT_ENABLED": null,
+        "FAMILY_COMMAND_CENTER_ORIGIN": null,
+        "AURICWELL_ENABLED": null,
+        "AURICWELL_ORIGINS": null,
+        "AURICWELL_PUBLIC_ORIGIN": null,
+        "AURICWELL_NOTIFYRE_API_TOKEN": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "auricwell-notifyre-api-token"
+          }
+        },
+        "AURICWELL_NOTIFYRE_WEBHOOK_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "auricwell-notifyre-webhook-secret"
+          }
+        },
+        "SCHOOL_ONBOARDING_PUBLIC_URL": null,
+        "CLAIM_MD_ELIGIBILITY_MODE_2": null,
+        "CLAIM_MD_INTAKE_ELIGIBILITY_ENABLED": null,
+        "CLAIM_MD_ELIGIBILITY_ACCOUNT_LIMITS_JSON": null,
+        "DB_MAX_PREPARED_STATEMENTS": null,
+        "CLINICAL_DB_CONNECTION_LIMIT": null,
+        "CLINICAL_DB_MAX_PREPARED_STATEMENTS": null,
+        "NOTIFYRE_WEBHOOK_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "notifyre-reminders-webhook-secret"
+          }
+        },
+        "NOTIFYRE_API_TOKEN": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "auricwell-notifyre-api-token"
+          }
+        },
+        "NOTIFYRE_CLIENT_CAMPAIGNS_JSON": null,
+        "NOTIFYRE_ENABLED": null,
+        "NOTIFYRE_BAA_REFERENCE": null,
+        "CLAIM_MD_MODE_377": null,
+        "WORKSPACE_EMAIL_RELAY_MODE": null,
+        "WORKSPACE_EMAIL_RELAY_SENDERS": null,
+        "WORKSPACE_EMAIL_RELAY_DOMAINS": null,
+        "WORKSPACE_EMAIL_RELAY_URL": null,
+        "WORKSPACE_EMAIL_RELAY_ADMIN_CONFIRMED": null,
+        "WORKSPACE_EMAIL_RELAY_GMAIL_SENDERS": null,
+        "AURICWELL_APPOINTMENT_EMAIL_FROM": null,
+        "NARRIVA_REPORT_JOB_SECRET": {
+          "secretKeyRef": {
+            "key": "2",
+            "name": "narriva-compliance-worker-key"
+          }
+        },
+        "CLINICAL_KB_BUCKET": null,
+        "PRIVATE_PACKET_SCAN_JOB": null,
+        "SCHOOL_CLOSURE_NOTICES_ENABLED": null,
+        "SCHEDULING_WORKER_AUTHORITY_URL": null,
+        "MEETING_DIAL_IN_ENABLED": null,
+        "MEETING_DIAL_IN_NUMBER": null,
+        "MEETING_DIAL_IN_VOICE_APPLICATION_ID": null,
+        "MEETING_DIAL_IN_PUBLIC_ORIGIN": null,
+        "MEETING_DIAL_IN_VOICE_PRIVATE_KEY": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "meeting-dial-in-voice-private-key"
+          }
+        },
+        "MEETING_DIAL_IN_PIN_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "meeting-dial-in-pin-secret"
+          }
+        },
+        "VONAGE_VOICE_SIGNATURE_SECRET": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "meeting-dial-in-voice-signature-secret"
+          }
+        },
+        "MEETING_DIAL_IN_SIP_URI": null,
+        "MEETING_DIAL_IN_SIP_USERNAME": null,
+        "MEETING_DIAL_IN_SIP_PASSWORD": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "meeting-dial-in-sip-password"
+          }
+        },
+        "MEETING_DIAL_IN_REQUIRED_SUPERVISOR_IDS": null,
+        "STEDI_DISCOVERY_ENABLED": null,
+        "STEDI_API_KEY": {
+          "secretKeyRef": {
+            "key": "1",
+            "name": "STEDI_API_KEY"
+          }
+        },
+        "STEDI_COB_ENABLED": null,
+        "JWT_SECRET": {
+          "secretKeyRef": {
+            "key": "3",
+            "name": "JWT_SECRET"
+          }
+        },
+        "PORTAL_MIGRATION_INVITES_ENABLED": null,
+        "CLIENT_UPDATE_WORKFLOWS_ENABLED": null,
+        "CLINICAL_NOTE_MODEL": null,
+        "CLINICAL_NOTE_VERTEX_LOCATION": null,
+        "PLOTLINE_SELF_SERVICE_ENABLED": null,
+        "PLOTLINE_SENDER_IDENTITY_ID": null,
+        "EMPLOYMENT_NOTICE_ENABLED": null,
+        "EMPLOYMENT_NOTICE_DELIVERY_VERSION": null,
+        "EMPLOYMENT_NOTICE_DELIVERY_IDENTITY": null,
+        "EMPLOYMENT_NOTICE_DELIVERY_AUDIENCE": null,
+        "EMPLOYMENT_NOTICE_DELIVERY_SUBJECT": null,
+        "EMPLOYMENT_NOTICE_CAMPAIGN_OBJECT": null,
+        "EMPLOYMENT_NOTICE_CAMPAIGN_SHA256": null,
+        "CODEX_ASSISTANT_MAIL_ENABLED": null,
+        "CODEX_ASSISTANT_MAIL_AUDIENCE": null,
+        "CODEX_ASSISTANT_MAIL_IDENTITY": null,
+        "CODEX_ASSISTANT_MAIL_SUBJECT": null,
+        "CODEX_ASSISTANT_MAIL_ALIASES": null,
+        "CLIENT_TOTALS_HYGIENE_ENABLED": null,
+        "PLOTLINE_INTERVIEW_SMS_CAMPAIGNS_JSON": null,
+        "PORTAL_TRANSITION_CAMPAIGN_ENABLED": null,
+        "PORTAL_TRANSITION_CAMPAIGN_APPROVAL_REFERENCE": null
+      }
+    },
+    "onboarding-frontend": {
+      "service": {
+        "metadata": {
+          "annotations": {
+            "run.googleapis.com/build-enable-automatic-updates": "false",
+            "run.googleapis.com/build-id": "cf581690-d6ef-4f64-b3cb-46de9e467d5c",
+            "run.googleapis.com/build-image-uri": "us-west3-docker.pkg.dev/ptonboard-dev/cloud-run-source-deploy/onboarding-frontend",
+            "run.googleapis.com/build-name": "projects/378990906760/locations/us-west3/builds/cf581690-d6ef-4f64-b3cb-46de9e467d5c",
+            "run.googleapis.com/build-source-location": "gs://run-sources-ptonboard-dev-us-west3/services/onboarding-frontend/1768141278.319765-5a9d8e1e8a0947a09ba3a656036aab7d.zip#1768137695543213",
+            "run.googleapis.com/client-name": "gcloud",
+            "run.googleapis.com/client-version": "591.0.0",
+            "run.googleapis.com/ingress": "all",
+            "run.googleapis.com/ingress-status": "all",
+            "run.googleapis.com/invoker-iam-disabled": "true",
+            "run.googleapis.com/maxScale": "20",
+            "run.googleapis.com/operation-id": "a8e716a3-7d79-45a6-a04e-f1d3b64baa64",
+            "run.googleapis.com/urls": "[\"https://onboarding-frontend-378990906760.us-west3.run.app\",\"https://onboarding-frontend-65v3jdyqba-wm.a.run.app\"]",
+            "serving.knative.dev/creator": "michael@plottwistco.com",
+            "serving.knative.dev/lastModifier": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+          }
+        },
+        "spec": {
+          "template": {
+            "metadata": {
+              "annotations": {
+                "autoscaling.knative.dev/maxScale": "10",
+                "run.googleapis.com/client-name": "gcloud",
+                "run.googleapis.com/client-version": "591.0.0",
+                "run.googleapis.com/startup-cpu-boost": "true"
+              }
+            }
+          }
+        },
+        "status": {
+          "latestReadyRevisionName": "onboarding-frontend-g47129823258a1",
+          "traffic": [
+            {
+              "revisionName": "onboarding-frontend-02652-roy",
+              "tag": "ticket-fix",
+              "url": "https://ticket-fix---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-02803-mam",
+              "tag": "plotline-preview",
+              "url": "https://plotline-preview---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-03026-muc",
+              "tag": "scb-refinement",
+              "url": "https://scb-refinement---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-03037-yov",
+              "tag": "optional-demo",
+              "url": "https://optional-demo---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-annual-20261022",
+              "tag": "annual-update-check",
+              "url": "https://annual-update-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-aw-workspace-20261024",
+              "tag": "aw-workspace-check",
+              "url": "https://aw-workspace-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-efu2610291340",
+              "tag": "employee-followup-check",
+              "url": "https://employee-followup-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "percent": 100,
+              "revisionName": "onboarding-frontend-g47129823258a1"
+            },
+            {
+              "revisionName": "onboarding-frontend-hpay2610291142",
+              "tag": "handbook-pay-check",
+              "url": "https://handbook-pay-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-itsco-qa-routing-20261024",
+              "tag": "itsco-qa-check",
+              "url": "https://itsco-qa-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-midland-email-20261022",
+              "tag": "midland-email-check",
+              "url": "https://midland-email-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-packet-ea493be5",
+              "tag": "packet-recovery-20261123",
+              "url": "https://packet-recovery-20261123---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-pc2610291754",
+              "tag": "pay-current-check",
+              "url": "https://pay-current-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-prg2610291510",
+              "tag": "program-pay-check",
+              "url": "https://program-pay-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-prg2610291542",
+              "tag": "program-pay-reconcile-check",
+              "url": "https://program-pay-reconcile-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-qa-access-20261024",
+              "tag": "qa-access-check",
+              "url": "https://qa-access-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-qa-access-copy-20261024",
+              "tag": "qa-access-copy",
+              "url": "https://qa-access-copy---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            },
+            {
+              "revisionName": "onboarding-frontend-trv2610291500",
+              "tag": "travel-review-check",
+              "url": "https://travel-review-check---onboarding-frontend-65v3jdyqba-wm.a.run.app"
+            }
+          ],
+          "url": "https://onboarding-frontend-65v3jdyqba-wm.a.run.app"
+        }
+      },
+      "revision": {
+        "metadata": {
+          "annotations": {
+            "autoscaling.knative.dev/maxScale": "10",
+            "run.googleapis.com/client-name": "gcloud",
+            "run.googleapis.com/client-version": "591.0.0",
+            "run.googleapis.com/operation-id": "22f6a2cd-f6d6-4e82-82d7-65fe638ac3ae",
+            "run.googleapis.com/startup-cpu-boost": "true",
+            "serving.knative.dev/creator": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+          },
+          "name": "onboarding-frontend-g47129823258a1"
+        },
+        "spec": {
+          "containerConcurrency": 80,
+          "containers": [
+            {
+              "image": "us-west3-docker.pkg.dev/ptonboard-dev/onboarding-frontend/onboarding-frontend@sha256:68bafd81f1293459162c167a3a456ef304818817850418e88239d9e192d23ce1",
+              "resources": {
+                "limits": {
+                  "cpu": "1",
+                  "memory": "256Mi"
+                }
+              }
+            }
+          ],
+          "serviceAccountName": "378990906760-compute@developer.gserviceaccount.com"
+        },
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "2026-12-03T15:06:59.774521Z",
+              "message": "Updating revision scaling succeeded.",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:58:57.754992Z",
+              "severity": "Info",
+              "status": "True",
+              "type": "Active"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:58:57.631069Z",
+              "message": "Containers became healthy.",
+              "status": "True",
+              "type": "ContainerHealthy"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:58:54.740700Z",
+              "message": "Container image import completed in 7.22s.",
+              "status": "True",
+              "type": "ContainerReady"
+            },
+            {
+              "lastTransitionTime": "2026-12-03T14:58:57.179931Z",
+              "message": "Provisioning imported containers completed in 2.44s. Checking container health. This will wait for up to 4m for the configured startup probe, including an initial delay of 0s.",
+              "status": "True",
+              "type": "ResourcesAvailable"
+            }
+          ]
+        }
+      },
+      "environmentNamesAndReferences": {
+        "VITE_API_URL": null
+      }
+    }
+  },
+  "secretPayloadsInspected": false,
+  "selectedNonSecretBackendValues": {
+    "APP_BUILD_ID": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+    "SCHEDULING_WORKER_AUTHORITY_URL": "https://onboarding-backend-65v3jdyqba-wm.a.run.app/api/app-version",
+    "PORTAL_TRANSITION_CAMPAIGN_ENABLED": "true",
+    "PORTAL_TRANSITION_CAMPAIGN_APPROVAL_REFERENCE": "owner-chat-20261201-transition-50-total-0900-1500-MT"
+  },
+  "namesSecretReferencesResourcesAndRuntimeIdentitiesPreserved": true
+}

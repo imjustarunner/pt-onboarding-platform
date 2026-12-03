@@ -1,0 +1,43 @@
+from pathlib import Path
+import datetime,json,os,re,subprocess,sys,time
+out=Path(__file__).parent.resolve();repo=Path(os.environ['GITHUB_WORKSPACE']).resolve()
+sys.path.insert(0,str(out.parent/'onboarding-family-payroll-release-20261201'))
+import github_api as api
+read=lambda n:json.loads((out/n).read_text());receipt=read('release-receipt.json');sha=receipt['candidateCommit']
+assert os.environ['GITHUB_REPOSITORY']=='imjustarunner/pt-onboarding-platform'
+assert (out/'release-sha.txt').read_text().strip()==sha
+paths=subprocess.check_output(['git','diff','--name-only',sha,'HEAD'],cwd=repo,text=True).splitlines()
+assert paths and all(p.startswith('.github/release-verification/')or p=='.github/workflows/guardian-email-sms-verification.yml'for p in paths)
+assert subprocess.check_output(['git','ls-remote','origin','refs/heads/main'],cwd=repo,text=True).split()[0]==sha
+receipt['checkout']=str(repo);(out/'release-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
+def execute(name):
+ print(json.dumps({'phase':name,'readOnly':True}),flush=True)
+ p=subprocess.run([sys.executable,str(out/name)],cwd=repo,capture_output=True,text=True)
+ summaries=[]
+ for line in p.stdout.splitlines():
+  try:value=json.loads(line)
+  except ValueError:continue
+  summaries.append(value);print(json.dumps(value),flush=True)
+ (out/(name.removesuffix('.py')+'-summary.json')).write_text(json.dumps({'exitCode':p.returncode,'summaries':summaries,'failureFrames':[{'file':Path(f).name,'line':int(n)}for f,n in re.findall(r'File "([^"]+)", line ([0-9]+)',p.stderr)]},indent=2)+'\n')
+ if p.returncode:
+  (out/'verification-failure.json').write_text(json.dumps({'phase':name,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'releaseCommit':sha,'exitCode':p.returncode,'noHttp5xxExemption':True},indent=2)+'\n')
+  if(out/'production-observation-start.json').exists():subprocess.run([sys.executable,str(out/'triage-live-errors.py')],cwd=repo,capture_output=True,text=True)
+  raise SystemExit(p.returncode)
+execute('watch-main-ci.py')
+targets={'releaseCommit':sha}
+for kind in ['backend','frontend']:
+ for attempt in range(30):
+  rows=api.read_json('https://api.github.com/repos/imjustarunner/pt-onboarding-platform/actions/workflows/deploy-'+kind+'.yml/runs?per_page=10')['workflow_runs']
+  matches=[r for r in rows if r['head_sha']==sha and r['head_branch']=='main'and r['event']=='push']
+  if matches:break
+  time.sleep(10)
+ assert len(matches)==1 and matches[0]['run_attempt']==1,'Expected one original exact-main paired deployment'
+ targets[kind+'Run']=matches[0]['id']
+(out/'deployment-targets.json').write_text(json.dumps(targets,indent=2)+'\n')
+execute('finish-production.py')
+execute('refresh-worker-platform-proof.py')
+execute('verify-private-worker-receipt.py')
+health=read('completed-production-observation.json');assert health['passed'] and health['observationSeconds']>=600
+assert read('independent-worker-verification.json')['passed']and read('private-worker-production-verification.json')['passed']
+summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'applicationRecordsReadOrWritten':0,'messagesSent':0,'notifyreApprovalRecorded':False,'noHttp5xxExemption':True}
+(out/'verification-summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary),flush=True)

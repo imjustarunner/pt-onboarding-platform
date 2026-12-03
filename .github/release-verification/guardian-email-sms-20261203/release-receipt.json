@@ -1,0 +1,55 @@
+{
+  "authorization": "Owner standing release coordinator authorization and supplied feature handoff",
+  "startedAt": "2026-12-03T16:10:36.738961+00:00",
+  "environment": "ptonboard-dev/us-west3",
+  "sourceBranches": [
+    {
+      "branch": "codex/sms-verbal-campaign-approval-20261203",
+      "commit": "1894c61ddb20a83cad240779b893706e30035874"
+    }
+  ],
+  "baselineProductionCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+  "releaseBranch": "codex/guardian-email-sms-release-20261203",
+  "checkout": "/private/tmp/pt-assessment-first-release-20261203",
+  "initialIntegrationCommit": "9722b23a2be5b7d3c758ba2531db5c4296c466b6",
+  "newMigrations": [],
+  "newEnvironmentVariables": [],
+  "applicationIdentityAssumed": false,
+  "productionBusinessRecordsWritten": 0,
+  "newEmailsOrTextsSent": 0,
+  "notifyreApprovalRecordedByCoordinator": false,
+  "status": "Main promoted; paired builds/main CI started; live production remains baseline until automatic gates pass",
+  "candidateCommit": "94c663a257327e5a80744f6475598ca7f32e3459",
+  "originalReportedAssertionReproduced": true,
+  "originalAssertionEvidence": "original-draft-appointment-failure.json",
+  "localFocusedFrontendTestsPassed": 57,
+  "localFocusedFrontendTestsSkipped": 0,
+  "testOnlyReleaseChanges": [
+    "Hide-repair assertion matches existing linked-draft behavior",
+    "Candidate native UI/consent/20MySQL coverage"
+  ],
+  "applicationRuntimeChangedOnlyBySourceHandoff": true,
+  "mainPromoted": true,
+  "nativeAcceptance": {
+    "run": 47147695488,
+    "commit": "94c663a257327e5a80744f6475598ca7f32e3459",
+    "passed": true,
+    "suites": [
+      {
+        "suite": "backend",
+        "passed": 2698,
+        "files": 257,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "frontend",
+        "passed": 1594,
+        "files": 161,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "actualVerbalConsentMysqlCasesPassed": 20
+  }
+}

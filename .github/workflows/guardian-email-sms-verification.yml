@@ -1,0 +1,42 @@
+name: Guardian email SMS release read-only verification
+on:
+  push:
+    branches: [codex/guardian-email-sms-verification-20261203]
+    paths: ['.github/release-verification/**','.github/workflows/guardian-email-sms-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  checks: read
+concurrency:
+  group: guardian-email-sms-readonly-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use the established CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Verify original main gates and paired production without builds or data writes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/release-verification/guardian-email-sms-20261203/verify-entry.py
+      - name: Retain scoped release evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-email-sms-readonly-proof
+          path: .github/release-verification/guardian-email-sms-20261203/*.json
+          retention-days: 14
+          if-no-files-found: error

@@ -1,0 +1,367 @@
+{
+  "job": {
+    "spec": {
+      "template": {
+        "spec": {
+          "template": {
+            "spec": {
+              "serviceAccountName": "378990906760-compute@developer.gserviceaccount.com",
+              "containers": [
+                {
+                  "resources": {
+                    "limits": {
+                      "cpu": "1",
+                      "memory": "4Gi"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "environmentNamesAndReferences": [
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_HOST"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_PORT"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_NAME"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_USER"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_PASSWORD"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "GCS_PROJECT_ID"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "PTONBOARDFILES"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLIENT_CHAT_ENCRYPTION_KEY_ID"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLIENT_CHAT_ENCRYPTION_KEY_BASE64"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_HOST"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_PORT"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_NAME"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_USER"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_PASSWORD"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "REFERRAL_KMS_KEY"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_MAX_PREPARED_STATEMENTS"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_MAX_PREPARED_STATEMENTS"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "NODE_ENV"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "DB_CONNECTION_LIMIT"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "spec": {
+        "template": {
+          "spec": {
+            "template": {
+              "spec": {
+                "containers": {
+                  "env": {
+                    "name": "CLINICAL_DB_CONNECTION_LIMIT"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
