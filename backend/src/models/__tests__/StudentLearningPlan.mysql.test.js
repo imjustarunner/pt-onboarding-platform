@@ -8,12 +8,12 @@ vi.mock('../../config/database.js', () => ({ default: {
   getConnection: (...args) => state.pool.getConnection(...args)
 } }));
 import Plan from '../StudentLearningPlan.model.js';
-const socket = process.env.EVIDENCE_TEST_SOCKET;
+const socket = process.env.PROVIDER_REFERRAL_TEST_SOCKET || process.env.EVIDENCE_TEST_SOCKET;
 describe.skipIf(!socket)('learning plan persistence in disposable MySQL', () => {
   let admin;
   const database = `learning_plan_test_${crypto.randomBytes(5).toString('hex')}`;
   beforeAll(async () => {
-    expect(socket).toBe('/private/tmp/pt-pm-plans-mysql-db-20261129/mysql.sock');
+    expect(socket).toBe(process.env.PROVIDER_REFERRAL_TEST_SOCKET ? '/tmp/coordinated-release-mysql.sock' : '/private/tmp/pt-pm-plans-mysql-db-20261129/mysql.sock');
     admin = await mysql.createConnection({ socketPath: socket, user: 'root' });
     await admin.query(`CREATE DATABASE ${database}`);
     state.pool = mysql.createPool({ socketPath: socket, user: 'root', database });
@@ -69,9 +69,9 @@ describe.skipIf(!socket)('learning plan persistence in disposable MySQL', () => 
     } finally {db.release();}
     expect(await Plan.findById(plan.id)).toMatchObject({title:'Original',parent_summary:'Original summary'});
   });
-  it('deduplicates historical active clinical plans across authors without changing drafts, other charts, or plan content', async () => {
-    await state.pool.query('CREATE TABLE clinical_treatment_plans (id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(32),created_at DATETIME,updated_at DATETIME,title VARCHAR(255))');
-    await state.pool.query("INSERT INTO clinical_treatment_plans VALUES(1,2,5,'active','2026-01-01',NULL,'Prior plan'),(2,2,5,'final','2026-02-01',NULL,'Newest approved'),(3,2,5,'draft','2026-03-01',NULL,'Unsigned'),(4,3,5,'active','2026-01-01',NULL,'Other agency'),(5,2,6,'active','2026-01-01',NULL,'Other client')");
+  it('deduplicates historical clinical plans per author without changing another author, drafts, other charts, or plan content', async () => {
+    await state.pool.query('CREATE TABLE clinical_treatment_plans (id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(32),created_at DATETIME,updated_at DATETIME,title VARCHAR(255),created_by_user_id INT)');
+    await state.pool.query("INSERT INTO clinical_treatment_plans VALUES(1,2,5,'active','2026-01-01',NULL,'Prior plan',7),(2,2,5,'final','2026-02-01',NULL,'Newest approved',7),(3,2,5,'draft','2026-03-01',NULL,'Unsigned',7),(4,3,5,'active','2026-01-01',NULL,'Other agency',7),(5,2,6,'active','2026-01-01',NULL,'Other client',7),(6,2,5,'active','2026-01-01',NULL,'Other author',8)");
     const migration=await readFile(new URL('../../../../database/clinical_migrations/040_single_active_treatment_plan.sql',import.meta.url),'utf8');
     await state.pool.query(migration);
     await state.pool.query(migration);
@@ -80,7 +80,7 @@ describe.skipIf(!socket)('learning plan persistence in disposable MySQL', () => 
     const [[selected]]=await state.pool.query('SELECT plan_aid_id FROM clinical_treatment_plans WHERE id=2');
     expect(selected.plan_aid_id).toBe('h0004_plan');
     const [rows]=await state.pool.query('SELECT id,status,title FROM clinical_treatment_plans ORDER BY id');
-    expect(rows.map(r=>r.status)).toEqual(['superseded','final','draft','active','active']);
+    expect(rows.map(r=>r.status)).toEqual(['superseded','final','draft','active','active','active']);
     expect(rows[0].title).toBe('Prior plan');
   });
 });

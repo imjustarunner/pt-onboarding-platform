@@ -83,7 +83,17 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
   };
   it('retains each provider’s approved plan when the pending cleanup migration is first applied',async()=>{
     const sql=await readFile(new URL('../../../../database/clinical_migrations/040_single_active_treatment_plan.sql',import.meta.url),'utf8');
-    await state.connection.query(sql);const actual=await statuses();expect(actual[12]).toBe('finalized');expect(actual[14]).toBe('active');expect(actual[15]).toBe('active');expect(actual[16]).toBe('active');expect(actual[20]).toBe('draft');
+    // MySQL8 cannot reference one TEMPORARY table twice in an UPDATE/JOIN.
+    // Clone only these synthetic rows to a uniquely owned physical fixture;
+    // the production migration text is unchanged apart from its fixture name.
+    const table='plan_cleanup_fixture_'+crypto.randomBytes(6).toString('hex');
+    await state.connection.query(`CREATE TABLE ${table} LIKE clinical_treatment_plans`);
+    try{
+      await state.connection.query(`INSERT INTO ${table} SELECT * FROM clinical_treatment_plans`);
+      await state.connection.query(sql.replace(/\bclinical_treatment_plans\b/g,table));
+      const [rows]=await state.connection.query(`SELECT id,status FROM ${table}`),actual=Object.fromEntries(rows.map(row=>[row.id,row.status]));
+      expect(actual[12]).toBe('finalized');expect(actual[14]).toBe('active');expect(actual[15]).toBe('active');expect(actual[16]).toBe('active');expect(actual[20]).toBe('draft');
+    }finally{await state.connection.query(`DROP TABLE ${table}`);}
   });
   it('activates the approved draft and supersedes only the same provider’s prior plans, leaving the second provider active', async () => {
     const result = await completeTreatmentPlanSupervisorApproval(plan, dependencies());
