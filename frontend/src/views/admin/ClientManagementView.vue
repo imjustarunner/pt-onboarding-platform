@@ -412,13 +412,19 @@
     </div>
 
     <div v-if="pagedClients.length > 0 || (!loading && filteredClients.length > 0)" class="clients-table-container" data-tour="clients-table-container">
+      <div v-if="inactiveMergeSelection.size" class="bulk-bar" aria-label="School charts to compare">
+        <span>{{ inactiveMergeSelection.size }} inactive school chart{{ inactiveMergeSelection.size === 1 ? '' : 's' }} selected for merge</span>
+        <button class="btn btn-secondary btn-sm" type="button" @click="inactiveMergeSelection = new Map()">Clear inactive selection</button>
+        <button v-if="selectedMergePair.length === 2" class="btn btn-primary btn-sm" type="button" :disabled="bulkWorking || loading" @click="manualMergeCharts = selectedMergePair">Merge accounts</button>
+        <span v-else>Select two charts total to compare them.</span>
+      </div>
       <div v-if="selectedIds.size > 0" class="bulk-bar">
         <div class="bulk-left">
           <strong>{{ selectedIds.size }}</strong> selected
           <button class="btn btn-secondary btn-sm" type="button" @click="clearSelection">Clear</button>
         </div>
         <div class="bulk-right">
-          <button v-if="selectedMergePair.length === 2" class="btn btn-secondary btn-sm" type="button" :disabled="bulkWorking || loading" @click="manualMergeCharts = selectedMergePair">Merge accounts</button>
+          <button v-if="!inactiveMergeSelection.size && selectedMergePair.length === 2" class="btn btn-secondary btn-sm" type="button" :disabled="bulkWorking || loading" @click="manualMergeCharts = selectedMergePair">Merge accounts</button>
           <button v-if="canInvitePortal" class="btn btn-primary btn-sm" type="button" :disabled="selectedIds.size > 200 || loading" @click="openPortalInvites(selectedIds)">Invite selected to portal</button>
           <div class="bulk-group">
             <select v-model="bulkPromoteYear" class="filter-select">
@@ -585,6 +591,7 @@
           >
             <td class="select-cell" @click.stop>
               <input v-if="!isInactive(client)" type="checkbox" :checked="selectedIds.has(client.id)" @change.stop="toggleSelected(client.id)" />
+              <input v-else-if="canSelectInactiveForMerge(client)" type="checkbox" :checked="inactiveMergeSelection.has(client.id)" :aria-label="`Compare inactive chart ${getClientDisplay(client)}`" @change.stop="toggleInactiveMerge(client)" />
             </td>
             <td
               data-label="Name" class="initials-cell col-initials"
@@ -1510,7 +1517,8 @@ const clientSummary = computed(() => {
   return summarizeClients(filteredClients.value);
 });
 
-const isInactive = client => ['inactive', 'terminated'].includes(String(client?.client_status_key || '').toLowerCase());
+const isInactive = client => String(client?.status || '').toUpperCase() === 'ARCHIVED'
+  || ['inactive', 'terminated'].includes(String(client?.client_status_key || '').toLowerCase());
 const getClientRowStyle = (client) => isInactive(client) ? {} : rowAccentStyle(client, { platformMode: usingServerPagination.value });
 const getAffiliationBadgeStyle = (client) => affiliationBadgeStyle(client, { platformMode: usingServerPagination.value });
 const getInitialsStyle = (client) => initialsStyle(client, { platformMode: usingServerPagination.value });
@@ -2027,10 +2035,20 @@ async function onBulkProvidersUpdated(result){
 const manualMergeCharts = ref(null);
 const manualMergeDialog = ref(null);
 const manualMergeBusy = ref(false);
+const inactiveMergeSelection = ref(new Map());
+const canSelectInactiveForMerge = client => canMarkInactive.value
+  && (client.client_type === 'school' || client.organization_type === 'school' || client.has_school_assignment)
+  && !client.merged_into_client_id
+  && client.identifier_code !== ('M' + String(Number(client.id) % 100000).padStart(5, '0'));
+function toggleInactiveMerge(client) {
+  const next = new Map(inactiveMergeSelection.value);
+  if (next.has(client.id)) next.delete(client.id);
+  else next.set(client.id, client);
+  inactiveMergeSelection.value = next;
+}
 const selectedMergePair = computed(() => {
-  if (!canMarkInactive.value || selectedIds.value.size !== 2) return [];
-  return [...selectedIds.value].map(id => selectedClientRecords.value.get(id))
-    .filter(chart => chart && String(chart.status).toUpperCase() !== 'ARCHIVED');
+  if (!canMarkInactive.value || selectedIds.value.size + inactiveMergeSelection.value.size !== 2) return [];
+  return [...[...selectedIds.value].map(id => selectedClientRecords.value.get(id)), ...inactiveMergeSelection.value.values()].filter(Boolean);
 });
 watch(manualMergeDialog, dialog => dialog?.showModal(), { flush: 'post' });
 function closeManualMerge() { if (!manualMergeBusy.value) manualMergeCharts.value = null; }
@@ -2039,6 +2057,7 @@ function openManualMergeChart(chart) {
   openClientDetail(chart);
 }
 function finishManualMerge() {
+  inactiveMergeSelection.value = new Map();
   clearSelection();
   fetchClients();
   loadSideCounts();

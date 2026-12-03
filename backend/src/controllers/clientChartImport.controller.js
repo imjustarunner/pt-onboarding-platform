@@ -34,9 +34,13 @@ export async function startChartRecordsImport(req,res,next){try{
  const selectedSections=req.body?.selectedSections??null;
  if(Array.isArray(selectedSections))for(const section of selectedSections)requireSectionAccess(req,section);
  const onlyIncomplete=req.body?.onlyIncomplete===true;
+ const preserveLifecycle=req.body?.preserveLifecycle===true;
+ if (preserveLifecycle && !['admin','super_admin'].includes(req.user.role)) {
+  throw Object.assign(new Error('Agency administrator access is required for chart recovery.'), { status:403 });
+ }
  const actor=Number(req.user.id);
- const progress=await (selectedSections!==null||onlyIncomplete
-  ? beginClientChartImport(scope,sections,actor,{selectedSections,...(onlyIncomplete ? {onlyIncomplete} : {})})
+ const progress=await (selectedSections!==null||onlyIncomplete||preserveLifecycle
+  ? beginClientChartImport(scope,sections,actor,{selectedSections,...(onlyIncomplete ? {onlyIncomplete} : {}),...(preserveLifecycle ? {preserveLifecycle} : {})})
   : beginClientChartImport(scope,sections,actor));
  await logAuditEvent(req,{actionType:'client_records_import_started',agencyId:scope.agencyId,targetType:'client',targetId:scope.clientId});
  res.set('Cache-Control','no-store').json({progress});

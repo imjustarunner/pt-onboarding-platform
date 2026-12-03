@@ -2,7 +2,8 @@ import { assertCompatibleGuardianLinks } from './clientEnrollmentMerge.service.j
 import clinicalPool from '../config/clinicalDatabase.js';
 import { randomUUID,createHash } from 'node:crypto';
 import {schoolProtectedEvidence,schoolKeeperRequirement} from './schoolMergeOverlap.service.js';
-import { requireMatchingClientIdentities,schoolReconciliationIdentity } from '../utils/clientNameDuplicate.js';
+import { schoolDuplicateChartColumns } from './clientNameDuplicate.service.js';
+import { isSchoolChart, requireMatchingClientIdentities, schoolReconciliationIdentity, validBirthDate } from '../utils/clientNameDuplicate.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { resolveClientRecordAccess } from './clientRecordAccess.service.js';
@@ -25,8 +26,7 @@ export async function clientDuplicateReviewAgencies(user) {
 
 async function loadReviewRecords(db, ids, lock = false) {
   const [rows] = await db.execute(`SELECT c.id, c.status, c.agency_id, c.full_name, c.date_of_birth,c.initials,c.client_type,c.organization_id, org.organization_type, a.name AS agency_name, i.identity_id,
-    EXISTS(SELECT 1 FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
-      WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school') AS has_school_assignment
+    ${schoolDuplicateChartColumns}
     FROM clients c JOIN agencies a ON a.id=c.agency_id
     LEFT JOIN agencies org ON org.id=c.organization_id
     LEFT JOIN client_chart_identity_members i ON i.client_id=c.id
@@ -38,7 +38,9 @@ function assertReviewableRecords(rows, allowed, expectedCount) {
   if (rows.length !== expectedCount || rows.some(row => !allowed.has(Number(row.agency_id)))) {
     throw fail(403, 'Access to every selected client chart is required.');
   }
-  if (rows.some(row => String(row.status).toUpperCase() === 'ARCHIVED')) {
+  const merged = rows.find(row => row.merged_into_client_id);
+  if (merged) throw fail(409, `Chart #${merged.id} has already been merged. Open combined chart #${merged.merged_into_client_id}.`);
+  if (!schoolReconciliationIdentity(rows) && rows.some(row => String(row.status).toUpperCase() === 'ARCHIVED') && !rows.some(isSchoolChart)) {
     throw fail(409, 'Choose active client charts.');
   }
 }
@@ -75,7 +77,17 @@ export async function reviewClientChartIdentity(user, keepId, sourceIds, {school
   // Authorized database rows decide whether this is a school reconciliation;
   // directory projections and older callers may omit the school-mode flag.
   schoolReconciliation=!crossAgency && Boolean(schoolReconciliationIdentity(records));
-  if(!schoolReconciliation)requireMatchingClientIdentities(records);
+  if (!schoolReconciliation) {
+    if (!crossAgency && records.length === 2 && records.some(isSchoolChart)) {
+      const dates = records.map(record => validBirthDate(record.date_of_birth));
+      if (dates.every(Boolean) && dates[0] !== dates[1]) {
+        throw fail(409, 'These school charts have different birth dates. Verify both dates against the original records before comparing them again.');
+      }
+      throw fail(409, 'Verify the school charts’ legal names, initials and birth dates. An initials-only chart needs matching initials and birth date, or a shared school and a birth date verified on one chart.');
+    }
+    if (records.some(row => String(row.status).toUpperCase() === 'ARCHIVED')) throw fail(409, 'Choose active charts to link across agencies.');
+    requireMatchingClientIdentities(records);
+  }
   const [signed] = crossAgency ? [[]] : await clinicalPool.execute(`SELECT id FROM clinical_notes WHERE client_id IN (${sourceIds.map(()=>'?')}) AND provider_signed_at IS NOT NULL LIMIT 1`, sourceIds);
   let claims=[];
   if(!crossAgency){

@@ -81,8 +81,9 @@
       </p>
       <template v-if="model">
         <div v-if="planAuthoring && !manualOnly && !guidedItem" class="narriva-plan-actions">
-          <button v-if="guidedPlanReview && model.goals.some(hasGoalContent)" type="button" class="na-btn-outline" :disabled="!!activeSuggestion || saving" @click="reviseSelectedGoals(true)">
-            Rewrite this entire treatment plan and objectives using Narriva <small>(optional)</small>
+          <button v-if="guidedPlanReview && model.goals.some(hasGoalContent)" type="button" class="na-btn-primary narriva-plan-button" :disabled="!!activeSuggestion || saving" @click="reviseSelectedGoals(true)">
+            <img :src="NARRIVA_BRAND.icon" alt="" />
+            Rewrite the full plan with Narriva
           </button>
           <button type="button" v-if="!model.goals.some(goal => goal.goalText.trim())" class="na-btn-primary narriva-plan-button" :disabled="suggestingPlan || !!rewriteKey || saving" @click="runNarrivaPlan()">
             <img :src="NARRIVA_BRAND.icon" alt="" />
@@ -94,7 +95,7 @@
           <p v-if="draftNotice && draftNotice !== 'Draft saved.'" role="status">{{ draftNotice }}</p>
         </div>
         <details v-if="planAuthoring && !manualOnly && !guidedItem && model.goals.some(hasGoalContent)" class="na-plan-assist" aria-label="Revise selected treatment goals">
-          <summary>Revise selected goals with Narriva (optional)</summary>
+          <summary>Revise with Narriva · Choose goals</summary>
           <p>Choose the goals to change and describe what to rewrite.</p>
           <div class="na-goal-options">
             <template v-for="(goal, index) in model.goals" :key="goal.editorKey">
@@ -2201,7 +2202,8 @@ async function discardDraft() {
 .na-plan-section .na-input[aria-invalid="true"], .na-plan-section .na-textarea[aria-invalid="true"], .na-plan-section :deep(.frequency-select [aria-invalid="true"]) { border-color: #b42318; background: #fff6f5; }
 .na-plan-section .na-required-text { color: #a1261c; }
 .na-plan-assist { margin-block: 10px; padding: 7px 9px; border: 1px solid #cfdeeb; border-radius: 4px; background: #f5f8fb; }
-.na-plan-assist summary { color: #174d77; font-weight: 650; cursor: pointer; }
+.na-plan-assist summary { color:#174d77; background:#edf6ff; border:1px solid #a8c5dd; border-radius:8px; padding:10px 12px; font-weight:700; cursor:pointer; }
+.na-plan-assist summary:focus-visible { outline:3px solid #215c93; outline-offset:3px; }
 .na-clinical-text { margin: 6px 0 0; white-space: pre-wrap; }
 @media (max-width: 600px) {
   .na-plan-paper .na-modal-head { flex-wrap: wrap; }

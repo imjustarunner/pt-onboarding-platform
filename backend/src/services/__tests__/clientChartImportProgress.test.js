@@ -79,3 +79,13 @@ it('reports actual status on a retry and never reopens an enrollment closed afte
  expect(await completeClientChartImport(scope,10,{db,readRecord})).toMatchObject({status:'complete',clientStatus:null});
  expect(m.current).not.toHaveBeenCalled();
 });
+
+it('finishes an administrator recovery import without changing an inactive client’s lifecycle', async () => {
+ await beginClientChartImport(scope, ['demographics'], 10, { db, preserveLifecycle:true });
+ expect(state.preserveLifecycle).toBe(true);
+ m.readStatus.mockResolvedValue(null);
+ await expect(completeClientChartImport(scope, 10, { db, readRecord })).resolves.toMatchObject({
+  status:'complete', preserveLifecycle:true, clientStatus:null
+ });
+ expect(m.current).not.toHaveBeenCalled();
+});

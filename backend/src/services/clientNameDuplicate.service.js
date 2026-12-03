@@ -1,5 +1,14 @@
 import pool from '../config/database.js';
-import { flaggedClientIdsFromGroups, groupClientsByFirstLastName } from '../utils/clientNameDuplicate.js';
+import { flaggedClientIdsFromGroups, groupClientsByFirstLastName, isSchoolChart, schoolChartOrganizationIds } from '../utils/clientNameDuplicate.js';
+
+// Shared projection for the directory, merge preview and transactional reread.
+export const schoolDuplicateChartColumns = `
+  (SELECT GROUP_CONCAT(DISTINCT sa.organization_id ORDER BY sa.organization_id)
+     FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
+     WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school') AS school_organization_ids,
+  (SELECT h.to_value FROM client_status_history h
+     WHERE h.client_id=c.id AND h.field_changed='merged_into_client'
+     ORDER BY h.id DESC LIMIT 1) AS merged_into_client_id`;
 
 export async function findNameDuplicateGroups({
   agencyIds = [],
@@ -36,6 +45,7 @@ export async function findNameDuplicateGroups({
       c.created_at,
       c.submission_date,
       c.updated_at,
+      ${schoolDuplicateChartColumns},
       identity.identity_id
     FROM clients c
     LEFT JOIN agencies org ON org.id = c.organization_id
@@ -48,19 +58,26 @@ export async function findNameDuplicateGroups({
         OR NULLIF(TRIM(c.initials), '') IS NOT NULL)
   `;
   if (!includeArchived) {
-    sql += ` AND UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'`;
+    sql += ` AND (UPPER(COALESCE(c.status, '')) <> 'ARCHIVED'
+      OR c.client_type='school' OR org.organization_type='school'
+      OR EXISTS(SELECT 1 FROM client_organization_assignments sa JOIN agencies school ON school.id=sa.organization_id
+        WHERE sa.client_id=c.id AND sa.is_active=1 AND school.organization_type='school'))`;
   }
   sql += ' ORDER BY c.id ASC';
 
   const [rows] = await pool.execute(sql, agencyIds);
-  const groups = groupClientsByFirstLastName(rows || [])
+  const groups = groupClientsByFirstLastName((rows || []).filter(row => !row.merged_into_client_id))
     .filter(({ members }) => members.some(member =>
       (!agencyId || Number(member.agency_id) === agencyId)
-      && (!organizationId || Number(member.organization_id) === organizationId)))
+      && (!organizationId || Number(member.organization_id) === organizationId || schoolChartOrganizationIds(member).includes(organizationId))))
     .filter(({ members }) => !members[0].identity_id || members.some(member => member.identity_id !== members[0].identity_id))
     .map(group => ({
       ...group,
-      members: group.members.map(({ identity_id, ...member }) => member)
+      members: group.members.map(({ identity_id, merged_into_client_id, school_organization_ids, ...member }) => ({
+        ...member,
+        has_school_assignment: Boolean(school_organization_ids),
+        inactiveMergeEligible: isSchoolChart({ ...member, school_organization_ids })
+      }))
     }));
   return {
     groups,

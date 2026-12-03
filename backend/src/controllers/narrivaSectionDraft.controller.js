@@ -29,7 +29,7 @@ export function createNarrivaSectionDraftHandler(dependencies = {}) {
   const features = dependencies.features || narrivaFeatures;
   return async (req, res, next) => {
     try {
-      const body = req.body || {}, allowed = new Set(['agencyId', 'clientId', 'clinicalSessionId', 'serviceCode', 'section', 'inputText', 'selectedTreatmentPlanId']);
+      const body = req.body || {}, allowed = new Set(['agencyId', 'clientId', 'clinicalSessionId', 'serviceCode', 'section', 'inputText', 'selectedTreatmentPlanId', 'acknowledgePlanException']);
       if (Object.keys(body).some(key => !allowed.has(key)) || body.section !== 'Plan') throw fail(422, 'Only a Plan section preview is supported.');
       const agencyId = positive(body.agencyId), clientId = positive(body.clientId), sessionId = positive(body.clinicalSessionId);
       const inputText = String(body.inputText || '').trim();
@@ -57,7 +57,7 @@ export function createNarrivaSectionDraftHandler(dependencies = {}) {
         const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: session.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date).map(part => [part.type, part.value]));
         dateOfService = `${parts.year}-${parts.month}-${parts.day}`;
       }
-      await planEligibility({ agencyId, clientId, providerUserId:session.provider_user_id, dateOfService, ...(body.selectedTreatmentPlanId ? { referencePlanId: positive(body.selectedTreatmentPlanId) } : {}) });
+      await planEligibility({ agencyId, clientId, providerUserId:session.provider_user_id, dateOfService, ...(body.acknowledgePlanException === true ? { acknowledgePlanException: true } : {}), ...(body.selectedTreatmentPlanId ? { referencePlanId: positive(body.selectedTreatmentPlanId) } : {}) });
       const guidance = await guidanceProvider({ agencyId, userId: req.user.id, source: session, meta: { ...metadata, toolId, serviceCode: actualService }, service: { code: actualService } });
       const privacyContext = privacy({ clientNames: [client.full_name, client.first_name, client.last_name, client.initials], providerNames: [req.user.first_name, req.user.last_name, req.user.firstName, req.user.lastName] });
       const prompt = [buildPromptForTool({ tool, inputText }), guidance.guidance,

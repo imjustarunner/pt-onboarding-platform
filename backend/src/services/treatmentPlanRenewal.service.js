@@ -10,6 +10,10 @@ export function treatmentPlanImportVideoUrl(value) {
   }
 }
 
+const acknowledgementDefaultAgencies = new Set([
+  'itsco', 'nlu', 'nextlevelup', 'nextleveluplcc', 'next-level-up', 'tisi', 'inner-strength', 'innerstrength', 'theinnerstrengthinstitute'
+]);
+
 export function normalizeRenewalPolicy(agency = {}) {
   let flags = agency.feature_flags || {};
   if (typeof flags === 'string') { try { flags = JSON.parse(flags); } catch { flags = {}; } }
@@ -17,6 +21,9 @@ export function normalizeRenewalPolicy(agency = {}) {
   const healthcare = ['agency', 'clinical'].includes(String(agency.organization_type || 'agency'));
   const days = Number(saved.renewAfterDays || agency.treatment_plan_max_age_days || 90);
   return {
+    requireApprovedPlanForNotes: typeof saved.requireApprovedPlanForNotes === 'boolean'
+      ? saved.requireApprovedPlanForNotes
+      : !acknowledgementDefaultAgencies.has(String(agency.slug || '').trim().toLowerCase()),
     flagEnabled: saved.flagEnabled ?? healthcare,
     forceUpdate: saved.forceUpdate ?? healthcare,
     flagAfterDays: Number(saved.flagAfterDays || 75),

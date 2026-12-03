@@ -26,9 +26,8 @@
 
     <ProviderTreatmentPlanAssignments v-if="!isLearning" :agency-id="agencyId" :client-id="clientId" :plans="plans" @updated="load" />
     <aside v-if="guidedPlanId" class="ctp-review-guide" aria-label="Next step">
-      <strong>Update the imported treatment plan</strong>
-      <p>Review and edit the plan as needed. Add 1–10 scales, accept the goals and objectives, then sign.</p>
-      <button type="button" class="cdp-btn-primary" :disabled="loading || !plans.some(plan => Number(plan.id) === guidedPlanId && plan.status === 'draft' && String(plan.source_tool_id || '').startsWith('client_records_import:'))" @click="openNoteAidUpdater(guidedPlanId)">Open treatment plan updater</button>
+      <button type="button" class="ctp-review-action" :disabled="loading || !plans.some(plan => Number(plan.id) === guidedPlanId && plan.status === 'draft' && String(plan.source_tool_id || '').startsWith('client_records_import:'))" @click="openNoteAidUpdater(guidedPlanId)">Update the imported treatment plan <span aria-hidden="true">→</span></button>
+      <p>Review the plan, add 1–10 scales, accept the goals and objectives, then sign.</p>
     </aside>
     <div v-if="error" class="error">{{ error }}</div>
     <div v-else-if="loading && !plans.length" class="muted">
@@ -878,6 +877,10 @@ watch(selectedId, () => { goalProgressHistory.value = []; goalProgressHistoryErr
 </script>
 
 <style scoped>
+.ctp-review-action { background:#16578e; color:white; border:1px solid #103e65; border-radius:8px; padding:10px 14px; font:inherit; font-weight:700; cursor:pointer; }
+.ctp-review-action span { margin-inline-start:8px; }
+.ctp-review-action:disabled { opacity:.65; cursor:default; }
+.ctp-review-action:focus-visible { outline:3px solid #215c93; outline-offset:3px; }
 .ctp-review-guide { margin: 12px 0; padding: 16px; border: 1px solid #87a9c5; border-left-width: 4px; border-radius: 8px; background: #edf6ff; }
 .ctp-progress-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:10px 0}.ctp-progress-controls label{display:flex;align-items:center;gap:8px}.ctp-progress-controls select{padding:8px;border:1px solid #cbd5e1;border-radius:6px}.ctp-progress-controls p{flex-basis:100%;margin:0}
 

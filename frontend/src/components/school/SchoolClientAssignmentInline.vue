@@ -25,6 +25,7 @@
 
       <div v-if="selectedProvider" class="scai-days">
         <span class="scai-label">Assigned day</span>
+        <p v-if="selectedProvider.scheduled_days?.length" class="scai-muted">On the school schedule · {{ selectedProvider.scheduled_days.join(', ') }}</p>
         <div v-if="!visibleWorkDays.length" class="scai-muted">
           No open slots for this provider at this school.
         </div>

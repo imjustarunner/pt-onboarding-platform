@@ -2234,10 +2234,30 @@ export const signClinicalNote = async (req, res, next) => {
       return res.status(400).json({ error: { message: 'Choose when to write the termination note before signing.' } });
     }
 
+    delete meta.treatmentPlanException;
+    delete meta.acknowledgePlanException;
     if (isProgressClinicalNote(note, meta)) {
       const sessionMetadata = parseObject(lockedSession?.metadata_json);
       const serviceDate = meta.dateOfService || sessionMetadata.serviceDate || (lockedSession?.scheduled_start_at ? new Intl.DateTimeFormat('en-CA', { timeZone: lockedSession.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(lockedSession.scheduled_start_at)) : null);
-      if(clinicalServiceRequirements({serviceCode:meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code}).requireExistingGoals)meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId: note.agency_id, clientId: note.client_id, providerUserId:note.created_by_user_id, dateOfService: serviceDate, referencePlanId: Number(meta.selectedTreatmentPlanId) || null });
+      if (clinicalServiceRequirements({ serviceCode: meta.underlyingServiceCode || meta.serviceCode || lockedSession?.service_code }).requireExistingGoals) {
+        meta.treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({
+          agencyId: note.agency_id,
+          clientId: note.client_id,
+          providerUserId: note.created_by_user_id,
+          dateOfService: serviceDate,
+          referencePlanId: Number(meta.selectedTreatmentPlanId) || null,
+          acknowledgePlanException: req.body?.acknowledgePlanException === true
+        });
+        if (meta.treatmentPlanEligibility.exceptionAcknowledged) {
+          meta.treatmentPlanException = {
+            acknowledgedByUserId: req.user.id,
+            acknowledgedAt: new Date().toISOString(),
+            dateOfService: serviceDate,
+            code: meta.treatmentPlanEligibility.code,
+            statement: 'I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.'
+          };
+        }
+      }
       if (!note.primary_diagnosis_id && !meta.primaryDiagnosisId) {
         meta.flags = { ...(meta.flags || {}), missingDiagnosis: true };
       }
@@ -2394,7 +2414,7 @@ export const signClinicalNote = async (req, res, next) => {
       } catch {
         meta = {};
       }
-      await ClinicalTreatmentObjectiveRating.linkToClinicalNote({
+      if (!meta.treatmentPlanException) await ClinicalTreatmentObjectiveRating.linkToClinicalNote({
         agencyId: note.agency_id,
         clientId: note.client_id,
         clinicalNoteId: noteId,
@@ -4165,13 +4185,17 @@ export const saveTreatmentPlanRenewalPolicy = async (req, res, next) => {
     if (typeof p.flagEnabled !== 'boolean' || typeof p.forceUpdate !== 'boolean' || !Number.isInteger(p.flagAfterDays) || !Number.isInteger(p.renewAfterDays) || p.flagAfterDays < 1 || p.renewAfterDays < p.flagAfterDays || p.renewAfterDays > 3650 || (p.renewByDate && (!/^\d{4}-\d{2}-\d{2}$/.test(p.renewByDate) || !Number.isFinite(Date.parse(p.renewByDate))))) {
       return res.status(400).json({ error: { message: 'Use valid renewal settings: flag days must be between 1 and the renewal interval (up to 3650 days).' } });
     }
+    if (p.requireApprovedPlanForNotes !== undefined && typeof p.requireApprovedPlanForNotes !== 'boolean') {
+      return res.status(400).json({ error: { message: 'Choose whether an approved plan is required for progress notes.' } });
+    }
+    const existingPolicy = await loadRenewalPolicy(agencyId);
     const videoUrl = treatmentPlanImportVideoUrl(p.importReviewVideoUrl);
     if (p.importReviewVideoUrl != null && p.importReviewVideoUrl !== '' && !videoUrl) {
       return res.status(400).json({ error: { message: 'Use an HTTPS link for the Bring Up to Date video.' } });
     }
     const importReviewVideoUrl = p.importReviewVideoUrl === undefined
-      ? (await loadRenewalPolicy(agencyId)).importReviewVideoUrl : videoUrl;
-    const policy = { importReviewVideoUrl, flagEnabled: p.flagEnabled, forceUpdate: p.forceUpdate, flagAfterDays: p.flagAfterDays, renewAfterDays: p.renewAfterDays, renewByDate: p.renewByDate || null };
+      ? existingPolicy.importReviewVideoUrl : videoUrl;
+    const policy = { importReviewVideoUrl, requireApprovedPlanForNotes: p.requireApprovedPlanForNotes ?? existingPolicy.requireApprovedPlanForNotes, flagEnabled: p.flagEnabled, forceUpdate: p.forceUpdate, flagAfterDays: p.flagAfterDays, renewAfterDays: p.renewAfterDays, renewByDate: p.renewByDate || null };
     await pool.execute("UPDATE agencies SET treatment_plan_max_age_days = ?, feature_flags = JSON_SET(COALESCE(feature_flags, JSON_OBJECT()), '$.treatmentPlanRenewal', CAST(? AS JSON)) WHERE id = ?", [policy.renewAfterDays, JSON.stringify(policy), agencyId]);
     res.json({ policy });
   } catch (e) { next(e); }

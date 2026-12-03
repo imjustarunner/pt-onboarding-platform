@@ -33,6 +33,7 @@
             class="provider-block"
           >
             <div class="provider-heading">{{ providerDisplayName(prov) }}</div>
+            <p v-if="prov.scheduled_days?.length" class="muted">On the school schedule · {{ prov.scheduled_days.join(', ') }}</p>
 
             <div v-if="!visibleWorkDays(prov).length" class="empty small">
               No days with slots remaining at this school yet.
