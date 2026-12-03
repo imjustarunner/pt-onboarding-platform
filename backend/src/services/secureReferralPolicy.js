@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-export const SECURE_REFERRAL_SITES=Object.freeze({itsco:{name:'ITSCO',fax:'719-431-8895',path:'itscoreferrals'},nlu:{name:'Next Level Up',fax:'919-750-0350',path:'nlureferrals'},tisi:{name:'Inner Strength',fax:'719-302-2551',path:'innerstrengthreferrals'}});
+export const SECURE_REFERRAL_SITES=Object.freeze({itsco:{name:'ITSCO',fax:'719-431-8895',path:'itscoreferrals'},nlu:{name:'Next Level Up',fax:'719-750-0350',path:'nlureferrals'},tisi:{name:'Inner Strength',fax:'719-302-2551',path:'innerstrengthreferrals'}});
 export const REFERRAL_CONSENT_VERSION='2026-12-02';
 export const referralFail=(message,status=400)=>Object.assign(new Error(message),{status,safe:true});
 export const referralDigest=value=>crypto.createHash('sha256').update(value).digest();

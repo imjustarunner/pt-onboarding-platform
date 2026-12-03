@@ -39,7 +39,7 @@ try{
   else if(url.pathname.includes('/auth/'))status=401;
   return request.respond({status,contentType:'application/json',body:JSON.stringify(body)});
  });
- for(const [url,fax]of [['/itscoreferrals','719-431-8895'],['/nlureferrals','919-750-0350'],['/innerstrengthreferrals','719-302-2551']]){
+ for(const [url,fax]of [['/itscoreferrals','719-431-8895'],['/nlureferrals','719-750-0350'],['/innerstrengthreferrals','719-302-2551']]){
   await page.goto(origin+url,{waitUntil:'networkidle0'});await page.waitForSelector('main.secure-referral form');
   const content=await page.$eval('main',element=>element.textContent);assert.ok(content.includes(fax));assert.ok(content.includes('AuricWell facilitates'));
   assert.equal(await page.$('input[type=date]'),null);assert.equal(await page.$('input[type=file]'),null);

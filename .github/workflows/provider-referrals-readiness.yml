@@ -1,4 +1,4 @@
-name: People Operations migration readiness
+name: Provider referrals migration readiness
 on:
   push:
     branches: [codex/provider-referrals-release-20261202]

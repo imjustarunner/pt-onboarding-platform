@@ -21,12 +21,12 @@ Historical plans previously superseded by the global rule are **not automaticall
 | Receiving practice | AuricWell page | Displayed referral fax |
 | --- | --- | --- |
 | ITSCO | `https://auricwell.com/itscoreferrals` | 719-431-8895 |
-| Next Level Up | `https://auricwell.com/nlureferrals` | 919-750-0350 |
+| Next Level Up | `https://auricwell.com/nlureferrals` | 719-750-0350 |
 | Inner Strength | `https://auricwell.com/innerstrengthreferrals` | 719-302-2551 |
 
 `/tisireferrals` is an Inner Strength alias. The three managed agency websites redirect `/referrals`, `/referral` and `/make-a-referral`, including trailing slashes, to their AuricWell page. Referral links in the websites also use these destinations. Redirects omit incoming queries. The central pages can be linked from any external website; an external site's owner can point its `/referrals` redirect at the corresponding AuricWell URL without using the managed website feature.
 
-The form shows the practice identity and AuricWell as the facilitator, with the supplied fax alternative. No fax provider settings, inbound fax routing or production telephone configuration were changed. In particular, verify the owner-supplied NLU **919** number against the operational fax configuration; this feature does not silently replace an existing **719** inbound route.
+The form shows the practice identity and AuricWell as the facilitator, with the supplied fax alternative. No fax provider settings, inbound fax routing or production telephone configuration were changed. Coordinator update, December 2: production routes NLU to **719-750-0350**. The owner confirmed that number after reviewing the original handoff’s 919 area-code mismatch. The page, tests and browser check now use 719; inbound routing is unchanged.
 
 ## Referral lifecycle and referrers
 
