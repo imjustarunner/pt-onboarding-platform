@@ -1,0 +1,54 @@
+{
+  "sourceSha256": "f600647444cd703d06af787841b74989603dba66be321bb9ba8eb1bae12489f2",
+  "mysqlVersion": "8.0.44",
+  "shape": {
+    "columns": [
+      {
+        "name": "inbox_message_key",
+        "kind": "int",
+        "columnType": "int unsigned",
+        "nullable": "YES",
+        "extra": "VIRTUAL GENERATED",
+        "expression": "crc32(trim(trailing weight_string((_utf8mb4\\' \\' collate utf8mb4_unicode_ci)) from weight_string((convert(json_unquote(json_extract(`metadata`,_utf8mb4\\'$.internetMessageId\\')) using utf8mb4) collate utf8mb4_unicode_ci))))"
+      },
+      {
+        "name": "inbox_thread_key",
+        "kind": "int",
+        "columnType": "int unsigned",
+        "nullable": "YES",
+        "extra": "VIRTUAL GENERATED",
+        "expression": "crc32(trim(trailing weight_string((_utf8mb4\\' \\' collate utf8mb4_unicode_ci)) from weight_string((convert(json_unquote(json_extract(`metadata`,_utf8mb4\\'$.threadId\\')) using utf8mb4) collate utf8mb4_unicode_ci))))"
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_communications_inbox_message",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 1,
+        "visible": "YES"
+      },
+      {
+        "name": "idx_communications_inbox_message",
+        "position": 2,
+        "columnName": "inbox_message_key",
+        "nonUnique": 1,
+        "visible": "YES"
+      },
+      {
+        "name": "idx_communications_inbox_thread",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 1,
+        "visible": "YES"
+      },
+      {
+        "name": "idx_communications_inbox_thread",
+        "position": 2,
+        "columnName": "inbox_thread_key",
+        "nonUnique": 1,
+        "visible": "YES"
+      }
+    ]
+  }
+}

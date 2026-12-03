@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "mysqlVersion": "8.0.44",
+  "sourceSha256": "f600647444cd703d06af787841b74989603dba66be321bb9ba8eb1bae12489f2",
+  "passedChecks": 7,
+  "tests": [
+    "canonical schema derived from exact SQL on MySQL8.0.44",
+    "verify performs no DDL",
+    "actual online DDL and exact generated/index verification",
+    "successful receipt stays single and DDL is not replayed",
+    "wrong existing generated expression refuses mutation",
+    "failed original history remains unchanged",
+    "bounded lock failure and a documented fresh-state retry"
+  ],
+  "failures": 0,
+  "skips": 0,
+  "productionConnectionsUsed": 0
+}
