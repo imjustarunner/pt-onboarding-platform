@@ -162,8 +162,12 @@ export async function preserveSchoolMergeReferences(db,keepId,sourceId,{agencyId
     SELECT ?,source_years.agency_id,source_years.school_year,source_years.grade,'reviewed_school_merge',? FROM client_school_years AS source_years WHERE source_years.client_id=?
     ON DUPLICATE KEY UPDATE grade=COALESCE(client_school_years.grade,VALUES(grade))`,[keepId,actorUserId,sourceId]);
   for(const table of ['referral_packet_upload_drafts'])await db.execute(`UPDATE ${table} SET created_client_id=? WHERE created_client_id=? AND agency_id=?`,[keepId,sourceId,agencyId]);
+  // Task metadata also contains nulls and non-client references. Compare JSON
+  // values directly: casting those values to integers aborts strict-mode merges.
+  // Retain support for both numeric IDs and legacy canonical string IDs.
   await db.execute(`UPDATE tasks SET metadata=JSON_SET(metadata,'$.clientId',?),updated_at=CURRENT_TIMESTAMP
-    WHERE assigned_to_agency_id=? AND JSON_VALID(metadata) AND CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.clientId')) AS UNSIGNED)=?`,[keepId,agencyId,sourceId]);
+    WHERE assigned_to_agency_id=? AND JSON_EXTRACT(IF(JSON_VALID(metadata),metadata,NULL),'$.clientId')
+      IN (CAST(? AS JSON),CAST(? AS JSON))`,[keepId,agencyId,JSON.stringify(Number(sourceId)),JSON.stringify(String(sourceId))]);
   await db.execute(`INSERT INTO client_status_history(client_id,changed_by_user_id,field_changed,from_value,to_value,note)
     VALUES (?,?,'school_client_reconciliation',?,?,?)`,[keepId,actorUserId,String(sourceId),String(keepId),'Reviewed school merge; older care status and assignments retained; imported update work preserved. Original source chart and audit events retained.']);
 }

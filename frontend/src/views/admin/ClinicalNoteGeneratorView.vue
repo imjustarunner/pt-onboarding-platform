@@ -2194,12 +2194,14 @@ async function openTransitionIntake() {
 }
 const treatmentPlanRenewalPolicy = ref({ ...DEFAULT_RENEWAL_POLICY });
 const chartTreatmentPlans = ref([]);
+const documentationPlanKeys = ref(null);
 const notePlanOverride = ref(null);
 const requestedNotePlanId = ref(null);
 const loadingNotePlanHistory = ref(false);
 const notePlanHistoryError = ref('');
 const encounterPlans = computed(() => chartTreatmentPlans.value.filter(plan =>
   Number(plan.agency_id) === Number(chartAgencyIdForSave.value) && Number(plan.client_id) === effectiveClientId.value));
+const automaticEncounterPlans = computed(() => encounterPlans.value.filter(plan => documentationPlanKeys.value === null || documentationPlanKeys.value.has(`${plan.agency_id}:${plan.client_id}:${plan.id}`)));
 const notePlanHistory = computed(() => encounterPlans.value.filter(plan =>
   isEncounterPlanReference(plan, dateOfService.value)).sort(compareTreatmentPlanVersions));
 let historyRequest = 0;
@@ -2234,7 +2236,7 @@ async function chooseNotePlan(event) {
   sessionObjectiveRatings.value = sessionObjectiveRatings.value.filter(rating => objectiveIds.has(Number(rating.objectiveId)));
   scheduleAutosave(600);
 }
-const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: encounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
+const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
 const planAwaitingReview = computed(() => {
   const eligibleId = Number(encounterPlanEligibility.value.planId);
   if (encounterPlanEligibility.value.eligible && eligibleId) {
@@ -8106,6 +8108,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     let bestIntakeContext = null;
     let lastError = null;
     const allPlans = new Map();
+    const defaultKeys = new Set();
 
     for (const aid of agencies) {
       try {
@@ -8115,7 +8118,8 @@ const loadClientTreatmentPlan = async (clientId) => {
         });
         if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
         const plan = res?.data?.latestPlan || null;
-        for (const row of [...(res.data?.documentationPlans ?? res.data?.plans ?? []), ...(plan ? [plan] : [])]) {
+        for (const row of (res.data?.documentationPlans ?? res.data?.plans ?? [])) defaultKeys.add(`${row.agency_id || aid}:${row.client_id || cid}:${row.id}`);
+        for (const row of [...(res.data?.plans ?? res.data?.documentationPlans ?? []), ...(plan ? [plan] : [])]) {
           const scoped = { ...row, agency_id: row.agency_id || aid, client_id: row.client_id || cid };
           const key = `${scoped.agency_id}:${scoped.client_id}:${scoped.id}`;
           if (!allPlans.has(key) || scoped.goals) allPlans.set(key, scoped);
@@ -8151,17 +8155,19 @@ const loadClientTreatmentPlan = async (clientId) => {
       return effective && effective <= cutoff.toISOString().slice(0, 10);
     }).sort(compareTreatmentPlanVersions);
     const scoped = plan => Number(plan.agency_id) === Number(chartAgencyIdForSave.value);
-    const needed = [...candidates.filter(plan => scoped(plan) && plan.status !== 'draft').slice(0, 5),
+    const needed = [...candidates.filter(plan => scoped(plan) && defaultKeys.has(`${plan.agency_id}:${plan.client_id}:${plan.id}`) && plan.status !== 'draft').slice(0, 5),
+      ...candidates.filter(plan => scoped(plan) && plan.status !== 'draft').slice(0, 5),
       ...rows.filter(plan => scoped(plan) && plan.status === 'draft').sort(compareTreatmentPlanVersions).slice(0, 3)];
-    await Promise.all(needed.filter(plan => !Array.isArray(plan.goals)).map(async plan => {
+    await Promise.all([...new Map(needed.map(plan=>[`${plan.agency_id}:${plan.client_id}:${plan.id}`,plan])).values()].filter(plan => !Array.isArray(plan.goals)).map(async plan => {
       try {
         const { data } = await api.get(`/medical-billing/treatment-plans/${plan.id}`, { params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true });
         if (data?.plan) allPlans.set(`${plan.agency_id}:${plan.client_id}:${plan.id}`, { ...plan, ...data.plan });
       } catch { /* The server remains authoritative when an older full plan is unavailable. */ }
     }));
     if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+    documentationPlanKeys.value = defaultKeys;
     chartTreatmentPlans.value = [...allPlans.values()];
-    const eligibility = evaluateTreatmentPlanForEncounter({ plans: encounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    const eligibility = evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
     const approved = chartTreatmentPlans.value.find(plan => Number(plan.id) === Number(eligibility.planId) && plan.status !== 'draft');
     latestTreatmentPlan.value = approved || encounterPlans.value.filter(plan =>
       ['active', 'final', 'finalized'].includes(plan.status) && Array.isArray(plan.goals)).sort(compareTreatmentPlanVersions)[0] || null;
