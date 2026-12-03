@@ -6,7 +6,7 @@ repo=Path(os.environ['GITHUB_WORKSPACE']).resolve()
 read=lambda name:json.loads((out/name).read_text())
 receipt=read('release-receipt.json')
 sha=receipt['candidateCommit']
-assert sha=='3366d966baceda31ae4dbcdb8b16c8114f4871f3'
+assert sha=='0903abd311628cd7ad2bfd7165b55d4bbc943bdf'
 assert os.environ['GITHUB_REPOSITORY']=='imjustarunner/pt-onboarding-platform'
 changed=subprocess.check_output(['git','diff','--name-only',sha,'HEAD'],cwd=repo,text=True).splitlines()
 assert changed and all(p.startswith('.github/release-verification/') or p=='.github/workflows/school-intake-release-verification.yml' for p in changed)

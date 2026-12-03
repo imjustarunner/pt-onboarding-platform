@@ -9,7 +9,7 @@ permissions:
   actions: read
   checks: read
 concurrency:
-  group: school-intake-3366-readonly-verification
+  group: school-intake-0903-readonly-verification
   cancel-in-progress: false
 jobs:
   verify:

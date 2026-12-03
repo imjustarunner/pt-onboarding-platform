@@ -19,13 +19,15 @@
   "newEnvironmentOrBackfill": false,
   "mainPromoted": true,
   "deployed": false,
-  "status": "Exact tested candidate promoted to main; paired builds and validators running",
+  "status": "Corrected test-only candidate promoted; paired automatic deployment gates running",
   "liveFamilyDraftContentsVerified": false,
   "familyContactOrReentryRequested": false,
   "namedSchoolReportVerificationRequested": true,
-  "candidateCommit": "3366d966baceda31ae4dbcdb8b16c8114f4871f3",
+  "candidateCommit": "0903abd311628cd7ad2bfd7165b55d4bbc943bdf",
   "localFrontendPassed": 1190,
   "localBackendVitestPassed": 100,
   "localNodePassed": 27,
-  "localRunnerSelectionCorrection": "Two node:test files were initially invoked with Vitest; original error report retained; Node runner passes 27 tests"
+  "localRunnerSelectionCorrection": "Two node:test files were initially invoked with Vitest; original error report retained; Node runner passes 27 tests",
+  "supersededCandidate": "3366d966baceda31ae4dbcdb8b16c8114f4871f3",
+  "nativeAcceptanceRuntimeEquivalent": true
 }
