@@ -73,7 +73,7 @@ describe('Note Workspace queue deep links', () => {
     ]));
     expect(wrapper.text()).toContain('Note Workspace');
     expect(wrapper.findAll('a').map((a) => [a.text(), a.attributes('href')])).toEqual(expect.arrayContaining([
-      ['My Dashboard', '/clinic/dashboard'], ['Tasks', '/clinic/tasks']
+      ['My Schedule', '/clinic/my-schedule'], ['Tasks', '/clinic/tasks']
     ]));
     wrapper.unmount();
   });
