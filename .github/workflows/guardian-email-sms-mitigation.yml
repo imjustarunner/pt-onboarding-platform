@@ -1,0 +1,33 @@
+name: Guardian email SMS inbox CPU mitigation
+on:
+  push:
+    branches: [codex/guardian-email-sms-verification-20261203]
+    paths: ['.github/incident-mitigation/guardian-email-sms-20261203/**','.github/workflows/guardian-email-sms-mitigation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: guardian-email-sms-inbox-mitigation
+  cancel-in-progress: false
+jobs:
+  mitigate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Use established authorized CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Reduce backend pressure using the existing immutable image
+        run: python3 .github/incident-mitigation/guardian-email-sms-20261203/mitigate.py
+      - name: Retain actual Cloud-only mitigation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-email-sms-mitigation-proof
+          path: .github/incident-mitigation/guardian-email-sms-20261203/*.json
+          retention-days: 14
