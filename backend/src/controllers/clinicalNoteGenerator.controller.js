@@ -1503,7 +1503,7 @@ export const generateClinicalNote = async (req, res, next) => {
     let treatmentPlanEligibility = null;
     const encounterToolId = serviceBackedNarriva?mappedGeneratorToolId:(requestedToolId || resolveClinicalToolId({ serviceCode, programId },generatorSettings.configuration));
     if (clientId && !terminationRequested && clinicalServiceRequirements({serviceCode:documentationServiceCode || serviceCode}).requireExistingGoals && (isProgressNoteToolId(encounterToolId) || isProgressNoteToolId(resolveClinicalToolId({ serviceCode, programId },generatorSettings.configuration)))) {
-      treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId, clientId, providerUserId:req.user.id, dateOfService });
+      treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId, clientId, providerUserId:req.user.id, dateOfService, referencePlanId: Number(req.body.selectedTreatmentPlanId) || null });
     }
     let termination = null;
     let terminationHistory = null;

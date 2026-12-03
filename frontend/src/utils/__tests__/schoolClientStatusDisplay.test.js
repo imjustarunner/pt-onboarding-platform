@@ -123,3 +123,11 @@ describe('assignedDayDisplay', () => {
  it.each(['school', 'office'])('shows the stored %s status when no catalog label exists', client_type => {
    expect(displaySchoolClientStatusLabel({ client_type, status: 'PACKET', school_status_resolved: true })).toBe('Packet');
  });
+
+it('shows intake status for a new clinical chart with a school affiliation', () => {
+  const result = displaySchoolClientStatusLabel({
+    client_type: 'clinical', organization_type: 'school', organization_id: 42, client_status_key: 'current',
+    created_at: '2026-12-02', submission_date: '2026-12-02'
+  }, new Date('2026-12-03T12:00:00Z'));
+  expect(result).toBe('Received');
+});

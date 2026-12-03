@@ -13,3 +13,23 @@ export async function resolveClientEmail(api,clientId,agencyId) {
 export function composeClientEmail(router,person) {
   openEmailComposer(router,{mode:'new',agencyId:person.agencyId,clientId:person.clientId,to:person.email});
 }
+
+export function guardianEmailRecipients(guardians, { intakeEmail, intakeName, intakeIsSelf } = {}) {
+  const people = new Map();
+  const linkedEmails = new Set();
+  for (const guardian of guardians || []) {
+    const email = String(guardian.email || '').trim().toLowerCase();
+    if (!email) continue;
+    linkedEmails.add(email);
+    let permissions = guardian.permissions_json;
+    if (typeof permissions === 'string') {
+      try { permissions = JSON.parse(permissions); } catch { continue; }
+    }
+    if (String(guardian.relationship_type || '').toLowerCase() === 'self' || permissions?.relationshipRevoked) continue;
+    const name = [guardian.first_name, guardian.last_name].filter(Boolean).join(' ') || 'Guardian';
+    people.set(email, { email, name });
+  }
+  const email = String(intakeEmail || '').trim().toLowerCase();
+  if (email && !intakeIsSelf && !linkedEmails.has(email)) people.set(email, { email, name: intakeName || 'Guardian from intake' });
+  return [...people.values()];
+}

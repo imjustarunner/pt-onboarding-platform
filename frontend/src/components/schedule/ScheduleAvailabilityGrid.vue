@@ -27980,11 +27980,17 @@ watch([virtualSessionSelectedClientIds, virtualSessionClients, bookingServiceCod
   if (ids.length !== 1) return;
   const client = virtualSessionClients.value.find(row => Number(row.id) === ids[0]);
   if (!client) return;
-  const saved = bookingServiceLocationOptions.value.find(location => Number(location.id) === Number(client.defaultServiceLocationId)
-    && (client.clientType === 'school' || !Number(location.schoolOrganizationId) && location.placeOfService !== '03'));
-  const school = client.clientType === 'school'
+  const eligibleSchools = editorClientSchoolLocationOptions.value;
+  const saved = bookingServiceLocationOptions.value.find(location => {
+    if (Number(location.id) !== Number(client.defaultServiceLocationId)) return false;
+    const schoolId = Number(location.schoolOrganizationId);
+    if (!schoolId && location.placeOfService !== '03') return true;
+    return eligibleSchools.some(school => Number(school.schoolOrganizationId) === schoolId)
+      && (!allowedPosForSelectedServiceCode.value || allowedPosForSelectedServiceCode.value.has('03'));
+  });
+  const school = !saved && client.clientType === 'school'
     && (!allowedPosForSelectedServiceCode.value || allowedPosForSelectedServiceCode.value.has('03'))
-    ? editorClientSchoolLocationOptions.value[0] : null;
+    ? eligibleSchools[0] : null;
   if (!school && !saved) return;
   const modality = !school && ['02', '10'].includes(saved?.placeOfService) ? 'TELEHEALTH' : 'IN_PERSON';
   if (editorModality.value !== modality) editorModality.value = modality;

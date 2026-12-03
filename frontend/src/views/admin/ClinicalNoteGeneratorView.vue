@@ -334,19 +334,39 @@
 
         <ClinicalNoteNavigator v-if="!isTerminationAid" />
 
-        <Teleport to="body"><div v-if="pendingDurationChange && !isTerminationAid" role="alertdialog" aria-modal="true" aria-labelledby="duration-code-title" class="na-duration-confirm">
-          <h3 id="duration-code-title">Review the service code</h3>
-          <p>{{ pendingDurationChange.minutes }} minutes is outside the range for {{ pendingDurationChange.currentCode }}.</p>
-          <p v-if="pendingDurationChange.proposedLabel === '90834 × 2'">Verify that the payer permits two units for the scheduled and documented treatment time before approving this change.</p>
-          <p v-if="pendingDurationChange.proposedCode">Change the note's service code to {{ pendingDurationChange.proposedLabel }} and keep this duration?</p>
-          <p v-else>This duration has no supported psychotherapy code. Restore the previous duration to continue.</p>
-          <button v-if="pendingDurationChange.proposedCode" type="button" class="btn btn-primary" @click="decideDurationCodeChange(true)">Yes, update code</button>
-          <button type="button" class="btn btn-secondary" @click="decideDurationCodeChange(false)">{{ pendingDurationChange.previousMinutes ? `No, restore ${pendingDurationChange.previousMinutes} minutes` : 'Keep code; edit duration' }}</button>
-          <p>The appointment's price and booked time are unchanged.</p>
-        </div></Teleport>
-
-        <p v-if="!pendingDurationChange && durationCodeMismatch && !chartNoteReadOnly" role="alert" class="na-duration-mismatch">{{ durationCodeMismatch.minutes }} minutes does not match {{ durationCodeMismatch.currentCode }}. Correct the duration or choose the matching service code before saving, generating, or signing. Your existing note text remains intact.</p>
-
+        <section v-if="requiresProgressPlan && !chartNoteReadOnly && !signedNoteViewerId" class="na-session-card" aria-label="Treatment plan for this session">
+          <h2>Treatment plan for this session</h2>
+          <p v-if="loadingClientPlan" role="status">Checking the plan for this session…</p>
+          <template v-else>
+            <p v-if="clientPlanError" role="alert">{{ clientPlanError }}</p>
+            <p v-else-if="progressPlanBlocksWriting" role="alert">{{ encounterPlanBlockMessage }}</p>
+            <p v-else>{{ activeNotePlan?.title || 'Treatment plan' }} · {{ treatmentPlanDate(activeNotePlan?.effective_date || activeNotePlan?.created_at) || 'Approved' }}</p>
+            <p v-if="progressPlanIsCurrent && encounterPlanEligibility.message">{{ encounterPlanEligibility.message }}</p>
+            <p v-if="progressPlanBlocksWriting && notePlanHistory.length">Choose an approved plan from this client’s chart to use for this visit.</p>
+            <label v-if="notePlanHistory.length" class="na-label">Plan used for this note
+              <select class="na-input" :value="requestedNotePlanId || ''" :disabled="loadingNotePlanHistory || generating" @change="chooseNotePlan">
+                <option value="">{{ progressPlanIsCurrent && !requestedNotePlanId ? 'My documentation plan' : 'Choose an approved plan' }}</option>
+                <option v-for="plan in notePlanHistory" :key="plan.id" :value="plan.id">
+                  {{ treatmentPlanDate(plan.effective_date || plan.created_at) }} · {{ plan.title || 'Treatment plan' }} · #{{ plan.id }}
+                </option>
+              </select>
+            </label>
+            <p v-if="notePlanHistoryError" role="alert">{{ notePlanHistoryError }}</p>
+            <button v-if="progressPlanBlocksWriting && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
+              @click="openTreatmentPlanUpdater({ preserveSession: true })">
+              {{ planAwaitingReview?.status === 'draft' ? 'Continue treatment plan' : latestTreatmentPlan ? 'Review treatment plan' : 'Create treatment plan' }}
+            </button>
+            <button v-if="clientPlanError || awaitingPlanSupervisor" type="button" class="na-btn-outline" @click="loadClientTreatmentPlan(effectiveClientId)">Reload treatment plans</button>
+          </template>
+        </section>
+        <div v-if="durationCodeMismatch && !chartNoteReadOnly && !isTerminationAid" class="na-duration-mismatch" role="status">
+          <p>{{ durationCodeMismatch.minutes }} minutes is outside the range for {{ durationCodeMismatch.currentCode }}.</p>
+          <button v-if="durationCodeMismatch.proposedCode" type="button" class="na-btn-primary"
+            :disabled="narrivaServiceSaving || narrivaServiceLoading" @click="applyDurationServiceCode">
+            Use {{ durationCodeMismatch.proposedLabel }} for {{ durationCodeMismatch.minutes }} minutes
+          </button>
+          <p v-else>Enter the actual duration or select an applicable service code.</p>
+        </div>
         <div v-if="workspaceHydrateDepth && !showAidPicker" class="na-session-loading" role="status">Loading the saved session and note…</div>
         <p v-if="autosaveState && !workspaceHydrateDepth" class="na-autosave-status" role="status">{{ autosaveState }}</p>
         <div v-if="scheduledTimingDiffers && !chartNoteReadOnly && !signedNoteViewerId && !workspaceHydrateDepth && !showAidPicker" class="na-autosave-status na-scheduled-time" role="status">
@@ -377,14 +397,14 @@
           :clinician-label="sessionClinicianLabel"
           :participants-flag="sessionParticipantsFlag"
           :attendees-required="familyAttendeesRequired"
-          :editable="!chartNoteReadOnly && !pendingDurationChange"
+          :editable="!chartNoteReadOnly && !narrivaServiceSaving && !narrivaServiceLoading"
           :finalized="!!signedNoteViewerId"
           :duration-hint="sessionDurationHint"
           :billing-addons="billingAddons"
           :addon-menu-options="noteAidAddonMenuOptions"
           :include-interactive-complexity="includeInteractiveComplexity"
           :include-after-hours99051="includeAfterHours99051"
-          @update:service-code="onQuickSessionServiceCode"
+          @update:service-code="selectEncounterService"
           @toggle-addon-code="toggleManualAddonCode"
         >
           <template #service-information><ServiceInformation v-if="actualServiceCode" presentation="button" :service-code="actualServiceCode" :agency-id="noteAidAgencyId || currentAgencyId" /></template>
@@ -482,8 +502,24 @@
           </div>
         </div>
 
-        <p v-if="narrivaServicePending && !signedNoteViewerId" role="status">An encounter service change needs your confirmation. <button type="button" class="na-btn-outline" @click="focusServiceConfirmation">Review service change</button></p>
-        <section id="encounter-service-confirmation" tabindex="-1" v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && (narrivaServicePending || narrivaServiceLoading || narrivaServiceError || sessionOfficeEventId && !sessionClinicalSessionId)" class="narriva-encounter-confirmation narriva-service-confirm"><p v-if="narrivaServiceLoading" role="status">Verifying the scheduled service…</p><p v-if="narrivaServiceError" role="alert">{{ narrivaServiceError }}</p><button v-if="narrivaServiceError || !sessionClinicalSessionId" type="button" class="na-btn-outline" @click="verifyNarrivaEncounter">Verify encounter service</button><template v-if="narrivaServicePending"><h3>{{ narrivaPendingConfirmation ? 'Finish pending service change' : 'Confirm service-code change' }}</h3><p v-if="narrivaPendingConfirmation">The prior confirmation is pending. Review its preserved service and reason, then explicitly retry it.</p><p v-else-if="narrivaServiceSnapshot.pendingServiceChange">A service change is pending. Its author must finish it before this note can proceed.</p><p>The scheduled encounter still uses {{ narrivaServiceSnapshot.serviceCode || 'its original service' }}. Narriva does not change the billed service automatically.</p><label v-if="narrivaNeedsExtendedReview"><input v-model="narrivaExtendedUnitsReviewed" type="checkbox" /> I verified this payer permits two units of 90834 for this visit’s treatment time and scheduling circumstances.</label><label>Reason / crisis justification<textarea v-model="narrivaServiceReason" :readonly="!!narrivaPendingConfirmation || narrivaServiceSnapshot.pendingServiceChange" class="na-textarea" rows="3" minlength="5" maxlength="4000" /></label><button type="button" class="na-btn-outline" :disabled="narrivaServiceSaving || narrivaNeedsExtendedReview && !narrivaExtendedUnitsReviewed || narrivaServiceSnapshot.pendingServiceChange && !narrivaPendingConfirmation || narrivaServiceReason.trim().length<5" @click="confirmNarrivaService">{{ narrivaServiceSaving?'Checking eligibility…':narrivaPendingConfirmation?'Retry confirmation':'Confirm service change' }}</button></template></section>
+        <section v-if="!signedNoteViewerId && !chartNoteReadOnly && !isClientChartAid && (narrivaServicePending || narrivaServiceLoading || narrivaServiceSaving || narrivaServiceError || sessionOfficeEventId && !sessionClinicalSessionId)"
+          id="encounter-service-confirmation" tabindex="-1" class="narriva-encounter-confirmation narriva-service-confirm">
+          <p v-if="narrivaServiceLoading || narrivaServiceSaving" role="status">{{ narrivaServiceSaving ? 'Saving encounter service…' : 'Loading encounter service…' }}</p>
+          <p v-if="narrivaServiceError" role="alert">{{ narrivaServiceError }}</p>
+          <button v-if="!narrivaServiceSnapshot && !narrivaServiceLoading" type="button" class="na-btn-outline" @click="verifyNarrivaEncounter">Reload encounter service</button>
+          <label v-if="narrivaNeedsExtendedReview && narrivaServicePending">
+            <input v-model="narrivaExtendedUnitsReviewed" type="checkbox" @change="saveSelectedEncounterService" />
+            I verified this payer permits two units of 90834 for this visit.
+          </label>
+          <template v-if="narrivaServicePending && !narrivaServiceSaving">
+            <label v-if="actualServiceCode === '90839' && !narrivaPendingConfirmation">Crisis justification
+              <textarea v-model="narrivaServiceReason" class="na-textarea" rows="3" maxlength="2000" />
+            </label>
+            <button v-if="!narrivaNeedsExtendedReview || narrivaExtendedUnitsReviewed" type="button" class="na-btn-primary"
+              :disabled="narrivaNeedsExtendedReview && !narrivaExtendedUnitsReviewed || actualServiceCode === '90839' && !narrivaPendingConfirmation && narrivaServiceReason.trim().length < 5"
+              @click="saveSelectedEncounterService">{{ narrivaPendingConfirmation || narrivaServiceError ? 'Retry service update' : 'Save selected service' }}</button>
+          </template>
+        </section>
 
         <p v-if="narrivaMappingError" class="error" role="alert">{{ narrivaMappingError }}</p>
         <p v-if="narrivaServiceSnapshot?.durationReview?.requiresReview" class="narriva-encounter-confirmation narriva-duration-review" role="status">{{ narrivaServiceSnapshot.durationReview.reason }}</p>
@@ -867,7 +903,7 @@
         </div>
 
         <!-- STEP 2: Write / generate -->
-        <div class="na-wizard-step2">
+        <div v-show="!requiresProgressPlan || chartNoteReadOnly || signedNoteViewerId || (!loadingClientPlan && !progressPlanBlocksWriting)" class="na-wizard-step2">
           <aside class="na-write-overview">
             <div class="na-card na-card--tight">
               <div class="na-card-head-row">
@@ -939,19 +975,6 @@
           <p>{{ chartPresentingProblem }}</p>
         </section>
         <p v-if="generateError===objectiveReviewMessage" role="alert" class="error">{{objectiveReviewMessage}}</p>
-        <details v-if="showObjectiveRatings && !isTerminationAid && !signedNoteViewerId && notePlanHistory.length > 1" class="na-review-disclosure">
-          <summary>Treatment plan history</summary>
-          <label class="na-label">Plan used for this note
-            <select class="na-input" :value="requestedNotePlanId || ''" :disabled="loadingNotePlanHistory || generating" @change="chooseNotePlan">
-              <option value="">Newest applicable plan</option>
-              <option v-for="plan in notePlanHistory" :key="plan.id" :value="plan.id">
-                {{ treatmentPlanDate(plan.effective_date || plan.created_at) }} · {{ plan.title || 'Treatment plan' }} · #{{ plan.id }}
-              </option>
-            </select>
-          </label>
-          <p v-if="notePlanHistoryError" class="error" role="alert">{{ notePlanHistoryError }}</p>
-          <p v-else-if="requestedNotePlanId" class="hint">Objective ratings are based on the selected version.</p>
-        </details>
         <NoteAidObjectiveRatings
           :key="notePlanOverride?.id || latestTreatmentPlan?.id"
           data-note-section="Treatment plan"
@@ -1975,7 +1998,8 @@ const retentionClientId = computed(
 const effectiveClientId = computed(
   () => Number(selectedClientId.value || 0) || null
 );
-const activeTreatmentGoals = computed(() => activePlanGoals(notePlanOverride.value || latestTreatmentPlan.value));
+const activeNotePlan = computed(() => notePlanOverride.value || latestTreatmentPlan.value);
+const activeTreatmentGoals = computed(() => activePlanGoals(activeNotePlan.value));
 const primaryChartDiagnosis = computed(() => {
   if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.length) return intakeDiagnosisRecommendations.value[0];
   const plan = latestTreatmentPlan.value;
@@ -2205,6 +2229,7 @@ const automaticEncounterPlans = computed(() => encounterPlans.value.filter(plan 
 const notePlanHistory = computed(() => encounterPlans.value.filter(plan =>
   isEncounterPlanReference(plan, dateOfService.value)).sort(compareTreatmentPlanVersions));
 let historyRequest = 0;
+let selectedPlanClientId = null;
 async function loadNotePlanHistorySelection(id) {
   const request = ++historyRequest;
   const plan = notePlanHistory.value.find(row => Number(row.id) === Number(id));
@@ -2216,7 +2241,13 @@ async function loadNotePlanHistorySelection(id) {
       params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true
     });
     if (request !== historyRequest) return false;
+    if (Number(data?.plan?.agency_id) !== Number(chartAgencyIdForSave.value) || Number(data?.plan?.client_id) !== Number(effectiveClientId.value)) {
+      throw new Error('This plan is unavailable for the current chart.');
+    }
     if (!activePlanGoals(data?.plan).length) throw new Error('This version has no usable objectives.');
+    const eligibility = evaluateTreatmentPlanForEncounter({ plans: [data.plan], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    const automatic = evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    if (!automatic.eligible && !eligibility.eligible) throw new Error(eligibility.message);
     notePlanOverride.value = data.plan;
     return true;
   } catch (error) {
@@ -2236,7 +2267,15 @@ async function chooseNotePlan(event) {
   sessionObjectiveRatings.value = sessionObjectiveRatings.value.filter(rating => objectiveIds.has(Number(rating.objectiveId)));
   scheduleAutosave(600);
 }
-const encounterPlanEligibility = computed(() => evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value }));
+const encounterPlanEligibility = computed(() => {
+  const options = { dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value };
+  const automatic = evaluateTreatmentPlanForEncounter({ ...options, plans: automaticEncounterPlans.value });
+  if (!automatic.eligible && notePlanOverride.value) {
+    const selected = evaluateTreatmentPlanForEncounter({ ...options, plans: [notePlanOverride.value] });
+    if (selected.eligible) return selected;
+  }
+  return automatic;
+});
 const planAwaitingReview = computed(() => {
   const eligibleId = Number(encounterPlanEligibility.value.planId);
   if (encounterPlanEligibility.value.eligible && eligibleId) {
@@ -2261,7 +2300,8 @@ const planRenewalStatus = computed(() => {
   return { ...normal, required: !encounterPlanEligibility.value.eligible && encounterPlanEligibility.value.code === 'treatment_plan_expired', expired: encounterPlanEligibility.value.code === 'treatment_plan_expired' };
 });
 const progressPlanIsCurrent = computed(() => !!encounterPlanEligibility.value.eligible);
-const encounterPlanBlockMessage = computed(() => planAwaitingReview.value?.providerApproved && planAwaitingReview.value?.supervisorRequired !== false && !progressPlanIsCurrent.value
+const awaitingPlanSupervisor = computed(() => planAwaitingReview.value?.status === 'draft' && planAwaitingReview.value?.providerApproved && planAwaitingReview.value?.supervisorRequired !== false && !progressPlanIsCurrent.value);
+const encounterPlanBlockMessage = computed(() => awaitingPlanSupervisor.value
   ? 'The provider signed the treatment plan. It needs supervisor approval before this progress note can be signed.'
   : encounterPlanEligibility.value.message);
 
@@ -2635,8 +2675,6 @@ async function seedManualEmptySections() {
 const sessionOfficeEventId = ref(null);
 const sessionClinicalSessionId = ref(null);
 const sessionDurationMinutes = ref(null);
-const pendingDurationChange = ref(null);
-let durationDecisionInProgress = false;
 const durationCodeMismatch = computed(() => {
   const code = String(actualServiceCode.value || '').toUpperCase();
   const minutes = Number(sessionDurationMinutes.value);
@@ -2790,9 +2828,6 @@ function inheritActualSessionSource(context) {
   if (actual && !chartNoteReadOnly.value && !signedNoteViewerId.value && (recordedTreatmentTime.value?.sessionId !== sessionId || recordedTreatmentTime.value?.recordedAt !== actual.recordedAt)) {
     recordedTreatmentTime.value = { ...actual, sessionId };
     applySessionTimingDefaults({ force: true });
-    if (durationCodeMismatch.value && !chartNoteReadOnly.value) {
-      pendingDurationChange.value = { ...durationCodeMismatch.value, previousMinutes: null, loaded: true };
-    }
   }
 }
 const sessionCodeSwitchBanner = ref('');
@@ -3106,7 +3141,9 @@ const hasActualSessionContext = computed(() => !!(
 const needsActualProgressSession = computed(() => !signedNoteViewerId.value && !viewingChartNote.value && !chartNoteReadOnly.value
   && (isProgressAid.value || aidKind(selectedAid.value) === 'crisis') && !hasActualSessionContext.value);
 // Chart treatment-plan requirements apply only when this note is linked to a client.
-const progressPlanBlocksWriting = computed(() => !!effectiveClientId.value && isProgressAid.value && clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals && !progressPlanIsCurrent.value);
+const requiresProgressPlan = computed(() => !!effectiveClientId.value && isProgressAid.value &&
+  clinicalServiceRequirements({ serviceCode: actualServiceCode.value, assessmentKind: assessmentKind.value }).requireExistingGoals);
+const progressPlanBlocksWriting = computed(() => requiresProgressPlan.value && (loadingClientPlan.value || !progressPlanIsCurrent.value));
 const usesFreeformCsPathway = computed(() => aidUsesFreeformCsPathway(selectedAid.value));
 const pathwayStandardLabel = computed(() =>
   usesFreeformCsPathway.value ? 'Freeform' : 'SOAP / freeform'
@@ -3149,7 +3186,7 @@ const csProposedInterventions = computed(() => {
 
 const csGenerateReason = computed(() => {
   if (needsActualProgressSession.value) return 'Choose a session from the client’s to-do list.';
-  if (narrivaServicePending.value) return 'Confirm the service-code change for this encounter.';
+  if (narrivaServicePending.value) return 'Save the selected service in Encounter details.';
   if (appointmentAlertBlocked.value) return 'Review the appointment alert before continuing.';
   if (narrivaMappingsLoaded.value && actualServiceCode.value && !isClientChartAid.value && !mappedNarrivaTool.value) return 'Choose a mapped note tool for this service.';
   if (!canUseTool.value) return 'Your profile needs access to this writing tool.';
@@ -3293,7 +3330,7 @@ const sessionPayerLabel = computed(() => {
   const c = selectedClient.value || {};
   return String(c.primary_insurer_name || c.insurance_type_label || c.payer_name || '').trim();
 });
-function onQuickSessionServiceCode(code) {
+function onQuickSessionServiceCode(code, minutes = null) {
   const raw = String(code || '').trim().toUpperCase();
   if (!raw) return;
   const extended = isExtendedEncounterCode(raw);
@@ -3317,7 +3354,7 @@ function onQuickSessionServiceCode(code) {
     serviceCodeChangedAfterGenerate.value = true;
   }
   // Code → duration → end time (always, so claim units stay aligned).
-  sessionDurationMinutes.value = defaultDurationMinutesForServiceCode(extended ? EXTENDED_ENCOUNTER_CODE : next);
+  sessionDurationMinutes.value = minutes ?? defaultDurationMinutesForServiceCode(extended ? EXTENDED_ENCOUNTER_CODE : next);
   if (extended) billingPrimaryUnits.value = 2;
   ensureSessionEndFromDuration();
   applyBillingRulesForCurrentSession({ announce: true });
@@ -3862,7 +3899,7 @@ async function applyNarrivaInlineUpdate(patch) {
     onQuickSessionServiceCode(patch.serviceCode);
     narrivaServiceReason.value = patch.serviceReason || '';
     await nextTick();
-    await confirmNarrivaService();
+    await saveSelectedEncounterService();
   }
   if ('interactiveComplexitySelected' in patch) { includeInteractiveComplexity.value = patch.interactiveComplexitySelected; onInteractiveComplexityChange(); }
   if (typeof patch.presentingProblem === 'string' && patch.presentingProblem.trim()) sessionPresentingProblemOverride.value = patch.presentingProblem.trim();
@@ -3896,7 +3933,7 @@ async function applyNarrivaEncounterCorrection(patch) {
 }
 async function loadNarrivaEncounterService(){const sessionId=Number(sessionClinicalSessionId.value),agencyId=Number(noteAidAgencyId.value || currentAgencyId.value),request=++narrivaServiceRequest;narrivaServiceSnapshot.value=null;narrivaPendingConfirmation.value=null;narrivaServiceError.value='';narrivaServiceReason.value='';narrivaExtendedUnitsReviewed.value=false;if(!sessionId || !agencyId || signedNoteViewerId.value || isClientChartAid.value)return;narrivaServiceLoading.value=true;try{const {data}=await api.get(`/narriva/sessions/${sessionId}/service`,{params:{agencyId},skipGlobalLoading:true});if(request===narrivaServiceRequest && (data.session || data.serviceCode)){narrivaServiceSnapshot.value={...(data.session || {}),id:sessionId,pendingServiceChange:data.pendingServiceChange || data.session?.pendingServiceChange,serviceCode:data.serviceCode || data.session?.serviceCode || ''};inheritScheduledLocation(narrivaServiceSnapshot.value);inheritActualSessionSource(narrivaServiceSnapshot.value);narrivaPendingConfirmation.value=data.pendingConfirmation || data.session?.pendingConfirmation || null;if(narrivaPendingConfirmation.value){selectedServiceCode.value=narrivaPendingConfirmation.value.serviceCode;otherServiceCode.value='';narrivaServiceReason.value=narrivaPendingConfirmation.value.justification;narrivaExtendedUnitsReviewed.value=narrivaPendingConfirmation.value.extendedUnitsReviewed===true;}}}catch{if(request===narrivaServiceRequest)narrivaServiceError.value='The encounter service could not be verified. Reload its current service before changing it.';}finally{if(request===narrivaServiceRequest)narrivaServiceLoading.value=false;}}
 async function verifyNarrivaEncounter(){try{await ensureClinicalSessionForApproval();await loadNarrivaEncounterService();}catch(e){narrivaServiceError.value=e.response?.data?.error?.message || 'The scheduled encounter could not be linked.';}}
-function focusServiceConfirmation() { document.getElementById('encounter-service-confirmation')?.focus(); }
+
 async function persistNarrivaActualTime() {
   const snapshot=narrivaServiceSnapshot.value;
   const sessionId=Number(sessionClinicalSessionId.value);
@@ -3916,8 +3953,32 @@ async function persistNarrivaActualTime() {
   narrivaServiceSnapshot.value={...snapshot,...data};
   recordedTreatmentTime.value={...data.actualTreatmentTime,sessionId:Number(sessionClinicalSessionId.value)};
 }
+async function selectEncounterService(code, minutes = null) {
+  if (chartNoteReadOnly.value || narrivaServiceSaving.value || narrivaServiceLoading.value) return;
+  const clientId = effectiveClientId.value;
+  onQuickSessionServiceCode(code, minutes);
+  await nextTick();
+  if (clientId !== effectiveClientId.value) return;
+  await saveSelectedEncounterService();
+}
+
+async function saveSelectedEncounterService() {
+  if (!narrivaServiceSnapshot.value && (sessionClinicalSessionId.value || sessionOfficeEventId.value)) {
+    await verifyNarrivaEncounter();
+  }
+  await confirmNarrivaService();
+}
+
 async function confirmNarrivaService(){
-  if(!narrivaServicePending.value || narrivaNeedsExtendedReview.value && !narrivaExtendedUnitsReviewed.value || narrivaServiceSaving.value || narrivaServiceReason.value.trim().length<5)return;
+  if (!narrivaServicePending.value || narrivaNeedsExtendedReview.value && !narrivaExtendedUnitsReviewed.value
+    || narrivaServiceSaving.value || chartNoteReadOnly.value || signedNoteViewerId.value || durationCodeMismatch.value) return;
+  if (narrivaServiceSnapshot.value?.pendingServiceChange && !narrivaPendingConfirmation.value) {
+    narrivaServiceError.value = 'The provider who started this service update must finish it.';
+    return;
+  }
+  const justification = narrivaPendingConfirmation.value?.justification || narrivaServiceReason.value.trim()
+    || (actualServiceCode.value === '90839' ? '' : 'Clinician selected the service code in Encounter details.');
+  if (justification.length < 5) return;
   narrivaServiceSaving.value=true;narrivaServiceError.value='';
   const sessionAtConfirmation=Number(sessionClinicalSessionId.value);
   try{
@@ -3927,7 +3988,7 @@ async function confirmNarrivaService(){
       agencyId:Number(noteAidAgencyId.value || currentAgencyId.value),serviceCode:narrivaPendingConfirmation.value?.serviceCode || actualServiceCode.value,
       expectedOldServiceCode:narrivaPendingConfirmation.value?.expectedOldServiceCode || narrivaServiceSnapshot.value.serviceCode,
       confirmed:true,extendedUnitsReviewed:narrivaNeedsExtendedReview.value && narrivaExtendedUnitsReviewed.value,
-      justification:narrivaPendingConfirmation.value?.justification || narrivaServiceReason.value.trim(),
+      justification,
       durationMinutes:Number(sessionDurationMinutes.value),modality:narrivaModality.value
     },{skipGlobalLoading:true});
     if(Number(sessionClinicalSessionId.value)!==sessionAtConfirmation)return;
@@ -5392,7 +5453,7 @@ const generateDisabled = computed(() => {
   if (appointmentAlertBlocked.value) return true;
   if (selectedAid.value?.autoSelect && !actualServiceCode.value) return true;
   if(selectedClientId.value && actualServiceCode.value && Array.isArray(eligibleServiceCodes.value) && !eligibleServiceCodes.value.includes(actualServiceCode.value))return true;
-  if (!isTerminationAid.value && (pendingDurationChange.value || durationCodeMismatch.value)) return true;
+  if (!isTerminationAid.value && (durationCodeMismatch.value)) return true;
   if (skipAiAid.value) return true;
   if (generating.value) return true;
   if (recording.value || recordingBusy.value) return true;
@@ -5417,9 +5478,9 @@ const generateDisabled = computed(() => {
 
 const generateBlockedReason = computed(() => {
   if (needsActualProgressSession.value) return 'Choose an actual session from the client’s to-do list before writing a progress note.';
-  if(narrivaServicePending.value)return 'Confirm the service-code change for the actual encounter before generating.';
+  if(narrivaServicePending.value)return 'Save the selected service in Encounter details before generating.';
   if (appointmentAlertBlocked.value) return 'Review the appointment alert above before continuing.';
-  if (pendingDurationChange.value || durationCodeMismatch.value) return 'Resolve the service duration and code in Encounter details.';
+  if (durationCodeMismatch.value) return 'Resolve the service duration and code in Encounter details.';
   if (isTerminationAid.value && terminationReason.value === 'other' && !terminationDetails.value.trim()) return 'Describe the termination reason.';
   if (narrivaMappingError.value) return narrivaMappingError.value;
   if (selectedAid.value?.autoSelect && !actualServiceCode.value) return 'Select the actual encounter service before generating. Narriva does not choose or change billed codes automatically.';
@@ -6204,7 +6265,7 @@ const autosave = async ({ forApproval = false } = {}) => {
   // The public demo never persists authored content, including interval autosaves.
   if (props.demoPresentation) return;
   if (autosaveBusy) { autosaveRequested = true; return; }
-  if (!canUseTool.value || chartNoteReadOnly.value || pendingDurationChange.value || durationCodeMismatch.value || isWorkspaceHydrating()) return;
+  if (!canUseTool.value || chartNoteReadOnly.value || durationCodeMismatch.value || isWorkspaceHydrating()) return;
   const seq = workQueueActivateSeq;
   const targetDraftId = draftId.value;
 
@@ -6313,7 +6374,7 @@ async function ensureConfidentialDraft() {
 
 async function saveDraftNow() {
   if (needsActualProgressSession.value) { approvalError.value = 'Choose an actual session from the client’s to-do list before starting a progress note.'; return; }
-  if(narrivaServicePending.value){approvalError.value='Confirm the encounter service-code change below before saving.';document.getElementById('encounter-service-confirmation')?.focus();return;}
+  if(narrivaServicePending.value){approvalError.value='Save the selected service in Encounter details.';document.getElementById('encounter-service-confirmation')?.focus();return;}
   if (savingDraftManual.value || isWorkspaceHydrating()) return;
   savingDraftManual.value = true;
   approvalError.value = '';
@@ -6333,7 +6394,7 @@ async function saveDraftNow() {
 }
 
 async function prepareDraftAppointmentRepair(){
-  if(pendingDurationChange.value || durationCodeMismatch.value || isWorkspaceHydrating())throw new Error('Finish reviewing the service code and duration before linking this draft.');
+  if(durationCodeMismatch.value || isWorkspaceHydrating())throw new Error('Finish reviewing the service code and duration before linking this draft.');
   cancelPendingAutosave();
   const deadline=Date.now()+10000;
   while(autosaveBusy && Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));
@@ -6946,10 +7007,10 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
   if (preflightReviewId && !narrivaDraftApproved.value) { generateError.value = 'Review and approve each draft section before finalizing.'; return; }
   if (!directDraft && narrivaPreGenerationRequired.value && !narrivaPreflightReady.value) { generateError.value = 'Submit the current session narrative for compliance check, resolve the prompts here, then generate the note.'; return; }
   if (needsActualProgressSession.value) { generateError.value = 'Choose an actual session from the client’s to-do list before generating a progress note.'; return; }
-  if(narrivaServicePending.value){generateError.value='Confirm the actual encounter service-code change before generating.';return;}
+  if(narrivaServicePending.value){generateError.value='Save the selected service in Encounter details before generating.';return;}
   if(narrivaFeatures.value.writing===false){generateError.value='Narriva writing is not enabled for this workspace. Your text is preserved.';return;}
   if (appointmentAlertBlocked.value) { generateError.value = 'Review the appointment alert above before continuing.'; return; }
-  if (!isTerminationAid.value && (pendingDurationChange.value || durationCodeMismatch.value)) return;
+  if (!isTerminationAid.value && (durationCodeMismatch.value)) return;
   if (progressPlanBlocksWriting.value) {
     generateError.value = encounterPlanBlockMessage.value || 'A treatment plan must be on file for this session before writing a progress note.';
     return;
@@ -7063,6 +7124,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     }
     if (transcriptSource.value) fd.append('transcriptSource', transcriptSource.value);
     if (dateOfService.value) fd.append('dateOfService', String(dateOfService.value));
+    if (requestedNotePlanId.value) fd.append('selectedTreatmentPlanId', String(requestedNotePlanId.value));
     fd.append('dateWritten', String(effectiveCreatedDate.value));
     if (initials.value) fd.append('initials', String(initials.value));
     if (effectiveClientId.value) fd.append('clientId', String(effectiveClientId.value));
@@ -7313,7 +7375,7 @@ async function onCsProposePlan(state) {
   csProposingPlan.value = true;
   try {
     const inputText = serializeCsNoteBuildForGenerate({ ...csNoteBuildState.value, ...state }, { dateOfService: dateOfService.value, serviceCode: actualServiceCode.value, locationLabel: sessionLocationLabel.value, isTelehealth: csIsTelehealth.value, skipMse: skipMentalStatusExam.value });
-    const { data } = await api.post('/note-aid/section-draft', { agencyId: Number(noteAidAgencyId.value || currentAgencyId.value), clientId, clinicalSessionId, serviceCode: actualServiceCode.value, section: 'Plan', inputText }, { skipGlobalLoading: true });
+    const { data } = await api.post('/note-aid/section-draft', { agencyId: Number(noteAidAgencyId.value || currentAgencyId.value), clientId, clinicalSessionId, serviceCode: actualServiceCode.value, selectedTreatmentPlanId: requestedNotePlanId.value || undefined, section: 'Plan', inputText }, { skipGlobalLoading: true });
     if (owner !== workQueueActivateSeq || clientId !== Number(effectiveClientId.value) || clinicalSessionId !== Number(sessionClinicalSessionId.value)) return;
     if (!String(data?.text || '').trim()) throw new Error('The writer did not return a plan proposal.');
     csNoteBuildState.value = { ...csNoteBuildState.value, ...state, planProposed: data.text, planEdited: data.text };
@@ -7480,8 +7542,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
     return;
   }
   if (needsActualProgressSession.value) { approvalError.value = 'Link the actual session before signing this progress note. Your draft text is preserved.'; return; }
-  if(narrivaServicePending.value){approvalError.value='Confirm the actual encounter service-code change before signing.';return;}
-  if (pendingDurationChange.value || durationCodeMismatch.value) { approvalError.value = 'Review the duration and service code before signing.'; return; }
+  if(narrivaServicePending.value){approvalError.value='Save the selected service in Encounter details before signing.';return;}
+  if (durationCodeMismatch.value) { approvalError.value = 'Review the duration and service code before signing.'; return; }
   if (silent) return;
   if (isIntakeOutput.value && diagnosesMissingEventMonth(structuredChartDiagnoses.value, dateOfService.value).length) {
     approvalError.value = 'Enter the precipitating event month and year in Diagnoses before signing.';
@@ -8074,7 +8136,9 @@ const loadClientTreatmentPlan = async (clientId) => {
   const requestSeq = ++chartPlanLoadSeq;
   const cid = Number(clientId || 0);
   chartTreatmentPlans.value = [];
-  requestedNotePlanId.value = null;
+  latestTreatmentPlan.value = null;
+  if (!cid || selectedPlanClientId !== cid) requestedNotePlanId.value = null;
+  selectedPlanClientId = cid;
   void loadNotePlanHistorySelection(null);
   chartMseHistory.value = [];
   chartIntakeContext.value = null;
@@ -8098,7 +8162,6 @@ const loadClientTreatmentPlan = async (clientId) => {
   loadingClientPlan.value = true;
   clientPlanError.value = '';
   try {
-    let bestPlan = null;
     let bestScore = -Infinity;
     let bestDiagnoses = [];
     let bestRatings = [];
@@ -8107,6 +8170,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     let bestIntakeNotes = [];
     let bestIntakeContext = null;
     let lastError = null;
+    let encounterChartLoaded = false;
     const allPlans = new Map();
     const defaultKeys = new Set();
 
@@ -8117,6 +8181,13 @@ const loadClientTreatmentPlan = async (clientId) => {
           skipGlobalLoading: true
         });
         if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
+        if (Number(aid) === Number(chartAgencyIdForSave.value)) {
+          encounterChartLoaded = true;
+          treatmentPlanRenewalPolicy.value = res.data?.treatmentPlanRenewalPolicy || {
+            ...DEFAULT_RENEWAL_POLICY, renewAfterDays: Number(res.data?.treatmentPlanMaxAgeDays) || 90
+          };
+          treatmentPlanMaxAgeDays.value = Number(res.data?.treatmentPlanMaxAgeDays) || 90;
+        }
         const plan = res?.data?.latestPlan || null;
         for (const row of (res.data?.documentationPlans ?? res.data?.plans ?? [])) defaultKeys.add(`${row.agency_id || aid}:${row.client_id || cid}:${row.id}`);
         for (const row of [...(res.data?.plans ?? res.data?.documentationPlans ?? []), ...(plan ? [plan] : [])]) {
@@ -8127,11 +8198,6 @@ const loadClientTreatmentPlan = async (clientId) => {
         const score = scoreChartPlan(plan) + (res.data?.intakeContext?.presentingProblem || res.data?.presentingProblem ? 0.002 : 0) + (res.data?.diagnoses?.length ? 0.001 : 0);
         if (score > bestScore) {
           bestScore = score;
-          bestPlan = plan;
-          treatmentPlanRenewalPolicy.value = res.data?.treatmentPlanRenewalPolicy || { ...DEFAULT_RENEWAL_POLICY, renewAfterDays: Number(res.data?.treatmentPlanMaxAgeDays) || 90 };
-          if (res?.data?.treatmentPlanMaxAgeDays) {
-            treatmentPlanMaxAgeDays.value = Number(res.data.treatmentPlanMaxAgeDays) || 90;
-          }
           bestDiagnoses = Array.isArray(res?.data?.diagnoses) ? res.data.diagnoses : [];
           bestRatings = Array.isArray(res?.data?.objectiveRatings)
             ? res.data.objectiveRatings
@@ -8212,7 +8278,7 @@ const loadClientTreatmentPlan = async (clientId) => {
     } else if (primaryChartDiagnosis.value?.justification) {
       chartDiagnosticJustification.value = String(primaryChartDiagnosis.value.justification);
     }
-    if (!bestPlan && lastError) {
+    if (!encounterChartLoaded && lastError) {
       clientPlanError.value =
         lastError.response?.data?.error?.message || lastError.message || 'Could not load treatment plan';
     }
@@ -9719,7 +9785,7 @@ const openTreatmentPlanUpdater = async ({
     await loadClientTreatmentPlan(cid);
   }
 
-  const plan = latestTreatmentPlan.value;
+  const plan = preserveSession ? planAwaitingReview.value || latestTreatmentPlan.value : latestTreatmentPlan.value;
   const planStatus = String(plan?.status || '').toLowerCase();
   const usablePlan = plan?.id
     && planStatus !== 'superseded'
@@ -9852,7 +9918,6 @@ const startNewNote = () => {
   saveAfterAppointmentRepair = false;
   sessionScheduledStart.value = null;
   sessionScheduledEnd.value = null;
-  pendingDurationChange.value = null;
   draftId.value = null;
   viewingChartNote.value = null;
   clearSignedNoteViewer();
@@ -10011,7 +10076,6 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   // Apply after hydration so switching a saved draft never reseeds its body.
   if (savedMeta.smartNotes) csNoteBuildState.value = savedMeta.smartNotes;
   invalidateNarrivaReview();
-  pendingDurationChange.value = null;
   sessionDurationMinutes.value = null;
   sessionStartTimeLocal.value = '';
   sessionEndTimeLocal.value = '';
@@ -10175,6 +10239,10 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
   notePathway.value = loadedMode === 'smart_notes' && showCsNoteBuildPathway.value ? 'csNoteBuild' : 'standard';
   narrivaUnderlyingServiceCode.value = savedMeta.underlyingServiceCode || savedMeta.narrivaContext?.underlyingServiceCode || '';
   requestedNotePlanId.value = Number(savedMeta.selectedTreatmentPlanId) || null;
+  if (requestedNotePlanId.value && !loadingClientPlan.value) {
+    await loadNotePlanHistorySelection(requestedNotePlanId.value);
+    if (!isCurrentLoad()) return;
+  }
   sessionObjectiveRatings.value = Array.isArray(savedMeta.objectiveRatings) ? savedMeta.objectiveRatings : [];
   narrivaConsentConfirmed.value = savedMeta.narrivaContext?.consentConfirmed === true;
   intakeDocumentationReviewed.value = savedMeta.narrivaContext?.intakeDocumentationReviewed ?? null;
@@ -10262,9 +10330,6 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
     } catch { /* The draft remains editable if review restoration is unavailable. */ }
   }
   if (isCurrentLoad()) {
-    if (durationCodeMismatch.value && !chartNoteReadOnly.value) {
-      pendingDurationChange.value = { ...durationCodeMismatch.value, previousMinutes: null, loaded: true };
-    }
     await openRequiredRenewal();
   }
 };
@@ -10629,53 +10694,22 @@ onMounted(async () => {
   }, 12_000);
 });
 
-function decideDurationCodeChange(accept) {
-  const pending = pendingDurationChange.value;
-  if (!pending) return;
-  durationDecisionInProgress = true;
-  if (accept && pending.proposedCode) {
-    selectedServiceCode.value = normalizePsychotherapyServiceCode(pending.proposedCode);
-    otherServiceCode.value = '';
-    billingPrimaryUnits.value = isExtendedEncounterCode(pending.proposedCode) ? 2 : 1;
-    sessionCodeSwitchBanner.value = `Duration ${pending.minutes} min: service code updated to ${pending.proposedLabel}.`;
-  } else if (pending.previousMinutes) {
-    sessionDurationMinutes.value = pending.previousMinutes;
-  }
-  pendingDurationChange.value = null;
-  syncEndFromStartAndDuration();
-  applyBillingRulesForCurrentSession({ announce: true });
-  nextTick(() => { durationDecisionInProgress = false; });
-  scheduleAutosave(600);
+async function applyDurationServiceCode() {
+  const change = durationCodeMismatch.value;
+  if (!change?.proposedCode) return;
+  await selectEncounterService(change.proposedCode, change.minutes);
 }
 
-watch(afterHoursScheduleEligible,()=>{if(!isWorkspaceHydrating() && !chartNoteReadOnly.value)applyBillingRulesForCurrentSession();});
+watch(afterHoursScheduleEligible, () => {
+  if (!isWorkspaceHydrating() && !chartNoteReadOnly.value) applyBillingRulesForCurrentSession();
+});
 
-watch(sessionDurationMinutes, (mins, previousMinutes) => {
-  if (isWorkspaceHydrating() || chartNoteReadOnly.value || durationDecisionInProgress) return;
-  // Clearing timing during a note/tool transition is not a zero-minute edit.
-  if (mins == null || mins === '') {
-    pendingDurationChange.value = null;
-    return;
-  }
-  const current = String(actualServiceCode.value || '').toUpperCase();
-  if (['90832', '90834', '90837'].includes(current)) {
-    const proposedCode = suggestPsychotherapyCodeForDuration(mins);
-    const currentExtended = current === '90834' && Number(billingPrimaryUnits.value) >= 2;
-    const changesCode = !proposedCode || normalizePsychotherapyServiceCode(proposedCode) !== current
-      || isExtendedEncounterCode(proposedCode) !== currentExtended;
-    if (changesCode && Number(previousMinutes) > 0) {
-      cancelPendingAutosave();
-      pendingDurationChange.value = {
-        minutes: Number(mins), previousMinutes: pendingDurationChange.value ? pendingDurationChange.value.previousMinutes : Number(previousMinutes),
-        currentCode: currentExtended ? '90834 × 2' : current, proposedCode,
-        proposedLabel: isExtendedEncounterCode(proposedCode) ? '90834 × 2' : proposedCode
-      };
-      return;
-    }
-  }
+watch(sessionDurationMinutes, (minutes) => {
+  if (isWorkspaceHydrating() || chartNoteReadOnly.value || minutes == null || minutes === '') return;
   if (!sessionTimingSyncLock && sessionStartTimeLocal.value) syncEndFromStartAndDuration();
   applyBillingRulesForCurrentSession({ announce: true });
-  scheduleAutosave(600);
+  if (durationCodeMismatch.value) cancelPendingAutosave();
+  else scheduleAutosave(600);
 });
 
 watch(sessionStartTimeLocal, (next, prev) => {
@@ -10705,12 +10739,6 @@ watch(
 watch(actualServiceCode, (code, prev) => {
   if (code === prev) return;
   const upper = String(code || '').toUpperCase();
-  // A duration decision belongs to the service code that created it. Do not
-  // carry a psychotherapy prompt into H0004 or another newly selected tool.
-  if (pendingDurationChange.value
-    && normalizePsychotherapyServiceCode(String(pendingDurationChange.value.currentCode || '').replace(/\s/g, '')) !== upper) {
-    pendingDurationChange.value = null;
-  }
   if (!code || isWorkspaceHydrating()) return;
   const prevUpper = String(prev || '').toUpperCase();
   // Only reset participants when entering / switching family codes — not on every duration-driven 9083x change.
@@ -11112,8 +11140,6 @@ onBeforeUnmount(() => {
 .na-soap-card--achieved{background:#ecfdf5!important;border-color:#22c55e!important;color:#14532d}.narriva-session-confirmations{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0;font-size:14px}.narriva-session-confirmations label{display:flex;align-items:center;gap:7px}
 .narriva-underlying-service__control{display:flex;align-items:center;gap:8px;min-width:0}.narriva-underlying-service__control>select{min-width:0;flex:1;width:0}.narriva-underlying-service>p{font-size:13px;line-height:1.5}
 
-.na-duration-confirm { position: fixed; z-index: 35000; inset: 25% max(16px, calc((100vw - 560px) / 2)) auto; padding: 24px; background: white; color: #17314b; border: 2px solid #315b79; border-radius: 14px; box-shadow: 0 0 0 100vmax #0008; }
-.na-duration-confirm button { margin: 8px 8px 8px 0; }
 
 .na-nav-link { text-decoration: none; }
 .na-app {

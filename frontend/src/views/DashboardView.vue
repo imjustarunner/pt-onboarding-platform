@@ -70,7 +70,6 @@
       </button>
     </div>
 
-    <ProviderSchoolsPrograms v-if="!previewMode && !isClubContext && isOnboardingComplete && ['provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant'].includes(authStore.user?.role)" compact :agency-id="currentAgencyId" :user-id="authStore.user?.id" @open="router.push({query:{...route.query,tab:'schools_programs'}})" />
 
 
 

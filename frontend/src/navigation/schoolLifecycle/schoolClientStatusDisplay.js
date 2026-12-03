@@ -48,8 +48,9 @@ function isLegacyCurrent(client) {
 }
 
 export function resolveNewSchoolIntakeStatus(client, now = new Date()) {
-  const key = String(client?.client_status_key || '').toLowerCase();
-  const schoolClient = { ...client, client_type: client?.client_type || 'school' };
+  const key = String(client?.client_status_key || (isLegacyCurrent(client) ? 'current' : '')).toLowerCase();
+  // School roster membership can come from an affiliation even when the chart type is clinical.
+  const schoolClient = { ...client, client_type: 'school' };
   if (!['current', 'confirmation_pending', 'continuation_unknown', 'confirmed_returning', 'returning', 'spring_update_pending'].includes(key)
       || !isNewSchoolIntakeThisYear(schoolClient, now)) return null;
 
@@ -103,7 +104,7 @@ export function resolveSchoolRosterDisplayStatus(client, now = new Date()) {
   }
   const returning = isReturningSchoolClient({
     ...client,
-    client_type: client?.client_type || 'school'
+    client_type: 'school'
   }, now);
 
   if (key === 'being_seen') {

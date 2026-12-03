@@ -45,3 +45,11 @@ it('rejects a history reference from another chart without broadening the provid
 it('uses the newest same-day approved version within the provider scope',async()=>{
  const rows=[...plans,{...plans[0],id:12}];const result=await loadEncounterTreatmentPlanEligibility({agencyId:1,clientId:2,providerUserId:7,dateOfService:'2026-12-02',scopePlans:input=>providerDocumentationPlans(input,db),planModel:{listByClient:async()=>rows,findById:async id=>rows.find(p=>p.id===id)},policyLoader:async()=>({renewAfterDays:90})});expect(result.planId).toBe(12);
 });
+
+it('uses an explicitly selected approved chart plan when the provider has no default', async () => {
+ const options = { agencyId:1, clientId:2, providerUserId:9, dateOfService:'2026-12-02', referencePlanId:11,
+  scopePlans: async () => [], planModel:{listByClient:async()=>plans,findById:async id=>plans.find(plan=>plan.id===id)},
+  policyLoader:async()=>({renewAfterDays:90}) };
+ expect(await loadEncounterTreatmentPlanEligibility(options)).toMatchObject({ eligible:true, planId:11 });
+ expect(await loadEncounterTreatmentPlanEligibility({...options,dateOfService:'2027-04-01'})).toMatchObject({ eligible:false,code:'treatment_plan_expired' });
+});

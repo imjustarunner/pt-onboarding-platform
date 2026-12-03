@@ -456,6 +456,10 @@ async function actorHasAppInbox(agencyId, userId) {
 async function listGuardians({ agencyId, limit, q = '', viewerUserId = null } = {}) {
   const query = String(q || '').trim();
   const like = query.length >= 2 ? likeParam(query) : null;
+  const nameWords = query.split(/\s+/).filter(Boolean).slice(0, 6);
+  const childNameMatch = nameWords.length > 1 && nameWords.every(word => /^[\p{L}.'’-]+$/u.test(word))
+    ? nameWords.map(() => 'c.full_name LIKE ?').join(' AND ')
+    : '';
   try {
     const searchClause = like
       ? `AND (
@@ -463,9 +467,10 @@ async function listGuardians({ agencyId, limit, q = '', viewerUserId = null } = 
            OR COALESCE(u.phone_number, u.personal_phone, u.work_phone) LIKE ?
            OR CONCAT(u.first_name, ' ', u.last_name) LIKE ?
            OR c.full_name LIKE ? OR c.initials LIKE ?
+           ${childNameMatch ? `OR (${childNameMatch})` : ''}
          )`
       : '';
-    const searchParams = like ? [like, like, like, like, like, like, like] : [];
+    const searchParams = like ? [...Array(7).fill(like), ...(childNameMatch ? nameWords.map(likeParam) : [])] : [];
     const scope = hubClientScope(viewerUserId);
     const caseloadClause = `AND ${scope.sql}`;
     const caseloadParams = scope.params;
