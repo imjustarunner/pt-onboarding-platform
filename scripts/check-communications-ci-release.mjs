@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const workflow='.github/workflows/communications-read-regressions.yml';
 export function communicationPathsChanged(paths){
- return paths.some(p=>p.startsWith('backend/src/services/')||/^backend\/src\/models\/Communication[^/]*\.js$/.test(p)||/^backend\/vitest\.communications-read[^/]*\.js$/.test(p)||p.startsWith('frontend/src/components/messages/')||p==='frontend/vitest.communications-read.config.js'||p===workflow);
+ return paths.some(p=>p.startsWith('backend/src/services/')||/^backend\/src\/models\/Communication[^/]*\.js$/.test(p)||/^backend\/vitest\.communications-read[^/]*\.js$/.test(p)||p.startsWith('frontend/src/components/messages/')||p==='frontend/vitest.communications-read.config.js'||p==='.github/workflows/deploy-backend.yml'||p==='scripts/check-inbox-pressure-cap.test.mjs'||/^database\/migrations\/[^/]*inbox[^/]*\.sql$/.test(p)||p===workflow);
 }
 export function communicationRunState(runs,candidate){
  const matching=runs.filter(r=>r.path===workflow&&r.event==='push'&&r.head_branch==='main'&&r.head_sha===candidate);

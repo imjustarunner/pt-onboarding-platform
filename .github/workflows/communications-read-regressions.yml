@@ -1,10 +1,10 @@
 name: Communications read regressions
 on:
   pull_request:
-    paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
+    paths: ['.github/workflows/deploy-backend.yml', 'database/migrations/*inbox*.sql', 'scripts/check-inbox-pressure-cap.test.mjs', 'backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
   push:
     branches: [main, 'codex/communications-read-*', 'codex/workspace-speed-*']
-    paths: ['backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
+    paths: ['.github/workflows/deploy-backend.yml', 'database/migrations/*inbox*.sql', 'scripts/check-inbox-pressure-cap.test.mjs', 'backend/src/models/Communication*.js', 'backend/src/services/**', 'backend/vitest.communications-read*.js', 'frontend/src/components/messages/**', 'frontend/vitest.communications-read.config.js', '.github/workflows/communications-read-regressions.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
             frontend/package-lock.json
             backend/package-lock.json
       - name: Verify isolated MySQL service identity boundaries
-        run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
+        run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs scripts/check-inbox-pressure-cap.test.mjs
       - name: Install test dependencies without builds or browser downloads
         run: |
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund

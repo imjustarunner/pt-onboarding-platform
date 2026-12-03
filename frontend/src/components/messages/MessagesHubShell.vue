@@ -1894,7 +1894,7 @@ function selectReviewCategory(id) {
 }
 async function reviewAllNotices() {
   reviewingNotices.value = true;
-  try { await Promise.all(scopeAgencyIds().map(aid => api.post('/communications/review-notices', { agencyId: aid, category: selectedReviewCategory.value }))); await Promise.all([loadConversations(), loadInboxCounts()]); }
+  try { await Promise.all(scopeAgencyIds().map(aid => api.post('/communications/review-notices', { agencyId: aid, category: selectedReviewCategory.value }))); await Promise.all([loadConversations(), loadInboxCounts({ fresh: true })]); }
   catch (e) { error.value = messagingError(e, 'Could not mark these notices reviewed.'); }
   finally { reviewingNotices.value = false; }
 }
@@ -1934,7 +1934,7 @@ async function closePreviewTicketWithoutReply() {
       selectedConversation.value = null;
       conversationPreview.value = null;
     }
-    await Promise.all([loadConversations(), loadInboxCounts(), loadTicketUnreadCounts()]);
+    await Promise.all([loadConversations(), loadInboxCounts({ fresh: true }), loadTicketUnreadCounts()]);
   } catch (e) { error.value = messagingError(e, 'Could not close and archive this ticket.'); }
   finally { closingPreviewTicket.value = false; }
 }
@@ -1945,7 +1945,7 @@ async function undoPreviewTicketArchive() {
   try {
     await api.post(`/communications/conversations/${receipt.conversationId}/close-and-archive`, { undoId: receipt.undoId }, { skipGlobalLoading: true });
     clearPreviewArchiveReceipt();
-    await Promise.all([loadConversations(), loadInboxCounts(), loadTicketUnreadCounts()]);
+    await Promise.all([loadConversations(), loadInboxCounts({ fresh: true }), loadTicketUnreadCounts()]);
   } catch (e) { error.value = messagingError(e, 'Could not undo the archive.'); }
   finally { closingPreviewTicket.value = false; }
 }
@@ -2000,7 +2000,7 @@ async function claimPreviewTicket() {
     }
     conversations.value = conversations.value.filter(row => Number(row.conversationId || row.id) !== Number(conversation.id));
     emailReadRequest += 1;
-    await Promise.all([loadConversations(), loadInboxCounts()]);
+    await Promise.all([loadConversations(), loadInboxCounts({ fresh: true })]);
   } catch (e) {
     await refreshMail({ quiet: true });
     error.value = messagingError(e, 'Could not claim this ticket.');
@@ -2119,7 +2119,7 @@ async function loadEarlierEmail(){
 }
 const threadFiling=ref(null);
 async function openThreadFiling(){const id=conversationPreview.value?.conversation?.id;try{const {data}=await api.get(`/communications/conversations/${id}/client-filing`);if(conversationPreview.value?.conversation?.id===id)threadFiling.value={...data,conversationId:id};}catch{error.value='Could not load client filing options';}}
-async function saveThreadFiling(){const filing=threadFiling.value;if(!filing)return;try{await api.post(`/communications/conversations/${filing.conversationId}/client-filing`,{clientIds:filing.clientIds});threadFiling.value=null;await loadInboxCounts();}catch(e){error.value=e.response?.data?.error?.message || 'Could not save client filing';}}
+async function saveThreadFiling(){const filing=threadFiling.value;if(!filing)return;try{await api.post(`/communications/conversations/${filing.conversationId}/client-filing`,{clientIds:filing.clientIds});threadFiling.value=null;await loadInboxCounts({ fresh: true });}catch(e){error.value=e.response?.data?.error?.message || 'Could not save client filing';}}
 
 async function printReaderThread(){
   try{await openCommunicationPrint(()=>api.get(`/communications/conversations/${conversationPreview.value.conversation.id}/export`,{responseType:'text'}));}
@@ -2213,7 +2213,7 @@ async function bulkUpdateMessages(action) {
         else await api.patch(`/communications/conversations/${row.conversationId || row.id}`, { archive: true }, { skipGlobalLoading: true });
       } catch { failed.push(readerKey(row)); }
     }
-    await Promise.all([loadConversations(), loadInboxCounts()]);
+    await Promise.all([loadConversations(), loadInboxCounts({ fresh: true })]);
     selectedMessageKeys.value = failed;
     if (failed.length) error.value = `${failed.length} messages could not be updated. They remain selected so you can retry.`;
   } finally { bulkUpdating.value = false; }
@@ -2228,7 +2228,7 @@ async function reviewAndNext(keepUnread) {
     await updateMessageRead(current, keepUnread);
     await pickConversation(target, { preserveSequence: true });
     readerFullscreen.value = true;
-    await loadInboxCounts();
+    await loadInboxCounts({ fresh: true });
   } catch (e) { error.value = messagingError(e, 'Could not update the message.'); }
   finally { readerNavigating.value = false; }
 }
@@ -3261,7 +3261,7 @@ watch(() => visibleInboundSms.value?.id, async (id) => {
   try {
     await api.patch(`/communications/conversations/${conversationId}`, { markRead: true, smsMessageLogId: messageLogId }, { skipGlobalLoading: true });
     emit('personal-read-change');
-    void loadInboxCounts();
+    void loadInboxCounts({ fresh: true });
   } catch (e) {
     if (id === visibleInboundSms.value?.id) error.value = messagingError(e, 'Could not mark this text conversation read.');
   }
@@ -4583,7 +4583,7 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
   }
 }
 
-function currentCountScope() { return JSON.stringify([messageAgencyIds.value, inboxChannel.value, selectedGroupInboxId.value, selectedReviewCategory.value, claimState.value]); }
+function currentCountScope() { return JSON.stringify([authStore.user?.id, authStore.user?.role, messageAgencyIds.value, inboxChannel.value, selectedGroupInboxId.value, selectedReviewCategory.value, claimState.value]); }
 const ticketAgencyIds = computed(() => messageAgencyIds.value.filter(aid =>
   canAccessTicketDesk(authStore.user, aid) || departmentInboxes.value.some(box => Number(box.agency_id) === aid)
 ));
@@ -4605,7 +4605,21 @@ async function loadTicketUnreadCounts() {
 }
 watch(ticketAgencyIds, () => { void loadTicketUnreadCounts(); }, { immediate: true });
 
-async function loadInboxCounts() {
+// Share only simultaneous reads of the same actor and view. A mutation waits
+// for an older read and then requests fresh counts; completed results are evicted.
+const pendingInboxCounts = new Map();
+function loadInboxCounts({ fresh = false } = {}) {
+  if (sessionBlocked.value || authStore.user?.role === 'school_staff') return Promise.resolve();
+  const scope = currentCountScope();
+  const pending = pendingInboxCounts.get(scope);
+  if (pending) return fresh ? pending.then(() => loadInboxCounts()) : pending;
+  const request = readInboxCounts().finally(() => {
+    if (pendingInboxCounts.get(scope) === request) pendingInboxCounts.delete(scope);
+  });
+  pendingInboxCounts.set(scope, request);
+  return request;
+}
+async function readInboxCounts() {
   if (authStore.user?.role === 'school_staff') return;
   const countScope = currentCountScope();
   if (!agencyId.value) {
@@ -4623,11 +4637,11 @@ async function loadInboxCounts() {
         const { data } = await api.get('/communications/attention-summary', { params: { agencyId: aid, hubScope: 1, includeGlobal: index === 0 ? '1' : '0', channel: inboxChannel.value, inboxId: inboxChannel.value === 'group' ? scopeInboxId(aid) : undefined, claimState: inboxChannel.value === 'group' ? claimState.value || undefined : undefined }, skipGlobalLoading: true });
         return data?.summary || {};
       }));
-      if (countScope !== currentCountScope()) return;
+      if (countScope !== currentCountScope() || sessionBlocked.value) return;
       scopedCountScope.value = countScope;
       scopedInboxCounts.value = mergeInboxSummaries(scoped);
     } else scopedInboxCounts.value = null;
-    if (countScope !== currentCountScope()) return;
+    if (countScope !== currentCountScope() || sessionBlocked.value) return;
     inboxCounts.value = {
       ...inboxCounts.value,
       unread: Number(s.unread || 0),
@@ -4760,7 +4774,7 @@ async function snoozeConversation(conv, preset) {
     }
     // Refresh list so Unread/Snoozed/Inbox match server filters + badges.
     if (isConversationMode.value) await loadConversations();
-    else await loadInboxCounts();
+    else await loadInboxCounts({ fresh: true });
   } catch (e) {
     error.value = e?.response?.data?.error?.message || 'Could not update snooze';
   }
@@ -5159,7 +5173,7 @@ async function markChatThreadOpened(threadId) {
 }
 
 async function refreshUnreadAfterOpen() {
-  await loadInboxCounts();
+  await loadInboxCounts({ fresh: true });
 }
 
 async function pickPerson(person, opts = {}) {
@@ -5700,7 +5714,7 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
       }
       if (personKey === primaryKey) lastData = data;
       if (selected.value?.personKey !== sendingPersonKey) {
-        await loadInboxCounts();
+        await loadInboxCounts({ fresh: true });
         return;
       }
     }

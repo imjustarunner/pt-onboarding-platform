@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import mysql from 'mysql2/promise';
+import {readFile} from 'node:fs/promises';
 const state = vi.hoisted(() => ({ db: null, queries: [] }));
 vi.mock('../../config/database.js', () => ({ default: {
   execute: (...args) => { state.queries.push(args); return state.db.execute(...args); },
@@ -15,7 +16,7 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
     state.db = await mysql.createConnection({
       ...(process.env.CALENDAR_PERFORMANCE_MYSQL_SOCKET ? { socketPath: process.env.CALENDAR_PERFORMANCE_MYSQL_SOCKET }
         : { host: process.env.CALENDAR_PERFORMANCE_MYSQL_HOST, port: Number(process.env.CALENDAR_PERFORMANCE_MYSQL_PORT || 3306) }),
-      user: 'root', password: process.env.CALENDAR_PERFORMANCE_MYSQL_PASSWORD || ''
+      user: 'root', password: process.env.CALENDAR_PERFORMANCE_MYSQL_PASSWORD || '', multipleStatements: true
     });
     await state.db.query(`CREATE DATABASE ${database} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     await state.db.query(`USE ${database}`);
@@ -55,6 +56,7 @@ describe.skipIf(!enabled)('attention badges in isolated MySQL', () => {
       "UPDATE communication_messages SET direction='outbound' WHERE id=18",
       "INSERT INTO communication_conversation_reads VALUES(17,1,'2099-01-01',0),(18,1,'2099-01-01',1)"
     ]) await state.db.query(sql);
+    await state.db.query(await readFile(new URL('../../../../database/migrations/1925_inbox_evidence_lookup_indexes.sql',import.meta.url),'utf8'));
   });
   afterAll(async () => { if (state.db) { await state.db.query(`DROP DATABASE IF EXISTS ${database}`); await state.db.end(); } });
   const scope = { agencyId: 2, userId: 1, scopeToUserId: 1, groupInboxIds: [5,6], allowedGroupInboxIds: [5] };

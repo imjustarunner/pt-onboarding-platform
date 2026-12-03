@@ -266,11 +266,6 @@ class CommunicationConversation {
       params.push(ownerUserId);
     }
 
-    // Materialize access before classification; MySQL otherwise evaluates the
-    // expensive category subqueries for conversations the viewer cannot access.
-    const accessWhere = where.filter(condition => condition !== categoryPredicate);
-    const accessParams = [...params];
-
     const from = String(fromEmail || '').trim().toLowerCase();
     if (from) {
       where.push(`EXISTS (
@@ -425,21 +420,26 @@ class CommunicationConversation {
     const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const off = Math.max(Number(offset) || 0, 0);
 
+    // Apply all non-classification filters before scanning message evidence.
+    // Keep the materialized snapshot narrow; bodies/previews are hydrated only
+    // for the selected page. Authorization is evaluated once in this statement.
+    const accessWhere = where.filter(condition => condition !== categoryPredicate);
     // Authorize, classify and paginate before hydrating sender/preview subqueries.
     // The statement snapshot and returned conversation fields remain unchanged.
     const [rows] = await communicationReadQuery(pool,
       `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })},
-       authorized_conversations AS (SELECT c.* FROM communication_conversations c
+       authorized_conversations AS (SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.subject,
+         c.external_thread_id,c.support_ticket_id,c.last_message_at,c.updated_at,c.created_at
+         FROM communication_conversations c
          LEFT JOIN mailbox_access i ON i.id=c.inbox_id
          LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-         WHERE ${accessWhere.join(' AND ')}
+         WHERE ${accessWhere.join(' AND ')} ${feedBoundary.sql}
          LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}, page_conversations AS (
          SELECT c.id FROM authorized_conversations c
          LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
          LEFT JOIN mailbox_access i ON i.id=c.inbox_id
          LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
-         LEFT JOIN users u ON u.id=(CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
-         WHERE ${where.join(' AND ')} ${feedBoundary.sql}
+         WHERE ${categoryPredicate}
          ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}
          LIMIT ${lim} OFFSET ${off}
        )
@@ -520,7 +520,7 @@ class CommunicationConversation {
        LEFT JOIN support_tickets t ON t.id = c.support_ticket_id
        LEFT JOIN users u ON u.id = (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
        ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}` ,
-      [...accessParams, ...params, ...feedBoundary.params]
+      [...params, ...feedBoundary.params]
     );
 
     return rows.map((r) => {

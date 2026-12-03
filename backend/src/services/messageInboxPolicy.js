@@ -37,7 +37,9 @@ export function messageEvidenceKeySql(column, metadataKey = null) {
     FROM WEIGHT_STRING(CONVERT(${expression} USING utf8mb4) COLLATE utf8mb4_unicode_ci)))`;
 }
 
-// Bound the historical send evidence once to the already authorized conversations.
+// Probe indexed historical evidence only for already authorized conversations.
+// Migration 1925 indexes the exact Unicode/PAD SPACE candidate key. Full values,
+// tenant and subject are still checked after the barrier, including hash collisions.
 // LIMIT keeps MySQL from merging JSON extraction back into each correlated probe.
 // Match provider message/thread IDs before subjects to avoid large subject-only joins.
 // The outer match still enforces the original agency and full Unicode subject equality.
@@ -73,22 +75,17 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
         JSON_UNQUOTE(JSON_EXTRACT(pm.from_json,'$[0].email')),'')) COLLATE utf8mb4_unicode_ci
     GROUP BY c.id
   ),inbox_policy_message_ids AS (
-    SELECT DISTINCT pm.conversation_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id,
+    SELECT DISTINCT pm.conversation_id,pc.agency_id,pm.internet_message_id COLLATE utf8mb4_unicode_ci AS internet_message_id,
       ${messageEvidenceKeySql('pm.internet_message_id')} AS message_key
     FROM communication_messages pm JOIN inbox_policy_conversations pc ON pc.id=pm.conversation_id
     WHERE pm.internet_message_id IS NOT NULL
-  ),inbox_policy_log AS (
-    SELECT pu.id,${messageEvidenceKeySql('pu.metadata','threadId')} AS thread_key,
-      ${messageEvidenceKeySql('pu.metadata','internetMessageId')} AS message_key
-    FROM user_communications pu
+  ),inbox_policy_message_candidates AS (
+    SELECT pm.conversation_id,pm.internet_message_id AS original_message_id,pu.id AS log_id
+    FROM inbox_policy_message_ids pm JOIN user_communications pu FORCE INDEX (idx_communications_inbox_message)
+      ON pu.agency_id=pm.agency_id AND pu.inbox_message_key=pm.message_key
     WHERE pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
       'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
       'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied')
-      AND pu.agency_id IN (SELECT agency_id FROM inbox_policy_conversations)
-    LIMIT 18446744073709551615
-  ),inbox_policy_message_candidates AS (
-    SELECT pm.conversation_id,pm.internet_message_id AS original_message_id,pu.id AS log_id
-    FROM inbox_policy_message_ids pm JOIN inbox_policy_log pu ON pu.message_key=pm.message_key
     LIMIT 18446744073709551615
   ),inbox_policy_message_matches AS (
     SELECT candidate.conversation_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,pu.template_type
@@ -96,8 +93,12 @@ export function messageInboxPolicyCteSql(source = 'authorized_conversations') {
     WHERE JSON_UNQUOTE(JSON_EXTRACT(pu.metadata,'$.internetMessageId')) COLLATE utf8mb4_unicode_ci=candidate.original_message_id
   ),inbox_policy_thread_candidates AS (
     SELECT c.id AS conversation_id,c.external_thread_id AS original_thread_id,pu.id AS log_id
-    FROM inbox_policy_conversations c JOIN inbox_policy_log pu ON pu.thread_key=c.thread_key
+    FROM inbox_policy_conversations c JOIN user_communications pu FORCE INDEX (idx_communications_inbox_thread)
+      ON pu.agency_id=c.agency_id AND pu.inbox_thread_key=c.thread_key
     WHERE c.external_thread_id IS NOT NULL
+      AND pu.template_type IN ('client_exchange_demo_audit','client_exchange_demo_preview','client_assigned',
+        'client_exchange_assigned','school_provider_assignment','school_enrollment_packet_status',
+        'intake_packet_completion','enrollment_submission_confirmation','payroll_bonus_applied')
     LIMIT 18446744073709551615
   ),inbox_policy_thread_matches AS (
     SELECT candidate.conversation_id,pu.agency_id,pu.subject COLLATE utf8mb4_unicode_ci AS subject,pu.template_type

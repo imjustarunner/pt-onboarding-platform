@@ -1,0 +1,132 @@
+MESSAGING PERFORMANCE REPAIR — IMPLEMENTATION HANDOFF
+December 3, 2026. Implementation only; separate release chat owns release.
+
+Branch: codex/communications-read-pressure-repair-20261203
+Base/main at implementation start: 94c663a257327e5a80744f6475598ca7f32e3459
+Required cap preservation ancestor: d4b3cd59b79516b12e65b8463443fa18f2073acb
+The final chat receipt supplies the exact full source commit to integrate.
+Held c404321339a169d8dfa07bfb894d1eec5d5685b5 was not merged.
+
+CHANGE
+The old classification CTE scanned/materialized all 200,000 historical send
+records for each read in the 50,000-conversation fixture (EXPLAIN ANALYZE).
+Indexed, agency-scoped thread/message candidate probes replace that scan.
+Full original Unicode/PAD SPACE ID, agency and subject equality remain mandatory
+behind materialization barriers; CRC32 is only a candidate selector. Human
+replies, demo boundaries, long IDs, hash collisions, private/inferred/ambiguous
+mailboxes, departmental/school visibility and notice/unread semantics remain
+protected. MySQL writes update the virtual index keys automatically.
+List search, unread and cursor predicates run before evidence classification;
+only narrow conversation columns enter that materialized snapshot, and page
+hydration stays in the same statement snapshot. No backend result/auth cache.
+Overlapping frontend count reads share only an in-flight actor/view request;
+post-mutation refreshes wait for older reads and fetch again. Completed reads
+are evicted and late actor/view responses are discarded.
+Safe metrics include fingerprint, request ID, queue wait, SQL round trip, total
+duration, queue depth, outcome and bounded error category. Slow reads >=1000ms
+and failures log JSON; diagnostics_channel communications.read exposes every
+measurement. SQL round trip includes connection-pool wait. No SQL text, bound
+values, error text, message content or recipient details enter these metrics.
+
+PRESERVED LIMITS
+The queued cap commit is an unchanged ancestor: backend HTTP concurrency16,
+service/revision maximum1, service minimum1 (revision minimum0).
+Heavy-read scheduler remains2 active/32 queued/30000ms queue wait; SQL deadline
+remains12000ms and parameterized text protocol is preserved. No capacity,
+deadline or admission increase. A focused CI guard prevents resetting these
+deployment flags. Backend deployment/evidence-migration changes now require the
+communications validation gate; deployment workflows themselves were not run.
+
+VALIDATION
+MySQL8.0.44; synthetic/disposable loopback Docker;2 CPUs/1GiB;8 connections.
+50,000 conversations,150,000 messages,200,000 log records,3,000 users,800 inboxes.
+Final mixed fixture adds matched template evidence, varied read/forced-unread,
+archive/spam/unknown/snooze/status/age, cancelled sends, claimed/unclaimed
+support tickets, private/group inboxes and two actors/tenants.
+48 real HTTP requests in3 waves of16 through fixture adapters over real models;
+not a production sign-in or an authenticated full application server.
+Both matched runs began with a fresh process at identical resource limits.
+
+Matched mixed workload (before -> after):
+  Request p95:5985.79ms ->2809.10ms; max6102.06ms ->2945.33ms.
+  Queue p95:5426.68ms ->2665.41ms.
+  SQL round-trip p95:1292.75ms ->860.26ms.
+  Database-container CPU work:35074.82ms ->16731.38ms (52.3% less).
+  Entire workload:17832.62ms ->8509.97ms;48/48 successes in both runs.
+A continuously saturated burst still consumes roughly2 CPU cores; these results
+measure reduced work/latency, not unrestricted production headroom.
+Original isolated list929.86ms -> final338.62ms; summary1208.81ms ->548.53ms.
+These isolated timings are earlier/final suite samples; the mixed comparison
+above uses the same final distributions and fresh-process methodology.
+
+Final full local suites:31 scale/admission/migration,133 boundary (native MySQL
+enabled),159 frontend,27 backend navigation,15 frontend navigation,31 Node
+policy/isolation,10 CI guards:406 passed,zero final failures/skips. Vue component
+compilation occurs in the frontend tests. Node syntax and diff checks passed.
+Full production image/frontend builds are deferred to the release coordinator;
+no local install/postinstall/build was repeated. Reused existing dependencies.
+Filtered baseline runs:1 passed/29 unselected, then1 passed/30 unselected.
+A final evidence-only lock-test rerun:1 passed/30 unselected.
+
+Earlier failures and resolution:
+- Initial boundary run:96 pass/27 fail/10 not run after the reused disposable
+  1GiB server was OOM-killed. Original report/log/Docker OOM state retained.
+- Fresh process, same limits:130 pass/3 fail/zero skipped. Calendar fixture had
+  omitted the new indexes. Added the actual migration; final133/133 pass.
+- The reusable runner overwrote that intermediate raw retry JSON/log; the
+  disclosed130/3 outcome is retained as an explicit summary, not original data.
+- Initial baseline28/28 and first repaired scale30/30 also passed. No production
+  incident event or original release evidence was modified or reclassified.
+
+MIGRATION / READINESS / ROLLBACK — COORDINATOR ONLY
+Required: database/migrations/1925_inbox_evidence_lookup_indexes.sql, applied to
+application MySQL before routing traffic to this backend. Adds virtual generated
+inbox_thread_key/inbox_message_key columns and (agency_id,key) indexes named
+idx_communications_inbox_thread and idx_communications_inbox_message.
+No new environment variables, IAM grants, secrets or application automation
+identity required. Both indexes are explicitly selected by the runtime; missing
+migration fails visibly rather than returning invented empty data.
+DDL uses ALGORITHM=INPLACE,LOCK=NONE; no table copy. Session metadata-lock wait
+is capped at10s and restored on success. Partial steps are idempotent; if a long
+transaction blocks DDL, retain failure evidence, end/allow that transaction using
+the established operational process, and retry before releasing new traffic.
+At200,000 rows the final migration took644.33ms while106 concurrent updates
+completed (max14.36ms). Earlier same-scale sample855.67ms/125 updates/max99.62ms.
+Deliberately held metadata lock with a1s disposable-only wait failed in1008.37ms
+with ER_LOCK_WAIT_TIMEOUT; after rollback, retry/idempotence/metadata-key update
+checks passed. Production remains10s. Online DDL still requires short metadata
+locks; production timing depends on actual scale, I/O and open transactions.
+Verify generated expressions, both indexes and migration ledger, then run the
+normal integrated validation and paired backend/frontend release process.
+Rollback application source first and retain these additive columns/indexes;
+previous readers are compatible. Only after every reader uses previous source,
+optional schema cleanup is:
+  ALTER TABLE user_communications
+    DROP INDEX idx_communications_inbox_thread,
+    DROP INDEX idx_communications_inbox_message,
+    DROP COLUMN inbox_thread_key,DROP COLUMN inbox_message_key,
+    ALGORITHM=INPLACE,LOCK=NONE;
+Do not drop indexes while this source is serving. Preserve cap16/max1/min1
+through rollback. Any restoration of normal capacity needs a measured coordinator
+decision; no automatic reset is part of this handoff.
+
+NEW LIVE INCIDENT REPORTED DURING IMPLEMENTATION
+User screenshots at11:00–11:03AM MST (18:00–18:03UTC) show widespread HTTP429s,
+4395 cumulative DevTools requests, pending reads, schedule fallback and failed
+management/billing counts. Request count alone does not prove a retry loop or
+that inbox queries caused this incident. Default zeros are not reliable counts
+while reads fail. No production recovery was verified here. Keep this window
+separate from the earlier17:16–17:30UTC recovery and inspect current429 bodies,
+Cloud Run admission/latency and Cloud SQL pressure in the release chat. Original
+screenshots/incident history stay preserved. No production login was assumed.
+
+SIGNED-IN ACCEPTANCE / LIVE VERIFICATION — SEPARATE RELEASE CHAT
+Verify inbox/list/count/navigation errors and latency; private/group/school
+visibility; both pagination directions and search; immediate read/unread/snooze/
+claim/review changes; guardian composer entry and simultaneous refresh events.
+Observe SQL/queue metrics, actual429/5xx, database CPU/memory and old-worker
+retirement under representative demand. Preserve all failed windows and do not
+substitute unavailable counts with zero. Normal staff sign-in remains required.
+No carrier approval, consent activation or messages were sent by this work.
+
+Awaiting the separate release chat. Not deployed.

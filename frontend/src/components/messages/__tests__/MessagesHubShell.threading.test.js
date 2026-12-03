@@ -866,3 +866,24 @@ it('opens the provider composer with the explicitly chosen forwarding reply reci
  state.composeEmail({mode:'reply',to:'visitor@example.org',cc:'sam@agency.test',forwardRecipient:true});
  expect(openEmailComposer).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({conversationId:101,to:'visitor@example.org',cc:'sam@agency.test',forwardRecipient:true}));
 });
+
+
+it('coalesces overlapping inbox counts, evicts completed reads and refreshes after a mutation',async()=>{
+ api.get.mockClear();const first=deferred();
+ api.get.mockImplementation(url=>url==='/communications/attention-summary'?first.promise:Promise.resolve({data:{}}));
+ const a=state.loadInboxCounts(),b=state.loadInboxCounts();
+ expect(api.get.mock.calls.filter(([url])=>url==='/communications/attention-summary')).toHaveLength(1);
+ const changed=state.loadInboxCounts({fresh:true});
+ api.get.mockImplementation(async()=>({data:{summary:{unread:8}}}));
+ first.resolve({data:{summary:{unread:9}}});await Promise.all([a,b,changed]);
+ expect(api.get.mock.calls.filter(([url])=>url==='/communications/attention-summary')).toHaveLength(2);
+ expect(state.inboxCounts.unread).toBe(8);
+ await state.loadInboxCounts();expect(api.get.mock.calls.filter(([url])=>url==='/communications/attention-summary')).toHaveLength(3);
+});
+it('discards late counts after an actor change and retries a failed read',async()=>{
+ const pending=deferred();api.get.mockReturnValueOnce(pending.promise);const previous=state.inboxCounts.unread;
+ const first=state.loadInboxCounts();state.authStore.user.id=6;
+ pending.resolve({data:{summary:{unread:999}}});await first;expect(state.inboxCounts.unread).toBe(previous);
+ api.get.mockRejectedValueOnce(new Error('synthetic unavailable'));await state.loadInboxCounts();
+ api.get.mockResolvedValue({data:{summary:{unread:7}}});await state.loadInboxCounts();expect(state.inboxCounts.unread).toBe(7);
+});

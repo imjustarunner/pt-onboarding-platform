@@ -7,6 +7,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {messageInboxPolicySql,messageInboxPolicyCteSql,messageEvidenceKeySql} from '../messageInboxPolicy.js';
 import {mailboxAccessCteSql,privateMailboxVisibilitySql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
 import {performance} from 'node:perf_hooks';
+import {channel} from 'node:diagnostics_channel';
 import {loadSchoolEventStaffing,loadSchoolEventWarningCounts} from '../schoolEventStaffingRead.js';
 const state=vi.hoisted(()=>({db:null,queries:[],plans:[]}));
 vi.mock('../../config/database.js',()=>({default:{execute:async(sql,params)=>{state.queries.push([sql,params]);
@@ -64,6 +65,12 @@ beforeAll(async()=>{
  const messages=[];for(let i=1;i<=count;i++)for(let j=0;j<3;j++)messages.push([(i-1)*3+j+1,i,'inbound',JSON.stringify({email:'external@example.invalid',name:'Synthetic sender'}),`<mail-${i}-${j}@example.invalid>`,'2026-11-30 18:00:00']);
  await rows('INSERT INTO communication_messages(id,conversation_id,direction,from_json,internet_message_id,sent_at)',messages);
  await rows('INSERT INTO user_communications(agency_id,template_type,subject,metadata)',Array.from({length:count*4},(_,i)=>[10,['client_assigned','school_enrollment_packet_status','client_exchange_demo_audit','school_provider_assignment'][i%4],i%3===0?'Registration packet':'Scale correspondence',JSON.stringify({threadId:`unrelated-${i}`,internetMessageId:`<unrelated-${i}@example.invalid>`})]));
+ const migration=await readFile(new URL('../../../../database/migrations/1925_inbox_evidence_lookup_indexes.sql',import.meta.url),'utf8');
+ const migrationStarted=performance.now();let writing=true,writes=0,maxWriteMs=0;
+ const concurrentWriter=(async()=>{while(writing){const started=performance.now();await db.query('UPDATE user_communications SET subject=subject WHERE id=1');maxWriteMs=Math.max(maxWriteMs,performance.now()-started);writes++;await new Promise(resolve=>setTimeout(resolve,5));}})();
+ try{await db.query(migration);}finally{writing=false;await concurrentWriter;}
+ measurements.migration={ms:performance.now()-migrationStarted,concurrentWrites:writes,maxWriteMs,rows:count*4,algorithm:'INPLACE',lock:'NONE'};
+ await db.query(migration); // Repeat safely after partial/retried releases.
  await db.query('ANALYZE TABLE communication_conversations,communication_messages,communication_inboxes,user_communications,user_agencies');
 });
 afterAll(async()=>{if(process.env.COMMUNICATIONS_RESULTS)await writeFile(process.env.COMMUNICATIONS_RESULTS,JSON.stringify({...measurements,plans:state.plans},null,2)+'\n');if(db)await db.end();if(admin){if(workerIdentityCreated)await admin.query(`DROP USER '${workerUser}'@'localhost','${workerUser}'@'%'`);if(name)await admin.query(`DROP DATABASE ${name}`);await admin.end();}});
@@ -154,7 +161,7 @@ it('rechecks full canonical message and thread IDs even when candidate keys coll
  await db.execute("INSERT INTO user_communications(agency_id,template_type,subject,metadata) VALUES(1234,'client_assigned','Collision subject',?)",[JSON.stringify({threadId:'actual-thread',internetMessageId:'actual-message'})]);
  let forced=messageInboxPolicyCteSql();
  for(const args of [['c.external_thread_id'],['pm.internet_message_id'],['pu.metadata','threadId'],['pu.metadata','internetMessageId']]){
-  const key=messageEvidenceKeySql(...args);expect(forced).toContain(key);forced=forced.replaceAll(key,'0');
+  const expression=messageEvidenceKeySql(...args),key=forced.includes(expression)?expression:args[1]==='threadId'?'pu.inbox_thread_key':'pu.inbox_message_key';expect(forced).toContain(key);forced=forced.replaceAll(key,'0');
  }
  const original=messageInboxPolicySql({userId:1}),materialized=messageInboxPolicySql({userId:1,materializedEvidence:true});
  const [classified]=await db.query(`WITH authorized_conversations AS (SELECT * FROM communication_conversations WHERE agency_id=1234 LIMIT 18446744073709551615),${forced}
@@ -326,4 +333,68 @@ it('measures navigation after most correspondence has been read without changing
  expect(nav.unread).toBe(full.unread);expect(nav.unread).toBeGreaterThan(0);
  measurements.navigation={fullUnread:full.unread,navigationUnread:nav.unread,
   speedup:measurements.timings.navigationFullSummary.ms/measurements.timings.navigationUnreadOnly.ms};
+});
+
+
+it('measures mixed concurrent scoped traffic with queue, SQL and request timings',async()=>{
+ // Mostly read history, recent and old activity, unknown/spam/archive/snooze,
+ // personal and departmental mail, two users and two agencies. No result cache.
+ await db.query(`DELETE FROM communication_conversation_reads;
+ INSERT INTO communication_conversation_reads(conversation_id,user_id,last_read_at,forced_unread)
+ SELECT id,1,NOW(),MOD(id,100)=0 FROM communication_conversations WHERE MOD(id,20)<17;
+ INSERT INTO communication_conversation_reads(conversation_id,user_id,last_read_at,forced_unread)
+ SELECT id,2,NOW(),0 FROM communication_conversations WHERE MOD(id,10)<8;
+ UPDATE communication_conversations SET
+ last_message_at=DATE_SUB(NOW(),INTERVAL MOD(id,365) DAY),
+ is_unknown_sender=MOD(id,31)=0,is_spam=MOD(id,97)=0,
+ archived_at=IF(MOD(id,83)=0,NOW(),NULL),
+ snoozed_until=IF(MOD(id,47)=0,DATE_ADD(NOW(),INTERVAL 1 DAY),NULL),
+ status=IF(MOD(id,4)=0,'resolved','needs_reply'),
+ owner_user_id=IF(agency_id=20,601,owner_user_id) WHERE id<1000000;
+ INSERT INTO support_tickets(id,agency_id,status,claimed_by_user_id,source_channel,subject)
+ SELECT id,agency_id,IF(MOD(id,7)=0,'waiting','new'),IF(MOD(id,11)=0,1,NULL),'email',subject
+ FROM communication_conversations WHERE inbox_id=3 AND id<1000000;
+ UPDATE communication_conversations c JOIN support_tickets t ON t.id=c.id SET c.support_ticket_id=t.id;
+ UPDATE communication_messages SET direction=IF(MOD(id,3)=0,'outbound','inbound'),
+ send_status=IF(MOD(id,151)=0,'cancelled','sent') WHERE conversation_id<1000000;
+ INSERT INTO user_communications(agency_id,template_type,subject,metadata)
+ SELECT agency_id,'client_assigned',subject,JSON_OBJECT('threadId',external_thread_id)
+ FROM communication_conversations WHERE MOD(id,23)=0 AND id<1000000`);
+ const cases=[
+  {agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[],includeGlobal:false},
+  {agencyId:10,userId:2,scopeToUserId:2,includeGlobal:false,channel:'email'},
+  {agencyId:10,userId:1,scopeToUserId:1,groupInboxIds:[3],allowedGroupInboxIds:[3],groupOnly:true,includeGlobal:false},
+  {agencyId:20,userId:601,scopeToUserId:601,includeGlobal:false}
+ ];
+ const expected=await Promise.all(cases.map(async options=>({summary:await Conversation.attentionSummary(options),list:(await Conversation.list({...options,limit:40})).map(row=>row.id),navigation:await Conversation.attentionSummary({...options,unreadOnly:true})})));
+ const metrics=[],requests=[];const observed=value=>metrics.push(value);channel('communications.read').subscribe(observed);
+ const workloads=cases.flatMap((options,index)=>[
+  {kind:'summary',run:()=>Conversation.attentionSummary(options),expected:expected[index].summary},
+  {kind:'list',run:async()=>(await Conversation.list({...options,limit:40})).map(row=>row.id),expected:expected[index].list},
+  {kind:'navigation',run:()=>Conversation.attentionSummary({...options,unreadOnly:true}),expected:expected[index].navigation},
+  {kind:'unread',run:()=>Conversation.list({...options,filter:'unread',limit:40})}
+ ]);
+ const server=createServer(async(req,res)=>{
+  const index=Number(new URL(req.url,'http://fixture.invalid').searchParams.get('index')),job=workloads[index];
+  const started=performance.now();
+  try{const result=await job.run();if(job.expected)expect(result).toEqual(job.expected);
+   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));
+   requests.push({kind:job.kind,status:200,ms:performance.now()-started});
+  }catch(error){requests.push({kind:job.kind,status:500,code:error.code||'assertion',ms:performance.now()-started});res.statusCode=500;res.end('{}');}
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const origin=`http://127.0.0.1:${server.address().port}`;
+ const cpu=async()=>process.env.COMMUNICATIONS_MYSQL_CONTAINER?Number((await promisify(execFile)('docker',['exec',process.env.COMMUNICATIONS_MYSQL_CONTAINER,'cat','/sys/fs/cgroup/cpu.stat'])).stdout.match(/usage_usec (\d+)/)[1]):null;
+ const cpuBefore=await cpu(),started=performance.now();
+ try{for(let wave=0;wave<3;wave++)await Promise.all(workloads.map(async(_,index)=>expect((await fetch(`${origin}/?index=${index}`)).status).toBe(200)));}
+ finally{
+  const ms=performance.now()-started,cpuAfter=await cpu();
+  channel('communications.read').unsubscribe(observed);await new Promise(resolve=>server.close(resolve));
+  const percentile=(values,p)=>{const sorted=values.toSorted((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))]||0;};
+  measurements.mixedTraffic={requests:requests.length,concurrency:16,waves:3,ms,errors:requests.filter(r=>r.status!==200),
+   requestP50Ms:percentile(requests.map(r=>r.ms),.5),requestP95Ms:percentile(requests.map(r=>r.ms),.95),requestMaxMs:Math.max(...requests.map(r=>r.ms)),
+   queueP95Ms:percentile(metrics.map(r=>r.queueMs),.95),sqlP95Ms:percentile(metrics.map(r=>r.sqlMs),.95),
+   databaseCpuMs:cpuBefore===null?null:(cpuAfter-cpuBefore)/1000,databaseCpuCores:cpuBefore===null?null:(cpuAfter-cpuBefore)/1000/ms,metrics};
+ }
+ expect(requests).toHaveLength(48);expect(requests.every(r=>r.status===200)).toBe(true);
 });
