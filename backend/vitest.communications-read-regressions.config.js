@@ -16,6 +16,9 @@ export default {
   'src/services/mobile/__tests__/conversa.mysql.test.js',
   'src/services/mobile/__tests__/conversa.routes.test.js',
   'src/services/mobile/__tests__/policy.test.js',
-  'src/controllers/__tests__/unifiedInboxAgencyBatch.test.js'
+  'src/controllers/__tests__/unifiedInboxAgencyBatch.test.js',
+  'src/controllers/__tests__/unifiedInboxNavigation.test.js',
+  'src/controllers/__tests__/departmentalTicketClaim.test.js',
+  'src/services/__tests__/conversaAgencyReads.test.js'
  ]}
 };

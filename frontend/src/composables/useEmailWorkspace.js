@@ -1,5 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import api from '../services/messagingApi';
+import { createConversaReadLane } from '../utils/conversaReadLane';
 import { useAuthStore } from '../store/auth';
 import { useSessionLockStore } from '../store/sessionLock';
 
@@ -8,25 +9,26 @@ export function useEmailWorkspace(agencyId, enabled = () => true) {
   const auth = useAuthStore(), lock = useSessionLockStore();
   const summary = ref(null);
   const available = computed(() => enabled() && agencyId.value && auth.user?.id && !lock.isLocked && !lock.warningActive);
-  let generation = 0, controller, timer, debounce;
-  async function refresh() {
+  const summaryRead = createConversaReadLane();
+  let timer, debounce;
+  function refresh({ passive = false } = {}) {
     if (!available.value) return;
-    const request = ++generation;
-    controller?.abort(); controller = new AbortController();
-    try {
-      const { data } = await api.get('/communications/drafts/summary', {
-        params: { agencyId: agencyId.value }, signal: controller.signal, skipGlobalLoading: true
-      });
-      if (request === generation) summary.value = data;
-    } catch { /* Keep the last confirmed counts during a connection interruption. */ }
+    const params = { agencyId: agencyId.value };
+    return summaryRead.run(`${auth.user.id}:${params.agencyId}`, async signal => {
+      try {
+        const { data } = await api.get('/communications/drafts/summary', { params, signal });
+        if (!signal.aborted) summary.value = data;
+        return !signal.aborted;
+      } catch { return false; }
+    }, { recentMs: passive ? 15000 : 0 });
   }
   function changed(event) {
     if (event.type === 'message' && (event.origin !== window.location.origin || event.data?.type !== 'email-drafts-changed')) return;
-    clearTimeout(debounce); debounce = setTimeout(refresh, 750);
+    clearTimeout(debounce); debounce = setTimeout(() => refresh(), 750);
   }
-  function visibleRefresh() { if (!document.hidden) void refresh(); }
+  function visibleRefresh() { if (!document.hidden) void refresh({ passive: true }); }
   watch([agencyId, () => auth.user?.id, available], () => {
-    ++generation; controller?.abort(); summary.value = null; void refresh();
+    summaryRead.cancel(); summary.value = null; void refresh();
   });
   onMounted(() => {
     void refresh(); timer = setInterval(visibleRefresh, 30000);
@@ -36,7 +38,7 @@ export function useEmailWorkspace(agencyId, enabled = () => true) {
     window.addEventListener('online', visibleRefresh);
   });
   onUnmounted(() => {
-    ++generation; controller?.abort(); clearInterval(timer); clearTimeout(debounce);
+    summaryRead.cancel(); clearInterval(timer); clearTimeout(debounce);
     window.removeEventListener('email-workspace-changed', changed);
     window.removeEventListener('message', changed);
     window.removeEventListener('focus', visibleRefresh);

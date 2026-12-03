@@ -174,3 +174,37 @@ it.each([listClientSupportTickets,getClientSupportTicketThread])('filters client
   expect(query).toBeDefined();expect(query[0]).toContain("<>'people_operations'");expect(query[0].indexOf('created_by_user_id=?')).toBeLessThan(query[0].indexOf('LIMIT'));
   expect(query[1]).toEqual([2,8,5]);
 });
+
+it('uses one scoped unread count query for a multi-agency inbox', async () => {
+  User.getAgencies.mockResolvedValue([{ id: 2 }, { id: 6 }]);
+  pool.execute.mockImplementation(async sql => sql.includes('COUNT(*) AS total') ? [[{ total: 7, mine: 3 }]] : [[{ cnt: 1 }]]);
+  const res = response(), next = vi.fn();
+  await listSupportTicketsQueue({ user: { id: 5, role: 'super_admin' }, query: {
+    agencyId: '2', agencyScopes: JSON.stringify([2, 6, 123].map(agencyId => ({ agencyId }))),
+    status: 'open', unread: '1', countOnly: '1'
+  } }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith({ total: 7, mine: 3 });
+  const queries = pool.execute.mock.calls.filter(([sql]) => sql.includes('COUNT(*) AS total'));
+  expect(queries).toHaveLength(1);
+  expect(queries[0][0]).toContain('t.agency_id IN (?,?)');
+  expect(queries[0][1]).toEqual(expect.arrayContaining([2, 6]));
+  expect(queries[0][1]).not.toContain(123);
+});
+
+it('preserves per-agency ticket limits and excludes organizations without membership', async () => {
+  User.getAgencies.mockResolvedValue([{ id: 2 }, { id: 6 }]);
+  pool.execute.mockImplementation(async sql => sql.includes('information_schema') ? [[{ cnt: 1 }]] : [[]]);
+  const res = response(), next = vi.fn();
+  await listSupportTicketsQueue({ user: { id: 5, role: 'super_admin' }, query: {
+    agencyId: '2', agencyScopes: JSON.stringify([2, 6, 123].map(agencyId => ({ agencyId }))), status: 'open', limit: '10'
+  } }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith({ pages: [
+    { agencyId: 2, tickets: [] }, { agencyId: 6, tickets: [] }, { agencyId: 123, inaccessible: true }
+  ] });
+  const queries = pool.execute.mock.calls.filter(([sql]) => sql.includes('SELECT t.*'));
+  expect(queries).toHaveLength(2);
+  expect(queries.every(([sql]) => sql.includes('AND t.agency_id = ?') && sql.includes('LIMIT 10'))).toBe(true);
+  expect(queries.map(([, params]) => params.at(-1))).toEqual([2, 6]);
+});

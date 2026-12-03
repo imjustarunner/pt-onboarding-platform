@@ -67,7 +67,7 @@
         </button>
       </div>
       <button v-if="drawerView === 'team'" type="button" class="drawer-dash-btn" @click="drawerView = 'hub'">Back to Messages</button>
-      <MessagesHubShell v-if="drawerView === 'hub'" ref="workspaceRef" layout="drawer" @open-team-chat="showTeamChat" @unread-change="refreshUnread" />
+      <MessagesHubShell v-if="drawerView === 'hub'" ref="workspaceRef" layout="drawer" :active="isOpen && !isDragging" @open-team-chat="showTeamChat" />
       <MessagesWorkspace v-else
         ref="workspaceRef"
         layout="drawer"

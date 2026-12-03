@@ -1,3 +1,4 @@
+import { readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { listMessageReactions } from '../services/hubMessageReactions.service.js';
 import {
   listInboxes,
@@ -100,50 +101,64 @@ export async function getUnifiedAttentionSummary(req, res, next) {
     if (!isAllowedRole(req.user)) return deny(res);
     const agencyId = resolveAgencyId(req);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
-    // Match Hub / conversation list: non-ops see assigned + personal App inbox only.
-    // Messages Hub always personal-scopes (even for admins) so shared school/ticket mail stays in Communications Center.
-    const hubScope = req.query.hubScope === '1' || req.query.hubScope === 'true';
-    const scopeToUserId =
-      hubScope || !isBackofficeRole(req.user) ? req.user.id : null;
-    const summary = await getAttentionSummary({
-      agencyId,
-      userId: req.user.id,
-      scopeToUserId,
-      unreadOnly: hubScope && req.query.unreadOnly === '1',
-      includeResponseTime: !hubScope,
-      hideSupportReminderSms: hubScope || !isBackofficeRole(req.user),
-      includeGlobal: req.query.includeGlobal !== '0',
-      channel: req.query.channel === 'group' ? 'email' : req.query.channel,
-      groupOnly: req.query.channel === 'group',
-      excludeGroup: req.query.channel === 'email' && hubScope,
-      inboxId: Number(req.query.inboxId) || null,
-      claimState: req.query.claimState
-    });
-    // Hub Unread badge = email unread + unread chat/channel threads
-    if (hubScope && !req.query.channel && !req.query.inboxId && !req.query.claimState) {
-      try {
-        const { countHubChatUnreadThreads } = await import('../services/messagesHub.service.js');
-        const chatByChannel = await countHubChatUnreadThreads({
-          agencyId,
-          userId: req.user.id,
-          byChannel: true
-        });
-        const unreadByChannel = { ...(summary.unreadByChannel || {}) };
-        for (const [channel, count] of Object.entries(chatByChannel)) {
-          unreadByChannel[channel] = Number(unreadByChannel[channel] || 0) + count;
-        }
-        summary.emailUnread = Number(unreadByChannel.email || 0);
-        summary.chatUnread = Object.values(chatByChannel).reduce((total, count) => total + count, 0);
-        summary.unreadByChannel = unreadByChannel;
-        summary.unread = Object.values(unreadByChannel).reduce((total, count) => total + count, 0);
-      } catch (e) {
-        console.warn('[attention-summary] chat unread:', e?.message || e);
-      }
+    if (req.query.agencyScopes != null) {
+      if (!['1', 'true'].includes(req.query.hubScope)) return deny(res);
+      const scopes = readConversaAgencyScopes(req.query.agencyScopes);
+      const pages = await readConversaAgencies({ scopes, userId: req.user.id, res, previewAgencyId: req.auricwellPreview?.agencyId },
+        ({ agencyId: id, inboxId }, includeGlobal) => readUnifiedAttentionSummary(req.user, id, {
+          ...req.query, inboxId, includeGlobal: includeGlobal ? '1' : '0'
+        }));
+      if (!res.destroyed) res.json({ pages });
+      return;
     }
-    res.json({ summary });
-  } catch (e) {
-    next(e);
+    res.json(await readUnifiedAttentionSummary(req.user, agencyId, req.query));
+  } catch (error) {
+    next(error);
   }
+}
+
+async function readUnifiedAttentionSummary(user, agencyId, query) {
+  // Match Hub / conversation list: non-ops see assigned + personal App inbox only.
+  // Messages Hub always personal-scopes (even for admins) so shared school/ticket mail stays in Communications Center.
+  const hubScope = query.hubScope === '1' || query.hubScope === 'true';
+  const scopeToUserId =
+    hubScope || !isBackofficeRole(user) ? user.id : null;
+  const summary = await getAttentionSummary({
+    agencyId,
+    userId: user.id,
+    scopeToUserId,
+    unreadOnly: hubScope && query.unreadOnly === '1',
+    includeResponseTime: !hubScope,
+    hideSupportReminderSms: hubScope || !isBackofficeRole(user),
+    includeGlobal: query.includeGlobal !== '0',
+    channel: query.channel === 'group' ? 'email' : query.channel,
+    groupOnly: query.channel === 'group',
+    excludeGroup: query.channel === 'email' && hubScope,
+    inboxId: Number(query.inboxId) || null,
+    claimState: query.claimState
+  });
+  // Hub Unread badge = email unread + unread chat/channel threads
+  if (hubScope && !query.channel && !query.inboxId && !query.claimState) {
+    try {
+      const { countHubChatUnreadThreads } = await import('../services/messagesHub.service.js');
+      const chatByChannel = await countHubChatUnreadThreads({
+        agencyId,
+        userId: user.id,
+        byChannel: true
+      });
+      const unreadByChannel = { ...(summary.unreadByChannel || {}) };
+      for (const [channel, count] of Object.entries(chatByChannel)) {
+        unreadByChannel[channel] = Number(unreadByChannel[channel] || 0) + count;
+      }
+      summary.emailUnread = Number(unreadByChannel.email || 0);
+      summary.chatUnread = Object.values(chatByChannel).reduce((total, count) => total + count, 0);
+      summary.unreadByChannel = unreadByChannel;
+      summary.unread = Object.values(unreadByChannel).reduce((total, count) => total + count, 0);
+    } catch (e) {
+      console.warn('[attention-summary] chat unread:', e?.message || e);
+    }
+  }
+  return { summary };
 }
 
 /**
