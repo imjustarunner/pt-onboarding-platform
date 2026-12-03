@@ -1,5 +1,7 @@
+import {createHash} from 'node:crypto';
 export const clinicalTables = Object.freeze({
   clinical_sessions:'Encounters', clinical_notes:'Clinical notes', clinical_treatment_plans:'Treatment plans',
+  clinical_provider_treatment_plan_assignments:'Provider documentation plan history',
   clinical_diagnoses:'Diagnoses', clinical_treatment_objective_ratings:'Objective ratings', clinical_claims:'Claims',
   clinical_documents:'Clinical documents', clinical_note_addenda:'Note addenda',
   client_outcome_measure_responses:'Outcome measures', clinical_form_records:'Safety plans / clinical forms',
@@ -18,19 +20,44 @@ export async function mergeClinicalInventory(db, ids, {lock=false}={}) {
     const [rows]=await db.execute(`SELECT ${column} AS client_id FROM ${table} WHERE ${column} IN (${ids.map(()=>'?')})${lock?' FOR UPDATE':''}`, ids);
     records.push({table,column,label,counts:ids.map(clientId=>({clientId:Number(clientId),count:rows.filter(row=>Number(row.client_id)===Number(clientId)).length}))});
   }
-  const [plans] = available.has('clinical_treatment_plans') ? await db.execute(`SELECT id,client_id,agency_id,status,created_at FROM clinical_treatment_plans WHERE client_id IN (${ids.map(()=>'?')}) ORDER BY id${lock?' FOR UPDATE':''}`,ids) : [[]];
-  return {records, plans, currentPlan: newestActiveMergePlan(plans)};
+  const [plans] = available.has('clinical_treatment_plans') ? await db.execute(`SELECT id,client_id,agency_id,status,created_at,created_by_user_id,title FROM clinical_treatment_plans WHERE client_id IN (${ids.map(()=>'?')}) ORDER BY id${lock?' FOR UPDATE':''}`,ids) : [[]];
+  const [providerDefaults]=available.has('clinical_provider_treatment_plan_assignments')?await db.execute(`SELECT * FROM clinical_provider_treatment_plan_assignments WHERE client_id IN (${ids.map(()=>'?')}) ORDER BY id${lock?' FOR UPDATE':''}`,ids):[[]];
+  return {records,plans,providerDefaults,currentPlan:newestActiveMergePlan(plans),currentPlans:currentMergePlansByAuthor(plans)};
 }
 export function newestActiveMergePlan(plans) {
   return plans.filter(plan=>['active','final','finalized'].includes(String(plan.status).toLowerCase()))
     .sort((a,b)=>String(b.created_at instanceof Date?b.created_at.toISOString():b.created_at).localeCompare(String(a.created_at instanceof Date?a.created_at.toISOString():a.created_at))||Number(b.id)-Number(a.id))[0] || null;
 }
+export function currentMergePlansByAuthor(plans) {
+  const groups=new Map();
+  for(const plan of plans){const key=String(plan.agency_id)+':'+String(plan.created_by_user_id??'unassigned');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(plan);}
+  return [...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([,rows])=>newestActiveMergePlan(rows)).filter(Boolean);
+}
+export function clinicalMergeFingerprint(inventory) {
+  return createHash('sha256').update(JSON.stringify({plans:inventory.plans,providerDefaults:inventory.providerDefaults||[]})).digest('hex');
+}
+function assertProviderDefaultRetention(inventory,currentPlans) {
+  const rows=inventory.providerDefaults||[],currentIds=new Set(currentPlans.map(p=>Number(p.id)));
+  const date=value=>value instanceof Date?value.toISOString().slice(0,10):String(value||'').slice(0,10);
+  for(const row of rows){
+    if(row.effective_to===null&&row.treatment_plan_id!==null&&!currentIds.has(Number(row.treatment_plan_id)))throw Object.assign(new Error('An active provider documentation default refers to a plan that this merge would supersede. Review that default before merging.'),{status:409});
+  }
+  for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
+    const a=rows[i],b=rows[j];
+    if(Number(a.client_id)===Number(b.client_id)||Number(a.agency_id)!==Number(b.agency_id)||Number(a.provider_user_id)!==Number(b.provider_user_id))continue;
+    if(a.treatment_plan_id===b.treatment_plan_id)continue;
+    const fromA=date(a.effective_from),fromB=date(b.effective_from),toA=a.effective_to?date(a.effective_to):'9999-12-31',toB=b.effective_to?date(b.effective_to):'9999-12-31';
+    if(fromA<toA&&fromB<toB&&fromA<toB&&fromB<toA)throw Object.assign(new Error('The charts have overlapping provider treatment-plan defaults. Keep the charts separate or review those assignments before merging.'),{status:409});
+  }
+}
 export async function moveClinicalMergeRecords(db, keepId, sourceIds, inventory) {
+  const currentPlans=inventory.currentPlans||(inventory.currentPlan?[inventory.currentPlan]:[]);
+  assertProviderDefaultRetention(inventory,currentPlans);
   for(const {table,column='client_id'} of inventory.records) {
-    // Retire older current plans before reparenting; a newer draft never replaces an active plan.
-    if(table==='clinical_treatment_plans' && inventory.currentPlan) {
+    // Each author's newest approved plan remains current; drafts cannot displace it.
+    if(table==='clinical_treatment_plans' && currentPlans.length) {
       await db.execute(`UPDATE clinical_treatment_plans SET status='superseded',updated_at=CURRENT_TIMESTAMP
-        WHERE client_id IN (${[keepId,...sourceIds].map(()=>'?')}) AND status IN ('active','final','finalized') AND id<>?`,[keepId,...sourceIds,inventory.currentPlan.id]);
+        WHERE client_id IN (${[keepId,...sourceIds].map(()=>'?')}) AND status IN ('active','final','finalized') AND id NOT IN (${currentPlans.map(()=>'?')})`,[keepId,...sourceIds,...currentPlans.map(p=>p.id)]);
     }
     for(const sourceId of sourceIds) await db.execute(`UPDATE ${table} SET ${column}=? WHERE ${column}=?`,[keepId,sourceId]);
   }

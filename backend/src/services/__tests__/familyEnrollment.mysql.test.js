@@ -102,7 +102,7 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
     ALTER TABLE client_provider_assignments ADD is_primary BOOLEAN DEFAULT 0;
     CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_primary BOOLEAN DEFAULT 1,is_active BOOLEAN DEFAULT 1,PRIMARY KEY(client_id,agency_id));
     CREATE TABLE client_intake_note_drafts(id INT PRIMARY KEY,client_id INT,agency_id INT,status VARCHAR(30),note_body_enc TEXT);
-    CREATE TABLE clinical_treatment_plans(id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(30),source_tool_id VARCHAR(100),created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE clinical_treatment_plans(id INT PRIMARY KEY,agency_id INT,client_id INT,status VARCHAR(30),source_tool_id VARCHAR(100),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,created_by_user_id INT NULL,title VARCHAR(255) NULL);
     CREATE TABLE referral_packet_upload_drafts(id INT PRIMARY KEY,agency_id INT,created_client_id INT);
     CREATE TABLE tasks(id INT PRIMARY KEY,assigned_to_agency_id INT,metadata JSON,updated_at DATETIME);
     CREATE TABLE client_schedule_termination_jobs(id INT PRIMARY KEY,client_id INT,completed_at DATETIME);

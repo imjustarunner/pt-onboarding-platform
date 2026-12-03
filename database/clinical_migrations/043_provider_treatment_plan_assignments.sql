@@ -10,5 +10,6 @@ CREATE TABLE IF NOT EXISTS clinical_provider_treatment_plan_assignments (
  assigned_by_user_id INT NOT NULL,
  assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
  KEY idx_provider_plan_scope (agency_id,client_id,provider_user_id,effective_from,effective_to),
+ KEY idx_provider_plan_client (client_id),
  FOREIGN KEY (treatment_plan_id) REFERENCES clinical_treatment_plans(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -127,7 +127,11 @@
               <h4>Records retained from each chart</h4>
               <table class="cnd-table"><thead><tr><th>Records</th><th v-for="chart in [mergePreview.keep,...mergePreview.others]" :key="chart.id">Chart #{{ chart.id }}</th></tr></thead>
               <tbody><tr v-for="row in mergePreview.retention" :key="row.label"><th>{{ row.label }}</th><td v-for="count in row.counts" :key="count.clientId">{{ count.count }}</td></tr></tbody></table>
-              <p v-if="mergePreview.currentTreatmentPlan">Current treatment plan: #{{ mergePreview.currentTreatmentPlan.id }} from chart #{{ mergePreview.currentTreatmentPlan.client_id }}. The newest active plan remains current; other plans remain in history.</p>
+              <template v-if="mergePreview.currentTreatmentPlans?.length">
+                <p>Each author's newest approved plan remains current. Other plans remain in history; provider documentation defaults are retained.</p>
+                <ul><li v-for="plan in mergePreview.currentTreatmentPlans" :key="plan.id">{{ plan.title || `Treatment plan #${plan.id}` }} from chart #{{ plan.client_id }}</li></ul>
+              </template>
+              <p v-else-if="mergePreview.currentTreatmentPlan">Current treatment plan: #{{ mergePreview.currentTreatmentPlan.id }} from chart #{{ mergePreview.currentTreatmentPlan.client_id }}.</p>
               <p v-else>No active treatment plan was found. Existing drafts remain available for clinical review.</p>
             </section>
             <RecordFieldComparison :sources="comparisonSources(group)" :rows="comparisonRows" :disabled="merging || mergeBusy"

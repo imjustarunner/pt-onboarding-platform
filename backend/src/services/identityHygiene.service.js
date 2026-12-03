@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import { beginClientMergeTransaction } from './clientMergeTransaction.service.js';
-import { mergeClinicalInventory, moveClinicalMergeRecords, preserveMergeProviders, mainMergeInventory, moveMainClientRecords, preserveMergeAgencyAssignments, preserveMergeServices } from './clientClinicalMerge.service.js';
+import { mergeClinicalInventory, clinicalMergeFingerprint, moveClinicalMergeRecords, preserveMergeProviders, mainMergeInventory, moveMainClientRecords, preserveMergeAgencyAssignments, preserveMergeServices } from './clientClinicalMerge.service.js';
 import { hasMatchingClientIdentity, requireMatchingClientIdentities } from '../utils/clientNameDuplicate.js';
 import { listMergeAffiliations, preserveMergedAffiliations } from './clientAffiliationMerge.service.js';
 import pool from '../config/database.js';
@@ -312,7 +312,9 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
     guardianAccessDifferences,
     retention: [...retention,...clinicalInventory.records],
     currentTreatmentPlan: clinicalInventory.currentPlan,
-    retentionReviewToken: createHash('sha256').update(JSON.stringify({ids,retention,records:clinicalInventory.records,plans:clinicalInventory.plans,guardians:guardianRows,affiliations:await listMergeAffiliations(pool,ids)})).digest('hex'),
+    currentTreatmentPlans: clinicalInventory.currentPlans,
+    clinicalRetentionFingerprint: clinicalMergeFingerprint(clinicalInventory),
+    retentionReviewToken: createHash('sha256').update(JSON.stringify({ids,retention,records:clinicalInventory.records,plans:clinicalInventory.plans,providerDefaults:clinicalInventory.providerDefaults,guardians:guardianRows,affiliations:await listMergeAffiliations(pool,ids)})).digest('hex'),
     affiliations: await listMergeAffiliations(pool, [keep.id, ...others.map(row => row.id)]),
     keep: publicRow(keep),
     others: others.map(publicRow),
@@ -431,7 +433,7 @@ export async function mergeClients(args) {
       await conn.beginTransaction();
       mergeTransaction={commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:async()=>{}};
     }else{
-      mergeTransaction=await beginClientMergeTransaction({journal:pool,main:conn,clinical:clinicalConn,keepId,sourceIds,actorUserId,manifest:{retention:preview.retention,currentTreatmentPlan:preview.currentTreatmentPlan}});
+      mergeTransaction=await beginClientMergeTransaction({journal:pool,main:conn,clinical:clinicalConn,keepId,sourceIds,actorUserId,manifest:{retention:preview.retention,currentTreatmentPlans:preview.currentTreatmentPlans,clinicalRetentionFingerprint:preview.clinicalRetentionFingerprint}});
     }
     const ids = [Number(keepId), ...preview.others.map(row => Number(row.id))];
     const [locked] = await conn.execute(schoolReconciliation
@@ -461,7 +463,7 @@ export async function mergeClients(args) {
     const clinicalInventory=await mergeClinicalInventory(clinicalConn,ids,{lock:true});
     const mainInventory=await mainMergeInventory(conn,ids,{lock:true});
     await assertClientMergePreservesSignedNotes(clinicalConn,preview.others.map(row=>row.id));
-    if(JSON.stringify(clinicalInventory.records)!==JSON.stringify(preview.retention.filter(row=>row.table && !mainInventory.some(main=>main.table===row.table))) || JSON.stringify(clinicalInventory.currentPlan)!==JSON.stringify(preview.currentTreatmentPlan))throw Object.assign(new Error('Clinical records changed. Reopen the merge review.'),{status:409});
+    if(JSON.stringify(clinicalInventory.records)!==JSON.stringify(preview.retention.filter(row=>row.table && !mainInventory.some(main=>main.table===row.table))) || clinicalMergeFingerprint(clinicalInventory)!==preview.clinicalRetentionFingerprint)throw Object.assign(new Error('Clinical records changed. Reopen the merge review.'),{status:409});
     await preserveMergeProviders(conn,keepId,preview.others.map(row=>row.id),actorUserId);
     await moveClinicalMergeRecords(clinicalConn,keepId,preview.others.map(row=>row.id),clinicalInventory);
 
@@ -525,7 +527,7 @@ export async function mergeClients(args) {
     conn.release();
     if (physicalClinicalConn) physicalClinicalConn.release();
   }
-  return { keepId, mergedSourceIds: sourceIds, actorUserId, retention: preview.retention, currentTreatmentPlan: preview.currentTreatmentPlan,...(schoolResult?{schoolReconciliation:schoolResult}:{}) };
+  return { keepId, mergedSourceIds: sourceIds, actorUserId, retention: preview.retention, currentTreatmentPlan: preview.currentTreatmentPlan,currentTreatmentPlans:preview.currentTreatmentPlans,...(schoolResult?{schoolReconciliation:schoolResult}:{}) };
 }
 
 export async function setUserDemoFlag(userId, isDemo) {
