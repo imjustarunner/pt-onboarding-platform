@@ -1,0 +1,105 @@
+name: Assessment-first clinical migration readiness
+on:
+  push:
+    branches: [codex/assessment-first-release-20261203]
+    paths: ['backend/src/scripts/assessmentFirstReleaseMigration.mjs','.github/workflows/assessment-first-readiness.yml']
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [verify, apply]
+        default: verify
+        required: true
+      acceptance_run:
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: assessment-first-clinical-migration-044
+  cancel-in-progress: false
+jobs:
+  register:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check backend/src/scripts/assessmentFirstReleaseMigration.mjs
+  readiness:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require exact passing native acceptance before schema application
+        if: inputs.operation == 'apply'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN: ${{ inputs.acceptance_run }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          assert.match(process.env.ACCEPTANCE_RUN,/^[1-9][0-9]+$/);
+          const response=await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.ACCEPTANCE_RUN}`,{headers:{Authorization:`Bearer ${process.env.GITHUB_TOKEN}`,'Cache-Control':'no-cache'}});assert.equal(response.status,200);
+          const r=await response.json();assert.equal(r.path,'.github/workflows/provider-referrals-release.yml');assert.equal(r.head_sha,process.env.GITHUB_SHA);assert.equal(r.head_branch,'codex/assessment-first-release-20261203');assert.equal(r.status,'completed');assert.equal(r.conclusion,'success');assert.equal(r.run_attempt,1);
+          console.log('Exact source native acceptance passed; original failed/canceled runs cannot authorize migrations.');
+          NODE
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Authenticate using established CI identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install database transport dependencies without builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/transition-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          "$RUNNER_TEMP/transition-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/transition-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/transition-proxy.pid"
+          python3 - <<'PY'
+          import socket,time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Read-only database transport unavailable')
+          PY
+      - name: Verify or apply only the named clinical diagnosis date migration
+        working-directory: backend
+        env:
+          CLINICAL_DB_USER: ${{ secrets.CLINICAL_DB_USER }}
+          CLINICAL_DB_PASSWORD: ${{ secrets.CLINICAL_DB_PASSWORD }}
+          ASSESSMENT_FIRST_RELEASE_APPROVAL: owner-release-20261203
+          ASSESSMENT_FIRST_RELEASE_OPERATION: ${{ inputs.operation || 'verify' }}
+          ASSESSMENT_FIRST_RELEASE_RESULT_FILE: ${{ runner.temp }}/assessment-first-result.json
+        run: node src/scripts/assessmentFirstReleaseMigration.mjs
+      - name: Retain aggregate scoped readiness receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assessment-first-production-readiness
+          path: ${{ runner.temp }}/assessment-first-result.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retire task transport and temporary non-secret files
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,signal
+          base=pathlib.Path(os.environ['RUNNER_TEMP']);pidfile=base/'transition-proxy.pid'
+          if pidfile.exists():
+              pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['assessment-first-result.json','transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          print('Probe transport retired; no identities, IAM grants or application credentials created.')
+          PY

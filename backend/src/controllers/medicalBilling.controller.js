@@ -9,6 +9,7 @@ import {treatmentPlanGoalTimeframes} from '../services/treatmentPlanGoalTimefram
 import {requireTestingEligibility} from '../services/testingEligibility.service.js';
 import {assistantBillingAuthorization,assertAssistantBillingCommand} from '../services/assistantBillingCommand.service.js';
 import {medicalServiceCatalogRead} from '../services/medicalServiceCatalogRead.service.js';
+import { assessmentFirstSource, planIntakeStatus, readPlanIntakeStatus } from '../services/treatmentPlanIntakeStatus.service.js';
 import { isReviewedStarterPlan } from '../services/starterTreatmentPlanReview.service.js';
 import { collapseClaimAttempts } from '../services/claimFamily.service.js';
 import { attachClaimReferences } from '../services/clinicalClaimReferences.service.js';
@@ -62,8 +63,8 @@ import ClinicalTreatmentObjectiveRating, {
   computeProgressLabel
 } from '../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import {
-  upsertPrimaryClinicalDiagnosis,
   upsertClinicalDiagnosis,
+  mayPublishChartDiagnoses,
   getPrimaryClinicalDiagnosis,
   attachDiagnosisToTreatmentPlan,
   attachDiagnosisToClinicalNote
@@ -373,8 +374,9 @@ export async function proposeNarrivaChartDraft(req,res,next) {
     await verifyNarrivaPlanEditor(req,agencyId,clientId,req.body.chartDraft===true?planId:null);
     const { suggestNarrivaPlanDraft }=await import('../services/narrivaPlanDraft.service.js');
     const sourceId = parseIntValue(req.body.sourceIntakeNoteId);
+    const chartIntake = sourceId ? null : await loadTreatmentPlanIntakeContext({agencyId,clientId});
     const intakeEvidence = sourceId ? await (await import('../services/intakeTreatmentPlanWork.service.js'))
-      .intakeEvidenceForPlan({ noteId: sourceId, agencyId, clientId, userId: req.user.id }) : (await loadTreatmentPlanIntakeContext({agencyId,clientId}))?.evidence || '';
+      .intakeEvidenceForPlan({ noteId: sourceId, agencyId, clientId, userId: req.user.id }) : chartIntake?.evidence || '';
     const action = ['add_goal', 'add_objective', 'update_goal', 'update_objective', 'rewrite_plan'].includes(req.body.action) ? req.body.action : '';
     if (action && action !== 'rewrite_plan' && !String(req.body.revisionInstructions || '').trim()) {
       return res.status(400).json({ error: { message: 'Describe exactly what Narriva should add or change.' } });
@@ -404,8 +406,45 @@ export async function proposeNarrivaChartDraft(req,res,next) {
       input:req.body.draft, includeOther:req.body.includeOther===true, completePlan:req.body.completePlan===true,
       revision: typeof req.body.revisionInstructions === 'string' ? req.body.revisionInstructions.slice(0,4000) : ''
     });
-    return res.set('Cache-Control','no-store').json({proposal});
+    const sources = [
+      ...(intakeEvidence ? [chartIntake?.sourceImportedIntakeId ? 'Finalized imported intake' : 'Signed clinical intake'] : []),
+      ...(String(req.body.draft.presentingProblem || '').trim() ? ['Presenting concerns in this plan'] : []),
+      ...(req.body.draft.goals.some(goal => String(goal.goalText || '').trim()
+        || goal.objectives.some(objective => String(objective.objectiveText || '').trim())) ? ['Existing goals or objectives'] : []),
+      ...(action === 'rewrite_plan' && req.body.draft.diagnoses?.length ? ['Diagnosis documented in the plan'] : []),
+      ...(examples ? ['Plan-writing examples for style and structure'] : []),
+      ...(String(req.body.revisionInstructions || '').trim() ? ['Your revision instructions'] : [])
+    ];
+    return res.set('Cache-Control','no-store').json({proposal,sources});
   } catch(error) { next(error); }
+}
+
+export async function getTreatmentPlanAuthoringContext(req, res, next) {
+  try {
+    const agencyId = parseIntValue(req.query.agencyId), clientId = parseIntValue(req.query.clientId);
+    if (!agencyId || !clientId) return res.status(400).json({ error: { message: 'Choose a client chart first.' } });
+    await verifyNarrivaPlanEditor(req, agencyId, clientId);
+    return res.set('Cache-Control', 'no-store').json({ intakeStatus: await readPlanIntakeStatus({ agencyId, clientId }) });
+  } catch (error) { next(error); }
+}
+
+export async function proposePlanDiagnosisJustification(req, res, next) {
+  try {
+    const agencyId = parseIntValue(req.body.agencyId), clientId = parseIntValue(req.body.clientId);
+    if (!agencyId || !clientId) return res.status(400).json({ error: { message: 'Choose a client chart first.' } });
+    await verifyNarrivaPlanEditor(req, agencyId, clientId);
+    const { narrivaFeatures } = await import('../services/narrivaReview.service.js');
+    if (!(await narrivaFeatures(agencyId)).writing) {
+      return res.status(403).json({error:{message:'Narriva writing is disabled for this workspace.'}});
+    }
+    const { draftPlanDiagnosisJustification } = await import('../services/planDiagnosisJustification.service.js');
+    const { clientAccess } = await import('../services/safetyPlans/access.js');
+    const client = await clientAccess(req.user, clientId);
+    const draft = await draftPlanDiagnosisJustification({ input:req.body, client, user:req.user });
+    await logNoteAidChartEvent(req, { clientId, agencyId, action:'treatment_plan_diagnosis_justification_drafted',
+      metadata: { code:draft.code, source:draft.source, supportedFactCount:draft.evidence.length } });
+    return res.set('Cache-Control','no-store').json(draft);
+  } catch (error) { next(error); }
 }
 
 /** Load a single treatment plan (goals/objectives) for Documentation Hub draft editor. */
@@ -573,21 +612,23 @@ async function saveTreatmentPlanRequest(req,res,next) {
       const client = await clientAccess(req.user, clientId, {write: !['admin','super_admin'].includes(req.user.role)});
       if (Number(client.agency_id) !== agencyId) return res.status(403).json({error:{message:'Client not found in this agency.'}});
     }
-    // A reviewed, individualized starter plan can precede the full intake.
-    if (finalizeRequested && !isReviewedStarterPlan(req.body)) {
-      const ClientIntakeNoteDraft = (await import('../models/ClientIntakeNoteDraft.model.js')).default;
-      const hasFinalIntake = sourceIntakeNoteId || await ClinicalNote.hasSignedIntakeForClient({ clientId, agencyId })
-        || await ClientIntakeNoteDraft.hasFinalizedForClient({ clientId, agencyId })
-        || (await ClientIntakeNoteDraft.listForClient({ clientId, agencyId })).some(row => intakeDraftChartSummary(row).available_for_care);
-      if (!hasFinalIntake) {
-        return res.status(409).json({
-          error: {
-            message: 'Finalize the intake note before finalizing the treatment plan.',
-            code: 'intake_not_finalized'
-          }
-        });
+    const assessmentFirst = req.body.assessmentFirst === true;
+    if (assessmentFirst && finalizeRequested && !chartDraftPlanId && req.body.planAuthoring !== true && req.body.narrivaRevision !== true) {
+      return res.status(400).json({ error: { message: 'Open the clinical treatment plan editor to review an assessment-first plan.' } });
+    }
+    if (finalizeRequested && !assessmentFirst && !sourceIntakeNoteId && !isReviewedStarterPlan(req.body)) {
+      const intakeStatus = await readPlanIntakeStatus({ agencyId, clientId });
+      if (intakeStatus !== 'signed' && intakeStatus !== 'imported_available') {
+        const message = intakeStatus === 'draft'
+          ? 'An intake draft is on file. Review it or choose Continue before the intake is signed in this treatment plan.'
+          : 'No signed intake is on file. Choose Continue before the intake is signed in this treatment plan.';
+        return res.status(409).json({ error: { message, code: 'PLAN_INTAKE_REVIEW', intakeStatus } });
       }
     }
+    if (assessmentFirst && (sessionId || req.body.officeEventId || req.body.clinicalNoteId)) {
+      return res.status(400).json({ error: { message: 'Save an assessment-first treatment plan in the chart without a billing encounter.' } });
+    }
+    if (assessmentFirst && !chartDraftPlanId) await verifyNarrivaPlanEditor(req, agencyId, clientId);
 
     const goals = treatmentPlanGoalTimeframes(Array.isArray(req.body.goals) ? req.body.goals : [],{finalize:finalizeRequested,effectiveDate:req.body.effectiveDate||req.body.effective_date});
 
@@ -612,23 +653,24 @@ async function saveTreatmentPlanRequest(req,res,next) {
     }
     const sessionAttached = !!clinicalSessionId || !!parseIntValue(req.body.officeEventId);
 
-    if (!planDxList.length) {
+    if (assessmentFirst && planDxList.some(d => ['R69', 'Z03.89'].includes(d.icd10Code))) {
+      return res.status(400).json({ error: { message: 'Use Diagnosis deferred for this assessment-first plan. Screening and observation codes belong to the appropriate encounter.' } });
+    }
+    if (assessmentFirst && !planDxList.length) {
+      primaryDiagnosisId = null;
+      diagnosticJustification = String(req.body.diagnosisDeferralReason || '').trim().slice(0, 4000) || null;
+    } else if (!planDxList.length) {
       if (!primaryDiagnosisId) {
         const primary = await getPrimaryClinicalDiagnosis({ agencyId, clientId });
         primaryDiagnosisId = primary?.id || null;
         diagnosticJustification ||= primary?.justification || null;
       }
       if (!primaryDiagnosisId && req.body.icd10Code && !sessionAttached) {
-        primaryDiagnosisId = await upsertPrimaryClinicalDiagnosis({
-          agencyId,
-          clientId,
+        planDxList.push(...normalizeTreatmentPlanDiagnoses([{
           icd10Code: req.body.icd10Code,
-          description: req.body.diagnosisDescription || null,
-          justification: diagnosticJustification,
-          createdByUserId: req.user.id,
-          clinicalSessionId,
-          forceOverwrite: true
-        });
+          description: req.body.diagnosisDescription,
+          justification: diagnosticJustification
+        }]));
       }
       if (sessionAttached && !primaryDiagnosisId) {
         return res.status(400).json({ error: {
@@ -662,12 +704,14 @@ async function saveTreatmentPlanRequest(req,res,next) {
       dischargePlan: req.body.dischargePlan ? String(req.body.dischargePlan) : null,
       presentingProblem: req.body.presentingProblem || null,
       prescribedFrequency: req.body.prescribedFrequency || null,
-      sourceToolId: revisionSourceTool || (req.body.sourceToolId ? String(req.body.sourceToolId) : null),
+      sourceToolId: revisionSourceTool || (assessmentFirst ? assessmentFirstSource
+        : (req.body.sourceToolId && req.body.sourceToolId !== assessmentFirstSource ? String(req.body.sourceToolId) : null)),
       planAidId: planPathway?.id || null,
       createdByUserId: req.user.id,
       primaryDiagnosisId,
       diagnosticJustification,
       diagnoses: planDxList,
+      stageDiagnoses: true,
       supersedesImportedDraftId: finalizeRequested ? sourceDraftPlanId : null,
       supersedesChartDraftId: chartDraftPlanId,
       goals: goals.map((g, i) => ({
@@ -744,7 +788,7 @@ async function saveTreatmentPlanRequest(req,res,next) {
         refreshed = signed.plan;
         providerApproval = signed.approval;
         await logNoteAidChartEvent(req, { agencyId, clientId, action: 'clinical_treatment_plan_provider_signed',
-          metadata: { planId: refreshed.id, contentHash,
+          metadata: { planId: refreshed.id, contentHash, assessmentFirst, diagnosisDeferred: assessmentFirst && !planDxList.length,
             planAuthorship: req.body.manualOnly === true ? 'manual' : req.body.aiContentUsed === true ? 'narriva_assisted' : null,
             dischargeReviewDeferred: req.body.dischargeReviewDeferred === true } });
         try {
@@ -1057,7 +1101,7 @@ export const listClientChart = async (req, res, next) => {
     let diagnoses = [];
     try {
       const [dxRows] = await clinicalPool.execute(
-        `SELECT id, icd10_code, description, concern_kind, justification, is_primary, is_active, onset_date, created_at
+        `SELECT id, icd10_code, description, concern_kind, justification, is_primary, is_active, onset_date, created_at, documentation_date
          FROM clinical_diagnoses
          WHERE agency_id = ? AND client_id = ?
          ORDER BY is_active DESC, is_primary DESC, created_at DESC
@@ -1091,7 +1135,7 @@ export const listClientChart = async (req, res, next) => {
       }
     }
 
-    // Align chart diagnosis primary flag + justification with treatment plan when present.
+    // Use current signed diagnosis context and keep the matching rationale on legacy charts.
     const resolvedPrimary = resolvePrimaryDiagnosisForChart({ diagnoses, plan: latestPlan });
     if (resolvedPrimary?.id) {
       const primaryId = Number(resolvedPrimary.id);
@@ -1230,6 +1274,7 @@ export const listClientChart = async (req, res, next) => {
       objectiveRatings,
       noteAidDrafts,
       intakeNotes,
+      treatmentPlanIntakeStatus: planIntakeStatus({signed: Boolean(intakeContext?.sourceIntakeNoteId), drafts: intakeNotes}),
       contactNotes,
       treatmentPlanMaxAgeDays: await loadTreatmentPlanMaxAgeDays(agencyId),
       treatmentPlanRenewalPolicy: await loadRenewalPolicy(agencyId)
@@ -2100,22 +2145,30 @@ async function saveSignedIntakeDiagnoses({note, meta, session, actorUserId, db})
   const reviewed = chart?.intakeDiagnoses;
   if (String(note.note_type).toUpperCase() !== 'INTAKE' || !['90791','H0031'].includes(code) || !Array.isArray(reviewed) || !reviewed.length) return [];
   // A collateral / psychosocial assessment can carry a chart diagnosis, but cannot establish a disorder.
-  const valid = reviewed.filter(row => row && row.icd10_code);
+  const valid = reviewed.filter(row => row?.icd10_code && (code !== 'H0031' || /^[RZ]/i.test(row.icd10_code)));
+  const documentationDate = String(meta.sessionContext?.dateOfService || meta.dateOfService
+    || parseObject(session?.metadata_json).serviceDate || '').slice(0, 10);
+  const isAdditional = (meta.assessmentContext?.assessmentKind || meta.narrivaContext?.assessmentKind) === 'additional';
+  const publish = !isAdditional && /^\d{4}-\d{2}-\d{2}$/.test(documentationDate)
+    && await mayPublishChartDiagnoses({ agencyId: note.agency_id,clientId: note.client_id, documentationDate, psychosocial: code === 'H0031' }, db);
   const primary = valid.find(row => Number(row.is_primary) === 1) || valid[0];
   const saved = [];
   for (const row of valid) {
     const icd10Code = String(row.icd10_code).trim().toUpperCase();
-    if (code === 'H0031' && !/^[ZR]/.test(icd10Code)) continue;
-    const id = await upsertClinicalDiagnosis({
+    const diagnosis = {
       agencyId: note.agency_id, clientId: note.client_id, createdByUserId: actorUserId,
       clinicalSessionId: note.clinical_session_id, clinicalNoteId: note.id, icd10Code,
-      description: row.description, justification: row.justification, setPrimary: row === primary
-    }, { transaction: db });
-    if (/^F43\.2/.test(icd10Code) && row.stressorEventMonth) {
-      await saveDiagnosisReview({
-        agencyId: note.agency_id, clientId: note.client_id, diagnosisId: id, actorUserId,
-        input: {stressorEventMonth: row.stressorEventMonth, reason: 'Precipitating event month confirmed in the signed assessment.'}
-      }, db);
+      description: row.description, justification: row.justification
+    };
+    const id = await upsertClinicalDiagnosis(diagnosis, { transaction: db, snapshotOnly: true });
+    if (publish && !['R69', 'Z03.89'].includes(icd10Code)) {
+      const currentId = await upsertClinicalDiagnosis({ ...diagnosis, setPrimary: row === primary }, { transaction: db, documentationDate });
+      if (/^F43\.2/.test(icd10Code) && row.stressorEventMonth) {
+        await saveDiagnosisReview({
+          agencyId: note.agency_id, clientId: note.client_id, diagnosisId: currentId, actorUserId,
+          input: {stressorEventMonth: row.stressorEventMonth, reason: 'Precipitating event month confirmed in the signed assessment.'}
+        }, db);
+      }
     }
     saved.push({id, icd10Code, primary: row === primary});
   }

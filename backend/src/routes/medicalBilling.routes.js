@@ -61,6 +61,8 @@ import {
   getMedicalBillingStatus,
   saveTreatmentPlanToChart,
   getTreatmentPlanById,
+  getTreatmentPlanAuthoringContext,
+  proposePlanDiagnosisJustification,
   voidPacketBootstrapTreatmentPlanDrafts,
   discardTreatmentPlanDraft,
   getClaimBillingMode,
@@ -258,6 +260,9 @@ router.patch(
   ],
   updateClaimBillingMode
 );
+
+router.get('/treatment-plans/authoring-context', excludeSupportClinicalContent, requireClinicalChart, getTreatmentPlanAuthoringContext);
+router.post('/treatment-plans/diagnosis-justification', excludeSupportClinicalContent, requireClinicalChart, proposePlanDiagnosisJustification);
 
 router.get(
   '/treatment-plans/:planId',

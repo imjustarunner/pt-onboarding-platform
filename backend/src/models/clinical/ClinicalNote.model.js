@@ -1,7 +1,7 @@
 import clinicalPool from '../../config/clinicalDatabase.js';
 
 class ClinicalNote {
-  static async hasSignedIntakeForClient({ agencyId, clientId }) {
+  static async hasSignedIntakeForClient({ agencyId, clientId }, { careVisible = false } = {}) {
     const metadata = "IF(JSON_VALID(n.metadata_json), n.metadata_json, '{}')";
     const service = `COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.serviceCode')), 'null'), s.service_code)`;
     const [rows] = await clinicalPool.execute(
@@ -10,6 +10,8 @@ class ClinicalNote {
        WHERE n.agency_id = ? AND n.client_id = ? AND n.is_deleted = 0
          AND n.provider_signed_at IS NOT NULL
          AND ${service} IN ('90791', 'H0031')
+         ${careVisible ? `AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.restricted')), 'false') <> 'true'
+            AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.privatePsychotherapyNote')), 'false') <> 'true'` : ''}
          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.narrivaContext.assessmentKind')), '') <> 'additional'
          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.assessmentContext.assessmentKind')), '') <> 'additional'
          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata}, '$.toolId')), '') NOT LIKE '%additional%'

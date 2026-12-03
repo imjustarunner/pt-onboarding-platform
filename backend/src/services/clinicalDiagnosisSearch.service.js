@@ -17,6 +17,21 @@ function edition(date) {
  }
  return cache.get(catalog.effectiveFrom);
 }
+// Behavioral-health choices checked against the service date's CMS edition.
+const commonBehavioralCodes = [
+ 'F41.1','F41.9','F32.A','F32.0','F33.1','F43.10','F43.21','F43.22','F43.23','F43.25',
+ 'F90.0','F90.1','F90.2','F91.3','F42.9','F84.0',
+ 'R45.1','R45.2','R45.4','R45.7','R45.81','R45.82','R45.84','R45.89','R46.89','R69',
+ 'Z55.9','Z59.41','Z59.811','Z60.4','Z62.820','Z63.0','Z63.5','Z63.8','Z65.8'
+];
+
+export function commonClinicalDiagnoses(dateOfService) {
+ const { rows, catalog } = edition(dateOfService);
+ const byCode = new Map(rows.map(({code, description}) => [code, {code, description}]));
+ return { items: commonBehavioralCodes.map(code => byCode.get(code)).filter(Boolean),
+   edition: { effectiveFrom:catalog.effectiveFrom, effectiveThrough:catalog.effectiveThrough } };
+}
+
 // Bounded Damerau-Levenshtein: supports common misspellings/transpositions while
 // returning only real codes from the selected CMS edition, never generated text.
 function distance(a,b,limit) {

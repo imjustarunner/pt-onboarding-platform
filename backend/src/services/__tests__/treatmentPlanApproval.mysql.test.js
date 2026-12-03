@@ -12,6 +12,8 @@ vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js', () => ({ default
     return row ? { ...row, goals: [] } : null;
   }
 } }));
+vi.mock('../clinicalDiagnosisPolicy.service.js', () => ({ validateDiagnosisWrite: vi.fn(), saveDiagnosisReview: vi.fn() }));
+import { mayPublishChartDiagnoses, upsertClinicalDiagnosis } from '../clinicalDiagnosisAttach.service.js';
 import ClinicalTreatmentPlan from '../../models/clinical/ClinicalTreatmentPlan.model.js';
 import { completeTreatmentPlanSupervisorApproval, treatmentPlanContentHash } from '../treatmentPlanApproval.service.js';
 
@@ -33,6 +35,11 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     const ddl = await readFile(new URL('../../../../database/clinical_migrations/002_medical_billing_foundations.sql', import.meta.url), 'utf8');
     await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_treatment_plans\b[\s\S]*?;/)[0]
       .replace('CREATE TABLE IF NOT EXISTS',process.env.PROVIDER_REFERRAL_TEST_SOCKET?'CREATE TABLE':'CREATE TEMPORARY TABLE'));
+    await state.connection.query(ddl.match(/CREATE TABLE IF NOT EXISTS clinical_diagnoses\b[\s\S]*?;/)[0]
+      .replace('CREATE TABLE IF NOT EXISTS', process.env.PROVIDER_REFERRAL_TEST_SOCKET ? 'CREATE TABLE' : 'CREATE TEMPORARY TABLE'));
+    await state.connection.query("ALTER TABLE clinical_diagnoses ADD concern_kind VARCHAR(32) NOT NULL DEFAULT 'clinical', ADD justification TEXT NULL");
+    const diagnosisMigration = await readFile(new URL('../../../../database/clinical_migrations/044_diagnosis_documentation_date.sql', import.meta.url), 'utf8');
+    await state.connection.query(diagnosisMigration);
     // Relevant additive columns from clinical migrations 007 and 011.
     await state.connection.query('ALTER TABLE clinical_treatment_plans ADD effective_date DATE NULL, ADD client_ack_status VARCHAR(32) NULL');
     let assignments=await readFile(new URL('../../../../database/clinical_migrations/043_provider_treatment_plan_assignments.sql',import.meta.url),'utf8');
@@ -41,6 +48,7 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
   });
   afterAll(async () => {if(process.env.PROVIDER_REFERRAL_TEST_SOCKET&&state.connection)await state.connection.query(`DROP DATABASE ${localDatabase}`); await state.connection?.end(); state.connection = null; });
   beforeEach(async () => {
+    await state.connection.execute('DELETE FROM clinical_diagnoses');
     await state.connection.execute('DELETE FROM clinical_provider_treatment_plan_assignments');
     await state.connection.execute('DELETE FROM clinical_treatment_plans');
     await state.connection.query(`INSERT INTO clinical_treatment_plans
@@ -131,4 +139,24 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     await expect(completeTreatmentPlanSupervisorApproval(plan, dependencies())).rejects.toMatchObject({ status: 409 });
     expect(await statuses()).toEqual(before);
   });
+  it('preserves the plan diagnosis snapshot and lets a newer eligible assessment change the chart primary', async () => {
+    const connection = state.connection;
+    const scope = { agencyId: 450, clientId: 2297 };
+    const original = { ...scope, createdByUserId: 7, icd10Code: 'F41.9', justification: 'Earlier plan rationale.' };
+    await connection.beginTransaction();
+    const snapshot = await upsertClinicalDiagnosis(original, { transaction: connection, snapshotOnly: true });
+    expect(await mayPublishChartDiagnoses({ ...scope, documentationDate: '2026-11-29' }, connection)).toBe(true);
+    await upsertClinicalDiagnosis({ ...original, setPrimary: true }, { transaction: connection, documentationDate: '2026-11-29' });
+    expect(await mayPublishChartDiagnoses({ ...scope, documentationDate: '2026-11-28' }, connection)).toBe(false);
+    expect(await mayPublishChartDiagnoses({ ...scope, documentationDate: '2026-12-03', psychosocial: true }, connection)).toBe(false);
+    expect(await mayPublishChartDiagnoses({ ...scope, documentationDate: '2026-12-03' }, connection)).toBe(true);
+    await upsertClinicalDiagnosis({ ...original, justification: 'New signed assessment rationale.', setPrimary: true },
+      { transaction: connection, documentationDate: '2026-12-03' });
+    await connection.commit();
+    const [[previous]] = await connection.execute('SELECT justification, is_active FROM clinical_diagnoses WHERE id=?', [snapshot]);
+    expect(previous).toEqual({ justification: 'Earlier plan rationale.', is_active: 0 });
+    const [[current]] = await connection.execute('SELECT justification FROM clinical_diagnoses WHERE is_primary=1 AND is_active=1');
+    expect(current.justification).toBe('New signed assessment rationale.');
+  });
+
 });

@@ -4,9 +4,12 @@ import provider from './vitest.provider-referrals.config.js';
 import interviews from './vitest.interview-video.config.js';
 import hirePreview from './vitest.hire-document-preview.config.js';
 import guardian from './vitest.guardian-resume.config.js';
+import notes from './vitest.note-workspace.config.js';
 export default {...coordinated,test:{...coordinated.test,fileParallelism:false,testTimeout:30000,hookTimeout:60000,include:[...new Set([...coordinated.test.include,...people.test.include,...provider.test.include,
  ...interviews.test.include,...hirePreview.test.include,
- ...guardian.test.include,
+ ...guardian.test.include,...notes.test.include,
+ 'src/components/clinical/__tests__/ClinicalDiagnosisSearch.test.js',
+ 'src/components/clinical/__tests__/NoteAidTreatmentOptions.test.js',
  'src/mobile/__tests__/MobileClinicalWorkspace.test.js',
  'src/views/__tests__/NotesWorkspaceQueueLaunch.test.js',
  'src/views/__tests__/PublicIntakeInsuranceContinue.test.js',

@@ -1,4 +1,5 @@
 import clinicalPool from '../config/clinicalDatabase.js';
+import { treatmentPlanDate } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { validateDiagnosisWrite,saveDiagnosisReview } from './clinicalDiagnosisPolicy.service.js';
 
 function safeInt(v) {
@@ -24,7 +25,7 @@ export async function upsertClinicalDiagnosis({
   concernKind = 'clinical',
   /** When true, replace description/justification even when values are empty strings. */
   forceOverwrite = false, externalDiagnosis = null
-}, { transaction } = {}) {
+}, { transaction, snapshotOnly = false, documentationDate = null } = {}) {
   const agency = safeInt(agencyId);
   const client = safeInt(clientId);
   const kind = String(concernKind || 'clinical').trim().toLowerCase() === 'learning_concern'
@@ -46,6 +47,16 @@ export async function upsertClinicalDiagnosis({
   const conn = transaction || await clinicalPool.getConnection();
   try {
     if (!transaction) await conn.beginTransaction();
+
+    if (snapshotOnly) {
+      const [result] = await conn.execute(`INSERT INTO clinical_diagnoses
+        (agency_id,client_id,clinical_session_id,clinical_note_id,icd10_code,description,
+         concern_kind,justification,is_primary,is_active,created_by_user_id)
+        VALUES (?,?,?,?,?,?,?,?,0,0,?)`, [agency,client,safeInt(clinicalSessionId),safeInt(clinicalNoteId),
+        code,desc,kind,justification || null,actor]);
+      if (!transaction) await conn.commit();
+      return result.insertId;
+    }
 
     if (setPrimary) {
       await conn.execute(
@@ -155,6 +166,10 @@ export async function upsertClinicalDiagnosis({
       }
     }
 
+    if (documentationDate) {
+      await conn.execute('UPDATE clinical_diagnoses SET documentation_date=? WHERE id=? AND agency_id=? AND client_id=?',
+        [documentationDate, diagnosisId, agency, client]);
+    }
     if(externalDiagnosis)await saveDiagnosisReview({agencyId:agency,clientId:client,diagnosisId,actorUserId:actor,input:{evidenceDocumentIds:externalDiagnosis.evidenceDocumentIds,reason:'External diagnosis source: '+externalDiagnosis.providerName+'. Provider attests that the diagnosis is recorded from the uploaded professional documentation; no new disorder is diagnosed by this entry.'}},conn);
     if (!transaction) await conn.commit();
     return diagnosisId;
@@ -172,6 +187,16 @@ export async function upsertClinicalDiagnosis({
  */
 export async function upsertPrimaryClinicalDiagnosis(args) {
   return upsertClinicalDiagnosis({ ...args, setPrimary: true });
+}
+
+/** Older documentation and psychosocial findings preserve the current disorder diagnosis. */
+export async function mayPublishChartDiagnoses({ agencyId, clientId, documentationDate, psychosocial = false }, db) {
+  const [[current]] = await db.execute(`SELECT COALESCE(documentation_date,DATE(updated_at),DATE(created_at)) AS newest_documentation_date, icd10_code
+    FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 AND is_primary=1
+    ORDER BY COALESCE(documentation_date,DATE(updated_at),DATE(created_at)) DESC,id DESC LIMIT 1 FOR UPDATE`, [agencyId, clientId]);
+  const currentDate = treatmentPlanDate(current?.newest_documentation_date);
+  if (psychosocial && /^F/.test(current?.icd10_code || '')) return false;
+  return !currentDate || documentationDate >= currentDate;
 }
 
 export async function getPrimaryClinicalDiagnosis({ agencyId, clientId }) {

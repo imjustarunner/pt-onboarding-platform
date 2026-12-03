@@ -31,7 +31,7 @@ async function persistObjectiveInterventions(conn, objectiveId, interventions) {
   }
 }
 
-async function resolvePlanDiagnoses(conn, { agencyId, clientId, clinicalSessionId, createdByUserId, diagnoses }) {
+async function resolvePlanDiagnoses(conn, { agencyId, clientId, clinicalSessionId, createdByUserId, diagnoses, stageDiagnoses }) {
   const [chartRows] = await conn.execute(
     `SELECT icd10_code, justification FROM clinical_diagnoses
      WHERE agency_id = ? AND client_id = ? AND is_active = 1 ORDER BY id DESC`,
@@ -50,7 +50,7 @@ async function resolvePlanDiagnoses(conn, { agencyId, clientId, clinicalSessionI
       createdByUserId,
       clinicalSessionId,
       setPrimary: diagnosis.isPrimary
-    }, { transaction: conn });
+    }, { transaction: conn, snapshotOnly: stageDiagnoses });
     linked.push({ diagnosisId, isPrimary: diagnosis.isPrimary, justification });
   }
   return linked;
@@ -83,6 +83,7 @@ class ClinicalTreatmentPlan {
     primaryDiagnosisId = null,
     diagnosticJustification = null,
     diagnoses = [],
+    stageDiagnoses = false,
     effectiveDate = null,
     supersedesImportedDraftId = null,
     supersedesChartDraftId = null
@@ -101,7 +102,7 @@ class ClinicalTreatmentPlan {
         }
       }
       const linkedDiagnoses = diagnoses.length ? await resolvePlanDiagnoses(conn, {
-        agencyId, clientId, clinicalSessionId, createdByUserId, diagnoses
+        agencyId, clientId, clinicalSessionId, createdByUserId, diagnoses, stageDiagnoses
       }) : [];
       if (linkedDiagnoses.length) {
         primaryDiagnosisId = linkedDiagnoses[0].diagnosisId;

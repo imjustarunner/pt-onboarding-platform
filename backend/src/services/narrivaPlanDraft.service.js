@@ -27,6 +27,8 @@ export function normalizeNarrivaPlanDraft(input, { finalize = false, importedRev
   const effectiveDate = date(input.effectiveDate);
   const draft = {
     effectiveDate,
+    assessmentFirst: input.assessmentFirst === true,
+    diagnosisDeferralReason: bounded(input.diagnosisDeferralReason, 4000),
     planAidId: TREATMENT_PLAN_PATHWAYS.find(pathway => pathway.id === input.planAidId)?.id,
     manualOnly: input.manualOnly === true,
     aiContentUsed: input.aiContentUsed === true,
@@ -72,14 +74,17 @@ export function normalizeNarrivaPlanDraft(input, { finalize = false, importedRev
 function validateNarrivaPlan(draft, importedReview) {
   if (!draft.effectiveDate) throw planError('Choose an effective date.');
   if (!draft.presentingProblem) throw planError('Enter the presenting problem.');
-  if (!draft.diagnoses.length) throw planError('Select a diagnosis or documented reason for the encounter.');
+  if (!draft.diagnoses.length && !draft.assessmentFirst) throw planError('Select a diagnosis or documented reason for the encounter.');
+  if (draft.assessmentFirst && !draft.diagnoses.length && !draft.diagnosisDeferralReason) {
+    throw planError('Document the reason for deferring diagnosis and the assessment still needed.');
+  }
   const missingJustification = draft.diagnoses.find(diagnosis => !diagnosis.justification);
   if (missingJustification) throw planError(`Enter clinical justification for ${missingJustification.icd10Code}.`);
 
   if (!draft.prescribedFrequency) throw planError('Select or enter the prescribed frequency.');
   if (!draft.dischargePlan) throw planError('Enter the discharge criteria.');
 
-  if (importedReview && !draft.goals.length) throw planError('Add a treatment goal.');
+  if ((importedReview || draft.assessmentFirst) && !draft.goals.length) throw planError('Add a treatment goal.');
   const needsReview = status => status === 'pending' || (importedReview && !['accepted', 'edited'].includes(status));
   let scaledObjectives = 0;
   for (const goal of draft.goals) {
@@ -92,24 +97,30 @@ function validateNarrivaPlan(draft, importedReview) {
       if (!objective.projectedCompletion || objective.projectedCompletion < draft.effectiveDate) throw planError(`${label} needs a target date on or after the effective date.`);
       if (needsReview(objective.reviewStatus)) throw planError(`Accept, edit, or remove ${label.toLowerCase()}.`);
       if (importedReview && objective.objectiveIndex === 1 && objective.skipScale) throw planError(`${label} requires a 1–10 scale.`);
-      if (objective.skipScale) continue;
+      if (objective.skipScale) {
+        if (draft.assessmentFirst && !objective.scaleExemption) throw planError(`${label} needs a way to measure completion.`);
+        continue;
+      }
       if (!pair(objective.scaleCurrent, objective.scaleTarget)) throw planError(`${label} needs different baseline and target scores from 1 to 10.`);
       const direction = objective.scaleCurrent < objective.scaleTarget ? 'increase' : 'decrease';
       if (objective.scaleDirection !== direction) throw planError(`${label} needs a direction that matches the baseline and target.`);
       scaledObjectives++;
     }
   }
-  if (!importedReview && scaledObjectives < 2) throw planError('Keep at least two objectives with a 1–10 scale.');
+  if (!importedReview && !draft.assessmentFirst && scaledObjectives < 2) throw planError('Keep at least two objectives with a 1–10 scale.');
 }
 
 export async function suggestNarrivaPlanDraft({ input, includeOther = false, completePlan = false, revision = '', intakeEvidence = '', writingGuidance = '', action = '', generate = callGeminiText }) {
   const draft = normalizeNarrivaPlanDraft(input);
+  if (completePlan && ![intakeEvidence, draft.presentingProblem, revision, ...draft.goals.map(g => g.goalText)].some(text => String(text || '').trim())) {
+    throw planError('Enter the presenting concerns or review an intake before asking Narriva to draft goals.');
+  }
   if (completePlan) {
-    while (draft.goals.length < 3) draft.goals.push({ goalText:'', objectives:[] });
+    while (draft.goals.length < (draft.assessmentFirst ? 1 : 3)) draft.goals.push({ goalText:'', objectives:[] });
     const alreadyScaled = draft.goals.flatMap(goal => goal.objectives).filter(objective => !objective.skipScale).length;
     let scalesToAdd = Math.max(0, 2 - alreadyScaled);
     for (const goal of draft.goals) {
-      if (!goal.objectives.length) goal.objectives.push({ objectiveText: '', interventions: [], skipScale: scalesToAdd-- <= 0 });
+      if (!goal.objectives.length) goal.objectives.push({ objectiveText: '', interventions: [], skipScale: draft.assessmentFirst || scalesToAdd-- <= 0 });
     }
   }
   const revisionThemes = clinicalThemes(revision);
@@ -151,8 +162,8 @@ export async function suggestNarrivaPlanDraft({ input, includeOther = false, com
   const result = await generate({
     prompt: `${writingGuidance}
 
-For this response, prepare suggestions for an outpatient treatment plan using the anonymous themes below. Return exactly one entry for every supplied objective ref. Use the supplied goal refs to write a distinct, clinically appropriate goal title wherever needsTitle is true. Write each statement directly as clinical plan text. Omit boilerplate about clinician review or draft status. Do not assert new clinical facts. Keep the stated measurement choice for every objective. Apply the clinician’s revision themes where they support the documented plan. When adding a goal, write the goal and its objectives about the requested revision themes. Use existing plan and intake themes only as supporting context for that requested focus. In a targeted objective revision, use the requested measurement, including its qualifier, count and unit, and the requested duration wherever supplied. Use digits and state weekly frequency as “per week”. Preserve clinical intent and rewrite each objective into a concise, observable action with a specific frequency, measurable success criterion, and timeframe. Draft a revised objective instead of repeating the input’s measurement. For a full-plan rewrite, connect revised goals and objectives to the presenting problem and documented diagnosis themes, and align discharge criteria with the revised objectives. Preserve documented scores and use no invented facts. Suggest linked interventions without dates/durations, a duration of 1–36 months per objective, and a natural client 1–10 question with concrete anchors. Add a third-person question only when includeOther is true. When alternateMeasure is true, preserve it and omit numeric scales and questions. Never supply a baseline or imply an observed score, symptom, diagnosis, or response that was not provided. Return only JSON {"goals":[{"ref":"3","goalText":"..."}],"objectives":[{"ref":"1.1","objectiveText":"...","target":8,"durationMonths":3,"interventions":["..."],"clientQuestion":"...","otherQuestion":"..."}],"dischargePlan":"short measurable criteria and discharge planning"}.
-${JSON.stringify({ action, goals, objectives, presentingThemes: clinicalThemes(draft.presentingProblem), intakeThemes: clinicalThemes(intakeEvidence), diagnosisContext, revisionThemes, requestedMeasurement })}`,
+For this response, prepare suggestions for an outpatient treatment plan using the anonymous themes below. For an assessment-first plan, propose measurable ways to gather missing information and reassess the documented concern. Do not choose a diagnostic code or assert completed services. Return exactly one entry for every supplied objective ref. Use the supplied goal refs to write a distinct, clinically appropriate goal title wherever needsTitle is true. Write each statement directly as clinical plan text. Omit boilerplate about clinician review or draft status. Do not assert new clinical facts. Keep the stated measurement choice for every objective. Apply the clinician’s revision themes where they support the documented plan. When adding a goal, write the goal and its objectives about the requested revision themes. Use existing plan and intake themes only as supporting context for that requested focus. In a targeted objective revision, use the requested measurement, including its qualifier, count and unit, and the requested duration wherever supplied. Use digits and state weekly frequency as “per week”. Preserve clinical intent and rewrite each objective into a concise, observable action with a specific frequency, measurable success criterion, and timeframe. Draft a revised objective instead of repeating the input’s measurement. For a full-plan rewrite, connect revised goals and objectives to the presenting problem and documented diagnosis themes, and align discharge criteria with the revised objectives. Preserve documented scores and use no invented facts. Suggest linked interventions without dates/durations, a duration of 1–36 months per objective, and a natural client 1–10 question with concrete anchors. Add a third-person question only when includeOther is true. When alternateMeasure is true, preserve it and omit numeric scales and questions. Never supply a baseline or imply an observed score, symptom, diagnosis, or response that was not provided. Return only JSON {"goals":[{"ref":"3","goalText":"..."}],"objectives":[{"ref":"1.1","objectiveText":"...","target":8,"durationMonths":3,"interventions":["..."],"clientQuestion":"...","otherQuestion":"..."}],"dischargePlan":"short measurable criteria and discharge planning"}.
+${JSON.stringify({ action, assessmentFirst: draft.assessmentFirst, goals, objectives, presentingThemes: clinicalThemes(draft.presentingProblem), intakeThemes: clinicalThemes(intakeEvidence), diagnosisContext, revisionThemes, requestedMeasurement })}`,
     ...clinicalNoteModelOptions(), vertexOnly:true, sensitive:true, temperature:0.2, maxOutputTokens:8192, jsonMode:true
   });
   let proposed;

@@ -194,3 +194,29 @@ it('rewrites the whole plan using the selected writing guidance and documented d
   expect(result.goals.map(goal => goal.goalText)).toEqual(['Practice coping', 'Communicate needs']);
   expect(result.dischargePlan).toBe('Sustain use of both skills.');
 });
+
+it('finalizes an assessment-first plan with a deferred diagnosis and a measurable assessment objective', () => {
+  const input = {
+    ...plan(), assessmentFirst: true, diagnoses: [],
+    diagnosisDeferralReason: 'Review the intake history and assess the reported sleep concerns.',
+    goals: [{ goalText: 'Clarify assessment needs', objectives: [
+      objective('Review the baseline screening at the next assessment.', {
+        skipScale: true, scaleExemption: 'Document the assessment findings and discuss next steps.'
+      })
+    ] }]
+  };
+  const draft = normalizeNarrivaPlanDraft(input, { finalize: true });
+  expect(draft).toMatchObject({ assessmentFirst: true, diagnosisDeferralReason: input.diagnosisDeferralReason, diagnoses: [] });
+  expect(draft.goals[0].objectives[0]).toMatchObject({ scaleCurrent: null, measurementMethod: 'Alternate measure: Document the assessment findings and discuss next steps.' });
+  expect(() => normalizeNarrivaPlanDraft({ ...input, diagnosisDeferralReason: '' }, { finalize: true })).toThrow(/document the reason for deferring diagnosis/i);
+  expect(() => normalizeNarrivaPlanDraft({ ...input, assessmentFirst: false }, { finalize: true })).toThrow(/select a diagnosis/i);
+});
+
+it('requires clinical evidence before drafting goals without an intake', async () => {
+  const generate = vi.fn();
+  await expect(suggestNarrivaPlanDraft({
+    input: { ...plan(), presentingProblem: '', diagnoses: [], goals: [], assessmentFirst: true },
+    completePlan: true, generate
+  })).rejects.toThrow(/presenting concerns/i);
+  expect(generate).not.toHaveBeenCalled();
+});
