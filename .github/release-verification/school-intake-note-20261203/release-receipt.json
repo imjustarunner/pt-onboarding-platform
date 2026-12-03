@@ -1,0 +1,31 @@
+{
+  "updatedAt": "2026-12-03T07:49:05.593543+00:00",
+  "authorization": "Owner standing release coordinator authorization; two supplied release handoffs",
+  "environment": "ptonboard-dev/us-west3",
+  "checkout": "/private/tmp/pt-onboarding-family-payroll-release-20261201",
+  "releaseBranch": "codex/school-intake-note-release-20261203",
+  "baselineProductionCommit": "65cecf70873c89a17e0775c2487b6cf5bf668ca8",
+  "sourceBranches": [
+    {
+      "branch": "codex/enrollment-save-reliability-20261203",
+      "commit": "02f3cc46d097c12ac8dc017b67c4346aac285735"
+    },
+    {
+      "branch": "codex/school-duplicates-note-continuity-20261203",
+      "commit": "043a4973f2998e776e51a145f547130025f3c002"
+    }
+  ],
+  "newMigrations": [],
+  "newEnvironmentOrBackfill": false,
+  "mainPromoted": true,
+  "deployed": false,
+  "status": "Exact tested candidate promoted to main; paired builds and validators running",
+  "liveFamilyDraftContentsVerified": false,
+  "familyContactOrReentryRequested": false,
+  "namedSchoolReportVerificationRequested": true,
+  "candidateCommit": "3366d966baceda31ae4dbcdb8b16c8114f4871f3",
+  "localFrontendPassed": 1190,
+  "localBackendVitestPassed": 100,
+  "localNodePassed": 27,
+  "localRunnerSelectionCorrection": "Two node:test files were initially invoked with Vitest; original error report retained; Node runner passes 27 tests"
+}

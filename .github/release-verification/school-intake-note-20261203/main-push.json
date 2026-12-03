@@ -1,0 +1,8 @@
+{
+  "at": "2026-12-03T08:01:41.067621+00:00",
+  "previousMain": "65cecf70873c89a17e0775c2487b6cf5bf668ca8",
+  "promotedCommit": "3366d966baceda31ae4dbcdb8b16c8114f4871f3",
+  "branch": "codex/school-intake-note-release-20261203",
+  "nativeAcceptanceRun": 47061928421,
+  "pairedAutomaticDeploymentsExpected": true
+}
