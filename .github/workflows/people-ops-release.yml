@@ -1,0 +1,103 @@
+name: People Operations onboarding release
+on:
+  push:
+    branches: [main, codex/people-ops-release-20261202]
+    paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/people-ops-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144 --experimental-sqlite
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      HUB_SCOPE_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
+      EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
+      NARRIVA_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
+      SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.coordinated-release.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Configure isolated native MySQL8 transport
+        env:
+          ASSIGNED_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat ghostscript
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          echo "SCHEDULING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "HIRING_INACTIVE_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "HIRING_ONBOARDING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "WORKFLOW_MYSQL_ASSIGNED_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "WORKFLOW_MYSQL_SERVICE_ID=$MYSQL_SERVICE_ID" >> "$GITHUB_ENV"
+          echo "AURICWELL_AGENDA_MYSQL_TEST=1" >> "$GITHUB_ENV"
+          echo "AURICWELL_AGENDA_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "PLANNED_CLAIM_MYSQL_TEST=1" >> "$GITHUB_ENV"
+          echo "PLANNED_CLAIM_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "DB_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          socat UNIX-LISTEN:$HUB_SCOPE_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$HUB_SCOPE_MYSQL_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$HUB_SCOPE_MYSQL_SOCKET"
+          socat UNIX-LISTEN:$SERIES_DATES_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$SERIES_DATES_MYSQL_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$SERIES_DATES_MYSQL_SOCKET"
+          socat TCP-LISTEN:15306,bind=127.0.0.1,reuseaddr,fork TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+      - name: Full hiring coverage and all previously skipped MySQL cases
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-ops-release.config.js --reporter=default --reporter=json --outputFile=/tmp/people-ops-backend.json
+      - name: Onboarding, Training Studio and screener interview interfaces
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.people-ops-release.config.js --reporter=default --reporter=json --outputFile=/tmp/people-ops-frontend.json
+      - name: Require complete native coverage without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [suite,min]of [['backend',1200],['frontend',424]]){
+            const r=JSON.parse(fs.readFileSync('/tmp/people-ops-'+suite+'.json'));
+            assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
+            if(suite==='backend')for(const suffix of ['hire.profileIntegrity.mysql.test.js','hire.inactiveDecision.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.onboardingPacket.mysql.test.js','hire.onboardingWorkbench.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.portalReminder.mysql.test.js','hire.username.mysql.test.js','hire.releaseReadiness.mysql.test.js']){
+              const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
+            }
+            console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));
+          }
+          NODE
+      - name: Preserve strict release validation and dependency gates
+        run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-ops-release-results
+          path: /tmp/people-ops-*.json
+          retention-days: 14

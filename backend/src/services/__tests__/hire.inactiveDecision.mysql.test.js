@@ -1,6 +1,7 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect,vi} from 'vitest';
 import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
+import {assertIsolatedMysqlPort} from './fixtures/isolatedMysqlPort.mjs';
 vi.mock('../../config/database.js',()=>({default:{}}));
 vi.mock('../hiringWorkspace.service.js',()=>({hiringWorkspaceCompanies:vi.fn()}));
 import {recordNotHired} from '../hiringDecision.service.js';
@@ -8,7 +9,7 @@ import {restoreRecordedNotHired} from '../scopedNotHiredRestore.service.js';
 import {loadHiringSetupLibrary,loadHiringSetupCollection} from '../hiringSetupLibrary.service.js';
 // All writes below target connection-local TEMPORARY tables. No production
 // application record, account, login session or message is created by this test.
-const isolatedCi=process.env.CI==='true' && process.env.HIRING_INACTIVE_TEST_MYSQL_PORT==='33316';
+const isolatedCi=process.env.CI==='true' && !!process.env.HIRING_INACTIVE_TEST_MYSQL_PORT;
 describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('native MySQL inactive hiring lifecycle',()=>{
  let db,connection,admin,ciSchemaOwned=false;
  // The fixed historical operation validates DATABASE(); emulate its name only
@@ -19,7 +20,9 @@ describe.skipIf(!isolatedCi&&!process.env.HIRING_INACTIVE_MYSQL_ENV_FILE)('nativ
  const input={actorUserId:900003,agencyId:2,candidateUserId:900050};
  beforeAll(async()=>{
   if(isolatedCi){
-   const opts={host:'127.0.0.1',port:33316,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
+   const port=Number(process.env.HIRING_INACTIVE_TEST_MYSQL_PORT);
+   assertIsolatedMysqlPort({host:'127.0.0.1',port,legacyPorts:[33316]});
+   const opts={host:'127.0.0.1',port,user:'root',password:'',charset:'utf8mb4_unicode_ci'};
    admin=await mysql.createConnection(opts);expect((await admin.query('SELECT VERSION() v'))[0][0].v).toMatch(/^8\./);
    await admin.query(`CREATE DATABASE ${ciSchema}`);ciSchemaOwned=true;connection=await mysql.createConnection({...opts,database:ciSchema});
   }else{
