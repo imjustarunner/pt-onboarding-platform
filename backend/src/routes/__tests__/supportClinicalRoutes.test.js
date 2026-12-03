@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(async()=>[[{id:450,feature_flags:{medicalBillingEnabled:true}}]])},onTableWrite:vi.fn()}));
 vi.mock('../../middleware/auth.middleware.js',()=>({authenticate:(req,res,next)=>next(),requireActiveStatus:(req,res,next)=>next(),requireBackofficeAdmin:(req,res,next)=>next()}));
 vi.mock('../../controllers/unassignedDocuments.controller.js',()=>Object.fromEntries([
   'listUnassignedDocuments','assignToClient','getGuardianClients','downloadDocument'
@@ -10,7 +11,7 @@ vi.mock('../../controllers/contactDocumentation.controller.js',()=>({
 vi.mock('../../controllers/clinicalNoteGenerator.controller.js',()=>Object.fromEntries([
   'getClinicalNotesContext','listClinicalNotePrograms','createConsentTask','createClinicalNoteDraft','patchClinicalNoteDraft','repairClinicalDraftAppointment',
   'listRecentClinicalNoteDrafts','archiveClinicalNoteDraft','deleteClinicalNoteDrafts','transcribeClinicalNoteAudio','transcribeClinicianDictation','getTerminationTreatmentHistory',
-  'generateClinicalNote','generateInteractiveComplexitySentence','getTerminationOutcomeStats','recordNoteAidAudit'
+  'scrubClinicalNoteInput','generateClinicalNote','generateInteractiveComplexitySentence','getTerminationOutcomeStats','recordNoteAidAudit'
 ].map(name=>[name,(req,res)=>res.json({clinicalContent:true})])));
 vi.mock('../../controllers/therapyNotesQuickGenerator.controller.js',()=>Object.fromEntries([
   'getTherapyNotesQuickCopyCatalog','listTherapyNotesQuickCopyNotes','getTherapyNotesQuickCopyNote','updateTherapyNotesQuickCopyNote',
@@ -28,7 +29,7 @@ function request(method,url,role='support', target=router) {
     target.handle(req,res,error=>error?reject(error):resolve({status:404}));
   });
 }
-it.each([['GET','/termination-treatment-history'],['GET','/context'],['GET','/recent'],['GET','/work-queue'],['POST','/drafts'],['PATCH','/drafts/7'],['POST','/generate']])('support cannot access clinical content through %s %s',async(method,path)=>{
+it.each([['GET','/termination-treatment-history'],['GET','/context'],['GET','/recent'],['GET','/work-queue'],['POST','/drafts'],['PATCH','/drafts/7'],['POST','/generate'],['POST','/scrub-input']])('support cannot access clinical content through %s %s',async(method,path)=>{
   const result=await request(method,path);expect(result.status).toBe(403);expect(result.body.error.code).toBe('SUPPORT_CLINICAL_CONTENT_RESTRICTED');
 });
 it.each([['GET','/contact-documentation'],['GET','/contact-documentation/email/7'],['POST','/contact-documentation/email/7']])('operational contact documentation still reaches its own scope-checked handler: %s %s',async(method,path)=>{
@@ -52,4 +53,11 @@ it('keeps uploaded-document administration behind the existing administrator che
 it.each(['client','guardian','client_guardian'])('keeps termination history out of the %s staff endpoint',async role=>{
  const result=await request('GET','/termination-treatment-history',role);
  expect(result.status).toBe(403);expect(result.body.error.code).toBe('FAMILY_CLINICAL_WORKSPACE_RESTRICTED');
+});
+
+it('provider privacy scrubbing reaches the clinical authorization handler',async()=>{
+ expect(await request('POST','/scrub-input','provider')).toMatchObject({status:200,body:{clinicalContent:true}});
+});
+it.each(['client','guardian','client_guardian'])('keeps privacy scrubbing out of the %s staff endpoint',async role=>{
+ const result=await request('POST','/scrub-input',role);expect(result.status).toBe(403);expect(result.body.error.code).toBe('FAMILY_CLINICAL_WORKSPACE_RESTRICTED');
 });

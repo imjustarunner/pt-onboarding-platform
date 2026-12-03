@@ -4,6 +4,8 @@ vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:vi.fn()}}));
 vi.mock('../clinicalWorkArchiveRead.service.js',()=>({visibleClinicalWork:vi.fn(async rows=>rows)}));
 vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeDecryptNotePayload:value=>value}));
+vi.mock('../clinicalNoteVersion.service.js',()=>({getEffectiveNote:vi.fn(async({note})=>note)}));
+vi.mock('../intakeSectionAmendment.service.js',()=>({readIntakeAmendments:vi.fn(async()=>({amendments:[]}))}));
 import {treatmentPlanIntakeFields,loadTreatmentPlanIntakeContext} from '../treatmentPlanIntakeContext.service.js';
 import {clientDirectorySearch} from '../../utils/clientDirectorySearch.js';
 import {clinicalThemes} from '../treatmentPlanAiContext.service.js';
