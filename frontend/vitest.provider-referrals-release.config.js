@@ -8,6 +8,7 @@ export default {...coordinated,test:{...coordinated.test,fileParallelism:false,t
  ...interviews.test.include,...hirePreview.test.include,
  ...guardian.test.include,
  'src/mobile/__tests__/MobileClinicalWorkspace.test.js',
+ 'src/views/__tests__/NotesWorkspaceQueueLaunch.test.js',
  'src/views/__tests__/PublicIntakeInsuranceContinue.test.js',
  'src/components/admin/clientChart/__tests__/ClientRecordsUpdateLauncher.test.js',
  'src/components/documents/__tests__/PDF*.test.js',
