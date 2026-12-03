@@ -606,11 +606,11 @@ jobs:
               --no-cpu-throttling \
               --cpu-boost \
               --timeout=3600 \
-              --max=2 \
-              --max-instances=2 \
+              --max=1 \
+              --max-instances=1 \
               --min=1 \
               --min-instances=0 \
-              --concurrency=40 \
+              --concurrency=16 \
               --startup-probe=httpGet.path=/readyz,httpGet.port=8080,initialDelaySeconds=0,failureThreshold=120,periodSeconds=2,timeoutSeconds=2 \
             && break
             echo "Deploy attempt $attempt failed"
