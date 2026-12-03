@@ -1,7 +1,7 @@
 name: Provider plans secure referrals release
 on:
   push:
-    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203]
+    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203, codex/guardian-email-sms-release-20261203]
     paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml']
   workflow_dispatch:
 permissions:
@@ -25,6 +25,7 @@ jobs:
       SKIP_DB_CONNECT: '1'
       SKIP_CLINICAL_DB_CONNECT: '1'
       PUPPETEER_SKIP_DOWNLOAD: 'true'
+      MOBILE_MYSQL_TEST: '1'
       DB_HOST: 127.0.0.1
       DB_PORT: '1'
       DB_NAME: never_production
@@ -55,6 +56,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends socat ghostscript
           sudo mkdir -p /private/tmp
           sudo chown "$USER" /private/tmp
+          echo "MOBILE_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "SCHEDULING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "HIRING_INACTIVE_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "HIRING_ONBOARDING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
@@ -89,7 +91,7 @@ jobs:
           for(const [suite,min]of [['backend',1400],['frontend',424]]){
             const r=JSON.parse(fs.readFileSync('/tmp/provider-referrals-'+suite+'.json'));
             assert.equal(r.success,true);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=min);
-            if(suite==='backend')for(const suffix of ['assessmentFirstMigration.mysql.test.js','hire.interviewPhotoMigration.mysql.test.js','hire.interviewPhotos.test.js','hire.portalDocumentPreview.test.js','hire.candidateStage.test.js','hire.profileIntegrity.mysql.test.js','hire.inactiveDecision.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.onboardingPacket.mysql.test.js','hire.onboardingWorkbench.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.portalReminder.mysql.test.js','hire.username.mysql.test.js','hire.releaseReadiness.mysql.test.js','providerPlanMerge.mysql.test.js','providerReferralReadiness.mysql.test.js','treatmentPlanApproval.mysql.test.js','secureReferral.mysql.test.js','clientClinicalMerge.mysql.test.js','familyEnrollment.mysql.test.js']){
+            if(suite==='backend')for(const suffix of ['staffVerbalReminderConsent.mysql.test.js','assessmentFirstMigration.mysql.test.js','hire.interviewPhotoMigration.mysql.test.js','hire.interviewPhotos.test.js','hire.portalDocumentPreview.test.js','hire.candidateStage.test.js','hire.profileIntegrity.mysql.test.js','hire.inactiveDecision.mysql.test.js','hire.milestoneNotices.mysql.test.js','hire.onboardingPacket.mysql.test.js','hire.onboardingWorkbench.mysql.test.js','hire.peopleOperations.mysql.test.js','hire.portalReminder.mysql.test.js','hire.username.mysql.test.js','hire.releaseReadiness.mysql.test.js','providerPlanMerge.mysql.test.js','providerReferralReadiness.mysql.test.js','treatmentPlanApproval.mysql.test.js','secureReferral.mysql.test.js','clientClinicalMerge.mysql.test.js','familyEnrollment.mysql.test.js']){
               const file=r.testResults.find(f=>f.name.endsWith('/'+suffix));assert.ok(file?.assertionResults.length);assert.ok(file.assertionResults.every(t=>t.status==='passed'));
             }
             console.log(JSON.stringify({suite,passed:r.numPassedTests,files:r.testResults.length,skipped:0}));
