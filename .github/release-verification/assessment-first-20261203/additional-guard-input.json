@@ -1,0 +1,54 @@
+[
+  {
+    "name": "existing-office-request-lock-contention",
+    "path": "backend/src/services/officeRoomAllocation.service.js",
+    "message": "Another office request is being saved. Please retry.",
+    "status": 409,
+    "statusSource": "Object.assign(new Error(message), { status: 409, ...extra })",
+    "requiredLogMarkers": [
+      "Another office request is being saved. Please retry.",
+      "src/services/officeRoomAllocation.service.js:174:11",
+      "src/controllers/officeSchedule.controller.js:2808:21"
+    ],
+    "routePattern": "/api/office-schedule/booking-requests",
+    "method": "POST",
+    "observedEvents": [
+      {
+        "timestamp": "2026-12-03T15:54:31.005742Z",
+        "payloadSha256": "0ff94ad68fffd7a9cc0fdd06d84a9f332c1112279e42c16c73706f4e6f2d1d66"
+      },
+      {
+        "timestamp": "2026-12-03T15:50:43.011347Z",
+        "payloadSha256": "0ff94ad68fffd7a9cc0fdd06d84a9f332c1112279e42c16c73706f4e6f2d1d66"
+      }
+    ]
+  },
+  {
+    "name": "existing-disabled-childcare-workspace",
+    "path": "backend/src/services/childcare.service.js",
+    "message": "Childcare is not enabled for this organization.",
+    "status": 403,
+    "statusSource": "fail(403,'Childcare is not enabled for this organization.','CHILDCARE_ACCESS_DENIED')",
+    "requiredLogMarkers": [
+      "Childcare is not enabled for this organization.",
+      "src/services/childcare.service.js:53:15",
+      "src/routes/childcare.routes.js:6:52"
+    ],
+    "routePattern": "/api/childcare/context",
+    "method": "GET",
+    "observedEvents": [
+      {
+        "timestamp": "2026-12-03T15:45:02.059303Z",
+        "payloadSha256": "282521ac61a9f4e9eab5ff3d9be35686f7bded36fa215cf39772cc71ce291ea2"
+      },
+      {
+        "timestamp": "2026-12-03T15:44:06.545400Z",
+        "payloadSha256": "282521ac61a9f4e9eab5ff3d9be35686f7bded36fa215cf39772cc71ce291ea2"
+      },
+      {
+        "timestamp": "2026-12-03T15:34:11.435639Z",
+        "payloadSha256": "282521ac61a9f4e9eab5ff3d9be35686f7bded36fa215cf39772cc71ce291ea2"
+      }
+    ]
+  }
+]

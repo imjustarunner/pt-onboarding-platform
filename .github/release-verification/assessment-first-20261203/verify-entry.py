@@ -18,7 +18,7 @@ assert original['head_sha']==inputs['originalHeadCommit'] and original['conclusi
 artifact=next(x for x in api.read_json(base+'/artifacts?per_page=100')['artifacts']if x['id']==inputs['artifactId'])
 response=subprocess.run(['curl','-fsSL','--max-time','60','-H','@-',artifact['archive_download_url']],input=('Authorization: Bearer '+api._token+'\n').encode(),capture_output=True)
 assert response.returncode==0 and hashlib.sha256(response.stdout).hexdigest()==inputs['artifactSha256']
-restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','chart-not-found-http-classification.json','settings-and-schema-verification.json'}
+restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','chart-not-found-http-classification.json','settings-and-schema-verification.json','booking-policy-http-classification.json','production-recovery-start.json'}
 with zipfile.ZipFile(io.BytesIO(response.stdout))as z:
     index={Path(n).name:n for n in z.namelist()if n.endswith('.json')}
     for name in restore:
@@ -55,7 +55,7 @@ node = r"""import fs from 'node:fs';const out=process.argv[1],repo=process.argv[
 subprocess.run(['node', '--input-type=module', '-e', node, str(out), Path(receipt['checkout']).as_uri()], check=True, capture_output=True, text=True)
 
 execute('review-inbox-incident.py')
-execute('classify-booking-policy.py')
+execute('classify-additional-guards.py')
 execute('monitor-recovery.py')
 assert read('completed-production-recovery.json')['passed']
 execute('refresh-worker-platform-proof.py')
