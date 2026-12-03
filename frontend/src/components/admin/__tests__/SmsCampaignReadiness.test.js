@@ -29,3 +29,16 @@ describe('signed consent administration', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+it('shows the configured campaign as sufficient for verbal consent', async () => {
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/registrations') ? [{
+    numberId: 3, phoneNumber: '+13035550100', usesAgencyVerbalApproval: true,
+    registration: { provider: 'notifyre', purposes: ['care', 'reminders'], approved: true, numberLinked: true }
+  }] : [] }));
+  const wrapper = mount(SmsCampaignReadiness, { props: { agencyId: 2 } });
+  await flushPromises();
+  await wrapper.get('select').setValue(3);
+  expect(wrapper.text()).toContain('uses the agency’s approved Notifyre campaign for verbal opt-in');
+  expect(wrapper.text()).not.toContain('I verified carrier approval of the combined verbal opt-in');
+  wrapper.unmount();
+});

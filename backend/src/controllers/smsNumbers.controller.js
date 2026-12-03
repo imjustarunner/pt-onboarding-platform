@@ -1,3 +1,4 @@
+import { VERBAL_TEXT_PROGRAMS, usesAgencyVerbalConsent } from '../utils/staffVerbalReminderConsent.js';
 import { DEFAULT_STALE_TEXT_HOURS } from '../utils/staleTextPolicy.js';
 import pool from '../config/database.js';
 import Agency from '../models/Agency.model.js';
@@ -31,11 +32,18 @@ const normalizeUrl = (value) => {
 export const getAgencySmsRegistrations = async (req, res, next) => {
   try {
     const [rows] = await pool.execute(
-      `SELECT n.id AS numberId, n.phone_number AS phoneNumber, r.registration_json AS registration
-       FROM twilio_numbers n LEFT JOIN sms_sender_registrations r ON r.number_id = n.id
+      `SELECT n.id, n.agency_id, n.phone_number, n.status, n.is_active, n.number_purpose, r.campaign_id,
+              r.registration_json, a.slug AS agency_slug, a.feature_flags AS agency_feature_flags
+       FROM twilio_numbers n JOIN agencies a ON a.id = n.agency_id
+       LEFT JOIN sms_sender_registrations r ON r.number_id = n.id
        WHERE n.agency_id = ? AND n.is_active = TRUE`, [Number(req.params.agencyId)]
     );
-    res.json(rows.map((r) => ({ ...r, registration: typeof r.registration === 'string' ? JSON.parse(r.registration) : r.registration })));
+    res.json(rows.map(row => {
+      const registration = typeof row.registration_json === 'string' ? JSON.parse(row.registration_json) : row.registration_json;
+      const usesAgencyVerbalApproval = Object.keys(VERBAL_TEXT_PROGRAMS)
+        .some(purpose => usesAgencyVerbalConsent({ ...row, registration }, purpose));
+      return { numberId: row.id, phoneNumber: row.phone_number, registration, usesAgencyVerbalApproval };
+    }));
   } catch (error) { next(error); }
 };
 

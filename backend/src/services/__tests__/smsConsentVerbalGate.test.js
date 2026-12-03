@@ -39,3 +39,16 @@ it('requires the approved provider script and exact recipient when sending care 
   expect(await prepareSmsDelivery(care)).toMatchObject({purpose:'care'});
   expect(reviewedVerbalReminderGrant).toHaveBeenCalledWith(expect.objectContaining({clientId:101,recipientUserId:55,purpose:'care'}));
 });
+
+it.each([[2, 'itsco'], [6, 'nlu'], [377, 'tisi']])('uses the assigned campaign for verbal consent at %s without a second flag', async (agencyId, agencySlug) => {
+  vi.stubEnv('NOTIFYRE_CLIENT_CAMPAIGNS_JSON', JSON.stringify({ [agencyId]: { brandId: 'brand', campaignId: 'campaign' } }));
+  sender = {
+    ...sender, agency_id: agencyId, agency_slug: agencySlug, status: 'active',
+    agency_feature_flags: { smsReminderNumberId: 3, smsSharedCareNumberId: 4 },
+    registration_json: { ...registration, verbalReminderConsentApproved: false }
+  };
+  await expect(prepareSmsDelivery({ ...message, agencyId })).resolves.toMatchObject({ purpose: 'reminders' });
+  sender.agency_feature_flags.smsReminderNumberId = 4;
+  sender.agency_feature_flags.smsSharedCareNumberId = 3;
+  await expect(prepareSmsDelivery({ ...message, agencyId })).rejects.toMatchObject({ code: 'sms_reminder_line_mismatch' });
+});

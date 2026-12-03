@@ -1,6 +1,6 @@
 import { APPOINTMENT_REPLY_TEXTS, appointmentReplyTextPreferences, saveAppointmentReplyTextPreferences } from './appointmentReplyTextPreferences.service.js';
 import { configuredReminderNumberId, getSharedCareNumber } from './sharedCareNumber.service.js';
-import { verbalReminderProgramReady } from '../utils/staffVerbalReminderConsent.js';
+import { staffVerbalProgramReadyForSender } from '../utils/staffVerbalReminderConsent.js';
 import { withStaffPollDisclosure } from './staffSmsDisclosure.service.js';
 import { sendApplicationHelpReply } from './smsHelpReply.service.js';
 import { contactReminderConsentLock } from '../utils/contactReminderConsent.js';
@@ -256,7 +256,7 @@ export async function prepareSmsDelivery({ to, from, body, purpose, mediaUrl, co
     throw smsPolicyError('sms_start_not_active', 'START is saved, but a current client/guardian relationship and compatible recipient choices are required.');
   }
   if (['reminders', 'care'].includes(purpose) && evidence?.source === 'staff_verbal') {
-    if (!verbalReminderProgramReady(registration, purpose)) {
+    if (!staffVerbalProgramReadyForSender(sender, purpose)) {
       throw smsPolicyError('sms_verbal_program_not_ready', 'This sending number has not enabled the approved verbal script for this type of text.');
     }
     const { reviewedVerbalReminderGrant } = await import('./staffVerbalReminderConsent.service.js');
@@ -359,7 +359,7 @@ async function recordedClientTextConsent(agencyId, phone, purpose, { requireActi
     return await importedGuardianSmsAllowed({evidence,agencyId,phone:normalized,purpose,...context})?evidence:null;
   }
   if(evidence?.source==='staff_verbal'){
-    if(!verbalReminderProgramReady(sender.registration, purpose))return null;
+    if(!staffVerbalProgramReadyForSender(sender, purpose))return null;
     const {reviewedVerbalReminderGrant}=await import('./staffVerbalReminderConsent.service.js');
     return reviewedVerbalReminderGrant({evidence,agencyId,phone:normalized,purpose,...context,sender});
   }

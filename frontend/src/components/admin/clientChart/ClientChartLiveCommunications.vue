@@ -21,9 +21,22 @@
           </li>
         </ul>
       </article>
-      <p v-if="canText && !hasClientPhone && !eligibleGuardians.length" class="muted">No eligible text recipient is on file.</p>
-      <form v-else-if="canText" class="composer" @submit.prevent="sendText">
-        <label>Recipient<select v-model="recipientId"><option value="" :disabled="!hasClientPhone">{{ hasClientPhone ? 'Client’s own phone' : 'Choose a guardian with care access' }}</option><option v-for="guardian in eligibleGuardians" :key="guardian.id" :value="String(guardian.id)">{{ guardian.name }} · {{ guardian.relationshipTitle }} · {{ guardian.phone }}</option></select></label>
+      <p v-if="(canText || canReviewRecipientConsent) && !hasTextRecipient" class="muted">No eligible text recipient is on file.</p>
+      <label v-if="(canText || canReviewRecipientConsent) && hasTextRecipient" class="text-recipient">
+        Recipient
+        <select v-model="recipientId" :disabled="textSending">
+          <option value="" :disabled="!hasClientPhone">{{ hasClientPhone ? 'Client’s own phone' : 'Choose a guardian with care access' }}</option>
+          <option v-for="guardian in eligibleGuardians" :key="guardian.id" :value="String(guardian.id)">{{ guardian.name }} · {{ guardian.relationshipTitle }} · {{ guardian.phone }}</option>
+        </select>
+      </label>
+      <section v-if="canReviewRecipientConsent" class="text-consent">
+        <button type="button" class="btn btn-secondary btn-sm" :aria-expanded="showConsent" @click="showConsent = !showConsent">
+          {{ showConsent ? 'Hide texting preferences and consent' : 'Review texting preferences or record verbal consent' }}
+        </button>
+        <ClientReminderTextConsent v-if="showConsent" :client-id="Number(clientId)"
+          :recipient-id="recipientId || hasClientPhone ? Number(recipientId) : null" :agency-id="recipientConsentAgencyId" @consent-updated="emit('sent')" />
+      </section>
+      <form v-if="canText && (recipientId || hasClientPhone)" class="composer" @submit.prevent="sendText">
         <label>
           Message
           <textarea v-model="textDraft" rows="3" placeholder="Write the text. Your name is added, and it sends from your number." />
@@ -93,6 +106,7 @@
 import { computed, ref, watch } from 'vue';
 import api from '../../../services/api';
 import { useAuthStore } from '../../../store/auth';
+import ClientReminderTextConsent from '../ClientReminderTextConsent.vue';
 import TicketDetailModal from '../../tickets/TicketDetailModal.vue';
 import { formatChartWhen } from '../../../utils/chartWhen.js';
 
@@ -100,6 +114,8 @@ const props = defineProps({
   clientId: { type: [Number, String], required: true },
   organizationId: { type: [Number, String], default: 0 },
   agencyId: { type: [Number, String], default: 0 },
+  canReviewRecipientConsent: Boolean,
+  recipientConsentAgencyId: { type: Number, default: null },
   hasClientPhone: {type:Boolean,default:false},
   guardians: {type:Array, default:() => []},
   smsItems: { type: Array, default: () => [] }
@@ -120,10 +136,17 @@ const organizationId = computed(() => Number(props.organizationId || 0));
 
 const textDraft = ref('');
 const recipientId = ref('');
+const showConsent = ref(false);
 const eligibleGuardians = computed(() => props.guardians.filter(row => row.canText));
-watch(eligibleGuardians, guardians => {
-  if (!guardians.some(row => String(row.id) === recipientId.value)) recipientId.value = '';
-}, { immediate:true });
+const hasTextRecipient = computed(() => props.hasClientPhone || eligibleGuardians.value.length > 0);
+watch([eligibleGuardians, () => props.hasClientPhone], ([guardians, ownPhone]) => {
+  if (guardians.some(row => String(row.id) === recipientId.value)) return;
+  recipientId.value = !ownPhone && guardians.length === 1 ? String(guardians[0].id) : '';
+}, { immediate: true });
+watch(recipientId, () => {
+  showConsent.value = false;
+  textError.value = '';
+});
 const textSending = ref(false);
 const textError = ref('');
 const comments = ref([]);
@@ -261,6 +284,10 @@ watch(() => [props.clientId, organizationId.value], () => {
 </script>
 
 <style scoped>
+.text-recipient { display: grid; gap: 6px; margin-top: 12px; font-weight: 600; }
+.text-recipient select { width: 100%; padding: 9px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; font: inherit; }
+.text-consent { margin-top: 10px; }
+
 .live-comms { margin: 0 0 16px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; }
 .live-comms-switch { display: flex; gap: 8px; margin-bottom: 10px; }
 .live-comms-switch button { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-weight: 700; cursor: pointer; }
