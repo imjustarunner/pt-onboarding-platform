@@ -1,6 +1,6 @@
 """Preserve the failed initial observation and verify a separate fixed recovery interval."""
 from pathlib import Path
-import datetime,hashlib,io,json,os,subprocess,sys,zipfile
+import datetime,hashlib,io,json,os,re,subprocess,sys,zipfile
 from concurrent.futures import ThreadPoolExecutor
 out=Path(__file__).parent.resolve();repo=Path(os.environ['GITHUB_WORKSPACE']).resolve()
 sys.path.insert(0,str(out.parent/'onboarding-family-payroll-release-20261201'))
@@ -18,13 +18,14 @@ assert original['head_sha']==inputs['originalHeadCommit'] and original['conclusi
 artifact=next(x for x in api.read_json(base+'/artifacts?per_page=100')['artifacts']if x['id']==inputs['artifactId'])
 response=subprocess.run(['curl','-fsSL','--max-time','60','-H','@-',artifact['archive_download_url']],input=('Authorization: Bearer '+api._token+'\n').encode(),capture_output=True)
 assert response.returncode==0 and hashlib.sha256(response.stdout).hexdigest()==inputs['artifactSha256']
-restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','chart-not-found-http-classification.json'}
+restore={'main-ci-final-verification.json','production-observation-start.json','deployment-47129823258.json','deployment-47129823468.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json','chart-not-found-http-classification.json','settings-and-schema-verification.json'}
 with zipfile.ZipFile(io.BytesIO(response.stdout))as z:
     index={Path(n).name:n for n in z.namelist()if n.endswith('.json')}
     for name in restore:
         data=z.read(index[name]);json.loads(data);(out/name).write_bytes(data)
     for name in ['production-monitoring.json','verification-failure.json','observation-error-triage.json']:
-        data=z.read(index[name]);json.loads(data);(out/('original-'+name)).write_bytes(data)
+        source=name if name in index else 'original-'+name
+        data=z.read(index[source]);json.loads(data);(out/('original-'+name)).write_bytes(data)
 assert read('production-observation-start.json')['startedAt']==inputs['expectedObservationStart']
 prior=read('main-ci-final-verification.json');assert prior['passed']and prior['releaseCommit']==sha
 ids=[r['id']for r in prior['runs']if r['path']not in ['.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']]
@@ -43,7 +44,7 @@ def execute(name):
         try:value=json.loads(line)
         except ValueError:continue
         summaries.append(value);print(json.dumps(value),flush=True)
-    (out/(name.removesuffix('.py')+'-summary.json')).write_text(json.dumps({'exitCode':p.returncode,'summaries':summaries},indent=2)+'\n')
+    (out/(name.removesuffix('.py')+'-summary.json')).write_text(json.dumps({'exitCode':p.returncode,'summaries':summaries,'failureFrames':[{'file':Path(f).name,'line':int(n)}for f,n in re.findall(r'File "([^"]+)", line ([0-9]+)',p.stderr)]},indent=2)+'\n')
     if p.returncode:
         (out/'verification-failure.json').write_text(json.dumps({'phase':name,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'exitCode':p.returncode,'originalWindowPreserved':True},indent=2)+'\n')
         subprocess.run([sys.executable,str(out/'triage-live-errors.py')],cwd=repo,capture_output=True,text=True)
@@ -62,5 +63,8 @@ execute('verify-private-worker-receipt.py')
 assert read('private-worker-production-verification.json')['passed']
 assert read('production-observation-start.json')['startedAt']==inputs['expectedObservationStart']
 assert read('original-production-monitoring.json')['passed'] is False
+settings=read('settings-and-schema-verification.json')
+assert settings['passed'] and settings['applicationCommit']==sha and settings['databaseConnectionsRetired']
+assert settings['recordsWritten']==0 and settings['migration']['ready']
 summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'originalFailedRunPreserved':inputs['originalRun'],'originalArtifactSha256':inputs['artifactSha256'],'originalObservationWindowPreserved':True,'initialObservationFailed':True,'recoveryObservationStart':inputs['recoveryStart'],'recoveryPassed':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'noHttp5xxExemption':True}
 (out/'verification-summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary),flush=True)
