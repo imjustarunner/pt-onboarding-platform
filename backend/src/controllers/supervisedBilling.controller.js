@@ -246,7 +246,7 @@ export async function recordSuperviseeDocumentReview(req,res,next) {
     await pool.execute('INSERT INTO clinical_document_reviews (agency_id,provider_user_id,supervisor_user_id,document_type,document_id,content_hash,outcome,feedback_encrypted) VALUES (?,?,?,?,?,?,?,?)',[s.agencyId,s.providerUserId,req.user.id,type,id,hash,req.body.outcome,encryptFamilyBilling({feedback,clinicalVersion},`document-review:${s.agencyId}:${type}:${id}`)]);
     let planSharing = null;
     if (reviewedPlan) {
-      const approvedPlan = await completeTreatmentPlanSupervisorApproval(reviewedPlan);
+      const approvedPlan = await completeTreatmentPlanSupervisorApproval(reviewedPlan,{actorUserId:req.user.id});
       const { shareGuardianPlanRevision } = await import('../services/guardianPlanProgress.service.js');
       try { planSharing = await shareGuardianPlanRevision({ plan: approvedPlan, actorUserId: req.user.id, notify:false }); }
       catch { planSharing = { shared: 0, followUpRequired: true }; }

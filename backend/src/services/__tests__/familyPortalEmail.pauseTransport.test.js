@@ -32,6 +32,15 @@ it('does not let manual approval release a queued automatic reminder',async()=>{
  expect(result.reason).toBe('routine_parent_emails_paused');expect(m.gmail).not.toHaveBeenCalled();
  expect(m.execute.mock.calls.some(([sql,args])=>sql.startsWith('UPDATE user_communications')&&args[1]===123)).toBe(true);
 });
+it('keeps a paused referral invitation capability out of plaintext communication logs',async()=>{
+ vi.stubEnv('CLIENT_CHAT_ENCRYPTION_KEY_BASE64',Buffer.alloc(32,50).toString('base64'));
+ try{
+  const id='00000000-0000-4000-8000-000000000001',token='a'.repeat(64);
+  const result=await sendEmailFromIdentity({senderIdentityId:1,to:'parent@example.test',userId:50,templateType:'secure_referral_permission',subject:'A secure request is ready',text:'Open https://auricwell.com/referrals/review#'+token,privateReferralRequestId:id});
+  expect(result).toMatchObject({skipped:true,reason:'routine_parent_emails_paused'});expect(m.gmail).not.toHaveBeenCalled();expect(JSON.stringify(m.log.mock.calls)).not.toContain(token);
+  expect(m.log.mock.calls[0][0].metadata.privateReferralRequestId).toBe(id);
+ }finally{vi.unstubAllEnvs();}
+});
 it.each([['fallback',x=>EmailService.sendEmail(x)],['identity',sendEmailFromIdentity],['notification',sendNotificationEmail]])('respects category opt-outs in the actual %s transport after the agency pause is lifted',async(_name,send)=>{
  const prior=m.execute.getMockImplementation();m.execute.mockImplementation((sql,args)=>{
   if(sql.includes('agency_parent_email_controls'))return Promise.resolve([[{routine_emails_paused:0}]]);

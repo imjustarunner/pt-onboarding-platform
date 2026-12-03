@@ -57,7 +57,7 @@ export function createNarrivaSectionDraftHandler(dependencies = {}) {
         const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: session.source_timezone || 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date).map(part => [part.type, part.value]));
         dateOfService = `${parts.year}-${parts.month}-${parts.day}`;
       }
-      await planEligibility({ agencyId, clientId, dateOfService });
+      await planEligibility({ agencyId, clientId, providerUserId:session.provider_user_id, dateOfService });
       const guidance = await guidanceProvider({ agencyId, userId: req.user.id, source: session, meta: { ...metadata, toolId, serviceCode: actualService }, service: { code: actualService } });
       const privacyContext = privacy({ clientNames: [client.full_name, client.first_name, client.last_name, client.initials], providerNames: [req.user.first_name, req.user.last_name, req.user.firstName, req.user.lastName] });
       const prompt = [buildPromptForTool({ tool, inputText }), guidance.guidance,

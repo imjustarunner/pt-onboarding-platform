@@ -1,3 +1,4 @@
+import {secureReferralPages} from '../src/utils/secureReferrals.js';
 import { tenantLegalProfiles } from '../src/content/tenantLegalProfiles.js';
 import { legalRouteEntries } from '../src/utils/tenantLegalRoutes.js';
 import { renderItscoLegalHtml } from '../src/utils/itscoLegalHtml.js';
@@ -93,6 +94,7 @@ const auricwellLegalLocations = legalRouteEntries(tenantLegalProfiles.auricwell)
 }).join('\n');
 server('auricwell.com',`${auricwellLocations}
  ${familyTransitionLocations}
+ ${[...Object.values(secureReferralPages).map(site=>site.path),'/tisireferrals','/referrals/review'].map(path=>`location = ${path} { add_header Cache-Control \"no-store\" always; add_header Referrer-Policy \"no-referrer\" always; add_header X-Robots-Tag \"noindex, nofollow\" always; try_files ${officeShell} =404; }\nlocation = ${path}/ { return 302 ${path}; }`).join('\n')}
  location ^~ /conversa/ { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex, nofollow" always; try_files ${conversaShell} =404; }
  location = /mobile { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex" always; try_files /mobile.html =404; }
  location ^~ /mobile/ { add_header Cache-Control "no-store" always; add_header X-Robots-Tag "noindex" always; try_files /mobile.html =404; }

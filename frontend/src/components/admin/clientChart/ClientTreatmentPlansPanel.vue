@@ -24,6 +24,7 @@
       </div>
     </div>
 
+    <ProviderTreatmentPlanAssignments v-if="!isLearning" :agency-id="agencyId" :client-id="clientId" :plans="plans" @updated="load" />
     <div v-if="error" class="error">{{ error }}</div>
     <div v-else-if="loading && !plans.length" class="muted">
       Loading {{ isLearning ? 'learning' : 'treatment' }} plans…
@@ -329,6 +330,7 @@
 </template>
 
 <script setup>
+import ProviderTreatmentPlanAssignments from './ProviderTreatmentPlanAssignments.vue';
 import { splitTreatmentPlanSections } from '../../../utils/treatmentPlanSections.js';
 import { formatDate } from '../../../utils/formatDate.js';
 import { DEFAULT_RENEWAL_POLICY, treatmentPlanRenewalStatus } from '../../../utils/treatmentPlanRenewal.js';

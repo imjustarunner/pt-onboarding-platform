@@ -7959,12 +7959,12 @@ const loadClientTreatmentPlan = async (clientId) => {
     for (const aid of agencies) {
       try {
         const res = await api.get(`/medical-billing/clients/${cid}/chart`, {
-          params: { agencyId: aid },
+          params: { agencyId: aid, dateOfService:dateOfService.value || undefined },
           skipGlobalLoading: true
         });
         if (requestSeq !== chartPlanLoadSeq || Number(effectiveClientId.value) !== cid) return;
         const plan = res?.data?.latestPlan || null;
-        for (const row of [...(res.data?.plans || []), ...(plan ? [plan] : [])]) {
+        for (const row of [...(res.data?.documentationPlans ?? res.data?.plans ?? []), ...(plan ? [plan] : [])]) {
           const scoped = { ...row, agency_id: row.agency_id || aid, client_id: row.client_id || cid };
           const key = `${scoped.agency_id}:${scoped.client_id}:${scoped.id}`;
           if (!allPlans.has(key) || scoped.goals) allPlans.set(key, scoped);

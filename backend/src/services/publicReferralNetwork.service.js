@@ -6,7 +6,7 @@ export async function listPublicReferralNetwork({database=pool,identities=listPu
  c.name AS category,e.specialties,e.insurances_accepted AS insurance
  FROM referral_directory_entries e JOIN agencies a ON a.id=e.agency_id
  LEFT JOIN referral_directory_categories c ON c.id=e.category_id
- WHERE a.slug='itsco' AND e.is_active=1 AND e.approval_status='approved' ORDER BY name,e.id`);
+ WHERE a.slug='itsco' AND e.is_active=1 AND e.approval_status='approved' AND e.is_public_listing=1 ORDER BY name,e.id`);
  const managed=await identities();
  const companies=managed.map(p=>({id:`site-${p.slug}`,name:p.name,url:p.comingSoon?null:p.url,logoUrl:p.logoUrl,category:p.industries.join(' · '),comingSoon:p.comingSoon}));
  const keys=new Set(companies.map(c=>String(c.name).trim().toLowerCase()));

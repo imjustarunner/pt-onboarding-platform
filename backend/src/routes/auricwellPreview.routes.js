@@ -54,7 +54,7 @@ router.get('/my-clients/:clientId/preview',run(async(req,res,next)=>{
   next();
 }),requireClinicalChart,run(async(req,res)=>{
   res.set('Cache-Control','private, no-store');
-  res.json(await readAssignedClientCare(req.assignedPreviewClient));
+  res.json(await readAssignedClientCare(req.assignedPreviewClient,{providerUserId:req.user.id}));
 }));
 for (const [path,method] of [['workspace-scope','workspace'],['agenda','agenda'],['directory','clients']]) {
   router.get(`/${path}`,run(async(req,res)=>{

@@ -1,3 +1,4 @@
+import {providerPlanOptions,assignProviderPlan} from '../controllers/providerTreatmentPlan.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { getCobWorkspace, getCobPayers, createCob, reconcileCob } from '../controllers/stediCob.controller.js';
 import { getDiagnosisReview, postDiagnosisReview, getSupervisorDiagnosisPolicy, putSupervisorDiagnosisPolicy } from '../controllers/clinicalDiagnosisPolicy.controller.js';
@@ -343,6 +344,8 @@ router.get(
   listClientChart
 );
 
+router.get('/clients/:clientId/provider-treatment-plans',excludeSupportClinicalContent,requireClinicalChart,providerPlanOptions);
+router.put('/clients/:clientId/provider-treatment-plans',excludeSupportClinicalContent,requireClinicalChart,assignProviderPlan);
 router.get('/treatment-plans/:planId/goal-progress', excludeSupportClinicalContent, requireClinicalChart, getTreatmentGoalProgressHistory);
 router.patch('/treatment-plans/:planId/goals/:goalId/progress', excludeSupportClinicalContent, requireClinicalChart, setTreatmentGoalProgress);
 

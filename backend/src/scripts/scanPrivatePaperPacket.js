@@ -10,6 +10,7 @@ import { scanSessionMaterial } from '../services/sessionMaterialScan.service.js'
 import { evaluateAndApplyPaperPacketVision } from '../services/paperPacketVision.service.js';
 import { scanPrivateChartHistory } from '../services/clientChartHistory.service.js';
 import { scanPrivateClinicalMaterial } from '../services/privateClinicalMaterialScan.service.js';
+import {scanPrivateReferralRoi} from '../services/privateReferralScan.service.js';
 
 const clientId=Number(process.env.PACKET_SCAN_CLIENT_ID),documentId=Number(process.env.PACKET_SCAN_DOCUMENT_ID),actorId=Number(process.env.PACKET_SCAN_ACTOR_ID)||null;
 const marker=process.env.PACKET_SCAN_MARKER;
@@ -43,6 +44,10 @@ try {
     const infected=await scanSessionMaterial(sample,{socketPath:'/tmp/pt-clamav/clamd.sock'});
     console.log(JSON.stringify({event:'private_packet_scanner_self_test',clean:clean.status,antivirusTest:infected.status}));
     if(clean.status!=='clean'||infected.status!=='infected')process.exitCode=1;
+  }else if(kind==='referral_permission'){
+    const result=await scanPrivateReferralRoi({id:process.env.SECURE_REFERRAL_REQUEST_ID,marker},{scan:async bytes=>{await startScanner();return scanSessionMaterial(bytes,{socketPath:'/tmp/pt-clamav/clamd.sock'});}});
+    console.log(JSON.stringify({event:'private_referral_scan_finished',status:result.status}));
+    if(result.status==='pending')process.exitCode=1;
   }else{
   if(!clientId||!documentId||!String(marker||'').startsWith('private_scan_queued:'))throw Error('Missing private scan request.');
   if(!['paper_packet','session_material','chart_history'].includes(kind))throw Error('Invalid private scan request kind.');

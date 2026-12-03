@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
+import {agencyPlanToday} from './providerTreatmentPlan.service.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import ClinicalTreatmentPlan from '../models/clinical/ClinicalTreatmentPlan.model.js';
 import SupervisorAssignment from '../models/SupervisorAssignment.model.js';
@@ -116,7 +117,7 @@ export async function finalizeTreatmentPlanProviderSignature(input, dependencies
   await attestTreatmentPlanProvider(input, dependencies);
   const approval = await getTreatmentPlanApproval(input.plan, dependencies);
   const plan = approval.ready && !approval.supervisorRequired && input.plan.status === 'draft'
-    ? await activateApprovedTreatmentPlan(input.plan, dependencies)
+    ? await activateApprovedTreatmentPlan(input.plan, {...dependencies,actorUserId:input.user.id})
     : input.plan;
   return { plan, approval };
 }
@@ -133,10 +134,23 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
     if (!latest || await treatmentPlanContentHash(latest) !== await treatmentPlanContentHash(plan)) throw fail('The plan changed during review. Review its current content before approval.');
     const approval = await getTreatmentPlanApproval(latest, dependencies);
     if (!approval.ready) throw fail('Complete the required approval for the current treatment-plan content.');
+    const [defaults]=await connection.execute(`SELECT a.* FROM clinical_provider_treatment_plan_assignments a
+      JOIN clinical_treatment_plans p ON p.id=a.treatment_plan_id
+      WHERE p.agency_id=? AND p.client_id=? AND p.created_by_user_id=? AND p.id<>?
+       AND p.status IN ('active','final','finalized') AND a.effective_to IS NULL FOR UPDATE`,
+      [plan.agency_id,plan.client_id,plan.created_by_user_id,plan.id]);
+    const approvalDate=defaults.length?await (dependencies.today||agencyPlanToday)(plan.agency_id):null;
+    const assignmentActor=Number(dependencies.actorUserId);
+    if(defaults.length&&(!Number.isSafeInteger(assignmentActor)||assignmentActor<1))throw fail('The current approval actor is required to advance provider plan defaults.',403);
+    for(const assignment of defaults){
+      await connection.execute('UPDATE clinical_provider_treatment_plan_assignments SET effective_to=? WHERE id=?',[approvalDate,assignment.id]);
+      await connection.execute(`INSERT INTO clinical_provider_treatment_plan_assignments(agency_id,client_id,provider_user_id,treatment_plan_id,effective_from,assigned_by_user_id)
+        VALUES(?,?,?,?,?,?)`,[plan.agency_id,plan.client_id,assignment.provider_user_id,plan.id,approvalDate,assignmentActor]);
+    }
     await connection.execute(`UPDATE clinical_treatment_plans SET status='superseded',updated_at=NOW()
-      WHERE agency_id=? AND client_id=? AND id<>?
+      WHERE agency_id=? AND client_id=? AND id<>? AND created_by_user_id=?
         AND status IN ('active','final','finalized')`,
-      [plan.agency_id, plan.client_id, plan.id]);
+      [plan.agency_id, plan.client_id, plan.id, plan.created_by_user_id]);
     await connection.execute("UPDATE clinical_treatment_plans SET status='active',client_ack_status='awaiting_portal',updated_at=NOW() WHERE id=? AND agency_id=? AND client_id=? AND status='draft'", [plan.id, plan.agency_id, plan.client_id]);
     await connection.commit();
     return ClinicalTreatmentPlan.findById(plan.id);

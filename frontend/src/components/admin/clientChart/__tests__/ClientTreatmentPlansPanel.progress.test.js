@@ -7,6 +7,7 @@ vi.mock('../../../../store/agency', () => ({ useAgencyStore: () => state.agency 
 vi.mock('../../../../services/api', () => ({ default: { get: state.get, patch: state.patch } }));
 vi.mock('../ClientChartAvatar.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('../TreatmentPlanAckPanel.vue', () => ({ default: { template: '<span />' } }));
+vi.mock('../ProviderTreatmentPlanAssignments.vue',()=>({default:{template:'<span />'}}));
 import Panel from '../ClientTreatmentPlansPanel.vue';
 beforeEach(() => {
   vi.clearAllMocks(); state.role = 'provider';state.agency={currentAgency:{id:450,slug:'demo'},userAgencies:[{id:450,slug:'demo'}]};
