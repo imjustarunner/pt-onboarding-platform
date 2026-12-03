@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "mysqlVersion": "8.0.44",
+  "passedChecks": 6,
+  "checks": [
+    "Exact045/046 and immutable triggers execute on MySQL8.0.44",
+    "Read-only preflight creates no schema",
+    "Both named migrations create exact schemas with one receipt each",
+    "Successful migrations and immutable triggers never replay",
+    "Failed second-migration history blocks all DDL and remains unchanged",
+    "Partial or different schemas refuse mutation"
+  ],
+  "failures": 0,
+  "skips": 0,
+  "productionConnectionsUsed": 0
+}

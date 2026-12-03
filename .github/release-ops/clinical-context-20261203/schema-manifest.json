@@ -1,0 +1,388 @@
+{
+  "045_current_clinical_context": {
+    "sourceSha256": "f8ae82a516d125e7c473d4c25a00e14ac97e43089cb36253228ad69f5be037ec",
+    "shape": {
+      "tables": [
+        {
+          "name": "clinical_client_context",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_unicode_ci"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "clinical_client_context",
+          "name": "agency_id",
+          "position": 1,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "client_id",
+          "position": 2,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "presenting_problem",
+          "position": 3,
+          "kind": "text",
+          "nullable": "YES",
+          "value": null,
+          "extra": "",
+          "charset": "utf8mb4"
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "revision",
+          "position": 4,
+          "kind": "int",
+          "nullable": "NO",
+          "value": "1",
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "updated_by_user_id",
+          "position": 5,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "updated_at",
+          "position": 6,
+          "kind": "timestamp(6)",
+          "nullable": "NO",
+          "value": "CURRENT_TIMESTAMP(6)",
+          "extra": "DEFAULT_GENERATED on update CURRENT_TIMESTAMP(6)",
+          "charset": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "clinical_client_context",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "clinical_client_context",
+          "name": "PRIMARY",
+          "position": 2,
+          "columnName": "client_id",
+          "nonUnique": 0
+        }
+      ],
+      "triggers": []
+    }
+  },
+  "046_intake_section_amendments": {
+    "sourceSha256": "538a4b5735a8dd64e30c91a15e8a3bcb9adc49e4a32f257b7e705aca761ba75d",
+    "shape": {
+      "tables": [
+        {
+          "name": "clinical_intake_amendment_approvals",
+          "engine": "InnoDB",
+          "collation": "utf8mb4-default"
+        },
+        {
+          "name": "clinical_intake_amendment_heads",
+          "engine": "InnoDB",
+          "collation": "utf8mb4-default"
+        },
+        {
+          "name": "clinical_intake_amendments",
+          "engine": "InnoDB",
+          "collation": "utf8mb4-default"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "clinical_intake_amendment_approvals",
+          "name": "amendment_id",
+          "position": 1,
+          "kind": "bigint",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_approvals",
+          "name": "actor_user_id",
+          "position": 2,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_approvals",
+          "name": "content_hash",
+          "position": 3,
+          "kind": "char(64)",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": "utf8mb4"
+        },
+        {
+          "tableName": "clinical_intake_amendment_approvals",
+          "name": "approved_at",
+          "position": 4,
+          "kind": "timestamp(6)",
+          "nullable": "NO",
+          "value": "CURRENT_TIMESTAMP(6)",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "agency_id",
+          "position": 1,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "intake_draft_id",
+          "position": 2,
+          "kind": "bigint",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "effective_id",
+          "position": 3,
+          "kind": "bigint",
+          "nullable": "YES",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "pending_id",
+          "position": 4,
+          "kind": "bigint",
+          "nullable": "YES",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "id",
+          "position": 1,
+          "kind": "bigint",
+          "nullable": "NO",
+          "value": null,
+          "extra": "auto_increment",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "agency_id",
+          "position": 2,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "client_id",
+          "position": 3,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "intake_draft_id",
+          "position": 4,
+          "kind": "bigint",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "parent_id",
+          "position": 5,
+          "kind": "bigint",
+          "nullable": "YES",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "author_user_id",
+          "position": 6,
+          "kind": "int",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "supervisor_user_id",
+          "position": 7,
+          "kind": "int",
+          "nullable": "YES",
+          "value": null,
+          "extra": "",
+          "charset": null
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "reason",
+          "position": 8,
+          "kind": "text",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": "utf8mb4"
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "changes_enc",
+          "position": 9,
+          "kind": "mediumtext",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": "utf8mb4"
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "content_hash",
+          "position": 10,
+          "kind": "char(64)",
+          "nullable": "NO",
+          "value": null,
+          "extra": "",
+          "charset": "utf8mb4"
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "signed_at",
+          "position": 11,
+          "kind": "timestamp(6)",
+          "nullable": "NO",
+          "value": "CURRENT_TIMESTAMP(6)",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "clinical_intake_amendment_approvals",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "amendment_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "clinical_intake_amendment_heads",
+          "name": "PRIMARY",
+          "position": 2,
+          "columnName": "intake_draft_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "idx_intake_amendment_source",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "idx_intake_amendment_source",
+          "position": 2,
+          "columnName": "intake_draft_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "idx_intake_amendment_source",
+          "position": 3,
+          "columnName": "id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "clinical_intake_amendments",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "id",
+          "nonUnique": 0
+        }
+      ],
+      "triggers": [
+        {
+          "name": "clinical_intake_amendments_no_delete",
+          "event": "DELETE",
+          "timing": "BEFORE",
+          "tableName": "clinical_intake_amendments",
+          "body": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intake amendments are immutable'"
+        },
+        {
+          "name": "clinical_intake_amendments_no_update",
+          "event": "UPDATE",
+          "timing": "BEFORE",
+          "tableName": "clinical_intake_amendments",
+          "body": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intake amendments are immutable'"
+        },
+        {
+          "name": "clinical_intake_amendment_approvals_no_delete",
+          "event": "DELETE",
+          "timing": "BEFORE",
+          "tableName": "clinical_intake_amendment_approvals",
+          "body": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intake amendment approvals are immutable'"
+        },
+        {
+          "name": "clinical_intake_amendment_approvals_no_update",
+          "event": "UPDATE",
+          "timing": "BEFORE",
+          "tableName": "clinical_intake_amendment_approvals",
+          "body": "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intake amendment approvals are immutable'"
+        }
+      ]
+    }
+  }
+}

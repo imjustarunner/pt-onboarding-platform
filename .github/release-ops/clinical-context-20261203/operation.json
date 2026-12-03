@@ -1,0 +1,7 @@
+{
+  "operation": "verify",
+  "candidateCommit": "54f8abc4845abf504213b860c6ebb16e6225802f",
+  "expectedMain": "c24640991f7e6b635efc5a665bef9fbe1de24a1c",
+  "acceptanceRun": 47180826811,
+  "authorization": "Owner supplied clinical and supervision handoffs with standing release coordinator authorization"
+}
