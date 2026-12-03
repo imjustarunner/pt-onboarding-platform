@@ -1,5 +1,6 @@
 from pathlib import Path
-import datetime,json,os,re,subprocess,sys,time
+import datetime,hashlib,io,json,os,re,subprocess,sys,time,zipfile
+from concurrent.futures import ThreadPoolExecutor
 out=Path(__file__).parent.resolve();repo=Path(os.environ['GITHUB_WORKSPACE']).resolve()
 sys.path.insert(0,str(out.parent/'onboarding-family-payroll-release-20261201'))
 import github_api as api
@@ -23,7 +24,24 @@ def execute(name):
   (out/'verification-failure.json').write_text(json.dumps({'phase':name,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'releaseCommit':sha,'exitCode':p.returncode,'noHttp5xxExemption':True},indent=2)+'\n')
   if(out/'production-observation-start.json').exists():subprocess.run([sys.executable,str(out/'triage-live-errors.py')],cwd=repo,capture_output=True,text=True)
   raise SystemExit(p.returncode)
-execute('watch-main-ci.py')
+inputs=read('continuation-input.json')
+base='https://api.github.com/repos/imjustarunner/pt-onboarding-platform/actions/runs/'+str(inputs['originalRun'])
+original=api.read_json(base);assert original['head_sha']==inputs['headCommit']and original['conclusion']=='failure'
+artifact=next(a for a in api.read_json(base+'/artifacts?per_page=100')['artifacts']if a['id']==inputs['artifactId'])
+p=subprocess.run(['curl','-fsSL','--max-time','60','-H','@-',artifact['archive_download_url']],input=('Authorization: Bearer '+api._token+'\n').encode(),capture_output=True);assert p.returncode==0 and hashlib.sha256(p.stdout).hexdigest()==inputs['artifactSha256']
+with zipfile.ZipFile(io.BytesIO(p.stdout))as z:
+ index={Path(n).name:n for n in z.namelist()if n.endswith('.json')}
+ for name in ['main-ci-final-verification.json','production-observation-start.json','deployment-47149582072.json','deployment-47149583661.json','live-cloud-verification.json','independent-worker-verification.json','monitor-guard-review.json']:
+  data=z.read(index[name]);json.loads(data);(out/name).write_bytes(data)
+ for name in ['production-monitoring.json','verification-failure.json','observation-error-triage.json']:(out/('original-'+name)).write_bytes(z.read(index[name]))
+assert read('production-observation-start.json')['startedAt']==inputs['observationStart']
+ci=read('main-ci-final-verification.json');assert ci['passed']and ci['releaseCommit']==sha
+ids=[r['id']for r in ci['runs']if r['path']not in ['.github/workflows/deploy-backend.yml','.github/workflows/deploy-frontend.yml']]
+def fresh(rid):
+ r=api.read_json('https://api.github.com/repos/imjustarunner/pt-onboarding-platform/actions/runs/'+str(rid));assert r['head_sha']==sha and r['head_branch']=='main'and r['event']=='push'and r['conclusion']=='success'and r['run_attempt']==1;return {'id':r['id'],'conclusion':r['conclusion']}
+with ThreadPoolExecutor(max_workers=4)as pool:confirmed=list(pool.map(fresh,ids))
+(out/'fresh-main-run-confirmation.json').write_text(json.dumps({'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'passed':True,'runs':confirmed},indent=2)+'\n')
+execute('classify-ended-meeting.py')
 targets={'releaseCommit':sha}
 for kind in ['backend','frontend']:
  for attempt in range(30):
@@ -39,5 +57,5 @@ execute('refresh-worker-platform-proof.py')
 execute('verify-private-worker-receipt.py')
 health=read('completed-production-observation.json');assert health['passed'] and health['observationSeconds']>=600
 assert read('independent-worker-verification.json')['passed']and read('private-worker-production-verification.json')['passed']
-summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'applicationRecordsReadOrWritten':0,'messagesSent':0,'notifyreApprovalRecorded':False,'noHttp5xxExemption':True}
+summary={'completedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'applicationCommit':sha,'passed':True,'executionIdentity':'github-deployer@ptonboard-dev.iam.gserviceaccount.com','readOnly':True,'newBuildsDeploymentsMigrationsOrWorkerExecutions':0,'newIamGrants':0,'applicationRecordsReadOrWritten':0,'messagesSent':0,'notifyreApprovalRecorded':False,'noHttp5xxExemption':True,'originalFailedVerificationRunPreserved':inputs['originalRun'],'originalObservationStartUnchanged':inputs['observationStart'],'endedMeetingActualHttp410Verified':True}
 (out/'verification-summary.json').write_text(json.dumps(summary,indent=2)+'\n');print(json.dumps(summary),flush=True)
