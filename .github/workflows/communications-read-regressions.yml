@@ -73,22 +73,35 @@ jobs:
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
           npm rebuild --prefix backend bcrypt
       - name: Verify MySQL 8 scale, concurrency, evidence and recovery
-        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read.config.js
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-scale-tests.json
       - name: Verify navigation counts and batched school event reads
         run: |
-          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.workspace-speed.config.js
-          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.workspace-speed.config.js
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.workspace-speed.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-navigation-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.workspace-speed.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-navigation-frontend.json
       - name: Preserve Hub, Quick View, mobile and clinical/guardian boundaries
-        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read-regressions.config.js
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.communications-read-regressions.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-boundaries.json
       - name: Verify classification and group policies
         run: node --test backend/src/services/__tests__/messageInboxPolicy.test.js backend/src/services/__tests__/groupEmailInbox.test.js backend/src/services/__tests__/schoolGroupEmailInbox.test.js
       - name: Verify inbox failures, access banner and refresh recovery
-        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.communications-read.config.js
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.communications-read.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-frontend.json
+      - name: Verify direct verbal consent and actual isolated MySQL without real sends
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.client-text-consent.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-consent.json
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.verbal-sms-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/communications-read-consent-mysql.json
+      - name: Require complete relevant native coverage without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const name of ['scale-tests','navigation-backend','navigation-frontend','boundaries','frontend','consent','consent-mysql']){
+            const r=JSON.parse(fs.readFileSync('/tmp/communications-read-'+name+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);
+            console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:r.numPendingTests}));
+          }
+          NODE
       - name: Retain synthetic query evidence on success or failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: communications-read-results
-          path: /tmp/communications-read-results.json
+          path: /tmp/communications-read-*.json
           if-no-files-found: ignore
           retention-days: 7
