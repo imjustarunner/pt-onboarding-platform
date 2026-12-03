@@ -191,17 +191,12 @@ function orgPath(path) {
 }
 
 function openCandidate(row) {
-  if (['onboarding', 'internalOnboarding', 'orientation', 'orientationComplete'].includes(row.bucket)) {
-    return router.push({
-      path: orgPath(`/admin/hiring/people/${row.userId}/packages`),
-      query: { agencyId: String(row.agencyId), phase: 'onboarding' },
-      hash: row.bucket === 'internalOnboarding' ? '#internal-onboarding' : ''
-    });
-  }
+  const from = route.path?.endsWith('/admin-dashboard') ? 'tenant-dashboard' : 'dashboard';
   router.push({
     path: orgPath('/admin/hiring/applicants'),
     query: {
       candidateId: String(row.userId),
+      from,
       agencyId: String(row.agencyId)
     }
   });

@@ -3,11 +3,16 @@
     <ContractHandbookModal v-if="handbookReference" :open="true" v-bind="handbookReference" @close="handbookReference=null" />
     <header class="sph-head">
       <div class="sph-brandbar"><button type="button" class="sph-back" @click="goBack">← Applicants</button><PlotlineSignature context="Hiring workspace" product="PO" /></div>
-      <div class="sph-heading-row"><div><p class="sph-eyebrow">{{ agencyStore.currentAgency?.name || 'People operations' }} / Hiring</p><h1>Start pre-hire</h1><p class="muted">Prepare {{ candidateName === 'Candidate' ? 'their' : candidateName + '’s' }} next chapter, one step at a time.</p></div><div class="sph-save-state"><span class="sph-save-dot" :class="{ pending: draftDirty || draftSaving, failed: draftSaveError }" /><p role="status">{{ draftMessage }}</p><button v-if="draftSaveError" type="button" @click="flushDraft">Retry saving progress</button></div></div>
+      <div class="sph-heading-row"><div><p class="sph-eyebrow">{{ agencyStore.currentAgency?.name || 'People operations' }} / Hiring</p><h1>Prepare job offer</h1><p class="muted">Review the employment agreement and pre-hire invitation for {{ candidateName }}.</p></div><div class="sph-save-state"><span class="sph-save-dot" :class="{ pending: draftDirty || draftSaving, failed: draftSaveError }" /><p role="status">{{ draftMessage }}</p><button v-if="draftSaveError" type="button" @click="flushDraft">Retry saving progress</button></div></div>
     </header>
 
     <div v-if="loading" class="sph-initial-loading" role="status"><div class="sph-skeleton" /><p>Opening candidate and job details…</p></div>
     <div v-else-if="error" class="error" role="alert">{{ error }} <button type="button" @click="load">Retry loading setup</button></div>
+    <section v-else-if="detail?.hireStage?.canPrepareOffer === false" class="sph-card">
+      <h2>{{ detail.hireStage.label || 'Offer preparation is unavailable' }}</h2>
+      <p>Open the candidate record to review the current stage or resend the existing pre-hire link.</p>
+      <a :href="candidateRecordPath">Open candidate record</a>
+    </section>
     <PrehireReferenceGate v-else-if="!referenceGatePassed" :user-id="Number(userId)" :agency-id="Number(agencyId)"
       @ready="referenceGatePassed = true" @references="openCandidateReferences" />
     <template v-else>
@@ -292,7 +297,7 @@
         <button type="button" class="btn btn-secondary" @click="setupStep ? setupStep-- : goBack()">{{ setupStep ? 'Back' : 'Cancel' }}</button>
         <button v-if="setupStep < setupSteps.length - 1" type="button" class="btn btn-primary" :disabled="!!continueBlocker" :aria-describedby="continueBlocker ? 'prehire-continue-reason' : undefined" @click="setupStep++">Continue →</button>
         <button type="button" v-if="setupStep === 5" class="btn btn-primary" :aria-describedby="!tokenLink && sendBlocker ? 'prehire-continue-reason' : undefined" :disabled="sending || (!tokenLink && !readyToSend)" @click="tokenLink ? resendInvitation() : initiate()">
-          {{ sending ? 'Sending invitation…' : tokenLink ? 'Email portal link again' : 'Prepare and send pre-hire invitation' }}
+          {{ sending ? 'Sending invitation…' : tokenLink ? 'Email portal link again' : 'Send offer and pre-hire invitation' }}
         </button>
         <button v-if="setupStep === 5 && (tokenLink || currentPortalLink)" type="button" class="btn btn-secondary" :disabled="sendingStaffCopy" @click="sendStaffCopy">
           {{ sendingStaffCopy ? 'Sending staff copy…' : 'Send staff copy of last invitation' }}
@@ -569,6 +574,7 @@ const load = async () => {
       api.get('/hiring/setup-library', { params: { agencyId: agencyId.value }, skipGlobalLoading: true })
     ]);
     detail.value = cand.data;
+    if (detail.value?.hireStage?.canPrepareOffer === false) return;
     settings.value = setRes.data?.settings || setRes.data || {};
     staffUsers.value = libraryRes.data?.staff || [];
     const roles = Array.isArray(rolesRes.data) ? rolesRes.data : [];

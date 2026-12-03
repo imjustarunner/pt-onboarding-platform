@@ -95,6 +95,7 @@
           :key="`${selectedInterviewId}-${selectedCandidateUserId}`"
           embedded-detail-only
           :embedded-candidate-user-id="selectedCandidateUserId"
+          :embedded-interview-id="selectedInterviewId"
           :embedded-agency-id="effectiveAgencyId"
           embedded-initial-tab="interview"
         />

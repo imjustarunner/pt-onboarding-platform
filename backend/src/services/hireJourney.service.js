@@ -30,15 +30,16 @@ export function taskProgress(tasks) {
   };
 }
 
-export async function journeyTasks(userId, status, db = pool) {
+export async function journeyTasks(userId, status, db = pool, agencyId = null) {
   const [rows] = await db.execute(
     `SELECT id, task_type, document_action_type, title, description, status, due_date,
             reference_id, metadata, is_required, completed_at
      FROM tasks WHERE assigned_to_user_id = ?
+       ${agencyId ? 'AND (assigned_to_agency_id = ? OR assigned_to_agency_id IS NULL)' : ''}
        AND task_type IN ('document', 'training', 'intake_form', 'custom')
        AND (task_type != 'custom' OR JSON_EXTRACT(metadata, '$.checklistItemId') IS NOT NULL)
        AND (document_action_type IS NULL OR document_action_type != 'countersignature')
-       AND status NOT IN ('overridden', 'archived', 'deleted') ORDER BY created_at, id`, [userId]);
+       AND status NOT IN ('overridden', 'archived', 'deleted') ORDER BY created_at, id`, agencyId ? [userId, agencyId] : [userId]);
   // The in-app, versioned handbook signature replaces legacy template tasks.
   // Original task records and any signatures remain untouched.
   return rows.filter(t => builtInHireDocument(t) !== 'handbook').map((t) => ({

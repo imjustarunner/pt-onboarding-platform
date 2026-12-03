@@ -7,10 +7,10 @@
         <h2 class="phr-title po-page-title" data-tour="prehire-title">Pre-Hire</h2>
         <p class="phr-subtitle">Candidates in setup, pre-hire, and ready-for-review stages</p>
       </div>
-      <div class="phr-header-right"><router-link class="phr-btn phr-btn-secondary" :to="`${effectiveSlug ? '/' + effectiveSlug : ''}/admin/hiring/onboarding-library?agencyId=${selectedAgencyId || ''}`">Onboarding library</router-link>
+      <div class="phr-header-right"><router-link class="phr-btn phr-btn-secondary" :to="`${slug ? '/' + slug : ''}/admin/hiring/onboarding-library?agencyId=${selectedAgencyId || ''}`">Onboarding library</router-link>
         <HiringHubSwitcher
           active="prehire"
-          :org-prefix="effectiveSlug ? `/${effectiveSlug}` : ''"
+          :org-prefix="slug ? `/${slug}` : ''"
           :agency-id="selectedAgencyId"
         />
         <div v-if="canChooseAgency" class="phr-agency-picker">
@@ -574,6 +574,7 @@ import { useRoute } from 'vue-router';
 import api from '../../services/api';
 import PortalReminderDialog from '../../components/hiring/PortalReminderDialog.vue';
 import { useAuthStore } from '../../store/auth';
+import { usePlotlineCompanyScope } from '../../composables/usePlotlineCompanyScope';
 import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import PromoteToOnboardingModal from '../../components/hiring/PromoteToOnboardingModal.vue';
@@ -588,7 +589,9 @@ const brandingStore = useBrandingStore();
 const route = useRoute();
 
 // ── Agency chooser ────────────────────────────────────────────────────────────
+const companyScope = usePlotlineCompanyScope(route, agencyStore);
 const agencyChoices = computed(() => {
+  if (companyScope.locked.value) return companyScope.company.value ? [companyScope.company.value] : [];
   const role = String(authStore.user?.role || '').toLowerCase();
   const base = role === 'super_admin'
     ? (Array.isArray(agencyStore.agencies) ? agencyStore.agencies : [])
@@ -599,7 +602,6 @@ const agencyChoices = computed(() => {
     .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
 });
 const canChooseAgency = computed(() => agencyChoices.value.length > 1);
-const userPickedAgency = ref(false);
 const selectedAgencyId = ref('');
 const standalonePlotline=computed(()=>{
  const agency=agencyChoices.value.find(item=>String(item.id)===String(selectedAgencyId.value));
@@ -607,6 +609,11 @@ const standalonePlotline=computed(()=>{
 });
 
 function resolvePickerAgencyId() {
+  if (companyScope.locked.value) return companyScope.companyId.value ? String(companyScope.companyId.value) : '';
+  const requested = String(route.query?.agencyId || '');
+  if (requested && requested !== 'all') {
+    return agencyChoices.value.some(agency => String(agency.id) === requested) ? requested : '';
+  }
   return pickDefaultAgencyChoiceId({
     choices: agencyChoices.value,
     currentAgency: agencyStore.currentAgency,
@@ -616,18 +623,16 @@ function resolvePickerAgencyId() {
 }
 
 watch(
-  [agencyChoices, () => agencyStore.currentAgencyId, () => route.params.organizationSlug],
+  [agencyChoices, () => agencyStore.currentAgencyId, () => route.params.organizationSlug, () => route.query?.agencyId],
   () => {
-    if (userPickedAgency.value) return;
     const next = resolvePickerAgencyId();
-    if (next && next !== selectedAgencyId.value) selectedAgencyId.value = next;
+    selectedAgencyId.value = next || '';
   },
   { immediate: true }
 );
 
 function onPickAgency(e) {
-  userPickedAgency.value = true;
-  selectedAgencyId.value = e.target.value;
+  router.replace({ query: { ...route.query, agencyId: e.target.value, candidateId: undefined } });
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -643,9 +648,6 @@ const effectiveSlug = computed(() => {
   return String(agency?.portal_url || agency?.portalUrl || agency?.slug || '').trim().toLowerCase() || '';
 });
 
-const applicantsRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/hiring/applicants` : '/admin/hiring/applicants');
-const onboardingRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/onboarding` : '/admin/onboarding');
-const hiringDashboardRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/hiring` : '/admin/hiring');
 const contractGeneratorRoute = computed(() => {
   const base = effectiveSlug.value ? `/${effectiveSlug.value}/admin/contracts` : '/admin/contracts';
   return selectedId.value ? { path: base, query: { candidateUserId: selectedId.value } } : base;
@@ -656,7 +658,7 @@ const settingsRoute = computed(() => {
   const query = params.toString();
   return effectiveSlug.value ? `/${effectiveSlug.value}/admin/settings?${query}` : `/admin/settings?${query}`;
 });
-const packagesRoute = (id) => ({ path: `${effectiveSlug.value ? '/' + effectiveSlug.value : ''}/admin/hiring/people/${id}/packages`, query: { agencyId: selectedAgencyId.value, phase: 'pre_hire' } });
+const packagesRoute = (id) => ({ path: `${slug.value ? '/' + slug.value : ''}/admin/hiring/people/${id}/packages`, query: { agencyId: selectedAgencyId.value, phase: 'pre_hire' } });
 const userProfileRoute = (id) => effectiveSlug.value ? `/${effectiveSlug.value}/admin/users/${id}` : `/admin/users/${id}`;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -712,17 +714,28 @@ const normalizeStatus = (s) => {
 };
 
 // ── Data loading ──────────────────────────────────────────────────────────────
+let loadVersion = 0;
 const load = async () => {
+  const version = ++loadVersion;
+  const companyId = selectedAgencyId.value;
+  if (!companyId) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
+    const params = { agencyId: companyId };
     const { data } = await api.get('/hiring/prehire-candidates', { params });
+    if (version !== loadVersion) return;
     candidates.value = (data || []).map((c) => ({ ...c, status: normalizeStatus(c.status) }));
+    const fromLink = candidates.value.find(candidate => String(candidate.id) === String(route.query?.candidateId || ''));
+    if (fromLink && selectedId.value !== fromLink.id) selectUser(fromLink.id);
   } catch (e) {
+    if (version !== loadVersion) return;
     error.value = e.response?.data?.error?.message || 'Failed to load candidates.';
   } finally {
-    loading.value = false;
+    if (version === loadVersion) loading.value = false;
   }
 };
 
@@ -1054,7 +1067,7 @@ const statusLabel = (s) => ({ PENDING_SETUP: 'Pending Setup', PREHIRE_OPEN: 'Pre
 const statusPillClass = (s) => ({ PENDING_SETUP: 'phr-pill-orange', PREHIRE_OPEN: 'phr-pill-green', PREHIRE_REVIEW: 'phr-pill-indigo' }[s] || '');
 
 // ── Watchers ──────────────────────────────────────────────────────────────────
-watch(selectedAgencyId, () => { selectedId.value = null; load(); });
+watch(selectedAgencyId, () => { selectedId.value = null; candidates.value = []; load(); });
 onMounted(load);
 </script>
 

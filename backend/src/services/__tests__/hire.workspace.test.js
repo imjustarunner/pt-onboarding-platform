@@ -13,6 +13,9 @@ beforeEach(()=>{
  CREATE TABLE agencies(id INTEGER PRIMARY KEY,name TEXT);
  CREATE TABLE hiring_profiles(id INTEGER PRIMARY KEY,candidate_user_id INTEGER,job_description_id INTEGER,stage TEXT,applied_role TEXT,created_at TEXT,updated_at TEXT,interview_starts_at TEXT);
  CREATE TABLE hiring_job_descriptions(id INTEGER PRIMARY KEY,agency_id INTEGER,title TEXT);
+ CREATE TABLE hire_journeys(user_id INTEGER PRIMARY KEY,agency_id INTEGER,prehire_completed_at TEXT,onboarding_started_at TEXT,onboarding_completed_at TEXT);
+ CREATE TABLE user_communications(id INTEGER PRIMARY KEY,user_id INTEGER,agency_id INTEGER,template_type TEXT,channel TEXT,delivery_status TEXT,sent_at TEXT,metadata TEXT);
+ CREATE TABLE hiring_interviews(id INTEGER PRIMARY KEY,candidate_user_id INTEGER,agency_id INTEGER,updated_at TEXT);
  CREATE TABLE hiring_notes(id INTEGER PRIMARY KEY,candidate_user_id INTEGER,created_at TEXT);
  CREATE TABLE hiring_candidate_reviews(id INTEGER PRIMARY KEY,candidate_user_id INTEGER,agency_id INTEGER,rating INTEGER,body TEXT,author_user_id INTEGER,created_at TEXT);
  CREATE TABLE tasks(id INTEGER PRIMARY KEY,assigned_to_agency_id INTEGER,assigned_to_user_id INTEGER,task_type TEXT,metadata TEXT,status TEXT,title TEXT,due_date TEXT,created_at TEXT,updated_at TEXT,is_required INTEGER DEFAULT 1);
@@ -47,6 +50,17 @@ describe('hiring workspace relational reads',()=>{
   const page=await load({agencyId:'all',stage:'all'});expect(page.total).toBe(36);expect(page.rows).toHaveLength(30);expect(page.summary.notHired).toBe(1);
   const second=await load({agencyId:'all',stage:'all',page:2});expect(second.rows).toHaveLength(6);
   expect([...page.rows,...second.rows].some(r=>r.candidate_id>=900)).toBe(false);
+ });
+ it('uses tenant-scoped invitation evidence and sorts newest hiring activity first',async()=>{
+  sql.exec(`UPDATE users SET status='PENDING_SETUP' WHERE id IN (3,4);
+   UPDATE hiring_profiles SET stage='hired' WHERE candidate_user_id IN (3,4);
+   INSERT INTO user_communications VALUES
+     (1,3,1,'pre_hire_admin_review_access','email','sent','2026-12-01 18:00:00',NULL),
+     (2,4,1,'pre_hire_admin_review_access','email','sent','2026-12-01 19:00:00','{"testInboxRedirect":true}'),
+     (3,4,2,'pre_hire_admin_review_access','email','sent','2026-12-01 20:00:00',NULL)`);
+  const result=await load({agencyId:1,stage:'hired'});
+  expect(result.rows.map(row=>row.stage_label)).toEqual(['Pre-hire invitation sent','Pre-hire setup']);
+  expect(result.rows[0].last_activity_at).toBe('2026-12-01 18:00:00');
  });
  it('keeps Not hired directly searchable and sortable',async()=>{
   sql.exec("UPDATE users SET status='INACTIVE_EMPLOYEE' WHERE id=2");

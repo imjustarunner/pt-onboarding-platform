@@ -54,7 +54,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 const props = defineProps({ pdfUrl: String, modelValue: { type: Array, default: () => [] }, signatureData: String, fieldDefinitions: { type: Array, default: () => [] }, fieldValues: { type: Object, default: () => ({}) }, autoDetectFields: { type: Boolean, default: false }, initialTool: { type: String, default: 'text' } });
-const emit = defineEmits(['update:modelValue', 'update:fieldValues', 'ready', 'fields-detected', 'document-loaded']);
+const emit = defineEmits(['update:modelValue', 'update:fieldValues', 'ready', 'preview-error', 'fields-detected', 'document-loaded']);
 const canvas = ref(null), page = ref(1), pages = ref(0), busy = ref(true), error = ref('');
 const zoom = ref(1);
 const pageWidth = ref(612), pageHeight = ref(792), tool = ref(props.initialTool), selected = ref(-1);
@@ -131,7 +131,12 @@ async function render() {
     renderTask = pdfPage.render({ canvasContext: canvas.value.getContext('2d'), viewport: scaled });
     await renderTask.promise;
     if (current === renderGeneration) emit('ready', true);
-  } catch (e) { if (current === renderGeneration && e.name !== 'RenderingCancelledException') error.value = 'Could not display this page. Please retry.'; }
+  } catch (e) {
+    if (current === renderGeneration && e.name !== 'RenderingCancelledException') {
+      error.value = 'Could not display this page. Please retry.';
+      emit('preview-error');
+    }
+  }
   finally { if (current === renderGeneration) { busy.value = false; await focusField(); } }
 }
 
@@ -185,7 +190,13 @@ async function load() {
     if (props.autoDetectFields) await detectFields(loaded, current);
     if (current !== generation) return;
     await render();
-  } catch { if (current === generation) { error.value = 'Could not open the document. Please retry.'; busy.value = false; } }
+  } catch {
+    if (current === generation) {
+      error.value = 'Could not open the document. Please retry.';
+      busy.value = false;
+      emit('preview-error');
+    }
+  }
 }
 watch(() => props.pdfUrl, load, { immediate: true, flush: 'post' });
 watch(canvas, value => { if (value && pdf) render(); });

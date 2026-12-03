@@ -206,6 +206,7 @@ const localProfilePhotoUrl = computed(() => {
 });
 
 defineExpose({
+  captureLocalCameraPhoto: () => videoRoomRef.value?.captureLocalCameraPhoto?.(),
   getTranscriptionStream: () => videoRoomRef.value?.getTranscriptionStream?.(),
   toggleMic: (...args) => videoRoomRef.value?.toggleMic?.(...args),
   toggleCamera: (...args) => videoRoomRef.value?.toggleCamera?.(...args),

@@ -1,3 +1,4 @@
+import { listInterviewPhotos, saveInterviewPhoto, viewInterviewPhoto } from '../controllers/hiringInterviewPhoto.controller.js';
 import { hiringFollowupSettings, completeInternalOnboarding, hireOrientation, downloadHirePackageArtifact } from '../controllers/hiring.controller.js';
 import { previewHiringPortalReminder, sendHiringPortalReminder } from '../controllers/hiringPortalReminder.controller.js';
 import {getWorkbench,getCollection,createCollection,putStandards,postTrainingReview,getTrainingPreview,getCandidateReadiness} from '../controllers/onboardingWorkbench.controller.js';
@@ -133,6 +134,10 @@ router.get('/interview-hub/by-schedule-event/:eventId', getInterviewByScheduleEv
 router.get('/interview-hub/calendar/:eventId', getCalendarInterview);
 router.patch('/interview-hub/calendar/:eventId', updateCalendarInterview);
 router.put('/interview-hub/calendar/:eventId/preparation', saveCalendarInterviewPreparation);
+const interviewPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 0 } }).single('photo');
+router.get('/interview-hub/interviews/:id/photos', listInterviewPhotos);
+router.post('/interview-hub/interviews/:id/photos', interviewPhotoUpload, saveInterviewPhoto);
+router.get('/interview-hub/interviews/:id/photos/:photoId', viewInterviewPhoto);
 router.get('/interview-hub/interviews/:id/brief', getInterviewBrief);
 router.get('/interview-hub/interviews/:id/documents/:docId', viewInterviewDocument);
 router.get('/interview-hub/interviews/:id/artifacts', getInterviewArtifacts);

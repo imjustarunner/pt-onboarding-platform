@@ -75,7 +75,7 @@ const props = defineProps({
   activeMarkerId: { type: String, default: null }
 });
 
-const emit = defineEmits(['loaded', 'page-change', 'marker-click']);
+const emit = defineEmits(['loaded', 'page-change', 'marker-click', 'preview-error']);
 
 const containerRef = ref(null);
 const canvasRef = ref(null);
@@ -139,6 +139,7 @@ const renderPage = async (pageNum) => {
   } catch (e) {
     console.error('PDF render error:', e);
     error.value = e?.message || 'Failed to render PDF';
+    emit('preview-error');
   } finally {
     rendering = false;
   }
@@ -196,6 +197,7 @@ const loadPdf = async () => {
   } catch (e) {
     console.error('PDF load error:', e);
     error.value = e?.message || 'Failed to load PDF';
+    emit('preview-error');
     loading.value = false;
   }
 };

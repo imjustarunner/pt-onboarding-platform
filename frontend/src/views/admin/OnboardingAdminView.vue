@@ -12,7 +12,7 @@
       <div class="ona-header-right">
         <HiringHubSwitcher
           active="onboarding"
-          :org-prefix="effectiveSlug ? `/${effectiveSlug}` : ''"
+          :org-prefix="slug ? `/${slug}` : ''"
           :agency-id="selectedAgencyId"
         />
         <div v-if="canChooseAgency" class="ona-agency-picker">
@@ -196,6 +196,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/auth';
+import { usePlotlineCompanyScope } from '../../composables/usePlotlineCompanyScope';
 import { useAgencyStore } from '../../store/agency';
 import { useBrandingStore } from '../../store/branding';
 import { pickDefaultAgencyChoiceId } from '../../utils/peopleOpsAgencyPicker.js';
@@ -211,7 +212,9 @@ const route = useRoute();
 const router = useRouter();
 
 // ── Agency chooser ────────────────────────────────────────────────────────────
+const companyScope = usePlotlineCompanyScope(route, agencyStore);
 const agencyChoices = computed(() => {
+  if (companyScope.locked.value) return companyScope.company.value ? [companyScope.company.value] : [];
   const role = String(authStore.user?.role || '').toLowerCase();
   const base = role === 'super_admin'
     ? (Array.isArray(agencyStore.agencies) ? agencyStore.agencies : [])
@@ -222,10 +225,14 @@ const agencyChoices = computed(() => {
     .sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || '')));
 });
 const canChooseAgency = computed(() => agencyChoices.value.length > 1);
-const userPickedAgency = ref(false);
 const selectedAgencyId = ref('');
 
 function resolvePickerAgencyId() {
+  if (companyScope.locked.value) return companyScope.companyId.value ? String(companyScope.companyId.value) : '';
+  const requested = String(route.query?.agencyId || '');
+  if (requested && requested !== 'all') {
+    return agencyChoices.value.some(agency => String(agency.id) === requested) ? requested : '';
+  }
   return pickDefaultAgencyChoiceId({
     choices: agencyChoices.value,
     currentAgency: agencyStore.currentAgency,
@@ -235,18 +242,16 @@ function resolvePickerAgencyId() {
 }
 
 watch(
-  [agencyChoices, () => agencyStore.currentAgencyId, () => route.params.organizationSlug],
+  [agencyChoices, () => agencyStore.currentAgencyId, () => route.params.organizationSlug, () => route.query?.agencyId],
   () => {
-    if (userPickedAgency.value) return;
     const next = resolvePickerAgencyId();
-    if (next && next !== selectedAgencyId.value) selectedAgencyId.value = next;
+    selectedAgencyId.value = next || '';
   },
   { immediate: true }
 );
 
 function onPickAgency(e) {
-  userPickedAgency.value = true;
-  selectedAgencyId.value = e.target.value;
+  router.replace({ query: { ...route.query, agencyId: e.target.value, candidateId: undefined } });
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -256,10 +261,7 @@ const effectiveSlug = computed(() => {
   const agency = agencyChoices.value.find((a) => String(a.id) === String(selectedAgencyId.value));
   return String(agency?.portal_url || agency?.portalUrl || agency?.slug || '').trim().toLowerCase() || '';
 });
-const applicantsRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/hiring/applicants` : '/admin/hiring/applicants');
-const preHireRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/pre-hire` : '/admin/pre-hire');
-const hiringDashboardRoute = computed(() => effectiveSlug.value ? `/${effectiveSlug.value}/admin/hiring` : '/admin/hiring');
-const packagesRoute = (id) => ({ path: `${effectiveSlug.value ? '/' + effectiveSlug.value : ''}/admin/hiring/people/${id}/packages`, query: { agencyId: selectedAgencyId.value, phase: 'onboarding' } });
+const packagesRoute = (id) => ({ path: `${slug.value ? '/' + slug.value : ''}/admin/hiring/people/${id}/packages`, query: { agencyId: selectedAgencyId.value, phase: 'onboarding' } });
 const userProfileRoute = (id) => effectiveSlug.value ? `/${effectiveSlug.value}/admin/users/${id}` : `/admin/users/${id}`;
 
 const goToProfile = (e) => router.push(userProfileRoute(e.id));
@@ -291,17 +293,25 @@ const reminderCandidate = ref(null);
 watch(selectedAgencyId, () => { reminderCandidate.value = null; });
 
 // ── Load ──────────────────────────────────────────────────────────────────────
+let loadVersion = 0;
 const load = async () => {
+  const version = ++loadVersion;
+  const companyId = selectedAgencyId.value;
+  if (!companyId) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {
-    const params = selectedAgencyId.value ? { agencyId: selectedAgencyId.value } : {};
+    const params = { agencyId: companyId };
     const { data } = await api.get('/hiring/onboarding-candidates', { params });
-    employees.value = data || [];
+    if (version === loadVersion) employees.value = data || [];
   } catch (e) {
+    if (version !== loadVersion) return;
     error.value = e.response?.data?.error?.message || 'Failed to load employees.';
   } finally {
-    loading.value = false;
+    if (version === loadVersion) loading.value = false;
   }
 };
 
@@ -360,7 +370,7 @@ const AVATAR_COLORS = ['#315646', '#46725d', '#8a593b', '#817347', '#50665f', '#
 const avatarStyle = (u) => ({ background: AVATAR_COLORS[(u.id || 0) % AVATAR_COLORS.length], color: 'white' });
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 
-watch(selectedAgencyId, () => load());
+watch(selectedAgencyId, () => { employees.value = []; load(); });
 onMounted(load);
 </script>
 
