@@ -19,8 +19,8 @@
   ],
   "migrationApplied": true,
   "mainPromoted": true,
-  "deployed": false,
-  "status": "All CI-only repairs tested; promoting final candidate with unchanged application code and already-applied migration",
+  "deployed": true,
+  "status": "Paired assessment-first application live; health observation and read-only settings/schema verification running",
   "startedAt": "2026-12-03T14:04:49.182818+00:00",
   "localDependenciesAvailable": false,
   "validationApproach": "Reuse source evidence and isolated native CI; no local dependency duplication or repeated application build",
@@ -50,7 +50,7 @@
   "migrationPreflightPassed": true,
   "migrationPreviouslyApplied": false,
   "mysqlVersion": "8.0.44-google",
-  "updatedAt": "2026-12-03T14:19:44.055240+00:00",
+  "updatedAt": "2026-12-03T15:09:30.158288+00:00",
   "migrationApplyRun": 47125097633,
   "migration": {
     "name": "044_diagnosis_documentation_date",
@@ -78,5 +78,51 @@
     "a3dbe539d0f2c6d425685c6c8f950eb9fbc6cb95",
     "9eb8c891f74e2808f0dbe5c78d46f72c1a424658"
   ],
-  "ciCompletenessGuardTestsPassed": 34
+  "ciCompletenessGuardTestsPassed": 34,
+  "initialNativeAcceptedCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+  "ciOnlyRepairs": [
+    {
+      "commit": "a3dbe539d0f2c6d425685c6c8f950eb9fbc6cb95",
+      "scope": "Update legacy model test for explicit snapshotOnly:false and add it to pre-acceptance",
+      "localAffectedTestsPassed": 6
+    },
+    {
+      "commit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+      "scope": "Replace obsolete seven-test cap with required named native cases and zero skips; add billing socket case to pre-acceptance",
+      "localGuardAndGateTestsPassed": 34
+    }
+  ],
+  "originalFailedOperationalRun": 47126205416,
+  "productionStillBaseline": false,
+  "liveNarrivaCallsByCoordinator": 0,
+  "productionBusinessRecordsWritten": 0,
+  "newFamilyEmailsInitiated": 0,
+  "exactMainNativeAcceptance": {
+    "run": 47129822549,
+    "commit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+    "passed": true,
+    "suites": [
+      {
+        "suite": "provider-referrals-backend",
+        "passed": 2392,
+        "files": 236,
+        "skipped": 0
+      },
+      {
+        "suite": "provider-referrals-frontend",
+        "passed": 1550,
+        "files": 155,
+        "skipped": 0
+      }
+    ]
+  },
+  "allExactMainValidatorsPassed": true,
+  "exactMainValidatorCount": 13,
+  "pairedDeploymentRuns": {
+    "releaseCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+    "backendRun": 47129823468,
+    "frontendRun": 47129823258
+  },
+  "currentVerificationRun": 47130247971,
+  "publicPairVerifiedAt": "2026-12-03T15:07:27.934612+00:00"
 }

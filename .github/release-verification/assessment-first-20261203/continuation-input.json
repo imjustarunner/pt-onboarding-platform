@@ -1,0 +1,11 @@
+{
+  "originalRun": 47130247971,
+  "originalHeadCommit": "1b94126a466046344b702cec7b2a8bf2eb62574c",
+  "artifactId": 15738923066,
+  "artifactSha256": "4c78b971103a7ada88ee98675d803154678ac900b8c108075364ae77993c94fb",
+  "applicationCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
+  "expectedObservationStart": "2026-12-03T15:07:02Z",
+  "eventTimestamp": "2026-12-03T15:14:16.834290Z",
+  "eventPayloadSha256": "5eae868c7512047229cfa3730a52e4527a60c77c800c0f672c4b0aa91638f947",
+  "sourceBlob": "60fb39d2b3de7fb9b64e23a0309f68003a8d3a1e"
+}
