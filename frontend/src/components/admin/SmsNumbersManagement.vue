@@ -11,7 +11,7 @@
 
     <div v-else class="content">
       <PhoneWorkflowSetup :key="agencyId" :agency-id="agencyId" />
-      <SmsCampaignReadiness :agency-id="agencyId" />
+      <SmsCampaignReadiness :agency-id="agencyId" :can-record-campaign-approval="canRecordCampaignApproval" />
       <CommunicationReviewQueue :agency-id="agencyId" />
       <div v-if="numbers.length === 0" class="card get-started-card">
         <h3>Get started with Vonage</h3>
@@ -516,6 +516,7 @@ const props = defineProps({
 const agencyStore = useAgencyStore();
 const authStore = useAuthStore();
 const isSuperAdmin = computed(() => String(authStore.user?.role || '').toLowerCase() === 'super_admin');
+const canRecordCampaignApproval = computed(() => isSuperAdmin.value && !authStore.user?.switchedFromUserId && !authStore.user?.demoMode);
 
 const tenantPurposeOptions = [
   { value: 'clinical_care', label: 'Provider/client care line (inbox)' },

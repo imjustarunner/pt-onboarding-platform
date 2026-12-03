@@ -8,6 +8,7 @@ import PhoneNumberAssignment from '../models/PhoneNumberAssignment.model.js';
 import PhoneNumberRule from '../models/PhoneNumberRule.model.js';
 import SmsOptInState from '../models/SmsOptInState.model.js';
 import VonageService from '../services/vonage.service.js';
+import { getSmsVerbalCampaignApproval, recordSmsVerbalCampaignApproval } from '../services/smsVerbalCampaignApproval.service.js';
 import { saveSmsRegistration, enrollSmsRecipient } from '../services/smsEnrollment.service.js';
 import { getSmsSender, recordSmsPermission } from '../services/smsCompliance.service.js';
 import { resolveOutboundNumber, resolveReminderNumber } from '../services/communicationRouting.service.js';
@@ -46,6 +47,22 @@ export const saveAgencySmsRegistration = async (req, res, next) => {
     if (!number || Number(number.agency_id) !== Number(req.params.agencyId)) return res.status(404).json({ error: { message: 'Number not found in this agency' } });
     await saveSmsRegistration({ numberId: number.id, registration: req.body.registration, actorUserId: req.user.id });
     res.json({ saved: true });
+  } catch (error) { next(error); }
+};
+
+export const agencyCombinedVerbalApproval = async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'super_admin' || req.user.switchedFromUserId || req.user.demoMode || req.guardianPreviewMode) {
+      return res.status(403).json({ error: { message: 'Campaign approval requires a platform administrator in their own account.' } });
+    }
+    const agencyId = Number(req.params.agencyId);
+    if (!Number.isSafeInteger(agencyId) || agencyId <= 0) {
+      return res.status(400).json({ error: { message: 'Choose an agency.' } });
+    }
+    const review = req.method === 'PUT'
+      ? await recordSmsVerbalCampaignApproval({ agencyId, actorUserId: Number(req.user.id), revision: req.body?.revision, verified: req.body?.verified })
+      : await getSmsVerbalCampaignApproval(agencyId);
+    return res.json(review);
   } catch (error) { next(error); }
 };
 

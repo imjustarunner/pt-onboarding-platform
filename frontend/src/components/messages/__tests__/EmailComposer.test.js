@@ -255,3 +255,38 @@ it('shows the individual work-group sender only after the server confirms the co
  wrapper=shallowMount(Composer);await flushPromises();state=wrapper.vm.$.setupState;
  expect(wrapper.text()).toContain('From provider@itsco.health');expect(wrapper.text()).toContain('Replies to provider@itsco.health');
 });
+
+it('submits from the visible toolbar in an inline composer and keeps client filing', async () => {
+  wrapper.unmount();
+  const original = mock.api.getMockImplementation();
+  mock.api.mockImplementation(async config => {
+    if (config.url.endsWith('/send')) return { data: { messageId: 40, scheduled: true } };
+    return original(config);
+  });
+  wrapper = shallowMount(Composer, {
+    attachTo: document.body,
+    props: { inline: true, composeContext: { mode: 'new', agencyId: 2, to: 'guardian@example.test', clientIds: '18,19' } }
+  });
+  await flushPromises();
+  const send = wrapper.get('.composer-toolbar button.send').element;
+  expect(send.form).toBe(wrapper.get('form').element);
+  await wrapper.get('textarea').setValue('Confirming our call.');
+  send.click();
+  await flushPromises();
+  const saved = mock.api.mock.calls.map(([call]) => call).findLast(call => call.method === 'put');
+  expect(saved.data.draft).toMatchObject({ to: 'guardian@example.test', clientIds: [18, 19], text: 'Confirming our call.' });
+  expect(mock.api).toHaveBeenCalledWith(expect.objectContaining({ url: '/communications/drafts/mine/send' }));
+});
+
+it('saves the latest inline edits when closing the client chart', async () => {
+  wrapper.unmount();
+  wrapper = shallowMount(Composer, { props: { inline: true, composeContext: { mode: 'reply_all', conversationId: 10 } } });
+  await flushPromises();
+  await wrapper.get('textarea').setValue('Keep this draft');
+  wrapper.unmount();
+  wrapper = null;
+  await flushPromises();
+  expect(mock.api).toHaveBeenCalledWith(expect.objectContaining({
+    method: 'put', data: expect.objectContaining({ draft: expect.objectContaining({ text: 'Keep this draft' }) })
+  }));
+});

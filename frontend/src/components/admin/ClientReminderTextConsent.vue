@@ -14,13 +14,13 @@
             <tr v-for="contact in context.recipients" :key="contact.id">
               <th scope="row">{{ contact.name }} <small>{{ contact.relationship === 'self' ? 'Client' : 'Guardian' }}</small></th>
               <td>{{ channelLabel(contact.reminderPreferences?.email) }}</td>
-              <td>{{ channelLabel(contact.reminderPreferences?.sms) }}</td>
+              <td>{{ contact.textChoices?.reminders?.state === 'pending' ? textState(contact.textChoices.reminders) : channelLabel(contact.reminderPreferences?.sms) }}</td>
               <td>{{ textState(contact.textChoices?.care || {state:'no_consent'}) }}</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div v-if="context.additionalRecipients?.length" class="recipient-table additional-recipients">
+      <div v-if="!fixedRecipient && context.additionalRecipients?.length" class="recipient-table additional-recipients">
         <table>
           <caption>Additional reminder contacts</caption>
           <thead><tr><th scope="col">Recipient</th><th scope="col">Reminder email</th><th scope="col">Reminder texts</th></tr></thead>
@@ -35,7 +35,7 @@
       </div>
       <p v-if="!context.recipients.length">{{ recipientId ? 'This guardian is not eligible to receive reminder texts for this client. Review their linked account and appointment access.' : 'Save an eligible guardian’s phone and link their account first. Adult clients can use their own saved phone.' }}</p>
       <div v-else class="consent-content">
-        <label v-if="!recipientId">
+        <label v-if="!fixedRecipient">
           Recipient
           <select v-model="selectedId" :disabled="busy" @change="resetAttestation">
             <option value="">Choose a client or guardian</option>
@@ -43,7 +43,7 @@
           </select>
         </label>
         <template v-if="person">
-          <p v-if="recipientId"><strong>Recipient</strong> {{ person.name }}</p>
+          <p v-if="fixedRecipient"><strong>Recipient</strong> {{ person.name }}</p>
           <p v-if="person.reminderEligible === false">Scheduled reminders use this chart’s linked recipients. This client’s direct number can still be eligible for provider texting.</p>
           <p v-if="person.reminderPreferences && person.reminderEligible !== false">
             <strong>Reminder email</strong> {{ person.reminderPreferences.email ? person.email : 'Off' }}.
@@ -131,7 +131,8 @@ const props = defineProps({
   agencyId: { type: Number, default: null }
 });
 const emit = defineEmits(['consent-updated']);
-const heading = computed(() => props.recipientId ? 'Recipient preferences and consent' : 'Recipient preferences and verbal consent');
+const fixedRecipient = computed(() => props.recipientId !== null);
+const heading = computed(() => fixedRecipient.value ? 'Recipient preferences and consent' : 'Recipient preferences and verbal consent');
 const context = ref(null), loading = ref(false), busy = ref(false), error = ref(''), notice = ref(''), selectedId = ref('');
 const selectedPurposes = ref([]), method = ref('phone'), collectedAt = ref('');
 const attested = ref(false), phoneConfirmed = ref(false), authorityConfirmed = ref(false);
@@ -220,8 +221,11 @@ async function load(token = generation) {
       ...(props.recipientId || props.agencyId ? { params: { ...(props.recipientId ? { guardianId: props.recipientId } : {}), ...(props.agencyId ? { agencyId: props.agencyId } : {}) } } : {})
     });
     if (token === generation) {
-      context.value = data;
-      if (!selectedId.value && data.recipients.length === 1) selectedId.value = String(data.recipients[0].id);
+      const recipients = fixedRecipient.value
+        ? data.recipients.filter(recipient => Number(recipient.id) === props.recipientId)
+        : data.recipients;
+      context.value = { ...data, recipients };
+      if (!selectedId.value && recipients.length === 1) selectedId.value = String(recipients[0].id);
     }
   } catch (e) {
     if (token === generation) error.value ||= e.response?.data?.error?.message || 'Unable to load text consent.';
@@ -231,7 +235,6 @@ async function load(token = generation) {
 }
 
 function outcome(program, data) {
-  if (data.pendingReason) return `${program.label}: consent saved. Texts remain off. ${data.pendingReason}`;
   if (!data.activated) return data.duplicate
     ? `${program.label}: this consent was already processed.`
     : `${program.label}: the agreement was recorded. Check the recipient’s current status above.`;
@@ -250,6 +253,16 @@ async function save(programsToSave, resume = false) {
   error.value = '';
   notice.value = '';
   const saved = [], failures = [];
+  const pending = new Map();
+  function recordOutcome(program, data) {
+    if (data.pendingReason) {
+      const labels = pending.get(data.pendingReason) || [];
+      labels.push(program.label);
+      pending.set(data.pendingReason, labels);
+    } else {
+      saved.push(outcome(program, data));
+    }
+  }
   try {
     const endpoint = `/clients/${clientId}/reminder-text-consent`;
     const attestation = (program, key) => ({
@@ -263,7 +276,7 @@ async function save(programsToSave, resume = false) {
         for (const program of programsToSave) {
           const result = data.outcomes?.[program.purpose];
           if (!result || result.error) failures.push(`${program.label}: ${result?.error || failureMessage}`);
-          else saved.push(outcome(program, result));
+          else recordOutcome(program, result);
         }
       } catch (e) {
         failures.push(e.response?.data?.error?.message || failureMessage);
@@ -274,13 +287,16 @@ async function save(programsToSave, resume = false) {
         try {
           const input = resume ? { resumeConsentEventId: program.choice.lastConsent.id } : attestation(program, program.purpose);
           const { data } = await api.post(endpoint, { ...base, purpose: program.purpose, ...input });
-          saved.push(outcome(program, data));
+          recordOutcome(program, data);
         } catch (e) {
           failures.push(`${program.label}: ${e.response?.data?.error?.message || failureMessage}`);
         }
       }
     }
     if (token !== generation) return;
+    for (const [reason, labels] of pending) {
+      saved.push(`${labels.join(' and ')}: consent saved. Texts remain off. ${reason}`);
+    }
     notice.value = saved.join(' ');
     error.value = failures.join(' ');
     if (!failures.length) resetAttestation();
@@ -294,7 +310,7 @@ async function save(programsToSave, resume = false) {
 watch([() => props.clientId, () => props.recipientId, () => props.agencyId], () => {
   generation++;
   context.value = null;
-  selectedId.value = props.recipientId ? String(props.recipientId) : '';
+  selectedId.value = fixedRecipient.value ? String(props.recipientId) : '';
   busy.value = false;
   error.value = '';
   notice.value = '';

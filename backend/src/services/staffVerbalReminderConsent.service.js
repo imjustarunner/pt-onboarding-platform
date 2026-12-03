@@ -99,7 +99,7 @@ async function programsFor(agencyId) {
     entry.combined = {
       ...entry, version, disclosure: combinedDisclosure,
       reason: entry.deliveryBlocked || (verbalReminderProgramReady(entry.sender?.registration, purpose, version)
-        ? null : 'The agency’s combined verbal texting script is awaiting approval in SMS Numbers.')
+        ? null : `AuricWell has no current verification of carrier approval for the combined verbal script (version ${version}). A platform administrator can record it in SMS Numbers. Then reopen this chart and choose Activate saved consent.`)
     };
   }
   return programs;

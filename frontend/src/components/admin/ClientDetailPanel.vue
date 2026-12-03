@@ -1586,6 +1586,8 @@
             :organization-id="communicationSchoolId"
             :agency-id="activeChartAgencyId"
             :can-email-guardian="canOpenClientSecureMessage && canViewGuardians && showDependentFields"
+            :can-review-recipient-consent="canReviewRecipientConsent"
+            :recipient-consent-agency-id="recipientConsentAgencyId"
             @email-guardian="openGuardianEmail"
           />
         </div>

@@ -18,6 +18,9 @@ it('opens a real editable new draft in the dock and saves recipients and text', 
   openEmailComposer(mock.router, { mode: 'new', agencyId: 2 });
   for (let i = 0; i < 20 && !wrapper.find('textarea').exists(); i++) { await new Promise(r => setTimeout(r, 50)); await flushPromises(); }
   expect(wrapper.find('textarea').exists()).toBe(true);
+  const send = wrapper.get('.composer-toolbar button.send');
+  expect(send.isVisible()).toBe(true);
+  expect(send.element.form).toBe(wrapper.get('.email-composer form').element);
   expect(mock.api.mock.calls.some(([c]) => c.url.includes('/inboxes'))).toBe(false);
   await wrapper.get('textarea').setValue('Ready to write');
   await wrapper.get('input[inputmode="email"]').setValue('person@example.org');

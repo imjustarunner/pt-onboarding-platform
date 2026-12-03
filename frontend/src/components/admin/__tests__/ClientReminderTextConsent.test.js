@@ -184,3 +184,16 @@ it('can finish the remaining category using the approved combined disclosure',as
   expect(api.post).toHaveBeenCalledExactlyOnceWith('/clients/101/reminder-text-consent',expect.objectContaining({purpose:'care',...combinedProgram}));
   w.unmount();
 });
+
+it('limits the texting shortcut to the adult client when their own phone is selected', async () => {
+  api.get.mockResolvedValue({ data: { ...context, recipients: [person, { ...person, id: 0, name: 'Adult Client', relationship: 'self' }] } });
+  const wrapper = mount(Component, { props: { clientId: 101, agencyId: 2, recipientId: 0 } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('Adult Client');
+  expect(wrapper.text()).not.toContain(person.name);
+  for (const input of wrapper.findAll('input[type="checkbox"]')) await input.setValue(true);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', expect.objectContaining({ recipientId: 'client', agencyId: 2 }));
+  wrapper.unmount();
+});

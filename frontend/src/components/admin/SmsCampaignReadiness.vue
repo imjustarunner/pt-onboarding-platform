@@ -4,6 +4,7 @@
     <p>Each independent business needs its own approved carrier brand and linked campaign. Client appointment texts use Notifyre; workforce texts use the separate staff program. Saving these details does not submit a registration to either carrier.</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
+    <SmsCombinedVerbalApproval v-if="canRecordCampaignApproval && agencyId" :key="agencyId" :agency-id="agencyId" @saved="onCombinedApprovalSaved" />
     <label>Sending number
       <select v-model="numberId" @change="selectNumber">
         <option value="">Select a number</option>
@@ -132,9 +133,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
+import SmsCombinedVerbalApproval from './SmsCombinedVerbalApproval.vue';
 import SmsCampaignPacketBuilder from './SmsCampaignPacketBuilder.vue';
 import SmsPhoneEnrollmentQueue from './SmsPhoneEnrollmentQueue.vue';
-const props = defineProps({ agencyId: { type: [String, Number], required: true } });
+const props = defineProps({ agencyId: { type: [String, Number], required: true }, canRecordCampaignApproval: Boolean });
 const rows = ref([]), numberId = ref(''), error = ref(''), notice = ref(''), busy = ref(false), collectedAt = ref('');
 const requests = ref([]), signaturePhone = ref(''), signerRole = ref('client'), signingUrl = ref('');
 const reviewed = ref({});
@@ -221,6 +223,17 @@ async function sendMarketing() {
     notice.value = 'Vonage accepted the promotional text. Delivery is confirmed by its receipt.';
     marketingBody.value = '';
   } catch (e) { failure(e); } finally { busy.value = false; }
+}
+function onCombinedApprovalSaved(review) {
+  const ids = new Set(review.numbers.map(line => line.numberId));
+  const approval = {
+    verbalClientTextConsentApproved: true,
+    verbalClientTextConsentVersion: review.version
+  };
+  for (const row of rows.value) {
+    if (row.registration && ids.has(Number(row.numberId))) Object.assign(row.registration, approval);
+  }
+  if (ids.has(Number(numberId.value))) Object.assign(registration.value, approval);
 }
 function selectNumber() {
   intakeEvidenceSelected.value = false;
