@@ -95,7 +95,8 @@
       <span>These email notices stay here for review and are excluded from unread mail and app notifications.</span>
       <button type="button" class="btn btn-secondary" :disabled="reviewingNotices || !inboxCounts.reviewByCategory?.[selectedReviewCategory]" @click="reviewAllNotices">{{ reviewingNotices ? 'Updating…' : 'Mark all reviewed' }}</button>
     </div>
-    <div v-if="error" class="msg-hub-error" role="alert">{{ error }}</div>
+    <div v-if="error || (isConversationMode || isQueuedMode) && listLoadError" class="msg-hub-error" role="alert">{{ error || listLoadError }}</div>
+    <div v-if="isConversationMode && partialListNotice && !listLoadError" class="msg-hub-group-help" role="status">{{ partialListNotice }}</div>
 
     <div class="msg-hub-reading-controls" role="toolbar" aria-label="Reading layout">
       <button v-if="readerFullscreen" type="button" class="btn btn-secondary" @click="exitReaderFullscreen">← Back to messages</button>
@@ -491,7 +492,7 @@
           </ul>
 
           <div v-else class="msg-hub-empty">
-            <p>{{ error ? 'Messages could not be loaded. Please try Refresh.' : emptyListCopy }}</p>
+            <p>{{ listLoadError ? 'Messages could not be loaded. Please try Refresh.' : emptyListCopy }}</p>
             <button v-if="navId === 'unread' && !selectedReviewCategory && inboxChannel !== 'all' && inboxCounts.unread > inboxBadgeCount('unread')" type="button" class="btn btn-secondary" @click="selectInboxChannel('all')">Show unread across all channels ({{ inboxCounts.unread }})</button>
             <button
               v-if="navSection !== 'tools' && !selectedReviewCategory && !isTicketQueue"
@@ -1778,6 +1779,7 @@ import { isGroupEmail, isTicketedGroup } from '../../utils/groupEmailPresentatio
 import { canAccessTicketDesk } from '../../utils/ticketAccess';
 import TicketDetailModal from '../tickets/TicketDetailModal.vue';
 import { mergeInboxSummaries, uniqueMessageRows, groupMailboxes } from '../../utils/messageWorkspace';
+import { createConversaReadLane } from '../../utils/conversaReadLane';
 import { lockMessageScroll } from '../../utils/messageScrollLock';
 
 const readerSmsInput = ref(null);
@@ -1953,20 +1955,27 @@ const activeTicketId = ref(null), activeTicketAgencyId = ref(null), claimingGrou
 const ticketedEmailPreview = computed(() => conversationPreview.value?.conversation?.channel === 'email' && !!(conversationPreview.value.conversation.support_ticket_id || isTicketedGroup(conversationPreview.value.conversation)));
 const canUseTickets = computed(() => departmentInboxes.value.length > 0 || canAccessTicketDesk(authStore.user, agencyId.value));
 
-async function loadGroupMemberships() {
-  const aid = agencyId.value;
-  if (!aid) return;
-  const results = await Promise.allSettled(messageAgencyIds.value.map(async id => {
-    const [boxes, directory] = await Promise.all([
-      api.get('/communications/inboxes', { params: { agencyId: id }, skipGlobalLoading: true }),
-      api.get('/messages/hub/start-directory', { params: { agencyId: id, allAgencies: false, perSection: 40 }, skipGlobalLoading: true })
-    ]);
-    return { boxes: (boxes.data?.inboxes || []).filter(isTicketedGroup).map(box => ({ ...box, agency_id: id })), groups: directory.data?.sections?.groups || [] };
-  }));
-  if (aid !== agencyId.value) return;
-  const successes = results.filter(result => result.status === 'fulfilled').map(result => result.value);
-  departmentInboxes.value = [...new Map(successes.flatMap(result => result.boxes).map(box => [box.id, box])).values()];
-  internalGroups.value = [...new Map(successes.flatMap(result => result.groups).map(group => [group.groupId, group])).values()];
+function loadGroupMemberships() {
+  const ids = [...messageAgencyIds.value];
+  if (!ids.length || inboxReadsSuspended.value) return;
+  return membershipReadLane.run(ids.join(','), async signal => {
+    const results = [];
+    for (let offset = 0; offset < ids.length && !signal.aborted; offset += 2) {
+      const page = await Promise.allSettled(ids.slice(offset, offset + 2).map(async id => {
+        const [boxes, directory] = await Promise.all([
+          api.get('/communications/inboxes', { params: { agencyId: id }, signal }),
+          api.get('/messages/hub/start-directory', { params: { agencyId: id, allAgencies: false, perSection: 40 }, signal })
+        ]);
+        return { boxes: (boxes.data?.inboxes || []).filter(isTicketedGroup).map(box => ({ ...box, agency_id: id })), groups: directory.data?.sections?.groups || [] };
+      }));
+      results.push(...page);
+    }
+    if (signal.aborted) return false;
+    const successes = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+    departmentInboxes.value = [...new Map(successes.flatMap(result => result.boxes).map(box => [box.id, box])).values()];
+    internalGroups.value = [...new Map(successes.flatMap(result => result.groups).map(group => [group.groupId, group])).values()];
+    return successes.length === results.length;
+  }, { recentMs: 30000 });
 }
 
 function openTicketDesk() {
@@ -2033,6 +2042,12 @@ function onNewSmsSent() {
 const refreshing = ref(false), loadingEmailHistory = ref(false), hoverEmail = ref(null);
 let inboxRequest=0,emailReadRequest=0,mailPollTimer=null,hoverTimer=null,hidePreviewTimer=null;
 let inboxController=null,emailReadController=null;
+let activeListRead = null;
+let lastLoadedListScope = null;
+const countReadLane = createConversaReadLane();
+const queueReadLane = createConversaReadLane();
+const ticketReadLane = createConversaReadLane();
+const membershipReadLane = createConversaReadLane();
 const loadingEmail = ref(false);
 const openNewDrafts = ref([]);
 const personNewDrafts = computed(() => openNewDrafts.value.filter(d => selected.value?.email && [Number(selected.value.agencyId), Number(agencyId.value)].includes(Number(d.agencyId)) && String(d.to || '').split(/[,;]/).some(address => address.trim().toLowerCase() === selected.value.email.toLowerCase())));
@@ -2057,35 +2072,70 @@ function composeEmail(mode='new') {
   if(mode !== 'new' && !conversationId){error.value='Open an email conversation first.';return;}
   openEmailComposer(router,{mode,agencyId:conversationPreview.value?.conversation?.agency_id || selectedConversation.value?.agency_id || agencyId.value,conversationId:mode==='new'?undefined:conversationId,to:preset?.to ?? (mode==='new'?selected.value?.email:undefined),...(preset?{cc:preset.cc,forwardRecipient:preset.forwardRecipient}: {})});
 }
+const backgroundRefreshMs = 15000;
+let hubMounted = false;
+let workspaceStarted = false;
+let backgroundFailures = 0;
+let nextBackgroundReadAt = -Infinity;
 async function refreshMail({ quiet = false } = {}) {
-  if (refreshing.value || loadingList.value || sessionBlocked.value || !agencyId.value) return;
+  if (refreshing.value || (quiet && (loadingList.value || loadingMoreList.value)) || inboxReadsSuspended.value || !agencyId.value) return;
   refreshing.value = true;
-  void loadTicketUnreadCounts();
+  const id = conversationPreview.value?.conversation?.id, request = emailReadRequest;
   try {
-    if (isConversationMode.value) await loadConversations({ quiet });
-    else await loadInboxCounts();
-    const id = conversationPreview.value?.conversation?.id, request = emailReadRequest;
-    if (id && !sessionBlocked.value) {
-      const { data } = await api.get(`/communications/conversations/${id}`, { params: { markRead: '0' } });
-      if (request === emailReadRequest && conversationPreview.value?.conversation?.id === id) {
-        const merged = new Map(conversationPreview.value.messages.map(m => [m.id, m]));
-        for (const m of data.messages || []) merged.set(m.id, m);
-        conversationPreview.value = { ...data, messages: [...merged.values()].sort((a,b) => a.id-b.id), nextBeforeId: conversationPreview.value.nextBeforeId };
+    const results = await Promise.allSettled([
+      isQueuedMode.value ? loadQueued({ quiet }) : isConversationMode.value ? loadConversations({ quiet }) : null,
+      loadInboxCounts(),
+      loadTicketUnreadCounts({ passive: quiet }),
+      !isQueuedMode.value ? refreshQueuedCount({ passive: quiet }) : null
+    ]);
+    if (id && request === emailReadRequest && !inboxReadsSuspended.value && !loadingEmail.value) {
+      try {
+        emailReadController?.abort();
+        emailReadController = new AbortController();
+        const { data } = await api.get(`/communications/conversations/${id}`, {
+          params: { markRead: '0' }, signal: emailReadController.signal
+        });
+        if (request === emailReadRequest && conversationPreview.value?.conversation?.id === id) {
+          const merged = new Map(conversationPreview.value.messages.map(m => [m.id, m]));
+          for (const m of data.messages || []) merged.set(m.id, m);
+          conversationPreview.value = { ...data, messages: [...merged.values()].sort((a,b) => a.id-b.id), nextBeforeId: conversationPreview.value.nextBeforeId };
+        }
+      } catch (e) {
+        if (!quiet && request === emailReadRequest) error.value = messagingError(e, 'Could not refresh this conversation.');
       }
     }
-  } catch (e) {
-    if (!quiet) error.value = messagingError(e, 'Could not refresh messages. Please try again.');
-  } finally { refreshing.value = false; }
+    const complete = results.every(result => result.status === 'fulfilled' && result.value !== false);
+    if (complete && !quiet) {
+      backgroundFailures = 0;
+      nextBackgroundReadAt = Date.now() + backgroundRefreshMs;
+      scheduleMailRefresh();
+    }
+    return complete;
+  } finally {
+    refreshing.value = false;
+  }
 }
-// Focus, reconnect and composer events may arrive together. Share a minimum
-// interval for automatic refreshes. The explicit Refresh button stays immediate.
-let lastBackgroundRefreshAt = -Infinity;
+
+function scheduleMailRefresh(delay = backgroundRefreshMs) {
+  clearTimeout(mailPollTimer);
+  if (!hubMounted || inboxReadsSuspended.value) return;
+  mailPollTimer = setTimeout(() => {
+    const read = refreshMailInBackground();
+    if (!read) scheduleMailRefresh(Math.max(backgroundRefreshMs, nextBackgroundReadAt - Date.now()));
+  }, delay);
+}
+
 function refreshMailInBackground() {
-  if (document.hidden || refreshing.value || loadingList.value || sessionBlocked.value || !agencyId.value) return;
   const now = Date.now();
-  if (now - lastBackgroundRefreshAt < 5000) return;
-  lastBackgroundRefreshAt = now;
-  void refreshMail({ quiet: true });
+  if (document.hidden || refreshing.value || loadingList.value || loadingMoreList.value
+      || inboxReadsSuspended.value || !agencyId.value || now < nextBackgroundReadAt) return;
+  nextBackgroundReadAt = now + backgroundRefreshMs;
+  return refreshMail({ quiet: true }).then(success => {
+    backgroundFailures = success === false ? Math.min(backgroundFailures + 1, 3) : 0;
+    const delay = backgroundRefreshMs * 2 ** backgroundFailures;
+    nextBackgroundReadAt = Date.now() + delay;
+    scheduleMailRefresh(delay);
+  });
 }
 
 async function discardListedDraft(c){try{await api.delete(`/communications/drafts/${c.draftId}`,{skipGlobalLoading:true});await loadConversations({quiet:true});window.dispatchEvent(new CustomEvent('email-workspace-changed'));}catch(e){error.value=e.response?.data?.error?.message || 'Could not discard draft';}}
@@ -2133,16 +2183,18 @@ async function likeReaderMessage(message){
 }
 
 const props = defineProps({
-  layout: { type: String, default: 'page' } // 'page' | 'drawer'
+  layout: { type: String, default: 'page' },
+  active: { type: Boolean, default: true }
 });
 
-const emit = defineEmits(['open-team-chat', 'unread-change', 'personal-read-change']);
+const emit = defineEmits(['open-team-chat', 'personal-read-change']);
 
 const agencyStore = useAgencyStore();
 const communicationsCountsStore = useCommunicationsCountsStore();
 const authStore = useAuthStore();
 const sessionLockStore = useSessionLockStore();
 const sessionBlocked = computed(() => sessionLockStore.isLocked || sessionLockStore.warningActive);
+const inboxReadsSuspended = computed(() => sessionBlocked.value || !props.active || !authStore.user?.id);
 const route = useRoute();
 const router = useRouter();
 
@@ -2151,6 +2203,7 @@ const loadingTimeline = ref(false);
 const peopleLoading = ref(false);
 const sending = ref(false);
 const error = ref('');
+const listLoadError = ref(''), partialListNotice = ref('');
 const sendError = ref('');
 const availabilityPrompt = ref(null);
 const people = ref([]);
@@ -2338,7 +2391,6 @@ const draftSaveHint = ref('');
 let draftSaveTimer = null;
 let draftHintTimer = null;
 let suppressDraftAutosave = false;
-let queuedPollTimer = null;
 const composeAttachments = ref([]);
 const chatStagedAttachments = ref([]);
 const chatThreadId = ref(null);
@@ -2409,7 +2461,7 @@ const messageAgencyIds = computed(() => {
   const ids = [agencyId.value, ...memberships.map(agency => agency.agency_id || agency.id)];
   return [...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
 });
-const { summary: emailWorkspace, draftByConversation } = useEmailWorkspace(agencyId);
+const { summary: emailWorkspace, draftByConversation } = useEmailWorkspace(agencyId, () => props.active);
 
 const baseInboxNavItems = [
   { id: 'inbox', label: 'Inbox' },
@@ -3726,29 +3778,33 @@ async function saveSendDelayPrefs() {
   }
 }
 
-async function scopedQueuedItems() {
-  const items = await scopedGet('/messages/hub/queued', {}, { skipGlobalLoading: true }, 'items');
-  return items.filter(item => inboxChannel.value === 'all' || item.channel === inboxChannel.value);
-}
-async function loadQueued() {
-  loadingQueued.value = true;
-  queuedItems.value = [];
+function readQueuedItems({ passive = false } = {}) {
+  if (!agencyId.value || inboxReadsSuspended.value) return;
   const scope = currentCountScope();
-  try {
-    const items = await scopedQueuedItems();
-    if (scope !== currentCountScope()) return;
-    queuedItems.value = items;
-    inboxCounts.value = { ...inboxCounts.value, queued: items.length };
-  } catch (e) { error.value = messagingError(e, 'Could not load queued messages'); }
+  const channel = inboxChannel.value;
+  return queueReadLane.run(scope, async signal => {
+    try {
+      const items = await scopedGet('/messages/hub/queued', {}, { signal }, 'items');
+      if (signal.aborted || scope !== currentCountScope()) return false;
+      queuedItems.value = items.filter(item => channel === 'all' || item.channel === channel);
+      inboxCounts.value = { ...inboxCounts.value, queued: queuedItems.value.length };
+      if (isQueuedMode.value) listLoadError.value = '';
+      return true;
+    } catch (e) {
+      if (!signal.aborted && scope === currentCountScope() && isQueuedMode.value) {
+        listLoadError.value = messagingError(e, 'Could not load queued messages. Please try Refresh.');
+      }
+      return false;
+    }
+  }, { recentMs: passive ? 30000 : 0 });
+}
+async function loadQueued({ quiet = false } = {}) {
+  if (!quiet) loadingQueued.value = !queuedItems.value.length;
+  try { return await readQueuedItems(); }
   finally { loadingQueued.value = false; }
 }
-async function refreshQueuedCount() {
-  if (!agencyId.value || !['all', 'email'].includes(inboxChannel.value) || selectedReviewCategory.value) return;
-  const scope = currentCountScope();
-  try {
-    const items = await scopedQueuedItems();
-    if (scope === currentCountScope()) inboxCounts.value = { ...inboxCounts.value, queued: items.length };
-  } catch { /* Keep prior counts during a connection interruption. */ }
+function refreshQueuedCount(options = {}) {
+  if (['all', 'email'].includes(inboxChannel.value) && !selectedReviewCategory.value) return readQueuedItems(options);
 }
 
 async function undoQueuedItem(item) {
@@ -4321,9 +4377,12 @@ function selectNav(section, id, { keepFullscreen = false } = {}) {
   selectedMessageKeys.value = [];
   scopedInboxCounts.value = null;
   closePerson({ keepFullscreen });
-  ++inboxRequest;
-  inboxController?.abort();
-  loadingList.value = false;
+  if (section !== navSection.value || id !== navId.value) {
+    ++inboxRequest;
+    inboxController?.abort();
+    loadingList.value = false;
+    loadingMoreList.value = false;
+  }
   navSection.value = section;
   navId.value = id;
   if(route.query.folder && route.query.folder!==id){const query={...route.query};delete query.folder;delete query.channel;Promise.resolve(router.replace({query})).catch(()=>{});}
@@ -4406,6 +4465,7 @@ async function openTeamChat(tab = null) {
 async function scopedGet(path, params, config = {}, responseKey = 'conversations') {
   const { append = false, paged = false, ...requestConfig } = config;
   const nextCursors = new Map();
+  const unavailable = new Set(), inaccessible = new Set();
   const scopes = scopeAgencyIds().map((aid, index) => ({
     agencyId: aid,
     includeGlobal: index === 0 ? '1' : '0',
@@ -4427,6 +4487,40 @@ async function scopedGet(path, params, config = {}, responseKey = 'conversations
       params: { ...filters, ...scopes[0], agencyScopes: JSON.stringify(agencyScopes) }
     });
     results = [data?.[responseKey] || []];
+  } else if (scopes.length > 1 && ['/messages/hub/inbox', '/messages/hub/unread', '/messages/hub/queued'].includes(path)) {
+    const agencyScopes = scopes.map(scope => ({
+      agencyId: scope.agencyId, inboxId: Number(scope.groupInboxId) || undefined,
+      cursor: paged && append ? hubPageCursors.get(scope.agencyId) : undefined,
+      includeGlobal: scope.includeGlobal === '1'
+    }));
+    const { data } = await api.get(path, {
+      ...requestConfig, params: { ...filters, agencyId: scopes[0].agencyId, agencyScopes: JSON.stringify(agencyScopes) }
+    });
+    const batchPages = Array.isArray(data?.pages) ? data.pages
+      : Array.isArray(data?.[responseKey]) ? [{ ...data, agencyId: scopes[0].agencyId }] : [];
+    const pages = new Map(batchPages.map(page => [Number(page.agencyId), page]));
+    results = scopes.map(({ agencyId }) => {
+      const page = pages.get(agencyId);
+      if (page?.inaccessible) {
+        inaccessible.add(agencyId);
+        return [];
+      }
+      if (!page || page.unavailable) {
+        unavailable.add(agencyId);
+        if (append && hubPageCursors.has(agencyId)) nextCursors.set(agencyId, hubPageCursors.get(agencyId));
+        return [];
+      }
+      if (paged && page.nextCursor) nextCursors.set(agencyId, page.nextCursor);
+      return (page[responseKey] || []).map(row => ({
+        ...row, agency_id: row.agency_id || agencyId, agencyId: row.agencyId || agencyId
+      }));
+    });
+    if (inaccessible.size && inaccessible.size + unavailable.size === scopes.length) {
+      throw Object.assign(new Error('Messages organization access required.'), { response: { status: 403 } });
+    }
+    if (unavailable.size + inaccessible.size === scopes.length || (!paged && unavailable.size)) {
+      throw new Error('The message list is unavailable.');
+    }
   } else {
     results = await Promise.all(scopes.map(async ({ groupInboxId, ...scope }) => {
       const inboxFilter = inboxChannel.value === 'group'
@@ -4444,11 +4538,25 @@ async function scopedGet(path, params, config = {}, responseKey = 'conversations
   }
   const rows = uniqueMessageRows(results.flat());
   rows.sort((a, b) => (new Date(b.sortAt || b.last_message_at || b.created_at || 0) - new Date(a.sortAt || a.last_message_at || a.created_at || 0)) * (unreadSort.value === 'oldest' ? -1 : 1));
-  return paged ? { rows, nextCursors } : rows;
+  return paged ? { rows, nextCursors, unavailable, inaccessible } : rows;
 }
-async function loadConversations({ quiet = false, append = false, nextUnread = false } = {}) {
+function loadConversations(options = {}) {
+  if (inboxReadsSuspended.value) return;
+  const { quiet = false, append = false, nextUnread = false } = options;
+  const scope = JSON.stringify([currentCountScope(), scopeAgencyIds(), navId.value, unreadSort.value,
+    emailSearchEnabled.value ? listSearch.value.trim() : '', ticketUnreadOnly.value]);
+  const key = JSON.stringify([scope, append, nextUnread]);
+  if (activeListRead?.key === key && !inboxController?.signal.aborted) return activeListRead.promise;
   if ((quiet || append) && (loadingList.value || loadingMoreList.value)) return;
-  if (quiet && hubPagesExpanded.value) return loadInboxCounts();
+  if (quiet && hubPagesExpanded.value) return loadInboxCounts({ passive: true });
+  const entry = { key, promise: null };
+  activeListRead = entry;
+  entry.promise = fetchConversations({ ...options, scope }).finally(() => {
+    if (activeListRead === entry) activeListRead = null;
+  });
+  return entry.promise;
+}
+async function fetchConversations({ quiet = false, append = false, nextUnread = false, scope }) {
   if (!append) {
     hubPagesExpanded.value = false;
     hasMoreConversations.value = false;
@@ -4459,8 +4567,18 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
   inboxController?.abort();
   const controller = new AbortController();
   inboxController = controller;
-  if (!quiet) { loadingList.value = !append; error.value = ''; }
+  if (!quiet) {
+    loadingList.value = !append;
+    error.value = '';
+    if (!append && lastLoadedListScope !== scope) {
+      conversations.value = [];
+      partialListNotice.value = '';
+      listLoadError.value = '';
+    }
+  }
   people.value = [];
+  let failed = false;
+  partialListNotice.value = '';
   try {
     if (!agencyId.value) {
       conversations.value = [];
@@ -4468,14 +4586,32 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
     }
     const id = navId.value;
     if (isTicketQueue.value) {
-      const results = await Promise.all(ticketAgencyIds.value.map(async aid => {
-        const { data } = await api.get('/support-tickets', { params: { agencyId: aid, mine: id === 'my_tickets' ? '1' : undefined, includeReadState: '1', unread: ticketUnreadOnly.value || nextUnread ? '1' : undefined, status: 'open', limit: 200 }, signal: controller.signal });
-        return (Array.isArray(data) ? data : []).map(ticket => ({ ...ticket, id: `ticket-${ticket.id}`, hubKind: 'ticket', channel: 'email', support_ticket_id: ticket.id, ticket_status: ticket.status,
-          ticket_claimed_by_user_id: ticket.claimed_by_user_id, primary_participant_name: ticket.created_by_first_name || ticket.source_email_from || `Ticket #${ticket.id}`, last_message_at: ticket.updated_at || ticket.created_at, is_unread: !!Number(ticket.is_unread), agency_id: ticket.agency_id || aid }));
-      }));
+      const ids = [...ticketAgencyIds.value];
+      let pages = [];
+      if (ids.length) {
+        const { data } = await api.get('/support-tickets', {
+          params: { agencyId: ids[0], agencyScopes: ids.length > 1 ? JSON.stringify(ids.map(agencyId => ({ agencyId }))) : undefined,
+            mine: id === 'my_tickets' ? '1' : undefined, includeReadState: '1',
+            unread: ticketUnreadOnly.value || nextUnread ? '1' : undefined, status: 'open', limit: 200 },
+          signal: controller.signal
+        });
+        pages = Array.isArray(data?.pages) ? data.pages : [{ agencyId: ids[0], tickets: Array.isArray(data) ? data : [] }];
+      }
       if (request !== inboxRequest) return;
-      conversations.value = uniqueMessageRows(results.flat()); hasMoreConversations.value = results.some(rows => rows.length === 200);
-      return;
+      const deniedIds = new Set(pages.filter(page => page.inaccessible).map(page => page.agencyId));
+      const failedIds = new Set(ids.filter(aid => !deniedIds.has(aid) && !pages.some(page => page.agencyId === aid && !page.unavailable)));
+      if (ids.length && failedIds.size === ids.length) throw new Error('The ticket list is unavailable.');
+      const retained = lastLoadedListScope === scope
+        ? conversations.value.filter(row => failedIds.has(Number(row.agency_id))) : [];
+      const rows = pages.flatMap(page => (page.tickets || []).map(ticket => ({
+        ...ticket, id: `ticket-${ticket.id}`, hubKind: 'ticket', channel: 'email', support_ticket_id: ticket.id, ticket_status: ticket.status,
+        ticket_claimed_by_user_id: ticket.claimed_by_user_id, primary_participant_name: ticket.created_by_first_name || ticket.source_email_from || `Ticket #${ticket.id}`,
+        last_message_at: ticket.updated_at || ticket.created_at, is_unread: !!Number(ticket.is_unread), agency_id: ticket.agency_id || page.agencyId
+      })));
+      conversations.value = uniqueMessageRows([...retained, ...rows]);
+      hasMoreConversations.value = false;
+      partialListNotice.value = failedIds.size ? 'Some organizations could not refresh. Available tickets are shown.' : '';
+      return failedIds.size === 0;
     }
     if (id === 'assigned') {
       const rows = await scopedGet('/communications/conversations', { agencyId: agencyId.value, hubScope: 1, inboxId: 'assigned', filter: 'all', limit: 80,
@@ -4484,7 +4620,7 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
         category: inboxChannel.value === 'group' ? selectedReviewCategory.value : undefined, sort: unreadSort.value }, { signal: controller.signal });
       if (request !== inboxRequest) return;
       conversations.value = rows; hasMoreConversations.value = rows.length >= 80;
-      await loadInboxCounts();
+      void loadInboxCounts({ passive: true });
       return;
     }
     if (id === 'needs_attention') {
@@ -4511,7 +4647,7 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
     hasMoreEmailResults.value=false;
     // Unified Inbox / Unread: email + secure + internal + SMS + groups
     if (unreadListView.value || id === 'inbox') {
-      const { rows: items, nextCursors } = await scopedGet(unreadListView.value ? '/messages/hub/unread' : '/messages/hub/inbox', {
+      const { rows: items, nextCursors, unavailable, inaccessible } = await scopedGet(unreadListView.value ? '/messages/hub/unread' : '/messages/hub/inbox', {
           agencyId: agencyId.value,
           sort: unreadSort.value,
           channel: inboxChannel.value,
@@ -4548,9 +4684,16 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
         is_unknown_sender: !!item.isUnknownSender,
         photoUrl: item.photoUrl || null
       }));
-      conversations.value = append ? uniqueMessageRows([...conversations.value, ...rows]) : rows;
-      if (!append) await loadInboxCounts();
-      return;
+      const retained = lastLoadedListScope === scope ? conversations.value.filter(row => {
+        const scopeId = Number(row.agency_id || row.agencyId);
+        return append ? !inaccessible.has(scopeId) : unavailable.has(scopeId);
+      }) : [];
+      conversations.value = uniqueMessageRows([...retained, ...rows]).sort((a, b) =>
+        (new Date(b.last_message_at || 0) - new Date(a.last_message_at || 0)) * (unreadSort.value === 'oldest' ? -1 : 1));
+      partialListNotice.value = unavailable.size
+        ? 'Some organizations could not refresh. Available messages are shown.' : '';
+      if (!append) void loadInboxCounts({ passive: true });
+      return unavailable.size === 0;
     }
 
     const params = { agencyId: agencyId.value, limit: 80, hubScope: 1, channel: inboxChannel.value === 'calls' ? 'call' : inboxChannel.value,
@@ -4569,94 +4712,113 @@ async function loadConversations({ quiet = false, append = false, nextUnread = f
     const rows = await scopedGet('/communications/conversations', params, { signal: controller.signal, append });
     if (request !== inboxRequest) return;
     conversations.value = append ? uniqueMessageRows([...conversations.value, ...rows]) : rows; hasMoreConversations.value = rows.length >= 80;
-    await loadInboxCounts();
+    void loadInboxCounts({ passive: true });
   } catch (e) {
-    if (request !== inboxRequest || e?.code === 'ERR_CANCELED' || quiet) return;
-    const status = e?.response?.status;
-    if (status === 403) {
-      error.value = 'Inbox views need Communications access. Use People filters, or open Communications Center.';
-    } else {
-      error.value = messagingError(e, 'Could not load conversations. Please try Refresh.');
+    if (request !== inboxRequest || e?.code === 'ERR_CANCELED') return false;
+    failed = true;
+    if (e?.response?.status === 403) conversations.value = [];
+    if (e?.response?.status !== 403 && lastLoadedListScope === scope && conversations.value.length) {
+      listLoadError.value = '';
+      partialListNotice.value = 'Could not refresh. Showing the last loaded messages.';
+      return false;
     }
+    listLoadError.value = e?.response?.status === 403
+      ? 'Inbox views need Communications access. Use People filters, or open Communications Center.'
+      : messagingError(e, 'Could not load conversations. Please try Refresh.');
+    return false;
   } finally {
-    if (request === inboxRequest) { loadingList.value = false; loadingMoreList.value = false; }
+    if (request === inboxRequest) {
+      loadingList.value = false;
+      loadingMoreList.value = false;
+      if (!failed && !controller.signal.aborted) {
+        listLoadError.value = '';
+        lastLoadedListScope = scope;
+      }
+    }
   }
 }
 
-function currentCountScope() { return JSON.stringify([authStore.user?.id, authStore.user?.role, messageAgencyIds.value, inboxChannel.value, selectedGroupInboxId.value, selectedReviewCategory.value, claimState.value]); }
+function currentCountScope() {
+  return JSON.stringify([authStore.user?.id, authStore.user?.role, messageAgencyIds.value, inboxChannel.value,
+    selectedGroupInboxId.value, selectedReviewCategory.value, claimState.value,
+    inboxChannel.value === 'group' ? scopeAgencyIds().map(id => [id, scopeInboxId(id)]) : null]);
+}
 const ticketAgencyIds = computed(() => messageAgencyIds.value.filter(aid =>
   canAccessTicketDesk(authStore.user, aid) || departmentInboxes.value.some(box => Number(box.agency_id) === aid)
 ));
-let ticketCountRequest = 0;
-async function loadTicketUnreadCounts() {
-  if (sessionBlocked.value) return;
-  const ids = ticketAgencyIds.value;
-  const request = ++ticketCountRequest;
-  const results = await Promise.allSettled(ids.map(aid => api.get('/support-tickets', {
-    params: { agencyId: aid, status: 'open', unread: '1', countOnly: '1' },
-    skipGlobalLoading: true
-  })));
-  if (request !== ticketCountRequest || sessionBlocked.value) return;
-  const counts = results.map(result => result.value?.data || {});
-  ticketUnreadCounts.value = {
-    mine: counts.reduce((sum, row) => sum + Number(row.mine || 0), 0),
-    total: counts.reduce((sum, row) => sum + Number(row.total || 0), 0)
-  };
+function loadTicketUnreadCounts({ passive = false } = {}) {
+  if (inboxReadsSuspended.value) return;
+  const ids = [...ticketAgencyIds.value];
+  return ticketReadLane.run(ids.join(','), async signal => {
+    if (!ids.length) {
+      ticketUnreadCounts.value = { mine: 0, total: 0 };
+      return true;
+    }
+    try {
+      const { data } = await api.get('/support-tickets', {
+        params: { agencyId: ids[0], status: 'open', unread: '1', countOnly: '1',
+          agencyScopes: ids.length > 1 ? JSON.stringify(ids.map(agencyId => ({ agencyId }))) : undefined },
+        signal
+      });
+      if (signal.aborted || inboxReadsSuspended.value) return false;
+      ticketUnreadCounts.value = { mine: Number(data?.mine || 0), total: Number(data?.total || 0) };
+      return true;
+    } catch { return false; }
+  }, { recentMs: passive ? 30000 : 0 });
 }
-watch(ticketAgencyIds, () => { void loadTicketUnreadCounts(); }, { immediate: true });
+watch(() => ticketAgencyIds.value.join(','), () => { void loadTicketUnreadCounts({ passive: true }); }, { immediate: true });
 
-// Share only simultaneous reads of the same actor and view. A mutation waits
-// for an older read and then requests fresh counts; completed results are evicted.
-const pendingInboxCounts = new Map();
-function loadInboxCounts({ fresh = false } = {}) {
-  if (sessionBlocked.value || authStore.user?.role === 'school_staff') return Promise.resolve();
-  const scope = currentCountScope();
-  const pending = pendingInboxCounts.get(scope);
-  if (pending) return fresh ? pending.then(() => loadInboxCounts()) : pending;
-  const request = readInboxCounts().finally(() => {
-    if (pendingInboxCounts.get(scope) === request) pendingInboxCounts.delete(scope);
+async function readAttentionSummaries(ids, params, signal) {
+  if (!ids.length) return [];
+  const scopes = ids.map(agencyId => ({
+    agencyId, inboxId: params.channel === 'group' ? Number(scopeInboxId(agencyId)) || undefined : undefined
+  }));
+  const { data } = await api.get('/communications/attention-summary', {
+    params: { ...params, ...scopes[0], hubScope: 1, includeGlobal: '1',
+      agencyScopes: scopes.length > 1 ? JSON.stringify(scopes) : undefined },
+    signal
   });
-  pendingInboxCounts.set(scope, request);
-  return request;
+  if (scopes.length === 1) return [data?.summary || {}];
+  if (!Array.isArray(data?.pages) || data.pages.some(page => page?.unavailable)) throw new Error('Some message counts are unavailable.');
+  return data.pages.filter(page => !page.inaccessible).map(page => page.summary || {});
 }
-async function readInboxCounts() {
-  if (authStore.user?.role === 'school_staff') return;
+
+function loadInboxCounts({ passive = false, fresh = false } = {}) {
+  if (inboxReadsSuspended.value || authStore.user?.role === 'school_staff') return;
   const countScope = currentCountScope();
-  if (!agencyId.value) {
-    inboxCounts.value = { unread: 0, snoozed: 0, unknown: 0, queued: 0 };
-    return;
-  }
-  try {
-    const summaries = await Promise.all(messageAgencyIds.value.map(async (aid, index) => {
-      const { data } = await api.get('/communications/attention-summary', { params: { agencyId: aid, hubScope: 1, includeGlobal: index === 0 ? '1' : '0' }, skipGlobalLoading: true });
-      return data?.summary || {};
-    }));
-    const s = mergeInboxSummaries(summaries);
-    if (!selectedReviewCategory.value && (inboxChannel.value === 'email' || (inboxChannel.value === 'group' && (selectedGroupInboxId.value != null || claimState.value)))) {
-      const scoped = await Promise.all(scopeAgencyIds().map(async (aid, index) => {
-        const { data } = await api.get('/communications/attention-summary', { params: { agencyId: aid, hubScope: 1, includeGlobal: index === 0 ? '1' : '0', channel: inboxChannel.value, inboxId: inboxChannel.value === 'group' ? scopeInboxId(aid) : undefined, claimState: inboxChannel.value === 'group' ? claimState.value || undefined : undefined }, skipGlobalLoading: true });
-        return data?.summary || {};
-      }));
-      if (countScope !== currentCountScope() || sessionBlocked.value) return;
-      scopedCountScope.value = countScope;
-      scopedInboxCounts.value = mergeInboxSummaries(scoped);
-    } else scopedInboxCounts.value = null;
-    if (countScope !== currentCountScope() || sessionBlocked.value) return;
-    inboxCounts.value = {
-      ...inboxCounts.value,
-      unread: Number(s.unread || 0),
-      unreadByChannel: s.unreadByChannel || null,
-      unreadByInbox: s.unreadByInbox || {}, reviewByCategory: s.reviewByCategory || {},
-      claimedTicketNoticesByInbox: s.claimedTicketNoticesByInbox || {}, claimedTicketNoticesByChannel: s.claimedTicketNoticesByChannel || {},
-      snoozed: Number(s.snoozed || 0),
-      unknown: Number(s.unknownSenders || 0), unknownByInbox: s.unknownByInbox || {}, unknownByChannel: s.unknownByChannel || {}
-    };
-    communicationsCountsStore.unreadMessagesCount = inboxCounts.value.unread;
-    emit('unread-change', inboxCounts.value.unread);
-  } catch {
-    /* keep prior counts */
-  }
-  await refreshQueuedCount();
+  const ids = [...messageAgencyIds.value];
+  const channel = inboxChannel.value;
+  const useScopedCounts = !selectedReviewCategory.value && (channel === 'email' || (channel === 'group' && (selectedGroupInboxId.value != null || claimState.value)));
+  const claim = claimState.value;
+  const scopedIds = [...scopeAgencyIds()];
+  return countReadLane.run(countScope, async signal => {
+    if (!ids.length) {
+      inboxCounts.value = { unread: 0, snoozed: 0, unknown: 0, queued: 0 };
+      return true;
+    }
+    try {
+      const summaries = await readAttentionSummaries(ids, {}, signal);
+      if (signal.aborted || countScope !== currentCountScope()) return false;
+      const s = mergeInboxSummaries(summaries);
+      inboxCounts.value = {
+        ...inboxCounts.value,
+        unread: Number(s.unread || 0),
+        unreadByChannel: s.unreadByChannel || null,
+        unreadByInbox: s.unreadByInbox || {}, reviewByCategory: s.reviewByCategory || {},
+        claimedTicketNoticesByInbox: s.claimedTicketNoticesByInbox || {}, claimedTicketNoticesByChannel: s.claimedTicketNoticesByChannel || {},
+        snoozed: Number(s.snoozed || 0),
+        unknown: Number(s.unknownSenders || 0), unknownByInbox: s.unknownByInbox || {}, unknownByChannel: s.unknownByChannel || {}
+      };
+      communicationsCountsStore.unreadMessagesCount = inboxCounts.value.unread;
+      if (useScopedCounts) {
+        const scoped = await readAttentionSummaries(scopedIds, { channel, claimState: channel === 'group' ? claim || undefined : undefined }, signal);
+        if (signal.aborted || countScope !== currentCountScope()) return false;
+        scopedCountScope.value = countScope;
+        scopedInboxCounts.value = mergeInboxSummaries(scoped);
+      } else scopedInboxCounts.value = null;
+      return true;
+    } catch { return false; }
+  }, { recentMs: passive ? backgroundRefreshMs : 0, fresh });
 }
 
 function inboxBadgeCount(id) {
@@ -5013,8 +5175,9 @@ function createReminderStub() {
 
 let peopleListRequest = 0;
 async function loadList() {
+  if (inboxReadsSuspended.value) return;
   const request = ++peopleListRequest;
-  const current = () => request === peopleListRequest && !sessionBlocked.value;
+  const current = () => request === peopleListRequest && !inboxReadsSuspended.value;
   loadingList.value = true;
   error.value = '';
   try {
@@ -5868,19 +6031,6 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
   }
 }
 
-watch(
-  () => agencyStore.currentAgency?.id,
-  () => {
-    selected.value = null;
-    selectedConversation.value = null;
-    conversationPreview.value = null;
-    timeline.value = [];
-    recentFiles.value = [];
-    recentActivity.value = [];
-    conversations.value=[];listSearch.value='';restoreMailboxView();
-  }
-);
-
 let listSearchTimer = null;
 watch(listSearch, () => {
   clearTimeout(listSearchTimer);hasMoreEmailResults.value=false;
@@ -5892,7 +6042,7 @@ watch(listSearch, () => {
 });
 
 let linkedSecureRequest=0;
-const linkedSecureScope=()=>JSON.stringify([route.query.secureRecipient,route.query.secureGuardianUserId,route.query.secureClientId,route.query.agencyId,route.query.threadId,route.query.messageId,authStore.user?.id,authStore.user?.role,sessionBlocked.value]);
+const linkedSecureScope=()=>JSON.stringify([route.query.secureRecipient,route.query.secureGuardianUserId,route.query.secureClientId,route.query.agencyId,route.query.threadId,route.query.messageId,authStore.user?.id,authStore.user?.role,inboxReadsSuspended.value]);
 function clearLinkedSecureComposer(){
  timelineRequestId++;selected.value=null;selectedConversation.value=null;conversationPreview.value=null;timeline.value=[];recentFiles.value=[];recentActivity.value=[];composeBody.value='';composeSubject.value='';composeCc.value='';composeBcc.value='';composeAttachments.value=[];chatStagedAttachments.value=[];chatThreadId.value=null;sendError.value='';
 }
@@ -5901,7 +6051,7 @@ async function openLinkedSecureClient(){
  if(!raw)return;
  clearLinkedSecureComposer();error.value='';
  const clientId=Number(raw),aid=Number(route.query.agencyId),current=()=>request===linkedSecureRequest&&scope===linkedSecureScope();
- if(sessionBlocked.value)return;
+ if(inboxReadsSuspended.value)return;
  if(!['super_admin','admin','support','staff','clinical_practice_assistant','provider','provider_plus','supervisor'].includes(String(authStore.user?.role||'').toLowerCase())){error.value='Secure client messaging is not available from this account.';return;}
  if(!/^[1-9]\d*$/.test(raw)||!Number.isSafeInteger(clientId)||!Number.isSafeInteger(aid)||aid<1){error.value='Choose a client and agency to open the secure composer.';return;}
  try{
@@ -5957,11 +6107,11 @@ watch(()=>[route.query.secureRecipient,route.query.secureGuardianUserId,route.qu
 let linkedThreadRequest=0;
 async function openLinkedSecureThread() {
  const request=++linkedThreadRequest, raw=String(route.query.threadId||'');
- if(!raw || route.query.secureClientId || sessionBlocked.value)return;
+ if(!raw || route.query.secureClientId || inboxReadsSuspended.value)return;
  if(!/^[1-9]\d*$/.test(raw)){error.value='Invalid secure conversation link.';return;}
  try {
   const {data}=await api.get(`/chat/threads/${Number(raw)}/meta`,{skipGlobalLoading:true});
-  if(request!==linkedThreadRequest||String(route.query.threadId)!==raw||sessionBlocked.value)return;
+  if(request!==linkedThreadRequest||String(route.query.threadId)!==raw||inboxReadsSuspended.value)return;
   if(data.message_channel!=='secure'||!Number(data.client_id)||!Number(data.agency_id))throw Error('This secure conversation is unavailable to your account.');
   await router.replace({path:route.path,query:{...route.query,secureClientId:String(data.client_id),agencyId:String(data.agency_id),channel:'secure'}});
  } catch(e){if(request===linkedThreadRequest)error.value=e.response?.data?.error?.message||e.message||'The linked secure conversation could not be opened.';}
@@ -5973,7 +6123,7 @@ async function openLinkedConversation() {
   const request = ++linkedConversationRequest;
   let id = Number(route.query.conversationId);
   const notificationId = Number(route.query.smsNotificationId);
-  if (sessionBlocked.value) return;
+  if (inboxReadsSuspended.value) return;
   try {
     if (Number.isSafeInteger(notificationId) && notificationId > 0) {
       const { data } = await api.get(`/communications/sms-notifications/${notificationId}/conversation`, { skipGlobalLoading: true });
@@ -5981,52 +6131,107 @@ async function openLinkedConversation() {
     }
     if (!Number.isSafeInteger(id) || id <= 0 || request !== linkedConversationRequest) return;
     const { data } = await api.get(`/communications/conversations/${id}`, { params: { markRead: '0' }, skipGlobalLoading: true });
-    if (request === linkedConversationRequest && !sessionBlocked.value && data?.conversation) await pickConversation(data.conversation);
+    if (request === linkedConversationRequest && !inboxReadsSuspended.value && data?.conversation) await pickConversation(data.conversation);
   } catch (e) {
     if (request === linkedConversationRequest) error.value = e?.response?.data?.error?.message || 'This conversation is unavailable to your account';
   }
 }
 watch(() => [route.query.conversationId, route.query.smsNotificationId, sessionBlocked.value], () => openLinkedConversation());
 
-watch(sessionBlocked, (blocked, wasBlocked) => {
-  if (blocked) readerFullscreen.value = false;
+watch(inboxReadsSuspended, (blocked, wasBlocked) => {
+  if (blocked) {
+    if (sessionBlocked.value) readerFullscreen.value = false;
+    clearTimeout(mailPollTimer);
+    inboxController?.abort();
+    emailReadController?.abort();
+    [countReadLane, queueReadLane, ticketReadLane, membershipReadLane].forEach(lane => lane.cancel());
+  }
   if (!blocked && wasBlocked) {
-    if (selectedConversation.value && !conversationPreview.value && !loadingEmail.value) void pickConversation(selectedConversation.value);
-    refreshMailInBackground();
+    nextBackgroundReadAt = -Infinity;
+    if (!workspaceStarted) void nextTick(initializeMessagesWorkspace);
+    else {
+      if (selectedConversation.value && !conversationPreview.value && !loadingEmail.value) void pickConversation(selectedConversation.value);
+      void loadGroupMemberships();
+      if (!refreshMailInBackground()) scheduleMailRefresh();
+    }
   }
 });
 
 watch([() => route.query.folder, () => route.query.channel], () => {
-  if (route.query.folder || route.query.channel) restoreMailboxView();
+  if (!inboxReadsSuspended.value && (route.query.folder || route.query.channel)) restoreMailboxView();
 });
-watch(agencyId, () => { departmentInboxes.value = []; internalGroups.value = []; selectedGroupInboxId.value = null; selectedReviewCategory.value = null; activeTicketId.value = null; void loadGroupMemberships(); });
+watch([() => authStore.user?.id, agencyId, () => messageAgencyIds.value.join(',')], ([viewer, aid], [oldViewer, oldAgency]) => {
+  const switchedContext = viewer !== oldViewer || aid !== oldAgency;
+  if (switchedContext) {
+    closePerson();
+    selectedConversation.value = null;
+    conversationPreview.value = null;
+    selectedGroupInboxId.value = null;
+    selectedReviewCategory.value = null;
+    activeTicketId.value = null;
+    listSearch.value = '';
+  }
+  departmentInboxes.value = [];
+  internalGroups.value = [];
+  inboxController?.abort();
+  ++inboxRequest;
+  loadingList.value = false;
+  loadingMoreList.value = false;
+  conversations.value = [];
+  queuedItems.value = [];
+  inboxCounts.value = { unread: 0, snoozed: 0, unknown: 0, queued: 0 };
+  ticketUnreadCounts.value = { mine: 0, total: 0 };
+  lastLoadedListScope = null;
+  listLoadError.value = '';
+  partialListNotice.value = '';
+  [countReadLane, queueReadLane, ticketReadLane, membershipReadLane].forEach(lane => lane.cancel());
+  if (hubMounted && !inboxReadsSuspended.value) {
+    if (!workspaceStarted) {
+      initializeMessagesWorkspace();
+      return;
+    }
+    void loadGroupMemberships();
+    if (switchedContext) restoreMailboxView();
+    else if (isConversationMode.value) void loadConversations();
+    else if (isQueuedMode.value) void loadQueued();
+    void loadInboxCounts({ passive: true });
+    void loadTicketUnreadCounts({ passive: true });
+    if (!isQueuedMode.value) void refreshQueuedCount();
+  } else if (switchedContext) workspaceStarted = false;
+});
+function initializeMessagesWorkspace() {
+  if (workspaceStarted || !hubMounted || inboxReadsSuspended.value || !agencyId.value) return;
+  workspaceStarted = true;
+  restoreMailboxView();
+  scheduleMailRefresh();
+  if (route.query.secureClientId) openLinkedSecureClient();
+  else if (route.query.threadId) openLinkedSecureThread();
+  else openLinkedConversation();
+  loadInboxCounts({ passive: true });
+  loadTicketUnreadCounts({ passive: true });
+  if (!isQueuedMode.value) refreshQueuedCount();
+  loadGroupMemberships();
+  loadSendDelayPrefs();
+}
 onMounted(() => {
   window.addEventListener('keydown', onReaderEscape);
   window.addEventListener('scroll', onGroupPageScroll, { capture: true, passive: true });
-  restoreMailboxView();
-  mailPollTimer = setInterval(refreshMailInBackground, 15000);
+  hubMounted = true;
   window.addEventListener('focus', refreshMailInBackground);
   window.addEventListener('online', refreshMailInBackground);
   window.addEventListener('message', onComposerMessage);
   window.addEventListener('email-workspace-changed', onWorkspaceChanged);
-  if(route.query.secureClientId)openLinkedSecureClient();else if(route.query.threadId)openLinkedSecureThread();else openLinkedConversation();
   document.addEventListener('click', onDocClickClosePickers);
-  loadInboxCounts();
-  loadGroupMemberships();
-  loadSendDelayPrefs();
-  queuedPollTimer = setInterval(() => {
-    if (!sessionBlocked.value && !document.hidden && (inboxCounts.value.queued > 0 || navId.value === 'queued' || undoBanner.value)) {
-      refreshQueuedCount();
-      if (navId.value === 'queued') loadQueued();
-    }
-  }, 4000);
+  initializeMessagesWorkspace();
 });
 onUnmounted(() => {
   linkedSecureRequest++;
   window.removeEventListener('keydown', onReaderEscape);
   window.removeEventListener('scroll', onGroupPageScroll, true);
   releaseReaderScroll?.();
-  clearInterval(mailPollTimer);
+  hubMounted = false;
+  clearTimeout(mailPollTimer);
+  [countReadLane, queueReadLane, ticketReadLane, membershipReadLane].forEach(lane => lane.cancel());
   clearTimeout(hoverTimer); clearTimeout(hidePreviewTimer);
   window.removeEventListener('focus', refreshMailInBackground);
   window.removeEventListener('online', refreshMailInBackground);
@@ -6036,14 +6241,12 @@ onUnmounted(() => {
   window.removeEventListener('email-workspace-changed', onWorkspaceChanged);
   clearUndoBanner();
   clearPreviewArchiveReceipt();
-  ++ticketCountRequest;
   clearTimeout(staffSuggestTimer);
   clearTimeout(peopleTimer);
   clearTimeout(listSearchTimer);
   clearTimeout(smartReplyTimer);
   clearTimeout(draftSaveTimer);
   clearTimeout(draftHintTimer);
-  if (queuedPollTimer) clearInterval(queuedPollTimer);
   document.removeEventListener('click', onDocClickClosePickers);
 });
 

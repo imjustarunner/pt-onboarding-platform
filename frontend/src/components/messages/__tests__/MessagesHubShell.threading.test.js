@@ -8,8 +8,13 @@ import api from '../../../services/api';
 import { openEmailComposer } from '../../../utils/emailComposerWindow';
 vi.mock('../../../utils/emailComposerWindow',()=>({openEmailComposer:vi.fn()}));
 vi.mock('../../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn(), patch: vi.fn() } }));
-vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({ currentAgency: { id: 2 }, userAgencies: [{ id: 2 }] }) }));
-vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: { id: 5, role: 'provider' } }) }));
+const workspaceFixture = vi.hoisted(() => ({ ids: [2], role: 'provider' }));
+vi.mock('../../../store/agency', () => ({
+  useAgencyStore: () => ({ currentAgency: { id: 2 }, userAgencies: workspaceFixture.ids.map(id => ({ id, organization_type: 'agency' })) })
+}));
+vi.mock('../../../store/auth', () => ({
+  useAuthStore: () => ({ user: { id: 5, role: workspaceFixture.role, authProvider: 'google' } })
+}));
 const routing = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/messages', params: {}, query: {} }), useRouter: () => routing }));
 vi.mock('../../../store/communicationsCounts', () => ({ useCommunicationsCountsStore: () => ({ unreadMessagesCount: 0 }) }));
@@ -19,6 +24,8 @@ let wrapper;
 let state;
 let lock;
 beforeEach(async () => {
+  workspaceFixture.ids = [2];
+  workspaceFixture.role = 'provider';
   localStorage.removeItem('messaging-view:5:2');
   vi.clearAllMocks();
   lock = reactive({isLocked:false,warningActive:false});
@@ -35,7 +42,10 @@ beforeEach(async () => {
   state.timeline = [msg(10), msg(20)];
   await nextTick();
 });
-afterEach(() => wrapper?.unmount());
+afterEach(() => {
+  wrapper?.unmount();
+  vi.useRealTimers();
+});
 describe('scoped message workspace', () => {
   it('shows ordinary school group email with its group icon, even without a ticket', async () => {
     state.selected = null;
@@ -472,6 +482,112 @@ it('loads only the current user’s explicit drafts', async () => {
 });
 
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;}); return {promise,resolve,reject}; };
+it('bounds slow inbox, ticket and queued HTTP reads for a six-agency SSO session', async () => {
+  wrapper.unmount();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  workspaceFixture.ids = [2, 450, 442, 6, 1, 377];
+  workspaceFixture.role = 'super_admin';
+  const queued = deferred();
+  const inbox = deferred();
+  const tickets = deferred();
+  api.get.mockClear();
+  api.get.mockImplementation((url, config) => {
+    if (url === '/messages/hub/inbox') return inbox.promise;
+    if (url === '/messages/hub/queued') return queued.promise;
+    if (url === '/support-tickets') return tickets.promise;
+    if (url === '/communications/attention-summary') {
+      const scopes = JSON.parse(config.params.agencyScopes);
+      return Promise.resolve({ data: { pages: scopes.map(scope => ({ agencyId: scope.agencyId, summary: {} })) } });
+    }
+    return Promise.resolve({ data: {} });
+  });
+  wrapper = shallowMount(Hub, { global: { stubs: { RouterLink: true, Teleport: false } } });
+  state = wrapper.vm.$.setupState;
+  await flushPromises();
+  const hotPaths = ['/messages/hub/inbox', '/messages/hub/queued', '/support-tickets', '/communications/attention-summary'];
+  const calls = path => api.get.mock.calls.filter(([url]) => url === path);
+  for (const path of hotPaths) {
+    expect(calls(path)).toHaveLength(1);
+    expect(JSON.parse(calls(path)[0][1].params.agencyScopes).map(scope => scope.agencyId)).toEqual(workspaceFixture.ids);
+  }
+  for (let attempt = 0; attempt < 24; attempt++) {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(2500);
+  }
+  for (const path of hotPaths) expect(calls(path)).toHaveLength(1);
+  inbox.resolve({ data: { pages: workspaceFixture.ids.map(agencyId => ({ agencyId, items: [] })) } });
+  queued.resolve({ data: { pages: workspaceFixture.ids.map(agencyId => ({ agencyId, items: [] })) } });
+  tickets.resolve({ data: { mine: 1, total: 2 } });
+  await flushPromises();
+  expect(state.loadingList).toBe(false);
+  expect(state.ticketUnreadCounts).toMatchObject({ mine: 1, total: 2 });
+});
+
+it('retains healthy agency rows through a partial failure, then clears the notice on recovery', async () => {
+  wrapper.unmount();
+  workspaceFixture.ids = [2, 6];
+  workspaceFixture.role = 'super_admin';
+  let agencyFailure;
+  api.get.mockImplementation(async (url, config) => {
+    const ids = config?.params?.agencyScopes ? JSON.parse(config.params.agencyScopes).map(scope => scope.agencyId) : [];
+    if (url === '/messages/hub/inbox') return { data: { pages: ids.map(agencyId => agencyFailure && agencyId === 6
+      ? { agencyId, [agencyFailure]: true }
+      : { agencyId, items: [{ id: agencyId, channel: 'email', displayName: `Agency ${agencyId} message` }] }) } };
+    if (url === '/communications/attention-summary') return { data: { pages: ids.map(agencyId => ({ agencyId, summary: {} })) } };
+    if (url === '/messages/hub/queued') return { data: { pages: ids.map(agencyId => ({ agencyId, items: [] })) } };
+    return { data: {} };
+  });
+  wrapper = shallowMount(Hub, { global: { stubs: { RouterLink: true, Teleport: false } } });
+  state = wrapper.vm.$.setupState;
+  await flushPromises();
+  expect(state.conversations.map(row => row.id)).toEqual([2, 6]);
+  agencyFailure = 'unavailable';
+  await state.refreshMail({ quiet: true });
+  expect(state.conversations.map(row => row.id)).toEqual([6, 2]);
+  expect(wrapper.text()).toContain('Some organizations could not refresh.');
+  expect(wrapper.text()).not.toContain('Messages could not be loaded');
+  agencyFailure = undefined;
+  await state.refreshMail({ quiet: true });
+  expect(wrapper.text()).not.toContain('Some organizations could not refresh.');
+  expect(state.conversations.map(row => row.id)).toEqual([2, 6]);
+  agencyFailure = 'inaccessible';
+  await state.refreshMail({ quiet: true });
+  expect(state.conversations.map(row => row.id)).toEqual([2]);
+});
+
+it('keeps a closed drawer idle until it opens and cancels polling again on close', async () => {
+  wrapper.unmount();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  api.get.mockClear();
+  wrapper = shallowMount(Hub, { props: { layout: 'drawer', active: false }, global: { stubs: { RouterLink: true } } });
+  await flushPromises();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(api.get).not.toHaveBeenCalled();
+  await wrapper.setProps({ active: true });
+  await flushPromises();
+  expect(api.get.mock.calls.filter(([url]) => url === '/messages/hub/inbox')).toHaveLength(1);
+  await wrapper.setProps({ active: false });
+  api.get.mockClear();
+  window.dispatchEvent(new Event('focus'));
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(api.get).not.toHaveBeenCalled();
+});
+
+it('clears a failed first load on the next successful background refresh', async () => {
+  state.selected = null;
+  state.navId = 'inbox';
+  api.get.mockRejectedValueOnce({ response: { status: 503 } });
+  await state.loadConversations();
+  expect(wrapper.text()).toContain('Could not load conversations.');
+  api.get.mockImplementation(async url => ({ data: url === '/messages/hub/inbox'
+    ? { items: [{ id: 21, channel: 'email', displayName: 'Recovered conversation' }] } : {} }));
+  await state.refreshMail({ quiet: true });
+  expect(wrapper.text()).toContain('Recovered conversation');
+  expect(wrapper.text()).not.toContain('Could not load conversations.');
+});
+
 it('does not let a background poll supersede a user’s folder request', async () => {
   const pending=deferred(); api.get.mockReturnValueOnce(pending.promise);
   state.navId='inbox'; const loading=state.loadConversations();
@@ -871,7 +987,7 @@ it('opens the provider composer with the explicitly chosen forwarding reply reci
 it('coalesces overlapping inbox counts, evicts completed reads and refreshes after a mutation',async()=>{
  api.get.mockClear();const first=deferred();
  api.get.mockImplementation(url=>url==='/communications/attention-summary'?first.promise:Promise.resolve({data:{}}));
- const a=state.loadInboxCounts(),b=state.loadInboxCounts();
+ const a=state.loadInboxCounts(),b=state.loadInboxCounts();await flushPromises();
  expect(api.get.mock.calls.filter(([url])=>url==='/communications/attention-summary')).toHaveLength(1);
  const changed=state.loadInboxCounts({fresh:true});
  api.get.mockImplementation(async()=>({data:{summary:{unread:8}}}));

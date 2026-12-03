@@ -1,3 +1,4 @@
+import { readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { annotateManagedGroupEmailAvailability } from '../services/managedWorkspaceGroupAccess.service.js';
 import { decodeMessageFeedCursor } from '../utils/messageFeedCursor.js';
 import { openQueuedMessage } from '../services/secureQueuePayload.service.js';
@@ -1065,59 +1066,34 @@ export const getMessagesHubSmartReply = async (req, res, next) => {
  * GET /api/messages/hub/unread?agencyId=&sort=newest|oldest&limit=
  * Unified unread feed: email conversations + chat/channel threads.
  */
-export const getMessagesHubUnread = async (req, res, next) => {
-  try {
-    const agencyId = parseAgencyId(req);
-    if (!agencyId) {
-      return res.status(400).json({ error: { message: 'agencyId is required' } });
-    }
-    const sort = String(req.query.sort || 'newest').toLowerCase() === 'oldest' ? 'oldest' : 'newest';
-    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '80'), 10) || 80, 1), 120);
-    const data = await listHubUnreadFeed({
-      agencyId,
-      userId: req.user.id,
-      limit, cursor: decodeMessageFeedCursor(req.query.cursor),
-      channel: String(req.query.channel || 'all'),
-      sort,
-      inboxId: Number(req.query.inboxId) || null,
-      claimState: req.query.claimState,
-      includeGlobal: req.query.includeGlobal !== '0',
-      category: String(req.query.category || '') || null
-    });
-    res.json(data);
-  } catch (e) {
-    next(e);
-  }
-};
+export const getMessagesHubUnread = (req, res, next) => getMessagesHubFeed(req, res, next, listHubUnreadFeed);
 
-/**
- * GET /api/messages/hub/inbox?agencyId=&sort=newest|oldest&limit=
- * Running conversation list (read + unread) across email, secure, internal, SMS, groups.
- */
-export const getMessagesHubInbox = async (req, res, next) => {
+/** Running conversation list across email, secure, internal, SMS and groups. */
+export const getMessagesHubInbox = (req, res, next) => getMessagesHubFeed(req, res, next, listHubInboxFeed);
+
+async function getMessagesHubFeed(req, res, next, listFeed) {
   try {
-    const agencyId = parseAgencyId(req);
-    if (!agencyId) {
-      return res.status(400).json({ error: { message: 'agencyId is required' } });
-    }
     const sort = String(req.query.sort || 'newest').toLowerCase() === 'oldest' ? 'oldest' : 'newest';
     const limit = Math.min(Math.max(parseInt(String(req.query.limit || '80'), 10) || 80, 1), 120);
-    const data = await listHubInboxFeed({
-      agencyId,
-      userId: req.user.id,
-      limit, cursor: decodeMessageFeedCursor(req.query.cursor),
-      channel: String(req.query.channel || 'all'),
-      sort,
-      inboxId: Number(req.query.inboxId) || null,
-      claimState: req.query.claimState,
-      includeGlobal: req.query.includeGlobal !== '0',
-      category: String(req.query.category || '') || null
+    const loadFeed = ({ agencyId, cursor, inboxId }, includeGlobal) => listFeed({
+      agencyId, userId: req.user.id, limit, cursor: decodeMessageFeedCursor(cursor),
+      channel: String(req.query.channel || 'all'), sort, inboxId,
+      claimState: req.query.claimState, includeGlobal, category: String(req.query.category || '') || null
     });
-    res.json(data);
-  } catch (e) {
-    next(e);
+    if (req.query.agencyScopes != null) {
+      const scopes = readConversaAgencyScopes(req.query.agencyScopes);
+      const pages = await readConversaAgencies({ scopes, userId: req.user.id, res, previewAgencyId: req.auricwellPreview?.agencyId }, loadFeed);
+      if (!res.destroyed) res.json({ pages });
+      return;
+    }
+    const agencyId = parseAgencyId(req);
+    if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
+    res.json(await loadFeed({ agencyId, cursor: req.query.cursor, inboxId: Number(req.query.inboxId) || null },
+      req.query.includeGlobal !== '0'));
+  } catch (error) {
+    next(error);
   }
-};
+}
 
 /**
  * POST /api/messages/hub/people/:personKey/unread?agencyId=
@@ -1150,83 +1126,95 @@ export const postMessagesHubMarkUnread = async (req, res, next) => {
  */
 export const getMessagesHubQueued = async (req, res, next) => {
   try {
-    const agencyId = parseAgencyId(req);
-    const hubRows = await listHubQueuedMessages({
-      userId: req.user.id,
-      agencyId: agencyId || null,
-      limit: 60
-    });
-    const items = (hubRows || []).map((r) => ({
-      id: `hubq-${r.id}`,
-      queueId: Number(r.id),
-      source: 'hub_queue',
-      channel: r.channel,
-      personKey: r.person_key,
-      bodyPreview: r.channel === 'secure' ? 'Secure message — open to read' : String(r.body || '').slice(0, 200),
-      subject: r.channel === 'secure' ? 'Secure message' : r.subject || null,
-      scheduledSendAt: r.scheduled_send_at,
-      queueReason: r.queue_reason,
-      agencyId: r.agency_id
-    }));
-
-    // Scheduled / undo-delayed emails authored by this user
-    try {
-      const params = [req.user.id];
-      let agencyClause = '';
-      if (agencyId) {
-        agencyClause = 'AND c.agency_id = ?';
-        params.push(agencyId);
-      }
-      const [emailRows] = await pool.execute(
-        `SELECT m.id AS message_id, m.conversation_id, m.body_text, m.subject,
-                m.scheduled_send_at, m.undo_expires_at, c.agency_id, c.channel
-         FROM communication_messages m
-         JOIN communication_conversations c ON c.id = m.conversation_id
-         WHERE m.author_user_id = ?
-           AND m.direction = 'outbound'
-           AND m.send_status = 'scheduled'
-           AND COALESCE(m.is_internal_note, 0) = 0
-           ${agencyClause}
-         ORDER BY COALESCE(m.scheduled_send_at, m.created_at) ASC
-         LIMIT 60`,
-        params
-      );
-      for (const r of emailRows || []) {
-        items.push({
-          id: `email-${r.message_id}`,
-          source: 'email',
-          channel: 'email',
-          conversationId: Number(r.conversation_id),
-          messageId: Number(r.message_id),
-          bodyPreview: String(r.body_text || '').slice(0, 200),
-          subject: r.subject || null,
-          scheduledSendAt: r.scheduled_send_at || r.undo_expires_at,
-          queueReason:
-            r.undo_expires_at &&
-            r.scheduled_send_at &&
-            Math.abs(new Date(r.scheduled_send_at) - new Date(r.undo_expires_at)) < 2000
-              ? 'undo_delay'
-              : 'schedule',
-          agencyId: r.agency_id
-        });
-      }
-    } catch (e) {
-      console.warn('[getMessagesHubQueued] email:', e?.message || e);
+    if (req.query.agencyScopes != null) {
+      const scopes = readConversaAgencyScopes(req.query.agencyScopes);
+      const pages = await readConversaAgencies({ scopes, userId: req.user.id, res, previewAgencyId: req.auricwellPreview?.agencyId },
+        ({ agencyId }) => readMessagesHubQueued(req.user.id, agencyId, { batch: true }));
+      if (!res.destroyed) res.json({ pages });
+      return;
     }
-
-    items.sort(
-      (a, b) =>
-        new Date(a.scheduledSendAt || 0).getTime() - new Date(b.scheduledSendAt || 0).getTime()
-    );
-    const hubCount = await countHubQueuedMessages({
-      userId: req.user.id,
-      agencyId: agencyId || null
-    }).catch(() => hubRows?.length || 0);
-    res.json({ items, count: items.length, hubCount });
-  } catch (e) {
-    next(e);
+    res.json(await readMessagesHubQueued(req.user.id, parseAgencyId(req)));
+  } catch (error) {
+    next(error);
   }
 };
+
+async function readMessagesHubQueued(userId, agencyId, { batch = false } = {}) {
+  const hubRows = await listHubQueuedMessages({
+    userId: userId,
+    agencyId: agencyId || null,
+    limit: 60
+  });
+  const items = (hubRows || []).map((r) => ({
+    id: `hubq-${r.id}`,
+    queueId: Number(r.id),
+    source: 'hub_queue',
+    channel: r.channel,
+    personKey: r.person_key,
+    bodyPreview: r.channel === 'secure' ? 'Secure message — open to read' : String(r.body || '').slice(0, 200),
+    subject: r.channel === 'secure' ? 'Secure message' : r.subject || null,
+    scheduledSendAt: r.scheduled_send_at,
+    queueReason: r.queue_reason,
+    agencyId: r.agency_id
+  }));
+
+  // Scheduled / undo-delayed emails authored by this user
+  try {
+    const params = [userId];
+    let agencyClause = '';
+    if (agencyId) {
+      agencyClause = 'AND c.agency_id = ?';
+      params.push(agencyId);
+    }
+    const [emailRows] = await pool.execute(
+      `SELECT m.id AS message_id, m.conversation_id, m.body_text, m.subject,
+              m.scheduled_send_at, m.undo_expires_at, c.agency_id, c.channel
+       FROM communication_messages m
+       JOIN communication_conversations c ON c.id = m.conversation_id
+       WHERE m.author_user_id = ?
+         AND m.direction = 'outbound'
+         AND m.send_status = 'scheduled'
+         AND COALESCE(m.is_internal_note, 0) = 0
+         ${agencyClause}
+       ORDER BY COALESCE(m.scheduled_send_at, m.created_at) ASC
+       LIMIT 60`,
+      params
+    );
+    for (const r of emailRows || []) {
+      items.push({
+        id: `email-${r.message_id}`,
+        source: 'email',
+        channel: 'email',
+        conversationId: Number(r.conversation_id),
+        messageId: Number(r.message_id),
+        bodyPreview: String(r.body_text || '').slice(0, 200),
+        subject: r.subject || null,
+        scheduledSendAt: r.scheduled_send_at || r.undo_expires_at,
+        queueReason:
+          r.undo_expires_at &&
+          r.scheduled_send_at &&
+          Math.abs(new Date(r.scheduled_send_at) - new Date(r.undo_expires_at)) < 2000
+            ? 'undo_delay'
+            : 'schedule',
+        agencyId: r.agency_id
+      });
+    }
+  } catch (e) {
+    if (batch) throw e;
+    console.warn('[getMessagesHubQueued] email:', e?.message || e);
+  }
+
+  items.sort(
+    (a, b) =>
+      new Date(a.scheduledSendAt || 0).getTime() - new Date(b.scheduledSendAt || 0).getTime()
+  );
+  if (batch) return { items };
+  const hubCount = await countHubQueuedMessages({
+    userId: userId,
+    agencyId: agencyId || null
+  }).catch(() => hubRows?.length || 0);
+  return { items, count: items.length, hubCount };
+}
 
 /**
  * POST /api/messages/hub/queued/:id/undo

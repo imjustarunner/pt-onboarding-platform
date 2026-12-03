@@ -1,3 +1,4 @@
+import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import {listAgencyForwardProviders,forwardTicketToProviderInboxes,ticketForwardHistory} from '../services/ticketForwarding.service.js';
 import { supportsTicketEmailReply } from '../services/supportTicketEmailPolicy.js';
 import { listTicketEmailReceipts, ticketEmailPreview, previewTicketReply } from '../services/ticketEmailReceipts.service.js';
@@ -1155,7 +1156,7 @@ async function getAccessibleTicketScopeForUser(userId, role, req) {
  * Apply tenant/platform visibility. Platform support agents see platform tickets
  * even with no tenant memberships; tenant admins see their own platform filings.
  */
-async function applyTicketVisibilityScope({ req, role, where, params, targetScopeFilter = null, agencyIdFilter = null }) {
+async function applyTicketVisibilityScope({ req, role, where, params, targetScopeFilter = null, agencyIdFilter = null, agencyIdsFilter = null }) {
   where.push(ticketMailVisibilitySql('t'));
   const scope = await getAccessibleTicketScopeForUser(req.user.id, role, req);
   if (role === 'school_staff') {
@@ -1203,11 +1204,16 @@ async function applyTicketVisibilityScope({ req, role, where, params, targetScop
     else where.push('1 = 0');
   }
 
-  if (agencyIdFilter && Number.isFinite(agencyIdFilter)) {
-    const access = await ensureAgencyAccess(req, agencyIdFilter);
-    if (!access.ok) return { ...scope, accessError: access };
-    where.push('t.agency_id = ?');
-    params.push(agencyIdFilter);
+  if (agencyIdsFilter || (agencyIdFilter && Number.isFinite(agencyIdFilter))) {
+    if (agencyIdsFilter) {
+      where.push(`t.agency_id IN (${agencyIdsFilter.map(() => '?').join(',')})`);
+      params.push(...agencyIdsFilter);
+    } else {
+      const access = await ensureAgencyAccess(req, agencyIdFilter);
+      if (!access.ok) return { ...scope, accessError: access };
+      where.push('t.agency_id = ?');
+      params.push(agencyIdFilter);
+    }
     if (hasTargetScope) {
       // Explicitly shared support mail also remains visible in its own agency.
       // Audience/department grants are applied separately before pagination.
@@ -1244,6 +1250,15 @@ export const listSupportTicketsQueue = async (req, res, next) => {
     const limitRaw = req.query?.limit ? parseInt(req.query.limit, 10) : 200;
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 500)) : 200;
 
+    let agencyScopes, memberships, agencyIdsFilter = null;
+    if (req.query?.agencyScopes != null) {
+      if (targetScopeFilter) return res.status(400).json({ error: { message: 'Choose an organization ticket queue.' } });
+      agencyScopes = readConversaAgencyScopes(req.query.agencyScopes);
+      memberships = await conversaAgencyMemberships(req.user.id, req.auricwellPreview?.agencyId);
+      agencyIdsFilter = agencyScopes.map(scope => scope.agencyId).filter(id => memberships.has(id));
+      if (!agencyIdsFilter.length) return res.status(403).json({ error: { message: 'Messages organization access required.' } });
+    }
+
     const where = [];
     const params = [];
     const schedulerOwnOnly = role === 'school_staff'
@@ -1255,7 +1270,7 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       role,
       where,
       params,
-      targetScopeFilter,
+      targetScopeFilter, agencyIdsFilter,
       agencyIdFilter: Number.isFinite(agencyIdFilter) ? agencyIdFilter : null
     });
     if (scope?.accessError) {
@@ -1369,6 +1384,7 @@ export const listSupportTicketsQueue = async (req, res, next) => {
     }
 
     const queueSort = normalizeTicketQueueSort(req.query?.sort);
+    const order = ticketQueueOrderSql(queueSort, queueSort === 'priority' && await hasSupportTicketPriorityColumn());
     const sql = `
       SELECT t.*,${queueSort === 'activity' ? ` ${ticketActivitySql} AS last_activity_at,` : ''}${includeReadState ? ` (${ticketUnreadSql(req.user.id)}) AS is_unread,` : ''}
              cb.first_name AS created_by_first_name,
@@ -1396,44 +1412,54 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       LEFT JOIN public_website_support_sites ws ON ws.slug = t.source_website_slug
       LEFT JOIN clients c ON c.id = t.client_id
       ${whereSql}
-      ORDER BY ${ticketQueueOrderSql(queueSort, queueSort === 'priority' && await hasSupportTicketPriorityColumn())}
-      LIMIT ${limit}
     `;
 
-    const [rows] = await pool.execute(sql, params);
-    const tickets = Array.isArray(rows) ? rows : [];
-    const createdByScope = new Map();
-    await Promise.all(
-      tickets.map(async (ticket) => {
-        const clientId = Number(ticket?.client_id || 0);
-        const schoolOrgId = Number(ticket?.school_organization_id || 0);
-        const creatorId = Number(ticket?.created_by_user_id || 0);
-        const creatorRole = String(ticket?.created_by_role || '').toLowerCase();
-        if (!clientId || !schoolOrgId || !creatorId || creatorRole !== 'school_staff') {
-          createdByScope.set(Number(ticket?.id || 0), 'n/a');
-          return;
-        }
-        const key = `${clientId}:${schoolOrgId}:${creatorId}`;
-        if (!createdByScope.has(key)) {
-          const state = await ClientSchoolStaffRoiAccess.resolveSchoolStaffClientAccessState({
-            clientId,
-            schoolOrganizationId: schoolOrgId,
-            schoolStaffUserId: creatorId
-          });
-          createdByScope.set(key, state);
-        }
-        createdByScope.set(Number(ticket?.id || 0), createdByScope.get(key));
-      })
-    );
-    res.json(await Promise.all(tickets.map(async (ticket) => {
-      const senderRoiAccessState = createdByScope.get(Number(ticket?.id || 0)) || 'n/a';
-      const enriched = await ticketForViewer(req,ticket);
-      return {
-        ...enriched,
-        sender_roi_access_state: senderRoiAccessState,
-        sender_is_limited: senderRoiAccessState === 'limited'
-      };
-    })));
+    const load = async (agencyId = null) => {
+      const [rows] = await pool.execute(
+        `${sql} ${agencyId ? 'AND t.agency_id = ?' : ''} ORDER BY ${order} LIMIT ${limit}`,
+        agencyId ? [...params, agencyId] : params
+      );
+      const tickets = Array.isArray(rows) ? rows : [];
+      const createdByScope = new Map();
+      await Promise.all(
+        tickets.map(async (ticket) => {
+          const clientId = Number(ticket?.client_id || 0);
+          const schoolOrgId = Number(ticket?.school_organization_id || 0);
+          const creatorId = Number(ticket?.created_by_user_id || 0);
+          const creatorRole = String(ticket?.created_by_role || '').toLowerCase();
+          if (!clientId || !schoolOrgId || !creatorId || creatorRole !== 'school_staff') {
+            createdByScope.set(Number(ticket?.id || 0), 'n/a');
+            return;
+          }
+          const key = `${clientId}:${schoolOrgId}:${creatorId}`;
+          if (!createdByScope.has(key)) {
+            const state = await ClientSchoolStaffRoiAccess.resolveSchoolStaffClientAccessState({
+              clientId,
+              schoolOrganizationId: schoolOrgId,
+              schoolStaffUserId: creatorId
+            });
+            createdByScope.set(key, state);
+          }
+          createdByScope.set(Number(ticket?.id || 0), createdByScope.get(key));
+        })
+      );
+      return Promise.all(tickets.map(async (ticket) => {
+        const senderRoiAccessState = createdByScope.get(Number(ticket?.id || 0)) || 'n/a';
+        const enriched = await ticketForViewer(req,ticket);
+        return {
+          ...enriched,
+          sender_roi_access_state: senderRoiAccessState,
+          sender_is_limited: senderRoiAccessState === 'limited'
+        };
+      }));
+    };
+    if (agencyScopes) {
+      const pages = await readConversaAgencies({ scopes: agencyScopes, memberships, res },
+        async ({ agencyId }) => ({ tickets: await load(agencyId) }));
+      if (!res.destroyed) res.json({ pages });
+      return;
+    }
+    res.json(await load());
   } catch (e) {
     next(e);
   }

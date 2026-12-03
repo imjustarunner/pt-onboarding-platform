@@ -94,7 +94,7 @@
       </section>
       <!-- ========== MESSAGES (same as My Dashboard) ========== -->
       <section v-show="activeMode === 'messages'" class="cc-mode cc-messages-host">
-        <MessagesHubShell v-if="visitedModes.has('messages')" @personal-read-change="loadPersonalSummary" />
+        <MessagesHubShell v-if="visitedModes.has('messages')" :active="activeMode === 'messages'" @personal-read-change="loadPersonalSummary" />
       </section>
 
       <section v-if="visitedModes.has('team') && canManageTeam" v-show="activeMode === 'team'" class="cc-mode">
