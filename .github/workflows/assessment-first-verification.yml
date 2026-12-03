@@ -9,7 +9,7 @@ permissions:
   actions: read
   checks: read
 concurrency:
-  group: assessment-first-1c70-readonly-verification
+  group: assessment-first-9eb8-readonly-verification
   cancel-in-progress: false
 jobs:
   verify:

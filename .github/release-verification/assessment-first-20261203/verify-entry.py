@@ -4,7 +4,7 @@ import datetime,json,os,subprocess,sys
 out=Path(__file__).parent.resolve();repo=Path(os.environ['GITHUB_WORKSPACE']).resolve()
 read=lambda name:json.loads((out/name).read_text())
 receipt=read('release-receipt.json');sha=receipt['candidateCommit']
-assert sha=='1c701978336f008aa5303f78a8a3401a4cfec0c9'
+assert sha=='9eb8c891f74e2808f0dbe5c78d46f72c1a424658'
 assert os.environ['GITHUB_REPOSITORY']=='imjustarunner/pt-onboarding-platform'
 paths=subprocess.check_output(['git','diff','--name-only',sha,'HEAD'],cwd=repo,text=True).splitlines()
 assert paths and all(p.startswith('.github/release-verification/') or p=='.github/workflows/assessment-first-verification.yml' for p in paths)

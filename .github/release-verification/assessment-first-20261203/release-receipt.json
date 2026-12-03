@@ -3,7 +3,8 @@
   "environment": "ptonboard-dev/us-west3",
   "checkout": "/private/tmp/pt-assessment-first-release-20261203",
   "temporaryPathsCreated": [
-    "/private/tmp/pt-assessment-first-release-20261203"
+    "/private/tmp/pt-assessment-first-release-20261203",
+    "/private/tmp/pt-assessment-model-test-deps-20261203"
   ],
   "releaseBranch": "codex/assessment-first-release-20261203",
   "sourceBranches": [
@@ -19,13 +20,13 @@
   "migrationApplied": true,
   "mainPromoted": true,
   "deployed": false,
-  "status": "Exact accepted commit promoted; paired production builds and main validation running",
+  "status": "All CI-only repairs tested; promoting final candidate with unchanged application code and already-applied migration",
   "startedAt": "2026-12-03T14:04:49.182818+00:00",
   "localDependenciesAvailable": false,
   "validationApproach": "Reuse source evidence and isolated native CI; no local dependency duplication or repeated application build",
   "applicationIdentityAssumed": false,
   "newEmailsSent": 0,
-  "candidateCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+  "candidateCommit": "9eb8c891f74e2808f0dbe5c78d46f72c1a424658",
   "preAcceptanceIncludesSharedNoteWorkspaceCoverage": true,
   "nativeAcceptance": {
     "run": 47123179414,
@@ -60,5 +61,22 @@
     "backfillRowsWritten": 0,
     "algorithm": "INSTANT"
   },
-  "migrationExecutionIdentity": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+  "migrationExecutionIdentity": "github-deployer@ptonboard-dev.iam.gserviceaccount.com",
+  "narrowTestDependencyPath": "/private/tmp/pt-assessment-model-test-deps-20261203",
+  "supersededCandidate": "a3dbe539d0f2c6d425685c6c8f950eb9fbc6cb95",
+  "ciOnlyCorrectionCommit": "a3dbe539d0f2c6d425685c6c8f950eb9fbc6cb95",
+  "applicationRuntimeSourceIdenticalToNativeAcceptedCommit": true,
+  "correctionTestPassed": 6,
+  "originalFailedMainRuns": [
+    47125925149,
+    47125925230
+  ],
+  "narrowTestDependenciesRemoved": true,
+  "narrowTestMetadataRetained": "/private/tmp/pt-assessment-model-test-deps-20261203/.DS_Store",
+  "originalNativeAcceptedCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+  "ciOnlyCorrectionCommits": [
+    "a3dbe539d0f2c6d425685c6c8f950eb9fbc6cb95",
+    "9eb8c891f74e2808f0dbe5c78d46f72c1a424658"
+  ],
+  "ciCompletenessGuardTestsPassed": 34
 }
