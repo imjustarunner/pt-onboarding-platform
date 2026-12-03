@@ -74,6 +74,7 @@ it('sends the staff copy after an approved invitation has been recorded as sent'
   const result = await recordCommunicationSent(invite, {}, { id: 'gmail-91' }, 501, { approved: true });
   expect(result).toMatchObject({ delivery_status: 'sent', peopleOperationsCopy: { status: 'sent' } });
   expect(m.inviteCopy).toHaveBeenCalledWith({
+    deliveryId: 'gmail-91',
     agencyId: invite.agency_id, userId: invite.user_id, templateType: invite.template_type,
     generatedByUserId: 501, source: 'manual', message: expect.objectContaining({ subject: invite.subject })
   });

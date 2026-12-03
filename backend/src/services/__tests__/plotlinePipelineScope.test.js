@@ -14,6 +14,8 @@ beforeEach(()=>{
  CREATE TABLE hiring_profiles(id INTEGER,candidate_user_id INTEGER,stage TEXT,applied_role TEXT,updated_at TEXT,job_description_id INTEGER);
  CREATE TABLE hiring_job_descriptions(id INTEGER,agency_id INTEGER,title TEXT);
  CREATE TABLE tasks(assigned_to_user_id INTEGER,assigned_to_agency_id INTEGER,task_type TEXT,document_action_type TEXT,status TEXT);
+ CREATE TABLE hire_journeys(user_id INTEGER,agency_id INTEGER,onboarding_completed_at TEXT);
+ CREATE TABLE hire_followup(user_id INTEGER,agency_id INTEGER,phase TEXT,created_at TEXT,completed_at TEXT);
  INSERT INTO agencies VALUES(463,'Juniper','agency',1),(464,'Maple','agency',1);
  INSERT INTO users VALUES(10,'Juniper person','','j@example.test',NULL,'PREHIRE_OPEN',NULL,NULL,0),(20,'Maple person','','m@example.test',NULL,'PROSPECTIVE',NULL,NULL,0);
  INSERT INTO user_agencies VALUES(10,463),(20,464);
@@ -34,6 +36,12 @@ it('excludes another company even when the same candidate has membership there',
  sql.exec('INSERT INTO user_agencies VALUES(10,464)');
  const board=await loadPipelineBoard({userId:1434,role:'support',agencyId:464});
  expect(board.candidates.find(c=>c.userId===10)?.jobTitle).not.toBe('Juniper consultant');
+});
+it('keeps onboarding and orientation lifecycle dates scoped to the selected company',async()=>{
+ sql.exec("UPDATE users SET status='ONBOARDING' WHERE id=10;INSERT INTO hire_journeys VALUES(10,464,'2026-12-01');INSERT INTO hire_followup VALUES(10,464,'orientation','2026-12-01',NULL)");
+ const board=await loadPipelineBoard({userId:1434,role:'support',agencyId:463});
+ expect(board.candidates.map(c=>c.userId)).toEqual([10]);
+ expect(board.candidates[0].bucket).toBe('onboarding');
 });
 it('does not reuse one company’s hiring permission for another membership',async()=>{
  m.access.mockImplementation(async(_,id)=>({role:'staff',permissions:{has_hiring_access:id===463}}));
