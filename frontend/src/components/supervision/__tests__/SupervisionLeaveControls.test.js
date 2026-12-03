@@ -39,6 +39,24 @@ it.each([GroupRoom,IndividualRoom])('hides ending for everyone for an unassigned
   await leave.trigger('click');expect(wrapper.emitted('leave')).toEqual([[{endForAll:false}]]);
 });
 
+it.each([GroupRoom, IndividualRoom])('disables conflicting exit actions while the parent ends the session and recovers after failure', async component => {
+  wrapper = shallowMount(component, { props: { ...props, ending: true } });
+  await flushPromises(); await exitFullVideo();
+  const end = wrapper.findAll('button').find(button => button.text() === 'Ending…');
+  expect(end.element.disabled).toBe(true);
+  await end.trigger('click');
+  wrapper.findComponent({ name: 'SupervisionVideoRoom' }).vm.$emit('leave-request');
+  await flushPromises();
+  expect(wrapper.emitted('leave')).toBeUndefined();
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  await wrapper.setProps({ ending: false });
+  const leave = wrapper.findAll('button').find(button => ['Leave / End session', 'Leave session'].includes(button.text()));
+  expect(leave.element.disabled).toBe(false);
+  await leave.trigger('click');
+  if (component === GroupRoom) await wrapper.get('[role="dialog"]').findAll('button')[0].trigger('click');
+  expect(wrapper.emitted('leave')).toEqual([[{ endForAll: false }]]);
+});
+
 it.each([GroupRoom, IndividualRoom])('starts an empty session with equal full-screen videos and reveals new shared content', async component => {
   let goals = [];
   api.get.mockImplementation(async url => ({ data: url.includes('/artifacts') ? { artifact: { goals } } : url === '/meeting-agendas' ? { items: [] } : {} }));

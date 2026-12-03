@@ -29,6 +29,7 @@
           v-if="canRejoin"
           type="button"
           class="btn btn-primary"
+          :disabled="ending"
           @click="$emit('rejoin')"
         >
           Rejoin{{ meetingLabel ? ` ${meetingLabel}` : '' }}
@@ -37,6 +38,7 @@
           type="button"
           class="btn"
           :class="canRejoin ? 'btn-secondary' : 'btn-primary'"
+          :disabled="ending"
           @click="$emit('go-to-schedule')"
         >
           {{ scheduleButtonLabel }}

@@ -34,8 +34,8 @@
           Mute attendees
         </button>
         <span class="gsl__count" title="Participants">{{ participantHint }}</span>
-        <button type="button" class="btn btn-danger btn-sm" @click="onLeaveClick">
-          {{ canEndForEveryone ? 'Leave / End session' : 'Leave session' }}
+        <button type="button" class="btn btn-danger btn-sm" :disabled="ending" @click="onLeaveClick">
+          {{ ending ? 'Ending…' : canEndForEveryone ? 'Leave / End session' : 'Leave session' }}
         </button>
       </div>
     </header>
@@ -402,13 +402,13 @@
           and you can rejoin. Only the assigned supervisor can end the meeting for everyone.
         </p>
         <div class="gsl__modal-actions">
-          <button type="button" class="btn btn-primary" :disabled="endingBusy" @click="confirmLeaveOnly">
+          <button type="button" class="btn btn-primary" :disabled="ending" @click="confirmLeaveOnly">
             Leave without ending
           </button>
-          <button v-if="canEndForEveryone" type="button" class="btn btn-danger" :disabled="endingBusy" @click="confirmEndForAll">
-            {{ endingBusy ? 'Ending…' : 'Leave and end meeting for everyone' }}
+          <button v-if="canEndForEveryone" type="button" class="btn btn-danger" :disabled="ending" @click="confirmEndForAll">
+            {{ ending ? 'Ending…' : 'Leave and end meeting for everyone' }}
           </button>
-          <button type="button" class="btn btn-ghost" :disabled="endingBusy" @click="showHostLeaveModal = false">
+          <button type="button" class="btn btn-ghost" :disabled="ending" @click="showHostLeaveModal = false">
             Cancel
           </button>
         </div>
@@ -510,7 +510,6 @@ async function refreshSharedContent() {
 }
 
 const showHostLeaveModal = ref(false);
-const endingBusy = ref(false);
 const agendaOpen = ref(true);
 const attendanceOpen = ref(true);
 const transcriptOpen = ref(true);
@@ -721,9 +720,9 @@ const canGrantScreenShare = computed(() => {
 });
 
 async function onLeaveClick() {
+  if (props.ending) return;
   if (editingSlide.value && !await saveSlideEdits()) return;
   if (props.canEndForEveryone) {
-    endingBusy.value = false;
     showHostLeaveModal.value = true;
     return;
   }
@@ -731,13 +730,13 @@ async function onLeaveClick() {
 }
 
 function confirmLeaveOnly() {
+  if (props.ending) return;
   showHostLeaveModal.value = false;
   emit('leave', { endForAll: false });
 }
 
 function confirmEndForAll() {
-  if (!props.canEndForEveryone) return;
-  endingBusy.value = true;
+  if (props.ending || !props.canEndForEveryone) return;
   showHostLeaveModal.value = false;
   emit('leave', { endForAll: true });
 }

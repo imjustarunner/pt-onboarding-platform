@@ -14,7 +14,7 @@ beforeEach(()=>{
   m.post.mockResolvedValue({data:{ok:true,canEndForEveryone:true}});m.finish.mockResolvedValue(true);
 });
 afterEach(()=>{wrapper?.unmount();vi.clearAllTimers();vi.useRealTimers();vi.restoreAllMocks();});
-async function render(){wrapper=mount(JoinSupervisionView,{global:{stubs:{SupervisionLiveRoom:true,MeetingSessionExitPanel:true}}});await flushPromises();return wrapper.findComponent({name:'SupervisionLiveRoom'});}
+async function render(){wrapper=mount(JoinSupervisionView,{global:{stubs:{SupervisionLiveRoom:true,MeetingSessionExitPanel:true,Teleport:true}}});await flushPromises();return wrapper.findComponent({name:'SupervisionLiveRoom'});}
 describe('supervision leave versus explicit meeting closure',()=>{
   it('owns one attendance heartbeat every ten seconds after connecting', async () => {
     const room = await render();
@@ -180,6 +180,142 @@ describe('supervision leave versus explicit meeting closure',()=>{
     expect(window.confirm).toHaveBeenCalledWith('Are you sure you want to end this meeting for everyone?');
     expect(m.post).toHaveBeenCalledWith('/supervision/sessions/101/end-live',{},expect.any(Object));expect(m.finish).toHaveBeenCalledOnce();
     expect(wrapper.findComponent({name:'MeetingSessionExitPanel'}).props('canRejoin')).toBe(false);
+  });
+  it('shows the exit screen immediately even while leaving presence is pending', async () => {
+    const room = await render();
+    let finishPresence;
+    m.post.mockImplementation((url, body) => body?.action === 'leave'
+      ? new Promise(resolve => { finishPresence = resolve; }) : Promise.resolve({ data: {} }));
+    room.vm.$emit('leave', { endForAll: false }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'SupervisionLiveRoom' }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'left', canRejoin: true });
+    // A late attendance response must not clear credentials from a new join.
+    wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).vm.$emit('rejoin'); await flushPromises();
+    finishPresence({ data: {} }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'SupervisionLiveRoom' }).exists()).toBe(true);
+  });
+  it('shows transcript saving progress and serializes repeated end and leave clicks', async () => {
+    let finishTranscript, finishEnd;
+    m.finish.mockImplementation(() => new Promise(resolve => { finishTranscript = resolve; }));
+    const room = await render();
+    m.post.mockImplementation(url => url.endsWith('/end-live')
+      ? new Promise(resolve => { finishEnd = resolve; }) : Promise.resolve({ data: {} }));
+    room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain('Saving transcript');
+    expect(room.props('ending')).toBe(true);
+    room.vm.$emit('leave', { endForAll: true });
+    room.vm.$emit('leave', { endForAll: false }); await flushPromises();
+    expect(m.finish).toHaveBeenCalledOnce();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).exists()).toBe(false);
+    finishTranscript(); await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain('Ending');
+    expect(m.post.mock.calls.filter(([url]) => url.endsWith('/end-live'))).toHaveLength(1);
+    finishEnd({ data: { liveEndedAt: '2026-12-03T17:26:00Z' } }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'ended-by-you', canRejoin: false });
+  });
+  it('keeps a visible error and permits retry when transcript saving fails', async () => {
+    m.finish.mockRejectedValueOnce(new Error('Transcript is still saving. Try again.'));
+    const room = await render(); room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('Transcript is still saving');
+    expect(room.props('ending')).toBe(false);
+    expect(m.post.mock.calls.some(([url]) => url.endsWith('/end-live'))).toBe(false);
+    room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props('canRejoin')).toBe(false);
+  });
+  it('keeps the room open and permits retry after a failed end request', async () => {
+    const room = await render();
+    m.post.mockImplementationOnce(async () => { throw new Error('Could not end the session. Try again.'); });
+    room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('Could not end the session');
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).exists()).toBe(false);
+    expect(room.props('ending')).toBe(false);
+    room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'ended-by-you', canRejoin: false });
+  });
+  it('trusts a closure signal while the end response is pending, even if that response later times out', async () => {
+    const room = await render(); let failEnd;
+    m.post.mockImplementation(url => url.endsWith('/end-live')
+      ? new Promise((_resolve, reject) => { failEnd = reject; }) : Promise.resolve({ data: {} }));
+    room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    room.vm.$emit('disconnected', { reason: 'networkDisconnected' }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).exists()).toBe(false);
+    room.vm.$emit('meeting-ended', { closedAt: '2026-12-03T17:26:00Z', closedByName: 'Supervisor' }); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'host-ended', canRejoin: false, ending: false, closedAt: '2026-12-03T17:26:00Z' });
+    failEnd(new Error('Request timed out')); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props('actionError')).toBe('');
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props('canRejoin')).toBe(false);
+  });
+  it('can still end from the exit screen after leaving without ending', async () => {
+    const room = await render(); room.vm.$emit('leave', { endForAll: false }); await flushPromises();
+    const exit = wrapper.findComponent({ name: 'MeetingSessionExitPanel' });
+    expect(exit.props('canEndMeeting')).toBe(true);
+    exit.vm.$emit('end-meeting'); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'ended-by-you', canRejoin: false });
+    expect(m.post.mock.calls.filter(([url]) => url.endsWith('/end-live'))).toHaveLength(1);
+  });
+  it('does not send an end request if the page unmounts while the transcript is finishing', async () => {
+    let finishTranscript;
+    m.finish.mockImplementation(() => new Promise(resolve => { finishTranscript = resolve; }));
+    const room = await render(); room.vm.$emit('leave', { endForAll: true }); await flushPromises();
+    wrapper.unmount(); wrapper = null; finishTranscript(); await flushPromises();
+    expect(m.post.mock.calls.some(([url]) => url.endsWith('/end-live'))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('upgrades a leave screen to closed when an end signal arrives afterward', async () => {
+    const room = await render(); room.vm.$emit('leave', { endForAll: false }); await flushPromises();
+    // A carrier callback already queued before disconnect can arrive after leave.
+    wrapper.vm.$.setupState.onMeetingEnded({ closedAt: '2026-12-03T17:26:00Z', closedByName: 'Supervisor' });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'host-ended', canRejoin: false, closedByName: 'Supervisor' });
+  });
+  it('closes the room when a presence heartbeat reports that it ended, without a carrier signal', async () => {
+    const room = await render(); room.vm.$emit('connected'); await flushPromises();
+    m.post.mockRejectedValueOnce({ response: { status: 410, data: { error: { message: 'Meeting ended' } } } });
+    await vi.advanceTimersByTimeAsync(10000); await flushPromises();
+    expect(wrapper.findComponent({ name: 'SupervisionLiveRoom' }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'host-ended', canRejoin: false });
+  });
+  it('ignores a lobby admission response that arrives after leaving', async () => {
+    const normalGet = m.get.getMockImplementation(); let admit;
+    m.get.mockImplementation(async url => {
+      if (url.endsWith('/admission-status')) return new Promise(resolve => { admit = resolve; });
+      const result = await normalGet(url);
+      return url.endsWith('/video-token') ? { data: { ...result.data, roomMode: 'lobby' } } : result;
+    });
+    const room = await render(); await vi.advanceTimersByTimeAsync(2000);
+    room.vm.$emit('leave', { endForAll: false }); await flushPromises();
+    const writes = m.post.mock.calls.length;
+    admit({ data: { admitted: true, token: 'late', sessionId: 'room', applicationId: 'app', identity: 'user-9' } }); await flushPromises();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(wrapper.findComponent({ name: 'SupervisionLiveRoom' }).exists()).toBe(false);
+    expect(m.post).toHaveBeenCalledTimes(writes);
+  });
+  it.each(['individual', 'group'])('wires the %s room buttons to the parent pending state and successful closure', async sessionType => {
+    const normalGet = m.get.getMockImplementation(); let finishTranscript;
+    m.get.mockImplementation(async url => {
+      const result = await normalGet(url);
+      return url.endsWith('/video-token') ? { data: { ...result.data, sessionType } } : result;
+    });
+    m.finish.mockImplementation(() => new Promise(resolve => { finishTranscript = resolve; }));
+    wrapper = mount(JoinSupervisionView, { global: { stubs: {
+      Teleport: true, BrandingLogo: true, MeetingDialInPanel: true, SupervisionShareLink: true,
+      SupervisionVideoRoom: true, SupervisionVideoLobbyPanel: true, SupervisionWaitingRoomStage: true,
+      SupervisionDiscussionSidebar: true, MeetingAttendancePanel: true, MeetingAgendaPanel: true,
+      MeetingGoalsActionsPanel: true, MeetingLiveActivityPanel: true, MeetingSessionExitPanel: true
+    } } });
+    await flushPromises();
+    wrapper.findComponent({ name: 'SupervisionVideoRoom' }).vm.$emit('update:videoFullscreen', false);
+    await flushPromises();
+    if (sessionType === 'group') {
+      await wrapper.findAll('button').find(button => button.text() === 'Leave / End session').trigger('click');
+    }
+    await wrapper.findAll('button').find(button => button.text() === 'Leave and end meeting for everyone').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.join-session-action[role="status"]').text()).toContain('Saving transcript');
+    expect(wrapper.findAll('button').find(button => button.text() === 'Ending…').element.disabled).toBe(true);
+    finishTranscript(); await flushPromises();
+    expect(wrapper.findComponent({ name: 'MeetingSessionExitPanel' }).props()).toMatchObject({ variant: 'ended-by-you', canRejoin: false });
+    expect(wrapper.findComponent({ name: 'SupervisionVideoRoom' }).exists()).toBe(false);
   });
   it('does not finish the transcript or end the room when the viewer is not the assigned supervisor',async()=>{
     const alert=vi.spyOn(window,'alert').mockImplementation(()=>{});
