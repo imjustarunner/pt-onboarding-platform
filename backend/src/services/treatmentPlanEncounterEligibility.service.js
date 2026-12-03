@@ -6,10 +6,11 @@ import {providerDocumentationPlans} from './providerTreatmentPlan.service.js';
 export async function loadEncounterTreatmentPlanEligibility({ agencyId, clientId, providerUserId, dateOfService, includePlan = false, referencePlanId = null, planModel = ClinicalTreatmentPlan, policyLoader = loadRenewalPolicy, scopePlans=providerDocumentationPlans } = {}) {
   const allRows = await planModel.listByClient({ agencyId, clientId });
   const rows = await scopePlans({agencyId,clientId,providerUserId,dateOfService,plans:allRows});
-  const policy = rows?.length ? await policyLoader(agencyId) : {};
-  const plans = await Promise.all((allRows || []).filter(row => !['draft', 'discarded', 'void', 'deleted', 'inactive'].includes(String(row.status || '').toLowerCase())).map(row => planModel.findById(row.id)));
-  const scoped = plans.filter(plan => plan && Number(plan.agency_id) === Number(agencyId) && Number(plan.client_id) === Number(clientId));
   const automaticIds=new Set((rows||[]).map(row=>Number(row.id)));
+  const selectedRows=(allRows||[]).filter(row=>automaticIds.has(Number(row.id)) || Number(row.id)===Number(referencePlanId));
+  const policy = rows?.length ? await policyLoader(agencyId) : {};
+  const plans = await Promise.all(selectedRows.filter(row => !['draft', 'discarded', 'void', 'deleted', 'inactive'].includes(String(row.status || '').toLowerCase())).map(row => planModel.findById(row.id)));
+  const scoped = plans.filter(plan => plan && Number(plan.agency_id) === Number(agencyId) && Number(plan.client_id) === Number(clientId));
   const eligibility = evaluateTreatmentPlanForEncounter({ plans: scoped.filter(plan=>automaticIds.has(Number(plan.id))), dateOfService, policy });
   if (!includePlan) return eligibility;
   const plan = scoped.find(plan => Number(plan.id) === Number(eligibility.planId)) || null;
