@@ -1,0 +1,419 @@
+{
+  "checkedAt": "2026-12-03T16:42:28.881Z",
+  "releaseCommit": "94c663a257327e5a80744f6475598ca7f32e3459",
+  "requireCommunications": true,
+  "unresolved": [],
+  "runs": [
+    {
+      "id": 47149581790,
+      "path": ".github/workflows/guardian-contact-regressions.yml",
+      "name": "Guardian contact and relationship regressions",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581790"
+    },
+    {
+      "id": 47149581884,
+      "path": ".github/workflows/secure-session-comments.yml",
+      "name": "Secure session comments and family sharing",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581884"
+    },
+    {
+      "id": 47149581934,
+      "path": ".github/workflows/communications-read-regressions.yml",
+      "name": "Communications read regressions",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581934"
+    },
+    {
+      "id": 47149581935,
+      "path": ".github/workflows/brief1112b-closeout.yml",
+      "name": "Brief 1112B connected workflow repairs",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581935"
+    },
+    {
+      "id": 47149581961,
+      "path": ".github/workflows/auricwell-mobile.yml",
+      "name": "Auricwell mobile",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581961"
+    },
+    {
+      "id": 47149581978,
+      "path": ".github/workflows/nlu-session-hub.yml",
+      "name": "NLU Session Hub",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581978"
+    },
+    {
+      "id": 47149581993,
+      "path": ".github/workflows/sms-carrier-boundaries.yml",
+      "name": "SMS carrier and campaign boundaries",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149581993"
+    },
+    {
+      "id": 47149582051,
+      "path": ".github/workflows/recovered-workflows.yml",
+      "name": "Recovered workflow boundaries",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582051"
+    },
+    {
+      "id": 47149582072,
+      "path": ".github/workflows/deploy-frontend.yml",
+      "name": "Deploy Frontend to Cloud Run",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "in_progress",
+      "conclusion": null,
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582072"
+    },
+    {
+      "id": 47149582149,
+      "path": ".github/workflows/billing-fee-schedules.yml",
+      "name": "Billing fee schedules",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582149"
+    },
+    {
+      "id": 47149582192,
+      "path": ".github/workflows/provider-referrals-release.yml",
+      "name": "Provider plans secure referrals release",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582192"
+    },
+    {
+      "id": 47149582246,
+      "path": ".github/workflows/scheduling-regressions.yml",
+      "name": "Scheduling regressions",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582246"
+    },
+    {
+      "id": 47149582252,
+      "path": ".github/workflows/narriva-workspace.yml",
+      "name": "Narriva workspace",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582252"
+    },
+    {
+      "id": 47149582301,
+      "path": ".github/workflows/quick-view-interface.yml",
+      "name": "Quick View interface",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582301"
+    },
+    {
+      "id": 47149582531,
+      "path": ".github/workflows/people-ops-release.yml",
+      "name": "People Operations onboarding release",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582531"
+    },
+    {
+      "id": 47149582556,
+      "path": ".github/workflows/conversa-pulse.yml",
+      "name": "Conversa Pulse",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149582556"
+    },
+    {
+      "id": 47149583230,
+      "path": ".github/workflows/final1111b-guardian.yml",
+      "name": "Guardian enrollment and insurance boundaries",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149583230"
+    },
+    {
+      "id": 47149583661,
+      "path": ".github/workflows/deploy-backend.yml",
+      "name": "Deploy Backend to Cloud Run",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "in_progress",
+      "conclusion": null,
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149583661"
+    },
+    {
+      "id": 47149583812,
+      "path": ".github/workflows/client-assignment-experience.yml",
+      "name": "Client assignment and profile regressions",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:25Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149583812"
+    },
+    {
+      "id": 47149587785,
+      "path": ".github/workflows/coordinated-school-release.yml",
+      "name": "Coordinated school workspace hiring release",
+      "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+      "head_branch": "main",
+      "event": "push",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-03T16:21:26Z",
+      "html_url": "https://github.com/imjustarunner/pt-onboarding-platform/actions/runs/47149587785"
+    }
+  ],
+  "state": {
+    "state": "passed",
+    "runs": [
+      {
+        "id": 47149587785,
+        "path": ".github/workflows/coordinated-school-release.yml",
+        "name": "Coordinated school workspace hiring release",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582252,
+        "path": ".github/workflows/narriva-workspace.yml",
+        "name": "Narriva workspace",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581961,
+        "path": ".github/workflows/auricwell-mobile.yml",
+        "name": "Auricwell mobile",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581934,
+        "path": ".github/workflows/communications-read-regressions.yml",
+        "name": "Communications read regressions",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581935,
+        "path": ".github/workflows/brief1112b-closeout.yml",
+        "name": "Brief 1112B connected workflow repairs",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581993,
+        "path": ".github/workflows/sms-carrier-boundaries.yml",
+        "name": "SMS carrier and campaign boundaries",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581884,
+        "path": ".github/workflows/secure-session-comments.yml",
+        "name": "Secure session comments and family sharing",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149583812,
+        "path": ".github/workflows/client-assignment-experience.yml",
+        "name": "Client assignment and profile regressions",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149583230,
+        "path": ".github/workflows/final1111b-guardian.yml",
+        "name": "Guardian enrollment and insurance boundaries",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582301,
+        "path": ".github/workflows/quick-view-interface.yml",
+        "name": "Quick View interface",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582556,
+        "path": ".github/workflows/conversa-pulse.yml",
+        "name": "Conversa Pulse",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581790,
+        "path": ".github/workflows/guardian-contact-regressions.yml",
+        "name": "Guardian contact and relationship regressions",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582149,
+        "path": ".github/workflows/billing-fee-schedules.yml",
+        "name": "Billing fee schedules",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582531,
+        "path": ".github/workflows/people-ops-release.yml",
+        "name": "People Operations onboarding release",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582051,
+        "path": ".github/workflows/recovered-workflows.yml",
+        "name": "Recovered workflow boundaries",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149581978,
+        "path": ".github/workflows/nlu-session-hub.yml",
+        "name": "NLU Session Hub",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582192,
+        "path": ".github/workflows/provider-referrals-release.yml",
+        "name": "Provider plans secure referrals release",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      },
+      {
+        "id": 47149582246,
+        "path": ".github/workflows/scheduling-regressions.yml",
+        "name": "Scheduling regressions",
+        "head_sha": "94c663a257327e5a80744f6475598ca7f32e3459",
+        "event": "push",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "passed": true,
+  "freshDirectFinalRunVerification": true
+}

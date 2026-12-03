@@ -1,0 +1,22 @@
+{
+  "at": "2026-12-03T16:58:40.126704+00:00",
+  "actualHttpStatus": 410,
+  "sourceBlob": "171b8bffd5359a39be20f429144ace17e06e1a2d",
+  "sourceUnchangedFromVerifiedBaseline": true,
+  "eventTimestamp": "2026-12-03T16:51:38.653900Z",
+  "payloadSha256": "cc06df9c7f7d8588227c01c58f869b78d088763e7836244aec39dfb74962b19d",
+  "httpEvidence": [
+    {
+      "timestamp": "2026-12-03T16:51:38.400033Z",
+      "status": 410,
+      "method": "GET",
+      "latency": "0.253919054s",
+      "routePattern": "/api/meeting-invitations/:token?details=...",
+      "traceCorrelated": false
+    }
+  ],
+  "invitationUrlsOrTokensRetrieved": false,
+  "rawPayloadsExported": false,
+  "applicationRecordsReadOrWritten": 0,
+  "noHttp5xxExemption": true
+}

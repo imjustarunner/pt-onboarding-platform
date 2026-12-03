@@ -1,0 +1,130 @@
+{
+  "checkedAt": "2026-12-03T16:59:54.642243+00:00",
+  "releaseCommit": "94c663a257327e5a80744f6475598ca7f32e3459",
+  "startedAt": "2026-12-03T16:50:56Z",
+  "observationSeconds": 539,
+  "checks": [
+    {
+      "service": "backend",
+      "revision": "onboarding-backend-g47149583661a1",
+      "unclassifiedErrors": [
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:59:47.870284Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:59:31.824638Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:57:40.145456Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:49.107448Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:44.270074Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:40.520843Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:30.888760Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:26.539542Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:20.249047Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:13.258060Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:12.444975Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:08.887942Z"
+        },
+        {
+          "severity": "ERROR",
+          "timestamp": "2026-12-03T16:53:04.626540Z"
+        }
+      ],
+      "http5xx": [
+        {
+          "httpRequest": {
+            "status": 500
+          },
+          "timestamp": "2026-12-03T16:59:31.824638Z"
+        },
+        {
+          "httpRequest": {
+            "status": 500
+          },
+          "timestamp": "2026-12-03T16:53:30.888760Z"
+        },
+        {
+          "httpRequest": {
+            "status": 500
+          },
+          "timestamp": "2026-12-03T16:53:13.258060Z"
+        },
+        {
+          "httpRequest": {
+            "status": 500
+          },
+          "timestamp": "2026-12-03T16:53:12.444975Z"
+        },
+        {
+          "httpRequest": {
+            "status": 503
+          },
+          "timestamp": "2026-12-03T16:53:08.887942Z"
+        },
+        {
+          "httpRequest": {
+            "status": 500
+          },
+          "timestamp": "2026-12-03T16:53:04.626540Z"
+        }
+      ],
+      "memoryEvents": [],
+      "rawPayloadsExported": false
+    },
+    {
+      "service": "frontend",
+      "revision": "onboarding-frontend-g47149582072a1",
+      "unclassifiedErrors": [],
+      "http5xx": [],
+      "memoryEvents": [],
+      "rawPayloadsExported": false
+    }
+  ],
+  "recentMemory": [
+    {
+      "at": "2026-12-03T16:59:54.642243Z",
+      "p99Utilization": 0.4198
+    },
+    {
+      "at": "2026-12-03T16:58:54.642243Z",
+      "p99Utilization": 0.45980000000000004
+    }
+  ],
+  "headroomVerified": true,
+  "passed": false,
+  "noHttp5xxExemption": true,
+  "originalPriorReleaseFailedObservationPreserved": true,
+  "applicationRecordsRead": false,
+  "secretPayloadsInspected": false
+}

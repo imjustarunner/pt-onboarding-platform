@@ -1,0 +1,34 @@
+[
+  {
+    "name": "existing-disabled-meeting-dialin",
+    "path": "backend/src/services/meetingDialInPolicy.js",
+    "message": "Phone dial-in is not enabled for this meeting.",
+    "status": 409,
+    "statusSource": "export const dialInError = (message, status = 409)",
+    "markers": [
+      "Phone dial-in is not enabled for this meeting.",
+      "src/services/meetingDialInPolicy.js:72:47",
+      "src/controllers/meetingDialIn.controller.js:11:19"
+    ],
+    "stamp": "2026-12-03T16:57:48.846840Z",
+    "hash": "5ad22807342cbeeabcc1db09d4be7b455c1f255b53cc1995b7fdeaa6f4b750d8",
+    "filter": "httpRequest.requestUrl:\"/dial-in\"",
+    "method": "GET"
+  },
+  {
+    "name": "existing-intake-source-review-required",
+    "path": "backend/src/services/intakeDraftReview.service.js",
+    "message": "Open the intake note in the client chart and review the complete note against its source before finalizing. If the note is linked to a service, review its appointment. Changes to the note or diagnosis require a fresh review.",
+    "status": 409,
+    "statusSource": "{ status: 409, code: 'INTAKE_SOURCE_REVIEW_REQUIRED' }",
+    "markers": [
+      "Open the intake note in the client chart and review the complete note against its source before finalizing. If the note is linked to a service, review its appointment. Changes to the note or diagnosis require a fresh review.",
+      "src/services/intakeDraftReview.service.js:73:25",
+      "src/controllers/clientIntakeNote.controller.js:1188:24"
+    ],
+    "stamp": "2026-12-03T16:57:40.145456Z",
+    "hash": "69c9e63f7325045d410707780341088e897c92293b8b51ba08c6f683fd63e92d",
+    "filter": "httpRequest.requestUrl:\"/intake-note/\" AND httpRequest.requestUrl:\"/finalize\"",
+    "method": "POST"
+  }
+]

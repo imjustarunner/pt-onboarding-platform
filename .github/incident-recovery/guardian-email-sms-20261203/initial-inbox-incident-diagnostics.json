@@ -1,0 +1,330 @@
+{
+  "at": "2026-12-03T17:05:46.798576+00:00",
+  "applicationCommit": "94c663a257327e5a80744f6475598ca7f32e3459",
+  "observationStart": "2026-12-03T16:50:56Z",
+  "observationStillFailed": true,
+  "serverErrors": [
+    {
+      "httpRequest": {
+        "latency": "19.366575184s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T17:02:41.373667Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "19.161994063s",
+        "requestMethod": "GET",
+        "status": 503
+      },
+      "timestamp": "2026-12-03T17:02:31.834984Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "20.582855681s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T17:01:51.567344Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "28.654205482s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T17:01:19.219836Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "26.049364988s",
+        "requestMethod": "GET",
+        "status": 503
+      },
+      "timestamp": "2026-12-03T17:01:16.019685Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "16.009098169s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T16:59:31.824638Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "18.217375933s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T16:53:30.888760Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "31.011675657s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T16:53:13.258060Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "28.077967975s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T16:53:12.444975Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "17.651632477s",
+        "requestMethod": "GET",
+        "status": 503
+      },
+      "timestamp": "2026-12-03T16:53:08.887942Z"
+    },
+    {
+      "httpRequest": {
+        "latency": "15.621674460s",
+        "requestMethod": "GET",
+        "status": 500
+      },
+      "timestamp": "2026-12-03T16:53:04.626540Z"
+    }
+  ],
+  "serverStatusCounts": {
+    "500": 8,
+    "503": 3
+  },
+  "routes": {
+    "attention_summary": [
+      {
+        "httpRequest": {
+          "latency": "19.366575184s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T17:02:41.373667Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "20.582855681s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T17:01:51.567344Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "28.654205482s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T17:01:19.219836Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "16.009098169s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T16:59:31.824638Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "18.217375933s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T16:53:30.888760Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "15.621674460s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T16:53:04.626540Z"
+      }
+    ],
+    "conversation_list": [
+      {
+        "httpRequest": {
+          "latency": "31.011675657s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T16:53:13.258060Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "28.077967975s",
+          "requestMethod": "GET",
+          "status": 500
+        },
+        "timestamp": "2026-12-03T16:53:12.444975Z"
+      }
+    ],
+    "messages": [
+      {
+        "httpRequest": {
+          "latency": "19.161994063s",
+          "requestMethod": "GET",
+          "status": 503
+        },
+        "timestamp": "2026-12-03T17:02:31.834984Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "26.049364988s",
+          "requestMethod": "GET",
+          "status": 503
+        },
+        "timestamp": "2026-12-03T17:01:16.019685Z"
+      },
+      {
+        "httpRequest": {
+          "latency": "17.651632477s",
+          "requestMethod": "GET",
+          "status": 503
+        },
+        "timestamp": "2026-12-03T16:53:08.887942Z"
+      }
+    ]
+  },
+  "inboxErrorCategories": [],
+  "inboxSourceComparison": [
+    {
+      "path": "backend/src/services/messagesHub.service.js",
+      "unchangedFromPrevious": true,
+      "blob": "d8d2b554529445d2e15ed9b2cbdac4dc0a5ae528"
+    },
+    {
+      "path": "backend/src/services/communicationReadQuery.js",
+      "unchangedFromPrevious": true,
+      "blob": "a4233fbe55bdacc8703f1981e4dcfee337012a6a"
+    },
+    {
+      "path": "backend/src/services/unifiedInbox.service.js",
+      "unchangedFromPrevious": true,
+      "blob": "57b4a21ca015ea1812f11b08ab239bbc7b97c8bd"
+    },
+    {
+      "path": "backend/src/models/CommunicationConversation.model.js",
+      "unchangedFromPrevious": true,
+      "blob": "65b439e3d4fca31687bdeeb72bd83e52570ae294"
+    },
+    {
+      "path": "backend/src/config/database.js",
+      "unchangedFromPrevious": true,
+      "blob": "3bbca121944a58b50d3fa2c57c45bc681e007cd6"
+    }
+  ],
+  "cloudRunConcurrency": 40,
+  "cloudSqlCpu": [
+    {
+      "at": "2026-12-03T17:04:46.798576Z",
+      "utilization": 0.9834582915646024
+    },
+    {
+      "at": "2026-12-03T17:03:46.798576Z",
+      "utilization": 0.9943296610833688
+    },
+    {
+      "at": "2026-12-03T17:02:46.798576Z",
+      "utilization": 0.9924432154890382
+    },
+    {
+      "at": "2026-12-03T17:01:46.798576Z",
+      "utilization": 0.9269660786808042
+    },
+    {
+      "at": "2026-12-03T17:00:46.798576Z",
+      "utilization": 0.8491980154872484
+    },
+    {
+      "at": "2026-12-03T16:59:46.798576Z",
+      "utilization": 0.8741240410536799
+    },
+    {
+      "at": "2026-12-03T16:58:46.798576Z",
+      "utilization": 0.941812346506534
+    },
+    {
+      "at": "2026-12-03T16:57:46.798576Z",
+      "utilization": 0.8985311322598136
+    },
+    {
+      "at": "2026-12-03T16:56:46.798576Z",
+      "utilization": 0.8561360938265958
+    },
+    {
+      "at": "2026-12-03T16:55:46.798576Z",
+      "utilization": 0.9389495256507264
+    },
+    {
+      "at": "2026-12-03T16:54:46.798576Z",
+      "utilization": 0.9653431933038519
+    },
+    {
+      "at": "2026-12-03T16:53:46.798576Z",
+      "utilization": 0.9659784081513256
+    },
+    {
+      "at": "2026-12-03T16:52:46.798576Z",
+      "utilization": 0.9446308533006231
+    },
+    {
+      "at": "2026-12-03T16:51:46.798576Z",
+      "utilization": 0.9434269174428968
+    },
+    {
+      "at": "2026-12-03T16:50:46.798576Z",
+      "utilization": 0.942150898030377
+    },
+    {
+      "at": "2026-12-03T16:49:46.798576Z",
+      "utilization": 0.8634200496089761
+    },
+    {
+      "at": "2026-12-03T16:48:46.798576Z",
+      "utilization": 0.9031075110513483
+    },
+    {
+      "at": "2026-12-03T16:47:46.798576Z",
+      "utilization": 0.9887422030064045
+    },
+    {
+      "at": "2026-12-03T16:46:46.798576Z",
+      "utilization": 0.9998842537650489
+    },
+    {
+      "at": "2026-12-03T16:45:46.798576Z",
+      "utilization": 0.9962573010096093
+    },
+    {
+      "at": "2026-12-03T16:44:46.798576Z",
+      "utilization": 0.995902825408848
+    },
+    {
+      "at": "2026-12-03T16:43:46.798576Z",
+      "utilization": 0.9789142448076745
+    },
+    {
+      "at": "2026-12-03T16:42:46.798576Z",
+      "utilization": 0.8706637711919029
+    },
+    {
+      "at": "2026-12-03T16:41:46.798576Z",
+      "utilization": 0.707712318643462
+    },
+    {
+      "at": "2026-12-03T16:40:46.798576Z",
+      "utilization": 0.6673638865152801
+    }
+  ],
+  "rawUrlsPayloadsOrInvitationTokensExported": false,
+  "applicationRowsReadOrWritten": 0,
+  "changesMade": false
+}

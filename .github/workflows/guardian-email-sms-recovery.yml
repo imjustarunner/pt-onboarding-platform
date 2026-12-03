@@ -1,0 +1,40 @@
+name: Guardian email SMS incident recovery read-only verification
+on:
+  push:
+    branches: [codex/guardian-email-sms-verification-20261203]
+    paths: ['.github/incident-recovery/**','.github/workflows/guardian-email-sms-recovery.yml']
+permissions:
+  contents: read
+  actions: read
+  checks: read
+concurrency:
+  group: guardian-email-sms-incident-recovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use existing authorized CI Cloud identity for read-only recovery proof
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Verify actual pressure cap, fixed recovery, database headroom and reused scanner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/incident-recovery/guardian-email-sms-20261203/verify-recovery.py
+      - name: Preserve original failure and recovery evidence separately
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-email-sms-recovery-proof
+          path: .github/incident-recovery/guardian-email-sms-20261203/*.json
+          retention-days: 14
