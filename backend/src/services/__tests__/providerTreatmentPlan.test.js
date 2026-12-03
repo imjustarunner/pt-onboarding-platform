@@ -40,7 +40,7 @@ it('allows shared history ratings without replacing the provider documentation d
 });
 it('rejects a history reference from another chart without broadening the provider default',async()=>{
  const rows=[...plans,{...plans[1],id:12,client_id:99}];
- await expect(loadEncounterTreatmentPlanEligibility({agencyId:1,clientId:2,providerUserId:7,dateOfService:'2026-12-02',includePlan:true,referencePlanId:12,scopePlans:input=>providerDocumentationPlans(input,db),planModel:{listByClient:async()=>rows,findById:async id=>rows.find(p=>p.id===id)}})).rejects.toHaveProperty('status',409);
+ await expect(loadEncounterTreatmentPlanEligibility({agencyId:1,clientId:2,providerUserId:7,dateOfService:'2026-12-02',includePlan:true,referencePlanId:12,scopePlans:input=>providerDocumentationPlans(input,db),planModel:{listByClient:async()=>rows,findById:async id=>rows.find(p=>p.id===id)},policyLoader:async()=>({renewAfterDays:90})})).rejects.toHaveProperty('status',409);
 });
 it('uses the newest same-day approved version within the provider scope',async()=>{
  const rows=[...plans,{...plans[0],id:12}];const result=await loadEncounterTreatmentPlanEligibility({agencyId:1,clientId:2,providerUserId:7,dateOfService:'2026-12-02',scopePlans:input=>providerDocumentationPlans(input,db),planModel:{listByClient:async()=>rows,findById:async id=>rows.find(p=>p.id===id)},policyLoader:async()=>({renewAfterDays:90})});expect(result.planId).toBe(12);

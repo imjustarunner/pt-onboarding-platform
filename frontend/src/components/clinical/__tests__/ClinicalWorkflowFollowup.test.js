@@ -66,5 +66,5 @@ it('keeps every selected goal unchanged if Narriva omits an objective from a req
  const w=await editor(),state=w.vm.$.setupState,original=JSON.stringify(state.model.goals);
  state.revisionGoalKeys=[state.model.goals[0].editorKey];state.providerNarrative='Focus on grounding for trauma reminders.';
  api.post.mockResolvedValue({data:{proposal:{goals:[{ref:'1',goalText:'Grounding'}],objectives:[]}}});
- await state.reviseSelectedGoals();expect(JSON.stringify(state.model.goals)).toBe(original);expect(state.error).toContain('every selected goal and objective');w.unmount();
+ await state.reviseSelectedGoals();expect(JSON.stringify(state.model.goals)).toBe(original);expect(state.error).toContain('every requested goal and objective');w.unmount();
 });

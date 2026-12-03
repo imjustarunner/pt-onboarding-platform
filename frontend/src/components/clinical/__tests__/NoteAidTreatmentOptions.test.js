@@ -98,8 +98,8 @@ it('accepts a generated goal, treats an edited baseline as provider review, and 
   await button('Sign treatment plan').trigger('click');
   expect(api.post).not.toHaveBeenCalled();
   expect(wrapper.text()).toContain('Accept, edit, or remove goal 1.');
-  await button('Accept goal').trigger('click');
-  await wrapper.get('input[id$="-baseline"]').setValue(4);
+  await button('Accept goal 1').trigger('click');
+  await wrapper.findAll('input[id$="-baseline"]')[0].setValue(4);
   expect(wrapper.findAll('button').filter(item => item.text() === 'Accept objective')).toHaveLength(1);
   await button('Accept objective').trigger('click');
   await button('Sign treatment plan').trigger('click');
@@ -224,7 +224,7 @@ it('keeps edits after failed persistence and auto-saves the next edit to the enc
   } finally { wrapper.unmount(); vi.useRealTimers(); }
 });
 
-it('keeps imported ratings, requests revised wording for unscaled objectives, and saves clinician-entered scores', async () => {
+it('keeps imported ratings and saves manually reviewed wording and scores without requiring Narriva', async () => {
   vi.mocked(api.get).mockResolvedValue({ data: { policy: { importReviewVideoUrl: 'https://training.example.test/bring-up-to-date' } } });
   vi.mocked(api.put).mockResolvedValue({ data: { revision: 1 } });
   vi.mocked(api.post).mockImplementation(async url => ({ data: url.endsWith('normalize-objective')
@@ -245,24 +245,25 @@ it('keeps imported ratings, requests revised wording for unscaled objectives, an
   await flushPromises();
   const click = label => wrapper.findAll('button').find(button => button.text() === label).trigger('click');
   expect(wrapper.get('a[href="https://training.example.test/bring-up-to-date"]').text()).toContain('walkthrough');
-  expect(wrapper.text()).toContain('Step 1 of 2');
+  expect(wrapper.text()).toContain('Update and sign the imported treatment plan');
   await click('Accept goal 1');
   await click('Accept objective 1.1');
   await flushPromises();
-  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans/normalize-objective', expect.objectContaining({ anchorsOnly: true }), expect.any(Object));
-  await click('Use suggested wording');
-  const numberFields = wrapper.findAll('.na-import-obj input[type="number"]').filter(field => field.isVisible());
+  expect(api.post).not.toHaveBeenCalled();
+  const unscaledObjective = wrapper.findAll('.na-import-obj')[1];
+  await unscaledObjective.get('textarea[id$="-text"]').setValue('Build a study routine on a 1–10 scale where 1 = never prepared and 10 = consistently prepared.');
+  const numberFields = unscaledObjective.findAll('.na-import-scale input[type="number"]');
   expect(numberFields.map(field => field.element.value)).toEqual(['', '']);
   await numberFields[0].setValue('3');
   await numberFields[1].setValue('7');
-  await click('Accept objective 1.2');
-  expect(wrapper.text()).toContain('Step 2 of 2');
+  expect(wrapper.vm.$.setupState.model.goals[0].objectives[1].reviewStatus).toBe('edited');
+  expect(wrapper.vm.$.setupState.finalizationIssues).toEqual([]);
   await click('Sign plan and return to note');
   await flushPromises();
   expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans', expect.objectContaining({
     signPlan: true, chartDraftPlanId: 55, goals: [expect.objectContaining({ objectives: [
       expect.objectContaining({ scaleCurrent: 8, scaleTarget: 4, reviewStatus: 'accepted' }),
-      expect.objectContaining({ scaleCurrent: 3, scaleTarget: 7, reviewStatus: 'accepted',
+      expect.objectContaining({ scaleCurrent: 3, scaleTarget: 7, reviewStatus: 'edited',
         objectiveText: expect.stringContaining('1 = never prepared and 10 = consistently prepared') })
     ] })]
   }));
