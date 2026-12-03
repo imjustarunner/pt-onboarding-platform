@@ -1,0 +1,82 @@
+name: Assessment-first release read-only verification
+on:
+  push:
+    branches: [codex/assessment-first-verification-20261203]
+    paths: ['.github/release-verification/**','.github/workflows/assessment-first-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  checks: read
+concurrency:
+  group: assessment-first-1c70-readonly-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use the established CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install database transport without application builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Start pinned Cloud SQL Auth Proxy through existing CI IAM
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/transition-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/transition-cloud-sql-proxy"
+          "$RUNNER_TEMP/transition-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/transition-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/transition-proxy.pid"
+          python3 - <<'PY'
+          import socket,time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Read-only database transport unavailable')
+          PY
+      - name: Read-only verification of the already deployed release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/release-verification/assessment-first-20261203/verify-entry.py
+      - name: Verify clinical schema and existing Narriva writing settings
+        env:
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          CLINICAL_DB_USER: ${{ secrets.CLINICAL_DB_USER }}
+          CLINICAL_DB_PASSWORD: ${{ secrets.CLINICAL_DB_PASSWORD }}
+          SKIP_DB_CONNECT: '1'
+          SKIP_CLINICAL_DB_CONNECT: '1'
+          NODE_ENV: production
+        run: timeout 90s node .github/release-verification/assessment-first-20261203/verify-settings-and-schema.mjs
+      - name: Retain aggregate verification evidence without private payloads
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assessment-first-readonly-proof
+          path: .github/release-verification/assessment-first-20261203/*.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retire task transport and temporary non-secret files
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,signal
+          base=pathlib.Path(os.environ['RUNNER_TEMP']);pidfile=base/'transition-proxy.pid'
+          if pidfile.exists():
+              pid=int(pidfile.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'transition-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['transition-cloud-sql-proxy','transition-proxy.pid','transition-proxy.log']:(base/name).unlink(missing_ok=True)
+          print('Probe transport retired; no identities, IAM grants or application credentials created.')
+          PY

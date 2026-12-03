@@ -1,0 +1,9 @@
+{
+  "at": "2026-12-03T14:22:30.428804+00:00",
+  "previousMain": "0903abd311628cd7ad2bfd7165b55d4bbc943bdf",
+  "promotedCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+  "branch": "codex/assessment-first-release-20261203",
+  "nativeAcceptanceRun": 47123179414,
+  "migrationApplyRun": 47125097633,
+  "clinical044VerifiedBeforePromotion": true
+}

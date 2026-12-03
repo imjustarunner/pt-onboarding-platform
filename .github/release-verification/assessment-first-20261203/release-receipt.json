@@ -1,0 +1,64 @@
+{
+  "authorization": "Owner standing release coordinator authorization; supplied assessment-first feature handoff",
+  "environment": "ptonboard-dev/us-west3",
+  "checkout": "/private/tmp/pt-assessment-first-release-20261203",
+  "temporaryPathsCreated": [
+    "/private/tmp/pt-assessment-first-release-20261203"
+  ],
+  "releaseBranch": "codex/assessment-first-release-20261203",
+  "sourceBranches": [
+    {
+      "branch": "codex/assessment-first-plan-workflow-20261203",
+      "commit": "40d4c838ad72cb951d0904377e289c83fcb30fa4"
+    }
+  ],
+  "baselineProductionCommit": "0903abd311628cd7ad2bfd7165b55d4bbc943bdf",
+  "newMigrations": [
+    "clinical:044_diagnosis_documentation_date"
+  ],
+  "migrationApplied": true,
+  "mainPromoted": true,
+  "deployed": false,
+  "status": "Exact accepted commit promoted; paired production builds and main validation running",
+  "startedAt": "2026-12-03T14:04:49.182818+00:00",
+  "localDependenciesAvailable": false,
+  "validationApproach": "Reuse source evidence and isolated native CI; no local dependency duplication or repeated application build",
+  "applicationIdentityAssumed": false,
+  "newEmailsSent": 0,
+  "candidateCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+  "preAcceptanceIncludesSharedNoteWorkspaceCoverage": true,
+  "nativeAcceptance": {
+    "run": 47123179414,
+    "candidateCommit": "1c701978336f008aa5303f78a8a3401a4cfec0c9",
+    "passed": true,
+    "suites": [
+      {
+        "suite": "provider-referrals-backend",
+        "passed": 2385,
+        "files": 234,
+        "skipped": 0
+      },
+      {
+        "suite": "provider-referrals-frontend",
+        "passed": 1550,
+        "files": 155,
+        "skipped": 0
+      }
+    ]
+  },
+  "migrationPreflightPassed": true,
+  "migrationPreviouslyApplied": false,
+  "mysqlVersion": "8.0.44-google",
+  "updatedAt": "2026-12-03T14:19:44.055240+00:00",
+  "migrationApplyRun": 47125097633,
+  "migration": {
+    "name": "044_diagnosis_documentation_date",
+    "sourceSha256": "6645d4293f71414891419dc5f7714b3f8d9bebd95bfce4ebf01a3fca291beded",
+    "alreadyApplied": false,
+    "applied": true,
+    "ready": true,
+    "backfillRowsWritten": 0,
+    "algorithm": "INSTANT"
+  },
+  "migrationExecutionIdentity": "github-deployer@ptonboard-dev.iam.gserviceaccount.com"
+}
