@@ -191,6 +191,12 @@ jobs:
             })();
           "
 
+      - name: Push Docker image
+        run: |
+          # Only reached if the smoke test above passed.
+          docker push $IMAGE_NAME:$GITHUB_SHA
+          docker push $IMAGE_NAME:latest
+
       - name: Require exact main communications CI before production deployment
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -222,12 +228,6 @@ jobs:
           # Each run probes and promotes its own revision, never whichever happens to be latest.
           echo "CANDIDATE_TAG=verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
           echo "CANDIDATE_SUFFIX=g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
-
-      - name: Push Docker image
-        run: |
-          # Only reached if the smoke test above passed.
-          docker push $IMAGE_NAME:$GITHUB_SHA
-          docker push $IMAGE_NAME:latest
 
       - name: Deploy to Cloud Run
         env:
