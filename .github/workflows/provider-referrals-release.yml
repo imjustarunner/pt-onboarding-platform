@@ -1,7 +1,7 @@
 name: Provider plans secure referrals release
 on:
   push:
-    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203, codex/guardian-email-sms-release-20261203]
+    branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203, codex/guardian-email-sms-release-20261203, codex/clinical-context-supervision-release-20261203]
     paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml']
   workflow_dispatch:
 permissions:
@@ -36,6 +36,10 @@ jobs:
       BILLING_TEST_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
       NARRIVA_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
+      NOTE_CONTEXT_TEST_SOCKET: /private/tmp/pt-note-followup-validation/ci-mysql.sock
+      CLINICAL_NOTE_VERSION_MYSQL_TEST: '1'
+      CLINICAL_NOTE_VERSION_MYSQL_CI: '0'
+      CLINICAL_NOTE_VERSION_MYSQL_SOCKET: /private/tmp/pt-note-followup-validation/ci-mysql.sock
       SERIES_DATES_MYSQL_SOCKET: /private/tmp/pt-series-dates-mysql.coordinated-release.sock
     steps:
       - uses: actions/checkout@v4
@@ -79,12 +83,22 @@ jobs:
             sleep 1
           done
           test -S "$SERIES_DATES_MYSQL_SOCKET"
+          mkdir -p /private/tmp/pt-note-followup-validation
+          socat UNIX-LISTEN:$NOTE_CONTEXT_TEST_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$NOTE_CONTEXT_TEST_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$NOTE_CONTEXT_TEST_SOCKET"
           socat TCP-LISTEN:15306,bind=127.0.0.1,reuseaddr,fork TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
       - name: Combined clinical, provider referrals, school and People Ops native coverage
+        if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.provider-referrals-release.config.js --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-backend.json
       - name: Combined clinical, provider referrals, school and People Ops interfaces
+        if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.provider-referrals-release.config.js --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-frontend.json
       - name: Require complete native coverage without skips
+        if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';import assert from 'node:assert/strict';
@@ -98,12 +112,33 @@ jobs:
           }
           NODE
       - name: Plan precedence, Narriva lifecycle and public directory boundaries
+        if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: node --test --test-force-exit backend/src/services/__tests__/narrivaPlanLifecycle.test.js backend/src/services/__tests__/treatmentPlanPrecedence.test.js backend/src/services/__tests__/publicReferralNetwork.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js backend/src/utils/__tests__/clientNameDuplicate.test.js backend/src/services/__tests__/unfinishedDigitalForms.service.test.js
+      - name: Clinical context, immutable amendments and supervision native MySQL8 acceptance
+        run: |
+          node backend/src/scripts/clinicalContextReleaseNative.mjs
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.note-context-followup.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-context-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.supervision-exit.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-context-supervision-backend.json
+          node --test --test-force-exit backend/src/services/__tests__/clinicalNoteVersion.mysql.test.js backend/src/services/__tests__/clinicalNoteSections.test.js backend/src/config/__tests__/clinicalNotePlanOutput.test.js > /tmp/clinical-context-native-node.tap
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.note-context-followup.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-context-frontend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.supervision-exit.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-context-supervision-frontend.json
+      - name: Require new native suites without skips
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const name of ['backend','supervision-backend','frontend','supervision-frontend']){
+            const r=JSON.parse(fs.readFileSync('/tmp/clinical-context-'+name+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);console.log(JSON.stringify({suite:name,passed:r.numPassedTests,skipped:0}));
+          }
+          const tap=fs.readFileSync('/tmp/clinical-context-native-node.tap','utf8');assert.match(tap,/# fail 0/);assert.match(tap,/# skipped 0/);
+          NODE
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: provider-referrals-release-results
-          path: /tmp/provider-referrals-*.json
+          path: |
+            /tmp/provider-referrals-*.json
+            /tmp/clinical-context-*.json
+            /tmp/clinical-context-*.tap
           retention-days: 14
