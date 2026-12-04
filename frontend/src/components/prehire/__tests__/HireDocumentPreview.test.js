@@ -2,11 +2,11 @@ import { shallowMount, flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HireDocumentPreview from '../HireDocumentPreview.vue';
 
-vi.mock('../../documents/PDFPreview.vue', () => ({ default: { name: 'PDFPreview', template: '<div />' } }));
+vi.mock('../../documents/PDFPreview.vue', () => ({ default: { name: 'PDFPreview', props: ['pdfBytes'], template: '<div />' } }));
 vi.mock('../../documents/PDFDocumentFillEditor.vue', () => ({ default: { name: 'PDFDocumentFillEditor', template: '<div />' } }));
 
 let wrapper;
-const pdfResponse = () => ({ data: new Blob(['fixture'], { type: 'application/pdf' }) });
+const pdfResponse = () => ({ data: new Uint8Array([37, 80, 68, 70]).buffer, headers: { 'content-type': 'application/pdf' } });
 function mountPreview(get, props = {}) {
   wrapper = shallowMount(HireDocumentPreview, { props: { http: { get }, url: '/fixture/preview', ...props } });
   return wrapper;
@@ -67,6 +67,20 @@ describe('hire document preview recovery', () => {
     expect(wrapper.emitted('opened')).toHaveLength(1);
     expect(get).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('passes PDF bytes to the viewer and retries a renderer failure without refetching the form', async () => {
+    const get = vi.fn().mockResolvedValue(pdfResponse());
+    mountPreview(get);
+    await flushPromises();
+    const preview = () => wrapper.findComponent({ name: 'PDFPreview' });
+    expect(get.mock.calls[0][1].responseType).toBe('arraybuffer');
+    expect(Array.from(preview().props('pdfBytes'))).toEqual([37, 80, 68, 70]);
+    preview().vm.$emit('preview-error');
+    await flushPromises();
+    await wrapper.get('[role="alert"] button').trigger('click');
+    expect(preview().exists()).toBe(true);
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it.each([false, true])('clears the deadline when the PDF is ready (editable=%s)', async editable => {

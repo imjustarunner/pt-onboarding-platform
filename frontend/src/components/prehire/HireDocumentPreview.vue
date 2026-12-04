@@ -3,25 +3,26 @@
     <p v-if="loading" role="status">Preparing your branded document…</p>
     <div v-else-if="error" role="alert">
       <p>{{ error }}</p>
-      <button type="button" @click="load">Try again</button>
+      <button type="button" @click="retry">Try again</button>
     </div>
     <template v-else>
-      <PDFDocumentFillEditor v-if="editable" :pdf-url="blobUrl" :model-value="modelValue"
-        :signature-data="signatureData" :field-definitions="fieldDefinitions" :field-values="fieldValues"
+      <PDFDocumentFillEditor v-if="editable" :pdf-bytes="pdfBytes" :model-value="modelValue"
+        :signature-data="signatureData" :allow-on-page-signature="allowOnPageSignature" :field-definitions="fieldDefinitions" :field-values="fieldValues"
         @update:field-values="emit('update:fieldValues', $event)" @update:model-value="emit('update:modelValue', $event)"
-        @ready="handleReady" @preview-error="handlePreviewError" />
-      <PDFPreview v-else :pdf-url="blobUrl" @loaded="handleReady(true)" @preview-error="handlePreviewError" />
+        @ready="handleReady" @preview-error="handlePreviewError" @request-signature="emit('request-signature')" />
+      <PDFPreview v-else :pdf-bytes="pdfBytes" @loaded="handleReady(true)" @preview-error="handlePreviewError" />
     </template>
     <a v-if="blobUrl" :href="blobUrl" target="_blank" rel="noopener" @click="emit('opened')">Open full PDF</a>
   </div>
 </template>
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue';
 import PDFDocumentFillEditor from '../documents/PDFDocumentFillEditor.vue';
 import PDFPreview from '../documents/PDFPreview.vue';
-const props = defineProps({ http: Object, url: String, title: String, editable: Boolean, modelValue: { type: Array, default: () => [] }, signatureData: String, fieldDefinitions: { type: Array, default: () => [] }, fieldValues: { type: Object, default: () => ({}) } });
-const emit = defineEmits(['ready', 'opened', 'update:modelValue', 'update:fieldValues']);
+const props = defineProps({ http: Object, url: String, title: String, editable: Boolean, allowOnPageSignature: Boolean, modelValue: { type: Array, default: () => [] }, signatureData: String, fieldDefinitions: { type: Array, default: () => [] }, fieldValues: { type: Object, default: () => ({}) } });
+const emit = defineEmits(['ready', 'opened', 'request-signature', 'update:modelValue', 'update:fieldValues']);
 const loading = ref(true), error = ref(''), blobUrl = ref('');
+const pdfBytes = shallowRef(null);
 let generation = 0;
 const previewTimeoutMs = 90000;
 const timeoutMessage = 'This document is taking longer than expected to open. Please try again or contact People Operations if it keeps happening.';
@@ -51,19 +52,28 @@ function handlePreviewError() {
   error.value = 'The document could not be displayed here. Open the full PDF or try again.';
   emit('ready', false);
 }
+function retry() {
+  if (!pdfBytes.value) return load();
+  error.value = '';
+  startPreviewTimer();
+}
+
 async function load() {
   controller?.abort();
   controller = new AbortController();
   const request = ++generation; loading.value = true; error.value = ''; emit('ready', false);
   if (blobUrl.value) URL.revokeObjectURL(blobUrl.value);
   blobUrl.value = '';
+  pdfBytes.value = null;
   startPreviewTimer();
   try {
-    const response = await props.http.get(props.url, { responseType: 'blob', timeout: previewTimeoutMs, signal: controller.signal });
+    const response = await props.http.get(props.url, { responseType: 'arraybuffer', timeout: previewTimeoutMs, signal: controller.signal });
     if (request !== generation) return;
-    if (!response.data.type.includes('pdf')) throw new Error('The document is not available as a PDF yet.');
-    if (blobUrl.value) URL.revokeObjectURL(blobUrl.value);
-    blobUrl.value = URL.createObjectURL(response.data);
+    const mime = String(response.headers?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (mime !== 'application/pdf' || !response.data?.byteLength) throw new Error('The document is not available as a PDF yet.');
+    const bytes = new Uint8Array(response.data);
+    blobUrl.value = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    pdfBytes.value = bytes;
   } catch (e) {
     if (request === generation) {
       clearPreviewTimer();

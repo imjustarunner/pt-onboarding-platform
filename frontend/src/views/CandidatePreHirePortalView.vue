@@ -449,17 +449,20 @@
               <div v-if="panelStep !== 'consent' || activeTask.status === 'completed'" :class="['review-block', { 'form-first': showFieldEntryChoice && entryMode === 'form' }]">
                 <iframe v-if="isContractTask && activeTaskDetail?.document?.htmlContent" ref="contractFrame" class="contract-html-preview" :srcdoc="contractPreviewHtml" sandbox="allow-scripts" :title="activeTask.title || 'Employment agreement'" @load="previewReady = true" />
                 <div v-if="showFieldEntryChoice" class="doc-entry-choice" aria-label="Document entry method">
-                  <button type="button" :aria-pressed="entryMode === 'form'" @click="entryMode = 'form'">Fill in fields</button>
-                  <button v-if="onDocumentFields.length" type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Type on the page</button>
+                  <button v-if="onDocumentFields.length || onDocumentSignature" type="button" :aria-pressed="entryMode === 'page'" @click="entryMode = 'page'">Fill and sign on the PDF</button>
+                  <button type="button" :aria-pressed="entryMode === 'form'" @click="entryMode = 'form'">Use separate form fields</button>
                   <p>{{ requiredFieldProgress }}</p>
-                  <p>Your entries are saved when you submit your signature.</p>
+                  <p>Your entries are saved when you submit the signed document.</p>
                   <template v-if="entryMode === 'form'">
                     <a :href="taskPreviewUrl" target="_blank" rel="noopener noreferrer" @click="openedFormPreview = true">Open PDF in a new tab ↗</a>
                     <label v-if="openedFormPreview && !previewReady"><input v-model="reviewedFormPreview" type="checkbox" /> I reviewed the PDF in the separate tab.</label>
                   </template>
                 </div>
-                <HireDocumentPreview v-if="activeTaskDetail?.document && !(isContractTask && activeTaskDetail.document.htmlContent)" :key="activeTask.id" :http="portalApi"
-                  :url="`/prehire-portal/${token}/tasks/${activeTask.id}/preview`" :title="activeTask.title" :editable="!isContractTask && activeTask.status !== 'completed' && activeTask.actionType !== 'review' && (!fillableFields.length || entryMode === 'page' && onDocumentFields.length > 0)" :field-definitions="entryMode === 'page' ? onDocumentFields : []" v-model:field-values="fieldValues" v-model="documentAnnotations" @ready="previewReady = $event" @opened="openedFormPreview = true" />
+                <HireDocumentPreview v-if="activeTaskDetail?.document && !(isContractTask && activeTaskDetail.document.htmlContent)"
+                  :key="activeTask.id" :http="portalApi" :url="taskPreviewUrlForPortal" :title="activeTask.title"
+                  :editable="editingPdf" :field-definitions="inlinePdfFields" :allow-on-page-signature="inlineSigning"
+                  :signature-data="taskSignature" v-model:field-values="fieldValues" v-model="documentAnnotations"
+                  @ready="previewReady = $event" @opened="openedFormPreview = true" @request-signature="openInlineSignature" />
                 <div v-if="detachedFields.length && activeTask.status !== 'completed'" class="doc-form-fields">
                   <div v-if="!activeTaskDetail?.document?.htmlContent" class="doc-form-intro">
                     <div class="doc-form-title">{{ activeTask.title }}</div>
@@ -550,15 +553,31 @@
                       {{ panelLoading ? 'Saving…' : 'I have read and acknowledge this document' }}
                     </button>
                   </div>
+                  <div v-else-if="inlineSigning">
+                    <p v-if="!taskSignature">{{ onDocumentSignature ? 'Select Sign here in the signature field on the PDF.' : 'Choose My signature in the PDF tools, then select its location on the page.' }}</p>
+                    <button class="btn-primary" type="button" :disabled="!canSubmitInlineSignature || panelLoading" @click="submitSign">
+                      {{ panelLoading ? 'Saving signed document…' : 'Submit signed document' }}
+                    </button>
+                  </div>
                   <div v-else-if="panelStep !== 'sign'">
                     <button class="btn-primary" :disabled="!canReviewAndSign || panelLoading" @click="goToSignStep">
                       {{ isContractTask ? 'Sign employee signature field →' : 'Continue to signature →' }}
                     </button>
-                    <div v-if="fieldValidationError" class="panel-error">{{ fieldValidationError }}</div>
                   </div>
+                  <p v-if="fieldValidationError" class="panel-error" role="alert">{{ fieldValidationError }}</p>
                 </div>
 
-                <div v-if="panelStep === 'sign' && activeTask.status !== 'completed'" class="sign-block">
+                <dialog v-if="inlineSigning" ref="inlineSignatureDialog" class="inline-signature-dialog"
+                  aria-label="Sign this document" @close="captureOpen = false">
+                  <AdaptiveSignatureCapture v-if="captureOpen" v-model="draftSignature"
+                    title="Sign this document" :signer-name="preferredSigningName" />
+                  <div class="sign-actions">
+                    <button type="button" class="btn-back" @click="inlineSignatureDialog.close()">Cancel</button>
+                    <button type="button" class="btn-primary" :disabled="!draftSignature" @click="applyInlineSignature">Apply to document</button>
+                  </div>
+                </dialog>
+
+                <div v-if="panelStep === 'sign' && !inlineSigning && activeTask.status !== 'completed'" class="sign-block">
                   <h3 v-if="isContractTask">Employee signature — {{ candidate.firstName }} {{ candidate.lastName }}</h3>
                   <p v-if="isContractTask">Your signature will appear in the employee field at the end of the agreement. The agency signs its separate field.</p>
                   <AdaptiveSignatureCapture
@@ -1407,17 +1426,37 @@ const isFieldVisible = (def, values) => {
 const fillableFields = computed(() => {
   const defs = activeTaskDetail.value?.document?.fieldDefinitions;
   if (!Array.isArray(defs) || !defs.length) return [];
-  return learnerFillableFields(defs).filter((def) => isFieldVisible(def, fieldValues.value));
+  return learnerFillableFields(defs).filter(field => isFieldVisible(field, fieldValues.value)).map(field => {
+    if (field.type !== 'select' || !Array.isArray(field.options)) return field;
+    return { ...field, options: field.options.filter(option => String(option.value ?? option.label ?? '').trim()) };
+  });
 });
 
-const onDocumentFields = computed(() => activeTaskDetail.value?.document?.templateType === 'pdf' ? fillableFields.value.filter(canFillOnDocument) : []);
+const editingPdfTask = computed(() => activeTaskDetail.value?.document?.templateType === 'pdf' &&
+  activeTask.value?.status !== 'completed' && activeTask.value?.actionType !== 'review' && !isContractTask.value);
+const onDocumentFields = computed(() => editingPdfTask.value ? fillableFields.value.filter(canFillOnDocument) : []);
+const onDocumentSignature = computed(() => {
+  if (!editingPdfTask.value) return null;
+  const definitions = activeTaskDetail.value.document.fieldDefinitions;
+  return Array.isArray(definitions) ? definitions.find(field => field.type === 'signature' && canFillOnDocument(field)) : null;
+});
 const entryMode = ref('page');
 const showFieldEntryChoice = computed(() => activeTask.value?.status !== 'completed' &&
   activeTask.value?.actionType !== 'review' && !isContractTask.value && fillableFields.value.length > 0);
-const taskPreviewUrl = computed(() => `${portalApi.defaults?.baseURL || '/api'}/prehire-portal/${token.value}/tasks/${activeTask.value?.id}/preview`);
+const editingPdf = computed(() => activeTask.value?.status !== 'completed' && activeTask.value?.actionType !== 'review' &&
+  !isContractTask.value && (!fillableFields.value.length || (entryMode.value === 'page' && (onDocumentFields.value.length > 0 || !!onDocumentSignature.value))));
+const inlineSigning = computed(() => editingPdfTask.value && entryMode.value === 'page' &&
+  (!!onDocumentSignature.value || fillableFields.value.length === 0));
+const inlinePdfFields = computed(() => entryMode.value === 'page'
+  ? [...onDocumentFields.value, ...(onDocumentSignature.value ? [onDocumentSignature.value] : [])]
+  : []);
+const taskPreviewUrlForPortal = computed(() => `/prehire-portal/${token.value}/tasks/${activeTask.value?.id}/preview`);
+const taskPreviewUrl = computed(() => `${portalApi.defaults?.baseURL || '/api'}${taskPreviewUrlForPortal.value}`);
 const canReviewAndSign = computed(() => previewReady.value || (
   showFieldEntryChoice.value && entryMode.value === 'form' && reviewedFormPreview.value
 ));
+const canSubmitInlineSignature = computed(() => previewReady.value && !!taskSignature.value &&
+  (!!onDocumentSignature.value || documentAnnotations.value.some(entry => entry.kind === 'signature')));
 const detachedFields = computed(() => entryMode.value === 'form'
   ? fillableFields.value : fillableFields.value.filter(field => !onDocumentFields.value.includes(field)));
 const requiredFieldProgress = computed(() => {
@@ -1428,16 +1467,13 @@ const requiredFieldProgress = computed(() => {
 
 const formatFieldLabel = (field) => field?.label || field?.type || 'Field';
 
-const canProceedToSign = computed(() => {
-  if (!fillableFields.value.length) return true;
-  return fillableFields.value.every((field) => {
-    if (field.requiredOneOf?.length && !field.requiredOneOf.some(id => String(fieldValues.value[id] || '').trim())) return false;
-    if (!field.required) return true;
-    const val = fieldValues.value[field.id];
-    if (field.type === 'checkbox') return !!val;
-    return String(val || '').trim().length > 0;
-  });
-});
+const firstIncompleteField = computed(() => fillableFields.value.find(field => {
+  if (field.requiredOneOf?.length && !field.requiredOneOf.some(id => String(fieldValues.value[id] ?? '').trim())) return true;
+  if (!field.required) return false;
+  const value = fieldValues.value[field.id];
+  return field.type === 'checkbox' ? !value : !String(value ?? '').trim();
+}));
+const requiredFieldError = () => `Please complete all required fields before signing. Check ${formatFieldLabel(firstIncompleteField.value)}.`;
 
 function initFieldValues(taskDetail) {
   const defs = taskDetail?.document?.fieldDefinitions;
@@ -1475,7 +1511,7 @@ const selectTask = async (task) => {
   openedFormPreview.value = false;
   reviewedFormPreview.value = false;
   previewReady.value = false;
-  entryMode.value = isOnboardingPortal.value ? 'form' : 'page';
+  entryMode.value = 'page';
   documentAnnotations.value = [];
   taskSignature.value = '';
   activeTaskId.value = task.id;
@@ -1490,7 +1526,7 @@ const selectTask = async (task) => {
     if (activeTaskId.value !== task.id) return;
     activeTaskDetail.value = res.data;
     initFieldValues(activeTaskDetail.value);
-    if (!onDocumentFields.value.length && fillableFields.value.length) entryMode.value = 'form';
+    if (!onDocumentFields.value.length && !onDocumentSignature.value && fillableFields.value.length) entryMode.value = 'form';
     if (task.status === 'completed' || activeTaskDetail.value?.auditTrail?.portalConsent?.given) {
       panelStep.value = 'review';
     }
@@ -1503,6 +1539,8 @@ const closePanel = () => {
   if (panelLoading.value) return;
   activeTaskId.value = null; selectedDocument.value = null;
   taskSignature.value = '';
+  captureOpen.value = false;
+  draftSignature.value = '';
 };
 
 // ─── Consent ──────────────────────────────────────────────────────────────────
@@ -1524,8 +1562,8 @@ const submitConsent = async () => {
 
 // ─── Acknowledge (review-only) ────────────────────────────────────────────────
 const goToSignStep = () => {
-  if (!canProceedToSign.value) {
-    fieldValidationError.value = 'Please complete all required fields before signing.';
+  if (firstIncompleteField.value) {
+    fieldValidationError.value = requiredFieldError();
     return;
   }
   fieldValidationError.value = '';
@@ -1548,13 +1586,29 @@ const submitAcknowledge = async () => {
 };
 
 const taskSignature = ref('');
+const draftSignature = ref('');
+const captureOpen = ref(false);
+const inlineSignatureDialog = ref(null);
+function openInlineSignature() {
+  if (!inlineSigning.value || !previewReady.value || panelLoading.value) return;
+  draftSignature.value = taskSignature.value;
+  captureOpen.value = true;
+  inlineSignatureDialog.value?.showModal();
+}
+function applyInlineSignature() {
+  if (!draftSignature.value) return;
+  taskSignature.value = draftSignature.value;
+  inlineSignatureDialog.value?.close();
+}
 const submitSign = async () => {
-  if (!taskSignature.value || panelLoading.value || !canReviewAndSign.value) return;
-  if (!canProceedToSign.value) {
-    fieldValidationError.value = 'Please complete all required fields before signing.';
-    panelStep.value = 'review';
+  if (!taskSignature.value || panelLoading.value || !canReviewAndSign.value ||
+    (inlineSigning.value && !canSubmitInlineSignature.value)) return;
+  if (firstIncompleteField.value) {
+    fieldValidationError.value = requiredFieldError();
+    if (!inlineSigning.value) panelStep.value = 'review';
     return;
   }
+  fieldValidationError.value = '';
   panelLoading.value = true;
   panelError.value = '';
   const task = activeTask.value;
@@ -1582,7 +1636,6 @@ const submitSign = async () => {
   }
 };
 
-watch(panelStep, () => { taskSignature.value = ''; });
 
 // ─── Submit portal (all done) ─────────────────────────────────────────────────
 const submitting = ref(false);
@@ -2605,6 +2658,15 @@ onMounted(async () => {
 .doc-placeholder-sub { font-size: 13px; color: #94a3b8; margin-top: 6px; }
 .review-actions { padding-top: 8px; }
 
+.inline-signature-dialog {
+  max-width: min(500px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--border, #d9e3dc);
+  border-radius: 14px;
+  background: white;
+}
+.inline-signature-dialog::backdrop { background: #10251f80; }
+.inline-signature-dialog .sign-actions { margin-top: 16px; }
 .sign-block { display: flex; flex-direction: column; gap: 14px; }
 .sign-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .panel-error { font-size: 13px; color: #dc2626; background: #fef2f2; border-radius: 8px; padding: 8px 12px; }
