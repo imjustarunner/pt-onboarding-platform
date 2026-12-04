@@ -2145,6 +2145,8 @@
           :preferred-room-ids="editorPreferredRoomIds"
           :preferred-room-options="editorPreferredOpenRoomOptions"
           :preferred-rooms-hint="editorPreferredRoomsHint"
+          :strict-room-availability="editorUsesSessionRoomAvailability"
+          :any-room-available="editorAnySessionRoomAvailable"
           :show-service="editorIsClinical && !editorIsLearning && !!editorPracticeCategory && String(editorPracticeCategory || '') !== 'mental_health'"
           :tenant-service-id="Number(editorTenantServiceId || 0)"
           :service-options="editorHeaderServiceOptions"
@@ -15708,6 +15710,11 @@ const editorServiceLocationId = ref(0);
 const editorOpenRoomsLoading = ref(false);
 const editorOpenRooms = ref([]);
 const editorPreferredRoomsHint = ref('');
+const editorAnySessionRoomAvailable = ref(false);
+const editorUsesSessionRoomAvailability = computed(() => (
+  requestType.value === 'individual_session' && editorModality.value === 'IN_PERSON'
+  && !isAppointmentEditMode.value && !isScheduleEventEditMode.value && !editorHistoricalBooking.value
+));
 
 const BUSINESS_TYPE_SESSION_LABELS = {
   mental_health: 'Clinical session',
@@ -16076,6 +16083,7 @@ function applyEditorServiceDuration(service) {
 }
 
 const editorPreferredOpenRoomOptions = computed(() => {
+  if (editorUsesSessionRoomAvailability.value) return editorOpenRooms.value;
   const open = Array.isArray(editorOpenRooms.value) ? editorOpenRooms.value : [];
   let rows;
   if (open.length) {
@@ -17098,9 +17106,36 @@ function mapOpenRoomRow(r) {
   };
 }
 
+function sessionRoomSeriesParams() {
+  const recurrence = String(scheduleEventRecurrence.value || officeBookingRecurrence.value || 'ONCE');
+  const occurrenceCount = RECURRING_FREQUENCIES.includes(recurrence)
+    ? Math.min(104, Math.max(1, expandRecurrenceDates({
+      startYmd: editorDateYmd.value,
+      frequency: recurrence,
+      endMode: editorRecurrenceEndMode.value,
+      occurrenceCount: editorRecurrenceOccurrenceCount.value,
+      untilDate: editorRecurrenceUntilDate.value,
+      weekdays: editorRecurrenceWeekdays.value
+    }).length))
+    : null;
+  return { recurrence, occurrenceCount };
+}
+
+function roomBufferLabel(block) {
+  if (!block?.includesBuffer) return '';
+  const formatter = new Intl.DateTimeFormat('en-US', { timeZone: block.timeZone, hour: 'numeric', minute: '2-digit' });
+  return `${formatter.format(new Date(block.startAt))} to ${formatter.format(new Date(block.endAt))}`;
+}
+
 let editorRoomsRequest=0;
 async function loadEditorOpenRoomsForWindow() {
   const request=++editorRoomsRequest;
+  const sessionBooking = editorUsesSessionRoomAvailability.value;
+  if (sessionBooking) {
+    editorOpenRooms.value = [];
+    editorAnySessionRoomAvailable.value = false;
+    editorOpenRoomsLoading.value = false;
+  }
   const locationId = Number(editorOfficeLocationId.value || 0);
   if (!locationId) {
     editorOpenRooms.value = [];
@@ -17115,9 +17150,11 @@ async function loadEditorOpenRoomsForWindow() {
     editorPreferredRoomsHint.value = 'Set date and time to check room availability.';
     return;
   }
-  const startAt = `${dateYmd}T${startTime.length === 5 ? `${startTime}:00` : startTime}`;
-  const endAt = `${dateYmd}T${endTime.length === 5 ? `${endTime}:00` : endTime}`;
-  const { recurrence, occurrenceCount } = editorOfficeSeriesParams();
+  const startWall = wallDatetimeFromParts(dateYmd, Number(startTime.slice(0, 2)), Number(startTime.slice(3, 5)));
+  const endWall = sessionEndWall(dateYmd, Number(modalEndHour.value), Number(modalEndMinute.value || 0));
+  const startAt = sessionBooking ? wallDatetimeLocalToSummaryIso(startWall, scheduleMeetingTimeZone()) : `${dateYmd}T${startTime}`;
+  const endAt = sessionBooking ? wallDatetimeLocalToSummaryIso(endWall, scheduleMeetingTimeZone()) : `${dateYmd}T${endTime}`;
+  const { recurrence, occurrenceCount } = sessionBooking ? sessionRoomSeriesParams() : editorOfficeSeriesParams();
   const priorRoomId = Number(editorPreferredRoomId.value || 0);
   editorOpenRoomsLoading.value = true;
   editorOfficeSeriesRechecking.value = priorRoomId > 0;
@@ -17132,6 +17169,11 @@ async function loadEditorOpenRoomsForWindow() {
       startAt,
       endAt,
       recurrence,
+      ...(sessionBooking ? {
+        sessionBooking: true,
+        providerId: Number(requestedProviderPayload().requestedProviderId || authStore.user?.id),
+        roomType: editorIsLearning.value ? 'tutoring' : requestedOfficeRoomType.value
+      } : {}),
       ...(occurrenceCount ? { occurrenceCount } : {})
     };
     // Prefer staff endpoint; fall back to admin path for older servers.
@@ -17141,6 +17183,24 @@ async function loadEditorOpenRoomsForWindow() {
     }
     if(request!==editorRoomsRequest)return;
     const rooms = Array.isArray(resp?.data?.rooms) ? resp.data.rooms : [];
+    if (sessionBooking) {
+      const block = resp?.data?.roomBlock;
+      if (!block) {
+        editorPreferredRoomsHint.value = 'Could not verify room availability. Change the time or try again.';
+        return;
+      }
+      editorOpenRooms.value = rooms.map(mapOpenRoomRow);
+      editorAnySessionRoomAvailable.value = resp.data.anyRoomAvailable === true;
+      const buffer = roomBufferLabel(block);
+      const selectedAvailable = !priorRoomId || rooms.some(room => Number(room.id) === priorRoomId);
+      const availability = resp.data.availabilityMessage || (!rooms.length
+        ? 'No rooms cover the full office hours for the selected dates.'
+        : !selectedAvailable ? 'The selected room does not cover the full office hours. Choose another room.'
+        : recurrence === 'ONCE' ? '' : 'These rooms cover every requested occurrence.');
+      if (!selectedAvailable) editorPreferredRoomId.value = 0;
+      editorPreferredRoomsHint.value = [availability, buffer && `Offices are booked on the hour. The room will be reserved from ${buffer}, including time around your session.`].filter(Boolean).join(' ');
+      return;
+    }
     const checked = Number(resp?.data?.checkedOccurrences || 1) || 1;
     if (rooms.length) {
       editorOpenRooms.value = mergeEditorRoomOptionsWithBookings(rooms.map(mapOpenRoomRow));
@@ -19046,6 +19106,11 @@ const officeBookingValid = computed(() => {
   if (String(requestType.value) === 'individual_session' && isTelehealthModality.value) return true;
   const officeId = appointmentOfficeId(editorOfficeLocationId.value, selectedOfficeLocationId.value);
   if (!officeId) return false;
+  if (editorAttachOfficeRequest.value && editorUsesSessionRoomAvailability.value) {
+    if (editorOpenRoomsLoading.value) return false;
+    const selected = Number(editorPreferredRoomId.value);
+    return selected ? editorOpenRooms.value.some(room => room.id === selected) : editorAnySessionRoomAvailable.value;
+  }
   if (editorAttachOfficeRequest.value) return true; // Server rechecks availability on submission.
   // In Open Finder, room picker is intentionally hidden and booking uses any open room.
   if (viewMode.value !== 'office_layout') return true;
@@ -24682,19 +24747,10 @@ const submitRequest = async () => {
       if (showClinicalBookingFields.value && bookingClassificationInvalidReason.value) {
         throw new Error(bookingClassificationInvalidReason.value);
       }
-      const roomId = Number(editorRoomId.value || selectedOfficeRoomId.value || matchingRoom?.roomId || 0) || null;
-      const recurrence = String(scheduleEventRecurrence.value || officeBookingRecurrence.value || 'ONCE');
-      const recurringRecurrences = [...RECURRING_FREQUENCIES];
-      const occurrenceCount = recurringRecurrences.includes(recurrence)
-        ? Math.min(104, Math.max(1, expandRecurrenceDates({
-          startYmd: editorDateYmd.value,
-          frequency: recurrence,
-          endMode: editorRecurrenceEndMode.value,
-          occurrenceCount: editorRecurrenceOccurrenceCount.value,
-          untilDate: editorRecurrenceUntilDate.value,
-          weekdays: editorRecurrenceWeekdays.value
-        }).length))
-        : null;
+      const roomId = editorAttachOfficeRequest.value && editorUsesSessionRoomAvailability.value
+        ? Number(editorPreferredRoomId.value) || null
+        : Number(editorRoomId.value || selectedOfficeRoomId.value || matchingRoom?.roomId || 0) || null;
+      const { recurrence, occurrenceCount } = sessionRoomSeriesParams();
       const selected = sortedSelectedActionSlots();
       const targets = selected.length > 1 ? selected : [{ dateYmd: editorDateYmd.value, hour: h }];
       await withdrawEditorPriorOfficeRequests();
@@ -24741,7 +24797,10 @@ const submitRequest = async () => {
           const count = r.data.appointmentIds?.length || occurrenceCount || 1;
           const reference=r.data.appointmentIds?.[0]?` · Appointment #${r.data.appointmentIds[0]}`:'';
           const resultLabel=r.data.confirmationReason==='retrospective'?'Past tutoring booking recorded':`${count} session${count===1?'':'s'} scheduled`;
-          showBookingReceipt({title:resultLabel,when:formatBookingReceiptWhen({dateYmd:String(t.dateYmd).slice(0,10),startHour:Number(t.hour||h),startMinute,endHour:endH,endMinute})+reference});
+          const roomTime = roomBufferLabel(r.data.roomReservation);
+          showBookingReceipt({ title: resultLabel, when: formatBookingReceiptWhen({
+            dateYmd: String(t.dateYmd).slice(0, 10), startHour: Number(t.hour ?? h), startMinute, endHour: adjustedEndHour, endMinute
+          }) + reference + (roomTime ? ` · Office reserved ${roomTime}` : '') });
           officeReminderToast.value=resultLabel+reference;
           setTimeout(() => { officeReminderToast.value = ''; }, 10000);
           refreshInBackground = true;
@@ -25291,6 +25350,10 @@ const submitRequest = async () => {
     }
   } catch (e) {
     modalError.value = e.response?.data?.error?.message || e.message || 'Failed to submit request';
+    if (editorAttachOfficeRequest.value && editorUsesSessionRoomAvailability.value
+      && ['NO_SUITABLE_OFFICE', 'RESERVED_OFFICE_SESSION_CONFLICT'].includes(e.response?.data?.error?.code)) {
+      void loadEditorOpenRoomsForWindow();
+    }
   } finally {
     submitting.value = false;
   }
@@ -27876,7 +27939,8 @@ watch(
 );
 
 watch(
-  () => [editorAttachOfficeRequest.value, editorOfficeLocationId.value, editorDateYmd.value, editorStartTime.value, editorEndTime.value, scheduleEventRecurrence.value, scheduleEventOccurrenceCount.value, scheduleEventRecurrenceEndMode.value, officeBookingRecurrence.value, officeBookingOccurrenceCount.value],
+  () => [editorAttachOfficeRequest.value, editorOfficeLocationId.value, editorDateYmd.value, editorStartTime.value, editorEndTime.value, scheduleEventRecurrence.value, scheduleEventOccurrenceCount.value, scheduleEventRecurrenceEndMode.value, officeBookingRecurrence.value, officeBookingOccurrenceCount.value,
+    editorRecurrenceUntilDate.value, scheduleActorUserId.value, editorUsesSessionRoomAvailability.value, requestedOfficeRoomType.value, editorIsLearning.value],
   ([active]) => {
     if (!active) return;
     void loadEditorOpenRoomsForWindow();

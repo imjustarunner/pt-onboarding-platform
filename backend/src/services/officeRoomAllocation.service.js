@@ -176,15 +176,14 @@ export async function lockOfficeRequests(db) {
 export async function unlockOfficeRequests(db) {
   await db.execute("SELECT RELEASE_LOCK('office-request-decision')");
 }
-// Called inside the shared office-request lock and the writer's transaction.
-export async function allocateOfficeRoom(db, input) {
+export async function findBookableOfficeRooms(db, input) {
   if (!ROOM_TYPES.includes(input.roomType || "counseling"))
     throw fail("Choose a valid office type.");
   const [rooms] = await db.execute(
     `SELECT r.*,l.timezone,(SELECT GROUP_CONCAT(t.name) FROM office_room_type_links k JOIN office_room_types t ON t.id=k.room_type_id AND t.is_active=1 WHERE k.room_id=r.id) type_names FROM office_rooms r JOIN office_locations l ON l.id=r.location_id WHERE r.location_id=? AND r.is_active=1 AND l.is_active=1`,
     [input.officeId],
   );
-  const [history] = await db.execute(
+  const [history] = input.preview ? [[]] : await db.execute(
     `SELECT room_id,MAX(start_at) last_used FROM office_events
     WHERE office_location_id=? AND COALESCE(booked_provider_id,assigned_provider_id)=?
       AND start_at < UTC_TIMESTAMP() AND status='BOOKED' GROUP BY room_id`,
@@ -239,12 +238,15 @@ export async function allocateOfficeRoom(db, input) {
   const duplicate = overlaps.find(
     (p) => p.providerId === Number(input.providerId),
   );
+  if (duplicate && input.preview) return { window, rooms: [], dates: [], duplicate: true };
   if (duplicate)
     throw fail(
       "You already have a pending office request for this time. Open that request to change it.",
       { code: "ALREADY_REQUESTED", requestKey: duplicate.key },
     );
-  const ranked = rankOfficeRooms(rooms, history, input);
+  const ranked = input.preview
+    ? rooms.filter(room => Number(room.id) !== Number(input.excludeRoomId))
+    : rankOfficeRooms(rooms, history, input);
   const dates = requestDates(
     window.startDate,
     input.recurrence,
@@ -256,7 +258,9 @@ export async function allocateOfficeRoom(db, input) {
     roomIds: ranked.map((r) => r.id),
     startAt: mysqlDateTimeForDateHour(dates[0], window.startHour, timezone),
     endAt: mysqlDateTimeForDateHour(dates.at(-1), window.endHour, timezone),
+    sessionBooking: input.sessionBooking,
   });
+  const available = [];
   for (const room of ranked) {
     if (overlaps.some((p) => p.roomId === Number(room.id))) continue;
     const checked = await validateOfficeSlotSeries({
@@ -272,9 +276,12 @@ export async function allocateOfficeRoom(db, input) {
       occurrenceCount: input.occurrenceCount || 104,
       officeTimeZone: timezone,
       inventory,
+      occurrenceDates: input.sessionBooking ? dates : null,
+      sessionBooking: input.sessionBooking,
+      allowOwnedBlock: input.preview,
     });
     const ownershipConflict =
-      checked.ok &&
+      checked.ok && !input.sessionBooking &&
       approvalAssignmentConflict(
         {
           providerId: Number(input.providerId),
@@ -290,14 +297,24 @@ export async function allocateOfficeRoom(db, input) {
         inventory,
         new Date(),
       );
-    if (checked.ok && !ownershipConflict)
-      return {
-        ...window,
-        roomId: Number(room.id),
-        roomLabel: room.label || room.name,
-        roomType: input.roomType || "counseling",
-      };
+    if (checked.ok && !ownershipConflict) {
+      available.push(checked.requiresSelection ? { ...room, requiresSelection: true } : room);
+      if (!input.preview) break;
+    }
   }
+  return { window, rooms: available, dates };
+}
+
+// Called inside the shared office-request lock and the writer's transaction.
+export async function allocateOfficeRoom(db, input) {
+  const { window, rooms } = await findBookableOfficeRooms(db, input);
+  const room = rooms[0];
+  if (room) return {
+    ...window,
+    roomId: Number(room.id),
+    roomLabel: room.label || room.name,
+    roomType: input.roomType || "counseling",
+  };
   throw fail(
     input.roomId
       ? "This office is unavailable for one or more requested dates. Choose another room or time."

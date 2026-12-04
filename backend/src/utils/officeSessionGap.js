@@ -11,6 +11,11 @@ export function officeSessionGapSql(slot = 'e') {
     AND ${slot}.clinical_session_id IS NULL
     AND TIMESTAMPDIFF(SECOND, ${slot}.start_at, ${slot}.end_at) BETWEEN 1 AND 7200
     THEN EXISTS (
+      SELECT 1 FROM appointments linked_visit
+      WHERE linked_visit.office_event_id = CAST(JSON_UNQUOTE(JSON_EXTRACT(${slot}.session_context_json, '$.officeSessionBufferEventId')) AS UNSIGNED)
+        AND ${sameSessionRoom('linked_visit')}
+        AND (linked_visit.start_at = ${slot}.end_at OR linked_visit.end_at = ${slot}.start_at)
+    ) OR (EXISTS (
       SELECT 1 FROM appointments earlier
       JOIN appointments later ON ${sameSessionRoom('later')}
         AND later.start_at >= ${slot}.end_at
@@ -23,6 +28,6 @@ export function officeSessionGapSql(slot = 'e') {
       SELECT 1 FROM appointments occupied
       WHERE ${sameSessionRoom('occupied')}
         AND occupied.start_at < ${slot}.end_at AND occupied.end_at > ${slot}.start_at
-    )
+    ))
     ELSE 0 END`;
 }

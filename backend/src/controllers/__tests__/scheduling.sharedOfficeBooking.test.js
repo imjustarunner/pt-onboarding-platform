@@ -18,7 +18,7 @@ vi.mock('../../services/sameDayServiceWarning.service.js',()=>({confirmSameDaySe
 vi.mock('../../services/officeBillingSites.service.js',()=>({filterServiceLocationsForProvider:rows=>rows,listUserOfficeIds:async()=>[1],listUserSchoolIds:async()=>[]}));
 import { bookSessionInOwnedOffice } from '../../services/ownedOfficeSession.service.js';
 import { queueOwnedOfficeSession } from '../../services/ownedOfficeSessionJobs.service.js';
-import { createOfficeBookingRequest, getBookingLocations } from '../officeSchedule.controller.js';
+import { availableRoomsForSlot, createOfficeBookingRequest, getBookingLocations } from '../officeSchedule.controller.js';
 beforeEach(()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-24T12:00:00Z'));
  vi.clearAllMocks();m.assertClients.mockResolvedValue([{id:81}]);m.execute.mockResolvedValue([[]]);m.room.mockResolvedValue({id:10,location_id:1});m.access.mockResolvedValue(true);
@@ -134,3 +134,45 @@ it('returns a completed session receipt when a free room was automatically reser
  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({kind:'auto_booked',pendingApproval:false,linkedEventIds:[41]}));
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({serviceLocationId:22}));
 });
+
+it('offers only rooms covering the complete rounded block, including the provider’s own available hour', async () => {
+  const rooms = [7, 8, 9].map(id => ({ id, name: 'Counseling Office', timezone: 'America/Denver' }));
+  const own = { id: 82, room_id: 8, start_at: '2026-12-10 01:00:00', end_at: '2026-12-10 02:00:00',
+    assigned_provider_id: 501, status: 'RELEASED', slot_state: 'ASSIGNED_AVAILABLE' };
+  m.execute.mockImplementation(async sql => {
+    if (sql.startsWith('SELECT r.*')) return [rooms];
+    if (sql.includes('FROM office_events e JOIN office_rooms')) return [[
+      { ...own, id: 71, room_id: 7, start_at: '2026-12-10 01:30:00', booked_provider_id: 555, status: 'BOOKED' },
+      own,
+      { ...own, id: 91, room_id: 9, client_id: 400, booked_provider_id: 501, status: 'BOOKED' }
+    ]];
+    if (sql.includes('FROM office_standing_assignments a')) return [[{ id: 2, room_id: 8, provider_id: 501, weekday: 3, hour: 17 }]];
+    return [[]];
+  });
+  const res = response(), next = vi.fn();
+  await availableRoomsForSlot({ user: { id: 501, role: 'provider' }, query: {
+    locationId: 1, startAt: '2026-12-09T17:15:00', endAt: '2026-12-09T18:15:00', sessionBooking: 'true'
+  } }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+    rooms: [expect.objectContaining({ id: 8 })], checkedOccurrences: 1, anyRoomAvailable: true,
+    roomBlock: { startAt: '2026-12-10T00:00:00.000Z', endAt: '2026-12-10T02:00:00.000Z', timeZone: 'America/Denver', includesBuffer: true }
+  }));
+  expect(m.execute.mock.calls.every(([sql]) => sql.trim().startsWith('SELECT'))).toBe(true);
+});
+
+it.each([['17:15:00', '18:15:00', '00:00:00', '02:00:00', [15, 75]],
+  ['18:30:00', '19:30:00', '01:00:00', '03:00:00', [30, 90]]])(
+  'holds whole room hours for a %s to %s appointment and preserves the minutes', async (start, end, roomStart, roomEnd, offsets) => {
+    const res = response(), next = vi.fn();
+    await createOfficeBookingRequest({ user: { id: 501, role: 'provider' }, body: {
+      agencyId: 377, officeLocationId: 1, roomId: 10, clientId: 81, serviceCode: '90837', modality: 'IN_PERSON',
+      appointmentTypeCode: 'SESSION', recurrence: 'ONCE', startAt: '2026-12-09T' + start, endAt: '2026-12-09T' + end
+    } }, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(m.create).toHaveBeenCalledWith(expect.objectContaining({
+      startAt: '2026-12-10 ' + roomStart, endAt: '2026-12-10 ' + roomEnd, recurrence: 'ONCE',
+      sessionContext: expect.objectContaining({ sessionOffsets: offsets })
+    }));
+  }
+);

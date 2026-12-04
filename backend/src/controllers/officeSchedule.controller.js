@@ -1,5 +1,6 @@
 import { isOfficeAutomaticApproval, officeAutomaticScope } from '../services/officeAutomaticApprovalIdentity.js';
 import { reviewBookingConflicts } from '../services/bookingConflictReview.service.js';
+import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { officeOccupancy } from '../utils/officeRoomOccupancy.js';
 import { isAvailableOfficeRelease } from '../utils/officeClientCancellation.js';
 import { randomUUID } from 'node:crypto';
@@ -24,6 +25,7 @@ import {indexPendingRoomRequest,pendingBookingOccurrences} from '../utils/office
 import {listPendingOfficeBookingRequests as readPendingOfficeBookingRequests} from '../services/pendingOfficeBookingRequests.service.js';
 import {readPreferredRooms} from '../services/officeRequestPreferences.service.js';
 import { withClientSchedulingLock } from '../services/clientSchedulingGuard.service.js';
+import { findBookableOfficeRooms, roomCategory } from '../services/officeRoomAllocation.service.js';
 import {officeAvailabilityWindows} from '../services/officeAvailabilityWindow.service.js';
 import { reviewGroupSupervisionOverlap } from '../services/appointmentConflict.service.js';
 import { confirmSameDayServiceWarnings } from '../services/sameDayServiceWarning.service.js';
@@ -100,7 +102,7 @@ import {
   mysqlDateTimeForDateHour as mysqlDateTimeForDateHourZoned,
   parseUtcDate
 } from '../utils/officeEventDateTime.util.js';
-import { utcDateToZonedParts, clientScheduleInstantToUtcMysql } from '../utils/zonedWallTime.util.js';
+import { utcDateToZonedParts, clientScheduleInstantToUtcMysql, utcMysqlToIso } from '../utils/zonedWallTime.util.js';
 
 const canManageSchedule = (role) =>
   role === 'clinical_practice_assistant' || role === 'provider_plus' || role === 'admin' || role === 'super_admin' || role === 'superadmin' || role === 'support' || role === 'staff';
@@ -463,7 +465,7 @@ export async function isRoomOpenAt({ officeLocationId, roomId, startAt, endAt, o
   // Block on BOOKED/ASSIGNED_BOOKED events and company holds. RELEASED and CANCELLED do not block.
   const [eventRows] = await pool.execute(
     `SELECT 1
-     FROM office_events
+     FROM office_events e
      WHERE room_id = ?
        AND start_at < ?
        AND end_at > ?
@@ -471,6 +473,7 @@ export async function isRoomOpenAt({ officeLocationId, roomId, startAt, endAt, o
        AND (
          UPPER(COALESCE(status, '')) = 'BOOKED'
          OR UPPER(COALESCE(slot_state, '')) IN ('ASSIGNED_BOOKED', 'COMPANY_HOLD')
+         OR ${officeSessionGapSql()}
        )
      LIMIT 1`,
     [roomId, endAt, startAt]
@@ -2783,6 +2786,11 @@ export const createOfficeBookingRequest = async (req, res, next) => {
     if (individualPrice && (!clientId || req.body?.appointmentId || req.body?.appointmentSeriesId))
       return res.status(400).json({error:{message:'Set an individual price only while booking a new student session.'}});
     const roomBlock = clientId ? roomBlockForSession(startAt, endAt, loc.timezone || 'America/Denver') : { startAt, endAt };
+    const roomReservation = clientId ? {
+      startAt: utcMysqlToIso(roomBlock.startAt), endAt: utcMysqlToIso(roomBlock.endAt),
+      timeZone: loc.timezone || 'America/Denver',
+      includesBuffer: roomBlock.startAt !== startAt || roomBlock.endAt !== endAt
+    } : undefined;
     const ownedInput = { makeupForAppointmentId:req.body?.makeupForAppointmentId ?? null, learningSubjectKey:req.body?.learningSubjectKey ?? null, office: loc, roomId: room?.id || null,
       providerId: requestedProviderId, actorUserId: req.user.id, agencyId: policyAgencyId, clientId,
       startAt, endAt, recurrence: normalizedRecurrence, occurrenceCount: bookedOccurrenceCount || 1,
@@ -2796,10 +2804,10 @@ export const createOfficeBookingRequest = async (req, res, next) => {
       acknowledgedTimeConflicts: conflictReview?.acknowledgedTimeConflicts || [],
       notificationMode, customReminders, sendBookingNotice, acknowledgedGroupSupervision, billing: individualPrice, othersPresentNames: String(req.body?.othersPresentNames || '').trim().slice(0, 500) || null };
     const ownedBooking = await (req.body?.asyncOwnedSession === true ? queueOwnedOfficeSession : bookSessionInOwnedOffice)(ownedInput);
-    if (ownedBooking) return res.status(ownedBooking.kind === 'booking_job' ? 202 : 201).json(await schedulingResponseForUser(req.user, policyAgencyId, ownedBooking));
+    if (ownedBooking) return res.status(ownedBooking.kind === 'booking_job' ? 202 : 201).json(await schedulingResponseForUser(req.user, policyAgencyId, { ...ownedBooking, roomReservation }));
     if (ownedInput.occurrenceStarts) return res.status(409).json({error:{message:'The room reservation changed. Review the available dates again.'}});
     const immediateBooking=await bookImmediateTutoringOffice({...ownedInput,request:req,roomBlock});
-    if(immediateBooking)return res.status(201).json(await schedulingResponseForUser(req.user,policyAgencyId,immediateBooking));
+    if(immediateBooking)return res.status(201).json(await schedulingResponseForUser(req.user,policyAgencyId,{ ...immediateBooking, roomReservation }));
     await validateCustomReminderChannels(policyAgencyId, customReminders);
 
     const preciseSession = clientId && (roomBlock.startAt !== startAt || roomBlock.endAt !== endAt);
@@ -2844,7 +2852,7 @@ export const createOfficeBookingRequest = async (req, res, next) => {
     if (clientId && created.approvalConflict) return res.status(409).json({ ...(created.approvalResult || {}),
       error: { code: 'OFFICE_BOOKING_REVIEW', message: `The room booking did not finish. Review request #${created.id} before booking again. ${created.approvalConflict}` },
       officeBookingRequestId: created.id });
-    res.status(201).json({ ...(created.approvalResult || {}), ok: true, kind: created.autoApproved ? 'auto_booked' : 'request', request: created, pendingApproval: !created.autoApproved, approvalConflict: created.approvalConflict || null });
+    res.status(201).json({ ...(created.approvalResult || {}), ok: true, kind: created.autoApproved ? 'auto_booked' : 'request', request: created, pendingApproval: !created.autoApproved, approvalConflict: created.approvalConflict || null, roomReservation });
   } catch (e) {
     next(e);
   }
@@ -4058,6 +4066,45 @@ export const availableRoomsForSlot = async (req, res, next) => {
       recurrenceRaw: req.query?.recurrence || req.query?.frequency || 'ONCE',
       occurrenceCountRaw: req.query?.occurrenceCount ?? req.query?.bookedOccurrenceCount ?? null
     });
+    if (req.query.sessionBooking === 'true') {
+      const occurrenceCount = recurrenceInfo.recurrence === 'ONCE' ? 1
+        : Math.min(104, Math.max(1, Number.parseInt(req.query.occurrenceCount, 10) || 6));
+      const providerId = Number(req.query.providerId || req.user.id);
+      if (!Number.isSafeInteger(providerId) || providerId < 1) {
+        return res.status(400).json({ error: { message: 'Choose a valid provider.' } });
+      }
+      if (providerId !== Number(req.user.id)) {
+        const actor = await User.findById(req.user.id);
+        const permitted = canManageSchedule(req.user.role) || (actor && User.isSupervisor(actor)
+          && await User.supervisorHasAccess(req.user.id, providerId, null));
+        const agencies = permitted ? await User.getAgencies(providerId) : [];
+        if (!permitted || !await OfficeLocationAgency.userHasAccess({ officeLocationId: locId, agencyIds: agencies.map(a => Number(a.id)) })) {
+          return res.status(403).json({ error: { message: 'Scheduling access to this provider and office is required.' } });
+        }
+      }
+      const timeZone = office.timezone || 'America/Denver';
+      const sessionStart = clientScheduleInstantToUtcMysql(startAt, timeZone);
+      const sessionEnd = clientScheduleInstantToUtcMysql(endAt, timeZone);
+      const block = roomBlockForSession(sessionStart, sessionEnd, timeZone);
+      const { rooms, dates, duplicate } = await findBookableOfficeRooms(pool, {
+        officeId: locId, providerId, startAt: block.startAt, endAt: block.endAt,
+        recurrence: recurrenceInfo.recurrence, occurrenceCount,
+        excludeRoomId: excludeId, sessionBooking: true, preview: true
+      });
+      const roomType = req.query.roomType || 'counseling';
+      return res.json({
+        rooms: rooms.map(room => ({
+          id: room.id, name: room.name, label: room.label, roomNumber: room.room_number,
+          roomType: room.type_names, photoUrl: room.photo_url,
+          ...(room.requiresSelection ? { stateLabel: 'Your office reservation' } : {})
+        })),
+        anyRoomAvailable: rooms.some(room => !room.requiresSelection && roomCategory(room) === roomType),
+        checkedOccurrences: dates.length,
+        roomBlock: { startAt: utcMysqlToIso(block.startAt), endAt: utcMysqlToIso(block.endAt), timeZone,
+          includesBuffer: block.startAt !== sessionStart || block.endAt !== sessionEnd },
+        ...(duplicate ? { availabilityMessage: 'You already have a pending office request for this time.' } : {})
+      });
+    }
     const windows = officeAvailabilityWindows(startAt,endAt,recurrenceInfo.recurrence,recurrenceInfo.occurrenceCount,office.timezone || 'America/Denver');
     if (!windows.length) {
       return res.status(400).json({ error: { message: 'Could not build occurrence windows' } });

@@ -43,10 +43,20 @@ export async function bookImmediateTutoringOffice(input){
    if(prior){event=prior;appointment=await Appointment.findByOfficeEventId(event.id);}
    else{
     await assertAppointmentWindowAvailable(db,{agencyId:input.agencyId,providerUserId:input.providerId,startAt:start,endAt:end,status:'scheduled',sourceTimezone:tz,acknowledgedTimeConflicts:input.acknowledgedTimeConflicts});
-    const allocation=await allocateOfficeRoom(db,{officeId:input.office.id,providerId:input.providerId,roomId:input.roomId||null,roomType:'tutoring',startAt:roomStart,endAt:roomEnd,recurrence:'ONCE',occurrenceCount:1,exactAppointmentWindow:!input.roomBlock});
+    let allocation;
+    try {
+     allocation = await allocateOfficeRoom(db,{officeId:input.office.id,providerId:input.providerId,roomId:input.roomId||null,roomType:'tutoring',startAt:roomStart,endAt:roomEnd,recurrence:'ONCE',occurrenceCount:1,exactAppointmentWindow:!input.roomBlock});
+    } catch (error) {
+     // The shared session writer can reuse the provider's own hourly reservations.
+     if (reason === 'same_day' && input.roomBlock && error.code === 'NO_SUITABLE_OFFICE') return null;
+     throw error;
+    }
     event=await OfficeEvent.withRoomSlotLock({roomId:allocation.roomId,startAt:roomStart,endAt:roomEnd},async conn=>{
      const [rows]=await conn.execute("SELECT * FROM office_events WHERE room_id=? AND start_at<? AND end_at>? AND status<>'CANCELLED' FOR UPDATE",[allocation.roomId,roomEnd,roomStart]);
-     if(rows.some(row=>!available(row)))throw fail('This office is already assigned or booked for part of that time. Choose another available room.');
+     if (rows.some(row => !available(row))) {
+      if (reason === 'same_day' && input.roomBlock) return null;
+      throw fail('This office is already assigned or booked for part of that time. Choose another available room.');
+     }
      const context={agencyId:input.agencyId,clientId:input.clientId,immediateBookingKey:key,schedulingConflictDecision:input.schedulingConflictDecision||null,...(roomStart!==start||roomEnd!==end?{sessionStartAt:start,sessionEndAt:end}:{}),automaticConfirmation:true,confirmationReason:reason,recordedAt:new Date().toISOString(),requestedByUserId:input.actorUserId,reviewerUserId:null,tenantServiceId:input.tenantServiceId||null,packageEntitlementId:input.packageEntitlementId||null,billing:input.billing||null,learningSubjectKey:input.learningSubjectKey??null};
      for(const row of rows){
       await conn.execute("UPDATE office_events SET status='CANCELLED' WHERE id=?",[row.id]);
@@ -60,6 +70,7 @@ export async function bookImmediateTutoringOffice(input){
      await conn.execute('UPDATE office_events SET session_context_json=? WHERE id=?',[JSON.stringify(context),id]);
      return {...context,id,room_id:allocation.roomId,session_context_json:JSON.stringify(context)};
     });
+    if (!event) return null;
    }
    const context=parse(event.session_context_json);
    if(!appointment)appointment=await createAppointment({agencyId:input.agencyId,providerUserId:input.providerId,startAt:start.replace(' ','T')+'Z',endAt:end.replace(' ','T')+'Z',timeZone:tz,officeEventId:event.id,officeLocationId:input.office.id,roomId:event.room_id,modality:'IN_PERSON',serviceCode:'TUTORING',tenantServiceId:input.tenantServiceId,serviceLocationId:input.serviceLocationId,packageEntitlementId:input.packageEntitlementId||null,title:input.title||'General tutoring',notes:input.notes,othersPresentNames:input.othersPresentNames,source:'immediate_tutoring:'+key.slice(0,32),createdByUserId:input.actorUserId,makeupForAppointmentId:input.makeupForAppointmentId ?? null, learningSubjectKey:input.learningSubjectKey ?? null,billing:context.billing||null,notificationMode:input.notificationMode||'default',customReminders:input.customReminders||[],participants:[{role:'client',clientId:input.clientId,isBillingResponsible:true,receivesReminders:true}],ensureContext:false,deferScheduleNotice:true,acknowledgedTimeConflicts:input.acknowledgedTimeConflicts});

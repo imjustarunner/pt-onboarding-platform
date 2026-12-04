@@ -23,9 +23,10 @@ beforeEach(()=>{
  m.create.mockImplementation(async data=>{const a={...data,id:100+appointments.length,officeEventId:data.officeEventId,status:'scheduled'};appointments.push(a);return a;});
  m.execute.mockImplementation(async(sql,args=[])=>{
   if(sql.includes('GET_LOCK'))return [[{acquired:1}]];
-  if(sql.startsWith('SELECT * FROM office_events'))return [events.filter(e=>e.start_at<=args[2]&&e.end_at>=args[3])];
+  if(sql.startsWith('SELECT id FROM office_events e'))return [events.filter(e=>e.room_id===args[0]&&e.id!==args[1]&&e.start_at<args[2]&&e.end_at>args[3]&&e.status==='BOOKED')];
+  if(sql.startsWith('SELECT e.*,'))return [events.filter(e=>e.start_at<=args[2]&&e.end_at>=args[3])];
   if(sql.startsWith('UPDATE office_events SET start_at=')){const e=events.find(e=>e.id===args[2]);e.start_at=args[0];e.end_at=args[1];}
- if(sql.startsWith('INSERT INTO office_events'))events.push({id:18510+events.length,office_location_id:args[0],room_id:args[1],start_at:args[2],end_at:args[3],standing_assignment_id:args[4],assigned_provider_id:args[6]});
+ if(sql.startsWith('INSERT INTO office_events'))events.push({id:18510+events.length,office_location_id:args[0],room_id:args[1],start_at:args[2],end_at:args[3],standing_assignment_id:args[4],assigned_provider_id:args[6],session_context_json:JSON.parse(args[9])});
  if(sql.startsWith('UPDATE office_events SET client_id')){const e=events.find(e=>e.id===args[7]);e.client_id=args[0];e.session_context_json=JSON.parse(args[6]);}
   if(sql.startsWith('UPDATE office_events SET session_context_json=?'))events.find(e=>e.id===args[1]).session_context_json=JSON.parse(args[0]);
   if(sql.includes("'$.reservedSessionBookingComplete'"))events.find(e=>e.id===args[0]).session_context_json.reservedSessionBookingComplete=true;
@@ -104,15 +105,25 @@ it('uses the room’s active reservation owner even when the standing assignment
   expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ officeEventId: 18510, providerUserId: 501 }));
 });
 
-it('keeps the second half of a reserved hour available for a different client', async () => {
-  const first = await bookSessionInOwnedOffice({...input,recurrence:'ONCE',occurrenceCount:1,endAt:'2026-11-26 22:30:00'});
-  expect(first.appointmentIds).toEqual([100]);
-  expect(events.find(event=>event.id===18512)).toMatchObject({
-    start_at:'2026-11-26 22:30:00',end_at:'2026-11-26 23:00:00',assigned_provider_id:501,standing_assignment_id:283
+it('keeps both room buffers assigned to the provider and tied to the exact client visit', async () => {
+  const first = await bookSessionInOwnedOffice({
+    ...input, recurrence: 'ONCE', occurrenceCount: 1, startAt: '2026-11-26 22:15:00', endAt: '2026-11-26 22:45:00'
   });
-  const next = await bookSessionInOwnedOffice({...input,clientId:82,recurrence:'ONCE',occurrenceCount:1,startAt:'2026-11-26 22:30:00'});
-  expect(next.appointmentIds).toEqual([101]);
-  expect(next.officeEventId).toBe(18512);
+  expect(first.appointmentIds).toEqual([100]);
+  expect(events.filter(event => event.session_context_json?.officeSessionBufferEventId === 18510)).toMatchObject([
+    { start_at: '2026-11-26 22:00:00', end_at: '2026-11-26 22:15:00', assigned_provider_id: 501 },
+    { start_at: '2026-11-26 22:45:00', end_at: '2026-11-26 23:00:00', assigned_provider_id: 501 }
+  ]);
+  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ startAt: '2026-11-26T22:15:00Z', endAt: '2026-11-26T22:45:00Z' }));
+});
+
+it('rechecks the buffer under the room lock before using a longer owned reservation', async () => {
+  events.push({ id: 18512, room_id: 10, start_at: '2026-11-26 22:45:00', end_at: '2026-11-26 23:00:00',
+    booked_provider_id: 999, status: 'BOOKED' });
+  await expect(bookSessionInOwnedOffice({
+    ...input, recurrence: 'ONCE', occurrenceCount: 1, startAt: '2026-11-26 22:15:00', endAt: '2026-11-26 22:45:00'
+  })).rejects.toMatchObject({ code: 'RESERVED_OFFICE_SESSION_CONFLICT' });
+  expect(m.create).not.toHaveBeenCalled();
 });
 
 it('books later available dates when the first date of an alternating-week series is skipped',async()=>{
