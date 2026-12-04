@@ -132,6 +132,13 @@ jobs:
           }
           const tap=fs.readFileSync('/tmp/clinical-context-native-node.tap','utf8');assert.match(tap,/# fail 0/);assert.match(tap,/# skipped 0/);
           NODE
+      - name: Scoped payroll MySQL8 migration and financial retry acceptance
+        env:
+          PAYROLL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          node backend/src/scripts/payrollRequestedActionsReleaseNative.mjs
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.payroll-bonus.config.js
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.external-meeting.config.js
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
@@ -139,6 +146,7 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/payroll1926-*.json
             /tmp/provider-referrals-*.json
             /tmp/clinical-context-*.json
             /tmp/clinical-context-*.tap
