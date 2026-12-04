@@ -45,21 +45,21 @@ async function resolveRecipient(client, emailHash, db = pool) {
   return { account: null };
 }
 
-export async function clinicalEmailPortalLink({ context, to }) {
+export async function clinicalEmailPortalLink({ context, to, panel }) {
   const client = context?.client;
   if (!context?.clinical || !client || !normalEmail(to)) return null;
   const emailHash = hash(normalEmail(to));
   const recipient = await resolveRecipient(client, emailHash);
   if (!recipient) return null;
   if (hasEstablishedPortalPassword(recipient.account)) {
-    return { label: 'Sign in to AuricWell', url: clientPortalInviteUrl({ portal: context.portal, existingAccount: true }) };
+    return { setupRequired:false, label: 'Sign in to AuricWell', url: clientPortalInviteUrl({ portal: context.portal, existingAccount: true, taskClientId:['documents','updates'].includes(panel)?client.id:undefined, taskPanel:panel }) };
   }
   const token = crypto.randomBytes(32).toString('hex');
   await pool.execute(`INSERT INTO clinical_portal_setup_email_links
     (token_hash,client_id,agency_id,account_id,recipient_hash,expires_at)
     VALUES (?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 72 HOUR))`,
   [hash(token), client.id, client.agency_id, recipient.account?.id ?? null, emailHash]);
-  return { label: 'Set up your portal now', url: `https://auricwell.com${setupPath}${token}` };
+  return { setupRequired:true, label: 'Set up your portal now', url: `https://auricwell.com${setupPath}${token}${['documents','updates'].includes(panel)?'?panel='+panel:''}` };
 }
 
 async function loadLink(token, db = pool) {
@@ -84,7 +84,7 @@ export async function readClinicalPortalSetup(token) {
   return { dependent: !!recipient.account && recipient.account.relationship_type !== 'self' };
 }
 
-export async function completeClinicalPortalSetup(token, birthDate, { emailLink = false, req = null } = {}) {
+export async function completeClinicalPortalSetup(token, birthDate, { emailLink = false, req = null, panel = null } = {}) {
   const initial = await loadLink(token);
   const lockName = `clinical-portal-setup:${initial.client_id}`;
   const db = await pool.getConnection();
@@ -124,14 +124,14 @@ export async function completeClinicalPortalSetup(token, birthDate, { emailLink 
         || hash(normalEmail(pickRecipientEmail(user, user.email))) !== row.recipient_hash) throw unavailable();
       const sent = await requestPasswordRecoveryEmail({ targetUser: user, email: user.email,
         organizationSlug: portal.portal_url || portal.slug, req,
-        enrollment: { agencyId: portal.id, clinicalPortal: true } });
+        enrollment: { agencyId: portal.id, clinicalPortal: true, ...(['documents','updates'].includes(panel)?{taskClientId:client.id,taskPanel:panel}:{}) } });
       if (sent.deliveryStatus !== 'sent') {
         throw Object.assign(new Error('The setup email could not be sent. Try again or contact your care team.'), { status: 503 });
       }
     } else {
       const access = await preparePortalInvitationAccess(account);
       if (!access.existingAccount && !access.tokenResult?.token) throw unavailable();
-      location = clientPortalInviteUrl({ portal, token: access.tokenResult?.token, existingAccount: access.existingAccount });
+      location = clientPortalInviteUrl({ portal, token: access.tokenResult?.token, existingAccount: access.existingAccount, taskClientId:['documents','updates'].includes(panel)?client.id:undefined, taskPanel:panel });
     }
     await db.execute('UPDATE clinical_portal_setup_email_links SET used_at=UTC_TIMESTAMP() WHERE client_id=? AND recipient_hash=? AND used_at IS NULL',
       [row.client_id, row.recipient_hash]);

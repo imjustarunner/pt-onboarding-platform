@@ -1,5 +1,5 @@
 import { familyEnrollmentContext, familyRecoveryMessage } from './familyPortalLocale.service.js';
-import { intakeClientPortal, clientPortalAppUrl } from './clientPortalContext.service.js';
+import { intakeClientPortal, clientPortalTaskPath, clientPortalAppUrl } from './clientPortalContext.service.js';
 import { fullSuiteIdentityAllowed } from './productIdentity.service.js';
 import { sendEnrollmentPortalEmail } from './enrollmentPortalEmail.service.js';
 import { schoolPasswordRecoveryEmail } from './schoolPasswordRecoveryEmail.service.js';
@@ -177,6 +177,7 @@ async function buildMessage({ user, agency, organization, orgSlug, token, loginE
     token
   );
   if(enrollment){const portal=typeof enrollment.clinicalPortal==='boolean' ? {...agency,clinical_portal:enrollment.clinicalPortal} : intakeClientPortal(agency,{channel:enrollment.channel,school:!!enrollment.schoolOrganizationId});if(portal.clinical_portal)resetLink=clientPortalAppUrl(portal,`reset-password/${encodeURIComponent(token)}`);}
+  if(enrollment?.taskClientId){const taskUrl=new URL(resetLink);taskUrl.searchParams.set('redirect',clientPortalTaskPath(agency,enrollment.taskClientId,enrollment.taskPanel));resetLink=taskUrl.toString();}
   if (['client_guardian','guardian','client'].includes(user?.role)) return familyRecoveryMessage({locale:enrollment?.locale,firstSet,resetLink,loginEmail,expiresInHours});
   const reminder = loginReminderLines(loginEmail);
   let subject = firstSet ? 'Set your password' : 'Reset your password';

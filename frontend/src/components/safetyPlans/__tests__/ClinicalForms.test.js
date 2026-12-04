@@ -160,3 +160,22 @@ it('opens enrollment snapshots directly without requesting an unsupported blank 
  expect(api.get.mock.calls.map(c=>c[0])).toEqual(['/clinical-forms/4']);expect(w.find('.template-picker').exists()).toBe(false);expect(w.text()).toContain('Official notice');
  await w.findAll('.signer-setup select')[1].setValue(21);await w.get('.signer-setup').trigger('submit');await flushPromises();expect(api.post).toHaveBeenCalledWith('/clinical-forms/4/signers',expect.objectContaining({allowCompletion:true,userId:21}));w.unmount();
 });
+
+it('shows a requested release as a pending task, opens its editable fields, and retains the signed copy',async()=>{
+ const template=await getClinicalTemplate('release-of-information',2);let signed=false;
+ api.get.mockImplementation(async url=>({data:url==='/clinical-forms/portal'?{shares:[{id:13,planId:4,documentKey:'release-of-information',version:signed?2:1,title:'Release of information',allowCompletion:true,signedAt:signed?'2026-12-04':null}]}:{...record,template,version:signed?2:1,currentVersion:signed?2:1,mySignerId:13,signers:[{id:13,kind:'guardian',name:'Synthetic Parent',allowCompletion:true,managed:true,signedAt:signed?'2026-12-04':null}]}}));
+ api.post.mockImplementation(async()=>{signed=true;return {data:{signed:true}};});
+ const Capture=defineComponent({emits:['update:modelValue'],template:'<button type="button" @click="$emit(\'update:modelValue\',\'data:image/png;base64,synthetic\')">Capture signature</button>'});
+ const w=mount(Portal,{props:{clientId:41},global:{stubs:{AdaptiveSignatureCapture:Capture}}});await flushPromises();
+ expect(w.text()).toContain('1 item needs your attention');
+ expect(w.get('nav').text()).toContain('Release of information');
+ expect(w.getComponent(Document).props('editable')).toBe(true);
+ await w.get('input[aria-label="Person or organization receiving / exchanging information"]').setValue('Synthetic Records Recipient');
+ await w.get('input[aria-label="Recipient email"]').setValue('recipient@example.invalid');
+ await w.find('.signing input:not([type])').setValue('Synthetic Parent');
+ await button(w,'Capture signature').trigger('click');await w.get('.signing input[type=checkbox]').setValue(true);
+ await w.get('.signing').trigger('submit');await flushPromises();
+ expect(api.post).toHaveBeenCalledWith('/clinical-forms/portal/13/submit-update',expect.objectContaining({version:1,contentHash:'hash-v1',data:expect.objectContaining({recipientName:'Synthetic Records Recipient',recipientEmail:'recipient@example.invalid'}),name:'Synthetic Parent',consent:true}));
+ expect(w.text()).toContain('Your authorization is saved');expect(w.text()).not.toContain('1 item needs your attention');
+ expect(w.getComponent(Document).props('editable')).toBe(false);w.unmount();
+});

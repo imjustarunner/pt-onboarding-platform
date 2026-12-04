@@ -217,3 +217,12 @@ it('previews a release request with the selected chart contact and pinned signer
     documents:[expect.objectContaining({release:true,contactId:12})]
   }));
 });
+
+it('opens the release completion workflow from the inline document workspace without navigating away',async()=>{
+ wrapper=mount(Modal,{props:{...props,inline:true,clinicalMode:'full'},global:{stubs:{Teleport:true,ClinicalDocumentShareDialog:true,ClinicalDocumentShareActivity:true}}});
+ await flushPromises();
+ await wrapper.findAll('button').find(button=>button.text().includes('Send a release to complete')).trigger('click');
+ const dialog=wrapper.getComponent(ClinicalDocumentShareDialog);
+ expect(dialog.props('documents')).toEqual([{release:true,action:'complete',title:'Release of information'}]);
+ expect(dialog.props('clientId')).toBe(5);expect(dialog.props('agencyId')).toBe(2);expect(wrapper.emitted('close')).toBeUndefined();
+});

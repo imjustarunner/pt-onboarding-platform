@@ -797,7 +797,7 @@ export async function confirmUpdateInformation({ user, agencyId, clientId, itemI
   return guardianClientUpdate({ user, agencyId, clientId });
 }
 
-async function buildUpdateNotice({request,client,recipient,reenrollment=false}) {
+async function buildUpdateNotice({request,client,recipient,reenrollment=false,actorUserId,preview=false}) {
   const {clientEmailContext}=await import('./clientPortalEmail.service.js');
   const {clientPortalInviteUrl}=await import('./clientPortalContext.service.js');
   const context=await clientEmailContext({agencyId:request.agency_id,clientId:request.client_id,client});
@@ -807,6 +807,16 @@ async function buildUpdateNotice({request,client,recipient,reenrollment=false}) 
   const {familyEnrollmentContext,portalUrlWithLocale}=await import('./familyPortalLocale.service.js');
   const {locale}=await familyEnrollmentContext(recipient.guardian_user_id,request.agency_id);
   const localizedLogin=portalUrlWithLocale(login.toString(),locale),spanish=locale==='es';
+  if(!reenrollment){
+    const {clinicalEmailPortalLink}=await import('./clinicalPortalSetupEmail.service.js');
+    const {clinicalTaskAssignerName,clinicalTaskNotice}=await import('./clinicalTaskNotice.service.js');
+    const access=preview?null:await clinicalEmailPortalLink({context,to:recipient.email,panel:'updates'});
+    const taskUrl=portalUrlWithLocale(access?.url||login.toString(),locale);
+    return {agencyId:request.agency_id,clientId:request.client_id,context,to:recipient.email,userId:recipient.guardian_user_id,
+      ...clinicalTaskNotice({agencyName:context.brand?.name||context.tenant?.name||'Your care team',portalUrl:taskUrl,locale,
+        setupRequired:access?.setupRequired===true,assignerName:await clinicalTaskAssignerName(actorUserId||request.created_by_user_id)}),
+      linkUrl:taskUrl,templateType:'client_update',source:'manual'};
+  }
   const text=reenrollment
     ? (spanish?'Su paquete de nueva inscripción está listo en su portal seguro. Inicie sesión para revisar los acuerdos actuales y confirmar sus datos de contacto, seguro, pago y comunicación. Los documentos se agregarán a su expediente existente. Completar el paquete no reinicia los servicios ni reserva citas; el equipo revisará los próximos pasos.':'A fresh enrollment package is ready in your secure portal. Sign in to review the current agreements and confirm contact, insurance/payment and communication details. Your documents will be added to your existing client file. Completing the package does not restart services or book appointments; the team will review next steps.')
     : (spanish?'Su equipo de atención seleccionó algunas actualizaciones para su perfil existente. Inicie sesión para revisar solo los elementos solicitados. No necesita completar una nueva inscripción.':'Your care team has selected a few updates for your existing profile. Sign in to review only the requested items. You do not need to complete a new enrollment.');
@@ -818,13 +828,13 @@ async function buildUpdateNotice({request,client,recipient,reenrollment=false}) 
 
 async function notifyUpdateRecipient({actorUserId,...input}) {
   const {sendClientPortalEmail}=await import('./clientPortalEmail.service.js');
-  return sendClientPortalEmail({...await buildUpdateNotice(input),generatedByUserId:actorUserId||null});
+  return sendClientPortalEmail({...await buildUpdateNotice({...input,actorUserId}),generatedByUserId:actorUserId||null});
 }
 
 export async function previewClientUpdateNotice({client, recipientId}) {
   const link=(await ClientGuardian.listForClient(client.id)).find(row=>Number(row.guardian_user_id)===Number(recipientId));
   const {recipient}=await currentClientUpdateRecipient({agencyId:client.agency_id,clientId:client.id,to:link?.email,guardianUserId:recipientId});
-  const notice=await buildUpdateNotice({request:{agency_id:client.agency_id,client_id:client.id},client,recipient});
+  const notice=await buildUpdateNotice({request:{agency_id:client.agency_id,client_id:client.id},client,recipient,preview:true});
   return {subject:notice.subject,html:notice.html};
 }
 

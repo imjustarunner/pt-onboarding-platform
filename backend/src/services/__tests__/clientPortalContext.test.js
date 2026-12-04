@@ -92,3 +92,13 @@ it('starts Auricwell for a persisted mixed-service client entering through a tut
  readChartTypes.mockResolvedValue({types:['clinical','learning']});
  expect((await intakePortalForClients(tenant,{channel:'tutoring',clients:[{id:42,client_type:'learning'}]})).clinical_portal).toBe(true);
 });
+
+it('keeps document and assessment task returns scoped to the invited portal through login or setup',()=>{
+ for(const existingAccount of [true,false]){
+  const url=new URL(clientPortalInviteUrl({portal:{...tenant,clinical_portal:true},existingAccount,token:'synthetic',taskClientId:41}));
+  expect(url.origin).toBe('https://auricwell.com');
+  expect(url.searchParams.get('redirect')).toBe('/itsco/guardian?portal=itsco&panel=documents&clientId=41');
+ }
+ expect(()=>clientPortalInviteUrl({portal:tenant,existingAccount:true,taskClientId:'https://evil.invalid'})).toThrow('Invalid task client');
+ expect(()=>clientPortalInviteUrl({portal:tenant,existingAccount:true,taskClientId:41,taskPanel:'https://evil.invalid'})).toThrow('Invalid task panel');
+});

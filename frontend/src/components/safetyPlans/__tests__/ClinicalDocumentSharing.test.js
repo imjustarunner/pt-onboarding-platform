@@ -70,3 +70,25 @@ it('opens a guest request only after the recipient acts and removes the credenti
   expect(wrapper.text()).toContain('Synthetic Agency');
   expect(wrapper.find('safety-plan-signing-stub').exists()).toBe(true);
 });
+
+it.each([{release:true,title:'Release of information'},{foundationKey:'privacy',title:'Privacy notice'},{assessmentKey:'psc-17',instrumentId:'psc-17',title:'Parent questionnaire'}])('defaults $title to the sole authorized guardian and a portal task email',async document=>{
+ api.post.mockImplementation(async path=>({data:path.endsWith('/send')?{requests:[]}:{items:[firstItem],recipients:[{...first,items:[{key:firstItem.key,channels:{email:true,portal:true,sms:false}}]}]}}));
+ api.get.mockResolvedValue({data:{clients:[]}});
+ wrapper=mount(ShareDialog,{props:{clientId:41,agencyId:2,documents:[document]},global:{provide:{clinicalFormsHttp:api},stubs:{Teleport:true}}});
+ await flushPromises();
+ expect(wrapper.get('legend input').element.checked).toBe(true);
+ expect(wrapper.get('select').element.value).toBe('portal');
+ expect(wrapper.get('select').text()).toContain('Portal + email task notice');
+ expect(api.post.mock.calls.some(([url])=>url.endsWith('/send'))).toBe(false);
+ expect(wrapper.get('form button.btn-primary').attributes('disabled')).toBeDefined();
+ for(const input of wrapper.findAll('form > label input'))await input.setValue(true);
+ await wrapper.get('form').trigger('submit');await flushPromises();
+ expect(api.post).toHaveBeenLastCalledWith('/clinical-document-requests/clients/41/send',expect.objectContaining({recipients:[{key:first.key,items:[firstItem.key],mode:'portal'}],authorityConfirmed:true,setupConfirmed:true}));
+});
+
+it('requires a recipient choice when multiple authorized guardians exist',async()=>{
+ api.post.mockResolvedValue({data:{items:[firstItem],recipients:[first,second].map(parent=>({...parent,items:[{key:firstItem.key,channels:{email:true,portal:true,sms:false}}]}))}});
+ wrapper=mount(ShareDialog,{props:{clientId:41,agencyId:2,documents:[{release:true}]},global:{provide:{clinicalFormsHttp:api},stubs:{Teleport:true}}});
+ await flushPromises();expect(wrapper.findAll('legend input').every(input=>!input.element.checked)).toBe(true);
+ expect(wrapper.get('form button.btn-primary').attributes('disabled')).toBeDefined();
+});

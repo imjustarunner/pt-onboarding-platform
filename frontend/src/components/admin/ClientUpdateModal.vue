@@ -54,7 +54,7 @@
               <button v-if="enabled" class="choice" type="button" @click="openPicker('packages')"><Layers /> Use a package <ChevronRight /></button>
               <button class="choice" type="button" @click="openPicker('items')"><ListChecks /> Select individual items <ChevronRight /></button>
               <button v-if="refreshAvailable" class="choice" type="button" @click="useRefreshPackage"><Layers /> Bring client records up to date <ChevronRight /></button>
-              <button v-if="clinicalMode && !recipientGuardianId" class="choice" type="button" :disabled="saving||preparing" @click="shareDocuments=[{release:true,title:'Release of information'}]"><FileSignature /> Send a release to complete <ChevronRight /></button>
+              <button v-if="clinicalMode && !recipientGuardianId" class="choice" type="button" :disabled="saving||preparing" @click="shareDocuments=[{release:true,action:'complete',title:'Release of information'}]"><FileSignature /> Send a release to complete <ChevronRight /></button>
               <template v-if="packages.length"><h5>Agency packages</h5>
                 <button type="button" class="package-link" v-for="pkg in packages.slice(0,4)" :key="pkg.id" @click="usePackage(pkg)">{{ pkg.name }} <small>{{ packageSize(pkg) }} items</small></button>
               </template>

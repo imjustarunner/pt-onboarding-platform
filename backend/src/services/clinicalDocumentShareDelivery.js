@@ -1,3 +1,4 @@
+import {clinicalTaskAssignerName,clinicalTaskNotice} from './clinicalTaskNotice.service.js';
 import {documentEmailPolicy,qaDocumentFormsMailbox} from './clinicalDocumentShareQa.js';
 import {notificationTransportReceipt} from '../utils/notificationTransportReceipt.js';
 import {QA_EMAIL_INBOX} from '../utils/qaEmailPolicy.js';
@@ -7,7 +8,7 @@ import { documentTextDelivery } from './clinicalDocumentShareRecipients.js';
 import { sendNotifyreSms } from './notifyre.service.js';
 import { ensureTenantFormsMailbox } from './tenantMessageMailboxes.service.js';
 import { clinicalEmailPortalLink } from './clinicalPortalSetupEmail.service.js';
-import { escapePortalHtml, portalMessageHtml, renderPortalEmail } from './portalEmailBranding.service.js';
+import { renderPortalEmail } from './portalEmailBranding.service.js';
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
 
 // The credential is placed in a fragment to keep it out of HTTP access logs.
@@ -33,20 +34,12 @@ export async function sendDocumentDelivery({agencyId,clientId,recipient,channel,
   if (!recipient.email) return {state:direct?'failed':'sent'};
   const policy=await documentEmailPolicy({agencyId,clientId,recipient});
   if(!policy.allowed)return {state:'failed'};
-  const login = clientPortalInviteUrl({portal:context.portal,existingAccount:true});
-  const setup = (await clinicalEmailPortalLink({context,to:recipient.email}))?.url
-    || login;
-  const setupLabel = spanish ? 'Cree su cuenta' : 'Create your account';
-  const linkUrl = direct ? documentRequestUrl(token) : recipient.portal==='setup' ? setup : login;
-  const linkLabel = direct ? (spanish ? 'Abrir solicitud segura' : 'Open secure request') :
-    recipient.portal==='setup' ? setupLabel : (spanish ? 'Abrir su portal' : 'Open your portal');
-  const subject = spanish ? 'Un mensaje de su equipo de atención' : 'A message from your care team';
-  const introduction = spanish
-    ? 'Su equipo de atención ha compartido algo con usted en AuricWell.'
-    : 'Your care team has shared something with you in AuricWell.';
-  const text = introduction + '\n\n' + linkUrl + '\n\n' + setupLabel + ': ' + setup;
-  const html = portalMessageHtml({text:introduction+'\n\n'+linkUrl,linkUrl,linkLabel}) +
-    '<p><a href="'+escapePortalHtml(setup)+'">'+setupLabel+'</a></p>';
+  const login = clientPortalInviteUrl({portal:context.portal,existingAccount:true,taskClientId:clientId});
+  const access = await clinicalEmailPortalLink({context,to:recipient.email,panel:'documents'});
+  if(channel==='portal'&&recipient.portal==='setup'&&!access)return {state:'failed'};
+  const {subject,text,html}=clinicalTaskNotice({agencyName:context.brand.name,locale,
+    assignerName:await clinicalTaskAssignerName(actorId),portalUrl:access?.url||login,
+    setupRequired:access?.setupRequired===true,directUrl:direct?documentRequestUrl(token):null});
   const {forms,domain} = await (policy.testInbox?qaDocumentFormsMailbox(agencyId):ensureTenantFormsMailbox(agencyId));
   const brand = {...context.brand,clinical:true,displayName:'AuricWell Forms',replyTo:policy.testInbox?QA_EMAIL_INBOX:'support@'+domain};
   const result = await sendEmailFromIdentity({agencyId,clientId,to:recipient.email,userId:recipient.userId,

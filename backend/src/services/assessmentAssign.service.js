@@ -267,6 +267,7 @@ export async function assignAssessmentToClient({
       organizationSlug
     });
     return finishAssignment({
+    coachUserId,
       notify,
       agencyId,
       clientId,
@@ -303,6 +304,7 @@ export async function assignAssessmentToClient({
   });
 
   return finishAssignment({
+    coachUserId,
     notify,
     agencyId,
     clientId,
@@ -319,7 +321,7 @@ export async function assignAssessmentToClient({
   });
 }
 
-async function finishAssignment({ notify, agencyId, clientId, familyKey, assigned }) {
+async function finishAssignment({ notify, agencyId, clientId, familyKey, assigned, coachUserId }) {
   if (notify !== false && assigned.assessment?.id) {
     try {
       const { queuePortalShareForClient } = await import('./portalShareNotice.service.js');
@@ -327,6 +329,7 @@ async function finishAssignment({ notify, agencyId, clientId, familyKey, assigne
         agencyId,
         clientId,
         kind: 'assessment',
+        actorUserId:coachUserId,
         familyKey,
         referenceId: assigned.assessment.id,
         href: assigned.brandedPath || assigned.shortPath

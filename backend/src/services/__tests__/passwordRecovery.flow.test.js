@@ -227,3 +227,12 @@ it('routes Group Forgot Password only to the recorded personal inbox and never i
  user.personal_email=user.work_email;
  expect((await requestPasswordRecoveryEmail({email:user.work_email})).outcome).toBe('no_recipient');expect(m.send).not.toHaveBeenCalled();
 });
+
+it('keeps an assigned task destination in the emailed password setup link',async()=>{
+ Object.assign(user,{role:'client_guardian',status:'ACTIVE',is_active:1,password_hash:null});
+ m.agencies.mockResolvedValue([tenant]);
+ await requestPasswordRecoveryEmail({targetUser:user,email:user.email,organizationSlug:'tenant',enrollment:{agencyId:9,clinicalPortal:true,taskClientId:41,taskPanel:'documents'}});
+ const message=m.send.mock.calls.at(-1)[0];
+ const urls=message.text.match(/https:\/\/[^\s]+/g)||[];
+ expect(urls.some(raw=>{const link=new URL(raw);return link.searchParams.get('redirect')==='/tenant/guardian?portal=tenant&panel=documents&clientId=41';})).toBe(true);
+});

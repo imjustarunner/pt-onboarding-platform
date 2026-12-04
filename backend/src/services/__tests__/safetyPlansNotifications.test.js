@@ -7,6 +7,7 @@ vi.mock('../../models/ClientGuardian.model.js',()=>({default:{listForClient:vi.f
 vi.mock('../smsCompliance.service.js',()=>({resolveRegisteredSmsSender:vi.fn()}));
 vi.mock('../vonage.service.js',()=>({default:{sendSms:vi.fn()}}));
 vi.mock('../portalShareNotice.service.js',()=>({shareEventStillOpen:vi.fn()}));
+vi.mock('../clinicalPortalSetupEmail.service.js',()=>({clinicalEmailPortalLink:vi.fn().mockResolvedValue(null)}));
 vi.mock('../clientUpdate.service.js',()=>({currentClientUpdateRecipient:vi.fn()}));
 vi.mock('../familyNotificationChoices.service.js',()=>({familyNotificationDeliveryGate:vi.fn()}));
 vi.mock('../clientPortalEmail.service.js',()=>({clientEmailContext:vi.fn(),sendClientPortalEmail:vi.fn()}));
@@ -57,7 +58,7 @@ describe('grouped clinical portal notifications',()=>{
  it('uses shared portal delivery and the tenant portal link with consent-checked SMS',async()=>{
   await createClinicalFormNotifier({db})();
   expect(clientEmailContext).toHaveBeenCalledWith({agencyId:2,clientId:41});
-  expect(sendClientPortalEmail).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,clientId:41,userId:20,source:'auto',locale:'en',templateType:'clinical_portal_documents',linkUrl:'https://example.test/synthetic/guardian?panel=documents&clientId=41&lang=en',subject:'Documents and forms are waiting in your portal'}));
+  expect(sendClientPortalEmail).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,clientId:41,userId:20,source:'auto',locale:'en',templateType:'clinical_portal_documents',linkUrl:'https://example.test/synthetic/guardian?panel=documents&clientId=41&lang=en',subject:'You have an assigned task waiting in AuricWell'}));
   expect(Vonage.sendSms).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,purpose:'reminders',to:'+13035550123',from:'+13035550124'}));
   expect(batches[0]).toMatchObject({email_state:'sent',sms_state:'sent'});expect(recipientAccess).toHaveBeenCalledTimes(2);
  });
@@ -99,7 +100,7 @@ it('selects an email-eligible child in a shared batch when another child decline
 
 it('localizes the notice and destination using the recipient language',async()=>{
  familyEnrollmentContext.mockResolvedValue({locale:'es'});await createClinicalFormNotifier({db})();
- expect(sendClientPortalEmail).toHaveBeenCalledWith(expect.objectContaining({locale:'es',subject:'Hay documentos y formularios esperando en su portal',linkLabel:'Abrir documentos y formularios',linkUrl:expect.stringContaining('lang=es')}));
+ expect(sendClientPortalEmail).toHaveBeenCalledWith(expect.objectContaining({locale:'es',subject:'Tiene una tarea asignada esperando en AuricWell',linkLabel:'Abrir mis tareas',linkUrl:expect.stringContaining('lang=es')}));
  expect(Vonage.sendSms.mock.calls[0][0].body).toContain('Hay documentos o formularios esperando');
 });
 it('honors document email opt-outs independently of text permissions',async()=>{
@@ -126,10 +127,17 @@ it('retains queued email for review without claiming delivery or sending another
 it('renders the same agency and AuricWell frame as the shared QA-tested sender',()=>{
  const notice=clinicalPortalNotice({agencyName:'Synthetic agency',portalUrl:'https://example.test/guardian',locale:'es'});
  const html=renderPortalEmail({brand:{clinical:true,name:'Synthetic agency',agencyLogo:'https://example.test/logo.png',displayName:'AuricWell Portal',replyTo:'support@example.test',products:[]},...notice,linkUrl:'https://example.test/guardian'});
- expect(html).toContain('data-portal-email="v2"');expect(html).toContain('auricwell.com/auricwell/logo.png');expect(html).toContain('Synthetic agency');expect(html).toContain('lang="es"');expect(html).toContain('Abrir documentos y formularios');expect(html).not.toContain('#175b48');
+ expect(html).toContain('data-portal-email="v2"');expect(html).toContain('auricwell.com/auricwell/logo.png');expect(html).toContain('Synthetic agency');expect(html).toContain('lang="es"');expect(html).toContain('Abrir mis tareas');expect(html).not.toContain('#175b48');
 });
 
 it('applies the documents preference category to both clinical and operational assignment notices',()=>{
  expect(familyNotificationCategory('clinical_portal_documents')).toBe('documents');
  expect(familyNotificationCategory('client_portal_share')).toBe('documents');
+});
+
+it('names the recorded provider who assigned a grouped clinical form',async()=>{
+ const execute=db.execute.getMockImplementation();db.execute.mockImplementation(async(sql,p)=>sql.startsWith('SELECT p.*')?[[{id:31,client_id:41,agency_id:2,signer_kind:'guardian',assigned_by:8}]]:execute(sql,p));
+ const mainExecute=main.execute.getMockImplementation();main.execute.mockImplementation(async(sql,p)=>sql.startsWith('SELECT first_name,last_name')?[[{first_name:'Synthetic',last_name:'Provider'}]]:mainExecute(sql,p));
+ await createClinicalFormNotifier({db})();
+ expect(sendClientPortalEmail).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining('Assigned by: Synthetic Provider.')}));
 });

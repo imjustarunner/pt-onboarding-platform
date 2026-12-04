@@ -34,10 +34,10 @@ router.post('/portal-setup/:token', async (req, res) => {
   try {
     const { completeClinicalPortalSetup } = await import('../services/clinicalPortalSetupEmail.service.js');
     if (req.body?.delivery === 'email') {
-      await completeClinicalPortalSetup(req.params.token, req.body.birthDate, { emailLink: true, req });
+      await completeClinicalPortalSetup(req.params.token, req.body.birthDate, { emailLink: true, req, panel:req.query.panel });
       return res.status(200).type('html').send(setupDocument('<p>Check your inbox for a temporary link to set up your password.</p>'));
     }
-    const location = await completeClinicalPortalSetup(req.params.token, req.body?.birthDate);
+    const location = await completeClinicalPortalSetup(req.params.token, req.body?.birthDate, {panel:req.query.panel});
     return res.redirect(303, location);
   } catch (error) {
     if (error.status === 503) return res.status(503).type('html').send(setupDocument('<p>The setup email could not be sent. Return to your invitation to retry or contact your care team.</p>'));

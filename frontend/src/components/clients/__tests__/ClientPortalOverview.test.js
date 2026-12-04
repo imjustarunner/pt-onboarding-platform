@@ -43,3 +43,17 @@ it('preserves an open document editor when navigating away from Portal', async()
  prepareToLeave.mockReturnValue(true);expect(w.vm.prepareToLeave()).toBe(true);
  w.unmount();
 });
+
+it('keeps the assignment workspace open when the same client is refreshed',async()=>{
+ const w=mount(Overview,{props,global});await flushPromises();
+ w.vm.openDocumentAssignments();await flushPromises();
+ const calls=api.get.mock.calls.length;
+ await w.setProps({client:{...props.client},agency:{...props.agency},actor:{...props.actor}});
+ await flushPromises();
+ expect(w.find('.inline-document-assignment').exists()).toBe(true);
+ expect(api.get).toHaveBeenCalledTimes(calls);
+ await w.findAll('button').find(b=>b.text()==='Refresh overview').trigger('click');await flushPromises();
+ expect(w.find('.inline-document-assignment').exists()).toBe(true);
+ await w.setProps({client:{id:8,full_name:'Other client'}});await flushPromises();
+ expect(w.find('.inline-document-assignment').exists()).toBe(false);w.unmount();
+});

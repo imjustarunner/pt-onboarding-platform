@@ -10,20 +10,11 @@ import {shareEventStillOpen} from '../portalShareNotice.service.js';
 import {clientEmailContext,sendClientPortalEmail} from '../clientPortalEmail.service.js';
 import {familyEnrollmentContext,portalUrlWithLocale} from '../familyPortalLocale.service.js';
 import {familyNotificationDeliveryGate} from '../familyNotificationChoices.service.js';
-import {portalMessageHtml} from '../portalEmailBranding.service.js';
-export function clinicalPortalNotice({agencyName,portalUrl,locale='en'}) {
- const spanish=locale==='es';
- const subject=spanish?'Hay documentos y formularios esperando en su portal':'Documents and forms are waiting in your portal';
- const introduction=spanish
-  ? `${agencyName} ha compartido documentos o formularios con usted en AuricWell. Inicie sesión para revisar, completar o firmar los elementos que le esperan.`
-  : `${agencyName} has shared documents or forms with you in AuricWell. Sign in to review, complete, or sign the items waiting for you.`;
- const privacy=spanish?'Mantenga su información personal y clínica dentro del portal seguro.':'Please keep personal and clinical information inside the secure portal.';
- const linkLabel=spanish?'Abrir documentos y formularios':'Open documents & forms';
- const text=`${introduction}\n\n${portalUrl}\n\n${privacy}`;
- return {subject,text,locale,linkLabel,html:portalMessageHtml({text,linkUrl:portalUrl,linkLabel})};
-}
+import {clinicalTaskAssignerName,clinicalTaskNotice} from '../clinicalTaskNotice.service.js';
+import {clinicalEmailPortalLink} from '../clinicalPortalSetupEmail.service.js';
+export const clinicalPortalNotice=clinicalTaskNotice;
 async function contextFor(batch,db) {
- const [shares]=await db.execute(`SELECT p.*,s.signer_kind FROM clinical_form_signers s
+ const [shares]=await db.execute(`SELECT p.*,s.signer_kind,(SELECT e.actor_user_id FROM clinical_form_events e WHERE e.plan_id=p.id AND e.version=s.version AND e.action='portal_shared' ORDER BY e.id DESC LIMIT 1) AS assigned_by FROM clinical_form_signers s
   JOIN clinical_form_records p ON p.id=s.plan_id
   WHERE p.agency_id=? AND s.recipient_user_id=? AND s.revoked_at IS NULL AND s.signed_at IS NULL AND s.delivery_managed=0
   AND s.version=p.current_version AND s.portal_shared_at>=FROM_UNIXTIME(?)
@@ -55,7 +46,8 @@ async function contextFor(batch,db) {
  currentUrl.searchParams.set('panel','documents');
  currentUrl.searchParams.set('clientId',String(share.client_id));
  const portalUrl=portalUrlWithLocale(currentUrl.toString(),locale);
- return {share,recipient,agency,portalUrl,shareEvent,mail,locale};
+ const assignerName=await clinicalTaskAssignerName(shareEvent?.assigned_by_user_id||share.assigned_by);
+ return {share,recipient,agency,portalUrl,shareEvent,mail,locale,assignerName};
 }
 async function deliverEmail(batch,context) {
  if(!context.recipient.email)return {skipped:true};
@@ -63,9 +55,11 @@ async function deliverEmail(batch,context) {
  const gate=await familyNotificationDeliveryGate({agencyId:batch.agency_id,clientId:context.share.client_id,
   to:context.recipient.email,channel:'email',templateType,notificationCategory:'documents'});
  if(!gate.allowed)return {skipped:true,reason:gate.reason};
+ const access=await clinicalEmailPortalLink({context:context.mail,to:context.recipient.email,panel:'documents'});
+ const taskUrl=portalUrlWithLocale(access?.url||context.portalUrl,context.locale);
  return sendClientPortalEmail({agencyId:batch.agency_id,clientId:context.share.client_id,context:context.mail,to:context.recipient.email,
-  ...clinicalPortalNotice({agencyName:context.agency.name,portalUrl:context.portalUrl,locale:context.locale}),
-  userId:batch.recipient_user_id,templateType,linkUrl:context.portalUrl,source:'auto'});
+  ...clinicalPortalNotice({agencyName:context.agency.name,portalUrl:taskUrl,locale:context.locale,assignerName:context.assignerName,setupRequired:access?.setupRequired===true}),
+  userId:batch.recipient_user_id,templateType,linkUrl:taskUrl,source:'auto'});
 }
 async function deliverSms(batch,context) {
  if(context.shareEvent)return {skipped:true,reason:'portal_share_email_only'};

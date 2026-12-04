@@ -135,6 +135,7 @@ import PoweredByFooter from '../components/PoweredByFooter.vue';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.vue';
 import { checkPasswordBasics } from '../utils/passwordPolicy.js';
 import PasswordRecoveryBrand from '../components/PasswordRecoveryBrand.vue';
+import { safeLoginDestination } from '../utils/loginHandoff';
 import { completePasswordTokenLogin } from '../utils/completePasswordTokenLogin.js';
 import { clearPortalLoginMemory } from '../utils/loginRemember.js';
 import { enterPublicAuthForm } from '../utils/publicAuthForm';
@@ -175,7 +176,10 @@ const loginTo = computed(() => {
     // return to a school-specific entry. Others resume email discovery.
     return schoolCareBridgePath(schoolBrand.value ? String(route.params.organizationSlug || schoolBrand.value.slug || '') : '');
   }
-  return withPortalAuthLanguage(slug ? `/${slug}/login` : '/login', authLocale.value);
+  const url=new URL(withPortalAuthLanguage(slug ? `/${slug}/login` : '/login',authLocale.value),'https://auricwell.com');
+  const destination=safeLoginDestination(route.query.redirect);
+  if(destination)url.searchParams.set('redirect',destination);
+  return url.pathname+url.search;
 });
 
 const passwordMismatch = computed(() =>
@@ -254,7 +258,7 @@ const handleReset = async () => {
     await completePasswordTokenLogin(resp.data, router, {
       locale: authLocale.value,
       portalSlug: route.params.organizationSlug || route.query.portal || tenantBrand.value?.slug,
-      destination: isSchoolCareBridgePath(route.path) ? loginTo.value : null
+      destination: isSchoolCareBridgePath(route.path) ? loginTo.value : safeLoginDestination(route.query.redirect)
     });
   } catch (err) {
     formError.value = portalAuthError(err, authLocale.value, 'Failed to reset password.');

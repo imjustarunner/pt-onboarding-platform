@@ -56,13 +56,20 @@ export function clientPortalAppUrl(portal, path = 'guardian') {
   return buildPublicAppUrl(portal, path);
 }
 
-export function clientPortalInviteUrl({ portal, token, existingAccount }) {
+export function clientPortalTaskPath(portal, clientId, panel='documents') {
+  if(!Number.isSafeInteger(Number(clientId))||Number(clientId)<=0) throw new Error('Invalid task client.');
+  if(!['documents','updates'].includes(panel))throw new Error('Invalid task panel.');
+  return `/${encodeURIComponent(slugOf(portal))}/guardian?${new URLSearchParams({portal:slugOf(portal),panel,clientId:String(clientId)})}`;
+}
+
+export function clientPortalInviteUrl({ portal, token, existingAccount, taskClientId, taskPanel }) {
   const url = new URL(clientPortalAppUrl(portal, existingAccount ? 'login' : `new_account/${encodeURIComponent(token)}`));
   url.searchParams.set('portal', slugOf(portal));
   if (existingAccount) {
     const dashboard = ['life_coach', 'consultant'].includes(typeOf(portal)) ? 'client-dashboard' : 'guardian';
     url.searchParams.set('redirect', `/${encodeURIComponent(slugOf(portal))}/${dashboard}?portal=${encodeURIComponent(slugOf(portal))}`);
   }
+  if(taskClientId)url.searchParams.set('redirect',clientPortalTaskPath(portal,taskClientId,taskPanel));
   return url.toString();
 }
 

@@ -169,6 +169,7 @@ export async function shareDeliverable({ id, userId }) {
         agencyId: updated.agencyId,
         clientId: updated.clientId,
         kind: 'deliverable',
+        actorUserId:userId,
         familyKey: updated.assessmentFamily || null,
         referenceId: updated.id,
         href: null
