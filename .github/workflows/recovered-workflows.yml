@@ -14,6 +14,7 @@ permissions:
 jobs:
   recovered-workflows:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       mysql:
         image: mysql:8.0.44
@@ -65,7 +66,14 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
       - name: Install PDF test runtime
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ghostscript
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if ! command -v gs >/dev/null 2>&1; then
+            timeout 120s sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq
+            timeout 120s sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends ghostscript
+          fi
+          gs --version
       - name: Verify isolated MySQL service identity boundaries
         run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
       - name: Install test dependencies
