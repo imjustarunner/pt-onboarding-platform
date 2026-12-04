@@ -1,0 +1,92 @@
+name: Payroll automation attribution named repair1928
+on:
+  push:
+    branches: [codex/payroll-attribution-schema-repair-20261203]
+permissions:
+  contents: read
+concurrency:
+  group: payroll-attribution1928
+  cancel-in-progress: false
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install without builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Reproduce legacy constraint and verify online attribution repair on native MySQL8
+        env:
+          PAYROLL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: node backend/src/scripts/payrollRequestedActionsReleaseNative.mjs
+      - name: Use existing CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Start checksum-pinned existing-IAM Cloud SQL transport
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/messaging-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/messaging-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/messaging-cloud-sql-proxy"
+          "$RUNNER_TEMP/messaging-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/messaging-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/messaging-proxy.pid"
+          python3 - <<'PYWAIT'
+          import socket,time
+          for n in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Named migration transport unavailable')
+          PYWAIT
+      - name: Verify actual column definitions then apply only1928
+        env:
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: node .github/release-ops/payroll-attribution-20261203/run-production.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: payroll1928-attribution-proof
+          path: |
+            .github/release-ops/payroll-attribution-20261203/*.json
+            /tmp/payroll1926-native-result.json
+          retention-days: 14
+      - name: Retire task transport
+        if: always()
+        run: |
+          python3 - <<'PYCLEAN'
+          import os,pathlib,signal
+          root=pathlib.Path(os.environ['RUNNER_TEMP']);p=root/'messaging-proxy.pid'
+          if p.exists():
+              pid=int(p.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'messaging-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['messaging-cloud-sql-proxy','messaging-proxy.pid','messaging-proxy.log']:(root/name).unlink(missing_ok=True)
+          print('Transport retired; no application identity or IAM grant created.')
+          PYCLEAN
