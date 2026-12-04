@@ -1,7 +1,7 @@
 name: Approved payroll and ITSCO NLU campaign readonly receipts
 on:
   push:
-    branches: [codex/payroll-campaign-readonly-20261203]
+    branches: [codex/payroll-campaign-final-readonly-20261203]
     paths: ['.github/release-ops/payroll-campaign-audit-20261203/**','.github/workflows/payroll-campaign-audit.yml']
 permissions:
   contents: read
