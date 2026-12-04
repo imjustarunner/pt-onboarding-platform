@@ -25,17 +25,19 @@ vi.mock('../portalInvitationAccess.service.js', () => ({ preparePortalInvitation
 vi.mock('../clientChartTypes.service.js', () => ({ readChartTypes: vi.fn(), personalContactReviewReason: vi.fn() }));
 vi.mock('../guardianClientPrivacy.service.js', () => ({ guardianClientPrivacy: async () => false }));
 
-import { completeClinicalPortalSetup } from '../clinicalPortalSetupEmail.service.js';
+import { clientPortalInviteUrl } from '../clientPortalContext.service.js';
+import { preparePortalInvitationAccess } from '../portalInvitationAccess.service.js';
+import { completeClinicalPortalSetup,clinicalEmailPortalLink } from '../clinicalPortalSetupEmail.service.js';
 
 const token = 'a'.repeat(64);
 const birthDate = '2000-02-03';
 const user = { id: 24, role: 'client', email: 'account@example.test' };
 const recipientHash = createHash('sha256').update(user.email).digest('hex');
-let consumed;
+let consumed,credentials;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  consumed = false;
+  consumed = false;credentials={};
   fixture.client.mockResolvedValue({ id: 17, agency_id: 2, date_of_birth: birthDate, guardian_portal_enabled: 1 });
   fixture.user.mockResolvedValue(user);
   fixture.send.mockResolvedValue({ deliveryStatus: 'sent' });
@@ -43,8 +45,9 @@ beforeEach(() => {
     if (sql.includes('SELECT * FROM clinical_portal_setup_email_links')) {
       return [consumed ? [] : [{ account_id: user.id, client_id: 17, agency_id: 2, recipient_hash: recipientHash, token_hash: 'hashed' }]];
     }
+    if (sql.includes('INSERT INTO clinical_portal_setup_email_links'))return [{insertId:1}];
     if (sql.includes('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
-    if (sql.includes('FROM client_guardians')) return [[{ ...user, relationship_type: 'self', permissions_json: {} }]];
+    if (sql.includes('FROM client_guardians')) return [[{ ...user, ...credentials, relationship_type: 'self', permissions_json: {} }]];
     if (sql.includes('SUM(failed_attempts)')) return [[{ failures: 0 }]];
     if (sql.includes('SET used_at=')) consumed = true;
     else if (!sql.includes('RELEASE_LOCK') && !sql.includes('SET failed_attempts=')) throw new Error('Unexpected setup query');
@@ -71,4 +74,29 @@ it('checks the birth date and current recovery recipient before sending', async 
   await expect(completeClinicalPortalSetup(token, birthDate, { emailLink: true })).rejects.toMatchObject({ status: 410 });
   expect(fixture.send).not.toHaveBeenCalled();
   expect(consumed).toBe(false);
+});
+
+it('carries the client task destination through both password-setup handoffs', async()=>{
+  preparePortalInvitationAccess.mockResolvedValue({existingAccount:false,tokenResult:{token:'synthetic-token'}});
+  clientPortalInviteUrl.mockReturnValue('/practice/new_account/synthetic-token?redirect=tasks');
+  await expect(completeClinicalPortalSetup(token,birthDate,{panel:'documents'})).resolves.toContain('redirect=tasks');
+  expect(clientPortalInviteUrl).toHaveBeenLastCalledWith(expect.objectContaining({taskClientId:17,taskPanel:'documents'}));
+  consumed=false;
+  await completeClinicalPortalSetup(token,birthDate,{emailLink:true,panel:'updates'});
+  expect(fixture.send).toHaveBeenLastCalledWith(expect.objectContaining({enrollment:{agencyId:2,clinicalPortal:true,taskClientId:17,taskPanel:'updates'}}));
+});
+
+it('uses sign-in for an established password and setup for a prepared account without a permanent password',async()=>{
+ const context={clinical:true,portal:{id:2,slug:'practice'},client:{id:17,agency_id:2,date_of_birth:birthDate,guardian_portal_enabled:1}};
+ clientPortalInviteUrl.mockReturnValue('https://auricwell.com/practice/login?redirect=tasks');
+ credentials={password_hash:'synthetic-established',temporary_password_hash:null};
+ const established=await clinicalEmailPortalLink({context,to:user.email,panel:'documents'});
+ expect(established).toMatchObject({setupRequired:false,url:expect.stringContaining('/login')});
+ expect(fixture.execute.mock.calls.some(([sql])=>sql.includes('INSERT INTO clinical_portal_setup_email_links'))).toBe(false);
+ credentials={password_hash:'synthetic-temporary',temporary_password_hash:'synthetic-temporary'};
+ const prepared=await clinicalEmailPortalLink({context,to:user.email,panel:'documents'});
+ expect(prepared.setupRequired).toBe(true);
+ expect(new URL(prepared.url).searchParams.get('panel')).toBe('documents');
+ const insert=fixture.execute.mock.calls.find(([sql])=>sql.includes('INSERT INTO clinical_portal_setup_email_links'));
+ expect(insert[1][0]).toMatch(/^[a-f0-9]{64}$/);expect(prepared.url).not.toContain(insert[1][0]);
 });

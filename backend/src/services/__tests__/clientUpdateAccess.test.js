@@ -6,8 +6,11 @@ vi.mock('../../models/IntakeLink.model.js',()=>({default:{create:vi.fn()}}));
 vi.mock('../../models/ClientGuardian.model.js',()=>({default:{listForClient:m.contacts,isNoView:p=>!!(p?.noView||p?.noViewOtherGuardian),upsertLink:m.upsert}}));
 vi.mock('../assessmentDeliverable.service.js',()=>({assertClientCanViewOwnShared:m.access}));
 vi.mock('../familyNotificationChoices.service.js',()=>({familyNotificationDeliveryGate:m.gate}));
+vi.mock('../clinicalPortalSetupEmail.service.js',()=>({clinicalEmailPortalLink:vi.fn().mockResolvedValue(null)}));
+vi.mock('../clinicalTaskNotice.service.js',async original=>({...await original(),clinicalTaskAssignerName:vi.fn().mockResolvedValue('Synthetic Provider')}));
 vi.mock('../clientPortalEmail.service.js',()=>({clientEmailContext:async()=>({portal:{slug:'care',clinical_portal:true},url:path=>`https://auricwell.com/care/${path}`}),sendClientPortalEmail:m.send}));
 vi.mock('../clientPortalContext.service.js',()=>({clientPortalInviteUrl:()=> 'https://auricwell.com/care/login?redirect=%2Fcare%2Fguardian'}));
+import {clinicalEmailPortalLink} from '../clinicalPortalSetupEmail.service.js';
 import {createClientUpdate,sendClientUpdate,sendReenrollmentUpdate,currentClientUpdateRecipient,guardianClientUpdate,assignedOutcomeAssessment,confirmUpdateInformation,resolveClientUpdatePacketBinding,listUpdateCatalog,previewClientUpdateNotice,assertClientUpdateSubmissionContext} from '../clientUpdate.service.js';
 let request,client,contact;
 it('sends a dedicated re-enrollment invitation for an archived client without reopening care',async()=>{
@@ -53,9 +56,10 @@ it('keeps unreviewed measures and static school releases out of new family reque
 
 it('renders the existing-recipient email without creating an assignment or attempting delivery',async()=>{
   const result=await previewClientUpdateNotice({client,recipientId:8});
-  expect(result.subject).toBe('Updates are ready in your secure portal');
-  expect(result.html).toContain('Review portal updates');
+  expect(result.subject).toBe('You have an assigned task waiting in AuricWell');
+  expect(result.html).toContain('Open my tasks');
   expect(result.html).not.toContain(contact.email);
+  expect(clinicalEmailPortalLink).not.toHaveBeenCalled();
   expect(m.execute.mock.calls.filter(([sql])=>/^(UPDATE|INSERT)/.test(sql))).toEqual([]);
   expect(m.send).not.toHaveBeenCalled();
 });

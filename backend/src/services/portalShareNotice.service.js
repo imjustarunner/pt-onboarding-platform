@@ -27,6 +27,7 @@ export async function queuePortalShareForClient({
   familyKey = null,
   referenceId,
   href = null,
+  actorUserId = null,
   skip = false
 } = {}) {
   if(process.env.CLIENT_UPDATE_WORKFLOWS_ENABLED!=='true')return {queued:0,held:true};
@@ -51,9 +52,9 @@ export async function queuePortalShareForClient({
     try{const current=await assertClientCanViewOwnShared({user:{id:guardian.guardian_user_id,role:guardian.role},clientId:cid});if(Number(current.agency_id)!==aid||Number(current.client_id||current.id)!==cid)continue;}catch(error){if([403,404].includes(error.status))continue;throw error;}
     await pool.execute(
       `INSERT INTO client_portal_share_events
-        (agency_id, client_id, recipient_user_id, kind, family_key, reference_id, href)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [aid, cid, Number(guardian.guardian_user_id), kind, familyKey || null, ref, link]
+        (agency_id, client_id, recipient_user_id, kind, family_key, reference_id, href, assigned_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [aid, cid, Number(guardian.guardian_user_id), kind, familyKey || null, ref, link, actorUserId ? Number(actorUserId) : null]
     );
     await queueClinicalFormNotification(clinicalDb, aid, Number(guardian.guardian_user_id));
     queued += 1;

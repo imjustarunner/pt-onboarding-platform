@@ -72,6 +72,37 @@ describe.skipIf(!socketPath)('shared document lifecycle on MySQL',()=>{
   afterAll(async()=>{await fixture.pool?.end();if(root){await root.query('DROP DATABASE IF EXISTS '+dbName);await root.end();}});
   beforeEach(()=>{fixture.contacts=new Map([[dependent.key,dependent],[parent.key,parent]]);fixture.disabled.clear();fixture.deliveries=[];});
 
+  it('adds assignment attribution without altering historical share events',async()=>{
+    const sql=await readFile(new URL('../../../../database/migrations/1752_client_update_workflows.sql',import.meta.url),'utf8');
+    for(const statement of splitSqlStatements(stripSqlLineComments(sql))){
+      if(/CREATE TABLE IF NOT EXISTS client_portal_share_events\b/.test(statement))await fixture.pool.query(statement);
+    }
+    await fixture.pool.execute("INSERT INTO client_portal_share_events(agency_id,client_id,recipient_user_id,kind,reference_id) VALUES(2,41,20,'assessment','synthetic-old')");
+    const migration=await readFile(new URL('../../../../database/migrations/1929_portal_task_assignment_attribution.sql',import.meta.url),'utf8');
+    for(const statement of splitSqlStatements(stripSqlLineComments(migration)))await fixture.pool.query(statement);
+    await fixture.pool.execute("INSERT INTO client_portal_share_events(agency_id,client_id,recipient_user_id,kind,reference_id,assigned_by_user_id) VALUES(2,41,20,'assessment','synthetic-new',8)");
+    const [rows]=await fixture.pool.execute('SELECT reference_id,assigned_by_user_id FROM client_portal_share_events ORDER BY id');
+    expect(rows).toEqual([{reference_id:'synthetic-old',assigned_by_user_id:null},{reference_id:'synthetic-new',assigned_by_user_id:8}]);
+  });
+
+  it('assigns a guardian portal task and files the completed release in the medical record',async()=>{
+    const {result}=await share([parent.key],{mode:'portal'});
+    expect(result.requests[0].portal).toBe(true);
+    expect(fixture.deliveries.at(-1)).toMatchObject({channel:'portal',actorId:8,recipient:expect.objectContaining({userId:20})});
+    const user={id:20,role:'client_guardian'};
+    const tasks=(await portalList(user,clientId)).shares;
+    const pending=tasks.find(item=>item.documentKey==='release-of-information'&&!item.signedAt&&!item.superseded);
+    expect(pending.allowCompletion).toBe(true);
+    const plan=await portalRead(user,pending.id);
+    await portalSubmitUpdate(user,pending.id,answers(plan,parent.name));
+    const filed=(await listFiledClinicalForms(actor,clientId)).forms.find(form=>form.id===plan.id);
+    expect(filed).toMatchObject({version:2,category:'Release of information'});
+    const completed=(await portalList(user,clientId)).shares.find(item=>item.planId===plan.id&&item.signedAt);
+    expect(completed).toBeTruthy();
+    const [[signer]]=await fixture.pool.execute('SELECT actor_user_id,signing_method FROM clinical_form_signers WHERE plan_id=? AND signed_at IS NOT NULL',[plan.id]);
+    expect(signer.actor_user_id).toBe(20);expect(signer.signing_method).toBe('portal');
+  });
+
   it('completes and files an ROI for a client with no portal user',async()=>{
     await share([dependent.key]);
     const [delivery]=fixture.deliveries;

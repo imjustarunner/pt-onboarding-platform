@@ -54,13 +54,13 @@
                 </select>
               </label>
               <p v-if="!availableModes(recipient).length">No delivery method is available for these items.</p>
-              <p v-if="recipient.portal==='setup' && chosen[recipient.key].mode==='portal'">This client or guardian hasn’t signed in to their portal yet. Sending will also invite them to set up their account.</p>
+              <p v-if="recipient.portal==='setup' && chosen[recipient.key].mode==='portal'">This client or guardian hasn’t signed in to their portal yet. The task notice will help them sign in or finish setting up their existing account.</p>
             </template>
           </fieldset>
           <label v-if="needsGuardian" class="check"><input type="checkbox" v-model="authorityConfirmed" required />I verified each guardian’s authority for the selected client.</label>
           <label v-if="needsContact" class="check"><input type="checkbox" v-model="contactConfirmed" required />I verified the selected recipients’ contact details on their charts.</label>
           <label v-if="needsClinicalFit" class="check"><input type="checkbox" v-model="clinicalFitConfirmed" required />I confirmed the assessment and respondent are appropriate for each selected client.</label>
-          <label v-if="needsSetup" class="check"><input type="checkbox" v-model="setupConfirmed" required />Send the portal setup invitation.</label>
+          <label v-if="needsSetup" class="check"><input type="checkbox" v-model="setupConfirmed" required />Include instructions to sign in or finish portal setup.</label>
           <footer>
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="close">Cancel</button>
             <button class="btn btn-primary" :disabled="!canSend">{{ busy?'Sharing…':'Share' }}</button>
@@ -125,7 +125,7 @@ function availableModes(recipient){
     email&&{key:'email',label:'Email direct link'},
     sms&&{key:'sms',label:'Text direct link'},
     email&&sms&&{key:'both',label:'Email and text'},
-    portal&&{key:'portal',label:'Portal only'},
+    portal&&{key:'portal',label:email?'Portal + email task notice':'Portal (email unavailable)'},
     [email,sms,portal].filter(Boolean).length>1&&{key:'all',label:'Share all available'}
   ].filter(Boolean);
 }
@@ -139,6 +139,8 @@ async function toggleRecipient(recipient,checked){
     return;
   }
   chosen.value[recipient.key]={items:recipientItems(recipient).filter(item=>Number(item.clientId)===Number(props.clientId)).map(item=>item.key),mode:''};
+  const modes=availableModes(recipient);
+  chosen.value[recipient.key].mode=modes.find(mode=>mode.key==='portal')?.key||modes.find(mode=>mode.key==='email')?.key||'';
   if(canChooseRelated.value&&recipient.kind==='guardian'&&!related.value[recipient.key]){
     try{
       const {data}=await api.get(endpoint.value+'/related',{params:{agencyId:props.agencyId,recipient:recipient.key}});
@@ -150,7 +152,14 @@ async function load(){
   loading.value=true;error.value='';
   try{
     const {data}=await api.post(endpoint.value+'/preview',selection());
-    if(active)preview.value=data;
+    if(active){
+      preview.value=data;
+      if(!Object.keys(chosen.value).length){
+        const guardians=visibleRecipients.value.filter(recipient=>recipient.kind==='guardian');
+        const defaults=props.recipientUserId?visibleRecipients.value:guardians.length?guardians:visibleRecipients.value;
+        if(defaults.length===1)await toggleRecipient(defaults[0],true);
+      }
+    }
     return data;
   }catch(e){if(active)error.value=e.response?.data?.error?.message||'Sharing options could not be loaded.';}
   finally{if(active)loading.value=false;}

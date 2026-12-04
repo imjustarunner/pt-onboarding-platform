@@ -20,3 +20,10 @@ it.each([['setup',Setup],['reset',Reset]])('%s preserves password case and gives
  await w.find('form').trigger('submit');await flushPromises();
  expect(m.post.mock.calls[0][1].password).toBe('Ocean-Forest-47!');expect(m.login).toHaveBeenCalledWith(expect.any(Object),expect.any(Object),expect.objectContaining({portalSlug:'itsco'}));w.unmount();
 });
+
+it.each([['/itsco/guardian?panel=documents&clientId=41','/itsco/guardian?panel=documents&clientId=41'],['https://outside.invalid',null]])('returns from a reset email to a safe assigned task destination %s',async(redirect,destination)=>{
+ m.query={redirect};const w=shallowMount(Reset,{global:{stubs:{RouterLink:true}}});await flushPromises();
+ await w.get('#password').setValue('Ocean-Forest-47!');await w.get('#confirmPassword').setValue('Ocean-Forest-47!');
+ await w.get('form').trigger('submit');await flushPromises();
+ expect(m.login).toHaveBeenCalledWith(expect.any(Object),expect.any(Object),expect.objectContaining({destination}));w.unmount();m.query={};
+});
