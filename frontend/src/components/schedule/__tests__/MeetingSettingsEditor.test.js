@@ -58,3 +58,17 @@ it('clears the type-default draft without changing this meeting or saving until 
   });
   wrapper.unmount();
 });
+
+it('can turn off all reminder emails while email invitations stay enabled', async () => {
+  const wrapper = await mountEditor();
+  await button(wrapper, 'Turn off all reminder emails').trigger('click');
+  expect(wrapper.emitted('update:modelValue').at(-1)[0]).toEqual({ ...settings(), reminders: [] });
+  await wrapper.setProps({ notifyParticipants: false });
+  expect(button(wrapper, 'Turn off all reminder emails')).toBeUndefined();
+  wrapper.unmount();
+});
+it('preserves the off state of a legacy meeting without stored settings', async () => {
+  const wrapper = await mountEditor(true, { modelValue: null, legacyReminders: [] });
+  expect(wrapper.emitted('update:modelValue').at(-1)[0].reminders).toEqual([]);
+  wrapper.unmount();
+});

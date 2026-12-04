@@ -13,7 +13,7 @@
           <p v-if="data.booking.location">In person: {{ data.booking.location }}</p>
           <p v-if="data.booking.meetingUrl"><a :href="safeMeetingUrl" target="_blank" rel="noopener noreferrer">Open virtual meeting</a></p>
           <button class="btn btn-secondary" @click="downloadCalendar">Add to calendar</button>
-          <router-link v-if="data.employee" class="btn btn-secondary" :to="{path:'/my-schedule',query:{eventId:data.booking.eventId,eventKind:'TEAM_MEETING'}}">View My Schedule</router-link>
+          <router-link v-if="data.employee" class="btn btn-secondary" :to="bookingScheduleLink">View My Schedule</router-link>
         </template>
       </template>
       <p v-else-if="data.closed">This invitation has expired or closed. Contact your host for new openings.</p>
@@ -35,10 +35,17 @@
 import {computed,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
 import api from '../../services/api';
+import { toZonedDatetimeLocalValue } from '../../utils/scheduleEventInstants.js';
 const props=defineProps({endpoint:{type:String,required:true}}),emit=defineEmits(['reserved']);
 const route=useRoute(),data=ref(null),loading=ref(false),saving=ref(false),error=ref(''),needsLogin=ref(false),slotId=ref(null),modality=ref('');
 const when=v=>new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:data.value?.timeZone || 'UTC'}).format(new Date(v));
 const endTime=v=>new Intl.DateTimeFormat('en-US',{timeStyle:'short',timeZone:data.value?.timeZone || 'UTC'}).format(new Date(v));
+const bookingScheduleLink = computed(() => {
+  const booking = data.value?.booking;
+  const prefix = route.params.organizationSlug ? `/${route.params.organizationSlug}` : '';
+  const date = toZonedDatetimeLocalValue(booking?.startAt, data.value?.timeZone || 'UTC').slice(0, 10);
+  return { path: `${prefix}/my-schedule`, query: { eventId: booking?.eventId, eventKind: 'TEAM_MEETING', weekStart: date || undefined } };
+});
 const safeMeetingUrl=computed(()=>{try{const u=new URL(data.value?.booking?.meetingUrl);return u.protocol==='https:'?u.href:null;}catch{return null;}});
 async function load(){loading.value=true;error.value='';needsLogin.value=false;data.value=null;slotId.value=null;
   try{data.value=(await api.get(props.endpoint,{skipAuthRedirect:true})).data;modality.value=data.value.modality==='BOTH'?'':data.value.modality;}

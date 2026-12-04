@@ -2,6 +2,7 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { utcDateToZonedParts, zonedWallTimeToUtc } from '../utils/zonedWallTime.util.js';
 import { defaultMeetingSettings, parseMeetingSettings } from './meetingSettingsPolicy.js';
 export function trainingReminderDescription(event, { isRequired = true } = {}) {
+  if (event.notify_participants != null && !Number(event.notify_participants)) return 'Reminder emails are turned off for this training.';
   const settings = parseMeetingSettings(event.meeting_settings_json);
   if (settings.trainingReminderMode === 'configured_only') {
     const reminders = (settings.reminders || []).map(minutes => minutes === 'business_days_3' ? '3 business days' : minutes % 1440 === 0 ? `${minutes / 1440} day${minutes === 1440 ? '' : 's'}` : minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`);

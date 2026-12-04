@@ -20,7 +20,7 @@ export async function upcomingMeetingInvitations(userId, now = new Date(), { inc
     FROM scheduled_trainings t JOIN provider_schedule_events e ON e.id=t.event_id
     JOIN agencies org ON org.id=e.agency_id AND org.is_active=1
     LEFT JOIN meeting_participant_preferences p ON p.event_id=e.id AND p.user_id=?
-    WHERE e.status='ACTIVE' AND e.meeting_completed_at IS NULL
+    WHERE e.status='ACTIVE' AND e.meeting_completed_at IS NULL AND COALESCE(e.notify_participants,1)=1
       AND e.start_at>UTC_TIMESTAMP() AND e.start_at<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY)
       AND e.provider_id<>? AND COALESCE(p.is_cohost,0)=0 AND COALESCE(p.rsvp,'pending')='pending'
       AND (t.agency_visible=1 OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?))

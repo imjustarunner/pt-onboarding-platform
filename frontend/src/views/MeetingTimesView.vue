@@ -47,7 +47,7 @@
         </template>
         <template v-else>
           <p>Confirmations go out after a reservation. Upcoming meetings use reminders 24 hours and one hour beforehand.</p>
-          <h3>Reservations</h3><ul><li v-for="s in detail.slots" :key="s.id">{{ when(s.current_start || s.start_at) }} — {{ s.status==='booked' ? (s.event_status==='ACTIVE' ? 'Reserved' : 'Canceled meeting') : s.status }} <router-link v-if="s.status==='booked'" :to="{path:schedulePath,query:{eventId:s.event_id,eventKind:'TEAM_MEETING'}}">Open in My Schedule</router-link></li></ul>
+          <h3>Reservations</h3><ul><li v-for="s in detail.slots" :key="s.id">{{ when(s.current_start || s.start_at) }} — {{ s.status==='booked' ? (s.event_status==='ACTIVE' ? 'Reserved' : 'Canceled meeting') : s.status }} <router-link v-if="s.status==='booked'" :to="bookingScheduleLink(s)">Open in My Schedule</router-link></li></ul>
           <h3>Invitation activity</h3><div class="table-wrap"><table><thead><tr><th>Person</th><th>Email</th><th>Invitation viewed</th><th>Reservation</th><th>Delivery</th></tr></thead><tbody><tr v-for="r in detail.recipients" :key="r.id"><td>{{ r.display_name }}</td><td>{{ r.email || 'In app only' }}</td><td>{{ r.first_viewed_at ? when(r.first_viewed_at) : 'Not yet viewed' }}</td><td>{{ r.booked_at ? when(r.booked_at) : 'Not reserved' }}</td><td><p v-for="d in detail.deliveries.filter(d=>Number(d.invitee_id)===Number(r.id))" :key="d.id">{{ deliveryLabel(d.kind) }}: {{ d.status }}<template v-if="d.sent_at"> · {{ when(d.sent_at) }}</template><template v-if="d.opened_at"> · Email opened {{ when(d.opened_at) }}</template><span v-if="d.error_message"> — {{ d.error_message }}</span></p></td></tr></tbody></table></div>
           <p>Email open tracking is approximate. The invitation-view timestamp records when the reservation page was opened.</p>
           <button v-if="detail.status==='open'" class="btn btn-secondary" :disabled="busy" @click="closeOffer">Close offer and release unclaimed times</button><button class="btn btn-secondary" :disabled="busy" @click="openOffer(detail.id)">Refresh activity</button>
@@ -63,6 +63,7 @@ import {useRoute,useRouter} from 'vue-router';
 import {useAgencyStore} from '../store/agency';
 import api from '../services/api';
 import MeetingReservationPicker from '../components/schedule/MeetingReservationPicker.vue';
+import { toZonedDatetimeLocalValue } from '../utils/scheduleEventInstants.js';
 const route=useRoute(),router=useRouter(),agencyStore=useAgencyStore(),agencyId=computed(()=>Number(route.query.agencyId || agencyStore.currentAgency?.id || 0));
 const schedulePath=computed(()=>route.params.organizationSlug?`/${route.params.organizationSlug}/my-schedule`:'/my-schedule');
 const invitationId=computed(()=>Number(route.query.invitation)||null),offers=ref([]),invitations=ref([]),people=ref([]),detail=ref(null),editing=ref(false),busy=ref(false),error=ref(''),notice=ref(''),commitment=ref(false),draftId=ref(null),revision=ref(null),slots=ref([]),employeeId=ref('');
@@ -84,6 +85,10 @@ async function editDraft(){const config=detail.value.config;Object.assign(form,J
 async function openOffer(id){await run(async()=>{detail.value=(await api.get(`/meeting-reservations/${id}`)).data;editing.value=false;commitment.value=false;});}
 async function publish(){await run(async()=>{detail.value=(await api.post(`/meeting-reservations/${detail.value.id}/publish`,{revision:detail.value.revision,reviewed:true,commitment:commitment.value})).data;notice.value='The times are now offered. Invitations are queued; delivery status appears below.';await loadList();});}
 async function closeOffer(){await run(async()=>{detail.value=(await api.post(`/meeting-reservations/${detail.value.id}/close`)).data;notice.value='The offer is closed. Existing reservations remain scheduled.';await loadList();});}
+function bookingScheduleLink(slot) {
+  const date = toZonedDatetimeLocalValue(slot.current_start || slot.start_at, detail.value?.config?.timeZone || form.timeZone).slice(0, 10);
+  return { path: schedulePath.value, query: { eventId: slot.event_id, eventKind: 'TEAM_MEETING', weekStart: date || undefined } };
+}
 function openInvitation(id){router.push({query:{...route.query,invitation:id}});}
 watch(()=>JSON.stringify([form.windows,form.timeZone]),()=>{slots.value=[];form.selectedStarts=[];});
 watch(agencyId,()=>run(async()=>{editing.value=false;detail.value=null;if(!agencyId.value)return;await loadList();people.value=(await api.get('/meeting-reservations/roster',{params:{agencyId:agencyId.value}})).data;}),{immediate:true});

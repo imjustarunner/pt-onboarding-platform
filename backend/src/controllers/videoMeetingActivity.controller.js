@@ -1,4 +1,4 @@
-import { canJoinTeamMeeting, canJoinSupervision } from '../services/meetingJoinPolicy.service.js';
+import { canJoinAgencyOpenTeamMeeting, canJoinTeamMeeting, canJoinSupervision } from '../services/meetingJoinPolicy.service.js';
 import { requirePersonalSupervisionInvitation, hasActiveMeetingMembership } from '../services/meetingJoinPolicy.service.js';
 /**
  * Video meeting activity: chat, polls, Q&A.
@@ -79,6 +79,13 @@ async function canAccessTeamMeetingActivity(req, event) {
     [event.id, actorId]
   );
   if (attendee?.length) return true;
+  if (await canJoinAgencyOpenTeamMeeting(event, actorId)) {
+    const [admitted] = await pool.execute(
+      'SELECT 1 FROM provider_schedule_event_video_admissions WHERE event_id=? AND user_id=? LIMIT 1',
+      [event.id, actorId]
+    );
+    if (admitted.length) return true;
+  }
   const actorAgencies = await User.getAgencies(actorId);
   const inAgency = (actorAgencies || []).some((a) => Number(a?.id) === Number(event?.agency_id || 0));
   if (!inAgency) return false;

@@ -9,6 +9,7 @@ import { mapMeetingAgendaItem } from '../models/MeetingAgendaItem.model.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { isCompensationClaimMeeting } from './meetingCompensationClaims.service.js';
 import PayrollSalaryPosition from '../models/PayrollSalaryPosition.model.js';
+import { isAgencyOpenTeamMeeting } from './meetingSettingsPolicy.js';
 import { trainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
 export async function meetingParticipantRows(event,{includeCompensation=false,resolveEmails=true}={}) {
   if(event.meeting_type==='supervision') {
@@ -17,10 +18,10 @@ export async function meetingParticipantRows(event,{includeCompensation=false,re
   }
   const [rows]=await pool.execute(`SELECT u.id,u.email,u.work_email,COALESCE(NULLIF(TRIM(u.preferred_name), SPACE(0)), u.first_name) AS first_name,u.last_name,u.role,u.credential,u.title,u.employment_type,u.has_supervisor_privileges,
     EXISTS(SELECT 1 FROM hiring_interviews h WHERE h.provider_schedule_event_id=pse.id AND h.candidate_user_id=u.id) isInterviewCandidate,
-    COALESCE(p.is_required,1) is_required,COALESCE(p.is_cohost,0) is_cohost,COALESCE(p.rsvp,'pending') rsvp,p.rsvp_decline_reason
+    COALESCE(p.is_required,?) is_required,COALESCE(p.is_cohost,0) is_cohost,COALESCE(p.rsvp,'pending') rsvp,p.rsvp_decline_reason
     FROM users u JOIN provider_schedule_events pse ON pse.id=? LEFT JOIN meeting_participant_preferences p ON p.user_id=u.id AND p.event_id=?
     WHERE u.id=? OR u.id IN (SELECT user_id FROM provider_schedule_event_attendees WHERE event_id=?)
-      OR u.id IN (SELECT candidate_user_id FROM hiring_interviews WHERE provider_schedule_event_id=?)`,[event.id,event.id,event.provider_id,event.id,event.id]);
+      OR u.id IN (SELECT candidate_user_id FROM hiring_interviews WHERE provider_schedule_event_id=?)`,[isAgencyOpenTeamMeeting(event) ? 0 : 1,event.id,event.id,event.provider_id,event.id,event.id]);
   const date=parseUtcDate(event.start_at);const asOfDate=date?new Intl.DateTimeFormat('en-CA',{timeZone:event.event_timezone||'America/Denver',year:'numeric',month:'2-digit',day:'2-digit'}).format(date):null;
   const trainingOverrides = includeCompensation ? await trainingCompensationOverrides(event) : new Map();
   for(const row of rows) {
@@ -36,8 +37,8 @@ export async function meetingParticipantRows(event,{includeCompensation=false,re
       else if (event.meeting_subtype==='training') {
         const override = trainingOverrides.get(Number(row.id));
         const label = override ? 'Administrative time override' : 'Support Activity';
-        const rate=await meetingClaimHourlyRate({agency_id:event.agency_id,user_id:row.id,claim_date:asOfDate,payload:{serviceCode:override ? 'Admin Time' : 'MEETING'}},null);
-        row.compensation=Number(rate)>0 ? `${label} · $${Number(rate).toFixed(2)}/hour · recorded attendance` : `${label} rate needed before compensation`;
+        const rate=await participantPreviewRate({agency_id:event.agency_id,user_id:row.id,claim_date:asOfDate,payload:{serviceCode:override ? 'Admin Time' : 'MEETING'}});
+        row.compensation=rate === undefined ? 'Pay terms need payroll review' : Number(rate)>0 ? `${label} · $${Number(rate).toFixed(2)}/hour · recorded attendance` : `${label} rate needed before compensation`;
         if (override) row.compensationOverride = { rateType:override.rate_type, reason:override.reason };
       }
       else if (event.kind==='HUDDLE' && isStudentIntern(row)) row.compensation='Unpaid indirect time · recorded attendance';
@@ -45,9 +46,9 @@ export async function meetingParticipantRows(event,{includeCompensation=false,re
       else if (Number(salary?.salary_per_pay_period)>0) row.compensation='Not compensated · salaried';
       else if (!isCompensationClaimMeeting(event)) row.compensation='Not compensated · meeting setting';
       else {
-        const rate=await meetingClaimHourlyRate({agency_id:event.agency_id,user_id:row.id,claim_date:asOfDate,payload:{serviceCode}},null);
+        const rate=await participantPreviewRate({agency_id:event.agency_id,user_id:row.id,claim_date:asOfDate,payload:{serviceCode}});
         const label = serviceCode === 'Admin Time' ? 'Admin Time' : serviceCode === 'MEETING' ? 'Support Activity' : serviceCode;
-        row.compensation=Number(rate)>0 ? `${label} · $${Number(rate).toFixed(2)}/hour · recorded attendance` : `${label} rate needed before compensation`;
+        row.compensation=rate === undefined ? 'Pay terms need payroll review' : Number(rate)>0 ? `${label} · $${Number(rate).toFixed(2)}/hour · recorded attendance` : `${label} rate needed before compensation`;
       }
     }
     delete row.credential; delete row.title; delete row.employment_type;
@@ -56,6 +57,15 @@ export async function meetingParticipantRows(event,{includeCompensation=false,re
   }
   return rows;
 }
+async function participantPreviewRate(claim) {
+  try {
+    return await meetingClaimHourlyRate(claim, null);
+  } catch (error) {
+    if (error.code !== 'AMENDMENT_PAYROLL_REVIEW_REQUIRED') throw error;
+    return undefined;
+  }
+}
+
 export async function meetingReplyTo(event) {
   if(event.meeting_type==='supervision') {
     const [hosts]=await pool.execute('SELECT id,email,work_email,COALESCE(NULLIF(TRIM(preferred_name), SPACE(0)), first_name) AS first_name,last_name FROM users WHERE id IN (?,?)',[event.provider_id,event.co_facilitator_user_id||null]);return (await Promise.all(hosts.map(user=>resolveMeetingRecipient({agencyId:event.agency_id,user})))).map(u=>u.email).filter(Boolean).join(', ');

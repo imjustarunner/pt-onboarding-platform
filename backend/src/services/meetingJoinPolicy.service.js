@@ -1,7 +1,7 @@
 import { isSupervisionFacilitator } from '../utils/supervisionFacilitators.js';
 import { supervisionCalendarStaffSql } from '../utils/supervisionCalendarAudience.js';
 import pool from '../config/database.js';
-import { parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { isAgencyOpenTeamMeeting, parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { isAuricwellQaAgency, allowQaExchangeRecipient } from '../utils/auricwellQaPolicy.js';
 import {hasTransitionTrainingGuestAccess} from './transitionMeetingGuestAccess.service.js';
 
@@ -58,7 +58,15 @@ export async function canJoinTeamMeeting(event, userId) {
     'SELECT 1 FROM provider_schedule_event_attendees WHERE event_id=? AND user_id=? LIMIT 1',
     [event.id, userId]
   );
-  return !!rows?.length;
+  return !!rows?.length || await canJoinAgencyOpenTeamMeeting(event, userId);
+}
+
+export async function canJoinAgencyOpenTeamMeeting(event, userId, db = pool) {
+  if (!Number(userId) || !isAgencyOpenTeamMeeting(event)) return false;
+  const [rows] = await db.execute(`SELECT 1 FROM user_agencies member JOIN users viewer ON viewer.id=member.user_id
+    JOIN agencies org ON org.id=member.agency_id AND org.is_active=1 AND COALESCE(org.is_archived,0)=0
+    WHERE member.agency_id=? AND member.user_id=? AND ${supervisionCalendarStaffSql()} LIMIT 1`, [event.agency_id, userId]);
+  return !!rows.length;
 }
 
 export async function canJoinSupervision(session, userId, matchesOpenAudience) {

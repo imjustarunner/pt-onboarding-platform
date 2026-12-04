@@ -36,3 +36,17 @@ it.each([
  await expect(createScheduledTraining({...input,compensationOverrides:[override]},{id:1,role:'admin'})).rejects.toMatchObject({status:400});
  expect(m.write).not.toHaveBeenCalled();
 });
+
+it('schedules an agency-visible training with no invitees or email delivery', async () => {
+  const result = await createScheduledTraining({
+    ...input, inviteAll: false, coproctorIds: [], participants: [],
+    agencyVisible: true, notifyParticipants: false
+  }, { id: 1, role: 'admin' });
+  expect(result.events).toHaveLength(1);
+  expect(result.delivery).toEqual({ queued: 0, failed: 0 });
+  expect(m.commit).toHaveBeenCalledOnce();
+  expect(m.queue).not.toHaveBeenCalled();
+  expect(m.write.mock.calls.some(([sql]) => sql.includes('INSERT INTO provider_schedule_event_attendees'))).toBe(false);
+  const [, params] = m.write.mock.calls.find(([sql]) => sql.includes('INSERT INTO provider_schedule_events'));
+  expect(params[10]).toBe(0);
+});

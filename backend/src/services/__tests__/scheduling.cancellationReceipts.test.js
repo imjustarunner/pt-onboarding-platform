@@ -88,7 +88,8 @@ describe('authorship, recipient eligibility and retained records',()=>{
     const people=[{id:7,rsvp:'declined',rsvp_decline_reason:'Planned out'},{id:8,rsvp:'declined',rsvp_decline_reason:'Private'},{id:9,rsvp:'accepted'}];
     expect(visibleMeetingRsvpParticipants(people,false,7).map(p=>p.id)).toEqual([7,9]);
     const event={id:540,provider_id:1438,kind:'TEAM_MEETING',status:'ACTIVE',start_at:'2030-01-02 16:00:00'},database={execute:vi.fn(async()=>[[{linked:1}]])};
-    await saveMeetingSelfRsvp(event,1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([540,1433,'accepted']);
+    await saveMeetingSelfRsvp(event,1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([540,1433,'accepted',1]);
+    await saveMeetingSelfRsvp({...event,agency_id:2,meeting_settings_json:{agencyOpen:true}},1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([540,1433,'accepted',0]);
     database.execute.mockResolvedValue([[]]);await expect(saveMeetingSelfRsvp(event,7,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')})).rejects.toMatchObject({status:403});
   });
 });

@@ -53,7 +53,13 @@ export async function createScheduledTraining(input, actor) {
   if (input.coproctorIds !== undefined && !Array.isArray(input.coproctorIds)) throw trainingError(400, 'Choose coproctors from agency staff.');
   const coproctors = [...new Set((input.coproctorIds || []).map(Number))].filter(id => id !== proctorId);
   const people = input.inviteAll ? roster.map(u => ({ userId: u.id, required: u.requirement === 'mandatory' })) : input.participants;
-  if (!Array.isArray(people) || !people.length) throw trainingError(400, 'Invite at least one staff member.');
+  if (!Array.isArray(people) || (!people.length && input.agencyVisible !== true)) {
+    throw trainingError(400, 'Invite at least one staff member or show the training on the agency schedule.');
+  }
+  if (input.notifyParticipants !== undefined && typeof input.notifyParticipants !== 'boolean') {
+    throw trainingError(400, 'Choose whether to email training invitations and reminders.');
+  }
+  const notifyParticipants = input.notifyParticipants !== false;
   const participants = new Map(people.map(p => {
     if (!p || !allowed.has(Number(p.userId)) || typeof p.required !== 'boolean') throw trainingError(400, 'Choose active agency staff and mark each invitation mandatory or optional.');
     return [Number(p.userId), p.required];
@@ -78,8 +84,8 @@ export async function createScheduledTraining(input, actor) {
         (agency_id,provider_id,kind,meeting_subtype,title,description,start_at,end_at,event_timezone,status,all_day,is_private,
          platform_video_link,join_token,participant_join_token,host_join_token,waiting_room_enabled,notify_participants,
          attendance_tracking_enabled,meeting_settings_json,recurrence_series_id,recurrence_index,created_by_user_id,updated_by_user_id)
-        VALUES (?,?,'TEAM_MEETING','training',?,?,?,?,?,'ACTIVE',0,0,1,?,?,?,1,1,1,?,?,?,?,?)`,
-        [agencyId,proctorId,value.title,value.topic || null,s.startAt,s.endAt,value.timeZone,token,token,generateJoinToken(),JSON.stringify(settings),value.sessions.length>1?seriesKey:null,i,actor.id,actor.id]);
+        VALUES (?,?,'TEAM_MEETING','training',?,?,?,?,?,'ACTIVE',0,0,1,?,?,?,1,?,1,?,?,?,?,?)`,
+        [agencyId,proctorId,value.title,value.topic || null,s.startAt,s.endAt,value.timeZone,token,token,generateJoinToken(),Number(notifyParticipants),JSON.stringify(settings),value.sessions.length>1?seriesKey:null,i,actor.id,actor.id]);
       const eventId=result.insertId;
       await db.execute(`INSERT INTO scheduled_trainings (event_id,series_key,seed_key,topic,agency_visible,video_default_on,video_allowed,mute_all) VALUES (?,?,?,?,?,?,?,?)`,
         [eventId,seriesKey,input.seedKey ? `${input.seedKey}:${i}` : null,value.topic || null,Number(input.agencyVisible===true),Number(input.videoDefaultOn===true),Number(input.videoAllowed===true),Number(input.muteAll!==false)]);
@@ -103,6 +109,6 @@ export async function createScheduledTraining(input, actor) {
     await db.commit();
   } catch (e) { await db.rollback(); throw e; } finally { db.release(); }
   // The durable queue deduplicates an invitation across all dates in this series.
-  const delivery = await queueMeetingInvitations(events[0],[...participants.keys()]);
+  const delivery = notifyParticipants ? await queueMeetingInvitations(events[0],[...participants.keys()]) : { queued: 0, failed: 0 };
   return { events, delivery };
 }

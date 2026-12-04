@@ -94,3 +94,23 @@ it('lets active internal colleagues join regular group supervision without an ex
  expect(await canJoinSupervision({id:1,agency_id:2,session_type:'group',enrollment_mode:'signup_only'},9)).toBe(false);
  expect(m.execute.mock.calls.some(([sql])=>sql.includes('FROM user_agencies member'))).toBe(false);
 });
+
+it('allows an uninvited agency staff member to join an explicitly open town hall', async () => {
+  m.execute.mockImplementation(async sql =>
+    sql.includes('FROM users u JOIN agencies') || sql.includes('FROM user_agencies member')
+      ? [[{ allowed: 1 }]] : [[]]);
+  const event = { id: 17, kind: 'TEAM_MEETING', meeting_subtype: 'town_hall',
+    agency_id: 2, provider_id: 3, meeting_settings_json: { agencyOpen: true } };
+  expect(await canJoinTeamMeeting(event, 9)).toBe(true);
+  const [sql, params] = m.execute.mock.calls.find(([query]) => query.includes('FROM user_agencies member'));
+  expect(params).toEqual([2, 9]);
+  expect(sql).toContain("member.is_active=1");
+  expect(sql).toContain("'client_guardian'");
+  expect(sql).toContain("'school_staff'");
+  expect(await canJoinTeamMeeting({ ...event, is_private: 1 }, 9)).toBe(false);
+  expect(await canJoinTeamMeeting({ ...event, meeting_subtype: 'evaluation' }, 9)).toBe(false);
+  expect(await canJoinTeamMeeting({ ...event, meeting_settings_json: { agencyOpen: 'true' } }, 9)).toBe(false);
+  m.execute.mockResolvedValue([[]]);
+  expect(await canJoinTeamMeeting(event, 9)).toBe(false);
+  expect(await canJoinTeamMeeting(event, null)).toBe(false);
+});

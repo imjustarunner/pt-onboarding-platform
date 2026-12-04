@@ -7,8 +7,8 @@
     </div>
     <p v-if="type === 'interview'">Interview staff time uses recorded attendance and an assigned administrative or indirect-time rate. Salaried coverage and payroll review still apply.</p>
     <p>Google Meet phone instructions are included only when Google returns a number and PIN for this meeting. This option does not enable phone access in Google Workspace.</p>
-    <fieldset><legend>Confirm reminders</legend>
-      <p>A booking invitation is sent when email invitations are enabled.</p>
+    <fieldset v-if="editingDefaults || notifyParticipants"><legend>Reminder emails</legend>
+      <button type="button" class="btn btn-ghost btn-sm" :disabled="disabled || !current.reminders?.length" @click="change('reminders', [])">Turn off all reminder emails</button>
       <label v-for="option in reminderOptions" :key="option.key"><input type="checkbox" :checked="(current.reminders || []).includes(option.key)" :disabled="disabled" @change="toggleReminder(option.key, $event.target.checked)" /> {{ option.label }}</label>
       <div class="custom-reminder"><input v-model.number="customMinutes" type="number" min="1" max="10080" :disabled="disabled" aria-label="Custom reminder minutes before" placeholder="Minutes before" /><button type="button" class="btn btn-secondary btn-sm" :disabled="disabled" @click="addReminder">Add reminder</button></div>
     </fieldset>
@@ -19,15 +19,19 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import api from '../../services/api';
-const props = defineProps({ agencyId: Number, type: { type: String, default:'general' }, modelValue: Object, disabled: Boolean });
+const props = defineProps({ agencyId: Number, type: { type: String, default:'general' }, modelValue: Object, disabled: Boolean, legacyReminders: Array, notifyParticipants: { type: Boolean, default: true } });
 const emit = defineEmits(['update:modelValue']);
 const types = ref([]), canEdit = ref(false), editingDefaults = ref(false), defaultsDraft = ref({}), saving = ref(false), error = ref(''), customMinutes = ref(null);
 const labels = { dialIn:'Allow phone dial-in for app video', includeGoogleDialIn:'Include available Google Meet phone instructions in emails and reminders', agenda:'Agenda', goals:'Goals', actionItems:'Action items', attendance:'Track attendance', transcription:'Transcribe by default', screenShare:'Allow everyone to share their screen', compensation:'Attendance time claims for eligible participants' };
 const fallback = () => ({agenda:props.type!=='interview',goals:props.type!=='interview',actionItems:props.type!=='interview',dialIn:false,attendance:true,transcription:props.type!=='training',screenShare:true,compensation:['interview','huddle','cpa','mentorship','admin','town_hall','evaluation','leadership_circle','supervisors_meeting'].includes(props.type),reminders:['business_days_3',1440,5]});
 const current = computed(() => {
- const value = editingDefaults.value ? defaultsDraft.value : (props.modelValue || types.value.find(t=>t.key===props.type)?.settings || fallback());
+ const value = editingDefaults.value ? defaultsDraft.value : (props.modelValue || settingsForEvent());
  return props.type === 'interview' ? {...value,compensation:true} : value;
 });
+function settingsForEvent() {
+ const settings = types.value.find(item => item.key === props.type)?.settings || fallback();
+ return props.legacyReminders ? { ...settings, reminders: props.legacyReminders } : { ...settings };
+}
 const reminderOptions = computed(() => [...new Set(['business_days_3',1440,5,...(current.value.reminders||[])])].map(key=>({key,label:key==='business_days_3'?'3 business days before':key===1440?'24 hours before':`${key} minutes before`}))); 
 function change(key,value) { const next={...current.value,[key]:value}; if(editingDefaults.value) defaultsDraft.value=next; else emit('update:modelValue',next); }
 function deselectAll() {
@@ -46,7 +50,7 @@ watch(()=>[props.type,props.modelValue?.compensation],()=>{
  if(props.type==='interview' && props.modelValue?.compensation===false) emit('update:modelValue',{...props.modelValue,compensation:true});
 },{immediate:true});
 watch(editingDefaults,on=>{if(on) defaultsDraft.value={...(types.value.find(t=>t.key===props.type)?.settings||fallback())};});
-watch(()=>[props.agencyId,props.type],async()=>{const agencyId=props.agencyId,type=props.type; if(!agencyId)return; try{const {data}=await api.get('/team-meetings/types',{params:{agencyId},skipGlobalLoading:true});if(agencyId!==props.agencyId||type!==props.type)return;types.value=data.types||[];canEdit.value=!!data.canEdit;if(!props.modelValue)emit('update:modelValue',{...(types.value.find(t=>t.key===props.type)?.settings||fallback())});}catch(e){error.value=e.response?.data?.error?.message||'Could not load meeting defaults.';}},{immediate:true});
+watch(()=>[props.agencyId,props.type],async()=>{const agencyId=props.agencyId,type=props.type; if(!agencyId)return; try{const {data}=await api.get('/team-meetings/types',{params:{agencyId},skipGlobalLoading:true});if(agencyId!==props.agencyId||type!==props.type)return;types.value=data.types||[];canEdit.value=!!data.canEdit;if(!props.modelValue)emit('update:modelValue',settingsForEvent());}catch(e){error.value=e.response?.data?.error?.message||'Could not load meeting defaults.';}},{immediate:true});
 async function saveDefaults(){saving.value=true;error.value='';try{await api.put(`/team-meetings/types/${props.type}`,{agencyId:props.agencyId,settings:defaultsDraft.value});const found=types.value.find(t=>t.key===props.type);if(found)found.settings={...defaultsDraft.value};editingDefaults.value=false;}catch(e){error.value=e.response?.data?.error?.message||'Could not save defaults.';}finally{saving.value=false;}}
 </script>
 <style scoped>

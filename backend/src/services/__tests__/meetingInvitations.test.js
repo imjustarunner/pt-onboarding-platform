@@ -29,6 +29,15 @@ describe('meeting invitation content and settings',()=>{
     expect(invitationKey(event)).toBe(invitationKey({...event,id:11}));
     for(const change of [{agency_id:4},{provider_id:4},{meeting_type:'supervision'},{recurrence_series_id:'other'}])expect(invitationKey({...event,...change})).not.toBe(invitationKey(event));
   });
+  it('invites staff to attend an agency-wide town hall optionally', () => {
+    const result = meetingInvitationContent({
+      events: [{ ...event, kind: 'TEAM_MEETING', meeting_subtype: 'town_hall',
+        meeting_settings_json: { agencyOpen: true } }],
+      joinUrl: 'https://tenant2.example.com/join/invitation/personal', hostName: 'Synthetic host'
+    });
+    expect(result.text).toContain('Attendance is optional and open to agency staff.');
+    expect(result.html).toContain('RSVP if attending');
+  });
   it('uses a branded personal join link and local timezone, without leaking host tokens',()=>{
     const result=meetingInvitationContent({events:[event],joinUrl:'https://tenant2.example.com/join/invitation/private',hostName:'Host & name'});
     expect(result.subject).toContain('Recurring');expect(result.html).toContain('Leadership &lt;meeting&gt;');expect(result.html).toContain('Host &amp; name');

@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { isAgencyOpenTeamMeeting } from './meetingSettingsPolicy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 
 export async function saveMeetingSelfRsvp(event,userId,response,{database=pool,now=()=>new Date(),training=async(...args)=>(await import('./scheduledTrainingRsvp.service.js')).saveTrainingRsvp(...args)}={}) {
@@ -11,7 +12,8 @@ export async function saveMeetingSelfRsvp(event,userId,response,{database=pool,n
     if (response === 'maybe') fail('Choose attending or not attending for this training.',400);
     return training(event,userId,response);
   }
-  await database.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,rsvp,rsvp_at)
-    VALUES (?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=UTC_TIMESTAMP()`,[event.id,userId,response]);
+  await database.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,rsvp,is_required,rsvp_at)
+    VALUES (?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=UTC_TIMESTAMP()`,
+  [event.id,userId,response,isAgencyOpenTeamMeeting(event) ? 0 : 1]);
   return {ok:true,response};
 }
