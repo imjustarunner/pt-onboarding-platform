@@ -4,7 +4,10 @@ import{beforeAll,beforeEach,afterAll,describe,it,expect,vi}from'vitest';import f
 vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
 // The native fixtures use QA companies with no guide sources. Exercise the
 // real training-review SQL without importing private production guide assets.
-vi.mock('../documentTrainingContent.js',()=>({trainingDefinitionsFor:()=>[]}));
+vi.mock('../companyDocumentLearning.service.js',()=>({
+ availableTrainingDefinitions:async()=>[],
+ documentTrainingCourse:()=>{throw Error('QA companies have no guide sources.');}
+}));
 import{assertIsolatedMysqlPort}from'./fixtures/isolatedMysqlPort.mjs';
 import{onboardingWorkbench,onboardingCollection,createOnboardingCollection,saveStandardPacket,candidateOnboardingReadiness}from'../onboardingWorkbench.service.js';
 const isolatedCi=process.env.CI==='true'&&!!process.env.HIRING_ONBOARDING_TEST_MYSQL_PORT;
