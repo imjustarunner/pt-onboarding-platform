@@ -9,6 +9,16 @@ Open **Workspace → PlotLine Learning** from the Superadmin workspace bar or fr
 
 Single-file JSON import remains available. Course content, version updates and compatible media use the importer after the initial paired application release. New interaction types and changes to the importer follow the code release process.
 
+## Onboarding and On-Demand
+
+Publishing an imported edition makes it available in its organization's **My Learning → On-Demand** library. Staff can revisit that course through an optional practice record.
+
+To require the course for onboarding, open **Onboarding library → Review learning**, preview the published course and select **Approve this version**. In the job editor, open **Pre-hire & onboarding packages → Onboarding** and choose **This job** or **All jobs**. Under **Company guides**, set the imported course to **Required**, then save the job or the all-jobs defaults. The promotion-to-onboarding dialog also provides a requirement selector for the individual hire.
+
+Imported courses use the same organization scope and review gate as the existing guides. New course editions require review again when the organization has enabled onboarding content review. Already-started hires use their saved packet, and stored course editions continue to supply their existing completion records.
+
+The onboarding connection adds no migration or feature flag. Validate it through the ordinary onboarding selection and promotion entry points after the paired release.
+
 ## ZIP format
 
 - Include ordinary `plotline.training-package/1.0` or `plotline.training-package/1.1` JSON editions. Each edition specifies `target.tenant`, `target.documentKey`, `packageId` and `packageVersion`. Keep the registered package identity for revisions and use `new_version` with an incremented version.

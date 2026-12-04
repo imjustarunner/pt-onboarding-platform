@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ execute: vi.fn(), getConnection: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: m }));
-vi.mock('../documentTrainingContent.js', () => ({ trainingDefinitionsFor: agency => agency.id === 2 ? [{ documentKey: 'provider-guide', title: 'Provider guide' }] : [] }));
+vi.mock('../companyDocumentLearning.service.js', () => ({
+  availableTrainingDefinitions: async agency => agency.id === 2
+    ? [{ documentKey: 'provider-guide', title: 'Provider guide' }, { documentKey: 'imported-course', title: 'Imported course' }]
+    : []
+}));
 import { getSharedHireDefaults, saveSharedHireDefaults, validateJobHireDefaults, resolveOnboardingDefaults, getAppliedJobHireDefaults } from '../hireJobDefaults.service.js';
 import { sanitizePrehireConfig } from '../../utils/prehireConfigSanitize.js';
 const link = (id, phase = 'onboarding') => ({ id, phase, title: id, kind: 'link', url: 'https://example.test/' + id });
@@ -29,6 +33,14 @@ async function save(phase, changes = {}) {
   return saveSharedHireDefaults({ agencyId: 2, actorId: 8, phase, input: { ...state.phases[phase], ...changes } });
 }
 describe('job and all-jobs hire defaults', () => {
+  it('offers published imports in shared defaults and accepts an explicit onboarding selection', async () => {
+    expect((await getSharedHireDefaults(2)).guides).toContainEqual({ key: 'imported-course', title: 'Imported course' });
+    await save('onboarding', { training: { guideRequirements: { 'imported-course': true } } });
+    expect(settings.onboarding_training.guideRequirements).toEqual({ 'imported-course': true });
+    await expect(validateJobHireDefaults({ onboardingTraining: { guideRequirements: { 'draft-course': true } } }, 2))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
   it('saves shared onboarding forms and training without altering prehire or unrelated settings', async () => {
     const pre = structuredClone(settings.default_prehire_docs);
     await save('onboarding', { workflow: { resources: [{ id: 'i9', title: 'Form I-9', phase: 'onboarding', kind: 'document', templateId: 6 }] }, training: { moduleIds: [8], trackIds: [3], guideRequirements: { 'provider-guide': true } } });

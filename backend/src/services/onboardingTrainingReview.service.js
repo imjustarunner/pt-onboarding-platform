@@ -1,6 +1,5 @@
 import {createHash} from 'node:crypto';
 import pool from '../config/database.js';
-import {trainingDefinitionsFor} from './documentTrainingContent.js';
 import {jsonObject} from '../utils/hirePortalWorkflow.js';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail=(status,message)=>Object.assign(new Error(message),{status});
@@ -29,11 +28,11 @@ export async function onboardingTrainingCatalog(agencyId,db=pool){
   items.push({...track,title:track.name,kind:'track',key:'track:'+track.id,fingerprint,lessonCount:children.length,canApprove:complete,
    ready:complete&&approval?.status==='approved'&&approval.fingerprint===fingerprint,review:approval?.fingerprint===fingerprint?approval:null});
  }
- for(const guide of trainingDefinitionsFor(agency)){
-  const {documentTrainingCourse}=await import('./companyDocumentLearning.service.js');
+ const {availableTrainingDefinitions,documentTrainingCourse}=await import('./companyDocumentLearning.service.js');
+ for(const guide of await availableTrainingDefinitions(agency,db)){
   const course=await documentTrainingCourse(agency,guide.documentKey,db);
   const fingerprint=hash([guide,course.revision,course.sourceRevision,course.book]),key='guide:'+guide.documentKey,approval=approvals[key],canApprove=['ready','beta'].includes(course.status);
-  items.push({id:guide.documentKey,key,kind:'guide',title:guide.title,fingerprint,canApprove,ready:canApprove&&approval?.status==='approved'&&approval.fingerprint===fingerprint,review:approval?.fingerprint===fingerprint?approval:null});
+  items.push({id:guide.documentKey,key,kind:'guide',title:course.title,fingerprint,canApprove,ready:canApprove&&approval?.status==='approved'&&approval.fingerprint===fingerprint,review:approval?.fingerprint===fingerprint?approval:null});
  }
  return {reviewRequired:settings.onboarding_training_review_required===true,items};
 }
