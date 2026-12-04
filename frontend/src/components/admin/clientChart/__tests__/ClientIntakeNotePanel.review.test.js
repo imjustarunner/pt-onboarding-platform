@@ -84,3 +84,20 @@ it('reviews the imported diagnosis before intake approval and lets the provider 
  await flushPromises();
  expect(mocks.replace).toHaveBeenCalledWith({ query: { ...mocks.query, tab: 'treatment-plans', planReview: 'plan' } });
 });
+
+it('requests the event month when confirming an imported adjustment diagnosis', async () => {
+ const imported={...draft,status:'diagnosis_pending',recordsImport:true,dateOfService:'2026-12-02',
+   diagnosisAction:null,confirmedDiagnosis:null,suggestedDiagnosis:{code:'F43.22',description:'Adjustment disorder with anxiety'}};
+ mocks.get.mockResolvedValue({data:{draft:imported,history:[],appointmentOptions:[]}});
+ mocks.post.mockResolvedValue({data:{draft:{...imported,status:'ready',diagnosisAction:'confirmed',
+   confirmedDiagnosis:{...imported.suggestedDiagnosis,stressorEventMonth:'2026-10'}}}});
+ mountPanel();await flushPromises();
+ const confirm=()=>wrapper.findAll('button').find(button=>button.text()==='Confirm diagnosis');
+ await confirm().trigger('click');await flushPromises();
+ expect(mocks.post).not.toHaveBeenCalled();
+ expect(wrapper.text()).toContain('Enter the documented precipitating event month and year');
+ await wrapper.get('input[type="month"]').setValue('2026-10');await confirm().trigger('click');await flushPromises();
+ expect(mocks.post).toHaveBeenCalledWith('/clients/2304/intake-note/1/diagnosis',
+   {action:'confirmed',stressorEventMonths:{'F43.22':'2026-10'}});
+ expect(wrapper.text()).toContain('Diagnosis confirmed');
+});

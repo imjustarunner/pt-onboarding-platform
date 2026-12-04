@@ -1,11 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const m=vi.hoisted(()=>({execute:vi.fn(),getConnection:vi.fn(),main:vi.fn(),original:vi.fn(),policy:vi.fn(),copay:vi.fn()}));
+const m=vi.hoisted(()=>({execute:vi.fn(),getConnection:vi.fn(),main:vi.fn(),original:vi.fn(),policy:vi.fn(),copay:vi.fn(),plan:vi.fn(),diagnosisPolicy:vi.fn(),diagnosisReview:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.execute,getConnection:m.getConnection}}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.main},onTableWrite:vi.fn()}));
 vi.mock('../../services/clinicalEligibility.service.js',()=>({default:{ensureAgencyAccess:vi.fn()}}));
 vi.mock('../../services/clinicalNoteVersion.service.js',async original=>({...await original(),ensureOriginalRevision:m.original}));
 vi.mock('../../services/supervisedBillingPolicy.service.js',async original=>({...await original(),resolveNoteDocumentationPolicy:m.policy}));
 vi.mock('../../services/noteAidTermination.service.js',()=>({recordSignedTermination:vi.fn(),validateTermination:vi.fn(),validateTerminationContent:vi.fn()}));
+vi.mock('../../services/treatmentPlanEncounterEligibility.service.js',()=>({assertEncounterTreatmentPlanEligibility:m.plan}));
+vi.mock('../../services/clinicalDiagnosisPolicy.service.js',async original=>({...await original(),assertClientDiagnosisPolicy:m.diagnosisPolicy,saveDiagnosisReview:m.diagnosisReview}));
 vi.mock('../../services/familyLedger/copayAttendance.js',()=>({onSignedNoteCopay:m.copay}));
 import {signClinicalNote} from '../medicalBilling.controller.js';
 import {clinicalNoteSnapshotHash} from '../../services/clinicalNoteVersion.service.js';
@@ -64,4 +66,30 @@ it('rolls back and releases an early failed completion gate',async()=>{
 });
 it('rejects nonclinical actors before opening a signing transaction',async()=>{
  const req=request();req.user.role='billing';const next=vi.fn();await signClinicalNote(req,response(),next);expect(next).toHaveBeenCalledWith(expect.objectContaining({status:403}));expect(m.getConnection).not.toHaveBeenCalled();
+});
+
+it('signs a progress note with the acknowledged plan and appends the event date to the chart in the signing transaction',async()=>{
+ const session={id:10,appointment_id:84,agency_id:450,client_id:2297,provider_user_id:7,service_code:'90837'};
+ const metadata={serviceCode:'90837',dateOfService:'2026-11-03',selectedTreatmentPlanId:91,draftId:321,
+   structuredChart:{diagnoses:[{icd10_code:'F43.22',justification:'Documented impairment',stressorEventMonth:'2026-10'}]}};
+ Object.assign(note,{clinical_session_id:10,note_type:'PROGRESS_NOTE',is_billable:1,metadata_json:metadata});
+ const original=db.execute.getMockImplementation();
+ db.execute.mockImplementation(async(sql,args)=>{
+   if(sql.startsWith('SELECT clinical_session_id'))return [[{clinical_session_id:10,agency_id:450}]];
+   if(sql.startsWith('SELECT * FROM clinical_sessions'))return [[session]];
+   if(sql.includes('FROM clinical_diagnoses d'))return [[{id:63,event_month:null}]];
+   return original(sql,args);
+ });
+ m.plan.mockResolvedValue({eligible:false,exceptionAcknowledged:true,pendingPlanId:91,code:'treatment_plan_pending_supervisor'});
+ const req=request();Object.assign(req.body,{signingToken:clinicalNoteSnapshotHash(note,session),
+   medicalNecessityAttested:true,acknowledgePlanException:true});
+ const next=vi.fn(),res=response();await signClinicalNote(req,res,next);
+ expect(next).not.toHaveBeenCalled();
+ expect(m.plan).toHaveBeenCalledWith(expect.objectContaining({referencePlanId:91,acknowledgePlanException:true}));
+ expect(m.diagnosisPolicy).toHaveBeenCalledWith(expect.objectContaining({progressSignature:true}));
+ expect(m.diagnosisReview).toHaveBeenCalledWith(expect.objectContaining({diagnosisId:63,actorUserId:7,
+   input:expect.objectContaining({stressorEventMonth:'2026-10'})}),db);
+ expect(note.metadata_json).toMatchObject({treatmentPlanId:91,treatmentPlanException:{planId:91,acknowledgedByUserId:7}});
+ expect(m.execute).toHaveBeenCalledWith(expect.stringContaining('SET clinical_note_id'),expect.arrayContaining([444,450,2297,7,321]));
+ expect(db.commit).toHaveBeenCalledOnce();
 });

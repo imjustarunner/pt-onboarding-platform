@@ -479,8 +479,8 @@ export const getTreatmentPlanById = async (req, res, next) => {
       if (Number(editorClient?.agency_id)===agencyId) {
         const { readChartRecord }=await import('../services/clientChartRecordRead.service.js');
         const { getTreatmentPlanApproval }=await import('../services/treatmentPlanApproval.service.js');
-        const { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId } = await getTreatmentPlanApproval(plan);
-        Object.assign(plan, { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId });
+        const { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId, changesRequested } = await getTreatmentPlanApproval(plan);
+        Object.assign(plan, { providerApproved, providerSignedAt, supervisorRequired, supervisorUserId, changesRequested });
         plan.chartDraft=await readChartRecord({agencyId,clientId},`plan_edit_${planId}`,0);
         if (plan.recordsImportSource && !plan.providerApproved && !plan.chartDraft.value) {
           const { applyImportedPlanRatingReview } = await import('../services/clientClinicalRecordsImport.service.js');
@@ -1157,6 +1157,18 @@ export const listClientChart = async (req, res, next) => {
     if (!diagnoses.some(d=>Number(d.is_active)===1) && intakeContext?.diagnoses.length) diagnoses=intakeContext.diagnoses;
     const currentContext = await readClientClinicalContext({agencyId,clientId});
     if (currentContext.revision || currentContext.diagnoses.length) diagnoses = currentContext.diagnoses;
+    const adjustmentIds = diagnoses.filter(row => row.id && /^F43\.2/i.test(row.icd10_code)).map(row => row.id);
+    const [dateReviews] = adjustmentIds.length ? await clinicalPool.execute(
+      `SELECT diagnosis_id,stressor_event_month FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=?
+        AND diagnosis_id IN (${adjustmentIds.map(() => '?').join(',')}) ORDER BY id DESC`, [agencyId,clientId,...adjustmentIds]
+    ) : [[]];
+    diagnoses = diagnoses.map(row => {
+      if (!/^F43\.2/i.test(row.icd10_code)) return row;
+      const review = dateReviews.find(item => Number(item.diagnosis_id) === Number(row.id));
+      const intake = intakeContext?.diagnoses.find(item => item.icd10_code?.toUpperCase() === row.icd10_code?.toUpperCase());
+      const month = review?.stressor_event_month || row.review?.stressor_event_month || intake?.review?.stressor_event_month;
+      return month ? { ...row, review: {stressor_event_month:month} } : row;
+    });
     const presentingProblem = currentContext.presentingProblem ?? presentingProblemFromPlan(latestPlan) ?? intakeContext?.presentingProblem;
     const [sessions] = await clinicalPool.execute(
       `SELECT id, office_event_id, encounter_status, place_of_service, service_code, duration_minutes, is_telehealth,
@@ -2213,6 +2225,27 @@ async function reviewSubmittedNote(req,note){
  try{await (await import('../services/narrivaSubmissionReview.service.js')).reviewNarrivaSubmission(req,note);}
  catch{console.warn('[signClinicalNote] Submission review unavailable; signed note preserved.');}
 }
+async function saveProgressDiagnosisTiming({ note, meta, actorUserId, db }) {
+  const diagnoses = meta.structuredChart?.diagnoses;
+  if (!Array.isArray(diagnoses)) return;
+  for (const row of diagnoses) {
+    const code = String(row.icd10_code || row.icd10Code || row.code || '').trim().toUpperCase();
+    const month = row.stressorEventMonth;
+    if (!/^F43\.2/.test(code) || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month || '')) continue;
+    const [[current]] = await db.execute(
+      `SELECT d.id, (SELECT r.stressor_event_month FROM clinical_diagnosis_reviews r
+        WHERE r.diagnosis_id=d.id AND r.agency_id=d.agency_id AND r.client_id=d.client_id ORDER BY r.id DESC LIMIT 1) AS event_month
+        FROM clinical_diagnoses d WHERE d.agency_id=? AND d.client_id=? AND d.icd10_code=? AND d.is_active=1
+        ORDER BY d.is_primary DESC,d.id DESC LIMIT 1 FOR UPDATE`,
+      [note.agency_id,note.client_id,code]
+    );
+    if (!current || current.event_month === month) continue;
+    await saveDiagnosisReview({agencyId:note.agency_id,clientId:note.client_id,diagnosisId:current.id,actorUserId,
+      input:{stressorEventMonth:month,reason:'Precipitating event month documented in the signed progress note.'}
+    },db);
+  }
+}
+
 export const signClinicalNote = async (req, res, next) => {
   let signingDb=null;
   try {
@@ -2250,7 +2283,8 @@ export const signClinicalNote = async (req, res, next) => {
       const terminationTodo = await completeNoteAidSigningWorkflow(note);
       const intakePlanTodo = await createIntakePlanTodo({ ...note, ...intakeWorkSession });
       await reviewSubmittedNote(req,note);
-      const achievementTasks = await queueSignedObjectiveAchievements(note);
+      const achievementTasks = !retryMeta?.treatmentPlanException || retryMeta.treatmentPlanException.planId
+        ? await queueSignedObjectiveAchievements(note) : [];
       return res.json({ ok: true, noteId, signedAt: note.provider_signed_at, needsSupervisorCosign: retryMeta?.supervisorQueue?.status === 'awaiting_supervisor' && !note.supervisor_cosigned_at, terminationTodo, intakePlanTodo, achievementTasks });
     }
     const sourceMeta=parseObject(note.metadata_json);
@@ -2321,13 +2355,18 @@ export const signClinicalNote = async (req, res, next) => {
           referencePlanId: Number(meta.selectedTreatmentPlanId) || null,
           acknowledgePlanException: req.body?.acknowledgePlanException === true
         });
+        meta.treatmentPlanId = meta.treatmentPlanEligibility.pendingPlanId
+          || (meta.treatmentPlanEligibility.eligible ? meta.treatmentPlanEligibility.planId : null);
         if (meta.treatmentPlanEligibility.exceptionAcknowledged) {
           meta.treatmentPlanException = {
             acknowledgedByUserId: req.user.id,
             acknowledgedAt: new Date().toISOString(),
             dateOfService: serviceDate,
             code: meta.treatmentPlanEligibility.code,
-            statement: 'I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.'
+            planId: meta.treatmentPlanEligibility.pendingPlanId || null,
+            statement: meta.treatmentPlanEligibility.pendingPlanId
+              ? 'I acknowledge that this plan is awaiting supervisor approval and choose to use it to document this visit.'
+              : 'I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.'
           };
         }
       }
@@ -2406,6 +2445,9 @@ export const signClinicalNote = async (req, res, next) => {
     const documentationPolicy = await resolveNoteDocumentationPolicy(note,pool,signingDb);
     const nonBillable = isNonBillableDocument(note);
     if (!nonBillable) await assertClientDiagnosisPolicy({ progressSignature:isProgressClinicalNote(note,meta), agencyId: note.agency_id, clientId: note.client_id, providerUserId: note.provider_signed_by_user_id || note.created_by_user_id || lockedSession?.provider_user_id, serviceCode: lockedSession?.service_code || meta.serviceCode, dateOfService: meta.dateOfService || parseObject(lockedSession?.metadata_json).serviceDate, note });
+    if (!nonBillable && isProgressClinicalNote(note,meta)) {
+      await saveProgressDiagnosisTiming({note,meta,actorUserId:req.user.id,db:signingDb});
+    }
     const savedIntakeDiagnoses = await saveSignedIntakeDiagnoses({note,meta,session:lockedSession,actorUserId:req.user.id,db:signingDb});
     const mandatoryTypes = nonBillable ? await requiredDocumentReviewTypes(note.agency_id, note.client_id, note.created_at) : [];
     const wantsReview = hasClinicalAmendments(note) || !nonBillable || mandatoryTypes.includes(normalizeNoteType(note.note_type || meta.noteType)) || documentationPolicy.nonBillableReview === 'all'
@@ -2477,28 +2519,22 @@ export const signClinicalNote = async (req, res, next) => {
     } catch (bridgeErr) {
       console.warn('[signClinicalNote] session note task complete failed', bridgeErr?.message || bridgeErr);
     }
-    try {
-      let meta = {};
+    const usedPlanGoals = !meta.treatmentPlanException || !!meta.treatmentPlanException.planId;
+    if (usedPlanGoals) {
       try {
-        meta =
-          typeof note.metadata_json === 'string'
-            ? JSON.parse(note.metadata_json || '{}')
-            : note.metadata_json || {};
-      } catch {
-        meta = {};
+        await ClinicalTreatmentObjectiveRating.linkToClinicalNote({
+          agencyId: note.agency_id,
+          clientId: note.client_id,
+          clinicalNoteId: noteId,
+          ratedByUserId: note.created_by_user_id,
+          draftId: meta.draftId || null,
+          dateOfService: meta.dateOfService || null
+        });
+      } catch (error) {
+        console.warn('[signClinicalNote] objective rating link failed', error?.message || error);
       }
-      if (!meta.treatmentPlanException) await ClinicalTreatmentObjectiveRating.linkToClinicalNote({
-        agencyId: note.agency_id,
-        clientId: note.client_id,
-        clinicalNoteId: noteId,
-        ratedByUserId: note.created_by_user_id,
-        draftId: meta?.draftId || null,
-        dateOfService: meta?.dateOfService || null
-      });
-    } catch (linkErr) {
-      console.warn('[signClinicalNote] objective rating link failed', linkErr?.message || linkErr);
     }
-    const achievementTasks = await queueSignedObjectiveAchievements(persisted);
+    const achievementTasks = usedPlanGoals ? await queueSignedObjectiveAchievements(persisted) : [];
     // Imported service tasks have no calendar completion action. A signed service
     // note attests to the encounter; never revive a canceled/no-show encounter.
     if (!nonBillable && note.clinical_session_id) {

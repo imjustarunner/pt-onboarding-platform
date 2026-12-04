@@ -1,14 +1,15 @@
 import {assertClientDiagnosisPolicy} from '../../services/clinicalDiagnosisPolicy.service.js';
 vi.mock('../../services/clinicalDiagnosisPolicy.service.js',()=>({assertClientDiagnosisPolicy:vi.fn(async()=>({ready:true})),listClientDiagnosisAlerts:vi.fn(async()=>[])}));
 import { beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(()=>({ execute:vi.fn(),clinical:vi.fn(),access:vi.fn(),draft:vi.fn(),update:vi.fn(),reopen:vi.fn(),client:vi.fn(),status:vi.fn(),history:vi.fn(),plan:vi.fn(),planById:vi.fn(),audit:vi.fn() }));
+const mocks = vi.hoisted(()=>({ confirmation:vi.fn(), execute:vi.fn(),clinical:vi.fn(),access:vi.fn(),draft:vi.fn(),update:vi.fn(),reopen:vi.fn(),client:vi.fn(),status:vi.fn(),history:vi.fn(),plan:vi.fn(),planById:vi.fn(),audit:vi.fn() }));
 vi.mock('../../config/database.js',()=>({default:{execute:mocks.execute,getConnection:async()=>({execute:async(sql)=>sql.includes('GET_LOCK')?[[{acquired:1}]]:[[]],release:vi.fn()})},onTableWrite:vi.fn()}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:mocks.clinical}}));
-vi.mock('../../services/clientRecordAccess.service.js',()=>({resolveClientRecordAccess:mocks.access,providerHasAssignedClientAccess:vi.fn()}));
+vi.mock('../../services/clientRecordAccess.service.js',()=>({resolveClientRecordAccess:mocks.access,providerHasAssignedClientAccess:vi.fn(),providerHasDirectClientAssignment:vi.fn(async()=>true)}));
 vi.mock('../../services/clinicalNoteCrypto.service.js',()=>({maybeDecryptNotePayload:value=>value,maybeEncryptNotePayload:value=>value}));
 vi.mock('../../models/Client.model.js',()=>({default:{findById:mocks.client}}));
 vi.mock('../../models/ClientIntakeNoteDraft.model.js',()=>({default:{findForClient:mocks.draft,listSummariesForClient:mocks.history,updateContent:mocks.update,reopenForReplace:mocks.reopen,updateStatus:mocks.status}}));
 vi.mock('../../models/clinical/ClinicalTreatmentPlan.model.js',()=>({default:{listByClient:mocks.plan,findById:mocks.planById}}));
+vi.mock('../../models/ClientDiagnosisConfirmation.model.js',()=>({default:{create:mocks.confirmation}}));
 vi.mock('../../models/AdminAuditLog.model.js',()=>({default:{logAction:mocks.audit}}));
 vi.mock('../../services/noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:vi.fn()}));
 vi.mock('../../services/clientAccessLog.service.js',()=>({logClientAccess:vi.fn()}));
@@ -16,7 +17,7 @@ vi.mock('../../services/intakeResponsesEncryption.service.js',async importOrigin
 vi.mock('../../models/AgencyIntakeFieldTemplate.model.js',()=>({default:{listByAgency:vi.fn(async()=>[])}}));
 vi.mock('../publicIntake.controller.js',()=>({buildClinicalSummaryText:vi.fn(),buildIntakeAnswersText:vi.fn()}));
 import { getClientClinicalResponses } from '../client.controller.js';
-import { getClientIntakeNote, finalizeClientIntakeNote } from '../clientIntakeNote.controller.js';
+import { getClientIntakeNote, finalizeClientIntakeNote, confirmClientIntakeDiagnosis } from '../clientIntakeNote.controller.js';
 import { intakeDraftReview } from '../../services/intakeDraftReview.service.js';
 const response=()=>({status:vi.fn().mockReturnThis(),json:vi.fn()});
 const row={id:1,agency_id:450,client_id:2304,provider_user_id:1433,service_code:'90791',status:'ready',scrubbed_input_enc:'Guardian reports difficulty sleeping.',note_body_enc:'Draft',note_sections_json_enc:JSON.stringify([{key:'mse',label:'MSE',body:'Not assessed.'}])};
@@ -70,3 +71,24 @@ it('keeps the draft readable when appointment lookup fails and blocks finalizati
 });
 
 it('requires diagnosis review before finalizing the intake snapshot',async()=>{assertClientDiagnosisPolicy.mockRejectedValueOnce(Object.assign(new Error('Each diagnosis requires justification'),{status:409,code:'DIAGNOSIS_REVIEW_REQUIRED'}));mocks.plan.mockResolvedValue([{id:55,status:'active',source_tool_id:'note_aid_plan_import'}]);mocks.planById.mockResolvedValue({id:55,status:'active'});const sections=JSON.parse(row.note_sections_json_enc),next=vi.fn();await finalizeClientIntakeNote({params:{id:'2304',draftId:'1'},query:{},body:{sourceReview:{fingerprint:intakeDraftReview(row,sections).fingerprint,sectionKeys:['mse'],sourceCompared:true,unsupportedClaimsRemoved:true,appointmentReviewed:true}},user:{id:1,role:'super_admin'}},response(),next);expect(next).toHaveBeenCalledWith(expect.objectContaining({code:'DIAGNOSIS_REVIEW_REQUIRED'}));expect(mocks.status).not.toHaveBeenCalled();expect(mocks.update).not.toHaveBeenCalled();});
+
+it('requires and preserves the documented event month during intake diagnosis confirmation',async()=>{
+ const suggested={code:'F43.22',justification:'Documented impairment following the event.'};
+ const source={...row,session_context_enc:JSON.stringify({dateOfService:'2026-11-03'}),
+   suggested_dx_json:JSON.stringify(suggested)};
+ mocks.draft.mockResolvedValue(source);
+ mocks.status.mockImplementation(async saved=>({...source,confirmed_dx_json:saved.confirmedDxJson,diagnosis_action:saved.diagnosisAction}));
+ const req=months=>({params:{id:'2304',draftId:'1'},user:{id:1433,role:'provider'},
+   body:{action:'confirmed',stressorEventMonths:months}});
+ for (const months of [{},{'F43.22':'2026-12'}]) {
+   const next=vi.fn();await confirmClientIntakeDiagnosis(req(months),response(),next);
+   expect(next).toHaveBeenCalledWith(expect.objectContaining({status:400,code:'ADJUSTMENT_EVENT_MONTH_REQUIRED'}));
+ }
+ expect(mocks.confirmation).not.toHaveBeenCalled();
+ expect(mocks.status).not.toHaveBeenCalled();
+ const next=vi.fn();await confirmClientIntakeDiagnosis(req({'F43.22':'2026-10'}),response(),next);
+ expect(next).not.toHaveBeenCalled();
+ const saved=JSON.parse(mocks.status.mock.calls[0][0].confirmedDxJson);
+ expect(saved.diagnoses).toEqual([{...suggested,stressorEventMonth:'2026-10'}]);
+ expect(mocks.confirmation).toHaveBeenCalledWith(expect.objectContaining({actorUserId:1433,confirmedDxJson:JSON.stringify(saved)}));
+});

@@ -1,6 +1,6 @@
 import { readIntakeAmendments } from '../services/intakeSectionAmendment.service.js';
 import { providerHasDirectClientAssignment as sharedProviderHasAssignedClientAccess } from '../services/clientRecordAccess.service.js';
-import { assertClientDiagnosisPolicy } from '../services/clinicalDiagnosisPolicy.service.js';
+import { assertClientDiagnosisPolicy, saveDiagnosisReview } from '../services/clinicalDiagnosisPolicy.service.js';
 import { withIntakeDraftMutationLock } from '../services/intakeDraftMutationLock.service.js';
 import { logNoteAidChartEvent } from '../services/noteAidChartAudit.service.js';
 import pool from '../config/database.js';
@@ -1031,6 +1031,21 @@ export const generateClientIntakeNote = async (req, res, next) => {
   }
 };
 
+function validateIntakeEventMonths(diagnoses, intakeDate, months = {}) {
+  const maximum = (treatmentPlanDate(intakeDate) || new Date().toISOString()).slice(0, 7);
+  return diagnoses.map(row => {
+    const code = row.code.toUpperCase();
+    if (!/^F43\.2/.test(code)) return row;
+    const month = String(months?.[code] ?? row.stressorEventMonth ?? '').trim();
+    if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month > maximum) {
+      throw Object.assign(new Error(`${code}: enter the documented precipitating event month and year before confirming the diagnosis.`), {
+        status: 400, code: 'ADJUSTMENT_EVENT_MONTH_REQUIRED'
+      });
+    }
+    return { ...row, stressorEventMonth: month };
+  });
+}
+
 /**
  * POST /clients/:id/intake-note/:draftId/diagnosis
  *
@@ -1105,11 +1120,16 @@ export const confirmClientIntakeDiagnosis = async (req, res, next) => {
           ).trim() || (suggestedDx?.justification || '')
         };
       } else {
-        const diagnoses = (action === 'confirmed' ? intakeDiagnoses(draft.confirmed_dx_json) : []).filter(() => draft.diagnosis_action === 'updated');
+        const diagnoses = action === 'confirmed' ? intakeDiagnoses(draft.confirmed_dx_json) : [];
         const reviewed = diagnoses.length ? diagnoses : sourceDiagnoses;
         confirmedDx = reviewed.length ? { ...reviewed[0], diagnoses: reviewed } : null;
       }
 
+      if (action !== 'remain' && confirmedDx) {
+        const reviewed = validateIntakeEventMonths(intakeDiagnoses(confirmedDx),
+          intakeDraftChartSummary(draft).date_of_service, req.body.stressorEventMonths);
+        confirmedDx = { ...reviewed[0], diagnoses: reviewed };
+      }
       const comment = req.body?.comment ? String(req.body.comment).trim() : null;
 
       // Persist confirmation audit record
@@ -1200,6 +1220,7 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
             (!['confirmed','updated'].includes(draft.diagnosis_action) || !intakeDiagnoses(draft.confirmed_dx_json).length)) {
           return res.status(409).json({ error: { message: 'Review the diagnosis in the imported intake before finalizing the note.' } });
         }
+        validateIntakeEventMonths(intakeDiagnoses(draft.confirmed_dx_json), intakeDraftChartSummary(draft).date_of_service);
         const reviewedAt = new Date();
         const reviewed = await ClientIntakeNoteDraft.updateContent({
           draftId, status: 'final', finalizedAt: reviewedAt,
@@ -1347,7 +1368,12 @@ export const finalizeClientIntakeNote = async (req, res, next) => {
               const diagnosis = { agencyId, clientId, icd10Code: code, description: dx.description, justification, createdByUserId: req.user.id };
               const diagnosisId = await upsertClinicalDiagnosis(diagnosis, { transaction: connection, snapshotOnly: true });
               if (publish && !['R69', 'Z03.89'].includes(code)) {
-                await upsertClinicalDiagnosis({ ...diagnosis, setPrimary: isPrimary }, { transaction: connection, documentationDate });
+                const currentId = await upsertClinicalDiagnosis({ ...diagnosis, setPrimary: isPrimary }, { transaction: connection, documentationDate });
+                if (/^F43\.2/.test(code) && dx.stressorEventMonth) {
+                  await saveDiagnosisReview({ agencyId, clientId, diagnosisId: currentId, actorUserId:req.user.id,
+                    input: {stressorEventMonth:dx.stressorEventMonth,reason:'Precipitating event month confirmed in the finalized intake.'}
+                  }, connection);
+                }
               }
               if (isPrimary) primaryDiagnosisId = diagnosisId;
               planDiagnosesLinks.push({ diagnosisId, isPrimary, justification, sortOrder: planDiagnosesLinks.length + 1 });
