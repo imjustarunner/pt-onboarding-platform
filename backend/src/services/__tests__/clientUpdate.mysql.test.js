@@ -26,6 +26,9 @@ vi.mock('../clientPortalEmail.service.js', () => ({
 }));
 vi.mock('../familyPortalLocale.service.js', async importOriginal => ({...await importOriginal(),familyEnrollmentContext:async()=>({locale:'en'})}));
 vi.mock('../clientPortalContext.service.js', () => ({ clientPortalInviteUrl: () => 'https://example.invalid/fixture/login?redirect=%2Ffixture%2Fguardian' }));
+// This fixture has existing nonclinical portal access; credential provisioning
+// is covered by the separate portal-setup suite, not this transport test.
+vi.mock('../clinicalPortalSetupEmail.service.js', () => ({ clinicalEmailPortalLink: async () => null }));
 import { createClientUpdate, sendClientUpdate, resolveClientUpdatePacketBinding } from '../clientUpdate.service.js';
 
 describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL', () => {
@@ -37,13 +40,15 @@ describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL',
     fixture = await isolatedWorkflowMysql('client_updates_test'); m.db = fixture.db;
     migration = await fs.readFile(new URL('../../../../database/migrations/1752_client_update_workflows.sql', import.meta.url), 'utf8');
     await install(); await install();
+    await m.db.query('CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(40),last_name VARCHAR(40))');
     await m.db.query('CREATE TABLE fixture_clients(id INT PRIMARY KEY,agency_id INT,organization_id INT,client_type VARCHAR(30),status VARCHAR(30),initials VARCHAR(12))');
     await m.db.query('CREATE TABLE fixture_guardians(client_id INT,agency_id INT,guardian_user_id INT,email VARCHAR(100),role VARCHAR(30),status VARCHAR(30),access_enabled BOOLEAN,is_active BOOLEAN,clinical_grant BOOLEAN,permissions_json JSON)');
   });
   afterAll(async () => { vi.unstubAllEnvs(); if (fixture) await fixture.close(); });
   beforeEach(async () => {
     vi.stubEnv('CLIENT_UPDATE_WORKFLOWS_ENABLED', 'true');
-    for (const table of ['client_update_items', 'client_update_requests', 'client_portal_share_events', 'fixture_clients', 'fixture_guardians']) await m.db.query(`DELETE FROM ${table}`);
+    for (const table of ['client_update_items', 'client_update_requests', 'client_portal_share_events', 'fixture_clients', 'fixture_guardians', 'users']) await m.db.query(`DELETE FROM ${table}`);
+    await m.db.query("INSERT INTO users VALUES(1,'QA','Coordinator')");
     await m.db.query("INSERT INTO fixture_clients VALUES(5,2,20,'clinical','CURRENT','TEST')");
     await m.db.query("INSERT INTO fixture_guardians VALUES(5,2,8,'caregiver@example.invalid','client_guardian','ACTIVE',1,1,1,JSON_OBJECT())");
     m.send.mockReset().mockResolvedValue({ id: 'synthetic-accepted' });
@@ -69,6 +74,10 @@ describe.skipIf(!recoveryMysqlEnabled)('saved client updates on isolated MySQL',
     const attempts = await Promise.allSettled([deliver(request.id), deliver(request.id)]);
     expect(attempts.filter(row => row.status === 'fulfilled')).toHaveLength(1);
     expect(m.send).toHaveBeenCalledOnce();
+    expect(m.send.mock.lastCall[0].text).toContain('Assigned by: QA Coordinator.');
+    const destination = new URL(new URL(m.send.mock.lastCall[0].linkUrl).searchParams.get('redirect'), 'https://example.invalid');
+    expect(destination.searchParams.get('panel')).toBe('updates');
+    expect(destination.searchParams.get('clientId')).toBe('5');
     const [[saved]] = await m.db.execute('SELECT status,guardian_user_id FROM client_update_requests WHERE id=?', [request.id]);
     expect(saved).toMatchObject({ status: 'sent', guardian_user_id: 8 });
   });

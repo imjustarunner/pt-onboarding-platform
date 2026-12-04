@@ -77,10 +77,12 @@ jobs:
       - name: Verify isolated MySQL service identity boundaries
         run: node --test backend/src/services/__tests__/fixtures/isolatedMysqlPort.test.mjs
       - name: Install test dependencies
+        id: test_runtime
         run: |
           npm ci --prefix backend
           npm ci --prefix frontend --ignore-scripts
       - name: Enrollment, guardian decisions and paper packet regressions
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.qa-final1110.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.paper-followup.config.js
@@ -90,6 +92,7 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.paper-followup.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.school-roi-followup.config.js
       - name: NLU tutoring, childcare and employee compensation boundaries
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.nlu-readiness-wave1.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.nlu-parent-context.config.js
@@ -103,14 +106,17 @@ jobs:
           node --test backend/src/services/__tests__/noteAidImportParsers.test.js backend/src/services/__tests__/noteAidDemographicsAndPlanParsers.test.js backend/src/services/__tests__/treatmentPlanContext.test.js
           NODE_ENV=test node --test backend/src/services/__tests__/completedIntakeRecord.service.test.js backend/src/services/__tests__/guardianSchoolRoi.service.test.js
       - name: NLU hiring form, placement and service pay
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.nlu-hiring-form-ci.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.nlu-hiring-cleanup.config.js
       - name: People Operations, collective contracts and service eligibility
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.collective-release.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.collective-release.config.js
       - name: Final retest repairs, private ticket files and message artwork
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.final1111b.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.final1111b.config.js
@@ -121,22 +127,27 @@ jobs:
           NARRIVA_MYSQL_TEST=1 NARRIVA_MYSQL_PORT="$RECOVERY_TEST_MYSQL_PORT" node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-service-change.config.js
           node --test backend/src/services/__tests__/serviceCodeUnits.service.test.js backend/src/utils/__tests__/auricwellQaPolicy.test.js
       - name: School session recovery preserves the open workspace
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         working-directory: frontend
         run: node node_modules/vitest/vitest.mjs run --config vitest.school-session-recovery.config.js
       - name: Scoped address suggestions and form isolation
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.address-autocomplete.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.address-autocomplete.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.address-static.config.js
       - name: Optional card-funded Link and payment owner boundaries
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.stripe-link.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.stripe-link.config.js
       - name: Fresh school annual and client update schemas and delivery boundaries
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-annual.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.client-updates.config.js
       - name: Independent dashboard loading and scoped workflow interfaces
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.startup-recovery.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.school-annual.config.js
@@ -144,11 +155,13 @@ jobs:
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.people-operations-notifications.config.js
 
       - name: Audited packet views and persistent file-access review
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.security-evidence.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.file-review.config.js
 
       - name: Family welcome editing, provider isolation and accelerated outreach
+        if: ${{ !cancelled() && steps.test_runtime.outcome == 'success' }}
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.school-contact-plan.config.js
           cd frontend

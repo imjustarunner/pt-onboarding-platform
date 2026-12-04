@@ -11,7 +11,7 @@ export async function isolatedWorkflowMysql(prefix) {
   assertIsolatedMysqlPort({host,port,legacyPorts:[33319,33316,33320,33326]});
   if (!/^[a-z_]+$/.test(prefix)) throw new Error('Unsafe fixture prefix.');
   const schema = `${prefix}_${process.pid}_${crypto.randomBytes(5).toString('hex')}`;
-  const connection = { host, port, user: 'root', password: '', timezone: 'Z' };
+  const connection = { host, port, user: 'root', password: process.env.RECOVERY_TEST_MYSQL_PASSWORD || '', timezone: 'Z' };
   const admin = await mysql.createConnection(connection);
   await admin.query(`CREATE DATABASE ${schema} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   const db = mysql.createPool({ ...connection, database: schema, connectionLimit: 8 });
