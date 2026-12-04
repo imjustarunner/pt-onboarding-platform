@@ -38,6 +38,7 @@ jobs:
       EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
       NARRIVA_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       CLINICAL_DOCUMENT_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
+      MEETING_RESERVATIONS_TEST_SOCKET: /private/tmp/pt-release-mysql-meeting-pdf/mysql.sock
       NOTE_CONTEXT_TEST_SOCKET: /private/tmp/pt-note-followup-validation/ci-mysql.sock
       CLINICAL_NOTE_VERSION_MYSQL_TEST: '1'
       CLINICAL_NOTE_VERSION_MYSQL_CI: '0'
@@ -50,6 +51,16 @@ jobs:
           node-version: '22'
       - name: Verify backend shared runtime packaging before schema preparation
         run: node scripts/check-backend-runtime-shared-imports.mjs
+      - name: Linux native timezone formatter memory and output contract
+        run: |
+          TIMEZONE_MEMORY_RESULTS=/tmp/timezone-memory-linux.json node --expose-gc scripts/benchmark-timezone-formatters.mjs
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync('/tmp/timezone-memory-linux.json'));
+          assert.equal(r.platform,'linux');assert.equal(r.conversions,6160);assert.equal(r.formattersConstructed,2);
+          assert.equal(r.outputSha256,'33b8a2d3e9610239582dada47a4f8ab16162b5134d49d988c40adfe6f419c349');
+          assert.ok(r.after.rss-r.before.rss<128*1048576,'Native memory growth exceeded the controlled workload budget');
+          NODE
       - name: Install dependencies without application builds
         run: |
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund
@@ -95,6 +106,13 @@ jobs:
             sleep 1
           done
           test -S "$NOTE_CONTEXT_TEST_SOCKET"
+          mkdir -p /private/tmp/pt-release-mysql-meeting-pdf
+          socat UNIX-LISTEN:$MEETING_RESERVATIONS_TEST_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$MEETING_RESERVATIONS_TEST_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$MEETING_RESERVATIONS_TEST_SOCKET"
           socat TCP-LISTEN:15306,bind=127.0.0.1,reuseaddr,fork TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
       - name: Combined clinical, provider referrals, school and People Ops native coverage
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
@@ -167,6 +185,14 @@ jobs:
           for(const name of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/dec4-'+name+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
           const native=JSON.parse(fs.readFileSync('/tmp/dec4-native-result.json'));assert.equal(native.passed,true);assert.ok(native.cases.length>=9);assert.equal(native.productionConnections,0);
           NODE
+      - name: Integrated meeting RSVP, inline PDFs and timezone regression acceptance
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.meeting-pdf-timezone-release.config.js --reporter=default --reporter=json --outputFile=/tmp/meeting-pdf-timezone-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.meeting-pdf-timezone-release.config.js --reporter=default --reporter=json --outputFile=/tmp/meeting-pdf-timezone-frontend.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/meeting-pdf-timezone-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          NODE
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
@@ -174,6 +200,8 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/timezone-memory-linux.json
+            /tmp/meeting-pdf-timezone-*.json
             /tmp/dec4-*.json
             /tmp/intake-insurance-upload.json
             /tmp/training1927-*.json
