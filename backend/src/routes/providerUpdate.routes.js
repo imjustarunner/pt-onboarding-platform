@@ -1,3 +1,4 @@
+import * as trainingPackages from '../controllers/trainingPackage.controller.js';
 import {sectionTraining,saveGuides,savedInstructions,pushGuides} from '../controllers/providerUpdateTraining.controller.js';
 import {updateRoomRequest} from '../controllers/providerUpdateRoomRequest.controller.js';
 import {helpUpload,submitUpdateHelp} from '../controllers/providerUpdateHelp.controller.js';
@@ -37,6 +38,11 @@ import { handbookAssistantLimit } from '../middleware/handbookAssistantLimit.mid
 import * as documentLibrary from '../controllers/workplaceDocumentLibrary.controller.js';
 import * as companyDocuments from '../controllers/companyReferenceDocuments.controller.js';
 import * as learning from '../controllers/companyDocumentLearning.controller.js';
+router.get('/document-learning/packages', authenticate, trainingPackages.list);
+router.post('/document-learning/packages/validate', authenticate, trainingPackages.validate);
+router.post('/document-learning/packages/drafts', authenticate, trainingPackages.stage);
+router.get('/document-learning/packages/drafts/:draftId', authenticate, trainingPackages.draft);
+router.post('/document-learning/packages/drafts/:draftId/publish', authenticate, trainingPackages.publish);
 router.get('/document-learning', authenticate, learning.catalog);
 router.get('/document-learning/courses/:key/read', authenticate, learning.read);
 router.get('/document-learning/staff/:userId', authenticate, learning.staff);
@@ -46,6 +52,7 @@ router.get('/document-learning/courses/:key/review', authenticate, learning.revi
 router.post('/document-learning/courses/:key/review', authenticate, learning.saveReview);
 router.post('/document-learning/courses/:key/start', authenticate, learning.start);
 router.get('/document-learning/enrollments/:id', authenticate, learning.detail);
+router.put('/document-learning/enrollments/:id/checkpoint', authenticate, learning.checkpoint);
 router.post('/document-learning/enrollments/:id/reading', authenticate, learning.reading);
 router.post('/document-learning/enrollments/:id/reflection', authenticate, learning.reflection);
 router.post('/document-learning/enrollments/:id/quiz', authenticate, learning.quiz);

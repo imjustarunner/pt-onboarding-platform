@@ -65,6 +65,7 @@ describe('same guide catalog across learning surfaces', () => {
     const w = await mounted(Catalog, { props: { agencyId: 2 } }); await w.setProps({ agencyId: 8 }); await flushPromises(); resolve({ data: { courses: [course] } }); await flushPromises(); expect(w.text()).not.toContain('Provider guide training');
   });
 });
+const readerButton = (w, label) => w.findComponent({ name: 'WorkplaceHandbookBook' }).findAll('button').find(b => b.text().includes(label));
 const BookStub = { name: 'WorkplaceHandbookBook', emits: ['section-change'], props: ['handbook', 'answerQuestion'], mounted() { this.$emit('section-change', 'first'); }, methods: { selectSection(slug) { this.$emit('section-change', slug); } }, template: '<div>Readable guide<slot name="reader-actions" :section="handbook.sections[0]" /></div>' };
 describe('guide reader, questions and completion', () => {
   it('optional practice never sends heartbeat or payroll requests, including completion and closing', async () => {
@@ -75,7 +76,7 @@ describe('guide reader, questions and completion', () => {
       throw new Error('Unexpected request ' + path);
     });
     const w = await mounted(Player, { props: { agencyId: 2, learningId: 11 }, global: { stubs: { Book: BookStub } } });
-    await button(w, 'Reviewed · Continue').trigger('click'); await flushPromises(); await button(w, 'Reflect & reveal').trigger('click');
+    await readerButton(w, 'Reviewed · Continue').trigger('click'); await flushPromises(); await button(w, 'Reflect & reveal').trigger('click');
     for (const field of w.findAll('.knowledge-check fieldset')) await field.findAll('input')[0].setValue(true);
     await w.get('.knowledge-check form').trigger('submit'); await flushPromises(); expect(w.text()).toContain('Completed and saved');
     await button(w, 'Save & close').trigger('click'); await flushPromises(); expect(w.emitted('close')).toHaveLength(1);
@@ -86,7 +87,7 @@ describe('guide reader, questions and completion', () => {
     api.post.mockImplementation(async path => { if (path.endsWith('/reading')) { saved.readSections = ['first']; return { data: { readSections: ['first'] } }; } saved.status = 'completed'; return { data: { completed: true, reviewed: true, feedback: [{ id: 'question-1', answer: 'Answer B', explanation: 'Read the applicable procedure.', sourceSlug: 'first' }] } }; });
     const w = await mounted(Player, { props: { agencyId: 2, learningId: 11 }, global: { stubs: { Book: BookStub } } });
     await button(w, 'Reflect & reveal').trigger('click'); expect(button(w, 'Reveal answers & save reflection').attributes('disabled')).toBeDefined();
-    await button(w, 'Read & ask').trigger('click'); await button(w, 'Reviewed · Continue').trigger('click'); await flushPromises(); await button(w, 'Reflect & reveal').trigger('click');
+    await button(w, 'Read & ask').trigger('click'); await readerButton(w, 'Reviewed · Continue').trigger('click'); await flushPromises(); await button(w, 'Reflect & reveal').trigger('click');
     for (const field of w.findAll('.knowledge-check fieldset')) await field.findAll('input')[0].setValue(true);
     await w.get('.knowledge-check form').trigger('submit'); await flushPromises(); expect(w.text()).toContain('Answer B'); expect(w.text()).not.toContain('67%'); expect(w.text()).toContain('Read the applicable procedure.');
     await button(w, 'Read First section').trigger('click'); expect(w.get('.reading-confirmation').text()).toContain('Training completed'); expect(w.emitted('completed')).toHaveLength(1);
@@ -96,7 +97,7 @@ describe('guide reader, questions and completion', () => {
     api.post.mockResolvedValue({ data: { readSections: ['first'] } });
     const w = await mounted(Player, { props: { agencyId: 2, learningId: 11 }, global: { stubs: { Book: BookStub } } });
     expect(w.find('.knowledge-check').exists()).toBe(false);
-    await button(w, 'Reviewed · Continue').trigger('click'); await flushPromises();
+    await readerButton(w, 'Reviewed · Continue').trigger('click'); await flushPromises();
     expect(w.find('.knowledge-check').isVisible()).toBe(true);
     expect(w.text()).toContain('Apply what you learned');
     expect(w.findAll('.knowledge-check fieldset')).toHaveLength(3);
@@ -132,7 +133,7 @@ describe('guide reader, questions and completion', () => {
   it('does not advance to questions when a reading save fails', async () => {
     api.get.mockResolvedValue({ data: enrollment('practice') }); api.post.mockRejectedValue(new Error('Offline'));
     const w = await mounted(Player, { props: { agencyId: 2, learningId: 11 }, global: { stubs: { Book: BookStub } } });
-    await button(w, 'Reviewed · Continue').trigger('click'); await flushPromises();
+    await readerButton(w, 'Reviewed · Continue').trigger('click'); await flushPromises();
     expect(w.text()).toContain('Reading progress could not be saved.');
     expect(w.find('.knowledge-check').exists()).toBe(false);
     expect(w.emitted('completed')).toBeUndefined();

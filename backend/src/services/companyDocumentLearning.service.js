@@ -1,4 +1,6 @@
 import pool from '../config/database.js';
+import { trainingPackagesEnabled, publishedTrainingPackage, publishedTrainingPackages, importedTrainingCourse } from './trainingPackageRegistry.service.js';
+import { packageDefinition, packageSourceMatches, validateCheckpoint } from '../training-packages/contract.js';
 import { getAppliedJobHireDefaults, resolveOnboardingDefaults } from './hireJobDefaults.service.js';
 import { jsonObject } from '../utils/hirePortalWorkflow.js';
 import { recordDocumentQuestion } from './documentAnalytics.service.js';
@@ -53,7 +55,9 @@ export async function learningContext(agencyId, userId, db = pool) {
   }
   return { agency, user, expectedSchoolWork: expectedSchoolWork(agency, user, preference), requiredKeys };
 }
-function registered(agency, key) {
+async function registered(agency, key, db = pool) {
+  const imported = await publishedTrainingPackage(agency.id, key, db);
+  if (imported) return packageDefinition(imported.package, imported.package_hash);
   const definition = trainingDefinitionsFor(agency).find(d => d.documentKey === key);
   if (!definition || !referenceAllowed(agency, key)) fail('Training is not available for this company.', 404);
   return definition;
@@ -65,8 +69,18 @@ function definitionForBook(template, book, reviewed) {
   return reviewed && trainingMatchesEdition(reviewed, book) ? reviewed
     : trainingMatchesEdition(supplied, book) ? supplied : reviewed || supplied;
 }
-export async function documentTrainingCourse(agency, key, db = pool) {
-  const template = registered(agency, key);
+export async function documentTrainingCourse(agency, key, db = pool, { ignorePackage = false } = {}) {
+  const imported = !ignorePackage ? await publishedTrainingPackage(agency.id, key, db) : null;
+  if (imported) {
+    const course = importedTrainingCourse(imported);
+    if (trainingDefinitionsFor(agency).some(d => d.documentKey === key)) {
+      const currentSource = await documentTrainingCourse(agency, key, db, { ignorePackage: true });
+      if (!['ready', 'beta'].includes(currentSource.status) || !packageSourceMatches(imported.package, currentSource)) return { ...course, status: 'needs_review', reviewReason: 'The official source changed. Review its training and publish an updated package before new learners start.' };
+    }
+    return course;
+  }
+  const template = ignorePackage ? trainingDefinitionsFor(agency).find(d => d.documentKey === key) : await registered(agency, key, db);
+  if (!template) fail('This course is managed through the training package review workspace.', 409);
   const [[row]] = await db.execute(`SELECT v.* FROM company_reference_documents d JOIN company_reference_versions v
     ON v.id = d.published_version_id AND v.document_id = d.id AND v.is_draft = 0 WHERE d.agency_id = ? AND d.document_key = ?`, [agency.id, key]);
   const book = bookFromRow(row);
@@ -91,14 +105,14 @@ export async function reviewDocumentTraining(agencyId, key, actorId, input) {
   return transaction(actorId, async db => {
     const [[agency]] = await db.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
     if (!agency) fail('Company not found.', 404);
-    registered(agency, key);
+    if (!trainingDefinitionsFor(agency).some(d => d.documentKey === key)) fail('Package-created training is immutable. Stage a new package version for review.', 409);
     // Serialize quiz approval with publication. A review cannot silently bind to
     // a different document edition while an administrator is saving it.
     const [[document]] = await db.execute('SELECT * FROM company_reference_documents WHERE agency_id = ? AND document_key = ? FOR UPDATE', [agencyId, key]);
     let book;
     const versionId = Number(input.expectedVersionId);
     if (versionId === 0 && !document?.published_version_id) {
-      const course = await documentTrainingCourse(agency, key, db);
+      const course = await documentTrainingCourse(agency, key, db, { ignorePackage: true });
       if (!course.book || course.sourceRevision !== input.expectedSourceRevision) fail('The supplied guide changed. Reload before saving its training.', 409);
       book = course.book;
     } else {
@@ -119,13 +133,15 @@ export async function reviewDocumentTraining(agencyId, key, actorId, input) {
 export async function trainingReviewWorkspace(agencyId, key) {
   const [[agency]] = await pool.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
   if (!agency) fail('Company not found.', 404);
-  const course = await documentTrainingCourse(agency, key);
+  const course = await documentTrainingCourse(agency, key, pool, { ignorePackage: true });
   const [[review]] = course.book ? await pool.execute('SELECT revision FROM company_document_training_reviews WHERE agency_id = ? AND document_key = ? AND version_id = ?', [agencyId, key, course.book.version.id]) : [[]];
   return { ...course, reviewRevision: review?.revision || null };
 }
 export async function guideLearningCatalog(agencyId, userId, db = pool) {
   const context = await learningContext(agencyId, userId, db);
-  const definitions = trainingDefinitionsFor(context.agency);
+  const definitionsByKey = new Map(trainingDefinitionsFor(context.agency).map(d => [d.documentKey, d]));
+  for (const release of await publishedTrainingPackages(agencyId, db)) definitionsByKey.set(release.document_key, { ...packageDefinition(release.package, release.package_hash), documentKey: release.document_key });
+  const definitions = [...definitionsByKey.values()];
   if (!definitions.length) return { courses: [], expectedSchoolWork: false };
   const [enrollments] = await db.execute('SELECT id, document_key, purpose, status, version_id, started_at, completed_at FROM company_document_learning WHERE agency_id = ? AND user_id = ? ORDER BY id DESC', [agencyId, userId]);
   const [[journey]] = await db.execute('SELECT onboarding_completed_at FROM hire_journeys WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
@@ -135,19 +151,24 @@ export async function guideLearningCatalog(agencyId, userId, db = pool) {
     const records = enrollments.filter(e => e.document_key === template.documentKey);
     courses.push({ key: template.documentKey, title: course.title, description: course.definition.description, status: course.status, betaRevision: course.status === 'beta' ? course.revision : null, version: course.book?.version || null,
       questionCount: course.definition.questions.length, readingCount: course.definition.requiredSections.length, canRead: !!course.book,
+      courseRevision: course.revision || null, packageRef: course.definition.packageRef || null, objectives: course.definition.objectives || [], estimatedMinutes: course.definition.estimatedMinutes || null, lessonCount: course.definition.presentation?.lessons?.length || null,
       onboardingDefault: context.requiredKeys.includes(template.documentKey),
       onboardingRequired: context.user.status === 'ONBOARDING' && !!journey && !journey.onboarding_completed_at && context.requiredKeys.includes(template.documentKey),
-      enrollments: records, libraryPath: `/library?companyDocument=${template.documentKey}` });
+      enrollments: records, libraryPath: course.importedPackage ? null : `/library?companyDocument=${template.documentKey}` });
   }
   return { courses, expectedSchoolWork: context.expectedSchoolWork, learnerStatus: activeEmployee(context.user) ? 'ACTIVE_EMPLOYEE' : context.user.status };
 }
 export async function readGuide(agencyId, userId, key) {
   const context = await learningContext(agencyId, userId);
   if (!canLearn(context.user)) fail('Guides open during onboarding and active employment.', 403);
-  const course = await documentTrainingCourse(context.agency, key);
+  let course = await documentTrainingCourse(context.agency, key);
+  const packageUpdatePending = course.importedPackage && course.status === 'needs_review';
+  // A fresh reference read should show the current official policy. Only an
+  // existing enrollment deliberately reads its older immutable assignment.
+  if (packageUpdatePending && trainingDefinitionsFor(context.agency).some(d => d.documentKey === key)) course = await documentTrainingCourse(context.agency, key, pool, { ignorePackage: true });
   if (!course.book) fail('People Operations is preparing this guide.', 404);
   // Reading an available edition never creates an enrollment, quiz completion or paid claim.
-  return { book: course.book, status: course.status };
+  return { book: course.book, status: course.status, packageUpdatePending: !!packageUpdatePending };
 }
 export async function saveTrainingPreference(agencyId, userId, actorId, expected) {
   if (typeof expected !== 'boolean') fail('Choose whether this employee is expected to work in schools.');
@@ -162,7 +183,7 @@ export async function saveTrainingPreference(agencyId, userId, actorId, expected
 export async function startGuideLearning(agencyId, userId, key, input, actorId = null) {
   return transaction(userId, async (db, user) => {
     const context = await learningContext(agencyId, userId, db);
-    registered(context.agency, key);
+    await registered(context.agency, key, db);
     if (!canLearn(user)) fail('Training is available during onboarding and active employment.', 403);
     const purpose = input.purpose;
     if (!['onboarding', 'assigned', 'practice'].includes(purpose) || (purpose === 'assigned' && !actorId)) fail('Choose an authorized training activity.', 403);
@@ -176,15 +197,18 @@ export async function startGuideLearning(agencyId, userId, key, input, actorId =
     if (existing) return { id: existing.id };
     const course = await documentTrainingCourse(context.agency, key, db);
     const beta = course.status === 'beta';
+    if (course.importedPackage && input.expectedCourseRevision !== course.revision) fail('The course package changed. Reload before starting.', 409);
     if (beta && input.expectedBetaRevision !== course.revision) fail('The beta edition changed. Reload before starting.', 409);
     if (!beta && course.status !== 'ready') fail(course.status === 'unpublished' ? 'Publish the guide before assigning its training.' : 'Review the questions against the current guide before assigning this training.', 409);
     if (Number(input.expectedVersionId) !== Number(course.book.version.id)) fail('The guide edition changed. Reload before starting.', 409);
     if (purpose === 'assigned') {
-      const [[open]] = await db.execute("SELECT id FROM company_document_learning WHERE agency_id = ? AND user_id = ? AND document_key = ? AND purpose = 'assigned' AND status = 'in_progress' AND version_id = ?", [agencyId, userId, key, course.book.version.id]);
+      // Reuse an existing active assignment, even after package publication.
+      // A new edition never silently switches an in-progress learner.
+      const [[open]] = await db.execute("SELECT id FROM company_document_learning WHERE agency_id = ? AND user_id = ? AND document_key = ? AND purpose = 'assigned' AND status = 'in_progress'", [agencyId, userId, key]);
       if (open) return { id: open.id };
     }
     const [result] = await db.execute(`INSERT INTO company_document_learning (agency_id, user_id, document_key, version_id, course_revision, definition_json, assignment_key, purpose, read_sections_json, assigned_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(), ?)`, [agencyId, userId, key, course.book.version.id, course.revision, JSON.stringify(beta ? { ...course.definition, betaBook: course.book } : course.definition), assignmentKey, purpose, actorId]);
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(), ?)`, [agencyId, userId, key, course.book.version.id, course.revision, JSON.stringify(course.importedPackage ? { ...course.definition, packageBook: course.book } : beta ? { ...course.definition, betaBook: course.book } : course.definition), assignmentKey, purpose, actorId]);
     return { id: result.insertId };
   });
 }
@@ -192,9 +216,13 @@ async function ownedLearning(agencyId, userId, id, db = pool) {
   if (!positiveId(id)) fail('Training not found.', 404);
   const context = await learningContext(agencyId, userId, db);
   const [[row]] = await db.execute('SELECT * FROM company_document_learning WHERE id = ? AND agency_id = ? AND user_id = ?', [id, agencyId, userId]);
-  if (!row || !referenceAllowed(context.agency, row.document_key)) fail('Training not found.', 404);
-  registered(context.agency, row.document_key);
+  if (!row) fail('Training not found.', 404);
   const definition = json(row.definition_json);
+  // A server-created immutable package snapshot remains usable even if the
+  // feature is later disabled. Agency/user ownership was checked above.
+  if (definition.packageRef && definition.packageBook) return { row, book: definition.packageBook, definition, context };
+  if (!referenceAllowed(context.agency, row.document_key)) fail('Training not found.', 404);
+  await registered(context.agency, row.document_key, db);
   if (Number(row.version_id) === 0 && definition.betaBook) return { row, book: definition.betaBook, definition, context };
   const [[version]] = await db.execute(`SELECT v.* FROM company_reference_versions v JOIN company_reference_documents d ON d.id = v.document_id
     WHERE v.id = ? AND d.agency_id = ? AND d.document_key = ? AND v.is_draft = 0`, [row.version_id, agencyId, row.document_key]);
@@ -206,7 +234,8 @@ export async function guideLearningDetail(agencyId, userId, id) {
   const [attempts] = await pool.execute('SELECT id, result_json, created_at FROM company_document_learning_attempts WHERE learning_id = ? ORDER BY id DESC LIMIT 20', [id]);
   const savedResults = attempts.map(a => ({ id: a.id, ...json(a.result_json), createdAt: a.created_at }));
   const [time] = await pool.execute('SELECT work_date, seconds, submitted_seconds, payroll_claim_ids_json FROM company_document_learning_time WHERE learning_id = ? ORDER BY work_date', [id]);
-  return { id: row.id, key: row.document_key, purpose: row.purpose, status: row.status, completedAt: row.completed_at,
+  const [[checkpoint]] = trainingPackagesEnabled() ? await pool.execute('SELECT slide_id, updated_at FROM company_document_learning_checkpoints WHERE learning_id = ? AND course_revision = ?', [row.id, row.course_revision]) : [[]];
+  return { id: row.id, key: row.document_key, purpose: row.purpose, status: row.status, completedAt: row.completed_at, courseRevision: row.course_revision, resumeCheckpoint: checkpoint ? { slideId: checkpoint.slide_id, updatedAt: checkpoint.updated_at } : null, capabilities: { resumeCheckpoint: trainingPackagesEnabled(), trainingPackages: trainingPackagesEnabled() },
     book, definition: { ...learnerDefinition(definition), passingScore: undefined, completionMode: 'reflection' }, readSections: json(row.read_sections_json, []), attempts: savedResults.filter(a => !a.reflection),
     reflections: savedResults.filter(a => a.reflection).flatMap(a => a.feedback || []),
     paid: row.purpose !== 'practice', onboardingTime: row.purpose !== 'practice' && context.user.status === 'ONBOARDING',
@@ -220,6 +249,17 @@ async function assertOpenLearning(db, user, row) {
     if (!journey || Number(journey.agency_id) !== Number(row.agency_id)) fail('Use the training assigned by your onboarding company.', 403);
     if (journey.onboarding_completed_at) fail('Onboarding has already been submitted.', 409);
   }
+}
+export async function saveGuideCheckpoint(agencyId, userId, id, input) {
+  if (!trainingPackagesEnabled()) fail('Saved slide positions are not enabled for this company yet.', 503);
+  return transaction(userId, async (db, user) => {
+    const { row, definition } = await ownedLearning(agencyId, userId, id, db);
+    await assertOpenLearning(db, user, row);
+    const checkpoint = validateCheckpoint(input, definition, row.course_revision);
+    await db.execute(`INSERT INTO company_document_learning_checkpoints (learning_id, course_revision, slide_id) VALUES (?, ?, ?)
+      ON DUPLICATE KEY UPDATE course_revision = VALUES(course_revision), slide_id = VALUES(slide_id), updated_at = CURRENT_TIMESTAMP`, [row.id, row.course_revision, checkpoint.slideId]);
+    return { slideId: checkpoint.slideId, courseRevision: row.course_revision };
+  });
 }
 export async function markGuideReading(agencyId, userId, id, slug) {
   return transaction(userId, async (db, user) => {
@@ -333,8 +373,8 @@ export async function onboardingGuideSteps(user, agencyId, db = pool, { closed =
   const context = await learningContext(agencyId, user.id, db);
   const [rows] = await db.execute("SELECT id, document_key, status FROM company_document_learning WHERE agency_id = ? AND user_id = ? AND purpose = 'onboarding'", [agencyId, user.id]);
   const keys = closed ? [...new Set(rows.map(r => r.document_key))].filter(key => trainingDefinitionsFor(agency).some(d => d.documentKey === key)) : context.requiredKeys;
-  return keys.map(key => ({ key: `guide-training-${key}`, kind: 'guide-training', title: registered(agency, key).title,
-    documentKey: key, required: true, complete: rows.some(r => r.document_key === key && r.status === 'completed'), learningId: rows.find(r => r.document_key === key)?.id || null }));
+  return Promise.all(keys.map(async key => ({ key: `guide-training-${key}`, kind: 'guide-training', title: (await registered(agency, key, db)).title,
+    documentKey: key, required: true, complete: rows.some(r => r.document_key === key && r.status === 'completed'), learningId: rows.find(r => r.document_key === key)?.id || null })));
 }
 export async function assertOnboardingGuideTraining(userId, agencyId, db = pool) {
   const [[user]] = await db.execute('SELECT * FROM users WHERE id = ?', [userId]);

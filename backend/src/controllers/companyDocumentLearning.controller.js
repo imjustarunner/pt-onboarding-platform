@@ -3,6 +3,10 @@ import User from '../models/User.model.js';
 import { assertReferenceAccess } from '../services/companyReferenceDocuments.service.js';
 import * as learning from '../services/companyDocumentLearning.service.js';
 const fail = (message, status = 403) => { throw Object.assign(new Error(message), { status }); };
+// agencyId belongs to the HTTP scope envelope, not the strict checkpoint
+// contract. Resolve authorization first, then strip only that envelope field.
+// Other unexpected fields still reach validateCheckpoint and are rejected.
+const checkpointInput = body => { const { agencyId, ...payload } = body || {}; return payload; };
 
 export async function assertLearningAssigner(actor, agencyId, userId) {
   await assertReferenceAccess(actor, agencyId);
@@ -30,6 +34,7 @@ export const catalog = route((req, agencyId) => learning.guideLearningCatalog(ag
 export const read = route((req, agencyId) => learning.readGuide(agencyId, req.user.id, req.params.key));
 export const start = route((req, agencyId) => learning.startGuideLearning(agencyId, req.user.id, req.params.key, req.body));
 export const detail = route((req, agencyId) => learning.guideLearningDetail(agencyId, req.user.id, req.params.id));
+export const checkpoint = route((req, agencyId) => learning.saveGuideCheckpoint(agencyId, req.user.id, req.params.id, checkpointInput(req.body)));
 export const reading = route((req, agencyId) => learning.markGuideReading(agencyId, req.user.id, req.params.id, req.body.slug));
 export const reflection = route((req, agencyId) => learning.revealGuideReflection(agencyId, req.user.id, req.params.id, req.body));
 export const quiz = route((req, agencyId) => learning.submitGuideQuiz(agencyId, req.user.id, req.params.id, req.body));
@@ -78,6 +83,7 @@ export const portalLearning = action => async (req, res, next) => {
       read: () => learning.readGuide(agency.id, userId, req.params.key),
       start: () => learning.startGuideLearning(agency.id, userId, req.params.key, { ...req.body, purpose: 'onboarding' }),
       detail: () => learning.guideLearningDetail(agency.id, userId, id),
+      checkpoint: () => learning.saveGuideCheckpoint(agency.id, userId, id, checkpointInput(req.body)),
       reading: () => learning.markGuideReading(agency.id, userId, id, req.body.slug),
       reflection: () => learning.revealGuideReflection(agency.id, userId, id, req.body),
       quiz: () => learning.submitGuideQuiz(agency.id, userId, id, req.body),

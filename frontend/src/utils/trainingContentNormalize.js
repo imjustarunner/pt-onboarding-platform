@@ -14,9 +14,10 @@ export {
 
 export function normalizeQuizDataForEditor(quizData = {}) {
   const data = {
+    ...quizData,
     title: quizData.title || '',
     description: quizData.description || '',
-    minimumScore: quizData.minimumScore ?? 80,
+    minimumScore: Object.prototype.hasOwnProperty.call(quizData, 'minimumScore') ? quizData.minimumScore : 80,
     allowRetake: quizData.allowRetake !== false,
     randomizeAnswers: quizData.randomizeAnswers || false,
     questions: []
@@ -29,6 +30,7 @@ export function normalizeQuizDataForEditor(quizData = {}) {
   data.questions = questionsIn.map((q) => {
     const type = ['multiple_choice', 'true_false', 'text'].includes(q?.type) ? q.type : 'multiple_choice';
     const question = {
+      ...q,
       id: q?.id || `q-${qId++}`,
       question: String(q?.question || '').trim(),
       type,
@@ -63,21 +65,31 @@ export function normalizeQuizDataForEditor(quizData = {}) {
   return data;
 }
 
-/** Learner QuizForm expects multiple_choice options as plain strings. */
+/**
+ * Learner playback preserves authored order and assessment settings. The editor
+ * has a legacy first-answer convention; it must never normalize learner data.
+ * Correct-answer keys are not needed for rendering or submission. The backend
+ * remains the authority for grading. Existing API transport still needs its
+ * separate server-side answer-key filtering upgrade (see inspection report).
+ */
 export function normalizeQuizDataForLearner(quizData = {}) {
-  const editor = normalizeQuizDataForEditor(quizData);
+  const data = quizData && typeof quizData === 'object' ? quizData : {};
   return {
-    ...editor,
-    questions: editor.questions.map((q) => {
-      if (q.type !== 'multiple_choice') return q;
-      const options = (q.options || []).map((o) =>
-        typeof o === 'string' ? o : String(o?.text ?? '').trim()
-      ).filter(Boolean);
-      const correctAnswer =
-        typeof q.correctAnswer === 'string'
-          ? q.correctAnswer
-          : options[0] || '';
-      return { ...q, options, correctAnswer };
+    ...data,
+    title: data.title || '',
+    description: data.description || '',
+    allowRetake: data.allowRetake !== false,
+    randomizeAnswers: data.randomizeAnswers === true,
+    questions: (Array.isArray(data.questions) ? data.questions : []).map((question, index) => {
+      const { correctAnswer, ...q } = question || {};
+      const type = ['multiple_choice', 'true_false', 'text'].includes(q.type) ? q.type : 'multiple_choice';
+      return {
+        ...q,
+        id: q.id || `q-${index}`,
+        type,
+        question: String(q.question ?? q.question_text ?? '').trim(),
+        ...(type === 'multiple_choice' ? { options: (Array.isArray(q.options) ? q.options : []).map(optionDisplayText) } : {})
+      };
     })
   };
 }

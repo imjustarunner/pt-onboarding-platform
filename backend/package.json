@@ -50,7 +50,9 @@
     "billing:backfill": "node src/scripts/familyBillingRollout.js --apply",
     "billing:generate-key": "node src/scripts/generateFamilyBillingKey.js",
     "test:auricwell": "node src/scripts/testAuricwellLocal.js",
-    "auricwell:imports": "node src/scripts/auricwellImportWorker.js"
+    "auricwell:imports": "node src/scripts/auricwellImportWorker.js",
+    "test:training-packages": "node --experimental-vm-modules --test src/training-packages/__tests__/*.test.js",
+    "validate:training-package": "node src/training-packages/validate-cli.js"
   },
   "keywords": [],
   "author": "",

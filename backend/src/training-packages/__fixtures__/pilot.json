@@ -1,0 +1,653 @@
+{
+  "schemaVersion": "plotline.training-package/1.0",
+  "packageId": "mandated-reporting-sop-itsco",
+  "packageVersion": "1.0.0",
+  "target": {
+    "engine": "guide_learning",
+    "documentKey": "mandated-reporting-sop",
+    "tenant": "itsco"
+  },
+  "metadata": {
+    "title": "Mandated Reporting · Read & check",
+    "description": "Recognize concerns, report through the right channel, protect privacy and record the response.",
+    "audience": [
+      "ITSCO workforce"
+    ],
+    "objectives": [
+      "Locate the supplied reporting procedure and the source section relevant to a situation.",
+      "Distinguish the reporting routes and responsibilities described in the supplied SOP.",
+      "Apply the supplied privacy, documentation and school-coordination guidance to the existing practice scenarios."
+    ],
+    "estimatedMinutes": 25,
+    "tags": [
+      "Required learning",
+      "Policy and practice",
+      "ITSCO"
+    ]
+  },
+  "source": {
+    "label": "Supplied ITSCO Mandated Reporting SOP export · December 3, 2026",
+    "exportCommit": "acada9f7ba381cf349ccb6d32e118fcea92c5eed",
+    "approvalStatus": "source-preserved",
+    "notes": [
+      "All 13 source section body_html strings, section titles and hashes are preserved exactly from complete-training-1-mandated-reporting-sop-itsco.json.",
+      "All 10 source questions, options, answer indices, explanations and source links are preserved exactly. No new compliance rule or acknowledgment is added.",
+      "The supplied definition retains historical passingScore:100 for fidelity. Runtime completion is reflection; it must not enforce a new passing score.",
+      "Chapter labels, learning objectives, resource-list labels and the 25-minute display estimate are proposed presentation metadata, pending owner review.",
+      "Export sourceVersionId:1 is informational, not a production database ID. Existing sourceRevision:a53354907a24f91e52484a7854fc3b85b13960c9226bfbde1d08b3bed05d0d0a; courseRevision:cc39631e404d8b5525efbf7e994010b576290e95337a48da84719a129e66b35e.",
+      "No video is required for this source course. Agency-uploaded videos, captions and transcripts were not supplied."
+    ]
+  },
+  "book": {
+    "metadata": {
+      "documentKey": "mandated-reporting-sop",
+      "title": "Mandated Reporting SOP",
+      "organization": "ITSCO",
+      "sourceDate": "2026-10-10",
+      "edition": "Recognize · Report · Document",
+      "learningPurpose": "orientation",
+      "presentation": {
+        "theme": "itsco-foundations",
+        "founders": [
+          {
+            "name": "Rachel Finch",
+            "photoUrl": "/assets/handbooks/rachel-finch.jpg"
+          },
+          {
+            "name": "Michael Mendez",
+            "photoUrl": "/assets/handbooks/michael-mendez.jpg"
+          }
+        ],
+        "landscapes": [
+          {
+            "id": "bear-lake",
+            "url": "/assets/handbooks/colorado-bear-lake.jpg",
+            "title": "Bear Lake · Rocky Mountain National Park",
+            "alt": "Evergreen forest and mountain peaks reflected in Bear Lake, Colorado.",
+            "width": 1600,
+            "height": 1067,
+            "position": "center 38%",
+            "credit": "NPS Photo / Aubry Andreas",
+            "sourceUrl": "https://npgallery.nps.gov/AssetDetail/287a97f7-a94b-41a2-ad50-b68f985f44b2",
+            "license": "Public domain",
+            "licenseUrl": null
+          },
+          {
+            "id": "aspens",
+            "url": "/assets/handbooks/colorado-aspens.webp",
+            "title": "Aspen trail · Rocky Mountain National Park",
+            "alt": "A trail winding through golden autumn aspens near Bear Lake, Colorado.",
+            "width": 1300,
+            "height": 867,
+            "position": "center 46%",
+            "credit": "NPS Photo / Karen Daugherty",
+            "sourceUrl": "https://www.nps.gov/romo/planyourvisit/aspen.htm",
+            "license": "National Park Service photograph",
+            "licenseUrl": null
+          },
+          {
+            "id": "pikes-peak",
+            "url": "/assets/handbooks/colorado-pikes-peak.jpg",
+            "title": "Pikes Peak · Colorado Springs",
+            "alt": "Snow-covered Pikes Peak beneath a clear blue Colorado sky, seen from Garden of the Gods.",
+            "width": 1280,
+            "height": 960,
+            "position": "center 33%",
+            "credit": "David Shankbone",
+            "sourceUrl": "https://commons.wikimedia.org/wiki/File:Pikes_Peak_from_the_Garden_of_the_Gods_by_David_Shankbone.jpg",
+            "license": "CC BY-SA 3.0",
+            "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/"
+          }
+        ],
+        "botanicalUrl": "/assets/handbooks/colorado-botanical.png",
+        "chapterDividers": [],
+        "sectionArtwork": {
+          "follow-up-and-support": "aspens"
+        },
+        "primaryColor": "#12583f",
+        "accentColor": "#67afa1",
+        "coverImageUrl": "/assets/handbooks/colorado-bear-lake.jpg"
+      },
+      "sourceRevision": "a53354907a24f91e52484a7854fc3b85b13960c9226bfbde1d08b3bed05d0d0a",
+      "coverTitle": [
+        "Recognize.",
+        "Report."
+      ],
+      "coverDescription": "Mandated Reporting SOP\nSafety first. Clear action. Accurate records."
+    },
+    "sections": [
+      {
+        "slug": "safety-and-purpose",
+        "title": "Start here · Safety comes first",
+        "parent_slug": null,
+        "sort_order": 0,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "c9f025a15287c51241365d9e775b3a49bdcc581941780406afadbeaf69939782",
+        "body_html": "<p>Reporting can be stressful and can affect therapeutic relationships. Respond respectfully while keeping the child or at-risk adult’s safety central. This SOP teaches the agency workflow; it does not determine an individual case, replace qualified consultation or confer a professional credential.</p><p><strong>Immediate danger or a medical emergency: call 911.</strong> Provide the person’s actual location and follow dispatcher instructions within your role. Do not wait for an app message, supervisor approval, this guide’s AI or completion of a note.</p><p>For Colorado child-abuse concerns, call <strong>844-264-5437 (844-CO-4-KIDS)</strong>. An app incident record does not submit a report to authorities. At-risk adult reporting uses a different route described below.</p>"
+      },
+      {
+        "slug": "child-reporting-duty",
+        "title": "Children · Threshold, timing and responsibility",
+        "parent_slug": null,
+        "sort_order": 1,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "bb873d02255d030bc5a7e28e02e986f89d96d1e85e8020935eabd86bcbda5a6a",
+        "body_html": "<p>For information received in a covered professional role, Colorado requires reporting reasonable suspicion of child abuse or neglect as soon as reasonably possible, within 24 hours. The agency expects prompt action; do not treat the deadline as a waiting period. Call the child-abuse hotline, county department or local law enforcement. Consultation must not delay reporting.</p><p>Informing a supervisor does not replace the external report. Do not delegate to someone without firsthand knowledge. This onboarding applies to agency staff; statutory reporter status depends on role and applicable law, not completion of this quiz.</p><p><a href=\"https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf\">Colorado HB 25-1188 · Reporting changes effective September 1, 2025</a> · <a href=\"https://co4kids.org/child-abuse-prevention/mandatory-reporters/\">CO4Kids · Mandatory reporting</a></p>"
+      },
+      {
+        "slug": "recognize-without-investigating",
+        "title": "Recognize concerns · Report facts, not conclusions",
+        "parent_slug": null,
+        "sort_order": 2,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "973a2a8742159dd22d902f3131e257c1c5e40070aefdf8a9420d10eca1191cd8",
+        "body_html": "<p>Relevant concerns may include an account of physical injury, sexual contact or exploitation, threatening or degrading treatment, unsafe supervision, withheld necessary medical care or trafficking. An injury without visible marks or information received from someone other than the client may still require action. A sign or allegation is information to report and assess through the proper process, not proof of guilt.</p><p>Listen calmly. Use only limited, non-leading clarification needed for immediate safety and an accurate report. Do not conduct an investigation, repeatedly interview the child, confront anyone, examine for evidence outside your role, or wait to obtain proof. Record the speaker’s words and identify what you observed versus what someone reported.</p><p>Race, ethnicity, poverty or disability alone must not trigger a report. Describe actual safety concerns and consider supportive resources for unmet needs; financial hardship, housing instability or relocation alone is not an abuse finding.</p>"
+      },
+      {
+        "slug": "third-party-information",
+        "title": "Third-party concerns · Preserve uncertainty and safety",
+        "parent_slug": null,
+        "sort_order": 3,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "d8b091f57cd2c90c0d9f11716672df5b233d04f03611015560e5b15c82a10db1",
+        "body_html": "<p>When a caregiver, colleague or other person reports a concern, document who provided the information, when, what was said, the source’s stated basis, and any relevant limitations. Distinguish an observed inconsistency from a conclusion that someone is lying. Do not delay a required report while investigating motives or seeking corroboration.</p><p>Share relevant uncertainty factually with the receiving agency. Staff do not adjudicate credibility or innocence. <strong>Do not warn or confront the alleged perpetrator.</strong> Seek safety guidance from the receiving agency and clinical lead about communications. If threats or imminent harm arise, use emergency assistance.</p>"
+      },
+      {
+        "slug": "make-and-confirm-report",
+        "title": "Make the report · Information and confirmation",
+        "parent_slug": null,
+        "sort_order": 4,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "d3dfd55decd540a437bf1348ba01d4ff16690b665bbfe7ae0fe2ec63ae2295b0",
+        "body_html": "<p>Provide information you know: the child’s name, age and current location; caregiver and alleged perpetrator information when known; what was reported or observed and when; immediate safety concerns; upcoming contact or access that concerns you; and your identity, role and callback details. State when information is unknown. Do not postpone a report to complete every field.</p><p>Ask for the receiving person’s name or identifier, agency, call time, hotline/referral number and follow-up instructions. Record unsuccessful contact attempts and promptly use another authorized reporting channel when needed; an unanswered message does not confirm receipt.</p><p>If someone says the incident was already reported, contact the hotline or county. Its confirmation that no new referral is needed, together with the earlier referral number it provides, can satisfy the reporting responsibility. A coworker’s assurance alone is insufficient. Additional information can require another report.</p>"
+      },
+      {
+        "slug": "adult-reporting-route",
+        "title": "At-risk adults · A separate reporting route",
+        "parent_slug": null,
+        "sort_order": 5,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "b50f454f6eca2c46c028f0aee8bc8658d11ba90734b5609dd64c74c37dc9ab1f",
+        "body_html": "<p>Colorado’s covered reporters must report observed or reasonably suspected mistreatment, or imminent risk of mistreatment, of an at-risk elder or at-risk adult with intellectual or developmental disabilities to law enforcement within 24 hours. An at-risk elder is age 70 or older; use the statutory definitions for other covered adults. Use 911 for immediate danger.</p><p>An APS referral alone does not replace the required law-enforcement report. The law includes an exception when the reporter knows someone already reported the same mistreatment to law enforcement. Document the basis for that knowledge; seek prompt confirmation when unsure. Other adult-safety concerns may warrant APS assistance even when this mandatory-reporting rule does not apply.</p><p><a href=\"https://olls.info/crs/crs2025-title-18.htm\">C.R.S. 18-6.5-108 · Adult reporting and prior-report exception</a> · <a href=\"https://cdhs.colorado.gov/mandatory-reporting-of-adult-mistreatment\">CDHS · Adult mistreatment reporting</a></p>"
+      },
+      {
+        "slug": "company-reporting-context",
+        "title": "Your agency · Settings and coordination",
+        "parent_slug": null,
+        "sort_order": 6,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "4b6d89c57e9dfc2089db4dc9965b2e5b1df97bc1fc508944a879bc62998590a2",
+        "body_html": "<p>ITSCO staff may encounter reporting concerns in clinical offices, remote care or assigned schools. Follow the reporting steps for the person’s actual situation and location. The ITSCO school section explains coordination without replacing the individual reporting duty.</p>"
+      },
+      {
+        "slug": "privacy-and-communication",
+        "title": "Privacy · Consultation and family communication",
+        "parent_slug": null,
+        "sort_order": 7,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "ba9c8f4d2215a797521f38985d95afc540d0b6478b74f84a0f79f5aa4651e72e",
+        "body_html": "<p>Use the appropriate reporting channel and share information relevant to the concern and required reporting process. Protect records from unnecessary disclosure. Ask the receiving agency and clinical lead about safe communication with the family; do not automatically notify an alleged perpetrator or promise a reporting process will remain anonymous.</p><p>Notify the responsible clinical lead promptly without making approval a prerequisite. Consultation can support a careful response and continuity of care, but it does not transfer your reporting responsibility. Use authorized, need-to-know app channels; do not distribute identifiable allegations in general chat, shared task descriptions or this guide’s AI questions.</p>"
+      },
+      {
+        "slug": "documentation",
+        "title": "Document in the app · Facts, actions and follow-up",
+        "parent_slug": null,
+        "sort_order": 8,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "2633497f7570c19ab3928e811b831b6a69ab78f816e223ff8faf3ac391248805",
+        "body_html": "<p>Use the authorized client record and any required restricted incident workflow in the app. Document when you received the concern, source and exact words where useful, your own observations, immediate safety actions, actual reporting times, receiving agency/contact, reference number, instructions, supervisory consultation and planned follow-up. Identify unknown information and any limits on assessment.</p><p>Do not infer normal findings because the client was absent, fabricate a report number, copy a risk rating, or mark a report completed before it was received. Record actual work time separately under the Workplace Handbook’s rules. Correct records transparently without backdating.</p><p>Suggested structure: <strong>Information received</strong> [source/date/time and reported facts]; <strong>Observed directly</strong> [facts or not assessed]; <strong>Action</strong> [safety steps and actual contact]; <strong>Report confirmation</strong> [agency/person/time/reference]; <strong>Plan</strong> [responsible person, follow-up and safety instructions]. These placeholders are prompts, not ready-made clinical findings.</p>"
+      },
+      {
+        "slug": "billing-and-work-time",
+        "title": "T1017 · Reporting is not automatic billing",
+        "parent_slug": null,
+        "sort_order": 9,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "49e883352b92a8b348d045acf5116ed0588276179d2e495068bcc50422b3b84d",
+        "body_html": "<p>A mandated report does not automatically establish a billable T1017 service. Do not select an individual-therapy appointment type simply to bill a reporting call. Clinical staff document the actual activity and consult billing about any separately qualifying case-management work, applicable payer coverage, eligible provider, care-plan connection, service definition and documentation requirements.</p><p>The earlier source’s T1017 examples are replaced by factual reporting documentation. Do not copy their invented case number, risk level, findings or claim justification into a client record. Billing review must never delay safety action or a required report. Record actual work time in the app even when an activity is not reimbursable; compensation is governed by the Workplace Handbook, not claim payment.</p><p><a href=\"/library?companyDocument=service-documentation-standards#service-documentation-standards-case-management-t1017\">Service Documentation Standards · Case management</a> · <a href=\"/library?companyDocument=facilitator-coding-protocol\">Facilitator Coding &amp; Documentation Protocol</a></p>"
+      },
+      {
+        "slug": "follow-up-and-support",
+        "title": "Follow up · Support the client and reporter",
+        "parent_slug": null,
+        "sort_order": 10,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "72f972d0d4526c065b9f57999d8a9b344f1e9ccb2827fd26191174480936ea56",
+        "body_html": "<p>Follow receiving-agency instructions and coordinate continuing care with the responsible clinician. Respond to authorized requests through appropriate channels. Document new information, changes in safety concerns, attempted contacts, handoffs and follow-up responsibilities; make additional reports when required.</p><p>Recognize the emotional impact of reporting on the client, family and staff. Explain professional responsibilities respectfully when safe and appropriate, without promising a particular investigation outcome. Seek supervision and support while protecting confidentiality. Follow the <a href=\"/library?companyDocument=crisis-response-guide\">Crisis &amp; Emergency Response Guide</a> for urgent response and qualified assessment.</p>"
+      },
+      {
+        "slug": "references-and-changes",
+        "title": "References and changes · Keep the procedure current",
+        "parent_slug": null,
+        "sort_order": 11,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "6f4ae7ef717d21c3124af3ebcdb42fcc4186bd62b208aa4aacce79057d7fd0b9",
+        "body_html": "<p>Adapted from the owner-provided DHS reporting SOP received October 10, 2026. Sources reviewed: Colorado HB 25-1188, current CO4Kids reporting guidance and C.R.S. 18-6.5-108. The source is retained as an editorial record, not a second current procedure.</p><p>This edition updates the child-reporting timeframe; separates child and adult reporting routes; removes credibility investigations and warning the accused; and replaces automatic T1017 billing examples. Staff document and track work in the app, while reports go to the required external authority.</p><p>For a client outside Colorado, promptly establish the relevant reporting jurisdiction with the appropriate authority and clinical lead. Do not assume this Colorado SOP resolves another jurisdiction’s rules or that consultation suspends a reporting duty. Report questions or needed policy corrections through the app.</p>"
+      },
+      {
+        "slug": "itsco-school-reporting",
+        "title": "ITSCO only · School reporting and coordination",
+        "parent_slug": null,
+        "sort_order": 12,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "7a0406efa5b178e31a2745da3a8eb6002eaa6b4b17b153a4723c5573055e4eb5",
+        "body_html": "<p>Follow the same safety and external reporting steps when a concern arises at school. Inform appropriate school personnel only as necessary for immediate safety and authorized coordination. Telling a principal, counselor or school liaison does not replace your reporting duty; do not wait for school or district permission.</p><p>Use the actual school location when arranging emergency response. Do not assume the assigned school’s county establishes the correct jurisdiction for every incident. Tell the hotline where the child is and what you know about the incident; obtain routing guidance. Do not generalize one district’s procedures to another.</p><p>Coordinate safe supervision and necessary handoff with authorized personnel. Do not ask school staff to investigate, confront the alleged perpetrator or delay reporting while contacting a parent. Record authorized contacts and follow-up in the app, limiting disclosures to the appropriate purpose.</p><p><a href=\"/library?companyDocument=school-practice-guide\">ITSCO School Practice Guide</a></p>"
+      }
+    ],
+    "version": 1
+  },
+  "definition": {
+    "documentKey": "mandated-reporting-sop",
+    "tenants": [
+      "itsco"
+    ],
+    "onboardingAudience": "workforce",
+    "title": "Mandated Reporting · Read & check",
+    "description": "Recognize concerns, report through the right channel, protect privacy and record the response.",
+    "requiredSections": [
+      "safety-and-purpose",
+      "child-reporting-duty",
+      "recognize-without-investigating",
+      "third-party-information",
+      "make-and-confirm-report",
+      "adult-reporting-route",
+      "company-reporting-context",
+      "privacy-and-communication",
+      "documentation",
+      "billing-and-work-time",
+      "follow-up-and-support",
+      "itsco-school-reporting"
+    ],
+    "questions": [
+      {
+        "id": "emergency",
+        "prompt": "A person is in immediate danger. What comes first?",
+        "options": [
+          "Finish the incident form.",
+          "Call 911 with the actual location and act for safety within your role.",
+          "Wait for the guide assistant."
+        ],
+        "correctAnswer": 1,
+        "explanation": "Emergency help must not wait for paperwork, AI or approval.",
+        "sourceSlug": "safety-and-purpose"
+      },
+      {
+        "id": "timing",
+        "prompt": "How should staff respond to a reportable child-abuse concern received professionally?",
+        "options": [
+          "Wait until the end of the 24-hour period.",
+          "Report only after gathering proof.",
+          "Act promptly; report as soon as reasonably possible and within 24 hours."
+        ],
+        "correctAnswer": 2,
+        "explanation": "The deadline is an outside limit, not a waiting period; consultation must not delay reporting.",
+        "sourceSlug": "child-reporting-duty"
+      },
+      {
+        "id": "bias",
+        "prompt": "Financial hardship is the only concern identified. What does this SOP say?",
+        "options": [
+          "Poverty alone is not a reporting basis; consider support and any actual safety facts.",
+          "Every financial hardship requires an abuse report.",
+          "Disability alone establishes neglect."
+        ],
+        "correctAnswer": 0,
+        "explanation": "Use actual safety concerns rather than race, ethnicity, poverty or disability alone.",
+        "sourceSlug": "recognize-without-investigating"
+      },
+      {
+        "id": "third-party",
+        "prompt": "A third-party account seems inconsistent. What is the appropriate response?",
+        "options": [
+          "Investigate the caller’s motives before deciding whether to report.",
+          "Warn the accused so they can respond.",
+          "Document reported facts and uncertainty, report when required, and leave investigation to authorities."
+        ],
+        "correctAnswer": 2,
+        "explanation": "Do not postpone a required report for an investigation or warn the alleged perpetrator.",
+        "sourceSlug": "third-party-information"
+      },
+      {
+        "id": "prior",
+        "prompt": "A coworker says a child-abuse report already exists. What should you do?",
+        "options": [
+          "Assume your responsibility is complete.",
+          "Contact the hotline or county; obtain its confirmation and referral number or make the needed report.",
+          "Copy a sample case number."
+        ],
+        "correctAnswer": 1,
+        "explanation": "A third-party assurance alone is insufficient; new information may need another report.",
+        "sourceSlug": "make-and-confirm-report"
+      },
+      {
+        "id": "adult",
+        "prompt": "What route applies to a required Colorado at-risk elder/IDD mistreatment report?",
+        "options": [
+          "Only the child-abuse hotline.",
+          "Only an internal incident form or APS referral.",
+          "Law enforcement within 24 hours, subject to the known prior-report exception; 911 for immediate danger."
+        ],
+        "correctAnswer": 2,
+        "explanation": "The required adult law-enforcement report is distinct from an APS referral.",
+        "sourceSlug": "adult-reporting-route"
+      },
+      {
+        "id": "privacy",
+        "prompt": "Where should identifiable reporting details be recorded?",
+        "options": [
+          "Authorized client and restricted incident records in the app.",
+          "The guide’s AI question box.",
+          "A task visible to all staff."
+        ],
+        "correctAnswer": 0,
+        "explanation": "Use appropriate records and need-to-know access; the guide is not a client record.",
+        "sourceSlug": "documentation"
+      },
+      {
+        "id": "billing",
+        "prompt": "Does making a mandated report automatically make the work billable as T1017?",
+        "options": [
+          "Yes, choose an individual-therapy appointment.",
+          "No. Record the actual activity and work time; billing checks any qualifying case-management service.",
+          "Only if a sample note is copied."
+        ],
+        "correctAnswer": 1,
+        "explanation": "Reporting and work-time obligations do not depend on reimbursement. Never delay reporting for billing review.",
+        "sourceSlug": "billing-and-work-time"
+      },
+      {
+        "id": "communication",
+        "prompt": "Who must approve your required external report before you make it?",
+        "options": [
+          "The agency supervisor.",
+          "No internal approval is a prerequisite; notify the clinical lead without delaying reporting.",
+          "The client’s caregiver."
+        ],
+        "correctAnswer": 1,
+        "explanation": "Consultation supports the response but does not transfer or suspend the reporting responsibility.",
+        "sourceSlug": "privacy-and-communication"
+      },
+      {
+        "id": "school",
+        "prompt": "A school asks you to wait for its approval before reporting. What should you do?",
+        "options": [
+          "Wait for the principal’s written approval.",
+          "Ask school staff to investigate first.",
+          "Follow the external reporting duty without waiting for school approval and coordinate necessary safety support."
+        ],
+        "correctAnswer": 2,
+        "explanation": "School coordination does not replace or delay your reporting responsibility.",
+        "sourceSlug": "itsco-school-reporting"
+      }
+    ],
+    "passingScore": 100,
+    "sectionHashes": {
+      "safety-and-purpose": "c9f025a15287c51241365d9e775b3a49bdcc581941780406afadbeaf69939782",
+      "child-reporting-duty": "bb873d02255d030bc5a7e28e02e986f89d96d1e85e8020935eabd86bcbda5a6a",
+      "recognize-without-investigating": "973a2a8742159dd22d902f3131e257c1c5e40070aefdf8a9420d10eca1191cd8",
+      "third-party-information": "d8b091f57cd2c90c0d9f11716672df5b233d04f03611015560e5b15c82a10db1",
+      "make-and-confirm-report": "d3dfd55decd540a437bf1348ba01d4ff16690b665bbfe7ae0fe2ec63ae2295b0",
+      "adult-reporting-route": "b50f454f6eca2c46c028f0aee8bc8658d11ba90734b5609dd64c74c37dc9ab1f",
+      "company-reporting-context": "4b6d89c57e9dfc2089db4dc9965b2e5b1df97bc1fc508944a879bc62998590a2",
+      "privacy-and-communication": "ba9c8f4d2215a797521f38985d95afc540d0b6478b74f84a0f79f5aa4651e72e",
+      "documentation": "2633497f7570c19ab3928e811b831b6a69ab78f816e223ff8faf3ac391248805",
+      "billing-and-work-time": "49e883352b92a8b348d045acf5116ed0588276179d2e495068bcc50422b3b84d",
+      "follow-up-and-support": "72f972d0d4526c065b9f57999d8a9b344f1e9ccb2827fd26191174480936ea56",
+      "itsco-school-reporting": "7a0406efa5b178e31a2745da3a8eb6002eaa6b4b17b153a4723c5573055e4eb5"
+    }
+  },
+  "presentation": {
+    "lessons": [
+      {
+        "id": "recognize-and-act",
+        "title": "Recognize & act",
+        "sectionSlugs": [
+          "safety-and-purpose",
+          "child-reporting-duty",
+          "recognize-without-investigating",
+          "third-party-information"
+        ],
+        "blocks": [
+          {
+            "id": "safety-and-purpose-source",
+            "type": "source_section",
+            "sourceSlug": "safety-and-purpose"
+          },
+          {
+            "id": "emergency-reflection",
+            "type": "reflection",
+            "questionId": "emergency"
+          },
+          {
+            "id": "child-reporting-duty-source",
+            "type": "source_section",
+            "sourceSlug": "child-reporting-duty"
+          },
+          {
+            "id": "timing-reflection",
+            "type": "reflection",
+            "questionId": "timing"
+          },
+          {
+            "id": "recognize-without-investigating-source",
+            "type": "source_section",
+            "sourceSlug": "recognize-without-investigating"
+          },
+          {
+            "id": "bias-reflection",
+            "type": "reflection",
+            "questionId": "bias"
+          },
+          {
+            "id": "third-party-information-source",
+            "type": "source_section",
+            "sourceSlug": "third-party-information"
+          },
+          {
+            "id": "third-party-reflection",
+            "type": "reflection",
+            "questionId": "third-party"
+          }
+        ]
+      },
+      {
+        "id": "report-and-coordinate",
+        "title": "Report & coordinate",
+        "sectionSlugs": [
+          "make-and-confirm-report",
+          "adult-reporting-route",
+          "company-reporting-context",
+          "privacy-and-communication"
+        ],
+        "blocks": [
+          {
+            "id": "make-and-confirm-report-source",
+            "type": "source_section",
+            "sourceSlug": "make-and-confirm-report"
+          },
+          {
+            "id": "prior-reflection",
+            "type": "reflection",
+            "questionId": "prior"
+          },
+          {
+            "id": "adult-reporting-route-source",
+            "type": "source_section",
+            "sourceSlug": "adult-reporting-route"
+          },
+          {
+            "id": "adult-reflection",
+            "type": "reflection",
+            "questionId": "adult"
+          },
+          {
+            "id": "company-reporting-context-source",
+            "type": "source_section",
+            "sourceSlug": "company-reporting-context"
+          },
+          {
+            "id": "privacy-and-communication-source",
+            "type": "source_section",
+            "sourceSlug": "privacy-and-communication"
+          },
+          {
+            "id": "communication-reflection",
+            "type": "reflection",
+            "questionId": "communication"
+          }
+        ]
+      },
+      {
+        "id": "document-and-follow-up",
+        "title": "Document & follow up",
+        "sectionSlugs": [
+          "documentation",
+          "billing-and-work-time",
+          "follow-up-and-support"
+        ],
+        "blocks": [
+          {
+            "id": "documentation-source",
+            "type": "source_section",
+            "sourceSlug": "documentation"
+          },
+          {
+            "id": "privacy-reflection",
+            "type": "reflection",
+            "questionId": "privacy"
+          },
+          {
+            "id": "billing-and-work-time-source",
+            "type": "source_section",
+            "sourceSlug": "billing-and-work-time"
+          },
+          {
+            "id": "billing-reflection",
+            "type": "reflection",
+            "questionId": "billing"
+          },
+          {
+            "id": "follow-up-and-support-source",
+            "type": "source_section",
+            "sourceSlug": "follow-up-and-support"
+          }
+        ]
+      },
+      {
+        "id": "in-school-practice",
+        "title": "In-school practice",
+        "sectionSlugs": [
+          "itsco-school-reporting"
+        ],
+        "blocks": [
+          {
+            "id": "itsco-school-reporting-source",
+            "type": "source_section",
+            "sourceSlug": "itsco-school-reporting"
+          },
+          {
+            "id": "school-reflection",
+            "type": "reflection",
+            "questionId": "school"
+          }
+        ]
+      },
+      {
+        "id": "sources-and-resources",
+        "title": "Sources & resources",
+        "sectionSlugs": [
+          "references-and-changes"
+        ],
+        "blocks": [
+          {
+            "id": "references-and-changes-source",
+            "type": "source_section",
+            "sourceSlug": "references-and-changes"
+          }
+        ]
+      }
+    ]
+  },
+  "resources": [
+    {
+      "id": "child-reporting-law",
+      "title": "Colorado HB 25-1188 · Source reference",
+      "url": "https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf",
+      "kind": "pdf"
+    },
+    {
+      "id": "co4kids-reporting",
+      "title": "CO4Kids · Mandatory reporting",
+      "url": "https://co4kids.org/child-abuse-prevention/mandatory-reporters/",
+      "kind": "link"
+    },
+    {
+      "id": "adult-reporting-law",
+      "title": "C.R.S. 18-6.5-108 · Source reference",
+      "url": "https://olls.info/crs/crs2025-title-18.htm",
+      "kind": "link"
+    },
+    {
+      "id": "adult-reporting-guidance",
+      "title": "CDHS · Adult mistreatment reporting",
+      "url": "https://cdhs.colorado.gov/mandatory-reporting-of-adult-mistreatment",
+      "kind": "link"
+    },
+    {
+      "id": "school-practice",
+      "title": "ITSCO School Practice Guide",
+      "url": "/library?companyDocument=school-practice-guide",
+      "kind": "link"
+    },
+    {
+      "id": "documentation-standards",
+      "title": "Service Documentation Standards · Case management",
+      "url": "/library?companyDocument=service-documentation-standards#service-documentation-standards-case-management-t1017",
+      "kind": "link"
+    },
+    {
+      "id": "crisis-guide",
+      "title": "Crisis & Emergency Response Guide",
+      "url": "/library?companyDocument=crisis-response-guide",
+      "kind": "link"
+    }
+  ],
+  "completion": {
+    "mode": "reflection",
+    "requireAllReading": true,
+    "requireAllResponses": true,
+    "acknowledgment": null
+  },
+  "release": {
+    "kind": "new_version",
+    "existingTrainingKey": "mandated-reporting-sop",
+    "inProgressPolicy": "preserve_pinned",
+    "changeSummary": "Presentation-only pilot: organize the unchanged ITSCO source into five chapters and display existing reflection feedback in the shared learning player. Preserve every existing enrollment and its pinned edition."
+  }
+}

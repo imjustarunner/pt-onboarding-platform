@@ -1,0 +1,213 @@
+{
+  "schemaVersion": "plotline.training-package/1.0",
+  "packageId": "learning-workspace-orientation-itsco",
+  "packageVersion": "1.0.0",
+  "target": {
+    "engine": "guide_learning",
+    "documentKey": "learning-workspace-orientation",
+    "tenant": "itsco"
+  },
+  "metadata": {
+    "title": "Your learning workspace · Example draft",
+    "description": "A small, editable example of a new reflection course. Review against the final interface before publishing.",
+    "audience": [
+      "Employees using the learning workspace"
+    ],
+    "objectives": [
+      "Find an assigned course and identify the next action.",
+      "Distinguish practice reflections from graded assessments.",
+      "Recognize a failed save and resume the saved enrollment."
+    ],
+    "estimatedMinutes": 5,
+    "tags": [
+      "Example",
+      "Draft",
+      "Software walkthrough"
+    ]
+  },
+  "source": {
+    "label": "New illustrative content for module-authoring handoff",
+    "exportCommit": "acada9f7ba381cf349ccb6d32e118fcea92c5eed",
+    "approvalStatus": "proposed",
+    "notes": [
+      "Every section and question in this example is newly proposed. This is not an approved organization policy.",
+      "Confirm wording against the integrated interface before publication. No required onboarding assignment is created by this package.",
+      "The five-minute display estimate is provisional. It creates no paid-time credit or mandatory viewing time."
+    ]
+  },
+  "book": {
+    "metadata": {
+      "documentKey": "learning-workspace-orientation",
+      "title": "Your learning workspace · Example draft",
+      "organization": "ITSCO",
+      "edition": "Example draft 1",
+      "learningPurpose": "orientation"
+    },
+    "sections": [
+      {
+        "slug": "find-your-next-step",
+        "title": "Find your next step",
+        "parent_slug": null,
+        "sort_order": 0,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "1cae0c9d220b75576e125663092096c15308c2b947d310efa034c8e5e6f12f1b",
+        "body_html": "<p>This example is a draft orientation to the proposed learning workspace. Begin with your assigned training and use the course outline to see its lessons. Required and optional training are labeled separately.</p><p>Use the next-action button to start or continue. Opening an optional resource is different from completing a required lesson.</p>"
+      },
+      {
+        "slug": "read-practice-and-reflect",
+        "title": "Read, practice and reflect",
+        "parent_slug": null,
+        "sort_order": 1,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "55cedded8ee3de2494959442ac16a058c54ea4c7ed747395d5214383a77fd8f4",
+        "body_html": "<p>Lessons can combine source reading, illustrations, slides, videos and questions. A practice reflection helps you compare your decision with an explanation. A graded assessment is labeled separately and shows its own passing and attempt rules.</p><p>For a reflection course, review every required source section and respond to every required scenario. Do not assume that a practice response is a scored attempt or a formal policy acknowledgment.</p>"
+      },
+      {
+        "slug": "save-and-resume",
+        "title": "Save and resume",
+        "parent_slug": null,
+        "sort_order": 2,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "9cd97b0d9b8228815d33c1521710996dccb9a199d0d8e2cac3ee865e1a667e72",
+        "body_html": "<p>Check the save status before leaving. If a save fails, keep the page open and use Retry when the connection returns. A pending local action is not a confirmed server record.</p><p>Continue opens your saved enrollment. When a new course edition is published, an existing enrollment remains tied to its own edition unless an authorized assignment explicitly creates new work. A completed record remains part of the learning history.</p>"
+      }
+    ],
+    "version": 1
+  },
+  "definition": {
+    "documentKey": "learning-workspace-orientation",
+    "tenants": [
+      "itsco"
+    ],
+    "title": "Your learning workspace · Example draft",
+    "description": "A draft orientation to the shared learning experience.",
+    "requiredSections": [
+      "find-your-next-step",
+      "read-practice-and-reflect",
+      "save-and-resume"
+    ],
+    "questions": [
+      {
+        "id": "next-step",
+        "prompt": "You have assigned training and optional resources. Where should you begin?",
+        "options": [
+          "Open the next assigned training and review its outline.",
+          "Assume every optional resource is required.",
+          "Treat opening a resource as course completion."
+        ],
+        "correctAnswer": 0,
+        "explanation": "The assigned training provides the next action and the outline. Optional resources remain available without replacing required lessons.",
+        "sourceSlug": "find-your-next-step"
+      },
+      {
+        "id": "practice-mode",
+        "prompt": "A question is labeled Practice reflection. What should you expect?",
+        "options": [
+          "An undisclosed passing score.",
+          "A response and explanation that support learning, with graded assessment rules shown separately when applicable.",
+          "An automatic policy signature."
+        ],
+        "correctAnswer": 1,
+        "explanation": "Practice reflections and graded assessments have different purposes. The interface should name the mode and its completion rules.",
+        "sourceSlug": "read-practice-and-reflect"
+      },
+      {
+        "id": "retry-save",
+        "prompt": "The player says a save failed. What is the useful next action?",
+        "options": [
+          "Assume the server saved it anyway.",
+          "Clear the browser storage immediately.",
+          "Keep the page open and retry when connected; look for confirmation."
+        ],
+        "correctAnswer": 2,
+        "explanation": "The confirmed save state is the dependable record. Retrying must preserve the pending action and avoid a duplicate completion.",
+        "sourceSlug": "save-and-resume"
+      }
+    ],
+    "passingScore": 100,
+    "sectionHashes": {
+      "find-your-next-step": "1cae0c9d220b75576e125663092096c15308c2b947d310efa034c8e5e6f12f1b",
+      "read-practice-and-reflect": "55cedded8ee3de2494959442ac16a058c54ea4c7ed747395d5214383a77fd8f4",
+      "save-and-resume": "9cd97b0d9b8228815d33c1521710996dccb9a199d0d8e2cac3ee865e1a667e72"
+    }
+  },
+  "presentation": {
+    "lessons": [
+      {
+        "id": "find-your-next-step",
+        "title": "Find your next step",
+        "sectionSlugs": [
+          "find-your-next-step"
+        ],
+        "blocks": [
+          {
+            "id": "find-your-next-step-source",
+            "type": "source_section",
+            "sourceSlug": "find-your-next-step"
+          },
+          {
+            "id": "next-step-reflection",
+            "type": "reflection",
+            "questionId": "next-step"
+          }
+        ]
+      },
+      {
+        "id": "read-practice-and-reflect",
+        "title": "Read, practice and reflect",
+        "sectionSlugs": [
+          "read-practice-and-reflect"
+        ],
+        "blocks": [
+          {
+            "id": "read-practice-and-reflect-source",
+            "type": "source_section",
+            "sourceSlug": "read-practice-and-reflect"
+          },
+          {
+            "id": "practice-mode-reflection",
+            "type": "reflection",
+            "questionId": "practice-mode"
+          }
+        ]
+      },
+      {
+        "id": "save-and-resume",
+        "title": "Save and resume",
+        "sectionSlugs": [
+          "save-and-resume"
+        ],
+        "blocks": [
+          {
+            "id": "save-and-resume-source",
+            "type": "source_section",
+            "sourceSlug": "save-and-resume"
+          },
+          {
+            "id": "retry-save-reflection",
+            "type": "reflection",
+            "questionId": "retry-save"
+          }
+        ]
+      }
+    ]
+  },
+  "resources": [],
+  "completion": {
+    "mode": "reflection",
+    "requireAllReading": true,
+    "requireAllResponses": true,
+    "acknowledgment": null
+  },
+  "release": {
+    "kind": "new_training",
+    "inProgressPolicy": "preserve_pinned",
+    "changeSummary": "New draft example for the package creation/import workflow. Review all wording before publication; this package does not assign the course automatically."
+  }
+}

@@ -29,9 +29,9 @@ describe('Plotline learning workspace', () => {
   it('handles the real assigned-focus object response and separates overview, on-demand, onboarding and history', async () => {
     const { w, router } = await render();
     expect(w.text()).toContain('Assigned course list'); expect(w.text()).toContain('Completed onboarding'); expect(w.text()).not.toContain('Other agency course');
-    expect(w.text()).toContain('Explore on-demand'); expect(w.find('[aria-label="Plotline by PlotTwistCo"]').exists()).toBe(true);
-    await click(w, 'My Onboarding Package →'); expect(router.currentRoute.value.query.learning).toBe('onboarding'); expect(w.text()).toContain('Personal onboarding checklist'); expect(w.text()).not.toContain('Assigned course list'); expect(w.text()).not.toContain('Explore on-demand');
-    await click(w, 'On-Demand'); expect(w.find('[data-mode="on-demand"]').exists()).toBe(true); expect(w.text()).toContain('Optional course'); expect(w.text()).not.toContain('Personal onboarding checklist');
+    expect(w.text()).toContain('Your learning plan'); expect(w.find('[aria-label="PlotLine by Plot Twist Co"]').exists()).toBe(true);
+    await click(w, 'My onboarding package ↗'); expect(router.currentRoute.value.query.learning).toBe('onboarding'); expect(w.text()).toContain('Personal onboarding checklist'); expect(w.text()).not.toContain('Assigned course list'); expect(w.text()).not.toContain('Your learning plan');
+    await click(w, 'On-Demand'); expect(w.find('[data-mode="on-demand"]').exists()).toBe(true); expect(w.text()).toContain('Explore the learning library'); expect(w.text()).toContain('Optional course'); expect(w.text()).not.toContain('Personal onboarding checklist');
     await click(w, 'Completed'); expect(w.find('[data-mode="completed"]').exists()).toBe(true); expect(w.text()).toContain('Completed onboarding'); expect(w.text()).not.toContain('Optional course');
     expect(api.get).toHaveBeenCalledWith('/on-demand-training/modules', { params: { agencyId: 2 } }); w.unmount();
   });
@@ -44,33 +44,34 @@ describe('Plotline learning workspace', () => {
     expect(header.text()).not.toContain('Library & learning');
     expect(header.text()).not.toContain('Handbooks & guides');
     expect(w.findAll('.onboarding-link')).toHaveLength(1);
-    expect(w.findAll('.learning-summary strong').map(n => n.text())).toEqual(['0', '0', '1']);
+    expect(w.find('.home-count strong').text()).toBe('1');
     w.unmount();
   });
   it('uses saved progress without guessing a percentage from in-progress status', async () => {
     const previous = api.get.getMockImplementation();
     api.get.mockImplementation(async path => path === '/progress' ? { data: [{ module_id: 4, status: 'in_progress' }] } : previous(path));
     const { w } = await render();
-    expect(w.findAll('.learning-summary strong').map(n => n.text())).toEqual(['0', '1', '1']);
+    expect(w.findAll('.home-filters button').find(b => b.text().startsWith('In progress')).text()).toContain('1');
     await click(w, 'On-Demand');
-    const course = w.findAll('.course-card').find(c => c.text().includes('Optional course'));
+    const course = w.findAll('.learning-card').find(c => c.text().includes('Optional course'));
     expect(course.text()).toContain('In progress');
     expect(course.text()).toContain('Continue');
+    expect(course.text()).not.toContain('0%');
     expect(course.find('progress').exists()).toBe(false);
     w.unmount();
   });
   it('searches assigned training and recommendations from the same field', async () => {
     const { w } = await render(true);
     expect(w.find('.training-focus-tab').text()).toContain('Completed onboarding');
-    await w.find('input[type="search"]').setValue('Nothing matching this query');
-    expect(w.find('.training-focus-tab').text()).toContain('No assigned training matches your search');
-    expect(w.find('.on-demand-preview').exists()).toBe(false);
-    await w.find('input[type="search"]').setValue('onboarding');
-    expect(w.find('.training-focus-tab').text()).toContain('Completed onboarding');
+    await w.find('.home-search input[type="search"]').setValue('Nothing matching this query');
+    expect(w.find('.home-empty').text()).toContain('No matching courses');
+    expect(w.findAll('.learning-card')).toHaveLength(0);
+    await w.find('.home-search input[type="search"]').setValue('onboarding');
+    expect(w.findAll('.learning-card').map(c => c.text()).join(' ')).toContain('Completed onboarding');
     w.unmount();
   });
   it('renders an empty response without a blank screen', async () => {
     api.get.mockResolvedValue({ data: {} }); const { w } = await render();
-    expect(w.text()).toContain('My Training'); await click(w, 'Completed'); expect(w.text()).toContain('Your completed courses will appear here'); w.unmount();
+    expect(w.text()).toContain('My Training'); await click(w, 'Completed'); expect(w.text()).toContain('Nothing in this view yet'); w.unmount();
   });
 });

@@ -1,0 +1,319 @@
+{
+  "sourceExport": "training-content/complete-training-2b-crisis-response-guide-itsco.json",
+  "sourceExportSha256": "9ce37e2b6aa2fa1eb2fdfe4aeb679d8d46a272740c10e9c41e67b2a50783b442",
+  "exportCommit": "acada9f7ba381cf349ccb6d32e118fcea92c5eed",
+  "identity": {
+    "definitionKey": "crisis-response-guide::itsco",
+    "documentKey": "crisis-response-guide",
+    "tenants": [
+      "itsco"
+    ],
+    "sourceVersionId": 1,
+    "sourceRevision": "5f2dc40aa4cffdc6914bf482dfde1c7bfa6d8ad45160c9f82967e763a832799d",
+    "courseRevision": "a02e16441385acd2fcbcf5dee16f01d08ea0b414dffa8c1794de690cf8ffcba4"
+  },
+  "preserved": {
+    "sectionCount": 20,
+    "requiredSections": [
+      "immediate-response",
+      "preparation-and-roles",
+      "company-response-context",
+      "suicide-risk",
+      "safety-planning",
+      "reporting-children",
+      "reporting-adults",
+      "on-site-emergency",
+      "remote-emergency",
+      "evaluation-and-transport",
+      "documentation"
+    ],
+    "questionIds": [
+      "immediate",
+      "promise",
+      "role",
+      "child",
+      "adult",
+      "remote",
+      "hold",
+      "record"
+    ],
+    "formalAcknowledgment": null,
+    "completionMode": "reflection",
+    "definitionDeepEqual": true,
+    "sectionsDeepEqual": true,
+    "metadataDeepEqual": true
+  },
+  "sectionVerification": [
+    {
+      "slug": "immediate-response",
+      "title": "Start here · Immediate response",
+      "required": true,
+      "expectedSha256": "104ab6990944d45a6c08d1b8b6a99542745d2644291168a12b00b67eb0ec2355",
+      "actualSha256": "104ab6990944d45a6c08d1b8b6a99542745d2644291168a12b00b67eb0ec2355",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "preparation-and-roles",
+      "title": "Before a crisis · Readiness and roles",
+      "required": true,
+      "expectedSha256": "bd40c8455577d54ccb07340df81996a9f46322101332ef4d30f6e7fbdb895667",
+      "actualSha256": "bd40c8455577d54ccb07340df81996a9f46322101332ef4d30f6e7fbdb895667",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "company-response-context",
+      "title": "Your agency · Service settings",
+      "required": true,
+      "expectedSha256": "a99ef89e3760bc0e8c35a3d1d962d0b8c5e21d00f31433e7e179c8ceeb2b0698",
+      "actualSha256": "a99ef89e3760bc0e8c35a3d1d962d0b8c5e21d00f31433e7e179c8ceeb2b0698",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "intake-and-confidentiality",
+      "title": "Intake · Confidentiality and emergency planning",
+      "required": false,
+      "expectedSha256": "c253f02ff5a705df38cd6ce962e66033cbf5f7bdacf958fc96c17bf28e774335",
+      "actualSha256": "c253f02ff5a705df38cd6ce962e66033cbf5f7bdacf958fc96c17bf28e774335",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "recognizing-concerns",
+      "title": "Recognizing concerns · Escalate early",
+      "required": false,
+      "expectedSha256": "fd47a3548c38b36d17ba37258f5fdebf347b2baa479fadab3b78515b59b48bba",
+      "actualSha256": "fd47a3548c38b36d17ba37258f5fdebf347b2baa479fadab3b78515b59b48bba",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "suicide-risk",
+      "title": "Suicide risk assessment · Qualified help",
+      "required": true,
+      "expectedSha256": "219c22b581fab9005df563da696d1e15766cdf924d17a64ae1fbf56dc947dbcf",
+      "actualSha256": "219c22b581fab9005df563da696d1e15766cdf924d17a64ae1fbf56dc947dbcf",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "threats-to-others",
+      "title": "Threats to others · Homicide assessment",
+      "required": false,
+      "expectedSha256": "6b0a3c567a7645d0e9295e825353296e6054714a73fcb280e2d51cb1072c11f8",
+      "actualSha256": "6b0a3c567a7645d0e9295e825353296e6054714a73fcb280e2d51cb1072c11f8",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "safety-planning",
+      "title": "Collaborative safety planning",
+      "required": true,
+      "expectedSha256": "7810f13049d520ef033d43f8782e47ac03042afcb87011a9f8325d511597c3ac",
+      "actualSha256": "7810f13049d520ef033d43f8782e47ac03042afcb87011a9f8325d511597c3ac",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "reporting-children",
+      "title": "Reporting suspected child abuse or neglect",
+      "required": true,
+      "expectedSha256": "6b11b5fc6dd7acafb5f1d4258fbc67a3f3f12ffef0c0ff5f7c9a51fba0e881bc",
+      "actualSha256": "6b11b5fc6dd7acafb5f1d4258fbc67a3f3f12ffef0c0ff5f7c9a51fba0e881bc",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "reporting-adults",
+      "title": "At-risk adults · Elder abuse reporting",
+      "required": true,
+      "expectedSha256": "1cfc0dac75fe9c2ba91d34bb0ce52cb7daa5a640649dc2ad5b87da50bd3b1ce0",
+      "actualSha256": "1cfc0dac75fe9c2ba91d34bb0ce52cb7daa5a640649dc2ad5b87da50bd3b1ce0",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "report-information",
+      "title": "Making a report · Facts and records",
+      "required": false,
+      "expectedSha256": "36f63b4aa6325920b5d035b99a0253c9cc7c044a30af022ad621672dcaa03f14",
+      "actualSha256": "36f63b4aa6325920b5d035b99a0253c9cc7c044a30af022ad621672dcaa03f14",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "on-site-emergency",
+      "title": "On-site emergency · Call, protect, hand off",
+      "required": true,
+      "expectedSha256": "ae91406364c01362d6ff0e3b5c8361abece936d38e2c4a62149a1c421a127dd3",
+      "actualSha256": "ae91406364c01362d6ff0e3b5c8361abece936d38e2c4a62149a1c421a127dd3",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "remote-emergency",
+      "title": "Remote or off-site crisis · Locate and connect",
+      "required": true,
+      "expectedSha256": "95fc954cccadeb2a4fd998ca1c51607245b328ed5e666513038f94720acc6a73",
+      "actualSha256": "95fc954cccadeb2a4fd998ca1c51607245b328ed5e666513038f94720acc6a73",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "evaluation-and-transport",
+      "title": "Emergency holds (M-1), evaluation and transport",
+      "required": true,
+      "expectedSha256": "e28d375909f4e20dcf05a09c4a3bc047713e2537cdaaed6b0fbb79445735f200",
+      "actualSha256": "e28d375909f4e20dcf05a09c4a3bc047713e2537cdaaed6b0fbb79445735f200",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "handoff-and-follow-up",
+      "title": "After response · Handoff and continuity",
+      "required": false,
+      "expectedSha256": "645284a93990c8c1ca3ed00585ef458d7cc9348ac07e6fb14bd15af5471cb322",
+      "actualSha256": "645284a93990c8c1ca3ed00585ef458d7cc9348ac07e6fb14bd15af5471cb322",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "documentation",
+      "title": "Documentation · One clear account in the app",
+      "required": true,
+      "expectedSha256": "76dc5fc0f09eb622064a6aa31c183f38eddccbaca85f5d69695cab7280367c2f",
+      "actualSha256": "76dc5fc0f09eb622064a6aa31c183f38eddccbaca85f5d69695cab7280367c2f",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "billing-and-work-time",
+      "title": "Billing review and actual work time",
+      "required": false,
+      "expectedSha256": "60c97d47b2de4ee577b228663e36e4e06166702ef931993d2cf45f8e1db6ad33",
+      "actualSha256": "60c97d47b2de4ee577b228663e36e4e06166702ef931993d2cf45f8e1db6ad33",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "staff-support",
+      "title": "Staff support and debriefing",
+      "required": false,
+      "expectedSha256": "0fdf079bd96064a812d75b7acd31f8c9f7d454c42c719ce4b8b8e30fd31d9a65",
+      "actualSha256": "0fdf079bd96064a812d75b7acd31f8c9f7d454c42c719ce4b8b8e30fd31d9a65",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "contacts-and-readiness",
+      "title": "Contacts · Current resources and local readiness",
+      "required": false,
+      "expectedSha256": "d540cade61015b733f5409e94960b27d61fe6a61293ea51798d01d7b91e20185",
+      "actualSha256": "d540cade61015b733f5409e94960b27d61fe6a61293ea51798d01d7b91e20185",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "references-and-updates",
+      "title": "References and keeping this guide current",
+      "required": false,
+      "expectedSha256": "38252742a2fe5dda25d40d5e9611475d0bd68e1d4dddb8a3f5b163a91000f2e0",
+      "actualSha256": "38252742a2fe5dda25d40d5e9611475d0bd68e1d4dddb8a3f5b163a91000f2e0",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    }
+  ],
+  "newTeachingBlocks": [
+    {
+      "id": "first-action",
+      "type": "decision_explorer",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "immediate-response"
+      ],
+      "reviewNote": "New practice wording and feedback derived from the supplied source; no recorded assessment attempt."
+    },
+    {
+      "id": "signature-and-assessment",
+      "type": "decision_explorer",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "safety-planning",
+        "preparation-and-roles"
+      ],
+      "reviewNote": "New practice wording and feedback derived from the supplied source; no recorded assessment attempt."
+    },
+    {
+      "id": "remote-location",
+      "type": "decision_explorer",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "remote-emergency"
+      ],
+      "reviewNote": "New practice wording and feedback derived from the supplied source; no recorded assessment attempt."
+    },
+    {
+      "id": "confirmed-handoff",
+      "type": "decision_explorer",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "handoff-and-follow-up",
+        "documentation"
+      ],
+      "reviewNote": "New practice wording and feedback derived from the supplied source; no recorded assessment attempt."
+    },
+    {
+      "id": "response-orientation-slides",
+      "type": "slides",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "immediate-response",
+        "preparation-and-roles",
+        "handoff-and-follow-up"
+      ],
+      "reviewNote": "Three plain-text summaries; the original source sections remain separately available."
+    },
+    {
+      "id": "coordinated-support-illustration",
+      "type": "image",
+      "status": "proposed",
+      "required": false,
+      "graded": false,
+      "sourceSlugs": [
+        "staff-support"
+      ],
+      "asset": "/assets/plotline/learning/crisis-support-illustration-v1.png",
+      "reviewNote": "Editorial illustration to support the theme of coordination, not a clinical procedure diagram."
+    }
+  ],
+  "proposedEditorialChanges": [
+    "Five chapter titles and grouped sequence",
+    "Four learning objectives",
+    "35-minute display estimate, not a minimum or credited time",
+    "Resource-list presentation",
+    "Practice scenarios, choice-specific feedback, takeaways and slides"
+  ],
+  "unchangedCompletion": {
+    "requiredSourceSections": 11,
+    "existingReflections": 8,
+    "optionalSourceSections": 9,
+    "requiredSupplementalBlocks": 0,
+    "newAcknowledgments": 0,
+    "newGradedAttempts": 0,
+    "newRetryLimit": null,
+    "inProgressPolicy": "preserve_pinned"
+  },
+  "publicationStatus": "review-candidate"
+}

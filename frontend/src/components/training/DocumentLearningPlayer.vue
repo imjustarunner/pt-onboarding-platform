@@ -1,5 +1,5 @@
 <template>
-  <section class="document-learning-player" :style="fontStyle" aria-label="Guide training">
+  <section class="document-learning-player pl-learning" :style="fontStyle" aria-label="Guide training">
     <header><div><p class="eyebrow">{{ lesson?.purpose === 'onboarding' ? 'Onboarding' : lesson?.paid ? 'Assigned learning' : 'On-demand training' }}</p><h2>{{ lesson?.definition.title || 'Guide training' }}</h2></div><button type="button" :disabled="busy" @click="close">Save &amp; close</button></header>
     <p v-if="error" role="alert" class="training-error">{{ error }} <button @click="load">Reload</button></p>
     <p v-if="!lesson" role="status">Loading your guide and learning record…</p>
@@ -11,10 +11,10 @@
       </div>
       <p v-if="activity.error.value" role="alert" class="training-error">{{ activity.error.value }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
-      <p class="edition-note">{{ lesson.book.metadata?.beta ? 'Supplied guide edition' : `Edition v${lesson.book.version.version_number}` }} · {{ lesson.definition.requiredSections.length }} core sections · {{ lesson.definition.questions.length }} questions with feedback. Reveal the key points, try workplace scenarios and explore their explanations. There is no score or pass/fail result.</p>
+      <p class="edition-note">{{ lesson.book.metadata?.beta ? 'Supplied guide edition' : lesson.definition.packageRef ? `Package v${lesson.definition.packageRef.version || lesson.definition.packageRef.packageVersion || '1'}` : `Edition v${lesson.book.version?.version_number || 1}` }} · {{ lesson.definition.requiredSections.length }} core sections · {{ lesson.definition.questions.length }} questions with feedback. Review the source policy, try workplace scenarios and explore their explanations. There is no score or pass/fail result.</p>
       <p v-if="lesson.key === 'counseling-guide' || lesson.book.metadata?.learningPurpose === 'orientation'" class="edition-note"><strong>Orientation only.</strong> A saved completion is not a clinical skills assessment, certification or authorization to practice a technique.</p>
       <nav class="learning-tabs" aria-label="Learning activity"><button :aria-pressed="tab === 'learn'" @click="tab = 'learn'">Interactive lessons</button><button :aria-pressed="tab === 'read'" @click="tab = 'read'">Full guide · Read &amp; ask · {{ readCount }}/{{ lesson.definition.requiredSections.length }}</button><button :aria-pressed="tab === 'quiz'" @click="openQuiz">Reflect &amp; reveal{{ lesson.status === 'completed' ? ' · Complete' : '' }}</button></nav>
-      <GuideLessonDeck v-if="lesson" v-show="tab === 'learn'" :lesson="lesson" :busy="busy" :save-reading="saveDeckReading" :reveal-reflection="saveReflection" @source="openSection" @finish="submitQuiz" />
+      <GuideLessonDeck v-if="lesson" v-show="tab === 'learn'" :lesson="lesson" :busy="busy" :save-reading="saveDeckReading" :reveal-reflection="saveReflection" :save-checkpoint="lesson.capabilities?.resumeCheckpoint ? saveCheckpoint : undefined" @source="openSection" @finish="submitQuiz" />
       <div v-show="tab === 'read'">
         <div v-if="allRead && lesson.status !== 'completed'" class="reading-ready" role="status"><div><strong>Reading complete. Put it into practice.</strong><p>Try {{ lesson.definition.questions.length }} questions and get feedback linked to your guide.</p></div><button class="primary" @click="openQuiz">Start reflection questions →</button><button v-if="optionalPractice" class="text-action" :disabled="busy" @click="skipQuiz">Skip reflection questions for now</button></div>
         <details class="reading-plan"><summary><strong>Your learning path</strong><span>{{ readCount }} of {{ lesson.definition.requiredSections.length }} sections reviewed · then {{ lesson.definition.questions.length }} questions</span></summary><p>{{ lesson.definition.description || 'Review the core sections, then apply what you learned in the reflection questions.' }}</p><ol><li v-for="slug in lesson.definition.requiredSections" :key="slug"><button :aria-current="selectedSlug === slug ? 'step' : undefined" @click="openSection(slug)"><span aria-hidden="true">{{ lesson.readSections.includes(slug) ? '✓' : '○' }}</span> {{ titleFor(slug) }}</button></li></ol></details>
@@ -51,6 +51,7 @@ import { useRouter, useRoute } from 'vue-router';
 import api from '../../services/api';
 import Book from '../handbook/WorkplaceHandbookBook.vue';
 import GuideLessonDeck from './GuideLessonDeck.vue';
+import '../../styles/plotlineLearning.css';
 import { useGuideTrainingActivity } from '../../composables/useGuideTrainingActivity';
 const props = defineProps({ agencyId: [Number, String], learningId: { type: [Number, String], required: true }, http: { type: Object, default: () => api }, apiBase: { type: String, default: '/provider-update/document-learning' } });
 const emit = defineEmits(['close', 'completed', 'handbook-link']);
@@ -66,7 +67,7 @@ const readCount = computed(() => lesson.value?.definition.requiredSections.filte
 const nextUnread = computed(() => lesson.value?.definition.requiredSections.find(s => !lesson.value.readSections.includes(s)));
 const answeredCount = computed(() => lesson.value?.definition.questions.filter((q, i) => Number.isInteger(answers.value[i]) && answers.value[i] >= 0 && answers.value[i] < q.options.length).length || 0);
 const allRead = computed(() => lesson.value?.definition.requiredSections.every(s => lesson.value.readSections.includes(s)));
-const fontStyle = { '--learning-font': 'var(--font-ptco)' };
+const fontStyle = { '--learning-font': "'Plotline Inter', var(--font-ptco), sans-serif" };
 const answerFor = feedback => feedback.answer || lesson.value?.definition.questions.find(q => q.id === feedback.id)?.options[feedback.correctAnswer] || 'Suggested response';
 const titleFor = slug => lesson.value?.book.sections.find(s => s.slug === slug)?.title || slug;
 async function load() {
@@ -96,6 +97,10 @@ async function markRead(slug) {
   try { const { data } = await props.http.post(`${base.value}/reading`, { agencyId: props.agencyId, slug }); lesson.value.readSections = data.readSections; if (allRead.value) await openQuiz(); else await openSection(nextUnread.value); }
   catch (e) { error.value = e.response?.data?.error?.message || 'Reading progress could not be saved.'; }
   finally { busy.value = false; }
+}
+async function saveCheckpoint(payload) {
+  const { data } = await props.http.put(`${base.value}/checkpoint`, { ...payload, agencyId: props.agencyId });
+  lesson.value.resumeCheckpoint = data.resumeCheckpoint || data;
 }
 async function saveDeckReading(slug) {
   const { data } = await props.http.post(`${base.value}/reading`, { agencyId: props.agencyId, slug });
@@ -186,4 +191,17 @@ onBeforeUnmount(() => { sequence++; });
 .document-learning-player:deep(.handbook-book){margin-bottom:24px}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #526f95;outline-offset:3px}
 @media(max-width:600px){.knowledge-check fieldset{padding:14px}.knowledge-check legend{font-size:14px}.reading-confirmation{height:132px;flex-direction:column;justify-content:center;align-items:stretch;gap:8px;padding:10px 12px}.reading-confirmation button{width:100%;min-width:0}.reading-plan summary span{display:block;margin:6px 0 0}.reading-ready{padding:16px}.reading-ready button{width:100%}}
+
+.document-learning-player{color:var(--pl-ink)}
+.document-learning-player>header{margin:22px 0 16px;align-items:center}
+.document-learning-player>header h2{font:500 25px/1.4 'Plotline Sora',sans-serif;letter-spacing:-.04em;color:var(--pl-ink)}
+.document-learning-player>header .eyebrow{font-size:9px;color:var(--pl-muted);margin:0 0 5px}
+.document-learning-player>.learning-tabs{gap:24px;border-bottom:1px solid var(--pl-line);margin:18px 0 24px}
+.document-learning-player>.learning-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 0;background:transparent;color:var(--pl-muted);font-size:12px}
+.document-learning-player>.learning-tabs [aria-pressed=true]{border-bottom-color:var(--pl-pine);color:var(--pl-ink);font-weight:600}
+.document-learning-player .time-banner{background:var(--pl-soft);border-color:var(--pl-line);color:var(--pl-ink);font-size:11px;padding:10px 15px}
+.document-learning-player .time-banner p{font-size:11px;margin:4px 0}
+.document-learning-player .time-banner summary{color:var(--pl-muted)}
+.document-learning-player .time-banner button{font-size:11px;padding:8px 12px;min-height:40px}
+.document-learning-player .edition-note{font-size:10px;color:var(--pl-muted);line-height:1.7}
 </style>

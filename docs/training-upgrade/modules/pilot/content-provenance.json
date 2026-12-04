@@ -1,0 +1,200 @@
+{
+  "sourceExport": "training-content/complete-training-1-mandated-reporting-sop-itsco.json",
+  "sourceExportSha256": "f0bb897e3e39be8d624dca7fdf2b7c520c25ef6d815b74090925e2981b5da66a",
+  "exportCommit": "acada9f7ba381cf349ccb6d32e118fcea92c5eed",
+  "identity": {
+    "definitionKey": "mandated-reporting-sop::itsco",
+    "documentKey": "mandated-reporting-sop",
+    "tenants": [
+      "itsco"
+    ],
+    "sourceVersionId": 1,
+    "sourceRevision": "a53354907a24f91e52484a7854fc3b85b13960c9226bfbde1d08b3bed05d0d0a",
+    "courseRevision": "cc39631e404d8b5525efbf7e994010b576290e95337a48da84719a129e66b35e"
+  },
+  "preserved": {
+    "requiredSections": [
+      "safety-and-purpose",
+      "child-reporting-duty",
+      "recognize-without-investigating",
+      "third-party-information",
+      "make-and-confirm-report",
+      "adult-reporting-route",
+      "company-reporting-context",
+      "privacy-and-communication",
+      "documentation",
+      "billing-and-work-time",
+      "follow-up-and-support",
+      "itsco-school-reporting"
+    ],
+    "questionIds": [
+      "emergency",
+      "timing",
+      "bias",
+      "third-party",
+      "prior",
+      "adult",
+      "privacy",
+      "billing",
+      "communication",
+      "school"
+    ],
+    "formalAcknowledgment": null,
+    "completionMode": "reflection"
+  },
+  "sectionVerification": [
+    {
+      "slug": "safety-and-purpose",
+      "title": "Start here · Safety comes first",
+      "required": true,
+      "expectedSha256": "c9f025a15287c51241365d9e775b3a49bdcc581941780406afadbeaf69939782",
+      "actualSha256": "c9f025a15287c51241365d9e775b3a49bdcc581941780406afadbeaf69939782",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "child-reporting-duty",
+      "title": "Children · Threshold, timing and responsibility",
+      "required": true,
+      "expectedSha256": "bb873d02255d030bc5a7e28e02e986f89d96d1e85e8020935eabd86bcbda5a6a",
+      "actualSha256": "bb873d02255d030bc5a7e28e02e986f89d96d1e85e8020935eabd86bcbda5a6a",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "recognize-without-investigating",
+      "title": "Recognize concerns · Report facts, not conclusions",
+      "required": true,
+      "expectedSha256": "973a2a8742159dd22d902f3131e257c1c5e40070aefdf8a9420d10eca1191cd8",
+      "actualSha256": "973a2a8742159dd22d902f3131e257c1c5e40070aefdf8a9420d10eca1191cd8",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "third-party-information",
+      "title": "Third-party concerns · Preserve uncertainty and safety",
+      "required": true,
+      "expectedSha256": "d8b091f57cd2c90c0d9f11716672df5b233d04f03611015560e5b15c82a10db1",
+      "actualSha256": "d8b091f57cd2c90c0d9f11716672df5b233d04f03611015560e5b15c82a10db1",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "make-and-confirm-report",
+      "title": "Make the report · Information and confirmation",
+      "required": true,
+      "expectedSha256": "d3dfd55decd540a437bf1348ba01d4ff16690b665bbfe7ae0fe2ec63ae2295b0",
+      "actualSha256": "d3dfd55decd540a437bf1348ba01d4ff16690b665bbfe7ae0fe2ec63ae2295b0",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "adult-reporting-route",
+      "title": "At-risk adults · A separate reporting route",
+      "required": true,
+      "expectedSha256": "b50f454f6eca2c46c028f0aee8bc8658d11ba90734b5609dd64c74c37dc9ab1f",
+      "actualSha256": "b50f454f6eca2c46c028f0aee8bc8658d11ba90734b5609dd64c74c37dc9ab1f",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "company-reporting-context",
+      "title": "Your agency · Settings and coordination",
+      "required": true,
+      "expectedSha256": "4b6d89c57e9dfc2089db4dc9965b2e5b1df97bc1fc508944a879bc62998590a2",
+      "actualSha256": "4b6d89c57e9dfc2089db4dc9965b2e5b1df97bc1fc508944a879bc62998590a2",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "privacy-and-communication",
+      "title": "Privacy · Consultation and family communication",
+      "required": true,
+      "expectedSha256": "ba9c8f4d2215a797521f38985d95afc540d0b6478b74f84a0f79f5aa4651e72e",
+      "actualSha256": "ba9c8f4d2215a797521f38985d95afc540d0b6478b74f84a0f79f5aa4651e72e",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "documentation",
+      "title": "Document in the app · Facts, actions and follow-up",
+      "required": true,
+      "expectedSha256": "2633497f7570c19ab3928e811b831b6a69ab78f816e223ff8faf3ac391248805",
+      "actualSha256": "2633497f7570c19ab3928e811b831b6a69ab78f816e223ff8faf3ac391248805",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "billing-and-work-time",
+      "title": "T1017 · Reporting is not automatic billing",
+      "required": true,
+      "expectedSha256": "49e883352b92a8b348d045acf5116ed0588276179d2e495068bcc50422b3b84d",
+      "actualSha256": "49e883352b92a8b348d045acf5116ed0588276179d2e495068bcc50422b3b84d",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "follow-up-and-support",
+      "title": "Follow up · Support the client and reporter",
+      "required": true,
+      "expectedSha256": "72f972d0d4526c065b9f57999d8a9b344f1e9ccb2827fd26191174480936ea56",
+      "actualSha256": "72f972d0d4526c065b9f57999d8a9b344f1e9ccb2827fd26191174480936ea56",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "references-and-changes",
+      "title": "References and changes · Keep the procedure current",
+      "required": false,
+      "expectedSha256": "6f4ae7ef717d21c3124af3ebcdb42fcc4186bd62b208aa4aacce79057d7fd0b9",
+      "actualSha256": "6f4ae7ef717d21c3124af3ebcdb42fcc4186bd62b208aa4aacce79057d7fd0b9",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    },
+    {
+      "slug": "itsco-school-reporting",
+      "title": "ITSCO only · School reporting and coordination",
+      "required": true,
+      "expectedSha256": "7a0406efa5b178e31a2745da3a8eb6002eaa6b4b17b153a4723c5573055e4eb5",
+      "actualSha256": "7a0406efa5b178e31a2745da3a8eb6002eaa6b4b17b153a4723c5573055e4eb5",
+      "matches": true,
+      "wordingStatus": "supplied-source-unchanged"
+    }
+  ],
+  "proposedEditorialChanges": [
+    {
+      "field": "presentation.lessons",
+      "change": "Five chapter labels and grouping; source reading is never summarized away.",
+      "requires": "Owner design/content review"
+    },
+    {
+      "field": "metadata.objectives",
+      "change": "Three learning objectives based on supplied material.",
+      "requires": "Owner content review"
+    },
+    {
+      "field": "metadata.estimatedMinutes",
+      "change": "25-minute display estimate. Not a minimum, pay promise or time credit.",
+      "requires": "Owner length preference and pilot timing"
+    },
+    {
+      "field": "resources",
+      "change": "Named resource list using links already present in source.",
+      "requires": "Owner review of link availability; production runtime must retain scoped app navigation"
+    }
+  ],
+  "notAdded": [
+    "No new legal deadline or reporting rule",
+    "No graded assessment",
+    "No acknowledgment checkbox",
+    "No new retry limit",
+    "No video viewing requirement",
+    "No certification or professional credential claim"
+  ],
+  "sourceMediaGaps": [
+    "No training video binary",
+    "No VTT captions or transcript",
+    "Founder portrait URLs refer to intentionally excluded staff photos; not needed by pilot interface"
+  ],
+  "publicationStatus": "review-candidate"
+}

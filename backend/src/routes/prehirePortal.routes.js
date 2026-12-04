@@ -136,6 +136,7 @@ router.get('/:token/document-learning', portalLearning('catalog'));
 router.get('/:token/document-learning/courses/:key/read', portalLearning('read'));
 router.post('/:token/document-learning/courses/:key/start', portalLearning('start'));
 router.get('/:token/document-learning/enrollments/:id', portalLearning('detail'));
+router.put('/:token/document-learning/enrollments/:id/checkpoint', portalLearning('checkpoint'));
 router.post('/:token/document-learning/enrollments/:id/reading', portalLearning('reading'));
 router.post('/:token/document-learning/enrollments/:id/reflection', portalLearning('reflection'));
 router.post('/:token/document-learning/enrollments/:id/quiz', portalLearning('quiz'));

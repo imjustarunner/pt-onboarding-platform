@@ -1,0 +1,11 @@
+# Crisis course illustration
+
+**Project asset:** `repo/frontend/public/assets/plotline/learning/crisis-support-illustration-v1.png`
+
+**Method:** built-in image generation tool. This is a new proposed editorial illustration, separate from the official PlotLine logos, fonts and supplied photographs. It depicts fictional adult professionals and is used in the introduction and an optional staff-support image block. It contains no instructional text or active-emergency depiction.
+
+The original PNG is included without image editing. The self-contained HTML embeds it. The module JSON references its public app URL; deploy the asset at that path before publishing. Proposed alt text and caption are in the module. Style and placement remain subject to Michael's content/design review.
+
+## Generation prompt
+
+Use case: illustration-story. Asset type: a refined editorial illustration for the hero and opening lesson of PlotLine's adult employee course, Crisis & Emergency Response, for ITSCO school counseling staff. Create one wide landscape illustration, approximately 2:1. Scene: a quiet, contemporary school counseling office opening toward a sunlit corridor; two adult professionals calmly coordinate beside a desk, one seated with a notebook and one standing nearby with an open, attentive posture. The setting should suggest preparedness, human connection and clear communication, without depicting an active emergency. Through a broad window show a restrained Colorado mountain silhouette. Sophisticated hand-painted editorial style with precise, elegant shapes, subtle paper texture and believable adult proportions; professional rather than cute. Official visual direction: warm ivory #F7F5EF, deep pine #214E3C, sage #AEBEAC, muted terracotta #C27A60, charcoal, small warm ochre accents. Compose the human activity in the center/right, with generous quiet wall and soft architectural shapes on the left. No words, letters, numbers, logos, text, UI, labels, medical symbols, emergency lights or dramatic distressed faces. Avoid childish cartoons, exaggerated heads, gradients that resemble generic SaaS stock art, and visual claims about clinical procedures. This image will support a training interface; all instructional wording will be rendered separately as accessible HTML.
