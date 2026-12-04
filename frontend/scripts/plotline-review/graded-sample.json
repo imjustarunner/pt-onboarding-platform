@@ -1,0 +1,30 @@
+{
+  "title": "Policy check",
+  "description": "You need 80% to continue. Retakes allowed.",
+  "minimumScore": 80,
+  "allowRetake": true,
+  "maxAttempts": 3,
+  "randomizeAnswers": false,
+  "questions": [
+    {
+      "question": "Is it OK to share your login so a coworker can \u201cjust finish one form\u201d?",
+      "type": "true_false",
+      "correctAnswer": "false",
+      "explanation": "Credentials are never shared. Use proper coverage handoff instead.",
+      "remediationHtml": "<p>Re-read the credential section of the policy summary.</p>"
+    },
+    {
+      "question": "A coworker asks for a client roster on personal email. What should you do?",
+      "type": "multiple_choice",
+      "options": [
+        "Decline and use an approved channel",
+        "Send it if they are trustworthy",
+        "Text a screenshot instead",
+        "Post it in a group chat"
+      ],
+      "correctAnswer": "Decline and use an approved channel",
+      "explanation": "Protected data stays in approved systems only.",
+      "remediationHtml": "<p>Review the scenario block above.</p>"
+    }
+  ]
+}

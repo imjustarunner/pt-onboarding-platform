@@ -1,437 +1,172 @@
 <template>
-  <div class="quiz-container">
-    <div v-if="content.title" class="quiz-header">
-      <h3>{{ content.title }}</h3>
+  <section class="quiz-container" :aria-label="content.title || 'Graded assessment'" :aria-busy="submitting">
+    <header class="quiz-header">
+      <p class="assessment-label">Graded assessment</p>
+      <h3 v-if="content.title">{{ content.title }}</h3>
       <p v-if="content.description">{{ content.description }}</p>
+      <p class="assessment-rules">
+        <span v-if="effectiveMinimum != null">{{ effectiveMinimum }}% required to pass.</span>
+        <span v-if="effectiveMax"> Up to {{ effectiveMax }} {{ effectiveMax === 1 ? 'attempt' : 'attempts' }}.</span>
+        <span v-if="content.allowRetake === false"> One submission; retakes are unavailable.</span>
+      </p>
+    </header>
+
+    <div v-if="errorMessage" ref="errorSummary" class="quiz-error" role="alert" tabindex="-1">
+      <strong>Submission needs attention</strong>
+      <p>{{ errorMessage }}</p>
+      <button v-if="!attemptsLocked && !disabled && !submitted" type="button" class="quiz-button" :disabled="submitting" @click="submitQuiz">{{ submitting ? 'Submitting…' : 'Retry submission' }}</button>
     </div>
-    
-    <div v-if="submitted && lastScore !== null" class="quiz-result">
-      <div :class="['result-badge', passed ? 'passed' : 'failed']">
-        {{ passed ? '✓ Passed' : '✗ Failed' }}
-      </div>
-      <p class="score">Your Score: {{ lastScore }}%</p>
-      <p v-if="content.minimumScore != null || minimumScore != null" class="minimum-score">
-        Minimum Required: {{ minimumScore ?? content.minimumScore }}%
-      </p>
-      <p v-if="attemptCount != null" class="attempt-meta">
-        Attempt {{ attemptCount }}<span v-if="maxAttempts"> of {{ maxAttempts }}</span>
-      </p>
+
+    <section v-if="submitted && lastScore !== null" ref="resultSummary" class="quiz-result" aria-label="Assessment result" tabindex="-1" aria-live="polite">
+      <span :class="['result-badge', passed ? 'passed' : 'failed']">{{ passed ? 'Passed' : 'Not yet passed' }}</span>
+      <h3 class="score">{{ lastScore }}<span>%</span></h3>
+      <p v-if="effectiveMinimum != null" class="minimum-score">{{ effectiveMinimum }}% required to pass</p>
+      <p v-if="attemptCount != null" class="attempt-meta">Attempt {{ attemptCount }}<span v-if="effectiveMax"> of {{ effectiveMax }}</span></p>
       <div v-if="!passed && remediation.length" class="remediation-panel">
-        <h4>Review these topics before retrying</h4>
-        <div v-for="item in remediation" :key="item.questionIndex" class="remediation-item">
-          <p class="remediation-q">{{ item.question }}</p>
-          <p v-if="item.explanation" class="remediation-explain">{{ item.explanation }}</p>
-          <div v-if="item.remediationHtml" class="remediation-html" v-html="item.remediationHtml" />
-        </div>
+        <h4>Review before trying again</h4>
+        <article v-for="(item, index) in remediation" :key="`${item.questionIndex ?? index}`" class="remediation-item">
+          <h5>{{ item.question }}</h5>
+          <p v-if="item.explanation">{{ item.explanation }}</p>
+          <div v-if="item.remediationHtml" class="remediation-html" v-html="cleanHtml(item.remediationHtml)" />
+        </article>
       </div>
-      <button v-if="!passed && canRetake" @click="resetQuiz" class="btn btn-primary">
-        Retake Quiz
-      </button>
-      <p v-else-if="!passed && !canRetake" class="muted">No retakes remaining for this quiz.</p>
-    </div>
-    
-    <div v-else-if="disabled" class="quiz-disabled">
-      <p>This quiz has been completed. You cannot retake it.</p>
-    </div>
+      <button v-if="!passed && canRetake && !disabled" type="button" @click="resetQuiz" class="quiz-button primary">Try again</button>
+      <p v-else-if="!passed && !canRetake" class="muted">No retakes remain. Contact your training administrator for the next step.</p>
+      <p v-if="passed" class="muted">Your assessment result is saved. Complete any remaining lesson requirements to finish the training.</p>
+    </section>
+
+    <p v-else-if="disabled" class="quiz-disabled" role="status">This assessment is closed. Your existing training record is preserved.</p>
+    <p v-else-if="attemptsLocked" class="quiz-disabled" role="status">No attempts remain. Contact your training administrator for the next step.</p>
+    <p v-else-if="!displayQuestions.length" class="quiz-disabled" role="status">This assessment has no questions. Contact your training administrator.</p>
     <form v-else @submit.prevent="submitQuiz" class="quiz-form">
-      <div
-        v-for="(question, index) in displayQuestions"
-        :key="index"
-        class="question-item"
-      >
-        <div class="question-header">
-          <span class="question-number">Question {{ index + 1 }}</span>
-          <span class="question-type">{{ getQuestionTypeLabel(question.type) }}</span>
-        </div>
-        <p class="question-text">{{ question.question }}</p>
-        
+      <fieldset v-for="(question, index) in displayQuestions" :key="question.id || index" class="question-item" :disabled="submitting">
+        <legend><span class="question-number">Question {{ index + 1 }} of {{ displayQuestions.length }}</span><span class="question-text">{{ question.question }}</span></legend>
+        <p class="question-type">{{ getQuestionTypeLabel(question.type) }}</p>
         <div v-if="question.type === 'multiple_choice'" class="options">
-          <label
-            v-for="(option, optIndex) in question.options"
-            :key="optIndex"
-            class="option-label"
-          >
-            <input
-              type="radio"
-              :name="`question-${index}`"
-              :value="optionDisplayText(option)"
-              v-model="answers[index]"
-              required
-            />
+          <label v-for="(option, optIndex) in question.options" :key="optIndex" class="option-label" :class="{ selected: answers[index] === optionDisplayText(option) }">
+            <input type="radio" :name="`${instanceId}-question-${index}`" :value="optionDisplayText(option)" v-model="answers[index]" required />
             <span>{{ optionDisplayText(option) }}</span>
           </label>
         </div>
-        
         <div v-else-if="question.type === 'true_false'" class="options">
-          <label class="option-label">
-            <input
-              type="radio"
-              :name="`question-${index}`"
-              value="true"
-              v-model="answers[index]"
-              required
-            />
-            <span>True</span>
-          </label>
-          <label class="option-label">
-            <input
-              type="radio"
-              :name="`question-${index}`"
-              value="false"
-              v-model="answers[index]"
-              required
-            />
-            <span>False</span>
+          <label v-for="value in ['true', 'false']" :key="value" class="option-label" :class="{ selected: answers[index] === value }">
+            <input type="radio" :name="`${instanceId}-question-${index}`" :value="value" v-model="answers[index]" required />
+            <span>{{ value === 'true' ? 'True' : 'False' }}</span>
           </label>
         </div>
-        
         <div v-else-if="question.type === 'text'" class="text-answer">
-          <textarea
-            v-model="answers[index]"
-            :placeholder="question.placeholder || 'Enter your answer'"
-            required
-            rows="3"
-          ></textarea>
+          <label :for="`${instanceId}-answer-${index}`" class="sr-only">Your answer to question {{ index + 1 }}</label>
+          <textarea :id="`${instanceId}-answer-${index}`" v-model="answers[index]" :placeholder="question.placeholder || 'Enter your answer'" required rows="3" />
         </div>
-      </div>
-      
-      <button type="submit" class="btn btn-primary" :disabled="submitting">
-        {{ submitting ? 'Submitting...' : 'Submit Quiz' }}
-      </button>
+      </fieldset>
+      <footer class="quiz-actions">
+        <p role="status">{{ answeredCount }} of {{ displayQuestions.length }} answered</p>
+        <button type="submit" class="quiz-button primary" :disabled="submitting">{{ submitting ? 'Submitting…' : 'Submit assessment' }}</button>
+      </footer>
     </form>
-  </div>
+  </section>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, inject } from 'vue';
+import { ref, computed, nextTick, watch, inject, useId, onBeforeUnmount } from 'vue';
+import DOMPurify from 'dompurify';
 import api from '../services/api';
 import { optionDisplayText } from '../utils/trainingContentNormalize.js';
 
 const portalTraining = inject('portalTraining', null);
 const props = defineProps({
-  moduleId: {
-    type: [String, Number],
-    required: true
-  },
-  content: {
-    type: Object,
-    required: true
-  },
-  disabled: {
-    type: Boolean,
-    default: false
-  }
+  moduleId: { type: [String, Number], required: true },
+  content: { type: Object, required: true },
+  disabled: { type: Boolean, default: false },
+  // The app keeps its existing API client. An isolated review can inject a
+  // deterministic transport without changing the real assessment component.
+  http: { type: Object, default: null },
+  // Optional caller-owned server result for a resumed assessment. This never
+  // manufactures an attempt or regrades an existing score in the browser.
+  initialResult: { type: Object, default: null }
 });
-
 const emit = defineEmits(['quiz-completed']);
+const instanceId = `quiz-${useId()}`;
+let stateVersion = 0;
+const answers = ref([]), submitted = ref(false), submitting = ref(false);
+const lastScore = ref(null), passed = ref(false), remediation = ref([]);
+const serverRetakesAllowed = ref(true), attemptCount = ref(null), maxAttempts = ref(null), minimumScore = ref(null);
+const shuffledQuestions = ref([]), errorMessage = ref(''), errorSummary = ref(null), resultSummary = ref(null);
+const positiveLimit = value => Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+const effectiveMax = computed(() => positiveLimit(maxAttempts.value ?? props.content.maxAttempts));
+const effectiveMinimum = computed(() => minimumScore.value ?? props.content.minimumScore ?? null);
+const attemptsLocked = computed(() => (effectiveMax.value != null && attemptCount.value != null && attemptCount.value >= effectiveMax.value) || (props.content.allowRetake === false && Number(attemptCount.value) > 0) || !serverRetakesAllowed.value);
+const canRetake = computed(() => !attemptsLocked.value && props.content.allowRetake !== false);
+const displayQuestions = computed(() => props.content.randomizeAnswers ? shuffledQuestions.value : (props.content.questions || []));
+const answeredCount = computed(() => answers.value.filter(answer => answer != null && String(answer).trim() !== '').length);
+const cleanHtml = value => DOMPurify.sanitize(String(value || ''), { USE_PROFILES: { html: true } });
 
-const answers = ref([]);
-const submitted = ref(false);
-const submitting = ref(false);
-const lastScore = ref(null);
-const passed = ref(false);
-const remediation = ref([]);
-const canRetake = ref(true);
-const attemptCount = ref(null);
-const maxAttempts = ref(null);
-const minimumScore = ref(null);
-const shuffledQuestions = ref([]);
-const questionMappings = ref([]); // Maps shuffled indices to original indices
-
-// Shuffle array function
-const shuffleArray = (array) => {
-  const shuffled = [...array];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
-  return shuffled;
-};
-
-// Get display questions (randomized if needed)
-const displayQuestions = computed(() => {
-  if (props.content.randomizeAnswers) {
-    return shuffledQuestions.value;
-  }
-  return props.content.questions || [];
-});
-
-const initializeAnswers = () => {
-  answers.value = new Array(props.content.questions?.length || 0).fill('');
-};
-
-const initializeShuffledQuestions = () => {
-  if (!props.content.questions) return;
-  
-  shuffledQuestions.value = props.content.questions.map((q, originalIndex) => {
-    if (q.type === 'multiple_choice' && props.content.randomizeAnswers && q.options) {
-      // Create mapping of shuffled indices to original indices
-      const optionIndices = q.options.map((_, i) => i);
-      const shuffledIndices = shuffleArray(optionIndices);
-      
-      // Find where the correct answer moved to
-      const correctOriginalIndex = typeof q.correctAnswer === 'number' ? q.correctAnswer : 0;
-      const correctNewIndex = shuffledIndices.indexOf(correctOriginalIndex);
-      
-      const shuffledOptions = shuffledIndices.map((i) => optionDisplayText(q.options[i]));
-      const correctText = optionDisplayText(q.options[correctOriginalIndex]);
-      return {
-        ...q,
-        options: shuffledOptions,
-        correctAnswer: correctText,
-        originalIndex: originalIndex
-      };
-    }
-    return { ...q, originalIndex: originalIndex };
-  });
-};
-
-const getQuestionTypeLabel = (type) => {
-  const labels = {
-    'multiple_choice': 'Multiple Choice',
-    'true_false': 'True/False',
-    'text': 'Text Answer'
-  };
-  return labels[type] || type;
-};
-
-const submitQuiz = async () => {
+function shuffle(array) {
+  const result = [...array];
+  for (let i = result.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [result[i], result[j]] = [result[j], result[i]]; }
+  return result;
+}
+function initializeQuestions() {
+  const questions = Array.isArray(props.content.questions) ? props.content.questions : [];
+  answers.value = new Array(questions.length).fill('');
+  // Only options are shuffled. Submissions always send their displayed text,
+  // in the original question order. A correct-answer key is unnecessary.
+  shuffledQuestions.value = questions.map(question => ({ ...question, ...(question.type === 'multiple_choice' ? { options: props.content.randomizeAnswers ? shuffle(question.options || []) : [...(question.options || [])] } : {}) }));
+}
+function getQuestionTypeLabel(type) { return ({ multiple_choice: 'Choose one response', true_false: 'Choose true or false', text: 'Write your answer' })[type] || 'Choose a response'; }
+async function focusError(message) { errorMessage.value = message; await nextTick(); errorSummary.value?.focus(); }
+function applyResult(data) {
+  const score = data.attempt?.score ?? data.score;
+  if (score == null || !Number.isFinite(Number(score)) || typeof data.passed !== 'boolean') throw new Error('The assessment result could not be confirmed. Your answers are still here. Try again.');
+  lastScore.value = Number(score); passed.value = data.passed;
+  remediation.value = Array.isArray(data.remediation) ? data.remediation : [];
+  serverRetakesAllowed.value = data.allowRetake !== false;
+  attemptCount.value = data.attemptCount != null ? Number(data.attemptCount) : attemptCount.value;
+  maxAttempts.value = data.maxAttempts ?? props.content.maxAttempts ?? null;
+  minimumScore.value = data.minimumScore ?? props.content.minimumScore ?? null;
+  submitted.value = true;
+}
+async function submitQuiz() {
+  if (submitting.value || submitted.value || props.disabled || attemptsLocked.value) return;
+  if (!displayQuestions.value.length || answeredCount.value !== displayQuestions.value.length) { await focusError('Answer every question before submitting.'); return; }
+  errorMessage.value = ''; submitting.value = true;
+  const requestVersion = stateVersion;
   try {
-    submitting.value = true;
-
-    const totalQuestions = props.content.questions?.length || 0;
-    // Map display-order answers back to original question order for the server
-    const answersInOrder = new Array(totalQuestions).fill('');
-    displayQuestions.value.forEach((question, displayIndex) => {
-      const originalIndex = question.originalIndex !== undefined ? question.originalIndex : displayIndex;
-      answersInOrder[originalIndex] = answers.value[displayIndex];
-    });
-
-    const res = portalTraining?.enabled.value
-      ? await portalTraining.post('/quiz', { answers: answersInOrder })
-      : await api.post(`/quizzes/${props.moduleId}/submit`, { answers: answersInOrder });
-    const data = res.data || {};
-    const score = data.attempt?.score ?? data.score ?? 0;
-    const passedValue = Boolean(data.passed);
-
-    lastScore.value = score;
-    passed.value = passedValue;
-    remediation.value = Array.isArray(data.remediation) ? data.remediation : [];
-    canRetake.value = data.allowRetake !== false && (props.content.allowRetake !== false);
-    attemptCount.value = data.attemptCount ?? null;
-    maxAttempts.value = data.maxAttempts ?? props.content.maxAttempts ?? null;
-    minimumScore.value = data.minimumScore ?? props.content.minimumScore ?? null;
-    submitted.value = true;
-
-    emit('quiz-completed', {
-      score,
-      passed: passedValue,
-      totalQuestions,
-      minimumScore: minimumScore.value,
-      remediation: remediation.value
-    });
+    const payload = { answers: [...answers.value] };
+    const response = portalTraining?.enabled.value
+      ? await portalTraining.post('/quiz', payload)
+      : await (props.http || api).post(`/quizzes/${props.moduleId}/submit`, payload);
+    if (requestVersion !== stateVersion) return;
+    applyResult(response.data || {});
+    emit('quiz-completed', { score: lastScore.value, passed: passed.value, totalQuestions: displayQuestions.value.length, minimumScore: minimumScore.value, remediation: remediation.value });
+    await nextTick(); resultSummary.value?.focus();
   } catch (error) {
-    alert(error.response?.data?.error?.message || 'Failed to submit quiz');
-  } finally {
-    submitting.value = false;
-  }
-};
-
-const resetQuiz = () => {
-  submitted.value = false;
-  lastScore.value = null;
-  passed.value = false;
-  remediation.value = [];
-  initializeAnswers();
-  initializeShuffledQuestions();
-};
-
-onMounted(() => {
-  initializeAnswers();
-  initializeShuffledQuestions();
-});
+    if (requestVersion !== stateVersion) return;
+    const data = error.response?.data || {};
+    if (data.attemptCount != null) attemptCount.value = Number(data.attemptCount);
+    if (data.maxAttempts != null) maxAttempts.value = data.maxAttempts;
+    if (data.allowRetake === false) serverRetakesAllowed.value = false;
+    await focusError(data.error?.message || error.message || 'We could not confirm your submission. Your answers are still here. Try again.');
+  } finally { if (requestVersion === stateVersion) submitting.value = false; }
+}
+async function resetQuiz() {
+  if (!canRetake.value || props.disabled || submitting.value) return;
+  submitted.value = false; lastScore.value = null; passed.value = false; remediation.value = []; errorMessage.value = '';
+  initializeQuestions(); await nextTick();
+  // The first radio/text field remains a standard keyboard control.
+  document.getElementsByName(`${instanceId}-question-0`)[0]?.focus();
+  if (displayQuestions.value[0]?.type === 'text') document.getElementById(`${instanceId}-answer-0`)?.focus();
+}
+watch(() => [props.moduleId, props.content, props.initialResult], () => {
+  stateVersion++; submitting.value = false;
+  submitted.value = false; lastScore.value = null; passed.value = false; remediation.value = [];
+  serverRetakesAllowed.value = true; attemptCount.value = null; maxAttempts.value = null; minimumScore.value = null; errorMessage.value = '';
+  initializeQuestions();
+  if (props.initialResult) { try { applyResult(props.initialResult); } catch { errorMessage.value = 'The saved assessment result is unavailable. Reload the training to try again.'; } }
+}, { immediate: true });
+onBeforeUnmount(() => { stateVersion++; });
 </script>
 
 <style scoped>
-.quiz-container {
-  width: 100%;
-}
-
-.quiz-header {
-  margin-bottom: 30px;
-}
-
-.quiz-header h3 {
-  color: #2c3e50;
-  margin-bottom: 10px;
-}
-
-.quiz-header p {
-  color: #7f8c8d;
-}
-
-.remediation-panel {
-  margin: 16px 0;
-  padding: 16px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--warning, #f0ad4e) 12%, white);
-  border: 1px solid color-mix(in srgb, var(--warning, #f0ad4e) 35%, var(--border));
-  text-align: left;
-}
-
-.remediation-panel h4 {
-  margin: 0 0 12px;
-  font-size: 14px;
-}
-
-.remediation-item {
-  margin-bottom: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.remediation-item:last-child {
-  border-bottom: none;
-  margin-bottom: 0;
-  padding-bottom: 0;
-}
-
-.remediation-q {
-  margin: 0 0 6px;
-  font-weight: 600;
-  font-size: 13px;
-}
-
-.remediation-explain,
-.remediation-html {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.attempt-meta {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.muted {
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.quiz-form {
-  max-width: 800px;
-}
-
-.question-item {
-  background: var(--bg-alt);
-  padding: 24px;
-  border-radius: 12px;
-  margin-bottom: 24px;
-  border: 2px solid var(--border);
-}
-
-.question-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-}
-
-.question-number {
-  font-weight: 600;
-  color: #007bff;
-}
-
-.question-type {
-  font-size: 12px;
-  color: #7f8c8d;
-  background: white;
-  padding: 4px 8px;
-  border-radius: 4px;
-}
-
-.question-text {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 16px;
-  line-height: 1.6;
-}
-
-.options {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.option-label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  background: white;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: 2px solid var(--border);
-}
-
-.option-label:hover {
-  background-color: var(--bg-alt);
-  border-color: var(--primary);
-}
-
-.option-label input[type="radio"] {
-  cursor: pointer;
-}
-
-.text-answer textarea {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid #ddd;
-  border-radius: 5px;
-  font-size: 16px;
-  font-family: inherit;
-}
-
-.quiz-result {
-  text-align: center;
-  padding: 48px;
-  background: var(--bg-alt);
-  border-radius: 12px;
-  border: 2px solid var(--border);
-}
-
-.result-badge {
-  display: inline-block;
-  padding: 15px 30px;
-  border-radius: 8px;
-  font-size: 24px;
-  font-weight: 600;
-  margin-bottom: 20px;
-}
-
-.result-badge.passed {
-  background-color: #d4edda;
-  color: #155724;
-}
-
-.result-badge.failed {
-  background-color: #f8d7da;
-  color: #721c24;
-}
-
-.score {
-  font-size: 32px;
-  font-weight: 600;
-  color: #2c3e50;
-  margin-bottom: 10px;
-}
-
-.minimum-score {
-  color: #7f8c8d;
-  margin-bottom: 20px;
-}
+.quiz-container{width:100%;color:var(--text-primary,#1c3328);font-family:inherit}.quiz-header{margin-bottom:24px}.quiz-header h3{font-size:24px;letter-spacing:-.03em;margin:6px 0 10px}.quiz-header p{line-height:1.65}.assessment-label{font-size:11px;text-transform:uppercase;letter-spacing:.13em;font-weight:750;color:var(--primary,#294f40);margin:0}.assessment-rules{font-size:13px;color:var(--text-secondary,#55665d);margin:8px 0}.quiz-form{max-width:820px}.question-item{padding:18px 20px 20px;margin:0 0 22px;border:1px solid var(--border,#d8e0db);border-radius:12px;min-width:0;background:var(--bg,#fff)}.question-item legend{padding:0 6px;max-width:100%}.question-number{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;color:var(--text-secondary,#52655b);margin-bottom:7px}.question-text{display:block;font-size:17px;font-weight:650;line-height:1.55;max-width:680px}.question-type{font-size:12px;color:var(--text-secondary,#52655b);margin:2px 0 14px}.options{display:flex;flex-direction:column;gap:8px}.option-label{display:flex;align-items:flex-start;gap:11px;padding:13px 14px;border:1px solid var(--border,#d5ded7);border-radius:8px;background:var(--bg,#fff);cursor:pointer;line-height:1.55;font-size:14px}.option-label:hover{border-color:var(--primary,#294f40)}.option-label.selected{background:var(--bg-alt,#f1f5f1);border-color:var(--primary,#294f40)}.option-label input{margin-top:4px;accent-color:var(--primary,#294f40);flex-shrink:0}.text-answer textarea{box-sizing:border-box;width:100%;padding:12px;border:1px solid var(--border,#ccd8ce);border-radius:8px;font:inherit;background:var(--bg,#fff);color:inherit}.quiz-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.quiz-actions p{font-size:13px;color:var(--text-secondary,#52655b)}.quiz-button{font:inherit;font-size:14px;font-weight:650;padding:12px 18px;border-radius:8px;border:1px solid var(--border,#c5d2c8);background:var(--bg,#fff);color:inherit;cursor:pointer;min-height:44px}.quiz-button.primary{background:var(--primary,#294f40);border-color:var(--primary,#294f40);color:white}.quiz-button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #b55d42;outline-offset:3px}.quiz-error{padding:17px 18px;background:var(--bg-alt,#fff2ec);border:1px solid #be775f;border-left:4px solid #a94e34;border-radius:8px;margin:0 0 20px;color:var(--text-primary,#652d1e);scroll-margin-top:20px}.quiz-error p{font-size:14px;line-height:1.6;margin:7px 0 12px}.quiz-result{padding:28px;background:var(--bg-alt,#f3f6f2);border:1px solid var(--border,#d8e0db);border-radius:12px}.result-badge{display:inline-flex;padding:7px 10px;border-radius:6px;font-size:12px;font-weight:700}.result-badge.passed{background:#dbeee0;color:#1b5334}.result-badge.failed{background:#f7e5d9;color:#7c3f23}.score{font-size:46px;letter-spacing:-.05em;margin:12px 0 0}.score span{font-size:24px}.minimum-score,.attempt-meta,.muted{color:var(--text-secondary,#52655b);font-size:13px;line-height:1.7}.minimum-score{margin:0}.remediation-panel{margin:24px 0;padding-top:20px;border-top:1px solid var(--border,#d5ded7)}.remediation-panel h4{font-size:16px;margin:0 0 16px}.remediation-item{margin-bottom:18px}.remediation-item h5{font-size:14px;line-height:1.6;margin:0 0 7px}.remediation-item p,.remediation-html{font-size:14px;line-height:1.75;margin:0}.quiz-disabled{padding:20px;background:var(--bg-alt,#f3f6f2);border-radius:8px;line-height:1.7}.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}@media(max-width:600px){.question-item{padding:12px}.question-text{font-size:16px}.quiz-result{padding:20px}.quiz-actions{align-items:stretch;flex-direction:column}.quiz-actions p{margin:0}}
 </style>
-

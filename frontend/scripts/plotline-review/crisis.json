@@ -1,0 +1,936 @@
+{
+  "schemaVersion": "plotline.training-package/1.1",
+  "packageId": "crisis-response-guide-itsco",
+  "packageVersion": "1.0.0",
+  "target": {
+    "engine": "guide_learning",
+    "documentKey": "crisis-response-guide",
+    "tenant": "itsco"
+  },
+  "metadata": {
+    "title": "Crisis & Emergency Response · Read & check",
+    "description": "Recognize concerns, obtain qualified help, report appropriately and document the response.",
+    "audience": [
+      "ITSCO staff using the supplied guide in approved office, remote and school settings"
+    ],
+    "objectives": [
+      "Locate the immediate-response and setting-specific procedure in the supplied guide.",
+      "Distinguish staff support from qualified clinical assessment and hold authority.",
+      "Use the supplied guidance to identify actual location, reporting responsibilities and an accepted handoff.",
+      "Locate the authorized documentation and follow-up guidance without recording client information in a training activity."
+    ],
+    "estimatedMinutes": 35,
+    "tags": [
+      "Policy and practice",
+      "Interactive guide",
+      "ITSCO"
+    ]
+  },
+  "source": {
+    "label": "Supplied ITSCO Crisis & Emergency Response Guide export · December 3, 2026",
+    "exportCommit": "acada9f7ba381cf349ccb6d32e118fcea92c5eed",
+    "approvalStatus": "source-preserved",
+    "notes": [
+      "All 20 source section objects, including each body_html string, title, status and hash, are copied exactly from complete-training-2b-crisis-response-guide-itsco.json. The entire original definition is unchanged.",
+      "All 11 required source sections and all 8 existing reflection questions are presented exactly once. Nine optional source sections remain accessible without becoming required.",
+      "Four decision explorers, a three-slide orientation, an editorial image, chapter labels, objectives and the 35-minute display estimate are newly proposed teaching material. Review them before publication. They add no graded attempt, required response or acknowledgment.",
+      "The source definition retains its historical passingScore:100 for fidelity. Current completion remains reflection: all required source sections read and all existing reflections submitted. Do not introduce a pass/fail gate.",
+      "SourceVersionId:1 is export information, not a production database ID. SourceRevision:5f2dc40aa4cffdc6914bf482dfde1c7bfa6d8ad45160c9f82967e763a832799d. CourseRevision:a02e16441385acd2fcbcf5dee16f01d08ea0b414dffa8c1794de690cf8ffcba4.",
+      "Practice situations assume the circumstances stated in the prompt; they do not assess a real person, create clinical authority, or replace source policy. No new clinical or legal rule is introduced.",
+      "External reference review dates remain those recorded in the supplied source. This learning redesign did not update the clinical/legal source edition or its referenced facts.",
+      "The illustration is a proposed teaching asset. The package references /assets/plotline/learning/crisis-support-illustration-v1.png; ship that asset with the app. No training video or caption file is required by this guide."
+    ]
+  },
+  "book": {
+    "metadata": {
+      "documentKey": "crisis-response-guide",
+      "title": "Crisis & Emergency Response Guide",
+      "organization": "ITSCO",
+      "sourceDate": "2026-10-11",
+      "edition": "Recognize · Respond · Connect",
+      "learningPurpose": "orientation",
+      "crisis": {
+        "jurisdiction": "Colorado",
+        "referencesCheckedOn": "2026-10-10",
+        "safetyPlanningReferencesCheckedOn": "2026-10-11"
+      },
+      "references": [
+        {
+          "id": "988",
+          "title": "Colorado BHA · 988 and emergency response",
+          "url": "https://bha.colorado.gov/988-in-colorado-data-dashboard"
+        },
+        {
+          "id": "nimh",
+          "title": "NIMH · Youth outpatient suicide safety assessment",
+          "url": "https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/youth-outpatient/youth-outpatient-brief-suicide-safety-assessment-guide"
+        },
+        {
+          "id": "nimh-adult",
+          "title": "NIMH · Adult outpatient suicide safety assessment",
+          "url": "https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/adult-outpatient/adult-outpatient-brief-suicide-safety-assessment-guide"
+        },
+        {
+          "id": "telehealth",
+          "title": "HHS · Telebehavioral health emergency planning",
+          "url": "https://telehealth.hhs.gov/providers/best-practice-guides/telehealth-for-behavioral-health/preparing-patients-for-telebehavioral-health/creating-a-telehealth-emergency-plan"
+        },
+        {
+          "id": "child",
+          "title": "Colorado CDHS / CO4Kids · Mandatory reporting",
+          "url": "https://co4kids.org/child-abuse-prevention/mandatory-reporters/"
+        },
+        {
+          "id": "child-law",
+          "title": "Colorado HB 25-1188 · Reporting changes effective September 1, 2025",
+          "url": "https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf"
+        },
+        {
+          "id": "adult",
+          "title": "Colorado Revised Statutes · Title 18, section 18-6.5-108",
+          "url": "https://olls.info/crs/crs2025-title-18.htm"
+        },
+        {
+          "id": "threat",
+          "title": "Colorado Revised Statutes · Title 13, section 13-21-117",
+          "url": "https://olls.info/crs/crs2025-title-13.htm"
+        },
+        {
+          "id": "hold",
+          "title": "Colorado Revised Statutes · Title 27, sections 27-65-102 and 27-65-106",
+          "url": "https://olls.info/crs/crs2025-title-27.htm"
+        },
+        {
+          "id": "billing",
+          "title": "Colorado HCPF · State Behavioral Health Services Billing Manual",
+          "url": "https://hcpf.colorado.gov/sbhs-billing-manual"
+        },
+        {
+          "id": "samhsa-safe-t",
+          "title": "SAMHSA · SAFE-T for clinicians",
+          "url": "https://www.samhsa.gov/resource/dbhis/safe-t-pocket-card-suicide-assessment-five-step-evaluation-triage-safe-t-clinicians"
+        }
+      ],
+      "sourceRevision": "5f2dc40aa4cffdc6914bf482dfde1c7bfa6d8ad45160c9f82967e763a832799d",
+      "coverTitle": [
+        "Crisis &",
+        "emergency."
+      ],
+      "coverDescription": "Recognize concerns. Respond with care.\nConnect people with the help they need."
+    },
+    "sections": [
+      {
+        "slug": "immediate-response",
+        "title": "Start here · Immediate response",
+        "parent_slug": null,
+        "sort_order": 0,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "104ab6990944d45a6c08d1b8b6a99542745d2644291168a12b00b67eb0ec2355",
+        "body_html": "\n<p><strong>For immediate danger, an attempt in progress or a medical emergency, call 911 now.</strong> Give the exact location and nature of the emergency. Get to a safer place when needed and follow dispatcher instructions. Do not wait for the guide’s Q&amp;A, an app message, a supervisor’s reply or a completed form.</p>\n<p>For mental health, substance-use or emotional crisis support, call or text <strong>988</strong>. Crisis staff can help identify available services. This is not a substitute for emergency dispatch when immediate physical danger or urgent medical care is involved.</p>\n<p>Alert the available clinical lead and on-site staff as soon as it is safe. Provide support within your training and role. A crisis does not automatically require police; a qualified clinician and crisis responders determine the appropriate response using the actual circumstances.</p>\n<p>This is a staff procedure reference. It cannot assess a person’s safety, dispatch help, authorize detention or replace emergency training. Use the contents and search for policy questions; keep identifiable client information out of Q&amp;A.</p>\n<p><a href=\"#crisis-response-guide-on-site-emergency\">On-site response</a> · <a href=\"#crisis-response-guide-remote-emergency\">Remote or off-site response</a> · <a href=\"#crisis-response-guide-reporting-children\">Child abuse reporting</a> · <a href=\"#crisis-response-guide-reporting-adults\">At-risk adult reporting</a></p><p>Reference: <a href=\"https://bha.colorado.gov/988-in-colorado-data-dashboard\">Colorado BHA · 988 and emergency response</a></p>"
+      },
+      {
+        "slug": "preparation-and-roles",
+        "title": "Before a crisis · Readiness and roles",
+        "parent_slug": null,
+        "sort_order": 1,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "bd40c8455577d54ccb07340df81996a9f46322101332ef4d30f6e7fbdb895667",
+        "body_html": "\n<p>Complete your agency’s assigned orientation and role-specific emergency training before independent work. Know the current clinical supervisor or lead, available backup, site address, exits and emergency access instructions. Resolve questions before a session; do not rely on former employees’ names or an old phone list.</p>\n<p>All staff can seek emergency help and alert the clinical lead. Clinical assessment, disposition and interventions belong to providers with the required credentials, training, competence and authority. Bachelor’s-level facilitators, administrative staff and students do not gain independent crisis-assessment or hold authority by reading this guide or passing its quiz. Facilitators obtain licensed oversight and immediately escalate concerns beyond their role.</p>\n<p>Prepare a way to call for help if working alone, after hours or remotely. Confirm how another staff member can assist without delaying emergency services. Use the app for current team contacts, approved documents, internal coordination and timekeeping; real-time emergency calls remain necessary.</p>\n<p>Required onboarding and supervisor- or administrator-assigned refreshers use the paid-training workflow. Optional on-demand reading and retakes are on your own time. Completion is orientation, not clinical competency certification.</p>"
+      },
+      {
+        "slug": "company-response-context",
+        "title": "Your agency · Service settings",
+        "parent_slug": null,
+        "sort_order": 2,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "a99ef89e3760bc0e8c35a3d1d962d0b8c5e21d00f31433e7e179c8ceeb2b0698",
+        "body_html": "<p>ITSCO staff use this guide in approved office, remote and school-based work. At a school, know the building address, room, school emergency team and site response plan. Activate the appropriate school emergency response while seeking emergency services when needed; do not delay action or a mandatory report for school or agency approval. Coordinate with designated school personnel and share only information appropriate to the safety purpose. Office staff use the actual site instructions; Denver procedures must be confirmed separately from 437 Windchime.</p><p>Use the current Workplace Handbook, Provider’s Guide and approved site procedures alongside this guide. This document does not create an after-hours crisis line, change service scope or replace student training agreements.</p>"
+      },
+      {
+        "slug": "intake-and-confidentiality",
+        "title": "Intake · Confidentiality and emergency planning",
+        "parent_slug": null,
+        "sort_order": 3,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "c253f02ff5a705df38cd6ce962e66033cbf5f7bdacf958fc96c17bf28e774335",
+        "body_html": "\n<p>Explain confidentiality and its applicable limits using the current agency disclosure and consent process. Discuss safety concerns, mandated reporting and permitted emergency disclosures in language the client understands. Do not promise absolute secrecy or reduce the law to a universal list of “four things.”</p>\n<p>Collect relevant history, prior crises, current supports and emergency contact arrangements within your role. Clarify when caregivers or support people can be involved, taking consent, minor-consent rules and safety into account. A caregiver may be the source of danger; do not automatically disclose to that person.</p>\n<p>Provide current crisis resources and clarify that routine app messages are not an emergency service. For remote visits, agree on the location, callback and disconnection plan before care begins. Review plans when circumstances change.</p>"
+      },
+      {
+        "slug": "recognizing-concerns",
+        "title": "Recognizing concerns · Escalate early",
+        "parent_slug": null,
+        "sort_order": 4,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "fd47a3548c38b36d17ba37258f5fdebf347b2baa479fadab3b78515b59b48bba",
+        "body_html": "\n<p>Take statements about dying, being unable to continue, harming someone, feeling unsafe or having no reason to live seriously. A concerning gesture, behavior, disclosure or sudden change also warrants attention. Staff need not wait for a particular phrase or a completed questionnaire to seek help.</p>\n<p>Pause routine work, attend to immediate safety and involve a qualified clinician. A crisis may be addressed with clinical support and a coordinated safety plan; immediate danger or a medical emergency requires emergency services. Staff comfort alone does not determine which response is appropriate.</p>\n<p>Listen calmly, avoid confrontation and use only de-escalation skills you are trained and authorized to use. Do not put yourself or others in danger, attempt to disarm someone, or improvise physical restraint. If an urgent situation exceeds your skills, seek help immediately.</p>"
+      },
+      {
+        "slug": "suicide-risk",
+        "title": "Suicide risk assessment · Qualified help",
+        "parent_slug": null,
+        "sort_order": 5,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "219c22b581fab9005df563da696d1e15766cdf924d17a64ae1fbf56dc947dbcf",
+        "body_html": "\n<p>A qualified clinician assesses suicidal thoughts, their timing, intent, any plan or access to means, prior behavior, current symptoms, stressors and protective supports. Approved screening tools support clinical assessment; a score or a single answer does not determine disposition.</p>\n<p>Current suicidal thoughts require urgent qualified evaluation. Maintain safe observation or connection while arranging help; do not leave an at-risk person without an appropriate handoff when it is safe to remain. Immediate danger or a medical emergency requires 911. Staff must protect their own safety as well.</p>\n<p>A denial of intent or a promise to stay safe does not establish safety. Document the assessment, reasoning, consultation, actions and follow-up. Facilitators and staff without the required assessment competence summon qualified help rather than independently clearing a client.</p><p>Reference: <a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/youth-outpatient/youth-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Youth outpatient suicide safety assessment</a> · <a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/adult-outpatient/adult-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Adult outpatient suicide safety assessment</a></p><h3>SAMHSA SAFE-T · Clinician assessment reference</h3><p>Qualified clinicians may use <a href=\"https://www.samhsa.gov/resource/dbhis/safe-t-pocket-card-suicide-assessment-five-step-evaluation-triage-safe-t-clinicians\">SAMHSA’s SAFE-T reference</a> to organize assessment of risk factors and protective factors, inquiry about suicidality, clinical determination of risk and appropriate intervention, and documentation of the reasoning and follow-up plan. Use current clinical training and agency procedures. SAFE-T is a clinical assessment framework; it is not a client signature form or an automatic risk score.</p><p>Document the assessment and disposition in the protected clinical record. When clinically appropriate, develop the collaborative <a href=\"/clinical-forms?form=safety-plan\">agency safety plan</a> with the client. A signed plan does not establish that a person is safe or replace an urgent evaluation. Facilitators and other staff without assessment authority obtain qualified help; access to this reference does not expand anyone’s scope.</p>"
+      },
+      {
+        "slug": "threats-to-others",
+        "title": "Threats to others · Homicide assessment",
+        "parent_slug": null,
+        "sort_order": 6,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "6b0a3c567a7645d0e9295e825353296e6054714a73fcb280e2d51cb1072c11f8",
+        "body_html": "\n<p>Take threatened violence seriously. Seek a qualified clinical assessment of the threat, target, timing, intent, access to means and immediate safety. Call 911 for immediate danger; consultation must not delay necessary protective action.</p>\n<p>Colorado’s duty-to-warn-and-protect statute addresses a patient’s communicated serious threat of imminent physical violence against identifiable people, including people identified through a location or entity. When that duty applies, it requires reasonable, timely notification efforts to those threatened or responsible for the threatened location/entity, together with law-enforcement notification or other appropriate protective action. The statutory options and circumstances matter; this is not a universal instruction to disclose every angry statement.</p>\n<p>Involve the clinical lead promptly to carry out the applicable duties. Document the actual statements, assessment, notifications, protective actions and rationale. Disclose information through authorized channels and only as appropriate for the lawful protective purpose. The guide’s Q&amp;A cannot decide whether a specific case meets the legal threshold.</p><p>Reference: <a href=\"https://olls.info/crs/crs2025-title-13.htm\">Colorado Revised Statutes · Title 13, section 13-21-117</a></p>"
+      },
+      {
+        "slug": "safety-planning",
+        "title": "Collaborative safety planning",
+        "parent_slug": null,
+        "sort_order": 7,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "7810f13049d520ef033d43f8782e47ac03042afcb87011a9f8325d511597c3ac",
+        "body_html": "\n<p>Use a collaborative, individualized safety plan led by a qualified clinician. Identify warning signs, coping steps, supportive people and settings, professional/crisis contacts, and steps to reduce access to lethal means safely. Involve appropriate supports with attention to consent and safety. Record the plan in the client’s authorized app record and make it accessible through the approved client workflow.</p>\n<p><strong>A “contract for safety” is not a substitute for assessment or a safety plan.</strong> Neither agreement nor refusal by itself proves safety or supplies grounds for an involuntary hold. If safety cannot be maintained, obtain urgent evaluation and an appropriate handoff; use 911 for immediate danger.</p>\n<p>Set a specific next contact and responsibility for follow-up. Do not use a safety plan to postpone an emergency response or rely on an unmonitored message queue.</p><p>Reference: <a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/youth-outpatient/youth-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Youth outpatient suicide safety assessment</a> · <a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/adult-outpatient/adult-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Adult outpatient suicide safety assessment</a></p><h3>Complete and share the safety plan in AuricWell</h3><ol><li>Open the client’s medical record → Clinical forms → Safety plan. The Library → Clinical forms offers the same agency-branded template. <a href=\"/clinical-forms?form=safety-plan\">Open the safety-plan workspace</a>.</li><li>If the client record is not yet available, explicitly start an unlinked private draft and record the reason. Verify identity and link it to the correct client before sharing in the portal.</li><li>Complete warning signs, coping and self-care, supportive people, safe settings, steps to make the environment safer, professional contacts, and family involvement and follow-up. Verify local contact details and availability.</li><li>Save the plan and review the same saved version together. Authorized parties may sign live on the device, each entering their own signature, or through their authorized client/guardian portal. Check identity, representative authority, consent, and current disclosure permissions.</li><li>Agree how the client will access the plan. If they cannot use the portal, arrange an accessible copy through the approved clinical workflow. The procedure and Library contain blank-form links, never a completed client plan.</li><li>Record the next contact, responsible person, and review timing. Changes create a new version; earlier signatures remain attached to the version that was signed. Share the revised version when ready. A signature records participation, not a guarantee of safety.</li></ol><p>Emergency response and appropriate handoff take priority. Do not delay care to complete, link, share, or sign a form. Protect the clinician’s assessment separately from the client-facing safety plan.</p>"
+      },
+      {
+        "slug": "reporting-children",
+        "title": "Reporting suspected child abuse or neglect",
+        "parent_slug": null,
+        "sort_order": 8,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "6b11b5fc6dd7acafb5f1d4258fbc67a3f3f12ffef0c0ff5f7c9a51fba0e881bc",
+        "body_html": "\n<p>For information received in your professional role that meets the reporting threshold, report as soon as reasonably possible and no later than 24 hours. In Colorado, call <strong>844-264-5437 (844-CO-4-KIDS)</strong>, the county department or local law enforcement. Immediate danger requires 911. Consultation and internal documentation must not delay the report.</p>\n<p>Report facts and reasonable concerns; do not investigate or wait for proof. Telling a supervisor alone does not satisfy the reporting duty. Do not report based solely on race, ethnicity, poverty or disability.</p>\n<p>If someone says a report already exists, contact the hotline or county. When it confirms that no new referral is required and gives you the existing referral number, the 2025 law recognizes that as fulfilling the reporting responsibility. New or different information may require a new report. Record the agency’s confirmation and number; do not assume a third party’s assurance is enough.</p>\n<p>A sexual-abuse allegation or a perpetrator living elsewhere does not, by itself, mean every report goes to 911. Use emergency dispatch for immediate danger and the reporting channel for the suspected abuse. For an out-of-state incident, promptly seek the appropriate jurisdiction’s reporting channel and guidance; do not assume Colorado duties disappear.</p><p>Reference: <a href=\"https://co4kids.org/child-abuse-prevention/mandatory-reporters/\">Colorado CDHS / CO4Kids · Mandatory reporting</a> · <a href=\"https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf\">Colorado HB 25-1188 · Reporting changes effective September 1, 2025</a></p>"
+      },
+      {
+        "slug": "reporting-adults",
+        "title": "At-risk adults · Elder abuse reporting",
+        "parent_slug": null,
+        "sort_order": 9,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "1cfc0dac75fe9c2ba91d34bb0ce52cb7daa5a640649dc2ad5b87da50bd3b1ce0",
+        "body_html": "\n<p>Colorado’s mandatory-reporting rule for covered reporters includes observed or reasonably suspected mistreatment, or imminent risk of mistreatment, of an at-risk elder or an at-risk adult with intellectual or developmental disabilities. Report to the appropriate law-enforcement agency within 24 hours of observation or discovery. An at-risk elder is a person age 70 or older. Consult the statutory definitions and current adult-protection guidance for the applicable population.</p>\n<p>Adult Protective Services can assist with protective services; an APS-only referral is not a substitute for a required law-enforcement report. Use 911 for immediate danger and the appropriate non-emergency reporting route otherwise.</p>\n<p>The statute includes an exception when the reporter knows another person has already reported the same mistreatment to law enforcement. Document the basis for that knowledge; do not assume an internal report or an APS referral qualifies. If uncertain, contact the receiving agency promptly. Other adult-safety concerns may still warrant protective-service assistance under the applicable rules.</p><p>Reference: <a href=\"https://olls.info/crs/crs2025-title-18.htm\">Colorado Revised Statutes · Title 18, section 18-6.5-108</a></p>"
+      },
+      {
+        "slug": "report-information",
+        "title": "Making a report · Facts and records",
+        "parent_slug": null,
+        "sort_order": 10,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "36f63b4aa6325920b5d035b99a0253c9cc7c044a30af022ad621672dcaa03f14",
+        "body_html": "\n<p>Have available information ready: the person’s name, age, current location and contact details; parent or caregiver information when relevant; what was observed or disclosed; when and where it happened; involved people; immediate safety concerns; and prior report information. Distinguish facts, direct quotations and information supplied by others.</p>\n<p>Do not delay a required report to complete every field, obtain a date of birth or conduct an investigation. Let the receiving agency direct any additional questions. Record the date and time, agency and recipient, contact method, referral or case number, instructions and next steps in the authorized app record.</p>\n<p>Animal-safety or other unusual disclosures require the appropriate local reporting channel and assessment of any human-safety concern. Do not treat “national security” or animal abuse as a blanket client-confidentiality exception. Seek prompt qualified guidance without delaying emergency action.</p>"
+      },
+      {
+        "slug": "on-site-emergency",
+        "title": "On-site emergency · Call, protect, hand off",
+        "parent_slug": null,
+        "sort_order": 11,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "ae91406364c01362d6ff0e3b5c8361abece936d38e2c4a62149a1c421a127dd3",
+        "body_html": "\n<ol><li><strong>Call 911 for immediate danger or a medical emergency.</strong> Give your name, exact address, suite or room, entry information and the nature of the emergency.</li><li>Alert available staff clearly. If possible, assign one person to call, another to support safety, and another to meet responders. If alone, do not delay calling while trying to locate a colleague.</li><li>Move yourself and others away from danger when safe, using the site’s emergency instructions. Do not approach a weapon or attempt untrained restraint.</li><li>Follow dispatcher instructions and provide care only within your training. Maintain safe support and observation when possible until an appropriate responder takes over.</li><li>Give responders relevant observations, current concerns and the actions already taken. Confirm the receiving person or service and destination when available.</li></ol>\n<p>Notify the clinical lead promptly when safe. Emergency response takes priority over the app, approval chains and billing. Use the actual site procedure; do not transfer one office’s instructions to another location.</p>"
+      },
+      {
+        "slug": "remote-emergency",
+        "title": "Remote or off-site crisis · Locate and connect",
+        "parent_slug": null,
+        "sort_order": 12,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "95fc954cccadeb2a4fd998ca1c51607245b328ed5e666513038f94720acc6a73",
+        "body_html": "\n<p>Confirm the client’s <strong>current physical location</strong> and callback number, not only the residence on file. Have the emergency number serving that location, a nearby support contact when appropriate, and a disconnection plan. Your local 911 may reach a different jurisdiction; clearly identify the client’s location and request the appropriate response.</p>\n<p>For immediate danger, activate emergency help serving the client’s location. Stay connected when safe and feasible while a colleague assists; if alone, use the available phone or connection to obtain help promptly. Do not let an instruction to “never hang up” prevent an emergency call. If disconnected, use the agreed callback and emergency plan.</p>\n<h3>Health and welfare checks</h3><p>Do not base a welfare-check decision solely on whether the client will promise safety. Qualified clinicians select the response with crisis services or emergency responders. Document location, contacts, actions and handoff. Confirm follow-up responsibility and escalate an unsuccessful contact according to the assessed urgency.</p><p>Reference: <a href=\"https://telehealth.hhs.gov/providers/best-practice-guides/telehealth-for-behavioral-health/preparing-patients-for-telebehavioral-health/creating-a-telehealth-emergency-plan\">HHS · Telebehavioral health emergency planning</a></p>"
+      },
+      {
+        "slug": "evaluation-and-transport",
+        "title": "Emergency holds (M-1), evaluation and transport",
+        "parent_slug": null,
+        "sort_order": 13,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "e28d375909f4e20dcf05a09c4a3bc047713e2537cdaaed6b0fbb79445735f200",
+        "body_html": "\n<p>Seek voluntary evaluation when clinically appropriate and safe. The assessing clinician and receiving service determine the suitable setting and transport plan. Do not automatically direct a person at imminent risk to drive alone or ask a support person to undertake unsafe transport. Emergency responders coordinate urgent transport.</p>\n<p>Colorado emergency mental health holds depend on the statutory criteria and an authorized intervening professional, certified peace officer or court process. The emergency criteria concern a mental health disorder with resulting imminent danger to self or others, or grave disability. A refusal to sign a safety agreement does not itself satisfy these criteria. A license of any kind, app role or quiz completion does not confer hold authority.</p>\n<p>The authorized professional uses the current BHA-approved application and required rights process, coordinates the receiving facility and transport, and ensures appropriate records accompany the transfer. Staff without that authority obtain qualified assistance. This guide does not supply a substitute M-1 form or authorize staff to detain or transport a client.</p><p>Reference: <a href=\"https://olls.info/crs/crs2025-title-27.htm\">Colorado Revised Statutes · Title 27, sections 27-65-102 and 27-65-106</a></p>"
+      },
+      {
+        "slug": "handoff-and-follow-up",
+        "title": "After response · Handoff and continuity",
+        "parent_slug": null,
+        "sort_order": 14,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "645284a93990c8c1ca3ed00585ef458d7cc9348ac07e6fb14bd15af5471cb322",
+        "body_html": "\n<p>Confirm who has accepted responsibility for care and, when available, where the client was taken. Provide clinically relevant information through the authorized channel and record what was shared. Do not assume a referral, voicemail or unconfirmed transport completes a handoff.</p>\n<p>The responsible clinician arranges follow-up according to the assessment and discharge plan. The source procedure’s operational target is outreach within 24 hours after an off-site emergency response or welfare check, and an appointment within 24–48 hours when community follow-up is appropriate. These targets never justify waiting when earlier intervention is needed and are not a guarantee of availability. Arrange coverage and escalate if the plan cannot be met.</p>\n<p>Document attempts and outcomes, coordinate with the receiving team as permitted, and update the safety and care plan. Do not promise that authorities will provide a disposition or release confidential records on a fixed schedule.</p>"
+      },
+      {
+        "slug": "documentation",
+        "title": "Documentation · One clear account in the app",
+        "parent_slug": null,
+        "sort_order": 15,
+        "content_status": "ready",
+        "source_page": null,
+        "required": true,
+        "section_hash": "76dc5fc0f09eb622064a6aa31c183f38eddccbaca85f5d69695cab7280367c2f",
+        "body_html": "\n<p>Document promptly in the authorized client record: the reason for concern; relevant direct statements and observations; current location; assessment and clinical reasoning by the qualified provider; consultations; interventions; notifications or reports; safety plan or why it could not be completed; receiving service and handoff; and the follow-up owner and timing.</p>\n<p>Record actual event and service times. Preserve appropriate hold/rights documents and external report identifiers in the client record with the proper access controls. Complete the agency incident workflow in the app as applicable, avoiding unnecessary duplication of sensitive information.</p>\n<p>Do not put client details into the guide’s question box, training quiz, shared task or ordinary group message. Use the approved clinical/incident record type; do not default to a separate psychotherapy process note solely because the old manual named it. If the app is unavailable, follow the approved downtime procedure and reconcile records afterward. Emergency calls and legally required reports still proceed.</p>"
+      },
+      {
+        "slug": "billing-and-work-time",
+        "title": "Billing review and actual work time",
+        "parent_slug": null,
+        "sort_order": 16,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "60c97d47b2de4ee577b228663e36e4e06166702ef931993d2cf45f8e1db6ad33",
+        "body_html": "\n<p>Clinical response comes first. Document the services actually delivered and their time; billing staff verify the applicable payer, code, qualified provider, setting, required components and documentation. An emergency event does not automatically make the whole encounter reimbursable crisis psychotherapy.</p>\n<p>Do not automatically convert a note to 90839, add 90840 based on elapsed office time, or use H2011 merely because a crisis occurred. Code availability and requirements differ by service and payer. Do not create duplicate notes, overlapping time or additional claims simply to match a code sequence.</p>\n<p>Time spent making a protective-services report, arranging transport or calling for a welfare check is not automatically billable clinical time. Record actual work in the app under the applicable work category; compensation for work and insurance reimbursement are separate questions. Follow the current compensation policy and billing review rather than omitting the time or inventing a claim.</p><p>Reference: <a href=\"https://hcpf.colorado.gov/sbhs-billing-manual\">Colorado HCPF · State Behavioral Health Services Billing Manual</a></p>"
+      },
+      {
+        "slug": "staff-support",
+        "title": "Staff support and debriefing",
+        "parent_slug": null,
+        "sort_order": 17,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "0fdf079bd96064a812d75b7acd31f8c9f7d454c42c719ce4b8b8e30fd31d9a65",
+        "body_html": "\n<p>After immediate safety and handoff needs are addressed, contact the clinical lead and supervisor for support. Arrange a timely debrief for involved staff, identify what worked, review gaps in response or resources, and assign any follow-up through the app.</p>\n<p>Crisis events can be stressful. Ask for coverage or support when needed and use available staff resources. Debriefing should support staff and improve care while protecting client privacy. It does not replace required incident documentation or an individual clinical review.</p>"
+      },
+      {
+        "slug": "contacts-and-readiness",
+        "title": "Contacts · Current resources and local readiness",
+        "parent_slug": null,
+        "sort_order": 18,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "d540cade61015b733f5409e94960b27d61fe6a61293ea51798d01d7b91e20185",
+        "body_html": "\n<ul><li><strong>911:</strong> Immediate physical danger or a medical emergency. For a remote client, direct help to their actual location.</li><li><strong>988:</strong> Call or text for mental health, substance-use or emotional crisis support and help connecting with available services.</li><li><strong>844-264-5437:</strong> Colorado Child Abuse and Neglect Hotline.</li><li><strong>At-risk adult reports:</strong> The appropriate local law-enforcement reporting line; use 911 when danger is immediate.</li></ul>\n<p>Before working at a site, verify the current clinical lead, backup contact, emergency address, local responder access and receiving-service arrangements with operations. Use the app’s current team/contact information. A role name in this guide is not a guarantee that someone is monitoring messages or providing after-hours coverage.</p>\n<p>Old ambulance, hospital, mobile-team and county numbers have not been carried forward as verified dispatch instructions. Use the current emergency/crisis routing and locally confirmed resources. Do not assume a facility has space, accepts a particular age or payer, or can receive a hold without confirmation.</p><p>Reference: <a href=\"https://bha.colorado.gov/988-in-colorado-data-dashboard\">Colorado BHA · 988 and emergency response</a> · <a href=\"https://co4kids.org/child-abuse-prevention/mandatory-reporters/\">Colorado CDHS / CO4Kids · Mandatory reporting</a></p>"
+      },
+      {
+        "slug": "references-and-updates",
+        "title": "References and keeping this guide current",
+        "parent_slug": null,
+        "sort_order": 19,
+        "content_status": "ready",
+        "source_page": null,
+        "required": false,
+        "section_hash": "38252742a2fe5dda25d40d5e9611475d0bd68e1d4dddb8a3f5b163a91000f2e0",
+        "body_html": "\n<p>This edition adapts the supplied Crisis/Emergency S.O.P for the agency’s app workflows. Clinical leaders maintain the applicable local contacts, response arrangements and clinical procedures; changes should be reviewed through the existing document publication workflow.</p>\n<p>External references checked October 10, 2026 are linked below. The statutory references are the published 2025 compilations and the signed 2025 reporting amendment; subsequent changes and the rules of another jurisdiction require review. Links do not automatically update this edition or add their contents to its Q&amp;A. Current billing requirements must be checked for each service.</p>\n<ul><li><a href=\"https://bha.colorado.gov/988-in-colorado-data-dashboard\">Colorado BHA · 988 and emergency response</a></li><li><a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/youth-outpatient/youth-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Youth outpatient suicide safety assessment</a></li><li><a href=\"https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/adult-outpatient/adult-outpatient-brief-suicide-safety-assessment-guide\">NIMH · Adult outpatient suicide safety assessment</a></li><li><a href=\"https://telehealth.hhs.gov/providers/best-practice-guides/telehealth-for-behavioral-health/preparing-patients-for-telebehavioral-health/creating-a-telehealth-emergency-plan\">HHS · Telebehavioral health emergency planning</a></li><li><a href=\"https://co4kids.org/child-abuse-prevention/mandatory-reporters/\">Colorado CDHS / CO4Kids · Mandatory reporting</a></li><li><a href=\"https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf\">Colorado HB 25-1188 · Reporting changes effective September 1, 2025</a></li><li><a href=\"https://olls.info/crs/crs2025-title-18.htm\">Colorado Revised Statutes · Title 18, section 18-6.5-108</a></li><li><a href=\"https://olls.info/crs/crs2025-title-13.htm\">Colorado Revised Statutes · Title 13, section 13-21-117</a></li><li><a href=\"https://olls.info/crs/crs2025-title-27.htm\">Colorado Revised Statutes · Title 27, sections 27-65-102 and 27-65-106</a></li><li><a href=\"https://hcpf.colorado.gov/sbhs-billing-manual\">Colorado HCPF · State Behavioral Health Services Billing Manual</a></li></ul>\n<p>Keep this guide available in the Library for reference and in My Learning/Plotline for assigned and optional review. A guide revision and a saved training completion are different records; staff use the current published procedures and complete any assigned refresher.</p><p>Safety-planning workflow updated October 11, 2026 to connect this agency’s protected AuricWell form and <a href=\"https://www.samhsa.gov/resource/dbhis/safe-t-pocket-card-suicide-assessment-five-step-evaluation-triage-safe-t-clinicians\">SAMHSA SAFE-T clinician reference</a>. The remaining references retain their stated review dates. Revisions follow the agency’s document publication process; external websites do not silently rewrite the procedure.</p>"
+      }
+    ],
+    "version": 1
+  },
+  "definition": {
+    "documentKey": "crisis-response-guide",
+    "tenants": [
+      "itsco"
+    ],
+    "onboardingAudience": "staff",
+    "title": "Crisis & Emergency Response · Read & check",
+    "description": "Recognize concerns, obtain qualified help, report appropriately and document the response.",
+    "requiredSections": [
+      "immediate-response",
+      "preparation-and-roles",
+      "company-response-context",
+      "suicide-risk",
+      "safety-planning",
+      "reporting-children",
+      "reporting-adults",
+      "on-site-emergency",
+      "remote-emergency",
+      "evaluation-and-transport",
+      "documentation"
+    ],
+    "questions": [
+      {
+        "id": "immediate",
+        "prompt": "There is immediate danger during a session. What comes first?",
+        "options": [
+          "Wait for a supervisor to approve an app request.",
+          "Call 911, give the exact location and act for safety within your training.",
+          "Ask the guide to determine whether the client is safe."
+        ],
+        "correctAnswer": 1,
+        "explanation": "Emergency help must not wait for app messages, a quiz or routine approval.",
+        "sourceSlug": "immediate-response"
+      },
+      {
+        "id": "promise",
+        "prompt": "A client signs the safety plan in AuricWell. What does this establish?",
+        "options": [
+          "They can be discharged without assessment.",
+          "It replaces the clinician’s risk assessment.",
+          "It records participation in that version; it does not establish safety or replace assessment and follow-up."
+        ],
+        "correctAnswer": 2,
+        "explanation": "Save the collaborative plan in the client’s protected record, retain signatures with their version, and arrange follow-up. Qualified assessment remains separate.",
+        "sourceSlug": "safety-planning"
+      },
+      {
+        "id": "role",
+        "prompt": "Does passing this guide’s quiz authorize a facilitator to independently assess a crisis?",
+        "options": [
+          "No. The facilitator escalates promptly and works within training, role and licensed oversight.",
+          "Yes, if they have a bachelor’s degree.",
+          "Yes, for any client who agrees to a safety plan."
+        ],
+        "correctAnswer": 0,
+        "explanation": "Orientation does not confer competence, licensure or independent assessment/hold authority.",
+        "sourceSlug": "preparation-and-roles"
+      },
+      {
+        "id": "child",
+        "prompt": "A supervisor says a child-abuse concern has already been reported. What should you do?",
+        "options": [
+          "Assume the supervisor’s statement alone fulfills your duty.",
+          "Promptly contact the hotline or county; document its confirmation and referral number or make the needed report.",
+          "Wait until every demographic field is complete."
+        ],
+        "correctAnswer": 1,
+        "explanation": "The receiving agency, not a third-party assurance, confirms whether the existing referral satisfies the reporting responsibility. Do not delay the applicable reporting deadline.",
+        "sourceSlug": "reporting-children"
+      },
+      {
+        "id": "adult",
+        "prompt": "For a required Colorado at-risk elder/IDD mistreatment report, is an APS-only referral enough?",
+        "options": [
+          "Yes, in every case.",
+          "Only when it was an app message.",
+          "No. Use the required law-enforcement reporting route within 24 hours, subject to the statutory prior-report exception; use 911 for immediate danger."
+        ],
+        "correctAnswer": 2,
+        "explanation": "APS assistance and a mandated law-enforcement report serve different functions. Preserve the statutory exception for known prior reporting of the same mistreatment.",
+        "sourceSlug": "reporting-adults"
+      },
+      {
+        "id": "remote",
+        "prompt": "Which location matters when arranging emergency help for a remote client?",
+        "options": [
+          "The client’s current physical location, with a callback and disconnection plan.",
+          "Only the agency office address.",
+          "The residence on file, even if the client is elsewhere."
+        ],
+        "correctAnswer": 0,
+        "explanation": "Emergency responders must be directed to the client’s actual location, which may differ from the provider’s jurisdiction.",
+        "sourceSlug": "remote-emergency"
+      },
+      {
+        "id": "hold",
+        "prompt": "What authorizes an emergency mental health hold?",
+        "options": [
+          "Any staff member who passes this quiz.",
+          "Applicable statutory criteria and an authorized professional, peace officer or court process.",
+          "A refusal to sign a safety contract by itself."
+        ],
+        "correctAnswer": 1,
+        "explanation": "A diagnosis, degree, license of any kind or refusal to sign does not automatically authorize detention.",
+        "sourceSlug": "evaluation-and-transport"
+      },
+      {
+        "id": "record",
+        "prompt": "After immediate response and handoff, where should the clinical facts be documented?",
+        "options": [
+          "In the guide’s AI question box.",
+          "In a shared task with full client details.",
+          "In the authorized client/incident records in the app, with actual times, actions, handoff and follow-up."
+        ],
+        "correctAnswer": 2,
+        "explanation": "The guide and its Q&A are references, not client records.",
+        "sourceSlug": "documentation"
+      }
+    ],
+    "passingScore": 100,
+    "sectionHashes": {
+      "immediate-response": "104ab6990944d45a6c08d1b8b6a99542745d2644291168a12b00b67eb0ec2355",
+      "preparation-and-roles": "bd40c8455577d54ccb07340df81996a9f46322101332ef4d30f6e7fbdb895667",
+      "company-response-context": "a99ef89e3760bc0e8c35a3d1d962d0b8c5e21d00f31433e7e179c8ceeb2b0698",
+      "suicide-risk": "219c22b581fab9005df563da696d1e15766cdf924d17a64ae1fbf56dc947dbcf",
+      "safety-planning": "7810f13049d520ef033d43f8782e47ac03042afcb87011a9f8325d511597c3ac",
+      "reporting-children": "6b11b5fc6dd7acafb5f1d4258fbc67a3f3f12ffef0c0ff5f7c9a51fba0e881bc",
+      "reporting-adults": "1cfc0dac75fe9c2ba91d34bb0ce52cb7daa5a640649dc2ad5b87da50bd3b1ce0",
+      "on-site-emergency": "ae91406364c01362d6ff0e3b5c8361abece936d38e2c4a62149a1c421a127dd3",
+      "remote-emergency": "95fc954cccadeb2a4fd998ca1c51607245b328ed5e666513038f94720acc6a73",
+      "evaluation-and-transport": "e28d375909f4e20dcf05a09c4a3bc047713e2537cdaaed6b0fbb79445735f200",
+      "documentation": "76dc5fc0f09eb622064a6aa31c183f38eddccbaca85f5d69695cab7280367c2f"
+    }
+  },
+  "presentation": {
+    "lessons": [
+      {
+        "id": "ready-to-respond",
+        "title": "Ready to respond",
+        "sectionSlugs": [
+          "immediate-response",
+          "preparation-and-roles",
+          "company-response-context",
+          "intake-and-confidentiality",
+          "contacts-and-readiness"
+        ],
+        "blocks": [
+          {
+            "id": "first-action",
+            "type": "decision_explorer",
+            "provenance": "proposed",
+            "title": "The first action matters",
+            "context": "Practice situation: immediate physical danger has been identified during an office session. A colleague has opened an app message to the clinical lead.",
+            "prompt": "Which next action follows the supplied guide?",
+            "options": [
+              {
+                "id": "call-and-locate",
+                "label": "Call 911 and give the exact location.",
+                "feedbackTitle": "Emergency response comes first.",
+                "feedback": "The supplied guide directs staff to call 911 for immediate danger, give the exact location and nature of the emergency, and act within their training and role. Alert the clinical lead when safe; do not wait for an app reply.",
+                "sourceSlug": "immediate-response",
+                "feedbackTone": "affirm"
+              },
+              {
+                "id": "wait-for-message",
+                "label": "Wait for the clinical lead to answer the app message.",
+                "feedbackTitle": "An app reply is not a prerequisite.",
+                "feedback": "For the immediate danger specified in this practice situation, the guide says not to wait for a supervisor reply or app message. Emergency response takes priority; internal coordination follows when safe.",
+                "sourceSlug": "immediate-response",
+                "feedbackTone": "redirect"
+              },
+              {
+                "id": "finish-form",
+                "label": "Complete the incident form before calling.",
+                "feedbackTitle": "The form comes after the urgent action.",
+                "feedback": "The guide says not to wait for a completed form when immediate danger requires emergency response. Documentation remains necessary, but it does not come before obtaining that help.",
+                "sourceSlug": "immediate-response",
+                "feedbackTone": "redirect"
+              }
+            ],
+            "takeaway": "In this practice situation, immediate danger is already established. The exercise rehearses the guide’s first action; it does not ask you to assess a real person’s safety."
+          },
+          {
+            "id": "immediate-response-source",
+            "type": "source_section",
+            "sourceSlug": "immediate-response"
+          },
+          {
+            "id": "immediate-reflection",
+            "type": "reflection",
+            "questionId": "immediate"
+          },
+          {
+            "id": "response-orientation-slides",
+            "type": "slides",
+            "provenance": "proposed",
+            "slides": [
+              {
+                "title": "1 · Act on the situation",
+                "text": "For the immediate danger described in the guide, emergency help comes before an app reply, routine approval or a form. The complete procedure is in Immediate response."
+              },
+              {
+                "title": "2 · Know the role",
+                "text": "All staff can seek emergency help and alert the clinical lead. Clinical assessment, disposition and interventions belong to providers with the required credentials, training, competence and authority."
+              },
+              {
+                "title": "3 · Connect the next step",
+                "text": "Confirm who accepted responsibility for care. Record the actual handoff and follow-up owner in the authorized workflow. A voicemail alone is not a confirmed handoff."
+              }
+            ]
+          },
+          {
+            "id": "preparation-and-roles-source",
+            "type": "source_section",
+            "sourceSlug": "preparation-and-roles"
+          },
+          {
+            "id": "role-reflection",
+            "type": "reflection",
+            "questionId": "role"
+          },
+          {
+            "id": "company-response-context-source",
+            "type": "source_section",
+            "sourceSlug": "company-response-context"
+          },
+          {
+            "id": "intake-and-confidentiality-source",
+            "type": "source_section",
+            "sourceSlug": "intake-and-confidentiality"
+          },
+          {
+            "id": "contacts-and-readiness-source",
+            "type": "source_section",
+            "sourceSlug": "contacts-and-readiness"
+          }
+        ]
+      },
+      {
+        "id": "role-and-qualified-support",
+        "title": "Stay within your role",
+        "sectionSlugs": [
+          "recognizing-concerns",
+          "suicide-risk",
+          "safety-planning",
+          "threats-to-others"
+        ],
+        "blocks": [
+          {
+            "id": "recognizing-concerns-source",
+            "type": "source_section",
+            "sourceSlug": "recognizing-concerns"
+          },
+          {
+            "id": "suicide-risk-source",
+            "type": "source_section",
+            "sourceSlug": "suicide-risk"
+          },
+          {
+            "id": "signature-and-assessment",
+            "type": "decision_explorer",
+            "provenance": "proposed",
+            "title": "A signature is one part of the record",
+            "context": "Practice situation: a collaborative safety plan has been saved in AuricWell and signed. A teammate suggests that the signature means no further clinical assessment or follow-up is needed.",
+            "prompt": "How should you interpret the signature using this guide?",
+            "options": [
+              {
+                "id": "participation-not-clearance",
+                "label": "It records participation in that version; assessment and follow-up remain separate.",
+                "feedbackTitle": "Keep the plan and assessment connected, but distinct.",
+                "feedback": "The supplied guide says that a signature records participation, not a guarantee of safety. Qualified assessment, an appropriate handoff when needed, and a specific follow-up responsibility remain separate from signing the plan.",
+                "sourceSlug": "safety-planning",
+                "feedbackTone": "affirm"
+              },
+              {
+                "id": "signature-is-clearance",
+                "label": "Treat the signature as confirmation that the person is safe.",
+                "feedbackTitle": "A signed plan does not establish safety.",
+                "feedback": "The guide explicitly states that neither agreement nor refusal by itself proves safety. A signed plan cannot replace qualified assessment or be used to postpone an emergency response.",
+                "sourceSlug": "safety-planning",
+                "feedbackTone": "redirect"
+              },
+              {
+                "id": "course-is-authority",
+                "label": "Use completion of this training as authority to clear the person independently.",
+                "feedbackTitle": "Training completion does not expand your role.",
+                "feedback": "The readiness section states that reading the guide or passing its quiz does not give facilitators, administrative staff or students independent crisis-assessment or hold authority. Obtain qualified help within the role and oversight described in the guide.",
+                "sourceSlug": "preparation-and-roles",
+                "feedbackTone": "redirect"
+              }
+            ],
+            "takeaway": "A useful plan, a recorded signature and a qualified assessment serve different purposes. Keep the original source available and follow the role boundaries it describes."
+          },
+          {
+            "id": "safety-planning-source",
+            "type": "source_section",
+            "sourceSlug": "safety-planning"
+          },
+          {
+            "id": "promise-reflection",
+            "type": "reflection",
+            "questionId": "promise"
+          },
+          {
+            "id": "threats-to-others-source",
+            "type": "source_section",
+            "sourceSlug": "threats-to-others"
+          }
+        ]
+      },
+      {
+        "id": "respond-where-the-client-is",
+        "title": "Respond where the client is",
+        "sectionSlugs": [
+          "on-site-emergency",
+          "remote-emergency",
+          "evaluation-and-transport"
+        ],
+        "blocks": [
+          {
+            "id": "on-site-emergency-source",
+            "type": "source_section",
+            "sourceSlug": "on-site-emergency"
+          },
+          {
+            "id": "remote-location",
+            "type": "decision_explorer",
+            "provenance": "proposed",
+            "title": "Same client. A different place.",
+            "context": "Practice situation: emergency help is needed during a remote session. The client says they are away from the home address stored in their record.",
+            "prompt": "What information should direct the response?",
+            "options": [
+              {
+                "id": "current-location",
+                "label": "Use the client’s current physical location, callback number and emergency plan.",
+                "feedbackTitle": "Direct help to where the person actually is.",
+                "feedback": "The remote-response section calls for the client’s current physical location, a callback number and a disconnection plan. The address on file may differ. Emergency help must serve the actual location.",
+                "sourceSlug": "remote-emergency",
+                "feedbackTone": "affirm"
+              },
+              {
+                "id": "address-on-file",
+                "label": "Use only the home address already stored in the app.",
+                "feedbackTitle": "The stored address may lead to the wrong place.",
+                "feedback": "The supplied guide says to confirm the current physical location, not only the residence on file. Its remote-response procedure also includes callback and disconnection arrangements.",
+                "sourceSlug": "remote-emergency",
+                "feedbackTone": "redirect"
+              },
+              {
+                "id": "never-end-call",
+                "label": "Follow “never hang up” even if it prevents an emergency call.",
+                "feedbackTitle": "A rigid rule must not prevent obtaining help.",
+                "feedback": "The guide says to stay connected when safe and feasible, but not to let an instruction to never hang up prevent an emergency call. If disconnected, use the agreed callback and emergency plan.",
+                "sourceSlug": "remote-emergency",
+                "feedbackTone": "redirect"
+              }
+            ],
+            "takeaway": "Location, connection and handoff are practical parts of the response. This exercise does not determine which response a real client needs."
+          },
+          {
+            "id": "remote-emergency-source",
+            "type": "source_section",
+            "sourceSlug": "remote-emergency"
+          },
+          {
+            "id": "remote-reflection",
+            "type": "reflection",
+            "questionId": "remote"
+          },
+          {
+            "id": "evaluation-and-transport-source",
+            "type": "source_section",
+            "sourceSlug": "evaluation-and-transport"
+          },
+          {
+            "id": "hold-reflection",
+            "type": "reflection",
+            "questionId": "hold"
+          }
+        ]
+      },
+      {
+        "id": "reporting-responsibilities",
+        "title": "Keep reporting responsibilities clear",
+        "sectionSlugs": [
+          "reporting-children",
+          "reporting-adults",
+          "report-information"
+        ],
+        "blocks": [
+          {
+            "id": "reporting-children-source",
+            "type": "source_section",
+            "sourceSlug": "reporting-children"
+          },
+          {
+            "id": "child-reflection",
+            "type": "reflection",
+            "questionId": "child"
+          },
+          {
+            "id": "reporting-adults-source",
+            "type": "source_section",
+            "sourceSlug": "reporting-adults"
+          },
+          {
+            "id": "adult-reflection",
+            "type": "reflection",
+            "questionId": "adult"
+          },
+          {
+            "id": "report-information-source",
+            "type": "source_section",
+            "sourceSlug": "report-information"
+          }
+        ]
+      },
+      {
+        "id": "handoff-and-continuity",
+        "title": "Confirm the handoff",
+        "sectionSlugs": [
+          "handoff-and-follow-up",
+          "documentation",
+          "billing-and-work-time",
+          "staff-support",
+          "references-and-updates"
+        ],
+        "blocks": [
+          {
+            "id": "confirmed-handoff",
+            "type": "decision_explorer",
+            "provenance": "proposed",
+            "title": "Has someone accepted the handoff?",
+            "context": "Practice situation: immediate response needs have been addressed. A message has been left for a receiving service, but no one has yet confirmed accepting responsibility for care.",
+            "prompt": "What does the supplied guide ask you to confirm?",
+            "options": [
+              {
+                "id": "confirm-receiver",
+                "label": "Confirm who has accepted responsibility and record the follow-up owner.",
+                "feedbackTitle": "Make the handoff explicit.",
+                "feedback": "The handoff section says to confirm who accepted responsibility and, when available, the destination. Do not assume a referral or voicemail completes the handoff. The responsible clinician arranges follow-up according to the assessment and plan.",
+                "sourceSlug": "handoff-and-follow-up",
+                "feedbackTone": "affirm"
+              },
+              {
+                "id": "voicemail-is-handoff",
+                "label": "Mark the handoff complete because a voicemail was left.",
+                "feedbackTitle": "Contact attempted is not the same as responsibility accepted.",
+                "feedback": "The supplied guide specifically says not to assume that a referral, voicemail or unconfirmed transport completes a handoff. Record attempts and outcomes, and confirm the receiving person or service.",
+                "sourceSlug": "handoff-and-follow-up",
+                "feedbackTone": "redirect"
+              },
+              {
+                "id": "shared-task-details",
+                "label": "Put full client details in a shared task so everyone can take over.",
+                "feedbackTitle": "Use the authorized record and channel.",
+                "feedback": "The documentation section says to keep client details out of training quizzes, shared tasks and ordinary group messages. Use authorized clinical or incident records with the relevant handoff and follow-up information.",
+                "sourceSlug": "documentation",
+                "feedbackTone": "redirect"
+              }
+            ],
+            "takeaway": "Record the actual contact, the accepted handoff and the next responsibility. A completed training exercise is never a client record."
+          },
+          {
+            "id": "handoff-and-follow-up-source",
+            "type": "source_section",
+            "sourceSlug": "handoff-and-follow-up"
+          },
+          {
+            "id": "documentation-source",
+            "type": "source_section",
+            "sourceSlug": "documentation"
+          },
+          {
+            "id": "record-reflection",
+            "type": "reflection",
+            "questionId": "record"
+          },
+          {
+            "id": "billing-and-work-time-source",
+            "type": "source_section",
+            "sourceSlug": "billing-and-work-time"
+          },
+          {
+            "id": "coordinated-support-illustration",
+            "type": "image",
+            "provenance": "proposed",
+            "url": "/assets/plotline/learning/crisis-support-illustration-v1.png",
+            "alt": "Editorial illustration of two colleagues coordinating support in a quiet workplace.",
+            "caption": "Proposed illustration for staff learning. The scene supports the theme of coordination; it is not a clinical assessment or step-by-step procedure."
+          },
+          {
+            "id": "staff-support-source",
+            "type": "source_section",
+            "sourceSlug": "staff-support"
+          },
+          {
+            "id": "references-and-updates-source",
+            "type": "source_section",
+            "sourceSlug": "references-and-updates"
+          }
+        ]
+      }
+    ]
+  },
+  "resources": [
+    {
+      "id": "988",
+      "title": "Colorado BHA · 988 and emergency response",
+      "url": "https://bha.colorado.gov/988-in-colorado-data-dashboard",
+      "kind": "link"
+    },
+    {
+      "id": "nimh",
+      "title": "NIMH · Youth outpatient suicide safety assessment",
+      "url": "https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/youth-outpatient/youth-outpatient-brief-suicide-safety-assessment-guide",
+      "kind": "link"
+    },
+    {
+      "id": "nimh-adult",
+      "title": "NIMH · Adult outpatient suicide safety assessment",
+      "url": "https://www.nimh.nih.gov/research/research-conducted-at-nimh/asq-toolkit-materials/adult-outpatient/adult-outpatient-brief-suicide-safety-assessment-guide",
+      "kind": "link"
+    },
+    {
+      "id": "telehealth",
+      "title": "HHS · Telebehavioral health emergency planning",
+      "url": "https://telehealth.hhs.gov/providers/best-practice-guides/telehealth-for-behavioral-health/preparing-patients-for-telebehavioral-health/creating-a-telehealth-emergency-plan",
+      "kind": "link"
+    },
+    {
+      "id": "child",
+      "title": "Colorado CDHS / CO4Kids · Mandatory reporting",
+      "url": "https://co4kids.org/child-abuse-prevention/mandatory-reporters/",
+      "kind": "link"
+    },
+    {
+      "id": "child-law",
+      "title": "Colorado HB 25-1188 · Reporting changes effective September 1, 2025",
+      "url": "https://leg.colorado.gov/sites/default/files/2025a_1188_signed.pdf",
+      "kind": "pdf"
+    },
+    {
+      "id": "adult",
+      "title": "Colorado Revised Statutes · Title 18, section 18-6.5-108",
+      "url": "https://olls.info/crs/crs2025-title-18.htm",
+      "kind": "link"
+    },
+    {
+      "id": "threat",
+      "title": "Colorado Revised Statutes · Title 13, section 13-21-117",
+      "url": "https://olls.info/crs/crs2025-title-13.htm",
+      "kind": "link"
+    },
+    {
+      "id": "hold",
+      "title": "Colorado Revised Statutes · Title 27, sections 27-65-102 and 27-65-106",
+      "url": "https://olls.info/crs/crs2025-title-27.htm",
+      "kind": "link"
+    },
+    {
+      "id": "billing",
+      "title": "Colorado HCPF · State Behavioral Health Services Billing Manual",
+      "url": "https://hcpf.colorado.gov/sbhs-billing-manual",
+      "kind": "link"
+    },
+    {
+      "id": "samhsa-safe-t",
+      "title": "SAMHSA · SAFE-T for clinicians",
+      "url": "https://www.samhsa.gov/resource/dbhis/safe-t-pocket-card-suicide-assessment-five-step-evaluation-triage-safe-t-clinicians",
+      "kind": "link"
+    },
+    {
+      "id": "safety-plan-workspace",
+      "title": "AuricWell · Safety-plan workspace",
+      "url": "/clinical-forms?form=safety-plan",
+      "kind": "link"
+    }
+  ],
+  "completion": {
+    "mode": "reflection",
+    "requireAllReading": true,
+    "requireAllResponses": true,
+    "acknowledgment": null
+  },
+  "release": {
+    "kind": "new_version",
+    "existingTrainingKey": "crisis-response-guide",
+    "inProgressPolicy": "preserve_pinned",
+    "changeSummary": "Source-preserved interactive edition: five chapters, four optional decision explorations, a short visual orientation and one proposed illustration. Existing policy sections and questions remain complete and unchanged; active enrollments retain their pinned edition and all prior history."
+  }
+}

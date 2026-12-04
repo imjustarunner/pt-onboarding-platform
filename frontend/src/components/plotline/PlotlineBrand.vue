@@ -1,5 +1,5 @@
 <template>
-  <span class="plotline-brand" :class="{ 'plotline-brand--light': light }" aria-label="Plotline by PlotTwistCo">
+  <span class="plotline-brand" :class="{ 'plotline-brand--light': light }" role="img" aria-label="PlotLine by Plot Twist Co">
     <svg class="plotline-brand-trail" viewBox="0 0 250 42" fill="none" aria-hidden="true"><path d="M24 40C24-14 77 9 119 23S197 39 223 15" stroke="currentColor" stroke-width="2.3"/><path d="M230 2c0 9-4 13-12 15 8 2 12 6 12 15 2-9 6-13 14-15-8-2-12-6-14-15Z" fill="#D8987F"/></svg>
     <span class="plotline-brand-name">plot<span>line</span></span>
     <span class="plotline-brand-by">by plottwistco</span>

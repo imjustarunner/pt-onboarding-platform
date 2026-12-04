@@ -81,7 +81,7 @@ export function trainingTemplateForEdition(template, book) {
   const {previousEditions, ...current} = template;
   return [current, ...(previousEditions || [])].find(definition => trainingMatchesEdition(definition, book)) || current;
 }
-export const learnerDefinition = definition => ({ ...definition, betaBook: undefined, sectionHashes: undefined, previousEditions: undefined, questions: definition.questions.map(({ id, prompt, options, sourceSlug }) => ({ id, prompt, options, sourceSlug })) });
+export const learnerDefinition = definition => ({ ...definition, betaBook: undefined, packageBook: undefined, sectionHashes: undefined, previousEditions: undefined, questions: definition.questions.map(({ id, prompt, options, sourceSlug }) => ({ id, prompt, options, sourceSlug })) });
 export function gradeDocumentQuiz(definition, answers) {
   if (!Array.isArray(answers) || answers.length !== definition.questions.length || answers.some((a, i) => !Number.isInteger(a) || a < 0 || a >= definition.questions[i].options.length)) fail('Answer every question before submitting.');
   const feedback = definition.questions.map((q, i) => ({ id: q.id, correct: answers[i] === q.correctAnswer, correctAnswer: q.correctAnswer, explanation: q.explanation, sourceSlug: q.sourceSlug }));

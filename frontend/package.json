@@ -16,7 +16,12 @@
     "postinstall": "npm run build || true",
     "build:mobile": "vite build --config vite.mobile.config.js && node scripts/prepare-mobile-native.mjs",
     "cap:auricwell:sync": "npm run build:mobile && cd native/auricwell && node ../../node_modules/@capacitor/cli/bin/capacitor sync ios",
-    "cap:auricwell:open": "cd native/auricwell && node ../../node_modules/@capacitor/cli/bin/capacitor open ios"
+    "cap:auricwell:open": "cd native/auricwell && node ../../node_modules/@capacitor/cli/bin/capacitor open ios",
+    "build:training-review": "node scripts/build-plotline-training-review.mjs",
+    "test:training-guide": "vitest run --config vitest.guide-review.config.js",
+    "test:training-quiz": "vitest run --config vitest.quiz-review.config.js",
+    "test:training-importer": "vitest run --config vitest.importer-review.config.js",
+    "test:training-interactions": "vitest run --config vitest.interactions-review.config.js"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^10.0.0",

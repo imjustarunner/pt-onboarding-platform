@@ -1,5 +1,6 @@
 <template>
   <div class="container">
+    <details v-if="canCreateEdit" class="training-package-import-panel" style="margin:16px 0"><summary style="cursor:pointer;min-height:44px;padding:12px 0">Import &amp; review a reusable training package</summary><TrainingPackageImporter :agency-id="selectedAgencyIdForTrainingAi" /></details>
     <div class="page-header">
       <div>
         <router-link to="/admin" class="back-link">← Back to Dashboard</router-link>
@@ -908,6 +909,7 @@
 </template>
 
 <script setup>
+import TrainingPackageImporter from '../../components/admin/TrainingPackageImporter.vue';
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
