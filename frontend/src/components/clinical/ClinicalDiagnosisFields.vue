@@ -7,9 +7,9 @@
       <label v-if="!disabled || diagnosis.onsetMonth" class="diagnosis-timing"><span>Symptom onset month and year (if known)</span>
         <input :value="diagnosis.onsetMonth || ''" :max="dateOfService?.slice(0,7)" :disabled="disabled" type="month" @input="update(index,'onsetMonth',$event.target.value)" />
       </label>
-      <label v-if="/^F43\.2/.test(diagnosisCode(diagnosis)) && (!disabled || diagnosisEventMonth(diagnosis))" class="diagnosis-timing"><span>Precipitating event month and year</span>
-        <input :value="diagnosisEventMonth(diagnosis)" :max="dateOfService?.slice(0,7)" :disabled="disabled" :aria-invalid="!disabled && needsMonth(diagnosis)" type="month" @input="update(index,'stressorEventMonth',$event.target.value)" />
-        <small v-if="!disabled && needsMonth(diagnosis)" class="diagnosis-field-error">Enter the documented event month and year before signing.</small>
+      <label v-if="/^F43\.2/.test(diagnosisCode(diagnosis)) && (!disabled || eventMonthEditable || diagnosisEventMonth(diagnosis))" class="diagnosis-timing"><span>Precipitating event month and year</span>
+        <input :value="diagnosisEventMonth(diagnosis)" :max="dateOfService?.slice(0,7)" :disabled="disabled && !eventMonthEditable" :aria-invalid="(!disabled || eventMonthEditable) && needsMonth(diagnosis)" type="month" @input="update(index,'stressorEventMonth',$event.target.value)" />
+        <small v-if="(!disabled || eventMonthEditable) && needsMonth(diagnosis)" class="diagnosis-field-error">Enter the documented event month and year before signing.</small>
       </label>
       <label v-if="!disabled"><span>Clinical justification <span aria-hidden="true">*</span></span>
       <div class="diagnosis-justification" :data-value="diagnosis.justification"><textarea :value="diagnosis.justification || ''" rows="2" required :data-testid="`diagnosis-justification-${index}`" placeholder="Document the findings, duration and functional impact supporting this diagnosis. Include uncertainty or evidence still needed." @input="update(index,'justification',$event.target.value)" /></div>
@@ -21,7 +21,7 @@
 <script setup>
 import { diagnosisEventMonth, diagnosesMissingEventMonth } from '../../utils/noteAidIntakeIntegration.js';
 import NarrivaDiagnosticCriteria from './NarrivaDiagnosticCriteria.vue';
-const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,criteriaContext:Object,dateOfService:String});
+const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,eventMonthEditable:Boolean,criteriaContext:Object,dateOfService:String});
 const emit=defineEmits(['update:modelValue']);
 const diagnosisCode=diagnosis=>diagnosis.icd10_code || diagnosis.icd10Code || diagnosis.code || '';
 const needsMonth = diagnosis => diagnosesMissingEventMonth([diagnosis], props.dateOfService).length > 0;

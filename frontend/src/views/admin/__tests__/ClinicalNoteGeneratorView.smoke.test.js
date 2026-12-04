@@ -747,6 +747,47 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     }finally{wrapper.unmount();}
   });
 
+  it('uses a pending signed plan and keeps the objectives on chart reload',async()=>{
+    const {wrapper,state}=await workspace('');
+    const plan={id:45,agency_id:7,client_id:2104,created_by_user_id:501,status:'draft',providerApproved:true,
+      effective_date:'2026-12-03',title:'Signed plan',goals:[{id:90,goal_text:'Coping skills',objectives:[{id:901,objective_text:'Practice a skill'}]}]};
+    api.get.mockImplementation(async url=>({data:url==='/medical-billing/clients/2104/chart'
+      ?{plans:[plan],documentationPlans:[plan],latestPlan:plan,treatmentPlanRenewalPolicy:{requireApprovedPlanForNotes:false}}
+      :{}}));
+    try {
+      await state.onDocumentationQueueSelect({clinicalSessionId:214,officeEventId:40,agencyId:7,clientId:2104,
+        providerUserId:501,clientName:'Synthetic Client',serviceCode:'90834',dateOfService:'2026-12-02',noteStatus:'none'});
+      await flushPromises();
+      const use=wrapper.findAll('label').find(label=>label.text().includes('Use Signed plan for this note'));
+      expect(use.exists()).toBe(true);
+      expect(state.progressPlanBlocksWriting).toBe(true);
+      await use.get('input').setValue(true);await flushPromises();
+      expect(state.progressPlanBlocksWriting).toBe(false);
+      expect(state.showObjectiveRatings).toBe(true);
+      expect(state.requestedNotePlanId).toBe(45);
+      expect(state.activeTreatmentGoals[0].objectives[0].id).toBe(901);
+      await state.loadClientTreatmentPlan(2104);await flushPromises();
+      expect(state.usingPendingTreatmentPlan).toBe(true);
+      expect(state.activeTreatmentGoals[0].objectives[0].id).toBe(901);
+      expect(wrapper.text()).toContain('Awaiting supervisor approval');
+    }finally{wrapper.unmount();}
+  });
+
+  it('stores a progress note adjustment event month in the signed chart fields',async()=>{
+    const {wrapper,state}=await workspace();
+    try {
+      state.selectedClientId=72;await flushPromises();
+      state.dateOfService='2026-12-02';
+      state.chartDiagnoses=[{icd10_code:'F43.22',is_primary:1,justification:'Documented impairment'}];
+      expect(state.missingDiagnosisEventMonth).toBe(true);
+      state.updateNoteDiagnosisFields([{...state.chartDiagnoses[0],stressorEventMonth:'2026-10'}]);
+      expect(state.missingDiagnosisEventMonth).toBe(false);
+      expect(state.draftStructuredChart().diagnoses[0].stressorEventMonth).toBe('2026-10');
+      state.sessionClinicalSessionId=92;
+      expect(state.missingDiagnosisEventMonth).toBe(true);
+    }finally{wrapper.unmount();}
+  });
+
   it('retries a transient permissions read while preserving explicit access failures',async()=>{
     const {wrapper,state}=await workspace('');
     try{

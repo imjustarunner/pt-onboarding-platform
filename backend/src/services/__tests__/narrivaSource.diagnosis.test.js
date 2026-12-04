@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const m=vi.hoisted(()=>({main:vi.fn(),clinical:vi.fn(),draft:vi.fn(),agency:vi.fn(),client:vi.fn(),care:vi.fn()}));
+const m=vi.hoisted(()=>({main:vi.fn(),clinical:vi.fn(),draft:vi.fn(),agency:vi.fn(),client:vi.fn(),care:vi.fn(),plan:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.main},onTableWrite:()=>()=>{}}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.clinical}}));
 vi.mock('../../models/ClinicalNoteDraft.model.js',()=>({default:{findByIdForUser:m.draft}}));
@@ -14,7 +14,7 @@ vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPo
 vi.mock('../serviceCodeUnits.service.js',()=>({resolveSessionBilling:()=>({claimable:true,units:1})}));
 vi.mock('../staffCareEligibility.service.js',()=>({readStaffCareEligibility:m.care}));
 vi.mock('../agencySchedulingCatalog.service.js',()=>({resolveAgencySchedulingCatalog:async()=>({eligibleServiceCodes:[{code:'H0004'}]})}));
-vi.mock('../treatmentPlanEncounterEligibility.service.js',()=>({loadEncounterTreatmentPlanEligibility:async()=>({eligible:true,planId:1,plan:{id:1,goals:[]}})}));
+vi.mock('../treatmentPlanEncounterEligibility.service.js',()=>({loadEncounterTreatmentPlanEligibility:m.plan}));
 vi.mock('../narrivaAssessmentEvidence.service.js',()=>({loadNarrivaAssessmentEvidence:vi.fn()}));
 import { loadNarrivaSource, narrivaLocalContext } from '../narrivaSource.service.js';
 let meta,rows,draft;
@@ -27,6 +27,7 @@ beforeEach(()=>{
  m.agency.mockResolvedValue({id:2});m.client.mockResolvedValue({id:10,first_name:'Synthetic',last_name:'Person'});
  m.care.mockResolvedValue({credential:'BA',agencyRole:'provider',credentialTier:'bachelors',canProvideCare:true});
  m.main.mockResolvedValue([[{required:0}]]);
+ m.plan.mockResolvedValue({eligible:true,planId:1,plan:{id:1,goals:[]}});
  m.clinical.mockImplementation(async sql=>{
   if(sql.includes('FROM clinical_sessions'))return [[{id:20,agency_id:2,client_id:10,service_code:'H0004',duration_minutes:30}]];
   if(sql.includes('FROM clinical_diagnoses'))return [structuredClone(rows)];
@@ -95,4 +96,21 @@ it('keeps the review source stable across session timestamps but invalidates act
  const first=await load();session.updated_at='2026-11-24T20:00:30Z';
  expect((await load()).sourceHash).toBe(first.sourceHash);
  session.duration_minutes=45;expect((await load()).sourceHash).not.toBe(first.sourceHash);
+});
+
+it('gives Narriva the confirmed objective ratings from a signed plan still awaiting review',async()=>{
+ draft.service_code='90837';
+ Object.assign(meta,{serviceCode:'90837',selectedTreatmentPlanId:91,acknowledgePlanException:true,
+  objectiveRatings:[{objectiveId:18,raterKind:'clinician',scaleValue:5,disposition:'rated'}]});
+ m.clinical.mockImplementation(async sql=>{
+  if(sql.includes('FROM clinical_sessions'))return [[{id:20,agency_id:2,client_id:10,service_code:'90837',duration_minutes:60}]];
+  if(sql.includes('FROM clinical_diagnoses'))return [rows];
+  if(sql.includes('FROM clinical_treatment_objective_ratings'))return [[]];
+  throw new Error('Unexpected clinical query');
+ });
+ m.plan.mockResolvedValue({eligible:false,exceptionAcknowledged:true,pendingPlanId:91,referencePlan:{id:91,status:'draft',
+   goals:[{goal_text:'Practice a skill',objectives:[{id:18,objective_text:'Practice a skill weekly',scale_start:3,scale_target:8}]}]}});
+ const source=await load();
+ expect(m.plan).toHaveBeenCalledWith(expect.objectContaining({referencePlanId:91,acknowledgePlanException:true}));
+ expect(source.planReview).toMatchObject({eligible:true,planId:91,missing:[],objectives:[expect.objectContaining({rating:5})]});
 });

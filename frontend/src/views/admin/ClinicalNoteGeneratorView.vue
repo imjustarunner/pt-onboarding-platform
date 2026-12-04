@@ -336,6 +336,7 @@
           <p v-if="loadingClientPlan" role="status">Checking the plan for this session…</p>
           <template v-else>
             <p v-if="clientPlanError" role="alert">{{ clientPlanError }}</p>
+            <p v-else-if="usingPendingTreatmentPlan" role="status">{{ activeNotePlan?.title || 'Treatment plan' }} · Awaiting supervisor approval. Its goals and objectives are available for this note.</p>
             <p v-else-if="!progressPlanIsCurrent" role="status">{{ encounterPlanBlockMessage }}</p>
             <p v-else>{{ activeNotePlan?.title || 'Treatment plan' }} · {{ treatmentPlanDate(activeNotePlan?.effective_date || activeNotePlan?.created_at) || 'Approved' }}</p>
             <p v-if="progressPlanIsCurrent && encounterPlanEligibility.message">{{ encounterPlanEligibility.message }}</p>
@@ -343,13 +344,22 @@
             <label v-if="notePlanHistory.length" class="na-label">Plan used for this note
               <select class="na-input" :value="requestedNotePlanId || ''" :disabled="loadingNotePlanHistory || generating" @change="chooseNotePlan">
                 <option value="">{{ progressPlanIsCurrent && !requestedNotePlanId ? 'My documentation plan' : 'Choose an approved plan' }}</option>
+                <option v-if="usingPendingTreatmentPlan" :value="activeNotePlan.id">{{ activeNotePlan.title || 'Treatment plan' }} · Awaiting approval</option>
                 <option v-for="plan in notePlanHistory" :key="plan.id" :value="plan.id">
                   {{ treatmentPlanDate(plan.effective_date || plan.created_at) }} · {{ plan.title || 'Treatment plan' }} · #{{ plan.id }}
                 </option>
               </select>
             </label>
             <p v-if="notePlanHistoryError" role="alert">{{ notePlanHistoryError }}</p>
-            <label v-if="canAcknowledgePlanException" class="na-check na-plan-acknowledgment">
+            <label v-if="pendingPlanChoice && canAcknowledgePlanException" class="na-check na-plan-acknowledgment">
+              <input type="checkbox" :checked="usingPendingTreatmentPlan" :disabled="loadingNotePlanHistory || generating" @change="choosePendingPlan" />
+              Use {{ pendingPlanChoice.title || 'this treatment plan' }} for this note while it awaits supervisor approval.
+            </label>
+            <label v-if="pendingPlanChoice && canAcknowledgePlanException && !usingPendingTreatmentPlan" class="na-check na-plan-acknowledgment">
+              <input v-model="acknowledgePlanException" type="checkbox" />
+              Continue without treatment plan goals for this visit.
+            </label>
+            <label v-if="!pendingPlanChoice && canAcknowledgePlanException" class="na-check na-plan-acknowledgment">
               <input v-model="acknowledgePlanException" type="checkbox" />
               I acknowledge that this visit has no eligible approved treatment plan, including any required supervisor cosignature.
             </label>
@@ -778,7 +788,7 @@
                   :demographics-preview="demographicsPreviewRows"
                   :intake-on-file="intakeOnFile"
                   :plan-on-file="planOnFile"
-                  :goals="planExceptionAccepted ? [] : activeTreatmentGoals"
+                  :goals="planWithoutGoals ? [] : activeTreatmentGoals"
                   :loading-plan="loadingClientPlan"
                   :plan-error="clientPlanError"
                   :loading-intake="loadingIntake"
@@ -979,15 +989,15 @@
           :disabled="generating || preparingNarrivaCheck" @saved="onClinicalContextSaved" />
         <p v-if="generateError===objectiveReviewMessage" role="alert" class="error">{{objectiveReviewMessage}}</p>
         <NoteAidObjectiveRatings
-          :key="notePlanOverride?.id || latestTreatmentPlan?.id"
+          :key="activeNotePlan?.id"
           data-note-section="Treatment plan"
           v-if="showObjectiveRatings && (isTerminationAid || notePathway !== 'csNoteBuild') && !signedNoteViewerId"
-          :goals="planExceptionAccepted ? [] : activeTreatmentGoals"
+          :goals="planWithoutGoals ? [] : activeTreatmentGoals"
           :previous-ratings="chartObjectiveRatings"
           :session-ratings="sessionObjectiveRatings"
           :disabled="generating"
           :date-of-service="dateOfService"
-          :kiosk-share-enabled="!!Number(latestTreatmentPlan?.kiosk_share_enabled || 0)"
+          :kiosk-share-enabled="!!Number(progressPlanIsCurrent && activeNotePlan?.kiosk_share_enabled || 0)"
           :client-name="selectedClient?.full_name || 'the client'"
           @update:ratings="sessionObjectiveRatings = $event"
           @improved="onObjectiveImproved"
@@ -1395,7 +1405,7 @@
             <NarrivaClinicalAssist v-if="clinicalContextDiagnosisMode !== 'none' && !finalizedNarriva" :agency-id="noteAidAgencyId || currentAgencyId" :source-text="inputText" :diagnosis-mode="actualServiceCode === 'H0031' ? 'zr_only' : clinicalContextDiagnosisMode" :date-of-service="dateOfService" @apply="applyClinicalAssist" />
             <ExternalClinicalDiagnosis v-if="effectiveClientId" :agency-id="noteAidAgencyId || currentAgencyId" :client-id="effectiveClientId" :session-id="sessionClinicalSessionId" :date-of-service="dateOfService" @saved="recordOutsideDiagnosis" />
             <ClinicalDiagnosisSearch show-common v-if="isIntakeOutput && ['full','zr_only'].includes(clinicalContextDiagnosisMode)" v-model="diagnosisQuery" label="Add a diagnosis" :agency-id="noteAidAgencyId || currentAgencyId" :date-of-service="dateOfService" :filter-results="diagnosisAllowed" @select="addIntakeDiagnosis" />
-            <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length" :model-value="structuredChartDiagnoses" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateIntakeDiagnoses" />
+            <ClinicalDiagnosisFields :date-of-service="dateOfService" :criteria-context="{agencyId:noteAidAgencyId || currentAgencyId,draftId,ensureSaved:saveDraftNow}" v-if="structuredChartDiagnoses.length" :model-value="structuredChartDiagnoses" :event-month-editable="canRecordProgressEventMonth" :disabled="!isIntakeOutput || !['full','zr_only'].includes(clinicalContextDiagnosisMode)" @update:model-value="updateNoteDiagnosisFields" />
             <p v-else>No chart diagnoses on file.</p>
             <div v-if="missingProgressPrimaryDiagnosis" class="na-plan-fields">
               <template v-if="canRecordProgressPrimaryDiagnosis">
@@ -1556,7 +1566,8 @@
           </div>
           <div class="na-feedback">
             <span v-if="approvalMessage" class="hint">{{ approvalMessage }}</span>
-            <span v-if="approvalError" class="error">{{ approvalError }}</span>
+            <span v-if="approvalError" class="error" role="alert">{{ approvalError }}</span>
+            <button v-if="approvalError && missingDiagnosisEventMonth" type="button" class="na-btn-outline" @click="focusDiagnosisEventMonth">Enter event month and year</button>
             <button v-if="missingProgressPrimaryDiagnosis && /primary diagnosis/i.test(approvalError)" type="button" class="na-btn-outline" @click="scrollToDiagnosisSection">Review diagnoses</button>
           </div>
           <p class="na-gen-summary">{{ generationLogicSummary }}</p>
@@ -1734,7 +1745,7 @@ import ServiceInformation from '../../components/notes/ServiceInformation.vue';
 import { isProBonoFundingCode, underlyingClinicalServiceOptions } from '../../utils/clinicalServiceReference.js';
 import TreatmentPlanApprovalPanel from '../../components/clinical/TreatmentPlanApprovalPanel.vue';
 import { mergeSessionDiagnosis, sessionDiagnosisEntryMode, canSelectSessionDiagnosis } from '../../utils/narrivaClinicalContext.js';
-import { compareTreatmentPlanVersions, evaluateTreatmentPlanForEncounter, isEncounterPlanReference, treatmentPlanDate } from '../../utils/treatmentPlanEncounterEligibility.js';
+import { compareTreatmentPlanVersions, evaluateTreatmentPlanForEncounter, isEncounterPlanReference, pendingPlanForEncounter, treatmentPlanDate } from '../../utils/treatmentPlanEncounterEligibility.js';
 import { resolveNarrivaToolForService } from '../../utils/narrivaGeneratorMappings.js';
 import { normalizeHistoricalMse } from '../../utils/noteAidMseHistory.js';
 import { objectiveTargetReached } from '../../utils/treatmentGoalAchievement.js';
@@ -2265,13 +2276,22 @@ const notePlanHistoryError = ref('');
 const encounterPlans = computed(() => chartTreatmentPlans.value.filter(plan =>
   Number(plan.agency_id) === Number(chartAgencyIdForSave.value) && Number(plan.client_id) === effectiveClientId.value));
 const automaticEncounterPlans = computed(() => encounterPlans.value.filter(plan => documentationPlanKeys.value === null || documentationPlanKeys.value.has(`${plan.agency_id}:${plan.client_id}:${plan.id}`)));
+const pendingPlanChoice = computed(() => {
+  if (progressPlanIsCurrent.value) return null;
+  return automaticEncounterPlans.value
+    .filter(plan => Number(plan.created_by_user_id) === Number(authStore.user?.id)
+      && pendingPlanForEncounter(plan, dateOfService.value, treatmentPlanRenewalPolicy.value))
+    .sort(compareTreatmentPlanVersions)[0] || null;
+});
 const notePlanHistory = computed(() => encounterPlans.value.filter(plan =>
   isEncounterPlanReference(plan, dateOfService.value)).sort(compareTreatmentPlanVersions));
 let historyRequest = 0;
 let selectedPlanClientId = null;
 async function loadNotePlanHistorySelection(id) {
   const request = ++historyRequest;
-  const plan = notePlanHistory.value.find(row => Number(row.id) === Number(id));
+  const pending = Number(id) > 0 && Number(pendingPlanChoice.value?.id) === Number(id)
+    ? pendingPlanChoice.value : null;
+  const plan = pending || notePlanHistory.value.find(row => Number(row.id) === Number(id));
   notePlanHistoryError.value = '';
   loadingNotePlanHistory.value = !!plan;
   if (!plan) { notePlanOverride.value = null; return false; }
@@ -2284,10 +2304,12 @@ async function loadNotePlanHistorySelection(id) {
       throw new Error('This plan is unavailable for the current chart.');
     }
     if (!activePlanGoals(data?.plan).length) throw new Error('This version has no usable objectives.');
-    const eligibility = evaluateTreatmentPlanForEncounter({ plans: [data.plan], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    const selected = { ...plan, ...data.plan };
+    const pendingReference = pending && pendingPlanForEncounter(selected, dateOfService.value, treatmentPlanRenewalPolicy.value);
+    const eligibility = evaluateTreatmentPlanForEncounter({ plans: [selected], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
     const automatic = evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
-    if (!automatic.eligible && !eligibility.eligible) throw new Error(eligibility.message);
-    notePlanOverride.value = data.plan;
+    if (!automatic.eligible && !eligibility.eligible && !pendingReference) throw new Error(eligibility.message);
+    notePlanOverride.value = selected;
     return true;
   } catch (error) {
     if (request === historyRequest) notePlanHistoryError.value = error.response?.data?.error?.message || error.message;
@@ -2296,12 +2318,21 @@ async function loadNotePlanHistorySelection(id) {
     if (request === historyRequest) loadingNotePlanHistory.value = false;
   }
 }
+async function choosePendingPlan(event) {
+  const use = event.target.checked;
+  event.target.checked = usingPendingTreatmentPlan.value;
+  await selectNotePlan(use ? pendingPlanChoice.value?.id : null);
+}
 async function chooseNotePlan(event) {
   const id = Number(event.target.value) || null;
   event.target.value = requestedNotePlanId.value || '';
+  await selectNotePlan(id);
+}
+async function selectNotePlan(id) {
   if (id && !await loadNotePlanHistorySelection(id)) return;
   if (!id) await loadNotePlanHistorySelection(null);
   requestedNotePlanId.value = id;
+  acknowledgePlanException.value = !!id && notePlanOverride.value?.status === 'draft';
   const objectiveIds = new Set(activeTreatmentGoals.value.flatMap(goal => goal.objectives).map(objective => Number(objective.id)));
   sessionObjectiveRatings.value = sessionObjectiveRatings.value.filter(rating => objectiveIds.has(Number(rating.objectiveId)));
   scheduleAutosave(600);
@@ -2358,7 +2389,7 @@ function openEncounterTreatmentPlan() {
 const showObjectiveRatings = computed(() => {
   if (!effectiveClientId.value || loadingClientPlan.value || !activeTreatmentGoals.value.length) return false;
   if (isTerminationAid.value) return true;
-  if (canAcknowledgePlanException.value && acknowledgePlanException.value) return false;
+  if (planWithoutGoals.value || (requiresProgressPlan.value && !progressPlanIsCurrent.value && !usingPendingTreatmentPlan.value)) return false;
   if (!clinicalServiceRequirements({serviceCode:actualServiceCode.value,assessmentKind:assessmentKind.value}).requireExistingGoals) return false;
   const kind = aidKind(selectedAid.value);
   // Progress notes require ratings; also show before an aid is chosen so clinicians can rate first.
@@ -3120,7 +3151,8 @@ const chartAgencyIdForSave = computed(() => {
 });
 
 watch([effectiveClientId, dateOfService, chartAgencyIdForSave], () => {
-  if (!notePlanOverride.value || notePlanHistory.value.some(plan => Number(plan.id) === Number(notePlanOverride.value.id))) return;
+  if (!notePlanOverride.value || Number(pendingPlanChoice.value?.id) === Number(notePlanOverride.value.id)
+    || notePlanHistory.value.some(plan => Number(plan.id) === Number(notePlanOverride.value.id))) return;
   requestedNotePlanId.value = null;
   void loadNotePlanHistorySelection(null);
 });
@@ -3178,7 +3210,13 @@ const canAcknowledgePlanException = computed(() => requiresProgressPlan.value
   && !loadingClientPlan.value && !clientPlanError.value && !progressPlanIsCurrent.value
   && ['treatment_plan_required', 'treatment_plan_expired'].includes(encounterPlanEligibility.value.code)
   && treatmentPlanRenewalPolicy.value.requireApprovedPlanForNotes === false);
-const planExceptionAccepted = computed(() => canAcknowledgePlanException.value && acknowledgePlanException.value);
+const usingPendingTreatmentPlan = computed(() => canAcknowledgePlanException.value && acknowledgePlanException.value
+  && Number(pendingPlanChoice.value?.id) > 0
+  && Number(notePlanOverride.value?.id) === Number(pendingPlanChoice.value.id)
+  && Number(requestedNotePlanId.value) === Number(pendingPlanChoice.value.id));
+const planExceptionAccepted = computed(() => canAcknowledgePlanException.value && acknowledgePlanException.value
+  && (notePlanOverride.value?.status !== 'draft' || usingPendingTreatmentPlan.value));
+const planWithoutGoals = computed(() => planExceptionAccepted.value && !usingPendingTreatmentPlan.value);
 const progressPlanBlocksWriting = computed(() => requiresProgressPlan.value
   && (loadingClientPlan.value || (!progressPlanIsCurrent.value && !planExceptionAccepted.value)));
 const usesFreeformCsPathway = computed(() => aidUsesFreeformCsPathway(selectedAid.value));
@@ -3318,10 +3356,18 @@ const mseSkipLabel = computed(() => {
   if (code === 'H0023') return 'Mental status exam is not used for H0023 outreach.';
   return 'Mental status exam skipped for this service.';
 });
+const progressEventMonths = ref({});
+watch([effectiveClientId, chartAgencyIdForSave, sessionClinicalSessionId, sessionOfficeEventId], () => {
+  progressEventMonths.value = {};
+}, { flush: 'sync' });
 const structuredChartDiagnoses = computed(() => {
   const list = isIntakeOutput.value && intakeDiagnosisRecommendations.value.length
     ? intakeDiagnosisRecommendations.value
-    : (Array.isArray(chartDiagnoses.value) ? chartDiagnoses.value : []);
+    : chartDiagnoses.value.map(row => {
+      const code = row.icd10_code || row.icd10Code || row.code;
+      return Object.hasOwn(progressEventMonths.value, code)
+        ? { ...row, stressorEventMonth: progressEventMonths.value[code] } : row;
+    });
   const mode = chartDiagnosisMode.value;
   if (mode === 'none') return [];
   if (mode === 'zr_only') {
@@ -3329,6 +3375,25 @@ const structuredChartDiagnoses = computed(() => {
   }
   return list;
 });
+const canRecordProgressEventMonth = computed(() => isProgressAid.value && !!effectiveClientId.value
+  && !chartNoteReadOnly.value && !signedNoteViewerId.value);
+const missingDiagnosisEventMonth = computed(() => (isIntakeOutput.value || canRecordProgressEventMonth.value)
+  && diagnosesMissingEventMonth(structuredChartDiagnoses.value, dateOfService.value).length > 0);
+function updateNoteDiagnosisFields(rows) {
+  if (isIntakeOutput.value) return updateIntakeDiagnoses(rows);
+  if (!canRecordProgressEventMonth.value) return;
+  progressEventMonths.value = Object.fromEntries(rows.filter(row => row.stressorEventMonth !== undefined)
+    .map(row => [row.icd10_code || row.icd10Code || row.code, row.stressorEventMonth]));
+  scheduleAutosave(600);
+  if (!missingDiagnosisEventMonth.value && /precipitating event/i.test(approvalError.value)) approvalError.value = '';
+}
+async function focusDiagnosisEventMonth() {
+  await nextTick();
+  const field = naMainEl.value?.querySelector('.diagnosis-timing input[aria-invalid="true"]');
+  if (!field) return scrollToDiagnosisSection();
+  field.scrollIntoView?.({ block: 'center' });
+  field.focus({ preventScroll: true });
+}
 /** Chart MSE/risk only when a client is linked — never for sessionless tools or orphan drafts. */
 const isSessionlessAid = computed(() => !!selectedAid.value?.sessionless || !!selectedAid.value?.standaloneModal);
 const showStructuredChartPanel = computed(() => {
@@ -7173,7 +7238,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     if (oeId) fd.append('officeEventId', String(oeId));
     if (csId) fd.append('clinicalSessionId', String(csId));
     const planBits = [];
-    const planCtx = planExceptionAccepted.value ? '' : buildTreatmentPlanContextText(activeNotePlan.value, pastedPlanText.value);
+    const planCtx = planWithoutGoals.value ? '' : buildTreatmentPlanContextText(activeNotePlan.value, pastedPlanText.value);
     if (planCtx) planBits.push(planCtx);
     const dxLines = (chartDiagnoses.value || [])
       .filter((d) => d && (d.is_active == null || Number(d.is_active) === 1))
@@ -7261,7 +7326,7 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
     if (planBits.length && !useReviewedContext) {
       fd.append('treatmentPlanContext', planBits.join('\n\n').slice(0, 8000));
     }
-    const ratingsCtx = planExceptionAccepted.value ? '' : buildObjectiveRatingsContextText(sessionObjectiveRatings.value);
+    const ratingsCtx = planWithoutGoals.value ? '' : buildObjectiveRatingsContextText(sessionObjectiveRatings.value);
     if (ratingsCtx && !useReviewedContext) fd.append('objectiveRatingsContext', ratingsCtx);
     if (selectedAidId.value) rememberRecentAid(libraryUserId.value, selectedAidId.value);
     fd.append(
@@ -7589,11 +7654,9 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
   if(narrivaServicePending.value){approvalError.value='Save the selected service in Encounter details before signing.';return;}
   if (durationCodeMismatch.value) { approvalError.value = 'Review the duration and service code before signing.'; return; }
   if (silent) return;
-  if (isIntakeOutput.value && diagnosesMissingEventMonth(structuredChartDiagnoses.value, dateOfService.value).length) {
+  if (missingDiagnosisEventMonth.value) {
     approvalError.value = 'Enter the precipitating event month and year in Diagnoses before signing.';
-    const field = naMainEl.value?.querySelector('.diagnosis-timing input[aria-invalid="true"]');
-    field?.scrollIntoView({ block: 'center' });
-    field?.focus({ preventScroll: true });
+    await focusDiagnosisEventMonth();
     return;
   }
   if (!mergedSectionEntries.value.length) return;
@@ -7723,7 +7786,7 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
         presentingProblem:chartPresentingProblem.value || '',
         sessionContext:{...sessionLocationMetadata(),sourceTimezone:sessionSourceTimezone.value || null,locationLabel:sessionLocationLabel.value || null,durationMinutes:sessionDurationMinutes.value,startTimeLocal:sessionStartTimeLocal.value || null,endTimeLocal:sessionEndTimeLocal.value || null,participants:sessionParticipants.value,participantsDetail:sessionParticipantsDetail.value || null,serviceCode:serviceCodeForMetadata},
         objectiveRatings:sessionObjectiveRatings.value,
-        treatmentPlanId: progressPlanIsCurrent.value ? activeNotePlan.value?.id || null : null,
+        treatmentPlanId: progressPlanIsCurrent.value || usingPendingTreatmentPlan.value ? activeNotePlan.value?.id || null : null,
         selectedTreatmentPlanId: requestedNotePlanId.value,
         model: manualSections ? null : (outputObj.value?.meta?.model || null),
         toolId: outputObj.value?.meta?.toolId || selectedAid.value?.toolId || null,
@@ -8134,6 +8197,7 @@ const resetClientClinicalContext = () => {
   chartPlanLoadSeq += 1;
   intakeLoadSeq += 1;
   acknowledgePlanException.value = false;
+  progressEventMonths.value = {};
   treatmentPlanRenewalPolicy.value = { ...DEFAULT_RENEWAL_POLICY };
   latestTreatmentPlan.value = null;
   chartDiagnoses.value = [];
@@ -8280,7 +8344,8 @@ const loadClientTreatmentPlan = async (clientId) => {
     const scoped = plan => Number(plan.agency_id) === Number(chartAgencyIdForSave.value);
     const needed = [...candidates.filter(plan => scoped(plan) && defaultKeys.has(`${plan.agency_id}:${plan.client_id}:${plan.id}`) && plan.status !== 'draft').slice(0, 5),
       ...candidates.filter(plan => scoped(plan) && plan.status !== 'draft').slice(0, 5),
-      ...rows.filter(plan => scoped(plan) && plan.status === 'draft').sort(compareTreatmentPlanVersions).slice(0, 3)];
+      ...rows.filter(plan => scoped(plan) && plan.status === 'draft').sort(compareTreatmentPlanVersions).slice(0, 3),
+      ...rows.filter(plan => scoped(plan) && pendingPlanForEncounter(plan, dateOfService.value, treatmentPlanRenewalPolicy.value))];
     await Promise.all([...new Map(needed.map(plan=>[`${plan.agency_id}:${plan.client_id}:${plan.id}`,plan])).values()].filter(plan => !Array.isArray(plan.goals)).map(async plan => {
       try {
         const { data } = await api.get(`/medical-billing/treatment-plans/${plan.id}`, { params: { agencyId: plan.agency_id, clientId: plan.client_id }, skipGlobalLoading: true });
@@ -10310,6 +10375,10 @@ const loadDraftIntoWorkspace = async (d, options = {}) => {
     chartMedications.value = savedChart.medications || defaultMedicationsBlock();
     chartDiagnosticJustification.value = savedChart.diagnosticJustification || '';
     for (const diagnosis of savedChart.diagnoses || []) chartDiagnoses.value = mergeSessionDiagnosis(chartDiagnoses.value, diagnosis);
+    if (!isIntakeOutput.value) progressEventMonths.value = Object.fromEntries(
+      (savedChart.diagnoses || []).filter(row => row.stressorEventMonth !== undefined)
+        .map(row => [row.icd10_code || row.icd10Code || row.code, row.stressorEventMonth])
+    );
     intakeDiagnosisRecommendations.value = savedChart.intakeDiagnoses || [];
     intakeDiagnosisAppliedFingerprint.value = savedChart.intakeDiagnosisAppliedFingerprint || '';
     intakeAssessmentSnapshot.value = savedChart.intakeAssessmentSnapshot || null;

@@ -22,7 +22,7 @@ export function treatmentPlanIntakeFields(row, { signed=false }={}) {
   const primaryIndex=Math.max(0,sourceDiagnoses.findIndex(d=>d.isPrimary===true||Number(d.is_primary)===1));
   const diagnoses=sourceDiagnoses.map((d,index)=>({
     icd10_code:d.icd10_code||d.icd10Code||d.code,description:d.description||'',
-    justification:d.justification||'',is_primary:index===primaryIndex?1:0,is_active:1
+    justification:d.justification||'',...(d.stressorEventMonth?{review:{stressor_event_month:d.stressorEventMonth}}:{}),is_primary:index===primaryIndex?1:0,is_active:1
   })).filter(d=>d.icd10_code);
   const presentingSection=Object.entries(sections||{}).find(([key,value])=>/presenting (?:problem|concern)/i.test(key.replace(/[_-]/g,' ')) && typeof value==='string');
   const presentingProblem=presentingSection ? presentingSection[1].trim() : chart.presentingProblem||context.presentingProblem||title(/history of present|chief complaint/i);

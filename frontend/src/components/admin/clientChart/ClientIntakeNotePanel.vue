@@ -131,13 +131,17 @@
                 <code>{{ dx.code }}</code> {{ dx.description }}
               </li>
             </ul>
+            <label v-for="dx in (showDxEdit ? [] : intakeAdjustmentDiagnoses)" :key="dx.code" class="cin-review-check">
+              {{ dx.code }} · Precipitating event month and year
+              <input v-model="eventMonths[dx.code]" type="month" :max="eventMonthLimit" :disabled="busy" required />
+            </label>
             <p v-if="diagnosisUnsupported" class="cin-dx-rationale">Check this code against the source before confirming it.</p>
             <button v-if="activeDiagnosis?.justification" type="button" class="cin-rationale-toggle cdp-text-link" @click="showRationale = !showRationale">
               {{ showRationale ? 'Hide' : 'Show' }} diagnostic rationale
             </button>
             <p v-if="showRationale && activeDiagnosis?.justification" class="cin-dx-rationale muted">{{ activeDiagnosis.justification }}</p>
             <div v-if="draft.status !== 'final' && !isHistoricalView" class="cin-dx-actions">
-              <button v-if="activeDiagnosis?.code && !diagnosisConfirmed" type="button" class="cdp-btn-primary" :disabled="busy" @click="confirmDx('confirmed')">
+              <button v-if="activeDiagnosis?.code && (!diagnosisConfirmed || diagnosisTimingNeedsSave)" type="button" class="cdp-btn-primary" :disabled="busy" @click="confirmDx('confirmed')">
                 {{ busyAction === 'dx' ? 'Saving…' : 'Confirm diagnosis' }}
               </button>
               <button type="button" class="cdp-btn-soft" :disabled="busy" @click="showDxEdit = !showDxEdit">
@@ -148,6 +152,9 @@
             <div v-if="showDxEdit && !isHistoricalView" class="cin-dx-edit">
               <input v-model="dxEdit.code" class="filters-input" placeholder="ICD-10 code" />
               <input v-model="dxEdit.description" class="filters-input" placeholder="Description" />
+              <label v-if="isAdjustmentCode(dxEdit.code)">Precipitating event month and year
+                <input v-model="eventMonths[normalizedDxCode(dxEdit.code)]" type="month" :max="eventMonthLimit" required />
+              </label>
               <textarea
                 v-model="dxEdit.justification"
                 class="filters-input"
@@ -397,10 +404,25 @@ const activeDiagnosis = computed(() => {
 });
 const diagnosisConfirmed = computed(() => draft.value?.diagnosisReviewStatus === 'confirmed'
   || (draft.value?.confirmedDiagnosis?.code && ['confirmed','updated'].includes(draft.value?.diagnosisAction)));
+const eventMonths = ref({});
+const normalizedDxCode = code => String(code || '').trim().toUpperCase();
+const isAdjustmentCode = code => /^F43\.2/.test(normalizedDxCode(code));
+const eventMonthLimit = computed(() => (draft.value?.dateOfService || new Date().toISOString()).slice(0, 7));
+const intakeAdjustmentDiagnoses = computed(() => {
+  if (draft.value?.status === 'final' || isHistoricalView.value) return [];
+  const dx = activeDiagnosis.value;
+  return (dx?.diagnoses?.length ? dx.diagnoses : dx ? [dx] : [])
+    .filter(row => isAdjustmentCode(row.code)).map(row => ({...row, code: normalizedDxCode(row.code)}));
+});
+const validEventMonth = month => /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month || '') && month <= eventMonthLimit.value;
+const diagnosisTimingNeedsSave = computed(() => intakeAdjustmentDiagnoses.value.some(row =>
+  !diagnosisConfirmed.value || !validEventMonth(row.stressorEventMonth) || eventMonths.value[row.code] !== row.stressorEventMonth
+));
 const diagnosisPending = computed(() => !!activeDiagnosis.value?.code && !diagnosisConfirmed.value);
 const canFinalize = computed(() => {
   const note = draft.value;
   if (!note?.sourceReview?.sourceText || !note.sections?.length || !sourceCompared.value || isHistoricalView.value) return false;
+  if (diagnosisTimingNeedsSave.value) return false;
   if (note.recordsImport) return ['draft','ready','diagnosis_pending'].includes(note.status) && !diagnosisPending.value;
   return note.status === 'ready' && !appointmentOptionsUnavailable.value && appointmentReviewed.value
     && (!appointmentOptions.value.length || !!selectedClinicalSessionId.value);
@@ -513,6 +535,8 @@ function scrollToSection(key) {
 
 function syncDxEditFromDraft() {
   const dx = draft.value?.confirmedDiagnosis || draft.value?.suggestedDiagnosis;
+  eventMonths.value = Object.fromEntries((dx?.diagnoses?.length ? dx.diagnoses : dx ? [dx] : [])
+    .filter(row => isAdjustmentCode(row.code)).map(row => [normalizedDxCode(row.code), row.stressorEventMonth || '']));
   if (!dx) return;
   dxEdit.value = {
     code: dx.code || '',
@@ -575,9 +599,9 @@ async function load(opts = {}) {
 }
 
 async function acceptGuidedDiagnosis() {
-  if (draft.value.status !== 'final' && !diagnosisConfirmed.value) {
+  if (draft.value.status !== 'final' && (!diagnosisConfirmed.value || diagnosisTimingNeedsSave.value)) {
     await confirmDx('confirmed');
-    if (!diagnosisConfirmed.value) return;
+    if (!diagnosisConfirmed.value || diagnosisTimingNeedsSave.value) return;
   }
   reviewStep.value = 'intake';
   await nextTick();
@@ -636,7 +660,18 @@ async function confirmDx(action) {
   busyAction.value = 'dx';
   error.value = '';
   try {
-    const body = { action };
+    const codes = action === 'updated'
+      ? [normalizedDxCode(dxEdit.value.code)].filter(isAdjustmentCode)
+      : intakeAdjustmentDiagnoses.value.map(row => row.code);
+    if (codes.some(code => !validEventMonth(eventMonths.value[code]))) {
+      error.value = 'Enter the documented precipitating event month and year before confirming the diagnosis.';
+      await nextTick();
+      diagnosisAnchor.value?.querySelector('input[type="month"]')?.focus();
+      return;
+    }
+    const body = { action, ...(codes.length ? {
+      stressorEventMonths: Object.fromEntries(codes.map(code => [code, eventMonths.value[code]]))
+    } : {}) };
     if (action === 'updated') {
       body.confirmedCode = dxEdit.value.code;
       body.confirmedDescription = dxEdit.value.description;

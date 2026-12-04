@@ -83,3 +83,13 @@ export function evaluateTreatmentPlanForEncounter({ plans = [], dateOfService, p
   if (expired.length) return expired[0];
   return { eligible: false, dateOfService: date, planId: null, latePlan: false, code: 'treatment_plan_required', message: 'A completed treatment plan is not on file for this session. Complete a treatment plan first. A plan dated up to seven days after the session can be reviewed without changing either date; older sessions require a plan in effect at that session.' };
 }
+
+/** A provider-signed draft can supply objectives under an explicit note exception. */
+export function pendingPlanForEncounter(plan, dateOfService, policy = {}) {
+  if (policy.requireApprovedPlanForNotes !== false || plan?.status !== 'draft' || plan.providerApproved !== true || plan.changesRequested === true) return null;
+  // Apply the existing date and renewal rules without changing the plan's approval status.
+  const result = evaluateTreatmentPlanForEncounter({
+    plans: [{ ...plan, status: 'active' }], dateOfService, policy
+  });
+  return result.eligible ? result : null;
+}

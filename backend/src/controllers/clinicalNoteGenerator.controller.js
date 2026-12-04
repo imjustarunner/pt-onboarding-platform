@@ -1562,7 +1562,7 @@ export const generateClinicalNote = async (req, res, next) => {
     const scrubbedTreatmentPlanContext = treatmentPlanContext
       ? treatmentPlanContext
       : '';
-    const scrubbedObjectiveRatingsContext = objectiveRatingsContext && !treatmentPlanEligibility?.exceptionAcknowledged
+    const scrubbedObjectiveRatingsContext = objectiveRatingsContext && (!treatmentPlanEligibility?.exceptionAcknowledged || treatmentPlanEligibility.pendingPlanId)
       ? objectiveRatingsContext
       : '';
 

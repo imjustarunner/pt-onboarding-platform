@@ -79,3 +79,27 @@ it('accepts only an explicit exception in an agency that allows it and preserves
     ...options, dateOfService:null, acknowledgePlanException:true
   })).rejects.toMatchObject({ status:422, code:'treatment_plan_service_date_required' });
 });
+
+it('uses the exact provider-signed plan for the note after acknowledgment without approving it', async () => {
+ const pending = {...plans[0],status:'draft',effective_date:'2026-12-03',goals:[{id:21,objectives:[{id:31}]}]};
+ const options = {
+   agencyId:1,clientId:2,providerUserId:7,dateOfService:'2026-12-02',referencePlanId:10,includePlan:true,
+   scopePlans: async ({plans}) => plans.filter(row=>row.created_by_user_id===7),
+   planModel:{listByClient:async()=>[pending,...plans.slice(1)],findById:async()=>pending},
+   policyLoader:async()=>({requireApprovedPlanForNotes:false}),
+   loadApproval:async()=>({providerApproved:true,supervisorApproved:false})
+ };
+ await expect(assertEncounterTreatmentPlanEligibility(options)).rejects.toMatchObject({status:422,code:'treatment_plan_pending_supervisor'});
+ const result=await assertEncounterTreatmentPlanEligibility({...options,acknowledgePlanException:true});
+ expect(result).toMatchObject({eligible:false,exceptionAcknowledged:true,pendingPlanId:10,lateByDays:1,referencePlan:{status:'draft',goals:pending.goals}});
+ expect(pending.status).toBe('draft');
+ for (const variation of [
+   {loadApproval:async()=>({providerApproved:false})},
+   {loadApproval:async()=>({providerApproved:true,changesRequested:true})},
+   {policyLoader:async()=>({requireApprovedPlanForNotes:true})},
+   {providerUserId:8},
+   {dateOfService:'2026-11-20'}
+ ]) {
+   await expect(assertEncounterTreatmentPlanEligibility({...options,acknowledgePlanException:true,...variation})).rejects.toMatchObject({status:409});
+ }
+});
