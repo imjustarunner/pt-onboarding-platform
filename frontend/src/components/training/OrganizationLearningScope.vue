@@ -12,7 +12,10 @@ import { getStoredThemePreference, resolveIsDark } from '../../utils/darkMode';
 import { resolveLearningTheme } from '../../utils/learningTheme';
 import '../../styles/plotlineLearning.css';
 
-defineProps({ as: { type: String, default: 'section' } });
+const props = defineProps({
+  as: { type: String, default: 'section' },
+  palette: { type: Object, default: null }
+});
 
 const auth = useAuthStore();
 const branding = useBrandingStore();
@@ -26,9 +29,7 @@ function syncAppearance() {
 
 watch(() => auth.user?.id, syncAppearance, { immediate: true });
 const theme = computed(() => resolveLearningTheme({
-  primary: branding.primaryColor,
-  secondary: branding.secondaryColor,
-  accent: branding.accentColor,
+  ...(props.palette || { primary: branding.primaryColor, secondary: branding.secondaryColor, accent: branding.accentColor }),
   dark: dark.value
 }));
 

@@ -1,6 +1,6 @@
 import pool from '../config/database.js';
 import { trainingPackagesEnabled, publishedTrainingPackage, publishedTrainingPackages, importedTrainingCourse } from './trainingPackageRegistry.service.js';
-import { packageDefinition, packageSourceMatches, validateCheckpoint } from '../training-packages/contract.js';
+import { packageDefinition, packageMediaFields, packageSourceMatches, isBundleReference, validateCheckpoint } from '../training-packages/contract.js';
 import { getAppliedJobHireDefaults, resolveOnboardingDefaults } from './hireJobDefaults.service.js';
 import { jsonObject } from '../utils/hirePortalWorkflow.js';
 import { recordDocumentQuestion } from './documentAnalytics.service.js';
@@ -231,12 +231,16 @@ async function ownedLearning(agencyId, userId, id, db = pool) {
 }
 export async function guideLearningDetail(agencyId, userId, id) {
   const { row, book, definition, context } = await ownedLearning(agencyId, userId, id);
+  const learner = learnerDefinition(definition);
+  const presentation = definition.packageRef && packageMediaFields(learner).some(({ record, key }) => isBundleReference(record[key]))
+    ? await (await import('../training-packages/bundleMedia.js')).resolvePackageMedia(agencyId, learner)
+    : learner;
   const [attempts] = await pool.execute('SELECT id, result_json, created_at FROM company_document_learning_attempts WHERE learning_id = ? ORDER BY id DESC LIMIT 20', [id]);
   const savedResults = attempts.map(a => ({ id: a.id, ...json(a.result_json), createdAt: a.created_at }));
   const [time] = await pool.execute('SELECT work_date, seconds, submitted_seconds, payroll_claim_ids_json FROM company_document_learning_time WHERE learning_id = ? ORDER BY work_date', [id]);
   const [[checkpoint]] = trainingPackagesEnabled() ? await pool.execute('SELECT slide_id, updated_at FROM company_document_learning_checkpoints WHERE learning_id = ? AND course_revision = ?', [row.id, row.course_revision]) : [[]];
   return { id: row.id, key: row.document_key, purpose: row.purpose, status: row.status, completedAt: row.completed_at, courseRevision: row.course_revision, resumeCheckpoint: checkpoint ? { slideId: checkpoint.slide_id, updatedAt: checkpoint.updated_at } : null, capabilities: { resumeCheckpoint: trainingPackagesEnabled(), trainingPackages: trainingPackagesEnabled() },
-    book, definition: { ...learnerDefinition(definition), passingScore: undefined, completionMode: 'reflection' }, readSections: json(row.read_sections_json, []), attempts: savedResults.filter(a => !a.reflection),
+    book, definition: { ...presentation, passingScore: undefined, completionMode: 'reflection' }, readSections: json(row.read_sections_json, []), attempts: savedResults.filter(a => !a.reflection),
     reflections: savedResults.filter(a => a.reflection).flatMap(a => a.feedback || []),
     paid: row.purpose !== 'practice', onboardingTime: row.purpose !== 'practice' && context.user.status === 'ONBOARDING',
     time: time.map(t => ({ workDate: t.work_date, seconds: t.seconds, submittedSeconds: t.submitted_seconds, claimIds: json(t.payroll_claim_ids_json, []) })) };

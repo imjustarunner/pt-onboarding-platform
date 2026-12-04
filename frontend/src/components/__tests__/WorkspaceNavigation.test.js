@@ -9,7 +9,7 @@ it('offers the platform dashboard, canonical tenant app and practice picker with
   localStorage.setItem('authToken', 'retained-session');
   wrapper = mount(WorkspaceNavigation, { props: { actor, slug: 'innerstrength', interfaceName: 'auricwell' } });
   const links = Object.fromEntries(wrapper.findAll('a').map(a => [a.text(), a.attributes('href')]));
-  expect(links).toEqual({ 'Superadmin dashboard': '/admin', 'Main app': '/tisi/dashboard', 'Switch tenant': '/auricwell/app' });
+  expect(links).toEqual({ 'Superadmin dashboard': '/platform-dashboard', 'PlotLine Learning': '/learning-admin', 'Main app': '/tisi/dashboard', 'Switch tenant': '/auricwell/app' });
   expect(localStorage.getItem('authToken')).toBe('retained-session');
 });
 it('returns from the main app to the selected AuricWell tenant', () => {

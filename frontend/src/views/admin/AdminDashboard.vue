@@ -7,7 +7,7 @@
       </div>
     </div>
 
-    <div v-else-if="!hasTenantContext && !isPlatformHost" class="container" role="status">
+    <div v-else-if="!hasTenantContext && !isPlatformHost && !explicitPlatformDashboard" class="container" role="status">
       Loading workspace...
     </div>
 
@@ -68,6 +68,7 @@ const agencyStore = useAgencyStore();
 const brandingStore = useBrandingStore();
 const route = useRoute();
 const router = useRouter();
+const explicitPlatformDashboard = computed(() => route.name === 'PlatformSuperadminDashboard');
 // AuricWell is a shared app origin: /admin is the platform entry, while
 // /:organizationSlug/admin remains the selected tenant's administration.
 const isPlatformHost = isPlatformWorkspaceHost(window.location.hostname) || isLocalWorkspaceHost(window.location.hostname) || isAuricwellHost(window.location.hostname);
@@ -81,6 +82,7 @@ const isSuperAdmin = computed(() => {
 
 /** Workspace identity comes from the address, not a persisted tenant selection. */
 const hasTenantContext = computed(() => {
+  if (explicitPlatformDashboard.value) return false;
   const slug = route.params?.organizationSlug;
   if (typeof slug === 'string' && slug.trim()) return true;
   return !!brandingStore.portalHostPortalUrl;
@@ -125,7 +127,7 @@ onMounted(() => {
 });
 
 const goModernPlatform = () => {
-  router.push('/admin');
+  router.push(explicitPlatformDashboard.value ? '/platform-dashboard' : '/admin');
 };
 </script>
 

@@ -3951,6 +3951,18 @@ const routes = [
     meta: { requiresAuth: true, requiresRole: ['admin', 'support'], platformCommandCenter: true }
   },
   {
+    path: '/platform-dashboard',
+    name: 'PlatformSuperadminDashboard',
+    component: () => import('../views/admin/AdminDashboard.vue'),
+    meta: { requiresAuth: true, requiresRole: 'super_admin', platformCommandCenter: true }
+  },
+  {
+    path: '/learning-admin',
+    name: 'TrainingImportWorkspace',
+    component: () => import('../views/admin/TrainingImportWorkspace.vue'),
+    meta: { requiresAuth: true, requiresRole: ['admin', 'support', 'super_admin'], requiresCapability: 'canViewTraining' }
+  },
+  {
     path: '/admin/modules',
     name: 'ModuleManager',
     component: () => import('../views/admin/ModuleManager.vue'),

@@ -57,6 +57,44 @@ async function openAndApprove(wrapper) {
 }
 
 describe('actual training package importer workflow', () => {
+  it('uses one ZIP to stage multiple organizations and opens the chosen company’s preview', async () => {
+    const { http, draft } = transport();
+    const originalPost = http.post.getMockImplementation();
+    const itsco = { id: 2, slug: 'itsco', name: 'ITSCO' };
+    const nlu = { id: 6, slug: 'nlu', name: 'Next Level Up' };
+    const rows = [
+      { path: 'itsco.json', title: 'ITSCO course', company: itsco, matches: [itsco], canStage: true },
+      { path: 'nlu.json', title: 'NLU course', company: nlu, matches: [nlu], canStage: true }
+    ];
+    http.post.mockImplementation((url, body) => {
+      if (url === `${base}/bundles/inspect`) {
+        expect(body.get('bundle').name).toBe('training.zip');
+        return { data: { bundleHash: 'checked-archive', editions: rows } };
+      }
+      if (url === `${base}/bundles/stage`) {
+        expect(body.get('bundleHash')).toBe('checked-archive');
+        expect(JSON.parse(body.get('selections'))).toEqual([{ path: 'itsco.json', agencyId: 2 }, { path: 'nlu.json', agencyId: 6 }]);
+        return { data: { bundleHash: 'checked-archive', editions: rows.map(row => ({ ...row, id: 17, status: 'draft', canStage: false })) } };
+      }
+      return originalPost(url, body);
+    });
+    const wrapper = create(http, { agencyId: 2 });
+    const input = wrapper.get('.training-bundle input[type=file]');
+    Object.defineProperty(input.element, 'files', { value: [new File(['test'], 'training.zip')] });
+    await input.trigger('change');
+    await flushPromises();
+    await button(wrapper, 'Stage selected (2)').trigger('click');
+    await flushPromises();
+    const nluRow = wrapper.findAll('.bundle-editions li').find(row => row.text().includes('Next Level Up'));
+    await nluRow.get('button').trigger('click');
+    await flushPromises();
+    expect(http.get).toHaveBeenCalledWith(`${base}/drafts/17`, { params: { agencyId: 6 } });
+    expect(wrapper.get('.staged-review').text()).toContain('Next Level Up');
+    expect(wrapper.get('[data-testid="staged-deck"]').text()).toContain(draft.package.metadata.title);
+    expect(button(wrapper, 'Publish reviewed edition').attributes('disabled')).toBeDefined();
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual([`${base}/bundles/inspect`, `${base}/bundles/stage`]);
+  });
+
   it('reopens a saved edition for review without uploading the original file again', async () => {
     const { http, draft } = transport();
     const getDraft = http.get.getMockImplementation();

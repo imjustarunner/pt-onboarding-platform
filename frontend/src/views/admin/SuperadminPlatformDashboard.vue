@@ -68,6 +68,7 @@
           </div>
         </div>
         <div class="pthq-sidebar-actions">
+          <router-link class="pthq-classic" to="/learning-admin">PlotLine Learning</router-link>
           <button type="button" class="pthq-classic" @click="goClassic">Classic dashboard</button>
           <button
             type="button"
@@ -732,7 +733,7 @@ const openTenantSettings = (tenant) => {
 };
 
 const goClassic = () => {
-  router.push({ path: '/admin', query: { classic: '1' } });
+  router.push({ path: route.name === 'PlatformSuperadminDashboard' ? '/platform-dashboard' : '/admin', query: { classic: '1' } });
 };
 
 const handleLogout = async () => {

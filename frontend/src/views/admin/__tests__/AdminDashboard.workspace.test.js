@@ -18,7 +18,7 @@ vi.mock('../SuperAdminDashboard.vue', () => ({ default: { template: '<div>Classi
 vi.mock('../AgencyAdminDashboard.vue', () => ({ default: { template: '<div>Classic tenant</div>' } }));
 vi.mock('../TenantAdminDashboard.vue', () => ({ default: { name: 'TenantAdminDashboard', template: '<div>Tenant</div>' } }));
 import AdminDashboard from '../AdminDashboard.vue';
-beforeEach(() => { state.user.role = 'super_admin'; state.route.params = {}; state.branding.portalHostPortalUrl = null; });
+beforeEach(() => { state.user.role = 'super_admin'; state.route.name = 'AdminDashboard'; state.route.params = {}; state.branding.portalHostPortalUrl = null; });
 it('opens platform HQ on the shared AuricWell origin despite a remembered tenant', () => {
   const wrapper = shallowMount(AdminDashboard);
   expect(wrapper.findComponent({ name: 'SuperadminPlatformDashboard' }).exists()).toBe(true);
@@ -30,6 +30,14 @@ it('keeps a tenant-prefixed address on its tenant dashboard', () => {
   const wrapper = shallowMount(AdminDashboard);
   expect(wrapper.findComponent({ name: 'TenantAdminDashboard' }).exists()).toBe(true);
   expect(wrapper.findComponent({ name: 'SuperadminPlatformDashboard' }).exists()).toBe(false);
+  wrapper.unmount();
+});
+it('opens the explicit platform route on a tenant host with a tenant still selected', () => {
+  state.route.name = 'PlatformSuperadminDashboard';
+  state.branding.portalHostPortalUrl = 'itsco';
+  const wrapper = shallowMount(AdminDashboard);
+  expect(wrapper.findComponent({ name: 'SuperadminPlatformDashboard' }).exists()).toBe(true);
+  expect(wrapper.findComponent({ name: 'TenantAdminDashboard' }).exists()).toBe(false);
   wrapper.unmount();
 });
 it('does not grant a provider the platform dashboard', () => {

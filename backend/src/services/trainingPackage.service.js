@@ -3,7 +3,7 @@ import { handbookTenant } from './handbookTenant.js';
 import { trainingDefinitionsFor, learnerDefinition } from './documentTrainingContent.js';
 import { documentTrainingCourse } from './companyDocumentLearning.service.js';
 import { trainingPackagesEnabled, publishedTrainingPackage } from './trainingPackageRegistry.service.js';
-import { validateTrainingPackage, assertPackagePublicationContext, packageHash, packageBook, packageDefinition } from '../training-packages/contract.js';
+import { validateTrainingPackage, assertPackagePublicationContext, packageHash, packageBook, packageDefinition, packageMedia, isBundleReference } from '../training-packages/contract.js';
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const json = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -47,8 +47,30 @@ function warnings(p) {
   return notes;
 }
 export async function validatePackageForAgency(agencyId, input, db = pool) {
-  enabled(); const p = validateTrainingPackage(input), agency = await agencyRow(agencyId, db), context = await checkedContext(p, agency, db);
+  enabled();
+  const p = validateTrainingPackage(input);
+  assertSingleFileMedia(p);
+  return validatePreparedEdition(agencyId, p, db);
+}
+async function validatePreparedEdition(agencyId, p, db) {
+  const agency = await agencyRow(agencyId, db), context = await checkedContext(p, agency, db);
   return { packageHash: packageHash(p), summary: summary(p), warnings: warnings(p), impact: context.impact, canStage: true };
+}
+function assertSingleFileMedia(p) {
+  if (packageMedia(p).some(({ record, key }) => isBundleReference(record[key]))) {
+    fail('Upload the training ZIP to include bundled media.');
+  }
+}
+export async function inspectBundleEdition(agencyId, p, db = pool) {
+  enabled();
+  const hash = packageHash(p);
+  const [[previous]] = await db.execute(
+    'SELECT id, status, package_hash FROM training_package_releases WHERE agency_id = ? AND document_key = ? AND package_version = ?',
+    [agencyId, p.target.documentKey, p.packageVersion]
+  );
+  if (!previous) return validatePreparedEdition(agencyId, p, db);
+  if (hash !== previous.package_hash) fail('This edition already exists with different content. Increment its version.', 409);
+  return { id: previous.id, status: previous.status, packageHash: hash, summary: summary(p), canStage: false };
 }
 async function transaction(agencyId, action) {
   enabled(); const db = await pool.getConnection();
@@ -56,8 +78,9 @@ async function transaction(agencyId, action) {
   catch (e) { await db.rollback(); throw e; }
   finally { db.release(); }
 }
-export async function stageTrainingPackage(agencyId, actorId, input) {
+export async function stageTrainingPackage(agencyId, actorId, input, { beforeInsert } = {}) {
   const p = validateTrainingPackage(input), hash = packageHash(p);
+  if (!beforeInsert) assertSingleFileMedia(p);
   return transaction(agencyId, async (db, agency) => {
     const [[previous]] = await db.execute('SELECT * FROM training_package_releases WHERE agency_id = ? AND document_key = ? AND package_version = ? FOR UPDATE', [agency.id, p.target.documentKey, p.packageVersion]);
     if (previous) {
@@ -65,6 +88,7 @@ export async function stageTrainingPackage(agencyId, actorId, input) {
       return { id: previous.id, status: previous.status, packageHash: hash, summary: summary(p), warnings: warnings(p), existing: true };
     }
     const context = await checkedContext(p, agency, db, { lockSource: true });
+    await beforeInsert?.();
     const [result] = await db.execute(`INSERT INTO training_package_releases (agency_id, document_key, package_id, package_version, package_hash, package_json, baseline_hash, created_by_user_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [agency.id, p.target.documentKey, p.packageId, p.packageVersion, hash, JSON.stringify(p), context.baselineHash, actorId]);
     return { id: result.insertId, status: 'draft', packageHash: hash, summary: summary(p), warnings: warnings(p), impact: context.impact };
@@ -75,6 +99,9 @@ export async function trainingPackageDraft(agencyId, draftId, db = pool) {
   const [[row]] = await db.execute('SELECT * FROM training_package_releases WHERE id = ? AND agency_id = ?', [Number(draftId), Number(agencyId)]);
   if (!row) fail('Draft not found.', 404);
   const p = json(row.package_json), definition = packageDefinition(p, row.package_hash);
+  const previewDefinition = packageMedia(p).some(({ record, key }) => isBundleReference(record[key]))
+    ? await (await import('../training-packages/bundleMedia.js')).resolvePackageMedia(agencyId, definition)
+    : definition;
   const agency = await agencyRow(agencyId, db);
   let impact = null, conflict = null;
   if (row.status === 'draft') {
@@ -82,7 +109,7 @@ export async function trainingPackageDraft(agencyId, draftId, db = pool) {
     catch (e) { if (e.status !== 409) throw e; conflict = e.message; }
   }
   return { id: row.id, status: row.status, packageHash: row.package_hash, package: p, summary: summary(p), warnings: warnings(p), impact, conflict,
-    previewLesson: { id: `package-preview-${row.id}`, key: p.target.documentKey, status: 'in_progress', purpose: 'practice', courseRevision: row.package_hash, book: packageBook(p), definition: { ...learnerDefinition(definition), passingScore: undefined, completionMode: 'reflection' }, readSections: [], reflections: [], attempts: [], paid: false, capabilities: { resumeCheckpoint: false, previewOnly: true } } };
+    previewLesson: { id: `package-preview-${row.id}`, key: p.target.documentKey, status: 'in_progress', purpose: 'practice', courseRevision: row.package_hash, book: packageBook(p), definition: { ...learnerDefinition(previewDefinition), passingScore: undefined, completionMode: 'reflection' }, readSections: [], reflections: [], attempts: [], paid: false, capabilities: { resumeCheckpoint: false, previewOnly: true } } };
 }
 export async function listTrainingPackages(agencyId) {
   enabled();

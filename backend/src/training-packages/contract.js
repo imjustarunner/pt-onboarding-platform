@@ -258,3 +258,24 @@ export function validateCheckpoint(input, definition, revision) {
   if (value !== 'finish' && !questions.includes(value) && !blocks.includes(value) && !(sectionMatch && sections.has(sectionMatch[1]))) fail('This saved position does not belong to the assigned course.');
   return { slideId: value };
 }
+
+// Only fields rendered as media or resource URLs can resolve to bundle files.
+export function packageMediaFields(definition = {}) {
+  const fields = [];
+  const add = (record, key, kind) => {
+    if (typeof record?.[key] === 'string') fields.push({ record, key, kind });
+  };
+  for (const entry of Object.values(definition.lessonPresentation || {})) add(entry, 'imageUrl', 'image');
+  for (const lesson of definition.presentation?.lessons || []) {
+    for (const block of lesson.blocks || []) {
+      if (block.type === 'image' || block.type === 'video') add(block, 'url', block.type);
+      if (block.type === 'video') add(block, 'captionsUrl', 'captions');
+      if (block.type === 'slides') for (const slide of block.slides) add(slide, 'imageUrl', 'image');
+    }
+  }
+  for (const resource of definition.resources || []) add(resource, 'url', 'resource');
+  return fields;
+}
+
+export const packageMedia = pkg => packageMediaFields({ ...pkg.definition, presentation: pkg.presentation, resources: pkg.resources });
+export const isBundleReference = url => url.startsWith('/bundle-media/') || url.startsWith('/training-package-media/');

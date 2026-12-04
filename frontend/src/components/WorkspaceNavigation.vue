@@ -1,7 +1,10 @@
 <template>
   <nav v-if="actor && !demo" class="workspace-navigation" aria-label="Workspace switching">
     <span class="workspace-label">Workspace</span>
-    <a v-if="actor.role === 'super_admin'" href="/admin">Superadmin dashboard</a>
+    <template v-if="isPlatformAdmin">
+      <a href="/platform-dashboard">Superadmin dashboard</a>
+      <a href="/learning-admin">PlotLine Learning</a>
+    </template>
     <a v-if="interfaceName !== 'main'" :href="mainAppUrl">Main app</a>
     <a v-if="interfaceName !== 'auricwell'" :href="practiceUrl">AuricWell</a>
     <a :href="appBase">Switch tenant</a>
@@ -12,6 +15,7 @@
 import { computed } from 'vue';
 import { auricwellAppBase } from '../auricwell/paths';
 const props = defineProps({ actor: Object, slug: String, interfaceName: String, demo: Boolean });
+const isPlatformAdmin = computed(() => ['super_admin', 'superadmin'].includes(props.actor?.role));
 const appBase = auricwellAppBase();
 // Inner Strength's EHR alias is not its canonical full-suite tenant slug.
 const tenant = computed(() => props.slug === 'innerstrength' ? 'tisi' : props.slug);

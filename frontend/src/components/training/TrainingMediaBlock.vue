@@ -8,7 +8,7 @@
     <div v-else-if="block.type === 'video'" class="media-video">
       <div v-if="embedUrl && !externalEnabled" class="video-consent"><Icon name="play"/><h4>{{ block.title || 'Training video' }}</h4><p>Play this video using the external video provider.</p><button class="pl-btn pl-btn-primary" @click="externalEnabled = true">Load video</button></div>
       <iframe v-else-if="embedUrl" :src="embedUrl" :title="block.title || 'Training video'" allow="fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen />
-      <video v-else-if="safe(block.url)" controls preload="metadata" :aria-label="block.title || 'Training video'" @error="mediaError = true"><source :src="safe(block.url)"/><track v-if="safe(block.captionsUrl)" kind="captions" :src="safe(block.captionsUrl)" srclang="en" label="English" default/></video>
+      <video v-else-if="safe(block.url)" :crossorigin="block.bundledCaptions ? 'anonymous' : undefined" controls preload="metadata" :aria-label="block.title || 'Training video'" @error="mediaError = true"><source :src="safe(block.url)"/><track v-if="safe(block.captionsUrl)" kind="captions" :src="safe(block.captionsUrl)" srclang="en" label="English" default/></video>
       <div v-else class="video-consent media-missing"><Icon name="play"/><h4>Video asset needed</h4><p>The video, caption file, and approved transcript have not been supplied.</p></div>
       <p v-if="mediaError" class="pl-alert" role="alert">The video could not be loaded. Use the transcript below when provided.</p>
       <p class="video-caption-note">{{ block.captionsUrl ? 'Captions supplied · Use the player’s caption controls.' : embedUrl ? 'Captions are provided by the video host when available.' : 'No caption file supplied.' }}</p>

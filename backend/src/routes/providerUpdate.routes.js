@@ -1,4 +1,5 @@
 import * as trainingPackages from '../controllers/trainingPackage.controller.js';
+import * as trainingBundles from '../controllers/trainingBundle.controller.js';
 import {sectionTraining,saveGuides,savedInstructions,pushGuides} from '../controllers/providerUpdateTraining.controller.js';
 import {updateRoomRequest} from '../controllers/providerUpdateRoomRequest.controller.js';
 import {helpUpload,submitUpdateHelp} from '../controllers/providerUpdateHelp.controller.js';
@@ -39,6 +40,9 @@ import * as documentLibrary from '../controllers/workplaceDocumentLibrary.contro
 import * as companyDocuments from '../controllers/companyReferenceDocuments.controller.js';
 import * as learning from '../controllers/companyDocumentLearning.controller.js';
 router.get('/document-learning/packages', authenticate, trainingPackages.list);
+router.get('/document-learning/packages/companies', authenticate, trainingBundles.authorizeBundleManager, trainingBundles.listBundleCompanies);
+router.post('/document-learning/packages/bundles/inspect', authenticate, trainingBundles.authorizeBundleManager, trainingBundles.readBundleUpload, trainingBundles.inspectTrainingBundle);
+router.post('/document-learning/packages/bundles/stage', authenticate, trainingBundles.authorizeBundleManager, trainingBundles.readBundleUpload, trainingBundles.stageTrainingBundle);
 router.post('/document-learning/packages/validate', authenticate, trainingPackages.validate);
 router.post('/document-learning/packages/drafts', authenticate, trainingPackages.stage);
 router.get('/document-learning/packages/drafts/:draftId', authenticate, trainingPackages.draft);
