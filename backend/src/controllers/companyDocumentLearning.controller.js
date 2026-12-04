@@ -50,7 +50,7 @@ export const staff = route(async (req, agencyId) => {
     if (e.status !== 403 || req.user.role !== 'support' || !(await User.getAgencies(req.params.userId)).some(a => Number(a.id) === agencyId)) throw e;
     canAssign = false;
   }
-  return { ...await learning.guideLearningCatalog(agencyId, Number(req.params.userId)), canAssign };
+  return { ...await learning.guideLearningCatalog(agencyId, Number(req.params.userId), pool, { staff: true }), canAssign };
 });
 export const preference = route(async (req, agencyId) => {
   await assertLearningAssigner(req.user, agencyId, Number(req.params.userId));
@@ -59,6 +59,10 @@ export const preference = route(async (req, agencyId) => {
 export const assign = route(async (req, agencyId) => {
   await assertLearningAssigner(req.user, agencyId, Number(req.params.userId));
   return learning.startGuideLearning(agencyId, Number(req.params.userId), req.params.key, { ...req.body, purpose: 'assigned' }, req.user.id);
+});
+export const unassign = route(async (req, agencyId) => {
+  await assertLearningAssigner(req.user, agencyId, Number(req.params.userId));
+  return learning.withdrawGuideAssignment(agencyId, Number(req.params.userId), Number(req.params.id), req.user.id);
 });
 export const review = route(async (req, agencyId) => {
   await assertReferenceAccess(req.user, agencyId, { manage: true });

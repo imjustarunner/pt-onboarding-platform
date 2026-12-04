@@ -2,7 +2,7 @@
   <OrganizationLearningScope v-slot="{ dark }" as="main" class="my-learning">
     <LearningLibraryHeader :dark="dark" />
     <div v-show="!guideActive" class="learning-toolbar">
-      <nav ref="learningNavigation" class="learning-tabs" aria-label="Your learning sections"><button v-for="item in tabs.filter(t=>t.id!=='onboarding')" :key="item.id" :aria-pressed="activeTab===item.id" @click="activeTab=item.id">{{ item.label }}</button></nav>
+      <nav ref="learningNavigation" class="learning-tabs" aria-label="Your learning sections"><button v-for="item in tabs.filter(t=>t.id!=='onboarding')" :key="item.id" :aria-pressed="activeTab===item.id" @click="activeTab=item.id">{{ item.label }}<span v-if="item.id === 'on-demand' && !loading && !guideLoading" class="learning-tab-count" :aria-label="`${onDemandCount} courses`">{{ onDemandCount }}</span></button></nav>
       <button class="onboarding-link" :aria-pressed="activeTab==='onboarding'" @click="activeTab='onboarding'">My onboarding package <span aria-hidden="true">↗</span></button>
     </div>
     <p v-if="error" class="pl-alert" role="alert">{{ error }} <button @click="load">Retry</button></p>
@@ -307,17 +307,25 @@ const guideDashboardCourses = computed(() => guideCourses.value.flatMap(course =
     estimatedMinutes:course.estimatedMinutes, meta:`${course.readingCount} sections · ${course.questionCount} scenarios`,
     assessmentLabel:'Reflection · No score', category:'COMPANY GUIDE'};
   const records = course.enrollments || [];
-  const entries = records.filter(r=>r.purpose!=='practice').map(r=>({...common,key:`guide-${course.key}-${r.id}`,enrollmentId:r.id,required:true,purpose:r.purpose,status:r.status,progress:r.status==='completed'?100:null}));
+  const entries = records.filter(r=>r.purpose!=='practice').map(r=>({...common,key:`guide-${course.key}-${r.id}`,enrollmentId:r.id,required:true,purpose:r.purpose,status:r.learningStatus || r.status,progress:r.status==='completed'?100:null}));
   if(course.onboardingRequired && !records.some(r=>r.purpose==='onboarding') && ['ready','beta'].includes(course.status)) entries.push({...common,key:`guide-${course.key}-required`,required:true,purpose:'onboarding',status:'not_started',progress:0});
-  const practices=records.filter(r=>r.purpose==='practice');
-  for(const r of practices) entries.push({...common,key:`guide-${course.key}-${r.id}`,enrollmentId:r.id,required:false,purpose:'practice',status:r.status,progress:r.status==='completed'?100:null});
-  if(!practices.some(r=>r.status==='in_progress') && ['ready','beta'].includes(course.status)) entries.push({...common,key:`guide-${course.key}-optional`,required:false,purpose:'practice',status:'not_started',progress:0});
+  const practices = records.filter(record => record.purpose === 'practice');
+  for (const record of practices) entries.push({
+    ...common, key: `guide-${course.key}-${record.id}`, enrollmentId: record.id, required: false, purpose: record.purpose,
+    status: record.status, progress: record.status === 'completed' ? 100 : null, completedPractice: record.status === 'completed'
+  });
+  if (!practices.some(record => record.status === 'in_progress') && ['ready', 'beta'].includes(course.status)) {
+    entries.push({ ...common, key: `guide-${course.key}-optional`, required: false, purpose: 'practice', status: 'not_started', progress: 0 });
+  }
   return entries;
 }));
 const dashboardCourses = computed(()=>[
   ...allCourses.value.map(c=>({...c, required:c.source==='assigned', assessmentLabel:c.type==='focus'?'Learning path':'Course requirements apply'})),
   ...guideDashboardCourses.value
 ]);
+const onDemandCount = computed(() => new Set(dashboardCourses.value
+  .filter(course => !course.required && !course.completedPractice)
+  .map(course => course.courseKey ? `guide:${course.courseKey}` : `${course.type}:${course.id}`)).size);
 async function openLearningCourse(course){
   if(course.type==='guide') { await guideCatalog.value?.openLearning(course); return; }
   if(course.type==='focus' && course.required) {focusDetailsOpen.value=true;await nextTick();focusDetails.value?.scrollIntoView({block:'start'});return;}
@@ -335,10 +343,24 @@ watch(activeTab, () => {
   focusDetailsOpen.value = false;
 });
 
-onMounted(load);
+function refreshAfterReturn() {
+  if (document.visibilityState === 'visible' && !guideActive.value) {
+    void load();
+    void guideCatalog.value?.reload();
+  }
+}
+onMounted(() => {
+  load();
+  document.addEventListener('visibilitychange', refreshAfterReturn);
+});
 watch([() => route.params.organizationSlug, agencyId], () => { loadSequence++; modules.value = []; assignedFocuses.value = []; agencyFocuses.value = []; trainingTasks.value = []; guideCourses.value = []; progressRows.value = []; certificates.value = []; guideActive.value = false; load(); });
-onBeforeUnmount(() => { loadSequence++; });
+onBeforeUnmount(() => {
+  loadSequence++;
+  document.removeEventListener('visibilitychange', refreshAfterReturn);
+});
 </script>
 <style scoped>
+.learning-tab-count { display:inline-flex; align-items:center; justify-content:center; min-width:22px; padding:1px 5px; margin-inline-start:6px; border:1px solid var(--pl-line); border-radius:999px; color:var(--pl-ink); font-size:11px; font-variant-numeric:tabular-nums; }
+
 .my-learning{width:100%;min-width:0;box-sizing:border-box;padding:12px clamp(18px,3vw,44px) 35px;background:var(--pl-paper);--learning-font:'Plotline Inter',system-ui,sans-serif}.learning-toolbar{display:flex;justify-content:space-between;align-items:center;gap:20px;border-bottom:1px solid var(--pl-line);min-height:61px;max-width:1280px;margin:auto}.learning-tabs{display:flex;gap:28px;align-self:stretch}.learning-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:17px 0;background:transparent;color:var(--pl-muted);font-size:12px;font-weight:500;min-height:50px}.learning-tabs [aria-pressed=true]{border-bottom-color:var(--pl-pine);color:var(--pl-ink);font-weight:600}.onboarding-link{display:flex;align-items:center;gap:12px;min-height:40px;font-size:11px;border:0;background:transparent;color:var(--pl-muted)}.onboarding-link[aria-pressed=true]{color:var(--pl-ink);font-weight:600}.focus-detail-panel{max-width:1280px;margin:0 auto;border-top:1px solid var(--pl-line);padding:20px 0}.focus-detail-panel>summary{font-size:12px;font-weight:500;cursor:pointer;min-height:44px}.focus-detail-panel :deep(.training-focus-tab){margin-top:18px}.learning-certificates{max-width:1280px;margin:20px auto}.learning-certificates h3{font-size:17px}.learning-certificates p{font-size:12px;color:var(--pl-muted)}.my-learning :deep(.guide-catalog){padding:0;margin:0;border:0;background:transparent;font-family:'Plotline Inter',sans-serif}.my-learning :deep(.training-masthead){max-width:1280px;margin:auto}.my-learning :deep(.container){max-width:none;width:100%;padding:0}.pl-alert{margin:15px auto;max-width:1280px}@media(max-width:600px){.my-learning{padding:8px 16px 24px}.learning-toolbar{gap:5px;align-items:flex-start;flex-direction:column}.learning-tabs{gap:24px}.learning-tabs button{font-size:12px}.onboarding-link{align-self:flex-end;font-size:10px;min-height:34px;padding:0 0 7px}}
 </style>

@@ -1827,6 +1827,14 @@ if (shouldStartServerBackgroundJobs()) {
     } finally { trainingNoticesBusy = false; }
   };
   setInterval(processTrainingNotices, 60 * 1000).unref();
+  let learningAssignmentNoticesBusy = false;
+  setInterval(async () => {
+    if (learningAssignmentNoticesBusy) return;
+    learningAssignmentNoticesBusy = true;
+    try { await (await import('./services/learningAssignmentNotice.service.js')).processLearningAssignmentNotices(); }
+    catch (error) { console.warn('[Learning assignment notices]', error.code || 'processing_failed'); }
+    finally { learningAssignmentNoticesBusy = false; }
+  }, 60 * 1000).unref();
   let staffSmsEnrollmentBusy = false;
   setInterval(async () => {
     if (staffSmsEnrollmentBusy) return;

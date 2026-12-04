@@ -7,7 +7,7 @@ import Player from '../DocumentLearningPlayer.vue';
 import Review from '../DocumentTrainingReview.vue';
 import Staff from '../StaffDocumentLearning.vue';
 import { useAgencyStore } from '../../../store/agency';
-vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 import api from '../../../services/api';
 const button = (w, text) => w.findAll('button').find(b => b.text().includes(text));
 const questions = Array.from({ length: 3 }, (_, i) => ({ id: `question-${i}`, prompt: `Question ${i + 1}?`, options: ['Answer A', 'Answer B'] }));
@@ -162,6 +162,27 @@ describe('training administration', () => {
     const w = await mounted(Staff, { props: { agencyId: 2, userId: 7 } });
     await w.get('input[type=checkbox]').setValue(false); await button(w, 'Save school-work').trigger('click'); await flushPromises(); expect(api.put.mock.calls[0][1].expectedSchoolWork).toBe(false);
     await button(w, 'Assign paid refresher').trigger('click'); await flushPromises(); expect(api.post).toHaveBeenCalledWith('/provider-update/document-learning/staff/7/school-practice-guide/assign', expect.objectContaining({ agencyId: 2, expectedVersionId: 14 }));
+  });
+  it('shows assigned and completed work with recorded time, and unassigns only by the chosen record ID', async () => {
+    const ready = { ...course, title: 'Mandated Reporting' };
+    const student = { ...course, key: 'student-training-program-foundations', title: 'Student Training Program', assignableToLearner: false };
+    const assignment = { id: 21, purpose: 'assigned', status: 'in_progress', learningStatus: 'not_started', document_key: ready.key, title: ready.title, emailStatus: 'queued' };
+    const completed = { id: 19, purpose: 'assigned', status: 'completed', title: 'Crisis Response', recordedSeconds: 125 };
+    const data = { courses: [ready, student], history: [completed], canAssign: true, learnerStatus: 'ACTIVE_EMPLOYEE' };
+    api.get.mockImplementation(async () => ({ data: structuredClone(data) }));
+    api.post.mockImplementation(async () => { data.history.push(assignment); return { data: { id: 21 } }; });
+    api.delete.mockImplementation(async () => { data.history[1] = { ...assignment, unassigned_at: '2026-12-04' }; return { data: { unassigned: true } }; });
+    const w = await mounted(Staff, { props: { agencyId: 2, userId: 7, availableOnly: true, learnerName: 'Test Learner' } });
+    expect(w.text()).toContain('Training record for Test Learner');
+    expect(w.text()).not.toContain('Student Training Program');
+    expect(w.text()).toContain('2 min 5 sec recorded');
+    await button(w, 'Assign course').trigger('click'); await flushPromises();
+    expect(w.text()).toContain('Mandated Reporting is assigned and available in My Training');
+    expect(w.text()).toContain('Assigned · Not started');
+    await button(w, 'Unassign').trigger('click');
+    await button(w, 'Confirm unassign').trigger('click'); await flushPromises();
+    expect(api.delete).toHaveBeenCalledWith('/provider-update/document-learning/staff/7/assignments/21', { params: { agencyId: 2 } });
+    expect(w.text()).toContain('Mandated Reporting was unassigned');
   });
 });
 

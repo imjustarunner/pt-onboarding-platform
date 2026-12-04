@@ -8,7 +8,7 @@ import { useAgencyStore } from '../../store/agency';
 import { setThemePreference } from '../../utils/darkMode';
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
 import api from '../../services/api';
-const click = async (w, label) => { await w.findAll('button').find(b => b.text() === label).trigger('click'); await flushPromises(); };
+const click = async (w, label) => { await w.findAll('button').find(b => b.text() === label || (label === 'On-Demand' && b.find('.learning-tab-count').exists())).trigger('click'); await flushPromises(); };
 let calls;
 beforeEach(() => {
   calls = [];
@@ -60,6 +60,7 @@ describe('Plotline learning workspace', () => {
     expect(w.text()).toContain('Assigned learning path');
     expect(w.text()).toContain('Assigned lesson');
     expect(w.text()).not.toContain('Optional course');
+    expect(w.get('.learning-tab-count').text()).toBe('2');
     expect(w.text()).not.toContain('Completed onboarding');
     expect(w.text()).not.toContain('Other agency course');
     expect(w.text()).toContain('Required training');

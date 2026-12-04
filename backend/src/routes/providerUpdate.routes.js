@@ -52,6 +52,7 @@ router.get('/document-learning/courses/:key/read', authenticate, learning.read);
 router.get('/document-learning/staff/:userId', authenticate, learning.staff);
 router.put('/document-learning/staff/:userId/preference', authenticate, learning.preference);
 router.post('/document-learning/staff/:userId/:key/assign', authenticate, learning.assign);
+router.delete('/document-learning/staff/:userId/assignments/:id', authenticate, learning.unassign);
 router.get('/document-learning/courses/:key/review', authenticate, learning.review);
 router.post('/document-learning/courses/:key/review', authenticate, learning.saveReview);
 router.post('/document-learning/courses/:key/start', authenticate, learning.start);

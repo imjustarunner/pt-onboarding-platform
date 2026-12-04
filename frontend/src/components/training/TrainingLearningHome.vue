@@ -31,7 +31,7 @@ const complete = computed(() => props.courses.filter(course => course.status ===
 const assigned = computed(() => props.courses.filter(course => course.required && !course.historyOnly));
 const relevant = computed(() => {
   if (props.mode === 'completed') return complete.value;
-  if (props.mode === 'on-demand') return props.courses.filter(course => !course.required);
+  if (props.mode === 'on-demand') return props.courses.filter(course => !course.required && !course.completedPractice);
   return assigned.value;
 });
 const nextCourse = computed(() => assigned.value.find(course => course.status === 'in_progress')

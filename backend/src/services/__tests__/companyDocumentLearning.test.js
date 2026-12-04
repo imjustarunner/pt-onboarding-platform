@@ -6,7 +6,7 @@ vi.mock('../hireJourney.service.js', () => ({ recordOnboardingActivity: mocks.ac
 vi.mock('../workplaceHandbookAssistant.service.js', () => ({ answerFromHandbook: mocks.answer }));
 import { referenceSource, referenceMetadata } from '../companyReferenceContent.js';
 import { documentTrainingDefinitions, trainingDefinitionsFor, validateTrainingDefinition } from '../documentTrainingContent.js';
-import { startGuideLearning, guideLearningDetail, markGuideReading, submitGuideQuiz, revealGuideReflection, heartbeatGuideLearning, submitGuideTime, documentTrainingCourse, onboardingGuideSteps, assertOnboardingGuideTraining, reviewDocumentTraining, answerGuideLearning, readGuide, learningContext, trainingReviewWorkspace } from '../companyDocumentLearning.service.js';
+import { startGuideLearning, withdrawGuideAssignment, guideLearningCatalog, guideLearningDetail, markGuideReading, submitGuideQuiz, revealGuideReflection, heartbeatGuideLearning, submitGuideTime, documentTrainingCourse, onboardingGuideSteps, assertOnboardingGuideTraining, reviewDocumentTraining, answerGuideLearning, readGuide, learningContext, trainingReviewWorkspace } from '../companyDocumentLearning.service.js';
 const def = documentTrainingDefinitions[0], source = referenceSource({ slug: 'itsco' }, 'provider-guide');
 const db = { execute: mocks.execute, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn() };
 let state;
@@ -28,11 +28,30 @@ beforeEach(() => {
     if (sql.startsWith('SELECT * FROM company_reference_documents')) return [[{ id: 3, published_version_id: state.published ? state.version.id : null }]];
     if (sql.includes('FROM company_reference_documents d JOIN company_reference_versions')) return [state.published ? [state.version] : []];
     if (sql.includes('FROM company_reference_versions')) return [[state.version]];
-    if (sql.startsWith('SELECT id FROM company_document_learning WHERE') && sql.includes("purpose = 'assigned'")) return [state.enrollments.filter(r => r.agency_id === args[0] && r.user_id === args[1] && r.document_key === args[2] && r.version_id === args[3] && r.purpose === 'assigned' && r.status === 'in_progress')];
-    if (sql.startsWith('SELECT id FROM company_document_learning WHERE')) return [state.enrollments.filter(r => r.agency_id === args[0] && r.user_id === args[1] && r.document_key === args[2] && r.assignment_key === args[3])];
-    if (sql.startsWith('INSERT INTO company_document_learning (')) { const [agency_id, user_id, document_key, version_id, course_revision, definition_json, assignment_key, purpose, assigned_by_user_id] = args; const id = state.enrollments.length + 1; state.enrollments.push({ id, agency_id, user_id, document_key, version_id, course_revision, definition_json, assignment_key, purpose, assigned_by_user_id, read_sections_json: '[]', status: 'in_progress' }); return [{ insertId: id }]; }
+    if (sql.startsWith('SELECT id, assignment_email_status FROM company_document_learning')) return [state.enrollments.filter(r => r.agency_id === args[0] && r.user_id === args[1] && r.document_key === args[2] && r.purpose === 'assigned' && r.status === 'in_progress' && !r.unassigned_at)];
+    if (sql.startsWith('SELECT id, unassigned_at, assignment_email_status FROM company_document_learning')) return [state.enrollments.filter(r => r.agency_id === args[0] && r.user_id === args[1] && r.document_key === args[2] && r.assignment_key === args[3])];
+    if (sql.startsWith('INSERT INTO company_document_learning (')) { const [agency_id, user_id, document_key, version_id, course_revision, definition_json, assignment_key, purpose, assigned_by_user_id, assignment_email_status] = args; const id = state.enrollments.length + 1; state.enrollments.push({ id, agency_id, user_id, document_key, version_id, course_revision, definition_json, assignment_key, purpose, assigned_by_user_id, assignment_email_status, read_sections_json: '[]', status: 'in_progress' }); return [{ insertId: id }]; }
     if (sql.startsWith('SELECT * FROM company_document_learning WHERE')) return [state.enrollments.filter(r => Number(r.id) === Number(args[0]) && r.agency_id === args[1] && r.user_id === args[2])];
-    if (sql.startsWith('SELECT id, document_key, status FROM company_document_learning')) return [state.enrollments.filter(r => r.purpose === 'onboarding')];
+    if (sql.startsWith('SELECT id, document_key, status, definition_json FROM company_document_learning')) return [state.enrollments.filter(r => r.purpose === 'onboarding')];
+    if (sql.startsWith('SELECT id, status, unassigned_at FROM company_document_learning')) {
+      return [state.enrollments.filter(r => r.id === args[0] && r.agency_id === args[1] && r.user_id === args[2] && r.purpose === 'assigned')];
+    }
+    if (sql.startsWith('UPDATE company_document_learning SET unassigned_at')) {
+      const record = state.enrollments.find(row => row.id === args[1]);
+      record.unassigned_at = state.clock;
+      record.unassigned_by_user_id = args[0];
+      if (record.assignment_email_status === 'queued') record.assignment_email_status = 'cancelled';
+      return [{}];
+    }
+    if (sql.startsWith('SELECT COALESCE(SUM(seconds - submitted_seconds)')) {
+      return [[{ seconds: state.days.filter(day => day.learning_id === args[0]).reduce((sum, day) => sum + day.seconds - day.submitted_seconds, 0) }]];
+    }
+    if (sql.startsWith('SELECT id, document_key, purpose, status')) {
+      return [state.enrollments.filter(row => row.agency_id === args[0] && row.user_id === args[1]).map(row => ({
+        ...row, assigned_title: JSON.parse(row.definition_json).title, readings_done: JSON.parse(row.read_sections_json).length,
+        readings_total: JSON.parse(row.definition_json).requiredSections.length
+      }))];
+    }
     if (sql.startsWith('UPDATE company_document_learning SET read_sections_json')) { state.enrollments.find(r => r.id === args[1]).read_sections_json = args[0]; return [{}]; }
     if (sql.startsWith('SELECT result_json FROM company_document_learning_attempts')) return [state.attempts.filter(r => r.learning_id === args[0] && r.request_key === args[1])];
     if (sql.startsWith('SELECT id, result_json')) return [state.attempts.filter(r => r.learning_id === args[0]).toReversed()];
@@ -326,4 +345,35 @@ it('validates lesson photo links and optional choice explanations', () => {
   expect(() => validateTrainingDefinition(definition, book)).toThrow('HTTPS image');
   definition.lessonPresentation = {}; definition.questions[0].choiceExplanations = ['Only one'];
   expect(() => validateTrainingDefinition(definition, book)).toThrow('one optional explanation');
+});
+
+describe('supervisee training assignment lifecycle', () => {
+  it('distinguishes a queued assignment from actual progress and hides a withdrawn record from the learner', async () => {
+    const id = await start();
+    expect(state.enrollments[0].assignment_email_status).toBe('queued');
+    const assignedRecord = async () => (await guideLearningCatalog(2, 7)).courses.find(course => course.key === 'provider-guide').enrollments;
+    expect(await assignedRecord()).toMatchObject([{ id, learningStatus: 'not_started' }]);
+    await markGuideReading(2, 7, id, def.requiredSections[0]);
+    expect(await assignedRecord()).toMatchObject([{ id, learningStatus: 'in_progress' }]);
+    await expect(withdrawGuideAssignment(2, 8, id, 5)).rejects.toThrow('not found');
+    await expect(withdrawGuideAssignment(2, 7, id, 5)).resolves.toMatchObject({ unassigned: true });
+    expect(await assignedRecord()).toEqual([]);
+    expect(state.enrollments[0]).toMatchObject({ assignment_email_status: 'cancelled', unassigned_by_user_id: 5 });
+    await expect(guideLearningDetail(2, 7, id)).rejects.toMatchObject({ status: 410 });
+    expect(await start('assigned', 'new-assignment-key')).not.toBe(id);
+    expect(state.enrollments).toHaveLength(2);
+  });
+  it('preserves unpaid recorded time and completed history when a supervisor attempts withdrawal', async () => {
+    const id = await start();
+    state.days.push({ learning_id: id, seconds: 60, submitted_seconds: 0 });
+    await expect(withdrawGuideAssignment(2, 7, id, 5)).rejects.toThrow('recorded time');
+    state.enrollments[0].status = 'completed';
+    await expect(withdrawGuideAssignment(2, 7, id, 5)).rejects.toThrow('history');
+    expect(state.enrollments[0].unassigned_at).toBeUndefined();
+  });
+  it('rejects direct assignment of the intern course to a non-student role', async () => {
+    await expect(startGuideLearning(2, 7, 'student-training-program-foundations',
+      { purpose: 'assigned', requestKey: 'student-assignment-001' }, 5)).rejects.toThrow('student-role');
+    expect(state.enrollments).toHaveLength(0);
+  });
 });

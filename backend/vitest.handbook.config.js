@@ -20,6 +20,7 @@ export default {
       'src/services/__tests__/careGuide.test.js',
       'src/services/__tests__/documentTrainingContent.test.js',
       'src/services/__tests__/companyDocumentLearning.test.js',
+      'src/services/__tests__/learningAssignmentNotice.test.js',
       'src/controllers/__tests__/companyDocumentLearning.controller.test.js',
       'src/services/__tests__/hire.journey.test.js',
       'src/services/__tests__/hire.phaseAccess.test.js',

@@ -247,6 +247,7 @@
                 :key="superviseeKey(selectedSupervisee)"
                 :agency-id="Number(selectedSuperviseeAgencyId)"
                 :user-id="selectedSupervisee.supervisee_id"
+                :learner-name="selectedSuperviseeDisplayName"
                 available-only
                 @assigned="onTrainingAssigned"
               />

@@ -62,6 +62,7 @@ export const PREFERRED_IDENTITY_KEYS_BY_TEMPLATE_TYPE = {
   hiring_milestone_group: ['people_operations', 'people_ops', 'people_operations_notifications'],
   hiring_interview_invite: ['people_operations', 'job_applications', 'notifications'],
   hiring_references: ['hiring_references', 'people_operations', 'notifications'],
+  learning_assignment: ['people_operations', 'default_notifications', 'notifications'],
   enrollment_unfinished_reminder_24h: ['forms', 'intake', 'school_intake'],
   enrollment_unfinished_reminder_72h: ['forms', 'intake', 'school_intake'],
   enrollment_unfinished_reminder_7d: ['forms', 'intake', 'school_intake'],
