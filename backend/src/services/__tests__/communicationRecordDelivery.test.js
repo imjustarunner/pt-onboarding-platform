@@ -13,10 +13,10 @@ vi.mock('../hiringInviteDelivery.service.js', () => ({
 import {sendCommunicationRecord,recordCommunicationSent,communicationRecordAttachments} from '../communicationRecordDelivery.service.js';
 import {validateOutboundEmailQuality} from '../outboundEmailQuality.service.js';
 const comm={id:100,agency_id:2,user_id:5,client_id:8,recipient_address:'payer@example.com',subject:'Receipt R-2-91',body:'<p>Your receipt is attached.</p>',template_type:'family_payment_receipt'};
-it('preserves both Payroll CC and Founders BCC when approving a bonus notification', async () => {
-  const bonus = { ...comm, client_id: null, template_type: 'payroll_bonus_applied' };
+it.each(['payroll_bonus_applied','payroll_time_claim_added'])('preserves Payroll CC and Founders BCC when approving %s', async templateType => {
+  const bonus = { ...comm, client_id: null, template_type: templateType };
   await sendCommunicationRecord(bonus, { senderIdentityId: 7, cc: 'payroll@agency.example', bcc: 'founders@agency.example' }, 501);
-  expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({ templateType: 'payroll_bonus_applied',
+  expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({ templateType,
     cc: 'payroll@agency.example', bcc: 'founders@agency.example', existingCommunicationId: 100 }));
   m.identity.mockClear();
   await expect(sendCommunicationRecord(bonus, { senderIdentityId: 7, cc: 'payroll@agency.example' }, 501)).rejects.toMatchObject({ status: 409 });

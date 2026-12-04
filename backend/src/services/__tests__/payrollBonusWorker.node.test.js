@@ -9,12 +9,13 @@ const callback=source.slice(start,end);
 // Execute the actual production callback. Substitute only its external module
 // loader, so no test can import a production database or send a real email.
 const load="await import('./services/payrollBonusNotifications.service.js')";
+const loadTime="await import('./services/payrollTimeClaimNotifications.service.js')";
 assert.equal(callback.split(load).length,2);
-const create=new Function('canRunServerBackgroundTick','loadBonusModule','console',
- callback.replace(load,'await loadBonusModule()')+'\nreturn sendPendingBonusEmails;');
+const create=new Function('canRunServerBackgroundTick','loadBonusModule','loadTimeModule','console',
+ callback.replace(load,'await loadBonusModule()').replace(loadTime,'await loadTimeModule()')+'\nreturn sendPendingBonusEmails;');
 function fixture(canRun,tick=async()=>{}){
  let loads=0;const warnings=[];
- return {tick:create(canRun,async()=>{loads++;return {default:{tick}};},{warn:(...args)=>warnings.push(args)}),loads:()=>loads,warnings};
+ return {tick:create(canRun,async()=>{loads++;return {default:{tick}};},async()=>({default:{tick:async()=>{}}}),{warn:(...args)=>warnings.push(args)}),loads:()=>loads,warnings};
 }
 test('preview and retired workers cannot load or process payroll notices',async()=>{
  const f=fixture(async()=>false,()=>{throw Error('must not run');});await f.tick();assert.equal(f.loads(),0);assert.deepEqual(f.warnings,[]);

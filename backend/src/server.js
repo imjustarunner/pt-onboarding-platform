@@ -56,6 +56,7 @@ import { accessDebugMiddleware } from './middleware/accessDebug.middleware.js';
 import authRoutes from './routes/auth.routes.js';
 import employmentNoticeRoutes from './routes/employmentNotice.routes.js';
 import codexAssistantMailRoutes from './routes/codexAssistantMail.routes.js';
+import codexAssistantPayrollRoutes from './routes/codexAssistantPayroll.routes.js';
 import { issueSignInNoticeKey, NOTICE_REQUIRED } from './services/employmentNotice.service.js';
 import { verifyClubManagerEmail } from './controllers/auth.controller.js';
 import { listClubs } from './controllers/summitStats.controller.js';
@@ -474,6 +475,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(securityEvidenceMiddleware);
 app.use('/api/employment-notice', employmentNoticeRoutes);
 app.use('/api/codex-assistant/mail', codexAssistantMailRoutes);
+app.use('/api/codex-assistant/payroll', codexAssistantPayrollRoutes);
 app.use(assistantGlobalBoundary);
 // Preserve the existing preview boundary on every public clinical entry point.
 app.use('/api', auricwellPreviewBoundary);
@@ -2841,6 +2843,8 @@ if (shouldStartServerBackgroundJobs()) {
       if (!await canRunServerBackgroundTick()) return;
       const { default: bonusEmails } = await import('./services/payrollBonusNotifications.service.js');
       await bonusEmails.tick();
+      const { default: timeClaimEmails } = await import('./services/payrollTimeClaimNotifications.service.js');
+      await timeClaimEmails.tick();
     } catch (error) {
       if (error.code !== 'ER_NO_SUCH_TABLE') console.warn('[Payroll bonus emails]', error.code || 'retry_pending');
     } finally { bonusEmailsBusy = false; }

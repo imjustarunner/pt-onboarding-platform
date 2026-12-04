@@ -7,6 +7,9 @@ export default {
     'src/services/__tests__/messaging.outboundSignature.test.js',
     'src/services/__tests__/communicationRecordDelivery.test.js',
     'src/services/__tests__/emailMobileLayout.test.js',
-    'src/controllers/__tests__/payrollBonus.controller.test.js'
+    'src/controllers/__tests__/payrollBonus.controller.test.js',
+    'src/services/__tests__/payrollRequestedActions.test.js',
+    'src/controllers/__tests__/externalMeetingPayroll.test.js',
+    'src/routes/__tests__/codexAssistantPayroll.test.js'
   ] }
 };

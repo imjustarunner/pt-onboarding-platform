@@ -18769,6 +18769,7 @@ const _createMyTimeClaimHandler = async (req, res, next) => {
     if (typeof payload === 'string') {
       try { payload = JSON.parse(payload); } catch { payload = {}; }
     }
+    delete payload.payrollNotice;
     if (payload.eventTravelReportId || payload.eventTravelReport || payload.source === 'event_travel_report'
       || payload.eventWorkType === 'travel' || payload.source === 'company_event_travel'
       || (Array.isArray(payload.allocations) ? payload.allocations : []).some(a => (a.serviceTypeKey || a.typeKey) === 'approved_travel')) {
@@ -19058,6 +19059,11 @@ const _createMyTimeClaimHandler = async (req, res, next) => {
       userId
     });
 
+    if (req.actorUser?.id && Number(req.actorUser.id) !== Number(userId)) {
+      const [[actor]] = await pool.execute('SELECT first_name,last_name FROM users WHERE id=?', [req.actorUser.id]);
+      const addedBy = [actor?.first_name, actor?.last_name].filter(Boolean).join(' ') || 'Payroll';
+      payload.payrollNotice = { version: 1, addedBy, actorType: 'human' };
+    }
     const persistClaim = claimType === 'indirect_time' && (payload.eventWorkType === 'travel' || payload.source === 'company_event_travel')
       ? persistEventTravelClaim : claimType === 'indirect_time' && payload.ffsExcess ? persistFfsExcessClaim : persistJacquelyneTimeClaim;
     const claim = await persistClaim({
@@ -19916,6 +19922,11 @@ export async function computeDefaultAppliedAmountForTimeClaim({ claim, rateCard,
   }
 
   if (type === 'meeting_training' || type === 'mentor_cpa_meeting' || type === 'indirect_time') {
+    if (payload.source === 'payroll_external_meeting') {
+      const minutes = Number(payload.totalMinutes);
+      const rate = await meetingClaimHourlyRate(claim, null);
+      return minutes > 0 && rate > 0 ? hourlyPay(minutes / 60, rate) : null;
+    }
     // Prefer admin hour override on approve; fall back to payload minutes.
     let hrs = Number(approveCreditsHours);
     if (payload.source === 'event_travel_report') hrs = Number(payload.totalMinutes || 0) / 60;
@@ -20216,6 +20227,13 @@ export const patchTimeClaim = async (req, res, next) => {
         // Existing payroll inputs display hundredths of an hour; pay the exact reviewed minutes.
         if (bucket !== 'indirect' || Math.abs(Number(creditsHoursRaw || 0) - reviewedHours) > 0.005001) return res.status(409).json({ error: { message: 'Change eligible time in the Event travel report review, then approve its Support Activity time.' } });
         creditsHoursRaw = reviewedHours;
+      }
+      if (claim.payload?.source === 'payroll_external_meeting') {
+        const recordedHours = Number(claim.payload.totalMinutes) / 60;
+        if (bucket !== 'indirect' || Math.abs(Number(creditsHoursRaw) - recordedHours) > 0.005001) {
+          return res.status(409).json({ error: { message: 'Approve the recorded meeting minutes as indirect credit. Correct the meeting record before changing its duration.' } });
+        }
+        creditsHoursRaw = recordedHours;
       }
       // Applied amount is dollar-based.
       // Prefer explicit admin override, then payload amount (if provided), then best-effort

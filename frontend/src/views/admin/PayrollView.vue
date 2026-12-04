@@ -27,6 +27,7 @@
       </div>
     </div>
 
+    <ExternalMeetingClaimForm v-if="agencyId" :key="agencyId" :agency-id="agencyId" :users="agencyUsers" @created="loadAllPendingTimeClaims(true)" />
     <div v-if="selectedPeriodForUi" class="pr-active-period-banner" role="status" aria-live="polite">
       <div class="pr-active-period-banner-inner">
         <div class="pr-active-period-kicker">Working pay period</div>
@@ -6557,6 +6558,7 @@
 
 <script setup>
 import PayrollBonusFields from '../../components/payroll/PayrollBonusFields.vue';
+import ExternalMeetingClaimForm from '../../components/payroll/ExternalMeetingClaimForm.vue';
 import PtoApprovalHours from '../../components/payroll/PtoApprovalHours.vue';
 import FundThredPayrollBrand from '../../components/payroll/FundThredPayrollBrand.vue';
 import { useFundThredBranding } from '../../composables/useFundThredBranding';
