@@ -1,7 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyStoredDarkMode, getStoredThemePreference, setThemePreference } from '../darkMode';
+import { applyStoredDarkMode, getConfiguredThemePreference, getStoredThemePreference, setThemePreference } from '../darkMode';
 beforeEach(() => { localStorage.clear(); document.documentElement.removeAttribute('data-theme'); });
 describe('appearance preferences', () => {
+  it('distinguishes the server fallback from an explicit choice or legacy dark preference', () => {
+    const defaults = { theme_preference: 'light', theme_preference_is_default: true };
+    expect(getConfiguredThemePreference(7, defaults)).toBeNull();
+    expect(getConfiguredThemePreference(7, { theme_preference: 'light' })).toBe('light');
+    expect(getConfiguredThemePreference(7, { theme_preference: null, dark_mode: 1 })).toBe('dark');
+    setThemePreference(7, 'system');
+    expect(getConfiguredThemePreference(7, defaults)).toBe('system');
+  });
+
   it('persists each user preference and restores it before navigation', () => {
     setThemePreference(7, 'dark');
     expect(document.documentElement.dataset.theme).toBe('dark');

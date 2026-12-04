@@ -1,5 +1,5 @@
 <template>
-  <section class="document-learning-player pl-learning" :style="fontStyle" aria-label="Guide training">
+  <OrganizationLearningScope class="document-learning-player" :style="fontStyle" aria-label="Guide training">
     <header><div><p class="eyebrow">{{ lesson?.purpose === 'onboarding' ? 'Onboarding' : lesson?.paid ? 'Assigned learning' : 'On-demand training' }}</p><h2>{{ lesson?.definition.title || 'Guide training' }}</h2></div><button type="button" :disabled="busy" @click="close">Save &amp; close</button></header>
     <p v-if="error" role="alert" class="training-error">{{ error }} <button @click="load">Reload</button></p>
     <p v-if="!lesson" role="status">Loading your guide and learning record…</p>
@@ -43,7 +43,7 @@
         <details v-if="lesson.attempts.length"><summary>Saved reflections · {{ lesson.attempts.length }}</summary><p v-for="attempt in lesson.attempts" :key="attempt.id">Reflection saved · Answers available to review</p></details>
       </div>
     </template>
-  </section>
+  </OrganizationLearningScope>
 </template>
 <script setup>
 import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
@@ -51,7 +51,7 @@ import { useRouter, useRoute } from 'vue-router';
 import api from '../../services/api';
 import Book from '../handbook/WorkplaceHandbookBook.vue';
 import GuideLessonDeck from './GuideLessonDeck.vue';
-import '../../styles/plotlineLearning.css';
+import OrganizationLearningScope from './OrganizationLearningScope.vue';
 import { useGuideTrainingActivity } from '../../composables/useGuideTrainingActivity';
 const props = defineProps({ agencyId: [Number, String], learningId: { type: [Number, String], required: true }, http: { type: Object, default: () => api }, apiBase: { type: String, default: '/provider-update/document-learning' } });
 const emit = defineEmits(['close', 'completed', 'handbook-link']);
@@ -151,48 +151,50 @@ watch(() => [props.agencyId, props.learningId], () => { lesson.value = null; res
 onBeforeUnmount(() => { sequence++; });
 </script>
 <style scoped>
-.document-learning-player{font-family:var(--learning-font,var(--font-ptco));color:#243247;min-width:0}
+.document-learning-player{font-family:var(--learning-font,var(--font-ptco));color:var(--pl-ink);min-width:0}
 .document-learning-player header{display:flex;justify-content:space-between;align-items:start;gap:20px;flex-wrap:wrap;margin:20px 0}
 .eyebrow{font-size:10px;letter-spacing:.12em;text-transform:uppercase}
 .document-learning-player h2{font:700 24px/1.4 var(--learning-font,var(--font-ptco));margin:6px 0}
-.document-learning-player button{font:inherit;font-size:13px;border:1px solid #cbd5e1;border-radius:8px;background:white;color:#243247;padding:11px 15px;cursor:pointer;min-height:44px}
+.document-learning-player button{font:inherit;font-size:13px;border:1px solid var(--pl-line);border-radius:8px;background:var(--pl-card);color:var(--pl-ink);padding:11px 15px;cursor:pointer;min-height:44px}
 .document-learning-player button:disabled{opacity:.55;cursor:default}
-.document-learning-player .primary,.learning-tabs [aria-pressed=true]{background:#172339;color:white}
+.document-learning-player .primary{background:var(--learning-action);color:var(--learning-on-action);border-color:var(--learning-action)}
+.document-learning-player .primary:hover:not(:disabled){background:var(--learning-action-hover)}
 .document-learning-player .text-action{background:transparent;border-color:transparent;text-decoration:underline;text-underline-offset:3px}
-.time-banner{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 16px;background:#f1f5f9;border:1px solid #dce3ed;border-radius:10px;font-size:12px;line-height:1.6}
+.time-banner{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 16px;background:#f1f5f9;border:1px solid var(--pl-line);border-radius:10px;font-size:12px;line-height:1.6}
 .time-banner>div{flex:1;min-width:220px}
 .time-banner p{margin:6px 0}
-.time-banner details{margin-top:4px}.time-banner summary{cursor:pointer;color:#64748b}
-.beta-label{display:inline-block;margin-left:10px;padding:1px 7px;border-radius:12px;color:#8b5138;background:#faeade;font-size:10px}
-.training-error{background:#fff0ed;color:#8c3528;padding:15px}
-.edition-note{font-size:12px;line-height:1.7;margin:14px 0;color:#64748b}
+.time-banner details{margin-top:4px}.time-banner summary{cursor:pointer;color:var(--pl-muted)}
+.beta-label{display:inline-block;margin-left:10px;padding:1px 7px;border-radius:12px;color:var(--learning-warm-ink);background:var(--pl-peach);font-size:10px}
+.training-error{background:var(--pl-error-bg);color:var(--pl-error);padding:15px}
+.edition-note{font-size:12px;line-height:1.7;margin:14px 0;color:var(--pl-muted)}
 .learning-tabs{display:flex;gap:10px;margin:18px 0;flex-wrap:wrap}
-.reading-plan{padding:16px 20px;background:#f5f7fb;border:1px solid #dce3ed;border-radius:10px;margin-bottom:16px}
-.reading-plan summary{cursor:pointer;font-size:14px}.reading-plan summary span{margin-left:14px;font-size:12px;color:#64748b}
+.reading-plan{padding:16px 20px;background:var(--pl-card);border:1px solid var(--pl-line);border-radius:10px;margin-bottom:16px}
+.reading-plan summary{cursor:pointer;font-size:14px}.reading-plan summary span{margin-left:14px;font-size:12px;color:var(--pl-muted)}
 .reading-plan p{font-size:13px;line-height:1.8}
 .reading-plan ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:8px;padding:0;list-style:none}
-.reading-plan button{text-align:left;line-height:1.6;width:100%}.reading-plan button[aria-current=step]{background:#e9eff7;border-color:#526f95}
-.reading-ready{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:18px 20px;background:#edf2f8;border:1px solid #cad7e7;border-radius:10px;margin-bottom:16px}
+.reading-plan button{text-align:left;line-height:1.6;width:100%}.reading-plan button[aria-current=step]{background:var(--pl-soft);border-color:var(--pl-coral)}
+.reading-ready{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:18px 20px;background:var(--pl-soft);border:1px solid var(--pl-line);border-radius:10px;margin-bottom:16px}
 .reading-ready>div{flex:1;min-width:220px}.reading-ready p{font-size:13px;line-height:1.6;margin:5px 0 0}
-.reading-confirmation{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:12px 18px;background:#f0f4fa;border-top:1px solid #dbe2ec;height:84px;box-sizing:border-box;font-size:13px}
-.reading-confirmation>div{display:flex;flex-direction:column;gap:4px;min-width:0}.reading-confirmation span{font-size:12px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.reading-confirmation strong{font-size:13px;line-height:1.4}
+.reading-confirmation{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:12px 18px;background:var(--pl-soft);color:var(--pl-ink);border-top:1px solid var(--pl-line);height:84px;box-sizing:border-box;font-size:13px}
+.reading-confirmation>div{display:flex;flex-direction:column;gap:4px;min-width:0}.reading-confirmation span{font-size:12px;color:var(--pl-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.reading-confirmation strong{font-size:13px;line-height:1.4}
 .reading-confirmation button{flex-shrink:0;min-width:210px;font-size:12px}
 .knowledge-check{max-width:900px;margin:24px auto}
 .quiz-heading h3{font-size:25px;margin:4px 0;scroll-margin-top:100px}.quiz-heading p{font-size:13px;line-height:1.7;max-width:560px}.quiz-heading .eyebrow{font-size:10px}
-.question-progress{font-size:13px;color:#64748b;padding-bottom:12px;border-bottom:1px solid #dbe2ec}
-.knowledge-check fieldset{padding:20px 24px;border:1px solid #dbe2ec;border-radius:12px;margin:24px 0;background:#fff}
+.question-progress{font-size:13px;color:var(--pl-muted);padding-bottom:12px;border-bottom:1px solid var(--pl-line)}
+.knowledge-check fieldset{padding:20px 24px;border:1px solid var(--pl-line);border-radius:12px;margin:24px 0;background:var(--pl-card)}
 .knowledge-check legend{font-weight:700;font-size:15px;line-height:1.8;padding:0 8px}
-.knowledge-check label{display:flex;align-items:start;gap:12px;padding:13px 14px;margin:6px 0;font-size:14px;line-height:1.7;border:1px solid #e1e6ee;border-radius:8px;background:white;cursor:pointer}
-.knowledge-check label:has(input:checked){background:#edf2fa;border-color:#617d9f}
-.knowledge-check input{flex-shrink:0;width:20px;height:20px;margin:2px 0 0;accent-color:#172339}
-.quiz-feedback{background:#f0f4fa;padding:24px;border-radius:10px;margin:24px 0}
-.quiz-feedback article{border-top:1px solid #d6e1ed;padding:16px 0;font-size:13px;line-height:1.8}
-.completion-note{background:#e9eff7;padding:18px;line-height:1.8}
+.knowledge-check label{display:flex;align-items:start;gap:12px;padding:13px 14px;margin:6px 0;font-size:14px;line-height:1.7;border:1px solid var(--pl-line);border-radius:8px;background:var(--pl-card);cursor:pointer}
+.knowledge-check label:has(input:checked){background:var(--pl-soft);border-color:var(--pl-coral)}
+.knowledge-check input{flex-shrink:0;width:20px;height:20px;margin:2px 0 0;accent-color:var(--learning-action)}
+.quiz-feedback{background:var(--pl-soft);padding:24px;border-radius:10px;margin:24px 0}
+.quiz-feedback article{border-top:1px solid var(--pl-line);padding:16px 0;font-size:13px;line-height:1.8}
+.completion-note{background:var(--pl-soft);padding:18px;line-height:1.8}
 .document-learning-player:deep(.handbook-book){margin-bottom:24px}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #526f95;outline-offset:3px}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--pl-coral);outline-offset:3px}
 @media(max-width:600px){.knowledge-check fieldset{padding:14px}.knowledge-check legend{font-size:14px}.reading-confirmation{height:132px;flex-direction:column;justify-content:center;align-items:stretch;gap:8px;padding:10px 12px}.reading-confirmation button{width:100%;min-width:0}.reading-plan summary span{display:block;margin:6px 0 0}.reading-ready{padding:16px}.reading-ready button{width:100%}}
 
-.document-learning-player{color:var(--pl-ink)}
+.document-learning-player{color:var(--pl-ink);background:var(--pl-paper)}
+.document-learning-player:not([data-learning-theme] .document-learning-player){padding:4px clamp(14px,3vw,28px) 20px;border-radius:12px}
 .document-learning-player>header{margin:22px 0 16px;align-items:center}
 .document-learning-player>header h2{font:500 25px/1.4 'Plotline Sora',sans-serif;letter-spacing:-.04em;color:var(--pl-ink)}
 .document-learning-player>header .eyebrow{font-size:9px;color:var(--pl-muted);margin:0 0 5px}

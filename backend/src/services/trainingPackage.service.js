@@ -85,7 +85,10 @@ export async function trainingPackageDraft(agencyId, draftId, db = pool) {
     previewLesson: { id: `package-preview-${row.id}`, key: p.target.documentKey, status: 'in_progress', purpose: 'practice', courseRevision: row.package_hash, book: packageBook(p), definition: { ...learnerDefinition(definition), passingScore: undefined, completionMode: 'reflection' }, readSections: [], reflections: [], attempts: [], paid: false, capabilities: { resumeCheckpoint: false, previewOnly: true } } };
 }
 export async function listTrainingPackages(agencyId) {
-  enabled(); const [rows] = await pool.execute('SELECT id, document_key, package_id, package_version, package_hash, status, created_at, published_at FROM training_package_releases WHERE agency_id = ? ORDER BY id DESC LIMIT 100', [Number(agencyId)]);
+  enabled();
+  const [rows] = await pool.execute(`SELECT id, document_key, package_id, package_version, package_hash, status, created_at, published_at,
+    JSON_UNQUOTE(JSON_EXTRACT(package_json, '$.metadata.title')) AS title
+    FROM training_package_releases WHERE agency_id = ? ORDER BY id DESC LIMIT 100`, [Number(agencyId)]);
   return { packages: rows };
 }
 export async function publishTrainingPackage(agencyId, actorId, draftId, input) {

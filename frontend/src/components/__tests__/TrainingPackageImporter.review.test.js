@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { createPinia } from 'pinia';
 import TrainingPackageImporter from '../admin/TrainingPackageImporter.vue';
 import originalPilot from '../../../../backend/src/training-packages/__fixtures__/pilot.json';
 import { validateTrainingPackage, packageHash } from '../../../../backend/src/training-packages/contract.js';
@@ -34,7 +35,7 @@ function transport(p = pilot(), overrides = {}) {
 function create(http, props = {}) {
   const wrapper = mount(TrainingPackageImporter, {
     props: { agencyId: 1, http, ...props }, attachTo: document.body,
-    global: { stubs: {
+    global: { plugins: [createPinia()], stubs: {
       GuideLessonDeck: { props: ['lesson', 'saveReading', 'revealReflection'], template: '<section data-testid="staged-deck">{{ lesson.definition.title }}<button @click="saveReading(lesson.definition.requiredSections[0])">Review first source</button><button @click="revealReflection(lesson.definition.questions[0].id, 0)">Reflect once</button></section>' },
       LearningSourceDialog: true
     } }
@@ -56,6 +57,30 @@ async function openAndApprove(wrapper) {
 }
 
 describe('actual training package importer workflow', () => {
+  it('reopens a saved edition for review without uploading the original file again', async () => {
+    const { http, draft } = transport();
+    const getDraft = http.get.getMockImplementation();
+    http.get.mockImplementation(async url => {
+      if (url === base) {
+        return { data: { packages: [{ id: draft.id, status: draft.status, document_key: draft.package.target.documentKey, package_version: draft.package.packageVersion }] } };
+      }
+      return getDraft(url);
+    });
+    const wrapper = create(http);
+    await button(wrapper, 'View saved editions').trigger('click');
+    await flushPromises();
+    await button(wrapper, 'Review draft').trigger('click');
+    await flushPromises();
+    expect(http.get).toHaveBeenNthCalledWith(1, base, { params: { agencyId: 1 } });
+    expect(http.get).toHaveBeenNthCalledWith(2, `${base}/drafts/${draft.id}`, { params: { agencyId: 1 } });
+    expect(wrapper.get('[data-testid="staged-deck"]').text()).toContain(draft.package.metadata.title);
+    expect(button(wrapper, 'Publish reviewed edition').attributes('disabled')).toBeDefined();
+    expect(http.post).not.toHaveBeenCalled();
+    await wrapper.setProps({ agencyId: 2 });
+    expect(wrapper.find('[data-testid="staged-deck"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="Saved training editions"]').exists()).toBe(false);
+  });
+
   it('validates, stages exact content, previews temporarily, then publishes the reviewed hash', async () => {
     const p = pilot(), { http, hash } = transport(p); const wrapper = create(http);
     await upload(wrapper, p);

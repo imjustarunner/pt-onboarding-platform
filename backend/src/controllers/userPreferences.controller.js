@@ -260,6 +260,7 @@ export const getUserPreferences = async (req, res, next) => {
       };
       return res.json({
         ...merged,
+        theme_preference_is_default: true,
         session_lock_enabled: false,
         session_lock_pin_set: false,
         kiosk_pin_set: false,

@@ -5,6 +5,7 @@ import { createRouter, createMemoryHistory } from 'vue-router';
 import Learning from '../MyLearningView.vue';
 import { useAuthStore } from '../../store/auth';
 import { useAgencyStore } from '../../store/agency';
+import { setThemePreference } from '../../utils/darkMode';
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
 import api from '../../services/api';
 const click = async (w, label) => { await w.findAll('button').find(b => b.text() === label).trigger('click'); await flushPromises(); };
@@ -26,6 +27,23 @@ async function render(realAssignments = false) {
   await flushPromises(); return { w, router };
 }
 describe('Plotline learning workspace', () => {
+  it('defaults learning to dark and applies the employee’s explicit light preference', async () => {
+    localStorage.clear();
+    const { w } = await render();
+    try {
+      const surface = w.get('main[data-learning-theme]').element;
+      expect(surface.style.colorScheme).toBe('dark');
+      expect(w.get('.plotline-brand').classes()).toContain('plotline-brand--light');
+      setThemePreference(10, 'light');
+      await flushPromises();
+      expect(surface.style.colorScheme).toBe('light');
+      expect(w.get('.plotline-brand').classes()).not.toContain('plotline-brand--light');
+    } finally {
+      w.unmount();
+      localStorage.clear();
+    }
+  });
+
   it('handles the real assigned-focus object response and separates overview, on-demand, onboarding and history', async () => {
     const { w, router } = await render();
     expect(w.text()).toContain('Assigned course list'); expect(w.text()).toContain('Completed onboarding'); expect(w.text()).not.toContain('Other agency course');

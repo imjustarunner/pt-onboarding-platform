@@ -812,7 +812,7 @@ import ProviderSmsRelaySettings from './messages/ProviderSmsRelaySettings.vue';
 import PersonalMessageDeliverySettings from './messages/PersonalMessageDeliverySettings.vue';
 import NotificationTypeSettingsPanel from './notifications/NotificationTypeSettingsPanel.vue';
 import QuickViewPrivacyPanel from './account/QuickViewPrivacyPanel.vue';
-import { setThemePreference, getStoredThemePreference, normalizeThemePreference, resolveIsDark } from '../utils/darkMode';
+import { setThemePreference, getConfiguredThemePreference, normalizeThemePreference, resolveIsDark } from '../utils/darkMode';
 import {
   applyAccessibilityPrefs,
   getStoredAccessibilityPrefs,
@@ -1286,8 +1286,8 @@ const load = async () => {
 
     prefs.value.kiosk_pin_set = !!data?.kiosk_pin_set;
     // Prefer localStorage over server for toggles that apply instantly (avoids remount race)
-    const storedTheme = getStoredThemePreference(props.userId);
-    const theme = storedTheme || normalizeThemePreference(data?.theme_preference, data?.dark_mode);
+    const configuredTheme = getConfiguredThemePreference(props.userId, data);
+    const theme = configuredTheme || 'light';
     prefs.value.theme_preference = theme;
     prefs.value.dark_mode = resolveIsDark(theme);
     const storedNavHover = getStoredNavHoverMenusEnabled(props.userId);
@@ -1315,7 +1315,7 @@ const load = async () => {
 
     // Apply dark mode and sync store when loading own preferences
     if (props.userId === authStore.user?.id) {
-      setThemePreference(props.userId, prefs.value.theme_preference);
+      if (configuredTheme) setThemePreference(props.userId, configuredTheme);
       userPrefsStore.setFromApi(prefs.value);
       applyLayoutDensity(prefs.value.layout_density);
       applyAccessibilityPrefs({

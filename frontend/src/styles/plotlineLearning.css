@@ -37,4 +37,45 @@
 [data-theme="dark"] .pl-learning { --pl-link:#c5dfce; --pl-ink:#e7eee8; --pl-muted:#b3c0b6; --pl-pine:#315d49; --pl-paper:#131b17; --pl-card:#1c2821; --pl-soft:#26372c; --pl-line:#405246; --pl-coral:#e4a18a; --pl-peach:#413026; --pl-error:#ffc3b6; --pl-error-bg:#40251e; }
 [data-theme="dark"] .pl-learning .pl-pill { color:#c5dfce; }
 [data-theme="dark"] .pl-learning .pl-pill-warm { color:#f0b8a1; }
+[data-learning-theme].pl-learning,
+[data-learning-theme] .pl-learning {
+  --pl-paper: var(--learning-paper);
+  --pl-card: var(--learning-card);
+  --pl-soft: var(--learning-soft);
+  --pl-ink: var(--learning-ink);
+  --pl-muted: var(--learning-muted);
+  --pl-line: var(--learning-line);
+  --pl-pine: var(--learning-action);
+  --pl-link: var(--learning-link);
+  --pl-coral: var(--learning-focus);
+  --pl-peach: var(--learning-warm);
+  --pl-error: var(--learning-error);
+  --pl-error-bg: var(--learning-error-bg);
+  accent-color: var(--learning-action);
+}
+[data-learning-theme].pl-learning :is(button,a,input,select,textarea,summary):focus-visible {
+  outline-color: var(--learning-focus);
+}
+[data-learning-theme] .pl-btn-primary {
+  background: var(--learning-action);
+  color: var(--learning-on-action);
+  border-color: var(--learning-action);
+}
+[data-learning-theme] .pl-btn-primary:hover:not(:disabled) {
+  background: var(--learning-action-hover);
+  color: var(--learning-on-action);
+  border-color: var(--learning-action-hover);
+}
+[data-learning-theme].pl-learning .pl-pill {
+  color: var(--learning-link);
+  background: var(--learning-soft);
+}
+[data-learning-theme].pl-learning .pl-pill-warm {
+  color: var(--learning-warm-ink);
+  background: var(--learning-warm);
+}
+[data-learning-theme].pl-learning .home-filters [aria-pressed="true"] { border-color: var(--learning-focus); }
+[data-learning-theme].pl-learning .card-symbol-1 { color: var(--learning-warm-ink); background: var(--learning-warm); }
+[data-learning-theme].pl-learning .card-symbol-2 { color: var(--learning-focus); background: var(--learning-soft); }
+[data-learning-theme].pl-learning .lesson-deck .deck-navigation { position: static; }
 @media(prefers-reduced-motion:reduce) { .pl-learning *, .pl-learning *::before,.pl-learning *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }

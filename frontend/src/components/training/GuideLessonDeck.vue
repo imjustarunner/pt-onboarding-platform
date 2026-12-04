@@ -15,8 +15,14 @@
           <h3 ref="heading" tabindex="-1">{{ slide.kind === 'scenario' ? 'What would you do next?' : slide.kind === 'finish' && lesson.status === 'completed' ? 'Learning completed.' : slide.title }}</h3>
           <template v-if="slide.kind === 'read'">
             <div class="lesson-prose" @click="followLink" v-html="slide.html" />
-            <details v-if="slide.presentation?.facts?.length" class="editorial-note"><summary>Supplemental explanation</summary><p class="pl-pill pl-pill-warm">Editorial content · Source policy remains above</p><p v-for="(fact,i) in slide.presentation.facts" :key="i">{{ fact }}</p></details>
-            <div class="source-footnote"><Icon name="document"/><span>Source wording preserved</span><button class="pl-btn pl-btn-text" @click="$emit('source',slide.slug)">Open full source section<Icon name="external"/></button></div>
+            <details v-if="slide.presentation?.facts?.length" class="editorial-note"><summary>Supplemental explanation</summary><p class="pl-pill pl-pill-warm">{{ proposedSource ? 'Editorial content' : 'Editorial content · Source policy remains above' }}</p><p v-for="(fact,i) in slide.presentation.facts" :key="i">{{ fact }}</p></details>
+            <div class="source-footnote">
+              <Icon name="document"/>
+              <span>{{ proposedSource ? 'Proposed training text' : 'Source wording preserved' }}</span>
+              <button class="pl-btn pl-btn-text" @click="$emit('source', slide.slug)">
+                {{ proposedSource ? 'Open full course section' : 'Open full source section' }}<Icon name="external"/>
+              </button>
+            </div>
           </template>
           <template v-else-if="slide.kind === 'scenario'">
             <form @submit.prevent="reveal">
@@ -50,6 +56,7 @@ import Icon from './LearningIcon.vue';
 import TrainingMediaBlock from './TrainingMediaBlock.vue';
 import '../../styles/plotlineLearning.css';
 const props=defineProps({lesson:{type:Object,required:true},busy:Boolean,saveReading:{type:Function,required:true},revealReflection:{type:Function,required:true},saveCheckpoint:Function});
+const proposedSource = computed(() => props.lesson.definition.packageSource?.approvalStatus === 'proposed');
 const emit=defineEmits(['source','finish','position']);
 const outlineId=`course-outline-${useId()}`;
 const index=ref(0),heading=ref(null),selected=ref(null),working=ref(false),error=ref(''),checkpointError=ref(''),outlineOpen=ref(false),resumeDismissed=ref(false),resumed=ref(false),saveStatus=ref('Progress saved');

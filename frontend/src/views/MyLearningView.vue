@@ -1,6 +1,6 @@
 <template>
-  <main class="my-learning pl-learning">
-    <LearningLibraryHeader />
+  <OrganizationLearningScope v-slot="{ dark }" as="main" class="my-learning">
+    <LearningLibraryHeader :dark="dark" />
     <div v-show="!guideActive" class="learning-toolbar">
       <nav class="learning-tabs" aria-label="Your learning sections"><button v-for="item in tabs.filter(t=>t.id!=='onboarding')" :key="item.id" :aria-pressed="activeTab===item.id" @click="activeTab=item.id">{{ item.label }}</button></nav>
       <button class="onboarding-link" :aria-pressed="activeTab==='onboarding'" @click="activeTab='onboarding'">My onboarding package <span aria-hidden="true">↗</span></button>
@@ -12,11 +12,11 @@
     <DocumentLearningCatalog ref="guideCatalog" :key="`${agencyId}:${activeTab}`" :agency-id="agencyId" :player-only="activeTab !== 'onboarding'" :mode="activeTab" @active="guideActive = $event" @progress="guideProgress = $event" @catalog="guideCourses = $event" />
     <details v-if="activeTab === 'assigned' && !guideActive" ref="focusDetails" class="focus-detail-panel" :open="focusDetailsOpen" @toggle="focusDetailsOpen = $event.target.open"><summary>Assigned learning paths &amp; step details</summary><TrainingFocusTab :key="agencyId" /></details>
     <section v-if="activeTab === 'completed' && certificates.length && !guideActive" class="learning-certificates"><h3>Certificates earned</h3><p v-for="certificate in certificates" :key="certificate.id">{{ certificate.module_title || certificate.moduleTitle || certificate.title || certificate.training_focus_name || 'Training certificate' }} · {{ formatDate(certificate.issued_at || certificate.created_at) }}</p></section>
-  </main>
+  </OrganizationLearningScope>
 </template>
 <script setup>
 import TrainingLearningHome from '../components/training/TrainingLearningHome.vue';
-import '../styles/plotlineLearning.css';
+import OrganizationLearningScope from '../components/training/OrganizationLearningScope.vue';
 import LearningLibraryHeader from '../components/library/LearningLibraryHeader.vue';
 import OnboardingChecklistView from './OnboardingChecklistView.vue';
 import TrainingFocusTab from '../components/dashboard/TrainingFocusTab.vue';

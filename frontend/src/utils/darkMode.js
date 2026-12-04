@@ -129,6 +129,13 @@ export function getStoredThemePreference(userId) {
   return null;
 }
 
+export function getConfiguredThemePreference(userId, preferences) {
+  const stored = getStoredThemePreference(userId);
+  if (stored || preferences?.theme_preference_is_default) return stored;
+  if (preferences?.theme_preference) return normalizeThemePreference(preferences.theme_preference);
+  return normalizeThemePreference(null, preferences?.dark_mode) === THEME_DARK ? THEME_DARK : null;
+}
+
 export function setStoredThemePreference(userId, preference) {
   const pref = normalizeThemePreference(preference);
   const resolvedDark = resolveIsDark(pref);

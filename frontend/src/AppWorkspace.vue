@@ -6802,7 +6802,7 @@ onMounted(async () => {
       if (uid) {
         try {
           const { default: api } = await import('./services/api');
-          const { setThemePreference, getStoredThemePreference, normalizeThemePreference } = await import('./utils/darkMode');
+          const { applyThemePreference, getConfiguredThemePreference, setThemePreference } = await import('./utils/darkMode');
           const {
             applyAccessibilityPrefs,
             getStoredAccessibilityPrefs,
@@ -6812,9 +6812,9 @@ onMounted(async () => {
           const { useUserPreferencesStore } = await import('./store/userPreferences');
           const res = await api.get(`/users/${uid}/preferences`, { skipGlobalLoading: true });
           const data = res?.data || {};
-          const stored = getStoredThemePreference(uid);
-          const theme = stored || normalizeThemePreference(data.theme_preference, data.dark_mode);
-          setThemePreference(uid, theme);
+          const theme = getConfiguredThemePreference(uid, data);
+          if (theme) setThemePreference(uid, theme);
+          else applyThemePreference('light');
           const storedNavHover = getStoredNavHoverMenusEnabled(uid);
           const navHover = storedNavHover !== null ? storedNavHover : data.nav_hover_menus_enabled !== false;
           setStoredNavHoverMenusEnabled(uid, navHover);

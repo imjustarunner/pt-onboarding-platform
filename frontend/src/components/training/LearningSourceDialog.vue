@@ -1,9 +1,9 @@
-<template><dialog ref="dialog" class="pl-learning source-dialog" :aria-labelledby="headingId" @close="$emit('close')" @click="backdrop"><header><div><p class="pl-kicker">ORIGINAL SOURCE MATERIAL</p><h2 :id="headingId">{{ section?.title || 'Course resources' }}</h2></div><button class="pl-btn" autofocus @click="dialog.close()"><Icon name="close"/>Close</button></header><div class="source-dialog-body" v-html="safeHtml" @click="linkClick"/></dialog></template>
+<template><dialog ref="dialog" class="pl-learning source-dialog" :aria-labelledby="headingId" @close="$emit('close')" @click="backdrop"><header><div><p class="pl-kicker">{{ sourceLabel }}</p><h2 :id="headingId">{{ section?.title || 'Course resources' }}</h2></div><button class="pl-btn" autofocus @click="dialog.close()"><Icon name="close"/>Close</button></header><div class="source-dialog-body" v-html="safeHtml" @click="linkClick"/></dialog></template>
 <script setup>
 import {computed,ref,watch,nextTick,useId} from 'vue';
 import DOMPurify from 'dompurify';
 import Icon from './LearningIcon.vue';
-const props=defineProps({section:Object,open:Boolean});
+const props=defineProps({section:Object,open:Boolean,sourceLabel:{type:String,default:'Original source material'}});
 const emit=defineEmits(['close','source']);
 const dialog=ref(null),headingId=`source-title-${useId()}`;
 const safeHtml=computed(()=>DOMPurify.sanitize(props.section?.body_html||'',{USE_PROFILES:{html:true}}));
