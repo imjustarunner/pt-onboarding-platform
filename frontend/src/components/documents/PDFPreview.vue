@@ -64,13 +64,11 @@
 
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import * as pdfjsLib from 'pdfjs-dist';
-
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+import { openInlinePdf } from '../../utils/inlinePdf.js';
 
 const props = defineProps({
-  pdfUrl: { type: String, required: true },
+  pdfUrl: { type: String, default: '' },
+  pdfBytes: { type: Uint8Array, default: null },
   markers: { type: Array, default: () => [] },
   activeMarkerId: { type: String, default: null }
 });
@@ -88,13 +86,16 @@ const scale = ref(1.0);
 const markerStyles = ref({});
 
 let pdfDoc = null;
-let rendering = false;
+let loadingTask = null;
+let loadGeneration = 0;
+let activeRender = null;
+let renderGeneration = 0;
 let didInitialFit = false;
 let userZoomed = false;
 let lastViewport = null;
 let lastViewportBase = null;
 
-const fitToWidth = async (page) => {
+const fitToWidth = (page) => {
   if (!containerRef.value) return;
   const viewportAt1 = page.getViewport({ scale: 1.0 });
   const containerWidth = Math.max(1, containerRef.value.clientWidth - 2);
@@ -104,17 +105,23 @@ const fitToWidth = async (page) => {
 };
 
 const renderPage = async (pageNum) => {
-  if (!pdfDoc || rendering) return;
-  rendering = true;
+  if (!pdfDoc) return false;
+  const document = pdfDoc;
+  const request = ++renderGeneration;
+  const priorRender = activeRender;
+  priorRender?.cancel();
   try {
+    // PDF.js can reject if a previous task still owns the same canvas.
+    await priorRender?.promise.catch(() => {});
     await nextTick();
     const canvas = canvasRef.value;
-    if (!canvas) return;
+    if (!canvas || request !== renderGeneration) return false;
 
-    const page = await pdfDoc.getPage(pageNum);
+    const page = await document.getPage(pageNum);
+    if (request !== renderGeneration) return false;
     // Auto-fit width only once (initial load), and never override user zoom.
     if (!didInitialFit && !userZoomed) {
-      await fitToWidth(page);
+      fitToWidth(page);
       didInitialFit = true;
     }
     const viewportBase = page.getViewport({ scale: 1.0 });
@@ -130,18 +137,24 @@ const renderPage = async (pageNum) => {
     canvas.style.height = `${viewport.height}px`;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    await page.render({ canvasContext: ctx, viewport, transform: [pixelRatio, 0, 0, pixelRatio, 0, 0] }).promise;
+    activeRender = page.render({ canvasContext: ctx, viewport, transform: [pixelRatio, 0, 0, pixelRatio, 0, 0] });
+    await activeRender.promise;
+    if (request !== renderGeneration) return false;
     updateMarkerStyles();
     if (containerRef.value) {
       containerRef.value.scrollTop = 0;
       containerRef.value.scrollLeft = 0;
     }
+    return true;
   } catch (e) {
-    console.error('PDF render error:', e);
-    error.value = e?.message || 'Failed to render PDF';
-    emit('preview-error');
+    if (request === renderGeneration) {
+      console.error('PDF render error:', e);
+      error.value = e?.message || 'Failed to render PDF';
+      emit('preview-error');
+    }
+    return false;
   } finally {
-    rendering = false;
+    if (request === renderGeneration) activeRender = null;
   }
 };
 
@@ -175,7 +188,12 @@ const updateMarkerStyles = () => {
 };
 
 const loadPdf = async () => {
-  if (!props.pdfUrl) return;
+  const generation = ++loadGeneration;
+  renderGeneration++;
+  activeRender?.cancel();
+  loadingTask?.destroy().catch(() => {});
+  loadingTask = null;
+  if (!props.pdfUrl && !props.pdfBytes) return;
   loading.value = true;
   error.value = '';
   currentPage.value = 1;
@@ -186,15 +204,17 @@ const loadPdf = async () => {
   lastViewport = null;
 
   try {
-    // Use CORS-enabled XHR (backend already sets ACAO for localhost:5173)
-    const task = pdfjsLib.getDocument({ url: props.pdfUrl, withCredentials: true, isEvalSupported: false });
-    pdfDoc = await task.promise;
+    loadingTask = openInlinePdf({ url: props.pdfUrl, bytes: props.pdfBytes, withCredentials: true });
+    const document = await loadingTask.promise;
+    if (generation !== loadGeneration) return;
+    pdfDoc = document;
     totalPages.value = pdfDoc.numPages;
     loading.value = false;
     await nextTick();
-    await renderPage(1);
-    if (!error.value) emit('loaded', { totalPages: totalPages.value });
+    const ready = await renderPage(1);
+    if (generation === loadGeneration && ready) emit('loaded', { totalPages: totalPages.value });
   } catch (e) {
+    if (generation !== loadGeneration) return;
     console.error('PDF load error:', e);
     error.value = e?.message || 'Failed to load PDF';
     emit('preview-error');
@@ -254,9 +274,7 @@ const zoomOut = async () => {
   await renderPage(currentPage.value);
 };
 
-watch(() => props.pdfUrl, () => {
-  loadPdf();
-}, { immediate: true });
+watch([() => props.pdfUrl, () => props.pdfBytes], loadPdf, { immediate: true });
 
 watch(
   () => [props.markers, currentPage.value, scale.value],
@@ -285,6 +303,10 @@ onMounted(() => {
   window.addEventListener('resize', refit);
 });
 onBeforeUnmount(() => {
+  loadGeneration++;
+  renderGeneration++;
+  activeRender?.cancel();
+  loadingTask?.destroy().catch(() => {});
   resizeObserver?.disconnect();
   window.removeEventListener('resize', refit);
   pdfDoc?.destroy();

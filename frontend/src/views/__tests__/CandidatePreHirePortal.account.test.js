@@ -2,7 +2,12 @@ import { shallowMount, flushPromises } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 import Portal from '../CandidatePreHirePortalView.vue';
 // Account readiness does not render PDFs; avoid loading PDF.js browser APIs in jsdom.
-vi.mock('../../components/prehire/HireDocumentPreview.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('../../components/prehire/HireDocumentPreview.vue', () => ({ default: {
+  name: 'HireDocumentPreview',
+  props: ['fieldDefinitions', 'signatureData', 'editable'],
+  emits: ['ready', 'opened', 'update:fieldValues', 'request-signature'],
+  template: '<div />'
+} }));
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('../../services/api', () => ({ default: api }));
 vi.mock('axios', () => ({ default: { create: () => api } }));
@@ -91,6 +96,7 @@ it('keeps direct-deposit answers available when the embedded PDF is unavailable 
   await flushPromises();
   await wrapper.get('.open-task').trigger('click');
   await flushPromises();
+  await wrapper.findAll('.doc-entry-choice button').find(button => button.text() === 'Use separate form fields').trigger('click');
   const advance = () => wrapper.findAll('button').find(button => button.text().includes('Continue to signature'));
   expect(advance().attributes('disabled')).toBeDefined();
   await wrapper.get('#hire-doc-bank').setValue('Fictional Bank');
@@ -103,5 +109,55 @@ it('keeps direct-deposit answers available when the embedded PDF is unavailable 
   expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/tasks/9/sign',
     expect.objectContaining({ fieldValues: { bank: 'Fictional Bank' } }), { timeout: 90000 });
   expect(wrapper.get('.document-save-receipt').text()).toContain('Direct deposit was signed and saved');
+  wrapper.unmount();
+});
+
+
+it('opens a mapped onboarding PDF on the page and submits its data with the applied signature', async () => {
+  state.tasks = [{ id: 10, title: 'Employment eligibility', taskType: 'document', actionType: 'signature', status: 'pending' }];
+  const fields = [
+    { id: 'name', type: 'text', label: 'Legal name', required: true, x: 30, y: 150, width: 160, height: 16, page: 1 },
+    { id: 'signature', type: 'signature', label: 'Employee signature', x: 30, y: 70, width: 160, height: 16, page: 1 }
+  ];
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/tasks/10') ? {
+    document: { templateType: 'pdf', fieldDefinitions: fields },
+    auditTrail: { portalConsent: { given: true } }
+  } : state }));
+  api.post.mockResolvedValue({ data: { ok: true } });
+  const wrapper = shallowMount(Portal, { global: { stubs: {
+    HirePortalWorkspace: { props: ['data'], template: '<button class="open-task" @click="$emit(\'document\',data.tasks[0])">Open form</button>' },
+    AdaptiveSignatureCapture: { template: '<button class="signature-fixture" @click="$emit(\'update:modelValue\', \'synthetic-signature\')">Sign fixture</button>' }
+  } } });
+  await flushPromises();
+  await wrapper.get('.open-task').trigger('click');
+  await flushPromises();
+  const editor = wrapper.findComponent({ name: 'HireDocumentPreview' });
+  const dialog = wrapper.get('dialog.inline-signature-dialog').element;
+  dialog.showModal = vi.fn();
+  dialog.close = () => dialog.dispatchEvent(new Event('close'));
+  expect(editor.props('editable')).toBe(true);
+  expect(editor.props('fieldDefinitions')).toEqual(fields);
+  const submit = () => wrapper.findAll('button').find(button => button.text() === 'Submit signed document');
+  expect(submit().attributes('disabled')).toBeDefined();
+
+  editor.vm.$emit('ready', true);
+  editor.vm.$emit('request-signature');
+  await wrapper.vm.$nextTick();
+  expect(dialog.showModal).toHaveBeenCalledTimes(1);
+  await wrapper.get('.signature-fixture').trigger('click');
+  await wrapper.findAll('button').find(button => button.text() === 'Apply to document').trigger('click');
+  expect(editor.props('signatureData')).toBe('synthetic-signature');
+  await submit().trigger('click');
+  expect(wrapper.get('.review-actions [role=alert]').text()).toContain('complete all required fields');
+  expect(api.post).not.toHaveBeenCalled();
+
+  editor.vm.$emit('update:fieldValues', { name: 'Synthetic Hire' });
+  await wrapper.vm.$nextTick();
+  await submit().trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/prehire-portal/fixture/tasks/10/sign', {
+    signatureData: 'synthetic-signature', fieldValues: { name: 'Synthetic Hire' }, documentAnnotations: []
+  }, { timeout: 90000 });
+  expect(wrapper.get('.document-save-receipt').text()).toContain('was signed and saved');
   wrapper.unmount();
 });
