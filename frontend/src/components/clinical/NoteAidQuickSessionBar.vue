@@ -30,19 +30,25 @@
       </div>
       <div class="na-quick-session__cell na-quick-session__cell--code">
         <div class="lbl na-quick-session__code-label">Service <slot name="service-information" /></div>
-        <select
-          v-if="editable && displayCodeChoices.length"
-          class="na-quick-session__select"
-          :value="serviceCodeSelectValue"
-          @change="onCodeChange($event.target.value)"
-        >
-          <option v-for="opt in displayCodeChoices" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
-          </option>
-          <option v-if="moreCodesAvailable && !showAllCodes" value="__choose_more__">
-            Choose more…
-          </option>
-        </select>
+        <details v-if="editable && displayCodeChoices.length" ref="servicePicker" class="na-service-picker" @toggle="onServicePickerToggle">
+          <summary aria-label="Choose service code"><strong>{{ selectedCodeLabel.code || 'Choose a code' }}</strong>
+            <span v-if="selectedCodeLabel.description">{{ selectedCodeLabel.description }}</span>
+          </summary>
+          <div class="na-service-options" @keydown.esc.prevent="closeServicePicker">
+            <label>Search service codes
+              <input ref="serviceSearchInput" v-model="serviceSearch" class="na-quick-session__input" type="search" placeholder="Code or service name" />
+            </label>
+            <ul>
+              <li v-for="option in filteredCodeChoices" :key="option.value">
+                <button type="button" :aria-current="option.value === serviceCodeSelectValue ? 'true' : undefined" @click="onCodeChange(option.value)">
+                  <strong>{{ option.code }}</strong><span>{{ option.description }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-if="!filteredCodeChoices.length">No matching service codes.</p>
+            <button v-if="moreCodesAvailable && !showAllCodes && !serviceSearch.trim()" type="button" @click="onCodeChange('__choose_more__')">Show all eligible codes</button>
+          </div>
+        </details>
         <strong v-else>{{ serviceCodeLabel || serviceCode || '—' }}</strong>
         <slot name="service-assist" />
       </div>
@@ -195,6 +201,7 @@ const props = defineProps({
   serviceLabel: { type: String, default: '' },
   serviceCode: { type: String, default: '' },
   serviceCodeChoices: { type: Array, default: () => [] },
+  describeServiceCode: { type: Function, default: () => '' },
   /** All eligible codes for the logged-in user (Choose more…). */
   allServiceCodeChoices: { type: Array, default: () => [] },
   /** When units are 2 for 90834, treat as extended encounter in the select. */
@@ -236,6 +243,16 @@ const emit = defineEmits([
 ]);
 
 const showAllCodes = ref(false);
+const serviceSearch = ref('');
+const servicePicker = ref(null), serviceSearchInput = ref(null);
+function onServicePickerToggle(event) {
+  if (event.target.open) serviceSearchInput.value?.focus();
+  else serviceSearch.value = '';
+}
+function closeServicePicker() {
+  servicePicker.value?.querySelector('summary')?.focus();
+  if (servicePicker.value) servicePicker.value.open = false;
+}
 const addonMenuOpen = ref(false);
 
 const DEFAULT_ADDON_MENU = [
@@ -279,10 +296,12 @@ const durationLabel = computed(() => {
   return '—';
 });
 
-function toOption(code) {
-  const value = String(code || '').trim().toUpperCase();
+function toOption(raw) {
+  const value = String(raw || '').trim().toUpperCase();
   if (!value) return null;
-  return { value, label: psychotherapyCodeOptionLabel(value) };
+  const label = psychotherapyCodeOptionLabel(value);
+  const code = isExtendedEncounterCode(value) ? '90834' : value;
+  return { value, code, description: [props.describeServiceCode(code), label.slice(code.length).trim()].filter(Boolean).join(' · ') };
 }
 
 const toolChoices = computed(() => {
@@ -343,6 +362,13 @@ const serviceCodeSelectValue = computed(() => {
 });
 
 const serviceCodeLabel = computed(() => psychotherapyCodeOptionLabel(serviceCodeSelectValue.value));
+const selectedCodeLabel = computed(() => toOption(serviceCodeSelectValue.value) || {});
+const filteredCodeChoices = computed(() => {
+  const terms = serviceSearch.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return displayCodeChoices.value;
+  const options = [...new Map([...toolChoices.value, ...allChoices.value].map(option => [option.value, option])).values()];
+  return options.filter(option => terms.every(term => `${option.code} ${option.description}`.toLowerCase().includes(term)));
+});
 
 function onCodeChange(raw) {
   const v = String(raw || '');
@@ -351,11 +377,21 @@ function onCodeChange(raw) {
     emit('choose-more-codes');
     return;
   }
+  closeServicePicker();
   emit('update:serviceCode', v);
 }
 </script>
 
 <style scoped>
+.na-service-picker { position: relative; }
+.na-service-picker summary { cursor: pointer; border: 1px solid #c9d9e6; border-radius: 7px; padding: 6px 8px; background: #fff; }
+.na-service-picker summary span { margin-left: 7px; }
+.na-service-options { position: absolute; z-index: 12; top: 100%; left: 0; width: min(340px, 85vw); border: 1px solid #c9d9e6; background: #fff; border-radius: 8px; padding: 8px; box-shadow: 0 6px 18px #16344e26; }
+.na-service-options label { display: grid; gap: 4px; }
+.na-service-options ul { list-style: none; padding: 0; margin: 6px 0; max-height: 220px; overflow-y: auto; }
+.na-service-options button { display: flex; width: 100%; align-items: baseline; gap: 9px; padding: 6px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.na-service-options button:hover, .na-service-options button:focus-visible, .na-service-options button[aria-current] { background: #edf5fc; }
+
 .na-quick-session {
   background: white;
   border: 1px solid var(--na-border, #e2e8f0);

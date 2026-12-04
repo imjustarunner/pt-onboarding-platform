@@ -9,6 +9,8 @@
     <template v-else>
     <SchoolAbsenceRecords :client-id="clientId" />
     <nav v-if="clientId" class="medical-document-tabs" aria-label="Medical documents"><button v-for="tab in documentTabs" :key="tab.key" :aria-pressed="documentTab===tab.key" @click="selectDocumentTab(tab.key)">{{ tab.label }}</button></nav>
+    <ClientClinicalContextEditor v-if="clientId && agencyId && documentTab === 'medications'" :key="`medications:${agencyId}:${clientId}`"
+      :agency-id="agencyId" :client-id="clientId" mode="medications" />
     <SafetyPlansPanel v-if="clientId&&documentTab==='clinical'" ref="clinicalDocumentsRef" :key="`safety:${clientId}`" :client-id="clientId" :agency-id="agencyId" />
     <section v-if="clientId&&documentTab==='paper'" class="paper-enrollment-upload"><h3>Full paper enrollment</h3><p>Upload the completed packet and any supporting pages to this client’s medical file. Staff review each authorization and optional communication choice before updating the record. Uploading a packet does not enable messaging campaigns or record consent automatically.</p><PhiDocumentsPanel :client-id="clientId" section="files" embedded default-document-type="full_paper_enrollment" /></section>
     <div class="cc-enc-toolbar">
@@ -19,7 +21,7 @@
         </p>
       </div>
       <div class="cc-enc-toolbar__actions">
-        <ClinicalRecordDownloads :agency-id="agencyId" :client-id="clientId" :note-id="selectedRow?.clinical_note_id" :draft-id="selectedRow?.intake_draft_id" />
+        <ClinicalRecordDownloads :agency-id="agencyId" :client-id="clientId" :note-id="selectedRow?.clinical_note_id" :draft-id="selectedRow?.draft_id || selectedRow?.intake_draft_id" />
         <button
           type="button"
           class="btn btn-secondary btn-sm"
@@ -170,7 +172,7 @@
               <div>
                 <div class="cc-enc-field__label">Note ID</div>
                 <div class="cc-enc-field__value">
-                  {{ Number(selectedRow.clinical_note_id || 0) > 0 ? `#${selectedRow.clinical_note_id}` : 'No note filed' }}
+                  {{ Number(selectedRow.clinical_note_id || 0) > 0 ? `#${selectedRow.clinical_note_id}` : selectedRow.draft_id ? `Draft #${selectedRow.draft_id}` : 'No note filed' }}
                 </div>
               </div>
             </div>
@@ -228,6 +230,7 @@
 <script setup>
 import ClientIntakeNotePanel from './clientChart/ClientIntakeNotePanel.vue';
 import SchoolAbsenceRecords from '../schedule/SchoolAbsenceRecords.vue';
+import ClientClinicalContextEditor from '../clinical/ClientClinicalContextEditor.vue';
 import SafetyPlansPanel from '../safetyPlans/SafetyPlansPanel.vue';
 import ClinicalRecordDownloads from '../clinical/ClinicalRecordDownloads.vue';
 import PhiDocumentsPanel from './PhiDocumentsPanel.vue';
@@ -270,7 +273,7 @@ function selectDocumentTab(tab){
   if(!prepareToLeave())return;
   documentTab.value=tab;
 }
-const documentTabs=[{key:'record',label:'Record history'},{key:'clinical',label:'Clinical forms'},{key:'paper',label:'Full paper enrollment'}];
+const documentTabs=[{key:'record',label:'Record history'},{key:'clinical',label:'Clinical forms'},{key:'medications',label:'Medications'},{key:'paper',label:'Full paper enrollment'}];
 const emit = defineEmits(['encounter-change','navigate','open-document']);
 
 const agencyRef = computed(() => props.agencyId);
@@ -475,7 +478,7 @@ async function openNote(row) {
   if(row.intake_draft_id){openedIntake.value=row;return;}
   noteOpeningError.value = '';
   try {
-    await openClinicalNote({ agencyId: row.agency_id || props.agencyId, clientId: props.clientId, row, verifyAppointment: true });
+    await openClinicalNote({ agencyId: row.agency_id || props.agencyId, clientId: row.source_client_id || row.client_id || props.clientId, row, verifyAppointment: true });
   } catch (error) {
     if (selectedId.value === encounterKey(row)) noteOpeningError.value = error.response?.data?.error?.message || error.message;
   }

@@ -1,6 +1,6 @@
 <template>
   <fieldset class="intervention-picker">
-    <legend>Interventions for this objective</legend>
+    <legend>{{ allowRecommendation ? 'Interventions for this objective' : 'Interventions used' }}</legend>
     <p v-if="modelValue.length" class="selected">Selected: {{ modelValue.join(', ') }}</p>
     <button v-if="allowRecommendation && goalText.trim() && objectiveText.trim()" type="button" class="recommend-button" aria-label="Recommend interventions" :disabled="recommending" @click="recommend">
       <span v-if="recommending">Recommending…</span><img v-else :src="recommendArt" alt="" />

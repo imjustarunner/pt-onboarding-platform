@@ -50,6 +50,7 @@
             <span>{{ row.dateOfService || '—' }}</span>
             <span>{{ row.serviceCode || '—' }}</span>
             <span class="na-doc-status" :data-status="row.noteStatus">{{ statusLabel(row.noteStatus) }}</span>
+            <strong v-if="row.noteStatus === 'draft' && canDocumentRow(row)">Continue Note</strong>
             <span v-if="!canDocumentRow(row)">{{ row.providerUserId ? `Assigned to ${row.providerName || 'another provider'}` : 'Provider assignment required' }}</span>
           </span>
         </button>

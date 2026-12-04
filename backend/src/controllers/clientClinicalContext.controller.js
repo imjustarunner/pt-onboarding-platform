@@ -10,7 +10,7 @@ export async function clientClinicalContext(req,res,next) {
     if (req.method === 'GET') return res.set('Cache-Control','no-store').json(await readClientClinicalContext({agencyId,clientId}));
     await requireStaffCareEligibility(req.user.id,agencyId);
     const result = await saveClientClinicalContext({agencyId,clientId,actorUserId:req.user.id,input:req.body});
-    await logNoteAidChartEvent(req,{agencyId,clientId,action:'clinical_context_updated',metadata:{revision:result.revision,diagnosisCount:result.diagnoses.length}});
+    await logNoteAidChartEvent(req,{agencyId,clientId,action:'clinical_context_updated',metadata:{revision:result.revision,changedFields:['presentingProblem','diagnoses','medications'].filter(key=>Object.hasOwn(req.body,key))}});
     return res.set('Cache-Control','no-store').json(result);
   } catch (error) { next(error); }
 }

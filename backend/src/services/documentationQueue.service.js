@@ -3,7 +3,8 @@ import pool from '../config/database.js';
 import { visibleClinicalWork } from './clinicalWorkArchiveRead.service.js';
 import Agency from '../models/Agency.model.js';
 import User from '../models/User.model.js';
-import { enrichEncountersWithNoteSummary } from './billingEncounterClinical.service.js';
+import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
+import { enrichEncountersWithNoteSummary, matchEncounterDraft } from './billingEncounterClinical.service.js';
 import { resolveClientRecordAccess } from './clientRecordAccess.service.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 
@@ -509,6 +510,7 @@ function documentationQueueSearchHaystack({
 function buildQueueItems({
   sessions,
   noteMap,
+  workspaceDrafts = [],
   hydrated,
   statusFilter,
   q,
@@ -519,9 +521,11 @@ function buildQueueItems({
 
   for (const s of sessions) {
     const sid = Number(s.clinical_session_id || 0);
-    const note = sid
+    let note = sid
       ? (noteMap.get(sid) || { clinicalNoteId: null, noteStatus: 'none', noteTitle: null })
       : { clinicalNoteId: null, noteStatus: 'none', noteTitle: null };
+    const draft = note.noteStatus !== 'signed' && matchEncounterDraft(s, workspaceDrafts);
+    if (draft) note = { ...note, noteStatus: 'draft', draftId: Number(draft.id) };
 
     if (statusFilter === 'undocumented') {
       if (note.noteStatus === 'signed') continue;
@@ -604,6 +608,7 @@ function buildQueueItems({
       providerUserId: providerId,
       providerName: providerDisplayName(provider),
       noteStatus: note.noteStatus,
+      draftId: note.draftId || null,
       clinicalNoteId: note.clinicalNoteId,
       noteTitle: note.noteTitle,
       encounterStatus: s.encounter_status || null,
@@ -738,10 +743,11 @@ export async function listDocumentationQueue({
     }
   }
 
-  const hydrated = await hydrateMainDbContext(sessions);
+  const [hydrated, workspaceDrafts] = await Promise.all([hydrateMainDbContext(sessions), ClinicalNoteDraft.listEncounterReferencesForUser(reqUser.id, sessions)]);
   const items = buildQueueItems({
     sessions,
     noteMap,
+    workspaceDrafts,
     hydrated,
     statusFilter,
     q,

@@ -24,8 +24,10 @@ import {
 import {
   ensureClinicalSessionForBillingEncounter,
   enrichEncountersWithNoteSummary,
+  matchEncounterDraft,
   stripEncounterFinancials
 } from '../services/billingEncounterClinical.service.js';
+import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { listClientMedicalRecordRows } from '../services/medicalRecordList.service.js';
 
 const upload = multer({
@@ -218,7 +220,13 @@ export const listClientMedicalRecord = async (req, res, next) => {
       clientId,
       limit: req.query?.limit
     });
-    const encounters = (await enrichEncountersWithNoteSummary(raw)).map(stripEncounterFinancials);
+    const [summaries, drafts] = await Promise.all([
+      enrichEncountersWithNoteSummary(raw), ClinicalNoteDraft.listEncounterReferencesForUser(req.user.id, raw)
+    ]);
+    const encounters = summaries.map(row => {
+      const draft = row.note_status !== 'signed' && matchEncounterDraft(row, drafts);
+      return stripEncounterFinancials(draft ? { ...row, draft_id: Number(draft.id), note_status: 'draft' } : row);
+    });
     res.json({ encounters });
   } catch (e) {
     next(e);

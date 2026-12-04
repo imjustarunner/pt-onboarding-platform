@@ -1,27 +1,83 @@
-import {beforeEach,it,expect,vi} from 'vitest';
-import {shallowMount,flushPromises} from '@vue/test-utils';
+import { beforeEach, it, expect, vi } from 'vitest';
+import { mount, shallowMount, flushPromises } from '@vue/test-utils';
 import Editor from '../ClientClinicalContextEditor.vue';
 import api from '../../../services/api';
-vi.mock('../../../services/api',()=>({default:{get:vi.fn(),patch:vi.fn()}}));
-beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:{revision:4,presentingProblem:'Current concern',diagnoses:[{icd10_code:'F41.9',description:'Synthetic anxiety',justification:'Documented effects'}]}});});
-const open=async()=>{const w=shallowMount(Editor,{props:{agencyId:2,clientId:7,presentingProblem:'Earlier concern'}});await w.get('button').trigger('click');await flushPromises();return w;};
-it('loads and edits current chart fields with the source revision',async()=>{
- const w=await open();api.patch.mockResolvedValue({data:{revision:5,presentingProblem:'Updated concern',diagnoses:[]}});
- await w.findAll('textarea')[0].setValue('Updated concern');await w.get('form').trigger('submit');await flushPromises();
- expect(api.patch).toHaveBeenCalledWith('/medical-billing/clients/7/clinical-context',expect.objectContaining({agencyId:2,revision:4,presentingProblem:'Updated concern',diagnoses:[expect.objectContaining({icd10Code:'F41.9',isPrimary:true})]}),expect.any(Object));
- expect(w.emitted('saved')[0][0].revision).toBe(5);w.unmount();
+
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), patch: vi.fn() } }));
+const context = {
+  revision: 4, presentingProblem: 'Current concern',
+  diagnoses: [{ icd10_code: 'F41.9', description: 'Synthetic anxiety', justification: 'Documented effects' }]
+};
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.get.mockResolvedValue({ data: context });
 });
-it('shows a load failure while the editor is still closed',async()=>{
- api.get.mockRejectedValue(new Error('offline'));const w=await open();expect(w.get('[role=alert]').text()).toContain('Could not load');w.unmount();
+const open = async (props = {}, render = shallowMount) => {
+  const wrapper = render(Editor, { props: { agencyId: 2, clientId: 7, ...props } });
+  await flushPromises();
+  return wrapper;
+};
+
+it('edits the presenting problem inline and sends only that field', async () => {
+  const wrapper = await open({ presentingProblem: 'Earlier concern' });
+  expect(wrapper.get('textarea').element.value).toBe('Current concern');
+  api.patch.mockResolvedValue({ data: { ...context, revision: 5, presentingProblem: 'Updated concern' } });
+  await wrapper.get('textarea').setValue('Updated concern');
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.patch).toHaveBeenCalledWith('/medical-billing/clients/7/clinical-context',
+    { agencyId: 2, revision: 4, presentingProblem: 'Updated concern' }, expect.any(Object));
+  expect(wrapper.emitted('saved')[0][0].revision).toBe(5);
+  wrapper.unmount();
 });
-it('preserves edits on a concurrent-save conflict',async()=>{
- const w=await open();api.patch.mockRejectedValue({response:{data:{error:{message:'The clinical context changed. Reload it before saving your edits.'}}}});
- await w.get('textarea').setValue('Unsaved correction');await w.get('form').trigger('submit');await flushPromises();
- expect(w.get('textarea').element.value).toBe('Unsaved correction');expect(w.text()).toContain('Reload');expect(w.emitted('saved')).toBeUndefined();w.unmount();
+
+it('reports a load failure and preserves an edit on a concurrent-save conflict', async () => {
+  api.get.mockRejectedValueOnce(new Error('offline'));
+  const wrapper = await open();
+  expect(wrapper.get('[role=alert]').text()).toContain('Could not load');
+  await wrapper.get('button').trigger('click');
+  await flushPromises();
+  api.patch.mockRejectedValue({ response: { status: 409, data: { error: { message: 'The clinical context changed.' } } } });
+  await wrapper.get('textarea').setValue('Unsaved correction');
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(wrapper.get('textarea').element.value).toBe('Unsaved correction');
+  expect(wrapper.text()).toContain('Reload from client file');
+  expect(wrapper.emitted('saved')).toBeUndefined();
+  wrapper.unmount();
 });
-it('ignores an old client response after switching records',async()=>{
- let finish;api.get.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
- const w=shallowMount(Editor,{props:{agencyId:2,clientId:7}});await w.get('button').trigger('click');
- await w.setProps({clientId:8});finish({data:{revision:4,presentingProblem:'Old client',diagnoses:[]}});await flushPromises();
- expect(w.find('form').exists()).toBe(false);expect(w.text()).not.toContain('Old client');w.unmount();
+
+it('ignores an old client response after switching records', async () => {
+  let finish;
+  api.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const wrapper = shallowMount(Editor, { props: { agencyId: 2, clientId: 7 } });
+  await wrapper.setProps({ clientId: 8 });
+  finish({ data: { revision: 4, presentingProblem: 'Old client', diagnoses: [] } });
+  await flushPromises();
+  expect(wrapper.get('textarea').element.value).toBe('Current concern');
+  wrapper.unmount();
+});
+
+it('shows an empty medication list automatically and saves dosage and prescriber', async () => {
+  const wrapper = await open({ mode: 'medications' }, mount);
+  expect(wrapper.text()).toContain('No medications on file.');
+  await wrapper.findAll('button').find(button => button.text() === 'Add medication').trigger('click');
+  const inputs = wrapper.findAll('input');
+  await inputs[0].setValue('Example medication');
+  await inputs[1].setValue('10 mg');
+  await inputs[4].setValue('Example prescriber');
+  const medications = {
+    items: [{ name: 'Example medication', dose: '10 mg', frequency: '', route: '', prescriber: 'Example prescriber' }],
+    commentsHtml: ''
+  };
+  api.patch.mockResolvedValue({ data: { ...context, revision: 5, medications } });
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(api.patch).toHaveBeenCalledWith('/medical-billing/clients/7/clinical-context',
+    { agencyId: 2, revision: 4, medications }, expect.any(Object));
+  await wrapper.findAll('button').find(button => button.text() === 'Remove medication').trigger('click');
+  await wrapper.get('form').trigger('submit');
+  expect(api.patch).toHaveBeenLastCalledWith('/medical-billing/clients/7/clinical-context',
+    { agencyId: 2, revision: 5, medications: { items: [], commentsHtml: '' } }, expect.any(Object));
+  wrapper.unmount();
 });
