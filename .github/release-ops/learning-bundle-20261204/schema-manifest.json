@@ -1,0 +1,308 @@
+{
+  "mysqlVersion": "8.0.44",
+  "sourceSha256": "f5e987be4dc658b0e09b65f87ea3ac3b0c02dbe1675279064bcbc12de18f2243",
+  "shape": {
+    "columns": [
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "learning_id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "course_revision",
+        "columnType": "varchar(64)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "slide_id",
+        "columnType": "varchar(180)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "updated_at",
+        "columnType": "datetime",
+        "nullable": "NO",
+        "defaultValue": "CURRENT_TIMESTAMP",
+        "extra": "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "agency_id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "document_key",
+        "columnType": "varchar(80)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "package_id",
+        "columnType": "varchar(80)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "current_release_id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "auto_increment",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "agency_id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "document_key",
+        "columnType": "varchar(80)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "package_id",
+        "columnType": "varchar(80)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "package_version",
+        "columnType": "varchar(31)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "package_hash",
+        "columnType": "char(64)",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "package_json",
+        "columnType": "json",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "baseline_hash",
+        "columnType": "char(64)",
+        "nullable": "YES",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "status",
+        "columnType": "enum('draft','published')",
+        "nullable": "NO",
+        "defaultValue": "draft",
+        "extra": "",
+        "collationName": "utf8mb4_unicode_ci"
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "created_by_user_id",
+        "columnType": "int",
+        "nullable": "NO",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "reviewed_by_user_id",
+        "columnType": "int",
+        "nullable": "YES",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "review_json",
+        "columnType": "json",
+        "nullable": "YES",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "created_at",
+        "columnType": "datetime",
+        "nullable": "NO",
+        "defaultValue": "CURRENT_TIMESTAMP",
+        "extra": "DEFAULT_GENERATED",
+        "collationName": null
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "published_at",
+        "columnType": "datetime",
+        "nullable": "YES",
+        "defaultValue": null,
+        "extra": "",
+        "collationName": null
+      }
+    ],
+    "indexes": [
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "PRIMARY",
+        "position": 1,
+        "columnName": "learning_id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "PRIMARY",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "PRIMARY",
+        "position": 2,
+        "columnName": "document_key",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "training_package_current_release",
+        "position": 1,
+        "columnName": "current_release_id",
+        "nonUnique": 1
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "training_package_identity",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "training_package_identity",
+        "position": 2,
+        "columnName": "package_id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "PRIMARY",
+        "position": 1,
+        "columnName": "id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "training_package_agency",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 1
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "training_package_agency",
+        "position": 2,
+        "columnName": "status",
+        "nonUnique": 1
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "training_package_edition",
+        "position": 1,
+        "columnName": "agency_id",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "training_package_edition",
+        "position": 2,
+        "columnName": "document_key",
+        "nonUnique": 0
+      },
+      {
+        "tableName": "training_package_releases",
+        "name": "training_package_edition",
+        "position": 3,
+        "columnName": "package_version",
+        "nonUnique": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "tableName": "company_document_learning_checkpoints",
+        "name": "document_learning_checkpoint_parent",
+        "columnName": "learning_id",
+        "targetTable": "company_document_learning",
+        "targetColumn": "id"
+      },
+      {
+        "tableName": "training_package_registry",
+        "name": "training_package_current_release",
+        "columnName": "current_release_id",
+        "targetTable": "training_package_releases",
+        "targetColumn": "id"
+      }
+    ]
+  }
+}
