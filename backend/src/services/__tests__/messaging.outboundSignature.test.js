@@ -15,6 +15,21 @@ import { buildStaffSignatureHtml, buildStaffSignatureText } from '../staffHtmlEm
 import { wrapOutboundHtmlWithTenantChrome } from '../tenantEmailChrome.service.js';
 import { schoolPasswordRecoveryEmail } from '../schoolPasswordRecoveryEmail.service.js';
 import { buildPayrollBonusEmail } from '../payrollBonusEmail.js';
+import { buildPayrollTimeClaimEmail } from '../payrollTimeClaimEmail.js';
+
+it.each(['auto', 'manual'])('preserves the complete time-claim receipt for %s delivery', async source => {
+  const content = buildPayrollTimeClaimEmail({ agency: { name: 'ITSCO', slug: 'itsco' }, recipientName: 'Recipient',
+    reason: 'App updates and room scheduling', awardedBy: 'Payroll Person', periodLabel: 'Dec 1–14',
+    payrollEmail: 'payroll@agency.example', appUrl: 'https://app.example/dashboard?tab=my&my=payroll',
+    notice: { snapshot_json: { totalMinutes: 40, categoryLabel: 'Administrative time', hourlyRate: 30 } } });
+  const result = await finalizeOutboundContent({ ...content, source, templateType: 'payroll_time_claim_added',
+    agencyId: 2, generatedByUserId: 5, to: 'recipient@example.org', previewOnly: true,
+    identity: { id: 7, agency_id: 2, identity_key: 'payroll', from_email: 'payroll@agency.example' } });
+  expect(result.html).toContain('data-payroll-time-claim-email="1"');
+  expect(result.html).toContain('40 minutes'); expect(result.html).toContain('Payroll Person');
+  expect(result.html).not.toContain('pt-staff-html-signature');
+  expect(result.html).not.toContain('pt-department-html-signature');
+});
 
 it.each(['auto', 'manual'])('preserves the complete bonus design and joint credit for %s delivery', async source => {
   const content = buildPayrollBonusEmail({ agency: { name: 'NLU', slug: 'nlu' }, recipientName: 'Test', amount: 20,

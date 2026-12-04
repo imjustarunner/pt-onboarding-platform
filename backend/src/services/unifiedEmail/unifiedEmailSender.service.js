@@ -257,7 +257,7 @@ export async function finalizeOutboundContent({
   if (!html && src === 'manual' && /https?:\/\//i.test(text || '') && messageLinkParts(text).some(part => part.url)) {
     html = plainEmailHtml(text);
   }
-  const bonusEmail = tt === 'payroll_bonus_applied' && String(html || '').includes('data-payroll-bonus-email="1"');
+  const bonusEmail = ((tt === 'payroll_bonus_applied' && String(html || '').includes('data-payroll-bonus-email="1"')) || (tt === 'payroll_time_claim_added' && String(html || '').includes('data-payroll-time-claim-email="1"')));
   const providerUpdateReceipt = tt === 'provider_update_completion_receipt';
   // A mailbox is the transport, not the author. Human-authored Hub email gets
   // exactly the staff signature; department automations keep their own branding.
@@ -277,7 +277,7 @@ export async function finalizeOutboundContent({
       !['billing', 'collections'].includes(identity?.identity_key)
     )
   );
-  if (!['hub_email','plotline_email_verification','payroll_bonus_applied'].includes(tt) && (src === 'auto' || tt) && typeof html==='string' && /<a\b[^>]+style\s*=/i.test(html)) {
+  if (!['hub_email','plotline_email_verification','payroll_bonus_applied','payroll_time_claim_added'].includes(tt) && (src === 'auto' || tt) && typeof html==='string' && /<a\b[^>]+style\s*=/i.test(html)) {
     const {default:Agency}=await import('../../models/Agency.model.js');
     const agency=aid ? await Agency.findById(aid) : null;
     html=standardizeEmailButtons(html,agencyActionColor(agency));
@@ -952,7 +952,7 @@ export async function sendNotificationEmail({
     replyTo,
     attachments
   });
-  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : templateType === 'payroll_bonus_applied' ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
+  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : ['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
 
   let result;
   try {
@@ -1078,11 +1078,21 @@ export async function sendEmailFromIdentity({
   privateDocumentDeliveryId = null,
   privateReferralRequestId = null,
   qaDocumentRedirect = false,
-  portalTransitionDeliveryId = null
+  portalTransitionDeliveryId = null,
+  automationContext = null
 }) {
+  let payrollAudit = {};
+  if (automationContext) {
+    if (!['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) || generatedByUserId
+        || typeof automationContext.subject !== 'string' || !automationContext.subject || automationContext.subject.length > 100) {
+      throw new Error('Payroll automation must identify itself separately from its human approver.');
+    }
+    payrollAudit = { actor: { kind: 'automation', source: 'codex_assistant_payroll', subject: automationContext.subject },
+      approvedByName: automationContext.approvedByName, approvalReference: automationContext.approvalReference };
+  }
   const isPrivateReferral=privateReferralRequestId!=null;
   if(isPrivateReferral&&!referralUuid(privateReferralRequestId))throw new Error('Invalid private referral delivery reference.');
-  const logIdentityFailure=payload=>logSkippedOrFailedEmail(isPrivateReferral?privateReferralFailureLog(payload,{id:privateReferralRequestId,text,html}):payload);
+  const logIdentityFailure=payload=>logSkippedOrFailedEmail(isPrivateReferral?privateReferralFailureLog(payload,{id:privateReferralRequestId,text,html}):{...payload,metadata:{...payload.metadata,...payrollAudit}});
   if (templateType === 'vacation_auto_reply' && (!afterHoursReplyContext || !await eligibleVacationReply({...afterHoursReplyContext,ownerUserId:generatedByUserId,fromEmail:to}))) return {skipped:true,reason:'vacation_reply_not_allowed'};
   if (templateType === 'client_ooo_auto_reply' && (!afterHoursReplyContext || !await eligibleClientAfterHoursReply({ ...afterHoursReplyContext, ownerUserId: generatedByUserId, fromEmail: to }))) return { skipped: true, reason: 'after_hours_reply_not_allowed' };
   assertSchoolStatusEmailAudience({templateType});
@@ -1443,8 +1453,9 @@ export async function sendEmailFromIdentity({
           ...(cc ? {cc} : {}),
           ...(schoolSessionScopeKey ? {schoolSessionScopeKey} : {}),
           ...operationalMetadata,
+          ...payrollAudit,
           ...(internetMessageIdOverride ? { internetMessageIdOverride } : {}),
-          ...(templateType === 'payroll_bonus_applied' && bcc ? { bcc } : {}),
+          ...(['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) && bcc ? { bcc } : {}),
           source,
           threadId,
           ...(linkUrl ? { linkUrl } : {}),
@@ -1531,7 +1542,7 @@ export async function sendEmailFromIdentity({
     references,
     attachments
   });
-  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : templateType === 'payroll_bonus_applied' ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
+  const raw = base64UrlEncode((['client_ooo_auto_reply','vacation_auto_reply','unmonitored_mailbox_auto_reply','unsolicited_outreach_rejection'].includes(templateType) ? 'Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n' : ['payroll_bonus_applied','payroll_time_claim_added'].includes(templateType) ? 'Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\n' : '') + mime);
 
   const requestBody = threadId ? { raw, threadId } : { raw };
   let result;

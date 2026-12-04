@@ -150,5 +150,5 @@ it('classifies only logged bonus emails as notices and preserves human replies',
   expect(normal).toContain("pu.template_type='payroll_bonus_applied'");
   expect(normal.indexOf("pm.in_reply_to IS NOT NULL")).toBeLessThan(normal.indexOf("THEN 'email_notifications'"));
   expect(messageInboxPolicySql({ userId: 9, materializedEvidence: true }).category).toContain('inbox_policy.bonus_template');
-  expect(messageInboxPolicyCteSql()).toContain("MAX(template_type='payroll_bonus_applied')");
+  expect(messageInboxPolicyCteSql()).toContain("MAX(template_type IN ('payroll_bonus_applied','payroll_time_claim_added'))");
 });

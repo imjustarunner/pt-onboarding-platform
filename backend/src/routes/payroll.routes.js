@@ -4,6 +4,7 @@ import { getPayrollCorrectionReview, postPayrollCorrectionReview, postPayrollCor
 import { getPayrollEventTravelReport, reviewPayrollEventTravelReport } from '../controllers/payroll.controller.js';
 import { getMyFfsExcessOptions } from '../controllers/ffsExcessTime.controller.js';
 import { getTimeClaimMeetingAttendance } from '../controllers/payroll.controller.js';
+import { createPayrollExternalMeeting } from '../controllers/payrollRequestedActions.controller.js';
 import { listRecurringPayments, saveRecurringPayment, stopRecurringPayment } from '../controllers/payroll.controller.js';
 import express from 'express';
 import submitOnBehalfRoutes from './submitOnBehalf.routes.js';
@@ -378,6 +379,7 @@ router.put('/me/company-card-expenses/:id', ...updateMyCompanyCardExpense);
 router.delete('/me/company-card-expenses/:id', deleteMyCompanyCardExpense);
 router.post('/me/time-claims', ...createMyTimeClaim);
 router.post('/users/:userId/time-claims', createUserTimeClaim);
+router.post('/users/:userId/external-meetings', createPayrollExternalMeeting);
 router.get('/me/recurring-payments', listRecurringPayments);
 router.get('/users/:userId/recurring-payments', listRecurringPayments);
 router.post('/users/:userId/recurring-payments', saveRecurringPayment);

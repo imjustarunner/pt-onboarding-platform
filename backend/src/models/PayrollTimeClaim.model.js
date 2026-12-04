@@ -6,6 +6,7 @@ class PayrollTimeClaim {
     agencyId,
     userId,
     submittedByUserId = null,
+    automationSubject = null,
     status = 'submitted',
     claimType,
     claimDate,
@@ -14,19 +15,21 @@ class PayrollTimeClaim {
     db = pool
   }) {
     const payloadJson = JSON.stringify(payload || {});
+    const noticeJson = payload?.payrollNotice?.version === 1 ? payloadJson : null;
     const [result] = await db.execute(
       `INSERT INTO payroll_time_claims
-       (agency_id, user_id, submitted_by_user_id, status, claim_type, claim_date, payload_json, suggested_payroll_period_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (agency_id, user_id, submitted_by_user_id, status, claim_type, claim_date, payload_json, suggested_payroll_period_id${noticeJson ? ', payroll_notice_json' : ''})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?${noticeJson ? ', ?' : ''})`,
       [
         agencyId,
         userId,
-        (Number.isFinite(Number(submittedByUserId)) && Number(submittedByUserId) > 0) ? Number(submittedByUserId) : Number(userId),
+        automationSubject ? null : (Number.isFinite(Number(submittedByUserId)) && Number(submittedByUserId) > 0) ? Number(submittedByUserId) : Number(userId),
         String(status || 'submitted'),
         String(claimType),
         claimDate,
         payloadJson,
-        suggestedPayrollPeriodId
+        suggestedPayrollPeriodId,
+        ...(noticeJson ? [noticeJson] : [])
       ]
     );
     return this.findById(result.insertId, db);
@@ -58,11 +61,11 @@ class PayrollTimeClaim {
     } catch {
       payload = {};
     }
-    // Carryovers retain exact approved minutes in their audit payload; the
+    // Carryovers and external meetings retain exact approved minutes; the
     // legacy credits_hours column stores only hundredths of an hour.
     const carryoverMinutes = Number(payload.totalMinutes);
     const exactCarryover = row.claim_type === 'indirect_time'
-      && payload.source === 'direct_care_auto_indirect_carryover'
+      && ['direct_care_auto_indirect_carryover', 'payroll_external_meeting'].includes(payload.source)
       && ['approved', 'paid'].includes(row.status)
       && Number.isFinite(carryoverMinutes) && carryoverMinutes > 0;
     return { ...row, ...(exactCarryover ? { credits_hours: carryoverMinutes / 60 } : {}), payload };
