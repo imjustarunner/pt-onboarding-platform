@@ -1,8 +1,10 @@
 <template>
   <section class="training-defaults">
     <h3>Training &amp; guides</h3>
-    <p>These choices add to the selected package. Training already inside a package is managed in that package.</p>
-    <label class="search">Find training<input v-model="search" type="search" placeholder="Search modules or training focuses" /></label>
+    <p v-if="selectionLabel">These choices apply to this hire’s onboarding.</p>
+    <p v-else-if="shared">Set training for every posting in this organization. Individual postings can add training or override a requirement.</p>
+    <p v-else>Set training for this posting. Leave a guide on its all-jobs default to inherit the organization’s choice.</p>
+    <label class="search">Find training<input v-model="search" type="search" placeholder="Search courses, learning paths, or guides" /></label>
     <section v-for="group in groups" :key="group.key">
       <h4>{{ group.label }}</h4><p v-if="!group.items.length">No matching training available.</p>
       <div v-for="item in group.items" :key="item.id" class="training-item"><label class="training-row">
@@ -11,7 +13,7 @@
       </label><slot name="preview" :group="group.key" :item="item" /></div>
     </section>
     <section v-if="guides.length"><h4>Company guides</h4><p>Automatic keeps the usual requirements for the person’s role. Required adds the guide to onboarding; Not required removes that requirement for this scope.</p>
-      <div v-for="guide in guides" :key="guide.key"><label class="guide-row"><span>{{ guide.title }}<small v-if="!shared && !selectionLabel">All jobs: {{ requirementLabel(defaults.guideRequirements?.[guide.key]) }}</small></span><select :aria-label="`${guide.title} requirement`" :value="requirementValue(modelValue.guideRequirements?.[guide.key])" @change="setGuide(guide.key, $event.target.value)"><option value="inherit">{{ shared || selectionLabel ? 'Automatic by role' : 'Use all-jobs default' }}</option><option value="required">Required</option><option value="excluded">Not required</option></select></label><slot name="guide-preview" :guide="guide" /></div>
+      <div v-for="guide in visibleGuides" :key="guide.key"><label class="guide-row"><span>{{ guide.title }}<small v-if="!shared && !selectionLabel">All jobs: {{ requirementLabel(defaults.guideRequirements?.[guide.key]) }}</small></span><select :aria-label="`${guide.title} requirement`" :value="requirementValue(modelValue.guideRequirements?.[guide.key])" @change="setGuide(guide.key, $event.target.value)"><option value="inherit">{{ shared || selectionLabel ? 'Automatic by role' : 'Use all-jobs default' }}</option><option value="required">Required</option><option value="excluded">Not required</option></select></label><slot name="guide-preview" :guide="guide" /></div>
     </section>
   </section>
 </template>
@@ -20,7 +22,9 @@ import { computed, ref } from 'vue';
 const props = defineProps({ modelValue: { type: Object, default: () => ({}) }, defaults: { type: Object, default: () => ({}) }, shared: Boolean, selectionLabel: String, modules: { type: Array, default: () => [] }, tracks: { type: Array, default: () => [] }, guides: { type: Array, default: () => [] } });
 const emit = defineEmits(['update:modelValue']);
 const search = ref('');
-const groups = computed(() => [{ key: 'moduleIds', excluded: 'excludedModuleIds', label: 'Training modules', items: props.modules }, { key: 'trackIds', excluded: 'excludedTrackIds', label: 'Training focuses', items: props.tracks }].map(group => ({ ...group, items: group.items.filter(item => `${item.title || item.name}`.toLowerCase().includes(search.value.toLowerCase())) })));
+const matchesSearch = item => String(item.title || item.name || '').toLowerCase().includes(search.value.trim().toLowerCase());
+const visibleGuides = computed(() => props.guides.filter(matchesSearch));
+const groups = computed(() => [{ key: 'moduleIds', excluded: 'excludedModuleIds', label: 'Training modules', items: props.modules }, { key: 'trackIds', excluded: 'excludedTrackIds', label: 'Training focuses', items: props.tracks }].map(group => ({ ...group, items: group.items.filter(matchesSearch) })));
 const included = (group, id) => !((props.modelValue[group.excluded] || []).includes(Number(id))) && ((props.modelValue[group.key] || []).includes(Number(id)) || (!props.shared && (props.defaults[group.key] || []).includes(Number(id))));
 function toggle(group, rawId, enabled) {
   const id = Number(rawId), inherited = !props.shared && (props.defaults[group.key] || []).includes(id);

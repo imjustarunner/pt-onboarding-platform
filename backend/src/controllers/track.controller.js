@@ -906,20 +906,46 @@ export const unassignTrainingFocusFromUser = async (req, res, next) => {
 export const getUserTrainingFocuses = async (req, res, next) => {
   try {
     // Route parameter is 'id', not 'userId'
-    const userId = req.params.id;
+    const userId = Number(req.params.id);
     
     // Users can view their own focuses, admins can view any
-    if (parseInt(userId) !== req.user.id && req.user.role !== 'admin' && req.user.role !== 'super_admin' && req.user.role !== 'support') {
+    if (userId !== Number(req.user.id) && req.user.role !== 'admin' && req.user.role !== 'super_admin' && req.user.role !== 'support') {
       return res.status(403).json({ error: { message: 'Access denied' } });
     }
     
     // Get all user's agencies
-    const userAgencies = await User.getAgencies(parseInt(userId));
+    const userAgencies = await User.getAgencies(userId);
+    const includeLessonTasks = req.query?.includeLessonTasks === 'true';
+    if (includeLessonTasks && userId !== Number(req.user.id)) return res.sendStatus(403);
+    const agencyId = req.query?.agencyId ? Number(req.query.agencyId) : null;
+    const agencies = agencyId ? userAgencies.filter(agency => Number(agency.id) === agencyId) : userAgencies;
+    let trainingTasks;
+    const userRole = includeLessonTasks ? (await User.findById(userId))?.role : null;
+    const lessonTasks = [];
+    const Module = includeLessonTasks ? (await import('../models/Module.model.js')).default : null;
     
     const allFocuses = [];
     let incompleteModuleCount = 0;
     
-    for (const agency of userAgencies) {
+    for (const agency of agencies) {
+      const lessons = Module ? new Map((await Module.findAssignableLessons(agency.id)).map(lesson => [Number(lesson.id), lesson])) : null;
+      if (lessons) {
+        trainingTasks ??= await Task.findByUser(userId, { taskType: 'training' });
+        for (const task of trainingTasks) {
+          const lesson = lessons.get(Number(task.reference_id));
+          const assignedToLearner = task.assigned_to_user_id
+            ? Number(task.assigned_to_user_id) === userId
+            : task.assigned_to_role ? task.assigned_to_role === userRole : Boolean(task.assigned_to_agency_id);
+          if (!lesson || (task.reference_type && task.reference_type !== 'module') ||
+              (task.assigned_to_agency_id && Number(task.assigned_to_agency_id) !== Number(agency.id)) ||
+              !assignedToLearner ||
+              ['cancelled', 'overridden'].includes(task.status)) continue;
+          lessonTasks.push({
+            id: task.id, reference_id: lesson.id, title: lesson.title,
+            description: lesson.description || task.description, status: task.status, due_date: task.due_date, agency_id: agency.id
+          });
+        }
+      }
       // Get training focuses for this agency
       const userTracks = await UserTrack.getUserTracks(parseInt(userId), agency.id);
       
@@ -939,9 +965,8 @@ export const getUserTrainingFocuses = async (req, res, next) => {
           const isIncomplete = moduleProgress.status !== 'completed';
           if (isIncomplete) incompleteModuleCount++;
           
-          const TaskModel = (await import('../models/Task.model.js')).default;
-          const tasks = await TaskModel.findByUser(parseInt(userId), { taskType: 'training' });
-          const moduleTask = tasks.find(t => t.reference_id === module.id && t.assigned_to_agency_id === agency.id);
+          trainingTasks ??= await Task.findByUser(userId, { taskType: 'training' });
+          const moduleTask = trainingTasks.find(t => t.reference_id === module.id && t.assigned_to_agency_id === agency.id);
           
           moduleDetails.push({
             id: module.id,
@@ -982,6 +1007,8 @@ export const getUserTrainingFocuses = async (req, res, next) => {
           currentStepId: path.currentStepId,
           totalTimeSpentSeconds: path.totalTimeSpentSeconds || trackProgress.totalTimeSpentSeconds || 0,
           steps: path.steps,
+          ...(lessons ? { hasLessons: modules.some(module => lessons.has(Number(module.id))) ||
+            (path.steps || []).some(step => step.stepType === 'module' && lessons.has(Number(step.referenceId))) } : {}),
           modules: moduleDetails
         });
       }
@@ -989,7 +1016,8 @@ export const getUserTrainingFocuses = async (req, res, next) => {
     
     res.json({
       focuses: allFocuses,
-      incompleteModuleCount
+      incompleteModuleCount,
+      ...(includeLessonTasks ? { lessonTasks } : {})
     });
   } catch (error) {
     next(error);

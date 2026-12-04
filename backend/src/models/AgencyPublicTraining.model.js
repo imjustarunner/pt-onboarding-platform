@@ -91,6 +91,7 @@ class AgencyPublicTraining {
        FROM agency_public_training_focuses aptf
        JOIN training_tracks tt ON aptf.training_focus_id = tt.id
        WHERE aptf.agency_id = ? AND (tt.is_active = 1 OR tt.is_active = TRUE)
+         AND COALESCE(tt.is_archived, 0) = 0
        ORDER BY tt.order_index ASC, tt.name ASC`,
       [agencyId]
     );

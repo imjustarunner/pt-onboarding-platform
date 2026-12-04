@@ -102,7 +102,7 @@ export const getPublicModules = async (req, res, next) => {
       })
     );
     
-    res.json(modulesWithInfo);
+    res.json(modulesWithInfo.filter(module => module.contentCount > 0));
   } catch (error) {
     next(error);
   }
@@ -144,7 +144,7 @@ export const getPublicTrainingFocuses = async (req, res, next) => {
     const TrainingTrack = (await import('../models/TrainingTrack.model.js')).default;
     const focusesWithModules = await Promise.all(
       trainingFocuses.map(async (focus) => {
-        const modules = await TrainingTrack.getModules(focus.training_focus_id);
+        const modules = await TrainingTrack.getModules(focus.training_focus_id, { assignableLessonsOnly: true });
         return {
           ...focus,
           modules,
@@ -154,7 +154,7 @@ export const getPublicTrainingFocuses = async (req, res, next) => {
       })
     );
     
-    res.json(focusesWithModules);
+    res.json(focusesWithModules.filter(focus => focus.modules.length > 0));
   } catch (error) {
     next(error);
   }
