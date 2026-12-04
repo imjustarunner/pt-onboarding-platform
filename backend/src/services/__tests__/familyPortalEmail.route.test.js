@@ -88,14 +88,14 @@ it('renders a date of birth challenge without creating portal access on a GET', 
  expect(service.completeClinicalPortalSetup).not.toHaveBeenCalled();
 });
 
-it('sends a successful same-origin verification to the standard password setup flow', async () => {
+it.each([undefined, 'documents', 'assessments'])('sends same-origin verification to password setup with the requested task panel: %s', async panel => {
  const service = await import('../clinicalPortalSetupEmail.service.js');
  service.completeClinicalPortalSetup.mockResolvedValue('https://auricwell.com/synthetic/new_account/synthetic');
  const post=router.stack.find(layer=>layer.route?.path==='/portal-setup/:token'&&layer.route.methods.post).route.stack[0].handle;
- req.body={birthDate:'2000-01-02'};
+ req.body={birthDate:'2000-01-02'};req.query.panel=panel;
  req.get=h=>h==='origin'?'https://auricwell.com':undefined;
  await post(req,res);
- expect(service.completeClinicalPortalSetup).toHaveBeenCalledWith(req.params.token,'2000-01-02');
+ expect(service.completeClinicalPortalSetup).toHaveBeenCalledWith(req.params.token,'2000-01-02',{panel});
  expect(res.redirect).toHaveBeenCalledWith(303,'https://auricwell.com/synthetic/new_account/synthetic');
 });
 
@@ -106,7 +106,7 @@ it('reports the requested setup email only when the verified delivery succeeds',
  req.get = key => key === 'origin' ? 'https://auricwell.com' : undefined;
  service.completeClinicalPortalSetup.mockResolvedValueOnce(null);
  await post(req,res);
- expect(service.completeClinicalPortalSetup).toHaveBeenLastCalledWith(req.params.token, req.body.birthDate, {emailLink:true,req});
+ expect(service.completeClinicalPortalSetup).toHaveBeenLastCalledWith(req.params.token, req.body.birthDate, {emailLink:true,req,panel:undefined});
  expect(res.send.mock.lastCall[0]).toContain('Check your inbox');
  service.completeClinicalPortalSetup.mockRejectedValueOnce(Object.assign(new Error('Held'), {status:503}));
  await post(req,res);

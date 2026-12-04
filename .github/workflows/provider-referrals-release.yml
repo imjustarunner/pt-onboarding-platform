@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify backend shared runtime packaging before schema preparation
+        run: node scripts/check-backend-runtime-shared-imports.mjs
       - name: Install dependencies without application builds
         run: |
           npm ci --prefix backend --ignore-scripts --no-audit --no-fund

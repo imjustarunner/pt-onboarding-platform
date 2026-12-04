@@ -133,6 +133,7 @@ COPY frontend/src/utils/hireOnboardingProgress.js /frontend/src/utils/
 COPY frontend/src/utils/csNoteBuild.js frontend/src/utils/noteAidMseCatalog.js frontend/src/utils/noteAidMseHistory.js frontend/src/utils/treatmentGoalAchievement.js frontend/src/utils/treatmentPlanEncounterEligibility.js frontend/src/utils/narrivaObjectiveReview.js frontend/src/utils/narrivaIdentifierMatches.js frontend/src/utils/narrivaProgressContext.js frontend/src/utils/confidentialAttestation.js frontend/src/utils/clinicalEncounterRequirements.js frontend/src/utils/diagnosticCriteriaReview.js frontend/src/utils/clinicalNoteRecordSections.js frontend/src/utils/clinicalSupervisorFeedback.js /frontend/src/utils/
 COPY frontend/src/config/teachingTools/ /frontend/src/config/teachingTools/
 COPY frontend/src/utils/treatmentPlanPathway.js /frontend/src/utils/
+COPY frontend/src/utils/treatmentPlanSections.js /frontend/src/utils/
 # Care-setting status validation shares the chart UI's pure-JS dependency chain.
 COPY frontend/src/utils/clientCareStatus.js frontend/src/utils/clientRosterContext.js frontend/src/utils/schoolClientStatusDisplay.js /frontend/src/utils/
 COPY frontend/src/config/clinicalInterventionSeed.js /frontend/src/config/clinicalInterventionSeed.js
