@@ -241,7 +241,16 @@
                 <section v-show="activeSection === 'schedule'" class="supervision-detail-section schedule-launch-card"><CalendarDays :size="36" aria-hidden="true" /><h3>{{ selectedSuperviseeDisplayName }}’s schedule</h3><p>Use the same My Schedule workspace, with this supervisee selected, to see office visits, school work and supervision together.</p><RouterLink :to="superviseeFullScheduleLink" class="btn btn-primary">View schedule</RouterLink></section>
                 <section v-show="activeSection === 'schools'" class="supervision-detail-section"><h3>School &amp; program portals</h3><p>Open a school’s portal to view its roster and the client information your supervisor access permits. Client charts remain available from the Caseload tab.</p><p v-if="affiliatedPortalsLoading">Loading schools…</p><p v-else-if="affiliatedPortalsError" role="alert">{{ affiliatedPortalsError }}</p><p v-else-if="!affiliatedPortals.length">No school or program affiliations.</p><div class="school-portal-grid"><a v-for="portal in affiliatedPortals" :key="portal.id" :href="`/${portal.slug}/dashboard`" target="_blank" rel="noopener noreferrer" class="school-portal-card"><img v-if="portal.icon_url || portal.icon_file_path || portal.logo_url" :src="toUploadsUrl(portal.icon_url || portal.icon_file_path || portal.logo_url)" alt="" /><span v-else class="school-icon-fallback" aria-hidden="true"><School :size="24" /></span><div><strong>{{ portal.name }}</strong><span>View school, roster &amp; client information</span></div><ArrowUpRight :size="18" /></a></div></section>
             <section v-show="activeSection === 'training'" class="supervision-detail-section">
-              <h3>Training &amp; onboarding</h3><p>Live checklist progress from the training and document systems.</p><button type="button" class="btn btn-primary" @click="showModulePicker = true">Assign training module</button>
+              <h3>Training &amp; onboarding</h3>
+              <StaffDocumentLearning
+                v-if="visitedSections.has('training') && selectedSuperviseeAgencyId"
+                :key="superviseeKey(selectedSupervisee)"
+                :agency-id="Number(selectedSuperviseeAgencyId)"
+                :user-id="selectedSupervisee.supervisee_id"
+                available-only
+                @assigned="onTrainingAssigned"
+              />
+              <button type="button" class="btn btn-secondary" @click="showModulePicker = true">Assign individual lesson</button>
               <div v-if="checklistLoading" class="supervision-placeholder">Loading checklist…</div>
               <div v-else-if="checklistError" class="supervision-error-inline">{{ checklistError }}</div>
               <div v-else-if="checklistData" class="supervision-checklist-readonly">
@@ -296,20 +305,23 @@
             <div v-if="showModulePicker" class="supervision-modal-overlay" style="z-index: 10000;" @click.self="showModulePicker = false">
               <div class="supervision-modal" style="max-width: 400px;">
                 <div class="supervision-modal-header">
-                  <h2>Assign module</h2>
+                  <h2>Assign individual lesson</h2>
                   <button type="button" class="supervision-modal-close" aria-label="Close" @click="showModulePicker = false">&times;</button>
                 </div>
                 <div class="supervision-modal-body">
                   <div class="form-group">
-                    <label>Select module</label>
-                    <select v-model="selectedModuleForAssign" class="input" style="width: 100%;">
-                      <option value="">— Select module —</option>
+                    <p v-if="assignableModulesLoading" role="status">Loading lessons…</p>
+                    <p v-else-if="assignableModulesError" role="alert">{{ assignableModulesError }} <button type="button" @click="fetchAssignableModules">Retry</button></p>
+                    <p v-else-if="!assignableModules.length">No lessons are available to assign in this organization.</p>
+                    <label for="supervision-assign-lesson">Select lesson</label>
+                    <select id="supervision-assign-lesson" v-model="selectedModuleForAssign" :disabled="assignableModulesLoading || !assignableModules.length" class="input" style="width: 100%;">
+                      <option value="">— Select lesson —</option>
                       <option v-for="m in assignableModules" :key="m.id" :value="m.id">{{ m.title }}</option>
                     </select>
                   </div>
                   <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
                     <button type="button" class="btn btn-secondary" @click="showModulePicker = false">Cancel</button>
-                    <button type="button" class="btn btn-primary" :disabled="!selectedModuleForAssign" @click="openModuleAssignmentDialog">
+                    <button type="button" class="btn btn-primary" :disabled="!selectedModuleForAssignObj || assignableModulesLoading" @click="openModuleAssignmentDialog">
                       Continue
                     </button>
                   </div>
@@ -441,6 +453,7 @@ const api = { get: (url, config = {}) => supervisionApi.get(url, { ...config, sk
 import { onSupervisionHoursChanged } from '../../utils/supervisionHoursRefresh.js';
 import { toUploadsUrl } from '../../utils/uploadsUrl';
 const ModuleAssignmentDialog = defineAsyncComponent(() => import('../admin/ModuleAssignmentDialog.vue'));
+const StaffDocumentLearning = defineAsyncComponent(() => import('../training/StaffDocumentLearning.vue'));
 const UserSpecificDocumentUploadDialog = defineAsyncComponent(() => import('../documents/UserSpecificDocumentUploadDialog.vue'));
 const ManualSupervisionPanel = defineAsyncComponent(() => import('./ManualSupervisionPanel.vue'));
 const MeetingAgendaPanel = defineAsyncComponent(() => import('../meetings/MeetingAgendaPanel.vue'));
@@ -513,6 +526,9 @@ const showModulePicker = ref(false);
 const showUploadDocumentDialog = ref(false);
 const selectedModuleForAssign = ref('');
 const assignableModules = ref([]);
+const assignableModulesLoading = ref(false);
+const assignableModulesError = ref('');
+let assignmentRequest = 0;
 const showModuleAssignmentDialog = ref(false);
 const meetingTrackerSaving = ref(false);
 const trackedMeetingWindow = ref(null);
@@ -1412,11 +1428,20 @@ function onTrainingAssigned() {
 }
 
 async function fetchAssignableModules() {
+  const request = ++assignmentRequest;
+  const agencyId = Number(selectedSuperviseeAgencyId.value);
+  selectedModuleForAssign.value = '';
+  assignableModules.value = [];
+  assignableModulesError.value = '';
+  if (!agencyId) return;
+  assignableModulesLoading.value = true;
   try {
-    const response = await api.get('/modules');
-    assignableModules.value = Array.isArray(response.data) ? response.data : [];
-  } catch {
-    assignableModules.value = [];
+    const { data } = await api.get('/modules/assignable-lessons', { params: { agencyId }, skipGlobalLoading: true });
+    if (request === assignmentRequest) assignableModules.value = Array.isArray(data) ? data : [];
+  } catch (error) {
+    if (request === assignmentRequest) assignableModulesError.value = error.response?.data?.error?.message || 'Lessons could not be loaded.';
+  } finally {
+    if (request === assignmentRequest) assignableModulesLoading.value = false;
   }
 }
 
@@ -1428,6 +1453,10 @@ function openModuleAssignmentDialog() {
 
 watch(showModulePicker, (v) => {
   if (v) fetchAssignableModules();
+  else {
+    assignmentRequest++;
+    assignableModulesLoading.value = false;
+  }
 });
 
 watch(selectedSupervisee, (v) => {

@@ -1,6 +1,23 @@
 import pool from '../config/database.js';
 
 class Module {
+  static assignableLessonSql() {
+    return `m.is_active = TRUE
+      AND COALESCE(m.is_archived, 0) = 0
+      AND COALESCE(m.publish_status, 'published') <> 'draft'
+      AND EXISTS (SELECT 1 FROM module_content c WHERE c.module_id = m.id)
+      AND NOT EXISTS (SELECT 1 FROM module_content c WHERE c.module_id = m.id AND c.content_type = 'form')`;
+  }
+
+  static async findAssignableLessons(agencyId) {
+    const [rows] = await pool.execute(`
+      SELECT m.id, m.title, m.description FROM modules m
+      WHERE (m.agency_id = ? OR (m.agency_id IS NULL AND m.is_shared = TRUE))
+        AND ${this.assignableLessonSql()}
+      ORDER BY m.title, m.id`, [agencyId]);
+    return rows;
+  }
+
   static customInputFlagSql() {
     return "EXISTS (SELECT 1 FROM module_content mc WHERE mc.module_id = m.id AND mc.content_type = 'form') AS is_custom_input_module";
   }

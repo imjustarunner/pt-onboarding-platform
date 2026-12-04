@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import Module from './Module.model.js';
 
 // Training Focus (formerly Track) - represents role/function/authorization-based training requirements
 class TrainingFocus {
@@ -254,7 +255,7 @@ class TrainingFocus {
     );
   }
 
-  static async getModules(trackId) {
+  static async getModules(trackId, { assignableLessonsOnly = false } = {}) {
     // Check if icon_id column exists
     let hasIconColumn = false;
     try {
@@ -270,6 +271,7 @@ class TrainingFocus {
     // - Newer: track_modules pivot table
     // - Legacy: modules.track_id FK
     // Prefer ordering from track_modules when present; otherwise fall back to modules.order_index.
+    const lessonFilter = assignableLessonsOnly ? `AND ${Module.assignableLessonSql()}` : '';
     let query;
     if (hasIconColumn) {
       query = `
@@ -284,6 +286,7 @@ class TrainingFocus {
         LEFT JOIN icons i
           ON m.icon_id = i.id
         WHERE (m.track_id = ? OR tm.track_id = ?)
+          ${lessonFilter}
         ORDER BY COALESCE(tm.order_index, m.order_index) ASC
       `;
     } else {
@@ -295,6 +298,7 @@ class TrainingFocus {
         LEFT JOIN track_modules tm
           ON tm.track_id = ? AND tm.module_id = m.id
         WHERE (m.track_id = ? OR tm.track_id = ?)
+          ${lessonFilter}
         ORDER BY COALESCE(tm.order_index, m.order_index) ASC
       `;
     }

@@ -2,7 +2,7 @@ import express from 'express';
 import { readStudioLesson, saveStudioLesson } from '../controllers/plotlineTrainingStudio.controller.js';
 import { requireTrainingModuleAccess } from '../middleware/trainingModuleAccess.middleware.js';
 import { body } from 'express-validator';
-import { getAllModules, getModuleById, createModule, updateModule, archiveModule, restoreModule, deleteModule, getArchivedModules, createSharedModule, getSharedModules, copyModule, getCopyPreview, assignModuleToUsers } from '../controllers/module.controller.js';
+import { getAllModules, getAssignableLessons, getModuleById, createModule, updateModule, archiveModule, restoreModule, deleteModule, getArchivedModules, createSharedModule, getSharedModules, copyModule, getCopyPreview, assignModuleToUsers } from '../controllers/module.controller.js';
 import { getModuleFormDefinition, submitModuleForm, uploadModuleFormFile } from '../controllers/moduleForm.controller.js';
 import { saveResponse, getResponses } from '../controllers/moduleResponse.controller.js';
 import { getLessonNotes, saveLessonNotes } from '../controllers/trainingLessonNote.controller.js';
@@ -36,6 +36,7 @@ const validateModuleUpdate = [
 ];
 
 router.get('/', getAllModules);
+router.get('/assignable-lessons', getAssignableLessons);
 router.get('/shared', getSharedModules);
 router.get('/archived', requireBackofficeAdmin, getArchivedModules); // Must come before /:id
 router.get('/:moduleId/responses', getResponses);

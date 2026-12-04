@@ -18,7 +18,7 @@
     <router-view v-if="route.meta?.familyCommandCenter" />
     <div v-else class="preview-root" :data-preview-viewport="effectivePreviewViewport">
       <div id="app" :inert="!applicantInterviewMode && !isLoginEntry && (sessionLockStore.isLocked || sessionLockStore.warningActive)" :aria-hidden="!applicantInterviewMode && !isLoginEntry && (sessionLockStore.isLocked || sessionLockStore.warningActive) ? 'true' : undefined" :class="{ 'conversa-app': isAuthenticated, 'is-native': isNative, 'is-platform-hq': isPlatformHqShell, 'is-clinical-workspace': clinicalWorkspaceActive, 'nlu-tutoring-ui': nluTutoringUi }">
-      <div v-if="pageLoading && !isPayrollRoute && !isScheduleRoute && !isClientWorkspaceRoute && !isDashboardRoute && !applicantInterviewMode && !isLoginEntry && !isPublicOfficeRoute && !route.meta?.publicMarketingHub" class="agency-loading-overlay" aria-label="Loading">
+      <div v-if="pageLoading && !isPayrollRoute && !isScheduleRoute && !isClientWorkspaceRoute && !isDashboardRoute && !isLearningRoute && !applicantInterviewMode && !isLoginEntry && !isPublicOfficeRoute && !route.meta?.publicMarketingHub" class="agency-loading-overlay" aria-label="Loading">
         <div class="agency-loading-card">
           <div class="agency-loading-logo"><BrandingLogo :logoUrl="loaderLogoUrl" size="xlarge" class="loader-logo" /></div>
           <div class="agency-loading-text">{{ loadingText }}</div>
@@ -2711,6 +2711,7 @@ const isDashboardRoute = computed(() => [
   'TenantAdminDashboard', 'OrganizationTenantAdminDashboard',
   'OperationsDashboard', 'OrganizationOperationsDashboard', 'OrganizationClubManagerDashboard'
 ].includes(route.name));
+const isLearningRoute = computed(() => ['MyLearning', 'OrganizationMyLearning'].includes(route.name));
 const isClientWorkspaceRoute = computed(() => /\/admin\/clients(?:\/|$)/.test(String(route.path || '')));
 const isScheduleRoute = computed(() => {
   const path = String(route.path || '');
@@ -2720,7 +2721,7 @@ const isScheduleRoute = computed(() => {
     || (!route.query?.tab && !route.query?.my && userPreferencesStore.defaultLandingPage === 'schedule');
 });
 // Public intake and schedule pages must also avoid the initial overlay flash.
-const pageLoading = ref(!routeLooksLikePublicIntake(route) && !isScheduleRoute.value && !isDashboardRoute.value);
+const pageLoading = ref(!routeLooksLikePublicIntake(route) && !isScheduleRoute.value && !isDashboardRoute.value && !isLearningRoute.value);
 const loadingText = getLoadingTextRef();
 let loadingStartedAt = 0;
 /** Only show overlay after continuous load — avoids flash storms from brief nav/API pulses. */
@@ -2887,7 +2888,7 @@ function suppressScheduleFullscreenLoader() {
 const isPayrollRoute=computed(()=>isPayrollWorkspacePath(route.path));
 function syncPageLoading(isOn) {
   try {
-    if (isPayrollRoute.value || isScheduleRoute.value || isClientWorkspaceRoute.value || isDashboardRoute.value) {
+    if (isPayrollRoute.value || isScheduleRoute.value || isClientWorkspaceRoute.value || isDashboardRoute.value || isLearningRoute.value) {
       suppressScheduleFullscreenLoader();
       return;
     }
@@ -2911,7 +2912,7 @@ function syncPageLoading(isOn) {
       loaderShowTimer = window.setTimeout(() => {
         loaderShowTimer = null;
         try {
-          if (!globalLoading.value || isScheduleRoute.value || isClientWorkspaceRoute.value || isDashboardRoute.value) return;
+          if (!globalLoading.value || isScheduleRoute.value || isClientWorkspaceRoute.value || isDashboardRoute.value || isLearningRoute.value) return;
           loadingStartedAt = Date.now();
           pageLoading.value = true;
         } catch {
@@ -2948,6 +2949,7 @@ watch(isPayrollRoute,()=>syncPageLoading(globalLoading.value),{flush:'sync'});
 watch(isScheduleRoute, () => syncPageLoading(globalLoading.value), { flush: 'sync' });
 watch(isClientWorkspaceRoute, () => syncPageLoading(globalLoading.value), { flush: 'sync' });
 watch(isDashboardRoute, () => syncPageLoading(globalLoading.value), { flush: 'sync' });
+watch(isLearningRoute, () => syncPageLoading(globalLoading.value), { flush: 'sync' });
 watch(isSchoolPortalShellActive, (active) => {
   if (active) suppressSchoolPortalFullscreenLoader();
 });

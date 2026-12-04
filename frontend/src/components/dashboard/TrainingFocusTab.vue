@@ -131,7 +131,7 @@ import { useAgencyStore } from '../../store/agency';
 import { formatDate } from '../../utils/formatDate';
 
 const emit = defineEmits(['update-count']);
-const props = defineProps({ search: { type: String, default: '' } });
+const props = defineProps({ search: { type: String, default: '' }, lessonFocuses: Array });
 const matchesSearch = item => `${item.title || item.name || ''} ${item.description || ''}`.toLowerCase().includes(props.search.trim().toLowerCase());
 
 const router = useRouter();
@@ -440,7 +440,15 @@ const formatDuration = (minutes) => {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 };
 
+watch(() => props.lessonFocuses, focuses => {
+  if (!focuses) return;
+  allFocuses.value = focuses;
+  loading.value = false;
+  updateFilteredFocuses();
+}, { immediate: true });
+
 onMounted(async () => {
+  if (props.lessonFocuses) return;
   // Agencies are already fetched globally (BrandingProvider). Avoid duplicate fetches/races.
   if (!Array.isArray(agencyStore.userAgencies) || agencyStore.userAgencies.length === 0) {
     await agencyStore.fetchUserAgencies();

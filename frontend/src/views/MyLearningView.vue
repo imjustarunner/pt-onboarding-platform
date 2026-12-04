@@ -2,15 +2,15 @@
   <OrganizationLearningScope v-slot="{ dark }" as="main" class="my-learning">
     <LearningLibraryHeader :dark="dark" />
     <div v-show="!guideActive" class="learning-toolbar">
-      <nav class="learning-tabs" aria-label="Your learning sections"><button v-for="item in tabs.filter(t=>t.id!=='onboarding')" :key="item.id" :aria-pressed="activeTab===item.id" @click="activeTab=item.id">{{ item.label }}</button></nav>
+      <nav ref="learningNavigation" class="learning-tabs" aria-label="Your learning sections"><button v-for="item in tabs.filter(t=>t.id!=='onboarding')" :key="item.id" :aria-pressed="activeTab===item.id" @click="activeTab=item.id">{{ item.label }}</button></nav>
       <button class="onboarding-link" :aria-pressed="activeTab==='onboarding'" @click="activeTab='onboarding'">My onboarding package <span aria-hidden="true">↗</span></button>
     </div>
     <p v-if="error" class="pl-alert" role="alert">{{ error }} <button @click="load">Retry</button></p>
-    <TrainingLearningHome v-if="activeTab !== 'onboarding' && !guideActive" :courses="dashboardCourses" :mode="activeTab" :loading="loading" @open="openLearningCourse" @resources="openResources" />
+    <TrainingLearningHome v-if="activeTab !== 'onboarding' && !guideActive" :key="activeTab" :courses="dashboardCourses" :mode="activeTab" :loading="loading || guideLoading" @open="openLearningCourse" @resources="openResources" @browse="browseOnDemand" />
     <OnboardingChecklistView v-if="activeTab === 'onboarding'" />
     <ProviderTransitionLearning v-if="activeTab === 'on-demand' && !guideActive" :initially-open="route.query.guide === 'provider-transition'" />
-    <DocumentLearningCatalog ref="guideCatalog" :key="`${agencyId}:${activeTab}`" :agency-id="agencyId" :player-only="activeTab !== 'onboarding'" :mode="activeTab" @active="guideActive = $event" @progress="guideProgress = $event" @catalog="guideCourses = $event" />
-    <details v-if="activeTab === 'assigned' && !guideActive" ref="focusDetails" class="focus-detail-panel" :open="focusDetailsOpen" @toggle="focusDetailsOpen = $event.target.open"><summary>Assigned learning paths &amp; step details</summary><TrainingFocusTab :key="agencyId" /></details>
+    <DocumentLearningCatalog ref="guideCatalog" :key="agencyId" :agency-id="agencyId" :player-only="activeTab !== 'onboarding'" :mode="activeTab" @active="guideActive = $event" @loading="guideLoading = $event" @progress="guideProgress = $event" @catalog="guideCourses = $event" />
+    <details v-if="activeTab === 'assigned' && !guideActive && assignedFocuses.some(focusHasLessons)" ref="focusDetails" class="focus-detail-panel" :open="focusDetailsOpen" @toggle="focusDetailsOpen = $event.target.open"><summary>Assigned learning paths &amp; step details</summary><TrainingFocusTab v-if="focusDetailsOpen" :key="agencyId" :lesson-focuses="assignedFocuses.filter(focusHasLessons)" /></details>
     <section v-if="activeTab === 'completed' && certificates.length && !guideActive" class="learning-certificates"><h3>Certificates earned</h3><p v-for="certificate in certificates" :key="certificate.id">{{ certificate.module_title || certificate.moduleTitle || certificate.title || certificate.training_focus_name || 'Training certificate' }} · {{ formatDate(certificate.issued_at || certificate.created_at) }}</p></section>
   </OrganizationLearningScope>
 </template>
@@ -28,6 +28,7 @@ import api from '../services/api';
 import { useAgencyStore } from '../store/agency';
 import { useAuthStore } from '../store/auth';
 
+const learningNavigation = ref(null);
 const guideCatalog = ref(null), guideActive = ref(false), focusDetailsOpen = ref(false), focusDetails = ref(null);
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +39,7 @@ const agencyId = computed(() => {
   return [agencyStore.currentAgency, ...(agencyStore.userAgencies || [])].find(a => a && (!slug || [a.slug, a.portal_url].includes(slug)))?.id;
 });
 const scoped = item => !agencyId.value || !(item.agencyId || item.agency_id) || Number(item.agencyId || item.agency_id) === Number(agencyId.value);
+const focusHasLessons = focus => focus.hasLessons ?? Number(focus.modules?.length ?? focus.module_count ?? 0) > 0;
 
 const guideProgress = ref({ total: 0, completed: 0 });
 const guideCourses = ref([]), suggestionOffset = ref(0);
@@ -53,6 +55,7 @@ const recentCompletions = computed(() => [
   ...completedCourses.value
 ].sort((a, b) => (Date.parse(b.completedAt) || 0) - (Date.parse(a.completedAt) || 0)).slice(0, 3));
 const loading = ref(true);
+const guideLoading = ref(false);
 const error = ref('');
 const searchQuery = ref('');
 const sectionIds = ['assigned', 'onboarding', 'on-demand', 'completed'];
@@ -117,7 +120,7 @@ function moduleProgress(moduleId) {
 
 function normalizeModule(m, source = 'on_demand') {
   const id = m.module_id || m.id;
-  const progress = moduleProgress(id);
+  const progress = m.taskStatus === 'completed' ? 100 : moduleProgress(id);
   const due = dueByModule.value.get(Number(id));
   return {
     key: `${source}-m-${id}`,
@@ -172,11 +175,15 @@ function normalizeFocus(f, source = 'agency_focus') {
 
 const allCourses = computed(() => {
   const list = [];
-  for (const f of assignedFocuses.value) list.push(normalizeFocus(f, 'assigned'));
+  for (const focus of assignedFocuses.value) {
+    const course = normalizeFocus(focus, 'assigned');
+    if (focusHasLessons(focus)) list.push(course);
+    else if (course.status === 'completed') list.push({ ...course, historyOnly: true });
+  }
   const pathModuleIds = new Set(assignedFocuses.value.flatMap(f => (f.modules || []).map(m => Number(m.id || m.module_id))));
-  for (const t of trainingTasks.value.filter(t => t.reference_id && !pathModuleIds.has(Number(t.reference_id)) && (!t.reference_type || t.reference_type === 'module'))) list.push(normalizeModule({ id: t.reference_id, title: t.title, description: t.description }, 'assigned'));
-  for (const f of agencyFocuses.value) list.push(normalizeFocus(f, 'agency_focus'));
-  for (const m of modules.value) list.push(normalizeModule(m));
+  for (const t of trainingTasks.value.filter(t => t.reference_id && !pathModuleIds.has(Number(t.reference_id)) && (!t.reference_type || t.reference_type === 'module'))) list.push(normalizeModule({ id: t.reference_id, title: t.title, description: t.description, taskStatus: t.status }, 'assigned'));
+  for (const f of agencyFocuses.value.filter(focusHasLessons)) list.push(normalizeFocus(f, 'agency_focus'));
+  for (const m of modules.value.filter(module => (module.contentCount ?? module.content_count) !== 0)) list.push(normalizeModule(m));
   const seen = new Set();
   return list.filter((c) => {
     const k = `${c.type}-${c.id}`;
@@ -271,34 +278,28 @@ async function load() {
   const request = ++loadSequence;
   loading.value = true;
   error.value = '';
-  try {
-    const userId = authStore.user?.id;
-    const tasks = [
-      api.get('/on-demand-training/modules', { params: { agencyId: agencyId.value } }).catch(() => ({ data: [], failed: true })),
-      api.get('/on-demand-training/training-focuses', { params: { agencyId: agencyId.value } }).catch(() => ({ data: [], failed: true })),
-      api.get('/progress').catch(() => ({ data: [], failed: true })),
-      api.get('/certificates').catch(() => ({ data: [], failed: true })),
-      api.get('/tasks', { params: { taskType: 'training' } }).catch(() => ({ data: [], failed: true })),
-    ];
-    if (userId) {
-      tasks.push(api.get(`/users/${userId}/training-focuses`).catch(() => ({ data: [], failed: true })));
+  const company = agencyId.value;
+  const userId = authStore.user?.id;
+  const get = async (path, apply, params) => {
+    try {
+      const { data } = await api.get(path, { ...(params ? { params } : {}), skipGlobalLoading: true });
+      if (request === loadSequence) apply(data);
+    } catch {
+      if (request === loadSequence) error.value = 'Some training records could not be loaded.';
     }
-    const [modRes, focusRes, progRes, certRes, taskRes, assignedRes] = await Promise.all(tasks);
-    if (request !== loadSequence) return;
-    if ([modRes, focusRes, progRes, certRes, taskRes, assignedRes].some(result => result?.failed)) error.value = 'Some training could not be loaded. Retry to refresh your records.';
-    modules.value = rows(modRes.data, 'modules').filter(scoped);
-    agencyFocuses.value = rows(focusRes.data, 'focuses').filter(scoped);
-    progressRows.value = rows(progRes.data, 'progress');
-    certificates.value = Array.isArray(certRes.data) ? certRes.data : (certRes.data?.certificates || []);
-    trainingTasks.value = rows(taskRes.data, 'tasks').filter(scoped);
-    assignedFocuses.value = rows(assignedRes?.data, 'focuses').filter(scoped);
-  } catch (err) {
-    if (request === loadSequence) error.value = err?.response?.data?.error?.message || 'Failed to load learning library';
-  } finally {
-    if (request === loadSequence) loading.value = false;
-  }
+  };
+  await Promise.all([
+    get('/on-demand-training/modules', data => { modules.value = rows(data, 'modules').filter(scoped); }, { agencyId: company }),
+    get('/on-demand-training/training-focuses', data => { agencyFocuses.value = rows(data, 'focuses').filter(scoped); }, { agencyId: company }),
+    get('/progress', data => { progressRows.value = rows(data, 'progress'); }),
+    get('/certificates', data => { certificates.value = rows(data, 'certificates'); }),
+    userId && get(`/users/${userId}/training-focuses`, data => {
+      assignedFocuses.value = rows(data, 'focuses').filter(scoped);
+      trainingTasks.value = rows(data?.lessonTasks, 'tasks').filter(scoped);
+    }, { agencyId: company, includeLessonTasks: true })
+  ]);
+  if (request === loadSequence) loading.value = false;
 }
-
 
 // Presentation adapters only. Existing IDs and API ownership remain authoritative.
 const guideDashboardCourses = computed(() => guideCourses.value.flatMap(course => {
@@ -323,7 +324,16 @@ async function openLearningCourse(course){
   await openCourse(course);
 }
 function openResources(){ const prefix=route.params.organizationSlug?`/${route.params.organizationSlug}`:'';router.push(`${prefix}/library`); }
-watch(activeTab,()=>{guideActive.value=false;focusDetailsOpen.value=false;});
+async function browseOnDemand() {
+  await router.replace({ query: { ...route.query, learning: 'on-demand' } });
+  await nextTick();
+  learningNavigation.value?.querySelector('[aria-pressed="true"]')?.focus();
+}
+watch(activeTab, () => {
+  if (guideActive.value) guideCatalog.value?.closeSelection();
+  guideActive.value = false;
+  focusDetailsOpen.value = false;
+});
 
 onMounted(load);
 watch([() => route.params.organizationSlug, agencyId], () => { loadSequence++; modules.value = []; assignedFocuses.value = []; agencyFocuses.value = []; trainingTasks.value = []; guideCourses.value = []; progressRows.value = []; certificates.value = []; guideActive.value = false; load(); });

@@ -59,6 +59,16 @@ describe('job package default editor', () => {
     expect(wrapper.vm.config.onboardingTraining).toMatchObject({excludedModuleIds:[9],moduleIds:[10],guideRequirements:{'provider-guide':false}});
     expect(shared.phases.onboarding.training.moduleIds).toEqual([9]); expect(http.put).not.toHaveBeenCalled();
   });
+  it('finds a published course and sets it as required for the selected posting', async () => {
+    shared.guides.push({ key: 'basics-of-counseling-kids-teens', title: 'Basics of Counseling' });
+    await setup();
+    await button('Onboarding').trigger('click');
+    await wrapper.get('.training-defaults input[type="search"]').setValue('Basics of Counseling');
+    expect(wrapper.find('select[aria-label="Provider guide requirement"]').exists()).toBe(false);
+    await wrapper.get('select[aria-label="Basics of Counseling requirement"]').setValue('required');
+    expect(wrapper.vm.config.onboardingTraining.guideRequirements).toEqual({ 'basics-of-counseling-kids-teens': true });
+    expect(shared.phases.onboarding.training.guideRequirements).toEqual({});
+  });
   it('promotes a job-only step to a shared default and removes the local copy so it inherits future changes', async () => {
     await setup({documents:[],workflow:{resources:[resource('local','onboarding')]}}); await button('Onboarding').trigger('click');
     await button('Use for all jobs').trigger('click'); await flushPromises();

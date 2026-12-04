@@ -6,6 +6,23 @@ import User from '../models/User.model.js';
 import TaskAssignmentService from '../services/taskAssignment.service.js';
 import { validationResult } from 'express-validator';
 
+export const getAssignableLessons = async (req, res, next) => {
+  try {
+    const agencyId = Number(req.query.agencyId);
+    if (!Number.isSafeInteger(agencyId) || agencyId < 1) {
+      return res.status(400).json({ error: { message: 'Choose an organization.' } });
+    }
+    if ((req.plotlineCompanyId && Number(req.plotlineCompanyId) !== agencyId) ||
+        (req.user.role !== 'super_admin' && !(await User.getAgencies(req.user.id))
+          .some(agency => Number(agency.id) === agencyId && agency.is_active !== 0))) {
+      return res.sendStatus(403);
+    }
+    res.json(await Module.findAssignableLessons(agencyId));
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getAllModules = async (req, res, next) => {
   try {
     // Check if user is pending - pending end-users cannot access modules

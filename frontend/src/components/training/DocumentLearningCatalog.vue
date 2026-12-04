@@ -30,7 +30,7 @@ import api from '../../services/api';
 import Player from './DocumentLearningPlayer.vue';
 import Book from '../handbook/WorkplaceHandbookBook.vue';
 const props = defineProps({ hideEmpty: Boolean, playerOnly: Boolean, agencyId: [String, Number], mode: { type: String, default: 'all' }, documentKey: String, search: { type: String, default: '' }, http: { type: Object, default: () => api }, apiBase: { type: String, default: '/provider-update/document-learning' } });
-const emit = defineEmits(['completed', 'handbook-link', 'count', 'progress', 'catalog', 'active']);
+const emit = defineEmits(['completed', 'handbook-link', 'count', 'progress', 'catalog', 'active', 'loading']);
 const route = useRoute(), store = useAgencyStore();
 const agency = computed(() => {
   if (props.agencyId) return Number(props.agencyId);
@@ -41,6 +41,7 @@ const agency = computed(() => {
 const fontStyle = { '--learning-font': 'var(--font-ptco)' };
 const notice = ref(''), readingBook = ref(null);
 const state = ref({ courses: [] }), error = ref(''), loading = ref(false), busy = ref(false), selectedId = ref(null);
+watch(loading, value => emit('loading', value), { flush: 'sync' });
 let sequence = 0;
 const requests = new Map();
 const assigned = c => c.enrollments.filter(r => props.mode === 'completed' ? r.status === 'completed' : props.mode === 'onboarding' ? r.purpose === 'onboarding' : props.mode === 'assigned' ? r.purpose === 'assigned' : r.purpose !== 'practice');
@@ -49,7 +50,7 @@ const practice = c => c.enrollments.find(r => r.purpose === 'practice' && r.stat
 const courses = computed(() => (state.value.courses || []).filter(c => (!props.documentKey || c.key === props.documentKey) && (props.mode !== 'assigned' || assigned(c).length) && (props.mode !== 'onboarding' || c.onboardingRequired || assigned(c).length) && (props.mode !== 'completed' || c.enrollments.some(r => r.status === 'completed')) && (props.mode !== 'in_progress' || c.enrollments.some(r => r.status === 'in_progress')) && `${c.title} ${c.description}`.toLowerCase().includes(props.search.toLowerCase())));
 async function load() {
   const current = ++sequence; error.value = ''; if (!agency.value) return; loading.value = true;
-  try { const { data } = await props.http.get(props.apiBase, { params: { agencyId: agency.value } }); if (current === sequence) { state.value = data; emit('catalog', data.courses || []); const records = (data.courses || []).flatMap(c => c.enrollments); emit('progress', { total: records.length + (data.courses || []).filter(c => c.onboardingRequired && !onboarding(c)).length, completed: records.filter(r => r.status === 'completed').length }); emit('count', (data.courses || []).reduce((n, c) => n + assigned(c).filter(r => r.status !== 'completed').length + (c.onboardingRequired && !onboarding(c) ? 1 : 0), 0)); } }
+  try { const { data } = await props.http.get(props.apiBase, { params: { agencyId: agency.value }, skipGlobalLoading: true }); if (current === sequence) { state.value = data; emit('catalog', data.courses || []); const records = (data.courses || []).flatMap(c => c.enrollments); emit('progress', { total: records.length + (data.courses || []).filter(c => c.onboardingRequired && !onboarding(c)).length, completed: records.filter(r => r.status === 'completed').length }); emit('count', (data.courses || []).reduce((n, c) => n + assigned(c).filter(r => r.status !== 'completed').length + (c.onboardingRequired && !onboarding(c) ? 1 : 0), 0)); } }
   catch (e) { if (current === sequence) error.value = e.response?.data?.error?.message || 'Guide training could not be loaded.'; }
   finally { if (current === sequence) loading.value = false; }
 }
