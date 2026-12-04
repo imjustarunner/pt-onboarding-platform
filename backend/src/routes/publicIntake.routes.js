@@ -1,3 +1,4 @@
+import { intakeInsurancePhotoUpload } from '../middleware/intakeInsurancePhotoUpload.middleware.js';
 import rateLimit from 'express-rate-limit';
 import { requireIntakeBillingSession } from '../middleware/intakeBillingSession.middleware.js';
 import express from 'express';
@@ -199,12 +200,7 @@ router.post(
 router.post(
   '/:publicKey/:submissionId/insurance-card-photos',
   requireIntakeBillingSession,
-  upload.fields([
-    { name: 'primary_front', maxCount: 1 },
-    { name: 'primary_back', maxCount: 1 },
-    { name: 'secondary_front', maxCount: 1 },
-    { name: 'secondary_back', maxCount: 1 }
-  ]),
+  intakeInsurancePhotoUpload,
   saveInsuranceCardPhotos
 );
 

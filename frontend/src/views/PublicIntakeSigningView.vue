@@ -12059,6 +12059,7 @@ const completeInsuranceStep = async () => {
   }
   if (photoFiles) {
     const slots = Object.entries(photoFiles).filter(([slot, f]) => f instanceof File
+      && !(slot === 'identity_id' && insInfo?.identity?.imageUrl)
       && (slot === 'identity_id' || !isSelfPayCoverage(insInfo) || hasMedicaidCoverage(insInfo)));
     if (slots.length && submissionId.value && publicKey) {
       try {
@@ -12074,6 +12075,11 @@ const completeInsuranceStep = async () => {
         const urls = resp.data?.urls || {};
         if (!intakeResponses.submission.insuranceInfo) intakeResponses.submission.insuranceInfo = {};
         Object.assign(intakeResponses.submission.insuranceInfo, urls);
+        if (urls.identity_id_url) {
+          intakeResponses.submission.insuranceInfo.identity = {
+            ...(intakeResponses.submission.insuranceInfo.identity || {}), imageUrl: urls.identity_id_url
+          };
+        }
         const extracted = resp.data?.extracted || {};
         if (extracted?.primary && intakeResponses.submission.insuranceInfo?.primary) {
           const primary = intakeResponses.submission.insuranceInfo.primary;

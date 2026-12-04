@@ -38,7 +38,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install without application builds
-        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
       - name: Native MySQL8 transactions, pinned learners, checkpoints and migration guards
         env:
           TRAINING_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
@@ -67,7 +69,7 @@ jobs:
               except OSError:time.sleep(1)
           else:raise RuntimeError('Named migration transport unavailable')
           PYWAIT
-      - name: Apply only1927 and verify actual official-source contexts without publication
+      - name: Verify existing1927 and actual official-source contexts without publication
         env:
           DB_USER: ${{ secrets.DB_USER }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}

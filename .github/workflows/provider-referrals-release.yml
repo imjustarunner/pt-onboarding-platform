@@ -149,6 +149,8 @@ jobs:
           npm run test:training-quiz --prefix frontend
           npm run test:training-importer --prefix frontend
           npm run test:training-interactions --prefix frontend
+      - name: Insurance upload multipart and private identity regression checks
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.intake-insurance-upload.config.js --reporter=default --reporter=json --outputFile=/tmp/intake-insurance-upload.json
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
@@ -156,6 +158,7 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/intake-insurance-upload.json
             /tmp/training1927-*.json
             /tmp/payroll1926-*.json
             /tmp/provider-referrals-*.json

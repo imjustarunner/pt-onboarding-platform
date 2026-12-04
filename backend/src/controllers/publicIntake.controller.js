@@ -1,3 +1,4 @@
+import { INTAKE_INSURANCE_PHOTO_FIELDS } from '../constants/intakeInsurancePhotos.js';
 import { enrollmentGuardianAccess } from '../utils/enrollmentGuardianAccess.js';
 import { completedGuardianAccess } from '../services/enrollmentGuardianAccess.service.js';
 import { validateTutoringIntakeSubmission } from '../services/learningIntakeSteps.js';
@@ -12791,7 +12792,7 @@ export const saveInsuranceCardPhotos = async (req, res, next) => {
     }
 
     const files = Array.isArray(req.files) ? req.files : Object.values(req.files || {}).flat();
-    const ALLOWED_SLOTS = new Set(['primary_front', 'primary_back', 'secondary_front', 'secondary_back']);
+    const ALLOWED_SLOTS = new Set(INTAKE_INSURANCE_PHOTO_FIELDS);
     const clientIndex = req.body?.clientIndex == null ? null : Number(req.body.clientIndex);
     if (clientIndex !== null && (!Number.isInteger(clientIndex) || clientIndex < 0 || clientIndex > 29)) return res.status(400).json({ error: { message: 'Invalid client index' } });
     const urls = {};
@@ -12805,17 +12806,16 @@ export const saveInsuranceCardPhotos = async (req, res, next) => {
       const slot = f.fieldname;
       if (!ALLOWED_SLOTS.has(slot) || !f?.buffer) continue;
       if (!['image/jpeg', 'image/png', 'application/pdf'].includes(f.mimetype)) return res.status(400).json({ error: { message: 'Use a JPEG, PNG, or PDF insurance card' } });
-      const key = `intake-insurance/${submissionId}/${clientIndex === null ? "" : `client-${clientIndex}/`}${slot}-${crypto.randomUUID()}.enc`;
+      const isIdentity = slot === 'identity_id';
+      const key = isIdentity ? `intake-identity/${submissionId}/id-${crypto.randomUUID()}.enc`
+        : `intake-insurance/${submissionId}/${clientIndex === null ? "" : `client-${clientIndex}/`}${slot}-${crypto.randomUUID()}.enc`;
       const gcsFile = bucket.file(key);
       let fileBuffer = f.buffer;
       let saveMimeType = f.mimetype || 'image/jpeg';
-      let metadata = { intakeSubmissionId: String(submissionId), slot, originalMimeType: f.mimetype };
+      let metadata = { intakeSubmissionId: String(submissionId), ...(isIdentity ? { kind: 'identity_id' } : { slot }), originalMimeType: f.mimetype };
       if (useEncryption) {
-        const aad = JSON.stringify({
-          intakeSubmissionId: submissionId,
-          slot,
-          clientIndex
-        });
+        const aad = JSON.stringify(isIdentity ? { intakeSubmissionId: submissionId, kind: 'identity_id' }
+          : { intakeSubmissionId: submissionId, slot, clientIndex });
         const encResult = await DocumentEncryptionService.encryptBuffer(f.buffer, { aad });
         fileBuffer = encResult.encryptedBuffer;
         saveMimeType = 'application/octet-stream';
@@ -12836,6 +12836,9 @@ export const saveInsuranceCardPhotos = async (req, res, next) => {
       });
       // Private object reference only; never a public or long-lived signed URL.
       urls[`${slot}_url`] = `gs://${bucket.name}/${key}`;
+
+      // A pending ID stays private and unverified; insurance OCR must not process it.
+      if (isIdentity) continue;
 
       // OCR best-effort: parse card text to prefill insurer/member/group/subscriber fields.
       const parsed = await extractInsuranceCardFieldsBestEffort(f);

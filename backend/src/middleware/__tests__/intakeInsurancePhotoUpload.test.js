@@ -1,0 +1,19 @@
+import {afterAll,beforeAll,beforeEach,expect,it,vi} from 'vitest';
+import express from 'express';import multer from 'multer';
+vi.mock('../../models/IntakeSubmission.model.js',()=>({default:{findById:vi.fn()}}));
+import IntakeSubmission from '../../models/IntakeSubmission.model.js';
+import {requireIntakeBillingSession} from '../intakeBillingSession.middleware.js';
+import {intakeInsurancePhotoUpload} from '../intakeInsurancePhotoUpload.middleware.js';
+const token='synthetic-session-only-for-local-upload-tests',fields=['primary_front','primary_back','secondary_front','secondary_back','identity_id'];let server,base,handled;
+beforeAll(async()=>{const app=express();const reply=(req,res)=>{handled++;res.json({fields:Object.keys(req.files||{}),counts:Object.fromEntries(Object.entries(req.files||{}).map(([k,v])=>[k,v.length]))});};app.post('/current/:publicKey/:submissionId',requireIntakeBillingSession,intakeInsurancePhotoUpload,reply);app.post('/legacy/:publicKey/:submissionId',requireIntakeBillingSession,multer({storage:multer.memoryStorage()}).fields(fields.slice(0,4).map(name=>({name,maxCount:1}))),reply);app.use((e,req,res,next)=>res.status(500).json({code:e.code,field:e.field}));await new Promise(r=>{server=app.listen(0,'127.0.0.1',r)});base='http://127.0.0.1:'+server.address().port;});
+afterAll(async()=>{server?.closeAllConnections?.();await new Promise(r=>server.close(r));});
+beforeEach(()=>{handled=0;IntakeSubmission.findById.mockResolvedValue({id:123,session_token:token,status:'in_progress',draft_expires_at:new Date(Date.now()+3600000).toISOString()});});
+async function send(names,{legacy=false,header=token,size=9}={}){const form=new FormData();for(const n of names)form.append(n,new Blob([new Uint8Array(size)],{type:'image/png'}),'synthetic.png');const response=await fetch(base+(legacy?'/legacy':'/current')+'/synthetic-form/123',{method:'POST',headers:{'x-intake-session':header},body:form});return{status:response.status,body:await response.json()};}
+it('reproduces the legacy500 when a valid session sends the UI photo-ID field',async()=>{const r=await send(['identity_id'],{legacy:true});expect(r).toMatchObject({status:500,body:{code:'LIMIT_UNEXPECTED_FILE',field:'identity_id'}});expect(handled).toBe(0);});
+it.each(fields)('accepts the current UI field %s after session authorization',async field=>{expect(await send([field])).toMatchObject({status:200,body:{fields:[field],counts:{[field]:1}}});expect(handled).toBe(1);});
+it('accepts all four card sides and one pending photo ID in one bounded request',async()=>{const r=await send(fields);expect(r.status).toBe(200);expect(r.body.fields).toEqual(fields);expect(Object.values(r.body.counts)).toEqual([1,1,1,1,1]);});
+it('rejects an unknown field with400 and no handler or storage call',async()=>{expect(await send(['unexpected'])).toMatchObject({status:400,body:{error:{code:'INSURANCE_PHOTO_FIELDS_INVALID'}}});expect(handled).toBe(0);});
+it('rejects duplicate files for a slot without accepting an ambiguous document',async()=>{expect(await send(['primary_front','primary_front'])).toMatchObject({status:400});expect(handled).toBe(0);});
+it('preserves the20MiB per-file limit and returns413 instead of a server failure',async()=>{expect(await send(['identity_id'],{size:20*1024*1024+1})).toMatchObject({status:413,body:{error:{code:'INSURANCE_PHOTO_TOO_LARGE'}}});expect(handled).toBe(0);});
+it('rejects a missing/wrong session before parsing or handling a private file',async()=>{expect(await send(['identity_id'],{header:'wrong-synthetic-session'})).toMatchObject({status:403});expect(handled).toBe(0);});
+it('rejects an expired draft session before a private file is handled',async()=>{IntakeSubmission.findById.mockResolvedValue({id:123,session_token:token,status:'in_progress',draft_expires_at:new Date(Date.now()-10000).toISOString()});expect(await send(['identity_id'])).toMatchObject({status:410});expect(handled).toBe(0);});

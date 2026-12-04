@@ -281,3 +281,40 @@ it('retains each newly typed school Medicaid ID on the first Continue/Back and s
  wrapper.vm.applyDraftSnapshot(snapshot);await flushPromises();
  expect(wrapper.findComponent(SchoolInsurance).findAll('.pi-ins-multi-client input').map(field=>field.element.value)).toEqual(['QA-ONE','QA-TWO']);
 });
+
+it('does not upload an already-saved identity image again through insurance-card photos', async () => {
+  await render({ insuranceInfo: { payerChoice: 'insurance', primary: { insurerName: 'Commercial', memberId: 'QA-P1' } } });
+  wrapper.vm.submissionId = 123;
+  await flushPromises();
+  post.mockImplementation(async url => ({ data: url.endsWith('/identity-verify') ? { verified: true, imageUrl: 'gs://test/intake-identity/123/id.enc' } : {} }));
+  const field = wrapper.findComponent(SchoolInsurance).findAll('input[type="file"]').at(-1);
+  Object.defineProperty(field.element, 'files', { configurable: true, value: [new File(['synthetic-id'], 'id.png', { type: 'image/png' })] });
+  await field.trigger('change');
+  await vi.waitFor(() => expect(post.mock.calls.some(([url]) => url.endsWith('/identity-verify'))).toBe(true));
+  await flushPromises();
+  await authorize();
+  await continueInsurance();
+  expect(post.mock.calls.filter(([url]) => url.endsWith('/insurance-card-photos'))).toHaveLength(0);
+  expect(insurance().identity).toMatchObject({ verified: true, imageUrl: 'gs://test/intake-identity/123/id.enc' });
+});
+
+it('retains a pending ID as an encrypted private reference without marking it verified', async () => {
+  await render({ insuranceInfo: { payerChoice: 'insurance', primary: { insurerName: 'Commercial', memberId: 'QA-P1' } } });
+  wrapper.vm.submissionId = 123;
+  await flushPromises();
+  post.mockImplementation(async url => {
+    if (url.endsWith('/identity-verify')) throw new Error('Synthetic verification transport unavailable');
+    return { data: url.endsWith('/insurance-card-photos') ? { urls: { identity_id_url: 'gs://test/intake-identity/123/pending.enc' } } : {} };
+  });
+  const field = wrapper.findComponent(SchoolInsurance).findAll('input[type="file"]').at(-1);
+  Object.defineProperty(field.element, 'files', { configurable: true, value: [new File(['synthetic-id'], 'pending.png', { type: 'image/png' })] });
+  await field.trigger('change');
+  await vi.waitFor(() => expect(post.mock.calls.some(([url]) => url.endsWith('/identity-verify'))).toBe(true));
+  await flushPromises();
+  await authorize();
+  await continueInsurance();
+  const uploads = post.mock.calls.filter(([url]) => url.endsWith('/insurance-card-photos'));
+  expect(uploads).toHaveLength(1);
+  expect([...uploads[0][1].keys()]).toEqual(['identity_id']);
+  expect(insurance().identity).toMatchObject({ verified: null, imageUrl: 'gs://test/intake-identity/123/pending.enc' });
+});
