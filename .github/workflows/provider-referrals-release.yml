@@ -1,5 +1,6 @@
 name: Provider plans secure referrals release
 on:
+  workflow_call:
   push:
     branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203, codex/guardian-email-sms-release-20261203, codex/clinical-context-supervision-release-20261203]
     paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml']
@@ -36,6 +37,7 @@ jobs:
       BILLING_TEST_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
       EVIDENCE_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
       NARRIVA_MYSQL_SOCKET: /tmp/coordinated-release-mysql.sock
+      CLINICAL_DOCUMENT_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
       NOTE_CONTEXT_TEST_SOCKET: /private/tmp/pt-note-followup-validation/ci-mysql.sock
       CLINICAL_NOTE_VERSION_MYSQL_TEST: '1'
       CLINICAL_NOTE_VERSION_MYSQL_CI: '0'
@@ -151,6 +153,18 @@ jobs:
           npm run test:training-interactions --prefix frontend
       - name: Insurance upload multipart and private identity regression checks
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.intake-insurance-upload.config.js --reporter=default --reporter=json --outputFile=/tmp/intake-insurance-upload.json
+      - name: Coordinated December4 migration and functional acceptance
+        env:
+          DEC4_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          node --experimental-vm-modules backend/src/scripts/coordinatedDec4Native.mjs
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.coordinated-dec4.config.js --reporter=default --reporter=json --outputFile=/tmp/dec4-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.coordinated-dec4.config.js --reporter=default --reporter=json --outputFile=/tmp/dec4-frontend.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const name of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/dec4-'+name+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const native=JSON.parse(fs.readFileSync('/tmp/dec4-native-result.json'));assert.equal(native.passed,true);assert.ok(native.cases.length>=9);assert.equal(native.productionConnections,0);
+          NODE
       - name: Preserve strict release validation and dependency gates
         run: node --test scripts/check-release-workflow-inventory.test.mjs scripts/check-main-validation-release.test.mjs scripts/check-communications-ci-release.test.mjs scripts/check-plan-approval-mysql-ci.test.mjs
       - uses: actions/upload-artifact@v4
@@ -158,6 +172,7 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/dec4-*.json
             /tmp/intake-insurance-upload.json
             /tmp/training1927-*.json
             /tmp/payroll1926-*.json
