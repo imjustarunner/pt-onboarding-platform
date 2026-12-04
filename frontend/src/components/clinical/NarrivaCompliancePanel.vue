@@ -5,7 +5,7 @@
     <p v-if="review?.message" class="narriva-compliance__hint">{{review.message}}</p>
     <p v-if="testMode" class="narriva-compliance__hint"><strong>Test result only.</strong> This does not verify a chart note or enable signing.</p>
     <p v-if="!review && !busy" class="narriva-compliance__hint">Submit your session narrative for compliance check. Confirm the details here before generating the note.</p>
-    <p v-if="review?.status === 'stale'" class="narriva-compliance__error">The source content changed. Recheck the draft to update its review.</p>
+    <p v-if="review?.status === 'stale'" class="narriva-compliance__error">{{ supervisorView ? 'The previous score no longer matches this signed note.' : 'The source content changed. Recheck the draft to update its review.' }}</p>
     <p v-if="preGeneration && review?.backgroundQuality" class="narriva-compliance__hint">The documentation score and missing-content findings will be available after signing.</p>
     <section v-if="(review || busy) && !review?.backgroundQuality" class="narriva-score" :class="{ 'narriva-score--passed': verified }" aria-label="Documentation quality score">
       <div class="narriva-score__summary"><div><span>Documentation quality score</span><strong v-if="scoring">{{ scoring.score }}<small>%</small></strong><strong v-else class="narriva-score__unavailable">{{ busy ? 'Checking…' : 'Score unavailable' }}</strong></div><div><strong>{{ scoreOutcome }}</strong><p v-if="scoring">Checklist: {{ confirmedChecks }} of {{ checks.length }} confirmed.</p><p v-else>{{ error ? 'The review could not finish. Retry the check when you’re ready.' : 'A saved-note review must return a score before verification is available.' }}</p></div></div>
@@ -65,7 +65,7 @@ const mandatoryBlockers = computed(() => checks.value.filter(check => ['action_r
 const scoreOutcome = computed(() => {
   if (props.error && !props.busy) return 'Review interrupted';
   if (props.busy || ['pending', 'running'].includes(props.review?.status)) return 'Review in progress';
-  if (props.review?.status === 'stale') return 'Source changed · recheck draft';
+  if (props.review?.status === 'stale') return props.supervisorView ? 'Check the current signed note' : 'Source changed · recheck draft';
   if (props.review?.status === 'bypassed') return 'Kept as written · not approved';
   if (['unavailable', 'failed'].includes(props.review?.status) || !scoring.value) return 'Review unavailable';
   if (verified.value) return 'Checks confirmed';

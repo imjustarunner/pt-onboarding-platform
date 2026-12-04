@@ -1,6 +1,6 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="canUseTool && clinicalWorkspaceBranding" :immersive="!isEmbedded" :compact="isEmbedded" :show-back="!isEmbedded" :tenant-id="supervisorReviewItem?.agencyId || noteAidAgencyId || currentAgencyId" :context-label="noteWorkspaceLabel" :tagline="!isEmbedded"  :return-label="noteIsOpen ? 'Back to Note Workspace' : 'Back to app'" @back="backFromClinicalWorkspace">
-  <div class="na-app" :class="{ 'na-app--embedded': isEmbedded }">
+  <div class="na-app" :class="{ 'na-app--embedded': isEmbedded, 'na-app--supervisor-full': !!supervisorReviewItem && supervisorReviewFullPage }">
     <section v-if="contextError && !isTerminationAid && !showTreatmentPlanWorkspace && !intakePlanWork" role="status" class="na-status na-context-notice" aria-label="Service and billing setup">
       <strong>Service and billing setup</strong>
       <p>{{ contextError }}</p>
@@ -96,7 +96,7 @@
     >
       <ClinicalNoteLibrarySidebar
         v-if="!isEmbedded"
-        v-show="!showTreatmentPlanWorkspace"
+        v-show="!showTreatmentPlanWorkspace && !(supervisorReviewItem && supervisorReviewFullPage)"
         :data-analytics-area="demoPresentation ? 'note-library' : undefined"
         title="Note Library"
         :allow-create="false"
@@ -125,7 +125,7 @@
       <main
         ref="naMainEl"
         :data-analytics-area="demoPresentation ? (supervisorReviewItem ? 'co-sign' : 'note-editor') : undefined"
-        v-show="showTreatmentPlanWorkspace || !libraryExpanded || libraryCollapsed"
+        v-show="!!supervisorReviewItem || showTreatmentPlanWorkspace || !libraryExpanded || libraryCollapsed"
         class="na-main"
         :class="{ 'na-main--start': showStartPage, 'na-main--library': showAidPicker }"
       >
@@ -1592,7 +1592,7 @@
       </main>
 
       <NoteAidWorkQueuePanel
-        v-show="!showTreatmentPlanWorkspace"
+        v-show="!showTreatmentPlanWorkspace && !(supervisorReviewItem && supervisorReviewFullPage)"
         :reports-url="['admin','agency_admin','super_admin'].includes(authStore.user?.role) ? `${route.params.organizationSlug ? '/'+encodeURIComponent(route.params.organizationSlug) : ''}/admin/narriva-compliance` : ''"
         :data-analytics-area="demoPresentation ? 'my-work' : undefined"
         v-if="canUseTool && !isEmbedded && !(libraryExpanded && !libraryCollapsed)"
@@ -11476,13 +11476,12 @@ onBeforeUnmount(() => {
   border-radius: 12px 0 0 12px;
 }
 .na-shell--supervisor-review .na-wq { border-left-color: #7c3aed; }
-.na-shell--supervisor-full .na-main { overflow: auto; padding-right: 16px; }
-.na-shell--supervisor-full .na-supervisor-review { height: auto; max-height: none; border-radius: 12px; }
+
 @media (max-width: 900px) {
   .na-shell.na-shell--supervisor-review { grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .na-shell--supervisor-review .cnl { display: none; }
   .na-shell--supervisor-review .na-main { padding: 8px; }
-  .na-supervisor-review { max-height: calc(100dvh - 110px); min-height: 460px; border-radius: 12px; }
+  .na-supervisor-review { max-height: calc(100dvh - 110px); min-height: 0; border-radius: 12px; }
 }
 
 .na-main--start {
@@ -13603,7 +13602,7 @@ a.na-chip--link {
   }
 }
 @media (max-width: 900px) {
-  .na-app .na-shell.na-shell--supervisor-review:not(.na-shell--embedded):not(.na-shell--library-expanded) {
+  .na-app .na-shell.na-shell--supervisor-review:not(.na-shell--supervisor-full):not(.na-shell--embedded):not(.na-shell--library-expanded) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
     overflow: auto;
@@ -13611,6 +13610,32 @@ a.na-chip--link {
   .na-shell--supervisor-review .na-main { min-height: 0; padding: 8px; }
 }
 
+.na-app.na-app--supervisor-full:not(.na-app--embedded) {
+  height: calc(100dvh - 64px);
+  min-height: 0;
+  overflow: hidden;
+}
+.na-app.na-app--supervisor-full .na-shell.na-shell--supervisor-full {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  overflow: hidden;
+}
+.na-app .na-shell--supervisor-full .na-main {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(8px, 2vw, 20px);
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.na-app .na-shell--supervisor-full .na-supervisor-review {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  border-radius: 12px;
+}
 .na-assessment-start { scroll-margin-top: 20px; }
 .na-mse-helper { padding: 12px; margin-bottom: 10px; border-left: 4px solid #376b91; background: #edf6ff; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .narriva-narrative-label{display:flex;align-items:center;gap:10px;font-size:18px;color:#173754;margin:0 0 8px}.narriva-narrative-label img{width:30px;height:30px;object-fit:contain}.narriva-privacy-hint{font-size:12px;line-height:1.6;color:#60778c;background:#f1f6fb;border-left:3px solid #c4a04b;padding:10px 12px}.narriva-consent-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.5;margin:12px 0}.narriva-modality{display:flex;align-items:center;gap:12px;font-size:13px;margin:12px 0}.narriva-modality select{max-width:220px}.narriva-recording-link{font-size:12px;color:#657e91;line-height:1.6}.narriva-risk-choice{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0 0 35px;font-size:12px}.narriva-risk-choice label{display:flex;align-items:center;gap:6px}.narriva-risk-complete{width:100%}@media(max-width:600px){.narriva-risk-choice{margin-left:0}.narriva-modality{align-items:flex-start;flex-direction:column;gap:5px}}

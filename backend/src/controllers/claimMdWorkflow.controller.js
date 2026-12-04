@@ -48,6 +48,49 @@ async function agencyFor(req) {
   return agencyId;
 }
 
+async function claimRenderingIdentity({agencyId, providerId, policy, payer, claim, note}) {
+  const [users] = await pool.execute(`SELECT u.id,u.first_name,u.last_name,u.credential,u.role,u.title,u.employment_type,ua.agency_role
+    FROM users u LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
+    WHERE u.id IN (?,?)`, [agencyId,providerId,policy.supervisorUserId || 0]);
+  await Promise.all(users.map(async u => { u.npi = await providerBillingNpi({ agencyId, userId: u.id, coreNpi: u.npi }); }));
+  const person = id => { const u=users.find(r=>Number(r.id)===Number(id)); return u?{id:Number(u.id),firstName:u.first_name,lastName:u.last_name,npi:u.npi || null,profileLicenseStatus:determineLicenseStatus(u).status}:null; };
+  const configuredPayerPolicy = await loadPayerPolicy(agencyId, payer?.payerId, payer?.planType);
+  const payerPolicy = { ...configuredPayerPolicy, coloradoMedicaid: configuredPayerPolicy?.coloradoMedicaid === true || payer?.payerId === 'COCHA' };
+  const supervision = evaluateSupervisedBilling({ policy,payerPolicy,dateOfService:claim.date_of_service,serviceProvider:person(providerId),supervisor:person(policy.supervisorUserId),note });
+  return {users,supervision,payerPolicy};
+}
+
+async function draftClaimNpiDefaults({agencyId,claim,billingOfficeId,note,session}) {
+  if (previouslyTransmitted(claim) || (claim.billing_npi && claim.rendering_npi)) return {};
+  const sourceInsurance = await readClientInsurance(claim.client_id, agencyId);
+  const payer = Number(claim.payer_sequence || 1)===2 ? sourceInsurance?.secondary : sourceInsurance?.primary;
+  const result = {};
+  if (!claim.billing_npi) {
+    const overrides=await applyBillingClaimOverrides({agencyId,claimId:claim.id,clientId:claim.client_id,
+      payerId:payer?.payerId,planType:payer?.planType,dateOfService:claim.date_of_service});
+    const officeId=Number(overrides.billingOfficeLocationId) || billingOfficeId;
+    if (officeId) {
+      const profile=await getClaimMdBillingProfile(agencyId,officeId,{requireComplete:false});
+      const billingNpi=overrides.billingNpi || profile.billingNpi;
+      if (billingNpi) {
+        assertClaimBillingNpi(profile,billingNpi);
+        result.billingNpi=billingNpi;
+        result.billingOfficeId=officeId;
+      }
+    }
+  }
+  if (!claim.rendering_npi && note && session) {
+    const policy=await resolveNoteDocumentationPolicy(note);
+    const providerId=Number(session.provider_user_id || session.rendering_provider_user_id);
+    if (providerId) {
+      const {supervision}=await claimRenderingIdentity({agencyId,providerId,policy,payer,claim,note});
+      const mayResolve=policy.billingMode!=='billing_supervisor' || supervision.rule?.mappingVerified===true;
+      if (mayResolve && /^\d{10}$/.test(supervision.renderingProvider?.npi || '')) result.renderingNpi=supervision.renderingProvider.npi;
+    }
+  }
+  return result;
+}
+
 // Same preparation function is used at review and transmission, so changed source data invalidates approval.
 export async function prepareClaimReview(agencyId, claimId) {
   const [[claim]] = await clinicalPool.execute('SELECT * FROM clinical_claims WHERE id = ? AND agency_id = ? AND is_deleted = 0', [claimId, agencyId]);
@@ -116,14 +159,9 @@ export async function prepareClaimReview(agencyId, claimId) {
     if (linePolicy.supervisorUserId !== policy.supervisorUserId || linePolicy.billingMode !== policy.billingMode)
       readiness.blockers.push('Services with different billing supervisors need separately documented encounters and claims.');
   }
-  const [users] = await pool.execute(`SELECT u.id,u.first_name,u.last_name,u.credential,u.role,u.title,u.employment_type,ua.agency_role
-    FROM users u LEFT JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
-    WHERE u.id IN (?,?)`, [agencyId,providerId,policy.supervisorUserId || 0]);
-  await Promise.all(users.map(async u => { u.npi = await providerBillingNpi({ agencyId, userId: u.id, coreNpi: u.npi }); }));
-  const person = id => { const u=users.find(r=>Number(r.id)===Number(id)); return u?{id:Number(u.id),firstName:u.first_name,lastName:u.last_name,npi:u.npi || null,profileLicenseStatus:determineLicenseStatus(u).status}:null; };
-  const configuredPayerPolicy = await loadPayerPolicy(agencyId, insurance?.primary?.payerId, insurance?.primary?.planType);
-  const payerPolicy = { ...configuredPayerPolicy, coloradoMedicaid: configuredPayerPolicy?.coloradoMedicaid === true || insurance?.primary?.payerId === 'COCHA' };
-  const supervision = evaluateSupervisedBilling({ policy,payerPolicy,dateOfService:claim.date_of_service,serviceProvider:person(providerId),supervisor:person(policy.supervisorUserId),note:documentation.note });
+  const { users, supervision, payerPolicy } = await claimRenderingIdentity({
+    agencyId, providerId, policy, payer: insurance?.primary, claim, note: documentation.note
+  });
   const treatingUser=users.find(user=>Number(user.id)===providerId);
   const [credentialOverrides,providerGrants]=await Promise.all([loadCredentialOverrides('CO'),grantedServiceCodesForProvider(agencyId,providerId)]);
   const credentialTier=deriveCredentialTierForProvider(treatingUser);
@@ -151,7 +189,7 @@ export async function prepareClaimReview(agencyId, claimId) {
   const { practice } = billingProfile;
   const effective = { ...claim, rendering_npi: supervision.renderingProvider?.npi || claim.rendering_npi, rendering_first_name: supervision.renderingProvider?.firstName, rendering_last_name: supervision.renderingProvider?.lastName,
     supervising_provider: supervision.emitSupervisor ? supervision.supervisingProvider : null,
-    place_of_service: overrides?.placeOfService || claim.place_of_service, billing_npi: overrides?.billingNpi || claim.billing_npi, taxonomy_code: overrides?.taxonomyCode || claim.taxonomy_code };
+    place_of_service: overrides?.placeOfService || claim.place_of_service, billing_npi: overrides?.billingNpi || claim.billing_npi || billingProfile.billingNpi, taxonomy_code: overrides?.taxonomyCode || claim.taxonomy_code };
   const clinicalClaim = clinicalClaimForReview(claim, effective);
   readiness.blockers.push(...await serviceDetailBillingBlockers(documentation.note,clinicalClaim,lines,undefined,session));
   const afterHoursPolicy=await reviewClaim99051Policy({claim,note:documentation.note,session,lines,billing:await savedClinicalFunding(session)});
@@ -343,12 +381,15 @@ export async function claimDraft(req, res, next) {
       FROM clinical_claims WHERE id = ? AND agency_id = ? AND is_deleted = 0`, [req.params.claimId, agencyId]);
     if (!claim) throw fail(404, 'Claim not found');
     const [lines] = await clinicalPool.execute('SELECT id, procedure_code, units, modifiers_json, charge_cents, diagnosis_pointers, service_date FROM clinical_claim_lines WHERE clinical_claim_id = ? ORDER BY line_number', [claim.id]);
-    let approvedClinicalVersion = null, approvedClinicalVersionError = null;
+    let approvedClinicalVersion = null, approvedClinicalVersionError = null, approvedContext = null;
     if (claim.clinical_note_id) {
       const [[note]] = await clinicalPool.execute('SELECT * FROM clinical_notes WHERE id=? AND agency_id=? AND clinical_session_id=? AND client_id=? AND is_deleted=0', [claim.clinical_note_id, agencyId, claim.clinical_session_id, claim.client_id]);
       const [[session]] = await clinicalPool.execute('SELECT * FROM clinical_sessions WHERE id=? AND agency_id=? AND client_id=?', [claim.clinical_session_id, agencyId, claim.client_id]);
       if (note && session) {
-        try { approvedClinicalVersion = await approvedClinicalClaimPlan({ note, session, agencyId, clientId: claim.client_id }); }
+        try {
+          approvedClinicalVersion = await approvedClinicalClaimPlan({ note, session, agencyId, clientId: claim.client_id });
+          if (!claim.rendering_npi && !previouslyTransmitted(claim)) approvedContext = await getApprovedClinicalContext({note,session});
+        }
         catch (error) { if (error.status !== 409) throw error; approvedClinicalVersionError = error.message; }
       }
     }
@@ -359,13 +400,16 @@ export async function claimDraft(req, res, next) {
       try { billingOfficeId = (await resolveClaimMdBillingProfile(agencyId, claim.clinical_session_id, { required:false, requireComplete:false }))?.officeId || null; }
       catch(error) { if(error.status !== 409) throw error; billingOfficeError=error.message; }
     }
+    let npiDefaults = {}, npiDefaultIssue = null;
+    try { npiDefaults = await draftClaimNpiDefaults({agencyId,claim,billingOfficeId,...approvedContext}); }
+    catch (error) { if (error.status!==409) throw error; npiDefaultIssue=error.message; }
     const feeSnapshots = claimMetadata(claim).feeScheduleSnapshot || [];
     const feeWarnings = [...new Set(lines.filter(line => {
       const evidence = feeSnapshots.find(item => item.serviceCode === line.procedure_code);
       return Number(line.charge_cents) === 0 && (!evidence || evidence.needsRate);
     }).map(line => `${line.procedure_code} has a saved $0 charge without a confirmed fee. Enter the charge for this claim. Fee schedule changes apply to new claims and do not reprice this saved claim.`))];
     delete claim.metadata_json;
-    res.json({ claim, lines, feeWarnings, billingOffices, billingOfficeId, billingOfficeError, approvedClinicalVersion, approvedClinicalVersionError, clinicalVersionChanged: !!approvedClinicalVersion && claimDiffersFromApprovedVersion(claim, lines, approvedClinicalVersion), previouslyTransmitted: previouslyTransmitted(claim) });
+    res.json({ claim, lines, feeWarnings, billingOffices, billingOfficeId, billingOfficeError, npiDefaults, npiDefaultIssue, approvedClinicalVersion, approvedClinicalVersionError, clinicalVersionChanged: !!approvedClinicalVersion && claimDiffersFromApprovedVersion(claim, lines, approvedClinicalVersion), previouslyTransmitted: previouslyTransmitted(claim) });
   } catch (e) { next(e); }
 }
 

@@ -1,3 +1,4 @@
+import { isInitialClaimForBatch, isUnsentClaimForBatch } from './claimBatchPolicy.js';
 import { decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { utcDateToZonedYmd, utcMysqlToIso } from '../utils/zonedWallTime.util.js';
 import { syntheticBillingRow, includesDemoBilling } from './billingTransactionFilters.js';
@@ -102,7 +103,9 @@ export function normalizeBillingWorkItem(row) {
   item.canSubmit = false; // A fresh server review, not a list-row action, authorizes transmission.
   item.resubmission = metadata.resubmission || null;
   item.resubmission_type = metadata.resubmission?.kind || row.resubmission_type || (row.claim_frequency_code === '7' ? 'replacement' : row.claim_frequency_code === '8' ? 'void' : 'original');
-  for (const key of ['encounter_context_json', 'session_metadata_json', 'claim_metadata_json', 'review_requests_json', 'claim_lines_json', 'diagnosis_codes_json', 'is_billable', 'requires_supervisor_cosign', 'has_original_signature']) delete item[key];
+  item.batchEditable = item.stage==='ready_to_submit' && !!item.claimId && isUnsentClaimForBatch({...row,hiddenFromQueue:item.hiddenFromQueue});
+  item.batchInitial = item.batchEditable && isInitialClaimForBatch({...row,resubmission:item.resubmission,resubmission_type:item.resubmission_type});
+  for (const key of ['claimmd_claim_id', 'claimmd_connection_id', 'encounter_context_json', 'session_metadata_json', 'claim_metadata_json', 'review_requests_json', 'claim_lines_json', 'diagnosis_codes_json', 'is_billable', 'requires_supervisor_cosign', 'has_original_signature']) delete item[key];
   return item;
 }
 
@@ -118,7 +121,7 @@ export async function loadBillingWorkItems(agencyIds, deps) {
   if (!agencyIds.length) return { items: [], draftsAvailable: true, appointmentsAvailable: true };
   const scope = marks(agencyIds);
   const [claims] = await deps.clinical.execute(`SELECT c.id AS claimId,c.agency_id,c.client_id,c.clinical_session_id,c.parent_claim_id,c.payer_sequence,
-    c.claim_number,c.billing_revision,c.claim_lifecycle,c.claimmd_last_status,c.claimmd_submitted_at,c.amount_cents,c.currency_code,c.date_of_service,c.updated_at,c.payer_name,c.place_of_service,c.billing_npi,c.rendering_npi,
+    c.claim_number,c.billing_revision,c.claim_lifecycle,c.claim_status,c.claimmd_last_status,c.claimmd_submitted_at,c.claimmd_claim_id,c.claimmd_connection_id,c.amount_cents,c.currency_code,c.date_of_service,c.updated_at,c.payer_name,c.place_of_service,c.billing_npi,c.rendering_npi,
     c.diagnosis_codes_json,c.metadata_json AS claim_metadata_json,s.provider_user_id,s.service_code,s.duration_minutes,s.service_location_id,s.scheduled_start_at,s.source_timezone,s.metadata_json AS session_metadata_json,${noteFields},
     (SELECT JSON_ARRAYAGG(JSON_OBJECT('procedureCode',l.procedure_code,'units',l.units,'chargeCents',l.charge_cents,'lineNumber',l.line_number,'modifiers',l.modifiers_json,'serviceDate',l.service_date,'diagnosisPointers',l.diagnosis_pointers)) FROM clinical_claim_lines l WHERE l.clinical_claim_id=c.id) AS claim_lines_json,
     EXISTS(SELECT 1 FROM clinical_claim_change_requests ch WHERE ch.agency_id=c.agency_id AND ch.clinical_session_id=c.clinical_session_id AND ch.status IN ('pending','reconciliation_required')) AS service_change_pending

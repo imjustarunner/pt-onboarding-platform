@@ -297,3 +297,28 @@ it('loads the author submission results without running a supervisor review, eve
  const originalGet=api.get.getMockImplementation();api.get.mockImplementation(async (url,config)=>url.endsWith('/status')?{data:{review:{id:29,status:'bypassed',quickSignEligible:false,checks:[{id:'risk_safety',status:'bypassed',findings:[{id:'risk',message:'Saved author finding',bypassed:true,bypassReason:'Author review reason'}]}]}}}:originalGet(url,config));
  const w=mount(ClinicalNoteSupervisorReview,{props:{noteId:71,agencyId:2,quickSignRequested:true},global:{stubs:{CosignReviewTimer:true,ClinicalNoteVersionHistory:versionStub}}});await flushPromises();expect(api.post).not.toHaveBeenCalled();expect(w.text()).toContain('Saved author finding');expect(w.text()).toContain('Author review reason');expect(w.find('.narriva-run').exists()).toBe(false);expect(w.find('[data-testid="quick-sign"]').exists()).toBe(false);w.unmount();
 });
+
+it('keeps the complete note in the focusable scroll region and rechecks only on a supervisor action', async () => {
+  const get = api.get.getMockImplementation();
+  api.get.mockImplementation((url, config) => url.endsWith('/status')
+    ? Promise.resolve({ data: { canRecheck: true, review: { id:9, status:'stale', quickSignEligible:false } } })
+    : get(url, config));
+  api.post.mockResolvedValue({ data: { review: { id:10, status:'passed', quickSignEligible:true } } });
+  const wrapper = mounted();
+  await flushPromises();
+  const region = wrapper.get('[aria-label="Scrollable clinical note"]');
+  expect(region.attributes('tabindex')).toBe('0');
+  expect(region.text()).toContain('Current signed narrative');
+  expect(region.text()).toContain('The previous score no longer matches this signed note.');
+  expect(api.post).not.toHaveBeenCalled();
+  await wrapper.setProps({ fullPage:true });
+  expect(wrapper.get('[aria-label="Scrollable clinical note"]').text()).toContain('Current signed narrative');
+  await byText(wrapper,'Check the signed note with Narriva').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/narriva/notes/71/recheck-submission',
+    { agencyId:2, revisionId:701 }, { skipGlobalLoading:true });
+  expect(wrapper.get('[data-testid="quick-sign"]').element.disabled).toBe(true);
+  await wrapper.get('[data-testid="supervisor-attestation"]').setValue(true);
+  expect(wrapper.get('[data-testid="quick-sign"]').element.disabled).toBe(false);
+  wrapper.unmount();
+});

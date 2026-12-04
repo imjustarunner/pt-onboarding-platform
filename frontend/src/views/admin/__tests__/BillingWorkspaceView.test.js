@@ -257,3 +257,53 @@ it.each([
  const w=mount(BillingWorkspaceView);await flushPromises();await w.vm.$.setupState.openClaim(payload.claims[0]);await flushPromises();
  expect(w.find('[data-testid="secondary-review"]').exists()).toBe(visible);w.unmount();
 });
+
+it('selects across the filtered initial claim queue and submits only those explicit eligible originals', async () => {
+  mockRoute.query={agencyId:'1',billingSection:'claims',billingStatus:'pending_initial_submission'};
+  const original={id:8,claimId:8,agency_id:1,claim_reference:'CLAIM-8',batchEditable:true,batchInitial:true,service_lines:[]};
+  const second={...original,id:9,claimId:9,claim_reference:'CLAIM-9'};
+  const retry={...original,id:10,claimId:10,batchInitial:false};
+  const payload=data();payload.organizations[0].connection.mode='test';payload.claims=[original];payload.total=3;
+  api.get.mockImplementation(async (url,config)=>({data:url==='/medical-billing/workspace'&&config?.params?.batchSelection
+    ? {batchClaims:[original,second,retry]}:payload}));
+  api.post.mockResolvedValue({data:{submitted:[{claimId:8}],held:[{claimId:9,message:'Coverage needs review.'}]}});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  const wrapper=mount(BillingWorkspaceView);
+  try {
+    await flushPromises();
+    await button(wrapper,'Select all matching claims').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('3 selected');
+    await button(wrapper,'Check and submit selected initial claims (2)').trigger('click');
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/medical-billing/claims/bulk-submit',
+      {agencyId:1,approved:true,accountMode:'test',claimIds:[8,9]}, {skipGlobalLoading:true});
+    expect(wrapper.text()).toContain('CLAIM-9 · Coverage needs review.');
+  } finally {wrapper.unmount();confirm.mockRestore();}
+});
+
+it('adds the U9 preset to selected service lines through the billing correction route', async () => {
+  mockRoute.query={agencyId:'1',billingSection:'claims',billingStatus:'pending_initial_submission'};
+  const payload=data();
+  payload.claims=[{id:8,claimId:8,agency_id:1,claim_reference:'CLAIM-8',batchEditable:true,batchInitial:true,billing_revision:4,
+    service_lines:[{lineNumber:1,procedureCode:'90837',modifiers:['95']},{lineNumber:2,procedureCode:'99051',modifiers:[]}]}];
+  api.get.mockResolvedValue({data:payload});
+  api.post.mockResolvedValue({data:{updated:[{claimId:8,changedLines:1}],held:[]}});
+  const wrapper=mount(BillingWorkspaceView);
+  await flushPromises();
+  await wrapper.get('[aria-label="Select CLAIM-8"]').setValue(true);
+  await button(wrapper,'Add modifiers').trigger('click');
+  const form=wrapper.get('form[aria-label="Bulk claim modifiers"]');
+  await form.findAll('select')[0].setValue('colorado_medicaid_u9');
+  await form.findAll('select')[1].setValue('90837');
+  await button(form,'Select displayed lines').trigger('click');
+  await form.get('textarea').setValue('Reviewed the oversight billing rule.');
+  await form.get('.batch-attestation input').setValue(true);
+  await form.trigger('submit');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/claims/bulk-modifiers',
+    {agencyId:1,mode:'colorado_medicaid_u9',modifier:'',reason:'Reviewed the oversight billing rule.',attested:true,
+      claims:[{claimId:8,revision:4,lineNumbers:[1]}]}, {skipGlobalLoading:true});
+  expect(api.post.mock.calls.some(([url])=>url.endsWith('bulk-submit'))).toBe(false);
+  wrapper.unmount();
+});

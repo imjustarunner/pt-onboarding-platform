@@ -132,6 +132,7 @@
       <p v-else-if="draft.billingOfficeError && !draft.billingOfficeId" class="error" role="status">{{ draft.billingOfficeError }} Select the correct office for this claim.</p>
       <p class="billing-office-help">The selected office supplies the claim's billing identity and address. A school, home, or telehealth site is the place of service only. It is not the billing address. Your correction reason is recorded with this claim.</p>
       <label>Place of service <input v-model="draft.claim.place_of_service" required pattern="[0-9]{2}" maxlength="2" /></label>
+      <p v-if="draft.npiDefaultIssue" class="notice">{{ draft.npiDefaultIssue }}</p>
       <label>Billing NPI <input v-model="draft.claim.billing_npi" required pattern="[0-9]{10}" maxlength="10" /></label>
       <label>Rendering NPI <input v-model="draft.claim.rendering_npi" required pattern="[0-9]{10}" maxlength="10" /></label>
       <label>Taxonomy <input v-model="draft.claim.taxonomy_code" maxlength="10" /></label>
@@ -467,7 +468,10 @@ const editClaim = claimId => run(async () => {
   review.value = null; approved.value = false; draft.value = null; cancelReconciliation();
   const { data } = await api.get(`/medical-billing/claimmd/claims/${claimId}/draft`, { params: { agencyId: props.agencyId }, skipGlobalLoading: true });
   if (!active) return;
-  draft.value = { ...data, lines: data.lines.map(line => ({ ...line, dollars: (line.charge_cents / 100).toFixed(2), modifiers: (typeof line.modifiers_json === 'string' ? JSON.parse(line.modifiers_json || '[]') : line.modifiers_json || []).join(', ') })) };
+  const claim = { ...data.claim };
+  if (!claim.billing_npi && data.npiDefaults?.billingNpi) claim.billing_npi = data.npiDefaults.billingNpi;
+  if (!claim.rendering_npi && data.npiDefaults?.renderingNpi) claim.rendering_npi = data.npiDefaults.renderingNpi;
+  draft.value = { ...data, claim, billingOfficeId: data.npiDefaults?.billingOfficeId || data.billingOfficeId, lines: data.lines.map(line => ({ ...line, dollars: (line.charge_cents / 100).toFixed(2), modifiers: (typeof line.modifiers_json === 'string' ? JSON.parse(line.modifiers_json || '[]') : line.modifiers_json || []).join(', ') })) };
   correctionReason.value = '';
 });
 function selectClaimOffice() {

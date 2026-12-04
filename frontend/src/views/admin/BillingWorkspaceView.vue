@@ -52,9 +52,24 @@
           <label class="panel-toolbar"><input v-model="includeDemo" type="checkbox" data-testid="billing-include-demo" @change="page = 1" /> Include retained test records</label>
           <p v-if="hiddenTestRecords" class="panel-note" role="status" data-testid="billing-hidden-test-records">{{ hiddenTestRecords }} retained test {{ hiddenTestRecords === 1 ? 'work item is' : 'work items are' }} excluded from this scope and its totals. Their history is retained.</p>
           <div class="queue-tabs" aria-label="Claim filters"><button v-for="tab in queueTabs" :key="tab.id" :class="{ active: status === tab.id }" :aria-pressed="status === tab.id" @click="changeStatus(tab.id)">{{ tab.label }}</button></div>
-          <div v-if="scopedOrganization && status === 'ready_to_submit'" class="panel-toolbar"><button class="primary" :disabled="submittingSet || !claims.length" @click="submitReadySet">{{ submittingSet ? 'Submitting…' : 'Check and submit eligible claims' }}</button><p v-if="submitSetResult" class="panel-note">{{ submitSetResult }}</p></div>
+          <template v-if="showBatchSelection">
+            <div class="panel-toolbar" aria-label="Claim batch actions">
+              <button class="secondary" type="button" :disabled="batchBusy || loading || !total" @click="selectMatchingClaims">Select all matching claims</button>
+              <button class="secondary" type="button" :disabled="batchBusy || !selectedBatchClaims.size" @click="clearBatchSelection">Clear selection</button>
+              <span>{{ selectedBatchClaims.size }} selected</span>
+              <button class="secondary" type="button" :disabled="batchBusy || !selectedBatchClaims.size" @click="showBulkModifiers = true">Add modifiers</button>
+              <button v-if="status !== 'pending_resubmission'" class="primary" type="button" :disabled="batchBusy || !canSubmitBatch || !initialSubmissionIds.length" @click="submitReadySet">
+                {{ submittingSet ? 'Submitting…' : `Check and submit selected initial claims (${initialSubmissionIds.length})` }}
+              </button>
+            </div>
+            <ClaimBatchModifiers v-if="showBulkModifiers && selectedBatchClaims.size" :items="[...selectedBatchClaims.values()]" :busy="savingModifiers" @save="saveBulkModifiers" @close="showBulkModifiers = false" />
+            <p v-if="submitSetResult" class="panel-note" role="status">{{ submitSetResult }}</p>
+            <details v-if="batchHeld.length" class="panel-note"><summary>Claims needing review ({{ batchHeld.length }})</summary>
+              <ul><li v-for="item in batchHeld" :key="item.claimId">{{ item.reference }} · {{ item.message }}</li></ul>
+            </details>
+          </template>
           <p v-if="!capabilities.claims" class="empty-state">Claim data is unavailable until billing setup is complete.</p>
-          <ClaimWorkTable v-else :items="claims" :organizations="organizations" :multiple-organizations="hasMultipleOrganizations" :sort-by="sortBy" :direction="sortDirection" :preference-key="`billing-columns:${authStore.user?.id || 'session'}`" @sort="sortClaims" @open="openClaim" />
+          <ClaimWorkTable v-else :items="claims" :organizations="organizations" :multiple-organizations="hasMultipleOrganizations" :sort-by="sortBy" :direction="sortDirection" :preference-key="`billing-columns:${authStore.user?.id || 'session'}`"  :selectable="showBatchSelection" :selected-ids="[...selectedBatchClaims.keys()]" :selection-busy="batchBusy" @select="selectBatchClaim" @sort="sortClaims" @open="openClaim" />
           <p v-if="capabilities.claims && !claims.length && !loading" class="empty-state">No claims match this scope and filter.</p><div class="pagination"><span>{{ total.toLocaleString() }} work items · Page {{ page }} of {{ Math.max(1, Math.ceil(total / 30)) }}</span><div><button class="secondary" :disabled="loading || page <= 1" @click="page--">Previous</button><button class="secondary" :disabled="loading || page * 30 >= total" @click="page++">Next</button></div></div>
           </template>
           <template v-else><div class="table-scroll"><table><thead><tr><th v-if="hasMultipleOrganizations">Organization</th><th>Work item</th><th>Payer / billing office</th><th>Status</th><th>Last update</th><th>Next action</th></tr></thead><tbody><tr v-for="item in connectionQueue" :key="item.key"><td v-if="hasMultipleOrganizations">{{ item.organization.name }}</td><td>{{ item.label }}</td><td>{{ item.payer || '—' }}</td><td><span class="badge neutral">{{ item.status }}</span></td><td>{{ date(item.at) }}</td><td><button class="text-button" @click="drillInto(item.organization, item.section)">{{ item.section === 'settings' ? 'Configure' : 'Review enrollment' }} →</button></td></tr></tbody></table></div><p v-if="!connectionQueue.length" class="empty-state">No connection activity is recorded in this scope.</p><p class="panel-note">Enrollment events are shown as reported. Payment-matching tasks will join this queue when reconciliation is enabled.</p></template>
@@ -156,6 +171,7 @@ import { billingTotals, billingBrand, claimQueueFilters, billingStages, billingD
 import { formatBillingTimestamp } from '../../utils/billingReviewDisplay.js';
 import { groupBillingPayers } from '../../utils/billingPayerConnections.js';
 import ExternalRemittanceProcessing from '../../components/admin/ExternalRemittanceProcessing.vue';
+import ClaimBatchModifiers from '../../components/billing/ClaimBatchModifiers.vue';
 import ClaimMdWorkspace from '../../components/admin/ClaimMdWorkspace.vue';
 import MedicalBillingReportsPanel from '../../components/admin/MedicalBillingReportsPanel.vue';
 import MedicalBillingView from './MedicalBillingView.vue';
@@ -186,6 +202,10 @@ const organizations = ref([]), claims = ref([]), total = ref(0), capabilities = 
 const includeDemo = ref(false), hiddenTestRecords = ref(0), archiveStatus = ref('active');
 const queueMode = ref('claims'), sortBy = ref('date_of_service'), sortDirection = ref('desc');
 const showClientHistory = ref(false), preparingClaim = ref(false), claimActionError = ref(''), submittingSet = ref(false), submitSetResult = ref('');
+const selectedBatchClaims = ref(new Map());
+const selectingBatch = ref(false), savingModifiers = ref(false), showBulkModifiers = ref(false), batchHeld = ref([]);
+const batchBusy = computed(() => selectingBatch.value || submittingSet.value || savingModifiers.value);
+let batchScopeGeneration = 0;
 const selectedCompanyId = ref(null), selectedClaim = ref(null), claimTools = ref(null), claimDialog = ref(null);
 const closureReason=ref(''),closingClaim=ref(false);
 const payerTools=ref(null);
@@ -193,6 +213,14 @@ let loadSequence = 0, active = true, priorFocus = null, initialClaimId = Number(
 onBeforeUnmount(() => { active = false; loadSequence++; });
 const hasMultipleOrganizations = computed(() => !route.meta?.auricwellPreview && organizations.value.length > 1);
 const scopedOrganization = computed(() => organizations.value.find(o => o.id === Number(scopeId.value)));
+const showBatchSelection = computed(() => !!scopedOrganization.value && capabilities.value.claims
+  && archiveStatus.value === 'active' && !route.meta?.auricwellPreview
+  && ['pending_initial_submission', 'pending_resubmission', 'ready_to_submit'].includes(status.value));
+const canSubmitBatch = computed(() => {
+  const connection = scopedOrganization.value?.connection;
+  return connection?.practiceSubmission === true || (connection?.configured && ['test','live'].includes(connection.mode));
+});
+const initialSubmissionIds = computed(() => [...selectedBatchClaims.value.values()].filter(item => item.batchInitial).map(workClaimId));
 const serviceCodeSettingsPath = computed(() => {
   const org = scopedOrganization.value;
   return `${org?.slug ? `/${org.slug}` : ''}/admin/settings?agencyId=${org?.id || ''}&category=general&item=service-codes`;
@@ -255,10 +283,15 @@ function clientBillingLink(item) { const org = organizations.value.find(o => Num
 function selectCompany(org) { selectedCompanyId.value = org.id; }
 function drillInto(org, area) { scopeId.value = String(org.id); selectedCompanyId.value = null; setSection(area); }
 function openCompanyQueue(org, filter) { queueMode.value = 'claims'; changeStatus(filter); drillInto(org, 'claims'); }
+function queueParams() {
+  return { ...(scopeId.value !== 'all' ? { agencyId: scopeId.value } : {}), ...(includeDemo.value ? { includeDemo: true } : {}),
+    archiveStatus: archiveStatus.value, clientId: route.query.clientId || undefined, status: status.value,
+    search: search.value, page: page.value, sortBy: sortBy.value, direction: sortDirection.value };
+}
 async function reload() {
   const seq = ++loadSequence; loading.value = true; error.value = ''; hiddenTestRecords.value = 0;
   try {
-    const { data } = await api.get('/medical-billing/workspace', { params: { ...(scopeId.value !== 'all' ? { agencyId: scopeId.value } : {}), ...(includeDemo.value ? { includeDemo: true } : {}), archiveStatus: archiveStatus.value, clientId: route.query.clientId || undefined, status: status.value, search: search.value, page: page.value, sortBy: sortBy.value, direction: sortDirection.value } });
+    const { data } = await api.get('/medical-billing/workspace', { params: queueParams() });
     if (!active || seq !== loadSequence) return;
     organizations.value = data.organizations; claims.value = data.claims; total.value = data.total; capabilities.value = data.capabilities; updatedAt.value = data.updatedAt;
     hiddenTestRecords.value = Number(data.hiddenTestRecords || 0);
@@ -288,19 +321,94 @@ async function closeUnsubmittedClaim(){
   catch(error){claimActionError.value=error.response?.data?.error?.message || 'This claim could not be closed. Refresh its history before retrying.';}
   finally{closingClaim.value=false;}
 }
-async function submitReadySet() {
-  const ids = claims.value.filter(item => !item.administrativeArchive && workStage(item) === 'ready_to_submit' && workClaimId(item)).map(item => workClaimId(item));
-  if (!ids.length || !scopedOrganization.value || submittingSet.value) return;
-  if (!window.confirm(`Submit ${ids.length} ready claim${ids.length === 1 ? '' : 's'} for ${scopedOrganization.value.name}? A claim that fails a billing check stays in the queue.`)) return;
-  submittingSet.value = true;
+function clearBatchSelection() {
+  selectedBatchClaims.value = new Map();
+  showBulkModifiers.value = false;
+}
+watch([scopeId, status, search, archiveStatus, includeDemo, section, queueMode, () => route.query.clientId], () => {
+  batchScopeGeneration++;
+  clearBatchSelection();
   submitSetResult.value = '';
+  batchHeld.value = [];
+}, { flush: 'sync' });
+
+function selectBatchClaim(item, checked) {
+  if (batchBusy.value) return;
+  const id = workClaimId(item);
+  if (checked) selectedBatchClaims.value.set(id, item);
+  else selectedBatchClaims.value.delete(id);
+}
+async function selectMatchingClaims() {
+  if (batchBusy.value || !showBatchSelection.value) return;
+  const own = batchScopeGeneration;
+  selectingBatch.value = true;
+  submitSetResult.value = '';
+  batchHeld.value = [];
   try {
-    const { data } = await api.post('/medical-billing/claims/bulk-submit', { agencyId: scopedOrganization.value.id, claimIds: ids }, { skipGlobalLoading: true });
-    submitSetResult.value = `${data.submitted?.length || 0} submitted. ${data.held?.length || 0} held.`;
-    await reload();
+    const { data } = await api.get('/medical-billing/workspace', {
+      params: { ...queueParams(), batchSelection: 'true' }, skipGlobalLoading: true
+    });
+    if (own === batchScopeGeneration) selectedBatchClaims.value = new Map((data.batchClaims || []).map(item => [workClaimId(item), item]));
   } catch (error) {
-    submitSetResult.value = error.response?.data?.error?.message || 'The set could not be submitted.';
+    if (own === batchScopeGeneration) submitSetResult.value = error.response?.data?.error?.message || 'Unable to select matching claims.';
+  } finally { selectingBatch.value = false; }
+}
+async function applyClaimBatch({ endpoint, inputs, inputKey, payload, successKey, summarize }) {
+  const agencyId = scopedOrganization.value?.id;
+  if (!agencyId || !inputs.length) return;
+  const own = batchScopeGeneration;
+  const selected = new Map(selectedBatchClaims.value);
+  let completed = [], held = [], failure = '';
+  submitSetResult.value = '';
+  batchHeld.value = [];
+  try {
+    for (let offset = 0; offset < inputs.length; offset += 25) {
+      if (!active || own !== batchScopeGeneration) return;
+      const { data } = await api.post(endpoint, { agencyId, ...payload, [inputKey]: inputs.slice(offset, offset + 25) },
+        { skipGlobalLoading: true });
+      completed = completed.concat(data[successKey] || []);
+      held = held.concat(data.held || []);
+    }
+  } catch (error) {
+    failure = error.response?.data?.error?.message || 'A request could not be confirmed. Review the queue and claim history before trying again.';
+  }
+  if (!active || own !== batchScopeGeneration) return;
+  batchHeld.value = held.map(item => ({ ...item, reference: selected.get(item.claimId)?.claim_reference || `Claim #${item.claimId}` }));
+  submitSetResult.value = [summarize(completed), held.length ? `${held.length} need review.` : '', failure].filter(Boolean).join(' ');
+  clearBatchSelection();
+  await reload();
+}
+async function submitReadySet() {
+  const ids = initialSubmissionIds.value;
+  const organization = scopedOrganization.value;
+  if (!ids.length || !organization || !canSubmitBatch.value || batchBusy.value) return;
+  const accountMode = organization.connection?.mode;
+  if (!window.confirm(`Check and submit ${ids.length} selected initial ${ids.length === 1 ? 'claim' : 'claims'} for ${organization.name} using the ${accountMode || 'configured'} clearinghouse mode? Claims that fail validation stay in the queue for review.`)) return;
+  submittingSet.value = true;
+  try {
+    await applyClaimBatch({ endpoint:'/medical-billing/claims/bulk-submit', inputs:ids, inputKey:'claimIds',
+      payload:{ approved:true, accountMode }, successKey:'submitted',
+      summarize: rows => {
+        const practice = rows.filter(row => row.practice).length;
+        return [`${rows.length-practice} acknowledged by the clearinghouse.`, practice ? `${practice} recorded in practice mode.` : ''].filter(Boolean).join(' ');
+      }
+    });
   } finally { submittingSet.value = false; }
+}
+async function saveBulkModifiers({ claims: items, ...payload }) {
+  if (batchBusy.value || !items.length) return;
+  savingModifiers.value = true;
+  try {
+    await applyClaimBatch({ endpoint:'/medical-billing/claims/bulk-modifiers', inputs:items, inputKey:'claims',
+      payload, successKey:'updated',
+      summarize: rows => {
+        const changed = rows.filter(row => row.changedLines > 0);
+        const lines = changed.reduce((sum,row) => sum + row.changedLines, 0);
+        return [`${lines} service ${lines === 1 ? 'line' : 'lines'} updated.`, rows.length > changed.length
+          ? `${rows.length-changed.length} selected claims already had the modifier on those lines.` : ''].filter(Boolean).join(' ');
+      }
+    });
+  } finally { savingModifiers.value = false; }
 }
 async function prepareReadyClaim() {
   const item = selectedClaim.value;

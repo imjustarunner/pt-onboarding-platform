@@ -24,3 +24,9 @@ it('deduplicates concurrent signature retries and releases failed starts for an 
  let finish;latest.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));const first=review(req,note),second=review(req,note);await Promise.resolve();finish(null);await Promise.all([first,second]);expect(create).toHaveBeenCalledTimes(1);
  create.mockRejectedValueOnce(new Error('Private review unavailable'));await expect(review(req,note)).rejects.toThrow('Private review unavailable');await review(req,note);expect(create).toHaveBeenCalledTimes(3);
 });
+
+it('starts a review for the signed revision when an unbound pre-sign check is still running',async()=>{
+ latest.mockResolvedValue({id:8,status:'running'});
+ await review(req,{...note,clinical_version_id:301});
+ expect(create).toHaveBeenCalledOnce();
+});

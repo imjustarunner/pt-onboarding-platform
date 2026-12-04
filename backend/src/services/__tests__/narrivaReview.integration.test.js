@@ -16,7 +16,7 @@ vi.mock('../noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:m.audit}));
 // Source ownership is exercised by its own tests; this suite drives the real
 // asynchronous review runner, persisted result transitions, rules and sign gate.
 vi.mock('../narrivaAccess.service.js',async importOriginal=>{const actual=await importOriginal();return {...actual,requireNarrivaAgency:m.requireAgency};});
-import {createNarrivaReview,readNarrivaReview,resolveNarrivaFinding,assertNarrivaQuickSign,assertNarrivaPreGeneration,loadDirectNarrivaWriterContext,narrivaModelPayload,inspectNarrivaFacts} from '../narrivaReview.service.js';
+import {createNarrivaReview,readNarrivaReview,resolveNarrivaFinding,assertNarrivaQuickSign,assertNarrivaPreGeneration,loadDirectNarrivaWriterContext,narrivaModelPayload,inspectNarrivaFacts,currentNarrivaNoteStatus,recheckNarrivaSubmission} from '../narrivaReview.service.js';
 import {assertNarrivaRiskBeforeSignature} from '../narrivaRiskAssessment.service.js';
 import {narrivaSourceHash,NARRIVA_QUALITY_CRITERIA,NARRIVA_RULES_VERSION} from '../narrivaReviewPolicy.service.js';
 let rows,source,facts,features,riskRequired,referenceVersion,requiredReferenceComplete,supportCoverageComplete;
@@ -44,6 +44,10 @@ beforeEach(()=>{
   if(sql.startsWith('SELECT result_encrypted FROM narriva_reviews'))return [[...rows.values()].filter(row=>row.agency_id===args[0] && row.actor_user_id===args[1] && row.clinical_session_id===args[2] && row.draft_id===args[3] && !row.clinical_note_id && row.id<args[4] && row.completed_at).reverse().slice(0,4)];
   if(sql.includes('ORDER BY id DESC LIMIT 50'))return [[...rows.values()].filter(row=>Number(row.agency_id)===Number(args[0]) && Number(row.actor_user_id)===Number(args[1]) && Number(row.draft_id)===Number(args[2]) && Number(row.clinical_session_id)===Number(args[3])).sort((a,b)=>b.id-a.id)];
   if(sql.startsWith('SELECT id,result_encrypted FROM narriva_reviews')){const row=rows.get(Number(args[0]));return [[row].filter(row=>row && row.status==='running' && Number(row.agency_id)===Number(args[1]) && Number(row.actor_user_id)===Number(args[2]))];}
+  if(sql.startsWith('SELECT id,actor_user_id,result_encrypted,updated_at FROM narriva_reviews') || sql.startsWith('SELECT id FROM narriva_reviews WHERE agency_id=')) {
+    return [[...rows.values()].filter(row=>row.agency_id===args[0] && row.clinical_note_id===args[1]
+     && (!args[2] || row.actor_user_id===args[2])).reverse()];
+  }
   if(sql.startsWith('SELECT * FROM narriva_reviews'))return [[rows.get(Number(args[0]))].filter(Boolean)];
   return [[]];
  });
@@ -611,4 +615,34 @@ describe('editable and finalized server-reviewed drafts',()=>{
   const next=await createNarrivaReview({user:clinician,body:{agencyId:2,draftId:42,phase:'output'}});for(let i=0;i<5;i++)await drain();
   const final=await readNarrivaReview(clinician,next.id,2);expect(['passed','action_required','bypassed']).toContain(final.status);expect(m.model.mock.calls.length-before).toBe(edited?1:0);
  });
+});
+
+it('scores a missing saved submission under the assigned supervisor and reuses the exact running or completed review',async()=>{
+ Object.assign(source.source,{clinical_version_id:301,clinical_version_number:1,clinical_version_content_hash:'signed-revision-301'});
+ const input={agencyId:2,noteId:25};
+ expect(await currentNarrivaNoteStatus(supervisor,input)).toEqual({review:null,canRecheck:true});
+ const request={user:supervisor,params:{noteId:'25'},body:{agencyId:2,revisionId:301}};
+ const [first,same]=await Promise.all([recheckNarrivaSubmission(request),recheckNarrivaSubmission(request)]);
+ expect(first).toMatchObject({status:'running',submittedRevisionId:301,actorUserId:supervisor.id,submissionRecheck:true});
+ expect(same.id).toBe(first.id);
+ for(let i=0;i<4;i++)await drain();
+ const {review}=await currentNarrivaNoteStatus(supervisor,input);
+ expect(review).toMatchObject({id:first.id,status:'passed',quickSignEligible:true,scoring:{passed:true}});
+ await expect(assertNarrivaQuickSign({user:supervisor,agencyId:2,noteId:25,reviewId:review.id})).resolves.toMatchObject({id:review.id});
+ const later=await recheckNarrivaSubmission(request);
+ expect(later.id).toBe(first.id);
+ expect(rows.size).toBe(1);
+ source.source.clinical_version_id=302;source.source.clinical_version_number=2;
+ await expect(assertNarrivaQuickSign({user:supervisor,agencyId:2,noteId:25,reviewId:review.id})).rejects.toMatchObject({status:409});
+});
+
+it('rejects a changed revision, a pending amendment, and a reviewer without assigned authority',async()=>{
+ Object.assign(source.source,{clinical_version_id:301,clinical_version_number:1,clinical_version_content_hash:'signed-revision-301'});
+ const request={user:supervisor,params:{noteId:'25'},body:{agencyId:2,revisionId:302}};
+ await expect(recheckNarrivaSubmission(request)).rejects.toMatchObject({status:409});
+ source.source.clinical_version_pending_id=302;
+ await expect(recheckNarrivaSubmission(request)).rejects.toMatchObject({status:403});
+ source.source.clinical_version_pending_id=null;m.policy.mockResolvedValue({supervisorUserId:99});
+ await expect(recheckNarrivaSubmission(request)).rejects.toMatchObject({status:403});
+ expect(rows.size).toBe(0);
 });
