@@ -1,0 +1,89 @@
+TIMEZONE MEMORY REPAIR AND SIGN-IN DIAGNOSTICS — IMPLEMENTATION HANDOFF
+December4,2026. Hand this completed feature branch to the separate release chat.
+
+Branch: codex/timezone-memory-session-recovery-20261204
+Base/current main at implementation:3fd4ca2ae8ee9fb4b8a9f9f62649f2deb32c251d
+The final chat/local RELEASE-HANDOFF.txt contains the full pushed release SHA.
+This is new implementation work. Yesterday's inbox commit92fa3be143a6924d71019f82b0653bd510f1846b and migration1925 were already released;
+do not mistake the earlier diagnostic report for a new release commit.
+
+PROBLEM AND CHANGE
+Office booking/approval loops repeatedly call backend timezone helpers. Each
+conversion formerly created4 Intl.DateTimeFormat instances. Native ICU memory
+can grow while V8 heap remains small. The confirmed old production revision
+exceeded its4GiB container limit at10:54:38,11:00:04,11:01:44AM MST. Its restarts
+caused long requests and platform429s. Repeated formatter allocation is a
+reproduced defect; the exact production allocation trigger remains unproven.
+The repair reuses immutable formatters by helper kind and explicit timezone.
+A64-entry LRU bounds formatter configurations, and a separate64-entry LRU bounds
+validation results (including invalid names). Oversized invalid names are not
+retained. No dates, conversion results, actors, agencies, sessions or application
+data are cached. Implicit/non-string timezone resolution remains delegated to
+Intl each time, preserving changes to process.env.TZ and raw error behavior.
+No database query, authorization rule, session policy, timeout or capacity change.
+No migration, secret, environment variable, new identity or data backfill needed.
+Existing concurrency16/max1/min1 and two-heavy-read/12-second protections stay.
+
+VALIDATION
+Actual repaired source versus exact original helpers from base3fd4ca2ae:
+6160 synthetic office conversions, same input/output digest in both processes.
+Before:24640 formatter instances,859ms,RSS44->516MiB.
+After:2 formatter instances,53ms,RSS44->62MiB.
+Node22.12.0/macOS. These are bounded local measurements, not a complete Linux
+production-controller profile or a claim that every memory source is repaired.
+The DB-free reproduction is scripts/benchmark-timezone-formatters.mjs:
+  TIMEZONE_MEMORY_RESULTS=/tmp/timezone-memory.json node --expose-gc scripts/benchmark-timezone-formatters.mjs
+TIMEZONE_HELPER_DIRECTORY optionally selects isolated original helper copies for
+comparison; it never connects to an application or database.
+
+Passed local checks, zero failures/skips:
+-225 scheduling/timezone checks in each of UTC,America/Denver,America/New_York,
+ Pacific/Auckland, including DST/midnight/half-hour zones, invalid-zone fallback,
+ bounded formatter/negative caches and the exact6160-conversion output digest.
+-56 office-approval workflow/calendar/email/tenant-policy regressions.
+-66 session/recovery UI checks, including new synthetic role comparisons for
+ super_admin,admin,provider,school_staff under initial connection failure.
+-22 API cooldown/account-access/public-auth-form checks.
+-6 UTC schedule-write checks and2 pressure-cap guards.
+-Syntax and diff checks passed. Dependencies reused; no install/build repeated.
+The timezone regression is included in the existing scheduling CI matrix.
+Full application image builds, combined exact-main CI, Linux workload profiling,
+new MySQL load tests and production sign-in acceptance were not run here. No SQL
+changed. The original inbox repair's50k/MySQL evidence remains separate.
+
+LOGIN/LOGOUT FINDINGS AND LIMITS
+The user's11:18 screenshots show initial session verification recovery with
+pending requests; Chrome's missing-response message does not identify a server
+error. A failed initial verification keeps the workspace covered, retries, and
+can eventually route to sign-in under the existing60s security recovery deadline.
+Do not treat a network failure as a proven bad account or bypass verification.
+Read-only metadata check11:12–11:23AM MST:
+-Both new backend/frontend revisions serve100% normal traffic.
+-No memory-limit deaths,429s or5xx observed in that checked window.
+-25 session-lock-config requests returned200, maximum1.2204s.
+-6 users/me requests returned200;2 returned401; these cannot be attributed to the
+ requesting user's browser from the permitted metadata. One logout returned200
+ in0.3206s. No password login request matched; another sign-in method may be used.
+This does not prove the user's browser is healthy or that a superadmin-specific
+problem is absent. No real account, cookie, token or application response was
+accessed. Synthetic role tests recovered identically without false logout or
+access before verification. Authentication runtime behavior is unchanged.
+
+COORDINATOR RELEASE AND ACCEPTANCE
+Integrate the exact supplied commit using the established paired-release process.
+Run combined CI and backend/frontend builds; no migration/config change required.
+Monitor memory/RSS, process restarts, actual429/5xx, request/SQL latency and the
+same office approval paths under representative use. Keep failed windows intact;
+a quiet window or readiness check alone does not prove the native-memory issue
+resolved. Capacity decisions and any rollback remain with the release chat.
+Rollback this feature's source if necessary; no schema/data rollback needed.
+Owner/staff use normal sign-in to verify Google/password entry as applicable,
+initial workspace verification, manual logout, multiple tabs, timeout/PIN resume,
+and office booking/approval behavior with DST/recurring dates. Compare a regular
+staff account with superadmin through their own authorized sign-ins; no agent
+may assume either user's application identity or use superadmin access.
+The incident evidence remains in artifacts/meeting-busy-diagnostic-20261204-1805.
+This chat used only the approved read-only Cloud operational login and local
+synthetic tests. No deployment, production mutation, auth bypass or real send.
+
+Awaiting the separate release chat. Not deployed.
