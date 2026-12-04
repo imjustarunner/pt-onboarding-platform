@@ -15,13 +15,15 @@ try{
  CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(100),last_name VARCHAR(100),email VARCHAR(200),is_archived BOOLEAN DEFAULT 0);
  CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN);
  CREATE TABLE payroll_periods(id INT PRIMARY KEY,agency_id INT,status VARCHAR(30),period_start DATE,period_end DATE,posted_at DATETIME,finalized_at DATETIME,ran_at DATETIME,ran_by_user_id INT);
- CREATE TABLE payroll_adjustments(payroll_period_id INT,agency_id INT,user_id INT,bonus_amount DECIMAL(12,2),updated_by_user_id INT,mileage_amount DECIMAL(12,2),updated_at DATETIME,PRIMARY KEY(payroll_period_id,user_id));
+ CREATE TABLE agencies(id INT PRIMARY KEY);
  CREATE TABLE payroll_summaries(payroll_period_id INT);
  CREATE TABLE payroll_time_claims(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,user_id INT,submitted_by_user_id INT NULL,status VARCHAR(30),claim_type VARCHAR(30),claim_date DATE,payload_json JSON,suggested_payroll_period_id INT);
- INSERT INTO users VALUES(7,'Synthetic','Payroll','synthetic@example.invalid',0);
+ INSERT INTO users VALUES(7,'Synthetic','Payroll','synthetic@example.invalid',0),(9,'Synthetic','Prior actor','prior@example.invalid',0);
+ INSERT INTO agencies VALUES(2);
  INSERT INTO user_agencies VALUES(7,2,1);
  INSERT INTO payroll_periods VALUES(3,2,'staged','2026-12-01','2026-12-14',NULL,NULL,NULL,NULL);
- INSERT INTO payroll_adjustments VALUES(3,2,7,10,9,17,NULL);`);
+`);
+ const legacy=fs.readFileSync(new URL('../../../database/migrations/143_payroll_adjustments_and_summary_fields.sql',import.meta.url),'utf8');await db.query(legacy.slice(legacy.indexOf('CREATE TABLE IF NOT EXISTS payroll_adjustments')));await db.query('INSERT INTO payroll_adjustments(payroll_period_id,agency_id,user_id,bonus_amount,updated_by_user_id,mileage_amount) VALUES(3,2,7,10,9,17)');
  await db.query(fs.readFileSync(new URL('../../../database/migrations/1908_payroll_bonus_notifications.sql',import.meta.url),'utf8'));
  const sql=fs.readFileSync(new URL('../../../database/migrations/1926_payroll_requested_actions.sql',import.meta.url),'utf8');
  const before=await snapshot(db);await db.query(sql);const manifest={mysqlVersion:v.version,sourceSha256,shape:await snapshot(db)};
@@ -35,6 +37,9 @@ try{
  pool=mysql.createPool({...base,database,multipleStatements:false,connectionLimit:5});
  const actor={type:'automation',subject:'synthetic-payroll-release-automation',name:'Synthetic approving owner'},bonus={requestId:randomUUID(),agencyId:2,userId:7,operation:'bonus',periodId:3,amount:20,reason:'Synthetic release validation',awardedBy:'Synthetic approvers',approvalReference:'synthetic-not-production'};
  const deps={db:pool,now:new Date('2026-12-04T04:00:00Z'),rate:async()=>30,window:async()=>({ok:true,suggestedPayrollPeriodId:3})};
+ await check('reproduce actual legacy NOTNULL actor constraint without impersonating a human',async()=>{await assert.rejects(requestedPayrollAction(bonus,actor,deps),e=>e.code==='ER_BAD_NULL_ERROR');const [[r]]=await db.query('SELECT bonus_amount,updated_by_user_id FROM payroll_adjustments');assert.equal(Number(r.bonus_amount),10);assert.equal(r.updated_by_user_id,9);});
+ const repair=fs.readFileSync(new URL('../../../database/migrations/1928_payroll_automation_adjustment_attribution.sql',import.meta.url),'utf8');
+ await check('online1928 permits NULL automation actor and retains original foreign keys',async()=>{const [before]=await db.query("SELECT CONSTRAINT_NAME,REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payroll_adjustments' AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME");await db.query(repair);const [after]=await db.query("SELECT CONSTRAINT_NAME,REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='payroll_adjustments' AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME");assert.deepEqual(after,before);assert.equal(before.length,4);const [[r]]=await db.query('SELECT bonus_amount,updated_by_user_id,mileage_amount FROM payroll_adjustments');assert.equal(Number(r.bonus_amount),10);assert.equal(r.updated_by_user_id,9);assert.equal(Number(r.mileage_amount),17);});
  await check('preflight leaves source and ledger untouched',async()=>{assert.equal((await requestedPayrollAction(bonus,actor,{...deps,preflight:true})).status,'ready');const [[r]]=await db.query('SELECT COUNT(*) n FROM payroll_requested_actions');assert.equal(r.n,0);});
  await check('concurrent sameUUID bonus credits once and preserves other adjustments',async()=>{const r=await Promise.all([requestedPayrollAction(bonus,actor,deps),requestedPayrollAction(bonus,actor,deps)]);assert.equal(r.filter(x=>x.reused).length,1);const [[a]]=await db.query('SELECT * FROM payroll_adjustments');assert.equal(Number(a.bonus_amount),30);assert.equal(Number(a.mileage_amount),17);assert.equal(a.updated_by_user_id,null);});
  await check('automation subject separate from owner and human actor NULL',async()=>{const [[r]]=await db.query('SELECT * FROM payroll_requested_actions');assert.equal(r.actor_user_id,null);assert.equal(r.automation_subject,actor.subject);assert.equal(r.approved_by_name,actor.name);});
