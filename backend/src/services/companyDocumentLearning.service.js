@@ -31,19 +31,20 @@ export async function learningContext(agencyId, userId, db = pool) {
   const [[agency]] = await db.execute('SELECT id, name, slug, prehire_settings FROM agencies WHERE id = ?', [Number(agencyId)]);
   const [[user]] = await db.execute('SELECT u.*, ua.agency_role, ua.agency_position FROM users u JOIN user_agencies ua ON ua.user_id = u.id WHERE u.id = ? AND ua.agency_id = ?', [Number(userId), Number(agencyId)]);
   if (!agency || !user) fail('Company learning access denied.', 403);
+  const definitions = await availableTrainingDefinitions(agency, db);
   let preference = null;
-  if (trainingDefinitionsFor(agency).length) {
+  if (definitions.length) {
     const [[row]] = await db.execute('SELECT expected_school_work FROM company_document_training_preferences WHERE agency_id = ? AND user_id = ?', [agencyId, userId]);
     preference = row?.expected_school_work;
   }
   let requiredKeys = requiredTrainingKeys(agency, user, preference);
-  if (trainingDefinitionsFor(agency).length) {
+  if (definitions.length) {
     const [[row]] = await db.execute('SELECT config_json FROM hire_portal_packets WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
     const packet = jsonObject(row?.config_json);
     const alreadyStarted = user.status === 'ONBOARDING' || activeEmployee(user);
     const job = packet.onboardingTraining || alreadyStarted ? {} : await getAppliedJobHireDefaults(userId, agencyId, db);
     const { training } = resolveOnboardingDefaults({ settings: alreadyStarted ? {} : jsonObject(agency.prehire_settings), job, packet });
-    const known = new Set(trainingDefinitionsFor(agency).map(d => d.documentKey));
+    const known = new Set(definitions.map(d => d.documentKey));
     const keys = new Set(requiredKeys);
     for (const [key, required] of Object.entries(training.guideRequirements)) if (known.has(key)) { if (required) keys.add(key); else keys.delete(key); }
     if(!alreadyStarted && jsonObject(agency.prehire_settings).onboarding_training_review_required===true){
@@ -137,11 +138,19 @@ export async function trainingReviewWorkspace(agencyId, key) {
   const [[review]] = course.book ? await pool.execute('SELECT revision FROM company_document_training_reviews WHERE agency_id = ? AND document_key = ? AND version_id = ?', [agencyId, key, course.book.version.id]) : [[]];
   return { ...course, reviewRevision: review?.revision || null };
 }
+export async function availableTrainingDefinitions(agency, db = pool) {
+  const definitions = new Map(trainingDefinitionsFor(agency).map(d => [d.documentKey, d]));
+  for (const release of await publishedTrainingPackages(agency.id, db)) {
+    definitions.set(release.document_key, {
+      ...packageDefinition(release.package, release.package_hash),
+      documentKey: release.document_key
+    });
+  }
+  return [...definitions.values()];
+}
 export async function guideLearningCatalog(agencyId, userId, db = pool) {
   const context = await learningContext(agencyId, userId, db);
-  const definitionsByKey = new Map(trainingDefinitionsFor(context.agency).map(d => [d.documentKey, d]));
-  for (const release of await publishedTrainingPackages(agencyId, db)) definitionsByKey.set(release.document_key, { ...packageDefinition(release.package, release.package_hash), documentKey: release.document_key });
-  const definitions = [...definitionsByKey.values()];
+  const definitions = await availableTrainingDefinitions(context.agency, db);
   if (!definitions.length) return { courses: [], expectedSchoolWork: false };
   const [enrollments] = await db.execute('SELECT id, document_key, purpose, status, version_id, started_at, completed_at FROM company_document_learning WHERE agency_id = ? AND user_id = ? ORDER BY id DESC', [agencyId, userId]);
   const [[journey]] = await db.execute('SELECT onboarding_completed_at FROM hire_journeys WHERE user_id = ? AND agency_id = ?', [userId, agencyId]);
@@ -373,12 +382,16 @@ export async function submitGuideTime(agencyId, userId, id) {
 }
 export async function onboardingGuideSteps(user, agencyId, db = pool, { closed = false } = {}) {
   const [[agency]] = await db.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
-  if (!agency || !trainingDefinitionsFor(agency).length) return [];
+  if (!agency) return [];
   const context = await learningContext(agencyId, user.id, db);
-  const [rows] = await db.execute("SELECT id, document_key, status FROM company_document_learning WHERE agency_id = ? AND user_id = ? AND purpose = 'onboarding'", [agencyId, user.id]);
-  const keys = closed ? [...new Set(rows.map(r => r.document_key))].filter(key => trainingDefinitionsFor(agency).some(d => d.documentKey === key)) : context.requiredKeys;
-  return Promise.all(keys.map(async key => ({ key: `guide-training-${key}`, kind: 'guide-training', title: (await registered(agency, key, db)).title,
-    documentKey: key, required: true, complete: rows.some(r => r.document_key === key && r.status === 'completed'), learningId: rows.find(r => r.document_key === key)?.id || null })));
+  const [rows] = await db.execute("SELECT id, document_key, status, definition_json FROM company_document_learning WHERE agency_id = ? AND user_id = ? AND purpose = 'onboarding'", [agencyId, user.id]);
+  const keys = closed ? [...new Set(rows.map(r => r.document_key))] : context.requiredKeys;
+  return Promise.all(keys.map(async key => {
+    const record = rows.find(row => row.document_key === key);
+    const title = json(record?.definition_json).title || (await registered(agency, key, db)).title;
+    return { key: `guide-training-${key}`, kind: 'guide-training', title, documentKey: key, required: true,
+      complete: rows.some(row => row.document_key === key && row.status === 'completed'), learningId: record?.id || null };
+  }));
 }
 export async function assertOnboardingGuideTraining(userId, agencyId, db = pool) {
   const [[user]] = await db.execute('SELECT * FROM users WHERE id = ?', [userId]);

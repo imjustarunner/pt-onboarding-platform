@@ -21,10 +21,11 @@ export async function getSharedHireDefaults(agencyId, db = pool) {
   if (!agency) fail('Organization not found.', 404);
   const settings = jsonObject(agency.prehire_settings);
   const [[identity]] = await db.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
-  const { trainingDefinitionsFor } = await import('./documentTrainingContent.js');
+  const { availableTrainingDefinitions } = await import('./companyDocumentLearning.service.js');
+  const guides = await availableTrainingDefinitions(identity || {}, db);
   return { standardOnboardingDocumentIds: settings.standard_onboarding_document_ids || [],
     phases: Object.fromEntries(phases.map(phase => [phase, phaseDefaults(settings, phase)])),
-    guides: trainingDefinitionsFor(identity || {}).map(d => ({ key: d.documentKey, title: d.title })) };
+    guides: guides.map(d => ({ key: d.documentKey, title: d.title })) };
 }
 export async function validateJobHireDefaults(config, agencyId, db = pool) {
   if (!config) return;
@@ -50,8 +51,8 @@ export async function validateJobHireDefaults(config, agencyId, db = pool) {
   }
   if (Object.keys(training.guideRequirements).length) {
     const [[agency]] = await db.execute('SELECT id, name, slug FROM agencies WHERE id = ?', [agencyId]);
-    const { trainingDefinitionsFor } = await import('./documentTrainingContent.js');
-    const keys = trainingDefinitionsFor(agency || {}).map(d => d.documentKey);
+    const { availableTrainingDefinitions } = await import('./companyDocumentLearning.service.js');
+    const keys = (await availableTrainingDefinitions(agency || {}, db)).map(d => d.documentKey);
     if (Object.keys(training.guideRequirements).some(key => !keys.includes(key))) fail('Choose guides available in this organization.');
   }
 }
