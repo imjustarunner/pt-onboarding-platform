@@ -1,0 +1,74 @@
+name: Approved payroll and ITSCO NLU campaign readonly receipts
+on:
+  push:
+    branches: [codex/payroll-campaign-readonly-20261203]
+    paths: ['.github/release-ops/payroll-campaign-audit-20261203/**','.github/workflows/payroll-campaign-audit.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: payroll-campaign-readonly-audit
+  cancel-in-progress: false
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Use existing CI Cloud identity
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ptonboard-dev
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install database driver without application builds
+        run: npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+      - name: Start checksum-pinned existing-IAM Cloud SQL transport
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.28.0/cloud-sql-proxy.linux.amd64 -o "$RUNNER_TEMP/messaging-cloud-sql-proxy"
+          printf '%s  %s\n' c01a2dc25c5ec6441fb05fe2d23e51e5290b3c06cc56f5e9c749806f335bd82e "$RUNNER_TEMP/messaging-cloud-sql-proxy" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/messaging-cloud-sql-proxy"
+          "$RUNNER_TEMP/messaging-cloud-sql-proxy" --address=127.0.0.1 --port=15306 ptonboard-dev:us-west3:ptonboard-mysql > "$RUNNER_TEMP/messaging-proxy.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/messaging-proxy.pid"
+          python3 - <<'PYWAIT'
+          import socket,time
+          for n in range(30):
+              try:
+                  with socket.create_connection(('127.0.0.1',15306),timeout=1):break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError('Named migration transport unavailable')
+          PYWAIT
+      - name: Read only aggregate delivery and queue receipts for approved ITSCO NLU campaign
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          SKIP_DB_CONNECT: '1'
+          NODE_ENV: production
+        run: node .github/release-ops/payroll-campaign-audit-20261203/run-production.mjs
+      - name: Retain schema, original history and operation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: payroll-campaign-readonly-proof
+          path: .github/release-ops/payroll-campaign-audit-20261203/*.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retire task transport
+        if: always()
+        run: |
+          python3 - <<'PYCLEAN'
+          import os,pathlib,signal
+          root=pathlib.Path(os.environ['RUNNER_TEMP']);p=root/'messaging-proxy.pid'
+          if p.exists():
+              pid=int(p.read_text());cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline')
+              if cmd.exists()and b'messaging-cloud-sql-proxy'in cmd.read_bytes():os.kill(pid,signal.SIGTERM)
+          for name in ['messaging-cloud-sql-proxy','messaging-proxy.pid','messaging-proxy.log']:(root/name).unlink(missing_ok=True)
+          print('Transport retired; no application identity or IAM grant created.')
+          PYCLEAN
