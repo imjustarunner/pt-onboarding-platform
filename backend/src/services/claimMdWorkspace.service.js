@@ -53,6 +53,8 @@ export async function billingWorkspace(user, query = {}, deps = dependencies) {
   const organizations = await billingWorkspaceAgencies(user, deps);
   const requested = query.agencyId == null || query.agencyId === '' ? null : Number(query.agencyId);
   if (requested !== null && (!Number.isSafeInteger(requested) || !organizations.some(a => a.id === requested))) throw denied();
+  const batchSelection = query.batchSelection === 'true';
+  if (batchSelection && !requested) throw denied();
   const scope = requested ? organizations.filter(a => a.id === requested) : organizations;
   const result = { organizations, claims: [], total: 0, page: Math.max(1, Math.min(100000, Number.parseInt(query.page, 10) || 1)), pageSize: 30,
     capabilities: { claims: true, enrollments: true, paymentPosting: true, scheduledReports: false, eft: true }, updatedAt: new Date().toISOString() };
@@ -71,6 +73,13 @@ export async function billingWorkspace(user, query = {}, deps = dependencies) {
     result.capabilities.drafts = work.draftsAvailable;
     result.capabilities.appointmentHistory = work.appointmentsAvailable;
   } catch (e) { if (!missingSchema(e)) throw e; result.capabilities.claims = false; }
+  if (batchSelection) {
+    const filtered = filterBillingWorkItems(workItems.filter(row => Number(row.agency_id)===requested), query, organizations);
+    return {batchClaims:filtered.filter(row => row.batchEditable && !row.administrativeArchive && !syntheticBillingRow(row))
+      .map(row => ({id:row.claimId,claimId:row.claimId,agency_id:row.agency_id,claim_reference:row.claim_reference,
+        batchInitial:row.batchInitial,batchEditable:true,billing_revision:row.billing_revision,payer_name:row.payer_name,
+        service_lines:row.service_lines.map(({lineNumber,procedureCode,modifiers})=>({lineNumber,procedureCode,modifiers}))}))};
+  }
   try {
     [enrollments] = await deps.clinical.execute(`SELECT agency_id, connection_id, billing_office_location_id, provider_npi, payer_id, enrollment_type, status, last_event_at
       FROM claimmd_enrollments WHERE agency_id IN (${allMarks})`, allIds);

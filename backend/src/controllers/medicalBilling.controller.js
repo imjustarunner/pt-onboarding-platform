@@ -2557,7 +2557,7 @@ export const signClinicalNote = async (req, res, next) => {
       const {reconcileClientEnrollmentStatus}=await import('../services/clientEnrollmentStatus.service.js');
       await reconcileClientEnrollmentStatus({clientId:note.client_id,agencyId:note.agency_id,actorUserId:req.user.id});
     } catch (error) { console.warn('[signClinicalNote] enrollment status needs reconciliation', error.code || 'RECONCILIATION_PENDING'); }
-    await reviewSubmittedNote(req,persisted);
+    await reviewSubmittedNote(req,{...persisted,clinical_version_id:originalRevision.id});
     return res.json({ ok: true, noteId, contentHash: hash, signedAt: persisted.provider_signed_at, needsSupervisorCosign: !!supervisor, providerSignature:{actorUserId:req.user.id,signerLabel:signerLabel || `Account ${req.user.id}`,signedAt:persisted.provider_signed_at,revisionId:originalRevision.id,contentHash:originalRevision.content_hash,evidence:{ipAddressRecorded:!!meta.attestation.ipAddress,userAgentRecorded:!!meta.attestation.userAgent}}, revisionId: originalRevision.id, revisionContentHash: originalRevision.content_hash, queueSynchronizationPending: !queueSynchronized, terminationTodo, intakePlanTodo, achievementTasks });
   } catch (e) {
     if (signingDb) { await signingDb.rollback(); signingDb.release(); signingDb=null; }
@@ -3489,11 +3489,11 @@ export const submitClaimToClaimMd = async (req, res, next) => {
         await assertOriginalTransmissionAllowed({ ...latestReview.claim, agency_id: agencyId }, db);
         const practiceClaimId = `practice-${claimId}`;
         const [queued] = await db.execute(`UPDATE clinical_claims SET claim_lifecycle = 'submitted', claim_status = 'SUBMITTED', member_id = NULL,
-          insurance_payload = ?, claimmd_connection_id = ?, rendering_npi = ?, destination_payer_id = ?,
+          insurance_payload = ?, claimmd_connection_id = ?, billing_npi = ?, rendering_npi = ?, destination_payer_id = ?,
           claimmd_last_status = 'PRACTICE', claimmd_submitted_at = NOW(), claimmd_claim_id = ?, claim_number = ?
           WHERE id = ? AND agency_id = ? AND is_deleted = 0
           AND claim_lifecycle IN ('ready','draft','rejected') AND billing_revision = ?`,
-          [encryptFamilyBilling(insurance, `claim-insurance:${agencyId}:${claimId}`), connectionId, payload.prov_npi || null, payload.payerid || null, practiceClaimId, payload.pcn, claimId, agencyId, claim.billing_revision]);
+          [encryptFamilyBilling(insurance, `claim-insurance:${agencyId}:${claimId}`), connectionId, payload.bill_npi || null, payload.prov_npi || null, payload.payerid || null, practiceClaimId, payload.pcn, claimId, agencyId, claim.billing_revision]);
         if (!queued.affectedRows) throw Object.assign(new Error('This claim changed or is already being submitted. Refresh its review.'), { status: 409 });
         await recordClaimEvent({ agencyId, claimId, connectionId, eventKey: `practice:${attemptId}`, eventType: 'approved_submission', status: 'PRACTICE', actorUserId: req.user.id, payload: { reviewHash, clinicalVersion, mode: 'practice', practice: true, payload, supervision, appliedOverrides: latestReview.appliedOverrides || [] } }, db);
         await recordClaimEvent({ agencyId, claimId, connectionId, eventKey: `practice-ack:${attemptId}`, eventType: 'acknowledgement', status: 'PRACTICE', actorUserId: req.user.id, payload: { messages: [{ message: 'Practice acknowledgement. This claim was not sent to Claim.MD or a payer.', status: 'PRACTICE' }], claimMdId: practiceClaimId } }, db);
@@ -3527,9 +3527,9 @@ export const submitClaimToClaimMd = async (req, res, next) => {
       await assertOriginalTransmissionAllowed({...latestReview.claim,agency_id:agencyId},db);
       await assertAssistantBillingCommand(req);
       const [queued] = await db.execute(`UPDATE clinical_claims SET claim_lifecycle = 'queued', member_id = NULL,
-        insurance_payload = ?, claimmd_connection_id = ?, rendering_npi = ?, destination_payer_id = ?, claim_number = ? WHERE id = ? AND agency_id = ? AND is_deleted = 0
+        insurance_payload = ?, claimmd_connection_id = ?, billing_npi = ?, rendering_npi = ?, destination_payer_id = ?, claim_number = ? WHERE id = ? AND agency_id = ? AND is_deleted = 0
         AND claim_lifecycle IN ('ready','draft','rejected') AND billing_revision = ?`,
-        [encryptFamilyBilling(insurance, `claim-insurance:${agencyId}:${claimId}`), connection.connectionId, payload.prov_npi || null, payload.payerid || null, payload.pcn, claimId, agencyId, claim.billing_revision]);
+        [encryptFamilyBilling(insurance, `claim-insurance:${agencyId}:${claimId}`), connection.connectionId, payload.bill_npi || null, payload.prov_npi || null, payload.payerid || null, payload.pcn, claimId, agencyId, claim.billing_revision]);
       if (!queued.affectedRows) throw Object.assign(new Error('This claim changed or is already being submitted. Refresh its review.'), { status: 409 });
       await recordClaimEvent({ agencyId, claimId, connectionId: connection.connectionId, eventKey: `submission:${attemptId}`,
         eventType: 'approved_submission', actorUserId: req.user.id, payload: { reviewHash, clinicalVersion, mode: connection.mode, payload,

@@ -257,3 +257,17 @@ it('shows one numbered claim with chronological attempts, field changes and paye
  const history=w.find('[aria-label="Claim history"]');expect(history.text()).toContain('002-2026-11-009');expect(history.text()).toContain('Earlier payer reference: 12');expect(history.text()).toContain('Line 1 charge: $25.00 → $30.00');expect(history.text()).toContain('Line 1 modifiers: None → U9');expect(history.text()).toContain('Paid $20.00');expect(history.text()).toContain('DEMO Biller');
  await history.find('button').trigger('click');await flushPromises();expect(history.findAll('article').map(a=>a.text())).toEqual([expect.stringContaining('Submitted'),expect.stringContaining('Billing fields updated'),expect.stringContaining('Payer adjudication posted')]);expect(history.find('button').exists()).toBe(false);w.unmount();
 });
+
+it.each([
+  { billing_npi:'', rendering_npi:'', expected:['1111111111','2222222222'] },
+  { billing_npi:'3333333333', rendering_npi:'4444444444', expected:['3333333333','4444444444'] }
+])('fills missing claim NPIs from the server while keeping saved billing fields intact',async ({expected,...saved})=>{
+  const draft={claim:{id:11,claim_lifecycle:'ready',...saved},lines:[],billingOffices:[{id:5,name:'Synthetic office'}],
+    npiDefaults:{billingNpi:'1111111111',renderingNpi:'2222222222',billingOfficeId:5}};
+  api.get.mockImplementation(async url=>({data:url.endsWith('/draft')?draft:{items:[],history:[]}}));
+  const w=mount(ClaimMdWorkspace,{props:{...props,section:'detail'}});
+  await flushPromises();await w.vm.editClaim(11);await flushPromises();
+  expect(w.findAll('input[pattern="[0-9]{10}"]').map(input=>input.element.value)).toEqual(expected);
+  expect(api.patch).not.toHaveBeenCalled();
+  w.unmount();
+});

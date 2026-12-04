@@ -12,7 +12,9 @@ export function createSubmissionReviewer({latest=latestNarrivaStatus,create=crea
    const saved=await latest(req.user,agencyId,noteId,{actorUserId});
    // Unavailable results are evidence too; retrying a signature must not launch
    // another AI request or erase the author's bypass/findings.
-   if(saved && saved.status!=='stale')return saved;
+   const revisionId=Number(note.clinical_version_id);
+   if(saved && saved.status!=='stale' && (!revisionId || Number(saved.submittedRevisionId)===revisionId
+      || ['passed','bypassed','action_required'].includes(saved.status)))return saved;
    const reviewRequest=Object.create(req);
    reviewRequest.body={agencyId,noteId};
    return create(reviewRequest,{submitted:true});

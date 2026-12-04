@@ -36,6 +36,7 @@ import { payerSetupRequests } from '../controllers/payerSetupRequest.controller.
 import { listSupervisedPayerPolicies, saveSupervisedPayerPolicy, supervisedProviderReadiness } from '../controllers/supervisedBilling.controller.js';
 import { runClaimAiReview, resolveClaimAiFinding } from '../controllers/claimMdWorkflow.controller.js';
 import { getBillingWorkspace, getBillingWorkspaceTransactions, getBillingDashboardSummary } from '../controllers/claimMdWorkspace.controller.js';
+import { updateClaimModifiers } from '../controllers/bulkClaimModifiers.controller.js';
 import { submitReadyClaimSet } from '../controllers/bulkClaimSubmit.controller.js';
 import { getInsuranceVerificationWorkspace } from '../controllers/insuranceVerificationWorkspace.controller.js';
 import { reviewClaim, claimHistory, claimDraft, listUndraftedNotes, correctClaim, searchClaimMdPayers, startClaimMdEnrollment, listClaimMdEnrollments, listClaimMdOffices, closeClaimWithoutSubmission } from '../controllers/claimMdWorkflow.controller.js';
@@ -726,6 +727,8 @@ router.post(
   ],
   saveClaimMdCredentials
 );
+
+router.post('/claims/bulk-modifiers', ...claimMdGate, updateClaimModifiers);
 
 router.post(
   '/claims/bulk-submit',

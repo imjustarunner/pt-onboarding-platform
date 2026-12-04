@@ -113,6 +113,20 @@ function authorOutputHash(source) {
  });
 }
 
+function signedOriginalEvidenceMatches(review, source) {
+ const note=source.source;
+ const author=Number(note.provider_signed_by_user_id || note.created_by_user_id);
+ const recordedAuthor=Number(review.actorUserId)===author && author===Number(note.created_by_user_id);
+ const validRecheck=review.submissionRecheck===true && Number(review.submittedAuthorUserId)===author;
+ const matchingRevision=!review.submittedRevisionId || Number(review.submittedRevisionId)===Number(note.clinical_version_id);
+ return !!source.noteId && !!note.provider_signed_at && Number(note.clinical_version_number)===1
+  && !note.clinical_version_pending_id && !Number(note.addendum_count)
+  && review.phase==='output' && Number(review.noteId)===Number(source.noteId)
+  && (recordedAuthor || validRecheck) && matchingRevision
+  && (!review.submittedContentHash || review.submittedContentHash===note.clinical_version_content_hash)
+  && !!review.authorOutputHash && review.authorOutputHash===authorOutputHash(source);
+}
+
 function generationClinicalEvidence(source) {
  const context=source.meta?.sessionContext || {};
  const date=source.source.date_of_service || source.meta?.dateOfService || context.dateOfService;
@@ -366,7 +380,7 @@ async function executeReview(id,user,input,req,source) {
   review.longitudinal=['90791','H0031'].includes(source.service.documentationCode || source.service.code)?null:longitudinal;
   review.stage='complete';
   review.scoring=reviewedScoring(review,source);
-  review.status=current.sourceHash===source.sourceHash?reviewedStatus(review):'stale';
+  review.status=current.sourceHash===source.sourceHash || signedOriginalEvidenceMatches(review,current) ? reviewedStatus(review) : 'stale';
   review.scoring=reviewedScoring(review,source);
   review.completedAt=new Date().toISOString();review.quickSignEligible=false;
   await persist(review);
@@ -503,15 +517,25 @@ function applyInheritedDecisions(review,source) {
  }
  if(!source.clinical.riskAssessmentIncluded && review.checks.find(check=>check.id==='risk_safety')?.status==='bypassed')review.riskAssessmentRequired=false;
 }
-export async function createNarrivaReview(req,{submitted=false}={}) {
+export async function createNarrivaReview(req,{submitted=false,recheckSource=null,earlierAuthorReview=null}={}) {
  const input={agencyId:positiveId(req.body?.agencyId),draftId:positiveId(req.body?.draftId),noteId:positiveId(req.body?.noteId),phase:req.body?.phase==='pre_generation'?'pre_generation':'output'};
  if(input.phase==='pre_generation' && !input.draftId)throw narrivaError(400,'Save the session narrative before checking it.');
- const source=await loadNarrivaSource(req.user,input),features=await narrivaFeatures(source.agencyId);
+ const source=recheckSource || await loadNarrivaSource(req.user,input),features=await narrivaFeatures(source.agencyId);
  if(input.phase==='pre_generation')requireReviewedObjectives(source.planReview);
  if(!features.compliance)throw narrivaError(403,'Narriva Compliance is disabled for this workspace.');
  const review={clientPresent:source.encounter.clientPresent,documentationCode:source.service.documentationCode || source.service.code,agencyId:source.agencyId,actorUserId:req.user.id,clientId:positiveId(source.client.id),clinicalSessionId:positiveId(source.source.clinical_session_id),draftId:input.draftId,noteId:input.noteId,phase:input.phase,backgroundQuality:!!input.draftId && !input.noteId && req.body?.backgroundQuality===true,inputHash:narrivaSourceHash(source.inputText),noteEvidenceHash:source.noteId?narrivaNoteEvidenceHash(source.source):null,draftEvidenceHash:source.draftId && source.phase==='output'?narrivaDraftEvidenceHash(source.source):null,sourceHash:source.sourceHash,rulesVersion:NARRIVA_RULES_VERSION,status:'running',checks:emptyNarrivaChecks(),scoring:pendingNarrivaScoring(),riskAssessmentIncluded:source.clinical.riskAssessmentIncluded===true,riskAssessmentRequired:false,quickSignEligible:false};
  if(submitted && input.noteId && source.source.provider_signed_at && source.source.clinical_version_id) {
   review.submittedRevisionId=Number(source.source.clinical_version_id);
+  review.submittedContentHash=source.source.clinical_version_content_hash || null;
+  review.authorOutputHash=authorOutputHash(source);
+  if(recheckSource){
+   review.submissionRecheck=true;
+   review.submittedAuthorUserId=Number(source.source.provider_signed_by_user_id || source.source.created_by_user_id);
+   // A repeat check can produce a score, but it cannot erase an earlier
+   // clinician decision that excluded Quick Sign.
+   review.earlierAuthorDecision=!!(earlierAuthorReview?.manualEdited || earlierAuthorReview?.qualityBypass
+    || earlierAuthorReview?.priorDecisions?.length || keptFindings(earlierAuthorReview || {}).length);
+  }
  }
  const prior=await reviewedChartCopy(req.user,source);
  if(prior){
@@ -553,14 +577,9 @@ async function evaluateStoredReview(user,review,source,writerGuidance){
  // Applying the original signature adds a revision and signature metadata.
  // Reuse the author's completed review only while that original clinical evidence
  // is identical. An addendum, changed encounter facts or newer risk still requires review.
- const signedOriginalMatches = !!source.noteId && !!source.source.provider_signed_at
-  && Number(source.source.clinical_version_number)===1 && !source.source.clinical_version_pending_id
-  && !Number(source.source.addendum_count) && review.phase==='output' && !!review.authorOutputHash
-  && Number(review.noteId)===Number(source.noteId)
-  && Number(review.actorUserId)===Number(source.source.provider_signed_by_user_id)
-  && Number(review.actorUserId)===Number(source.source.created_by_user_id)
-  && review.authorOutputHash===authorOutputHash(source);
- if((source.sourceHash!==review.sourceHash && !signedOriginalMatches) || review.rulesVersion!==NARRIVA_RULES_VERSION)review.status='stale';
+ if((source.sourceHash!==review.sourceHash && !signedOriginalEvidenceMatches(review,source))
+    || (review.submittedRevisionId && Number(review.submittedRevisionId)!==Number(source.source.clinical_version_id))
+    || review.rulesVersion!==NARRIVA_RULES_VERSION)review.status='stale';
  const {directAssessment}=clinicalServiceRequirements({clientPresent:source.encounter.clientPresent});
  if(directAssessment && source.clinical.riskRequiredFromPriorReview===true && review.riskAssessmentRequired!==true && review.status==='passed'){
   review.status='stale';
@@ -580,7 +599,7 @@ async function evaluateStoredReview(user,review,source,writerGuidance){
  }
  const features=await narrivaFeatures(review.agencyId);
  const policy=source.noteId?await resolveNoteDocumentationPolicy(source.source):null;
- review.quickSignEligible=!!(features.compliance && features.quickSign && review.phase!=='pre_generation' && !review.priorDecisions?.length && !source.meta.narrivaPreflight?.keptAsIs && !source.meta.narrivaSupervisorFlags?.length && !/treatment.?plan/i.test(String(source.meta.noteType || source.source.note_type || '')) && review.status==='passed' && review.scoring?.passed===true && review.checks.length===5 && review.checks.every(c=>c.status==='passed' && !c.findings?.length && !c.advisories?.some(advisory=>advisory.category==='risk')) && source.source.provider_signed_at && !source.source.supervisor_cosigned_at && !source.source.clinical_version_pending_id && Number(policy?.supervisorUserId)===Number(user.id) && Number(source.source.created_by_user_id)!==Number(user.id));
+ review.quickSignEligible=!!(features.compliance && features.quickSign && !review.earlierAuthorDecision && review.phase!=='pre_generation' && !review.priorDecisions?.length && !source.meta.narrivaPreflight?.keptAsIs && !source.meta.narrivaSupervisorFlags?.length && !/treatment.?plan/i.test(String(source.meta.noteType || source.source.note_type || '')) && review.status==='passed' && review.scoring?.passed===true && review.checks.length===5 && review.checks.every(c=>c.status==='passed' && !c.findings?.length && !c.advisories?.some(advisory=>advisory.category==='risk')) && source.source.provider_signed_at && !source.source.supervisor_cosigned_at && !source.source.clinical_version_pending_id && Number(policy?.supervisorUserId)===Number(user.id) && Number(source.source.created_by_user_id)!==Number(user.id));
  if(review.phase==='pre_generation' && Number(review.actorUserId)===Number(user.id) && ['running','action_required','passed','bypassed','stale','unavailable'].includes(review.status) && review.workingDraft){
    review.draftPreview=review.workingDraft;
    review.draftPreviewSections=parseNoteSections(review.workingDraft,{intake:['90791','H0031'].includes(source.service.documentationCode || source.service.code) && source.service.assessmentKind!=='additional',skipMse:source.encounter.clientPresent===false || /^H/.test(source.service.documentationCode || source.service.code || '')});
@@ -648,17 +667,61 @@ export async function latestNarrivaStatus(user,agencyId,noteId,{actorUserId}={})
 export async function recordedSubmissionReview(source) {
  const note=source.source;
  if(!note?.provider_signed_at || !note.clinical_version_id || !source.noteId)return null;
- const [rows]=await pool.execute(`SELECT result_encrypted,updated_at FROM narriva_reviews
-  WHERE agency_id=? AND clinical_note_id=? AND actor_user_id=? ORDER BY id DESC LIMIT 10`,
- [source.agencyId,source.noteId,note.provider_signed_by_user_id || note.created_by_user_id]);
+ const author=Number(note.provider_signed_by_user_id || note.created_by_user_id);
+ const [rows]=await pool.execute(`SELECT id,actor_user_id,result_encrypted,updated_at FROM narriva_reviews
+  WHERE agency_id=? AND clinical_note_id=? ORDER BY id DESC LIMIT 30`, [source.agencyId,source.noteId]);
  for(const row of rows) {
   const saved=parse(maybeDecryptNotePayload(row.result_encrypted));
   if(Number(saved.submittedRevisionId)!==Number(note.clinical_version_id) || saved.phase!=='output')continue;
-  return saved.status==='running' && Date.now()-new Date(row.updated_at).getTime()>300000
-   ? {...saved,status:'unavailable'} : saved;
+  if(Number(row.actor_user_id)!==author && !(saved.submissionRecheck===true && Number(saved.submittedAuthorUserId)===author))continue;
+  const status=saved.status==='running' && Date.now()-new Date(row.updated_at).getTime()>300000 ? 'unavailable' : saved.status;
+  return {...saved,id:Number(row.id),status};
  }
  return null;
 }
+async function canRecheckSubmission(user,source) {
+ const note=source.source;
+ if(!note.provider_signed_at || note.supervisor_cosigned_at || !note.clinical_version_id
+   || Number(note.clinical_version_number)!==1 || note.clinical_version_pending_id || Number(note.addendum_count)
+   || Number(note.provider_signed_by_user_id || note.created_by_user_id)===Number(user.id))return false;
+ const policy=await resolveNoteDocumentationPolicy(note);
+ return Number(policy.supervisorUserId)===Number(user.id) && (await narrivaFeatures(source.agencyId)).compliance;
+}
+
+export async function currentNarrivaNoteStatus(user,{agencyId,noteId}) {
+ const source=await loadNarrivaSource(user,{agencyId,noteId});
+ const captured=await recordedSubmissionReview(source);
+ const review=captured
+  ? await evaluateStoredReview(user,await readStoredReview(captured.id),source)
+  : await latestNarrivaStatus(user,agencyId,noteId,{actorUserId:Number(source.source.created_by_user_id)});
+ const canRecheck=await canRecheckSubmission(user,source);
+ return {review,canRecheck};
+}
+
+const pendingSubmissionRechecks=new Map();
+export async function recheckNarrivaSubmission(req) {
+ const agencyId=positiveId(req.body.agencyId),noteId=positiveId(req.params.noteId);
+ const source=await loadNarrivaSource(req.user,{agencyId,noteId});
+ if(!await canRecheckSubmission(req.user,source))throw narrivaError(403,'The assigned supervisor can recheck an original note awaiting approval.');
+ if(Number(req.body.revisionId)!==Number(source.source.clinical_version_id))throw narrivaError(409,'The signed note version changed. Reload it before rechecking.');
+ const key=`${agencyId}:${noteId}:${source.source.clinical_version_id}`;
+ if(pendingSubmissionRechecks.has(key))return pendingSubmissionRechecks.get(key);
+ const job=(async()=>{
+  const captured=await recordedSubmissionReview(source);
+  if(captured){
+   const current=await evaluateStoredReview(req.user,await readStoredReview(captured.id),source);
+   if(!['stale','unavailable'].includes(current.status))return current;
+  }
+  const earlierAuthorReview=await latestNarrivaStatus(req.user,agencyId,noteId,{actorUserId:Number(source.source.created_by_user_id)});
+  if(earlierAuthorReview && ['passed','bypassed','action_required'].includes(earlierAuthorReview.status))return earlierAuthorReview;
+  const reviewRequest=Object.create(req);
+  reviewRequest.body={agencyId,noteId};
+  return createNarrivaReview(reviewRequest,{submitted:true,recheckSource:source,earlierAuthorReview});
+ })();
+ pendingSubmissionRechecks.set(key,job);
+ try{return await job;}finally{pendingSubmissionRechecks.delete(key);}
+}
+
 export function submissionReviewDisplay(review) {
  const complete=review && ['passed','bypassed','action_required'].includes(review.status);
  return { aiSummary:complete ? review.quickSummary || null : null, submissionReview:{
