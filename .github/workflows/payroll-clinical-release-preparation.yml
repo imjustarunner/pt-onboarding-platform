@@ -31,7 +31,6 @@ jobs:
       DB_USER: fixture_only
       DB_PASSWORD: unused
       NODE_OPTIONS: --max-old-space-size=4096 --experimental-sqlite
-      PAYROLL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
       PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +43,8 @@ jobs:
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
       - name: Native MySQL8 financial and migration acceptance
+        env:
+          PAYROLL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
         run: node backend/src/scripts/payrollRequestedActionsReleaseNative.mjs
       - name: Combined payroll and clinical regressions
         run: |
