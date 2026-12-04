@@ -10,7 +10,9 @@ const fixture = () => JSON.parse(fs.readFileSync(new URL('../__fixtures__/pilot.
 const plain = value => JSON.parse(JSON.stringify(value));
 async function definitions() {
   return loadSource(new URL('../../services/documentTrainingContent.js', import.meta.url), {
-    'node:fs': fs, 'node:crypto': crypto,
+    // Exercise the real definition helpers with a tracked synthetic definition.
+    // Unit checks do not require the separately authenticated official library.
+    'node:fs': { readFileSync: () => JSON.stringify(fixture().definition) }, 'node:crypto': crypto,
     './handbookTenant.js': { handbookTenant: a => a.slug }, './companyReferenceContent.js': { referenceAllowed: () => true },
     '../utils/hireClinicalProfile.js': { needsClinicalProfile: () => false }, '../utils/credentialNormalization.js': { isBachelorsCredentialText: () => false },
     '../content/programRateTrainingAmendment.js': { applyProgramRateTrainingAmendment: d => d },
