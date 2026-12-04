@@ -6,7 +6,7 @@ export const MEETING_TYPES = {
 export const ADMIN_ONLY_MEETING_TYPES = new Set(['leadership_circle', 'supervisors_meeting']);
 export function defaultMeetingSettings(type = 'general') {
   return { agenda: type !== 'interview', goals: type !== 'interview', actionItems: type !== 'interview',
-    attendance: true, transcription: type !== 'training', screenShare: true, dialIn: false,
+    attendance: true, rsvpEnabled: true, transcription: type !== 'training', screenShare: true, dialIn: false,
     compensation: ['interview','training','huddle','cpa','mentorship','admin','town_hall','evaluation','leadership_circle','supervisors_meeting'].includes(type),
     reminders: type === 'training' ? [10080,1440,60] : type === 'interview' ? [10080,1440,60,5] : ['business_days_3', 1440, 5] };
 }
@@ -14,10 +14,14 @@ export function parseMeetingSettings(raw) {
   if (typeof raw === 'string') { try { return JSON.parse(raw); } catch { return {}; } }
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 }
+export function meetingRsvpEnabled(event = {}) {
+  return parseMeetingSettings(event.meeting_settings_json).rsvpEnabled !== false;
+}
+
 export function normalizeMeetingSettings(raw, defaults = defaultMeetingSettings()) {
   const input = parseMeetingSettings(raw);
   const result = { ...defaults };
-  for (const key of ['agenda','goals','actionItems','attendance','transcription','screenShare','compensation','dialIn','includeGoogleDialIn']) {
+  for (const key of ['agenda','goals','actionItems','attendance','transcription','screenShare','compensation','dialIn','includeGoogleDialIn','rsvpEnabled']) {
     if (input[key] !== undefined) {
       if (typeof input[key] !== 'boolean') throw Object.assign(new Error(`Invalid meeting setting: ${key}`), { status: 400 });
       result[key] = input[key];

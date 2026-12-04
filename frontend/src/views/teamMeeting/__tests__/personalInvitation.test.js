@@ -22,7 +22,7 @@ describe('personal meeting entry',()=>{
     const wrapper=render();expect(wrapper.findAll('button')).toHaveLength(0);await flushPromises();
     expect(m.get).toHaveBeenCalledWith('/meeting-invitations/personal',{skipAuthRedirect:true,params:{details:1,eventId:'19'}});
     expect(wrapper.findAll('button')).toHaveLength(2);expect(wrapper.find('textarea').exists()).toBe(false);
-    expect(wrapper.text()).toContain(label);expect(wrapper.text()).toContain('does not record attendance time');
+    expect(wrapper.text()).toContain(label);expect(wrapper.text()).toContain('Attendance time is tracked separately.');
     expect(wrapper.text()).not.toContain('no online video link');
     await wrapper.get('button').trigger('click');await flushPromises();
     expect(m.post).toHaveBeenCalledWith('/meeting-invitations/personal/rsvp',{eventId:19,response:'accepted',reason:''},{skipAuthRedirect:true});
@@ -122,4 +122,16 @@ it('shows RSVP REQUIRED and saves a transition No with one deliberate response c
  Object.assign(m.query,{rsvp:'1',eventId:'19',response:'declined'});m.get.mockResolvedValue({data:{meeting:{transitionSequence:true,attendance:{tier:'mandatory',label:'Required'},title:'ITSCO transition'}}});m.post.mockResolvedValue({data:{ok:true}});
  const w=render();await flushPromises();expect(w.get('h1').text()).toContain('RSVP REQUIRED');expect(w.find('textarea').exists()).toBe(false);expect(m.post).not.toHaveBeenCalled();
  await w.findAll('button').find(b=>b.text()==='I can’t make it').trigger('click');await flushPromises();expect(m.post).toHaveBeenCalledWith('/meeting-invitations/personal/rsvp',{eventId:19,response:'declined',reason:''},{skipAuthRedirect:true});w.unmount();
+});
+
+it('offers a join path without prompting on an old RSVP link after RSVP is disabled', async () => {
+  Object.assign(m.query, { rsvp:'1', eventId:'19' });
+  m.get.mockResolvedValue({ data: { meeting: { title:'Town Hall', rsvpEnabled:false } } });
+  const wrapper = mount(PersonalMeetingInvitationView, { global:{ stubs:{ RouterLink: { template:'<a><slot /></a>' } } } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('RSVP is turned off');
+  expect(wrapper.findAll('button').some(button => button.text().includes('attending'))).toBe(false);
+  expect(wrapper.text()).toContain('Open session');
+  expect(m.post).not.toHaveBeenCalled();
+  wrapper.unmount();
 });

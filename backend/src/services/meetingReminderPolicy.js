@@ -1,9 +1,10 @@
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { utcDateToZonedParts, zonedWallTimeToUtc } from '../utils/zonedWallTime.util.js';
-import { defaultMeetingSettings, parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { defaultMeetingSettings, meetingRsvpEnabled, parseMeetingSettings } from './meetingSettingsPolicy.js';
 export function trainingReminderDescription(event, { isRequired = true } = {}) {
   if (event.notify_participants != null && !Number(event.notify_participants)) return 'Reminder emails are turned off for this training.';
   const settings = parseMeetingSettings(event.meeting_settings_json);
+  if (!meetingRsvpEnabled(event)) return 'Any scheduled reminders are sent before the training.';
   if (settings.trainingReminderMode === 'configured_only') {
     const reminders = (settings.reminders || []).map(minutes => minutes === 'business_days_3' ? '3 business days' : minutes % 1440 === 0 ? `${minutes / 1440} day${minutes === 1440 ? '' : 's'}` : minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`);
     return reminders.length ? `This event uses a special reminder schedule: ${reminders.join(', ')} before each date, including confirmed attendees. Declining stops these reminders.` : 'Reminders are turned off for this event.';
@@ -17,7 +18,7 @@ export function meetingReminderSchedule(event, { rsvp = 'pending', isRequired = 
   if (event.meeting_subtype==='training' && rsvp==='declined') return [];
   const configured = settings.reminders ?? (event.meeting_subtype === 'interview'
     ? defaultMeetingSettings('interview').reminders : event.reminder_minutes === null ? [] : [event.reminder_minutes ?? 5]);
-  const keys=event.meeting_subtype==='training' && settings.trainingReminderMode!=='configured_only'
+  const keys=event.meeting_subtype==='training' && meetingRsvpEnabled(event) && settings.trainingReminderMode!=='configured_only'
     ? rsvp==='accepted' ? [1440,5] : !isRequired ? [10080,4320] : configured
     : configured;
   return keys.map(key=>{

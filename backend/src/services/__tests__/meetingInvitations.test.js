@@ -185,3 +185,14 @@ it('includes the host’s reason in the team meeting cancellation notice', async
     expect(message.text).toContain('The selected occurrence stays on the calendar.');
   }
 });
+
+it.each(['town_hall','huddle','training','interview'])('keeps the join link and removes RSVP prompts for %s when disabled', subtype => {
+  const url = 'https://tenant2.example.com/join/invitation/personal';
+  const result = meetingInvitationContent({
+    events:[{...event,kind:subtype==='huddle'?'HUDDLE':'TEAM_MEETING',meeting_subtype:subtype,meeting_settings_json:{rsvpEnabled:false}}],
+    joinUrl:url, hostName:'Synthetic host'
+  });
+  expect(result.text).toContain(url);
+  expect(result.html).not.toContain('?rsvp=');
+  expect(result.text).not.toContain('Please RSVP');
+});

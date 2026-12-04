@@ -1,3 +1,4 @@
+import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import Agency from '../models/Agency.model.js';
 import { resolveMeetingRecipient } from './meetingRecipientIdentity.service.js';
 import { resolveInterviewSender } from './hiringInterviewSender.service.js';
@@ -42,6 +43,7 @@ export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminde
   const zone = event.event_timezone || interview?.interview_timezone || 'America/Denver';
   const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'short', timeZone: zone });
   const when = `${date.formatRange(parseUtcDate(event.start_at), parseUtcDate(event.end_at))} (${zone})`;
+  const rsvpEnabled = meetingRsvpEnabled(event);
   const rsvp = new URL(joinUrl);
   rsvp.searchParams.set('rsvp', '1');
   rsvp.searchParams.set('eventId', String(event.id));
@@ -54,16 +56,16 @@ export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminde
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0;background:#f0f5f2;border:1px solid #dce6e1;border-radius:10px"><tr><td style="padding:18px"><strong>${escapeInterviewHtml(title)}</strong><br>${escapeInterviewHtml(when)}</td></tr></table>
     ${emailActionButton('Join interview', joinUrl, true)}
     <p style="font-size:13px;color:#546c62">This personal email link identifies you as the invited staff member and opens only this interview. No app sign-in is required. Do not forward it.</p>
-    <h2 style="font-size:19px">Will you attend?</h2>
+    ${rsvpEnabled ? `<h2 style="font-size:19px">Will you attend?</h2>
     ${emailActionButton('Yes, I’m attending', choiceUrl('accepted'))}
     ${emailActionButton('I can’t attend', choiceUrl('declined'))}
-    <p style="font-size:13px;color:#546c62">Confirm your response on the page that opens. RSVP does not record attendance or paid time.</p>
+    <p style="font-size:13px;color:#546c62">Confirm your response on the page that opens. RSVP does not record attendance or paid time.</p>` : ''}
     <p>For eligible hourly staff, actual interview attendance is recorded for payroll using your assigned administrative or indirect-time rate. Salaried coverage and existing payroll review still apply.</p>
     <p>Questions or a scheduling conflict? Reply to this email to reach ${escapeInterviewHtml(agencyName)} People Operations.</p>` });
   return {
     senderIdentityId: identity.id, fromDisplayNameOverride: `${agencyName} People Operations`, replyToOverride: identity.from_email,
     to: recipient.email, userId: user.id, subject: `${heading} · ${title}`, html,
-    text: `Plotline · ${agencyName}\n${message}\n${title}\n${when}\nJoin: ${joinUrl}\nRSVP: ${rsvp.href}`,
+    text: `Plotline · ${agencyName}\n${message}\n${title}\n${when}\nJoin: ${joinUrl}${rsvpEnabled ? `\nRSVP: ${rsvp.href}` : ''}`,
     templateType: reminder ? 'meeting_join_reminder' : 'meeting_invited', source: 'auto'
   };
 }

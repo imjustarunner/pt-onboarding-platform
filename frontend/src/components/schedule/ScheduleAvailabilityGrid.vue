@@ -51,7 +51,7 @@
       </template>
     </dialog>
     <ScheduledTrainingEditor v-if="trainingEditorOpen && canScheduleTraining(authStore.user)" :agency-id="trainingDraft.agencyId" :initial="trainingDraft" @close="trainingEditorOpen=false" @saved="refreshScheduleSummaryInBackground()" />
-    <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.invited" /></section></div></Teleport>
+    <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.canJoin ?? $event.invited" /></section></div></Teleport>
     <div class="sched-toolbar" data-tour="my-schedule-toolbar">
       <UpcomingGoogleRoomRepair v-if="effectiveAgencyId && !teamCalendar && !teamAvailabilityOnly && !hideOfficeAndCalendarIntegration
         && (Number(userId) === Number(authStore.user?.id) || ['admin','super_admin','agency_admin','backoffice_admin','scheduler'].includes(authStore.user?.role))"
@@ -1908,10 +1908,11 @@
             @open-notes="editorWorkspaceTab = 'note'"
           />
           <SupervisionRsvpSummary
-            v-if="editorIsSupervision && isAppointmentEditMode && Number(selectedSupvSessionId) > 0 && editorWorkspaceTab === 'info'"
+            v-if="editorIsSupervision && isAppointmentEditMode && selectedSupvSession?.rsvpEnabled !== false && Number(selectedSupvSessionId) > 0 && editorWorkspaceTab === 'info'"
             :people="supvSessionAttendees" :can-see-declined="supvCanSeeDeclined"
             :loading="supvSessionAttendeesLoading" :error="supvSessionAttendeesError"
           />
+          <button v-if="editorIsSupervision && editorWorkspaceTab === 'info' && selectedSupvSession?.sessionType === 'individual' && selectedSupvSession?.rsvpEnabled !== false && selectedSupvSession?.role === 'supervisee' && canJoinSelectedSupvSession" type="button" class="btn btn-secondary btn-sm" @click="personalSupervisionRsvp = { session: selectedSupvSession }">RSVP</button>
           <SupervisionShareLink v-if="editorIsSupervision && isAppointmentEditMode && selectedSupvSession?.sessionType === 'group' && canJoinSelectedSupvSession && editorWorkspaceTab === 'info'" :session-id="Number(selectedSupvSessionId)" />
           <div
             v-show="editorWorkspaceTab === 'info'"
@@ -1994,6 +1995,7 @@
               <a :href="editorMeetingScheduleLink">Open meeting in My Schedule</a>
               <button type="button" class="btn btn-secondary btn-sm" @click="copyMeetingScheduleLink">Copy meeting link</button>
             </div>
+            <ScheduleQuickRsvp v-if="editorIsMeeting && !canSeeMeetingRoster && editingScheduleStackItem && showQuickRsvp(editingScheduleStackItem)" :event="editingScheduleStackItem" can-change @saved="onQuickRsvpSaved" />
             <MeetingParticipantsDetails v-if="editorIsMeeting && Number(scheduleEventEditId || 0) && canSeeMeetingRoster" :event-id="scheduleEventEditId" />
             <aside
               v-if="showSupervisionAgendaWorkspace"
@@ -2242,6 +2244,7 @@
               v-model:dial-in-enabled="supervisionDialInEnabled"
               :dial-in-required="supervisionDialInRequired"
               v-model:attendance-reminders="supervisionAttendanceReminders"
+              v-model:rsvp-enabled="supervisionRsvpEnabled"
               v-model:notify-participants="notifyMeetingParticipants"
               v-model:group-mode="supervisionGroupModeEnabled"
               v-model:signup-only="supervisionSignupOnlyEnabled"
@@ -3852,6 +3855,7 @@
               v-model:dial-in-enabled="supervisionDialInEnabled"
               :dial-in-required="supervisionDialInRequired"
               v-model:attendance-reminders="supervisionAttendanceReminders"
+              v-model:rsvp-enabled="supervisionRsvpEnabled"
               v-model:notify-participants="notifyMeetingParticipants"
               v-model:group-mode="supervisionGroupModeEnabled"
               v-model:signup-only="supervisionSignupOnlyEnabled"
@@ -19217,6 +19221,7 @@ const supervisionMandatoryAttendeeIds = ref([]);
 const supervisionMandatoryPanelOpen = ref(true);
 const supervisionSignupOnlyEnabled = ref(false);
 const supervisionSignupInvitationEnabled = ref(false);
+const supervisionRsvpEnabled = ref(true);
 const supvSignupBusy = ref(false);
 const supvSignupError = ref('');
 const supervisionPresenterIds = ref([]);
@@ -21279,6 +21284,7 @@ const openSlotActionModal = async ({
   supervisionLockedGroups.value = [];
   supervisionSignupOnlyEnabled.value = false;
   supervisionSignupInvitationEnabled.value = false;
+  supervisionRsvpEnabled.value = true;
   supvSignupBusy.value = false;
   supvSignupError.value = '';
   supervisionPresenterIds.value = [];
@@ -25152,6 +25158,7 @@ const submitRequest = async () => {
           waitingRoomEnabled: !!editorSupervisionWaitingRoomEnabled.value,
           reminderMinutes: meetingReminderMinutes.value,
       reminderOffsets: supervisionReminderOffsets.value,
+      rsvpEnabled: supervisionRsvpEnabled.value,
       dialInEnabled: supervisionDialInRequired.value || supervisionDialInEnabled.value,
       ...(supervisionGroupModeEnabled.value ? { attendanceReminders: supervisionAttendanceReminders.value } : {}),
                   meetingSettings: meetingSettings.value,
@@ -25556,6 +25563,7 @@ watch(supervisionGroupModeEnabled, (enabled) => {
     supervisionMandatoryAttendeeIds.value = [];
     supervisionSignupOnlyEnabled.value = false;
   supervisionSignupInvitationEnabled.value = false;
+  supervisionRsvpEnabled.value = true;
   }
 });
 
@@ -26751,6 +26759,7 @@ const openSupvModal = (dayName, hour) => {
   supervisionEditingDialInRequired.value = first.dialInRequired === true;
   supervisionReminderOffsets.value = first.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = first.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = first.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = first.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = first.notifyParticipants !== false;
   supvCreateMeetLink.value = false;
@@ -26805,6 +26814,7 @@ watch(selectedSupvSessionId, (id) => {
   supervisionEditingDialInRequired.value = ev.dialInRequired === true;
   supervisionReminderOffsets.value = ev.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = ev.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = ev.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = ev.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = ev.notifyParticipants !== false;
   supvStartIsoLocal.value = toDatetimeLocalValue(parseMaybeDate(ev.startAt));
@@ -26996,6 +27006,7 @@ const saveSupvSession = async ({ closeScheduleShell = false, scope = null, pastC
       waitingRoomEnabled: !!editorSupervisionWaitingRoomEnabled.value,
       reminderMinutes: meetingReminderMinutes.value,
       reminderOffsets: supervisionReminderOffsets.value,
+      rsvpEnabled: supervisionRsvpEnabled.value,
       dialInEnabled: supervisionDialInRequired.value || supervisionDialInEnabled.value,
       ...(supervisionGroupModeEnabled.value ? { attendanceReminders: supervisionAttendanceReminders.value, signupInvitationEnabled: supervisionSignupInvitationEnabled.value } : {}),
                   meetingSettings: meetingSettings.value,
@@ -28387,6 +28398,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
     JSON.stringify(meetingSettings.value?.reminders || []) !== JSON.stringify(item?.meetingSettings?.reminders ?? (item?.reminderMinutes === null ? [] : [item?.reminderMinutes ?? 5]))
     || notifyMeetingParticipants.value !== (item?.notifyParticipants !== false)
     || meetingAgencyOpen.value !== (item?.agencyOpen === true)
+    || (meetingSettings.value?.rsvpEnabled !== false) !== (item?.meetingSettings?.rsvpEnabled !== false)
   );
   if (!canonicalAppointmentId && !scope && (timeChanged || remindersChanged) && seriesId) {
     await askSeriesEditScope({
@@ -28836,6 +28848,7 @@ const openSupervisionEditInScheduleModal = (dayName, hour, preferredId = 0, skip
   const actorId = Number(authStore.user?.id || 0);
   if (!skipRsvp && actorId === Number(props.userId)
     && String(first.sessionType || '').toLowerCase() === 'group'
+    && first.rsvpEnabled !== false
     && !isSupervisionFacilitator(first, actorId)
     && !isScheduleEventTerminal(first) && !first.liveEndedAt
     && (parseMaybeDate(first.endAt)?.getTime() > Date.now() || first.status === 'IN_PROGRESS')
@@ -28853,6 +28866,7 @@ const openSupervisionEditInScheduleModal = (dayName, hour, preferredId = 0, skip
   supervisionEditingDialInRequired.value = first.dialInRequired === true;
   supervisionReminderOffsets.value = first.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = first.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = first.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = first.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = first.notifyParticipants !== false;
   supvCreateMeetLink.value = false;
@@ -29284,6 +29298,8 @@ const scheduleEventStackExtras = (ev) => {
   if (kind === 'TEAM_MEETING' || kind === 'HUDDLE') return {
     agencyOpen: ev?.agencyOpen === true,
     platformVideoEnabled: ev?.platformVideoEnabled ?? null,
+    canRsvp: ev?.canRsvp === true,
+    myRsvp: ev?.myRsvp || null,
     locationText: ev?.locationText || null
   };
   if (kind !== 'COMPANY_EVENT_BOOKING' && kind !== 'COMPANY_EVENT_OPEN') return {};

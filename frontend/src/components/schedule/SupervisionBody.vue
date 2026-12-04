@@ -112,6 +112,10 @@
         </div>
       </div>
 
+      <label v-if="showControls" class="supb-check">
+        <input type="checkbox" :checked="rsvpEnabled" :disabled="disabled" @change="emit('update:rsvpEnabled', $event.target.checked)" />
+        Allow participants to RSVP
+      </label>
       <div v-if="showNotifyOption && notifyParticipants && showControls && groupMode && !signupOnly">
         <h4>Mandatory attendees</h4>
         <p class="supb-hint">Interns attend unpaid and record indirect internship hours. Other compensation follows eligibility.</p>
@@ -364,6 +368,7 @@ const props = defineProps({
   waitingRoomEnabled: { type: Boolean, default: true },
   /** When false: no branded app invitation or join reminder emails. */
   notifyParticipants: { type: Boolean, default: true },
+  rsvpEnabled: { type: Boolean, default: true },
   reminderOffsets: { type: Array, default: null },
   attendanceReminders: { type: Object, default: null },
   reminderMinutes: { type: Number, default: 5 },
@@ -402,6 +407,7 @@ const emit = defineEmits([
   'update:dialInEnabled',
   'update:waitingRoomEnabled',
   'update:notifyParticipants',
+  'update:rsvpEnabled',
   'update:reminderMinutes',
   'update:reminderOffsets',
   'update:attendanceReminders',

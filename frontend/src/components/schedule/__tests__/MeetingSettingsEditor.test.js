@@ -21,7 +21,7 @@ it('clears every editable meeting option and preset/custom reminder in one updat
   await button(wrapper, 'Deselect all').trigger('click');
   expect(wrapper.emitted('update:modelValue')).toEqual([[{
     dialIn: false, includeGoogleDialIn:false, agenda: false, goals: false, actionItems: false, attendance: false,
-    transcription: false, screenShare: false, compensation: false, reminders: []
+    transcription: false, screenShare: false, compensation: false, rsvpEnabled: false, reminders: []
   }]]);
   expect(api.put).not.toHaveBeenCalled();
   wrapper.unmount();
@@ -70,5 +70,14 @@ it('can turn off all reminder emails while email invitations stay enabled', asyn
 it('preserves the off state of a legacy meeting without stored settings', async () => {
   const wrapper = await mountEditor(true, { modelValue: null, legacyReminders: [] });
   expect(wrapper.emitted('update:modelValue').at(-1)[0].reminders).toEqual([]);
+  wrapper.unmount();
+});
+
+it('turns off RSVP without changing the configured reminder times', async () => {
+  const wrapper = await mountEditor();
+  const input = wrapper.findAll('label').find(label => label.text().includes('Allow participants to RSVP')).find('input');
+  expect(input.element.checked).toBe(true);
+  await input.setValue(false);
+  expect(wrapper.emitted('update:modelValue').at(-1)[0]).toEqual({ ...settings(), rsvpEnabled: false });
   wrapper.unmount();
 });

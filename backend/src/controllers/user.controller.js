@@ -31,7 +31,7 @@ import { isClientCalendarEvent, isLinkedClientCalendarCopy } from '../services/c
 import { randomUUID } from 'node:crypto';
 import { captureMeetingChange, queueMeetingChange } from '../services/meetingScheduleChanges.service.js';
 import { saveEventMeetingSettings, assertMeetingCompensationSetting } from '../services/meetingSettings.service.js';
-import { ADMIN_ONLY_MEETING_TYPES, isAgencyOpenTeamMeeting, meetingTypeForEvent, normalizeMeetingSettings, parseMeetingSettings, resolveAgencyOpenMeeting } from '../services/meetingSettingsPolicy.js';
+import { ADMIN_ONLY_MEETING_TYPES, isAgencyOpenTeamMeeting, meetingRsvpEnabled, meetingTypeForEvent, normalizeMeetingSettings, parseMeetingSettings, resolveAgencyOpenMeeting } from '../services/meetingSettingsPolicy.js';
 import { getPasswordRecoverySsoState, passwordRecoveryRequiresSupport } from '../services/passwordRecoveryPolicy.service.js';
 import { tenantMeetingBase } from '../utils/tenantMeetingUrl.js';
 import { reminderMinutes as normalizeMeetingReminder } from '../services/meetingInvitationPolicy.js';
@@ -4801,6 +4801,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
           reminderOffsets: parseMeetingSettings(r.meeting_settings_json).reminders,
           attendanceReminders: parseMeetingSettings(r.meeting_settings_json).attendanceReminders,
           signupInvitationEnabled: parseMeetingSettings(r.meeting_settings_json).signupInvitationEnabled === true,
+          rsvpEnabled: meetingRsvpEnabled(r),
           timeZone: r.event_timezone || null,
           hostJoinUrl: joinableSession && hostJoinToken
             ? joinUrlForSupervision(await resolveMeetingBase(r.agency_id), hostJoinToken)
@@ -4977,6 +4978,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
           isTrainingPayEligible: Number(r.is_training_pay_eligible || 0) === 1,
           meetingSubtype: meetingSubtypeNorm,
           agencyOpen,
+          rsvpEnabled: meetingRsvpEnabled(r),
           platformVideoEnabled: r.platform_video_link == null ? null : Number(r.platform_video_link) === 1,
           locationText: (kind === 'TEAM_MEETING' || kind === 'HUDDLE') && (!isPrivate || canSeePrivateTitle)
             ? String(r.location_text || '').trim() || null : null,
@@ -5081,15 +5083,18 @@ export const getUserScheduleSummary = async (req, res, next) => {
                 !!e?.canEdit
                 || (isAdminMeeting && actorIsInvitee)
               );
+              const canRsvp = e.rsvpEnabled && !cancelled && !e.meetingCompleted && e.meetingSubtype !== 'training'
+                && (actorIsInvitee || (e.agencyOpen && actorId === Number(providerId)));
               if (e.agencyOpen && !actorIsInvitee && !e.canEdit) {
-                return { ...e, htmlLink: null, attendeeUserIds: [], invitedGroupIds: [], attendees: [], canRsvp: false, canReschedule: false };
+                return { ...e, htmlLink: null, attendeeUserIds: [], invitedGroupIds: [], attendees: [], canRsvp,
+                  myRsvp: myResponses.get(eid) || null, canReschedule: false };
               }
               return {
                 ...e,
                 attendeeUserIds,
                 ...(interviewDetails.has(eid) ? { interview: interviewDetails.get(eid) } : {}),
-                canRsvp: actorIsInvitee && !cancelled && !e.meetingCompleted && String(e.meetingSubtype || '').toLowerCase() !== 'training',
-                myRsvp: actorIsInvitee ? myResponses.get(eid) || null : null,
+                canRsvp,
+                myRsvp: canRsvp || actorIsInvitee ? myResponses.get(eid) || null : null,
                 invitedGroupIds: (byEventGroups.get(eid) || []).map((n) => Number(n)).filter((n) => n > 0),
                 attendees: details.map((d) => {
                   const firstName = String(d.firstName || '').trim();

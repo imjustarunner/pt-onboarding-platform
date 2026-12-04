@@ -1,6 +1,7 @@
 import { supervisionAbsenceWindow, absenceCoversSession } from './supervisionRsvpAbsence.service.js';
 import pool from '../config/database.js';
 import { withRecurringScheduleEdit } from './recurringScheduleCancellation.service.js';
+import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { isSignupOpen } from './supervisionSignup.service.js';
 import { supervisionCalendarStaffSql } from '../utils/supervisionCalendarAudience.js';
@@ -10,7 +11,7 @@ const personalRsvpQuery = `SELECT s.*,a.user_id AS attendee_user_id,COALESCE(a.s
  AND EXISTS(SELECT 1 FROM user_agencies ua JOIN users u ON u.id=ua.user_id WHERE ua.user_id=? AND (ua.agency_id=s.agency_id OR JSON_CONTAINS(JSON_EXTRACT(s.meeting_settings_json,'$.audienceAgencyIds'),CAST(ua.agency_id AS JSON))) AND ua.is_active=1 AND u.is_active=1
  AND (a.user_id IS NOT NULL OR (ua.agency_id=s.agency_id AND ${supervisionCalendarStaffSql('u', 'ua')})))`;
 function canRespondToSession(session, now) {
- if (!session || session.live_ended_at || session.calendar_deleted_at || !['SCHEDULED','IN_PROGRESS'].includes(session.status)) return false;
+ if (!session || !meetingRsvpEnabled(session) || session.live_ended_at || session.calendar_deleted_at || !['SCHEDULED','IN_PROGRESS'].includes(session.status)) return false;
  if (session.session_type === 'group' && session.enrollment_mode !== 'signup_only') {
   return parseUtcDate(session.start_at) > now || parseUtcDate(session.end_at) > now || session.status === 'IN_PROGRESS';
  }
@@ -29,6 +30,7 @@ export async function getSupervisionRsvp({ sessionId, userId, now = new Date() }
    status: session.attendee_status,
    reason: session.decline_reason || '',
    required,
+   rsvpEnabled: meetingRsvpEnabled(session),
    canRespond,
    canAccept: canRespond && (session.enrollment_mode !== 'signup_only' || ['SIGNED_UP', 'JOINED'].includes(session.attendee_status) || isSignupOpen(session, now))
   };
@@ -55,7 +57,7 @@ export async function saveSupervisionRsvp({sessionId,userId,response,reason='',s
   await db.execute(`INSERT INTO supervision_rsvp_absences (agency_id,recurrence_series_id,user_id,source_session_id,starts_at,ends_at,through_date,weekday,reason) VALUES (?,?,?,?,?,?,?,?,?)`,[session.agency_id,session.recurrence_series_id,userId,sessionId,window.startsAt,window.endsAt,window.throughDate,window.weekday,declineReason]);
   const [occurrences]=await db.execute(`SELECT s.* FROM supervision_sessions s JOIN supervision_session_attendees a ON a.session_id=s.id AND a.user_id=? WHERE s.agency_id=? AND s.recurrence_series_id=? AND s.session_type='group' AND s.status IN ('SCHEDULED','IN_PROGRESS') AND s.live_ended_at IS NULL AND s.calendar_deleted_at IS NULL AND s.start_at>=? AND s.start_at<? AND (s.end_at>? OR s.status='IN_PROGRESS') AND a.status NOT IN ('REMOVED','CANCELLED','WITHDRAWN') FOR UPDATE`,[userId,session.agency_id,session.recurrence_series_id,window.startsAt,window.endsAt,now]);
   let affected=0;
-  for(const occurrence of occurrences)if(absenceCoversSession({starts_at:window.startsAt,ends_at:window.endsAt,weekday:window.weekday},occurrence)){
+  for(const occurrence of occurrences)if(meetingRsvpEnabled(occurrence) && absenceCoversSession({starts_at:window.startsAt,ends_at:window.endsAt,weekday:window.weekday},occurrence)){
    await db.execute("UPDATE supervision_session_attendees SET status='DECLINED',decline_reason=?,updated_at=UTC_TIMESTAMP() WHERE session_id=? AND user_id=?",[declineReason,occurrence.id,userId]);affected++;
   }
   await db.commit();return {ok:true,response,scope,untilDate:window.throughDate,affectedSessions:affected};

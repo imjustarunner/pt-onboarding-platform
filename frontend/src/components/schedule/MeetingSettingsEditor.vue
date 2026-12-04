@@ -3,7 +3,7 @@
     <div class="settings-heading"><strong>Meeting options</strong><div class="settings-actions"><button type="button" class="btn btn-ghost btn-sm" :disabled="disabled || saving" @click="deselectAll">Deselect all</button><button v-if="canEdit" type="button" class="btn btn-ghost btn-sm" :disabled="disabled || saving" @click="editingDefaults = !editingDefaults">{{ editingDefaults ? 'Back to this meeting' : 'Edit meeting type defaults' }}</button></div></div>
     <p v-if="editingDefaults">Defaults for {{ types.find(t => t.key === type)?.label || type }}. These apply to newly scheduled meetings.</p>
     <div class="settings-checks">
-      <label v-for="(label, key) in labels" :key="key"><input type="checkbox" :checked="current[key]" :disabled="disabled || (key === 'compensation' && (!canEdit || type === 'interview'))" @change="change(key, $event.target.checked)" /> {{ label }}</label>
+      <label v-for="(label, key) in labels" :key="key"><input type="checkbox" :checked="key === 'rsvpEnabled' ? current[key] !== false : current[key]" :disabled="disabled || (key === 'compensation' && (!canEdit || type === 'interview'))" @change="change(key, $event.target.checked)" /> {{ label }}</label>
     </div>
     <p v-if="type === 'interview'">Interview staff time uses recorded attendance and an assigned administrative or indirect-time rate. Salaried coverage and payroll review still apply.</p>
     <p>Google Meet phone instructions are included only when Google returns a number and PIN for this meeting. This option does not enable phone access in Google Workspace.</p>
@@ -22,7 +22,7 @@ import api from '../../services/api';
 const props = defineProps({ agencyId: Number, type: { type: String, default:'general' }, modelValue: Object, disabled: Boolean, legacyReminders: Array, notifyParticipants: { type: Boolean, default: true } });
 const emit = defineEmits(['update:modelValue']);
 const types = ref([]), canEdit = ref(false), editingDefaults = ref(false), defaultsDraft = ref({}), saving = ref(false), error = ref(''), customMinutes = ref(null);
-const labels = { dialIn:'Allow phone dial-in for app video', includeGoogleDialIn:'Include available Google Meet phone instructions in emails and reminders', agenda:'Agenda', goals:'Goals', actionItems:'Action items', attendance:'Track attendance', transcription:'Transcribe by default', screenShare:'Allow everyone to share their screen', compensation:'Attendance time claims for eligible participants' };
+const labels = { rsvpEnabled:'Allow participants to RSVP', dialIn:'Allow phone dial-in for app video', includeGoogleDialIn:'Include available Google Meet phone instructions in emails and reminders', agenda:'Agenda', goals:'Goals', actionItems:'Action items', attendance:'Track attendance', transcription:'Transcribe by default', screenShare:'Allow everyone to share their screen', compensation:'Attendance time claims for eligible participants' };
 const fallback = () => ({agenda:props.type!=='interview',goals:props.type!=='interview',actionItems:props.type!=='interview',dialIn:false,attendance:true,transcription:props.type!=='training',screenShare:true,compensation:['interview','huddle','cpa','mentorship','admin','town_hall','evaluation','leadership_circle','supervisors_meeting'].includes(props.type),reminders:['business_days_3',1440,5]});
 const current = computed(() => {
  const value = editingDefaults.value ? defaultsDraft.value : (props.modelValue || settingsForEvent());

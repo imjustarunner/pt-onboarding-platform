@@ -1,3 +1,5 @@
+import { persistMeetingRsvp } from '../services/meetingSelfRsvp.service.js';
+import { meetingRsvpEnabled } from '../services/meetingSettingsPolicy.js';
 import { invitationSnoozedUntil } from '../services/trainingRegistrationPolicy.js';
 import { canViewDeclinedMeetingParticipants, visibleMeetingRsvpParticipants } from '../services/meetingRsvpVisibility.js';
 import { saveTrainingRsvp } from '../services/scheduledTrainingRsvp.service.js';
@@ -24,13 +26,29 @@ import { resolveSupervisionInvitationAccess } from '../services/supervisionInvit
 
 const router = express.Router();
 router.use((req,res,next)=>{res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});next();});
+async function candidateRsvpEvent(token) {
+  const [[event]]=await pool.execute(`SELECT hi.candidate_user_id,p.id,p.agency_id,p.meeting_settings_json
+    FROM hiring_interviews hi JOIN provider_schedule_events p ON p.id=hi.provider_schedule_event_id
+    WHERE hi.guest_join_token=? AND hi.guest_access_ended_at IS NULL
+      AND hi.status NOT IN ('cancelled','completed') AND p.status='ACTIVE'
+      AND p.meeting_completed_at IS NULL AND p.end_at>UTC_TIMESTAMP()`,[token]);
+  return event;
+}
+
+router.get('/interview/:token/rsvp', async (req,res,next) => {
+  try {
+    if (!/^[\w-]{32}$/.test(req.params.token)) return res.sendStatus(404);
+    const event = await candidateRsvpEvent(req.params.token);
+    if (!event) return res.status(410).json({error:{message:'This interview invitation is no longer active.'}});
+    res.json({rsvpEnabled:meetingRsvpEnabled(event),joinUrl:`${await tenantMeetingBase(event.agency_id)}/join/team-meeting/${encodeURIComponent(req.params.token)}`});
+  } catch(error) { next(error); }
+});
 router.post('/interview/:token/rsvp', async (req,res,next) => {
   try {
     if(!/^[\w-]{32}$/.test(String(req.params.token)) || !['accepted','declined'].includes(req.body.response))return res.status(400).json({error:{message:'Invalid response'}});
-    const [rows]=await pool.execute(`SELECT hi.candidate_user_id,p.id FROM hiring_interviews hi JOIN provider_schedule_events p ON p.id=hi.provider_schedule_event_id WHERE hi.guest_join_token=? AND p.status='ACTIVE' AND p.meeting_completed_at IS NULL AND p.end_at>UTC_TIMESTAMP()`,[req.params.token]);
-    if(!rows[0])return res.status(410).json({error:{message:'This interview invitation is no longer active.'}});
-    await pool.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,rsvp,rsvp_at) VALUES (?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=VALUES(rsvp_at)`,[rows[0].id,rows[0].candidate_user_id,req.body.response]);
-    res.json({ok:true});
+    const event = await candidateRsvpEvent(req.params.token);
+    if(!event)return res.status(410).json({error:{message:'This interview invitation is no longer active.'}});
+    res.json(await persistMeetingRsvp(event,event.candidate_user_id,req.body.response));
   }catch(error){next(error);}
 });
 router.get('/:token/calendar.ics', async (req,res,next) => {
@@ -72,12 +90,12 @@ router.post('/:token/rsvp', async (req,res,next) => {
   try {
     if(!['accepted','declined'].includes(req.body.response)) return res.status(400).json({error:{message:'Choose attending or decline.'}});
     const {invitation,event,userId}=await invitationResponseContext(req.params.token,req.body.eventId);
+    if (!meetingRsvpEnabled(event)) return res.status(409).json({error:{message:'RSVP is turned off for this meeting.'}});
     if(invitation.meeting_type==='supervision') {
       return res.json(await saveSupervisionRsvp({sessionId:event.id,userId,response:req.body.response,reason:req.body.reason,scope:req.body.scope,untilDate:req.body.untilDate}));
     }
     if(event.meeting_subtype==='training') return res.json(await saveTrainingRsvp(event,userId,req.body.response,req.body.reason));
-    await pool.execute(`INSERT INTO meeting_participant_preferences (event_id,user_id,rsvp,rsvp_at) VALUES (?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=VALUES(rsvp_at)`,[event.id,userId,req.body.response]);
-    res.json({ok:true,response:req.body.response});
+    res.json(await persistMeetingRsvp(event,userId,req.body.response));
   }catch(error){next(error);}
 });
 router.get('/:token', async (req,res,next) => {
@@ -105,7 +123,7 @@ router.get('/:token', async (req,res,next) => {
       const attendance=recipient && invitation.meeting_type==='supervision' ? supervisionAttendance(event,recipient) : event.meeting_subtype==='training' ? {
         tier:Number(recipient?.is_required) ? 'mandatory' : 'optional',
         label:Number(recipient?.is_required) ? 'Mandatory training' : 'Optional training',
-        description:`${Number(recipient?.is_required) ? 'Your attendance is required.' : 'You are welcome to attend.'} RSVP applies to all remaining training dates. ${trainingReminderDescription(event,{isRequired:Number(recipient?.is_required)===1})}`
+        description:`${Number(recipient?.is_required) ? 'Your attendance is required.' : 'You are welcome to attend.'} ${meetingRsvpEnabled(event) ? 'RSVP applies to all remaining training dates. ' : ''}${trainingReminderDescription(event,{isRequired:Number(recipient?.is_required)===1})}`
       } : null;
       const [[recipientAccount]] = await pool.execute('SELECT id,role FROM users WHERE id=?',[userId]);
       const canSeeDeclineReasons = canViewDeclinedMeetingParticipants(event,recipientAccount || {id:userId},people);
@@ -116,6 +134,7 @@ router.get('/:token', async (req,res,next) => {
       const format = new Intl.DateTimeFormat('en-US', {dateStyle:'full', timeStyle:'short', timeZone:tz});
       return res.json({meeting:{
         transitionSequence:Number(event.agency_id)===2&&(typeof event.meeting_settings_json==='string'?JSON.parse(event.meeting_settings_json):event.meeting_settings_json)?.transitionSequence==='itsco-auricwell-2026-11-30-v2',
+        rsvpEnabled:meetingRsvpEnabled(event),
         isTraining:event.meeting_subtype==='training',
         recipientName:recipient?.name || '',
         agenda:agendaRows.map(mapMeetingAgendaItem).map(i=>({title:i.title})),

@@ -2,8 +2,8 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import { generateJoinToken } from '../utils/joinToken.js';
-import { canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
-import { defaultMeetingSettings, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
+import { canJoinAgencyTrainingWithoutRsvp, canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
+import { defaultMeetingSettings, meetingRsvpEnabled, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
 import { canScheduleTraining, isScheduledTraining, trainingRequirement, validateTrainingInput } from './scheduledTrainingPolicy.js';
 import { maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { validateTrainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
@@ -39,8 +39,10 @@ export async function trainingAccess(eventId, actor, { edit = false, visible = f
   if (!event || (!await hasActiveMeetingMembership(event.agency_id,actor.id)&&!await canJoinTeamMeeting(event,actor.id))) throw trainingError(404, 'Training not found.');
   const proctor = Number(event.provider_id)===Number(actor.id) || !!event.actor_coproctor;
   const visibleStaff = !['client','client_guardian','guardian','parent','family_member','school_staff','school_support','school_admin','school','kiosk','prehire','candidate'].includes(String(actor.role || '').toLowerCase());
-  if (edit ? !proctor : !proctor && !event.actor_invited && !(visible && event.agency_visible && visibleStaff)) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
-  return { event, proctor };
+  const openAttendance = !proctor && !event.actor_invited && !meetingRsvpEnabled(event) && !!event.agency_visible
+    && await canJoinAgencyTrainingWithoutRsvp(event,actor.id);
+  if (edit ? !proctor : !proctor && !event.actor_invited && !openAttendance && !(visible && event.agency_visible && visibleStaff)) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
+  return { event, proctor, openAttendance };
 }
 export async function createScheduledTraining(input, actor) {
   const {default:TeamArtifact}=await import('../models/ProviderScheduleEventArtifact.model.js');

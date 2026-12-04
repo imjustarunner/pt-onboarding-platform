@@ -16,8 +16,8 @@
           <button type="button" class="attend" :disabled="!!busy || (event.signupOnly && !signupAvailable(event))" @click="respond(event, 'accepted')">{{ event.signupOnly ? 'Sign up' : 'I’m attending' }}</button>
           <button type="button" :disabled="!!busy" @click="details(event)">More info</button>
           <button type="button" class="snooze" :disabled="!!busy" :aria-disabled="!canSnooze(event)" :aria-describedby="!canSnooze(event) ? `snooze-help-${event.id}` : undefined" @click="snooze(event)">Snooze 12 hours</button>
-          <button v-if="!event.required" type="button" :disabled="!!busy" @click="respond(event, 'declined')">Dismiss · not interested</button>
-          <button v-else type="button" :disabled="!!busy" :aria-expanded="declining === event.key" @click="declining = declining === event.key ? '' : event.key; reason = ''">I can’t attend</button>
+          <button v-if="event.rsvpEnabled !== false && !event.required" type="button" :disabled="!!busy" @click="respond(event, 'declined')">Dismiss · not interested</button>
+          <button v-else-if="event.rsvpEnabled !== false" type="button" :disabled="!!busy" :aria-expanded="declining === event.key" @click="declining = declining === event.key ? '' : event.key; reason = ''">I can’t attend</button>
         </div>
         <p v-if="!canSnooze(event) || snoozeBlocked === event.key" :id="`snooze-help-${event.id}`" class="snooze-help" role="status">Please RSVP that you are attending or not attending. Registration closes within 12 hours and a decision must be made. Thank you for your understanding.</p>
         <form v-if="event.required && declining === event.key" class="decline-form" @submit.prevent="respond(event, 'declined')">

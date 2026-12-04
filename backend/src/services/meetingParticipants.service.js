@@ -9,26 +9,35 @@ import { mapMeetingAgendaItem } from '../models/MeetingAgendaItem.model.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { isCompensationClaimMeeting } from './meetingCompensationClaims.service.js';
 import PayrollSalaryPosition from '../models/PayrollSalaryPosition.model.js';
+import { supervisionCalendarStaffSql } from '../utils/supervisionCalendarAudience.js';
 import { isAgencyOpenTeamMeeting } from './meetingSettingsPolicy.js';
 import { trainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
-export async function meetingParticipantRows(event,{includeCompensation=false,resolveEmails=true}={}) {
+export async function meetingParticipantRows(event,{includeCompensation=false,resolveEmails=true,includeOpenResponses=false}={}) {
   if(event.meeting_type==='supervision') {
     const [people]=await pool.execute(`SELECT DISTINCT u.id,COALESCE(NULLIF(TRIM(u.preferred_name), SPACE(0)), u.first_name) AS first_name,u.last_name FROM users u WHERE u.id=? OR u.id=? OR u.id IN (SELECT user_id FROM supervision_session_attendees WHERE session_id=? AND status NOT IN ('DECLINED','REMOVED','CANCELLED'))`,[event.provider_id,event.co_facilitator_user_id||null,event.id]);
     return people.map(u=>({...u,name:[u.first_name,u.last_name].filter(Boolean).join(' '),rsvp:'pending'}));
   }
+  const openResponses = includeOpenResponses && isAgencyOpenTeamMeeting(event);
   const [rows]=await pool.execute(`SELECT u.id,u.email,u.work_email,COALESCE(NULLIF(TRIM(u.preferred_name), SPACE(0)), u.first_name) AS first_name,u.last_name,u.role,u.credential,u.title,u.employment_type,u.has_supervisor_privileges,
     EXISTS(SELECT 1 FROM hiring_interviews h WHERE h.provider_schedule_event_id=pse.id AND h.candidate_user_id=u.id) isInterviewCandidate,
+    NOT EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=pse.id AND a.user_id=u.id) AS notOnRoster,
     COALESCE(p.is_required,?) is_required,COALESCE(p.is_cohost,0) is_cohost,COALESCE(p.rsvp,'pending') rsvp,p.rsvp_decline_reason
     FROM users u JOIN provider_schedule_events pse ON pse.id=? LEFT JOIN meeting_participant_preferences p ON p.user_id=u.id AND p.event_id=?
     WHERE u.id=? OR u.id IN (SELECT user_id FROM provider_schedule_event_attendees WHERE event_id=?)
-      OR u.id IN (SELECT candidate_user_id FROM hiring_interviews WHERE provider_schedule_event_id=?)`,[isAgencyOpenTeamMeeting(event) ? 0 : 1,event.id,event.id,event.provider_id,event.id,event.id]);
+      OR u.id IN (SELECT candidate_user_id FROM hiring_interviews WHERE provider_schedule_event_id=?)
+      ${openResponses ? `OR (p.rsvp IN ('accepted','declined','maybe') AND EXISTS (
+        SELECT 1 FROM user_agencies member WHERE member.agency_id=pse.agency_id AND member.user_id=u.id
+          AND ${supervisionCalendarStaffSql('u', 'member')}))` : ''}`,
+    [isAgencyOpenTeamMeeting(event) ? 0 : 1,event.id,event.id,event.provider_id,event.id,event.id]);
   const date=parseUtcDate(event.start_at);const asOfDate=date?new Intl.DateTimeFormat('en-CA',{timeZone:event.event_timezone||'America/Denver',year:'numeric',month:'2-digit',day:'2-digit'}).format(date):null;
   const trainingOverrides = includeCompensation ? await trainingCompensationOverrides(event) : new Map();
   for(const row of rows) {
     const identity=resolveEmails ? await resolveMeetingRecipient({agencyId:event.agency_id,user:row,guest:!!Number(row.isInterviewCandidate)}) : {email:row.work_email || row.email};
     row.email=identity.email;delete row.work_email;delete row.isInterviewCandidate;
     row.name=[row.first_name,row.last_name].filter(Boolean).join(' ');row.isHost=Number(row.id)===Number(event.provider_id);
-    if(includeCompensation) {
+    if (openResponses && row.notOnRoster && !row.isHost) row.openResponseOnly = true;
+    delete row.notOnRoster;
+    if(includeCompensation && !row.openResponseOnly) {
       const salary=await PayrollSalaryPosition.findActiveForUser({agencyId:event.agency_id,userId:row.id,asOfDate});
       const supervisorRate = ['admin','leadership_circle','supervisors_meeting'].includes(event.meeting_subtype) && (row.role==='supervisor' || Number(row.has_supervisor_privileges)===1);
       const serviceCode = isJacquelyneHuddle(event, row.id) && asOfDate >= JACQUELYNE_TIME_START ? 'Admin Time' : event.kind==='HUDDLE' && row.isHost ? huddleHostServiceCode(event,row.role) : supervisorRate ? 'Supervisor meeting' : 'MEETING';

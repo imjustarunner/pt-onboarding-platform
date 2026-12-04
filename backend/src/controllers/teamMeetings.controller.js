@@ -1,3 +1,4 @@
+import { isAgencyOpenTeamMeeting, meetingRsvpEnabled } from '../services/meetingSettingsPolicy.js';
 import { dialInConfigured } from '../services/meetingDialInPolicy.js';
 import { meetingAgencyBrand } from '../services/meetingAgencyBrand.service.js';
 import { teamMeetingRoomCapabilities } from '../services/teamMeetingRoomCapabilities.service.js';
@@ -18,7 +19,7 @@ import { transcribeLongAudio } from '../services/speechTranscription.service.js'
 import { resolveArtifactPlainFields } from '../services/supervisionArtifactEncryption.service.js';
 import { meetingSummaryStatus } from '../services/meetingSummaryJobs.service.js';
 import { hasUnresolvedMeetingReferences } from '../utils/meetingSummaryReferences.js';
-import { canJoinTeamMeeting, hasActiveMeetingMembership, roomUnavailable } from '../services/meetingJoinPolicy.service.js';
+import { canJoinAgencyOpenTeamMeeting, canJoinTeamMeeting, hasActiveMeetingMembership, roomUnavailable } from '../services/meetingJoinPolicy.service.js';
 import { huddleHostServiceCode } from '../services/huddlePolicy.js';
 import { eventMeetingSettings } from '../services/meetingSettings.service.js';
 import { tenantMeetingBase } from '../utils/tenantMeetingUrl.js';
@@ -2623,15 +2624,18 @@ export const getMeetingParticipantPreferences = async (req,res,next) => {
     const role=String(req.user.role||'').toLowerCase();
     const admin=['admin','super_admin','superadmin'].includes(role);
     const { meetingParticipantRows }=await import('../services/meetingParticipants.service.js');
-    const people=await meetingParticipantRows(event,{includeCompensation:admin});
+    const canEdit = Number(event.provider_id)===Number(req.user.id) || admin;
+    const people=await meetingParticipantRows(event,{includeCompensation:admin, ...(canEdit && isAgencyOpenTeamMeeting(event) ? {includeOpenResponses:true} : {})});
     const canSeeDeclined=canViewDeclinedMeetingParticipants(event,req.user,people);
-    res.json({participants:visibleMeetingRsvpParticipants(people,canSeeDeclined,req.user.id),viewerId:Number(req.user.id),canSeeDeclined,canEdit:Number(event.provider_id)===Number(req.user.id)||admin});
+    res.json({rsvpEnabled:meetingRsvpEnabled(event),participants:visibleMeetingRsvpParticipants(people,canSeeDeclined,req.user.id),viewerId:Number(req.user.id),canSeeDeclined,canEdit});
   }catch(error){next(error);}
 };
 export const updateMyMeetingRsvp = async(req,res,next) => {
   try {
     const event=await ProviderScheduleEvent.findById(Number(req.params.eventId));
-    if (!event || !await canAccessTeamMeeting(req,event)) return res.status(403).json({error:{message:'Access denied'}});
+    if (!event || (!await canAccessTeamMeeting(req,event) && !await canJoinAgencyOpenTeamMeeting(event, req.user.id))) {
+      return res.status(403).json({error:{message:'Access denied'}});
+    }
     const {saveMeetingSelfRsvp}=await import('../services/meetingSelfRsvp.service.js');
     res.json(await saveMeetingSelfRsvp(event,Number(req.user.id),req.body?.response));
   } catch(error) { if(error.status) return res.status(error.status).json({error:{message:error.message}});next(error); }
