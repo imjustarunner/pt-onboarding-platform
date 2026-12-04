@@ -2,8 +2,8 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import { generateJoinToken } from '../utils/joinToken.js';
-import { canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
-import { defaultMeetingSettings, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
+import { canJoinAgencyTrainingWithoutRsvp, canJoinTeamMeeting, hasActiveMeetingMembership } from './meetingJoinPolicy.service.js';
+import { defaultMeetingSettings, meetingRsvpEnabled, normalizeMeetingSettings } from './meetingSettingsPolicy.js';
 import { canScheduleTraining, isScheduledTraining, trainingRequirement, validateTrainingInput } from './scheduledTrainingPolicy.js';
 import { maybeEncryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { validateTrainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
@@ -39,8 +39,10 @@ export async function trainingAccess(eventId, actor, { edit = false, visible = f
   if (!event || (!await hasActiveMeetingMembership(event.agency_id,actor.id)&&!await canJoinTeamMeeting(event,actor.id))) throw trainingError(404, 'Training not found.');
   const proctor = Number(event.provider_id)===Number(actor.id) || !!event.actor_coproctor;
   const visibleStaff = !['client','client_guardian','guardian','parent','family_member','school_staff','school_support','school_admin','school','kiosk','prehire','candidate'].includes(String(actor.role || '').toLowerCase());
-  if (edit ? !proctor : !proctor && !event.actor_invited && !(visible && event.agency_visible && visibleStaff)) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
-  return { event, proctor };
+  const openAttendance = !proctor && !event.actor_invited && !meetingRsvpEnabled(event) && !!event.agency_visible
+    && await canJoinAgencyTrainingWithoutRsvp(event,actor.id);
+  if (edit ? !proctor : !proctor && !event.actor_invited && !openAttendance && !(visible && event.agency_visible && visibleStaff)) throw trainingError(403, edit ? 'Only the proctor or coproctors may change this training.' : 'You are not invited to this training.');
+  return { event, proctor, openAttendance };
 }
 export async function createScheduledTraining(input, actor) {
   const {default:TeamArtifact}=await import('../models/ProviderScheduleEventArtifact.model.js');
@@ -53,7 +55,13 @@ export async function createScheduledTraining(input, actor) {
   if (input.coproctorIds !== undefined && !Array.isArray(input.coproctorIds)) throw trainingError(400, 'Choose coproctors from agency staff.');
   const coproctors = [...new Set((input.coproctorIds || []).map(Number))].filter(id => id !== proctorId);
   const people = input.inviteAll ? roster.map(u => ({ userId: u.id, required: u.requirement === 'mandatory' })) : input.participants;
-  if (!Array.isArray(people) || !people.length) throw trainingError(400, 'Invite at least one staff member.');
+  if (!Array.isArray(people) || (!people.length && input.agencyVisible !== true)) {
+    throw trainingError(400, 'Invite at least one staff member or show the training on the agency schedule.');
+  }
+  if (input.notifyParticipants !== undefined && typeof input.notifyParticipants !== 'boolean') {
+    throw trainingError(400, 'Choose whether to email training invitations and reminders.');
+  }
+  const notifyParticipants = input.notifyParticipants !== false;
   const participants = new Map(people.map(p => {
     if (!p || !allowed.has(Number(p.userId)) || typeof p.required !== 'boolean') throw trainingError(400, 'Choose active agency staff and mark each invitation mandatory or optional.');
     return [Number(p.userId), p.required];
@@ -78,8 +86,8 @@ export async function createScheduledTraining(input, actor) {
         (agency_id,provider_id,kind,meeting_subtype,title,description,start_at,end_at,event_timezone,status,all_day,is_private,
          platform_video_link,join_token,participant_join_token,host_join_token,waiting_room_enabled,notify_participants,
          attendance_tracking_enabled,meeting_settings_json,recurrence_series_id,recurrence_index,created_by_user_id,updated_by_user_id)
-        VALUES (?,?,'TEAM_MEETING','training',?,?,?,?,?,'ACTIVE',0,0,1,?,?,?,1,1,1,?,?,?,?,?)`,
-        [agencyId,proctorId,value.title,value.topic || null,s.startAt,s.endAt,value.timeZone,token,token,generateJoinToken(),JSON.stringify(settings),value.sessions.length>1?seriesKey:null,i,actor.id,actor.id]);
+        VALUES (?,?,'TEAM_MEETING','training',?,?,?,?,?,'ACTIVE',0,0,1,?,?,?,1,?,1,?,?,?,?,?)`,
+        [agencyId,proctorId,value.title,value.topic || null,s.startAt,s.endAt,value.timeZone,token,token,generateJoinToken(),Number(notifyParticipants),JSON.stringify(settings),value.sessions.length>1?seriesKey:null,i,actor.id,actor.id]);
       const eventId=result.insertId;
       await db.execute(`INSERT INTO scheduled_trainings (event_id,series_key,seed_key,topic,agency_visible,video_default_on,video_allowed,mute_all) VALUES (?,?,?,?,?,?,?,?)`,
         [eventId,seriesKey,input.seedKey ? `${input.seedKey}:${i}` : null,value.topic || null,Number(input.agencyVisible===true),Number(input.videoDefaultOn===true),Number(input.videoAllowed===true),Number(input.muteAll!==false)]);
@@ -103,6 +111,6 @@ export async function createScheduledTraining(input, actor) {
     await db.commit();
   } catch (e) { await db.rollback(); throw e; } finally { db.release(); }
   // The durable queue deduplicates an invitation across all dates in this series.
-  const delivery = await queueMeetingInvitations(events[0],[...participants.keys()]);
+  const delivery = notifyParticipants ? await queueMeetingInvitations(events[0],[...participants.keys()]) : { queued: 0, failed: 0 };
   return { events, delivery };
 }

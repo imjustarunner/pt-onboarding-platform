@@ -4,13 +4,14 @@ import { assertCompanyEventSmsCampaign } from '../utils/companyEventSms.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { staffCommunicationKey, phoneFingerprint } from '../utils/staffCommunicationChoices.js';
 import { personalMeetingInvitation } from './meetingInvitations.service.js';
+import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import Vonage from './vonage.service.js';
 import { withStaffReminderOptOut } from './staffReminderSmsPreference.service.js';
 import SmsLog from '../models/NotificationSmsLog.model.js';
 import { dialInConfigured } from './meetingDialInPolicy.js';
 const json=value=>typeof value==='string'?JSON.parse(value):value||{};
-export const isSupervisionRsvpReminder = (session,kind) => session.kind!=='HUDDLE' && session.session_type==='group'
+export const isSupervisionRsvpReminder = (session,kind) => meetingRsvpEnabled(session) && session.kind!=='HUDDLE' && session.session_type==='group'
  && session.enrollment_mode!=='signup_only' && (kind==='join_reminder'||/^(join|reminder|presenter):[1-5]$/.test(kind));
 export function createSupervisionRsvpSms({db=pool,resolveSender=resolveRegisteredSmsSender,readSender=getSmsSender,prepare=prepareSmsDelivery,send=options=>Vonage.sendSms(options),log=SmsLog,invitation=personalMeetingInvitation}={}) {
  async function eligible(sessionId,userId) {
@@ -24,7 +25,7 @@ export function createSupervisionRsvpSms({db=pool,resolveSender=resolveRegistere
     AND UPPER(COALESCE(u.status,'')) NOT IN ('ARCHIVED','INACTIVE','INACTIVE_EMPLOYEE','TERMINATED','DELETED','PROSPECTIVE')
     AND EXISTS(SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.is_active=1
       AND (ua.agency_id=s.agency_id OR JSON_CONTAINS(JSON_EXTRACT(s.meeting_settings_json,'$.audienceAgencyIds'),CAST(ua.agency_id AS JSON))))`,[userId,sessionId]);
-  return row;
+  return row && meetingRsvpEnabled(row) ? row : null;
  }
  return async function sendRsvpSms({session,user,kind}) {
   if(!isSupervisionRsvpReminder(session,kind))return {skipped:true};

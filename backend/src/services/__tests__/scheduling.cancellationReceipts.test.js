@@ -88,7 +88,8 @@ describe('authorship, recipient eligibility and retained records',()=>{
     const people=[{id:7,rsvp:'declined',rsvp_decline_reason:'Planned out'},{id:8,rsvp:'declined',rsvp_decline_reason:'Private'},{id:9,rsvp:'accepted'}];
     expect(visibleMeetingRsvpParticipants(people,false,7).map(p=>p.id)).toEqual([7,9]);
     const event={id:540,provider_id:1438,kind:'TEAM_MEETING',status:'ACTIVE',start_at:'2030-01-02 16:00:00'},database={execute:vi.fn(async()=>[[{linked:1}]])};
-    await saveMeetingSelfRsvp(event,1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([540,1433,'accepted']);
+    await saveMeetingSelfRsvp(event,1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([1433,'accepted',1,540]);
+    await saveMeetingSelfRsvp({...event,agency_id:2,meeting_settings_json:{agencyOpen:true}},1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([1433,'accepted',0,540]);
     database.execute.mockResolvedValue([[]]);await expect(saveMeetingSelfRsvp(event,7,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')})).rejects.toMatchObject({status:403});
   });
 });
@@ -102,4 +103,31 @@ it('projects failed cancellation outreach into Needs attention without copying p
 it('summarizes who canceled a session without exposing its full signed facts',async()=>{
  const result=await canceledSessionSummary({status:'canceled_by_provider',canceledByUserId:1434,providerUserId:1433,cancellationFeeCents:0,cancellationRecommendationJson:{facts:{clientFacingReason:'Weather',absenceSource:'cancel_day',internalReason:'PRIVATE'}}},{user:async id=>({first_name:id===1434?'Jordan':'Avery'})});
  expect(result).toMatchObject({actorName:'Jordan',providerName:'Avery',reason:'Weather',feeCents:0});expect(JSON.stringify(result)).not.toContain('PRIVATE');expect(await canceledSessionSummary({status:'cancellation_requested'})).toBeNull();
+});
+
+it('blocks RSVP writes when the host turns responses off', async () => {
+  const event = {
+    id: 540, provider_id: 1438, agency_id: 2, kind: 'TEAM_MEETING',
+    meeting_subtype: 'town_hall', status: 'ACTIVE', start_at: '2030-01-02 16:00:00',
+    meeting_settings_json: { agencyOpen: true, rsvpEnabled: false }
+  };
+  const database = { execute: vi.fn() };
+  await expect(saveMeetingSelfRsvp(event, 1433, 'accepted', { database, now: () => new Date('2030-01-01T12:00:00Z') }))
+    .rejects.toMatchObject({ status: 409 });
+  expect(database.execute).not.toHaveBeenCalled();
+});
+
+it('lets eligible agency staff RSVP to a town hall without adding a roster entry', async () => {
+  const event = {
+    id: 540, provider_id: 1438, agency_id: 2, kind: 'TEAM_MEETING',
+    meeting_subtype: 'town_hall', status: 'ACTIVE', start_at: '2030-01-02 16:00:00',
+    meeting_settings_json: { agencyOpen: true, rsvpEnabled: true }
+  };
+  const database = { execute: vi.fn().mockResolvedValueOnce([[]]).mockResolvedValueOnce([{ affectedRows: 1 }]) };
+  const authorizeOpen = vi.fn().mockResolvedValue(true);
+  await expect(saveMeetingSelfRsvp(event,1433,'maybe',{database,authorizeOpen,now:()=>new Date('2030-01-01T12:00:00Z')}))
+    .resolves.toEqual({ok:true,response:'maybe'});
+  expect(authorizeOpen).toHaveBeenCalledWith(event,1433,database);
+  expect(database.execute.mock.lastCall[1]).toEqual([1433,'maybe',0,540]);
+  expect(database.execute.mock.calls.some(([sql])=>sql.includes('INSERT INTO provider_schedule_event_attendees'))).toBe(false);
 });

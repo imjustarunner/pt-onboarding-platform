@@ -1,4 +1,5 @@
 import {interviewCalendarJoinUrl} from '../utils/interviewCalendarLink.js';
+import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import { interviewRsvpUrl } from '../utils/interviewJoinUrl.js';
 import { interviewInvitationBody } from '../utils/interviewInvitationBody.js';
 import { resolveMeetingRecipient } from './meetingRecipientIdentity.service.js';
@@ -72,6 +73,7 @@ export async function prepareHiringInterviewInviteEmail({
   startsAt, endsAt, timezone = 'America/Denver', interviewId,
   publicJoinUrl,
   eventId = null,
+  rsvpEnabled,
   interviewerRows = [],
   jobDescriptionId = null,
   jobTitle = ''
@@ -92,7 +94,13 @@ export async function prepareHiringInterviewInviteEmail({
 
   const attachments = [];
   const { interviewCalendar } = await import('../utils/interviewCalendar.js');
-  if(!eventId && Number(interviewId)){const [rows]=await pool.execute('SELECT provider_schedule_event_id FROM hiring_interviews WHERE id=? AND agency_id=?',[Number(interviewId),agencyId]);eventId=rows[0]?.provider_schedule_event_id;}
+  if (Number(interviewId)) {
+    const [[event]] = await pool.execute(`SELECT h.provider_schedule_event_id,p.meeting_settings_json
+      FROM hiring_interviews h JOIN provider_schedule_events p ON p.id=h.provider_schedule_event_id
+      WHERE h.id=? AND h.agency_id=? AND p.agency_id=h.agency_id`, [Number(interviewId),agencyId]);
+    eventId ||= event?.provider_schedule_event_id;
+    rsvpEnabled = meetingRsvpEnabled(event);
+  }
   const calendar = eventId ? interviewCalendar({ startsAt, endsAt, timezone, title, publicJoinUrl:interviewCalendarJoinUrl(publicJoinUrl,eventId), interviewId }) : null;
   if (calendar) {
     whenLabel = calendar.whenLabel;
@@ -179,7 +187,7 @@ export async function prepareHiringInterviewInviteEmail({
   const replyTo = String(identity.from_email).trim();
 
   const subject = String(title || 'Interview invitation').trim();
-  const rsvpUrl = interviewRsvpUrl(publicJoinUrl);
+  const rsvpUrl = rsvpEnabled === false ? '' : interviewRsvpUrl(publicJoinUrl);
   const text = [
     `Hi ${firstName},`,
     '',
@@ -190,7 +198,7 @@ export async function prepareHiringInterviewInviteEmail({
     '',
     `Join link: ${publicJoinUrl}`,
     'No account or sign-in is needed. This personal link identifies you as the applicant. Do not share or forward it. Calendar links join as a guest unless signed in.',
-    `Confirm attendance or decline: ${rsvpUrl}`,
+    rsvpUrl ? `Confirm attendance or decline: ${rsvpUrl}` : '',
     ...(calendar ? [`Add to Google Calendar: ${calendar.googleUrl}`, `Add to Outlook: ${calendar.outlookUrl}`, calendar.downloadUrl ? `Apple Calendar / iCal: ${calendar.downloadUrl}` : 'Apple Calendar / iCal: open the attached interview.ics file.'] : []),
     '',
     'Please join a few minutes early. You will wait in a lobby until admitted.',

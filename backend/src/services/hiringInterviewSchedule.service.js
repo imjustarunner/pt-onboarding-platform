@@ -1,5 +1,6 @@
 import { resolveMeetingRecipient } from './meetingRecipientIdentity.service.js';
 import { prepareInterviewSmsConsent, recordInterviewSmsConsent } from './hiringInterviewSms.service.js';
+import { normalizeMeetingSettings } from './meetingSettingsPolicy.js';
 import { saveEventMeetingSettings } from './meetingSettings.service.js';
 import { queueMeetingInvitations } from './meetingInvitations.service.js';
 import { tenantInterviewJoinUrl } from '../utils/tenantMeetingUrl.js';
@@ -113,6 +114,7 @@ export async function scheduleHiringInterview({
   questionSelection = null,
   hiringProfileId = null,
   sendInvites = true,
+  rsvpEnabled,
   smsConsent = null,
   overrideScheduleHolds = false,
   titleOverride = null,
@@ -120,6 +122,7 @@ export async function scheduleHiringInterview({
   roundLabelCustom = null,
   jobTitleOverride = null
 }) {
+  const rsvpSettings = normalizeMeetingSettings({rsvpEnabled}, {});
   const agency = Number(agencyId);
   const candidateId = Number(candidateUserId);
   const hostId = Number(hostUserId);
@@ -361,7 +364,7 @@ export async function scheduleHiringInterview({
     console.warn('[scheduleHiringInterview] attendee upsert failed:', e?.message || e);
   }
 
-  await saveEventMeetingSettings(saved);
+  await saveEventMeetingSettings(saved, rsvpSettings);
 
   const guestToken = saved.participant_join_token || saved.join_token || null;
   const hostToken = saved.host_join_token || guestToken;

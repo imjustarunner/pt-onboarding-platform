@@ -55,7 +55,7 @@ it('lets optional invitees stop reminders without requiring or storing an absenc
 
 it('reads only the current attendee’s saved decline and reason', async () => {
  m.execute.mockResolvedValue([[{...session,attendee_status:'DECLINED',decline_reason:'Class conflict'}]]);
- await expect(getSupervisionRsvp({sessionId:1,userId:2})).resolves.toEqual({status:'DECLINED',reason:'Class conflict',required:true,canRespond:true,canAccept:true});
+ await expect(getSupervisionRsvp({sessionId:1,userId:2})).resolves.toEqual({status:'DECLINED',reason:'Class conflict',required:true,rsvpEnabled:true,canRespond:true,canAccept:true});
  expect(m.execute).toHaveBeenCalledWith(expect.stringContaining('a.user_id=?'),[2,1,2]);
  expect(m.execute.mock.calls[0][0]).toContain('ua.is_active=1 AND u.is_active=1');
  expect(m.execute.mock.calls[0][0]).toContain("a.status NOT IN ('REMOVED','CANCELLED','WITHDRAWN')");
@@ -112,4 +112,13 @@ it('lets an unlisted active colleague see an optional RSVP without writing and c
  await saveSupervisionRsvp({sessionId:1,userId:9,response:'accepted'});
  expect(m.execute).toHaveBeenCalledWith(expect.stringContaining("'supervisee',0,0,'INVITED'"),[1,9]);
  expect(m.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE supervision_session_attendees'),['SIGNED_UP',null,1,9]);
+});
+
+it('keeps saved responses readable while disabling changes for a session', async () => {
+  m.execute.mockResolvedValue([[{ ...session, attendee_status:'SIGNED_UP', meeting_settings_json:{rsvpEnabled:false} }]]);
+  await expect(getSupervisionRsvp({sessionId:1,userId:2})).resolves.toMatchObject({
+    status:'SIGNED_UP', rsvpEnabled:false, canRespond:false, canAccept:false
+  });
+  await expect(saveSupervisionRsvp({sessionId:1,userId:2,response:'declined',reason:'Class'})).rejects.toMatchObject({status:410});
+  expect(m.execute.mock.calls.some(([sql])=>sql.startsWith('UPDATE'))).toBe(false);
 });

@@ -6,6 +6,8 @@ vi.mock('../../config/clinicalDatabase.js', () => ({ default: {} }));
 vi.mock('../appointmentConflict.service.js', () => ({ assertAppointmentWindowAvailable: vi.fn() }));
 vi.mock('../supervisionReviewTime.service.js', () => ({ assertNoReviewTimeOverlap: vi.fn() }));
 vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: s => s, maybeDecryptNotePayload: s => s }));
+import { canJoinAgencyOpenTeamMeeting, canJoinAgencyTrainingWithoutRsvp } from '../meetingJoinPolicy.service.js';
+import { providerScheduleWindowQuery } from '../../utils/providerScheduleWindowQuery.js';
 import { createMeetingReservationService } from '../meetingReservations.service.js';
 
 const socketPath = process.env.MEETING_RESERVATIONS_TEST_SOCKET;
@@ -34,14 +36,18 @@ describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transa
     for (const sql of migration.split(';').map(s => s.trim()).filter(Boolean)) await db.query(sql);
     await db.query(`CREATE TABLE users (id INT PRIMARY KEY, preferred_name VARCHAR(100), first_name VARCHAR(100), last_name VARCHAR(100),
       work_email VARCHAR(255), email VARCHAR(255), is_active BOOLEAN DEFAULT 1, is_archived BOOLEAN DEFAULT 0,
-      is_demo BOOLEAN DEFAULT 0, status VARCHAR(40), role VARCHAR(40))`);
+      is_demo BOOLEAN DEFAULT 0, status VARCHAR(40), role VARCHAR(40), is_assistant_account BOOLEAN DEFAULT 0)`);
     await db.query('CREATE TABLE user_agencies (user_id INT, agency_id INT, is_active BOOLEAN DEFAULT 1)');
+    await db.query('CREATE TABLE agencies (id INT PRIMARY KEY, is_active BOOLEAN, is_archived BOOLEAN)');
+    await db.query('INSERT INTO agencies VALUES (2,1,0),(3,1,0)');
+    await db.query('CREATE TABLE scheduled_trainings (event_id INT PRIMARY KEY, agency_visible BOOLEAN)');
     await db.query('CREATE TABLE user_communications (id INT PRIMARY KEY, opened_at DATETIME)');
     await db.query(`CREATE TABLE provider_schedule_events (id INT AUTO_INCREMENT PRIMARY KEY, agency_id INT, provider_id INT,
       kind VARCHAR(40), title VARCHAR(255), description TEXT, is_private BOOLEAN, all_day BOOLEAN, start_at DATETIME, end_at DATETIME,
       event_timezone VARCHAR(100), status VARCHAR(40), created_by_user_id INT, updated_by_user_id INT,
       meeting_subtype VARCHAR(40), location_text TEXT, google_meet_link TEXT, platform_video_link BOOLEAN DEFAULT 0,
-      notify_participants BOOLEAN DEFAULT 0, attendance_tracking_enabled BOOLEAN DEFAULT 0, meeting_settings_json JSON) ENGINE=InnoDB`);
+      notify_participants BOOLEAN DEFAULT 0, attendance_tracking_enabled BOOLEAN DEFAULT 0, meeting_settings_json JSON,
+      start_date DATE, end_date DATE, recurrence_horizon_held INT DEFAULT 0, meeting_completed_at DATETIME) ENGINE=InnoDB`);
     await db.query('CREATE TABLE provider_schedule_event_attendees (event_id INT, user_id INT, PRIMARY KEY(event_id,user_id))');
     await db.query("INSERT INTO users(id,first_name,last_name,email,status,role) VALUES (7,'Test','Host','host@example.invalid','ACTIVE_EMPLOYEE','provider'),(8,'Test','Employee','employee@example.invalid','ACTIVE_EMPLOYEE','staff')");
     await db.query('INSERT INTO user_agencies VALUES (7,2,1),(8,2,1)');
@@ -56,6 +62,60 @@ describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transa
     for (const table of ['meeting_reservation_deliveries', 'meeting_reservation_invitees', 'meeting_reservation_slots', 'meeting_reservation_offers', 'provider_schedule_event_attendees', 'provider_schedule_events']) await db.query(`DELETE FROM ${table}`);
   });
   afterAll(async () => { await db?.end(); });
+  it('discovers and authorizes optional town halls only for current staff in the owning agency', async () => {
+    const insert = (agencyId, subtype, isPrivate, status, agencyOpen) => db.execute(
+      `INSERT INTO provider_schedule_events (agency_id,provider_id,kind,title,all_day,start_at,end_at,
+        meeting_subtype,is_private,status,meeting_settings_json)
+        VALUES (?,7,'TEAM_MEETING','Synthetic town hall',0,'2035-01-04 17:00:00','2035-01-04 18:00:00',?,?,?,?)`,
+      [agencyId, subtype, isPrivate, status, JSON.stringify({ agencyOpen })]
+    );
+    const [open] = await insert(2, 'town_hall', 0, 'ACTIVE', true);
+    await insert(2, 'town_hall', 1, 'ACTIVE', true);
+    await insert(2, 'evaluation', 0, 'ACTIVE', true);
+    await insert(2, 'general', 0, 'CANCELLED', true);
+    await insert(2, 'general', 0, 'ACTIVE', 'true');
+    await insert(3, 'general', 0, 'ACTIVE', true);
+    const [[event]] = await db.execute('SELECT * FROM provider_schedule_events WHERE id=?', [open.insertId]);
+    const schedule = async providerId => {
+      const { sql, params } = providerScheduleWindowQuery({
+        providerId, allAgencies: true, includeAgencyOpenMeetings: true,
+        windowStart: '2035-01-04 00:00:00', windowEnd: '2035-01-05 00:00:00'
+      });
+      return (await db.execute(sql, params))[0].map(row => row.id);
+    };
+    expect(await schedule(8)).toEqual([open.insertId]);
+    expect(await canJoinAgencyOpenTeamMeeting(event, 8, db)).toBe(true);
+    await db.execute("UPDATE users SET role='client_guardian' WHERE id=8");
+    try {
+      expect(await schedule(8)).toEqual([]);
+      expect(await canJoinAgencyOpenTeamMeeting(event, 8, db)).toBe(false);
+    } finally {
+      await db.execute("UPDATE users SET role='staff' WHERE id=8");
+    }
+    await db.execute('UPDATE user_agencies SET is_active=0 WHERE user_id=8');
+    try {
+      expect(await schedule(8)).toEqual([]);
+      expect(await canJoinAgencyOpenTeamMeeting(event, 8, db)).toBe(false);
+    } finally {
+      await db.execute('UPDATE user_agencies SET is_active=1 WHERE user_id=8');
+    }
+  });
+  it('allows agency-visible training drop-ins only when RSVP is off', async () => {
+    const [result] = await db.execute(`INSERT INTO provider_schedule_events
+      (agency_id,provider_id,kind,title,meeting_subtype,status,meeting_settings_json)
+      VALUES (2,7,'TEAM_MEETING','Synthetic training','training','ACTIVE',JSON_OBJECT('rsvpEnabled',CAST('false' AS JSON)))`);
+    await db.execute('INSERT INTO scheduled_trainings VALUES (?,1)', [result.insertId]);
+    try {
+      const [[event]] = await db.execute('SELECT * FROM provider_schedule_events WHERE id=?',[result.insertId]);
+      expect(await canJoinAgencyTrainingWithoutRsvp(event,8,db)).toBe(true);
+      expect(await canJoinAgencyTrainingWithoutRsvp(event,99,db)).toBe(false);
+      expect(await canJoinAgencyTrainingWithoutRsvp({...event,meeting_settings_json:{rsvpEnabled:true}},8,db)).toBe(false);
+      await db.execute('UPDATE scheduled_trainings SET agency_visible=0 WHERE event_id=?',[result.insertId]);
+      expect(await canJoinAgencyTrainingWithoutRsvp(event,8,db)).toBe(false);
+    } finally {
+      await db.execute('DELETE FROM scheduled_trainings WHERE event_id=?',[result.insertId]);
+    }
+  });
   it('persists a reviewed offer and books exactly one meeting with a separate gap', async () => {
     const offer = await publish();
     expect(offer.slots).toHaveLength(2);

@@ -29,6 +29,15 @@ describe('meeting invitation content and settings',()=>{
     expect(invitationKey(event)).toBe(invitationKey({...event,id:11}));
     for(const change of [{agency_id:4},{provider_id:4},{meeting_type:'supervision'},{recurrence_series_id:'other'}])expect(invitationKey({...event,...change})).not.toBe(invitationKey(event));
   });
+  it('invites staff to attend an agency-wide town hall optionally', () => {
+    const result = meetingInvitationContent({
+      events: [{ ...event, kind: 'TEAM_MEETING', meeting_subtype: 'town_hall',
+        meeting_settings_json: { agencyOpen: true } }],
+      joinUrl: 'https://tenant2.example.com/join/invitation/personal', hostName: 'Synthetic host'
+    });
+    expect(result.text).toContain('Attendance is optional and open to agency staff.');
+    expect(result.html).toContain('RSVP if attending');
+  });
   it('uses a branded personal join link and local timezone, without leaking host tokens',()=>{
     const result=meetingInvitationContent({events:[event],joinUrl:'https://tenant2.example.com/join/invitation/private',hostName:'Host & name'});
     expect(result.subject).toContain('Recurring');expect(result.html).toContain('Leadership &lt;meeting&gt;');expect(result.html).toContain('Host &amp; name');
@@ -175,4 +184,15 @@ it('includes the host’s reason in the team meeting cancellation notice', async
     expect(message.text).toContain('Cancellation reason: Office closure');
     expect(message.text).toContain('The selected occurrence stays on the calendar.');
   }
+});
+
+it.each(['town_hall','huddle','training','interview'])('keeps the join link and removes RSVP prompts for %s when disabled', subtype => {
+  const url = 'https://tenant2.example.com/join/invitation/personal';
+  const result = meetingInvitationContent({
+    events:[{...event,kind:subtype==='huddle'?'HUDDLE':'TEAM_MEETING',meeting_subtype:subtype,meeting_settings_json:{rsvpEnabled:false}}],
+    joinUrl:url, hostName:'Synthetic host'
+  });
+  expect(result.text).toContain(url);
+  expect(result.html).not.toContain('?rsvp=');
+  expect(result.text).not.toContain('Please RSVP');
 });

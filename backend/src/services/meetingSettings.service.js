@@ -1,5 +1,5 @@
 import pool from '../config/database.js';
-import { MEETING_TYPES, meetingTypeForEvent, defaultMeetingSettings, normalizeMeetingSettings, parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { MEETING_TYPES, meetingTypeForEvent, defaultMeetingSettings, normalizeMeetingSettings, isAgencyOpenTeamMeeting } from './meetingSettingsPolicy.js';
 export async function meetingTypesForAgency(agencyId) {
   const [rows] = await pool.execute('SELECT type_key,settings_json FROM agency_meeting_types WHERE agency_id=?',[agencyId]);
   return Object.entries(MEETING_TYPES).map(([key,label]) => {
@@ -8,12 +8,13 @@ export async function meetingTypesForAgency(agencyId) {
     return { key, label, settings };
   });
 }
-export async function saveEventMeetingSettings(event, input) {
+export async function saveEventMeetingSettings(event, input, { agencyOpen = isAgencyOpenTeamMeeting(event) } = {}) {
   const type = meetingTypeForEvent(event);
   const types = await meetingTypesForAgency(event.agency_id);
   const defaults = event.meeting_settings_json && input !== null ? normalizeMeetingSettings(event.meeting_settings_json,defaultMeetingSettings(type)) : types.find(t=>t.key===type)?.settings;
   const settings = normalizeMeetingSettings(input,defaults || defaultMeetingSettings(type));
   if (type === 'interview') settings.compensation = true;
+  if (agencyOpen) settings.agencyOpen = true;
   await pool.execute('UPDATE provider_schedule_events SET meeting_settings_json=?,attendance_tracking_enabled=? WHERE id=?',[JSON.stringify(settings),Number(settings.attendance),event.id]);
   event.meeting_settings_json = settings;
   event.attendance_tracking_enabled = Number(settings.attendance);

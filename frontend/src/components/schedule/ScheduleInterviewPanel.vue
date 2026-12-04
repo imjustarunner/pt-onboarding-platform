@@ -44,7 +44,7 @@
           <ul class="interview-people">
             <li v-for="person in interview.participants" :key="person.id">
               <span><strong>{{ person.name }}</strong><small>{{ person.role }}</small></span>
-              <span class="interview-rsvp" :data-response="person.rsvp">{{ rsvpLabels[person.rsvp] || 'Invited · Awaiting RSVP' }}</span>
+              <span v-if="interview.rsvpEnabled !== false" class="interview-rsvp" :data-response="person.rsvp">{{ rsvpLabels[person.rsvp] || 'Invited · Awaiting RSVP' }}</span>
             </li>
           </ul>
           <form v-if="interview.canRsvp" class="interview-action" @submit.prevent="saveRsvp">
@@ -114,10 +114,11 @@
               <button type="button" :disabled="!Number.isInteger(customMinutes) || customMinutes < 1 || customMinutes > 10080 || reminders.length >= 10" @click="addReminderOffset">Add time</button>
             </div>
           </fieldset>
+          <label><input v-model="rsvpEnabled" type="checkbox" /> Allow the candidate and interviewers to RSVP</label>
           <label><input v-model="emailReminders" type="checkbox" /> Email reminders to the candidate and interviewing team</label>
           <label v-if="interview.smsProgram?.available"><input v-model="smsReminders" type="checkbox" /> Text the candidate</label>
           <InterviewSmsConsent :key="consentKey" v-model="smsConsent" :program="interview.smsProgram" :status="interview.smsConsentStatus || ''" :disabled="busy" />
-          <button type="submit" :disabled="busy || (smsConsent && !smsConsent.verbalConsent)">Save reminders</button>
+          <button type="submit" :disabled="busy || (smsConsent && !smsConsent.verbalConsent)">Save settings</button>
         </form>
         <p v-else>Reminder settings are managed by the organizer or hiring staff.</p>
         <p>Reminders include the join link.</p>
@@ -152,6 +153,7 @@ const customMinutes = ref(null);
 const extraOffsets = ref([]);
 const consentKey = ref(0);
 const emailReminders = ref(true);
+const rsvpEnabled = ref(true);
 const smsReminders = ref(false);
 const smsConsent = ref(null);
 const staffId = ref(0);
@@ -198,6 +200,7 @@ async function refreshDetails() {
   myRsvp.value = rsvpLabels[myParticipant.value?.rsvp] ? myParticipant.value.rsvp : '';
   reminders.value = [...interview.value.reminders];
   emailReminders.value = interview.value.emailReminders;
+  rsvpEnabled.value = interview.value.rsvpEnabled !== false;
   smsReminders.value = interview.value.smsReminders === true;
 }
 
@@ -308,7 +311,7 @@ function addReminderOffset() {
 function saveReminders() {
   return save(async () => {
     await api.patch(endpoint.value, {
-      reminders: reminders.value, emailReminders: emailReminders.value,
+      reminders: reminders.value, emailReminders: emailReminders.value, rsvpEnabled: rsvpEnabled.value,
       ...(interview.value.smsProgram?.available ? {
         smsReminders: smsReminders.value || !!smsConsent.value, smsConsent: smsConsent.value
       } : {})

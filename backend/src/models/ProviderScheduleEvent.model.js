@@ -276,10 +276,10 @@ class ProviderScheduleEvent {
     return isMeeting ? await expireEmptyMeeting('team',row) : row;
   }
 
-  static async listForUserInWindow({ agencyId, agencyIds = null, allAgencies = false, providerId, windowStart, windowEnd, startDate = null, endDate = null }) {
+  static async listForUserInWindow({ agencyId, agencyIds = null, allAgencies = false, providerId, windowStart, windowEnd, startDate = null, endDate = null, includeAgencyOpenMeetings = false }) {
     const pId = Number(providerId || 0);
     if (!pId || !windowStart || !windowEnd) return [];
-    const {sql,params}=providerScheduleWindowQuery({agencyId,agencyIds,allAgencies,providerId:pId,windowStart,windowEnd,startDate,endDate});
+    const {sql,params}=providerScheduleWindowQuery({agencyId,agencyIds,allAgencies,providerId:pId,windowStart,windowEnd,startDate,endDate,includeAgencyOpenMeetings});
     // Preserve cancelled meetings; candidate selection only changes the read plan.
     const [rows]=await pool.execute(sql,params);
     return visibleClinicalWork(rows || [], { db: pool, kind: 'provider_schedule_event' });

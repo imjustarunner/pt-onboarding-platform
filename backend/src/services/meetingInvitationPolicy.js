@@ -1,5 +1,6 @@
 import { dialInEmailHtml } from '../utils/meetingDialInEmail.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { isAgencyOpenTeamMeeting, meetingRsvpEnabled, parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { trainingReminderDescription } from './meetingReminderPolicy.js';
 
 import { emailActionButton } from '../utils/emailActionButton.js';
@@ -20,14 +21,19 @@ export function invitationKey(event) {
 export function meetingInvitationContent({ dialIn = null, events, joinUrl, hostName, participants = [], guest = false, details = '', recipientUserId = null, recipientRsvp = null, recipientRequired = null, finalOptionalReminder = false }) {
   const first = events[0];
   const training = first.meeting_subtype === 'training';
+  const acceptsRsvp = meetingRsvpEnabled(first);
+  const agencyOpen = isAgencyOpenTeamMeeting(first);
+  if (agencyOpen) details = ['Attendance is optional and open to agency staff.', details].filter(Boolean).join('\n');
   const recipient = participants.find(p=>Number(p.id)===Number(recipientUserId));
   const confirmed = training && (recipientRsvp || recipient?.rsvp)==='accepted';
   const isRequired = recipientRequired ?? (Number(recipient?.is_required)===1);
   const requirement = training ? (isRequired ? 'Mandatory training' : 'Optional training') : '';
-  if (training) details = `${requirement}: ${confirmed ? 'Your RSVP is confirmed. Use your personal join link below.' : isRequired ? 'Your attendance is required. Please RSVP. If you cannot attend, decline with a reason.' : 'You are welcome to attend. Please RSVP if you plan to join; no decline is required if you will not attend.'}\n${finalOptionalReminder ? 'This is your final reminder for this optional training. You will not receive further reminders unless you RSVP to attend.\n' : ''}${trainingReminderDescription(first,{isRequired})}\nTopic: ${first.description || first.title}\n${details}`;
+  if (training) details = `${requirement}: ${!acceptsRsvp ? (isRequired ? 'Your attendance is required.' : 'You are welcome to attend.') : confirmed ? 'Your RSVP is confirmed. Use your personal join link below.' : isRequired ? 'Your attendance is required. Please RSVP. If you cannot attend, decline with a reason.' : 'You are welcome to attend. Please RSVP if you plan to join; no decline is required if you will not attend.'}\n${finalOptionalReminder ? 'This is your final reminder for this optional training. You will not receive further reminders unless you RSVP to attend.\n' : ''}${trainingReminderDescription(first,{isRequired})}\nTopic: ${first.description || first.title}\n${details}`;
   const recurring = !!first.recurrence_series_id;
   const title = first.title || 'Meeting';
-  const isInPerson = ['IN_PERSON','IN-PERSON'].includes(String(first.modality || '').toUpperCase()) || (first.platform_video_link != null && Number(first.platform_video_link)===0 && !first.google_meet_link);
+  const modality = first.modality || parseMeetingSettings(first.meeting_settings_json).modality;
+  const isInPerson = modality ? ['IN_PERSON','IN-PERSON'].includes(String(modality).toUpperCase())
+    : first.platform_video_link != null && Number(first.platform_video_link)===0 && !first.google_meet_link;
   const action = isInPerson ? 'View your meeting' : 'Join your meeting';
   const tz = first.event_timezone || 'America/Denver';
   const dateLabel = e => e.all_day
@@ -39,9 +45,9 @@ export function meetingInvitationContent({ dialIn = null, events, joinUrl, hostN
   const instructions = guest ? 'This is your private interview link. It identifies you; do not share or forward it. Wait for the host to admit you.' : 'This is your private, personal join link and identifies you in the meeting. Do not share or forward it. Your attendance is recorded under your account when tracking is enabled. The waiting-room rules still apply. Calendar links join as a guest unless you are signed in.';
   const seriesNote = recurring ? 'Use this same personal link for the current or next scheduled occurrence. All dates are in My Schedule; reminders are sent separately for each date when enabled.' : '';
   const roster = participants.length ? `Attendees: ${participants.map(p => p.name || p.email || 'Guest').join(', ')}` : '';
-  const rsvpEnabled = first.meeting_type !== 'supervision' && !confirmed;
+  const rsvpEnabled = acceptsRsvp && first.meeting_type !== 'supervision' && !confirmed;
   const rsvpUrl = guest ? joinUrl.replace('/join/team-meeting/','/interview-rsvp/') : `${joinUrl}?rsvp=1&eventId=${first.id}`;
-  const rsvpLabel = training && !isRequired ? 'RSVP if attending' : 'RSVP attending or decline';
+  const rsvpLabel = agencyOpen || (training && !isRequired) ? 'RSVP if attending' : 'RSVP attending or decline';
   return {
     trainingRequirement: requirement,
     subject: training ? `${requirement} invitation: ${title}` : `${recurring ? 'Recurring meeting invitation' : 'Meeting invitation'}: ${title}`,

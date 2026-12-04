@@ -31,7 +31,7 @@ import { isClientCalendarEvent, isLinkedClientCalendarCopy } from '../services/c
 import { randomUUID } from 'node:crypto';
 import { captureMeetingChange, queueMeetingChange } from '../services/meetingScheduleChanges.service.js';
 import { saveEventMeetingSettings, assertMeetingCompensationSetting } from '../services/meetingSettings.service.js';
-import { ADMIN_ONLY_MEETING_TYPES, meetingTypeForEvent, normalizeMeetingSettings, parseMeetingSettings } from '../services/meetingSettingsPolicy.js';
+import { ADMIN_ONLY_MEETING_TYPES, isAgencyOpenTeamMeeting, meetingRsvpEnabled, meetingTypeForEvent, normalizeMeetingSettings, parseMeetingSettings, resolveAgencyOpenMeeting } from '../services/meetingSettingsPolicy.js';
 import { getPasswordRecoverySsoState, passwordRecoveryRequiresSupport } from '../services/passwordRecoveryPolicy.service.js';
 import { tenantMeetingBase } from '../utils/tenantMeetingUrl.js';
 import { reminderMinutes as normalizeMeetingReminder } from '../services/meetingInvitationPolicy.js';
@@ -4801,6 +4801,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
           reminderOffsets: parseMeetingSettings(r.meeting_settings_json).reminders,
           attendanceReminders: parseMeetingSettings(r.meeting_settings_json).attendanceReminders,
           signupInvitationEnabled: parseMeetingSettings(r.meeting_settings_json).signupInvitationEnabled === true,
+          rsvpEnabled: meetingRsvpEnabled(r),
           timeZone: r.event_timezone || null,
           hostJoinUrl: joinableSession && hostJoinToken
             ? joinUrlForSupervision(await resolveMeetingBase(r.agency_id), hostJoinToken)
@@ -4867,7 +4868,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
         windowStart,
         windowEnd,
         startDate: weekStart,
-        endDate: weekEnd
+        endDate: weekEnd,
+        includeAgencyOpenMeetings: !teamCalendar && Number(req.user?.id) === Number(providerId)
       };
       const rows = await ProviderScheduleEvent.listForUserInWindow(scheduleListArgs);
       const actorId = Number(req.user?.id || 0);
@@ -4905,7 +4907,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
           && (r.platform_video_link == null || Number(r.platform_video_link) === 1))
           ? joinUrlForTeamMeeting(await resolveMeetingBase(r.agency_id), meetingJoinKey)
           : null;
-        const hostJoinUrl = (joinableMeeting && meetingHostKey
+        const hostJoinUrl = (joinableMeeting && meetingHostKey && actorId === Number(r.provider_id)
           && (r.platform_video_link == null || Number(r.platform_video_link) === 1))
           ? joinUrlForTeamMeeting(await resolveMeetingBase(r.agency_id), meetingHostKey)
           : null;
@@ -4925,13 +4927,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
           || (createdByUserId != null && createdByUserId === actorId)
           || canCreateProviderScheduleEvent(actorRoleForEvents)
         );
-        const meetingSubtypeNorm = (() => {
-          const subtype = String(r.meeting_subtype || 'general').trim().toLowerCase();
-          if (subtype === 'admin' || ['training', 'town_hall', 'leadership_circle', 'supervisors_meeting'].includes(subtype) || subtype === 'interview' || subtype === 'evaluation') {
-            return subtype;
-          }
-          return 'general';
-        })();
+        const meetingSubtypeNorm = meetingTypeForEvent(r);
+        const agencyOpen = isAgencyOpenTeamMeeting(r);
         return {
           id: Number(r.id || 0),
           agencyId: Number(r.agency_id || 0) || null,
@@ -4980,6 +4977,11 @@ export const getUserScheduleSummary = async (req, res, next) => {
           isCancelled: String(r.status || '').trim().toUpperCase() === 'CANCELLED',
           isTrainingPayEligible: Number(r.is_training_pay_eligible || 0) === 1,
           meetingSubtype: meetingSubtypeNorm,
+          agencyOpen,
+          rsvpEnabled: meetingRsvpEnabled(r),
+          platformVideoEnabled: r.platform_video_link == null ? null : Number(r.platform_video_link) === 1,
+          locationText: (kind === 'TEAM_MEETING' || kind === 'HUDDLE') && (!isPrivate || canSeePrivateTitle)
+            ? String(r.location_text || '').trim() || null : null,
           meetingSettings: r.meeting_settings_json ? (typeof r.meeting_settings_json === 'string' ? JSON.parse(r.meeting_settings_json) : r.meeting_settings_json) : null,
           attendanceTrackingEnabled: (() => {
             const settings = typeof r.meeting_settings_json === 'string' ? JSON.parse(r.meeting_settings_json) : r.meeting_settings_json;
@@ -5081,12 +5083,18 @@ export const getUserScheduleSummary = async (req, res, next) => {
                 !!e?.canEdit
                 || (isAdminMeeting && actorIsInvitee)
               );
+              const canRsvp = e.rsvpEnabled && !cancelled && !e.meetingCompleted && e.meetingSubtype !== 'training'
+                && (actorIsInvitee || (e.agencyOpen && actorId === Number(providerId)));
+              if (e.agencyOpen && !actorIsInvitee && !e.canEdit) {
+                return { ...e, htmlLink: null, attendeeUserIds: [], invitedGroupIds: [], attendees: [], canRsvp,
+                  myRsvp: myResponses.get(eid) || null, canReschedule: false };
+              }
               return {
                 ...e,
                 attendeeUserIds,
                 ...(interviewDetails.has(eid) ? { interview: interviewDetails.get(eid) } : {}),
-                canRsvp: actorIsInvitee && !cancelled && !e.meetingCompleted && String(e.meetingSubtype || '').toLowerCase() !== 'training',
-                myRsvp: actorIsInvitee ? myResponses.get(eid) || null : null,
+                canRsvp,
+                myRsvp: canRsvp || actorIsInvitee ? myResponses.get(eid) || null : null,
                 invitedGroupIds: (byEventGroups.get(eid) || []).map((n) => Number(n)).filter((n) => n > 0),
                 attendees: details.map((d) => {
                   const firstName = String(d.firstName || '').trim();
@@ -6313,9 +6321,6 @@ export const createUserScheduleEvent = async (req, res, next) => {
     const recurrenceFrequency = String(req.body?.recurrenceFrequency || '').trim().toUpperCase() || null;
     const recurrencePolicy = String(req.body?.recurrencePolicy || '').trim().toUpperCase() || null;
     const recurrenceIndex = req.body?.recurrenceIndex == null ? null : Math.max(0, parseInt(req.body.recurrenceIndex, 10) || 0);
-    if (kind === 'TEAM_MEETING' && !attendeeUserIds.length) {
-      return res.status(400).json({ error: { message: 'TEAM_MEETING requires at least one attendeeUserId.' } });
-    }
     if (!['TEAM_MEETING', 'HUDDLE'].includes(kind) && attendeeUserIds.length) {
       return res.status(400).json({ error: { message: 'attendeeUserIds are only supported for TEAM_MEETING and HUDDLE.' } });
     }
@@ -6325,7 +6330,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
       .toLowerCase();
     if (requestedSubtype === 'training') return res.status(400).json({error:{message:'Use Schedule training to create or configure a training event.'}});
     if (ADMIN_ONLY_MEETING_TYPES.has(requestedSubtype) && !['admin','super_admin','superadmin'].includes(actorRole)) return res.status(403).json({error:{message:'Only administrators can schedule this meeting type.'}});
-    if (req.body?.meetingSettings != null) normalizeMeetingSettings(req.body.meetingSettings);
+    const submittedMeetingSettings = req.body?.meetingSettings == null ? null : normalizeMeetingSettings(req.body.meetingSettings);
     let meetingSubtype = kind === 'HUDDLE' ? huddleSubtype({meeting_subtype:requestedSubtype},provider.role) : 'general';
     await assertMeetingCompensationSetting({agencyId,type:meetingTypeForEvent({kind,meeting_subtype:kind==='HUDDLE'?meetingSubtype:requestedSubtype}),input:req.body?.meetingSettings,role:actorRole});
     if (HUDDLE_SUBTYPES.includes(requestedSubtype) && kind !== 'HUDDLE') return res.status(400).json({error:{message:'CPA and Mentorship meetings must use the huddle meeting kind.'}});
@@ -6367,6 +6372,10 @@ export const createUserScheduleEvent = async (req, res, next) => {
         error: { message: 'Admin Meeting, Town Hall, Interview, and Evaluation subtypes are only valid for team meetings.' }
       });
     }
+    const agencyOpen = resolveAgencyOpenMeeting(req.body?.agencyOpen, { kind, meeting_subtype: meetingSubtype, is_private: isPrivate, agency_id: agencyId });
+    if (kind === 'TEAM_MEETING' && !agencyOpen && !attendeeUserIds.length) {
+      return res.status(400).json({ error: { message: 'Select at least one participant or open this meeting to agency staff.' } });
+    }
     const wantsTrainingPay = req.body?.isTrainingPayEligible === true
       || req.body?.isTrainingPayEligible === 1
       || req.body?.isTrainingPayEligible === '1'
@@ -6399,6 +6408,10 @@ export const createUserScheduleEvent = async (req, res, next) => {
     const createMeetLink = (kind === 'TEAM_MEETING' || kind === 'HUDDLE')
       ? (createPlatformVideoLink ? false : req.body?.createMeetLink !== false)
       : false;
+
+    if (agencyOpen && !createPlatformVideoLink && (createMeetLink || submittedMeetingSettings?.modality === 'VIRTUAL')) {
+      return res.status(400).json({ error: { message: 'Use the in-app video room for a virtual meeting open to agency staff.' } });
+    }
 
     let attendeeEmails = [];
     if (attendeeUserIds.length) {
@@ -6603,7 +6616,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
           console.warn('[createUserScheduleEvent] training pay claim sync failed', payErr?.message || payErr);
         }
       }
-      if (saved?.id && isAppMeeting) await saveEventMeetingSettings(saved, req.body?.meetingSettings);
+      if (saved?.id && isAppMeeting) await saveEventMeetingSettings(saved, req.body?.meetingSettings, { agencyOpen });
       if (saved?.id && meetingSubtype === 'evaluation') {
         try {
           const { createEvaluationCycle, currentEvaluationPeriod } = await import('../services/employeeEvaluation.service.js');
@@ -6717,6 +6730,9 @@ export const createUserScheduleEvent = async (req, res, next) => {
           ? !!notifyParticipants
           : null,
         reminderMinutes: meetingReminderMinutes,
+        agencyOpen,
+        platformVideoEnabled: createPlatformVideoLink,
+        meetingSettings: saved?.meeting_settings_json || null,
         agencyId,
         kind,
         meetingSubtype,
@@ -6821,7 +6837,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
     if (target.meeting_subtype === 'training') {
       const {canScheduleTraining}=await import('../services/scheduledTrainingPolicy.js');
       if (!canScheduleTraining(req.user)) return res.status(403).json({error:{message:'Only admin, CPA, and Provider Plus may manage training schedules.'}});
-      if (['meetingSubtype','meeting_subtype','isTrainingPayEligible','meetingSettings','attendeeUserIds','agencyId'].some(key=>Object.hasOwn(req.body || {},key))) return res.status(400).json({error:{message:'Use training details to configure this training. Its meeting type, roster, attendance, and pay policy cannot be changed by the general meeting editor.'}});
+      if (['meetingSubtype','meeting_subtype','isTrainingPayEligible','meetingSettings','attendeeUserIds','agencyId','agencyOpen'].some(key=>Object.hasOwn(req.body || {},key))) return res.status(400).json({error:{message:'Use training details to configure this training. Its meeting type, roster, attendance, and pay policy cannot be changed by the general meeting editor.'}});
     }
     const hostProviderId = Number(target.provider_id || userId) || userId;
     const agencyForAccess = Number(req.body?.agencyId || target.agency_id || 0) || null;
@@ -6847,7 +6863,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       const disallowedKeys = [
         'title', 'description', 'attendeeUserIds', 'invitedGroupIds', 'clientId',
         'isPrivate', 'meetingSubtype', 'meeting_subtype', 'isTrainingPayEligible',
-        'waitingRoomEnabled', 'notifyParticipants', 'reminderMinutes', 'meetingSettings', 'notifyChanges', 'agencyId'
+        'waitingRoomEnabled', 'notifyParticipants', 'reminderMinutes', 'meetingSettings', 'notifyChanges', 'agencyId', 'agencyOpen'
       ];
       const attempted = disallowedKeys.filter((k) => Object.prototype.hasOwnProperty.call(req.body || {}, k));
       if (attempted.length) {
@@ -6950,9 +6966,6 @@ export const updateUserScheduleEvent = async (req, res, next) => {
           .map((n) => Number(n))
           .filter((n) => Number.isInteger(n) && n > 0 && n !== Number(hostProviderId)))
       );
-      if (!attendeeUserIds.length) {
-        return res.status(400).json({ error: { message: `${kind} requires at least one coworker attendee.` } });
-      }
       if (invitedGroupIds?.length) {
         const { assertManagedMeetingInvite } = await import('../services/managedWorkspaceGroupAccess.service.js');
         await assertManagedMeetingInvite(invitedGroupIds,req.user.id);
@@ -6975,7 +6988,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       }
       const pool = (await import('../config/database.js')).default;
       const placeholders = attendeeUserIds.map(() => '?').join(',');
-      const [attendeeRows] = await pool.execute(
+      const [attendeeRows] = attendeeUserIds.length ? await pool.execute(
         `SELECT
            u.id,
            u.role,
@@ -6987,7 +7000,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
          FROM users u
          WHERE u.id IN (${placeholders})`,
         [eventAgencyId, ...attendeeUserIds]
-      );
+      ) : [[]];
       const attendeeById = new Map((attendeeRows || []).map((r) => [Number(r.id || 0), r]));
       const { isMeetingAttendeeEligible } = await import('../utils/scheduleCoworkerRoles.js');
       const hostUser = await User.findById(hostProviderId);
@@ -7133,6 +7146,32 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       if (!rowsToUpdate.length) rowsToUpdate = [target];
     }
 
+    const openByEvent = new Map();
+    for (const occurrence of rowsToUpdate) {
+      const primary = Number(occurrence.id) === eventId;
+      const state = {
+        ...occurrence,
+        meeting_subtype: nextMeetingSubtype ?? occurrence.meeting_subtype,
+        is_private: primary && req.body?.isPrivate !== undefined ? req.body.isPrivate === true : occurrence.is_private,
+        agency_id: primary && req.body?.agencyId !== undefined ? Number(req.body.agencyId) : occurrence.agency_id
+      };
+      const agencyOpen = resolveAgencyOpenMeeting(req.body?.agencyOpen, state);
+      if (agencyOpen && occurrence.google_meet_link && !Number(occurrence.platform_video_link)) {
+        return res.status(400).json({ error: { message: 'Use the in-app video room for a virtual meeting open to agency staff.' } });
+      }
+      if (agencyOpen && Number(state.agency_id) !== Number(occurrence.agency_id)) {
+        return res.status(400).json({ error: { message: 'Close this meeting to agency staff before moving it to another agency.' } });
+      }
+      openByEvent.set(Number(occurrence.id), agencyOpen);
+      if (kind === 'TEAM_MEETING' && !agencyOpen && (isAgencyOpenTeamMeeting(occurrence) || (primary && attendeeUserIds))) {
+        const { default: Attendee } = await import('../models/ProviderScheduleEventAttendee.model.js');
+        const ids = primary && attendeeUserIds ? attendeeUserIds : await Attendee.listUserIdsByEventId(occurrence.id);
+        if (!ids.length) {
+          return res.status(400).json({ error: { message: 'Select at least one participant or open this meeting to agency staff.' } });
+        }
+      }
+    }
+
     const { shiftedAppointmentWindow } = await import('../utils/appointmentSeriesMove.js');
     let updated = null;
     if (req.body?.meetingSettings != null) normalizeMeetingSettings(req.body.meetingSettings);
@@ -7211,8 +7250,15 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       updated = await ProviderScheduleEvent.findByIdForProvider({ eventId, providerId: hostProviderId });
     }
 
-    if (['TEAM_MEETING','HUDDLE'].includes(kind) && req.body?.meetingSettings !== undefined) {
-      for (const occurrence of rowsToUpdate) await saveEventMeetingSettings(await ProviderScheduleEvent.findById(occurrence.id), req.body.meetingSettings);
+    if (['TEAM_MEETING','HUDDLE'].includes(kind)) {
+      for (const occurrence of rowsToUpdate) {
+        const agencyOpen = openByEvent.get(Number(occurrence.id));
+        if (req.body?.meetingSettings !== undefined || req.body?.agencyOpen !== undefined || agencyOpen !== isAgencyOpenTeamMeeting(occurrence)) {
+          const fresh = await ProviderScheduleEvent.findById(occurrence.id);
+          await saveEventMeetingSettings(fresh, req.body?.meetingSettings, { agencyOpen });
+          if (Number(occurrence.id) === eventId) updated = fresh;
+        }
+      }
     }
 
     if (wantsAttendeeUpdate && attendeeUserIds) {
@@ -7362,6 +7408,8 @@ export const updateUserScheduleEvent = async (req, res, next) => {
             || updated?.notify_participants === false
             || updated?.notify_participants === '0')
           : null,
+        agencyOpen: isAgencyOpenTeamMeeting(updated || target),
+        meetingSubtype: meetingTypeForEvent(updated || target),
         recurrenceSeriesId: seriesId || null,
         reminderMinutes: updated?.reminder_minutes === undefined ? 5 : updated.reminder_minutes
       }

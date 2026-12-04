@@ -4,11 +4,11 @@
   <template v-if="state">
    <nav v-if="!live" class="training-tabs" aria-label="Training record sections"><button v-for="tab in tabs" :key="tab" type="button" :aria-pressed="activeTab===tab" @click="activeTab=tab">{{tab}}</button></nav>
    <div v-show="live || activeTab==='Overview'">
-   <div v-if="!live" class="training-response-summary"><button v-for="status in responseStatuses" :key="status" class="rsvp-status" :class="`rsvp-status--${status}`" type="button" @click="activeTab='RSVP'">{{status==='accepted'?'Attending':status==='declined'?'Not attending':'Pending'}}: {{state.participants.filter(p=>(p.rsvp || 'pending')===status).length}}</button></div>
+   <div v-if="!live && rsvpEnabled" class="training-response-summary"><button v-for="status in responseStatuses" :key="status" class="rsvp-status" :class="`rsvp-status--${status}`" type="button" @click="activeTab='RSVP'">{{status==='accepted'?'Attending':status==='declined'?'Not attending':'Pending'}}: {{state.participants.filter(p=>(p.rsvp || 'pending')===status).length}}</button></div>
    <h3>{{state.event.title}}</h3><p v-if="state.event.startAt">{{trainingTime}}</p><p>Trainers: {{proctors.map(p=>p.name).join(', ')}}</p><p>{{state.event.topic}}</p>
-   <p v-if="state.registrationClosesAt">RSVP closes {{ formatDeadline(state.registrationClosesAt) }}</p>
+   <p v-if="rsvpEnabled && state.registrationClosesAt">RSVP closes {{ formatDeadline(state.registrationClosesAt) }}</p>
    <p v-if="state.invited">{{myInvitation?.is_required ? 'Mandatory attendance' : 'Optional attendance'}} · Training in the app</p>
-   <div v-if="!live && (state.invited || state.canRegister)" class="training-rsvp">
+   <div v-if="!live && rsvpEnabled && (state.invited || state.canRegister)" class="training-rsvp">
     <p class="my-rsvp" role="status">Your response: <strong :class="`rsvp-status--${myInvitation?.rsvp || 'pending'}`">{{myResponseLabel}}</strong></p>
     <p>This applies to all remaining dates of this training.</p>
     <p v-if="myInvitation?.rsvp_decline_reason" class="saved-reason">Reason: {{myInvitation.rsvp_decline_reason}}</p>
@@ -35,7 +35,10 @@
     <label><input type="checkbox" :checked="state.event.videoDefaultOn" :disabled="saving || !state.event.videoAllowed" @change="change({videoDefaultOn:$event.target.checked})" /> Attendee video on by default</label>
     <label><input type="checkbox" :checked="state.event.agencyVisible" @change="change({agencyVisible:$event.target.checked})" /> Show on agency schedule</label>
     <button v-if="live" type="button" @click="change({muteAll:true})">Mute all attendees</button><button v-if="live && state.event.muteAll" type="button" @click="change({muteAll:false})">Allow attendees to unmute</button>
-    <label>RSVP deadline (your local time)<input v-model="registrationDeadline" type="datetime-local" /></label><button type="button" :disabled="!registrationDeadline" @click="change({registrationClosesAt: new Date(registrationDeadline).toISOString()})">Save RSVP deadline</button>
+    <label v-if="!live"><input type="checkbox" :checked="rsvpEnabled" :disabled="saving" @change="change({rsvpEnabled:$event.target.checked})" /> Allow participants to RSVP</label>
+    <template v-if="rsvpEnabled">
+      <label>RSVP deadline (your local time)<input v-model="registrationDeadline" type="datetime-local" /></label><button type="button" :disabled="!registrationDeadline" @click="change({registrationClosesAt: new Date(registrationDeadline).toISOString()})">Save RSVP deadline</button>
+    </template>
     <label>Topic<textarea v-model="topic" maxlength="4000" /></label><button type="button" @click="change({topic})">Save topic</button>
    </div>
    <div v-if="live">
@@ -72,7 +75,9 @@ const activeTab=ref('Overview');
 const registrationDeadline=ref('');
 const formatDeadline=value=>new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:state.value?.event.timeZone || 'America/Denver'}).format(new Date(value));
 const responseStatuses=computed(()=>state.value?.canSeeDeclined?['accepted','pending','declined']:['accepted']);
-const tabs=['Overview','RSVP','Agenda','Attendance','Notes','Documents'];
+const rsvpEnabled=computed(()=>(state.value?.event.rsvpEnabled ?? state.value?.rsvpEnabled) !== false);
+const tabs=computed(()=>['Overview',...(rsvpEnabled.value ? ['RSVP'] : []),'Agenda','Attendance','Notes','Documents']);
+watch(rsvpEnabled, enabled => { if (!enabled && activeTab.value === 'RSVP') activeTab.value = 'Overview'; });
 const attendees=computed(()=>state.value?.participants.filter(p=>!p.isHost && !Number(p.is_cohost)) || []);
 const declining=ref(false),declineReason=ref(''),rsvpSaving=ref(false),reasonInput=ref(null);
 const myInvitation=computed(()=>state.value?.viewerInvitation || state.value?.participants.find(p=>Number(p.id)===Number(state.value?.viewerUserId || auth.user?.id)));
@@ -111,7 +116,7 @@ watch(() => props.live, live => {
 }, {immediate:true});
 onUnmounted(()=>clearInterval(timer));
 async function rsvp(response){
- if(rsvpSaving.value || (response==='declined' && !state.value?.event?.transitionSequence && Number(myInvitation.value?.is_required) && !declineReason.value.trim()))return;
+ if(!rsvpEnabled.value || rsvpSaving.value || (response==='declined' && !state.value?.event?.transitionSequence && Number(myInvitation.value?.is_required) && !declineReason.value.trim()))return;
  rsvpSaving.value=true;error.value='';
  try{
   const reason=response==='declined'?declineReason.value.trim():'';

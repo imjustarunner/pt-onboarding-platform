@@ -112,3 +112,37 @@ describe('rescheduling an existing meeting from the Edit tab', () => {
       expect(state.showRequestModal).toBe(false);
     });
 });
+
+it('shows the saved Town Hall type, optional attendance, and the participant link in Info', async () => {
+  const event = {
+    id: 12, kind: 'TEAM_MEETING', meetingSubtype: 'town_hall', title: 'Monthly update',
+    providerId: 8, agencyId: 2, agencyOpen: true, canEdit: false, canReschedule: false,
+    startAt: '2026-10-29T19:00:00Z', endAt: '2026-10-29T20:00:00Z',
+    timeZone: 'America/Denver', platformVideoEnabled: true, attendeeUserIds: [],
+    appJoinUrl: 'https://test.example.invalid/test/join/team-meeting/staff-link'
+  };
+  const summary = { weekStart: '2026-10-26', scheduleEvents: [event] };
+  mocks.get.mockImplementation(async url => ({ data: url.includes('schedule-summary') ? summary : {} }));
+  wrapper = shallowMount(Grid, {
+    props: { userId: 7, agencyId: 2 },
+    global: {
+      stubs: {
+        Teleport: false, RouterLink: true,
+        ClinicalWorkspaceFrame: { template: '<div><slot /></div>' }
+      }
+    }
+  });
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  state.summary = summary;
+  await state.openAppointmentEditInScheduleModal({
+    item: state.buildScheduleStackItemFromEvent(event), dayName: 'Thursday', hour: 13
+  });
+  await flushPromises();
+  expect(state.modalEditorTitle).toBe('Town Hall');
+  expect(state.editorInfoTypeLabel).toBe('Town Hall');
+  expect(state.editorInfoLocationLabel).toBe('In-app video');
+  expect(state.editorVirtualLink).toBe(event.appJoinUrl);
+  expect(state.meetingAgencyOpen).toBe(true);
+  expect(state.canSeeMeetingRoster).toBe(false);
+});

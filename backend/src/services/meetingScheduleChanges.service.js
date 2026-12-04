@@ -67,7 +67,7 @@ export async function sendDueMeetingChanges() {
       const [queued]=await db.execute('SELECT * FROM meeting_schedule_change_queue WHERE event_id=? AND ready_at<=UTC_TIMESTAMP()',[row.event_id]);if(!queued.length)continue;
       const q=queued[0];const decode=v=>typeof v==='string'?JSON.parse(v):v;const before=decode(q.baseline_json);
       const [events]=await db.execute('SELECT * FROM provider_schedule_events WHERE id=?',[row.event_id]);const event=events[0];
-      if(!event || event.status!=='ACTIVE' || meetingEnded(event)){await db.execute('DELETE FROM meeting_schedule_change_queue WHERE event_id=? AND ready_at=?',[row.event_id,q.ready_at]);continue;}
+      if(!event || event.status!=='ACTIVE' || Number(event.notify_participants ?? 1)===0 || meetingEnded(event)){await db.execute('DELETE FROM meeting_schedule_change_queue WHERE event_id=? AND ready_at=?',[row.event_id,q.ready_at]);continue;}
       const after=await captureMeetingChange(event);
       // An edit may have committed while this worker was obtaining the queue row.
       if(hasMeetingChange(decode(q.current_json),after)) continue;

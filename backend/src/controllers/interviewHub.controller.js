@@ -371,6 +371,7 @@ export const createInterview = async (req, res, next) => {
       questionSelection: body.questionSelection,
       hiringProfileId: parseIntParam(body.hiringProfileId ?? body.hiring_profile_id),
       smsConsent: body.smsConsent,
+      rsvpEnabled: body.rsvpEnabled,
       sendInvites: body.sendInvites !== false && body.send_invites !== false,
       titleOverride: body.title || body.displayTitle || body.display_title || null,
       interviewRound: body.interviewRound ?? body.interview_round ?? 'initial',
@@ -719,7 +720,8 @@ export const getCalendarInterview = async (req, res, next) => {
       location: event.location_text || (Number(event.platform_video_link ?? 1) || event.google_meet_link ? 'Virtual interview' : ''),
       participants: members,
       status: event.status, canManage: canManage && active,
-      canRsvp: active && members.some(person => person.id === Number(req.user.id) && person.role !== 'Candidate'),
+      rsvpEnabled: settings.rsvpEnabled !== false,
+      canRsvp: active && settings.rsvpEnabled !== false && members.some(person => person.id === Number(req.user.id) && person.role !== 'Candidate'),
       availableStaff: staff.filter(person => !memberIds.has(Number(person.id)))
         .map(person => ({ id: Number(person.id), name: [person.preferred_name || person.first_name, person.last_name].filter(Boolean).join(' ') }))
         .filter(person => person.name).sort((a, b) => a.name.localeCompare(b.name)),
@@ -853,7 +855,7 @@ export const previewInterviewInvite = async (req, res, next) => {
       startsAt: start, endsAt: end, timezone: req.body.timezone || 'America/Denver',
       whenLabel: `${String(req.body.startsAt || 'Choose a date and time')} (${String(req.body.timezone || 'America/Denver')})`,
       publicJoinUrl: '#interview-link-added-when-scheduled', interviewerRows: interviewerRows.filter(Boolean),
-      jobDescriptionId: profile?.job_description_id, jobTitle: profile?.applied_role, preview: true });
+      jobDescriptionId: profile?.job_description_id, jobTitle: profile?.applied_role, rsvpEnabled: req.body.rsvpEnabled, preview: true });
     res.json({ data: preview });
   } catch(e) { next(e); }
 };

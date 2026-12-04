@@ -1,12 +1,12 @@
 import { trainingRegistrationClosesAt } from '../services/trainingRegistrationPolicy.js';
-import { parseMeetingSettings, normalizeMeetingSettings } from '../services/meetingSettingsPolicy.js';
+import { meetingRsvpEnabled, parseMeetingSettings, normalizeMeetingSettings } from '../services/meetingSettingsPolicy.js';
 import { canViewDeclinedMeetingParticipants, visibleMeetingRsvpParticipants } from '../services/meetingRsvpVisibility.js';
 import { saveTrainingRsvp, saveOpenTrainingRsvp } from '../services/scheduledTrainingRsvp.service.js';
 import { trainingReminderDescription } from '../services/meetingReminderPolicy.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import { createScheduledTraining, trainingRoster, trainingAccess, trainingError } from '../services/scheduledTraining.service.js';
-import { hasActiveMeetingMembership } from '../services/meetingJoinPolicy.service.js';
+import { canJoinAgencyTrainingWithoutRsvp, hasActiveMeetingMembership } from '../services/meetingJoinPolicy.service.js';
 import {transitionGuestTrainingEventIds} from '../services/transitionMeetingGuestAccess.service.js';
 import Storage from '../services/storage.service.js';
 import Vonage from '../services/vonageVideo.service.js';
@@ -14,7 +14,7 @@ export const getTrainingRoster = async(req,res,next) => { try { res.json({people
 export const createTraining = async(req,res,next) => { try { const {seedKey,...input}=req.body; res.status(201).json(await createScheduledTraining(input,req.user)); } catch(e){next(e);} };
 export const getTraining = async(req,res,next) => {
   try {
-    const {event,proctor}=await trainingAccess(Number(req.params.eventId),req.user,{visible:true});
+    const {event,proctor,openAttendance}=await trainingAccess(Number(req.params.eventId),req.user,{visible:true});
     const [assets]=await pool.execute(`SELECT a.id,a.filename,a.size_bytes,a.created_at FROM scheduled_training_assets a JOIN scheduled_trainings t ON t.event_id=a.event_id WHERE t.series_key=? ORDER BY a.created_at`,[event.series_key]);
     const [hands]=await pool.execute(`SELECT h.user_id,h.status,h.raised_at,CONCAT_WS(' ',COALESCE(NULLIF(u.preferred_name,''),u.first_name),u.last_name) name FROM scheduled_training_hands h JOIN users u ON u.id=h.user_id WHERE h.event_id=? AND (?=1 OR h.user_id=?) ORDER BY h.raised_at`,[event.id,Number(proctor),req.user.id]);
     const [log]=await pool.execute('SELECT * FROM scheduled_training_logs WHERE event_id=? AND user_id=?',[event.id,req.user.id]);
@@ -24,18 +24,27 @@ export const getTraining = async(req,res,next) => {
     const canSeeDeclined = canViewDeclinedMeetingParticipants(event,req.user,participants);
     const visibleParticipants = visibleMeetingRsvpParticipants(participants,canSeeDeclined);
     const [approvals]=await pool.execute("SELECT user_id FROM scheduled_training_hands WHERE event_id=? AND status='approved'",[event.id]);
-    res.json({viewerUserId:Number(req.user.id),viewerInvitation:self || null,invited:proctor || !!event.actor_invited,registrationClosesAt:trainingRegistrationClosesAt(event),canRegister:!proctor && Date.parse(trainingRegistrationClosesAt(event)) > Date.now() && (!!event.actor_invited || !!event.agency_visible),reminderDescription:trainingReminderDescription(event,{isRequired:Number(self?.is_required)===1}),approvedIds:approvals.map(p=>Number(p.user_id)),event:{transitionSequence:Number(event.agency_id)===2&&(typeof event.meeting_settings_json==='string'?JSON.parse(event.meeting_settings_json):event.meeting_settings_json)?.transitionSequence==='itsco-auricwell-2026-11-30-v2',id:event.id,title:event.title,topic:event.topic,startAt:event.start_at,endAt:event.end_at,timeZone:event.event_timezone,agencyVisible:!!event.agency_visible,videoDefaultOn:!!event.video_default_on,videoAllowed:!!event.video_allowed,muteAll:!!event.mute_all},proctor,assets,hands,log:log[0] || null,participants:visibleParticipants,canSeeDeclined});
+    const rsvpEnabled = meetingRsvpEnabled(event);
+    const canJoin = proctor || !!event.actor_invited || !!openAttendance;
+    res.json({rsvpEnabled,canJoin,viewerUserId:Number(req.user.id),viewerInvitation:self || null,invited:proctor || !!event.actor_invited,registrationClosesAt:trainingRegistrationClosesAt(event),canRegister:rsvpEnabled && !proctor && Date.parse(trainingRegistrationClosesAt(event)) > Date.now() && (!!event.actor_invited || !!event.agency_visible),reminderDescription:trainingReminderDescription(event,{isRequired:Number(self?.is_required)===1}),approvedIds:approvals.map(p=>Number(p.user_id)),event:{rsvpEnabled,transitionSequence:Number(event.agency_id)===2&&(typeof event.meeting_settings_json==='string'?JSON.parse(event.meeting_settings_json):event.meeting_settings_json)?.transitionSequence==='itsco-auricwell-2026-11-30-v2',id:event.id,title:event.title,topic:event.topic,startAt:event.start_at,endAt:event.end_at,timeZone:event.event_timezone,agencyVisible:!!event.agency_visible,videoDefaultOn:!!event.video_default_on,videoAllowed:!!event.video_allowed,muteAll:!!event.mute_all},proctor,assets,hands,log:log[0] || null,participants:visibleParticipants,canSeeDeclined});
   }catch(e){next(e);}
 };
 export const updateTraining = async(req,res,next) => {
   try {
     const {event}=await trainingAccess(Number(req.params.eventId),req.user,{edit:true});
+    const rsvpSettings = normalizeMeetingSettings({rsvpEnabled:req.body.rsvpEnabled}, {});
     if (req.body.registrationClosesAt !== undefined) {
       const settings = normalizeMeetingSettings({ registrationClosesAt: req.body.registrationClosesAt }, parseMeetingSettings(event.meeting_settings_json));
       if (settings.registrationClosesAt && Date.parse(settings.registrationClosesAt) > Date.parse(trainingRegistrationClosesAt({...event,meeting_settings_json:{}}))) throw trainingError(400,'Registration must close by the training start time.');
       await pool.execute(`UPDATE provider_schedule_events e JOIN scheduled_trainings t ON t.event_id=e.id
         SET e.meeting_settings_json=JSON_SET(COALESCE(e.meeting_settings_json,JSON_OBJECT()),'$.registrationClosesAt',?)
         WHERE t.series_key=?`, [settings.registrationClosesAt, event.series_key]);
+    }
+    if (rsvpSettings.rsvpEnabled !== undefined) {
+      await pool.execute(`UPDATE provider_schedule_events e JOIN scheduled_trainings t ON t.event_id=e.id
+        SET e.meeting_settings_json=JSON_SET(COALESCE(e.meeting_settings_json,JSON_OBJECT()),'$.rsvpEnabled',CAST(? AS JSON))
+        WHERE t.series_key=? AND e.status='ACTIVE' AND e.meeting_completed_at IS NULL AND e.end_at>UTC_TIMESTAMP()`,
+        [JSON.stringify(rsvpSettings.rsvpEnabled),event.series_key]);
     }
     const sets=[],values=[];
     for(const [key,column] of Object.entries({agencyVisible:'agency_visible',videoDefaultOn:'video_default_on',videoAllowed:'video_allowed',muteAll:'mute_all'})) {
@@ -120,10 +129,14 @@ export const trainingCalendar = async(req,res,next) => {
   if(!await hasActiveMeetingMembership(agencyId,req.user.id))throw trainingError(403,'Access denied.');
   const guests=agencyId===6?await transitionGuestTrainingEventIds(req.user.id,agencyId):[];
   const scope=guests.length?`(e.agency_id=? OR e.id IN (${guests.map(()=>'?').join(',')}))`:'e.agency_id=?';
-  const [events]=await pool.execute(`SELECT e.id,e.agency_id,e.title,e.start_at,e.end_at,e.event_timezone,
+  const [events]=await pool.execute(`SELECT e.id,e.agency_id,e.kind,e.meeting_subtype,e.meeting_settings_json,e.title,e.start_at,e.end_at,e.event_timezone,
     (e.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?)) invited
     FROM scheduled_trainings t JOIN provider_schedule_events e ON e.id=t.event_id WHERE ${scope} AND e.status='ACTIVE' AND e.end_at>UTC_TIMESTAMP()
-    AND (t.agency_visible=1 OR e.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?)) ORDER BY e.start_at LIMIT 120`,[req.user.id,req.user.id,agencyId,...guests,req.user.id,req.user.id]);res.json({events});
+    AND (t.agency_visible=1 OR e.provider_id=? OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?)) ORDER BY e.start_at LIMIT 120`,[req.user.id,req.user.id,agencyId,...guests,req.user.id,req.user.id]);
+  const visibleEvents = await Promise.all(events.map(async ({ meeting_settings_json, ...event }) => ({
+    ...event, canJoin: !!event.invited || await canJoinAgencyTrainingWithoutRsvp({...event,meeting_settings_json},req.user.id)
+  })));
+  res.json({events:visibleEvents});
  }catch(e){next(e);}
 };
 

@@ -53,7 +53,7 @@ export async function updateHiringInterviewCalendar({ interview, event, input, a
         [JSON.stringify([...ids]), interview.hiring_profile_id, current.start_at]);
     }
     const previous = parseMeetingSettings(current.meeting_settings_json);
-    settings = normalizeMeetingSettings({ reminders: input.reminders }, { ...defaultMeetingSettings('interview'), ...previous });
+    settings = normalizeMeetingSettings({ reminders: input.reminders, rsvpEnabled: input.rsvpEnabled }, { ...defaultMeetingSettings('interview'), ...previous });
     if (input.emailReminders !== undefined) settings.interviewEmailReminders = input.emailReminders;
     if (input.smsReminders !== undefined) settings.interviewSmsReminders = input.smsReminders;
     if (settings.interviewSmsReminders && input.smsReminders !== undefined && !consent) {

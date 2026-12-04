@@ -50,8 +50,8 @@
         </div>
       </template>
     </dialog>
-    <ScheduledTrainingEditor v-if="trainingEditorOpen && canScheduleTraining(authStore.user)" :agency-id="Number(effectiveAgencyId)" @close="trainingEditorOpen=false" @saved="refreshScheduleSummaryInBackground()" />
-    <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.invited" /></section></div></Teleport>
+    <ScheduledTrainingEditor v-if="trainingEditorOpen && canScheduleTraining(authStore.user)" :agency-id="trainingDraft.agencyId" :initial="trainingDraft" @close="trainingEditorOpen=false" @saved="refreshScheduleSummaryInBackground()" />
+    <Teleport to="body"><div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null"><section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null"><button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button><router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link><ScheduledTrainingPanel :event-id="selectedTrainingEventId" @state="selectedTrainingInvited=$event.canJoin ?? $event.invited" /></section></div></Teleport>
     <div class="sched-toolbar" data-tour="my-schedule-toolbar">
       <UpcomingGoogleRoomRepair v-if="effectiveAgencyId && !teamCalendar && !teamAvailabilityOnly && !hideOfficeAndCalendarIntegration
         && (Number(userId) === Number(authStore.user?.id) || ['admin','super_admin','agency_admin','backoffice_admin','scheduler'].includes(authStore.user?.role))"
@@ -1908,10 +1908,11 @@
             @open-notes="editorWorkspaceTab = 'note'"
           />
           <SupervisionRsvpSummary
-            v-if="editorIsSupervision && isAppointmentEditMode && Number(selectedSupvSessionId) > 0 && editorWorkspaceTab === 'info'"
+            v-if="editorIsSupervision && isAppointmentEditMode && selectedSupvSession?.rsvpEnabled !== false && Number(selectedSupvSessionId) > 0 && editorWorkspaceTab === 'info'"
             :people="supvSessionAttendees" :can-see-declined="supvCanSeeDeclined"
             :loading="supvSessionAttendeesLoading" :error="supvSessionAttendeesError"
           />
+          <button v-if="editorIsSupervision && editorWorkspaceTab === 'info' && selectedSupvSession?.sessionType === 'individual' && selectedSupvSession?.rsvpEnabled !== false && selectedSupvSession?.role === 'supervisee' && canJoinSelectedSupvSession" type="button" class="btn btn-secondary btn-sm" @click="personalSupervisionRsvp = { session: selectedSupvSession }">RSVP</button>
           <SupervisionShareLink v-if="editorIsSupervision && isAppointmentEditMode && selectedSupvSession?.sessionType === 'group' && canJoinSelectedSupvSession && editorWorkspaceTab === 'info'" :session-id="Number(selectedSupvSessionId)" />
           <div
             v-show="editorWorkspaceTab === 'info'"
@@ -1947,19 +1948,19 @@
               :client-name="editorInfoClientName"
               :can-open-client="canOpenScheduleClientProfile"
               :participant-label="editorParticipantLabel"
-              :participant-summary="editorIsSupervision ? editorParticipantSummary : ''"
+              :participant-summary="editorIsSupervision ? editorParticipantSummary : editorIsMeeting && meetingAgencyOpen ? 'Open to agency staff · Optional' : ''"
               :participant-names="editorIsSupervision ? editorSupervisionInfoParticipantNames : []"
               :expandable-participants="editorIsMeeting || (editorIsSupervision && editorSupervisionInfoParticipantNames.length > 1)"
               :presenter-names="editorIsSupervision ? editorSupervisionPresenterNames : []"
               :service-label="editorInfoServiceLabel"
               :location-label="editorInfoLocationLabel"
               :room-label="editorRoomLabel"
-              :virtual-link="editorMeetLink || editorVirtualLink"
+              :virtual-link="editorIsMeeting ? editorVirtualLink || editorMeetLink : editorMeetLink || editorVirtualLink"
               :notes="editorInfoNotes"
               :show-notes="!editorIsSupervision"
-              :show-virtual-link="!(editorIsMeeting && isAppointmentEditMode) && (!!editorVirtualLink || !!editorMeetLink)"
+              :show-virtual-link="!!editorVirtualLink || !!editorMeetLink"
               :compact-virtual-link="editorIsSupervision || editorIsMeeting"
-              :copy-meeting-link="!!editorMeetLink && editorIsClinical && Number(editorAppointmentBaseline?.providerUserId) === Number(authStore.user?.id)"
+              :copy-meeting-link="editorIsMeeting || (!!editorMeetLink && editorIsClinical && Number(editorAppointmentBaseline?.providerUserId) === Number(authStore.user?.id))"
               :allow-guest-access="!!editorMeetLink && editorAppointmentBaseline?.videoRoomMode === 'google_meet' && Number(editorAppointmentBaseline?.providerUserId) === Number(authStore.user?.id) && Number(parseScheduleInstant(editorAppointmentBaseline?.endAt)) > Date.now()"
               @allow-guests="enableAppointmentGuestAccess"
               :show-join-quick="false"
@@ -1968,7 +1969,7 @@
               :show-edit-action="!editorOutcomeReadOnly && !isSelectedSupvReadOnlyView && (!editorIsSupervision || canSaveSelectedSupvSession)"
               :note-quick-label="isSelectedSupvPresenterView ? 'Presenter prep notes' : 'Supervision note'"
               :note-quick-hint="isSelectedSupvPresenterView ? 'Private prep for your case presentation' : 'Short note, transcript & summary'"
-              :show-billing="editorCanViewBillingFinancials && !editorIsLearning"
+              :show-billing="editorIsClinical && editorCanViewBillingFinancials && !editorIsLearning"
               :show-clinical="editorShowClinicalTab"
               :claim-id="editorClaimId"
               :clinical-session-id="editorClinicalSessionId"
@@ -1990,7 +1991,12 @@
             <AppointmentStaffTools v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" :actions-target="appointmentFooterActions" @details="editorLearningDetails=$event" />
             <MeetingDialInPanel v-if="editorIsMeeting && Number(scheduleEventEditId || 0) && editorWorkspaceTab === 'info'" meeting-type="team-meeting" :meeting-id="Number(scheduleEventEditId)" />
             <MeetingDialInPanel v-if="editorIsSupervision && Number(selectedSupvSessionId || 0) && editorWorkspaceTab === 'info'" meeting-type="supervision" :meeting-id="Number(selectedSupvSessionId)" />
-            <MeetingParticipantsDetails v-if="editorIsMeeting && Number(scheduleEventEditId || 0)" :event-id="scheduleEventEditId" />
+            <div v-if="editorIsMeeting && meetingAgencyOpen && !editorVirtualLink && !editorMeetLink && editorMeetingScheduleLink" class="appt-workspace-panel">
+              <a :href="editorMeetingScheduleLink">Open meeting in My Schedule</a>
+              <button type="button" class="btn btn-secondary btn-sm" @click="copyMeetingScheduleLink">Copy meeting link</button>
+            </div>
+            <ScheduleQuickRsvp v-if="editorIsMeeting && !canSeeMeetingRoster && editingScheduleStackItem && showQuickRsvp(editingScheduleStackItem)" :event="editingScheduleStackItem" can-change @saved="onQuickRsvpSaved" />
+            <MeetingParticipantsDetails v-if="editorIsMeeting && Number(scheduleEventEditId || 0) && canSeeMeetingRoster" :event-id="scheduleEventEditId" />
             <aside
               v-if="showSupervisionAgendaWorkspace"
               class="meeting-info-side"
@@ -2240,6 +2246,7 @@
               v-model:dial-in-enabled="supervisionDialInEnabled"
               :dial-in-required="supervisionDialInRequired"
               v-model:attendance-reminders="supervisionAttendanceReminders"
+              v-model:rsvp-enabled="supervisionRsvpEnabled"
               v-model:notify-participants="notifyMeetingParticipants"
               v-model:group-mode="supervisionGroupModeEnabled"
               v-model:signup-only="supervisionSignupOnlyEnabled"
@@ -2560,7 +2567,7 @@
             v-model:notes="editorMeetingNotes"
             v-model:is-training-pay-eligible="meetingIsTrainingPayEligible"
             :meeting-subtype="meetingSubtype"
-            @update:meetingSubtype="meetingSubtype = $event; meetingSettings = null"
+            @update:meetingSubtype="setEditorMeetingSubtype"
             :meeting-kind="editorMeetingKind"
             :show-huddle-option="canSeeHuddleAction && !isAppointmentEditMode"
             :show-training-pay-option="showMeetingTrainingPayOption && editorMeetingKind !== 'huddle'"
@@ -2569,7 +2576,9 @@
             :can-set-interview-subtype="canSetInterviewMeetingSubtype"
               :can-set-leadership-subtype="['admin','super_admin','superadmin'].includes(String(authStore.user?.role || '').toLowerCase())"
             :can-set-evaluation-subtype="canSetEvaluationMeetingSubtype"
-            :participants-required="editorMeetingKind !== 'huddle'"
+            :participants-required="editorMeetingKind !== 'huddle' && !meetingAgencyOpen"
+            :can-schedule-training="!isAppointmentEditMode && !!editorAgencyId && canScheduleTraining(authStore.user)"
+            @schedule-training="beginTrainingFromSchedule"
             :video-configured="scheduleVideoConfigured"
             :show-virtual-options="false"
             :show-reminder-option="false"
@@ -2583,9 +2592,16 @@
             :disabled="submitting || scheduleEventSaving"
             @update:meetingKind="onEditorMeetingKind"
           >
+            <label v-if="editorCanOpenMeetingToAgency" class="sched-toggle">
+              <input type="checkbox" :checked="meetingAgencyOpen" :disabled="submitting || scheduleEventSaving" @change="setMeetingAgencyOpen($event.target.checked)" />
+              Open to agency staff (optional)
+            </label>
+            <p v-if="editorCanOpenMeetingToAgency && meetingAgencyOpen" class="muted">
+              Staff can join from My Schedule or the meeting link. Select participants only if they need an individual calendar entry or invitation.
+            </p>
           </TeamMeetingBody>
-          <MeetingSettingsEditor v-if="editorIsMeeting" :agency-id="Number(editorAgencyId || 0)" :type="editorMeetingKind === 'huddle' && !['cpa', 'mentorship'].includes(meetingSubtype) ? 'huddle' : meetingSubtype" v-model="meetingSettings" :disabled="submitting || scheduleEventSaving" />
-          <label v-if="editorIsMeeting && isScheduleEventEditMode" class="sched-toggle"><input v-model="notifyMeetingChanges" type="checkbox" /> Notify participants of changes (after 5 minutes)</label>
+          <MeetingSettingsEditor v-if="editorIsMeeting" :agency-id="Number(editorAgencyId || 0)" :type="editorMeetingKind === 'huddle' && !['cpa', 'mentorship'].includes(meetingSubtype) ? 'huddle' : meetingSubtype" v-model="meetingSettings" :legacy-reminders="isScheduleEventEditMode ? (meetingReminderMinutes == null ? [] : [meetingReminderMinutes]) : null" :notify-participants="notifyMeetingParticipants" :disabled="submitting || scheduleEventSaving" />
+          <label v-if="editorIsMeeting && isScheduleEventEditMode && notifyMeetingParticipants" class="sched-toggle"><input v-model="notifyMeetingChanges" type="checkbox" /> Notify participants of changes (after 5 minutes)</label>
 
           <SupervisionBody
             v-else-if="editorIsSupervision"
@@ -3325,7 +3341,7 @@
           <template v-else-if="isScheduleEventEditMode && editingScheduleStackItem && (editorIsMeeting || editorIsClinical)">
             <div v-if="scheduleEventEditError" class="error" style="margin-bottom: 10px;">{{ scheduleEventEditError }}</div>
             <label class="sched-toggle" style="margin-top: 4px;">
-              <input type="checkbox" v-model="scheduleEventEditForm.isPrivate" />
+              <input type="checkbox" v-model="scheduleEventEditForm.isPrivate" :disabled="editorIsMeeting && meetingAgencyOpen" />
               <span>Private on calendar</span>
             </label>
           </template>
@@ -3841,6 +3857,7 @@
               v-model:dial-in-enabled="supervisionDialInEnabled"
               :dial-in-required="supervisionDialInRequired"
               v-model:attendance-reminders="supervisionAttendanceReminders"
+              v-model:rsvp-enabled="supervisionRsvpEnabled"
               v-model:notify-participants="notifyMeetingParticipants"
               v-model:group-mode="supervisionGroupModeEnabled"
               v-model:signup-only="supervisionSignupOnlyEnabled"
@@ -6399,6 +6416,7 @@ const authStore = useAuthStore();
 const fullscreenRoot = ref(null);
 const { fullscreenActive, fullscreenFallback, toggleFullscreen } = useScheduleFullscreen(fullscreenRoot);
 const trainingEditorOpen = ref(false);
+const trainingDraft = ref(null);
 const selectedTrainingEventId = ref(null);
 const selectedTrainingInvited = ref(false);
 const agencyStore = useAgencyStore();
@@ -10217,6 +10235,49 @@ const meetingIsTrainingPayEligible = ref(false);
 /** general | admin | town_hall | interview | evaluation — privileged subtypes for admin/support; interview/evaluation also for hiring */
 const meetingSubtype = ref('general');
 const meetingSettings = ref(null);
+const meetingAgencyOpen = ref(false);
+const editorCanOpenMeetingToAgency = computed(() => editorMeetingKind.value === 'agency_meeting'
+  && ['general', 'town_hall'].includes(meetingSubtype.value));
+function setMeetingAgencyOpen(enabled) {
+  meetingAgencyOpen.value = enabled;
+  if (!enabled) return;
+  if (isScheduleEventEditMode.value) scheduleEventEditForm.value.isPrivate = false;
+  else {
+    scheduleEventPrivate.value = false;
+    if (scheduleVideoConfigured.value && editorMeetingIsVirtual.value) {
+      linkMeetingPlatformVideo.value = true;
+      createMeetingMeetLink.value = false;
+    }
+  }
+}
+function setEditorMeetingSubtype(subtype) {
+  if (meetingSubtype.value === subtype) return;
+  meetingSubtype.value = subtype;
+  if (!isScheduleEventEditMode.value) meetingSettings.value = null;
+  if (!editorCanOpenMeetingToAgency.value) meetingAgencyOpen.value = false;
+}
+const canSeeMeetingRoster = computed(() => {
+  const item = editingScheduleStackItem.value;
+  const viewerId = Number(authStore.user?.id || 0);
+  return !item?.agencyOpen || Number(item.providerId) === viewerId
+    || (item.attendeeUserIds || []).some(id => Number(id) === viewerId) || item.canEdit === true;
+});
+function beginTrainingFromSchedule() {
+  const agencyId = Number(editorAgencyId.value);
+  if (!agencyId || !canScheduleTraining(authStore.user)) return;
+  trainingDraft.value = {
+    agencyId,
+    title: editorIsMeeting.value ? editorMeetingTitle.value : '',
+    topic: editorIsMeeting.value ? editorMeetingNotes.value : '',
+    date: editorDateYmd.value,
+    start: editorStartTime.value,
+    end: editorEndTime.value > editorStartTime.value ? editorEndTime.value : '',
+    timeZone: teamMeetingTimeZone(),
+    proctorId: Number(bookingTargetUserId.value || authStore.user?.id || 0)
+  };
+  closeModal();
+  trainingEditorOpen.value = true;
+}
 const notifyMeetingChanges = ref(true);
 const canSetAdminMeetingSubtype = computed(() => {
   const role = String(authStore.user?.role || '').toLowerCase();
@@ -11921,8 +11982,6 @@ const meetingTypeDisplayLabel = (ev) => {
     if (subtype === 'town_hall') return 'Town Hall';
     if (subtype === 'leadership_circle') return 'Leadership Circle';
     if (subtype === 'supervisors_meeting') return 'Supervisors meeting';
-    if (subtype === 'leadership_circle') return 'Leadership Circle';
-    if (subtype === 'supervisors_meeting') return 'Supervisors meeting';
     if (subtype === 'interview') return 'Interview';
     if (subtype === 'evaluation') return 'Employee Evaluation';
     return multi ? 'Group Meeting' : 'Meeting';
@@ -11983,7 +12042,7 @@ const scheduleEventShortLabel = (ev, segmentClass = 'single', { multiline = fals
     ].filter(Boolean).join(multiline ? '\n' : ' · ');
   }
   if (meetingLabel) {
-    typePrefix = meetingLabel;
+    typePrefix = ev.agencyOpen ? `${meetingLabel} · Optional` : meetingLabel;
       } else if (eventKind === 'SCHEDULE_HOLD') {
         const reason = String(ev?.reasonCode || ev?.reason_code || '').toUpperCase();
         if (reason === 'PLANNED_OUT') typePrefix = ev?.allDay ? 'Planned out (all day)' : 'Planned out';
@@ -11997,7 +12056,7 @@ const scheduleEventShortLabel = (ev, segmentClass = 'single', { multiline = fals
   const canceledPrefix = stateLabel ? `${stateLabel} · ` : '';
   const typeLabel = `${canceledPrefix}${typePrefix}`.trim();
   const whoLabel = (eventKind === 'HUDDLE' || eventKind === 'TEAM_MEETING')
-    ? meetingWhoLabelForGrid(ev, typePrefix)
+    ? (ev.agencyOpen && raw !== meetingLabel ? raw : meetingWhoLabelForGrid(ev, typePrefix))
     : (isClientSessionScheduleEvent(ev) && ev.clientName) ? ev.clientName : raw;
   return runningAppointmentLabel({
     segmentClass,
@@ -14358,11 +14417,27 @@ const availableQuickActions = computed(() => {
     {
       id: 'agency_meeting',
       label: 'Schedule Meeting',
-      description: 'Book a meeting with one or more participants',
+      description: 'Schedule a meeting with selected participants or open it to agency staff',
       disabledReason: '',
       visible: !supervisionOnlyMode,
       tone: 'blue',
       chooserPriority: 18
+    },
+    {
+      id: 'scheduled_training',
+      label: 'Schedule Training',
+      description: 'Set training dates and optional or mandatory attendance',
+      visible: !supervisionOnlyMode && !!effectiveAgencyId.value && canScheduleTraining(authStore.user),
+      tone: 'indigo',
+      chooserPriority: 19
+    },
+    {
+      id: 'meeting_times',
+      label: 'Offer meeting times',
+      description: 'Let invitees choose from a block of available times',
+      visible: !supervisionOnlyMode && Number(props.userId) === Number(authStore.user?.id),
+      tone: 'blue',
+      chooserPriority: 20
     },
     {
       id: 'huddle',
@@ -15079,7 +15154,7 @@ const modalScheduleSubtitle = computed(() => {
   if (t === 'edit_schedule_event') {
     if (editorIsInterview.value) return 'Plotline People Operations';
     const item = editingScheduleStackItem.value;
-    const kind = appointmentEditKindLabel.value;
+    const kind = editorIsMeeting.value ? editorInfoTypeLabel.value : appointmentEditKindLabel.value;
     const title = String(item?.label || '').trim();
     return title ? `Edit ${kind.toLowerCase()} — ${title}` : `Edit ${kind.toLowerCase()}`;
   }
@@ -15151,9 +15226,16 @@ const modalEditorTitle = computed(() => {
   if (isScheduleEventEditMode.value) {
     const item = editingScheduleStackItem.value;
     if (editorIsInterview.value) return 'Interview';
-    if (isMeetingStackItem(item)) return appointmentEditorTitleForKind(item?.eventKind || 'TEAM_MEETING');
+    if (isMeetingStackItem(item)) {
+      return meetingSubtype.value === 'general'
+        ? appointmentEditorTitleForKind(item.eventKind)
+        : meetingTypeDisplayLabel({ ...item, meetingSubtype: meetingSubtype.value });
+    }
     if (isClientSessionScheduleEvent(item)) return editorIsLearning.value?'Tutoring session':'Clinical session';
     return appointmentEditorTitleForKind(item?.eventKind || 'PERSONAL_EVENT', { kindLabel: item?.kindLabel });
+  }
+  if (editorIsMeeting.value && meetingSubtype.value !== 'general') {
+    return meetingTypeDisplayLabel({ kind: editorMeetingKind.value === 'huddle' ? 'HUDDLE' : 'TEAM_MEETING', meetingSubtype: meetingSubtype.value });
   }
   return appointmentEditorTitleForKind(requestType.value, {
     hideOfficeAndCalendarIntegration: props.hideOfficeAndCalendarIntegration
@@ -16188,7 +16270,11 @@ const stackItemTimezoneLabel = (item) => {
 const editorInfoTypeLabel = computed(() => {
   if(editorIsLearning.value && Number(editorAppointmentId.value)>0) return Number(editorLearningDetails.value?.appointmentId)===Number(editorAppointmentId.value) ? `${editorLearningDetails.value?.learningContext?.subjectLabel||'General'} tutoring` : 'Tutoring';
   if(editorIsLearning.value)return `${editorTutoringSubjects.value?.find(s=>s.key===editorTutoringSubject.value)?.label||'General'} tutoring`;
-  if (editorIsMeeting.value) return ({general:'General team meeting',admin:'Admin Meeting',town_hall:'Town Hall',interview:'Interview',evaluation:'Employee Evaluation',leadership_circle:'Leadership Circle',supervisors_meeting:'Supervisors meeting'})[meetingSubtype.value] || 'Team meeting';
+  if (editorIsMeeting.value) {
+    const kind = editorMeetingKind.value === 'huddle' ? 'HUDDLE' : 'TEAM_MEETING';
+    if (kind === 'TEAM_MEETING' && meetingSubtype.value === 'general') return 'General team meeting';
+    return meetingTypeDisplayLabel({ ...editingScheduleStackItem.value, kind, meetingSubtype: meetingSubtype.value });
+  }
   if (editorIsClinical.value) {
     const sid = Number(editorTenantServiceId.value || 0);
     const svc = (editorTenantServices.value || []).find((s) => Number(s.id) === sid);
@@ -16304,6 +16390,11 @@ const editorInfoServiceLabel = computed(() => {
   return codes.length ? `${codes.join(' + ')} · ${svc?.name || editorInfoTypeLabel.value || 'Service'}` : '';
 });
 const editorInfoLocationLabel = computed(() => {
+  if (editorIsMeeting.value) {
+    if (editorVirtualLink.value) return 'In-app video';
+    if (editorMeetLink.value) return 'Google Meet';
+    return editorMeetingIsVirtual.value ? 'Online' : editingScheduleStackItem.value?.locationText || 'In person';
+  }
   if(editorIsLearning.value) return Number(editorLearningDetails.value?.appointmentId)===Number(editorAppointmentId.value) ? (String(editorLearningDetails.value?.serviceSetting?.locationLabel||'Location needs review').replace(/telehealth/gi,'Online')) : 'Loading appointment location…';
   const id = Number(editorServiceLocationId.value || bookingServiceLocationId.value || 0);
   const hit = (editorServiceLocationOptions.value || []).find((l) => Number(l.id) === id);
@@ -18051,7 +18142,8 @@ const requestSubmitBlockedReason = computed(() => {
     }
     return 'Select a supervisee before submitting.';
   }
-  if ((t === 'agency_meeting' || t === 'huddle') && meetingCandidatesError.value) {
+  if ((t === 'agency_meeting' || t === 'huddle') && meetingCandidatesError.value
+    && (!meetingAgencyOpen.value || selectedMeetingParticipantIdSet.value.size)) {
     return meetingCandidatesError.value;
   }
   if ((t === 'agency_meeting' || t === 'huddle') && selectedMeetingOutOfAgencyCount.value > 0) {
@@ -19194,6 +19286,7 @@ const supervisionMandatoryAttendeeIds = ref([]);
 const supervisionMandatoryPanelOpen = ref(true);
 const supervisionSignupOnlyEnabled = ref(false);
 const supervisionSignupInvitationEnabled = ref(false);
+const supervisionRsvpEnabled = ref(true);
 const supvSignupBusy = ref(false);
 const supvSignupError = ref('');
 const supervisionPresenterIds = ref([]);
@@ -19846,6 +19939,7 @@ const selectedMeetingOutOfAgencyCount = computed(() => {
 });
 const meetingCanSubmit = computed(() => {
   const t = String(requestType.value || '');
+  if (meetingAgencyOpen.value && selectedMeetingParticipantIdSet.value.size === 0) return true;
   if (meetingCandidatesLoading.value || meetingCandidatesError.value) return false;
   if (selectedMeetingOutOfAgencyCount.value > 0) return false;
   // Huddles may be host-only; team meetings require at least one participant.
@@ -19854,6 +19948,7 @@ const meetingCanSubmit = computed(() => {
 });
 const isMeetingParticipantsMissing = computed(() => (
   String(requestType.value || '') === 'agency_meeting'
+  && !meetingAgencyOpen.value
   && !meetingCandidatesLoading.value
   && selectedMeetingParticipantIdSet.value.size === 0
 ));
@@ -21193,6 +21288,8 @@ const openSlotActionModal = async ({
   meetingIsTrainingPayEligible.value = false;
   meetingSubtype.value = 'general';
   meetingSettings.value = null;
+  meetingAgencyOpen.value = false;
+  editorMeetingIsVirtual.value = true;
   notifyMeetingChanges.value = true;
   meetingReminderMinutes.value = 5;
   supervisionReminderOffsets.value = [5];
@@ -21252,6 +21349,7 @@ const openSlotActionModal = async ({
   supervisionLockedGroups.value = [];
   supervisionSignupOnlyEnabled.value = false;
   supervisionSignupInvitationEnabled.value = false;
+  supervisionRsvpEnabled.value = true;
   supvSignupBusy.value = false;
   supvSignupError.value = '';
   supervisionPresenterIds.value = [];
@@ -23207,6 +23305,16 @@ const onQuickActionSelect = async (act) => {
   if (act?.disabledReason) return;
   if(id==='portal_intake')await refreshClientSessionBookingAccess();
   recordSlotActionUsage(id);
+  if (id === 'scheduled_training') {
+    beginTrainingFromSchedule();
+    return;
+  }
+  if (id === 'meeting_times') {
+    const agencyId = Number(editorAgencyId.value || 0);
+    closeModal();
+    await router.push({ path: scheduleOrgTo('/meeting-times'), query: agencyId ? { agencyId } : {} });
+    return;
+  }
   requestTypeChosenByUser.value = true;
   const officeSession = ['individual_session', 'group_session'].includes(id) && sessionReservationContext.value;
   if (officeSession) {
@@ -23372,6 +23480,8 @@ const closeModal = () => {
   meetingIsTrainingPayEligible.value = false;
   meetingSubtype.value = 'general';
   meetingSettings.value = null;
+  meetingAgencyOpen.value = false;
+  editorMeetingIsVirtual.value = true;
   notifyMeetingChanges.value = true;
   meetingReminderMinutes.value = 5;
   supervisionReminderOffsets.value = [5];
@@ -24236,7 +24346,7 @@ const submitRequest = async () => {
       const meetingInvitedGroupIds = (normalizedAction === 'agency_meeting' || normalizedAction === 'huddle')
         ? Array.from(selectedMeetingInviteGroupIdSet.value.values()).map((n) => Number(n || 0)).filter((n) => n > 0)
         : [];
-      if (normalizedAction === 'agency_meeting' && !meetingAttendeeUserIds.length) {
+      if (normalizedAction === 'agency_meeting' && !meetingAgencyOpen.value && !meetingAttendeeUserIds.length) {
         throw new Error('Select at least one participant.');
       }
       let eventAgencyId = null;
@@ -24305,12 +24415,14 @@ const submitRequest = async () => {
           throw new Error('No block dates fall in this range. Choose days and dates within the next year.');
         }
       }
-      const createPlatformVideoLink = isMeetingAction
+      const createPlatformVideoLink = isMeetingAction && editorMeetingIsVirtual.value
         && scheduleVideoConfigured.value
         && !!linkMeetingPlatformVideo.value;
-      const createMeetLink = isMeetingAction
-        ? (createPlatformVideoLink ? false : !!createMeetingMeetLink.value)
-        : false;
+      const createMeetLink = isMeetingAction && editorMeetingIsVirtual.value && !createPlatformVideoLink && !!createMeetingMeetLink.value;
+      if (meetingAgencyOpen.value && editorMeetingIsVirtual.value && !createPlatformVideoLink) {
+        throw new Error('Choose in-app video or in-person attendance for an open meeting.');
+      }
+      const settingsForCreate = { ...meetingSettings.value, modality: editorMeetingIsVirtual.value ? 'VIRTUAL' : 'IN_PERSON' };
       const meetingSubtypeForCreate = normalizedAction === 'agency_meeting'
         ? meetingSubtypeForCreatePayload()
         : normalizeMeetingSubtype(meetingSubtype.value);
@@ -24362,8 +24474,9 @@ const submitRequest = async () => {
                   createPlatformVideoLink,
                   waitingRoomEnabled: !!editorMeetingWaitingRoomEnabled.value,
                   notifyParticipants: !!notifyMeetingParticipants.value,
+                  agencyOpen: meetingAgencyOpen.value,
                   reminderMinutes: meetingReminderMinutes.value,
-                  meetingSettings: meetingSettings.value,
+                  meetingSettings: settingsForCreate,
                   notifyChanges: notifyMeetingChanges.value,
                   allowLocalOnly: true,
                   isTrainingPayEligible: !!meetingIsTrainingPayEligible.value,
@@ -24417,8 +24530,9 @@ const submitRequest = async () => {
                     createPlatformVideoLink,
                     waitingRoomEnabled: !!editorMeetingWaitingRoomEnabled.value,
                     notifyParticipants: !!notifyMeetingParticipants.value,
+                    agencyOpen: meetingAgencyOpen.value,
                     reminderMinutes: meetingReminderMinutes.value,
-                  meetingSettings: meetingSettings.value,
+                    meetingSettings: settingsForCreate,
                   notifyChanges: notifyMeetingChanges.value,
                     allowLocalOnly: true,
                     isTrainingPayEligible: !!meetingIsTrainingPayEligible.value,
@@ -25103,6 +25217,7 @@ const submitRequest = async () => {
           waitingRoomEnabled: !!editorSupervisionWaitingRoomEnabled.value,
           reminderMinutes: meetingReminderMinutes.value,
       reminderOffsets: supervisionReminderOffsets.value,
+      rsvpEnabled: supervisionRsvpEnabled.value,
       dialInEnabled: supervisionDialInRequired.value || supervisionDialInEnabled.value,
       ...(supervisionGroupModeEnabled.value ? { attendanceReminders: supervisionAttendanceReminders.value } : {}),
                   meetingSettings: meetingSettings.value,
@@ -25511,6 +25626,7 @@ watch(supervisionGroupModeEnabled, (enabled) => {
     supervisionMandatoryAttendeeIds.value = [];
     supervisionSignupOnlyEnabled.value = false;
   supervisionSignupInvitationEnabled.value = false;
+  supervisionRsvpEnabled.value = true;
   }
 });
 
@@ -26299,6 +26415,21 @@ const canJoinEditingMeeting = computed(() => {
   return !!(String(editorVirtualLink.value || '').trim() || String(editorMeetLink.value || '').trim());
 });
 
+const editorMeetingScheduleLink = computed(() => {
+  const item = editingScheduleStackItem.value;
+  if (!item?.eventId || !item.startAt || item.isCancelled) return '';
+  const weekStart = toZonedDatetimeLocalValue(item.startAt, item.timeZone || teamMeetingTimeZone()).slice(0, 10);
+  return router.resolve({ path: scheduleOrgTo('/my-schedule'), query: { eventId: item.eventId, eventKind: 'TEAM_MEETING', weekStart } }).href;
+});
+async function copyMeetingScheduleLink() {
+  try {
+    await navigator.clipboard.writeText(new URL(editorMeetingScheduleLink.value, window.location.origin).href);
+    flashScheduleToast('Meeting link copied.');
+  } catch {
+    flashScheduleToast('Could not copy. Use your browser’s Copy Link option.');
+  }
+}
+
 const editorMeetingJoinLabel = computed(() => {
   if (editorIsInterview.value) return 'Join interview';
   if (String(editorVirtualLink.value || '').trim()) return 'Join meeting';
@@ -26691,6 +26822,7 @@ const openSupvModal = (dayName, hour) => {
   supervisionEditingDialInRequired.value = first.dialInRequired === true;
   supervisionReminderOffsets.value = first.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = first.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = first.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = first.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = first.notifyParticipants !== false;
   supvCreateMeetLink.value = false;
@@ -26745,6 +26877,7 @@ watch(selectedSupvSessionId, (id) => {
   supervisionEditingDialInRequired.value = ev.dialInRequired === true;
   supervisionReminderOffsets.value = ev.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = ev.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = ev.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = ev.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = ev.notifyParticipants !== false;
   supvStartIsoLocal.value = toDatetimeLocalValue(parseMaybeDate(ev.startAt));
@@ -26936,6 +27069,7 @@ const saveSupvSession = async ({ closeScheduleShell = false, scope = null, pastC
       waitingRoomEnabled: !!editorSupervisionWaitingRoomEnabled.value,
       reminderMinutes: meetingReminderMinutes.value,
       reminderOffsets: supervisionReminderOffsets.value,
+      rsvpEnabled: supervisionRsvpEnabled.value,
       dialInEnabled: supervisionDialInRequired.value || supervisionDialInEnabled.value,
       ...(supervisionGroupModeEnabled.value ? { attendanceReminders: supervisionAttendanceReminders.value, signupInvitationEnabled: supervisionSignupInvitationEnabled.value } : {}),
                   meetingSettings: meetingSettings.value,
@@ -28157,6 +28291,12 @@ const beginEditScheduleStackItem = async (item) => {
   meetingIsTrainingPayEligible.value = !!item?.isTrainingPayEligible;
   meetingSubtype.value = normalizeMeetingSubtype(item?.meetingSubtype);
   meetingSettings.value = item?.meetingSettings || null;
+  meetingAgencyOpen.value = item?.agencyOpen === true;
+  if (isMeetingStackItem(item)) {
+    const modality = item?.meetingSettings?.modality;
+    editorMeetingIsVirtual.value = modality ? modality === 'VIRTUAL'
+      : item?.platformVideoEnabled !== false || !!item?.meetLink;
+  }
   notifyMeetingChanges.value = true;
   editAgencyBaseline.value = agencyId;
   editTimingBaseline.value = {
@@ -28243,7 +28383,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
   const isMeeting = isMeetingStackItem(item);
   const canonicalAppointmentId = !isMeeting ? Number(item?.appointmentId || editorAppointmentId.value || 0) : 0;
   const isHuddleEvent = String(item?.eventKind || '').toUpperCase() === 'HUDDLE';
-  if (canFullEdit && isMeeting && !isHuddleEvent && selectedMeetingParticipantIdSet.value.size === 0) {
+  if (canFullEdit && isMeeting && !isHuddleEvent && !meetingAgencyOpen.value && selectedMeetingParticipantIdSet.value.size === 0) {
     scheduleEventEditError.value = 'Add at least one participant before saving.';
     meetingParticipantsExpanded.value = true;
     return;
@@ -28321,6 +28461,8 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
   const remindersChanged = isMeeting && (
     JSON.stringify(meetingSettings.value?.reminders || []) !== JSON.stringify(item?.meetingSettings?.reminders ?? (item?.reminderMinutes === null ? [] : [item?.reminderMinutes ?? 5]))
     || notifyMeetingParticipants.value !== (item?.notifyParticipants !== false)
+    || meetingAgencyOpen.value !== (item?.agencyOpen === true)
+    || (meetingSettings.value?.rsvpEnabled !== false) !== (item?.meetingSettings?.rsvpEnabled !== false)
   );
   if (!canonicalAppointmentId && !scope && (timeChanged || remindersChanged) && seriesId) {
     await askSeriesEditScope({
@@ -28406,6 +28548,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
                 isTrainingPayEligible: !!meetingIsTrainingPayEligible.value,
                 waitingRoomEnabled: !!editorMeetingWaitingRoomEnabled.value,
                 notifyParticipants: !!notifyMeetingParticipants.value,
+                ...(meetingAgencyOpen.value !== (item?.agencyOpen === true) ? { agencyOpen: meetingAgencyOpen.value } : {}),
                 reminderMinutes: meetingReminderMinutes.value,
                   meetingSettings: meetingSettings.value,
                   notifyChanges: notifyMeetingChanges.value,
@@ -28453,7 +28596,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
       agencyId: saveAgencyId,
       isPrivate,
       attendeeUserIds: isMeeting ? savedAttendeeIds : null,
-      ...(isMeeting ? {meetingSettings: meetingSettings.value, meetingSubtype: meetingSubtype.value} : {}),
+      ...(isMeeting ? { meetingSettings: meetingSettings.value, meetingSubtype: savedEvent.meetingSubtype || meetingSubtype.value, agencyOpen: savedEvent.agencyOpen === true } : {}),
       waitingRoomEnabled: isMeeting
         ? (savedEvent.waitingRoomEnabled !== undefined
           ? savedEvent.waitingRoomEnabled !== false
@@ -28769,6 +28912,7 @@ const openSupervisionEditInScheduleModal = (dayName, hour, preferredId = 0, skip
   const actorId = Number(authStore.user?.id || 0);
   if (!skipRsvp && actorId === Number(props.userId)
     && String(first.sessionType || '').toLowerCase() === 'group'
+    && first.rsvpEnabled !== false
     && !isSupervisionFacilitator(first, actorId)
     && !isScheduleEventTerminal(first) && !first.liveEndedAt
     && (parseMaybeDate(first.endAt)?.getTime() > Date.now() || first.status === 'IN_PROGRESS')
@@ -28786,6 +28930,7 @@ const openSupervisionEditInScheduleModal = (dayName, hour, preferredId = 0, skip
   supervisionEditingDialInRequired.value = first.dialInRequired === true;
   supervisionReminderOffsets.value = first.reminderOffsets ?? (meetingReminderMinutes.value == null ? [] : [meetingReminderMinutes.value]);
   supervisionSignupInvitationEnabled.value = first.signupInvitationEnabled === true;
+  supervisionRsvpEnabled.value = first.rsvpEnabled !== false;
   supervisionAttendanceReminders.value = first.attendanceReminders ?? { mandatory: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])], optional: [...new Set([...(meetingReminderMinutes.value == null ? [] : [1440]), ...supervisionReminderOffsets.value])] };
   notifyMeetingParticipants.value = first.notifyParticipants !== false;
   supvCreateMeetLink.value = false;
@@ -28901,7 +29046,7 @@ const openCancelMeetingConfirm = (item) => {
   if (!eventId || item?.isCancelled) return;
   cancelMeetingItem.value = item;
   cancelMeetingError.value = '';
-  cancelMeetingNotify.value = true;
+  cancelMeetingNotify.value = item?.notifyParticipants !== false;
   cancelMeetingReason.value = '';
   showCancelMeetingModal.value = true;
 };
@@ -29213,6 +29358,13 @@ const scheduleEventStackExtras = (ev) => {
     isInvitedCompanyEvent: ev?.isInvitedCompanyEvent === true,
     myRsvp: ev?.myRsvp || null, canRsvp: ev?.canRsvp === true,
     mandatory: ev?.mandatory === true, staffPageUrl: ev?.staffPageUrl || null
+  };
+  if (kind === 'TEAM_MEETING' || kind === 'HUDDLE') return {
+    agencyOpen: ev?.agencyOpen === true,
+    platformVideoEnabled: ev?.platformVideoEnabled ?? null,
+    canRsvp: ev?.canRsvp === true,
+    myRsvp: ev?.myRsvp || null,
+    locationText: ev?.locationText || null
   };
   if (kind !== 'COMPANY_EVENT_BOOKING' && kind !== 'COMPANY_EVENT_OPEN') return {};
   return {

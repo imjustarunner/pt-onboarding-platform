@@ -1,3 +1,4 @@
+import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import { trainingRegistrationClosesAt } from './trainingRegistrationPolicy.js';
 import pool from '../config/database.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
@@ -20,7 +21,8 @@ export async function upcomingMeetingInvitations(userId, now = new Date(), { inc
     FROM scheduled_trainings t JOIN provider_schedule_events e ON e.id=t.event_id
     JOIN agencies org ON org.id=e.agency_id AND org.is_active=1
     LEFT JOIN meeting_participant_preferences p ON p.event_id=e.id AND p.user_id=?
-    WHERE e.status='ACTIVE' AND e.meeting_completed_at IS NULL
+    WHERE e.status='ACTIVE' AND e.meeting_completed_at IS NULL AND COALESCE(e.notify_participants,1)=1
+      AND NOT COALESCE(JSON_CONTAINS(e.meeting_settings_json,'false','$.rsvpEnabled'),0)
       AND e.start_at>UTC_TIMESTAMP() AND e.start_at<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY)
       AND e.provider_id<>? AND COALESCE(p.is_cohost,0)=0 AND COALESCE(p.rsvp,'pending')='pending'
       AND (t.agency_visible=1 OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees a WHERE a.event_id=e.id AND a.user_id=?))
@@ -34,6 +36,7 @@ export async function upcomingMeetingInvitations(userId, now = new Date(), { inc
       AND s.start_at>UTC_TIMESTAMP() AND s.start_at<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY)
       AND s.supervisor_user_id<>? AND COALESCE(s.co_facilitator_user_id,0)<>?
       AND ((a.user_id IS NOT NULL AND a.status='INVITED') OR (s.enrollment_mode='signup_only' AND a.user_id IS NULL))
+      AND (s.enrollment_mode='signup_only' OR NOT COALESCE(JSON_CONTAINS(s.meeting_settings_json,'false','$.rsvpEnabled'),0))
       AND ${staffMembership('s',true)}
     ORDER BY s.start_at LIMIT 120`, [uid, uid, uid, uid, uid]);
   const seenTrainings = new Set();
@@ -48,7 +51,7 @@ export async function upcomingMeetingInvitations(userId, now = new Date(), { inc
     if (signupOnly && window.signupState !== 'open') continue;
     prompts.push({ ...prompt(row, 'supervision'), title: row.title || 'Group supervision',
       required: !signupOnly && (Number(row.is_required) === 1 || Number(row.is_presenter) === 1),
-      signupOnly, ...window });
+      signupOnly, rsvpEnabled: meetingRsvpEnabled(row), ...window });
   }
   const open = prompts.filter(row => Date.parse(row.registrationClosesAt || row.signupClosesAt || row.startAt) > now.getTime());
   const [snoozes] = includeSnoozed ? [[]] : await pool.execute('SELECT invitation_key,snoozed_until FROM dashboard_invitation_snoozes WHERE user_id=? AND snoozed_until>?', [uid, now]);

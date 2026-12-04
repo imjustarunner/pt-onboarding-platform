@@ -2,7 +2,7 @@
   <div class="training-overlay" role="dialog" aria-modal="true" aria-labelledby="training-title">
     <form class="training-editor" @submit.prevent="save">
       <h2 id="training-title">Schedule training</h2>
-      <p>Live training in the app. Each invitation includes an RSVP link and clearly states whether attendance is mandatory or optional.</p>
+      <p>Offer live training in the app with optional or mandatory attendance.</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <label>Title <input v-model="form.title" required maxlength="200" /></label>
       <label>Topic / information <textarea v-model="form.topic" maxlength="4000" /></label>
@@ -16,17 +16,20 @@
         <button v-if="sessions.length>1" type="button" @click="sessions.splice(i,1)">Remove date</button>
       </div><button type="button" @click="sessions.push({date:'',start:'17:00',end:'19:00'})">Add training day</button></fieldset>
       <label class="check"><input v-model="form.agencyVisible" type="checkbox" /> Show on the entire agency’s schedule</label>
-      <fieldset><legend>Invitations</legend><button type="button" @click="inviteAll">Invite all staff</button><button type="button" @click="participants={}">Clear invitees</button>
+      <label class="check"><input v-model="form.rsvpEnabled" type="checkbox" /> Allow participants to RSVP</label>
+      <p v-if="!form.rsvpEnabled && form.agencyVisible">Agency staff can join without registering.</p>
+      <label class="check"><input v-model="form.notifyParticipants" type="checkbox" /> Email invitations and reminders</label>
+      <fieldset><legend>Participants</legend><button type="button" @click="inviteAll">Invite all staff</button><button type="button" @click="participants={}">Clear invitees</button>
         <p>Bachelor’s-level staff and practicum / intern students default to mandatory. Review and change any invitation below.</p>
         <input v-model="search" placeholder="Find staff" aria-label="Find staff" />
         <div class="training-people"><label v-for="p in filteredPeople" :key="p.id" class="training-person"><span>{{ p.name }} <small>{{ p.credential }}</small></span><select v-model="participants[p.id]" :aria-label="`${p.name} invitation`"><option value="">Not invited</option><option value="mandatory">Mandatory</option><option value="optional">Optional</option></select></label></div>
       </fieldset>
       <div class="training-columns"><label>Agenda (optional, one item per line)<textarea v-model="agenda" /></label><label>Goals (optional, one per line)<textarea v-model="goals" /></label></div>
       <fieldset><legend>Meeting defaults</legend><label class="check"><input v-model="form.videoAllowed" type="checkbox" /> Attendees may use video</label><label class="check"><input v-model="form.videoDefaultOn" type="checkbox" :disabled="!form.videoAllowed" /> Attendee video starts on</label><label class="check"><input v-model="form.muteAll" type="checkbox" /> Attendees stay muted until a proctor approves their raised hand</label><label class="check"><input v-model="transcription" type="checkbox" /> Transcribe training</label><p>Proctors have priority for screen sharing. Required attendance is recorded as unpaid indirect time for students, or Support Activity for paid staff.</p></fieldset>
-      <MeetingReminderEditor v-model="reminders" /><p>These registration reminders apply to mandatory attendees who have not responded. Optional attendees receive a reminder one week before and one final reminder three days before; no decline is required if they will not attend. Registration reminders stop after an RSVP. Confirmed attendees receive one join reminder 24 hours before and one 5 minutes before. Declined invitations receive no reminders.</p>
+      <MeetingReminderEditor v-if="form.notifyParticipants" v-model="reminders" /><p v-if="form.notifyParticipants && form.rsvpEnabled">These registration reminders apply to mandatory attendees who have not responded. Optional attendees receive a reminder one week before and one final reminder three days before; no decline is required if they will not attend. Registration reminders stop after an RSVP. Confirmed attendees receive one join reminder 24 hours before and one 5 minutes before. Declined invitations receive no reminders.</p>
       <label>Documents and assets (optional, up to 25 MB each)<input type="file" multiple @change="files=Array.from($event.target.files || [])" /></label>
       <p v-if="createdId">Training is scheduled. {{ uploadStatus }}</p>
-      <div class="training-actions"><button type="button" :disabled="saving" @click="$emit('close')">{{ createdId ? 'Close' : 'Cancel' }}</button><button v-if="!createdId" type="submit" :disabled="saving || loading">{{ saving ? 'Scheduling…' : 'Schedule and invite' }}</button></div>
+      <div class="training-actions"><button type="button" :disabled="saving" @click="$emit('close')">{{ createdId ? 'Close' : 'Cancel' }}</button><button v-if="!createdId" type="submit" :disabled="saving || loading">{{ saving ? 'Scheduling…' : 'Schedule training' }}</button></div>
     </form>
   </div>
 </template>
@@ -35,22 +38,30 @@ import {ref,reactive,computed,onMounted} from 'vue';
 import api from '../../services/api';
 import MeetingReminderEditor from './MeetingReminderEditor.vue';
 import { trainingWallInstant } from '../../utils/scheduledTraining';
-const props=defineProps({agencyId:{type:Number,required:true}});
+const props=defineProps({
+  agencyId:{type:Number,required:true},
+  initial: { type: Object, default: () => ({}) }
+});
 const emit=defineEmits(['close','saved']);
 const people=ref([]),loading=ref(true),saving=ref(false),error=ref(''),createdId=ref(null),uploadStatus=ref(''),search=ref(''),files=ref([]);
-const form=reactive({title:'',topic:'',proctorId:0,coproctorIds:[],timeZone:'America/Denver',agencyVisible:false,videoAllowed:false,videoDefaultOn:false,muteAll:true});
-const participants=ref({}),sessions=ref([{date:'',start:'17:00',end:'19:00'}]),agenda=ref(''),goals=ref(''),reminders=ref([10080,1440,60]),transcription=ref(false);
+const form=reactive({
+  title:props.initial.title || '',topic:props.initial.topic || '',proctorId:0,coproctorIds:[],
+  timeZone:props.initial.timeZone || 'America/Denver',agencyVisible:false,notifyParticipants:true,rsvpEnabled:true,
+  videoAllowed:false,videoDefaultOn:false,muteAll:true
+});
+const participants=ref({}),sessions=ref([{date:props.initial.date || '',start:props.initial.start || '17:00',end:props.initial.end || '19:00'}]),agenda=ref(''),goals=ref(''),reminders=ref([10080,1440,60]),transcription=ref(false);
 const filteredPeople=computed(()=>people.value.filter(p=>`${p.name} ${p.credential || ''}`.toLowerCase().includes(search.value.toLowerCase())));
 function inviteAll(){participants.value=Object.fromEntries(people.value.map(p=>[p.id,p.requirement]));}
-onMounted(async()=>{try{people.value=(await api.get('/team-meetings/training-roster',{params:{agencyId:props.agencyId}})).data.people;inviteAll();}catch(e){error.value=e.response?.data?.error?.message || 'Could not load agency staff.';}finally{loading.value=false;}});
+onMounted(async()=>{try{people.value=(await api.get('/team-meetings/training-roster',{params:{agencyId:props.agencyId}})).data.people;
+  if (people.value.some(person => person.id === props.initial.proctorId)) form.proctorId = props.initial.proctorId;}catch(e){error.value=e.response?.data?.error?.message || 'Could not load agency staff.';}finally{loading.value=false;}});
 async function save(){
  if(saving.value||createdId.value)return;saving.value=true;error.value='';
  try{
-  const payload={...form,agencyId:props.agencyId,sessions:sessions.value.map(s=>({startAt:trainingWallInstant(s.date,s.start,form.timeZone),endAt:trainingWallInstant(s.date,s.end,form.timeZone)})),participants:Object.entries(participants.value).filter(([,v])=>v).map(([id,v])=>({userId:Number(id),required:v==='mandatory'})),agenda:agenda.value.split('\n').filter(Boolean),goals:goals.value.split('\n').filter(Boolean),meetingSettings:{transcription:transcription.value,reminders:reminders.value}};
+  const payload={...form,agencyId:props.agencyId,sessions:sessions.value.map(s=>({startAt:trainingWallInstant(s.date,s.start,form.timeZone),endAt:trainingWallInstant(s.date,s.end,form.timeZone)})),participants:Object.entries(participants.value).filter(([,v])=>v).map(([id,v])=>({userId:Number(id),required:v==='mandatory'})),agenda:agenda.value.split('\n').filter(Boolean),goals:goals.value.split('\n').filter(Boolean),meetingSettings:{transcription:transcription.value,reminders:reminders.value,rsvpEnabled:form.rsvpEnabled}};
   const {data}=await api.post('/team-meetings/training',payload);createdId.value=data.events[0].id;
   const failed=[];for(const file of files.value){try{const body=new FormData();body.append('file',file);await api.post(`/team-meetings/${createdId.value}/training/assets`,body);}catch{failed.push(file.name);}}
   if(data.delivery?.failed) error.value=`Training is scheduled, but ${data.delivery.failed} invitations could not be queued. Contact an administrator to retry delivery.`;
-  uploadStatus.value=failed.length?`These files need uploading from the scheduled event: ${failed.join(', ')}`:'Invitations are queued and assets are ready.';
+  uploadStatus.value=failed.length?`These files need uploading from the scheduled event: ${failed.join(', ')}`:(form.notifyParticipants ? 'Invitations are queued.' : 'Added to schedules.');
   emit('saved',data.events);if(!failed.length && !data.delivery?.failed)emit('close');
  }catch(e){error.value=e.response?.data?.error?.message || e.message || 'Could not schedule training.';}finally{saving.value=false;}
 }

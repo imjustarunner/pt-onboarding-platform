@@ -87,6 +87,7 @@ export async function saveHuddleReplyRsvp({eventId,userId,response}) {
  const [result]=await pool.execute(`INSERT INTO meeting_participant_preferences(event_id,user_id,rsvp,rsvp_at)
  SELECT p.id,a.user_id,?,UTC_TIMESTAMP() FROM provider_schedule_events p JOIN provider_schedule_event_attendees a ON a.event_id=p.id AND a.user_id=?
  WHERE p.id=? AND p.kind='HUDDLE' AND p.status='ACTIVE' AND p.start_at>UTC_TIMESTAMP()
+ AND NOT COALESCE(JSON_CONTAINS(p.meeting_settings_json,'false','$.rsvpEnabled'),0)
  ON DUPLICATE KEY UPDATE rsvp=VALUES(rsvp),rsvp_at=VALUES(rsvp_at)`,[response,userId,eventId]);
  if(!result.affectedRows)throw Object.assign(new Error('This huddle invitation is no longer active'),{status:410});
 }

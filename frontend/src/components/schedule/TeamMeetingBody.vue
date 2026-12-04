@@ -32,19 +32,19 @@
       />
 
       <div v-if="showNotifyOption" class="tmb-row">
-        <label class="tmb-label">Notifications</label>
+        <label class="tmb-label">Participant delivery</label>
         <div class="tmb-switch-row">
           <div class="tmb-switch-copy">
-            <span class="tmb-switch-title">Email invites &amp; reminders</span>
-            <p class="muted">
-              Send a branded app invitation with each person's own join link. Recurring meetings send one series invitation. Google invite emails are not sent.
-              Turn off to add silently with no reminder emails.
-            </p>
+            <span class="tmb-switch-title">Email invitations and reminders</span>
+            <p class="muted">{{ notifyParticipants
+              ? 'Selected participants receive an invitation and any reminders you enable.'
+              : 'Schedule only. Selected participants can find the meeting on their schedules.' }}</p>
           </div>
           <label class="tmb-switch" :class="{ disabled }">
             <input
               type="checkbox"
               role="switch"
+              aria-label="Email invitations and reminders"
               :checked="notifyParticipants"
               :disabled="disabled"
               :aria-checked="String(!!notifyParticipants)"
@@ -91,6 +91,7 @@
           <option v-if="showHuddleOption || meetingKind === 'huddle'" value="cpa">CPA Meeting</option>
           <option v-if="showHuddleOption || meetingKind === 'huddle'" value="mentorship">Mentorship Meeting</option>
           <option v-if="showMeetingSubtype || meetingKind !== 'huddle'" value="general">General team meeting</option>
+          <option v-if="canScheduleTraining" value="training">Training</option>
           <option v-if="canSetInterviewSubtype || meetingSubtype === 'interview'" value="interview">Interview</option>
           <option v-if="canSetLeadershipSubtype || meetingSubtype === 'leadership_circle'" value="leadership_circle">Leadership Circle</option>
           <option v-if="canSetLeadershipSubtype || meetingSubtype === 'supervisors_meeting'" value="supervisors_meeting">Supervisors meeting</option>
@@ -398,6 +399,7 @@ const props = defineProps({
   isTrainingPayEligible: { type: Boolean, default: false },
   showMeetingSubtype: { type: Boolean, default: false },
   meetingSubtype: { type: String, default: 'general' },
+  canScheduleTraining: Boolean,
   canSetLeadershipSubtype: {type:Boolean,default:false},
   canSetInterviewSubtype: {type:Boolean,default:false},
   canSetAdminSubtype: { type: Boolean, default: false },
@@ -424,7 +426,8 @@ const emit = defineEmits([
   'update:notes',
   'update:isTrainingPayEligible',
   'update:meetingSubtype',
-  'update:meetingKind'
+  'update:meetingKind',
+  'schedule-training'
 ]);
 
 const draftAgenda = ref('');
@@ -472,10 +475,15 @@ const typeSelectLocked = computed(() => (
   && !props.canSetEvaluationSubtype
   && props.meetingSubtype === 'general'
   && !props.showHuddleOption
+  && !props.canScheduleTraining
 ));
 
 function onTypeSelectChange(value) {
   const v = String(value || '').trim().toLowerCase();
+  if (v === 'training' && props.canScheduleTraining) {
+    emit('schedule-training');
+    return;
+  }
   if (['huddle','cpa','mentorship'].includes(v)) {
     emit('update:meetingKind', 'huddle');
     emit('update:meetingSubtype', v === 'huddle' ? 'general' : v);

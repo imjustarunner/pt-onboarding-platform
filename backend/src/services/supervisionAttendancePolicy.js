@@ -1,7 +1,7 @@
 import { isSupervisionCandidate, isSupervisionPayEligibleHours, normalizeSupervisionStartDateYmd } from '../utils/supervisionHoursGate.util.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { isStudentIntern } from '../utils/studentIntern.js';
-import { normalizeMeetingSettings, parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { meetingRsvpEnabled, normalizeMeetingSettings, parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { isSupervisionFacilitator } from '../utils/supervisionFacilitators.js';
 
 // Presenters are mandatory on their assigned date. Classification describes
@@ -10,11 +10,12 @@ export function supervisionAttendance(session, person = {}) {
   if (session.kind === 'HUDDLE') return null;
   const host = isSupervisionFacilitator(session, person.id ?? person.user_id);
   const required = host || session.session_type === 'individual' || Boolean(person.isPresenter) || Boolean(Number(person.is_required));
+  const needsResponse = meetingRsvpEnabled(session);
   const hourly = Number(person.is_hourly_worker) === 1;
   if (!hourly && isStudentIntern(person)) return {
     tier: required ? 'mandatory' : 'optional',
     label: `${required ? 'Mandatory' : 'Optional'} · Unpaid internship time`,
-    description: 'This supervision is unpaid. Record your attended time as indirect hours toward your master’s internship requirements. ' + (required ? 'RSVP in the app. If you cannot attend, provide a reason there.' : 'RSVP in the app only if you plan to attend. No response or reason is needed if you will not attend.') + ' Email replies do not update attendance.'
+    description: 'This supervision is unpaid. Record your attended time as indirect hours toward your master’s internship requirements. ' + (needsResponse ? (required ? 'RSVP in the app. If you cannot attend, provide a reason there.' : 'RSVP in the app only if you plan to attend. No response or reason is needed if you will not attend.') + ' Email replies do not update attendance.' : '')
   };
   const prelicensed = !hourly && isSupervisionCandidate(person);
   const belowThreshold = !host && prelicensed && !isSupervisionPayEligibleHours({
@@ -40,7 +41,7 @@ export function supervisionAttendance(session, person = {}) {
   return {
     tier: required ? 'mandatory' : 'optional',
     label: `${required ? 'Mandatory' : 'Optional'}${compensated ? ' · Compensated' : unpaid ? ' · Not compensated' : ''}`,
-    description: `${required ? 'Your attendance is mandatory.' : 'This session is optional, for your benefit and support.'} ${payDescription} ` + (required
+    description: `${required ? 'Your attendance is mandatory.' : 'This session is optional, for your benefit and support.'} ${payDescription} ` + (!needsResponse ? '' : required
       ? 'RSVP in the app so leadership knows whether you can attend. If you cannot attend, a reason is required. Email replies do not update attendance.'
       : 'RSVP only if you plan to attend; no response or reason is needed otherwise.')
   };
@@ -73,7 +74,7 @@ export function supervisionReminderEvent(session, person) {
 }
 
 export function pendingOptionalSupervision(session, person = {}) {
-  return session.kind !== 'HUDDLE' && session.session_type === 'group' && session.enrollment_mode !== 'signup_only'
+  return meetingRsvpEnabled(session) && session.kind !== 'HUDDLE' && session.session_type === 'group' && session.enrollment_mode !== 'signup_only'
     && supervisionAttendance(session,person)?.tier === 'optional'
     && !['SIGNED_UP','JOINED','LEFT','DECLINED','WITHDRAWN','REMOVED','CANCELLED'].includes(String(person.status || '').toUpperCase());
 }

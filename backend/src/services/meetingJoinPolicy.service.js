@@ -1,7 +1,7 @@
 import { isSupervisionFacilitator } from '../utils/supervisionFacilitators.js';
 import { supervisionCalendarStaffSql } from '../utils/supervisionCalendarAudience.js';
 import pool from '../config/database.js';
-import { parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { isAgencyOpenTeamMeeting, meetingRsvpEnabled, parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { isAuricwellQaAgency, allowQaExchangeRecipient } from '../utils/auricwellQaPolicy.js';
 import {hasTransitionTrainingGuestAccess} from './transitionMeetingGuestAccess.service.js';
 
@@ -58,7 +58,29 @@ export async function canJoinTeamMeeting(event, userId) {
     'SELECT 1 FROM provider_schedule_event_attendees WHERE event_id=? AND user_id=? LIMIT 1',
     [event.id, userId]
   );
-  return !!rows?.length;
+  return !!rows?.length || await canJoinAgencyOpenTeamMeeting(event, userId)
+    || await canJoinAgencyTrainingWithoutRsvp(event, userId);
+}
+
+export async function canJoinAgencyTrainingWithoutRsvp(event, userId, db = pool) {
+  if (!Number(userId) || event.kind !== 'TEAM_MEETING' || event.meeting_subtype !== 'training' || meetingRsvpEnabled(event)) return false;
+  const [rows] = await db.execute(`SELECT 1 FROM scheduled_trainings t
+    JOIN provider_schedule_events e ON e.id=t.event_id
+    JOIN agencies org ON org.id=e.agency_id AND org.is_active=1 AND COALESCE(org.is_archived,0)=0
+    JOIN user_agencies member ON member.agency_id=org.id AND member.user_id=?
+    JOIN users viewer ON viewer.id=member.user_id
+    WHERE t.event_id=? AND t.agency_visible=1 AND e.status='ACTIVE' AND e.meeting_completed_at IS NULL
+      AND JSON_CONTAINS(e.meeting_settings_json,'false','$.rsvpEnabled')
+      AND ${supervisionCalendarStaffSql('viewer', 'member', { includeOnboarding:true })} LIMIT 1`, [userId, event.id]);
+  return !!rows.length;
+}
+
+export async function canJoinAgencyOpenTeamMeeting(event, userId, db = pool) {
+  if (!Number(userId) || !isAgencyOpenTeamMeeting(event)) return false;
+  const [rows] = await db.execute(`SELECT 1 FROM user_agencies member JOIN users viewer ON viewer.id=member.user_id
+    JOIN agencies org ON org.id=member.agency_id AND org.is_active=1 AND COALESCE(org.is_archived,0)=0
+    WHERE member.agency_id=? AND member.user_id=? AND ${supervisionCalendarStaffSql()} LIMIT 1`, [event.agency_id, userId]);
+  return !!rows.length;
 }
 
 export async function canJoinSupervision(session, userId, matchesOpenAudience) {

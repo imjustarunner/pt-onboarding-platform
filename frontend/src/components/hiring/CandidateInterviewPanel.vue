@@ -67,8 +67,9 @@
           <span>Send calendar + email invites</span>
         </label>
       </div>
+      <label class="checkbox-label"><input v-model="interviewRsvpEnabled" type="checkbox" /> Allow the candidate and interviewers to RSVP</label>
       <InterviewSmsConsent v-if="sendInvites" :key="candidateUserId" v-model="interviewSmsConsent" :program="interviewSmsProgram" :disabled="scheduling" />
-      <InterviewInvitePreview :agency-id="agencyId" :candidate-user-id="candidateUserId" :title="scheduleTitlePreview" :starts-at="startsLocal" :duration-minutes="durationMinutes" :timezone="timezone" :interviewer-user-ids="interviewerIds" @availability="invitationAvailable = $event" />
+      <InterviewInvitePreview :agency-id="agencyId" :candidate-user-id="candidateUserId" :title="scheduleTitlePreview" :starts-at="startsLocal" :duration-minutes="durationMinutes" :timezone="timezone" :interviewer-user-ids="interviewerIds" :rsvp-enabled="interviewRsvpEnabled" @availability="invitationAvailable = $event" />
       <div class="row-actions">
         <button type="button" class="btn btn-secondary" :disabled="scheduling" @click="showSchedule = false">Cancel</button>
         <button type="button" class="btn btn-primary" :disabled="scheduling || !questionsReady || !startsLocal || !canSubmitSchedule || (sendInvites && interviewSmsConsent && !interviewSmsConsent.verbalConsent)" @click="scheduleInterview">
@@ -337,6 +338,7 @@ const guideDirty=ref(false);
 const interviewerIds = ref([]);
 const interviewerPick = ref('');
 const sendInvites = ref(false);
+const interviewRsvpEnabled = ref(true);
 const interviewSmsConsent = ref(null);
 const interviewSmsProgram = ref({ available: false });
 watch(() => [props.agencyId, sendInvites.value], async ([agency, enabled], _, onCleanup) => {
@@ -459,6 +461,7 @@ function suggestRoundFromExisting() {
 
 function openScheduleForm() {
   sendInvites.value = false;
+  interviewRsvpEnabled.value = true;
   invitationAvailable.value = false;
   showSchedule.value = true;
   scheduleError.value = '';
@@ -639,6 +642,7 @@ async function scheduleInterview(overrideScheduleHolds = false) {
       questionSelection: interviewQuestions.value?.questions,
       hiringProfileId: props.hiringProfileId || null,
       sendInvites: sendInvites.value,
+      rsvpEnabled: interviewRsvpEnabled.value,
       ...(sendInvites.value && interviewSmsConsent.value ? { smsConsent: interviewSmsConsent.value } : {}),
       interviewRound: interviewRound.value,
       roundLabelCustom: interviewRound.value === 'other' ? roundLabelCustom.value.trim() : null,

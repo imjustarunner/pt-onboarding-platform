@@ -1,13 +1,14 @@
 <template>
   <main class="invitation-page">
     <h1>{{ meeting?.transitionSequence ? 'RSVP REQUIRED — AuricWell transition' : 'Your meeting invitation' }}</h1>
+    <p v-if="meeting?.rsvpEnabled === false && isRsvpRequest" role="status">RSVP is turned off for this meeting.</p>
     <p v-if="meeting?.recipientName">Personal invitation for {{ meeting.recipientName }}. This link opens only your invited meeting; it does not sign you into the app.</p>
     <section v-if="meeting?.attendance" aria-label="Your attendance requirement">
       <h2>{{ meeting.attendance.label }}</h2>
       <p>{{ meeting.attendance.description }}</p>
-      <p>RSVP confirms your plans; it does not record attendance time.</p>
+      <p v-if="meeting.rsvpEnabled !== false">RSVP records your plans. Attendance time is tracked separately.</p>
     </section>
-    <section v-if="(route.query.rsvp || route.name === 'InterviewRsvp') && !rsvpSaved && !signInRequired && (meeting || route.name === 'InterviewRsvp')"><p>Please confirm your response for this meeting.</p><button class="btn btn-primary" :disabled="saving" @click="respond('accepted')">I’m attending</button> <button v-if="meeting?.attendance?.tier !== 'optional'" class="btn btn-secondary" :disabled="saving" @click="meeting?.transitionSequence ? respond('declined') : declining = true">{{ meeting?.transitionSequence ? 'I can’t make it' : 'Decline' }}</button> <button v-else class="btn btn-secondary" :disabled="saving" @click="respond('declined')">Not interested · Stop reminders</button>
+    <section v-if="isRsvpRequest && !rsvpSaved && !signInRequired && meeting && meeting.rsvpEnabled !== false"><p>Please confirm your response for this meeting.</p><button class="btn btn-primary" :disabled="saving" @click="respond('accepted')">I’m attending</button> <button v-if="meeting?.attendance?.tier !== 'optional'" class="btn btn-secondary" :disabled="saving" @click="meeting?.transitionSequence ? respond('declined') : declining = true">{{ meeting?.transitionSequence ? 'I can’t make it' : 'Decline' }}</button> <button v-else class="btn btn-secondary" :disabled="saving" @click="respond('declined')">Not interested · Stop reminders</button>
       <div v-if="declining && !meeting?.transitionSequence">
         <fieldset v-if="meeting?.canSkipRecurring" class="absence-options">
           <legend>Which dates can’t you attend?</legend>
@@ -21,6 +22,9 @@
     <p v-if="rsvpSaved" role="status">Your response has been saved: {{ rsvpSaved === 'accepted' ? 'Attending' : absenceScope === 'until_date' ? `Not attending this recurring day through ${absenceUntil}; invitations resume afterward` : meeting?.isTraining ? 'Not attending the remaining training dates' : 'Not attending this date' }}.</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <RouterLink v-if="signInRequired" :to="{path:'/login',query:{redirect:route.fullPath}}">Sign in to open this invitation</RouterLink>
+    <section v-else-if="route.name === 'InterviewRsvp' && meeting">
+      <a v-if="meeting.joinUrl" :href="meeting.joinUrl">Open interview</a>
+    </section>
     <section v-else-if="meeting">
       <h2>{{ meeting.title }}</h2>
       <p>{{ meeting.when }}</p>
@@ -30,10 +34,12 @@
         <h3>Agenda</h3>
         <ol v-if="meeting.agenda?.length"><li v-for="(item, index) in meeting.agenda" :key="index">{{ item.title }}</li></ol>
         <p v-else>No agenda items have been added yet.</p>
+        <template v-if="meeting.rsvpEnabled !== false">
         <h3>RSVP responses</h3>
         <p v-if="!meeting.canSeeDeclined">Confirmed attendees and pending invitations. Declined responses are visible only to event organizers and authorized staff.</p>
         <ul><li v-for="person in meeting.participants" :key="person.name">{{ person.name }} · {{ ['SIGNED_UP','accepted'].includes(person.status) ? 'Confirmed' : ['DECLINED','declined'].includes(person.status) ? 'Not attending' : person.status || 'Host' }}{{ person.isPresenter ? ' · Presenter' : '' }}{{ person.isRequired ? ' · Required' : '' }}<p v-if="person.declineReason">Reason: {{ person.declineReason }}</p></li></ul>
         <RouterLink :to="{path:route.path,query:{rsvp:'1',eventId:route.query.eventId}}">RSVP</RouterLink>
+        </template>
         <RouterLink :to="route.path">Open session</RouterLink>
       </template>
       <RouterLink v-else-if="route.query.rsvp" :to="route.path">{{ rsvpSaved === 'accepted' ? 'Join session' : 'Open session' }}</RouterLink>
@@ -44,22 +50,27 @@
   </main>
 </template>
 <script setup>
-import { watch, ref } from 'vue';
+import { computed, watch, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import { saveTeamMeetingAccess } from '../../utils/teamMeetingInvitationAccess';
 import { saveSupervisionAccess } from '../../utils/supervisionInvitationAccess';
 const route = useRoute(), router = useRouter(), error = ref('');
+const isRsvpRequest = computed(() => !!route.query.rsvp || route.name === 'InterviewRsvp');
 const meeting = ref(null), rsvpSaved=ref(''),saving=ref(false);
 const absenceScope=ref('occurrence'), absenceUntil=ref('');
 const signInRequired = ref(false), declining=ref(false), declineReason=ref('');
-async function respond(response){saving.value=true;error.value='';try{await api.post(`/meeting-invitations/${route.name === 'InterviewRsvp' ? 'interview/' : ''}${encodeURIComponent(route.params.token)}/rsvp`,{eventId:Number(route.query.eventId),response,reason:declineReason.value,...(response==='declined'&&absenceScope.value==='until_date'?{scope:'until_date',untilDate:absenceUntil.value}:{})},{skipAuthRedirect:true});rsvpSaved.value=response;}catch(e){error.value=e.response?.data?.error?.message||'Could not save your response.';}finally{saving.value=false;}}
+async function respond(response){if(meeting.value?.rsvpEnabled===false)return;saving.value=true;error.value='';try{await api.post(`/meeting-invitations/${route.name === 'InterviewRsvp' ? 'interview/' : ''}${encodeURIComponent(route.params.token)}/rsvp`,{eventId:Number(route.query.eventId),response,reason:declineReason.value,...(response==='declined'&&absenceScope.value==='until_date'?{scope:'until_date',untilDate:absenceUntil.value}:{})},{skipAuthRedirect:true});rsvpSaved.value=response;}catch(e){error.value=e.response?.data?.error?.message||'Could not save your response.';}finally{saving.value=false;}}
 watch(() => [route.params.token, route.query.details, route.query.rsvp, route.query.eventId, route.query.response], async (_, __, onCleanup) => {
   let stale = false;
   onCleanup(() => { stale = true; });
   meeting.value=null;error.value='';signInRequired.value=false;rsvpSaved.value='';declining.value=route.query.response==='declined';declineReason.value='';absenceScope.value='occurrence';absenceUntil.value='';
-  if(route.name === 'InterviewRsvp')return;
   try {
+    if (route.name === 'InterviewRsvp') {
+      const { data } = await api.get(`/meeting-invitations/interview/${encodeURIComponent(route.params.token)}/rsvp`, { skipAuthRedirect:true });
+      if (!stale) meeting.value = data;
+      return;
+    }
     const { data } = await api.get(`/meeting-invitations/${encodeURIComponent(route.params.token)}`, {skipAuthRedirect:true,params: route.query.details || route.query.rsvp ? {details:1,eventId:route.query.eventId} : {}});
     if(stale)return;
     if (!data.joinUrl && data.meeting) {
