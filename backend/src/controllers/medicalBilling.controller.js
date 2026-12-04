@@ -427,7 +427,10 @@ export async function getTreatmentPlanAuthoringContext(req, res, next) {
     const agencyId = parseIntValue(req.query.agencyId), clientId = parseIntValue(req.query.clientId);
     if (!agencyId || !clientId) return res.status(400).json({ error: { message: 'Choose a client chart first.' } });
     await verifyNarrivaPlanEditor(req, agencyId, clientId);
-    return res.set('Cache-Control', 'no-store').json({ intakeStatus: await readPlanIntakeStatus({ agencyId, clientId }) });
+    const [intakeStatus, context] = await Promise.all([
+      readPlanIntakeStatus({ agencyId, clientId }), readClientClinicalContext({ agencyId, clientId })
+    ]);
+    return res.set('Cache-Control', 'no-store').json({ intakeStatus, presentingProblem: context.presentingProblem, diagnoses: context.diagnoses, diagnosesExplicitlySet: context.diagnosesExplicitlySet });
   } catch (error) { next(error); }
 }
 
@@ -1156,7 +1159,7 @@ export const listClientChart = async (req, res, next) => {
     const intakeContext = await loadTreatmentPlanIntakeContext({agencyId,clientId});
     if (!diagnoses.some(d=>Number(d.is_active)===1) && intakeContext?.diagnoses.length) diagnoses=intakeContext.diagnoses;
     const currentContext = await readClientClinicalContext({agencyId,clientId});
-    if (currentContext.revision || currentContext.diagnoses.length) diagnoses = currentContext.diagnoses;
+    if (currentContext.diagnosesExplicitlySet) diagnoses = currentContext.diagnoses;
     const adjustmentIds = diagnoses.filter(row => row.id && /^F43\.2/i.test(row.icd10_code)).map(row => row.id);
     const [dateReviews] = adjustmentIds.length ? await clinicalPool.execute(
       `SELECT diagnosis_id,stressor_event_month FROM clinical_diagnosis_reviews WHERE agency_id=? AND client_id=?
@@ -1284,7 +1287,8 @@ export const listClientChart = async (req, res, next) => {
       latestPlan: latestPlan || null,
       diagnoses: diagnoses || [],
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
-      presentingProblem: presentingProblem || null,
+      presentingProblem: presentingProblem ?? null,
+      currentClinicalContext: { presentingProblem: currentContext.presentingProblem, medications: currentContext.medications, revision: currentContext.revision },
       intakeContext: intakeContext ? {presentingProblem:intakeContext.presentingProblem,diagnoses:intakeContext.diagnoses,diagnosticJustification:intakeContext.diagnosticJustification,sourceIntakeNoteId:intakeContext.sourceIntakeNoteId} : null,
       sessions: sessions || [],
       billingEncounters,

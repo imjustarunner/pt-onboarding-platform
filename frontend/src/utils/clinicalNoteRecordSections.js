@@ -15,7 +15,7 @@ export function noteSectionKind(title) {
   if (key === 'presenting problem') return 'presenting';
   if (/^consent (?:for services|to participate)$/.test(key)) return 'consent';
   if (key === 'medical necessity') return 'necessity';
-  if (/^(?:treatment plan(?: draft| review)?|(?:treatment )?goals?(?: and objectives| \/ objectives)?|(?:goal|objective|interventions?) \d+(?:\.\d+)?|projected time(?: to completion)?(?: \d+)?|discharge plan|prescribed frequency)$/.test(key)) return 'plan';
+  if (/^(?:treatment plan(?: draft| review)?|(?:treatment )?goals?(?: and objectives| \/ objectives)?|(?:goal|objective|interventions?) \d+(?:\.\d+)?|projected time(?: to completion)?(?: \d+)?|discharge plan|prescribed frequency(?: of treatment)?)$/.test(key)) return 'plan';
   return '';
 }
 

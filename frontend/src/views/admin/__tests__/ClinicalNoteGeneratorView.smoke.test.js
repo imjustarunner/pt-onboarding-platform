@@ -323,13 +323,69 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(api.get).toHaveBeenCalledWith('/medical-billing/treatment-plans/54',expect.anything());
     expect(state.planDraftInitialPlan.workingRevision.frequency).toBe('Monthly');expect(state.showPlanImportReview).toBe(true);wrapper.unmount();
   });
-  it('keeps an explanatory regeneration state after a generated draft is restored',async()=>{
-    const {wrapper,state}=await workspace();state.selectedClientId=22;state.selectedClient={id:22,agency_id:7};await flushPromises();state.noteWriterMode='narriva';state.sessionClinicalSessionId=90;state.sessionAppointmentId=190;state.draftId=501;state.showActualSessionPicker=false;
-    state.outputObj={sections:{Subjective:'Saved session',Objective:'Saved observation',Assessment:'Reviewed risk',Plan:'Follow up'},meta:{generationReceipt:'saved',model:'synthetic-test'}};await nextTick();
-    expect(wrapper.text()).toContain('Your saved risk assessment remains attached');
-    const button=wrapper.findAll('button').find(b=>b.text()==='Generation complete');expect(button?.attributes('disabled')).toBeDefined();
-    vi.mocked(api.post).mockClear();await button.trigger('click');expect(api.post).not.toHaveBeenCalled();wrapper.unmount();
+  it('keeps the generated note’s plan frequency and allows a clinician to add risk after generation', async () => {
+    const { wrapper, state } = await workspace();
+    state.selectedClientId = 22;
+    state.selectedClient = { id: 22, agency_id: 7 };
+    await flushPromises();
+    state.noteWriterMode = 'narriva';
+    state.sessionClinicalSessionId = 90;
+    state.sessionAppointmentId = 190;
+    state.draftId = 501;
+    state.showActualSessionPicker = false;
+    state.latestTreatmentPlan = { id: 45, prescribed_frequency: 'Monthly' };
+    expect(state.notePrescribedFrequency).toBe('Monthly');
+    state.outputObj = {
+      sections: { Subjective: 'Saved session', Objective: 'Saved observation', Plan: 'Follow up' },
+      meta: { generationReceipt: 'saved', model: 'synthetic-test', generatedPlanReference: { id: 44, prescribedFrequency: 'Weekly' } }
+    };
+    await nextTick();
+    expect(state.notePrescribedFrequency).toBe('Weekly');
+    expect(wrapper.find('.na-revision-field').exists()).toBe(false);
+    const link = wrapper.get('.na-plan-fields__freq a');
+    expect(link.attributes('target')).toBe('_blank');
+    expect(link.attributes('href')).toContain('planId=45');
+    const risk = wrapper.findAll('button').find(button => button.text() === 'Add risk assessment');
+    await risk.trigger('click');
+    expect(state.narrivaRiskIncluded).toBe(true);
+    expect(wrapper.findComponent({ name: 'NoteAidStructuredChartPanel' }).props('includeRisk')).toBe(true);
+    wrapper.unmount();
   });
+  it('requires explicit confirmation to clear the generated output while retaining the narrative', async () => {
+    const { wrapper, state } = await workspace();
+    state.selectedClientId = 22;
+    state.selectedClient = { id: 22, agency_id: 7 };
+    await flushPromises();
+    state.sessionClinicalSessionId = 90;
+    state.sessionAppointmentId = 190;
+    state.draftId = 501;
+    state.noteWriterMode = 'narriva';
+    state.inputText = 'Synthetic narrative stays available.';
+    state.outputObj = { sections: { Subjective: 'Generated text' }, meta: {
+      generationReceipt: 'saved', model: 'synthetic-test', generatedPlanReference: { id: 44, prescribedFrequency: 'Weekly' }
+    } };
+    state.requestedNotePlanId = 44;
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.mocked(api.patch).mockClear();
+    try {
+      await state.clearGeneratedNoteForPlan();
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(state.notePrescribedFrequency).toBe('Weekly');
+      confirm.mockReturnValue(true);
+      await state.clearGeneratedNoteForPlan();
+      expect(api.patch).toHaveBeenCalledWith('/clinical-notes/drafts/501', expect.objectContaining({
+        inputText: 'Synthetic narrative stays available.',
+        outputJson: expect.objectContaining({ sections: {}, meta: expect.objectContaining({ selectedTreatmentPlanId: null }) })
+      }), expect.any(Object));
+      expect(state.outputObj).toBeNull();
+      expect(state.generatedPlanReference).toBeNull();
+      expect(state.inputText).toBe('Synthetic narrative stays available.');
+    } finally {
+      confirm.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it('reopens the saved plan version after a draft save instead of following the old launch ID', async () => {
     const {wrapper,state,router}=await workspace();
     await router.replace({path:'/note-aid',query:{noteAid:'psychotherapy_plan',planId:'54',clientId:'22',agencyId:'7'}});

@@ -598,6 +598,7 @@ export function medicationsFromClinicalSections(sections = []) {
 
 export function formatMedicationsText(medications) {
   if (!medications) return '';
+  if (medications.noneOnFile) return ['No medications on file.', medications.commentsHtml].filter(Boolean).join('\n');
   if (medications.noneCurrently) {
     const comments = String(medications.commentsHtml || medications.comments || '').trim();
     return comments ? `None currently.\n${comments}` : 'None currently.';
@@ -605,8 +606,8 @@ export function formatMedicationsText(medications) {
   const items = (medications.items || [])
     .filter((m) => String(m?.name || '').trim())
     .map((m) => {
-      const dose = String(m.dose || '').trim();
-      return dose ? `${m.name} — ${dose}` : m.name;
+      const details = [m.dose, m.frequency, m.route, m.prescriber && `Prescriber: ${m.prescriber}`].map(value => String(value || '').trim()).filter(Boolean);
+      return details.length ? `${m.name} — ${details.join(' · ')}` : m.name;
     });
   const comments = String(medications.commentsHtml || medications.comments || '').trim();
   return [...items, comments].filter(Boolean).join('\n');

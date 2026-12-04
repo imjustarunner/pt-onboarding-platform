@@ -210,11 +210,12 @@
           {{ copiedKey === 'meds' ? 'Copied' : 'Copy' }}
         </button>
       </div>
-      <p v-if="structuredChart.medications?.noneCurrently" class="ccn-prose">None currently.</p>
+      <p v-if="structuredChart.medications?.noneOnFile" class="ccn-prose">No medications on file.</p>
+      <p v-else-if="structuredChart.medications?.noneCurrently" class="ccn-prose">None currently.</p>
       <ul v-else-if="medItems.length" class="ccn-med-list">
         <li v-for="(med, idx) in medItems" :key="idx">
           <strong>{{ med.name }}</strong>
-          <span v-if="med.dose" class="ccn-muted"> — {{ med.dose }}</span>
+          <span v-if="med.dose || med.frequency || med.route || med.prescriber" class="ccn-muted"> — {{ [med.dose, med.frequency, med.route, med.prescriber && `Prescriber: ${med.prescriber}`].filter(Boolean).join(' · ') }}</span>
         </li>
       </ul>
     </section>

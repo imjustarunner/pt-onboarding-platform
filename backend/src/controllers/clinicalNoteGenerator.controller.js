@@ -22,6 +22,7 @@ import {isProBonoServiceCode,resolveProBonoDocumentationService} from '../utils/
 import { maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
 import { hasAuthoredDraftChange } from '../services/clinicalDraftAttendanceIntent.js';
 import { ageAtServiceDate, intakeAgeInstruction, applyIntakeIdentifyingAge } from '../services/noteAidAge.service.js';
+import { splitTreatmentPlanSections } from '../../../frontend/src/utils/treatmentPlanSections.js';
 import { parseNoteSections, intakeOutputError } from '../services/clinicalNoteSections.service.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
@@ -1526,7 +1527,7 @@ export const generateClinicalNote = async (req, res, next) => {
     let treatmentPlanEligibility = null;
     const encounterToolId = serviceBackedNarriva?mappedGeneratorToolId:(requestedToolId || resolveClinicalToolId({ serviceCode, programId },generatorSettings.configuration));
     if (clientId && !terminationRequested && clinicalServiceRequirements({serviceCode:documentationServiceCode || serviceCode}).requireExistingGoals && (isProgressNoteToolId(encounterToolId) || isProgressNoteToolId(resolveClinicalToolId({ serviceCode, programId },generatorSettings.configuration)))) {
-      treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId, clientId, providerUserId:req.user.id, dateOfService, referencePlanId: Number(req.body.selectedTreatmentPlanId) || null, acknowledgePlanException: req.body.acknowledgePlanException === true || req.body.acknowledgePlanException === 'true' });
+      treatmentPlanEligibility = await assertEncounterTreatmentPlanEligibility({ agencyId, clientId, providerUserId:req.user.id, dateOfService, includePlan: true, referencePlanId: Number(req.body.selectedTreatmentPlanId) || null, acknowledgePlanException: req.body.acknowledgePlanException === true || req.body.acknowledgePlanException === 'true' });
     }
     let termination = null;
     let terminationHistory = null;
@@ -1865,6 +1866,7 @@ export const generateClinicalNote = async (req, res, next) => {
     if(intakeTool)sections=intakeObjectiveFirst(sections,documentationStatement);
 
     if(reuseReviewedDraft)await recordNarrivaFinalization({reviewId:narrivaPreflight.reviewId,userId:req.user.id,agencyId,sourceHash:narrivaPreflight.sourceHash,sections});
+    const { plan: eligiblePlan, referencePlan, ...planEligibilitySummary } = treatmentPlanEligibility || {};
     const outputObj = {
       sections,
       meta: {
@@ -1883,7 +1885,7 @@ export const generateClinicalNote = async (req, res, next) => {
           supportingDocumentCount:narrivaGuidance.supportCoverage?.documentCount || 0,supportCoverageComplete:narrivaGuidance.supportCoverageComplete}:null,
         termination,
         terminationHistory: terminationHistory?.counts || null,
-        treatmentPlanEligibility,
+        treatmentPlanEligibility: treatmentPlanEligibility ? planEligibilitySummary : null,
         intakeSources: intakeTool ? intakeSources : undefined,
         encounterAge: intakeTool ? encounterAge : null,
         assessmentContext,
@@ -1913,6 +1915,13 @@ export const generateClinicalNote = async (req, res, next) => {
     const mobileWriterMode=req.quickView?.mobileDeviceSessionId ? String(req.body?.writerMode || '') : '';
     const receiptMode=writerContext?writerMode:mobileWriterMode;
     if(['narriva','smart_notes'].includes(receiptMode))outputObj.meta.generationReceipt=issueNarrivaGenerationReceipt({userId:req.user.id,agencyId,clientId,clinicalSessionId:generationSessionContext.clinicalSessionId,officeEventId:generationSessionContext.officeEventId,inputText:reviewedInputText ?? String(req.body?.inputText || ''),serviceCode,writerMode:receiptMode});
+    if (treatmentPlanEligibility) {
+      const plan = referencePlan || eligiblePlan;
+      outputObj.meta.generatedPlanReference = {
+        id: plan?.id || null,
+        prescribedFrequency: splitTreatmentPlanSections(plan || {}).prescribedFrequency
+      };
+    }
     const outputJson = JSON.stringify(outputObj);
     const storedInputText =
       reviewedInputText ?? ((transcriptSource === 'audio' || usedAudioTranscript) ? null : (mobileWriterMode || req.body?.writerMode === 'narriva' ? String(req.body?.inputText || '').trim() : terminationRequested ? providerInputText : inputText));

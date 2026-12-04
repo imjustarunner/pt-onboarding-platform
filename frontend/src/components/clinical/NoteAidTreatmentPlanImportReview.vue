@@ -343,12 +343,14 @@
                   </select>
                 </label>
               </div>
-              <div v-if="planAuthoring && !o.skipScale && !guidedItem" class="na-objective-questions">
+              <div v-if="planAuthoring && !o.skipScale && (!guidedItem || guidedItem.item === o)" class="na-objective-questions">
                 <label class="na-label">Client rating question
                   <span class="hint hint-inline">This is what the client sees when rating this objective at check-in. Keep the question and the 1–10 anchors consistent so the client can compare progress over time.</span>
                   <textarea v-model="o.kioskPrompt" class="na-textarea" rows="2" maxlength="500" @input="markEdited(o)" />
-
                 </label>
+                <button v-if="!manualOnly && !o.kioskPrompt.trim() && o.objectiveText.trim()" type="button" class="na-btn-outline"
+                  :disabled="!!activeSuggestion || saving" @click="suggestClientRatingQuestion(g, o)">{{ ratingQuestionKey === o.editorKey ? 'Drafting question…' : 'Draft 1–10 question with Narriva' }}</button>
+                <p v-if="ratingQuestionError?.key === o.editorKey" class="error" role="alert">{{ ratingQuestionError.message }}</p>
                 <label v-if="includeOtherQuestions" class="na-label">Third-person rating question (optional)
                   <textarea v-model="o.kioskPromptOther" class="na-textarea" rows="2" maxlength="500" @input="markEdited(o)" />
                 </label>
@@ -602,12 +604,14 @@ const intakeStateText = computed(() => ({
 })[intakeState.value] || 'Intake status unavailable');
 
 async function loadPlanIntakeStatus(scope) {
-  if (!inPage.value || props.intakeStatus) return;
+  if (!inPage.value || (props.intakeStatus && !isUpdaterMode.value)) return null;
   try {
     const { data } = await api.get('/medical-billing/treatment-plans/authoring-context', {
       params: { agencyId:Number(props.agencyId), clientId:Number(props.clientId) }, skipGlobalLoading:true
     });
-    if (scope === editScope) planIntakeStatus.value = data.intakeStatus || '';
+    if (scope !== editScope) return null;
+    planIntakeStatus.value = data.intakeStatus || '';
+    return data;
   } catch { /* Keep the plan editable while intake status is unavailable. */ }
 }
 const pasteText = ref('');
@@ -1539,6 +1543,39 @@ async function reviseSelectedGoals(entirePlan) {
   finally{endPlanSuggestion(request);}
 }
 
+const ratingQuestionKey = ref(null), ratingQuestionError = ref(null);
+async function suggestClientRatingQuestion(goal, objective) {
+  if (objective.kioskPrompt.trim()) return;
+  const request = startPlanSuggestion();
+  if (!request) return;
+  const scope = editScope;
+  const snapshot = JSON.stringify(draftPayload());
+  ratingQuestionKey.value = objective.editorKey;
+  ratingQuestionError.value = null;
+  try {
+    const { data } = await requestPlanSuggestion(request, '/medical-billing/treatment-plans/narriva-suggestions', {
+      agencyId: Number(props.agencyId), clientId: Number(props.clientId), planId: loadedPlanId.value,
+      chartDraft: usesChartDraft.value, draft: draftPayload([{ ...goal, objectives: [objective] }]),
+      action: 'update_objective',
+      revisionInstructions: 'Write one plain-language client check-in question asking for a 1–10 rating. Match the objective and goal and keep the meaning of 1 and 10.'
+    });
+    if (scope !== editScope || activeSuggestion.value !== request || objective.kioskPrompt.trim()) return;
+    if (snapshot !== JSON.stringify(draftPayload())) throw new Error('The plan changed. Request a question using the updated objective.');
+    const question = data?.proposal?.objectives?.find(row => row.ref === '1.1')?.clientQuestion?.trim();
+    if (!question) throw new Error('Narriva did not return a client rating question.');
+    objective.kioskPrompt = question;
+    aiContentUsed.value = true;
+    markEdited(objective);
+  } catch (failure) {
+    if (scope === editScope && activeSuggestion.value === request) {
+      ratingQuestionError.value = { key: objective.editorKey, message: failure.response?.data?.error?.message || failure.message };
+    }
+  } finally {
+    if (ratingQuestionKey.value === objective.editorKey) ratingQuestionKey.value = null;
+    endPlanSuggestion(request);
+  }
+}
+
 async function applyPlanAction() {
   const action = planAction.value;
   const instructions = actionInstructions.value.trim();
@@ -1685,7 +1722,7 @@ watch(
     diagnosisQuery.value = '';
     planIntakeStatus.value = '';
     suggestionSources.value = [];
-    void loadPlanIntakeStatus(editScope);
+    const authoringContext = loadPlanIntakeStatus(editScope);
     attemptedFinalize.value = false;
     bulkDurationMonths.value = 0;
     saving.value = false;
@@ -1703,8 +1740,12 @@ watch(
     aiContentUsed.value = !!props.initialPlan?.aiGenerated;
     if (isUpdaterMode.value || isDraftEditor.value) {
       const scope = editScope;
-      void loadPlan().then(() => {
+      void Promise.all([loadPlan(), authoringContext]).then(([, context]) => {
         if (scope !== editScope) return;
+        if (isUpdaterMode.value && context && model.value && !usesChartDraft.value) {
+          if (typeof context.presentingProblem === 'string') model.value.presentingProblem = context.presentingProblem;
+          if (context.diagnosesExplicitlySet || context.diagnoses?.length) model.value.diagnoses = planDiagnosisFields(context.diagnoses || []).diagnoses;
+        }
         savedDraftFingerprint.value = workingDraftFingerprint.value;
         if (!guidedPlanReview.value && props.sourceIntakeNoteId && !props.planId && !props.initialPlan?.goals?.some(goal => goal.goalText?.trim())) {
           void runNarrivaPlan();

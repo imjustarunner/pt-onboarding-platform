@@ -244,3 +244,27 @@ it('resumes a saved revision without generating, writing or warning until the au
  const closed = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(closed); expect(closed.defaultPrevented).toBe(false);
  w.unmount();
 });
+
+it('asks Narriva for a blank client rating question and keeps the goal and scale intact', async () => {
+  const goal = 'Manage worry during school';
+  const objective = 'Use a coping skill when worry interrupts class.';
+  const question = 'On a scale from 1 to 10, how hard was it to manage your worry in class this week?';
+  api.get.mockResolvedValue({ data: {} });
+  api.post.mockResolvedValue({ data: { proposal: { objectives: [{ ref: '1.1', clientQuestion: question }] } } });
+  const wrapper = shallowMount(Review, { props: { open: false, agencyId: 7, clientId: 42, mode: 'generated',
+    initialPlan: { goals: [{ goalText: goal, objectives: [{ objectiveText: objective, scaleCurrent: 8, scaleTarget: 3 }] }] }
+  } });
+  await wrapper.setProps({ open: true });
+  await flushPromises();
+  const button = wrapper.findAll('button').find(item => item.text() === 'Draft 1–10 question with Narriva');
+  await button.trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/treatment-plans/narriva-suggestions',
+    expect.objectContaining({ action: 'update_objective', draft: expect.objectContaining({
+      goals: [expect.objectContaining({ goalText: goal, objectives: [expect.objectContaining({ objectiveText: objective })] })]
+    }) }), expect.any(Object));
+  const model = wrapper.vm.$.setupState.model;
+  expect(model.goals[0].objectives[0]).toMatchObject({ objectiveText: objective, scaleCurrent: 8, scaleTarget: 3, kioskPrompt: question });
+  expect(wrapper.findAll('button').some(item => item.text() === 'Draft 1–10 question with Narriva')).toBe(false);
+  wrapper.unmount();
+});

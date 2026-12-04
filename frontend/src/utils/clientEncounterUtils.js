@@ -71,7 +71,8 @@ export function noteStatusLabel(row) {
 export function noteActionLabel(row) {
   if(row?.records_import)return 'Imported intake · nonbillable';
   const s = String(row?.note_status || 'none');
-  if (s === 'signed' || s === 'draft') return 'Open note';
+  if (s === 'signed') return 'Open note';
+  if (s === 'draft') return 'Continue Note';
   if (s === 'planned' || String(row?.display_state || '') === 'planned') return 'Prepare note';
   return 'Start note';
 }

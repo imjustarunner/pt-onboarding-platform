@@ -23,6 +23,14 @@
         <details v-if="diagnosis.reviewHistory?.length > 1"><summary>Diagnosis review history ({{ diagnosis.reviewHistory.length }})</summary><p v-for="review in diagnosis.reviewHistory" :key="review.id">{{ new Date(review.reviewed_at).toLocaleString() }} · Reviewer #{{ review.reviewed_by_user_id }} · {{ review.review_reason }}</p></details>
         <p v-if="diagnosis.review?.reviewed_at">Last reviewed: {{ new Date(diagnosis.review.reviewed_at).toLocaleDateString() }}</p>
       </article>
+      <details v-if="history.length">
+        <summary>Previous diagnoses and justifications</summary>
+        <ul><li v-for="diagnosis in history" :key="diagnosis.id">
+          <strong>{{ diagnosis.icd10_code }} {{ diagnosis.description }}</strong>
+          <small v-if="diagnosis.documentation_date"> · {{ String(diagnosis.documentation_date).slice(0, 10) }}</small>
+          <p>{{ diagnosis.justification }}</p>
+        </li></ul>
+      </details>
       <section v-if="pendingDiagnoses.length" aria-label="Diagnoses in the current draft">
         <h4>Diagnoses in this draft</h4>
         <p>Signing adds these reviewed diagnoses and their justifications to the chart.</p>
@@ -47,11 +55,11 @@
 import {ref,watch} from 'vue';
 const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean});
 const emit=defineEmits(['changed']);
-const diagnoses=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),allowNonFPrimary=ref(false),permissionReason=ref('');
+const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),allowNonFPrimary=ref(false),permissionReason=ref('');
 const canManagePermission=ref(false);
 let generation=0,permissionRequest=0;
 const clientApi=async()=>props.transport || (await import('../../services/api')).default;
-async function load(){if(!props.agencyId||!props.clientId)return;const g=++generation;loading.value=true;error.value='';try{const {data}=await (await clientApi()).get(props.transport ? `/clients/${props.clientId}/diagnosis-evidence` : '/medical-billing/diagnoses/review',{params:{agencyId:props.agencyId,clientId:props.clientId},skipGlobalLoading:true});if(g!==generation)return;diagnoses.value=data.diagnoses||[];documents.value=data.documents||[];alerts.value=data.alerts||[];drafts.value=Object.fromEntries(diagnoses.value.map(d=>[d.id,{evidenceDocumentIds:d.review?.evidenceDocumentIds||[],evaluationNote:'',stressorEventMonth:d.review?.stressor_event_month||'',reason:''}]));}catch(e){if(g===generation)error.value=e.response?.data?.error?.message||e.message;}finally{if(g===generation)loading.value=false;}}
+async function load(){if(!props.agencyId||!props.clientId)return;const g=++generation;loading.value=true;error.value='';try{const {data}=await (await clientApi()).get(props.transport ? `/clients/${props.clientId}/diagnosis-evidence` : '/medical-billing/diagnoses/review',{params:{agencyId:props.agencyId,clientId:props.clientId},skipGlobalLoading:true});if(g!==generation)return;diagnoses.value=data.diagnoses||[];history.value=data.history||[];documents.value=data.documents||[];alerts.value=data.alerts||[];drafts.value=Object.fromEntries(diagnoses.value.map(d=>[d.id,{evidenceDocumentIds:d.review?.evidenceDocumentIds||[],evaluationNote:'',stressorEventMonth:d.review?.stressor_event_month||'',reason:''}]));}catch(e){if(g===generation)error.value=e.response?.data?.error?.message||e.message;}finally{if(g===generation)loading.value=false;}}
 async function save(diagnosis){busy.value=true;error.value='';notice.value='';try{await (await clientApi()).post(props.transport ? `/clients/${props.clientId}/diagnosis-evidence/${diagnosis.id}` : `/medical-billing/diagnoses/${diagnosis.id}/review`,{agencyId:Number(props.agencyId),clientId:Number(props.clientId),...drafts.value[diagnosis.id],evaluationNote:drafts.value[diagnosis.id].evaluationNote.trim() || undefined},{skipGlobalLoading:true});notice.value='Diagnosis review recorded with your identity and timestamp.';await load();emit('changed');}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
 async function loadPermission(){
   const request=++permissionRequest;
@@ -66,7 +74,7 @@ async function loadPermission(){
 }
 async function savePermission(){busy.value=true;error.value='';try{await (await clientApi()).put(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{agencyId:Number(props.agencyId),allowNonFPrimary:allowNonFPrimary.value,reason:permissionReason.value},{skipGlobalLoading:true});notice.value='Supervisor diagnosis permission recorded.';permissionReason.value='';}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
 watch(()=>[props.agencyId,props.providerUserId,props.readOnly],loadPermission,{immediate:true});
-watch(()=>[props.agencyId,props.clientId],()=>{generation++;diagnoses.value=[];alerts.value=[];drafts.value={};load();},{immediate:true});
+watch(()=>[props.agencyId,props.clientId],()=>{generation++;diagnoses.value=[];history.value=[];alerts.value=[];drafts.value={};load();},{immediate:true});
 </script>
 <style scoped>
 .diagnosis-review{margin:12px 0}.diagnosis-review details{padding:12px;border:1px solid #cbd5e1;border-radius:9px}.diagnosis-review summary{cursor:pointer;font-weight:650}.diagnosis-review .diagnosis-support{padding:8px 10px;margin-top:8px}.diagnosis-support form{margin-top:10px}.diagnosis-alert{padding:12px;margin:7px 0;background:#fff4df;border-left:4px solid #b9771b}.diagnosis-review article,.supervisor-policy{padding:12px 0;border-top:1px solid #d9e2e8;margin-top:12px}.diagnosis-review label{display:grid;gap:4px;margin:8px 0}.diagnosis-review input,.diagnosis-review textarea,.diagnosis-review select{font:inherit;padding:8px;border:1px solid #b8cad5;border-radius:6px;max-width:100%;box-sizing:border-box}.diagnosis-review button{padding:8px 12px;background:white;border:1px solid #8aa8bc;border-radius:6px;color:#20536b}.error{color:#a3261b}

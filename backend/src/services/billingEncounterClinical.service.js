@@ -142,6 +142,16 @@ export async function ensureClinicalSessionForBillingEncounter({
   return { session, encounter: { ...encounter, clinical_session_id: session.id }, created: true };
 }
 
+// A workspace draft is private to its author until it is filed in the chart.
+export function matchEncounterDraft(row, drafts = []) {
+  const sessionId = Number(row.clinical_session_id), eventId = Number(row.office_event_id);
+  const matches = drafts.filter(draft => Number(draft.agency_id) === Number(row.agency_id)
+    && Number(draft.client_id) === Number(row.client_id));
+  return matches.find(draft => sessionId && Number(draft.clinical_session_id) === sessionId)
+    || matches.find(draft => eventId && Number(draft.office_event_id) === eventId && (!sessionId || !draft.clinical_session_id))
+    || null;
+}
+
 export async function enrichEncountersWithNoteSummary(encounters = []) {
   const list = Array.isArray(encounters) ? encounters : [];
   const sessionIds = [...new Set(list.map((e) => Number(e.clinical_session_id || 0)).filter((id) => id > 0))];
