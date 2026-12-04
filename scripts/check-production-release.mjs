@@ -12,8 +12,21 @@ export function assertReleaseContainsProduction({ candidate, frontend, backend, 
     catch { throw new Error(`Deployment would drop the production ${label} release ${id}. Merge the live release into ${candidate} before promoting it.`); }
   }
 }
+export async function readProductionReleaseJson(url, {fetchImpl=fetch, pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+  let response;
+  for(let attempt=0;attempt<3;attempt++){
+    try{response=await fetchImpl(url,{signal:AbortSignal.timeout(15000),headers:{'Cache-Control':'no-cache'}});break;}
+    catch(error){
+      const transient=error?.name==='TimeoutError'||error?.name==='TypeError'&&['ETIMEDOUT','ECONNRESET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET'].includes(error?.cause?.code);
+      if(!transient||attempt===2)throw error;
+      await pause(1000*(attempt+1));
+    }
+  }
+  if(!response.ok)throw new Error(`Cannot verify production release (${response.status}).`);
+  return response.json();
+}
 export async function checkProductionRelease({candidate, frontendUrl='https://app.itsco.health/version.json', backendUrl='https://app.itsco.health/api/app-version', cwd} = {}) {
-  const read = async url => { const response=await fetch(url,{signal:AbortSignal.timeout(15000),headers:{'Cache-Control':'no-cache'}});if(!response.ok)throw new Error(`Cannot verify production release (${response.status}).`);return response.json(); };
+  const read = url => readProductionReleaseJson(url);
   const [front,back]=await Promise.all([read(frontendUrl),read(backendUrl)]);
   if(back.ready!==true)throw new Error('The current production backend is not ready; reconcile it before promoting another release.');
   assertReleaseContainsProduction({candidate,frontend:front.buildId,backend:back.buildId,cwd});

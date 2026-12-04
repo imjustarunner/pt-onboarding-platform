@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertReleaseContainsProduction } from './check-production-release.mjs';
+import { assertReleaseContainsProduction, readProductionReleaseJson } from './check-production-release.mjs';
 
 test('production promotion requires both live releases in the candidate history',()=>{
  const cwd=mkdtempSync(join(tmpdir(),'pt-release-guard-'));
@@ -21,4 +21,19 @@ test('production promotion requires both live releases in the candidate history'
   assert.throws(()=>assertReleaseContainsProduction({candidate:combined,frontend:'f'.repeat(40),backend:back,cwd}),/missing from this checkout/);
   assert.throws(()=>assertReleaseContainsProduction({candidate:combined,frontend:'local-unknown',backend:back,cwd}),/no verifiable source commit/);
  }finally{rmSync(cwd,{recursive:true});}
+});
+
+test('public version GET retries a transient timeout and keeps the returned source',async()=>{
+ let calls=0;const waits=[];
+ const result=await readProductionReleaseJson('https://example.invalid/version.json',{fetchImpl:async()=>{if(++calls===1)throw Object.assign(new Error('timed out'),{name:'TimeoutError'});return {ok:true,json:async()=>({buildId:'verified-source'})};},pause:async ms=>waits.push(ms)});
+ assert.equal(calls,2);assert.deepEqual(waits,[1000]);assert.equal(result.buildId,'verified-source');
+});
+test('public version GET fails closed after bounded network retries',async()=>{
+ let calls=0;
+ await assert.rejects(readProductionReleaseJson('https://example.invalid/version.json',{fetchImpl:async()=>{calls++;throw Object.assign(new Error('timed out'),{name:'TimeoutError'});},pause:async()=>{}}),/timed out/);
+ assert.equal(calls,3);
+});
+test('HTTP errors and malformed metadata are never accepted or retried',async()=>{
+ for(const status of [403,404,429,500,503]){let calls=0;await assert.rejects(readProductionReleaseJson('https://example.invalid/version.json',{fetchImpl:async()=>{calls++;return {ok:false,status};},pause:async()=>{}}),new RegExp(String(status)));assert.equal(calls,1);}
+ let calls=0;await assert.rejects(readProductionReleaseJson('https://example.invalid/version.json',{fetchImpl:async()=>{calls++;return {ok:true,json:async()=>{throw new SyntaxError('invalid JSON');}};},pause:async()=>{}}),/invalid JSON/);assert.equal(calls,1);
 });

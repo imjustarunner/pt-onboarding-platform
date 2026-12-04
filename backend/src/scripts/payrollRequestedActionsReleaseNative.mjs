@@ -5,9 +5,9 @@ import {randomUUID} from 'node:crypto';
 import {migrationName,sourceSha256,snapshot,run1926} from './payrollRequestedActionsReleaseMigration.mjs';
 import {requestedPayrollAction} from '../services/payrollRequestedActions.service.js';
 import {collectTimeClaimNotices} from '../services/payrollTimeClaimNotifications.service.js';
-const database='payroll1926_test_'+process.pid,base={host:'127.0.0.1',port:Number(process.env.PAYROLL_TEST_MYSQL_PORT),user:'root',password:'',multipleStatements:true,timezone:'+00:00'};
+const database='payroll1926_test_'+process.pid,base={host:'127.0.0.1',port:Number(process.env.PAYROLL_TEST_MYSQL_PORT),user:'root',password:process.env.PAYROLL_TEST_MYSQL_PASSWORD||'',connectTimeout:10000,multipleStatements:true,timezone:'+00:00'};
 assert.ok(base.port>0);const db=await mysql.createConnection(base);let pool;const result={passed:false,cases:[],sourceSha256};
-const check=(name,fn)=>Promise.resolve().then(fn).then(()=>result.cases.push(name));
+const check=(name,fn)=>Promise.resolve().then(fn).then(()=>{result.cases.push(name);console.log(JSON.stringify({nativeCasePassed:name}));});
 try{
  const [[v]]=await db.query('SELECT VERSION() AS version');result.mysqlVersion=v.version;assert.ok(v.version.startsWith('8.0.'));
  await db.query('CREATE DATABASE `'+database+'`');await db.query('USE `'+database+'`');
@@ -47,3 +47,6 @@ try{
  result.passed=true;
 }catch(e){result.errorCode=e.code||'PAYROLL_NATIVE_ACCEPTANCE_FAILED';result.error=String(e.message).slice(0,700);process.exitCode=1;}
 finally{await pool?.end();await db.query('DROP DATABASE IF EXISTS `'+database+'`').catch(()=>{});await db.end();fs.writeFileSync('/tmp/payroll1926-native-result.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));}
+
+// Imported application modules may retain housekeeping timers. All fixture pools and schemas are closed above.
+process.exit(process.exitCode || 0);

@@ -1,7 +1,7 @@
 name: Payroll and clinical scoped release preparation
 on:
   push:
-    branches: [codex/payroll-clinical-release-20261203]
+    branches: [codex/payroll-clinical-release-20261203, codex/payroll-clinical-paired-release-20261203]
 permissions:
   contents: read
   actions: read
