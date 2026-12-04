@@ -305,3 +305,15 @@ describe('connected meetings across tabs',()=>{
     stopMeeting();
   });
 });
+
+
+it.each(['super_admin','admin','provider','school_staff'])('recovers a synthetic %s sign-in after a temporary connection failure without false logout',async role=>{
+ mocks.auth.user.role=role;
+ mocks.get.mockRejectedValueOnce(Object.assign(new Error('Synthetic connection timeout'),{code:'ECONNABORTED'}));
+ await startActivityTracking();const store=useSessionLockStore();
+ expect(store.isLocked).toBe(true);expect(store.verificationFailed).toBe(true);expect(mocks.logout).not.toHaveBeenCalled();
+ expect(mocks.get).toHaveBeenCalledTimes(1);expect(mocks.post).not.toHaveBeenCalled();
+ await vi.advanceTimersByTimeAsync(5000);
+ expect(mocks.get).toHaveBeenCalledTimes(2);expect(store.isLocked).toBe(false);expect(store.verificationFailed).toBe(false);
+ expect(mocks.logout).not.toHaveBeenCalled();expect(mocks.post.mock.calls.some(([url])=>url==='/auth/session-activity')).toBe(false);
+});

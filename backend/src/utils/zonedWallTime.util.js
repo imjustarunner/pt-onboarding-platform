@@ -2,20 +2,45 @@
  * Convert a calendar wall clock in an IANA timezone to a UTC Date (handles DST).
  */
 
+// Intl formatters retain native ICU state outside V8's heap. Office approval
+// loops call these helpers thousands of times, so allocating one per conversion
+// can exhaust the container even when the JavaScript heap is small. Share only
+// immutable formatter configuration; never cache dates, results or actor data.
+const CACHE_LIMIT = 64;
+const formatters = new Map();
+const validZones = new Map();
+function remember(cache, key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
+  return value;
+}
+function dateTimeFormatter(kind, timeZone, options) {
+  // Leave non-string/default timezone resolution to Intl on every call. In
+  // particular, caching an omitted zone would pin a changing process.env.TZ.
+  if (typeof timeZone !== 'string' || timeZone.length > 128)
+    return new Intl.DateTimeFormat('en-US', { ...options, timeZone });
+  const key = `${kind}:${timeZone}`;
+  if (formatters.has(key)) return remember(formatters, key, formatters.get(key));
+  return remember(formatters, key, new Intl.DateTimeFormat('en-US', { ...options, timeZone }));
+}
+
 export function isValidTimeZone(tz) {
   const s = String(tz || '').trim();
   if (!s) return false;
+  if (validZones.has(s)) return remember(validZones, s, validZones.get(s));
+  let valid = false;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: s }).format(new Date());
-    return true;
-  } catch {
-    return false;
-  }
+    dateTimeFormatter('validation', s, {}).format(new Date());
+    valid = true;
+  } catch { /* Invalid zones retain the existing fallback behavior. */ }
+  // Invalid request input must not leave arbitrarily large keys in memory.
+  if (s.length <= 128) remember(validZones, s, valid);
+  return valid;
 }
 
 export function getTimeZoneOffsetMs(date, timeZone) {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
+  const dtf = dateTimeFormatter('offset', timeZone, {
     hour12: false,
     year: 'numeric',
     month: '2-digit',
@@ -66,8 +91,7 @@ export function utcDateToZonedYmd(date, timeZone) {
   if (!Number.isFinite(d.getTime())) return null;
   const tz = isValidTimeZone(timeZone) ? String(timeZone).trim() : 'America/Denver';
   try {
-    const dtf = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
+    const dtf = dateTimeFormatter('date', tz, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
@@ -140,8 +164,7 @@ export function utcDateToZonedParts(date, timeZone) {
   if (!Number.isFinite(d.getTime())) return null;
   const tz = isValidTimeZone(timeZone) ? String(timeZone).trim() : 'America/Denver';
   try {
-    const dtf = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
+    const dtf = dateTimeFormatter('parts', tz, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
