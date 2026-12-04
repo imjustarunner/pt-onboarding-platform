@@ -9,6 +9,7 @@ import Panel from '../CandidateInterviewPanel.vue';
 import Preview from '../InterviewInvitePreview.vue';
 import Guide from '../JobInterviewGuideEditor.vue';
 let wrapper;
+const sendInvitesCheckbox=()=>wrapper.findAll('label').find(label=>label.text()==='Send calendar + email invites').get('input[type=checkbox]');
 beforeEach(()=>{vi.clearAllMocks();api.get.mockImplementation(async url=>({data:url.endsWith('/guide')?{data:{questionSet:{id:11},questionSets:[{id:11,job_description_id:45,title:'Counselor guide',questions_json:[{key:'q1',text:'Applied job question?',fingerprint:'reviewed'}]}],starterQuestions:[{key:'motivation',text:'Starter question?',fingerprint:'starter'}],starterSource:'platform'}}:url.includes('time-capsules')?{capsules:[]}:{data:[]}}));api.post.mockResolvedValue({data:{data:{interview:{id:5}}}});});
 afterEach(()=>wrapper?.unmount());
 it('selects the applied job guide and exposes the inline editor in the interview tab',async()=>{
@@ -25,10 +26,10 @@ it('submits the individual questions chosen in the candidate scheduler',async()=
 it('disables invitations after a failed preview while allowing save without sending and cancel',async()=>{
  wrapper=mount(Panel,{props:{candidateUserId:31,agencyId:6,jobDescriptionId:45,jobTitle:'Counselor'},global:{stubs:{RouterLink:true}}});await flushPromises();
  wrapper.findComponent(Preview).vm.$emit('availability',false);await flushPromises();
- await wrapper.findAll('input[type=checkbox]').at(-1).setValue(true);
+ await sendInvitesCheckbox().setValue(true);
  const submit=()=>wrapper.findAll('button').find(button=>button.text()==='Schedule & send invitations');
  expect(submit().attributes('disabled')).toBeDefined();
- await wrapper.findAll('input[type=checkbox]').at(-1).setValue(false);
+ await sendInvitesCheckbox().setValue(false);
  expect(wrapper.findAll('button').find(button=>button.text()==='Save without sending').attributes('disabled')).toBeUndefined();
  await wrapper.findAll('button').find(button=>button.text()==='Cancel').trigger('click');expect(wrapper.find('.cip-schedule').exists()).toBe(false);expect(api.post).not.toHaveBeenCalled();
 });
@@ -54,7 +55,9 @@ it('uses a separate same-origin staff link and keeps the candidate link distinct
 });
 it('defaults to no sends and requires a current successful preview before enabling invitations',async()=>{
  wrapper=mount(Panel,{props:{candidateUserId:31,agencyId:6,jobDescriptionId:45},global:{stubs:{RouterLink:true}}});await flushPromises();
- const checkbox=wrapper.findAll('input[type=checkbox]').at(-1);expect(checkbox.element.checked).toBe(false);
+ const checkbox=sendInvitesCheckbox();expect(checkbox.element.checked).toBe(false);
+ const rsvp=wrapper.findAll('label').find(label=>label.text()==='Allow the candidate and interviewers to RSVP').get('input[type=checkbox]');
+ expect(rsvp.element.checked).toBe(true);await rsvp.setValue(false);expect(checkbox.element.checked).toBe(false);expect(api.post).not.toHaveBeenCalled();
  await checkbox.setValue(true);const submit=()=>wrapper.findAll('button').find(b=>b.text()==='Schedule & send invitations');expect(submit().attributes('disabled')).toBeDefined();
  wrapper.findComponent(Preview).vm.$emit('availability',true);await flushPromises();expect(submit().attributes('disabled')).toBeUndefined();
 });
