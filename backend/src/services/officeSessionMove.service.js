@@ -1,6 +1,6 @@
 import Appointment from '../models/Appointment.model.js';
 import { assertAppointmentWindowAvailable } from './appointmentConflict.service.js';
-import { keepUnusedReservationSegments } from './officeReservationSegments.service.js';
+import { keepUnusedReservationSegments, settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
 import { randomUUID } from 'node:crypto';
 import { shiftedAppointmentWindow } from '../utils/appointmentSeriesMove.js';
 import { pendingOfficeWindows,overlappingRequest } from './officeRoomAllocation.service.js';
@@ -160,6 +160,7 @@ async function moveOfficeOccurrenceInTransaction(conn, { event, newRoomId, start
     const originalDate = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
     await conn.execute('UPDATE office_booking_plans SET skipped_dates_json = ? WHERE id = ?', [JSON.stringify([...new Set([...skips, originalDate])]), event.booking_plan_id]);
   }
+  await settleOfficeSessionContinuation(conn, event, 'release');
   await conn.execute(`UPDATE office_events SET room_id = ?, start_at = ?, end_at = ?, standing_assignment_id = NULL, booking_plan_id = NULL,
     recurrence_group_id = ?, assigned_provider_id = ?, google_sync_status = 'PENDING', updated_at = CURRENT_TIMESTAMP,
     session_context_json = JSON_SET(COALESCE(session_context_json, JSON_OBJECT()), '$.appointmentMoveDetached', TRUE)

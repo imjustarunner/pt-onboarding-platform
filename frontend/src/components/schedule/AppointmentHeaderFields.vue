@@ -528,6 +528,7 @@
                   <input v-if="preferredRoomOptions.length > 6" v-model="roomPreferenceSearch" type="search" class="ahf-input ahf-room-search" aria-label="Search room preferences" placeholder="Search room number or name…" :disabled="disabled" />
                   <div v-if="preferredRoomOptions.length" class="ahf-room-list">
                     <button
+                      v-if="!strictRoomAvailability || anyRoomAvailable"
                       type="button"
                       class="ahf-room-chip"
                       :class="{ on: !roomPreferenceIds.length && (!multipleRoomPreferences || roomPreferenceAcknowledged) }"
@@ -571,7 +572,7 @@
                   </div>
                   <button v-else-if="multipleRoomPreferences" type="button" class="ahf-input" :disabled="disabled" @click="chooseRoomPreference(0)">Any available room</button>
                   <select
-                    v-else
+                    v-else-if="!strictRoomAvailability"
                     class="ahf-input"
                     :value="preferredRoomId"
                     :disabled="disabled"
@@ -582,7 +583,7 @@
                 </div>
               </div>
               <p v-if="multipleRoomPreferences" class="ahf-preference-summary" aria-live="polite">{{ roomPreferenceIds.length ? roomPreferenceSummary : roomPreferenceAcknowledged ? 'Choose a suitable office — held for CPA approval' : 'Choose preferred rooms or explicitly choose any available room' }}. This holds one available office while the CPA reviews your request.</p>
-              <p v-if="preferredRoomsHint" class="ahf-office-hint muted">{{ preferredRoomsHint }}</p>
+              <p v-if="preferredRoomsHint" class="ahf-office-hint muted" aria-live="polite">{{ preferredRoomsHint }}</p>
               <div v-if="roomPhotoPreviewUrl" class="ahf-photo-lightbox" @click="roomPhotoPreviewUrl = ''">
                 <img :src="roomPhotoPreviewUrl" alt="Room photo" @click.stop />
                 <button type="button" class="ahf-photo-close" @click="roomPhotoPreviewUrl = ''">Close</button>
@@ -753,6 +754,8 @@ const props = defineProps({
   canEditBookedUntil: { type: Boolean, default: true },
   showOfficeRequestCta: { type: Boolean, default: false },
   officeRequestActive: { type: Boolean, default: false },
+  strictRoomAvailability: { type: Boolean, default: false },
+  anyRoomAvailable: { type: Boolean, default: false },
   officeLocations: { type: Array, default: () => [] },
   officeLocationsLoading: { type: Boolean, default: false },
   officeLocationId: { type: Number, default: 0 },

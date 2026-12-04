@@ -1,3 +1,4 @@
+import { settleOfficeSessionContinuation } from './officeReservationSegments.service.js';
 import pool from '../config/database.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
 import { utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
@@ -71,6 +72,7 @@ export function createAppointmentOfficeDisposition({ db=pool, roomLock=(input,wo
         replacementId=Number(created.insertId);
       }
       }
+      await settleOfficeSessionContinuation(conn, event, choice);
       for (const table of ['provider_virtual_slot_availability','provider_in_person_slot_availability']) {
         await conn.execute(`UPDATE ${table} SET is_active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE source_event_id=?`,[event.id]);
       }

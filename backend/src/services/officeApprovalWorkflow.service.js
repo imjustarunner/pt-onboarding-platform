@@ -155,6 +155,7 @@ function normalize(source, row) {
       source === 'legacy' ||
       ['PROVIDER_REQUEST', 'INTAKE_REQUEST'].includes(row.request_type),
     clientLinked,
+    sessionBooking: source === 'booking' && !!Number(row.client_id) && !sessionContext.appointmentId && !sessionContext.appointmentSeriesId,
     sessionLabel: clientLinked ? 'Client session · room approval pending' : 'Office reservation only',
     openToAlternativeRoom:
       intake || Number(row.open_to_alternative_room) === 1 || !row.room_id
@@ -315,9 +316,11 @@ async function reviewRoom(request, room, now, inventory) {
     ...window,
     officeTimeZone: timezone,
     inventory,
-    occurrenceDates: window.checkedDates
+    occurrenceDates: window.checkedDates,
+    sessionBooking: request.sessionBooking,
+    sessionRequestId: request.sessionBooking ? request.id : null
   });
-  const assignmentReason = checked.ok
+  const assignmentReason = checked.ok && !request.sessionBooking
     ? approvalAssignmentConflict(request, room, window, inventory, now)
     : null;
   return {
@@ -372,6 +375,7 @@ export async function officeApprovalContext(
   const inventory = bounds.length
     ? await loadOfficeSlotInventory(pool, {
         roomIds: candidates.map((r) => r.roomId),
+        sessionBooking: request.sessionBooking,
         startAt: bounds.map((b) => b.start).sort()[0],
         endAt: bounds
           .map((b) => b.end)

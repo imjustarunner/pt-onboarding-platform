@@ -17,6 +17,8 @@ vi.mock('../appointmentContext.service.js', () => ({ ensureAppointmentContext: a
     VALUES (?,?,?,?,?,'scheduled') ON DUPLICATE KEY UPDATE id=id`, [event.id,event.booked_provider_id,event.room_id,ctx.sessionStartAt,ctx.sessionEndAt]);
 } }));
 import { createAutomaticOfficeReservations } from '../automaticOfficeReservation.service.js';
+import { settleOfficeSessionContinuation } from '../officeReservationSegments.service.js';
+import { officeSessionGapSql } from '../../utils/officeSessionGap.js';
 import { approvePreciseOfficeSessions } from '../preciseOfficeSession.service.js';
 let admin, db;
 const schema = `codex_session_office_${process.pid}_${Date.now()}`;
@@ -38,7 +40,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT || process.env.CI !== 't
       assigned_provider_id INT,booked_provider_id INT,client_id INT,clinical_session_id INT,note_context_id INT,billing_context_id INT,
       source VARCHAR(40),recurrence_group_id VARCHAR(80),notes TEXT,appointment_type_code VARCHAR(40),appointment_subtype_code VARCHAR(40),
       service_code VARCHAR(30),modality VARCHAR(30),service_location_id INT,addon_service_codes_json JSON,session_context_json JSON,status_outcome VARCHAR(40),
-      created_by_user_id INT NOT NULL,approved_by_user_id INT,updated_at DATETIME,UNIQUE KEY slot(room_id,start_at,status))`);
+      created_by_user_id INT NOT NULL,approved_by_user_id INT,updated_at DATETIME,google_sync_status VARCHAR(20),UNIQUE KEY slot(room_id,start_at,status))`);
     for (const table of ['office_standing_assignments','office_booking_plans']) await db.query(`CREATE TABLE ${table} (id INT PRIMARY KEY,created_by_user_id INT NOT NULL)`);
     await db.query('INSERT INTO office_standing_assignments VALUES (1,8001)');
     await db.query(`CREATE TABLE appointments (id INT AUTO_INCREMENT PRIMARY KEY,office_event_id INT UNIQUE,provider_user_id INT,room_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(30))`);
@@ -69,6 +71,41 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT || process.env.CI !== 't
     expect((await db.query('SELECT * FROM appointments'))[0]).toMatchObject([{ start_at: '2026-12-02 16:00:00', end_at: '2026-12-02 17:28:00' }]);
     await approvePreciseOfficeSessions(input());
     expect((await db.query('SELECT id FROM appointments'))[0]).toHaveLength(1);
+  });
+  it('books two own hourly reservations for a 5:15 to 6:15 session and releases its extra hour on cancellation', async () => {
+    const booking = input();
+    booking.request.start_at = '2026-12-10 00:00:00';
+    booking.request.end_at = '2026-12-10 02:00:00';
+    booking.context.sessionOffsets = [15, 75];
+    await db.query(`INSERT INTO office_events (office_location_id,room_id,start_at,end_at,status,slot_state,standing_assignment_id,assigned_provider_id,booked_provider_id)
+      VALUES (1,7,'2026-12-10 00:00:00','2026-12-10 01:00:00','BOOKED','ASSIGNED_BOOKED',1,8001,8001),
+             (1,7,'2026-12-10 01:00:00','2026-12-10 02:00:00','RELEASED','ASSIGNED_AVAILABLE',1,8001,NULL)`);
+    const [leadId] = await approvePreciseOfficeSessions(booking);
+    const [events] = await db.query('SELECT * FROM office_events ORDER BY start_at');
+    expect(events).toMatchObject([
+      { id: leadId, status: 'BOOKED', booked_provider_id: 8001 },
+      { status: 'BOOKED', booked_provider_id: 8001, client_id: null, session_context_json: { officeSessionLeadEventId: leadId } }
+    ]);
+    expect((await db.query('SELECT start_at,end_at FROM appointments'))[0]).toEqual([
+      { start_at: '2026-12-10 00:15:00', end_at: '2026-12-10 01:15:00' }
+    ]);
+    await settleOfficeSessionContinuation(db, events[0], 'release');
+    expect((await db.query('SELECT status,booked_provider_id FROM office_events WHERE id=?', [events[1].id]))[0])
+      .toEqual([{ status: 'RELEASED', booked_provider_id: null }]);
+  });
+
+  it('projects the unused edges of an owned block as occupied while its session is active', async () => {
+    const [office] = await db.query(`INSERT INTO office_events (office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,booked_provider_id,client_id)
+      VALUES (1,7,'2026-12-10 00:15:00','2026-12-10 01:15:00','BOOKED','ASSIGNED_BOOKED',8001,8001,9001)`);
+    await db.query(`INSERT INTO appointments (office_event_id,provider_user_id,room_id,start_at,end_at,status)
+      VALUES (?,8001,7,'2026-12-10 00:15:00','2026-12-10 01:15:00','scheduled')`, [office.insertId]);
+    await db.query(`INSERT INTO office_events (office_location_id,room_id,start_at,end_at,status,slot_state,assigned_provider_id,session_context_json)
+      VALUES (1,7,'2026-12-10 00:00:00','2026-12-10 00:15:00','RELEASED','ASSIGNED_AVAILABLE',8001,JSON_OBJECT('officeSessionBufferEventId',?)),
+             (1,7,'2026-12-10 01:15:00','2026-12-10 02:00:00','RELEASED','ASSIGNED_AVAILABLE',8001,JSON_OBJECT('officeSessionBufferEventId',?))`, [office.insertId, office.insertId]);
+    const occupied = () => db.query(`SELECT ${officeSessionGapSql()} AS occupied FROM office_events e WHERE id<>? ORDER BY start_at`, [office.insertId]);
+    expect((await occupied())[0]).toEqual([{ occupied: 1 }, { occupied: 1 }]);
+    await db.query("UPDATE appointments SET status='cancelled' WHERE office_event_id=?", [office.insertId]);
+    expect((await occupied())[0]).toEqual([{ occupied: 0 }, { occupied: 0 }]);
   });
   it('rechecks a room under the lock and does not overwrite another client', async () => {
     await approvePreciseOfficeSessions(input());

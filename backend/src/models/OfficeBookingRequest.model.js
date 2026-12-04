@@ -16,7 +16,7 @@ class OfficeBookingRequest {
     try {
       await lockOfficeRequests(db); locked=true;
       await db.beginTransaction();
-      const allocation=await allocateOfficeRoom(db,{officeId:input.officeLocationId,providerId:input.requestedProviderId,roomId:input.roomId,roomType:input.roomType || 'counseling',startAt:input.startAt,endAt:input.endAt,recurrence:input.recurrence || 'ONCE',occurrenceCount:input.bookedOccurrenceCount});
+      const allocation=await allocateOfficeRoom(db,{officeId:input.officeLocationId,providerId:input.requestedProviderId,roomId:input.roomId,roomType:input.roomType || 'counseling',startAt:input.startAt,endAt:input.endAt,recurrence:input.recurrence || 'ONCE',occurrenceCount:input.bookedOccurrenceCount,sessionBooking:!!input.clientId && !input.sessionContext?.appointmentId && !input.sessionContext?.appointmentSeriesId});
       const result=await this.insert({...input,roomId:allocation.roomId},db);
       await db.commit();
       await unlockOfficeRequests(db);locked=false;

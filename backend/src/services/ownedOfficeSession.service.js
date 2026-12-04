@@ -17,6 +17,8 @@ import { expandAppointmentRecurrence } from '../utils/appointmentRecurrence.js';
 import { clientScheduleInstantToUtcMysql, utcMysqlToIso, utcDateToZonedYmd } from '../utils/zonedWallTime.util.js';
 import { withinOfficeRecordWindow } from '../utils/officeRecordWindow.js';
 import { keepUnusedReservationSegments } from './officeReservationSegments.service.js';
+import { canUseOfficeSessionEvent } from '../utils/officeSessionRoom.js';
+import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 
 const sqlTime = value => value instanceof Date ? value.toISOString().slice(0, 19).replace('T', ' ') : String(value || '').replace('T', ' ').replace(/Z$/, '').slice(0, 19);
@@ -34,7 +36,7 @@ export function ownedOfficeSessionOccurrences({ startAt, endAt, timeZone, recurr
     }).filter(row => !occurrenceStarts || occurrenceStarts.includes(row.startAt));
 }
 async function reservationFor(db, input, occurrence) {
-  const [events] = await db.execute(`SELECT * FROM office_events WHERE office_location_id=? AND room_id=?
+  const [events] = await db.execute(`SELECT e.*, ${officeSessionGapSql()} AS office_gap_blocked FROM office_events e WHERE office_location_id=? AND room_id=?
     AND start_at<=? AND end_at>=? AND (status IS NULL OR status<>'CANCELLED') ORDER BY id`,
   [input.office.id, input.roomId, occurrence.startAt, occurrence.endAt]);
   return events.length === 1 ? events[0] : null;
@@ -51,7 +53,8 @@ export async function reviewOwnedOfficeRoom(input, occurrence) {
         startAt: block.startAt, endAt: block.endAt, roomId: input.roomId } });
     event = await reservationFor(pool,input,occurrence);
   }
-  if (owned(event,input.providerId) && !event.client_id && !event.clinical_session_id
+  if (owned(event,input.providerId) && coversOfficeBlock(event, occurrence, input)
+      && canUseOfficeSessionEvent(event, input.providerId, input.recurrence)
       && !await Appointment.findByOfficeEventId(event.id)) return null;
   return { key: `room:${event?.id || 0}:${occurrence.startAt}`,
     reason: 'the selected room is unavailable', allowOverlap: false };
@@ -62,12 +65,22 @@ export function ownedOfficeSessionBookingKey(input) {
     input.startAt, input.endAt, input.recurrence, input.occurrenceCount || 1])).digest('hex');
 }
 
+function coversOfficeBlock(event, occurrence, input) {
+  const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, input.office.timezone || 'America/Denver');
+  return sqlTime(event.start_at) <= block.startAt && sqlTime(event.end_at) >= block.endAt;
+}
+
 export async function findOwnedOfficeSessionReservation(input) {
   if (!input.roomId || !input.clientId || input.appointmentId || input.appointmentSeriesId) return null;
   const occurrences = ownedOfficeSessionOccurrences({ ...input, timeZone: input.office.timezone || 'America/Denver' });
+  if (!occurrences.length) return null;
   const first = await reservationFor(pool, input, occurrences[0]);
   // Immediate bookings have their own retry identity; do not reinterpret them as standing reservations.
-  return owned(first, input.providerId) && !parse(first.session_context_json).immediateBookingKey ? first : null;
+  if (!owned(first, input.providerId)) return null;
+  const context = parse(first.session_context_json);
+  if (context.reservedSessionBookingKey === ownedOfficeSessionBookingKey(input)) return first;
+  if (context.immediateBookingKey || context.officeSessionLeadEventId || Number(first.office_gap_blocked)) return null;
+  return coversOfficeBlock(first, occurrences[0], input) ? first : null;
 }
 
 /** Scheduling a client uses the provider's room reservation; it does not request or reassign the room. */
@@ -115,7 +128,22 @@ export async function bookSessionInOwnedOffice(input) {
         const appointment = await Appointment.findByOfficeEventId(event.id);
         const resume = context.reservedSessionBookingKey === key || appointment?.source === bookingSource;
         await input.checkReservation?.({ db, event, resume });
-        if ((event.client_id || event.clinical_session_id || appointment) && !resume) throw fail(`Your room already contains a client session on ${occurrence.date}. Open that appointment to edit it.`, { blockedDate: occurrence.date });
+        if (!resume && (event.client_id || event.clinical_session_id || appointment)) {
+          throw fail(`Your room already contains a client session on ${occurrence.date}. Open that appointment to edit it.`, { blockedDate: occurrence.date });
+        }
+        if (!resume && (!coversOfficeBlock(event, occurrence, input)
+          || !canUseOfficeSessionEvent({ ...event, has_appointment: !!appointment }, input.providerId, input.recurrence))) {
+          throw fail(`Your room reservation is not available for the full office hours on ${occurrence.date}.`, { blockedDate: occurrence.date });
+        }
+        if (!resume) {
+          const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, timeZone);
+          const [[other]] = await db.execute(`SELECT id FROM office_events e
+            WHERE room_id=? AND id<>? AND start_at<? AND end_at>?
+              AND (status IS NULL OR status<>'CANCELLED')
+              AND (status='BOOKED' OR slot_state IN ('ASSIGNED_BOOKED','COMPANY_HOLD') OR ${officeSessionGapSql()})
+            LIMIT 1`, [input.roomId, event.id, block.endAt, block.startAt]);
+          if (other) throw fail(`Another reservation occupies this room during the required office hours on ${occurrence.date}.`, { blockedDate: occurrence.date });
+        }
         if (appointment && (Number(appointment.agencyId) !== Number(input.agencyId)
             || Number(appointment.providerUserId) !== Number(input.providerId)
             || !['scheduled', 'confirmed', 'client_confirmed'].includes(appointment.status))) throw fail('The existing session changed. Open it before retrying.');
@@ -146,13 +174,16 @@ export async function bookSessionInOwnedOffice(input) {
           reservedSessionBookingKey: key, reservedSessionBookingFrequency: input.recurrence || 'ONCE', schedulingNotes: input.notes || null, notificationMode: input.notificationMode || 'default', customReminders,
           tenantServiceId: input.tenantServiceId || null, packageEntitlementId: input.packageEntitlementId || null,
           ...(sqlTime(event.start_at) !== occurrence.startAt || sqlTime(event.end_at) !== occurrence.endAt
-            ? { sessionStartAt: occurrence.startAt, sessionEndAt: occurrence.endAt } : {}),
+            ? { sessionStartAt: occurrence.startAt, sessionEndAt: occurrence.endAt, reservationSegment: true } : {}),
           othersPresentNames: input.othersPresentNames || null };
         let appointment = row.appointment;
         if (!appointment && (sqlTime(event.start_at) !== occurrence.startAt || sqlTime(event.end_at) !== occurrence.endAt)) {
           await db.beginTransaction();
           try {
-            await keepUnusedReservationSegments(db, event, occurrence.startAt, occurrence.endAt, input.actorUserId);
+            const block = roomBlockForSession(occurrence.startAt, occurrence.endAt, timeZone);
+            await keepUnusedReservationSegments(db, event, occurrence.startAt, occurrence.endAt, input.actorUserId, block);
+            await db.execute(`UPDATE office_events SET session_context_json=? WHERE id=?`,
+              [JSON.stringify({ ...context, reservationSegment: true }), event.id]);
             await db.commit();
           } catch (error) { await db.rollback(); throw error; }
         }

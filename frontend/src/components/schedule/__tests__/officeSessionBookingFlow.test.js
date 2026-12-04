@@ -99,6 +99,49 @@ it('uses the viewed provider’s reserved room when a staff member opens Book Se
   expect(s.scheduleActorUserId).toBe(9);
 });
 
+it('shows only checked rooms and explains the wider room window', async () => {
+  mocks.user = { id: 7, role: 'provider' };
+  mocks.agency = { id: 2, organization_type: 'agency', timezone: 'America/Denver' };
+  const base = mocks.get.getMockImplementation();
+  mocks.get.mockImplementation((url, ...args) => url.includes('/available-rooms-for-slot')
+    ? Promise.resolve({ data: {
+      rooms: [{ id: 8, label: 'Office #8' }], anyRoomAvailable: true, checkedOccurrences: 1,
+      roomBlock: { startAt: '2026-12-10T00:00:00.000Z', endAt: '2026-12-10T02:00:00.000Z', timeZone: 'America/Denver', includesBuffer: true }
+    } }) : base(url, ...args));
+  wrapper = shallowMount(Grid, { props: { userId: 7, agencyId: 2 }, global: { stubs: { Teleport: true, RouterLink: true } } });
+  await flushPromises();
+  const s = wrapper.vm.$.setupState;
+  s.weekStart = '2026-12-07';
+  s.modalDay = 'Wednesday';
+  s.modalHour = 17;
+  s.modalStartHour = 17;
+  s.modalEndHour = 18;
+  s.modalContext = { agencyId: 2, dateYmd: '2026-12-09', hour: 17, officeLocationId: 8 };
+  s.showRequestModal = true;
+  await flushPromises();
+  await s.onQuickActionSelect({ id: 'individual_session' });
+  s.editorModality = 'IN_PERSON';
+  s.modalStartMinute = 15;
+  s.modalEndMinute = 15;
+  s.editorOfficeLocationId = 8;
+  s.editorPreferredRoomId = 99;
+  s.editorAttachOfficeRequest = true;
+  await flushPromises();
+  expect(mocks.get).toHaveBeenCalledWith('/office-schedule/available-rooms-for-slot', expect.objectContaining({
+    params: expect.objectContaining({ sessionBooking: true, providerId: 7, startAt: '2026-12-10T00:15:00.000Z', endAt: '2026-12-10T01:15:00.000Z' })
+  }));
+  expect(s.editorPreferredOpenRoomOptions.map(room => room.id)).toEqual([8]);
+  expect(s.editorPreferredRoomId).toBe(0);
+  expect(s.editorPreferredRoomsHint).toContain('5:00 PM to 7:00 PM');
+  mocks.get.mockImplementation((url, ...args) => url.includes('/available-rooms-for-slot')
+    ? Promise.reject(new Error('Room lookup unavailable')) : base(url, ...args));
+  s.modalEndMinute = 30;
+  await flushPromises();
+  expect(s.editorPreferredOpenRoomOptions).toEqual([]);
+  expect(s.editorAnySessionRoomAvailable).toBe(false);
+  expect(s.editorPreferredRoomsHint).toContain('Could not verify room availability');
+});
+
 it('keeps appointment cadence separate and detects dates outside a biweekly reservation', async () => {
   const track = vi.fn();
   wrapper = shallowMount(Grid, { props: { userId: 7, agencyId: 2 }, global: { stubs: { Teleport: false, RouterLink: true, ScheduleBookingJobs: {template:'<div/>',setup:(_, {expose})=>{expose({track});return {};}} } } });

@@ -1,5 +1,6 @@
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
-import { isAvailableOfficeRelease, isBorrowableOfficeRelease } from '../utils/officeClientCancellation.js';
+import { canUseOfficeSessionEvent, officeSessionEventsFit } from '../utils/officeSessionRoom.js';
+import { isBorrowableOfficeRelease } from '../utils/officeClientCancellation.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
@@ -78,12 +79,8 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
           FROM office_events e WHERE room_id=? AND start_at<? AND end_at>? AND (e.status IS NULL OR e.status<>'CANCELLED') FOR UPDATE`,
         [room.id, endAt, startAt]);
         const byStart = new Map(conflicts.map(row => [sql(row.start_at), row]));
-        const requestedHours = new Map(window.hours.map(hour => [hour.startAt, hour.endAt]));
-        if (byStart.size !== conflicts.length || conflicts.some(row => requestedHours.get(sql(row.start_at)) !== sql(row.end_at)
-          || (!(recurrence === 'ONCE' && isAvailableOfficeRelease(row))
-            && [row.assigned_provider_id, row.booked_provider_id].some(owner => Number(owner) > 0 && Number(owner) !== providerId))
-          || row.client_id || row.clinical_session_id || row.billing_context_id || row.note_context_id || row.has_appointment || row.status_outcome
-          || row.slot_state === 'COMPANY_HOLD' || (row.status === 'BOOKED' && !row.booked_provider_id))) {
+        if (!officeSessionEventsFit(conflicts, window.hours)
+          || conflicts.some(row => !canUseOfficeSessionEvent(row, providerId, recurrence))) {
           throw fail('The selected room is no longer available for every requested hour.');
         }
         let firstId;
@@ -94,8 +91,11 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
             status: 'BOOKED', slotState: 'ASSIGNED_BOOKED', assignedProviderId: providerId, bookedProviderId: providerId,
             source: 'PROVIDER_REQUEST', createdByUserId: actorUserId, approvedByUserId: actorUserId, executor: conn
           });
-          const persistedContext = lead ? { ...context, sessionStartAt: window.session.startAt, sessionEndAt: window.session.endAt, preciseOfficeRequestId: Number(request.id), deferScheduleNotice: true }
-            : contextOf(saved);
+          const persistedContext = lead
+            ? { ...context, sessionStartAt: window.session.startAt, sessionEndAt: window.session.endAt,
+              preciseOfficeRequestId: Number(request.id), deferScheduleNotice: true,
+              ...(context.sessionOffsets && window.hours.length > 1 ? { officeBlockStartAt: startAt, officeBlockEndAt: endAt } : {}) }
+            : { ...contextOf(saved), ...(context.sessionOffsets ? { officeSessionLeadEventId: Number(firstId) } : {}) };
           if (isBorrowableOfficeRelease(existing)) persistedContext.officeCancellationDisposition = 'release';
           await conn.execute(`UPDATE office_events SET status='BOOKED', slot_state='ASSIGNED_BOOKED', assigned_provider_id=?,
             booked_provider_id=?, client_id=?, recurrence_group_id=COALESCE(?,recurrence_group_id), session_context_json=?,

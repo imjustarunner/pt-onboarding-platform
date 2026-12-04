@@ -6,6 +6,7 @@
  * newer officeSchedule controller so that recurrence logic stays in one place.
  */
 
+import { canUseOfficeSessionEvent, officeSessionEventsFit } from '../utils/officeSessionRoom.js';
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { isAvailableOfficeRelease } from '../utils/officeClientCancellation.js';
 import {
@@ -100,7 +101,7 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // hour × recurring date. Re-read on confirmation under the approval lock.
 export async function loadOfficeSlotInventory(
   database,
-  { roomIds, startAt, endAt }
+  { roomIds, startAt, endAt, sessionBooking = false }
 ) {
   const ids = [...new Set(roomIds.map(Number).filter((id) => id > 0))];
   if (!ids.length)
@@ -108,14 +109,16 @@ export async function loadOfficeSlotInventory(
   const marks = ids.map(() => '?').join(',');
   const [[events], [assignments], [plans], [legacy]] = await Promise.all([
     database.execute(
-      `SELECT e.*, ${officeSessionGapSql()} AS office_gap_blocked, u.first_name,u.last_name,r.label AS room_label,r.room_number
+      `SELECT e.*, ${officeSessionGapSql()} AS office_gap_blocked,
+      ${sessionBooking ? 'EXISTS(SELECT 1 FROM appointments ap WHERE ap.office_event_id=e.id) AS has_appointment,' : ''}
+      u.first_name,u.last_name,r.label AS room_label,r.room_number
       FROM office_events e JOIN office_rooms r ON r.id=e.room_id
       LEFT JOIN users u ON u.id=COALESCE(e.booked_provider_id,e.assigned_provider_id)
       WHERE e.room_id IN (${marks}) AND e.start_at<? AND e.end_at>?
       AND (e.status IS NULL OR e.status<>'CANCELLED')
-      AND (e.status='BOOKED' OR e.slot_state IN ('ASSIGNED_BOOKED','COMPANY_HOLD')
+      ${sessionBooking ? '' : `AND (e.status='BOOKED' OR e.slot_state IN ('ASSIGNED_BOOKED','COMPANY_HOLD')
         OR (e.status='RELEASED' AND JSON_UNQUOTE(JSON_EXTRACT(e.session_context_json,'$.officeCancellationDisposition'))='release')
-        OR ${officeSessionGapSql()})`,
+        OR ${officeSessionGapSql()})`}`,
       [...ids, endAt, startAt]
     ),
     database.execute(
@@ -150,7 +153,10 @@ async function validateOfficeSlotSeries({
   occurrenceCount,
   officeTimeZone = null,
   inventory = null,
-  occurrenceDates: explicitDates = null
+  occurrenceDates: explicitDates = null,
+  sessionBooking = false,
+  sessionRequestId = null,
+  allowOwnedBlock = false
 }) {
   const dates =
     explicitDates ||
@@ -188,7 +194,8 @@ async function validateOfficeSlotSeries({
     (await loadOfficeSlotInventory(pool, {
       roomIds: [roomId],
       startAt: mysqlDateTimeForDateHour(dates[0], startHour, timezone),
-      endAt: mysqlDateTimeForDateHour(dates.at(-1), endHour, timezone)
+      endAt: mysqlDateTimeForDateHour(dates.at(-1), endHour, timezone),
+      sessionBooking
     }));
   const inRoom = (row) => Number(row.room_id) === Number(roomId);
   const otherProvider = (row) =>
@@ -215,12 +222,39 @@ async function validateOfficeSlotSeries({
       missingMaterializedEvent: plan
     }
   });
-  for (let i = 0; i < dates.length; i++)
+  const roomEvents = data.events.filter(inRoom);
+  const resumedEvents = new Set();
+  if (sessionRequestId) {
+    for (const event of roomEvents) {
+      const context = typeof event.session_context_json === 'string' ? JSON.parse(event.session_context_json) : event.session_context_json;
+      if (Number(context?.preciseOfficeRequestId) === sessionRequestId
+        && Number(event.booked_provider_id) === Number(providerId)) resumedEvents.add(Number(event.id));
+    }
+  }
+  const roomAssignments = data.assignments.filter(inRoom);
+  let requiresSelection = false;
+  for (let i = 0; i < dates.length; i++) {
+    if (sessionBooking) {
+      const hours = Array.from({ length: endHour - startHour }, (_, index) => ({
+        startAt: mysqlDateTimeForDateHour(dates[i], startHour + index, timezone),
+        endAt: mysqlDateTimeForDateHour(dates[i], startHour + index + 1, timezone)
+      }));
+      const first = hours[0].startAt, last = hours.at(-1).endAt;
+      const events = roomEvents.filter(event => overlaps(event, first, last));
+      const covering = events[0];
+      const ownedBlock = allowOwnedBlock && recurrence === 'ONCE' && events.length === 1
+        && Number(covering.booked_provider_id || covering.assigned_provider_id) === Number(providerId)
+        && toMysqlUtcDateTime(covering.start_at) <= first && toMysqlUtcDateTime(covering.end_at) >= last;
+      if (!officeSessionEventsFit(events, hours)) {
+        if (!ownedBlock) return { ok: false, status: 409, error: { message: 'The room has a reservation covering part of the requested hours.', blockedDate: dates[i] } };
+        requiresSelection = true;
+      }
+    }
     for (let hour = startHour; hour < endHour; hour++) {
       const date = dates[i],
         start = mysqlDateTimeForDateHour(date, hour, timezone),
         end = mysqlDateTimeForDateHour(date, hour + 1, timezone);
-      if (!start || !end)
+      if (!start || !end || end <= start)
         return {
           ok: false,
           status: 400,
@@ -228,19 +262,28 @@ async function validateOfficeSlotSeries({
             message: 'This office time cannot be resolved in its timezone.'
           }
         };
-      const occupied = data.events.filter(row => inRoom(row) && overlaps(row, start, end));
-      const event = occupied.find(row => otherProvider(row) && !isAvailableOfficeRelease(row));
+      const occupied = roomEvents.filter(row => overlaps(row, start, end));
+      const event = occupied.find(row => sessionBooking
+        ? !resumedEvents.has(Number(row.id)) && !canUseOfficeSessionEvent(row, providerId, recurrence, resumedEvents)
+        : otherProvider(row) && !isAvailableOfficeRelease(row));
       if (event) return conflict(event, date, i, hour);
       const legacy = data.legacy.find(
         (row) => inRoom(row) && otherProvider(row) && overlaps(row, start, end)
       );
       if (legacy) return conflict(legacy, date, i, hour);
-      for (const assignment of data.assignments.filter(
-        (row) => inRoom(row) && otherProvider(row) && Number(row.hour) === hour
+      for (const assignment of roomAssignments.filter(
+        (row) => otherProvider(row) && Number(row.hour) === hour
       )) {
         if (!isAssignmentActiveOnDate(assignment, date)) continue;
-        if (occupied.some(row => isAvailableOfficeRelease(row) && Number(row.standing_assignment_id) === Number(assignment.id)
+        if ((!sessionBooking || recurrence === 'ONCE') && occupied.some(row => isAvailableOfficeRelease(row) && Number(row.standing_assignment_id) === Number(assignment.id)
             && toMysqlUtcDateTime(row.start_at) <= start && toMysqlUtcDateTime(row.end_at) >= end)) continue;
+        if (sessionBooking) {
+          const assignedToProvider = occupied.some(row => Number(row.standing_assignment_id) === Number(assignment.id)
+            && Number(row.booked_provider_id) === Number(providerId)
+            && toMysqlUtcDateTime(row.start_at) <= start && toMysqlUtcDateTime(row.end_at) >= end);
+          if (assignedToProvider) continue;
+          return conflict(assignment, date, i, hour, true);
+        }
         const plan = data.plans.find(
           (p) => Number(p.standing_assignment_id) === Number(assignment.id)
         );
@@ -252,7 +295,8 @@ async function validateOfficeSlotSeries({
           return conflict(assignment, date, i, hour, true);
       }
     }
-  return { ok: true };
+  }
+  return requiresSelection ? { ok: true, requiresSelection } : { ok: true };
 }
 
 function dayDiffYmd(startYmd, endYmd) {
