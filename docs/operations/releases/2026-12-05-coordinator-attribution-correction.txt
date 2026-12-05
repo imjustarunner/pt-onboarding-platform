@@ -1,0 +1,14 @@
+APPEND-ONLY RELEASE COORDINATOR ATTRIBUTION CORRECTION
+
+The commits below were performed by Codex release coordinator automation under the owner's standing AGENTS.md release authorization. The owner was the approver, not the person performing these integration/code-edit actions. Git inherited the checkout's configured author (imjustarunner <michael@plottwistco.com>) for these commits. That inherited field does not accurately identify who performed the work.
+
+Original commits and their evidence are retained without rewriting history. This annotation explicitly corrects the attribution. All subsequent coordinator commits use Codex <codex@openai.com> through command-scoped Git settings; shared checkout identity settings are unchanged. Production Cloud operations legitimately use the established cloud login with its actual IAM attribution. No human application identity, Superadmin session or fabricated authentication proof was used.
+
+Automated commits affected:
+ad694b3d98244e2379825206d4b1013f91263e11 — Keep unpublished NLU language editions inactive during bridge rollout
+ab40d8946ee2724ab1a77395f5d6fb4a79b8b661 — Resolve concurrent migration numbers and guard combined December5 release acceptance
+fc6d8899ac3937d998eb8760cedb0174cb709764 — Merge commit '4de3b18ddd41695fe7f7d10d05f9a0b6f24adaab' into codex/coordinated-dec5-release-20261205
+deeba1992aa562ae670811a0109338fe1574c5cf — Merge commit 'bdcb7b4dc2d65608e50d81f5eedfac4d3e758a7f' into codex/coordinated-dec5-release-20261205
+13101b75eeaf3ef2e961bbe99eb14e8675babefa — Merge commit '138126b2973362394bf7494f67de00ea1a88813e' into codex/coordinated-dec5-release-20261205
+f1b2ce8f7b9a523b5238e76b6a8ed26ba2ff36ad — Merge commit 'd790b7c88c79c1dd568b7f406d5bc9260be03069' into codex/coordinated-dec5-release-20261205
+f92124d2eca17a5167f5571228b580dc3a369eea — Merge commit '2d096a9561c3a9aebd16e4599d8b78ef480c95f7' into codex/coordinated-sms-search-release-20261205
