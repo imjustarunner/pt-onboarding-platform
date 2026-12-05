@@ -42,7 +42,8 @@ export async function findConfirmedSmsRecipients({ userId, agencyId, numberId, q
 
   const like = `%${q}%`;
   const [candidates] = await pool.execute(`SELECT c.id,c.full_name,c.initials FROM clients c
-    WHERE c.agency_id=? AND COALESCE(c.is_archived,0)=0
+    WHERE c.agency_id=? AND UPPER(COALESCE(c.status,''))<>'ARCHIVED'
+    AND c.compliance_archived_at IS NULL
     AND (c.full_name LIKE ? OR c.initials LIKE ? OR EXISTS (
       SELECT 1 FROM client_guardians cg JOIN users g ON g.id=cg.guardian_user_id
       WHERE cg.client_id=c.id AND cg.access_enabled=1 AND CONCAT_WS(' ',g.first_name,g.last_name) LIKE ?

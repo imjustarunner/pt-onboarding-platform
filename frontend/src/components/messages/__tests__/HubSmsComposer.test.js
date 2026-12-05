@@ -43,3 +43,19 @@ it('clears the recipient when the sender changes and sends only the newly confir
     clientId: 20, guardianUserId: 91, numberId: 8, body: 'Hello https://example.org/appointments?day=Tuesday', startNewConversation: true
   }, { skipGlobalLoading: true });
 });
+
+it('keeps sending disabled after a failed eligibility search and recovers with a fresh lookup',async()=>{
+ vi.useFakeTimers();let lookups=0;
+ api.get.mockImplementation(async url=>{
+  if(url.endsWith('sms-lines'))return {data:{lines:[{agencyId:10,agencyName:'Synthetic agency',numberId:60,phoneNumber:'+13035550100'}]}};
+  if(++lookups===1)throw Object.assign(new Error('Synthetic lookup failure'),{response:{status:500}});
+  return {data:{recipients:[{clientId:1,guardianUserId:null,name:'Synthetic Client',clientName:'Synthetic Client',relationship:'Client',phoneEnding:'0101'}]}};
+ });
+ wrapper=mount(HubSmsComposer,{props:{agencyId:10}});await flushPromises();
+ await wrapper.get('input[type="search"]').setValue('Synthetic');await vi.advanceTimersByTimeAsync(301);
+ expect(wrapper.text()).toContain('Could not check text eligibility');expect(wrapper.find('.sms-recipients button').exists()).toBe(false);
+ expect(wrapper.get('button[type="submit"]').element.disabled).toBe(true);expect(api.post).not.toHaveBeenCalled();
+ await wrapper.get('input[type="search"]').setValue('Synthetic Client');await vi.advanceTimersByTimeAsync(301);
+ expect(wrapper.text()).not.toContain('Could not check text eligibility');expect(wrapper.get('.sms-recipients button').text()).toContain('Synthetic Client');
+ expect(lookups).toBe(2);expect(api.post).not.toHaveBeenCalled();
+});
