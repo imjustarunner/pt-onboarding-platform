@@ -167,6 +167,7 @@ const ITSCO_DIRECT_BOOKABLE_CODES = [
 ];
 
 function durationForCode(code) {
+  if (String(code).toUpperCase() === 'H0004') return 60; // appointment length, independent of 15-minute claim units
   const d = PAYROLL_SERVICE_CODE_DEFAULTS.get(String(code).toUpperCase());
   const mins = Number(d?.durationMinutes || 0);
   // Bookable defaults: use pay duration when meaningful; fall back to 60 for zero-minute add-ons.

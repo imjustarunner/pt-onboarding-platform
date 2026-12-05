@@ -51,4 +51,5 @@ it('reserves whole hours and binds one precise appointment per week', async () =
     ['2027-03-19 00:45:00', '2027-03-19 01:07:00']
   ]);
   expect(m.ensure).toHaveBeenCalledTimes(3);
+  for(const row of sessionWindowByOffice.values())expect(row).toMatchObject({appointmentClientSeriesKey:'series-1',reservedSessionBookingFrequency:'WEEKLY'});
 });

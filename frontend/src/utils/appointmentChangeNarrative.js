@@ -53,6 +53,7 @@ export function assembleLocalNarrative({
   consequence = null,
   strike = null,
   waiver = null,
+  actorTitle = 'The appointment recorder',
   additionalComments = ''
 } = {}) {
   const sentences = [];
@@ -71,18 +72,18 @@ export function assembleLocalNarrative({
   const et = String(eventType || '').toLowerCase();
 
   if (et === 'no_show') {
-    sentences.push(`The provider indicated that the client did not attend the scheduled session${dueTo}.`);
+    sentences.push(`${actorTitle} indicated that the client did not attend the scheduled session${dueTo}.`);
   } else if (et === 'rescheduled') {
     sentences.push(
-      `The provider indicated that ${initiatorLabel} requested to reschedule the scheduled session${dueTo}.`
+      `${actorTitle} indicated that ${initiatorLabel} requested to reschedule the scheduled session${dueTo}.`
     );
   } else if (et === 'void') {
     sentences.push(
-      'The provider indicated that this appointment was voided (completed in error, duplicate, or similar).'
+      `${actorTitle} indicated that this appointment was voided (completed in error, duplicate, or similar).`
     );
   } else if (et) {
     sentences.push(
-      `The provider indicated that ${initiatorLabel} canceled the scheduled session${dueTo}.`
+      `${actorTitle} indicated that ${initiatorLabel} canceled the scheduled session${dueTo}.`
     );
   }
 
@@ -96,7 +97,7 @@ export function assembleLocalNarrative({
   if (outreachKeys.length && !outreachKeys.includes('not_required')) {
     const bits = outreachKeys.map((k) => OUTREACH_PHRASES[String(k).toLowerCase()]).filter(Boolean);
     if (bits.length) {
-      sentences.push(`The provider attempted outreach and ${bits.join(', ')}.`);
+      sentences.push(`${actorTitle} attempted outreach and ${bits.join(', ')}.`);
     }
   }
 
@@ -114,7 +115,7 @@ export function assembleLocalNarrative({
     } else if (waiver?.action === 'recommend') {
       if (consequence.summary) sentences.push(consequence.summary);
       sentences.push(
-        `The provider recommends that the fee consequence be waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. The recommendation is pending administrative review.`
+        `${actorTitle} recommends that the fee consequence be waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. The recommendation is pending administrative review.`
       );
     } else if (consequence.summary) {
       sentences.push(consequence.summary);
@@ -137,7 +138,7 @@ export function assembleLocalNarrative({
     }
     if (waiver?.action === 'recommend') {
       sentences.push(
-        `The provider recommends that the session-credit consequence be waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. The recommendation is pending administrative review.`
+        `${actorTitle} recommends that the session-credit consequence be waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. The recommendation is pending administrative review.`
       );
     }
   } else if (consequence?.model === 'medicaid_strike' || strike) {
@@ -145,7 +146,7 @@ export function assembleLocalNarrative({
     const waived = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(waiver?.action)
       || strike?.terminationRecommendationWaived;
     if (waived) {
-      sentences.push(`The provider waived this Medicaid attendance strike${waiver?.reason ? ` for ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. It is recorded in the chart and excluded from the current calendar-year total.`);
+      sentences.push(`${actorTitle} waived this Medicaid attendance strike${waiver?.reason ? ` for ${String(waiver.reason).replace(/_/g, ' ')}` : ''}. It is recorded in the chart and excluded from the current calendar-year total.`);
     } else if (n > 0) {
       sentences.push(`This occurrence counts as Medicaid attendance strike ${n} in the current calendar year.`);
       if (n >= 3) sentences.push('Administrative and clinical review is recommended before any change to services.');

@@ -12,7 +12,7 @@ beforeEach(()=>{
  d={execute:vi.fn(),getConnection:vi.fn(),beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn(),access:vi.fn(async(actor,id)=>appointments.get(Number(id))),participants:vi.fn(async()=>[{clientId:31}]),
   user:vi.fn(async()=>role),preview:vi.fn(async(id)=>({appointment:{id,displayWhen:appointments.get(id).startAt},classification:'advance_cancel',consequence:{model:'none',feeCents:0},insuranceClaim:{willCreatePrimarySessionClaim:false},narrative:'Reviewed cancellation note.'})),
   complete:vi.fn(async(id,facts)=>{appointments.get(id).status='canceled_by_provider';workflows.set(id,{status:'completed',facts});return {ok:true};}),
-  workflow:vi.fn(async id=>workflows.get(id)),officeCheck:vi.fn(),documentation:vi.fn(),validate:vi.fn(),requestAccess:vi.fn()};
+  workflow:vi.fn(async id=>workflows.get(id)),officeCheck:vi.fn(),officeReservation:vi.fn(async()=>({id:40})),documentation:vi.fn(),validate:vi.fn(),requestAccess:vi.fn()};
  d.execute.mockImplementation(async(sql,args=[])=>{
   if(sql.includes('p.recurrence_series_id AS recurrenceSeriesId')&&sql.includes('WHERE a.id=?'))return[[{officeBookingPlanId:30}]];
   if(sql.startsWith('SELECT DISTINCT a.id'))return[rows.filter(row=>appointments.get(row.id)?.status==='scheduled'||row.id===90)];
@@ -80,4 +80,26 @@ it('validates documentation, authority and unsupported waiver choices before acc
 it('rejects a void request even if a stale caller sends future scope, before touching later appointments',async()=>{
  await expect(service.preview(user,1,{...input,eventType:'void'})).rejects.toMatchObject({status:400});
  expect(d.complete).not.toHaveBeenCalled();expect([...appointments.values()].every(a=>a.status==='scheduled')).toBe(true);
+});
+
+it('offers and cancels only the saved client series when its rooms were attached individually',async()=>{
+ const base=d.execute.getMockImplementation();
+ d.execute.mockImplementation(async(sql,args)=>sql.includes('p.recurrence_series_id AS recurrenceSeriesId')&&sql.includes('WHERE a.id=?')
+   ? [[{recurrenceSeriesId:'weekly-client-series',officeSessionContext:{reservedSessionBookingFrequency:'ONCE'}}]] : base(sql,args));
+ rows=rows.map(row=>({...row,source:`reserved_office_session:individual-${row.id}`,recurrenceSeriesId:row.id===90?'other-client-series':'weekly-client-series',officeSessionContext:{reservedSessionBookingFrequency:'ONCE'}}));
+ for(const a of appointments.values())a.source=`reserved_office_session:individual-${a.id}`;
+ expect(await service.options(user,1)).toMatchObject({seriesAvailable:true});
+ const preview=await service.preview(user,1,input);expect(preview.seriesChange.count).toBe(3);
+ await service.submit(user,1,{...input,cancellationReviewToken:preview.seriesChange.reviewToken,cancellationRequestId:requestId,signatureConfirmed:true});
+ await service.processPending();expect(d.complete.mock.calls.map(([id])=>id)).toEqual([1,2,3]);
+ expect(d.complete.mock.calls.every(([,facts])=>facts.officeReservationDisposition==='keep')).toBe(true);
+});
+
+it('recognizes an existing precise-office series without rewriting its saved appointments',async()=>{
+ const base=d.execute.getMockImplementation(),officeSessionContext={preciseOfficeRequestId:18,officeSessionSeriesId:'saved-precise-series',sessionOffsets:[0,15]};
+ d.execute.mockImplementation(async(sql,args)=>sql.includes('p.recurrence_series_id AS recurrenceSeriesId')&&sql.includes('WHERE a.id=?')?[[{officeSessionContext}]]:base(sql,args));
+ rows=rows.map(row=>({...row,source:null,officeBookingPlanId:null,officeSessionContext:row.id===90?{...officeSessionContext,officeSessionSeriesId:'another-series'}:officeSessionContext}));
+ for(const a of appointments.values())a.source=null;
+ expect(await service.options(user,1)).toMatchObject({seriesAvailable:true});expect((await service.preview(user,1,input)).seriesChange.count).toBe(3);
+ expect(d.execute.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
 });

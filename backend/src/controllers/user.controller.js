@@ -4360,6 +4360,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
            e.id,
            e.office_location_id,
            e.session_context_json,
+           (SELECT request.recurrence FROM office_booking_requests request WHERE request.id=JSON_EXTRACT(e.session_context_json,'$.preciseOfficeRequestId')
+             AND request.requested_provider_id=COALESCE(e.booked_provider_id,e.assigned_provider_id) AND request.client_id=e.client_id) AS office_request_frequency,
            session_plan.booked_frequency AS booking_plan_frequency,
            session_plan.session_context_json AS booking_plan_context,
            e.google_provider_event_id,

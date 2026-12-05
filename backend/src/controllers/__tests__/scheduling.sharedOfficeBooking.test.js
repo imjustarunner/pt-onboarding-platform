@@ -1,8 +1,9 @@
+vi.mock('../../services/appointmentBookingJobs.service.js',()=>({appointmentBookingJobs:{existing:m.existingJob,queue:m.jobs}}));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../services/appointmentClinicalLink.service.js',()=>({assertAppointmentClients:m.assertClients}));
-vi.mock('../../services/ownedOfficeSession.service.js',()=>({bookSessionInOwnedOffice:vi.fn(async()=>null)}));
+vi.mock('../../services/ownedOfficeSession.service.js',()=>({bookSessionInOwnedOffice:vi.fn(async()=>null),findOwnedOfficeSessionReservation:vi.fn(async()=>null)}));
 vi.mock('../../services/ownedOfficeSessionJobs.service.js',()=>({queueOwnedOfficeSession:vi.fn(async()=>null)}));
-const m=vi.hoisted(()=>({execute:vi.fn(),agencies:vi.fn(),officeAgencies:vi.fn(),office:vi.fn(),provider:vi.fn(),create:vi.fn(),selection:vi.fn(),rollout:vi.fn(),locations:vi.fn(),room:vi.fn(),access:vi.fn(),warnings:vi.fn(),tenantService:vi.fn(),assertClients:vi.fn()}));
+const m=vi.hoisted(()=>({execute:vi.fn(),agencies:vi.fn(),officeAgencies:vi.fn(),office:vi.fn(),provider:vi.fn(),create:vi.fn(),selection:vi.fn(),rollout:vi.fn(),locations:vi.fn(),room:vi.fn(),access:vi.fn(),warnings:vi.fn(),tenantService:vi.fn(),assertClients:vi.fn(),jobs:vi.fn(),existingJob:vi.fn()}));
 vi.mock('../../models/TenantService.model.js',()=>({default:{findById:m.tenantService}}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute},onTableWrite:()=>()=>{}}));
 vi.mock('../../models/User.model.js',()=>({default:{getAgencies:m.agencies,findById:m.provider}}));
@@ -176,3 +177,14 @@ it.each([['17:15:00', '18:15:00', '00:00:00', '02:00:00', [15, 75]],
     }));
   }
 );
+
+it('queues a new-room client series before recurrence checks or automatic approval',async()=>{
+ m.jobs.mockResolvedValue({kind:'booking_job',job:{id:'new-office-job',status:'queued',total:3}});
+ const req={user:{id:501,role:'super_admin'},body:{agencyId:377,requestedProviderId:501,officeLocationId:1,roomId:10,clientId:81,
+   startAt:'2026-12-01T17:00:00Z',endAt:'2026-12-01T17:15:00Z',recurrence:'WEEKLY',bookedOccurrenceCount:3,serviceCode:'H0004',modality:'IN_PERSON',serviceLocationId:44,
+   backgroundBooking:true,asyncOwnedSession:true,clientRequestId:'00000000-0000-4000-8000-000000000001'}};
+ const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
+ await createOfficeBookingRequest(req,res,next);expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(202);
+ expect(m.jobs).toHaveBeenCalledWith(req.user,expect.objectContaining({agencyId:377,providerUserId:501}),3,{operation:'office_request'});
+ expect(m.create).not.toHaveBeenCalled();expect(m.warnings).not.toHaveBeenCalled();
+});

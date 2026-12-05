@@ -35,6 +35,20 @@ describe('canonical appointment moves', () => {
     expect(result).toMatchObject({ startAt: '2026-11-20 00:00:00', endAt: '2026-11-20 01:00:00', selectedRoomId: 10, hasSeries: true });
     expect(result.rooms[0]).toMatchObject({ id: 10, needsRequest: false });
   });
+  it('corrects a 5–7 room-backed appointment to 5:15–6:15 in its own reserved room', async () => {
+    h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(7, {
+      id: 18, hasAppointment: true, startAt: '2026-11-20T00:00:00Z', endAt: '2026-11-20T02:00:00Z'
+    })] });
+    const result = await createAppointmentRescheduleService(h).options(appointment, {
+      startAt: '2026-11-19T17:15:00', endAt: '2026-11-19T18:15:00'
+    });
+    expect(result).toMatchObject({ selectedRoomId: 7, startAt: '2026-11-20 00:15:00', endAt: '2026-11-20 01:15:00' });
+    expect(result.rooms[0]).toMatchObject({ id: 7, needsRequest: false });
+  });
+  it.each([{id:99}, {roomId:10}, {roomAvailable:false}])('does not reuse another appointment or an unavailable room: %j', async blocked => {
+    h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(7, {id:18,hasAppointment:true,...blocked})] });
+    expect((await createAppointmentRescheduleService(h).options(appointment, input)).rooms).toEqual([]);
+  });
   it('prefers any owned destination reservation before requesting the original room', async () => {
     h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(10)] });
     h.roomOptions.mockResolvedValue([{ id: 7, buildingId: 3, needsRequest: true }, { id: 11, buildingId: 3, needsRequest: true }]);

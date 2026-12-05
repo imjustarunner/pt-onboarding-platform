@@ -11,7 +11,7 @@ import { resolvePolicyRuleForServiceCode } from '../services/billingPolicy.servi
 import { clinicalBookingContextIssue } from '../services/clientServiceContext.service.js';
 import { queueOfficeEventGoogleSync } from '../services/providerAssignmentGoogleSync.service.js';
 import { schedulingResponseForUser } from '../services/schedulingBillingAccess.service.js';
-import { bookSessionInOwnedOffice, reviewOwnedOfficeRoom } from '../services/ownedOfficeSession.service.js';
+import { bookSessionInOwnedOffice, reviewOwnedOfficeRoom, findOwnedOfficeSessionReservation } from '../services/ownedOfficeSession.service.js';
 import {bookImmediateTutoringOffice} from '../services/immediateTutoringOffice.service.js';
 import { queueOwnedOfficeSession, existingOwnedOfficeSessionJob } from '../services/ownedOfficeSessionJobs.service.js';
 import { normalizeCustomSessionReminders, validateCustomReminderChannels } from '../services/appointmentNotificationCustomization.service.js';
@@ -2718,6 +2718,15 @@ export const createOfficeBookingRequest = async (req, res, next) => {
     if (clientId) await assertAppointmentClients(policyAgencyId, [{ clientId }], {
       providerUserId: requestedProviderId, serviceLocationId: req.body?.serviceLocationId
     });
+    if (req.body?.backgroundBooking === true && clientId && !req.body?.appointmentId && !req.body?.appointmentSeriesId) {
+      const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
+      const body={...req.body,agencyId:policyAgencyId,providerUserId:requestedProviderId};
+      const prior=await appointmentBookingJobs.existing(req.user,body,{operation:'office_request'});
+      if(prior)return res.status(202).json(prior);
+      const owned=await findOwnedOfficeSessionReservation({office:loc,roomId,clientId,providerId:requestedProviderId,
+        startAt,endAt,recurrence:normalizedRecurrence,occurrenceCount:bookedOccurrenceCount||1});
+      if(!owned)return res.status(202).json(await appointmentBookingJobs.queue(req.user,body,bookedOccurrenceCount||1,{operation:'office_request'}));
+    }
     if (req.body?.reviewBookingConflicts === true && req.body?.asyncOwnedSession === true
       && clientId && roomId && !req.body?.appointmentId && !req.body?.appointmentSeriesId) {
       const previous = await existingOwnedOfficeSessionJob({

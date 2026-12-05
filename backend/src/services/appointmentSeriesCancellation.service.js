@@ -1,3 +1,4 @@
+import { officeAppointmentSeriesKey } from '../utils/officeAppointmentSeries.js';
 import {seriesCancellationSummary} from './appointmentSeriesSummaryNote.service.js';
 import { createHash, randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
@@ -33,11 +34,15 @@ export function createAppointmentSeriesCancellation(overrides={}) {
   const clients=async id=>[...new Set((await d.participants(id)).map(p=>Number(p.clientId)).filter(Boolean))].sort((a,b)=>a-b);
   function withOfficeSeries(row) {
     const context=parse(row.officeSessionContext) || {};
-    if(context.appointmentMoveDetached || context.reservedSessionBookingFrequency==='ONCE') {
+    if(context.appointmentMoveDetached) {
       return {...row,source:null,recurrenceSeriesId:null,officeBookingPlanId:null};
     }
-    if(context.appointmentClientSeriesKey) {
-      const series=String(context.appointmentClientSeriesKey);
+    // The client series survives one-time room attachments and per-visit sources.
+    // Office recurrence describes the reservation, not the appointment series.
+    if(row.recurrenceSeriesId) return {...row,source:null,officeBookingPlanId:null};
+    if(context.reservedSessionBookingFrequency==='ONCE') return {...row,source:null,recurrenceSeriesId:null,officeBookingPlanId:null};
+    if(officeAppointmentSeriesKey(context)) {
+      const series=String(officeAppointmentSeriesKey(context));
       return {...row,source:null,recurrenceSeriesId:series,officeBookingPlanId:null};
     }
     const key=String(context.reservedSessionBookingKey || '');

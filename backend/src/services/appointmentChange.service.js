@@ -456,6 +456,19 @@ function determineConsequenceModel({
   };
 }
 
+// Resolve the recorder from authenticated server context, never from submitted facts.
+export async function appointmentChangeRecorder(appointment, { actorUserId, actorRole } = {}, providerName = null) {
+  const userId = Number(actorUserId) || null;
+  if (userId && userId === Number(appointment.providerUserId)) return { userId, actorTitle: 'The provider' };
+  if (!userId) return { userId: null, actorTitle: actorRole === 'system' ? 'The automated appointment workflow' : 'The appointment recorder' };
+  let actorName = '';
+  try {
+    const actor = await User.findById(userId);
+    actorName = actor ? `${actor.first_name || ''} ${actor.last_name || ''}`.trim() : '';
+  } catch { /* The authenticated ID remains available in the workflow audit. */ }
+  return { userId, actorTitle: `${actorName || 'An authorized staff member'}, acting on behalf of ${providerName || 'the scheduled provider'},` };
+}
+
 export function assembleAppointmentChangeNarrative({
   eventType,
   initiator,
@@ -467,7 +480,7 @@ export function assembleAppointmentChangeNarrative({
   consequence = null,
   strikeResult = null,
   waiver = null,
-  actorTitle = 'The provider',
+  actorTitle = 'The appointment recorder',
   additionalComments = '',
   clientFacingReason = '',
   followUpAction = ''
@@ -755,6 +768,16 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
 
   const insuranceClaim = DEFAULT_INSURANCE_CLAIM_POLICY;
 
+  let providerName = null;
+  if (bundle.providerUserId) {
+    try {
+      const u = await User.findById(bundle.providerUserId);
+      providerName = u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() : null;
+    } catch { /* ignore */ }
+  }
+
+  const recordedBy = await appointmentChangeRecorder(bundle, { actorUserId, actorRole }, providerName);
+
   const narrative = assembleAppointmentChangeNarrative({
     eventType,
     initiator: facts.initiator,
@@ -766,18 +789,11 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
     consequence,
     strikeResult: strikePreview,
     waiver: facts.waiver || null,
-    actorTitle: 'The provider',
+    actorTitle: recordedBy.actorTitle,
     additionalComments: facts.additionalComments,
     clientFacingReason: facts.clientFacingReason, followUpAction: facts.followUpAction
   });
 
-  let providerName = null;
-  if (bundle.providerUserId) {
-    try {
-      const u = await User.findById(bundle.providerUserId);
-      providerName = u ? `${u.first_name || ''} ${u.last_name || ''}`.trim() : null;
-    } catch { /* ignore */ }
-  }
 
   const noShowTiming = eventType === 'no_show' ? noShowReviewTiming(bundle, new Date(), evaluation.policy || {}) : null;
   let clientNotice = null;
@@ -838,6 +854,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
     waiverOptions,
     insuranceClaim,
     narrative: `Scheduled ${bundle.title || 'session'}: ${formatApptWhen(bundle.startAt, bundle.sourceTimezone)}${providerName ? ` with ${providerName}` : ''}. ${narrative} ${['learning','tutoring'].includes(bundle.businessType) ? 'No tutoring took place.' : 'No service was rendered. This note is nonbillable.'}`,
+    recordedBy,
     actorRole,
     canWaive
   };
@@ -939,6 +956,8 @@ async function applyAppointmentChange(
 
   billingArtifacts = { primarySessionClaimBlocked: true, secondaryClaimDraft: null };
 
+  // The signed preview owns attribution, including delayed no-show finalization.
+  const recordedBy = preview.recordedBy || await appointmentChangeRecorder(appointment, { actorUserId, actorRole }, preview.appointment.providerName);
   const narrative = assembleAppointmentChangeNarrative({
     eventType,
     initiator: facts.initiator,
@@ -952,7 +971,7 @@ async function applyAppointmentChange(
       : preview.consequence,
     strikeResult: preview.strike,
     waiver: facts.waiver || null,
-    actorTitle: 'The provider',
+    actorTitle: recordedBy.actorTitle,
     additionalComments: facts.additionalComments,
     clientFacingReason: facts.clientFacingReason, followUpAction: facts.followUpAction
   });

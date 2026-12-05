@@ -966,7 +966,7 @@
                 @open-skill-builders-programs="goSkillBuildersProgramsPage"
                 @open-company-events-calendar="openCompanyEventsCalendar"
                 @change-schedule-user="onScheduleModalChangeUser"
-                @schedule-organizations="schedulePickerAgencyIds = $event"
+                @schedule-organizations="onSchedulePickerOrganizations"
                 @select-hub-view="onScheduleHubSelectView"
                 @open-schedule-window="openScheduleInNewWindow"
                 @open-tasks="openTasksHubFromSchedule"
@@ -2538,6 +2538,12 @@ const canPickEmployeeSchedule = computed(() => {
 
 const schedulePickerAgencyIds = ref(null), schedulePickerError = ref('');
 const pickerAgencyIds = computed(() => schedulePickerAgencyIds.value?.length ? schedulePickerAgencyIds.value : [Number(currentAgencyId.value)].filter(Boolean));
+// A delegated grid reports the target's organizations. It must not replace the
+// viewer's directory scope and remove the person they just selected.
+function onSchedulePickerOrganizations(ids) {
+  if (Number(myScheduleViewAsUserId.value) > 0 || scheduleViewMode.value !== 'self') return;
+  schedulePickerAgencyIds.value = ids;
+}
 const userSharesSchedulePickerAgencies = u => String(u?.agency_ids ?? u?.agencyIds ?? '').split(',').some(id => pickerAgencyIds.value.includes(Number(id)));
 
 const employeeSchedulePickerOptions = computed(() => {

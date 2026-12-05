@@ -1,3 +1,4 @@
+import { officeAppointmentSeriesKey } from '../utils/officeAppointmentSeries.js';
 import pool from '../config/database.js';
 import { RECURRING_FREQUENCIES } from '../utils/scheduleRecurrence.js';
 
@@ -18,14 +19,16 @@ export function appointmentRecurrence(row = {}) {
   if (context.appointmentMoveDetached) return { recurrenceSeriesId: null, recurrenceFrequency: 'ONCE' };
   const planMatches = clientOfficePlan(row);
   const series = row.recurrence_series_id
-    || context.appointmentClientSeriesKey
+    || officeAppointmentSeriesKey(context)
     || (context.reservedSessionBookingKey ? `office-session:${String(context.reservedSessionBookingKey).slice(0, 32)}` : null)
     || (planMatches ? `office-plan:${row.booking_plan_id}` : null);
-  const recorded = String(row.recurrence_frequency || context.reservedSessionBookingFrequency || '').toUpperCase();
+  // A one-time room attachment cannot erase the independently saved client series.
+  const recorded = String(row.recurrence_frequency || (!row.recurrence_series_id && context.reservedSessionBookingFrequency) || '').toUpperCase();
   if (recorded === 'ONCE') return { recurrenceSeriesId: null, recurrenceFrequency: 'ONCE' };
   const planFrequency = planMatches ? String(row.booking_plan_frequency || '').toUpperCase() : '';
+  const requestFrequency = String(row.office_request_frequency || '').toUpperCase();
   const siblingFrequency = String(row.series_frequency || '').toUpperCase();
-  const frequency = [recorded, siblingFrequency, planFrequency].find(value => RECURRING_FREQUENCIES.includes(value));
+  const frequency = [recorded, siblingFrequency, requestFrequency, planFrequency].find(value => RECURRING_FREQUENCIES.includes(value));
   return { recurrenceSeriesId: series, recurrenceFrequency: frequency || (series ? null : 'ONCE') };
 }
 
@@ -34,6 +37,9 @@ export async function getAppointmentRecurrence(appointment, db = pool) {
   const [[row]] = await db.execute(`SELECT p.recurrence_series_id, p.recurrence_frequency, e.session_context_json,
       plan.id AS booking_plan_id, plan.booked_frequency AS booking_plan_frequency, plan.session_context_json AS booking_plan_context,
       e.client_id, a.agency_id,
+      (SELECT request.recurrence FROM office_booking_requests request
+        WHERE request.id=JSON_EXTRACT(e.session_context_json,'$.preciseOfficeRequestId')
+          AND request.requested_provider_id=a.provider_user_id AND request.client_id=e.client_id) AS office_request_frequency,
       (SELECT IF(COUNT(DISTINCT sibling.recurrence_frequency)=1, MIN(sibling.recurrence_frequency), NULL)
         FROM provider_schedule_events sibling
         WHERE sibling.recurrence_series_id=p.recurrence_series_id AND sibling.provider_id=p.provider_id
