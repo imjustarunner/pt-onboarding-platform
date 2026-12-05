@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { accessProfileSchemaReady, readAgencyAccess } from './agencyAccessProfiles.service.js';
 const opsRoles = new Set(['admin','super_admin','support']);
 export function isEligibleTicketAssignee(user) {
   if (!user || ['school_staff','client_guardian','assistant'].includes(String(user.role).toLowerCase())) return false;
@@ -11,9 +12,15 @@ export async function listEligibleTicketAssignees(agencyId, db=pool) {
    ua.agency_role,ua.is_active AS membership_active,ua.has_billing_access,ua.has_payroll_access,ua.can_manage_credentialing
    FROM users u JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=?
    WHERE u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND ua.is_active=1
-     AND u.role IN ('admin','super_admin','support')
    ORDER BY u.last_name,u.first_name`,[agencyId]);
- return rows.filter(isEligibleTicketAssignee);
+ if (!await accessProfileSchemaReady(db)) return rows.filter(isEligibleTicketAssignee);
+ const eligible = [];
+ for (const row of rows) {
+   if (['school_staff', 'client_guardian', 'assistant'].includes(String(row.role).toLowerCase())) continue;
+   const access = row.role === 'super_admin' ? { role: 'super_admin' } : await readAgencyAccess(row.id, agencyId, db);
+   if (access && isEligibleTicketAssignee({ ...row, role: access.role })) eligible.push({ ...row, role: access.role });
+ }
+ return eligible;
 }
 export async function recordTicketAssignment({ticketId,agencyId,actorUserId=null,assigneeUserId=null,previousUserId=null,kind='assigned',reason=null},db=pool) {
  await db.execute(`INSERT INTO user_activity_log (action_type,user_id,agency_id,metadata)

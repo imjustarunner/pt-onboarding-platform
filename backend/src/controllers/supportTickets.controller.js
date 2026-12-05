@@ -1,3 +1,4 @@
+import { supportTicketReplyRole } from '../services/supportTicketEmail.service.js';
 import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import {listAgencyForwardProviders,forwardTicketToProviderInboxes,ticketForwardHistory} from '../services/ticketForwarding.service.js';
 import { supportsTicketEmailReply } from '../services/supportTicketEmailPolicy.js';
@@ -3538,18 +3539,19 @@ export const answerSupportTicket = async (req, res, next) => {
 
 export const claimSupportTicket = async (req, res, next) => {
   try {
-    const role = String(req.user?.role || '').toLowerCase();
-    const canClaim = ['admin','super_admin','support'].includes(role);
-    if (!canClaim && !isStaffAccount(req.user)) {
-      return res.status(403).json({ error: { message: 'Only staff/admin/support can claim support tickets' } });
-    }
-
     const ticketId = parseInt(req.params.id, 10);
     if (!ticketId) return res.status(400).json({ error: { message: 'Invalid ticket id' } });
 
     const [rows] = await pool.execute(`SELECT * FROM support_tickets WHERE id = ? LIMIT 1`, [ticketId]);
     const ticket = rows?.[0];
     if (!ticket) return res.status(404).json({ error: { message: 'Ticket not found' } });
+    const role = await supportTicketReplyRole(req.user, ticket);
+    const canClaim = ['admin', 'super_admin', 'support'].includes(role);
+    if (!role || (!canClaim && !isStaffAccount(req.user))) {
+      return res.status(403).json({ error: { message: 'Only authorized ticket staff can claim this ticket.' } });
+    }
+    req = Object.assign(Object.create(req), { user: { ...req.user, role } });
+
     if (!canClaim && !(String(ticket.topic || '').toLowerCase()==='people_operations' && await peopleOperationsWorkAccess(req,ticket.agency_id))) {
       return res.status(403).json({error:{message:'Only authorized ticket staff can claim this ticket.'}});
     }

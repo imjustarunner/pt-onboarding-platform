@@ -5,6 +5,7 @@ import { recordTicketAssignment } from './ticketAssignment.service.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import { canWorkSharedPlatformSupportTicket, sharedPlatformSupportSenderIds } from './sharedSupportEmailAccess.service.js';
+import { accessProfileSchemaReady, readAgencyAccess } from './agencyAccessProfiles.service.js';
 import { isIndependentPracticeOwner } from '../utils/independentPracticeOwner.js';
 import { groupKeyForIdentity, canAccessDepartmentalGroup } from './departmentalGroupAccess.service.js';
 import { RACHEL_SCHOOL_EMAIL } from './messageInboxPolicy.js';
@@ -70,7 +71,15 @@ async function senderOptions({ ticket, actorUserId }, db) {
 
 export async function supportTicketReplyRole(actor,ticket,db=pool) {
   if (await canWorkSharedPlatformSupportTicket({ticket,userId:actor.id,db})) return 'support';
-  if (['admin','support','super_admin'].includes(actor.role)) return actor.role;
+  if (actor.role === 'super_admin') return actor.role;
+  // The ticket's company determines the working role, including explicit downgrades.
+  if (await accessProfileSchemaReady(db)) {
+    const access = await readAgencyAccess(actor.id, ticket.agency_id, db);
+    if (!access) return null;
+    if (['admin', 'support'].includes(access.role)) return access.role;
+    return await isIndependentPracticeOwner(actor.id, ticket.agency_id, db) ? 'admin' : access.role;
+  }
+  if (['admin', 'support'].includes(actor.role)) return actor.role;
   return await isIndependentPracticeOwner(actor.id,ticket.agency_id,db) ? 'admin' : actor.role;
 }
 
