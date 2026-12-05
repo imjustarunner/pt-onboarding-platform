@@ -27,7 +27,8 @@ it('saves therapist gender separately from client gender and removes an incompat
 });
 it('claims email delivery only after a transport receipt and exposes a packet reference', async()=>{
  await render();wrapper.vm.step=3;wrapper.vm.submissionId=1271;wrapper.vm.guardianEmail='qa.family@example.com';await flushPromises();
- expect(wrapper.vm.intakeSuccessEmailMessage).toContain('has not been confirmed');
+ expect(wrapper.vm.intakeSuccessEmailMessage).toContain('Confirmation delivery is not confirmed yet');
+ expect(wrapper.vm.intakeSuccessEmailMessage).toContain('separate from portal password setup');
  // A session or draft id is not a saved enrollment, so no reference is shown yet.
  expect(wrapper.text()).not.toContain('Reference number: 1271');
  wrapper.vm.confirmedSubmissionId=1271;await flushPromises();

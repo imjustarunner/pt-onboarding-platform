@@ -12684,10 +12684,10 @@ const finalizePacket = async () => {
       return;
     }
     if (clients.value.length > 1 && !multiClientConsentAccepted.value) {
-      stepError.value = t('confirmSignatureReuse');
       step.value = previousStep;
       const firstShared = flowSteps.value.findIndex(flow => SHARED_SIGNING_STEP_TYPES.has(flow.type));
       if (firstShared >= 0) currentFlowIndex.value = firstShared;
+      stepError.value = t('confirmSignatureReuse');
       return;
     }
     const missingSharedIndex = flowSteps.value.findIndex(flow => {
@@ -14299,10 +14299,11 @@ watch(
   }
 );
 
+// Clear the previous page's errors before the new page's validation writes one.
 watch(() => currentFlowStep.value?.id, () => {
   stepError.value = '';
   missingRequiredQuestionKeys.value = [];
-});
+}, { flush: 'sync' });
 
 watch(currentFlowStep, async (flowStep) => {
   const step = flowStep;
