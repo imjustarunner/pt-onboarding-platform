@@ -79,3 +79,20 @@ describe('complete supporting documentation and authored-example evidence',()=>{
   m.files.mockResolvedValue([[file('shared/Guide.pdf','Guide text',{version:'42'})],null]);const result=await getKnowledgeBaseEvidence({folders:['shared']});expect(result.documents[0].version).toBe('42');
  });
 });
+
+it('uses shared guidance when a supplemental built-in service folder is empty', async () => {
+ m.files.mockImplementation(async ({prefix}) => [prefix === 'shared/'
+   ? [file('shared/Approved Examples.txt','Owner-authored clinical instructions and approved examples',{type:'text/plain'})] : [], null]);
+ const result = await getKnowledgeBaseEvidence({folders:['shared','H0004_note'],requiredFolders:['shared']});
+ expect(result.complete).toBe(true);
+ expect(result.coverage).toMatchObject({emptyFolders:0,optionalEmptyFolders:1});
+ expect(result.text).toContain('Owner-authored clinical instructions');
+});
+
+it('requires an explicitly configured service reference folder even if shared guidance is readable', async () => {
+ m.files.mockImplementation(async ({prefix}) => [prefix === 'shared/'
+   ? [file('shared/Guide.txt','Shared owner guidance',{type:'text/plain'})] : [], null]);
+ const result = await getKnowledgeBaseEvidence({folders:['shared','agency_service_examples'],requiredFolders:['shared','agency_service_examples']});
+ expect(result.complete).toBe(false);
+ expect(result.coverage).toMatchObject({emptyFolders:1,optionalEmptyFolders:0});
+});

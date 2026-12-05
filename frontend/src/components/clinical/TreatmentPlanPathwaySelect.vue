@@ -1,11 +1,12 @@
 <template>
   <fieldset class="plan-pathways" :disabled="disabled || loading || !!error">
-    <legend>Treatment plan</legend>
+    <legend>Treatment plan template</legend>
     <div role="group" aria-label="Treatment plan type">
       <button v-for="pathway in pathways" :key="pathway.id" type="button"
         :aria-pressed="selected.id === pathway.id" :class="{ selected: selected.id === pathway.id }"
         @click="$emit('update:modelValue', pathway.id)">{{ pathway.label }}</button>
     </div>
+    <p>The template sets the plan’s writing format. Select the session’s service code in the note’s Encounter details.</p>
     <p v-if="selected.id === 'tpt_plan'">Maintain the learning plan in the client’s Learning record and share it with the family from there. <router-link v-if="learningPlanLocation" :to="learningPlanLocation">Open learning plan</router-link></p>
     <p v-if="error" role="alert">{{ error }}</p>
   </fieldset>

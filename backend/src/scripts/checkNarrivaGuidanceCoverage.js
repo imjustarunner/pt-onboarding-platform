@@ -11,7 +11,7 @@ const hash = value => /^[a-f0-9]{64}$/.test(String(value || '')) ? value : null;
 export function guidanceCoverageSummary(coverage = {}) {
   return {
     configured: coverage.reason !== 'not_configured',
-    folders: count(coverage.folders), emptyFolders: count(coverage.emptyFolders),
+    folders: count(coverage.folders), emptyFolders: count(coverage.emptyFolders), optionalEmptyFolders: count(coverage.optionalEmptyFolders),
     unreadable: count(coverage.unreadable), truncated: count(coverage.truncated),
     listingLimited: coverage.listingLimited === true,
     totalDocuments: count(coverage.totalDocuments ?? coverage.documentCount),

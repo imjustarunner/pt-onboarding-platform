@@ -451,16 +451,19 @@ export function buildKnowledgeBaseEvidenceFromDocs(docs,{maxChars=900000,coverag
   return {text:chunks.join('\n\n'),documents,complete:documents.length>0 && !incomplete,coverage:{...coverage,complete:documents.length>0 && !incomplete,totalDocuments:documents.length,includedDocuments:documents.filter(d=>d.included).length,maxChars}};
 }
 
-export async function getKnowledgeBaseEvidence({folders=[],maxChars=900000,referenceReplacements=[],...options}={}) {
+export async function getKnowledgeBaseEvidence({folders=[],requiredFolders=folders,maxChars=900000,referenceReplacements=[],...options}={}) {
   if(!resolveKnowledgeBaseBucket())return {text:'',documents:[],complete:false,coverage:{complete:false,reason:'not_configured'}};
   const prefixes=[...new Set((folders.length?folders:['']).map(normalizeFolderPrefix))];
   const batches=await Promise.all(prefixes.map(prefix=>getKnowledgeBaseDocs(prefix || null)));
   const replacements=new Map(referenceReplacements.filter(r=>r.binaryHash && r.text).map(r=>[r.binaryHash,r]));
   const docs=batches.flat().map(doc=>{const replacement=replacements.get(doc.binaryHash);return replacement?{...doc,text:replacement.text,truncated:false,scopedReference:true}:doc;});
   const unreadable=batches.reduce((n,b)=>n+(b.coverage?.unreadable || 0),0),listingLimited=batches.some(b=>b.coverage?.listingLimited===true);
-  const emptyFolders=batches.filter(batch=>!batch.length).length;
-  const coverage={complete:!unreadable && !listingLimited && !emptyFolders,folders:prefixes.length,emptyFolders,unreadable,listingLimited,truncated:docs.filter(doc=>doc.truncated).length,
-    folderCoverage:batches.map((batch,index)=>({id:createHash('sha256').update(prefixes[index]).digest('hex'),documents:batch.length,listingLimited:!!batch.coverage?.listingLimited,unreadable:batch.coverage?.unreadable || 0})),
+  const required = new Set(requiredFolders.map(normalizeFolderPrefix));
+  const isRequired = prefix => !folders.length || required.has(prefix);
+  const emptyFolders = batches.filter((batch, index) => !batch.length && isRequired(prefixes[index])).length;
+  const optionalEmptyFolders = batches.filter((batch, index) => !batch.length && !isRequired(prefixes[index])).length;
+  const coverage={complete:!unreadable && !listingLimited && !emptyFolders,folders:prefixes.length,emptyFolders,optionalEmptyFolders,unreadable,listingLimited,truncated:docs.filter(doc=>doc.truncated).length,
+    folderCoverage:batches.map((batch,index)=>({id:createHash('sha256').update(prefixes[index]).digest('hex'),documents:batch.length,required:isRequired(prefixes[index]),listingLimited:!!batch.coverage?.listingLimited,unreadable:batch.coverage?.unreadable || 0})),
     issues:batches.flatMap(batch=>batch.coverage?.issues || []).filter(issue=>issue.reason!=='text_extraction_limit' || docs.some(doc=>doc.truncated && createHash('sha256').update(doc.name).digest('hex')===issue.id))};
   return buildKnowledgeBaseEvidenceFromDocs(docs,{...options,maxChars,coverage});
 }

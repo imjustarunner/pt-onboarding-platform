@@ -76,6 +76,7 @@ import { isQuickCopyDraft, assertQuickCopyStaff, therapyNotesQuickGeneratorEnabl
 import { noteWriterContextPolicy } from '../utils/noteWriterContextPolicy.js';
 import { generateTherapyNotesQuickCopy } from './therapyNotesQuickGenerator.controller.js';
 import { loadTerminationHistory, validateTermination, TERMINATION_REASONS } from '../services/noteAidTermination.service.js';
+import { treatmentPlanForNote } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { assertEncounterTreatmentPlanEligibility } from '../services/treatmentPlanEncounterEligibility.service.js';
 
 async function collectClientPhiNames(client) {
@@ -1866,7 +1867,9 @@ export const generateClinicalNote = async (req, res, next) => {
     if(intakeTool)sections=intakeObjectiveFirst(sections,documentationStatement);
 
     if(reuseReviewedDraft)await recordNarrivaFinalization({reviewId:narrivaPreflight.reviewId,userId:req.user.id,agencyId,sourceHash:narrivaPreflight.sourceHash,sections});
-    const { plan: eligiblePlan, referencePlan, ...planEligibilitySummary } = treatmentPlanEligibility || {};
+    const planEligibilitySummary = { ...(treatmentPlanEligibility || {}) };
+    delete planEligibilitySummary.plan;
+    delete planEligibilitySummary.referencePlan;
     const outputObj = {
       sections,
       meta: {
@@ -1916,7 +1919,7 @@ export const generateClinicalNote = async (req, res, next) => {
     const receiptMode=writerContext?writerMode:mobileWriterMode;
     if(['narriva','smart_notes'].includes(receiptMode))outputObj.meta.generationReceipt=issueNarrivaGenerationReceipt({userId:req.user.id,agencyId,clientId,clinicalSessionId:generationSessionContext.clinicalSessionId,officeEventId:generationSessionContext.officeEventId,inputText:reviewedInputText ?? String(req.body?.inputText || ''),serviceCode,writerMode:receiptMode});
     if (treatmentPlanEligibility) {
-      const plan = referencePlan || eligiblePlan;
+      const plan = treatmentPlanForNote(treatmentPlanEligibility);
       outputObj.meta.generatedPlanReference = {
         id: plan?.id || null,
         prescribedFrequency: splitTreatmentPlanSections(plan || {}).prescribedFrequency

@@ -4,6 +4,7 @@ import {clinicalClientPresent,clinicalServiceRequirements} from '../../../fronte
 import {resolveClinicalAssessmentKind} from './clinicalAssessmentKind.service.js';
 import ClinicalTreatmentObjectiveRating from '../models/clinical/ClinicalTreatmentObjectiveRating.model.js';
 import { loadEncounterTreatmentPlanEligibility } from './treatmentPlanEncounterEligibility.service.js';
+import { treatmentPlanForNote } from '../../../frontend/src/utils/treatmentPlanEncounterEligibility.js';
 import { planObjectiveReview } from '../../../frontend/src/utils/narrivaObjectiveReview.js';
 import { resolveClinicalToolId } from '../config/clinicalNoteToolRouting.js';
 import { isProgressNoteToolId } from '../config/clinicalNotePlanOutput.js';
@@ -214,10 +215,10 @@ export async function loadNarrivaSource(user,{agencyId,draftId,noteId,phase='out
   const tool = resolveClinicalToolId({serviceCode:documentationCode, programId:source.program_id},configuration);
   if (clinicalServiceRequirements({serviceCode:documentationCode,assessmentKind:assessmentContext?.assessmentKind}).requireExistingGoals && (isProgressNoteToolId(tool) || isProgressNoteToolId(meta.toolId))) {
    const eligible = await loadEncounterTreatmentPlanEligibility({agencyId,clientId:client.id,providerUserId:provider.id,dateOfService:source.date_of_service || meta.dateOfService,includePlan:true,referencePlanId:positiveId(meta.selectedTreatmentPlanId),acknowledgePlanException:meta.acknowledgePlanException === true});
-   const objectivesPlan = eligible.eligible || eligible.exceptionAcknowledged ? eligible.referencePlan || eligible.plan : null;
+   const objectivesPlan = treatmentPlanForNote(eligible);
    const previousScores=await ClinicalTreatmentObjectiveRating.previousClinicianScores({agencyId,clientId:client.id,dateOfService:eligible.dateOfService,
     objectiveIds:(objectivesPlan?.goals || []).flatMap(goal=>(goal.objectives || []).map(o=>o.id))},clinicalDb);
-   planReview = {planId:objectivesPlan?.id || eligible.planId, eligible:eligible.eligible || eligible.exceptionAcknowledged === true, message:eligible.message,
+   planReview = {planId:objectivesPlan?.id || null, eligible:eligible.eligible || eligible.exceptionAcknowledged === true, message:eligible.message,
     ...(objectivesPlan?.presentingProblem ? {presentingProblem:objectivesPlan.presentingProblem} : {}),
     ...planObjectiveReview(objectivesPlan?.goals,meta.objectiveRatings,previousScores)};
   }

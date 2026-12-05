@@ -38,7 +38,7 @@ test('agency review interval and unmet goal deadline each enforce expiry at the 
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-02-30' }).code, 'treatment_plan_service_date_required');
 });
 test('server eligibility loads actual scoped chart plans and fails closed on no plan', async () => {
-  const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-16', policyLoader: async () => ({ renewAfterDays: 90 }), planModel: { listByClient: async () => [{ id: 10, status: 'active' }], findById: async () => plan } };
+  const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-16', scopePlans: async ({plans}) => plans, policyLoader: async () => ({ renewAfterDays: 90 }), planModel: { listByClient: async () => [{ id: 10, status: 'active' }], findById: async () => plan } };
   assert.equal((await loadEncounterTreatmentPlanEligibility(options)).eligible, true);
   await assert.rejects(assertEncounterTreatmentPlanEligibility({ ...options, planModel: { ...options.planModel, findById: async () => ({ ...plan, agency_id: 99 }) } }), { code: 'treatment_plan_required', status: 422 });
 });
@@ -194,7 +194,7 @@ test('the latest same-day plan is the default and a previous version can supply 
   const newest = { ...plan, id: 11, goals: [{ id: 21, objectives: [{ id: 31, scale_start: 5, scale_target: 9 }] }] };
   const plans = [prior, newest];
   const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-17', includePlan: true,
-    policyLoader: async () => ({}), planModel: { listByClient: async () => plans, findById: async id => plans.find(row => row.id === id) } };
+    scopePlans: async ({plans}) => plans, policyLoader: async () => ({}), planModel: { listByClient: async () => plans, findById: async id => plans.find(row => row.id === id) } };
   const selected = await loadEncounterTreatmentPlanEligibility({ ...options, referencePlanId: prior.id });
   assert.equal(selected.plan.id, newest.id);
   assert.equal(selected.plan.goals[0].objectives[0].scale_start, 5);
