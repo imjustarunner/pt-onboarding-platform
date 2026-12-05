@@ -55,20 +55,20 @@ async function render({ questionStep, subject = 'self', locale = 'en', scope = '
 }
 
 it.each([
-  ['self', buildCounselingSelfEnSteps, 'main_reason_for_therapy'],
-  ['dependent', buildCounselingDependentEnSteps, 'main_reason_and_concerns'],
-  ['couple', buildCounselingCoupleEnSteps, 'main_reason_couples'],
-  ['family', buildCounselingFamilyEnSteps, 'main_reason_family']
-])('labels optional questions from the actual %s office schema without optional metadata', async (subject, buildSteps, key) => {
+  ['self', buildCounselingSelfEnSteps, 'main_reason_for_therapy', true],
+  ['dependent', buildCounselingDependentEnSteps, 'main_reason_and_concerns', true],
+  ['couple', buildCounselingCoupleEnSteps, 'main_reason_couples', false],
+  ['family', buildCounselingFamilyEnSteps, 'main_reason_family', false]
+])('labels required and optional questions from the actual %s office schema without optional metadata', async (subject, buildSteps, key, required) => {
   const questionStep = buildSteps().find(s => s.fields?.some(f => f.key === key));
   const field = questionStep.fields.find(f => f.key === key);
   expect(field.optional).toBeUndefined();
   expect(field.helperText.toLowerCase()).not.toBe('optional');
   await render({ questionStep, subject });
   const question = wrapper.get(`[data-question-key="${key}"]`);
-  expect(question.get('.df-field-optional').text()).toBe('optional');
-  expect(question.find('.df-field-required').exists()).toBe(false);
-  expect(question.get('textarea').attributes('required')).toBeUndefined();
+  expect(question.find('.df-field-optional').exists()).toBe(!required);
+  expect(question.find('.df-field-required').exists()).toBe(required);
+  expect(question.get('textarea').attributes('required') !== undefined).toBe(required);
 });
 
 const mixedStep = () => ({
@@ -92,14 +92,14 @@ it.each(['en', 'es'])('matches %s labels to validation and allows blank optional
   expect(guide).toContain(locale === 'es' ? 'en blanco' : 'left blank');
   const requiredAnswers = {
     legal_first_name: 'Demo', phone_number: '202-555-0142', address_street: '123 Demo Street',
-    sex: 'female', safety_immediate_danger: 'no'
+    sex: 'female', safety_immediate_danger: 'no', main_reason_for_therapy: 'Synthetic reason for care'
   };
   for (const key of Object.keys(requiredAnswers)) {
     const question = wrapper.get(`[data-question-key="${key}"]`);
     expect(question.find('.df-field-required').exists()).toBe(true);
     expect(question.find('.df-field-optional').exists()).toBe(false);
   }
-  expect(wrapper.get('[data-question-key="main_reason_for_therapy"] .df-field-optional').text()).toBe(expectedOptional);
+  expect(wrapper.get('[data-question-key="main_reason_for_therapy"]').find('.df-field-required').exists()).toBe(true);
   expect(wrapper.get('[data-question-key="want_to_share_more"] .df-field-optional').text()).toBe(expectedOptional);
 
   // Every field enforced by the office validator must remain blocking, even
@@ -121,7 +121,7 @@ it.each(['en', 'es'])('matches %s labels to validation and allows blank optional
   await wrapper.vm.onOfficeSkipContinueNormal();
   await flushPromises();
   expect(wrapper.vm.currentFlowStep.id).toBe('next-page');
-  expect(wrapper.vm.intakeResponses.submission.main_reason_for_therapy || '').toBe('');
+  expect(wrapper.vm.intakeResponses.submission.main_reason_for_therapy).toBe(requiredAnswers.main_reason_for_therapy);
 });
 
 it('labels conditional follow-ups and preserves answers when the language changes', async () => {

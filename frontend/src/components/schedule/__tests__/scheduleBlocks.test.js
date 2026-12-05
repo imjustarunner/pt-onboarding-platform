@@ -33,8 +33,7 @@ it('filters reasons, adds only personal options, hides defaults, and restores fr
   s.requestNotes='Keep this note';s.removeCustomHoldReason('DOCUMENTATION');
   expect(s.scheduleHoldReasonOptions.some(o=>o.code==='DOCUMENTATION')).toBe(false);
   expect(s.scheduleHoldReasonOptions.some(o=>o.label==='Peer consultation'&&o.custom)).toBe(true);
-  await s.saveDisplayPrefsToServer();
-  expect(m.put).toHaveBeenCalledWith('/users/7/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({hiddenHoldReasonCodes:['DOCUMENTATION'],holdReasons:[{code:'PEER_CONSULTATION',label:'Peer consultation'}]})}),expect.anything());
+  await vi.waitFor(()=>expect(m.put).toHaveBeenCalledWith('/users/7/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({hiddenHoldReasonCodes:['DOCUMENTATION'],holdReasons:[{code:'PEER_CONSULTATION',label:'Peer consultation'}]})}),expect.anything()));
   expect(m.post).not.toHaveBeenCalled();
   const prefs=s.collectDisplayPrefs();
   s.removeCustomHoldReason('PEER_CONSULTATION');

@@ -66,7 +66,8 @@ it('offers the saved side-by-side toggle on hover and zooms a single item when e
   await hoverCell(wrapper.find('.sched-cell[data-day="Tuesday"][data-hour="16"] .cell-blocks'));
   expect(wrapper.find('[aria-label="Enlarged schedule items"]').exists()).toBe(true);
   expect(wrapper.findAll('.cell-expanded-item')).toHaveLength(1);
-  await s.saveDisplayPrefsToServer();
+  await vi.advanceTimersByTimeAsync(700);
+  await flushPromises();
   expect(m.put).toHaveBeenCalledWith('/users/7/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({scheduleSideBySide:true})}),expect.anything());
 });
 it('uses the viewer preference when displaying someone else and preserves their other settings',async()=>{
@@ -125,7 +126,7 @@ it('omits exact-hour time from the grid but retains it in hover and off-hour car
 });
 it('uses distinct custom appointment colors and saves the palette version only to the viewer preferences',async()=>{
   m.colors={interview:'#123456'};
-  m.prefs={rowHeightMode:'large',holdReasons:[{code:'CUSTOM',label:'Custom'}]};
+  m.prefs={rowHeightMode:'large',holdReasons:[{code:'CUSTOM',label:'Custom'}],singleColorEnabled:false,singleColor:'#123ABC'};
   const s=await mount({mode:'admin',userId:91});
   expect(s.scheduleColors.interview).toBe('#123456');
   const interview={kind:'sevt',eventKind:'TEAM_MEETING',meetingSubtype:'interview'};

@@ -155,6 +155,7 @@ jobs:
           await db.query('CREATE DATABASE calendar_display_test');await db.end();
           NODE
           node .github/release-ops/dec5/native.mjs
+          node --test --test-force-exit backend/src/controllers/__tests__/publicIntakeLegalLocale.test.js backend/src/controllers/__tests__/sharedIntakeArtifacts.test.js
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.dec5-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec5-backend.json
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.dec5-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec5-frontend.json
           node --input-type=module <<'NODE'

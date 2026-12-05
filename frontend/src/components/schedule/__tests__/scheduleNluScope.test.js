@@ -37,8 +37,7 @@ it('saves the viewer’s time-zone choice without changing appointments, office 
  expect(m.post.mock.calls.length).toBe(writes);
  expect(m.put.mock.calls.every(([url])=>url==='/users/1496/preferences')).toBe(true);
  expect(JSON.parse(localStorage.getItem('schedule.displayPrefs.v1:1496')).calendarDisplayTimezone).toBe('America/New_York');
- await state.saveDisplayPrefsToServer();
- expect(m.put).toHaveBeenCalledWith('/users/1496/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({calendarDisplayTimezone:'America/New_York'})}),expect.any(Object));
+ await vi.waitFor(()=>expect(m.put).toHaveBeenCalledWith('/users/1496/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({calendarDisplayTimezone:'America/New_York'})}),expect.any(Object)));
  await state.beginEditScheduleStackItem({eventId:88,eventKind:'TEAM_MEETING',meetingSubtype:'interview',agencyId:453,providerId:1496,
    timeZone:'America/Denver',startAt:'2026-11-24T19:00:00Z',endAt:'2026-11-24T20:00:00Z',label:'Synthetic interview'});
  expect(state.scheduleEventEditTimeZone).toBe('America/Denver');

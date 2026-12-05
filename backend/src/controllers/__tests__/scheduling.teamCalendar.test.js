@@ -60,6 +60,7 @@ it('returns only anonymous busy time to a provider even when full detail and out
   expect(appointmentCalendarFallbacks).toHaveBeenCalledWith(expect.objectContaining({ allAgencies: true, agencyId: shared.id }));
   expect(res.json).toHaveBeenCalledWith({
     ok: true, detailLevel: 'availability', weekStart: '2026-11-16', weekEnd: '2026-11-23',
+    scheduleSubject: {id:8,firstName:'',lastName:'',profilePhotoUrl:null},
     busyBlocks: [{ ...time, title: 'Busy', activityType: 'busy' }]
   });
 });

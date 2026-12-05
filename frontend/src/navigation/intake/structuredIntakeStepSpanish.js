@@ -8,6 +8,7 @@ import { OFFICE_SCREEN_ES } from './officeClinicalSpanish.js';
  */
 
 export const STRUCTURED_INTAKE_STEP_ES = {
+  "Current school (optional)": "Escuela actual (opcional)",
   "Responsible billing party": "Persona responsable de la facturación",
   "Who should receive balances and billing follow-up for this client?": "¿Quién debe recibir los saldos y el seguimiento de facturación de este cliente?",
   "Responsible party": "Persona responsable",

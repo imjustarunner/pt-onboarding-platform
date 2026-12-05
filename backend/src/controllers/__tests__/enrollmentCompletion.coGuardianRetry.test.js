@@ -8,15 +8,24 @@ import { assertPortalEnrollmentIdentity } from '../../utils/portalEnrollmentBind
 import { assertIssuedRoiSessionBinding } from '../../services/issuedRoiGuardian.service.js';
 import { submittedChildCount, submissionArtifactsComplete } from '../../services/enrollmentSubmissionRoster.service.js';
 import { validateTutoringIntakeSubmission } from '../../services/learningIntakeSteps.js';
+import { isBridgeIntake, isTutoringIntake, isValidEnrollmentEmail } from '../../../../frontend/src/navigation/tutoringEnrollmentPolicy.js';
+import { missingOfficeCareReason } from '../../../../frontend/src/navigation/officeEnrollmentRequirements.js';
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn()},onTableWrite:vi.fn()}));
 import {assertActiveCoGuardianInvite,assertCoGuardianSubmissionBinding} from '../../services/coGuardianInvite.service.js';
 
 // Run the actual finalize handler against synthetic persistence boundaries.
 // Stop at account acceptance so tests cannot generate documents or send mail.
 const source=fs.readFileSync(new URL('../publicIntake.controller.js',import.meta.url),'utf8');
+const officeReasonStart=source.indexOf('function validateOfficeCareReason(');
+const officeReasonEnd=source.indexOf('async function validatePacketEditionsBeforeSubmission(',officeReasonStart);
+const validateOfficeCareReason=new Function('isTutoringIntake','isClientUpdatePacket','intakeChildRoster','missingOfficeCareReason',`${source.slice(officeReasonStart,officeReasonEnd)} return validateOfficeCareReason;`)(isTutoringIntake,()=>false,signing.intakeChildRoster,missingOfficeCareReason);
 // These fixtures exercise ordinary enrollment. Client-update packet authority
 // is tested separately with real saved keys and current guardian permissions.
 const ordinaryPacketBoundary={
+ isBridgeIntake,
+ isTutoringIntake,
+ isValidEnrollmentEmail,
+ validateOfficeCareReason,
  assertCoachingIntakeResponses,
  isDocumentFreeCoachingInquiry,
  isClientUpdatePacket:()=>false,
@@ -57,7 +66,7 @@ function setup({allowResume=false,bundles=[],failed=false,templates=[],signedDoc
  };
  const start=source.indexOf('export const finalizePublicIntake = '),end=source.indexOf('export const submitPublicIntake = ',start);
  const handler=new Function(...Object.keys(deps),`${extractedHandlerSource(start,end).replace('export const','const')} return finalizePublicIntake;`)(...Object.values(deps));
- const req={params:{publicKey:'packet',submissionId:'18'},headers:{},body:{sessionToken:'session',coGuardianToken:'accepted-token',guardian:{firstName:'Parent',email:'parent@example.test'},clients:intakeData.clients,intakeData}};
+ const req={params:{publicKey:'packet',submissionId:'18'},headers:{},body:{sessionToken:'session',coGuardianToken:'accepted-token',guardian:{firstName:'Parent',email:'parent@example.test',phone:'7195550101'},clients:intakeData.clients,intakeData}};
  if(firstGuardian)delete req.body.coGuardianToken;
  const output={};const res={status(code){output.status=code;return this;},json(value){output.body=value;return this;}};
  return {run:async()=>{await handler(req,res,error=>{output.error=error;});return output;},accept,update,reachedAcceptance,req,submission};

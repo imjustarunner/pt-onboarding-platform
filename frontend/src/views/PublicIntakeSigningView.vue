@@ -7305,8 +7305,8 @@ const pendingConfirmationMessage = computed(() => packetNeedsReview.value
     ? 'Recibimos su información, pero su paquete necesita revisión. El correo de confirmación aún no se ha enviado. Comuníquese con su equipo e indique el número de referencia.'
     : 'We received your information, but your packet needs review. The confirmation email has not been sent yet. Contact your team with the reference number.')
   : (intakeLocale.value === 'es'
-    ? 'Recibimos su inscripción. Guarde su número de referencia y descargue sus documentos abajo.'
-    : 'Enrollment received. Keep your reference number and download your documents below.'));
+    ? 'Recibimos su inscripción. La entrega del correo aún no se ha confirmado. Guarde su número de referencia y descargue sus documentos abajo.'
+    : 'Enrollment received. Email delivery has not been confirmed. Keep your reference number and download your documents below.'));
 const intakeSuccessEmailMessage = computed(() => {
   if (emailDeliveryStatus.value?.essentialConfirmation && emailDeliveryStatus.value?.sent === true) return intakeLocale.value === 'es' ? 'Enviamos una confirmación breve. Sus documentos están disponibles en esta página; no se adjuntaron al correo.' : 'A brief confirmation was emailed. Your documents are available on this page; they were not attached to the email.';
   if (String(emailDeliveryStatus.value?.reason || emailDeliveryStatus.value?.error || '').includes('enrollment_automatic_email_off')) return intakeLocale.value === 'es' ? 'Inscripción guardada. Respetamos su elección de no recibir correo automático. Aún puede solicitar acceso al portal aquí.' : 'Enrollment saved. Automatic email is off as you requested. You can still request portal access here.';
