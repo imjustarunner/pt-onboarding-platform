@@ -36,6 +36,7 @@
     />
 
     <template v-else>
+      <TutoringAgreementContent v-if="field.agreementSections?.length" :sections="field.agreementSections" :version="field.agreementVersion || ''" :locale="locale" />
       <DigitalFormField
         :id="inputId"
         :address-autocomplete="addressAutocomplete"
@@ -71,6 +72,7 @@
 import { computed, ref, watch } from 'vue';
 import DigitalFormField from './DigitalFormField.vue';
 import DigitalFormChoiceGroup from './DigitalFormChoiceGroup.vue';
+import TutoringAgreementContent from '../enrollment/TutoringAgreementContent.vue';
 import { isCheckboxGroupField } from '../../utils/intakeShowIf.js';
 import api from '../../services/api.js';
 import { useIntakeStepTx } from '../../composables/useIntakeStepTx.js';
@@ -78,6 +80,7 @@ const { tx } = useIntakeStepTx();
 
 const props = defineProps({
   field: { type: Object, required: true },
+  locale: { type: String, default: 'en' },
   modelValue: { type: [String, Number, Boolean, Array], default: '' },
   label: { type: String, default: '' },
   help: { type: String, default: '' },
@@ -99,6 +102,7 @@ const exclusiveValue = computed(() => String(props.field?.exclusiveValue || '').
 const inputId = computed(() => `${props.namePrefix}${props.field?.key || props.field?.id || 'field'}`);
 const isSchool = computed(() => type.value === 'school' || String(props.field?.inputKind || '').toLowerCase() === 'school');
 const displayHelp = computed(() => {
+  if (props.field?.agreementSections?.length) return '';
   const raw = String(props.help || props.field?.helperText || '').trim();
   if (!raw) return '';
   return raw;
@@ -151,6 +155,7 @@ const choiceLayout = computed(() => {
 });
 
 const isWide = computed(() => {
+  if (props.field?.agreementSections?.length) return true;
   if (type.value === 'textarea' || type.value === 'info' || isMulti.value || isSchool.value) return true;
   if (type.value === 'radio' && normalizedOptions.value.length > 3) return true;
   return false;

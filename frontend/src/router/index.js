@@ -1420,6 +1420,12 @@ const routes = [
     meta: { requiresGuest: false, organizationSlug: true, publicSkillBuildersEventsBranding: true }
   },
   {
+    path: '/nlu/programs/tplust/enroll',
+    alias: ['/nextlevelup/programs/tplust/enroll', '/nextleveluplcc/programs/tplust/enroll', '/open-events/nlu/programs/tplust/enroll'],
+    redirect: to => ({ path: '/join/nlu/learning', query: { ...to.query, program: 'bridge' } }),
+    meta: { requiresGuest: false }
+  },
+  {
     path: '/:organizationSlug/programs/:programSlug/enroll',
     name: 'PublicProgramEnroll',
     component: () => import('../views/public/PublicProgramEnrollHubView.vue'),

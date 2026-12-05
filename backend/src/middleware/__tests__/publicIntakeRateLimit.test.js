@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   IntakeLink.findByPublicKey.mockImplementation(async key => key.startsWith('qa-')
     ? { id: key === 'qa-school' ? 343 : 339, is_active: 1, scope_type: 'agency', organization_id: 450 }
-    : { id: 1, is_active: 1, scope_type: 'agency', organization_id: 1 });
+    : null);
   Agency.findById.mockResolvedValue(qa);
 });
 
@@ -106,4 +106,15 @@ describe('stored QA agency verification', () => {
     expect(await resolveQaIntakeLinkId({ path, body: { publicKey: 'qa-school', agencyId: 450 }, query: { publicKey: 'qa-school' } })).toBeNull();
     expect(IntakeLink.findByPublicKey).not.toHaveBeenCalled();
   });
+});
+
+// Public-key existence is checked on the server; arbitrary caller flags never
+// unlock the longer packet budget.
+it('allows a complete normal packet after other enrollments and still enforces its own finite limit', async () => {
+ IntakeLink.findByPublicKey.mockImplementation(async key => ({ id: key === 'bridge' ? 21 : 22, is_active: 1, scope_type: 'agency', organization_id: 6 }));
+ const request = makeClient(createPublicIntakeRequestLimiter({enrollmentMax: 600}));
+ for (let i=0; i<250; i++) expect((await request('/counseling/progress')).status).toBe(200);
+ for (let i=0; i<600; i++) expect((await request('/bridge/progress')).status).toBe(200);
+ expect((await request('/bridge/consent')).status).toBe(429);
+ expect((await request('/counseling/consent')).status).toBe(200);
 });

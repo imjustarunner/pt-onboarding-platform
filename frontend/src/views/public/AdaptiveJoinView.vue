@@ -480,7 +480,7 @@
       </div>
 
       <!-- Step: preferences -->
-      <div v-else-if="quickStep === 2" class="ai-join-form"><LearningEnrollmentQuestions v-if="resolvedServiceType==='tutoring'" v-model="learningForm" :agency-slug="agencySlug" />
+      <div v-else-if="quickStep === 2" class="ai-join-form"><LearningEnrollmentQuestions v-if="resolvedServiceType==='tutoring'" v-model="learningForm" :grade-required="false" :agency-slug="agencySlug" />
         <h1 class="ai-page-title"> {{ tx("Preferences & availability") }} </h1>
         <p class="ai-page-lead"> {{ tx("Please provide the details our team needs to find appropriate care.") }} </p>
         <div class="field-row">
@@ -625,7 +625,7 @@
               </div>
               <DigitalFormField v-model="form.additionalDependent.dateOfBirth" type="date" label="Date of birth" required size="xs" />
             </div>
-            <LearningEnrollmentQuestions v-if="resolvedServiceType==='tutoring'" v-model="additionalLearningForm" :agency-slug="agencySlug"/>
+            <LearningEnrollmentQuestions v-if="resolvedServiceType==='tutoring'" v-model="additionalLearningForm" :grade-required="false" :agency-slug="agencySlug"/>
             <DigitalFormField
               v-model="form.additionalDependent.notes"
               type="textarea"
@@ -1262,6 +1262,7 @@ const quickCard = computed(() => {
 const fullCard = computed(() => {
   const c = config.value?.copy || {};
   return {
+    programTitle: resolvedServiceType.value === 'tutoring' && (route.query.program === 'bridge' || learningForm.value.program === 'bridge') ? (locale.value === 'es' ? 'Inscripción de Terapia + Tutoría' : 'Therapy + Tutoring Enrollment') : undefined,
     title: resolvedServiceType.value === 'evaluation' ? 'Testing / Evaluation Enrollment' : resolvedServiceType.value === 'tutoring' ? (learningForm.value.program === 'bridge' ? 'Therapy + Tutoring Enrollment' : 'Tutoring Enrollment') : c.fullTitle ?? 'Client Enrollment Packet',
     tagline: c.fullTagline ?? 'A comprehensive enrollment experience.',
     description: c.fullDescription ?? 'Best when you are ready to provide full information for personalized care.',
@@ -2062,7 +2063,7 @@ onMounted(async () => {
     }
     const params = serviceType.value ? { serviceType: serviceType.value, ...(route.query.program === 'bridge' ? { program: 'bridge' } : {}) } : {};
     const { data } = await api.get(`/public/adaptive-intake/${agencySlug.value}`, {
-      params,
+      params: { ...params, includeProviderPreview: false },
       skipGlobalLoading: true
     });
     config.value = data;

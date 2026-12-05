@@ -13,7 +13,7 @@ beforeEach(()=>{
  get.mockReset().mockImplementation(async url=>({data:url==='/public-intake/tutor-test'?{link:{id:1,form_type:'intake',scope_type:'agency',organization_id:453,master_channel:'tutoring',inherits_office_master:1,intake_fields:[],intake_steps:[{id:'counseling_dep_about_you',type:'questions',fields:[{key:'guardian_dob',required:true}]},{id:'counseling_dep_about_child',type:'questions',fields:[{key:'child_sex',required:true}]},{type:'packet_hipaa_notice'},{type:'smart_disclosure'}]},agency:{id:453,name:'NLU QA',slug:'nlu-qa-demo'},organization:{id:453,name:'NLU QA',slug:'nlu-qa-demo',organization_type:'agency'},templates:[]}:url.endsWith('/progress')?{submissionId:12,intakeData:null}:{}}));
 });
 afterEach(()=>w?.unmount());
-async function render(){w=mount(View,{global:{plugins:[createPinia()],stubs:{DigitalFormShell:{template:'<main><slot/></main>'},SignaturePad:true,LearningEnrollmentQuestions:true}}});await flushPromises();}
+async function render(learningStub=true){w=mount(View,{global:{plugins:[createPinia()],stubs:{DigitalFormShell:{template:'<main><slot/></main>'},SignaturePad:true,LearningEnrollmentQuestions:learningStub}}});await flushPromises();}
 it('removes clinical inherited steps while keeping the learning and tutoring agreement',async()=>{
  await render();expect(w.vm.isTutoringEnrollment).toBe(true);expect(w.vm.isOfficeInDepthIntake).toBe(false);
  expect(w.vm.intakeSteps.map(s=>s.id)).toEqual(['learning-enrollment','tutoring_provider_preference','learning_supporting_documents','tutoring_services_agreement','tutoring_optional_media_release','tutoring_optional_school_release']);
@@ -72,4 +72,36 @@ it('requests the saved enrollment return email once after saving, without an arb
  expect(emails).toHaveLength(1);expect(emails[0][1]).toEqual({sessionToken:'qa-draft'});
  expect(w.vm.resumeEmailNotice).toContain('being processed');
  expect(post.mock.calls.findIndex(([url])=>url.endsWith('/progress'))).toBeLessThan(post.mock.calls.findIndex(([url])=>url.endsWith('/resume-email')));
+});
+
+it('starts tutoring directly on the contact form without a duplicate welcome/acknowledgment loop', async()=>{
+ route.query={};await render();
+ expect(w.vm.step).toBe(0.5);
+ expect(w.find('#guardianFirstName').exists()).toBe(true);
+});
+it('renders structured agreement sections through the normal paged question renderer',async()=>{
+ await render();w.vm.intakeForSelf=true;w.vm.serviceSubject='self';w.vm.step=2;await flushPromises();
+ w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>(s.sourceId||s.id)==='tutoring_services_agreement');await flushPromises();
+ expect(w.findAll('.tutoring-agreement-content h3')).toHaveLength(8);
+ expect(w.get('.tutoring-agreement-content details').attributes()).toHaveProperty('open');
+ expect(w.get('[data-question-key="tutoring_service_agreement_2026_11_13"] label').text()).toContain('I have read and agree');
+});
+it('retains the first grade selection through other edits and back navigation',async()=>{
+ await render(false);w.vm.intakeForSelf=false;w.vm.serviceSubject='dependent';w.vm.clients=[{firstName:'Demo',middleName:'Middle',lastName:'Learner',dateOfBirth:'2014-01-01'}];w.vm.step=2;await flushPromises();
+ const index=w.vm.flowSteps.findIndex(s=>(s.sourceId||s.id)==='learning-enrollment');w.vm.currentFlowIndex=index;await flushPromises();
+ await w.get('select[aria-required="true"]').setValue('7');
+ await w.findAll('.learning-questions textarea')[0].setValue('Reading practice');await flushPromises();
+ expect(w.vm.intakeResponses.clients[0].learning.grade).toBe('7');
+ w.vm.currentFlowIndex=index+1;await flushPromises();w.vm.currentFlowIndex=index;await flushPromises();
+ expect(w.get('select[aria-required="true"]').element.value).toBe('7');
+ w.vm.setCurrentLearning({program:'tutoring',grade:''});await flushPromises();await w.vm.completeQuestionStep();
+ expect(w.vm.currentFlowIndex).toBe(index);expect(w.vm.stepError).toContain('current grade');
+});
+it('shows school contact fields only after an explicit optional permission choice',async()=>{
+ await render();w.vm.intakeForSelf=false;w.vm.serviceSubject='dependent';w.vm.clients=[{firstName:'Demo',lastName:'Learner',dateOfBirth:'2014-01-01'}];w.vm.step=2;await flushPromises();
+ w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>(s.sourceId||s.id)==='tutoring_optional_school_release');await flushPromises();
+ expect(w.find('[data-question-key="tutoring_school_contact"]').exists()).toBe(false);
+ const choice=w.findAll('button').find(b=>b.text()==='Yes, for the uses I select');expect(choice).toBeTruthy();await choice.trigger('click');await flushPromises();
+ expect(w.find('[data-question-key="tutoring_school_contact"]').exists()).toBe(true);
+ expect(w.find('[data-question-key="tutoring_school_email"]').exists()).toBe(true);
 });

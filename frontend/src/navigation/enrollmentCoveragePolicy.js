@@ -86,10 +86,10 @@ export function coverageWithChoice(info, selfPay) {
 /** Explicit blanks and false values must never revive a previous signature. */
 export function coverageWithAuthorization(info, auth = {}) {
   const current = info && typeof info === 'object' ? info : {};
-  const signature = String(auth.signature ?? current.authorizationSignature ?? '').trim();
+  const signature = String(auth.signature ?? current.authorizationSignature ?? '');
   const signatureData = String(auth.signatureData ?? current.authorizationSignatureData ?? '');
   const agreed = auth.agreed === undefined ? current.authorizationAgreed === true : auth.agreed === true;
-  const complete = agreed && (signature.length >= 2 || signatureData.length >= 50);
+  const complete = agreed && (signature.trim().length >= 2 || signatureData.length >= 50);
   return {
     ...current,
     authorizationAgreed: agreed,

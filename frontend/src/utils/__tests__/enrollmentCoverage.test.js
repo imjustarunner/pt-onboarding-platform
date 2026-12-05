@@ -60,3 +60,9 @@ it('checks separately entered Medicaid policies and allows the same ID in both t
   info.clientCoverages[1].primary.memberId='ONE';
   expect(duplicateMedicaidMemberId(info,2)).toBe(true);
 });
+
+it('preserves a trailing space during signature editing so the next typed name stays separated', () => {
+ const edited=coverageWithAuthorization({isSelfPay:true},{agreed:true,signature:'Demo '});
+ expect(edited.authorizationSignature).toBe('Demo ');
+ expect(coverageWithAuthorization(edited,{agreed:true,signature:edited.authorizationSignature+'Middle'}).authorizationSignature).toBe('Demo Middle');
+});

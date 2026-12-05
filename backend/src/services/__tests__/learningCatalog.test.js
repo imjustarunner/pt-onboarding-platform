@@ -12,7 +12,7 @@ import {learningIntakeSteps} from '../learningIntakeSteps.js';
 test('academic tutoring removes clinical seeds and acknowledgements while retaining custom learning input',()=>{
  const steps=[{id:'counseling_self_about_you'},{id:'counseling_self_safety'},{id:'counseling_couple_questionnaires'},{id:'custom-questions'},{id:'office_package_selection'},{type:'packet_informed_group_consent'}];
  const result=learningIntakeSteps(steps);
- assert.deepEqual(result.map(step=>step.id),['custom-questions','tutoring_provider_preference','tutoring_services_agreement']);
+ assert.deepEqual(result.map(step=>step.id),['custom-questions','tutoring_provider_preference','learning_supporting_documents','tutoring_services_agreement','tutoring_optional_media_release','tutoring_optional_school_release']);
  assert.equal(steps.length,6);
 });
 

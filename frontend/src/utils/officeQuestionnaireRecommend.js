@@ -163,6 +163,8 @@ export function isOfficeHardRequiredField(field) {
 // Match the office runner's existing blocking rules, including contact details.
 // A schema's required flag alone does not describe office enrollment validation.
 export function isOfficeRequiredQuestionField(field) {
+  if (String(field?.key || '').startsWith('tutoring_') && field.required === true) return true;
+  if (['guardian_dob', 'guardian_date_of_birth'].includes(field?.key)) return false;
   if (field?.key === 'emergency_contact_name' && field.optional === true) return false;
   return !!field && !field.sexPlus && field.type !== 'info' && field.type !== 'deny_all'
     && (isOfficeHardRequiredField(field) || isContactOrDemographicField(field));

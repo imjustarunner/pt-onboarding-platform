@@ -53,3 +53,7 @@ it('labels outside school enrollment as SchoolCareBridge without AuricWell',()=>
  const wrapper=mount(Landing,{global:{stubs:{RouterLink:true}},props:{agencySlug:'external',config:{agency:{name:'External Care'},branding:{enrollmentProduct:'schoolcarebridge'},copy:{}},quick,full}});
  expect(wrapper.find('.ajl-platform-brand').text()).toContain('SchoolCareBridge');expect(wrapper.text()).not.toContain('AuricWell');wrapper.unmount();
 });
+it('shows Bridge program identity even when the saved page design has the generic tutoring title',()=>{
+ const w=mount(Landing,{global:{stubs:{RouterLink:true}},props:{agencySlug:'nlu',serviceType:'tutoring',config:{agency:{name:'Next Level Up'},copy:{fullTitle:'Tutoring Enrollment'}},quick,full:{...full,enabled:true,programTitle:'Therapy + Tutoring Enrollment'}}});
+ expect(w.find('.ajl-card--full').text()).toContain('Therapy + Tutoring Enrollment');w.unmount();
+});

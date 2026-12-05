@@ -529,9 +529,13 @@ class AgencyOfficeIntakeMaster {
     // runner applies curated Spanish to these questions; legal sections still
     // resolve their published Spanish versions independently.
     const clinicalSteps = ensureOfficeProviderStep(link, mergeCounselingOfficeEnIntoSteps(master.intake_steps || []));
-    const intakeSteps = isBridgeIntake(link)
-      ? [...clinicalSteps, learningEnrollmentStep, learningDocumentsStep, ...tutoringAgreementSteps(link.language_code)]
-      : clinicalSteps;
+    const intakeSteps = [...clinicalSteps];
+    if (isBridgeIntake(link)) {
+      const legalIndex = intakeSteps.findIndex(s => ['packet_informed_group_consent', 'packet_policy_services', 'packet_hipaa_notice', 'smart_disclosure', 'disclosure', 'document'].includes(s.type));
+      intakeSteps.splice(legalIndex < 0 ? intakeSteps.length : legalIndex, 0, learningEnrollmentStep, learningDocumentsStep);
+      const disclosureIndex = intakeSteps.findIndex(s => ['smart_disclosure', 'disclosure'].includes(s.type));
+      intakeSteps.splice(disclosureIndex < 0 ? intakeSteps.length : disclosureIndex, 0, ...tutoringAgreementSteps(link.language_code));
+    }
     const intakeFields = flattenIntakeFields(intakeSteps);
     return {
       ...link,

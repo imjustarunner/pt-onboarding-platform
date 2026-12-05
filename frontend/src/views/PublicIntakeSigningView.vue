@@ -41,6 +41,7 @@
       Your invitation is connected to this provider for {{ link.care_invitation.modality === 'IN_PERSON' ? 'in-person' : 'virtual' }} care.
       {{ isTutoringEnrollment ? 'Your tutor and any requested appointment will be confirmed after your tutoring enrollment is reviewed.' : 'Assignment and any requested appointment will be confirmed after your signed paperwork and insurance verification are complete.' }}
     </p>
+    <div v-if="submitLoading || (flowAdvancePending && currentFlowIndex === flowSteps.length - 1)" class="enrollment-submit-status" role="status" aria-live="polite">{{ intakeLocale === 'es' ? 'Enviando su inscripción… Mantenga esta página abierta.' : 'Submitting your enrollment… Please keep this page open.' }}</div>
     <p v-if="progressSaveError" class="error" role="alert">{{ progressSaveError }} <button type="button" @click="saveServerProgress()">{{ tx('Try saving again') }}</button></p>
     <template #billing-actions>
       <button type="button" class="df-btn df-btn-secondary" @click="saveAndComeBackLater">{{ t('saveAndComeBackLater') }}</button>
@@ -1560,6 +1561,8 @@
         >
           <SmartDisclosureFlow
             ref="smartDisclosureFlowRef"
+            :final-enrollment-step="currentFlowIndex === flowSteps.length - 1"
+            :enrollment-submitting="flowAdvancePending || submitLoading"
             :public-key="publicKey"
             :session-token="sessionToken"
             :submission-id="submissionId"
@@ -2241,7 +2244,7 @@
                   <option value="male">{{ tx('Male') }}</option>
                   <option value="female">{{ tx('Female') }}</option>
                 </select>
-                <button type="button" class="intake-sex-plus" :aria-expanded="demographicsPlusOpen" @click="demographicsPlusOpen = !demographicsPlusOpen">+</button>
+                <button type="button" class="intake-sex-plus" :aria-expanded="demographicsPlusOpen" @click="demographicsPlusOpen = !demographicsPlusOpen">+ {{ tx('Add how you would like to be addressed') }}</button>
               </div>
               <input
                 v-if="demographicsPlusOpen"
@@ -2317,6 +2320,7 @@
         </div>
 
         <!-- Paged interview questions — one intake_steps questions page at a time -->
+        <p v-if="isBridgeEnrollment && ['packet_informed_group_consent','packet_policy_services','packet_hipaa_notice','smart_disclosure'].includes(currentFlowStep?.type)" class="df-notice" role="note">{{ intakeLocale === 'es' ? 'Inscripción de Terapia + Tutoría (Bridge). A continuación se presenta el acuerdo publicado por su agencia para los servicios clínicos. El acuerdo de tutoría y los permisos educativos se presentan por separado.' : 'Therapy + Tutoring (Bridge) enrollment. The following is your agency’s published agreement for clinical services. The tutoring agreement and educational permissions are presented separately.' }}</p>
         <div v-if="currentFlowStep?.type === 'questions' && !isCurrentQuestionnairePage" class="questions-step intake-interview-page">
           <p v-if="visibleQuestionFields.some(requiresOriginalInstrumentLanguage)" class="df-field-help instrument-language-notice" role="note">{{ tx('Some standardized screening questions on this page are currently available in English only. Please contact the care team for language assistance. Required questions still need a response.') }}</p>
           <div class="form-grid">
@@ -2344,6 +2348,7 @@
                 </div>
                 <IntakeQuestionField
                   :field="row.field"
+                  :locale="intakeLocale"
                   :address-autocomplete="addressFieldBinding(row.field, visibleQuestionFields, questionValues, { locale: intakeLocale, publicKey, scopeKey: currentFlowIndex })"
                   :model-value="questionValues[row.field.key]"
                   :label="txField(row.field)"
@@ -2366,7 +2371,7 @@
                     :aria-expanded="!!sexPlusOpen[plusKeyForSexField(row.field)]"
                     :aria-label="tx('Add how you would like to be addressed')"
                     @click="toggleSexPlus(plusKeyForSexField(row.field))"
-                  >+</button>
+                  >+ {{ tx('Add how you would like to be addressed') }}</button>
                   <input
                     v-if="sexPlusOpen[plusKeyForSexField(row.field)]"
                     v-model="questionValues[plusKeyForSexField(row.field)]"
@@ -2697,7 +2702,7 @@
       </div>
       <div v-else-if="step === 3 && isOfficeInDepthIntake" class="step office-complete">
         <p v-if="confirmedSubmissionId" class="intake-thankyou-reference">{{ intakeLocale === 'es' ? 'Número de referencia' : 'Reference number' }}: {{ confirmedSubmissionId }}</p>
-        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
+        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
         <p v-if="packetNeedsReview" class="error" role="status">{{ intakeLocale === 'es'
           ? 'Guardamos sus respuestas y firmas. Uno de los paquetes necesita revisión de nuestra oficina. No necesita volver a completar la inscripción.'
           : 'Your answers and signatures are saved. One of the packets needs our office to review it. You do not need to complete enrollment again.' }}</p>
@@ -2813,7 +2818,12 @@
       </div>
 
       <div v-else-if="step === 3" class="step">
-        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
+        <aside v-if="isTutoringEnrollment" class="office-complete-aside">
+          <h3>{{ t('nextSteps') }}</h3>
+          <ol class="office-complete-aside-list"><li>{{ t('officeAsideReview') }}</li><li>{{ t('officeAsideReachOut') }}</li><li>{{ t('officeAsideFit') }}</li></ol>
+          <div class="office-complete-support"><a v-if="splashContactTel" :href="`tel:${splashContactTel}`">{{ splashContactPhone }}</a><a v-if="splashContactEmail" :href="`mailto:${splashContactEmail}`">{{ splashContactEmail }}</a><button type="button" class="df-btn df-btn-secondary" @click="openSplashSupportModal">{{ t('contactSupport') }}</button></div>
+        </aside>
+        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
         <p v-if="packetNeedsReview" class="error" role="status">{{ intakeLocale === 'es'
           ? 'Guardamos sus respuestas y firmas. Uno de los paquetes necesita revisión de nuestra oficina. No necesita volver a completar la inscripción.'
           : 'Your answers and signatures are saved. One of the packets needs our office to review it. You do not need to complete enrollment again.' }}</p>
@@ -3221,6 +3231,7 @@ import EnrollmentTerminationDialog from '../components/public-intake/EnrollmentT
 import { useEnrollmentTermination } from '../composables/useEnrollmentTermination.js';
 import { withSchoolEnrollmentReview, pscReviewStatus } from '../navigation/intake/schoolEnrollmentReview.js';
 import { asqFieldCopy } from '../navigation/intake/asqRespondentCopy.js';
+import { createIntakeProgressWriter } from '../utils/intakeProgressWriter.js';
 import EnrollmentPortalAccess from '../components/public-intake/EnrollmentPortalAccess.vue';
 import { i18n, setPublicLocale } from '../i18n.js';
 import { readJoinBrandingForPacket } from '../utils/joinLandingTemplate.js';
@@ -4316,7 +4327,7 @@ const isJobApplication = computed(() => String(link.value?.form_type || '').toLo
 const step = ref(-1);
 const inPageLocale = ref(i18n.global.locale.value);
 const userChoseLocale = ref(false);
-const SCHOOL_ON_ABOUT_KEYS = new Set(['child_school', 'child_grade', 'school_name', 'school_grade']);
+const SCHOOL_ON_ABOUT_KEYS = new Set(['child_grade', 'school_grade']);
 const SAFETY_DENY_ALL_KEYS = [
   'hurt_another_person',
   'talked_hurting_someone',
@@ -5988,7 +5999,8 @@ const splashContactEmail = computed(() => {
 });
 
 const skipBrandingIntro = computed(() => {
-  if (isSchoolScopedIntake.value || isTutoringEnrollment.value) return false;
+  if (isSchoolScopedIntake.value) return false;
+  if (isTutoringEnrollment.value) return true;
   return linkLooksLikeOfficeIntake(link.value);
 });
 
@@ -6798,7 +6810,7 @@ const guardianWaiverClientLabels = computed(() => {
   });
 });
 const guardianDisplayNameForInsurance = computed(() =>
-  [guardianFirstName.value, guardianLastName.value].filter(Boolean).join(' ').trim()
+  [guardianFirstName.value, guardianMiddleName.value, guardianLastName.value].filter(Boolean).join(' ').trim()
 );
 const insuranceLegalFirstName = computed(() => {
   const bag = intakeResponses.submission || {};
@@ -7305,8 +7317,8 @@ const pendingConfirmationMessage = computed(() => packetNeedsReview.value
     ? 'Recibimos su información, pero su paquete necesita revisión. El correo de confirmación aún no se ha enviado. Comuníquese con su equipo e indique el número de referencia.'
     : 'We received your information, but your packet needs review. The confirmation email has not been sent yet. Contact your team with the reference number.')
   : (intakeLocale.value === 'es'
-    ? 'Recibimos su inscripción. La entrega del correo aún no se ha confirmado. Guarde su número de referencia y descargue sus documentos abajo.'
-    : 'Enrollment received. Email delivery has not been confirmed. Keep your reference number and download your documents below.'));
+    ? 'Recibimos su inscripción. El correo de confirmación es distinto del enlace para crear su contraseña. Su entrega aún no se ha confirmado; guarde su referencia y descargue sus documentos abajo.'
+    : 'Enrollment received. Your confirmation email is separate from portal password setup. Confirmation delivery is not confirmed yet; keep your reference number and download your documents below.'));
 const intakeSuccessEmailMessage = computed(() => {
   if (emailDeliveryStatus.value?.essentialConfirmation && emailDeliveryStatus.value?.sent === true) return intakeLocale.value === 'es' ? 'Enviamos una confirmación breve. Sus documentos están disponibles en esta página; no se adjuntaron al correo.' : 'A brief confirmation was emailed. Your documents are available on this page; they were not attached to the email.';
   if (String(emailDeliveryStatus.value?.reason || emailDeliveryStatus.value?.error || '').includes('enrollment_automatic_email_off')) return intakeLocale.value === 'es' ? 'Inscripción guardada. Respetamos su elección de no recibir correo automático. Aún puede solicitar acceso al portal aquí.' : 'Enrollment saved. Automatic email is off as you requested. You can still request portal access here.';
@@ -8696,6 +8708,8 @@ const buildServerProgressIntakeData = () => compactIntakeProgress({
   progressSnapshot: buildDraftSnapshot()
 });
 
+const writeProgress = createIntakeProgressWriter(payload => api.post(`/public-intake/${publicKey}/progress`, payload, { skipGlobalLoading: true }));
+
 const saveServerProgress = async ({ required = false } = {}) => {
   if (loadingSavedProgress.value || savedProgressLoadFailed.value || stopEnrollmentLoading.value || enrollmentStopped.value) {
     if (required && isTutoringEnrollment.value) throw new Error(tx('Your saved enrollment is not ready. Keep this tab open and reload it before continuing.'));
@@ -8706,10 +8720,11 @@ const saveServerProgress = async ({ required = false } = {}) => {
     if (required && isTutoringEnrollment.value) throw new Error(tx('Your enrollment could not be saved. Keep this tab open and try again.'));
     return;
   }
+  if (serverProgressTimer) { clearTimeout(serverProgressTimer); serverProgressTimer = null; }
   const payload = { sessionToken: token, step: step.value, intakeData: JSON.parse(JSON.stringify(buildServerProgressIntakeData())) };
   const revision = draftRevision;
   // Keep writes in order so an earlier background save cannot replace a later Continue.
-  const pending = progressSaveQueue.catch(() => {}).then(() => api.post(`/public-intake/${publicKey}/progress`, payload, { skipGlobalLoading: true }));
+  const pending = writeProgress(payload);
   progressSaveQueue = pending;
   try {
     await pending;
@@ -11483,7 +11498,6 @@ function isOfficeEssentialFlowStep(step) {
     return true;
   }
   if (type === 'questions' || type === 'clinical_questions') {
-    if (isOfficeQuestionnaireStep(step)) return false;
     return officeStepHasEssentialFields(step);
   }
   return false;
@@ -11587,6 +11601,10 @@ const onOfficeSkipContinueNormal = async () => {
 };
 
 const completeQuestionStep = async () => {
+  if ((currentFlowStep.value?.sourceId || currentFlowStep.value?.id) === 'learning-enrollment' && !String(learningForCurrentClient.value?.grade || '').trim()) {
+    stepError.value = intakeLocale.value === 'es' ? 'Seleccione el grado actual del estudiante.' : 'Choose the learner’s current grade.';
+    return;
+  }
   if (isOfficeInDepthIntake.value) {
     const missingHard = canBypassIntakeRequired.value
       ? []
@@ -11913,7 +11931,7 @@ const completeGuardianWaiverStep = () => {
         sec.signatureMeta = {
           signedAt: new Date().toISOString(),
           signerName:
-            [guardianFirstName.value, guardianLastName.value].filter(Boolean).join(' ').trim()
+            [guardianFirstName.value, guardianMiddleName.value, guardianLastName.value].filter(Boolean).join(' ').trim()
             || null,
           sourceMethod: 'reused_guardian_signature',
           consentAcknowledged: true,
@@ -13606,7 +13624,8 @@ const currentChildReviewName = computed(() => {
   const ident = clients.value?.[idx] || {};
   const first = String(bag.child_preferred_name || ident.firstName || bag.child_legal_first || '').trim();
   const last = String(ident.lastName || bag.child_legal_last || '').trim();
-  return `${first} ${last}`.trim() || childDisplayName(idx);
+  const middle = String(ident.middleName || bag.child_legal_middle || '').trim();
+  return [first, middle, last].filter(Boolean).join(' ') || childDisplayName(idx);
 });
 const formatReviewValue = (raw, fieldKey = '') => {
   if (raw == null || raw === '') return '—';
@@ -13651,7 +13670,8 @@ const currentChildReviewRows = computed(() => {
     { label: 'Interests & strengths', value: firstText('child_interests_and_strengths', 'child_interests', 'child_strengths') },
     { label: 'How they usually communicate', value: firstText('how_child_usually') },
     { label: 'Current functioning', value: firstText('hardest_everyday', 'life_sleep') },
-    { label: 'School', value: firstText('school_name', 'school_grade', 'feel_about_school', 'academics') },
+    { label: 'School', value: firstText('school_name', 'child_school') || bag.learning?.schoolName || '—' },
+    { label: 'Grade', value: firstText('school_grade', 'child_grade') || bag.learning?.grade || '—' },
     { label: 'Peer concerns', value: firstText('peer_concerns') },
     { label: 'Medical', value: firstText('medical_know', 'medical_condition', 'taking_medication') },
     { label: 'Prior treatment', value: firstText('prior_services_know', 'received_counseling', 'prior_services') },
@@ -14279,6 +14299,11 @@ watch(
   }
 );
 
+watch(() => currentFlowStep.value?.id, () => {
+  stepError.value = '';
+  missingRequiredQuestionKeys.value = [];
+});
+
 watch(currentFlowStep, async (flowStep) => {
   const step = flowStep;
   if (usesSchoolChildDetails.value && SHARED_SIGNING_STEP_TYPES.has(step?.type)) {
@@ -14780,7 +14805,7 @@ onMounted(async () => {
       return;
     }
     if (skipBrandingIntro.value) {
-      if (!requiresCaptchaAtStart.value) {
+      if (!requiresCaptchaAtStart.value && !isTutoringEnrollment.value) {
         await beginIntakeSession();
         return;
       }
@@ -14839,6 +14864,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.enrollment-submit-status { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10000; width: min(90vw, 620px); padding: 20px; box-sizing: border-box; border: 2px solid #245b49; border-radius: 12px; background: #f1fbf5; color: #163f30; font-size: 18px; font-weight: 650; box-shadow: 0 6px 30px #0003; }
 .instrument-language-notice { display: block; margin: 0 0 20px; padding: 12px; line-height: 1.6; background: #f3f7f5; border-radius: 8px; }
 .validation-field-link { background: transparent; border: 0; padding: 4px 0; color: inherit; text-decoration: underline; text-align: left; cursor: pointer; }
 
@@ -18329,15 +18355,16 @@ onBeforeUnmount(() => {
 }
 
 .intake-sex-plus {
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
+  width: auto;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: 12px;
   border: 1px solid #1f6b4a;
   background: #fff;
   color: #1f6b4a;
-  font-size: 1.25rem;
+  font-size: 0.95rem;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.4;
   cursor: pointer;
 }
 

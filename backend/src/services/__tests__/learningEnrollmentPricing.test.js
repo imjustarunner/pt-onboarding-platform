@@ -37,4 +37,10 @@ test('full enrollment snapshots the single shared provider against each learner'
  assert.equal(intake.responses.clients[0].learning.packageSnapshot.totalCents,35100);
 });
 
+test('requires a grade for each full-enrollment learner while leaving interest inquiries optional',async()=>{
+ assert.equal((await resolveLearningInquiry(6,{program:'tutoring'})).grade,'');
+ await assert.rejects(prepareLearningPacket({responses:{submission:{learning:{program:'tutoring'}}}},{organization_id:6,master_channel:'tutoring'}),/current grade/);
+ await assert.rejects(prepareLearningPacket({responses:{submission:{},clients:[{learning:{program:'bridge',grade:''}}]}},{organization_id:6,master_channel:'bridge'}),/current grade/);
+});
+
 }
