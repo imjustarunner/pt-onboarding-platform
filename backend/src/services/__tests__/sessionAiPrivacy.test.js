@@ -89,3 +89,48 @@ describe('meeting placeholder restoration',()=>{
   expect(context.restore(aunya.slice(1,-1)+'0')).toBe(aunya.slice(1,-1)+'0');
  });
 });
+
+it('restores documented dates and schools locally after AI processing while direct identifiers stay redacted', async () => {
+  const source = 'Next hearing June 12, 2026 at Example Middle School. DOB: July 1, 2014. Home: 123 Example Road.';
+  const fetchImpl = async (_url, options) => {
+    const bytes = Buffer.from(JSON.parse(options.body).item.value);
+    const findings = [
+      ['June 12, 2026', 'DATE'], ['Example Middle School', 'LOCATION'],
+      ['July 1, 2014', 'DATE'], ['123 Example Road', 'STREET_ADDRESS'], ['123 Example Road', 'LOCATION']
+    ].filter(([value]) => bytes.includes(Buffer.from(value))).map(([value, name]) => ({
+      infoType: { name }, location: { byteRange: { start: bytes.indexOf(value), end: bytes.indexOf(value) + Buffer.byteLength(value) } }
+    }));
+    return ok(findings);
+  };
+  const privacyContext = createSessionPrivacyContext({ retainClinicalDetails: true, fetchImpl, tokenProvider: async () => 'synthetic' });
+  const masked = await privacyContext.redact(source);
+  expect(masked).not.toMatch(/June 12|Example Middle|July 1|123 Example/);
+  expect(privacyContext.restore(masked)).toBe('Next hearing June 12, 2026 at Example Middle School. DOB: [REDACTED]. Home: [REDACTED].');
+  m.call.mockImplementation(async ({ prompt }) => {
+    expect(prompt).not.toMatch(/June 12|Example Middle|July 1|123 Example/);
+    const tokens = prompt.match(/\[PRIVATE_[a-z]+_\d+\]/g);
+    expect(tokens).toHaveLength(2);
+    return { text: 'Next hearing ' + tokens[0] + ' at ' + tokens[1] + '.', finishReason: 'STOP' };
+  });
+  const result = await callPrivateSessionText({ privacyContext, prompt: source });
+  expect(result.text).toBe('Next hearing June 12, 2026 at Example Middle School.');
+  expect(m.call.mock.calls[0][0]).toMatchObject({ vertexOnly: true, sensitive: true });
+  expect(createSessionPrivacyContext().restore(masked)).toBe(masked);
+});
+
+it.each([false, true])('restores clinical details inside JSON without breaking escaped source text, fenced=%s', async fenced => {
+  const school = 'Example "North" School';
+  const fetchImpl = async (_url, options) => {
+    const bytes = Buffer.from(JSON.parse(options.body).item.value);
+    const start = bytes.indexOf(school);
+    return ok(start < 0 ? [] : [{ infoType: { name: 'LOCATION' }, location: { byteRange: { start, end: start + Buffer.byteLength(school) } } }]);
+  };
+  const privacyContext = createSessionPrivacyContext({ retainClinicalDetails: true, fetchImpl, tokenProvider: async () => 'synthetic' });
+  m.call.mockImplementation(async ({ prompt }) => {
+    const text = JSON.stringify({ narrative: 'At ' + prompt.match(/\[PRIVATE_[a-z]+_\d+\]/)[0] + '.', details: ['Source context.'] });
+    const fence = String.fromCharCode(96).repeat(3);
+    return { text: fenced ? fence + 'json\n' + text + '\n' + fence : text };
+  });
+  const result = await callPrivateSessionText({ privacyContext, prompt: 'School: ' + school });
+  expect(JSON.parse(result.text)).toEqual({ narrative: 'At ' + school + '.', details: ['Source context.'] });
+});

@@ -26,3 +26,11 @@ it('offers canonical common F, R, and Z choices for the active ICD-10-CM edition
  expect(items.map(item => item.code)).toEqual(expect.arrayContaining(['F41.9', 'F32.A', 'R69', 'Z59.41']));
  expect(items.every(item => item.description && isBillableDiagnosisCode(item.code, date))).toBe(true);
 });
+
+it.each(['F43.9', 'unspecified trauma and stressor related disorder'])('finds F43.9 by its code and clinical terminology for %s', query => {
+  const { items } = searchClinicalDiagnoses(query, { dateOfService: '2026-12-04' });
+  expect(items[0]).toEqual({
+    code: 'F43.9', description: 'Reaction to severe stress, unspecified',
+    clinicalTerm: 'Unspecified trauma- and stressor-related disorder'
+  });
+});

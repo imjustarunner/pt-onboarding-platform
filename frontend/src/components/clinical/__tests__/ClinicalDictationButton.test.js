@@ -117,3 +117,39 @@ it('retains overflow text for review instead of truncating the narrative',async(
  await w.get('button').trigger('click');await flushPromises();await w.findAll('button').find(b=>b.text()==='Pause dictation').trigger('click');await flushPromises();
  expect(w.emitted('update:modelValue')).toBeUndefined();expect(w.get('textarea').element.value).toBe('too many words');expect(w.text()).toContain('length limit');w.unmount();
 });
+
+it('holds a repeated dictation segment for explicit review instead of inserting it again', async () => {
+  const sentence = 'The client practiced a coping skill and described how it helped during the week.';
+  const post = vi.fn().mockResolvedValue({ data: { text: sentence } });
+  const wrapper = mount(ClinicalDictationButton, { props: {
+    agencyId: 2, transport: { post }, autoInsert: true, modelValue: sentence
+  } });
+  await wrapper.get('button').trigger('click');
+  await flushPromises();
+  await wrapper.findAll('button').find(button => button.text() === 'Pause dictation').trigger('click');
+  await flushPromises();
+  expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  expect(wrapper.get('[role=alert]').text()).toContain('Repeated dictation');
+  expect(wrapper.get('textarea').element.value).toBe(sentence);
+  await wrapper.get('textarea').setValue('Reviewed additional information.');
+  await wrapper.findAll('button').find(button => button.text() === 'Add to note').trigger('click');
+  expect(wrapper.emitted('update:modelValue')).toEqual([[sentence + '\n\nReviewed additional information.']]);
+  wrapper.unmount();
+});
+
+it('holds a transcription containing an internal repetition loop for review', async () => {
+  const sentence = 'The family described the same contextual concern during this synthetic test.';
+  const repeated = Array(5).fill(sentence).join('');
+  const post = vi.fn().mockResolvedValue({ data: { text: repeated } });
+  const wrapper = mount(ClinicalDictationButton, { props: {
+    agencyId: 2, transport: { post }, autoInsert: true, modelValue: 'Original clinician text.'
+  } });
+  await wrapper.get('button').trigger('click');
+  await flushPromises();
+  await wrapper.findAll('button').find(button => button.text() === 'Pause dictation').trigger('click');
+  await flushPromises();
+  expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  expect(wrapper.get('textarea').element.value).toBe(repeated);
+  expect(wrapper.text()).toContain('Review the transcript');
+  wrapper.unmount();
+});

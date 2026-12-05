@@ -40,3 +40,17 @@ it('browses common choices while respecting the encounter diagnosis filter', asy
  expect(wrapper.get('details').element.open).toBe(false);
  wrapper.unmount();
 });
+
+it('shows the clinical terminology alongside the ICD descriptor for F43.9 and keeps the selected code', async () => {
+ const item = { code:'F43.9', description:'Reaction to severe stress, unspecified', clinicalTerm:'Unspecified trauma- and stressor-related disorder' };
+ const wrapper = mount(Search, { props: { agencyId:2, modelValue:'', search:async () => ({items:[item]}) } });
+ await wrapper.get('input').setValue('unspecified trauma');
+ await vi.advanceTimersByTimeAsync(250);
+ await flushPromises();
+ expect(wrapper.get('[role=listbox]').text()).toContain(item.description);
+ expect(wrapper.get('[role=listbox]').text()).toContain(item.clinicalTerm);
+ await wrapper.get('[role=listbox] button').trigger('click');
+ expect(wrapper.emitted('select')[0][0]).toEqual(item);
+ expect(wrapper.emitted('update:modelValue').at(-1)[0]).toBe('F43.9');
+ wrapper.unmount();
+});

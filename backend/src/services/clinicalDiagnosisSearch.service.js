@@ -4,6 +4,12 @@ import {diagnosisCatalogForDate} from './clinicalDiagnosisCatalog.js';
 const data=JSON.parse(readFileSync(new URL('../data/icd10cm-descriptions.json',import.meta.url),'utf8'));
 const normalize=value=>String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const aliases={gad:'generalized anxiety',adhd:'attention deficit hyperactivity',add:'attention deficit',ptsd:'post traumatic stress',ocd:'obsessive compulsive',asd:'autistic disorder'};
+// Clinical terminology supplements the versioned ICD-10-CM descriptor.
+const clinicalTerms = { 'F43.9': 'Unspecified trauma- and stressor-related disorder' };
+const diagnosisChoice = row => ({
+ code: row.code, description: row.description,
+ ...(clinicalTerms[row.code] ? { clinicalTerm: clinicalTerms[row.code] } : {})
+});
 const cache=new Map();
 function edition(date) {
  const catalog=diagnosisCatalogForDate(date);
@@ -11,7 +17,11 @@ function edition(date) {
  if(!cache.has(catalog.effectiveFrom)) {
   const release=data.releases.find(r=>r.effectiveFrom===catalog.effectiveFrom);
   const descriptions={...data.baseDescriptions,...release.descriptions};
-  const rows=[...catalog.codes].map(code=>({code,description:descriptions[code],normalized:normalize(descriptions[code]),codeKey:code.replace('.','').toLowerCase(),words:normalize(descriptions[code]).split(' ')}));
+  const rows = [...catalog.codes].map(code => {
+   const description = descriptions[code];
+   const normalized = normalize([description, clinicalTerms[code]].filter(Boolean).join(' '));
+   return { code, description, normalized, codeKey: code.replace('.', '').toLowerCase(), words: normalized.split(' ') };
+  });
   if(rows.some(row=>!row.description))throw Object.assign(new Error('The diagnosis description catalog is incomplete.'),{status:503});
   cache.set(catalog.effectiveFrom,{catalog,rows,vocabulary:[...new Set(rows.flatMap(row=>row.words))]});
  }
@@ -19,7 +29,7 @@ function edition(date) {
 }
 // Behavioral-health choices checked against the service date's CMS edition.
 const commonBehavioralCodes = [
- 'F41.1','F41.9','F32.A','F32.0','F33.1','F43.10','F43.21','F43.22','F43.23','F43.25',
+ 'F41.1','F41.9','F32.A','F32.0','F33.1','F43.10','F43.21','F43.22','F43.23','F43.25','F43.9',
  'F90.0','F90.1','F90.2','F91.3','F42.9','F84.0',
  'R45.1','R45.2','R45.4','R45.7','R45.81','R45.82','R45.84','R45.89','R46.89','R69',
  'Z55.9','Z59.41','Z59.811','Z60.4','Z62.820','Z63.0','Z63.5','Z63.8','Z65.8'
@@ -27,7 +37,7 @@ const commonBehavioralCodes = [
 
 export function commonClinicalDiagnoses(dateOfService) {
  const { rows, catalog } = edition(dateOfService);
- const byCode = new Map(rows.map(({code, description}) => [code, {code, description}]));
+ const byCode = new Map(rows.map(row => [row.code, diagnosisChoice(row)]));
  return { items: commonBehavioralCodes.map(code => byCode.get(code)).filter(Boolean),
    edition: { effectiveFrom:catalog.effectiveFrom, effectiveThrough:catalog.effectiveThrough } };
 }
@@ -75,5 +85,5 @@ export function searchClinicalDiagnoses(query,{dateOfService,limit=12}={}) {
   if(rank!==null)ranked.push({row,rank:rank>=20?rank-(row.code.startsWith('F')?4:0)-(row.normalized.startsWith(terms[0])?1:0):rank});
  }
  ranked.sort((a,b)=>a.rank-b.rank||Number(!a.row.code.startsWith('F'))-Number(!b.row.code.startsWith('F'))||a.row.description.length-b.row.description.length||a.row.code.localeCompare(b.row.code));
- return {items:ranked.slice(0,Math.max(1,Math.min(20,Number(limit)||12))).map(({row})=>({code:row.code,description:row.description})),edition:{effectiveFrom:catalog.effectiveFrom,effectiveThrough:catalog.effectiveThrough}};
+ return {items:ranked.slice(0,Math.max(1,Math.min(20,Number(limit)||12))).map(({row})=>diagnosisChoice(row)),edition:{effectiveFrom:catalog.effectiveFrom,effectiveThrough:catalog.effectiveThrough}};
 }
