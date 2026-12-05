@@ -118,3 +118,12 @@ describe('Plotline learning workspace', () => {
     expect(w.text()).toContain('No training assigned to you'); await click(w, 'Completed'); expect(w.text()).toContain('Nothing in this view yet'); w.unmount();
   });
 });
+
+
+it('counts available On-Demand courses without counting required assignments or empty paths', async () => {
+  const { w } = await render();
+  expect(w.get('.learning-tab-count').text()).toBe('2');
+  expect(w.get('.learning-tab-count').attributes('aria-label')).toBe('2 courses');
+  expect(w.text()).not.toContain('Supervisor Meeting');
+  w.unmount();
+});

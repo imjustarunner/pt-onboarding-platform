@@ -161,6 +161,16 @@ jobs:
           import fs from 'node:fs';import assert from 'node:assert/strict';
           for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/meeting-pdf-timezone-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
           NODE
+      - name: Training packages, native registry isolation and learner checkpoints
+        env:
+          TRAINING_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          node --experimental-vm-modules backend/src/scripts/trainingPackageReleaseNative.mjs
+          npm run test:training-packages --prefix backend
+          npm run test:training-guide --prefix frontend
+          npm run test:training-quiz --prefix frontend
+          npm run test:training-importer --prefix frontend
+          npm run test:training-interactions --prefix frontend
       - name: Combined clinical, provider referrals, school and People Ops native coverage
         if: github.ref != 'refs/heads/codex/clinical-context-supervision-release-20261203'
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.provider-referrals-release.config.js --reporter=default --reporter=json --outputFile=/tmp/provider-referrals-backend.json
@@ -208,16 +218,6 @@ jobs:
           node backend/src/scripts/payrollRequestedActionsReleaseNative.mjs
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.payroll-bonus.config.js
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.external-meeting.config.js
-      - name: Training packages, native registry isolation and learner checkpoints
-        env:
-          TRAINING_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
-        run: |
-          node --experimental-vm-modules backend/src/scripts/trainingPackageReleaseNative.mjs
-          npm run test:training-packages --prefix backend
-          npm run test:training-guide --prefix frontend
-          npm run test:training-quiz --prefix frontend
-          npm run test:training-importer --prefix frontend
-          npm run test:training-interactions --prefix frontend
       - name: Insurance upload multipart and private identity regression checks
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.intake-insurance-upload.config.js --reporter=default --reporter=json --outputFile=/tmp/intake-insurance-upload.json
       - name: Coordinated December4 migration and functional acceptance

@@ -20,7 +20,7 @@ async function harness() {
       if (sql.startsWith('SELECT expected_school_work')) return [[]];
       if (sql.startsWith('SELECT config_json')) return [[{ config_json: state.packet }]];
       if (sql.startsWith('SELECT onboarding_completed_at')) return [[{ onboarding_completed_at: state.closed ? '2026-12-04' : null }]];
-      if (sql.startsWith('SELECT id FROM company_document_learning')) return [state.enrollments];
+      if (/^SELECT id(?:, (?:unassigned_at, )?assignment_email_status)? FROM company_document_learning/.test(sql)) return [state.enrollments];
       if (sql.startsWith('SELECT id, document_key')) return [state.records];
       if (sql.startsWith('INSERT INTO company_document_learning')) {
         state.writes.push(values);
