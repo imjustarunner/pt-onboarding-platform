@@ -24,6 +24,7 @@ describe.skipIf(!socketPath)('collective contact referral transactions', () => {
       CREATE TABLE client_agency_assignments(client_id INT,agency_id INT,is_primary INT,is_active INT,PRIMARY KEY(client_id,agency_id));
       CREATE TABLE mental_range_memberships(agency_id INT PRIMARY KEY,included BOOL);
       CREATE TABLE intake_links(id INT AUTO_INCREMENT PRIMARY KEY,public_key VARCHAR(64) UNIQUE,organization_id INT,form_type VARCHAR(24),title VARCHAR(100),scope_type VARCHAR(24),language_code VARCHAR(5),is_active INT,create_client INT,create_guardian INT,requires_assignment INT,inherits_office_master INT,master_channel VARCHAR(32));
+      CREATE TABLE agency_office_intake_masters(agency_id INT,language_code VARCHAR(5),published_intake_link_id INT,PRIMARY KEY(agency_id,language_code));
       CREATE TABLE intake_submissions(id INT PRIMARY KEY,intake_link_id INT,status VARCHAR(30));
       CREATE TABLE notifications(id INT AUTO_INCREMENT PRIMARY KEY,type VARCHAR(30),severity VARCHAR(20),title VARCHAR(100),message VARCHAR(255),user_id INT,agency_id INT,related_entity_type VARCHAR(20),related_entity_id INT,actor_source VARCHAR(40));
       INSERT INTO agencies(id,name,slug) VALUES (1,'Source Practice','itsco'),(2,'Receiving Practice','nlu'),(3,'Other Practice','other');
@@ -31,7 +32,9 @@ describe.skipIf(!socketPath)('collective contact referral transactions', () => {
       INSERT INTO users (id,first_name,last_name,phone_number,email,role) VALUES (7,'Synthetic','Support',NULL,'staff@example.test','support'),
         (8,'Synthetic','Parent','7195550101','parent@example.test','client_guardian'),(9,'Other','Parent','7195550102','other@example.test','client_guardian'),
         (10,'Receiving','Support',NULL,'receiver@example.test','support');
-      INSERT INTO user_agencies VALUES(7,1,1),(7,2,1),(10,2,1);`);
+      INSERT INTO user_agencies VALUES(7,1,1),(7,2,1),(10,2,1);
+      INSERT INTO intake_links(public_key,organization_id,form_type,language_code,is_active) VALUES('published-office-fixture',2,'intake','en',1);
+      INSERT INTO agency_office_intake_masters VALUES(2,'en',LAST_INSERT_ID());`);
     for (const migration of ['1858_client_chart_identity_members.sql','1934_nlu_bridge_enrollment.sql','1932_collective_contact_referrals.sql']) {
       const sql = await readFile(new URL(`../../../../database/migrations/${migration}`,import.meta.url),'utf8');
       await db.query(sql);

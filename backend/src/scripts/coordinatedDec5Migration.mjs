@@ -25,7 +25,7 @@ async function assertApplied(db,name){
  if(name==='1933_schedule_display_preferences_audit'){
   const [[c]]=await q(db,"SELECT COLUMN_TYPE kind,IS_NULLABLE nullable FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='admin_audit_log' AND COLUMN_NAME='action_type'");assert.ok(c?.kind.includes("'schedule_display_preferences_updated'"));assert.equal(c.nullable,'NO');return {auditEnumSha256:sha256(c.kind)};
  }
- const rows=await bridgeRows(db);assert.equal(rows.length,2);assert.deepEqual(rows.map(r=>r.language_code),['en','es']);for(const row of rows){assert.equal(Number(row.is_active),1);assert.equal(Number(row.inherits_office_master),1);assert.equal(row.master_channel,'bridge');}return {bridgeLinks:rows};
+ const rows=await bridgeRows(db);assert.equal(rows.length,2);assert.deepEqual(rows.map(r=>r.language_code),['en','es']);for(const row of rows){assert.ok([0,1].includes(Number(row.is_active)));assert.equal(Number(row.inherits_office_master),1);assert.equal(row.master_channel,'bridge');if(row.language_code==='en')assert.equal(Number(row.is_active),1);if(Number(row.is_active)===1){const [[published]]=await q(db,'SELECT COUNT(*) n FROM agency_office_intake_masters m JOIN intake_links l ON l.id=m.published_intake_link_id AND l.organization_id=m.agency_id AND l.is_active=1 WHERE m.agency_id=? AND m.language_code=?',[row.organization_id,row.language_code]);assert.equal(Number(published.n),1,'Active bridge requires a published master in the same language');}}return {bridgeLinks:rows};
 }
 export async function runCoordinatedDec5Migration(db,{mode='verify',expectedDatabase='onboarding_stage'}={}){
  assert.ok(['preflight','verify','apply'].includes(mode));
