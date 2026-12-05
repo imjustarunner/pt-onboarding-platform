@@ -83,7 +83,7 @@ PASS: broader backend scheduling suite, 171 files passed / 14 skipped;
     --config backend/vitest.session-office-booking.config.js --maxWorkers=2
 
 PASS: separate disposable localhost MySQL integration, 2 files / 13 tests,
-no skips or failures. Eleven fixture candidates cover null/empty references and
+no skips or failures. Synthetic fixtures cover null/empty references and
 real session references, plus tenant/status/type and explicit request restrictions.
 The suite reproduces the old JSON-null predicate and verifies the repaired query.
 Automatic room tests cover existing reservation reuse, concurrent contenders,
