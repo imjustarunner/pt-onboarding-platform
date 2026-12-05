@@ -145,6 +145,7 @@ jobs:
           PYRETIRE
       - name: Ticket company roles and edited session duration acceptance
         run: |
+          node scripts/check-support-release-workflow.mjs
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.support-duration-release.config.js --reporter=default --reporter=json --outputFile=/tmp/support-duration-backend.json
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.support-duration-release.config.js --reporter=default --reporter=json --outputFile=/tmp/support-duration-frontend.json
           node --test --test-force-exit backend/src/services/__tests__/sharedSupportEmailAccess.node.test.js backend/src/services/__tests__/supportTicketDepartmentAccess.service.test.js backend/src/services/__tests__/supportTicketEmail.service.test.js backend/src/services/__tests__/supportTicketEmailAttachments.service.test.js backend/src/services/__tests__/supportTicketEmailDeliveryReconcile.service.test.js backend/src/services/__tests__/supportTicketEmailInbound.service.test.js backend/src/services/__tests__/ticketAssignment.test.js backend/src/services/__tests__/ticketAssignmentEmail.test.js > /tmp/support-duration-native.tap
