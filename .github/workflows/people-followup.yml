@@ -1,0 +1,66 @@
+name: People Operations follow-up acceptance
+on:
+  push:
+    branches: [codex/people-follow-up-decisions-20261204]
+  pull_request:
+    paths:
+      - 'backend/src/**/peopleFollowup*'
+      - 'backend/src/services/__tests__/peopleFollowup*'
+      - 'backend/src/services/hiringDecision.service.js'
+      - 'backend/src/routes/hiring.routes.js'
+      - 'frontend/src/components/hiring/PeopleFollowup*'
+      - 'frontend/src/components/hiring/__tests__/PeopleFollowup*'
+      - 'database/migrations/1931_people_followup_decisions.sql'
+      - '.github/workflows/people-followup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: people-followup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144 --experimental-sqlite
+      NODE_ENV: test
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
+      WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
+      WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Backend decisions, review receipts and draft grounding
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup.config.js
+      - name: Native MySQL 8 migration and transaction acceptance
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup-mysql.config.js
+      - name: Goal, outcome, tone and reviewed email interface
+        working-directory: frontend
+        run: node node_modules/vitest/vitest.mjs run --config vitest.people-followup.config.js
+      - name: Existing hiring workspace regressions
+        working-directory: frontend
+        run: node node_modules/vitest/vitest.mjs run --config vitest.hiring-workspace.config.js

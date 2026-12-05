@@ -260,6 +260,7 @@
           </div>
           <div class="phr-detail-header-actions">
             <router-link :to="packagesRoute(selectedUser.id)" class="phr-btn phr-btn-secondary phr-btn-sm">Manage hire packages</router-link>
+            <PeopleFollowupButton :user-id="selectedUser.id" :agency-id="selectedAgencyId" :person-name="fullName(selectedUser)" @changed="load" />
             <button class="phr-btn phr-btn-ghost phr-btn-sm" @click="selectedId = null">← Back to list</button>
             <button class="phr-action-btn" @click="toggleMenu('detail')">⋮</button>
             <div v-if="openMenu === 'detail'" class="phr-action-menu phr-action-menu-right" @mouseleave="openMenu = null">
@@ -567,6 +568,7 @@
 <script setup>
 import '../../styles/plotlinePeopleOperations.css';
 import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
+import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
 import PrehireRequirementOverrides from '../../components/admin/PrehireRequirementOverrides.vue';
 import SupervisionAgreementsPanel from '../../components/supervision/SupervisionAgreementsPanel.vue';
 import { ref, computed, watch, onMounted } from 'vue';

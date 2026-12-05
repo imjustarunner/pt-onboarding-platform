@@ -97,6 +97,7 @@
         </div>
 
         <div v-if="user.status || headerServiceFocus || headerLanguages" class="ph-panel-col">
+          <PeopleFollowupButton v-if="canOpenHiringApplications && !isViewingGuardian && profileOverviewAgencyId" :user-id="userId" :agency-id="profileOverviewAgencyId" :person-name="headerDisplayName" @changed="fetchUser" />
           <router-link v-if="canOpenHiringApplications && agencyStore.currentAgency?.id && ['PENDING_SETUP', 'PREHIRE_OPEN', 'PREHIRE_REVIEW', 'ONBOARDING', 'ACTIVE_EMPLOYEE'].includes(user.status)" :to="{ path: `${route.params.organizationSlug ? '/' + route.params.organizationSlug : ''}/admin/hiring/people/${userId}/packages`, query: { agencyId: agencyStore.currentAgency.id, phase: ['ONBOARDING', 'ACTIVE_EMPLOYEE'].includes(user.status) ? 'onboarding' : 'pre_hire' } }" class="btn btn-secondary btn-sm">Manage hire packages</router-link>
           <div class="ph-panel-item">
             <div class="ph-pl">Employee Status</div>
@@ -2565,6 +2566,7 @@
 import { isAgencyOrganization } from '../../utils/agencyOrganization.js';
 import { agencyCardStyle } from '../../utils/agencyCardScope.js';
 import GuardianContactCard from '../../components/admin/GuardianContactCard.vue';
+import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
 import { guardianNotificationDelivery } from '../../utils/guardianDirectory.js';
 import GuardianFamilyWorkspace from '../../components/admin/GuardianFamilyWorkspace.vue';
 import GuardianFinancialWorkspace from '../../components/admin/GuardianFinancialWorkspace.vue';

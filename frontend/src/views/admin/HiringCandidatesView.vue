@@ -136,6 +136,7 @@
                 </div>
               </div>
               <div class="detail-actions" data-tour="hiring-detail-actions">
+                <PeopleFollowupButton v-if="effectiveAgencyId" :user-id="selectedId" :agency-id="effectiveAgencyId" :person-name="candidateName" @changed="refresh" />
                 <div v-if="!detail.hireStage?.label" class="stage-move">
                   <select
                     class="input"
@@ -677,6 +678,7 @@
 
 <script setup>
 import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
+import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
 import '../../styles/plotlinePeopleOperations.css';
 import PrehireReferenceGate from '../../components/hiring/PrehireReferenceGate.vue';
 import ReferenceWorkspace from '../../components/hiring/ReferenceWorkspace.vue';
