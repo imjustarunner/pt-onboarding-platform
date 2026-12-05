@@ -337,6 +337,7 @@
           <template v-else>
             <p v-if="clientPlanError" role="alert">{{ clientPlanError }}</p>
             <p v-else-if="usingPendingTreatmentPlan" role="status">{{ activeNotePlan?.title || 'Treatment plan' }} · Awaiting supervisor approval. Its goals and objectives are available for this note.</p>
+            <p v-else-if="planWithoutGoals" role="status">Treatment-plan exception acknowledged for this visit. Continue writing the note without plan goals.</p>
             <p v-else-if="!progressPlanIsCurrent" role="status">{{ encounterPlanBlockMessage }}</p>
             <p v-else>{{ activeNotePlan?.title || 'Treatment plan' }} · {{ treatmentPlanDate(activeNotePlan?.effective_date || activeNotePlan?.created_at) || 'Approved' }}</p>
             <p v-if="progressPlanIsCurrent && encounterPlanEligibility.message">{{ encounterPlanEligibility.message }}</p>
@@ -366,7 +367,7 @@
             <button v-if="pendingTransitionPlan && !clientPlanError" type="button" class="na-btn-primary" @click="openTransitionIntake">
               {{ chartIntakeNotes.some(note => note.records_import && note.status !== 'final') ? 'Review imported intake and treatment plan' : 'Review imported treatment plan' }}
             </button>
-            <button v-if="!progressPlanIsCurrent && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
+            <button v-if="!progressPlanIsCurrent && !planExceptionAccepted && !clientPlanError && !awaitingPlanSupervisor" type="button" class="na-btn-primary"
               @click="openEncounterTreatmentPlan">
               {{ planRenewalStatus.required ? 'Review and renew treatment plan' : planAwaitingReview?.status === 'draft' ? 'Continue treatment plan' : latestTreatmentPlan ? 'Review treatment plan' : 'Create treatment plan' }}
             </button>
@@ -2252,7 +2253,7 @@ const planOnFile = computed(() =>
 );
 const treatmentPlanMaxAgeDays = ref(90);
 const reviewingTransitionPlan = ref(false);
-const canReviewTransitionPlan = computed(() => !props.demoPresentation && !!effectiveClientId.value && isProgressAid.value
+const canReviewTransitionPlan = computed(() => !planExceptionAccepted.value && !props.demoPresentation && !!effectiveClientId.value && isProgressAid.value
   && !chartNoteReadOnly.value && !supervisorReviewItem.value && !intakePlanWork.value
   && clinicalServiceRequirements({ serviceCode: actualServiceCode.value, assessmentKind: assessmentKind.value }).requireExistingGoals);
 const pendingTransitionPlan = computed(() => {

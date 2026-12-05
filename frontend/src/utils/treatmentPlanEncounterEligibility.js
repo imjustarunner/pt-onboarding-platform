@@ -93,3 +93,10 @@ export function pendingPlanForEncounter(plan, dateOfService, policy = {}) {
   });
   return result.eligible ? result : null;
 }
+
+/** Explicit note exceptions can use an approved pending plan or omit plan goals. */
+export function treatmentPlanForNote(eligibility = {}) {
+  if (eligibility.exceptionAcknowledged && !eligibility.pendingPlanId) return null;
+  if (!eligibility.eligible && !eligibility.exceptionAcknowledged) return null;
+  return eligibility.referencePlan || eligibility.plan || null;
+}

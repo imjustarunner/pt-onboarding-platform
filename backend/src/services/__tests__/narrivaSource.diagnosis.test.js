@@ -114,3 +114,21 @@ it('gives Narriva the confirmed objective ratings from a signed plan still await
  expect(m.plan).toHaveBeenCalledWith(expect.objectContaining({referencePlanId:91,acknowledgePlanException:true}));
  expect(source.planReview).toMatchObject({eligible:true,planId:91,missing:[],objectives:[expect.objectContaining({rating:5})]});
 });
+
+it.each(['H0004', 'H2014', '90837', '90847'])('continues %s without expired plan objectives when the saved exception is acknowledged', async code => {
+ meta.acknowledgePlanException = true;
+ meta.serviceCode = code;
+ draft.service_code = code;
+ m.clinical.mockImplementation(async sql => {
+  if (sql.includes('FROM clinical_sessions')) return [[{id:20,agency_id:2,client_id:10,service_code:code,duration_minutes:60}]];
+  if (sql.includes('FROM clinical_diagnoses')) return [rows];
+  throw new Error('Unexpected clinical query');
+ });
+ const plan = {id:91,goals:[{goal_text:'Previous goal',objectives:[{id:901,objective_text:'Previous objective',scale_start:3,scale_target:7}]}]};
+ m.plan.mockResolvedValue({eligible:false,code:'treatment_plan_expired',planId:91,dateOfService:'2026-11-06',
+   exceptionAllowed:true,exceptionAcknowledged:true,plan});
+ const source = await load();
+ expect(m.plan).toHaveBeenCalledWith(expect.objectContaining({acknowledgePlanException:true,includePlan:true}));
+ expect(source.planReview).toMatchObject({eligible:true,planId:null,missing:[],objectives:[]});
+ expect(source.clinical.hasDiagnosis).toBe(true);
+});

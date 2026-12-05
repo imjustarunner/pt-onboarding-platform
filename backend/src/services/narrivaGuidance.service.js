@@ -63,14 +63,19 @@ export async function loadNarrivaGuidanceContext(source,{knowledge=getKnowledgeB
   if(!custom?.enabled || !await NoteAidAgencyCatalog.userCanAccessCustomAid(agencyId,authorId,Number(match[1])))throw fail('The configured custom Narriva guidance is unavailable. Your note is preserved.');
  }
  const customFolders=custom?NoteAidAgencyCatalog.parseKbFolders(custom.kbFolders || custom.kb_folders):[];
+ const requiredFolders = new Set([...(flags.noteAidKbExtraFolders || []), ...customFolders]);
  const toolFolders=guidanceTools.flatMap(item=>{
   const overrides=flags.noteAidKbFolderOverrides?.[item.id];
-  return Array.isArray(overrides)?overrides:item.kbFolders || [];
+  const folders = Array.isArray(overrides) ? overrides : item.kbFolders || [];
+  // Agency-selected sources are required. Built-in service folders supplement
+  // the shared owner guidance and the verified service definition when present.
+  for (const folder of folders) if (Array.isArray(overrides) || folder === 'shared') requiredFolders.add(folder);
+  return folders;
  });
  // A manually authored or guided note still needs the actual service's owner
  // examples. A selected writer and its overrides do not replace that evidence.
  const folders=[...new Set([...toolFolders,...(flags.noteAidKbExtraFolders || []),...customFolders])];
- const options=noteAidKnowledgeBaseOptions({query:service.documentationCode || code,folders,codeHints:[service.documentationCode || code],maxChars:900000,
+ const options=noteAidKnowledgeBaseOptions({query:service.documentationCode || code,folders,requiredFolders:[...requiredFolders],codeHints:[service.documentationCode || code],maxChars:900000,
   referenceReplacements:service.references.filter(r=>r.source?.sha256===manualContext.sourceSha256).map(r=>({binaryHash:r.source.sha256,text:service.prompt}))});
  let raw;
  try { raw=await (knowledge===getKnowledgeBaseContext?getKnowledgeBaseEvidence:knowledge)(options); }

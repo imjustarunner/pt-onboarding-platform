@@ -110,3 +110,20 @@ describe('exact selected-service and owner-authored Narriva guidance',()=>{
   await expect(loadNarrivaGuidanceContext(input)).rejects.toMatchObject({status:503});expect(m.knowledge).not.toHaveBeenCalled();
  });
 });
+
+it.each(['H0004','H2014','90834','90846','90791'])('keeps shared guidance required and service-specific defaults supplemental for %s', async code => {
+ m.agency.mockResolvedValue({feature_flags:{}});
+ await loadNarrivaGuidanceContext({...source(),meta:{},service:{code}});
+ const options = m.knowledge.mock.calls[0][0];
+ expect(options.folders).toContain('shared');
+ expect(options.requiredFolders).toEqual(['shared']);
+});
+
+it('requires every explicitly selected agency guidance source', async () => {
+ m.agency.mockResolvedValue({feature_flags:{
+   noteAidKbFolderOverrides:{clinical_h0004_note:['shared','agency_h0004']},
+   noteAidKbExtraFolders:['agency_extra']
+ }});
+ await loadNarrivaGuidanceContext(source());
+ expect(m.knowledge.mock.calls[0][0].requiredFolders).toEqual(expect.arrayContaining(['shared','agency_h0004','agency_extra']));
+});

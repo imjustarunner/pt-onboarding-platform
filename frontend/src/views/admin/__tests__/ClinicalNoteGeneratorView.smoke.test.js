@@ -1207,8 +1207,9 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     wrapper.unmount();
   });
 
-  it('opens the progress note composer after acknowledging an unapproved plan', async () => {
-    const { wrapper, state } = await workspace('tpt_note');
+  it.each([['h0004_note','H0004'], ['tpt_note','H2014'], ['psychotherapy','90834'], ['family','90847']])('opens %s after acknowledging an unapproved plan', async (aid, code) => {
+    const { wrapper, state } = await workspace(aid);
+    state.selectedServiceCode = code;
     vi.mocked(api.get).mockImplementation(async url => ({ data: url === '/medical-billing/clients/202/chart'
       ? { plans: [], treatmentPlanRenewalPolicy: { requireApprovedPlanForNotes:false, renewAfterDays:90 } }
       : {} }));
@@ -1222,6 +1223,15 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     await ack.setValue(true);
     expect(state.progressPlanBlocksWriting).toBe(false);
     expect(state.encounterPlanEligibility.eligible).toBe(false);
+    expect(state.actualServiceCode).toBe(code);
+    expect(wrapper.text()).toContain('Continue writing the note without plan goals.');
+    expect(state.pendingTransitionPlan).toBeNull();
+    vi.mocked(api.post).mockClear();
+    state.inputText = 'Synthetic session evidence for the acknowledged plan exception.';
+    await state.autosave();
+    const saved = vi.mocked(api.post).mock.calls.find(([url]) => url === '/clinical-notes/drafts');
+    expect(saved).toBeTruthy();
+    expect(saved[1].outputJson.meta.acknowledgePlanException).toBe(true);
     state.dateOfService = '2026-12-01';
     await nextTick();
     expect(state.acknowledgePlanException).toBe(false);
