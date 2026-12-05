@@ -1,0 +1,84 @@
+SMS RECIPIENT SEARCH 500 — IMPLEMENTATION RELEASE HANDOFF
+December4,2026. Implementation/test/push only; separate release chat owns release.
+
+Branch: codex/sms-recipient-search-repair-20261204
+Base/main:3f15882a6444cbd335f569de3ce8479ead25c5b0
+The final chat and local RELEASE-HANDOFF.txt contain the exact full pushed SHA.
+
+REPORTED FAILURE AND REPRODUCTION
+GET /api/messages/hub/sms-recipients returned an actual HTTP500 during client
+search, reported December4 at8:21PM Mountain (December5 03:21UTC).
+Provided request reference:8a84a71b-a542-45a2-94cd-34d376548757.
+No client search terms, sender number, patient data or credentials are retained
+in this handoff. The production error log was not read without the separately
+requested request-specific approval. A production exception/trace match is not
+claimed; the source defect is independently reproduced in actual MySQL8.
+The query used COALESCE(c.is_archived,0)=0. Clients do not have this staff-style
+column: migration100 uses status='ARCHIVED', and migration1264 supplies the
+separate compliance_archived_at timestamp. The original actual service query
+failed with ER_BAD_FIELD_ERROR / Unknown column 'c.is_archived' in 'where clause'.
+Native regression run before the repair:2passed,6failed,0skipped. Original failed
+JSON/log preserved; the six failures are the pre-fix reproduction, not waived
+post-fix failures.
+
+REPAIR
+Use UPPER(COALESCE(c.status,''))<>'ARCHIVED' and
+c.compliance_archived_at IS NULL in the existing candidate lookup. Keep the
+same bound search parameters, agency scope, ordering and25-candidate limit.
+Guardian-name lookup still requires an enabled link. Current staff/outbound
+settings, agency membership, assigned care access, line access, verified family
+phone, consent and SMS eligibility preview all remain enforced. No eligibility
+failure is converted into success; unexpected failures still propagate.
+Desktop and mobile share this service. No frontend runtime change is needed.
+Added real MySQL directory and composer failure/recovery cases to the existing
+communications CI suites so this schema mismatch cannot pass on mocks alone.
+No application write, consent activation, carrier approval or message delivery.
+
+VALIDATION
+Disposable MySQL8 with synthetic agencies, staff, guardians and clients. The
+fixture builds clients from the actual migration100, with existing full-name,
+phone and compliance archive columns; it deliberately does not invent
+clients.is_archived. Client and guardian tables use mixed legacy collations.
+The real access guard and family identity resolver run against synthetic data;
+care assignment lookup and SMS consent/delivery preview are controlled test
+fixtures. No external sender/carrier is called.
+Final results:601 passed,0 failed,0 skipped:
+-171 backend Hub/mobile/guardian/privacy/native database regressions, including
+ 8 new native SMS directory cases.
+-265 provider SMS relay, carrier/consent and communication policy checks.
+-165 desktop/mobile/read UI checks, including failed lookup/disabled Send and
+ fresh successful lookup recovery.
+The new native cases cover name/initial/guardian search, wrong tenant, archived
+and compliance-archived clients, denied care access, unverified guardian, revoked
+agency membership, unavailable/wrong sender line, disabled outbound SMS,
+parameter binding, consent refusal, and propagation/recovery of service failures.
+The original focused frontend run62/62 also passed before the added UI case;
+final165/165 includes the final source. Syntax and diff checks passed.
+No full application image build, production login, live recipient search,
+production database query or production message send was performed. Full exact
+integrated-source CI and paired image builds remain for the release coordinator.
+
+RELEASE REQUIREMENTS
+No migration or configuration change. The query uses existing schema and does
+not modify client/archive/consent records. Preserve current production resource,
+SQL admission/deadline, identity, private data and SMS safeguards.
+Integrate the exact handed-off commit, run combined validation and use the
+established paired backend/frontend release process. Rollback is source-only;
+no schema or data rollback is required.
+Through normal authorized staff sign-in, verify New SMS searches by client,
+initials and guardian, masked eligible results, sender changes, and disabled Send
+on an actual unavailable lookup. Do not activate consent or send a real text
+merely to validate search. Verify provider and authorized-support access under
+normal accounts; agents must not use superadmin or assume human identities.
+The specific original client match remains unverified by this implementation.
+
+STORAGE / SCOPE
+A separate sparse checkout was necessary because existing checkouts contained
+ongoing coordinator fixtures or unrelated dirty edits. Existing dependencies
+were linked, not installed/copied; no build output was generated. Task-only
+MySQL/container/data-volume and checkout are retired when safe after push, with
+evidence retained in the root artifacts directory. Root and other work preserved.
+No deployment workflow was invoked, main was not merged/pushed, and no
+production/application/cloud identity was used for the local synthetic tests.
+
+Awaiting the separate release chat. Not deployed.
