@@ -6,6 +6,7 @@ import { publicUploadsUrlFromStoredPath } from '../utils/uploads.js';
 import { referenceEmailFrame, referenceEmployerBrand } from './hiringReferenceEmail.service.js';
 import { publicAppBaseUrl } from './contactReminderToken.service.js';
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
+import { notificationTransportReceipt } from '../utils/notificationTransportReceipt.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -51,6 +52,8 @@ export async function processLearningAssignmentNotices() {
       AND s.supervisee_id = l.user_id AND s.supervisor_id = l.assigned_by_user_id) AS is_supervisor
     FROM company_document_learning l
     LEFT JOIN users u ON u.id = l.user_id AND u.is_active = 1 AND COALESCE(u.is_archived, 0) = 0 AND COALESCE(u.is_demo, 0) = 0
+      AND u.terminated_at IS NULL AND UPPER(u.status) IN ('ONBOARDING', 'ACTIVE', 'ACTIVE_EMPLOYEE')
+      AND COALESCE(u.is_assistant_account, 0) = 0
       AND EXISTS (SELECT 1 FROM user_agencies ua WHERE ua.user_id = l.user_id AND ua.agency_id = l.agency_id AND COALESCE(ua.is_active, 1) = 1)
     LEFT JOIN users actor ON actor.id = l.assigned_by_user_id
     WHERE l.assignment_email_status = 'queued' AND l.unassigned_at IS NULL AND l.purpose = 'assigned'
@@ -76,7 +79,7 @@ export async function processLearningAssignmentNotices() {
           })
         });
         if (result?.queued || result?.pendingApproval) status = 'pending';
-        else if (result && !result.skipped && !result.blocked) status = 'sent';
+        else if (notificationTransportReceipt(result, row.agency_id).accepted) status = 'sent';
       }
     } catch (error) {
       console.warn('[Learning assignment notice]', error.code || 'delivery_failed');

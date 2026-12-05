@@ -49,3 +49,24 @@ it('sends the claimed assignment once using a sender from its company', async ()
   await processLearningAssignmentNotices();
   expect(mocks.send).toHaveBeenCalledOnce();
 });
+
+
+it.each([
+  [{}, 'failed'],
+  [null, 'failed'],
+  [{ skipped: true, id: 'ignored' }, 'failed'],
+  [{ blocked: true, id: 'ignored' }, 'failed'],
+  [{ redirected: true, id: 'unverified-redirect' }, 'failed'],
+  [{ queued: true, id: 'queue-is-not-delivery' }, 'pending'],
+  [{ pendingApproval: true }, 'pending'],
+  [{ id: 'provider-accepted' }, 'sent']
+])('requires an actual accepted transport receipt for %j', async (result, status) => {
+  mocks.execute.mockResolvedValueOnce([[notice]]).mockResolvedValueOnce([{ affectedRows: 1 }]).mockResolvedValueOnce([{ affectedRows: 1 }]);
+  mocks.agency.mockResolvedValue(agency);
+  mocks.identity.mockResolvedValue({ id: 17, agency_id: 2, from_email: 'people@example.test' });
+  mocks.send.mockResolvedValue(result);
+  await processLearningAssignmentNotices();
+  expect(mocks.execute).toHaveBeenLastCalledWith(expect.stringContaining("assignment_email_status = 'sending'"), [status, 7]);
+  expect(mocks.execute.mock.calls[0][0]).toContain('u.terminated_at IS NULL');
+  expect(mocks.execute.mock.calls[0][0]).toContain('is_assistant_account');
+});

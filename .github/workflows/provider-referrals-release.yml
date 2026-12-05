@@ -114,6 +114,16 @@ jobs:
           done
           test -S "$MEETING_RESERVATIONS_TEST_SOCKET"
           socat TCP-LISTEN:15306,bind=127.0.0.1,reuseaddr,fork TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+      - name: Supervisor learning history, notices and additive migration acceptance
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.learning-assignment-release.config.js --reporter=default --reporter=json --outputFile=/tmp/learning-assignment-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.learning-assignment-release.config.js --reporter=default --reporter=json --outputFile=/tmp/learning-assignment-frontend.json
+          LEARNING_MYSQL_SOCKET="$MEETING_RESERVATIONS_TEST_SOCKET" node .github/release-ops/learning-assignment/native.mjs
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/learning-assignment-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const native=JSON.parse(fs.readFileSync('/tmp/learning1930-native.json'));assert.equal(native.passed,true);assert.equal(native.productionConnections,0);assert.ok(native.cases.length>=7);
+          NODE
       - name: Integrated meeting RSVP, inline PDFs and timezone regression acceptance
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.meeting-pdf-timezone-release.config.js --reporter=default --reporter=json --outputFile=/tmp/meeting-pdf-timezone-backend.json
@@ -201,6 +211,8 @@ jobs:
           name: provider-referrals-release-results
           path: |
             /tmp/timezone-memory-linux.json
+            /tmp/learning-assignment-*.json
+            /tmp/learning1930-native.json
             /tmp/meeting-pdf-timezone-*.json
             /tmp/dec4-*.json
             /tmp/intake-insurance-upload.json
