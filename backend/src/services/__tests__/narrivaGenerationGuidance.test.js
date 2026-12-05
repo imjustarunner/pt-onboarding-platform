@@ -23,7 +23,7 @@ vi.mock('../clientPayerServiceEligibility.service.js',()=>({clientPayerServiceEl
 vi.mock('../billingPolicy.service.js',()=>({listEligiblePolicyServiceCodes:async()=>[],resolvePolicyRuleForServiceCode:async()=>({enabledForAgency:true,allowedForCredentialTier:true})}));
 vi.mock('../billingRules.service.js',async importOriginal=>({...await importOriginal(),loadCredentialOverrides:async()=>new Map(),grantedServiceCodesForProvider:async()=>[]}));
 vi.mock('../clinicalKnowledgeBase.service.js',()=>({getKnowledgeBaseContext:m.knowledge,getKnowledgeBaseEvidence:m.knowledge,noteAidKnowledgeBaseOptions:value=>value}));
-vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:()=>({redact:async value=>value})}));
+vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:()=>({redact:async value=>value,restore:value=>value})}));
 vi.mock('../noteAidChartAudit.service.js',()=>({logNoteAidChartEvent:m.audit}));
 // This suite exercises source guidance after an independently checked encounter
 // and preflight. Keep real treatment-plan eligibility rules with approved source

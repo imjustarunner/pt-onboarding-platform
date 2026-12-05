@@ -143,6 +143,17 @@ jobs:
               f.write('GOOGLE_APPLICATION_CREDENTIALS=\nCLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=\nGOOGLE_GHA_CREDS_PATH=\n')
           print('Temporary content-fetch credentials retired; official content checksums verified.')
           PYRETIRE
+      - name: Intake, enrollment and room request acceptance
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-enrollment-office-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-enrollment-office-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.clinical-enrollment-office-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-enrollment-office-frontend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-enrollment-office-mysql.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-enrollment-office-mysql.json
+          node --test --test-force-exit --experimental-test-module-mocks backend/src/services/__tests__/learningEnrollmentPricing.test.js backend/src/services/__tests__/learningCatalog.test.js backend/src/services/__tests__/adaptiveIntake.landingCopy.test.js > /tmp/clinical-enrollment-office-native.tap
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend','mysql']){const r=JSON.parse(fs.readFileSync('/tmp/clinical-enrollment-office-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const tap=fs.readFileSync('/tmp/clinical-enrollment-office-native.tap','utf8');assert.match(tap,/# fail 0/);assert.match(tap,/# skipped 0/);
+          NODE
       - name: Ticket company roles and edited session duration acceptance
         run: |
           node scripts/check-support-release-workflow.mjs
@@ -270,6 +281,8 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/clinical-enrollment-office-*.json
+            /tmp/clinical-enrollment-office-native.tap
             /tmp/support-duration-*.json
             /tmp/support-duration-native.tap
             /tmp/timezone-memory-linux.json

@@ -8,7 +8,7 @@ vi.mock('../../models/Agency.model.js',()=>({default:{findById:m.agency}}));
 vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeEncryptNotePayload:s=>'sealed:'+s,maybeDecryptNotePayload:s=>s?.startsWith('sealed:')?s.slice(7):s}));
 vi.mock('../narrivaRiskAssessment.service.js',async original=>({...await original(),verifiedBoundNarrivaReview:m.bound}));
 vi.mock('../narrivaSource.service.js',()=>({loadNarrivaSource:m.load}));
-vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:input=>({testPrivacyInput:input,redact:async text=>String(text || '').replaceAll('Private Client','Client')})}));
+vi.mock('../sessionAiPrivacy.service.js',()=>({callPrivateSessionText:m.model,createSessionPrivacyContext:input=>({testPrivacyInput:input,redact:async text=>String(text || '').replaceAll('Private Client','Client'),restore:text=>text})}));
 vi.mock('../clinicalKnowledgeBase.service.js',()=>({getKnowledgeBaseContext:m.knowledge,noteAidKnowledgeBaseOptions:v=>v}));
 vi.mock('../narrivaGuidance.service.js',()=>({loadNarrivaGuidanceContext:m.guidance}));
 vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPolicy:m.policy}));
