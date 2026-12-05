@@ -930,7 +930,10 @@ const savePerms = async () => {
   savingPerms.value = true;
   permsSaveError.value = '';
   try {
-    await api.put(`/users/${props.userId}`, Object.fromEntries(permToggles.value.map((p) => [p.key, permsDraft.value[p.key]])));
+    const changes = Object.fromEntries(permToggles.value
+      .filter(p => Boolean(permsDraft.value[p.key]) !== Boolean(ai.value?.[p.key]))
+      .map(p => [p.key, Boolean(permsDraft.value[p.key])]));
+    if (Object.keys(changes).length) await api.put(`/users/${props.userId}`, changes);
     if (ai.value) ai.value = { ...ai.value, ...permsDraft.value };
     editingPerms.value = false;
     emit('perms-saved', { ...permsDraft.value });

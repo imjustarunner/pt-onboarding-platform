@@ -9,7 +9,7 @@ test('only active Support, Admin and Superadmin can own tickets',()=>{
  assert.equal(isEligibleTicketAssignee({...base,role:'school_staff',has_payroll_access:1}),false);
 });
 test('assignee discovery keeps current agency membership and excludes school staff even if queried rows contain them',async()=>{
- const users=await listEligibleTicketAssignees(2,{execute:async(sql,args)=>{assert.deepEqual(args,[2]);assert.match(sql,/ua.is_active=1/);return [[{id:1,role:'admin',is_active:1},{id:2,role:'school_staff',is_active:1},{id:3,role:'provider_plus',is_active:1}]];}});
+ const users=await listEligibleTicketAssignees(2,{execute:async(sql,args)=>{if(sql.includes('information_schema.TABLES'))return [[{count:0}]];assert.deepEqual(args,[2]);assert.match(sql,/ua.is_active=1/);return [[{id:1,role:'admin',is_active:1},{id:2,role:'school_staff',is_active:1},{id:3,role:'provider_plus',is_active:1}]];}});
  assert.deepEqual(users.map(u=>u.id),[1]);
 });
 test('requesting a provider routes to the intake team rather than giving the provider a ticket',()=>{

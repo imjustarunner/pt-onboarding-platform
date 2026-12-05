@@ -9,7 +9,7 @@ export const LEGACY_SCOPED_ACCESS_INPUTS = ['companyCardEnabled','companyCarSubm
   'skillBuilderEligible','groupSupervisionEligible','hasPayrollAccess','hasBillingAccess','isMarketingContact',
   'hasCredentialingAccess','hasDepartmentAccess','isHourlyWorker','hasHiringAccess','hasOutreachAccess','hasMedicalRecordsReleaseAccess',
   'hasGamesAccess','hasProviderAccess','hasStaffAccess','hasSupervisorPrivileges','hasSkillBuilderCoordinatorAccess',
-  'hasPlatformGearAccess','hasPlatformSupport'];
+  'hasPlatformGearAccess'];
 
 export async function rejectGlobalAgencyAccessWrites(req, res, next) {
   try {

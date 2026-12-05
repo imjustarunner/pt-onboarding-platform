@@ -11,6 +11,8 @@ vi.mock('../../services/supportTicketDepartmentAccess.service.js', () => ({
   canWorkDepartmentTicket: vi.fn(async ({ ticket }) => ticket.source_channel === 'email' && ticket.topic === 'payroll'),
   appendDepartmentTicketVisibility: vi.fn()
 }));
+vi.mock('../../services/supportTicketEmail.service.js',async original=>({...await original(),supportTicketReplyRole:vi.fn(async actor=>actor.role)}));
+import {supportTicketReplyRole} from '../../services/supportTicketEmail.service.js';
 import pool from '../../config/database.js';
 import User from '../../models/User.model.js';
 import Agency from '../../models/Agency.model.js';
@@ -29,6 +31,7 @@ const request = () => ({ user: { id: 5, role: 'provider' }, params: { id: '101' 
 const response = () => ({ locals:{}, status: vi.fn().mockReturnThis(), json: vi.fn() });
 beforeEach(() => {
   vi.clearAllMocks();
+  supportTicketReplyRole.mockImplementation(async actor=>actor.role);
   canAccessPeopleOperations.mockResolvedValue(false);
   ticket = { id: 101, agency_id: 2, school_organization_id: null, topic: 'payroll', source_channel: 'email', claimed_by_user_id: null };
   affectedRows = 1;
@@ -207,4 +210,22 @@ it('preserves per-agency ticket limits and excludes organizations without member
   expect(queries).toHaveLength(2);
   expect(queries.every(([sql]) => sql.includes('AND t.agency_id = ?') && sql.includes('LIMIT 10'))).toBe(true);
   expect(queries.map(([, params]) => params.at(-1))).toEqual([2, 6]);
+});
+
+it.each(['admin','support'])('claims using the ticket company %s role when the ambient role is provider',async role=>{
+  ticket.source_channel='portal';ticket.topic='general';ticket.claimed_by_user_id=5;
+  supportTicketReplyRole.mockResolvedValue(role);
+  const req=request(),res=response(),next=vi.fn();
+  await claimSupportTicket(req,res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.status).not.toHaveBeenCalledWith(403);
+  expect(res.json).toHaveBeenCalledWith(ticket);
+  expect(supportTicketReplyRole).toHaveBeenCalledWith(req.user,ticket);
+  expect(req.user.role).toBe('provider');
+});
+it('rejects an ambient administrator whose ticket-company role is provider',async()=>{
+  supportTicketReplyRole.mockResolvedValue('provider');
+  const req=request();req.user.role='admin';const res=response();
+  await claimSupportTicket(req,res,vi.fn());
+  expect(res.status).toHaveBeenCalledWith(403);
 });

@@ -17,3 +17,16 @@ it('uses a real default affiliation rather than global administrator privileges 
 it('does not regain company permissions by selecting a club context',async()=>{m.agency.mockResolvedValue({organization_type:'affiliation'});req.user.effectiveRole='club_manager';await scopeAgencyRequest(req);expect(req.user.role).toBe('club_manager');expect(req.user.agencyAccess.permissions.has_hiring_access).toBe(false);});
 it('uses the affiliated parent company role in a school context',async()=>{m.agency.mockResolvedValue({organization_type:'school'});req.query.agencyId=123;await scopeAgencyRequest(req);expect(m.read).toHaveBeenCalledWith(10,2);expect(req.user.role).toBe('provider');});
 it('rejects a legacy profile-wide finance update after migration',async()=>{req.body.hasBillingAccess=true;const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();await rejectGlobalAgencyAccessWrites(req,res,next);expect(res.status).toHaveBeenCalledWith(400);expect(next).not.toHaveBeenCalled();});
+
+it('lets the platform support switch reach its existing superadmin authorization',async()=>{
+ req.body.hasPlatformSupport=true;
+ const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
+ await rejectGlobalAgencyAccessWrites(req,res,next);
+ expect(next).toHaveBeenCalledWith();expect(res.status).not.toHaveBeenCalled();
+});
+it('still rejects a platform-support save that includes a company-wide grant',async()=>{
+ req.body={hasPlatformSupport:true,hasBillingAccess:true};
+ const res={status:vi.fn().mockReturnThis(),json:vi.fn()},next=vi.fn();
+ await rejectGlobalAgencyAccessWrites(req,res,next);
+ expect(res.status).toHaveBeenCalledWith(400);expect(next).not.toHaveBeenCalled();
+});
