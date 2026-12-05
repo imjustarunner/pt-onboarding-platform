@@ -55,9 +55,9 @@ jobs:
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup.config.js
       - name: Native MySQL 8 migration and transaction acceptance
         env:
-        PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
-        WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
-        WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+          PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
+          WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
+          WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup-mysql.config.js
       - name: Goal, outcome, tone and reviewed email interface
         working-directory: frontend
