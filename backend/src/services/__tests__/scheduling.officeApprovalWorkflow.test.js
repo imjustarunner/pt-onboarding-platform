@@ -44,6 +44,7 @@ import {
   approvalAssignmentConflict,
   approvalWindow,
   officeApprovalExpired,
+  officeApprovalTiming,
   listOfficeApprovals,
   findOfficeApproval,
   officeApprovalContext,
@@ -101,6 +102,33 @@ beforeEach(() => {
         ]
       ];
     return [[]];
+  });
+});
+
+describe('office queue dates on December 5', () => {
+  const now = new Date('2026-12-05T19:00:00Z');
+  it('separates ended February dates from ongoing weekly requests without changing either record', async () => {
+    m.booking.mockResolvedValue([
+      { ...booking, id: 1, recurrence: 'ONCE', start_at: '2026-02-19 23:00:00', end_at: '2026-02-20 00:00:00' },
+      { ...booking, id: 4, recurrence: 'WEEKLY', start_at: '2026-02-19 23:00:00', end_at: '2026-02-20 00:00:00' },
+      { ...booking, id: 30, client_id: 9, recurrence: 'WEEKLY', booked_occurrence_count: 7, start_at: '2026-10-06 14:00:00', end_at: '2026-10-06 15:00:00' },
+      { ...booking, id: 80, client_id: 9, recurrence: 'WEEKLY', booked_occurrence_count: 53, start_at: '2026-12-04 23:00:00', end_at: '2026-12-05 00:00:00' }
+    ]);
+    const rows = await listOfficeApprovals(actor, { now });
+    expect(rows.find(r => r.id === 1 && r.source === 'booking')).toMatchObject({ pastRequestedTime: true, nextRequestedDate: null });
+    expect(rows.find(r => r.id === 4 && r.source === 'booking')).toMatchObject({ pastRequestedTime: false, startDate: '2026-02-19', nextRequestedDate: '2026-12-10' });
+    expect(rows.find(r => r.id === 30 && r.source === 'booking')).toMatchObject({ pastRequestedTime: true, nextRequestedDate: null, occurrenceCount: 7 });
+    expect(rows.find(r => r.id === 80 && r.source === 'booking')).toMatchObject({ pastRequestedTime: false, startDate: '2026-12-04', nextRequestedDate: '2026-12-11', occurrenceCount: 53 });
+    expect(m.execute.mock.calls.some(([sql]) => /^\s*(UPDATE|DELETE|INSERT)/i.test(sql))).toBe(false);
+  });
+  it('keeps legacy recurring room requests current instead of expiring their first date', async () => {
+    m.legacy.mockResolvedValue([{ ...booking, id: 9, recurrence: undefined, request_type: 'RECURRING', start_at: '2026-02-19 23:00:00', end_at: '2026-02-20 00:00:00', user_id: 525, location_id: 1 }]);
+    expect((await listOfficeApprovals(actor, { now })).find(r => r.source === 'legacy')).toMatchObject({ recurrence: 'WEEKLY', pastRequestedTime: false, nextRequestedDate: '2026-12-10' });
+  });
+  it('uses the original biweekly cadence, office timezone and end time for the next date', () => {
+    const r = { roomRequest: true, startDate: '2026-11-23', recurrence: 'BIWEEKLY', occurrenceCount: 27, timezone: 'America/Denver', slots: [{ startHour: 17, endHour: 19 }] };
+    expect(officeApprovalTiming(r, now)).toEqual({ pastRequestedTime: false, nextRequestedDate: '2026-12-07' });
+    expect(officeApprovalTiming({ ...r, recurrence: 'ONCE', startDate: '2026-12-04', slots: [{ startHour: 23, endHour: 24 }] }, new Date('2026-12-05T06:59:59Z'))).toEqual({ pastRequestedTime: false, nextRequestedDate: '2026-12-04' });
   });
 });
 it('combines the actual intake, calendar and legacy formats without colliding IDs', async () => {

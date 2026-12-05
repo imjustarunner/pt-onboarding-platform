@@ -6,6 +6,7 @@ import {normalizeOfficeRequestRecurrence} from '../../utils/scheduleRecurrence.j
 import {syncPersonalMailboxDisplayName} from '../personalMailboxDisplayName.service.js';
 import {insertOfficeRequestWindows,distinctOfficeRequestWindows,splitPendingOfficeRequest} from '../officeRequestWindows.service.js';
 import {listPendingOfficeBookingRequests} from '../pendingOfficeBookingRequests.service.js';
+import {listPendingSessionOfficeRequests} from '../pendingSessionOfficeRequests.service.js';
 let db,owned=false; const database=`codex_office_reconciliation_${process.pid}_${Date.now()}`;
 describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('office request and name reconciliation in MySQL',()=>{
  beforeAll(async()=>{
@@ -18,7 +19,7 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('office request and nam
    email_sender_identities:'id INT PRIMARY KEY,agency_id INT,identity_key VARCHAR(40),display_name TEXT,from_email TEXT',
    office_locations:'id INT PRIMARY KEY,name TEXT,timezone VARCHAR(50)',office_rooms:'id INT PRIMARY KEY,room_number INT,label TEXT,name TEXT',
    office_location_agencies:'office_location_id INT,agency_id INT',
-   office_booking_requests:'id INT PRIMARY KEY,requested_provider_id INT,office_location_id INT,room_id INT,start_at DATETIME,end_at DATETIME,recurrence VARCHAR(30),booked_occurrence_count INT,created_at DATETIME,status VARCHAR(30),request_type VARCHAR(40)'};
+   office_booking_requests:'id INT PRIMARY KEY,requested_provider_id INT,office_location_id INT,room_id INT,start_at DATETIME,end_at DATETIME,recurrence VARCHAR(30),booked_occurrence_count INT,created_at DATETIME,status VARCHAR(30),request_type VARCHAR(40),client_id INT,session_context_json JSON'};
   for(const [table,ddl] of Object.entries(tables))await db.query(`CREATE TABLE ${table} (${ddl})`);
   await db.query("INSERT INTO users (id,first_name,last_name,status) VALUES (8,'Test','Provider','ACTIVE'),(9,'Other','Provider','ACTIVE')");
  });
@@ -80,6 +81,26 @@ describe.skipIf(!process.env.SCHEDULING_TEST_MYSQL_PORT)('office request and nam
    {status:'PENDING',weekday:3,start_hour:17,end_hour:19,startDate:'2026-10-14'}]);
   expect(await splitPendingOfficeRequest(pool,{requestId:ids[0],agencyId:2})).toEqual([]);
   expect(await splitPendingOfficeRequest(pool,{requestId:ids[0],agencyId:99})).toEqual([]);
+ });
+
+ it('excludes JSON null and empty session references from reconciliation and respects tenant/request scope',async()=>{
+  const fixtures=[
+   [200,null,null], [201,null,{}], [202,null,{appointmentId:null,appointmentSeriesId:null}],
+   [203,null,{appointmentSeriesId:''}], [204,null,{appointmentSeriesId:'null'}], [205,null,{appointmentSeriesId:'   '}],
+   [206,0,{appointmentId:0}], [207,99,{agencyId:2}], [208,null,{appointmentId:501,agencyId:2}],
+   [209,null,{appointmentSeriesId:'series-1',agencyId:2}], [210,null,{appointmentId:'502',agencyId:2}],
+   [211,99,{agencyId:6}]
+  ];
+  for(const [id,client,context] of fixtures)await db.execute("INSERT INTO office_booking_requests (id,requested_provider_id,office_location_id,status,request_type,client_id,session_context_json) VALUES (?,8,1,'PENDING','PROVIDER_REQUEST',?,?)",[id,client,context===null?null:JSON.stringify(context)]);
+  for(const [id,office,status,type] of [[212,2,'PENDING','PROVIDER_REQUEST'],[213,1,'APPROVED','PROVIDER_REQUEST'],[214,1,'PENDING','MOVE_ASSIGNMENT']])
+   await db.execute('INSERT INTO office_booking_requests (id,requested_provider_id,office_location_id,status,request_type,client_id) VALUES (?,8,?,?,?,99)',[id,office,status,type]);
+  // MySQL JSON null is unquoted as the string "null", not SQL NULL. The old
+  // IS NOT NULL predicate incorrectly admitted ordinary office-only requests.
+  const [[legacy]]=await db.query("SELECT JSON_UNQUOTE(JSON_EXTRACT(session_context_json,'$.appointmentSeriesId')) IS NOT NULL AS oldMatch FROM office_booking_requests WHERE id=202");
+  expect(legacy.oldMatch).toBe(1);
+  expect((await listPendingSessionOfficeRequests(db,{agencyIds:[2]})).map(row=>row.id)).toEqual([207,208,209,210]);
+  expect((await listPendingSessionOfficeRequests(db,{agencyIds:[2],requestIds:[200,202,208,209,211]})).map(row=>row.id)).toEqual([208,209]);
+  expect((await db.query('SELECT DISTINCT status FROM office_booking_requests WHERE id BETWEEN 200 AND 211'))[0]).toEqual([{status:'PENDING'}]);
  });
 
 });

@@ -5,10 +5,11 @@ const m = vi.hoisted(() => ({
   context: vi.fn(),
   resolve: vi.fn(),
   audit: vi.fn(),
-  notify: vi.fn()
+  notify: vi.fn(),
+  list: vi.fn()
 }));
 vi.mock('../../services/officeApprovalWorkflow.service.js', () => ({
-  listOfficeApprovals: vi.fn(),
+  listOfficeApprovals: m.list,
   findOfficeApproval: m.find,
   officeApprovalContext: m.context,
   withOfficeDecisionLock: (fn) => fn(),
@@ -20,7 +21,7 @@ vi.mock('../../config/database.js', () => ({ default: {} }));
 vi.mock('../../models/AdminAuditLog.model.js', () => ({
   default: { logAction: m.audit }
 }));
-import { runOfficeDecision } from '../officeApprovalWorkflow.controller.js';
+import { list, runOfficeDecision } from '../officeApprovalWorkflow.controller.js';
 const request = {
   id: 878,
   source: 'intake',
@@ -50,6 +51,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.find.mockResolvedValue(request);
   m.context.mockResolvedValue({ rooms: [room], warnings: [] });
+});
+it('counts current requests in dashboard summaries while retaining every unresolved request in the full list', async () => {
+  const rows = [{ key: 'booking:1', pastRequestedTime: true }, { key: 'booking:80', pastRequestedTime: false }, { key: 'booking:4', pastRequestedTime: false }];
+  m.list.mockResolvedValue(rows);
+  const summary = res(), full = res();
+  await list({ ...req(), query: { summary: 1 } }, summary, error => { throw error; });
+  expect(summary.json).toHaveBeenCalledWith({ total: 2, pastTotal: 1, pendingTotal: 3 });
+  await list(req(), full, error => { throw error; });
+  expect(full.json).toHaveBeenCalledWith({ requests: rows, total: 3, currentTotal: 2, pastTotal: 1 });
+  expect(m.audit).not.toHaveBeenCalled();
 });
 it('rechecks availability on confirmation and passes the exact reviewed room/window to the original writer', async () => {
   const handler = vi.fn(async (r, response) => response.json({ ok: true })),

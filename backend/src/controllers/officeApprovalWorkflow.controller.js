@@ -15,10 +15,12 @@ import { splitPendingOfficeRequest } from '../services/officeRequestWindows.serv
 export async function list(req, res, next) {
   try {
     const requests = await listOfficeApprovals(req.user);
+    const pastTotal = requests.filter(request => request.pastRequestedTime).length;
+    const currentTotal = requests.length - pastTotal;
     res.json(
       req.query?.summary
-        ? { total: requests.length }
-        : { requests, total: requests.length }
+        ? { total: currentTotal, pastTotal, pendingTotal: requests.length }
+        : { requests, total: requests.length, currentTotal, pastTotal }
     );
   } catch (error) {
     next(error);

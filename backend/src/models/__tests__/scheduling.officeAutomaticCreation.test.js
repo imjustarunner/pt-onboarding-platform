@@ -29,6 +29,13 @@ it('keeps requests for additional office time pending for the existing approvers
   expect(await OfficeBookingRequest.create(input)).toMatchObject({ status: 'PENDING' });
   expect(m.settle).not.toHaveBeenCalled(); expect(m.notify).toHaveBeenCalledOnce();
 });
+it('alerts reviewers when automatic confirmation fails after the session request was saved', async () => {
+  m.settle.mockImplementation(async (_, row) => ({ ...row, autoApproved: false, approvalConflict: 'Room was just booked' }));
+  expect(await OfficeBookingRequest.create({ ...input, clientId: 9 })).toMatchObject({ id: 8, status: 'PENDING', autoApproved: false, approvalConflict: 'Room was just booked' });
+  expect(m.notify).toHaveBeenCalledWith(expect.objectContaining({ source: 'booking', id: 8, officeId: 1, providerId: 51 }));
+  expect(m.connection.commit).toHaveBeenCalledOnce();
+  expect(m.connection.rollback).not.toHaveBeenCalled();
+});
 it('does not create a request or session after a conflicting room allocation', async () => {
   m.allocate.mockRejectedValue(new Error('Room occupied'));
   await expect(OfficeBookingRequest.create({ ...input, clientId: 9 })).rejects.toThrow('Room occupied');

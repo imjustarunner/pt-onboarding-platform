@@ -96,7 +96,7 @@ function normalize(source, row) {
       ];
   const recurrence = intake
     ? row.requested_frequency || 'ONCE'
-    : row.recurrence || 'ONCE';
+    : row.recurrence || (source === 'legacy' && row.request_type === 'RECURRING' ? 'WEEKLY' : 'ONCE');
   // Existing weekly office requests are standing reservations without a six-week cutoff.
   const occurrenceCount =
     recurrence === 'ONCE'
@@ -174,6 +174,20 @@ export function officeApprovalExpired(request, now = new Date()) {
   if (!Number.isFinite(endHour)) return false;
   return mysqlDateTimeForDateHour(lastDate,endHour,request.timezone || 'America/Denver') <= toMysqlUtcDateTime(now);
 }
+export function officeApprovalTiming(request, now = new Date()) {
+  const pastRequestedTime = officeApprovalExpired(request, now);
+  let nextRequestedDate = null;
+  if (request.roomRequest && !pastRequestedTime) {
+    try {
+      // Use exactly the same remaining dates as approval, without changing the
+      // stored anchor/count or treating a session attachment as a reservation.
+      nextRequestedDate = approvalWindow(request, request.timezone, now).startDate;
+    } catch {
+      // Invalid or multi-window legacy requests stay in the current review queue.
+    }
+  }
+  return { pastRequestedTime, nextRequestedDate };
+}
 export async function listOfficeApprovals(actor, { now = new Date() } = {}) {
   const ids = await scope(actor);
   if (!ids.length) return [];
@@ -201,7 +215,7 @@ export async function listOfficeApprovals(actor, { now = new Date() } = {}) {
     ...intake.map((r) => normalize('intake', r)),
     ...legacy.map((r) => normalize('legacy', r))
   ].filter(request => !isOfficeAutomaticApproval(actor) || (request.key === actor.requestKey && (!actor.providerId || request.providerId === actor.providerId)))
-  .map(request=>({...request,pastRequestedTime:officeApprovalExpired(request,now), preservePast: isOfficeAutomaticApproval(actor) && actor.preservePast})).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  .map(request=>({...request,...officeApprovalTiming(request,now), preservePast: isOfficeAutomaticApproval(actor) && actor.preservePast})).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 export async function findOfficeApproval(actor, key) {
   parseOfficeApprovalKey(key);
@@ -247,7 +261,7 @@ export function approvalWindow(request, timezone, now = new Date()) {
   );
   if (!remaining.length)
     throw fail(
-      'These requested dates have ended. This request is no longer pending; submit a new request for future dates.'
+      'These requested dates have ended. The request is still unresolved; submit a new request for future dates.'
     );
   if (
     request.recurrence === 'MONTHLY' &&
