@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { h, reactive } from 'vue';
-const m = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), route: null, summary: {}, prefs: {} }));
+const m = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), route: null, summary: {}, prefs: {}, role: 'admin' }));
 vi.mock('../../../services/api', () => ({ default: { get: m.get, put: m.put, post: vi.fn() }, isApiRateLimited: () => false }));
 vi.mock('vue-router', () => ({ useRoute: () => m.route, useRouter: () => ({ push: vi.fn(), replace: vi.fn(), resolve: () => ({ href: '/dashboard' }) }) }));
-vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: { id: 7, role: 'admin' }, isAuthenticated: true }) }));
+vi.mock('../../../store/auth', () => ({ useAuthStore: () => ({ user: { id: 7, role: m.role }, isAuthenticated: true }) }));
 vi.mock('../../../store/agency', () => ({ useAgencyStore: () => ({ currentAgency: { id: 2, name: 'Practice' }, agencies: [{ id: 2, name: 'Practice' }, { id: 3, name: 'Other practice' }], userAgencies: [], hydrateAgencyById: vi.fn() }) }));
 import Grid from '../ScheduleAvailabilityGrid.vue';
 import Hub from '../../dashboard/ScheduleHubPanel.vue';
@@ -14,6 +14,7 @@ let wrapper;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-10T18:00:00Z'));
   setActivePinia(createPinia()); localStorage.clear(); clearScheduleSummaryCache(); vi.clearAllMocks();
+  m.role = 'admin';
   m.route = reactive({ path: '/dashboard', params: {}, query: {} });
   m.prefs = { schedule_display_prefs: { schedulePaletteVersion: 2, clientNameDisplay: 'full', unrelatedPreference: 'keep' } };
   m.summary = { providerId: 7, weekStart: '2026-11-09', scheduleEvents: [], scheduleAgencyIds: [2] };
@@ -22,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; clearScheduleSummaryCache(); vi.useRealTimers(); });
 const props = { userId: 7, agencyId: 2, mode: 'self', weekStartYmd: '2026-11-09', compactPageChrome: true };
-const stubs = { Teleport: false, RouterLink: true, ClinicalWorkspaceFrame: { template: '<div><slot /></div>' } };
+const stubs = { Teleport: false, RouterLink: true, UserAvatar:false, ClinicalWorkspaceFrame: { template: '<div><slot /></div>' } };
 async function mountGrid(overrides = {}) {
   wrapper = shallowMount(Grid, { props: { ...props, ...overrides }, global: { stubs }, attachTo: document.body });
   await flushPromises();
@@ -131,4 +132,106 @@ it('notifies the people picker when the calendar switches between a single organ
  expect(wrapper.emitted('schedule-organizations').at(-1)).toEqual([[2]]);
  state.activeScheduleAgencyIds=[2,3];await flushPromises();
  expect(wrapper.emitted('schedule-organizations').at(-1)).toEqual([[2,3]]);
+});
+
+it('saves the single-color switch and chosen color while keeping individual custom colors available',async()=>{
+ const state=await mountGrid();m.put.mockClear();
+ state.scheduleColors={...state.scheduleColors,school:'#abcdef',office_assigned:'#123456'};
+ const button=wrapper.findAll('button[role="switch"]').find(b=>b.text()==='turn off the color');
+ expect(button).toBeTruthy();await button.trigger('click');await flushPromises();
+ expect(button.attributes('aria-checked')).toBe('true');
+ await wrapper.get('input[aria-label="Calendar color"]').setValue('#223344');await flushPromises();
+ const saved=m.put.mock.calls.at(-1)[1];
+ expect(saved).toMatchObject({schedule_display_prefs:{singleColorEnabled:true,singleColor:'#223344'},schedule_color_overrides:{school:'#abcdef',office_assigned:'#123456'}});
+ expect(new Set(Object.values(state.displayScheduleColors))).toEqual(new Set(['#223344']));
+ await button.trigger('click');await flushPromises();
+ expect(button.attributes('aria-checked')).toBe('false');
+ expect(state.displayScheduleColors.school).toBe('#abcdef');expect(state.displayScheduleColors.office_assigned).toBe('#123456');
+});
+const subject={id:8,firstName:'Calendar',lastName:'Owner',profilePhotoUrl:'/uploads/test-owner.jpg'};
+const targetPrefs={subject,schedule_display_prefs:{singleColorEnabled:true,singleColor:'#123456',schedulePaletteVersion:2,scheduleDefaultsVersion:1,rowHeightMode:'compact',hideWeekend:false,showMyRooms:false,scheduleSideBySide:false,layoutDefaultsVersion:2},schedule_color_overrides:{school:'#654321'}};
+function mockAssistedCalendar(){
+ m.prefs.schedule_display_prefs={...m.prefs.schedule_display_prefs,scheduleDefaultsVersion:1,rowHeightMode:'xl'};
+ m.summary={...m.summary,providerId:8,scheduleSubject:subject};
+ const get=m.get.getMockImplementation();
+ m.get.mockImplementation((url,options)=>url.endsWith('/schedule-display-preferences')?Promise.resolve({data:targetPrefs}):get(url,options));
+}
+it.each(['support','admin','clinical_practice_assistant','super_admin','superadmin'])('gives %s explicit scoped editing with the calendar owner’s photo and restores the viewer afterward',async role=>{
+ m.role=role;mockAssistedCalendar();
+ const state=await mountGrid({userId:8,mode:'admin'});m.put.mockClear();
+ const banner=wrapper.get('[data-testid="schedule-subject-banner"]');
+ expect(banner.text()).toContain('Calendar Owner’s schedule');
+ expect(banner.get('img').attributes('src')).toContain('test-owner.jpg');
+ expect(m.get.mock.calls.some(([url])=>url.endsWith('/schedule-display-preferences'))).toBe(false);
+ await banner.get('button').trigger('click');await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(true);expect(state.activeSettingsSection).toBe('layout');expect(state.calendarSettingsOpen).toBe(true);
+ expect(banner.text()).toContain('Changes here save to Calendar Owner');
+ expect(state.singleColorEnabled).toBe(true);expect(state.rowHeightMode).toBe('compact');
+ expect(m.put).not.toHaveBeenCalled();
+ state.singleScheduleColor='#abcdef';await state.saveScheduleColors();await flushPromises();
+ expect(m.put).toHaveBeenCalledWith('/users/8/schedule-display-preferences',expect.objectContaining({schedule_display_prefs:{singleColorEnabled:true,singleColor:'#abcdef',schedulePaletteVersion:2}}),expect.anything());
+ state.rowHeightMode='large';state.setCalendarDisplayTimezone('America/New_York');await flushPromises();
+ await banner.get('button').trigger('click');await flushPromises();
+ expect(m.put.mock.calls.at(-1)[0]).toBe('/users/8/schedule-display-preferences');
+ expect(m.put.mock.calls.at(-1)[1].schedule_display_prefs.rowHeightMode).toBe('large');
+ expect(state.editingScheduleDisplay).toBe(false);expect(state.singleColorEnabled).toBe(false);expect(state.rowHeightMode).toBe('xl');expect(state.calendarDisplayTimezone).toBe('');
+ expect(m.put.mock.calls.some(([url])=>url==='/users/8/preferences')).toBe(false);
+});
+it('lets providers see the owner identity without offering delegated display edits',async()=>{
+ m.role='provider';mockAssistedCalendar();await mountGrid({userId:8,mode:'admin'});
+ expect(wrapper.get('[data-testid="schedule-subject-banner"]').text()).toContain('Calendar Owner’s schedule');
+ expect(wrapper.get('[data-testid="schedule-subject-banner"]').find('button').exists()).toBe(false);
+});
+it('flushes pending display edits to their captured owner when switching staff calendars',async()=>{
+ mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
+ await state.toggleAssistedDisplay();await flushPromises();m.put.mockClear();
+ state.rowHeightMode='large';await flushPromises();
+ await wrapper.setProps({userId:9});await flushPromises();
+ expect(m.put.mock.calls[0][0]).toBe('/users/8/schedule-display-preferences');
+ expect(m.put.mock.calls[0][1].schedule_display_prefs.rowHeightMode).toBe('large');
+ expect(state.editingScheduleDisplay).toBe(false);
+ expect(m.put.mock.calls.some(([url])=>url==='/users/9/schedule-display-preferences')).toBe(false);
+});
+it('captures colors before a slow save and never copies a later calendar’s values to its old owner',async()=>{
+ mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
+ await state.toggleAssistedDisplay();await flushPromises();m.put.mockClear();
+ let finish;
+ m.get.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ state.singleScheduleColor='#112233';const saving=state.saveScheduleColors();
+ await wrapper.setProps({userId:9});await flushPromises();
+ state.singleScheduleColor='#aabbcc';finish({data:targetPrefs});await saving;
+ expect(m.put.mock.calls.find(([url])=>url==='/users/8/schedule-display-preferences')[1].schedule_display_prefs.singleColor).toBe('#112233');
+});
+it('reports denied assisted access without entering the editing mode',async()=>{
+ mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
+ m.get.mockRejectedValueOnce({response:{status:403,data:{error:{message:'Access denied'}}}});
+ await state.toggleAssistedDisplay();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(false);expect(wrapper.get('[data-testid="schedule-subject-banner"] [role="alert"]').text()).toBe('Access denied');
+});
+it('honors custom colors and a uniform palette for school, office, meetings and external items in calendar and agenda views',async()=>{
+ const state=await mountGrid();
+ const blocks=[{kind:'school',isSchoolRail:true,schoolColor:'#ff0000'},{kind:'school-soft'},{kind:'school-closure'},{kind:'request'},{kind:'oa',officeStatus:'occupied'},{kind:'oa',officeStatus:'vacant'},{kind:'oa'},{kind:'ot'},{kind:'ob'},{kind:'sevt',eventKind:'TEAM_MEETING',meetingSubtype:'town_hall'},{kind:'supv'},{kind:'gbusy'},{kind:'peerbusy',peerUserId:9}];
+ state.scheduleColors={...state.scheduleColors,school:'#112233',school_soft:'#112233',school_closure:'#112233',request:'#112233',office_assigned:'#112233',office_occupied:'#112233',office_vacant:'#112233',office_temporary:'#112233',office_booked:'#112233'};
+ for(const block of blocks.slice(0,9))expect(state.cellBlockStyle(block)['--blockFill']).toBe('rgba(17, 34, 51, 0.12)');
+ state.singleColorEnabled=true;state.singleScheduleColor='#445566';
+ for(const block of blocks){expect(state.cellBlockStyle(block)['--blockFill']).toBe('rgba(68, 85, 102, 0.12)');expect(state.agendaItemStyle(block)['--blockFill']).toBe('rgba(68, 85, 102, 0.12)');}
+});
+
+it('restores a saved single-color preference on the owner’s next visit',async()=>{
+ m.prefs.schedule_display_prefs={scheduleDefaultsVersion:1,schedulePaletteVersion:2,singleColorEnabled:true,singleColor:'#789abc'};
+ const state=await mountGrid();
+ expect(state.singleColorEnabled).toBe(true);expect(new Set(Object.values(state.displayScheduleColors))).toEqual(new Set(['#789ABC']));
+ expect(wrapper.get('input[aria-label="Calendar color"]').element.value).toBe('#789abc');
+});
+it('keeps assisted editing open and retries a failed save before finishing',async()=>{
+ mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
+ await state.toggleAssistedDisplay();await flushPromises();
+ state.rowHeightMode='large';await flushPromises();
+ m.put.mockRejectedValueOnce(Error('Connection interrupted'));
+ await state.toggleAssistedDisplay();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(true);expect(wrapper.get('[data-testid="schedule-subject-banner"] [role="alert"]').text()).toContain('could not be saved');
+ await state.toggleAssistedDisplay();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(false);
+ expect(wrapper.get('[data-testid="schedule-subject-banner"]').find('[role="alert"]').exists()).toBe(false);
+ expect(m.put.mock.calls.at(-1)[1].schedule_display_prefs.rowHeightMode).toBe('large');
 });

@@ -237,3 +237,10 @@ describe('cross-organization team calendar', () => {
     expect(JSON.stringify(result)).not.toMatch(/client|appointment|agency|joinUrl|roomId/i);
   });
 });
+
+it('retains the authorized staff identity and photo in each schedule projection without event details',()=>{
+ const scheduleSubject={id:12,firstName:'Staff',lastName:'Fixture',profilePhotoUrl:'/uploads/staff.jpg'};
+ const payload={providerId:12,scheduleSubject,scheduleEvents:[],officeEvents:[],supervisionSessions:[],weekStart:'2026-11-09'};
+ for(const project of [toBusyOnlyScheduleSummary,toTypedPeerScheduleSummary,toPeerAvailabilitySummary])expect(project(payload).scheduleSubject).toEqual(scheduleSubject);
+ expect(projectTeamCalendar(payload,{detailLevel:'availability',allowedDetailAgencies:[2],timeZone:'America/Denver'}).scheduleSubject).toEqual(scheduleSubject);
+});

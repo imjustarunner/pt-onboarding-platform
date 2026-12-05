@@ -53,6 +53,7 @@ import { fileURLToPath } from 'url';
 import { getUserCapabilities, buildAgencyAccessCaps } from '../utils/capabilities.js';
 import { resolveRequiresPasswordChange } from '../utils/passwordPolicy.js';
 import { checkPasswordBasics } from '../utils/passwordValidation.js';
+import { scheduleDisplaySubject } from '../services/scheduleDisplayPreferences.service.js';
 import { publicUploadsUrlFromStoredPath } from '../utils/uploads.js';
 import { sanitizePsychologyTodayUrl } from '../utils/psychologyTodayUrl.js';
 import OfficeScheduleMaterializer from '../services/officeScheduleMaterializer.service.js';
@@ -6088,6 +6089,7 @@ export const getUserScheduleSummary = async (req, res, next) => {
     let fullPayload = {
       ok: true,
       detailLevel: 'full',
+      scheduleSubject:scheduleDisplaySubject(provider),
       providerId,
       agencyId,
       includeAllAgencies: !!includeAllAgencies,

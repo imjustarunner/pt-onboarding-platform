@@ -8,7 +8,10 @@ import {
 } from '../controllers/pushSubscription.controller.js';
 
 import {emailSignatureNote} from '../controllers/emailSignatureNote.controller.js';
+import {getScheduleDisplayPreferences,putScheduleDisplayPreferences} from '../controllers/scheduleDisplayPreferences.controller.js';
 const router = express.Router();
+router.get('/:userId/schedule-display-preferences',authenticate,getScheduleDisplayPreferences);
+router.put('/:userId/schedule-display-preferences',authenticate,putScheduleDisplayPreferences);
 router.get('/me/email-signature-note',authenticate,emailSignatureNote);
 router.put('/me/email-signature-note',authenticate,emailSignatureNote);
 

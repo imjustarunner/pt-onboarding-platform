@@ -90,7 +90,7 @@ export function toPeerAvailabilitySummary(payload = {}) {
     seen.add(key);
     busyBlocks.push({ startAt: block.startAt, endAt: block.endAt, activityType, title: { session: 'Session', meeting: 'Meeting', busy: 'Busy' }[activityType] });
   }
-  return { ok: true, detailLevel: 'availability', weekStart: payload.weekStart, weekEnd: payload.weekEnd, busyBlocks };
+  return { ok: true, ...(payload.scheduleSubject ? {scheduleSubject:payload.scheduleSubject} : {}), detailLevel: 'availability', weekStart: payload.weekStart, weekEnd: payload.weekEnd, busyBlocks };
 }
 
 function intervalFromRow(row, startKeys = ['startAt', 'start_at', 'start'], endKeys = ['endAt', 'end_at', 'end']) {
@@ -413,6 +413,7 @@ export function toTypedPeerScheduleSummary(payload = {}) {
     ok: true,
     detailLevel: 'typed',
     providerId: payload.providerId,
+    scheduleSubject:payload.scheduleSubject,
     agencyId: payload.agencyId,
     includeAllAgencies: !!payload.includeAllAgencies,
     scheduleAgencyIds: payload.scheduleAgencyIds || [],
@@ -503,6 +504,7 @@ export function toBusyOnlyScheduleSummary(payload = {}) {
     ok: true,
     detailLevel: 'busy',
     providerId: payload.providerId,
+    scheduleSubject:payload.scheduleSubject,
     agencyId: payload.agencyId,
     includeAllAgencies: !!payload.includeAllAgencies,
     scheduleAgencyIds: payload.scheduleAgencyIds || [],
@@ -616,5 +618,5 @@ export function projectTeamCalendar(payload, { detailLevel, allowedDetailAgencie
     const { startAt, endAt } = block;
     busyBlocks.set(`${startAt}|${endAt}`, detailLevel === 'busy' ? { startAt, endAt, activityType: 'busy', title: 'Busy' } : block);
   }
-  return { ok: true, detailLevel: 'availability', weekStart: payload.weekStart, weekEnd: payload.weekEnd, busyBlocks: [...busyBlocks.values()] };
+  return { ok: true, ...(payload.scheduleSubject ? {scheduleSubject:payload.scheduleSubject} : {}), detailLevel: 'availability', weekStart: payload.weekStart, weekEnd: payload.weekEnd, busyBlocks: [...busyBlocks.values()] };
 }
