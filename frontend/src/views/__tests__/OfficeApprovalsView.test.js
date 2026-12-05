@@ -185,3 +185,45 @@ it('removes a decided request immediately while the background queue refresh is 
  expect(w.findAll('.request').map(row=>row.text()).join(' ')).not.toContain('Randy');
  expect(w.text()).toContain('Decision saved');expect(w.vm.$.setupState.saving).toBe(false);w.unmount();
 });
+
+it('defaults to current dates, keeps ended requests accessible, and searches within the selected view', async () => {
+  const past = { ...request('booking:1', 'Historical Provider', 'Calendar request'), id: 1, startDate: '2026-02-19', pastRequestedTime: true };
+  m.get.mockResolvedValue({ data: { requests: [...requests, past] } });
+  const w = mountView(); await flushPromises();
+  expect(w.findAll('.request')).toHaveLength(3);
+  expect(w.get('h1 .count').text()).toBe('3');
+  expect(w.get('.queue-periods').text()).toContain('Past dates (1)');
+  expect(w.findAll('.request').some(row => row.text().includes('Historical Provider'))).toBe(false);
+  await w.findAll('.queue-periods button').find(button => button.text() === 'Past dates (1)').trigger('click');
+  expect(w.findAll('.request')).toHaveLength(1);
+  expect(w.get('.request').text()).toContain('Past dates · unresolved');
+  await w.get('input[type=search]').setValue('Chase');
+  expect(w.findAll('.request')).toHaveLength(0);
+  expect(w.text()).toContain('No requests match this view.');
+  await w.get('input[type=search]').setValue('');
+  await w.findAll('.queue-periods button').find(button => button.text() === 'All pending (4)').trigger('click');
+  expect(w.findAll('.request')).toHaveLength(4);
+  expect(m.post).not.toHaveBeenCalled(); w.unmount();
+});
+
+it('opens an ended request from a notification and explains that session details do not confirm a room', async () => {
+  const past = { ...request('booking:63', 'Historical Session', 'Calendar request'), id: 63, clientLinked: true, pastRequestedTime: true };
+  m.query = { request: past.key };
+  m.get.mockImplementation(async url => ({ data: url.endsWith('/context') ? { ...context, request: past } : { requests: [past, ...requests] } }));
+  const w = mountView(); await flushPromises();
+  expect(w.findAll('.request')).toHaveLength(1);
+  expect(w.get('.queue-periods button[aria-pressed=true]').text()).toBe('Past dates (1)');
+  expect(w.get('.past-request').text()).toContain('still unresolved');
+  expect(w.get('.session-pending').text()).toContain('does not confirm a room reservation');
+  expect(w.get('.request-facts').text()).toContain('room request is still pending');
+  expect(m.post).not.toHaveBeenCalled(); w.unmount();
+});
+
+it('shows the next remaining weekly date while retaining the original series anchor', async () => {
+  const ongoing = { ...requests[1], startDate: '2026-02-19', nextRequestedDate: '2026-12-10', pastRequestedTime: false };
+  m.get.mockResolvedValue({ data: { requests: [ongoing] } });
+  const w = mountView(); await flushPromises();
+  expect(w.get('.request').text()).toContain('Next: Thu, Dec 10, 2026');
+  expect(w.get('.request').text()).toContain('Series began Thu, Feb 19, 2026');
+  w.unmount();
+});

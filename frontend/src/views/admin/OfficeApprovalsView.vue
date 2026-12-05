@@ -3,11 +3,11 @@
     <header v-if="!embedded">
       <div>
         <h1>
-          Office Approvals <span class="count">{{ requests.length }}</span>
+          Office Approvals <span class="count">{{ currentRequests.length }}</span>
         </h1>
         <p>
-          Every office request, together. Review the room and recurring dates
-          before deciding.
+          Review current office requests. Unresolved requests whose dates have
+          ended are kept under Past dates.
         </p>
       </div>
       <nav>
@@ -41,6 +41,12 @@
       </p>
       <div v-else class="workspace" :class="{ 'detail-open': !!selectedKey }">
         <aside v-if="!embedded" class="queue">
+          <div class="queue-periods" role="group" aria-label="Request dates">
+            <button v-for="period in periods" :key="period.value" type="button"
+              :aria-pressed="queuePeriod === period.value" @click="changePeriod(period.value)">
+              {{ period.label }} ({{ period.count }})
+            </button>
+          </div>
           <label
             >Find a request<input
               v-model="search"
@@ -48,8 +54,10 @@
               placeholder="Name, building, or request number"
           /></label>
           <p class="muted">
-            {{ filtered.length }} pending · all request sources
+            {{ filtered.length }} {{ queuePeriod === 'past' ? 'unresolved · dates ended' : 'pending · all request sources' }}
           </p>
+          <p v-if="queuePeriod === 'past'" class="muted">These requests retain their original history. Their requested dates have ended.</p>
+          <p v-if="!filtered.length" role="status">{{ queuePeriod === 'current' ? 'No current requests match.' : 'No requests match this view.' }}</p>
           <button
             v-for="r in filtered"
             :key="r.key"
@@ -60,8 +68,10 @@
             <strong>{{ r.providerName || 'Provider' }}</strong>
             <span>{{ [r.officeName, r.roomLabel].filter(Boolean).join(' · ') || 'Office preferences included' }}</span>
             <span v-if="r.clientLinked" class="session-badge">Client session attached</span>
-            <span>{{ date(r.startDate) }} · {{ hours(r) }}</span
+            <span>{{ r.nextRequestedDate && r.nextRequestedDate !== r.startDate ? 'Next: ' : '' }}{{ date(r.nextRequestedDate || r.startDate) }} · {{ hours(r) }}</span
             ><span class="frequency">{{ r.frequencyLabel }}</span>
+            <small v-if="r.nextRequestedDate && r.nextRequestedDate !== r.startDate">Series began {{ date(r.startDate) }}</small>
+            <small v-if="r.pastRequestedTime">Past dates · unresolved</small>
             <small>{{ r.sourceLabel }} · #{{ r.id }}</small>
           </button>
         </aside>
@@ -72,7 +82,7 @@
           tabindex="-1"
         >
           <button v-if="!embedded" class="back btn btn-secondary" @click="clearSelection">
-            ← All requests ({{ requests.length }})
+            ← Request list
           </button>
           <p v-if="contextLoading" role="status">
             Checking rooms and recurring dates…
@@ -91,8 +101,14 @@
               <div><span class="fact-label">Requested office</span><strong>{{ requestedOfficeLabel }}</strong>
                 <small>{{ review.request.openToAlternativeRoom ? 'Other rooms may be considered' : 'Requested room only' }}</small></div>
               <div><span class="fact-label">Booking purpose</span><strong :class="{ 'session-badge': review.request.clientLinked }">{{ review.request.clientLinked ? 'Client session attached' : 'Office reservation only' }}</strong>
-                <small>{{ review.request.clientLinked ? 'Approving provides the room for this session.' : 'No client session is attached to this request.' }}</small></div>
+                <small>{{ review.request.clientLinked ? 'Session details are attached; the room request is still pending.' : 'No client session is attached to this request.' }}</small></div>
             </section>
+            <p v-if="review.request.clientLinked" class="warning session-pending" role="status">
+              Available rooms are normally booked automatically for client sessions. This room booking is still pending; review availability below. The attachment alone does not confirm a room reservation.
+            </p>
+            <p v-if="review.request.pastRequestedTime" class="warning past-request" role="status">
+              The requested dates have ended. This record is still unresolved. Reviewing it does not create a future reservation.
+            </p>
             <section class="summary">
               <strong>{{ review.request.frequencyLabel }}</strong>
               <span
@@ -384,11 +400,20 @@ const selectedKey = ref(''),
   showAlternatives = ref(false),
   alternativeAcknowledged = ref(false);
 const showConflicts = ref(route.query.tab === 'conflicts');
+const queuePeriod = ref(['current', 'past', 'all'].includes(route.query.period) ? route.query.period : 'current');
 let contextVersion = 0;
 let loadVersion = 0;
 const decidedKeys = new Set();
+const currentRequests = computed(() => requests.value.filter(request => !request.pastRequestedTime));
+const pastRequests = computed(() => requests.value.filter(request => request.pastRequestedTime));
+const periods = computed(() => [
+  { value: 'current', label: 'Current requests', count: currentRequests.value.length },
+  { value: 'past', label: 'Past dates', count: pastRequests.value.length },
+  { value: 'all', label: 'All pending', count: requests.value.length }
+]);
 const filtered = computed(() =>
   requests.value.filter((r) =>
+    (queuePeriod.value === 'all' || (queuePeriod.value === 'past' ? r.pastRequestedTime : !r.pastRequestedTime)) &&
     `${r.providerName} ${r.officeName} ${r.key}`
       .toLowerCase()
       .includes(search.value.toLowerCase())
@@ -489,6 +514,8 @@ async function load({ background = false } = {}) {
 }
 async function select(key) {
   const version = ++contextVersion;
+  const selected = requests.value.find(request => request.key === key);
+  if (selected && queuePeriod.value !== 'all') queuePeriod.value = selected.pastRequestedTime ? 'past' : 'current';
   selectedKey.value = key;
   review.value = null;
   detailError.value = '';
@@ -497,7 +524,7 @@ async function select(key) {
   acknowledged.value = false;
   comment.value = '';
   roomId.value = null;
-  if (!props.embedded) router.replace({ query: { ...route.query, request: key, tab: 'requests' } });
+  if (!props.embedded) router.replace({ query: { ...route.query, request: key, tab: 'requests', period: queuePeriod.value } });
   await nextTick();
   detailElement.value?.focus({ preventScroll: true });
   try {
@@ -523,7 +550,11 @@ function clearSelection() {
   contextVersion++;
   selectedKey.value = '';
   review.value = null;
-  if (!props.embedded) router.replace({ query: { ...route.query, request: undefined } });
+  if (!props.embedded) router.replace({ query: { ...route.query, request: undefined, period: queuePeriod.value } });
+}
+function changePeriod(period) {
+  queuePeriod.value = period;
+  clearSelection();
 }
 async function separateWindows() {
   saving.value = true;
@@ -584,6 +615,9 @@ watch(() => props.requestKey, key => { if (key) select(key); });
 </script>
 <style scoped>
 .office-approvals.embedded { padding: 0; }
+.queue-periods { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.queue-periods button { padding: 8px 10px; border: 1px solid var(--border, #d5ded9); border-radius: 8px; background: var(--bg-card, #fff); color: inherit; cursor: pointer; }
+.queue-periods button[aria-pressed="true"] { background: var(--primary, #24664d); color: #fff; }
 .embedded .workspace { display: block; }
 .embedded .detail { padding: 0; border: 0; }
 

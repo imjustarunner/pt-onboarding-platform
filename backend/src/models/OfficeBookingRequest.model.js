@@ -25,7 +25,11 @@ class OfficeBookingRequest {
       const sessionBooking = Number(input.clientId) > 0 || Number(context.appointmentId) > 0 || !!context.appointmentSeriesId;
       if (sessionBooking) {
         const { settleOfficeRequest } = await import('../services/officeAutomaticApproval.service.js');
-        return await settleOfficeRequest({ source: 'booking', id: result.id, providerId: result.requested_provider_id, officeId: result.office_location_id, agencyId: context.agencyId }, result);
+        const settled = await settleOfficeRequest({ source: 'booking', id: result.id, providerId: result.requested_provider_id, officeId: result.office_location_id, agencyId: context.agencyId }, result);
+        // Failed automatic confirmation leaves a durable pending request. Route
+        // it to the same reviewers as a manual request instead of losing the alert.
+        if (!settled.autoApproved) await this.notifyPending(settled);
+        return settled;
       }
       await this.notifyPending(result);
       return result;
