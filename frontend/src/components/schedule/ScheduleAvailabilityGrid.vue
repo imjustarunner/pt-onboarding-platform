@@ -13965,7 +13965,7 @@ const bookingDurationDecision=ref(null);
 let bookingDurationResolve=null;
 function decideBookingDurationCode(accept){
   const decision=bookingDurationDecision.value;
-  if(accept && decision?.proposedCode)bookingServiceCode.value=decision.proposedCode;
+  if(accept && decision?.proposedCode)onEditorPrimaryServiceCode(decision.proposedCode,{preserveDuration:true});
   if(!accept)modalError.value='Review the entered time and service code before saving.';
   bookingDurationDecision.value=null;
   const resolve=bookingDurationResolve;bookingDurationResolve=null;resolve?.(!!accept);
@@ -14955,11 +14955,7 @@ const appointmentEditKindLabel = computed(() => {
 
 const modalDurationLabel = computed(() => {
   if (isScheduleEventAllDayUi.value) return 'All day';
-  const startH = Number(effectiveModalStartHour.value ?? modalHour.value ?? 0);
-  const endH = Number(modalEndHour.value || 0);
-  const startM = Number(modalStartMinute.value || 0);
-  const endM = Number(modalEndMinute.value || 0);
-  const mins = Math.max(0, (endH * 60 + endM) - (startH * 60 + startM));
+  const mins = modalSessionDurationMinutes.value;
   if (!mins) return '—';
   if (mins % 60 === 0) {
     const h = mins / 60;
@@ -16228,7 +16224,7 @@ function onEditorTenantServiceId(id) {
   editorTenantServiceId.value = Number(id || 0);
 }
 
-function onEditorPrimaryServiceCode(value) {
+function onEditorPrimaryServiceCode(value, {preserveDuration = false} = {}) {
   const code = normalizeCodeValue(value);
   const previousCode=bookingServiceCode.value,previousServiceId=editorTenantServiceId.value;
   bookingServiceCode.value = code;
@@ -16237,7 +16233,7 @@ function onEditorPrimaryServiceCode(value) {
   // Only an explicit selection applies a duration. Catalog refreshes and opening
   // saved appointments must never replace their recorded service times.
   const option = service || bookingServiceCodeOptions.value.find(row => row.code === code);
-  if(applyEditorServiceDuration(option)===false){bookingServiceCode.value=previousCode;editorTenantServiceId.value=previousServiceId;}
+  if(!preserveDuration && applyEditorServiceDuration(option)===false){bookingServiceCode.value=previousCode;editorTenantServiceId.value=previousServiceId;}
 }
 
 function applyEditorServiceDuration(service) {
@@ -16934,6 +16930,7 @@ function onEditorEndTime(t) {
   const [startHour, startMinute] = editorStartTime.value.split(':').map(Number);
   const endMinutes = endMinutesForClock(startHour * 60 + startMinute, rawHour * 60 + mm, allowsOvernightSession.value);
   const hh = Math.floor(endMinutes / 60);
+  bookingEndTimeEdited.value = true;
   if (isScheduleEventEditMode.value) {
     scheduleEventEditForm.value.endAt = sessionEndWall(editorDateYmd.value, hh, mm).slice(0, 16);
     return;
@@ -16943,7 +16940,6 @@ function onEditorEndTime(t) {
     supvEndIsoLocal.value = `${ymd}T${String(hh).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')}`;
     return;
   }
-  bookingEndTimeEdited.value = true;
   modalEndHour.value = hh;
   modalEndMinute.value = isSessionBookingRequestType.value ? mm : snapQuarterMinute(mm);
   onChooserWhenChanged?.();
@@ -18455,13 +18451,24 @@ const bookingSessionSummaryHint = computed(() => {
   const kind = inferredSessionIsGroup.value ? 'group' : 'individual';
   return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} ${modality.toLowerCase()} session — pick the service code and location.`;
 });
+// The edit form has its own timestamps. The chooser values describe the slot
+// originally opened and must not drive code review after an appointment is edited.
 const modalSessionDurationMinutes = computed(() => {
-  const startH = Number(modalHour.value || 0);
-  const endH = Number(modalEndHour.value || startH + 1);
+  if (isScheduleEventEditMode.value || isSupervisionEditMode.value) {
+    const scheduleEdit = isScheduleEventEditMode.value;
+    const startAt = scheduleEdit ? scheduleEventEditForm.value.startAt : supvStartIsoLocal.value;
+    const endAt = scheduleEdit ? scheduleEventEditForm.value.endAt : supvEndIsoLocal.value;
+    const zone = (scheduleEdit && scheduleEventEditTimeZone.value) || scheduleMeetingTimeZone();
+    const start = zonedDatetimeLocalToIso(startAt, zone), end = zonedDatetimeLocalToIso(endAt, zone);
+    const minutes = (Date.parse(end) - Date.parse(start)) / 60000;
+    return Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+  }
+  const startH = Number(effectiveModalStartHour.value ?? modalHour.value ?? 0);
+  const endH = Number(modalEndHour.value);
   const startM = Number(modalStartMinute.value || 0);
   const endM = Number(modalEndMinute.value || 0);
   const mins = (endH * 60 + endM) - (startH * 60 + startM);
-  return Number.isFinite(mins) && mins > 0 ? mins : 60;
+  return Number.isFinite(mins) && mins > 0 ? mins : 0;
 });
 const bookingServiceSelectionIssue = computed(() => {
   const code = normalizeCodeValue(bookingServiceCode.value);
@@ -18590,10 +18597,8 @@ const preferDefaultServiceLocation = ({ force = false, preferSchool = false } = 
   editorSchoolOrganizationId.value=Number(hit?.schoolOrganizationId || 0);
 };
 
-watch(modalSessionDurationMinutes,(minutes,previous)=>{
-  if(!showRequestModal.value || !Number(editorAppointmentId.value) || editorHydratingAppointment.value || !editorAppointmentBaseline.value?.hydrated || !previous || minutes===previous || bookingDurationDecision.value)return;
-  void reviewBookingDurationCode();
-});
+// Review the completed time/code combination when saving. Opening a blocking
+// decision between start, end and service edits prevents the provider finishing them.
 let bookingUnitPreviewGeneration = 0;
 const refreshBookingUnitPreview = async () => {
   const generation = ++bookingUnitPreviewGeneration;
@@ -28371,6 +28376,7 @@ const beginEditScheduleStackItem = async (item) => {
   const eid = Number(item?.eventId || 0);
   if (!eid) return;
   scheduleEventEditError.value = '';
+  bookingEndTimeEdited.value = false;
   scheduleEventEditId.value = eid;
   const agencyId = Number(item?.agencyId || 0) || 0;
   const clientId = parseClientIdFromScheduleEvent(item);

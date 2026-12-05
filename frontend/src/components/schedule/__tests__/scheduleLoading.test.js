@@ -713,7 +713,7 @@ it('defaults a new one-hour session to eligible 90837 without changing a saved s
  const state=await mount();
  // The catalog is shared for a booking context, so provide its response before opening.
  const fallback=m.get.getMockImplementation();m.get.mockImplementation(async(url,...args)=>url==='/office-schedule/booking-metadata'?{data:{serviceCodes:[{code:'90832',defaultDurationMinutes:30},{code:'90837',defaultDurationMinutes:60}],serviceLocations:[]}}:fallback(url,...args));
- state.requestType='individual_session';state.showRequestModal=true;state.modalHour=13;state.modalEndHour=14;await flushPromises();state.bookingServiceCode='';
+ state.requestType='individual_session';state.showRequestModal=true;state.modalHour=13;state.modalStartHour=13;state.modalStartMinute=0;state.modalEndHour=14;state.modalEndMinute=0;await flushPromises();state.bookingServiceCode='';
  await state.loadBookingMetadataForProvider();expect(state.bookingServiceCode).toBe('90837');expect(state.editorEndTime).toBe('14:00');
  expect(m.get.mock.calls.filter(([url])=>url==='/office-schedule/booking-metadata')).toHaveLength(1);
  state.editorAppointmentId=88;state.bookingServiceCode='90832';await state.loadBookingMetadataForProvider();expect(state.bookingServiceCode).toBe('90832');expect(state.editorEndTime).toBe('14:00');
@@ -957,15 +957,98 @@ it('submits every canonical appointment through durable background booking with 
  expect(result.data.job.status).toBe('queued');expect(m.post).toHaveBeenCalledWith('/appointments',expect.objectContaining({backgroundBooking:true,clientRequestId:expect.stringMatching(/^[a-f0-9-]{36}$/i),reviewBookingConflicts:true}),{skipGlobalLoading:true});
 });
 
-it('shows a foreground code review after correcting the time of an existing unsigned past session',async()=>{
+it('shows a foreground code review on Save after correcting an existing unsigned past session',async()=>{
  const state=await mount();state.selfScheduleAgencyOptions=[{id:450,organization_type:'agency',feature_flags:{medicalBillingEnabled:true}}];state.selectedActionAgencyId=450;state.requestType='individual_session';state.showRequestModal=true;await flushPromises();
  state.editorHydratingAppointment=true;state.editorAppointmentId=101;state.editorPracticeCategory='mental_health';state.bookingServiceCode='90837';state.modalDay='Monday';state.modalStartHour=9;state.modalStartMinute=0;state.modalEndHour=10;state.modalEndMinute=0;state.editorAppointmentBaseline={id:101,hydrated:true,serviceCode:'90837',status:'scheduled'};await flushPromises();state.editorHydratingAppointment=false;
  state.onEditorEndTime('09:45');await flushPromises();
+ expect(state.bookingDurationDecision).toBeNull();
+ const saving=state.submitRequest();await flushPromises();
  expect(state.bookingDurationDecision).toMatchObject({minutes:45,currentCode:'90837',proposedCode:'90834'});expect(state.bookingServiceCode).toBe('90837');
- state.decideBookingDurationCode(true);await flushPromises();expect(state.bookingServiceCode).toBe('90834');expect(state.editorEndTime).toBe('09:45');
+ state.decideBookingDurationCode(true);await saving;await flushPromises();expect(state.bookingServiceCode).toBe('90834');expect(state.editorEndTime).toBe('09:45');
 });
 it('offers attendance choices for past clinical visits and confirmation only for a future visit',async()=>{
  const state=await mount();state.requestType='individual_session';state.showRequestModal=true;await flushPromises();state.editorPracticeCategory='mental_health';state.modalDay='Monday';state.modalStartHour=9;
  expect(state.editorPublicStatusOptions.some(row=>row.value==='confirmed')).toBe(false);expect(state.editorPublicStatusOptions.some(row=>row.value==='client_confirmed')).toBe(false);
  state.modalDay='Friday';await flushPromises();expect(state.editorPublicStatusOptions.some(row=>row.value==='confirmed')).toBe(true);expect(state.editorPublicStatusOptions.some(row=>row.value==='completed')).toBe(false);
+});
+
+async function clinicalDurationEdit({start='11:15',end='12:00',serviceCode='90834'}={}) {
+ const state=await mount();
+ const item={key:'duration-regression',eventId:80,eventKind:'PERSONAL_EVENT',appointmentId:20,providerId:7,agencyId:450,clientId:5,serviceCode:'90837',title:'Clinical session',startAt:'2026-10-12T17:00:00Z',endAt:'2026-10-12T18:00:00Z'};
+ state.editorHydratingAppointment=true;
+ state.requestType='edit_schedule_event';state.scheduleEventEditId=80;state.stackDetailsItems=[item];state.editorAppointmentId=20;
+ state.modalHour=11;state.modalStartHour=11;state.modalStartMinute=0;state.modalEndHour=12;state.modalEndMinute=0;
+ state.scheduleEventEditTimeZone='America/Denver';
+ state.scheduleEventEditForm={title:'Clinical session',description:'Client id: 5',startAt:`2026-10-12T${start}`,endAt:`2026-10-12T${end}`,agencyId:450,clientId:5,isPrivate:false};
+ state.editorStatus='scheduled';state.editorStatusBaseline='scheduled';state.bookingServiceCode=serviceCode;
+ state.editorAppointmentBaseline={id:20,hydrated:true,serviceCode:'90837',tenantServiceId:37,serviceLocationId:12,modality:'IN_PERSON'};
+ state.editorTenantServiceId=34;state.editorModality='IN_PERSON';state.editorServiceLocationId=12;
+ await flushPromises();state.editorHydratingAppointment=false;
+ expect(state.editorIsClinical).toBe(true);
+ return {state,item};
+}
+it('reviews and saves the edited 11:15–12:00 session as 45 minutes and 90834 despite a stale 60-minute chooser',async()=>{
+ const {state,item}=await clinicalDurationEdit();
+ expect(state.modalSessionDurationMinutes).toBe(45);expect(state.modalDurationLabel).toBe('45 min');
+ expect(state.bookingServiceSelectionIssue).not.toMatch(/60 minutes/);
+ const saving=state.saveScheduleStackItem(item,{pastConfirmed:true});await flushPromises();
+ expect(state.bookingDurationDecision).toBeNull();await saving;
+ expect(state.appointmentMoveDraft).toMatchObject({appointmentId:20,newStartAt:'2026-10-12T11:15:00',newEndAt:'2026-10-12T12:00:00',timeZone:'America/Denver'});
+ expect(m.patch).not.toHaveBeenCalled();
+ await state.onSessionMoved({pendingApproval:false});await flushPromises();
+ expect(m.patch).toHaveBeenCalledWith('/appointments/20',expect.objectContaining({serviceCode:'90834',tenantServiceId:34}),expect.anything());
+});
+it('uses the edited 30-minute interval when offering an explicit correction and lets the provider go back',async()=>{
+ const {state}=await clinicalDurationEdit({start:'11:15',end:'11:45',serviceCode:'90837'});
+ const review=state.reviewBookingDurationCode();await flushPromises();
+ expect(state.bookingDurationDecision).toMatchObject({minutes:30,currentCode:'90837',proposedCode:'90832'});
+ state.decideBookingDurationCode(false);expect(await review).toBe(false);
+ expect(state.bookingServiceCode).toBe('90837');expect(state.editorEndTime).toBe('11:45');expect(m.patch).not.toHaveBeenCalled();
+});
+it('keeps an explicitly edited end time when the provider subsequently selects its service code',async()=>{
+ const {state}=await clinicalDurationEdit();
+ state.bookingMetadata={serviceCodes:[{code:'90834',defaultDurationMinutes:45}],serviceLocations:[]};
+ state.onEditorEndTime('12:05');state.onEditorPrimaryServiceCode('90834');await flushPromises();
+ expect(state.editorStartTime).toBe('11:15');expect(state.editorEndTime).toBe('12:05');expect(state.modalSessionDurationMinutes).toBe(50);
+});
+
+it('lets the provider finish changing time and service in either order before reviewing on Save',async()=>{
+ const {state}=await clinicalDurationEdit();state.showRequestModal=true;await flushPromises();
+ expect(state.editorIsClinical).toBe(true);
+ state.bookingMetadata={serviceCodes:[{code:'90834',defaultDurationMinutes:45},{code:'90837',defaultDurationMinutes:60}],serviceLocations:[]};
+ state.onEditorPrimaryServiceCode('90837');await flushPromises();
+ expect(state.editorEndTime).toBe('12:15');expect(state.bookingDurationDecision).toBeNull();
+ state.onEditorEndTime('12:00');await flushPromises();
+ expect(state.modalSessionDurationMinutes).toBe(45);expect(state.bookingDurationDecision).toBeNull();
+ state.onEditorPrimaryServiceCode('90834');await flushPromises();
+ expect(state.bookingDurationDecision).toBeNull();expect(await state.reviewBookingDurationCode()).toBe(true);
+});
+it('accepts a service correction for the current interval without replacing a custom end time',async()=>{
+ const {state}=await clinicalDurationEdit({end:'12:05',serviceCode:'90837'});
+ state.editorTenantServices=[{id:34,serviceCode:'90834',defaultDurationMinutes:45,businessType:'mental_health'},{id:37,serviceCode:'90837',defaultDurationMinutes:60,businessType:'mental_health'}];
+ const review=state.reviewBookingDurationCode();await flushPromises();
+ expect(state.bookingDurationDecision).toMatchObject({minutes:50,proposedCode:'90834'});
+ state.decideBookingDurationCode(true);expect(await review).toBe(true);
+ expect(state.bookingServiceCode).toBe('90834');expect(state.editorTenantServiceId).toBe(34);
+ expect(state.editorStartTime).toBe('11:15');expect(state.editorEndTime).toBe('12:05');
+});
+
+it.each([
+ ['2026-10-13T23:30','2026-10-14T00:15',45],
+ ['2026-11-01T01:30','2026-11-01T02:15',105],
+ ['2026-10-12T11:15','2026-10-12T11:00',0]
+])('calculates the actual edited interval %s to %s in its saved timezone',async(startAt,endAt,minutes)=>{
+ const {state}=await clinicalDurationEdit();
+ state.scheduleEventEditForm={...state.scheduleEventEditForm,startAt,endAt};await flushPromises();
+ expect(state.modalSessionDurationMinutes).toBe(minutes);
+ if(!minutes)expect(state.modalDurationLabel).toBe('—');
+});
+it('sends the edited minutes to billing preview without replacing the provider’s selected service',async()=>{
+ const {state}=await clinicalDurationEdit();
+ state.selfScheduleAgencyOptions=[{id:450,organization_type:'agency',name:'Synthetic agency',feature_flags:{medicalBillingEnabled:true}}];
+ state.selectedActionAgencyId=450;state.showRequestModal=true;await flushPromises();
+ m.post.mockResolvedValue({data:{units:1,effectiveServiceCode:'90834'}});
+ await state.refreshBookingUnitPreview();await flushPromises();
+ expect(m.post).toHaveBeenCalledWith('/medical-billing/service-codes/preview-units',{agencyId:450,serviceCode:'90834',minutes:45},expect.anything());
+ expect(state.bookingServiceCode).toBe('90834');expect(state.bookingUnitPreview).toContain('45 min');
 });
