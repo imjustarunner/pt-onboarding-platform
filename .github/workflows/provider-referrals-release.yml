@@ -143,6 +143,25 @@ jobs:
               f.write('GOOGLE_APPLICATION_CREDENTIALS=\nCLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=\nGOOGLE_GHA_CREDS_PATH=\n')
           print('Temporary content-fetch credentials retired; official content checksums verified.')
           PYRETIRE
+      - name: December5 follow-up, calendar, NLU and manual clinical acceptance
+        env:
+          PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
+          SCHEDULE_DISPLAY_TEST_SOCKET: /private/tmp/pt-release-mysql-meeting-pdf/mysql.sock
+          DEC5_MYSQL_SOCKET: /private/tmp/pt-release-mysql-meeting-pdf/mysql.sock
+        run: |
+          node --input-type=module <<'NODE'
+          import mysql from './backend/node_modules/mysql2/promise.js';
+          const db=await mysql.createConnection({socketPath:process.env.DEC5_MYSQL_SOCKET,user:'root'});
+          await db.query('CREATE DATABASE calendar_display_test');await db.end();
+          NODE
+          node .github/release-ops/dec5/native.mjs
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.dec5-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec5-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.dec5-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec5-frontend.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/dec5-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const native=JSON.parse(fs.readFileSync('/tmp/dec5-native.json'));assert.equal(native.passed,true);assert.equal(native.productionConnections,0);assert.ok(native.cases.length>=7);
+          NODE
       - name: Supervisor learning history, notices and additive migration acceptance
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.learning-assignment-release.config.js --reporter=default --reporter=json --outputFile=/tmp/learning-assignment-backend.json
@@ -241,6 +260,7 @@ jobs:
           path: |
             /tmp/timezone-memory-linux.json
             /tmp/learning-assignment-*.json
+            /tmp/dec5-*.json
             /tmp/learning1930-native.json
             /tmp/meeting-pdf-timezone-*.json
             /tmp/dec4-*.json

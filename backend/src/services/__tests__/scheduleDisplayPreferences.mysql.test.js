@@ -21,7 +21,7 @@ describe.skipIf(!socketPath)('schedule display preferences on disposable MySQL',
  });
  afterAll(async()=>{await db?.end();});
  it('adds the audit action idempotently without dropping prior actions',async()=>{
-  const migration=readFileSync(new URL('../../../../database/migrations/1931_schedule_display_preferences_audit.sql',import.meta.url),'utf8');
+  const migration=readFileSync(new URL('../../../../database/migrations/1933_schedule_display_preferences_audit.sql',import.meta.url),'utf8');
   await db.query(migration);await db.query(migration);
   const [[column]]=await db.query("SHOW COLUMNS FROM admin_audit_log LIKE 'action_type'");
   expect(column.Type).toContain("'reset_module'");expect(column.Type).toContain("'schedule_display_preferences_updated'");

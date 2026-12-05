@@ -32,7 +32,7 @@ describe.skipIf(!socketPath)('collective contact referral transactions', () => {
         (8,'Synthetic','Parent','7195550101','parent@example.test','client_guardian'),(9,'Other','Parent','7195550102','other@example.test','client_guardian'),
         (10,'Receiving','Support',NULL,'receiver@example.test','support');
       INSERT INTO user_agencies VALUES(7,1,1),(7,2,1),(10,2,1);`);
-    for (const migration of ['1858_client_chart_identity_members.sql','1931_nlu_bridge_enrollment.sql','1932_collective_contact_referrals.sql']) {
+    for (const migration of ['1858_client_chart_identity_members.sql','1934_nlu_bridge_enrollment.sql','1932_collective_contact_referrals.sql']) {
       const sql = await readFile(new URL(`../../../../database/migrations/${migration}`,import.meta.url),'utf8');
       await db.query(sql);
       if (migration.startsWith('193')) await db.query(sql);

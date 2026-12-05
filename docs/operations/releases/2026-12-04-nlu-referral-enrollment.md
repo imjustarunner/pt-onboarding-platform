@@ -23,7 +23,7 @@ School merge comparisons allow staff to choose each usable value independently o
 
 ## Release readiness
 
-1. Apply `1931_nlu_bridge_enrollment.sql` for the separate English and Spanish NLU bridge links. It creates published links that inherit the existing office master. Apply `1932_collective_contact_referrals.sql` for referral decisions and event history. Confirm migration numbering when integrating concurrent work.
+1. Apply `1934_nlu_bridge_enrollment.sql` for the separate English and Spanish NLU bridge links. It creates published links that inherit the existing office master. Apply `1932_collective_contact_referrals.sql` for referral decisions and event history. Confirm migration numbering when integrating concurrent work.
 2. Release backend and frontend together. Existing KMS and tenant forms senders are used. Verify the offering practices are current Mental Range members, NLU's counseling and tutoring masters are published with the expected materials, and the NLU forms mailboxes can send. Enable and publish an evaluation service before advertising the testing workflow.
 3. Check the integrated public Enroll links, completed agreements and return links with synthetic fixtures. Verify from authorized family/support accounts that an accepted referral lands in the approved agency and that revoking it closes the contact permission and dedicated packet. The release coordinator owns these checks and deployment.
 

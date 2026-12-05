@@ -41,9 +41,6 @@ jobs:
       DB_NAME: never_production
       DB_USER: fixture_only
       DB_PASSWORD: unused
-      PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
-      WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
-      WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,6 +54,10 @@ jobs:
       - name: Backend decisions, review receipts and draft grounding
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup.config.js
       - name: Native MySQL 8 migration and transaction acceptance
+        env:
+        PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
+        WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
+        WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.people-followup-mysql.config.js
       - name: Goal, outcome, tone and reviewed email interface
         working-directory: frontend
