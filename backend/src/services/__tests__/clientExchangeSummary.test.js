@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), clinical: vi.fn(), billing: vi.fn(), decrypt: vi.fn(), insurance: vi.fn() }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), clinical: vi.fn(), billing: vi.fn(), decrypt: vi.fn(), insurance: vi.fn(), signedIntake: vi.fn() }));
+vi.mock('../../models/clinical/ClinicalNote.model.js', () => ({ default: { hasSignedIntakeForClient: mocks.signedIntake } }));
 vi.mock('../../config/database.js', () => ({ default: { execute: mocks.execute } }));
 vi.mock('../../config/clinicalDatabase.js', () => ({ default: { execute: mocks.clinical } }));
 vi.mock('../billingReportIngest.service.js', () => ({ listBillingDiagnosesForClient: mocks.billing }));
@@ -7,7 +8,7 @@ vi.mock('../intakeResponsesEncryption.service.js', () => ({ decryptIntakeSubmiss
 vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:mocks.insurance}));
 vi.mock('../clientChartRecordRead.service.js',()=>({readChartRecord:vi.fn(async()=>({value:{parsed:{diagnoses:[{icd10Code:'R69',description:'Source concern'}]}}}))}));
 import { loadClientExchangeSummary } from '../clientExchangeSummary.service.js';
-beforeEach(() => { vi.clearAllMocks(); mocks.insurance.mockResolvedValue(null); mocks.execute.mockResolvedValue([[]]); mocks.clinical.mockResolvedValue([[]]); mocks.billing.mockResolvedValue([]); });
+beforeEach(() => { vi.clearAllMocks(); mocks.signedIntake.mockResolvedValue(false); mocks.insurance.mockResolvedValue(null); mocks.execute.mockResolvedValue([[]]); mocks.clinical.mockResolvedValue([[]]); mocks.billing.mockResolvedValue([]); });
 it('uses active clinical diagnoses and latest plan over older intake', async () => {
   mocks.clinical.mockImplementation(async sql => [sql.includes('clinical_diagnoses') ? [{ icd10_code: 'F41.1', description: 'Anxiety' }] : [{ status: 'active', presenting_problem: 'Plan concern', updated_at: '2026-09-20' }]]);
   const summary = await loadClientExchangeSummary({ client: { id: 3, agency_id: 2, intake_preferences_json: { presentingConcern: 'Intake concern', submittedAt: '2026-08-01' } } });
@@ -98,4 +99,19 @@ it('uses a delivery record to clear the share task while family acknowledgement 
   const summary = await loadClientExchangeSummary({client:{id:3,agency_id:2},includePlanSharing:true});
   expect(summary).toMatchObject({treatmentPlanOnFile:true,treatmentPlanShared:true});
   expect(mocks.execute).toHaveBeenCalledWith(expect.stringContaining('dashboard_visible=1'), [2,3,11]);
+});
+
+it('recognizes a signed Note Workspace intake in the care summary', async () => {
+  mocks.signedIntake.mockResolvedValue(true);
+  const summary = await loadClientExchangeSummary({ client: { id: 3, agency_id: 2 } });
+  expect(summary.intakeReviewStatus).toBe('complete');
+  expect(mocks.signedIntake).toHaveBeenCalledWith({ agencyId: 2, clientId: 3 }, { careVisible: true });
+});
+
+it('keeps the signed intake complete when an older imported draft is pending', async () => {
+  mocks.signedIntake.mockResolvedValue(true);
+  mocks.execute.mockImplementation(async sql => [sql.includes('client_intake_note_drafts') ? [{
+    status: 'draft', session_context_enc: JSON.stringify({ source: 'client_records_import' })
+  }] : []]);
+  expect((await loadClientExchangeSummary({ client: { id: 3, agency_id: 2 } })).intakeReviewStatus).toBe('complete');
 });

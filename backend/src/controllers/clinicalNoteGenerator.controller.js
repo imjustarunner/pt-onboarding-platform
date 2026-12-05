@@ -110,7 +110,7 @@ export async function scrubClinicalNoteInput(req, res, next) {
       || Object.values(fields).reduce((total, value) => total + value.length, 0) > 300000) {
       return res.status(400).json({error:{message:'Use the current note text fields for privacy inspection.'}});
     }
-    const privacy = createSessionPrivacyContext({ identifiers:await collectClientPhiNames(client),
+    const privacy = createSessionPrivacyContext({ retainClinicalDetails: true, identifiers:await collectClientPhiNames(client),
       clientNames:[client.full_name,client.first_name,client.last_name,client.initials],
       providerNames:[req.user.first_name,req.user.last_name] });
     const cleaned = {};
@@ -118,7 +118,7 @@ export async function scrubClinicalNoteInput(req, res, next) {
     const entries = Object.entries(fields);
     for (let start = 0; start < entries.length; start += 4) {
       await Promise.all(entries.slice(start,start+4).map(async ([key,value]) => {
-        Object.defineProperty(cleaned,key,{value:await privacy.redact(value),enumerable:true});
+        Object.defineProperty(cleaned,key,{value:privacy.restore(await privacy.redact(value)),enumerable:true});
       }));
     }
     return res.set('Cache-Control','no-store').json({fields:cleaned, changed:Object.keys(fields).some(key => fields[key] !== cleaned[key])});
@@ -1555,8 +1555,8 @@ export const generateClinicalNote = async (req, res, next) => {
         throw Object.assign(new Error('Client privacy context could not be loaded. No note was sent for generation.'),{status:503});
       }
     }
-    const privacyContext = createSessionPrivacyContext({identifiers:scrubExtraNames,clientNames:sessionClientNames,providerNames:[req.user.first_name,req.user.last_name,req.user.firstName,req.user.lastName]});
-    inputText = await privacyContext.redact(inputText);
+    const privacyContext = createSessionPrivacyContext({retainClinicalDetails: true, identifiers:scrubExtraNames,clientNames:sessionClientNames,providerNames:[req.user.first_name,req.user.last_name,req.user.firstName,req.user.lastName]});
+    inputText = privacyContext.restore(await privacyContext.redact(inputText));
     const scrubbedRevision = revisionInstruction
       ? revisionInstruction
       : '';

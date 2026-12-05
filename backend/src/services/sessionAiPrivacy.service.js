@@ -50,8 +50,8 @@ function clinicalMonthYear(bytes, start, end, finding) {
 }
 
 // The replacement map exists only in memory, never in model requests or logs.
-// It supports consistent speaker attribution throughout multi-stage summarization.
-export function createSessionPrivacyContext({ contentType = 'session', identifiers = [], clientNames = [], providerNames = [], fetchImpl = fetch, tokenProvider, signal } = {}) {
+// It supports speaker attribution and local restoration of documented clinical dates and places.
+export function createSessionPrivacyContext({ contentType = 'session', identifiers = [], clientNames = [], providerNames = [], retainClinicalDetails = false, fetchImpl = fetch, tokenProvider, signal } = {}) {
   if (!['session','meeting'].includes(contentType)) throw fail();
   const clinical = contentType === 'session';
   const nameParts = values => [...new Set(values.filter(Boolean).flatMap(v => [String(v).trim(),...String(v).trim().split(/\s+/).filter(t=>t.length>=2)]))].filter(Boolean);
@@ -61,9 +61,9 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
   const replacements = new Map();
   const namespace = [...crypto.randomBytes(8)].map(b => String.fromCharCode(97+(b%26))).join('');
   const placeholder = new RegExp(`\\[PRIVATE_${namespace}_\\d+\\]`,'g');
-  const tokenFor = value => {
+  const tokenFor = (value, clinicalDetail = false) => {
     const key = normalizeName(value);
-    if (clinical) {
+    if (clinical && !clinicalDetail) {
       if (key === 'client' || (clients.has(key) && !providers.has(key))) return 'Client';
       if (key === 'provider' || (providers.has(key) && !clients.has(key))) return 'Provider';
       return '[REDACTED]';
@@ -85,6 +85,7 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
   }
   return {
     contentType,
+    retainClinicalDetails: clinical && retainClinicalDetails,
     async redact(text) {
       signal?.throwIfAborted();
       const project = requireSessionPrivacyConfiguration();
@@ -118,7 +119,7 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
             const first = Number(range?.start ?? 0), last = Number(range?.end);
             if (!range || !Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last <= first || last > end-start) throw fail();
             if (clinical && clinicalMonthYear(bytes, start + first, start + last, finding)) continue;
-            ranges.push({start:start+first,end:start+last});
+            ranges.push({start:start+first,end:start+last, types: new Set([finding.infoType?.name])});
           }
           if (end === bytes.length) break;
           start = end - 1024;
@@ -128,12 +129,21 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
         const merged = [];
         for (const range of ranges) {
           const previous = merged.at(-1);
-          if (previous && range.start < previous.end) previous.end = Math.max(previous.end,range.end);
-          else merged.push({...range});
+          if (previous && range.start < previous.end) {
+            previous.end = Math.max(previous.end, range.end);
+            for (const type of range.types) previous.types.add(type);
+          } else merged.push({...range});
         }
         let offset = 0, redacted = '';
         for (const range of merged) {
-          redacted += bytes.subarray(offset,range.start).toString('utf8') + tokenFor(bytes.subarray(range.start,range.end).toString('utf8'));
+          const prefix = bytes.subarray(Math.max(0, range.start - 100), range.start).toString('utf8');
+          const birthDate = range.types.has('DATE') && /\b(?:DOB|birth(?:\s*date)?|born|date\s+of\s+birth)\b[^.!?\n]*$/i.test(prefix);
+          // Restore only source dates and locations in the authorized chart. Direct
+          // identifiers and overlapping sensitive findings stay redacted.
+          const clinicalDetail = clinical && retainClinicalDetails && !birthDate
+            && [...range.types].every(type => ['DATE', 'LOCATION'].includes(type));
+          redacted += bytes.subarray(offset,range.start).toString('utf8')
+            + tokenFor(bytes.subarray(range.start,range.end).toString('utf8'), clinicalDetail);
           offset = range.end;
         }
         return redacted + bytes.subarray(offset).toString('utf8');
@@ -149,9 +159,28 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
   };
 }
 
+function restoreClinicalText(text, privacyContext) {
+  const raw = String(text || '').trim();
+  const fenced = raw.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  let value;
+  try { value = JSON.parse(fenced ? fenced[1] : raw); }
+  catch { return privacyContext.restore(text); }
+  const restoreValue = item => {
+    if (typeof item === 'string') return privacyContext.restore(item);
+    if (Array.isArray(item)) return item.map(restoreValue);
+    if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, restoreValue(entry)]));
+    return item;
+  };
+  return JSON.stringify(restoreValue(value));
+}
+
 export async function callPrivateSessionText({ privacyContext = createSessionPrivacyContext(), prompt, ...options }) {
   const redacted = await privacyContext.redact(prompt);
   try {
-    return await callGeminiText({ ...options, prompt:privacyContext.contentType === 'session' ? `${redacted}\n\nPrivacy rule: Refer to the session participants only as Client and Provider. Do not include names, initials, or identifying details. If a speaker role is not established by the source, describe the facts without assigning a role; never guess.` : redacted, vertexOnly:true, sensitive:true });
+    const clinicalTokenInstruction = privacyContext.retainClinicalDetails
+      ? ' Preserve each opaque PRIVATE token exactly where its documented date or place belongs. Do not infer or expand a token.'
+      : '';
+    const result = await callGeminiText({ ...options, prompt:privacyContext.contentType === 'session' ? `${redacted}\n\nPrivacy rule: Refer to the session participants only as Client and Provider. Do not include names, initials, or identifying details. If a speaker role is not established by the source, describe the facts without assigning a role; never guess.${clinicalTokenInstruction}` : redacted, vertexOnly:true, sensitive:true });
+    return privacyContext.retainClinicalDetails ? { ...result, text: restoreClinicalText(result.text, privacyContext) } : result;
   } catch { options.signal?.throwIfAborted(); throw Object.assign(new Error('Secure session generation failed. Retry without changing the saved transcript.'), {status:502}); }
 }

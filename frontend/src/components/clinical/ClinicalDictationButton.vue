@@ -99,6 +99,21 @@ async function transcribe(audio, task) {
   return String(data.text || '').trim();
 }
 
+function repeatedTranscript(words) {
+  const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const incoming = normalize(words);
+  if (incoming.length < 40) return false;
+  if (normalize([text.value, review.value].filter(Boolean).join(' ')).endsWith(incoming)) return true;
+  const counts = new Map();
+  for (const sentence of words.match(/[^.!?\n]+(?:[.!?]|$)/g) || []) {
+    const key = normalize(sentence);
+    if (key.length < 40) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (counts.get(key) >= 3) return true;
+  }
+  return false;
+}
+
 async function processClips() {
   if (processing.value || retryNeeded.value || !clips.length) return;
   const task = generation;
@@ -109,9 +124,18 @@ async function processClips() {
       if (task !== generation) return;
       clips.shift();
       if (words) {
-        const updated=[text.value,words].filter(Boolean).join(' ');
-        if(props.autoInsert && !review.value && updated.length<=props.limit)text.value=updated;
-        else {review.value=[review.value,words].filter(Boolean).join(' ');if(props.autoInsert){pause();error.value='The narrative has reached its length limit. Remaining words are kept below.';}}
+        const updated = [text.value, words].filter(Boolean).join(' ');
+        const repeated = props.autoInsert && repeatedTranscript(words);
+        if (props.autoInsert && !review.value && updated.length <= props.limit && !repeated) {
+          text.value = updated;
+        } else {
+          review.value = [review.value, words].filter(Boolean).join(' ');
+          if (props.autoInsert) {
+            pause();
+            if (repeated) error.value = 'Repeated dictation was detected. Review the transcript below before adding it to your note.';
+            else if (updated.length > props.limit) error.value = 'The narrative has reached its length limit. Remaining words are kept below.';
+          }
+        }
       }
     }
   } catch (exception) {

@@ -1,3 +1,4 @@
+import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import {readChartRecord} from './clientChartRecordRead.service.js';
 import {readClientInsurance} from './clientInsurance.service.js';
 import { intakeDiagnoses } from './intakeDraftReview.service.js';
@@ -69,7 +70,7 @@ async function importedIntakeConcerns(clientId, agencyId) {
 /** A single current summary for the chart overview, exchange, and match email. */
 export async function loadClientExchangeSummary({ client, agencyId = client.agency_id, includePlanSharing = false }) {
   const params = [Number(agencyId), Number(client.id)];
-  const [diagnoses, plans, intakes, intakeNotes, screenings] = await Promise.all([
+  const [diagnoses, plans, intakes, intakeNotes, screenings, signedIntake] = await Promise.all([
     optionalClinicalQuery(`SELECT icd10_code, description FROM clinical_diagnoses
       WHERE agency_id = ? AND client_id = ? AND (is_active IS NULL OR is_active = 1)
       ORDER BY is_primary DESC, created_at DESC`, params),
@@ -80,7 +81,8 @@ export async function loadClientExchangeSummary({ client, agencyId = client.agen
     optionalClinicalQuery(`SELECT metadata_json,provider_signed_at,updated_at FROM clinical_notes
       WHERE agency_id=? AND client_id=? AND is_deleted=0
         AND JSON_UNQUOTE(JSON_EXTRACT(metadata_json,'$.source'))='h0002_digital_screening'
-      ORDER BY updated_at DESC`, params)
+      ORDER BY updated_at DESC`, params),
+    ClinicalNote.hasSignedIntakeForClient({ agencyId: Number(agencyId), clientId: Number(client.id) }, { careVisible: true })
   ]);
   const activePlan = plans.find(plan => plan.status === 'active');
   let treatmentPlanShared = null;
@@ -124,7 +126,7 @@ export async function loadClientExchangeSummary({ client, agencyId = client.agen
     importedDiagnoses,
     intakeDiagnosisPending: Boolean(intakeNotes[0]?.importedDiagnoses?.length),
     planDiagnosisPending: Boolean(importedPlanDiagnoses.length),
-    intakeReviewStatus: intakeNotes[0]?.source === 'Intake (review pending)'
+    intakeReviewStatus: signedIntake ? 'complete' : intakeNotes[0]?.source === 'Intake (review pending)'
       ? 'draft' : intakeNotes.some(note => note.source === 'Intake') || intakes.length ? 'complete' : 'missing',
     treatmentPlanOnFile: !!activePlan,
     ...(includePlanSharing ? { treatmentPlanShared } : {}),

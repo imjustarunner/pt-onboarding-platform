@@ -7,7 +7,7 @@ export async function summarizeSessionRecording({transcriptText,sessionKind='sta
   const source=String(transcriptText||'').trim();
   if(!source)throw Object.assign(new Error('transcriptText is required'),{status:400});
   if(source.length>1000000)throw Object.assign(new Error('This transcript exceeds the secure processing limit. Split the saved session into reviewed sections.'),{status:413});
-  const privacyContext=createSessionPrivacyContext({clientNames,providerNames});
+  const privacyContext=createSessionPrivacyContext({retainClinicalDetails:true,clientNames,providerNames});
   const redacted=await privacyContext.redact(source);
   const segments=[];
   // Process every source segment, including the end of a long appointment.
