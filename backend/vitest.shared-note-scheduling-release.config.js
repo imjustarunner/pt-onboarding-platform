@@ -1,0 +1,3 @@
+import schedule from './vitest.scheduling-corrections.config.js';
+import guidance from './vitest.narriva-guidance.config.js';
+export default {...schedule,test:{...schedule.test,env:{...schedule.test.env,SKIP_DB_CONNECT:'1',SKIP_CLINICAL_DB_CONNECT:'1'},testTimeout:30000,hookTimeout:60000,include:[...new Set([...schedule.test.include,...guidance.test.include,...["src/services/__tests__/narrivaSource.diagnosis.test.js", "src/services/__tests__/narrivaReview.integration.test.js", "src/services/__tests__/narrivaGenerationGuidance.test.js", "src/services/__tests__/clinicalNoteWriter.test.js"],'src/services/__tests__/h0004DurationMigration.mysql.test.js'])]}};

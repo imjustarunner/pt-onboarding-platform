@@ -143,6 +143,16 @@ jobs:
               f.write('GOOGLE_APPLICATION_CREDENTIALS=\nCLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=\nGOOGLE_GHA_CREDS_PATH=\n')
           print('Temporary content-fetch credentials retired; official content checksums verified.')
           PYRETIRE
+      - name: Shared note exception and scheduling recovery acceptance
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.shared-note-scheduling-release.config.js --reporter=default --reporter=json --outputFile=/tmp/shared-note-scheduling-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.shared-note-scheduling-release.config.js --reporter=default --reporter=json --outputFile=/tmp/shared-note-scheduling-frontend.json
+          node --test --test-force-exit --experimental-test-module-mocks backend/src/services/__tests__/narrivaPlanLifecycle.test.js > /tmp/shared-note-scheduling-native.tap
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/shared-note-scheduling-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const tap=fs.readFileSync('/tmp/shared-note-scheduling-native.tap','utf8');assert.match(tap,/# fail 0/);assert.match(tap,/# skipped 0/);
+          NODE
       - name: Intake, enrollment and room request acceptance
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.clinical-enrollment-office-release.config.js --reporter=default --reporter=json --outputFile=/tmp/clinical-enrollment-office-backend.json
@@ -281,6 +291,8 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/shared-note-scheduling-*.json
+            /tmp/shared-note-scheduling-native.tap
             /tmp/clinical-enrollment-office-*.json
             /tmp/clinical-enrollment-office-native.tap
             /tmp/support-duration-*.json

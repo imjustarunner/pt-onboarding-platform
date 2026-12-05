@@ -1,0 +1,3 @@
+import base from './vitest.meeting-pdf-timezone-release.config.js';
+import schedule from './vitest.scheduling-corrections.config.js';
+export default {...base,test:{...base.test,testTimeout:30000,hookTimeout:60000,include:[...new Set([...schedule.test.include,'src/views/admin/__tests__/ClinicalNoteGeneratorView.smoke.test.js','src/components/clinical/__tests__/TreatmentPlanPathwaySelect.test.js','src/utils/__tests__/treatmentPlanWorkflow.test.js','src/utils/__tests__/treatmentPlanPathway.test.js','src/utils/__tests__/narrivaActualTreatmentTime.test.js','src/utils/__tests__/narrivaGeneratorMappings.test.js'])]}};
