@@ -1332,6 +1332,66 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     wrapper.unmount();
   });
 
+  it('shows every 90791 manual intake section immediately and keeps cleared fields editable', async () => {
+    const { wrapper, state } = await workspace('90791_intake_plan');
+    state.selectedServiceCode = '90791';
+    state.initials = 'SYN';
+    state.noteWriterMode = 'manual';
+    await flushPromises();
+    state.outputObj = null;
+    for (const title of Object.keys(state.sectionEditing)) delete state.sectionEditing[title];
+    for (const title of Object.keys(state.sectionOverrides)) delete state.sectionOverrides[title];
+    await nextTick();
+    expect(state.showGeneratedNotePanel).toBe(true);
+    expect(state.canConfirmAndSign).toBe(false);
+    for (const title of INTAKE_SECTION_TITLES) {
+      expect(wrapper.get(`textarea[aria-label="${title}"]`).element.value).toBe('');
+    }
+    const history = wrapper.get('textarea[aria-label="History of Present Illness"]');
+    await history.setValue('Synthetic clinician-authored history.');
+    await history.setValue('');
+    expect(wrapper.get('textarea[aria-label="History of Present Illness"]').element.value).toBe('');
+    expect(wrapper.get('textarea[aria-label="Plan"]').exists()).toBe(true);
+    await wrapper.get('textarea[aria-label="Family History"]').setValue('Synthetic new manual history.');
+    vi.mocked(api.post).mockClear();
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { draft: { id: 881 } } });
+    await state.autosave();
+    expect(api.post).toHaveBeenCalledWith('/clinical-notes/drafts', expect.objectContaining({
+      outputJson: expect.objectContaining({
+        sections: expect.objectContaining({ 'Family History': 'Synthetic new manual history.' }),
+        meta: expect.objectContaining({ writerMode: 'manual', manualSections: true })
+      })
+    }), expect.any(Object));
+    wrapper.unmount();
+  });
+
+  it('restores missing manual intake sections and saves inline edits through the draft API', async () => {
+    const { wrapper, state } = await workspace('90791_intake_plan');
+    await state.loadDraftIntoWorkspace({
+      id: 880, agency_id: 7, client_id: null, initials: 'SYN', service_code: '90791', note_kind: 'intake',
+      tool_id: 'clinical_90791_intake_plan', date_of_service: '2026-12-04',
+      output_json: { sections: { Identification: 'Synthetic saved identification.', 'Medical History': '' },
+        meta: { toolId: 'clinical_90791_intake_plan', writerMode: 'manual', manualSections: true } }
+    });
+    await flushPromises();
+    expect(state.noteWriterMode).toBe('manual');
+    expect(wrapper.get('textarea[aria-label="Identification"]').element.value).toBe('Synthetic saved identification.');
+    expect(wrapper.get('textarea[aria-label="Medical History"]').element.value).toBe('');
+    await wrapper.get('textarea[aria-label="Family History"]').setValue('Synthetic family history.');
+    await wrapper.get('textarea[aria-label="Plan"]').setValue('Synthetic follow-up plan.');
+    vi.mocked(api.patch).mockClear();
+    await state.autosave();
+    const saved = vi.mocked(api.patch).mock.calls.find(([url]) => url === '/clinical-notes/drafts/880');
+    expect(saved?.[1].outputJson).toMatchObject({
+      sections: { Identification: 'Synthetic saved identification.', 'Family History': 'Synthetic family history.', Plan: 'Synthetic follow-up plan.' },
+      meta: { writerMode: 'manual', manualSections: true }
+    });
+    expect(state.chartRecordSections['Family History']).toBe('Synthetic family history.');
+    expect(state.chartRecordSections['Medical History']).toBeUndefined();
+    expect(state.chartRecordSections.Plan).toBe('Synthetic follow-up plan.');
+    wrapper.unmount();
+  });
+
   it('removes untouched manual intake sections when manual mode is deselected', async () => {
     const { wrapper, state } = await workspace('90791_intake_plan');
     state.noteAidAllowManualWrite = true;

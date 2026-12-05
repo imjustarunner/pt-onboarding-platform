@@ -1299,7 +1299,7 @@
                   <small>Updates this goal’s objective completion deadlines.</small>
                 </label>
                 <textarea
-                  v-else-if="(skipAiAid && isProgressAid || sectionEditing[panel.id]) && !chartNoteReadOnly"
+                  v-else-if="(skipAiAid && (isProgressAid || isIntakeOutput) || sectionEditing[panel.id]) && !chartNoteReadOnly"
                   :aria-label="panel.title"
                   :placeholder="skipAiAid ? 'Write this section…' : undefined"
                   :value="manualFieldValue(panel)" @input="sectionOverrides[panel.id] = $event.target.value"
@@ -1307,7 +1307,7 @@
                   rows="6"
                 />
                 <pre v-else>{{ panelText(panel) }}</pre>
-                <ClinicalDictationButton v-if="sectionEditing[panel.id] && !chartNoteReadOnly" compact
+                <ClinicalDictationButton v-if="(skipAiAid && (isProgressAid || isIntakeOutput) || sectionEditing[panel.id]) && !chartNoteReadOnly" compact
                   v-model="sectionOverrides[panel.id]" :agency-id="noteAidAgencyId || currentAgencyId" :disabled="generating" />
                 <NoteAidInterventionPicker v-if="skipAiAid && panel.id === 'Interventions' && effectiveClientId"
                   :agency-id="chartAgencyIdForSave" :options="csProposedInterventions"
@@ -3562,7 +3562,7 @@ const canConfirmAndSign = computed(() => {
   if(assessmentContext.value?.requiresDiagnosisConfirmation && !diagnosesConfirmed.value)return false;
   if(actualServiceCode.value==='H0031' && assessmentKind.value!==(assessmentContext.value?.automaticKind || 'initial') && !assessmentKindConfirmed.value)return false;
   if (needsActualProgressSession.value) return false;
-  if (skipAiAid.value && outputObj.value?.meta?.manualSections && !mergedSectionEntries.value.some(([,text]) => String(text || '').trim() && text !== 'Write this section…')) return false;
+  if (skipAiAid.value && (outputObj.value?.meta?.manualSections || Object.keys(manualSectionDefaults.value).length) && !mergedSectionEntries.value.some(([,text]) => String(text || '').trim() && text !== 'Write this section…')) return false;
   if (isIntakeOutput.value && intakeDiagnosisRecommendations.value.some(d => !String(d.justification || '').trim())) return false;
   if (sessionClientPresent.value !== false && String(sessionLocationModel.value.placeOfService) === '02' && !narrivaClientLocationDescription.value.trim()) return false;
   if (applyingIntakeDiagnoses.value) return false;
@@ -5742,26 +5742,29 @@ const noteMedicalNecessity = computed({
   set: value => { sectionOverrides['Medical Necessity'] = value; }
 });
 
-const mergedSectionEntries = computed(() =>
-  (skipAiAid.value && isProgressAid.value && !usesFreeformCsPathway.value
-    ? Object.entries({ ...manualProgressSections, ...Object.fromEntries(sectionEntries.value) }) : sectionEntries.value).map(([title, base]) => {
-    const text = (title in sectionOverrides) ? sectionOverrides[title] : base;
-    return [title, text];
-  })
-);
+const manualSectionPlaceholder = 'Write this section…';
+const manualProgressSections = { Subjective: manualSectionPlaceholder, Objective: manualSectionPlaceholder, Interventions: manualSectionPlaceholder, Plan: manualSectionPlaceholder };
+const manualSectionDefaults = computed(() => {
+  if (isIntakeOutput.value) return Object.fromEntries(INTAKE_SECTION_TITLES
+    .filter(title => !skipMentalStatusExam.value || !/mental status|^mse$/i.test(title))
+    .map(title => [title, manualSectionPlaceholder]));
+  return isProgressAid.value && !usesFreeformCsPathway.value ? manualProgressSections : {};
+});
+const mergedSectionEntries = computed(() => Object.entries({
+  ...(skipAiAid.value ? manualSectionDefaults.value : {}),
+  ...Object.fromEntries(sectionEntries.value)
+}).map(([title, base]) => [title, sectionOverrides[title] ?? base]));
 
-const manualProgressSections = { Subjective: 'Write this section…', Objective: 'Write this section…', Interventions: 'Write this section…', Plan: 'Write this section…' };
 function manualFieldValue(panel) {
   const value = sectionOverrides[panel.id] ?? panelText(panel);
-  return skipAiAid.value && value === manualProgressSections[panel.id] ? '' : value;
+  return skipAiAid.value && value === manualSectionPlaceholder ? '' : value;
 }
 const manualInterventions = computed(() => String(sectionOverrides.Interventions ?? outputObj.value?.sections?.Interventions ?? '')
   .split(',').map(value => value.trim()).filter(value => value && value !== manualProgressSections.Interventions));
 const displayPanels = computed(() => {
-  const merged = Object.fromEntries(mergedSectionEntries.value || []);
-  const sections = skipAiAid.value && isProgressAid.value && !usesFreeformCsPathway.value ? { ...manualProgressSections, ...merged } : merged;
-  for (const [title, placeholder] of Object.entries(manualProgressSections)) {
-    if (skipAiAid.value && isProgressAid.value && Object.hasOwn(sections, title) && !String(sections[title] || '').trim()) sections[title] = placeholder;
+  const sections = Object.fromEntries(mergedSectionEntries.value || []);
+  for (const title of Object.keys(manualSectionDefaults.value)) {
+    if (skipAiAid.value && !String(sections[title] || '').trim()) sections[title] = manualSectionPlaceholder;
   }
   const hasStructuredDiagnosis = structuredChartDiagnoses.value.length > 0;
   for (const title of Object.keys(sections)) {
@@ -6357,7 +6360,8 @@ function draftSavePayload() {
       Number(bookingContext.value?.clinicalSessionId || sessionClinicalSessionId.value || 0) || null
   };
   // Persist session context (location, duration, times) into draft output_json.meta.
-  if (targetDraftId || outputObj.value || rawInput.trim() || sessionObjectiveRatings.value.length || hasAuthoredStructuredChart(draftStructuredChart())) {
+  if (targetDraftId || outputObj.value || (skipAiAid.value && Object.keys(manualSectionDefaults.value).length)
+    || rawInput.trim() || sessionObjectiveRatings.value.length || hasAuthoredStructuredChart(draftStructuredChart())) {
     payload.outputJson = {
       ...(outputObj.value && typeof outputObj.value === 'object' ? outputObj.value : {}),
       meta: {
@@ -6371,6 +6375,7 @@ function draftSavePayload() {
         selectedTreatmentPlanId: (generatedPlanReference.value ? generatedPlanReference.value.id : requestedNotePlanId.value),
         acknowledgePlanException: planExceptionAccepted.value,
         writerMode: noteWriterMode.value,
+        manualSections: skipAiAid.value,
         smartNotes: useCsNoteBuildPathway.value ? csNoteBuildState.value : undefined,
         structuredChart: draftStructuredChart(),
         termination: isTerminationAid.value ? terminationMetadata() : null,

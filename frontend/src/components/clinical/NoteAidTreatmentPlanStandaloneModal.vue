@@ -38,6 +38,9 @@
           </select>
         </label>
 
+        <div class="na-tp-actions">
+          <button type="button" class="na-tp-outline" :disabled="busy" @click="startManualPlan">{{ model ? 'Wipe and write myself' : 'Write plan manually' }}</button>
+        </div>
         <template v-if="mode === 'write'">
           <label class="na-tp-label">
             Paste presenting problem, symptoms, diagnosis, justification, and any plan parameters
@@ -93,7 +96,7 @@
         <p v-if="error" class="na-tp-error">{{ error }}</p>
         <p v-if="message" class="na-tp-ok" role="status">{{ message }}</p>
 
-        <div v-if="model" class="na-tp-review">
+        <div v-if="model" class="na-tp-review" :class="{ 'na-tp-review--manual': model.manualOnly }">
           <h4>Review structured plan</h4>
           <template v-if="starterPlan">
             <label class="na-tp-label">Client’s own goals and priorities<textarea v-model="starterClientGoals" rows="3" class="na-tp-textarea" /></label>
@@ -124,28 +127,32 @@
           <div v-for="(g, gi) in model.goals" :key="`g-${gi}`" class="na-tp-goal">
             <label class="na-tp-label">
               Goal {{ gi + 1 }}
-              <textarea v-model="g.goalText" class="na-tp-textarea" rows="2" />
+              <textarea v-model="g.goalText" :aria-invalid="model.manualOnly && !g.goalText.trim()" class="na-tp-textarea" rows="2" />
             </label>
+            <button v-if="model.manualOnly" type="button" class="na-tp-outline" @click="model.goals.splice(gi, 1)">Remove goal {{ gi + 1 }}</button>
             <div v-for="(o, oi) in g.objectives" :key="`o-${gi}-${oi}`" class="na-tp-obj">
               <label class="na-tp-label">
                 Objective {{ gi + 1 }}.{{ oi + 1 }}
-                <textarea v-model="o.objectiveText" class="na-tp-textarea" rows="3" />
+                <textarea v-model="o.objectiveText" :aria-invalid="model.manualOnly && !o.objectiveText.trim()" class="na-tp-textarea" rows="3" />
               </label>
               <label class="na-tp-label">
                 Planned interventions {{ gi + 1 }}.{{ oi + 1 }} (one per line)
                 <textarea :value="(o.interventions || []).join('\n')" @input="o.interventions = interventionLines($event.target.value)" class="na-tp-textarea" rows="3" />
               </label>
               <div class="na-tp-scales">
-                <label>Current <input v-model.number="o.scaleCurrent" type="number" min="1" max="10" class="na-tp-num" /></label>
-                <label>Target <input v-model.number="o.scaleTarget" type="number" min="1" max="10" class="na-tp-num" /></label>
-                <select v-model="o.scaleDirection" class="na-tp-input na-tp-dir">
+                <label>Current <input v-model.number="o.scaleCurrent" :aria-invalid="model.manualOnly && !validScale(o.scaleCurrent)" type="number" min="1" max="10" class="na-tp-num" /></label>
+                <label>Target <input v-model.number="o.scaleTarget" :aria-invalid="model.manualOnly && (!validScale(o.scaleTarget) || Number(o.scaleTarget) === Number(o.scaleCurrent))" type="number" min="1" max="10" class="na-tp-num" /></label>
+                <select v-model="o.scaleDirection" :aria-invalid="model.manualOnly && !o.scaleDirection" class="na-tp-input na-tp-dir">
                   <option :value="null">Direction</option>
                   <option value="increase">Increase</option>
                   <option value="decrease">Decrease</option>
                 </select>
               </div>
+              <button v-if="model.manualOnly" type="button" class="na-tp-outline" @click="g.objectives.splice(oi, 1)">Remove objective {{ gi + 1 }}.{{ oi + 1 }}</button>
             </div>
+            <button v-if="model.manualOnly" type="button" class="na-tp-outline" @click="addManualObjective(g)">Add objective to goal {{ gi + 1 }}</button>
           </div>
+          <button v-if="model.manualOnly" type="button" class="na-tp-outline" @click="addManualGoal">Add goal</button>
 
           <div class="na-tp-actions">
             <button
@@ -233,6 +240,40 @@ function todayIso() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 function interventionLines(value) { return [...new Set(String(value || '').split('\n').map(v => v.trim()).filter(Boolean))]; }
+
+const validScale = value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 10;
+
+function addManualObjective(goal) {
+  goal.objectives.push({ objectiveText: '', interventions: [], scaleCurrent: null, scaleTarget: null, scaleDirection: null });
+}
+
+function addManualGoal() {
+  const goal = { goalText: '', objectives: [] };
+  addManualObjective(goal);
+  model.value.goals.push(goal);
+}
+
+function startManualPlan() {
+  if (busy.value) return;
+  if (model.value && !window.confirm('Clear the draft goals, objectives, interventions and care recommendations and write them yourself?')) return;
+  const previous = model.value;
+  starterPlan.value = false;
+  starterReviewed.value = false;
+  starterClientGoals.value = '';
+  error.value = '';
+  message.value = '';
+  model.value = {
+    manualOnly: true,
+    effectiveDate: previous?.effectiveDate || todayIso(),
+    diagnoses: previous?.diagnoses || [],
+    diagnosticJustification: previous?.diagnosticJustification || '',
+    presentingProblem: previous?.presentingProblem || '',
+    prescribedFrequency: '',
+    dischargePlan: '',
+    goals: []
+  };
+  addManualGoal();
+}
 
 function createStarterPlan() {
   starterPlan.value = true;
@@ -387,7 +428,7 @@ async function saveToClient() {
     const res = await api.post('/medical-billing/treatment-plans', {
       agencyId: Number(props.agencyId),
       clientId,
-      title: starterPlan.value ? (starterReviewed.value ? 'Initial Treatment Plan' : 'Starter Treatment Plan — Draft') : 'Imported Treatment Plan',
+      title: starterPlan.value ? (starterReviewed.value ? 'Initial Treatment Plan' : 'Starter Treatment Plan — Draft') : model.value.manualOnly ? 'Manual Treatment Plan' : 'Imported Treatment Plan',
       status: starterPlan.value && !starterReviewed.value ? 'draft' : 'active',
       finalize: !starterPlan.value || starterReviewed.value,
       effectiveDate: model.value.effectiveDate || null,
@@ -479,6 +520,12 @@ async function saveLibraryDraft() {
 </script>
 
 <style scoped>
+.na-tp-review--manual [aria-invalid="true"] { outline: 2px solid #aa650a; outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .na-tp-review--manual [aria-invalid="true"] { animation: na-tp-required-pulse 1.4s ease-out 3; }
+  @keyframes na-tp-required-pulse { 50% { outline-color: #e7ac46; } }
+}
+
 .na-tp-backdrop {
   position: fixed;
   inset: 0;
