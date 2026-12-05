@@ -173,6 +173,7 @@
                 <router-link v-if="e.internal_review_required && e.onboarding_completed_at" :to="{...packagesRoute(e.id), hash:'#internal-onboarding'}" class="ona-invite-btn">Internal onboarding</router-link>
                 <button v-else-if="e.onboarding_completed_at" class="ona-invite-btn" :disabled="!!e.awaiting_supervisor_count" :title="e.awaiting_supervisor_count ? 'The supervisor must countersign before activation.' : 'Review and activate this employee'" @click.stop="activate(e)">Mark active</button>
                 <button class="ona-invite-btn" @click.stop="reminderCandidate = e">Send portal reminder</button>
+                <PeopleFollowupButton :user-id="e.id" :agency-id="selectedAgencyId" :person-name="`${e.first_name} ${e.last_name}`" />
                 <div class="ona-actions-wrap">
                   <button class="ona-action-btn" @click.stop="toggleMenu(e.id)">⋮</button>
                   <div v-if="openMenu === e.id" class="ona-action-menu" @mouseleave="openMenu = null">
@@ -191,6 +192,7 @@
 
 <script setup>
 import PlotlineSignature from '../../components/plotline/PlotlineSignature.vue';
+import PeopleFollowupButton from '../../components/hiring/PeopleFollowupButton.vue';
 import '../../styles/plotlinePeopleOperations.css';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';

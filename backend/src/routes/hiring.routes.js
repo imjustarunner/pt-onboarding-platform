@@ -15,6 +15,8 @@ import { getCandidateReferenceWorkspace, postCandidateReferenceContact } from '.
 import { getInterviewBrief, viewInterviewDocument, previewInterviewInvite, resendInterviewInvite } from '../controllers/interviewHub.controller.js';
 import {getJobInterviewGuide,saveJobInterviewGuide} from '../controllers/interviewHub.controller.js';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
+import { getPeopleFollowup,generatePeopleFollowup,revisePeopleFollowup,confirmPeopleFollowup,logPeopleFollowupContact } from '../controllers/peopleFollowup.controller.js';
 import multer from 'multer';
 import { authenticate, requireCapability } from '../middleware/auth.middleware.js';
 import {
@@ -148,6 +150,13 @@ router.get('/orientations', hireOrientation);
 router.patch('/orientations/:userId', hireOrientation);
 router.post('/orientations/:userId/complete', hireOrientation);
 router.use(requireCapability('canManageHiring'));
+router.get('/candidates/:userId/follow-up',getPeopleFollowup);
+const followupDraftLimit=rateLimit({windowMs:60000,max:10,keyGenerator:req=>`${req.user.id}:${req.query.agencyId || ''}`,
+  message:{error:{message:'Please wait a moment before preparing another follow-up draft.'}}});
+router.post('/candidates/:userId/follow-up/drafts',followupDraftLimit,generatePeopleFollowup);
+router.put('/candidates/:userId/follow-up/drafts/:draftId',revisePeopleFollowup);
+router.post('/candidates/:userId/follow-up/drafts/:draftId/confirm',confirmPeopleFollowup);
+router.post('/candidates/:userId/follow-up/contacts',logPeopleFollowupContact);
 router.get('/followup-settings', hiringFollowupSettings);
 router.put('/followup-settings', hiringFollowupSettings);
 router.post('/candidates/:userId/internal-onboarding/complete', completeInternalOnboarding);
