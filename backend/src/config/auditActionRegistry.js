@@ -7,6 +7,7 @@
  */
 
 const AUDIT_ACTION_REGISTRY = {
+  schedule_display_preferences_updated: { label: 'Updated another staff member’s calendar display', category: 'Scheduling' },
   staff_record_verbal_reminder_consent: { label: 'Staff recorded verbal appointment-text consent', category: 'Client Access' },
   staff_verbal_reminder_confirmation: { label: 'Verbal-consent text confirmation', category: 'Client Access' },
   view_reminder_text_consent: { label: 'Viewed appointment-text consent', category: 'Client Access' },

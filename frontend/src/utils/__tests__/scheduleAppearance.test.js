@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SCHEDULE_COLOR_OPTIONS, defaultScheduleColors, resolveScheduleColors, scheduleBlockColorKey, scheduleTypePalette, isExactHourAppointment } from '../scheduleAppearance.js';
+import { SCHEDULE_COLOR_OPTIONS, defaultScheduleColors, resolveScheduleColors, scheduleBlockColorKey, scheduleTypePalette, isExactHourAppointment, effectiveScheduleColors } from '../scheduleAppearance.js';
 import { layoutScheduleDayBlocks } from '../scheduleOverlapLayout.js';
 const hour=(start,end,rest={})=>({kind:'sevt',startAt:`2026-10-13T${start}:00`,endAt:`2026-10-13T${end}:00`,...rest});
 describe('schedule appearance',()=>{
@@ -38,4 +38,14 @@ it('updates the old default palette while preserving intentional custom colors',
  expect(upgraded.availability).toBe('#123456');
  expect(resolveScheduleColors(saved,2).client_session).toBe('#059669');
  expect(scheduleBlockColorKey({kind:'sevt',eventKind:'TEAM_MEETING',meetingSubtype:'training'})).toBe('training');
+});
+
+it('keeps every calendar type uniform without altering the individual palette',()=>{
+ const colors={...defaultScheduleColors(),school:'#aabbcc'};
+ const one=effectiveScheduleColors(colors,{singleColorEnabled:true,singleColor:'#112233'});
+ expect(new Set(Object.values(one))).toEqual(new Set(['#112233']));
+ for(const kind of ['school','school-soft','school-closure','request','oa','ot','ob'])expect(scheduleTypePalette({kind},one).fill).toBe('rgba(17, 34, 51, 0.12)');
+ expect(scheduleBlockColorKey({kind:'oa',officeStatus:'occupied'})).toBe('office_occupied');
+ expect(effectiveScheduleColors(colors,{singleColorEnabled:false})).toBe(colors);
+ expect(colors.school).toBe('#aabbcc');
 });

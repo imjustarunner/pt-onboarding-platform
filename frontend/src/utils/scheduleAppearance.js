@@ -26,12 +26,16 @@ export const SCHEDULE_COLOR_OPTIONS = [
   ['school_visit_hold', 'School visit opening', '#94A3B8'],
   ['school', 'School day / assignment', '#2D9CDB'],
   ['office_assigned', 'Office assigned', '#A16207'],
+  ['office_occupied', 'Office assignment · occupied', '#40856B'],
+  ['office_vacant', 'Office assignment · vacant', '#BB8629'],
+  ['school_soft', 'School scheduled hours', '#3787B9'],
+  ['school_closure', 'School closure', '#A84B27'],
   ['office_temporary', 'Temporary office hold', '#EA580C'],
   ['office_booked', 'Office booked', '#334155'],
   ['intake_in_person', 'In-person intake', '#B45309'],
   ['intake_virtual', 'Virtual intake', '#0284C7'],
   ['availability', 'Virtual opening', '#06B6D4'],
-  ['request', 'Pending request', '#CA8A04'],
+  ['request', 'Office / school request', '#CA8A04'],
   ['google_event', 'Google event', '#4285F4'],
   ['google_busy', 'Google busy', '#475569'],
   ['ehr_busy', 'External appointment', '#F2994A']
@@ -51,6 +55,9 @@ export function resolveScheduleColors(saved = {}, version = 0) {
 }
 
 export function scheduleBlockColorKey(block = {}) {
+  if (block.kind === 'school-closure') return 'school_closure';
+  if (block.kind === 'school-soft') return 'school_soft';
+  if (block.kind === 'oa' && ['occupied','vacant'].includes(block.officeStatus)) return 'office_' + block.officeStatus;
   if (block.kind === 'supv-signup') return 'supervision_open';
   if (block.kind === 'supv') return { group:'supervision_group', triadic:'supervision_triadic' }[block.sessionType] || 'supervision';
   if (block.kind === 'sevt') {
@@ -92,4 +99,12 @@ export function isExactHourAppointment(block = {}) {
   return end - start === 60 * 60 * 1000
     && start.getMinutes() === 0 && start.getSeconds() === 0 && start.getMilliseconds() === 0
     && end.getMinutes() === 0 && end.getHours() === (start.getHours() + 1) % 24;
+}
+
+
+export const DEFAULT_SINGLE_SCHEDULE_COLOR = '#475569';
+export function effectiveScheduleColors(colors, display = {}) {
+  if (!display.singleColorEnabled) return colors;
+  const color = /^#[0-9a-f]{6}$/i.test(display.singleColor) ? display.singleColor : DEFAULT_SINGLE_SCHEDULE_COLOR;
+  return Object.fromEntries(SCHEDULE_COLOR_OPTIONS.map(option => [option.key,color]));
 }

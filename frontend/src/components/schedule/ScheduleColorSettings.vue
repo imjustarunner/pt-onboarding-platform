@@ -1,7 +1,7 @@
 <template>
   <div class="schedule-color-settings">
-    <p class="color-help">Your personal colors. Card fills always stay transparent.</p>
-    <input v-model="search" class="color-search" type="search" placeholder="Find an appointment type…" aria-label="Find an appointment color" />
+    <p class="color-help">Choose colors for meetings, school hours, office requests, reservations, and assignments.</p>
+    <input v-model="search" class="color-search" type="search" placeholder="Find a calendar item…" aria-label="Find a calendar item color" />
     <div class="color-options">
       <label v-for="option in filteredOptions" :key="option.key" class="color-option">
         <input type="color" :value="modelValue[option.key] || option.color" :disabled="disabled"
@@ -9,7 +9,7 @@
         <span>{{ option.label }}</span>
       </label>
     </div>
-    <p v-if="!filteredOptions.length" class="color-help">No matching appointment types.</p>
+    <p v-if="!filteredOptions.length" class="color-help">No matching calendar items.</p>
     <button type="button" class="btn btn-secondary" :disabled="disabled" @click="$emit('update:modelValue', defaultScheduleColors())">Reset colors</button>
   </div>
 </template>
