@@ -163,3 +163,29 @@ it('requires entered client priorities and explicit review before applying an in
  expect(payload).toMatchObject({status:'active',finalize:true,sourceToolId:'note_aid_starter_plan',starterPlanReviewed:true,clientIdentifiedGoals:'Sleep more consistently',diagnoses:[]});
  expect(payload.goals[0].goalText).toContain('Sleep more consistently');
 });
+
+it('writes a blank plan manually and can reset a populated plan with confirmation', async () => {
+  await click('Write plan manually');
+  expect(api.post).not.toHaveBeenCalled();
+  let goal = wrapper.get('.na-tp-goal');
+  expect(goal.findAll('textarea').map(field => field.element.value)).toEqual(['', '', '']);
+  await goal.findAll('textarea')[0].setValue('Clinician-authored goal.');
+  await goal.findAll('textarea')[1].setValue('Clinician-authored objective.');
+  await click('Add objective to goal 1');
+  expect(wrapper.findAll('.na-tp-obj')).toHaveLength(2);
+  await click('Add goal');
+  expect(wrapper.findAll('.na-tp-goal')).toHaveLength(2);
+  await click('Save to library');
+  const saved = JSON.parse(api.patch.mock.calls[0][1].outputJson).meta.structuredPlan;
+  expect(saved).toMatchObject({ manualOnly: true, goals: [{ goalText: 'Clinician-authored goal.' }, { goalText: '' }] });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    await click('Wipe and write myself');
+    expect(wrapper.findAll('.na-tp-goal')).toHaveLength(2);
+    confirm.mockReturnValue(true);
+    await click('Wipe and write myself');
+    expect(wrapper.findAll('.na-tp-goal')).toHaveLength(1);
+    expect(wrapper.get('.na-tp-goal textarea').element.value).toBe('');
+    expect(wrapper.findAll('[aria-invalid="true"]').length).toBeGreaterThan(0);
+  } finally { confirm.mockRestore(); }
+});

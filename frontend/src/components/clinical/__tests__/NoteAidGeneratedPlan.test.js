@@ -268,3 +268,90 @@ it('asks Narriva for a blank client rating question and keeps the goal and scale
   expect(wrapper.findAll('button').some(item => item.text() === 'Draft 1–10 question with Narriva')).toBe(false);
   wrapper.unmount();
 });
+
+it('resets an imported plan for manual writing only after confirmation and preserves that mode in drafts', async () => {
+  api.get.mockResolvedValue({ data: {} });
+  const source = {
+    id: 71, effectiveDate: '2026-12-04', presentingProblem: 'Synthetic concern.',
+    prescribedFrequency: 'Weekly', dischargePlan: 'Previous discharge criteria.',
+    diagnoses: [{ icd10Code: 'F41.9', description: 'Synthetic diagnosis', justification: 'Chart rationale.', isPrimary: true }],
+    goals: [{ goalText: 'Previous goal.', objectives: [{ objectiveText: 'Previous objective.', scaleCurrent: 3, scaleTarget: 7 }] }]
+  };
+  const original = JSON.stringify(source);
+  const wrapper = shallowMount(Review, { props: { open: true, fullPage: true, agencyId: 7, clientId: 42, mode: 'generated', initialPlan: source } });
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  const reset = wrapper.findAll('button').find(button => button.text() === 'Wipe and write myself');
+  expect(reset).toBeTruthy();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    await reset.trigger('click');
+    expect(state.model.goals[0].goalText).toBe('Previous goal.');
+    confirm.mockReturnValue(true);
+    await reset.trigger('click');
+    await flushPromises();
+    expect(state.manualOnly).toBe(true);
+    expect(state.model).toMatchObject({ prescribedFrequency: '', dischargePlan: '', presentingProblem: 'Synthetic concern.' });
+    expect(state.model.goals[0]).toMatchObject({ goalText: '', objectives: [{ objectiveText: '', interventions: [] }] });
+    expect(wrapper.find('.na-import-card--goal.na-plan-incomplete').exists()).toBe(true);
+    expect(wrapper.find('.na-import-obj.na-plan-incomplete').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'NoteAidInterventionPicker' }).props('allowRecommendation')).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(JSON.stringify(source)).toBe(original);
+    api.post.mockResolvedValue({ data: { plan: { id: 81, status: 'draft' } } });
+    await state.save({ finalize: false });
+    const draft = api.post.mock.calls.find(([url]) => url === '/medical-billing/treatment-plans')[1];
+    expect(draft).toMatchObject({ finalize: false, manualOnly: true, aiContentUsed: false, goals: [{ goalText: '' }] });
+    wrapper.unmount();
+    api.get.mockResolvedValue({ data: {} });
+    const resumed = shallowMount(Review, { props: { open: true, fullPage: true, agencyId: 7, clientId: 42, mode: 'draft',
+      initialPlan: { id: 81, status: 'draft', goals: draft.goals, chartDraft: { revision: 1, value: draft } }
+    } });
+    await flushPromises();
+    expect(resumed.vm.$.setupState.manualOnly).toBe(true);
+    expect(resumed.vm.$.setupState.aiContentUsed).toBe(false);
+    expect(resumed.text()).not.toContain('Draft goals with Narriva');
+    expect(resumed.get('.na-textarea--objective').element.value).toBe('');
+    resumed.unmount();
+  } finally {
+    confirm.mockRestore();
+    wrapper.unmount();
+  }
+});
+
+it('creates and signs a complete manual plan through the chart editor without a Narriva request', async () => {
+  api.get.mockResolvedValue({ data: {} });
+  api.post.mockResolvedValue({ data: { plan: { id: 90, status: 'active' } } });
+  const wrapper = shallowMount(Review, { props: { open: true, fullPage: true, agencyId: 7, clientId: 42, guidedImportReview: true } });
+  await flushPromises();
+  await wrapper.findAll('button').find(button => button.text() === 'Write plan manually').trigger('click');
+  await flushPromises();
+  const state = wrapper.vm.$.setupState;
+  state.addObjective(0);
+  state.model.presentingProblem = 'Synthetic concern.';
+  state.model.diagnoses = [{ icd10Code: 'F41.9', description: 'Synthetic diagnosis', justification: 'Synthetic chart rationale.', isPrimary: true }];
+  state.model.prescribedFrequency = 'Weekly';
+  state.model.dischargePlan = 'Sustained independent use of coping strategies.';
+  await wrapper.get('.na-textarea--goal').setValue('Build coping skills.');
+  const objectiveFields = wrapper.findAll('.na-textarea--objective');
+  await objectiveFields[0].setValue('Use the agreed coping strategy.');
+  await objectiveFields[1].setValue('Practice asking for support.');
+  for (const objective of state.model.goals[0].objectives) {
+    Object.assign(objective, { scaleCurrent: 3, scaleTarget: 7, scaleDirection: 'increase', projectedCompletion: '2027-12-04', interventions: ['Skills practice'] });
+  }
+  await flushPromises();
+  expect(state.guidedItem).toBeUndefined();
+  expect(state.finalizationIssues).toEqual([]);
+  expect(wrapper.find('.na-import-card--goal.na-plan-incomplete').exists()).toBe(false);
+  await state.save({ finalize: true });
+  const requests = api.post.mock.calls.map(([url]) => url);
+  expect(requests).toEqual(['/medical-billing/treatment-plans']);
+  expect(api.post.mock.calls[0][1]).toMatchObject({
+    signPlan: true, finalize: true, manualOnly: true, aiContentUsed: false,
+    goals: [{ goalText: 'Build coping skills.', objectives: [
+      expect.objectContaining({ objectiveText: 'Use the agreed coping strategy.', reviewStatus: 'edited' }),
+      expect.objectContaining({ objectiveText: 'Practice asking for support.', reviewStatus: 'edited' })
+    ] }]
+  });
+  wrapper.unmount();
+});

@@ -79,7 +79,12 @@
       <p v-if="model && usesChartDraft" class="muted" role="status">
         {{ saving && !finalizing ? 'Saving draft…' : unsavedChanges ? 'Unsaved changes' : draftNotice === 'Draft saved.' ? 'Draft saved.' : '' }}
       </p>
+      <button v-if="!model && !loadingPlan && !parsing && !planId && !initialPlan?.id" type="button" class="na-btn-outline" @click="startManualPlan">Write plan manually</button>
       <template v-if="model">
+        <div class="na-modal-actions na-modal-actions--start">
+          <button type="button" class="na-btn-outline" :disabled="saving || parsing || loadingPlan" @click="startManualPlan">Wipe and write myself</button>
+        </div>
+        <p v-if="manualOnly" class="hint hint-block" role="status">Write the goals, objectives, and interventions. Complete the highlighted fields, frequency, and discharge criteria before signing.</p>
         <div v-if="planAuthoring && !manualOnly && !guidedItem" class="narriva-plan-actions">
           <button v-if="guidedPlanReview && model.goals.some(hasGoalContent)" type="button" class="na-btn-primary narriva-plan-button" :disabled="!!activeSuggestion || saving" @click="reviseSelectedGoals(true)">
             <img :src="NARRIVA_BRAND.icon" alt="" />
@@ -90,7 +95,6 @@
             {{ suggestingPlan ? 'Preparing suggestions…' : 'Draft goals with Narriva' }}
           </button>
           <label class="na-check"><input v-model="includeOtherQuestions" type="checkbox" /> Include third-person rating questions</label>
-          <button v-if="aiContentUsed" type="button" class="na-btn-outline" :disabled="saving" @click="startManualPlan">Wipe and write myself</button>
           <p v-if="!guidedPlanReview && !model.assessmentFirst" class="hint">Keep at least two objectives on a 1–10 scale. Use your assessment to set each baseline.</p>
           <p v-if="draftNotice && draftNotice !== 'Draft saved.'" role="status">{{ draftNotice }}</p>
         </div>
@@ -112,7 +116,7 @@
         <p v-if="suggestionSources.length" class="na-plan-intake-status" role="status">
           Narriva used {{ suggestionSources.join(' · ') }}. Review the suggestions before signing.
         </p>
-        <section v-show="!guidedItem" class="na-plan-section na-plan-overview" :class="{ 'na-plan-incomplete': guidedPlanReview && issuesBySection.overview?.length }" :id="sectionId('overview')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section na-plan-overview" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && issuesBySection.overview?.length }" :id="sectionId('overview')" tabindex="-1">
           <h2>Plan overview</h2>
           <p class="hint hint-block">Sign the plan before sharing it for client acknowledgment. A supervisor signs when clinical supervision is required.</p>
           <label class="na-label">
@@ -140,7 +144,7 @@
           </label>
         </section>
 
-        <section v-show="!guidedItem" class="na-plan-section" :class="{ 'na-plan-incomplete': guidedPlanReview && issuesBySection.diagnoses?.length }" :id="sectionId('diagnoses')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && issuesBySection.diagnoses?.length }" :id="sectionId('diagnoses')" tabindex="-1">
           <h2>Diagnoses</h2>
           <ClinicalDiagnosisSearch
             v-model="diagnosisQuery"
@@ -232,7 +236,7 @@
             <p class="hint">Based on {{ suggestion.evidence?.length || 0 }} recent signed sessions. Review clinical fit and supply the baseline, target, and timeframe.</p>
             <button type="button" class="na-btn-outline" @click="addSuggestedFocus(suggestion, index)">Add for review</button>
           </div>
-          <div v-for="(g, gi) in model.goals" v-show="!guidedItem || guidedItem.goal === g" :key="g.editorKey" class="na-import-card na-import-card--goal" :class="{ 'na-plan-incomplete': guidedPlanReview && goalIncomplete(g, gi) }">
+          <div v-for="(g, gi) in model.goals" v-show="!guidedItem || guidedItem.goal === g" :key="g.editorKey" class="na-import-card na-import-card--goal" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && goalIncomplete(g, gi) }">
             <div class="na-plan-goal-heading">
               <h3>Goal {{ gi + 1 }}</h3>
               <div v-if="!guidedItem" class="na-plan-navigation">
@@ -272,7 +276,7 @@
             </div>
 
             <p v-if="!g.objectives.length" class="na-field-error">Add at least one objective to this goal.</p>
-            <div v-for="(o, oi) in g.objectives" v-show="!guidedItem || guidedItem.item === o" :key="o.editorKey" class="na-import-obj" :class="{ 'na-plan-incomplete': guidedPlanReview && objectiveIncomplete(o) }">
+            <div v-for="(o, oi) in g.objectives" v-show="!guidedItem || guidedItem.item === o" :key="o.editorKey" class="na-import-obj" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && objectiveIncomplete(o) }">
               <div class="na-plan-goal-heading">
                 <h4>Objective {{ gi + 1 }}.{{ oi + 1 }}</h4>
                 <button v-if="planAuthoring && !manualOnly && !guidedItem" type="button" class="na-plan-art" :aria-label="`Update objective ${gi + 1}.${oi + 1} with Narriva`" :disabled="suggestingPlan || saving" @click="startPlanAction('update_objective', g, o)"><img :src="updateArt" alt="" /></button>
@@ -437,7 +441,7 @@
           </div>
         </section>
 
-        <section v-show="!guidedItem" class="na-plan-section" :class="{ 'na-plan-incomplete': guidedPlanReview && issuesBySection.care?.length }" :id="sectionId('care')" tabindex="-1">
+        <section v-show="!guidedItem" class="na-plan-section" :class="{ 'na-plan-incomplete': (guidedPlanReview || manualOnly) && issuesBySection.care?.length }" :id="sectionId('care')" tabindex="-1">
           <h2>Frequency and discharge</h2>
           <NoteAidFrequencySelect v-model="model.prescribedFrequency" :agency-id="agencyId" :input-id="sectionId('frequency')" :invalid="planAuthoring && !model.prescribedFrequency.trim()" />
 
@@ -621,7 +625,7 @@ const changeSummary = ref('');
 const model = ref(null);
 const isChartImport = ref(false);
 const guidedPlanReview = computed(() => props.guidedPlanUpdate || isChartImport.value);
-const guidedItems = computed(() => props.guidedImportReview && !guidedPlanReview.value ? (model.value?.goals || []).flatMap(goal => [
+const guidedItems = computed(() => props.guidedImportReview && !guidedPlanReview.value && !manualOnly.value ? (model.value?.goals || []).flatMap(goal => [
   { goal, item: goal }, ...goal.objectives.map(item => ({ goal, item }))
 ]) : []);
 const guidedRemaining = computed(() => guidedItems.value.filter(({ item }) => item.reviewStatus !== 'accepted').length);
@@ -676,7 +680,7 @@ const reviewed = item => ['accepted', 'edited'].includes(item.reviewStatus);
 const hasGoalContent = goal => !!goal.goalText.trim() || goal.objectives.some(o => o.objectiveText.trim());
 
 function markEdited(item) {
-  if (guidedPlanReview.value || (item.reviewStatus && !props.guidedImportReview)) item.reviewStatus = 'edited';
+  if (manualOnly.value || guidedPlanReview.value || (item.reviewStatus && !props.guidedImportReview)) item.reviewStatus = 'edited';
 }
 
 function goToNextPlanStep() {
@@ -694,11 +698,12 @@ async function acceptPlanItem(item) {
 }
 
 function goalIncomplete(goal, index) {
-  return !reviewed(goal) || !goal.goalText.trim() || !goal.objectives.length || goalsMissingDuration.value.includes(index + 1);
+  return (guidedPlanReview.value && !reviewed(goal)) || !goal.goalText.trim() || !goal.objectives.length
+    || goalsMissingDuration.value.includes(index + 1);
 }
 
 function objectiveIncomplete(objective) {
-  return !reviewed(objective) || finalizationIssues.value.some(issue => issue.field.startsWith(`objective-${objective.editorKey}-`));
+  return (guidedPlanReview.value && !reviewed(objective)) || finalizationIssues.value.some(issue => issue.field.startsWith(`objective-${objective.editorKey}-`));
 }
 
 function startPlanAction(type, goal, objective) {
@@ -707,8 +712,10 @@ function startPlanAction(type, goal, objective) {
   nextTick(() => jumpToSection('goals', 'narriva-request'));
 }
 
-function startManualPlan() {
-  if (!window.confirm('Clear the draft goals, objectives, interventions and care recommendations and write them yourself?')) return;
+async function startManualPlan() {
+  if (saving.value || parsing.value || loadingPlan.value) return;
+  if (model.value && !window.confirm('Clear the draft goals, objectives, interventions and care recommendations and write them yourself?')) return;
+  if (!model.value) applyPlanRecord({ goals: [] });
   cancelPlanSuggestion();
   planAction.value = null;
   aiContentUsed.value = false;
@@ -716,10 +723,18 @@ function startManualPlan() {
   newFocusSuggestions.value = [];
   changeSummary.value = '';
   draftNotice.value = '';
+  error.value = '';
+  suggestionSources.value = [];
+  revisionGoalKeys.value = [];
   model.value.goals = [];
   model.value.dischargePlan = '';
   model.value.prescribedFrequency = '';
+  dischargeBasis.value = '';
+  dischargeDismissed.value = false;
   addGoal();
+  addObjective(0);
+  await nextTick();
+  jumpToSection('goals', `goal-${model.value.goals[0].editorKey}-text`);
 }
 
 const bulkDurationMonths = ref(0);
@@ -743,7 +758,7 @@ function invalidObjectiveDate(objective, goal) {
   const date = objective.projectedCompletion || goal.projectedCompletion;
   return !date || date < model.value.effectiveDate;
 }
-const planAuthoring = computed(() => guidedPlanReview.value || props.embedded || usesChartDraft.value || isUpdaterMode.value || props.mode === 'generated' || (inPage.value && isDraftEditor.value) || !!props.sourceIntakeNoteId);
+const planAuthoring = computed(() => manualOnly.value || guidedPlanReview.value || props.embedded || usesChartDraft.value || isUpdaterMode.value || props.mode === 'generated' || (inPage.value && isDraftEditor.value) || !!props.sourceIntakeNoteId);
 // A removed or reordered objective can become the required first objective.
 watch(() => guidedPlanReview.value && model.value?.goals.map(goal => goal.objectives[0]), firstObjectives => {
   if (!firstObjectives) return;
@@ -759,7 +774,7 @@ let editScope = 0;
 const activeSuggestion = ref(null);
 
 function startPlanSuggestion() {
-  if (saving.value || activeSuggestion.value) return null;
+  if (manualOnly.value || saving.value || activeSuggestion.value) return null;
   const request = new AbortController();
   activeSuggestion.value = request;
   return request;
@@ -1025,6 +1040,9 @@ function applyPlanRecord(plan) {
     model.value = reactive({
       ...model.value,
       ...working,
+      // A saved incomplete draft can contain null for intentionally cleared fields.
+      ...Object.fromEntries(['presentingProblem', 'prescribedFrequency', 'dischargePlan', 'diagnosisDeferralReason']
+        .map(field => [field, String(Object.hasOwn(working, field) ? working[field] ?? '' : model.value[field] ?? '')])),
       ...diagnosisFields,
       legacyDiagnosisNarrative: working.legacyDiagnosisNarrative || diagnosisFields.legacyDiagnosisNarrative || model.value.legacyDiagnosisNarrative,
       goals: working.goals.map(g => mapGoal(g, working.effectiveDate, { deriveScores: false }))
@@ -1032,8 +1050,8 @@ function applyPlanRecord(plan) {
   }
   if (plan.chartDraft?.value) includeOtherQuestions.value = model.value.goals.some(goal => goal.objectives.some(o=>o.kioskPromptOther));
   if (working?.manualOnly) manualOnly.value = true;
-  if (working) aiContentUsed.value = working.aiContentUsed === true || model.value.goals.some(goal =>
-    goal.reviewStatus || goal.objectives.some(objective => objective.reviewStatus));
+  if (working) aiContentUsed.value = working.aiContentUsed === true || (!manualOnly.value && model.value.goals.some(goal =>
+    goal.reviewStatus || goal.objectives.some(objective => objective.reviewStatus)));
   if (!model.value.goals.length) addGoal();
   dischargeBasis.value = working?.dischargeNeedsReview ? 'review-needed' : goalStructure.value;
   dischargeDismissed.value = working?.dischargeReviewDeferred === true;
@@ -1207,7 +1225,7 @@ async function suggestRewrite(gi, oi, { withParams = false } = {}) {
 
 watch(() => guidedItem.value?.item, objective => {
   const step = guidedItem.value;
-  if (!objective || objective === step.goal || objective.skipScale || !objective.objectiveText.trim()
+  if (!objective || manualOnly.value || objective === step.goal || objective.skipScale || !objective.objectiveText.trim()
     || !objectiveNeedsRewrite(objective) || objective.pendingSuggestion || objective.lastRewriteNote) return;
   const gi = model.value.goals.indexOf(step.goal);
   const oi = step.goal.objectives.indexOf(objective);
@@ -1742,12 +1760,12 @@ watch(
       const scope = editScope;
       void Promise.all([loadPlan(), authoringContext]).then(([, context]) => {
         if (scope !== editScope) return;
-        if (isUpdaterMode.value && context && model.value && !usesChartDraft.value) {
+        if (!manualOnly.value && isUpdaterMode.value && context && model.value && !usesChartDraft.value) {
           if (typeof context.presentingProblem === 'string') model.value.presentingProblem = context.presentingProblem;
           if (context.diagnosesExplicitlySet || context.diagnoses?.length) model.value.diagnoses = planDiagnosisFields(context.diagnoses || []).diagnoses;
         }
-        savedDraftFingerprint.value = workingDraftFingerprint.value;
-        if (!guidedPlanReview.value && props.sourceIntakeNoteId && !props.planId && !props.initialPlan?.goals?.some(goal => goal.goalText?.trim())) {
+        if (!manualOnly.value) savedDraftFingerprint.value = workingDraftFingerprint.value;
+        if (!manualOnly.value && !guidedPlanReview.value && props.sourceIntakeNoteId && !props.planId && !props.initialPlan?.goals?.some(goal => goal.goalText?.trim())) {
           void runNarrivaPlan();
         }
         // Opening is a read. Requesting suggestions is an explicit author action;
@@ -1779,14 +1797,14 @@ const finalizationIssues = computed(() => {
     const row = model.value.goals[gi];
     const field = `goal-${row.editorKey}`;
     if (!goal.goalText.trim()) add('goals', `Enter the title for goal ${gi+1}.`, `${field}-text`);
-    if (goal.reviewStatus === 'pending' || (guidedPlanReview.value && !reviewed(goal)) || (props.guidedImportReview && !guidedPlanReview.value && goal.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove goal ${gi+1}.`, `${field}-accept`);
+    if (goal.reviewStatus === 'pending' || (guidedPlanReview.value && !reviewed(goal)) || (props.guidedImportReview && !guidedPlanReview.value && !manualOnly.value && goal.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove goal ${gi+1}.`, `${field}-accept`);
     if (goalsMissingDuration.value.includes(gi + 1)) add('goals', `Choose a duration for goal ${gi+1}.`, `${field}-duration`);
     if (!goal.objectives.length) add('goals', `Add an objective to goal ${gi+1}.`, `${field}-add`);
     for (const [oi, objective] of goal.objectives.entries()) {
       const label = `Objective ${gi+1}.${oi+1}`;
       const target = `objective-${row.objectives[oi].editorKey}`;
       if (!objective.objectiveText.trim()) add('goals', `${label} needs a statement.`, `${target}-text`);
-      if (objective.reviewStatus === 'pending' || (guidedPlanReview.value && !reviewed(objective)) || (props.guidedImportReview && !guidedPlanReview.value && objective.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove ${label.toLowerCase()}.`, `${target}-accept`);
+      if (objective.reviewStatus === 'pending' || (guidedPlanReview.value && !reviewed(objective)) || (props.guidedImportReview && !guidedPlanReview.value && !manualOnly.value && objective.reviewStatus !== 'accepted')) add('goals', `Accept, edit, or remove ${label.toLowerCase()}.`, `${target}-accept`);
       if (planAuthoring.value && invalidObjectiveDate(objective, goal)) {
         add('goals', `${label} needs a target date on or after the effective date.`, `${target}-date`);
       }
