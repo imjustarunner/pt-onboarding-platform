@@ -26,6 +26,15 @@ describe('service entry and public navigation',()=>{
   fetcher.mockImplementation(async url=>response(url.includes('/enroll/programs')?{programs:[{slug:'social-skills',name:'Social skills group'},{slug:'../../invalid',name:'Unsafe route'}]}:config()));
   const {w}=await render('enroll');expect(w.find('a[href="/join/itsco/counseling"]').exists()).toBe(true);expect(w.find('a[href="/p/itsco/make-a-referral?service=evaluation"]').exists()).toBe(true);expect(w.find('a[href="/itsco/programs/social-skills/enroll"]').exists()).toBe(true);expect(w.text()).not.toContain('Unsafe route');expect(posts()).toHaveLength(0);
  });
+ it('opens combined NLU enrollment from the real Enroll page instead of the old TPlusT program',async()=>{
+  fetcher.mockImplementation(async url=>response(url.includes('/enroll/programs')
+   ? {programs:[{slug:'tplust',name:'Tplust'}]}
+   : config({agency:{slug:'nlu'},services:[{key:'tutoring',label:'Tutoring',enrollPath:'/join/nlu/tutoring'}]})));
+  const {w}=await render('enroll','nlu');
+  expect(w.text()).toContain('Therapy + Tutoring');
+  expect(w.find('a[href="/join/nlu/learning?program=bridge"]').exists()).toBe(true);
+  expect(w.text()).not.toContain('Tplust');
+ });
  it('retains service enrollment when the separate program API fails',async()=>{fetcher.mockImplementation(async url=>url.includes('/enroll/programs')?response({error:{message:'unavailable'}},false):response(config()));const {w}=await render('enroll');expect(w.find('a[href="/join/itsco/counseling"]').exists()).toBe(true);expect(w.text()).toContain('Program options could not be loaded');});
  it('shows unavailable states without inventing forms, services or fax numbers',async()=>{fetcher.mockResolvedValue(response(config({agency:null,services:[],fax:null,referralAvailable:false})));const {w}=await render();expect(w.text()).toContain('Online referrals are not available');expect(w.find('form').exists()).toBe(false);expect(w.text()).not.toContain('HIPAA-protected');expect(m.captcha).not.toHaveBeenCalled();});
  it('shows a recoverable configuration error with a contact path',async()=>{fetcher.mockRejectedValue(Error('Options unavailable'));const {w}=await render('enroll');expect(w.find('[role="alert"]').text()).toContain('Options unavailable');expect(w.find('a[href="/p/itsco/contact"]').exists()).toBe(true);expect(w.find('form').exists()).toBe(false);});

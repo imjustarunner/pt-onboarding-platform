@@ -9,8 +9,8 @@ const charts=()=>[
  {id:2,agency_id:4,client_type:'school',organization_id:8,organization_type:'school',full_name:'Samuel Rivera',initials:'Sam Riv',date_of_birth:'2016-07-16',status:'ACTIVE',submission_date:'2026-11-27',updated_at:'2026-11-27'}
 ];
 const preview=()=>({keep:{id:1},others:[{id:2}],fields:[
- {key:'full_name',label:'Full name',keepValue:'SamRiv',otherValues:[{id:2,value:'Samuel Rivera'}],chosenValue:'Samuel Rivera',chosenSourceId:2,locked:true},
- {key:'status',label:'Status',keepValue:'ACTIVE',otherValues:[{id:2,value:'ACTIVE'}],chosenValue:'ACTIVE',chosenSourceId:1,locked:true}
+ {key:'full_name',label:'Full name',keepValue:'SamRiv',otherValues:[{id:2,value:'Samuel Rivera'}],chosenValue:'Samuel Rivera',chosenSourceId:2,unavailable:{1:'Use a recorded legal name.'}},
+ {key:'status',label:'Status',keepValue:'ACTIVE',otherValues:[{id:2,value:'ACTIVE'}],chosenValue:'ACTIVE',chosenSourceId:1,displayValues:{1:'Being Seen',2:'Current'}}
 ],schoolReconciliation:{careSource:{id:1,status:'Being Seen',school:'Example School',provider:'Prior Provider'},updateSource:{id:2,complete:true},identity:{birthDate:'2016-07-16',missingBirthDate:true,requiresSourceVerification:true},previewToken:'fixture-review-token'}});
 beforeEach(()=>{api.get.mockReset();api.post.mockReset();api.post.mockImplementation(async path=>({data:path.endsWith('/preview')?preview():{ok:true,result:{keepId:1}}}));});
 afterEach(()=>wrapper?.unmount());
@@ -38,7 +38,7 @@ it('uses a server-recognized school preview even when directory rows have no sch
  const selected=charts().map(({client_type,organization_type,...row})=>row);
  wrapper=mount(Panel,{props:{selectedRecords:selected}});await flushPromises();
  expect(api.post.mock.calls[0][1].schoolReconciliation).toBeUndefined();
- expect(wrapper.text()).toContain('School care status: Being Seen');
+ expect(wrapper.text()).toContain('The suggested status comes from the older school chart');
  await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
  await wrapper.findAll('button').find(button=>button.text()==='Merge client records').trigger('click');await flushPromises();
  expect(api.post).toHaveBeenLastCalledWith('/clients/merge',expect.objectContaining({schoolReconciliation:true,confirmSchoolIdentity:true}),expect.anything());
@@ -62,15 +62,15 @@ it('focuses a visible merge alert with the server conflict and request reference
  const alert=wrapper.get('[role="alert"]');
  expect(alert.text()).toContain(message);expect(alert.text()).toContain('64793590-2677-4145-ad07-1cb95cb8db29');
  expect(document.activeElement).toBe(alert.element);expect(wrapper.emitted('merged')).toBeUndefined();
- expect(wrapper.text()).toContain('School care status: Being Seen');
+ expect(wrapper.text()).toContain('The suggested status comes from the older school chart');
  expect(wrapper.get('.cnd-panel').element.children[1]).toBe(alert.element);
 });
 it('defaults to the older school chart and shows its Being Seen status beside the completed newer update',async()=>{
  wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
  expect(api.post).toHaveBeenCalledWith('/clients/merge/preview',{keepId:1,sourceIds:[2],fieldChoices:{},schoolReconciliation:true},{skipGlobalLoading:true});
- expect(wrapper.text()).toContain('School care status: Being Seen');expect(wrapper.text()).toContain('Bring up to date: retain work from chart #2 · Completed');
+ expect(wrapper.text()).toContain('The suggested status comes from the older school chart');expect(wrapper.text()).toContain('Bring up to date: retain work from chart #2 · Completed');
  expect(wrapper.text()).toContain('birth date is missing');
- expect(wrapper.get('input[aria-label="Status, Chart #2"]').element.disabled).toBe(true);
+ expect(wrapper.get('input[aria-label="Status, Chart #2"]').element.disabled).toBe(false);
 });
 it('requires source verification and submits the reviewed school token without trusting initials alone',async()=>{
  wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
@@ -106,4 +106,14 @@ it('keeps conflicting or absent identity information out of an enabled merge act
  wrapper=mount(Panel,{props:{selectedRecords:charts()}});await flushPromises();
  await wrapper.findAll('label').find(label=>label.text().includes('verified the identity')).get('input').setValue(true);
  expect(wrapper.findAll('button').find(button=>button.text()==='Merge client records').element.disabled).toBe(true);expect(wrapper.text()).toContain('Save a verified birth date');
+});
+
+it('submits the chosen status from the other chart while retaining the selected chart ID', async () => {
+  wrapper = mount(Panel,{props:{selectedRecords:charts()}});
+  await flushPromises();
+  await wrapper.get('input[aria-label="Status, Chart #2"]').setValue(true);
+  await wrapper.findAll('label').find(label => label.text().includes('verified the identity')).get('input').setValue(true);
+  await wrapper.findAll('button').find(button => button.text() === 'Merge client records').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenLastCalledWith('/clients/merge', expect.objectContaining({keepId:1,fieldChoices:{status:2}}),expect.anything());
 });

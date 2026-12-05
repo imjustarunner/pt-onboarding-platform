@@ -10,7 +10,7 @@ import { assertCompatibleGuardianLinks, moveEnrollmentRecords } from './clientEn
 import { reconcileSchoolYearDispositions } from './schoolYearDispositionMerge.service.js';
 import { encryptDemographicsPayload } from './demographicsImport.service.js';
 import { schoolDuplicateChartColumns } from './clientNameDuplicate.service.js';
-import {buildSchoolReconciliation,schoolReconciliationSnapshot,schoolReconciliationSummary,applySchoolUpdateRecords,preserveSchoolMergeReferences,atomicSchoolClinicalConnection,assertSchoolMergeSourceCanMove} from './schoolClientReconciliation.service.js';
+import {schoolFieldUnavailable,buildSchoolReconciliation,schoolReconciliationSnapshot,schoolReconciliationSummary,applySchoolUpdateRecords,preserveSchoolMergeReferences,atomicSchoolClinicalConnection,assertSchoolMergeSourceCanMove} from './schoolClientReconciliation.service.js';
 import {withClientSchedulingLock} from './clientSchedulingGuard.service.js';
 import {reconcileSchoolPaperwork} from './schoolPaperworkMerge.service.js';
 import {reconcileSchoolStaffAccess,schoolKeeperRequirement} from './schoolMergeOverlap.service.js';
@@ -274,7 +274,7 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
     if (row) others.push(row);
   }
   if (!keep || !others.length) throw Object.assign(new Error('Keep and source records are required'), { status: 400 });
-  const schoolPlan=schoolReconciliation?buildSchoolReconciliation([keep,...others],keepId,{updateSourceId:schoolUpdateSourceId}):null;
+  const schoolPlan=schoolReconciliation?buildSchoolReconciliation([keep,...others],keepId,{updateSourceId:schoolUpdateSourceId,fieldChoices}):null;
   if(!schoolPlan)requireMatchingClientIdentities([keep, ...others]);
   const [guardianRows]=await pool.execute(`SELECT g.client_id,g.guardian_user_id,g.access_enabled,g.permissions_json,g.relationship_type,u.first_name,u.last_name
     FROM client_guardians g JOIN users u ON u.id=g.guardian_user_id WHERE g.client_id IN (${[keep.id,...others.map(row=>row.id)].map(()=>'?').join(',')}) ORDER BY g.client_id,g.guardian_user_id`,[keep.id,...others.map(row=>row.id)]);
@@ -297,6 +297,19 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
   const publicRow = row => Object.fromEntries(['id', 'agency_id', ...CLIENT_MERGE_FIELDS.map(f => f.key)]
     .map(key => [key, row[key]]));
   const fields=buildMergePreview({ keep, others, fields: CLIENT_MERGE_FIELDS, fieldChoices });
+  const identifier = fields.find(field => field.key === 'identifier_code');
+  if (identifier) {
+    const validCode = row => /^\d{6}$/.test(String(row.identifier_code || ''));
+    if (!Object.hasOwn(fieldChoices || {}, 'identifier_code') && validCode(keep)) {
+      identifier.chosenSourceId = keep.id;
+      identifier.chosenValue = keep.identifier_code;
+    }
+    identifier.unavailable = Object.fromEntries([keep, ...others].filter(row => !validCode(row)).map(row => [row.id, 'Only a valid six-digit identifier can be retained.']));
+    if (Object.hasOwn(fieldChoices || {}, 'identifier_code') && (identifier.unavailable[fieldChoices.identifier_code]
+      || ![keep, ...others].some(row => Number(row.id) === Number(fieldChoices.identifier_code)))) {
+      throw Object.assign(new Error('Choose a valid identifier from the reviewed charts.'), {status:409});
+    }
+  }
   let schoolSummary=null;
   if(schoolPlan){
     const {snapshot,token}=await schoolReconciliationSnapshot(pool,schoolPlan,{clinicalDb:clinicalPool});
@@ -305,11 +318,20 @@ export async function previewClientMerge({ keepId, sourceIds, fieldChoices = {},
       FROM clients c LEFT JOIN client_statuses cs ON cs.id=c.client_status_id
       LEFT JOIN users u ON u.id=c.provider_id LEFT JOIN agencies a ON a.id=c.organization_id WHERE c.id IN (?,?)`,[keep.id,others[0].id]);
     schoolSummary=schoolReconciliationSummary({...schoolPlan,care:{...schoolPlan.care,...labels.find(row=>Number(row.id)===Number(schoolPlan.care.id))}},snapshot,token);
-    for(const field of fields)if(['status','school_year','full_name','date_of_birth'].includes(field.key)&&field.key in schoolPlan.patch){
-      field.chosenValue=schoolPlan.patch[field.key];
-      field.chosenSourceId=['status','school_year'].includes(field.key)?schoolPlan.care.id:[keep,...others].find(row=>row[field.key]===field.chosenValue)?.id||schoolPlan.updates.id;
-      field.reason=['status','school_year'].includes(field.key)?'Older school care record':'Verified identity and completed update record';
-      field.locked=true;
+    for (const field of fields) {
+      const key = field.key;
+      field.unavailable = Object.fromEntries(schoolPlan.records.flatMap(row => {
+        const reason = schoolFieldUnavailable(key, row, schoolPlan.records);
+        return reason ? [[row.id, reason]] : [];
+      }));
+      if (key === 'status') {
+        field.displayValues = Object.fromEntries(schoolPlan.records.map(row => [row.id,
+          String(row.status).toUpperCase() === 'ARCHIVED' ? 'Archived' : row.client_status_label || row.status]));
+      }
+      if (Object.hasOwn(schoolPlan.patch, key)) {
+        field.chosenValue = schoolPlan.patch[key];
+        field.chosenSourceId = fieldChoices?.[key] ?? schoolPlan.defaults[key] ?? field.chosenSourceId;
+      }
     }
   }
   return {
@@ -450,7 +472,7 @@ export async function mergeClients(args) {
     }
     let schoolPlan=null,schoolSnapshot=null;
     if(schoolReconciliation){
-      schoolPlan=buildSchoolReconciliation(locked,keepId,{updateSourceId:schoolUpdateSourceId});
+      schoolPlan=buildSchoolReconciliation(locked,keepId,{updateSourceId:schoolUpdateSourceId,fieldChoices});
       const reviewed=await schoolReconciliationSnapshot(conn,schoolPlan,{lock:true,clinicalDb:clinicalConn});
       schoolSnapshot=reviewed.snapshot;
       if(reviewed.token!==schoolPreviewToken)throw Object.assign(new Error('A chart or its assignments changed. Refresh the school comparison; no records were merged.'),{status:409});
@@ -491,7 +513,7 @@ export async function mergeClients(args) {
       if (field.key === 'identifier_code') {
         const keepCode = String(preview.keep?.identifier_code || '').trim();
         const chosen = String(field.chosenValue || '').trim();
-        if (keepCode && /^\d{6}$/.test(keepCode)) continue;
+        if (!Object.hasOwn(fieldChoices || {}, field.key) && /^\d{6}$/.test(keepCode)) continue;
         if (!chosen || !/^\d{6}$/.test(chosen)) continue;
       }
       sets.push(`${field.key} = ?`);
@@ -502,7 +524,7 @@ export async function mergeClients(args) {
       await conn.execute(`UPDATE clients SET ${sets.join(', ')} WHERE id = ?`, values);
     }
     if(schoolPlan){
-      schoolResult=await applySchoolUpdateRecords(conn,schoolPlan,{actorUserId,fieldChoices});
+      schoolResult=await applySchoolUpdateRecords(conn,schoolPlan,{actorUserId});
       schoolResult.paperwork=await reconcileSchoolPaperwork(conn,schoolPlan,schoolSnapshot,{actorUserId});
       await reconcileSchoolYearDispositions(conn, schoolPlan, schoolSnapshot.yearDispositions, {
         actorUserId, encryptEvidence: encryptDemographicsPayload

@@ -1,0 +1,42 @@
+CREATE TABLE IF NOT EXISTS collective_contact_referrals (
+  id CHAR(36) CHARACTER SET ascii PRIMARY KEY,
+  source_client_id INT NOT NULL,
+  source_agency_id INT NOT NULL,
+  destination_agency_id INT NOT NULL,
+  recipient_user_id INT NOT NULL,
+  created_by_user_id INT NOT NULL,
+  destination_client_id INT NULL,
+  packet_link_id INT NULL,
+  packet_key VARCHAR(64) NULL,
+  packet_channel VARCHAR(24) NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'pending',
+  delivery_state VARCHAR(24) NOT NULL DEFAULT 'pending',
+  encrypted_details LONGBLOB NOT NULL,
+  encryption_metadata JSON NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  accepted_at DATETIME NULL,
+  revoked_at DATETIME NULL,
+  KEY ix_collective_referral_recipient (recipient_user_id, created_at),
+  KEY ix_collective_referral_destination (destination_agency_id, destination_client_id),
+  KEY ix_collective_referral_source (source_client_id, destination_agency_id, status),
+  UNIQUE KEY uq_collective_referral_packet_key (packet_key),
+  FOREIGN KEY (source_client_id) REFERENCES clients(id),
+  FOREIGN KEY (destination_client_id) REFERENCES clients(id),
+  FOREIGN KEY (source_agency_id) REFERENCES agencies(id),
+  FOREIGN KEY (destination_agency_id) REFERENCES agencies(id),
+  FOREIGN KEY (recipient_user_id) REFERENCES users(id),
+  FOREIGN KEY (created_by_user_id) REFERENCES users(id),
+  FOREIGN KEY (packet_link_id) REFERENCES intake_links(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS collective_contact_referral_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  referral_id CHAR(36) CHARACTER SET ascii NOT NULL,
+  actor_user_id INT NOT NULL,
+  event_type VARCHAR(32) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_collective_referral_event (referral_id, id),
+  FOREIGN KEY (referral_id) REFERENCES collective_contact_referrals(id),
+  FOREIGN KEY (actor_user_id) REFERENCES users(id)
+) ENGINE=InnoDB;

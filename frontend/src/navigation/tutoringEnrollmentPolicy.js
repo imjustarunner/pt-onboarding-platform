@@ -3,6 +3,8 @@
 import {TUTORING_ENROLLMENT_VERSION,tutoringAgreementSections,tutoringOptionalReleaseSteps} from './tutoringEnrollmentAgreement.js';
 export const LEGACY_TUTORING_AGREEMENT_KEY='tutoring_service_agreement_2026_11_12';
 export const TUTORING_AGREEMENT_KEY = 'tutoring_service_agreement_2026_11_13';
+export const TUTORING_SIGNATURE_KEY = 'tutoring_agreement_signature';
+export const isBridgeIntake = link => link?.master_channel === 'bridge';
 const clinicalTypes = new Set(['clinical_questions', 'smart_disclosure', 'disclosure', 'packet_informed_group_consent', 'packet_policy_services', 'packet_hipaa_notice', 'school_roi', 'guardian_waiver', 'guardian_waivers', 'demographics']);
 const clinicalTitle = /\b(?:hipaa|psychotherapy|mental.health|group counseling|informed consent.*counseling|disclosure statement)\b/i;
 const optionalDetails = /(?:guardian|parent).*?(?:dob|birth)|emergency.*phone|(?:address|street|postal|zip)|(?:^|_)(?:sex|gender)(?:_|$)/i;
@@ -38,6 +40,11 @@ export function tutoringIntakeSteps(steps = [], { locale = 'en' } = {}) {
     const billingIndex = kept.findIndex(step => ['insurance_info', 'payment_collection'].includes(step.type));
     kept.splice(billingIndex < 0 ? kept.length : billingIndex, 0, { id: 'tutoring_provider_preference', type: 'provider_match', label: spanish ? 'Elegir tutor (opcional)' : 'Choose a tutor (optional)', visibility: 'always', fields: [] });
   }
+  return [...kept.filter(step => step.id !== learningDocumentsStep.id), learningDocumentsStep, ...tutoringAgreementSteps(locale)];
+}
+
+export function tutoringAgreementSteps(locale = 'en') {
+  const spanish = String(locale).startsWith('es');
   const agreement = {
     id: 'tutoring_services_agreement', type: 'questions', scope: 'submission', audience: 'all', visibility: 'always',
     label: spanish ? 'Acuerdo de inscripción y políticas familiares de tutoría' : 'Tutoring Enrollment Agreement & Family Policies',
@@ -46,7 +53,29 @@ export function tutoringIntakeSteps(steps = [], { locale = 'en' } = {}) {
       uiLabel:spanish?'He leído y acepto este acuerdo de tutoría.':'I have read and agree to this tutoring agreement.',
       agreementSections:tutoringAgreementSections(locale),agreementVersion:TUTORING_ENROLLMENT_VERSION,
       label:tutoringAgreementSections(locale).map(([title,body])=>`${title}\n${body}`).join('\n\n'),
-      helperText:tutoringAgreementSections(locale).map(([title,body])=>`${title}\n${body}`).join('\n\n') }]
+      helperText:tutoringAgreementSections(locale).map(([title,body])=>`${title}\n${body}`).join('\n\n') },
+      { id: TUTORING_SIGNATURE_KEY, key: TUTORING_SIGNATURE_KEY, type: 'text', scope: 'submission', required: true,
+        label: spanish ? 'Escriba su nombre completo para firmar electrónicamente' : 'Type your full name to sign electronically.' }]
   };
-  return [...kept, agreement,...tutoringOptionalReleaseSteps(locale)];
+  return [agreement, ...tutoringOptionalReleaseSteps(locale)];
+}
+
+export const learningEnrollmentStep = {
+  id: 'learning-enrollment', type: 'questions', repeatPerClient: true, fields: [],
+  label: 'Learning goals & program', visibility: 'always'
+};
+export const learningDocumentsStep = {
+  id: 'learning_supporting_documents', type: 'upload', visibility: 'always', required: false,
+  label: 'Learning documents (optional)', maxFiles: 5, accept: '.pdf,.png,.jpg,.jpeg',
+  description: 'You may attach report cards, work samples, an IEP or a 504 plan.'
+};
+
+// An academic evaluation uses the learning packet and asks what the family
+// wants assessed. Clinical testing must be configured separately by the practice.
+export function academicEvaluationSteps(steps) {
+  return [{id:'learning_evaluation_goals',type:'questions',scope:'submission',visibility:'always',
+    label:'Testing and evaluation goals',fields:[
+      {key:'learning_evaluation_reason',type:'textarea',scope:'submission',label:'What would you like us to evaluate?',required:true},
+      {key:'learning_evaluation_history',type:'textarea',scope:'submission',label:'Prior testing, school supports or documentation (optional)',required:false}
+    ]}, ...steps.filter(step=>!['provider_match','payment_collection','insurance_info'].includes(step.type))];
 }

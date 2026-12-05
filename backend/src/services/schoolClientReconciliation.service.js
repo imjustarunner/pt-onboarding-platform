@@ -1,11 +1,12 @@
 import {createHash} from 'node:crypto';
-import {schoolReconciliationIdentity,looksLikeInitialsOnly,isSchoolChart} from '../utils/clientNameDuplicate.js';
+import {schoolReconciliationIdentity,looksLikeInitialsOnly,isSchoolChart,validBirthDate} from '../utils/clientNameDuplicate.js';
 import {encryptDemographicsPayload,decryptDemographicsPayload} from './demographicsImport.service.js';
 import {encryptFamilyBilling,decryptFamilyBilling} from './familyBillingEncryption.service.js';
 import {chartRecordContext} from './clientChartRecordRead.service.js';
 import {clinicalTables} from './clientClinicalMerge.service.js';
 import {schoolPaperworkPlan,schoolPaperworkSummary} from './schoolPaperworkMerge.service.js';
 import { planSchoolYearDispositions } from './schoolYearDispositionMerge.service.js';
+import {CLIENT_MERGE_FIELDS,isEmptyValue} from '../utils/identityHygiene.js';
 import {schoolOverlapSummary,schoolProtectedEvidence} from './schoolMergeOverlap.service.js';
 
 const fail=message=>Object.assign(new Error(message),{status:409});
@@ -29,7 +30,17 @@ const UPDATE_FIELDS=['full_name','initials','date_of_birth','gender','grade','em
   'address_city','address_state','address_zip','preferred_language','primary_parent_language','insurance_type_id','primary_insurer_name',
   'demographics_phi_enc','demographics_imported_at','adaptive_intake_meta_json'];
 
-export function buildSchoolReconciliation(records,keepId,{updateSourceId=null}={}){
+export function schoolFieldUnavailable(key, row, records) {
+  if (key === 'full_name' && looksLikeInitialsOnly(row.full_name, row.initials)) return 'Use a recorded legal name.';
+  if (key === 'date_of_birth' && !validBirthDate(row.date_of_birth)) return 'Use a recorded birth date.';
+  if (key === 'status' && inactiveSchoolLifecycle(row) && records.some(other => !inactiveSchoolLifecycle(other))) {
+    return 'Manage closure or archival after the merge in the chart lifecycle controls.';
+  }
+  if (key === 'identifier_code' && !/^\d{6}$/.test(String(row.identifier_code || ''))) return 'Only a valid six-digit identifier can be retained.';
+  return null;
+}
+
+export function buildSchoolReconciliation(records,keepId,{updateSourceId=null,fieldChoices={}}={}){
   const identity=schoolReconciliationIdentity(records);
   if(!identity)throw fail('School reconciliation requires matching initials and birth date, or an initials-only chart at the same school with no conflicting birth date. Different complete legal names must be corrected first.');
   const origin=row=>object(row.onboarding_docs_json).schoolCareOrigin||{clientId:row.id,submissionDate:row.submission_date,createdAt:row.created_at};
@@ -46,7 +57,9 @@ export function buildSchoolReconciliation(records,keepId,{updateSourceId=null}={
     ['being_seen', 'current', 'active_services'].includes(String(row.client_status_key || '').toLowerCase())
     || Boolean(row.first_service_at)
   ));
-  const lifecycle = inactiveSchoolLifecycle(care) && activeCare ? activeCare : care;
+  const selectedStatus = records.find(row => Number(row.id) === Number(fieldChoices?.status));
+  const lifecycle = selectedStatus && !schoolFieldUnavailable('status', selectedStatus, records)
+    ? selectedStatus : inactiveSchoolLifecycle(care) ? (activeCare || ordered.find(row => !inactiveSchoolLifecycle(row)) || care) : care;
   const patch={};
   for(const key of SCHOOL_CARE_FIELDS)if(key in care)patch[key]=care[key];
   if (lifecycle !== care) {
@@ -61,7 +74,24 @@ export function buildSchoolReconciliation(records,keepId,{updateSourceId=null}={
   const legal=[updates,keep,...records].find(row=>row.full_name&&!looksLikeInitialsOnly(row.full_name,row.initials));
   if(legal)patch.full_name=legal.full_name;
   if(identity.birthDate)patch.date_of_birth=identity.birthDate;
-  return {records,keep,care,lifecycle,updates,identity,patch};
+  for (const {key, label} of CLIENT_MERGE_FIELDS) {
+    if (!Object.hasOwn(fieldChoices || {}, key)) continue;
+    const selected = records.find(row => Number(row.id) === Number(fieldChoices[key]));
+    if (!selected) throw fail(`Choose ${label.toLowerCase()} from the reviewed charts.`);
+    const unavailable = schoolFieldUnavailable(key, selected, records);
+    if (unavailable) throw fail(unavailable);
+    patch[key] = key === 'date_of_birth' ? validBirthDate(selected[key]) : selected[key] ?? null;
+  }
+  const defaults = {
+    status: lifecycle.id,
+    school_year: care.id,
+    full_name: legal?.id,
+    date_of_birth: records.find(row => validBirthDate(row.date_of_birth))?.id
+  };
+  for (const key of UPDATE_FIELDS) {
+    defaults[key] ??= [updates, keep, ...records].find(row => !isEmptyValue(row[key]))?.id;
+  }
+  return {records,keep,care,lifecycle,updates,identity,patch,defaults};
 }
 
 /** Missing optional tables have no records to lose; operational SQL errors must propagate. */
@@ -124,7 +154,7 @@ export async function atomicSchoolClinicalConnection(main,clinical){
     beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release:()=>{}};
 }
 
-export async function applySchoolUpdateRecords(db,plan,{actorUserId,fieldChoices={},now=new Date().toISOString(),encrypt=encryptDemographicsPayload,decrypt=decryptDemographicsPayload}={}){
+export async function applySchoolUpdateRecords(db,plan,{actorUserId,now=new Date().toISOString(),encrypt=encryptDemographicsPayload,decrypt=decryptDemographicsPayload}={}){
   const {keep,care,updates}=plan,agencyId=Number(keep.agency_id),keepId=Number(keep.id);
   const docs={...object(care.onboarding_docs_json)};
   docs.schoolCareOrigin=object(care.onboarding_docs_json).schoolCareOrigin||{clientId:Number(care.id),submissionDate:care.submission_date||null,createdAt:care.created_at||null};
@@ -133,9 +163,6 @@ export async function applySchoolUpdateRecords(db,plan,{actorUserId,fieldChoices
   docs.schoolReconciliations=[...(object(keep.onboarding_docs_json).schoolReconciliations||[]),{
     sourceClientIds:plan.records.filter(row=>Number(row.id)!==keepId).map(row=>Number(row.id)),careSourceId:Number(care.id),updateSourceId:Number(updates.id),previousSurvivorSubmissionDate:keep.submission_date||null,at:now,actorUserId:Number(actorUserId)}];
   const patch={...plan.patch,onboarding_docs_json:JSON.stringify(docs)};
-  for(const [key,id]of Object.entries(fieldChoices))if(UPDATE_FIELDS.includes(key)&&!['full_name','date_of_birth'].includes(key)){
-    const selected=plan.records.find(row=>Number(row.id)===Number(id));if(selected&&key in selected)patch[key]=selected[key];
-  }
   const insuranceDonor=[updates,keep,...plan.records].find(row=>has(row.billing_insurance_payload));
   if(insuranceDonor&&Number(insuranceDonor.id)!==keepId){
     const value=decryptFamilyBilling(insuranceDonor.billing_insurance_payload,`client-insurance:${agencyId}:${insuranceDonor.id}`);

@@ -221,6 +221,17 @@ const safeInfoHtml = computed(() => {
   font-size: 0.9rem;
   cursor: pointer;
 }
+.df-checkbox-row > input[type='checkbox'] {
+  box-sizing: border-box;
+  flex: 0 0 18px;
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 3px 0 0;
+}
+.df-checkbox-row > span { min-width: 0; overflow-wrap: anywhere; }
 .df-field-error {
   color: var(--df-danger);
   font-size: 0.8rem;

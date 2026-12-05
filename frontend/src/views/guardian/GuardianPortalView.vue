@@ -19,6 +19,7 @@
     </template>
     <GuardianAppointmentResponsePrompt v-if="!loading && !isSuperadminPreview && !route.query.appointmentAction"
       :profiles="readableFamilyProfiles" @change-appointment="openAppointmentResponse" />
+    <FamilyContactReferrals v-if="!loading && !isSuperadminPreview && authStore.user?.id" :show-empty="route.query.referrals === '1'" />
     <FamilyAgencyContacts v-if="!loading && !isSuperadminPreview" :profiles="allFamilyProfiles" @messages="agency => chooseFamilyProfile(agency.clientId, 'messages', agency.agencyId)" />
     <PlatformPreviewBanner
       v-if="isSuperadminPreview"
@@ -616,6 +617,7 @@ import PastProvidersPanel from '../../components/guardian/PastProvidersPanel.vue
 import {endedServiceAccess,LIMITED_SERVICE_PANELS} from '../../utils/servicePortalAccess';
 import FamilyAgencyContacts from '../../components/guardian/FamilyAgencyContacts.vue';
 import FamilyDashboard from '../../components/guardian/FamilyDashboard.vue';
+import FamilyContactReferrals from '../../components/guardian/FamilyContactReferrals.vue';
 import GuardianEnrollmentStart from '../../components/guardian/GuardianEnrollmentStart.vue';
 import FamilyPayments from '../../components/guardian/FamilyPayments.vue';
 import { resolveFamilyPortalOrganization, familyPortalClients, familyCareAgencies, familyProfileHasRecordAccess, familyProfilesLearningOnly, familyPeople } from '../../utils/familyPortalContext.js';

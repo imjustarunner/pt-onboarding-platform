@@ -1,6 +1,6 @@
 <template>
   <span v-if="canPost">
-    <button type="button" class="btn exchange-post-button" @click="open = true">Post to Client Exchange</button>
+    <button type="button" class="btn exchange-post-button" @click="open = true">Refer a client</button>
     <Teleport to="body">
       <div v-if="open && !agencyId" class="exchange-agency-picker">
         <label>Choose an agency

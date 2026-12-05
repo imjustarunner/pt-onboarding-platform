@@ -17,7 +17,7 @@ import { mergeClients,previewClientMerge } from '../identityHygiene.service.js';
 import {encryptDemographicsPayload,decryptDemographicsPayload} from '../demographicsImport.service.js';
 import {encryptFamilyBilling,decryptFamilyBilling} from '../familyBillingEncryption.service.js';
 import {readChartRecord} from '../clientChartRecordRead.service.js';
-import { attachCaseloadIdentities, clientDuplicateReviewAgencies, linkClientChartIdentity, listLinkedClientCharts, reviewClientChartIdentity } from '../clientChartIdentity.service.js';
+import { attachCaseloadIdentities, clientDuplicateReviewAgencies, linkClientChartIdentity, linkVerifiedPortalEnrollment, listLinkedClientCharts, reviewClientChartIdentity } from '../clientChartIdentity.service.js';
 import { listPendingAcceptanceClients, listPendingOfficeClients } from '../clientExchange.service.js';
 import { findNameDuplicateGroups } from '../clientNameDuplicate.service.js';
 import User from '../../models/User.model.js';
@@ -161,6 +161,18 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
   if (state.pool) await state.pool.end();
   if (admin) { await admin.query(`DROP DATABASE IF EXISTS ${database}`); await admin.end(); }
   vi.unstubAllEnvs();
+ });
+ it('groups future verified family enrollment charts without expanding either agency’s access', async()=>{
+  await state.pool.query(`UPDATE clients SET agency_id=2 WHERE id=2;
+    INSERT INTO clients(id,agency_id,full_name,date_of_birth,status,identifier_code) VALUES(3,2,'Synthetic Sibling','2015-01-01','PACKET','100003');
+    INSERT INTO client_guardians (client_id,guardian_user_id,relationship_type,access_enabled,permissions_json) VALUES(3,8,'guardian',1,'{}');`);
+  await expect(linkVerifiedPortalEnrollment({userId:8,clientId:1,agencyId:450},state.pool)).resolves.toBe(true);
+  const [members]=await state.pool.query('SELECT client_id,identity_id FROM client_chart_identity_members WHERE client_id IN (1,2,3) ORDER BY client_id');
+  expect(members.map(member=>member.client_id)).toEqual([1,2]);
+  expect(members[0].identity_id).toBe(members[1].identity_id);
+  const [permissions]=await state.pool.query('SELECT id,agency_id FROM clients WHERE id IN (1,2) ORDER BY id');
+  expect(permissions).toEqual([{id:1,agency_id:450},{id:2,agency_id:2}]);
+  await state.pool.query('DELETE FROM client_chart_identity_members WHERE client_id IN (1,2,3)');
  });
  it('finds cross-agency duplicates within the reviewer scope and links the charts without moving either agency’s records', async () => {
   await state.pool.execute('UPDATE clients SET agency_id=2 WHERE id=2');
@@ -350,6 +362,18 @@ describe.skipIf(!process.env.EVIDENCE_TEST_SOCKET && !process.env.EVIDENCE_TEST_
  }
  const schoolPreview=(keepId,schoolUpdateSourceId)=>previewClientMerge({keepId,sourceIds:[keepId===1?2:1],schoolReconciliation:true,schoolUpdateSourceId});
  const schoolMerge=(keepId,preview,schoolUpdateSourceId)=>mergeClients({retentionReviewToken:preview.retentionReviewToken,keepId,sourceIds:[keepId===1?2:1],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,schoolPreviewToken:preview.schoolReconciliation.previewToken,schoolUpdateSourceId});
+ it('persists reviewed school year, lifecycle and identifier choices from the other chart', async()=>{
+  await schoolPair();
+  await state.pool.query("UPDATE clients SET school_year=IF(id=1,'2025-2026','2026-2027'),grade=IF(id=1,'6th','7th')");
+  const fieldChoices={school_year:2,status:2,identifier_code:2,grade:1,date_of_birth:2};
+  const preview=await previewClientMerge({keepId:1,sourceIds:[2],schoolReconciliation:true,fieldChoices});
+  expect(preview.fields.find(field=>field.key==='date_of_birth')).toMatchObject({chosenSourceId:2,chosenValue:'2016-07-16'});
+  expect(preview.fields.find(field=>field.key==='status').displayValues).toEqual({1:'Being Seen',2:'Current'});
+  await mergeClients({keepId:1,sourceIds:[2],actorUserId:40,schoolReconciliation:true,confirmSchoolIdentity:true,
+    schoolPreviewToken:preview.schoolReconciliation.previewToken,retentionReviewToken:preview.retentionReviewToken,fieldChoices});
+  const [[saved]]=await state.pool.query('SELECT client_status_id,provider_id,service_day,school_year,grade,identifier_code FROM clients WHERE id=1');
+  expect(saved).toEqual({client_status_id:1,provider_id:8,service_day:'Tuesday',school_year:'2026-2027',grade:'6th',identifier_code:'100002'});
+ });
  it('recognizes school charts at the API boundary without a browser flag and accepts the same full name with one verified DOB',async()=>{
   await schoolPair();await state.pool.query("UPDATE clients SET full_name='Samuel Rivera',client_type=NULL");
   const agencies=vi.spyOn(User,'getAgencies').mockResolvedValue([{id:450}]);

@@ -549,7 +549,7 @@
         <p class="ai-page-lead"> {{ tx("Confirm the details below. Our team will follow up within 1–2 business days.") }} </p>
         <div class="ai-help-card" style="margin-bottom: 1rem;">
           <p><strong> {{ tx("For:") }} </strong> {{ tx(whoForLabel) }}</p>
-          <p><strong> {{ tx("Contact:") }} </strong> {{ form.respondent.firstName }} {{ form.respondent.lastName }} · {{ form.respondent.email }} · {{ form.respondent.phone }}</p>
+          <p><strong> {{ tx("Contact:") }} </strong> {{ [form.respondent.firstName, form.respondent.middleName, form.respondent.lastName].filter(Boolean).join(' ') }} · {{ form.respondent.email }} · {{ form.respondent.phone }}</p>
           <p v-if="isDependentWhoFor">
             <strong> {{ tx("Dependent 1:") }} </strong> {{ form.client.firstName }} {{ form.client.middleName }} {{ form.client.lastName }}
           </p>
@@ -744,9 +744,10 @@ function joinAddressAutocomplete(address, person) {
 
 const loading = ref(true);
 const loadError = ref('');
+const joinCacheService = service => route.query.program === 'bridge' ? 'tutoring-bridge' : service;
 const cachedJoin = readJoinLandingCache(
   String(route.params.organizationSlug || route.params.agencySlug || '').trim(),
-  String(route.params.serviceType || 'counseling').trim().toLowerCase() || 'counseling'
+  joinCacheService(serviceType.value || 'counseling')
 );
 if (cachedJoin?.copy) {
   cachedJoin.copy = restoreJoinWelcomeCopy(cachedJoin.copy, cachedJoin.agency?.name);
@@ -1261,7 +1262,7 @@ const quickCard = computed(() => {
 const fullCard = computed(() => {
   const c = config.value?.copy || {};
   return {
-    title: resolvedServiceType.value === 'tutoring' ? 'Tutoring Enrollment' : c.fullTitle ?? 'Client Enrollment Packet',
+    title: resolvedServiceType.value === 'evaluation' ? 'Testing / Evaluation Enrollment' : resolvedServiceType.value === 'tutoring' ? (learningForm.value.program === 'bridge' ? 'Therapy + Tutoring Enrollment' : 'Tutoring Enrollment') : c.fullTitle ?? 'Client Enrollment Packet',
     tagline: c.fullTagline ?? 'A comprehensive enrollment experience.',
     description: c.fullDescription ?? 'Best when you are ready to provide full information for personalized care.',
     duration: c.fullDuration ?? '10–20 min',
@@ -1730,8 +1731,13 @@ function goBack() {
 function onPathwayContinue(pathway) {
   if (isProviderEnrollment.value) return;
   if (pathway === 'full') {
+    if (serviceType.value === 'tutoring' && learningForm.value.program === 'bridge' && route.query.program !== 'bridge') {
+      window.location.assign(`/join/${encodeURIComponent(agencySlug.value)}/learning?program=bridge`);
+      return;
+    }
     const key = config.value?.pathways?.full?.publicKey;
     if (!key) return;
+    if (route.query.program === 'bridge' && !key.startsWith('office-intake-bridge-')) return;
     router.push({path:`/intake/${key}`,query:{...route.query,lang:locale.value,program:serviceType.value==='tutoring'?learningForm.value.program:undefined}});
     return;
   }
@@ -2054,7 +2060,7 @@ onMounted(async () => {
       loadError.value = 'Missing organization.';
       return;
     }
-    const params = serviceType.value ? { serviceType: serviceType.value } : {};
+    const params = serviceType.value ? { serviceType: serviceType.value, ...(route.query.program === 'bridge' ? { program: 'bridge' } : {}) } : {};
     const { data } = await api.get(`/public/adaptive-intake/${agencySlug.value}`, {
       params,
       skipGlobalLoading: true
@@ -2070,7 +2076,7 @@ onMounted(async () => {
         normalizeEnrollmentSubjects(config.value.copy.enrollmentSubjects)
       );
     }
-    writeJoinLandingCache(agencySlug.value, resolvedServiceType.value || serviceType.value || 'counseling', data);
+    writeJoinLandingCache(agencySlug.value, joinCacheService(resolvedServiceType.value || serviceType.value || 'counseling'), data);
     providers.value = data?.providerPreview || [];
 
     if (isProviderEnrollment.value) {

@@ -521,7 +521,7 @@
               <input id="guardianLastName" v-model="guardianLastName" type="text" autocomplete="section-enrollment-contact family-name" :class="{ 'input-error': !!consentErrors.guardianLastName }" />
             </div>
             <div class="form-group form-group--phone">
-              <label for="guardianPhone">{{ t('yourPhone') }} <span v-if="!isTutoringEnrollment && !isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span></label>
+              <label for="guardianPhone">{{ t('yourPhone') }} <span v-if="!isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span></label>
               <input
                 id="guardianPhone"
                 :value="guardianPhone"
@@ -979,7 +979,7 @@
                   ? 'Applicant phone'
                   : ((intakeForSelf || isMedicalRecordsRequest) ? t('yourPhone') : t('guardianPhone'))
               }}
-              <span v-if="!isTutoringEnrollment && !isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span>
+              <span v-if="!isCoachingIntakeLink(link)" class="required-indicator">*</span><span v-else> ({{ tx('optional') }})</span>
             </label>
             <input
               id="guardianPhone"
@@ -1353,7 +1353,7 @@
 
         <section v-if="showMatchingPreferences" aria-label="Provider fit preferences">
           <div v-for="(client,idx) in clients" :key="idx">
-            <h4 v-if="clients.length>1">{{client.firstName||t('clientN')}} {{client.lastName}}</h4>
+            <h4 v-if="clients.length>1">{{ [client.firstName || t('clientN'), client.middleName, client.lastName].filter(Boolean).join(' ') }}</h4>
             <ClientMatchingPreferences :model-value="intakeResponses.clients[idx]?.matchingPreferences||{}" :locale="intakeLocale" @update:model-value="ensureClientBag(idx).matchingPreferences=$event" />
           </div>
         </section>
@@ -1505,7 +1505,7 @@
           v-if="showInterviewPageLead"
           class="ai-page-lead"
         >{{ currentFlowStepHelperText }}</p>
-        <LearningEnrollmentQuestions v-if="currentFlowStep?.sourceId==='learning-enrollment'||currentFlowStep?.id==='learning-enrollment'" :model-value="learningForCurrentClient" :provider-id="selectedOfficeProviderIds.length===1?selectedOfficeProviderIds[0]:undefined" @update:model-value="setCurrentLearning($event)" :program="['bridge','academic-acceleration'].includes(route.query.program)?route.query.program:'tutoring'" :agency-slug="agencyInfo?.slug||referralAgencySlug||''" :full="!isTutoringEnrollment"/>
+        <LearningEnrollmentQuestions v-if="currentFlowStep?.sourceId==='learning-enrollment'||currentFlowStep?.id==='learning-enrollment'" :model-value="learningForCurrentClient" :provider-id="selectedOfficeProviderIds.length===1?selectedOfficeProviderIds[0]:undefined" @update:model-value="setCurrentLearning($event)" :program="isBridgeEnrollment ? 'bridge' : route.query.program === 'academic-acceleration' ? 'academic-acceleration' : 'tutoring'" :locked-program="isBridgeEnrollment ? 'bridge' : undefined" :allow-bridge="false" :agency-slug="agencyInfo?.slug||referralAgencySlug||''" :full="!isTutoringEnrollment"/>
         <DigitalFormNotice
           v-if="showClinicalSafetyBanner"
           variant="warn"
@@ -2119,7 +2119,7 @@
               </fieldset>
               <template v-if="!providerChoicesVisible && !officeProvidersLoading && !officeProvidersError && link?.master_channel!=='tutoring'">
                 <div v-for="(client,idx) in clients" :key="idx">
-                  <h4 v-if="clients.length>1">{{client.firstName||t('clientN')}} {{client.lastName}}</h4>
+                  <h4 v-if="clients.length>1">{{ [client.firstName || t('clientN'), client.middleName, client.lastName].filter(Boolean).join(' ') }}</h4>
                   <ClientMatchingPreferences :model-value="intakeResponses.clients[idx]?.matchingPreferences||{}" :allowed-options="matchingPreferenceOptions" :locale="intakeLocale" @update:model-value="ensureClientBag(idx).matchingPreferences=$event" />
                 </div>
               </template>
@@ -2364,6 +2364,7 @@
                     type="button"
                     class="intake-sex-plus"
                     :aria-expanded="!!sexPlusOpen[plusKeyForSexField(row.field)]"
+                    :aria-label="tx('Add how you would like to be addressed')"
                     @click="toggleSexPlus(plusKeyForSexField(row.field))"
                   >+</button>
                   <input
@@ -2674,7 +2675,7 @@
             :disabled="submitLoading || isUploadStepBlockingContinue || currentDocumentUnavailable"
             @click="handleCurrentFlowContinue"
           >
-            {{ submitLoading ? t('submitting') : currentFlowContinueLabel }}
+            {{ submitLoading ? t('submitting') : flowAdvancePending ? t('saving') : currentFlowContinueLabel }}
           </button>
         </div>
         </div>
@@ -3296,7 +3297,7 @@ import { useOfficeIntakeStartEditor } from '../composables/useOfficeIntakeStartE
 import OtherGuardianIntakeFields from '../components/public-intake/OtherGuardianIntakeFields.vue';
 import { lookupUsZipCityState } from '../utils/usZipAutofill.js';
 import { formatUsPhoneInput, isValidUsPhone, isValidEmailAddress } from '../utils/contactInput.js';
-import { isTutoringIntake, tutoringIntakeSteps } from '../navigation/tutoringEnrollmentPolicy.js';
+import { isTutoringIntake, isBridgeIntake, tutoringIntakeSteps, academicEvaluationSteps, learningEnrollmentStep } from '../navigation/tutoringEnrollmentPolicy.js';
 import {
   JOIN_BOOT_THEME_URL,
   restoreJoinWelcomeCopy,
@@ -4308,6 +4309,7 @@ const authStore = useAuthStore();
 // Prevents TDZ crashes in production minified bundles.
 const link = ref(null);
 const isTutoringEnrollment = computed(() => isTutoringIntake(link.value));
+const isBridgeEnrollment = computed(() => isBridgeIntake(link.value));
 // Must be declared before dfProgressSteps / shellCoverMode — watch(dfProgressIndex)
 // reads those computeds during setup and TDZ-crashes the whole packet (white screen).
 const isJobApplication = computed(() => String(link.value?.form_type || '').toLowerCase() === 'job_application');
@@ -4449,11 +4451,14 @@ const intakeSteps = computed(() => {
       return nextFields.length === fields.length ? step : { ...step, fields: nextFields };
     });
   }
-  if (isTutoringEnrollment.value) steps = tutoringIntakeSteps(steps, { locale: intakeLocale.value });
-  if(String(link.value?.master_channel||'').toLowerCase()==='tutoring'&&!steps.some(s=>s.id==='learning-enrollment')){
-    steps=[{id:'learning-enrollment',type:'questions',label:'Learning goals & program',repeatPerClient:true,fields:[]},...steps];
+  if (isTutoringEnrollment.value) {
+    const evaluation = ['assessment','evaluation'].includes(link.value?.form_type);
+    steps = tutoringIntakeSteps(steps.filter(step => step.id !== 'learning_evaluation_goals'), { locale: intakeLocale.value });
+    if (evaluation) steps = academicEvaluationSteps(steps);
   }
-  if (link.value?.master_channel === 'tutoring' && hasBridgeLearning()) steps = steps.map(step => step.type === 'insurance_info' ? {...step, paymentOnly:false, paymentRequired:false, label:'Insurance & funding review'} : step);
+  if(String(link.value?.master_channel||'').toLowerCase()==='tutoring'&&!steps.some(s=>s.id==='learning-enrollment')){
+    steps=[learningEnrollmentStep,...steps];
+  }
   return steps.map((s, index) => ({ ...s, id: s.id || `${s.type}_${index}` }));
 });
 const hasDocumentTranslationMap = computed(() => {
@@ -6788,7 +6793,7 @@ function isOptionalGuardianWaiverSectionSkipped(sectionKey, payload) {
 const guardianWaiverClientLabels = computed(() => {
   const list = clients.value || [];
   return list.map((c, i) => {
-    const name = [c.firstName, c.lastName].filter(Boolean).join(' ').trim();
+    const name = [c.firstName, c.middleName, c.lastName].filter(Boolean).join(' ').trim();
     return name || `Child ${i + 1}`;
   });
 });
@@ -7300,8 +7305,8 @@ const pendingConfirmationMessage = computed(() => packetNeedsReview.value
     ? 'Recibimos su información, pero su paquete necesita revisión. El correo de confirmación aún no se ha enviado. Comuníquese con su equipo e indique el número de referencia.'
     : 'We received your information, but your packet needs review. The confirmation email has not been sent yet. Contact your team with the reference number.')
   : (intakeLocale.value === 'es'
-    ? 'Recibimos su información. Aún no se ha confirmado el envío del correo.'
-    : 'We received your information. Email delivery has not been confirmed yet.'));
+    ? 'Recibimos su inscripción. Guarde su número de referencia y descargue sus documentos abajo.'
+    : 'Enrollment received. Keep your reference number and download your documents below.'));
 const intakeSuccessEmailMessage = computed(() => {
   if (emailDeliveryStatus.value?.essentialConfirmation && emailDeliveryStatus.value?.sent === true) return intakeLocale.value === 'es' ? 'Enviamos una confirmación breve. Sus documentos están disponibles en esta página; no se adjuntaron al correo.' : 'A brief confirmation was emailed. Your documents are available on this page; they were not attached to the email.';
   if (String(emailDeliveryStatus.value?.reason || emailDeliveryStatus.value?.error || '').includes('enrollment_automatic_email_off')) return intakeLocale.value === 'es' ? 'Inscripción guardada. Respetamos su elección de no recibir correo automático. Aún puede solicitar acceso al portal aquí.' : 'Enrollment saved. Automatic email is off as you requested. You can still request portal access here.';
@@ -7551,7 +7556,7 @@ function seedReminderContacts() {
     role: 'me',
     label: 'Me',
     included: me.included === true,
-    name: me.name || personDisplayName(guardianFirstName.value, guardianLastName.value),
+    name: me.name || personDisplayName(guardianFirstName.value, guardianMiddleName.value, guardianLastName.value),
     email: me.email || guardianEmail.value || g.email || '',
     phone: me.phone || guardianPhone.value || g.phone || g.phoneNumber || '',
     relationship: me.relationship || guardianRelationship.value || 'Parent / guardian',
@@ -8190,7 +8195,7 @@ async function continueWhoFor() {
   consentErrors.guardianFirstName = guardianFirstName.value.trim() ? '' : t('required');
   consentErrors.guardianLastName = guardianLastName.value.trim() ? '' : t('required');
   consentErrors.guardianEmail = !guardianEmail.value.trim() ? t('required') : isValidEmailAddress(guardianEmail.value) ? '' : tx('Please enter a valid email address.');
-  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value || isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
+  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
   consentErrors.guardianRelationship = (() => {
     const subject = serviceSubject.value
       || (intakeForSelf.value === true ? 'self' : intakeForSelf.value === false ? 'dependent' : '');
@@ -9074,7 +9079,7 @@ const boundClientDisplayName = computed(() =>
 );
 const clientDisplayNames = computed(() =>
   (clients.value || [])
-    .map((c) => `${String(c?.firstName || '').trim()} ${String(c?.lastName || '').trim()}`.trim())
+    .map((c) => `${[c?.firstName, c?.middleName, c?.lastName].map(part => String(part || '').trim()).filter(Boolean).join(' ')}`.trim())
     .filter(Boolean)
 );
 const getDocumentFieldFallbackValue = (field) => {
@@ -10068,6 +10073,10 @@ const loadLink = async ({ background = false } = {}) => {
     }
     link.value = resp.data?.link || null;
     if (isCoachingIntakeLink(link.value)) intakeForSelf.value = true;
+    if (isTutoringEnrollment.value && route.query.program === 'bridge' && !route.query.session && !sessionToken.value && ['nlu', 'nextlevelup', 'nextleveluplcc'].includes(resp.data?.agency?.slug)) {
+      await router.replace({path:'/join/nlu/learning', query:{program:'bridge', ...(localeHint ? {lang:localeHint} : {})}});
+      return;
+    }
     // Prefill only a published option on Kimi's own coaching intake. Never consent or clinical answers.
     if (['kimi-coaching-inquiry', 'kimi-coaching-enrollment'].includes(publicKey)) {
       const packageField = (link.value?.intake_fields || []).find(f => f.key === 'package');
@@ -10167,7 +10176,24 @@ const loadLink = async ({ background = false } = {}) => {
     ) {
       intakeForSelf.value = false;
     }
-    if (boundClient.value?.id) {
+    const referral = resp.data?.contactReferralEnrollment;
+    if (referral) {
+      const name = String(referral.client.full_name || '').trim().split(/\s+/);
+      const dob = String(referral.client.date_of_birth || '').slice(0,10);
+      const [first, ...rest] = String(referral.contactName || '').trim().split(/\s+/);
+      const self = referral.relationship === 'self';
+      serviceSubject.value = self ? 'self' : 'dependent';
+      intakeForSelf.value = self;
+      guardianFirstName.value = self ? name[0] : first;
+      guardianLastName.value = self ? name.at(-1) : rest.pop() || '';
+      guardianMiddleName.value = (self ? name.slice(1,-1) : rest).join(' ');
+      guardianEmail.value = referral.email;
+      guardianPhone.value = referral.phone;
+      guardianRelationship.value = self ? 'Self' : 'Parent';
+      if (self) starterDob.value = dob;
+      clients.value = [{ firstName: name[0], middleName: name.slice(1,-1).join(' '), lastName: name.at(-1), dateOfBirth: dob }];
+    }
+    if (boundClient.value?.id && !referral) {
       const nameParts = splitClientName(boundClient.value.full_name);
       clients.value = [{
         firstName: nameParts.firstName,
@@ -10178,8 +10204,9 @@ const loadLink = async ({ background = false } = {}) => {
         client_last: nameParts.lastName || ''
       }];
     }
+    if (requiresCaptchaAtStart.value && !sessionToken.value) void loadRecaptchaScript(activeRecaptchaMode.value).catch(() => {});
     if (isOfficeInDepthIntake.value || isTutoringEnrollment.value) {
-      await loadOfficeJoinChrome();
+      void loadOfficeJoinChrome();
       await applyConvertPrefillFromQuery();
     }
     await applyCoGuardianInviteFromQuery();
@@ -11049,7 +11076,7 @@ const submitConsent = async () => {
   consentErrors.guardianFirstName = guardianFirstName.value.trim() ? '' : t('required');
   consentErrors.guardianEmail = !guardianEmail.value.trim() ? t('required') : isValidEmailAddress(guardianEmail.value) ? '' : tx('Please enter a valid email address.');
   consentErrors.guardianLastName = !guardianLastName.value.trim() ? t('required') : '';
-  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isTutoringEnrollment.value || isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
+  consentErrors.guardianPhone = !guardianPhone.value.trim() ? (isCoachingIntakeLink(link.value) ? '' : t('required')) : isValidUsPhone(guardianPhone.value) ? '' : tx('Please enter a real 10-digit phone number.');
   const clientFirst = intakeForSelf.value ? guardianFirstName.value : clients.value?.[0]?.firstName;
   const clientLast = intakeForSelf.value ? guardianLastName.value : clients.value?.[0]?.lastName;
   const clientNamesLater = step.value === WHO_FOR_STEP && intakeForSelf.value === false && !isOfficeInDepthIntake.value;
@@ -11430,6 +11457,7 @@ function isOfficeSafetyStep(step) {
 function isOfficeEssentialFlowStep(step) {
   if (!step) return false;
   if (isOfficeSafetyStep(step)) return true;
+  if (isBridgeEnrollment.value && ['learning-enrollment', 'learning_supporting_documents', 'tutoring_services_agreement'].includes(step.sourceId || step.id)) return true;
   const type = String(step.type || '').toLowerCase();
   if (
     [
@@ -11539,7 +11567,9 @@ const onOfficeSkipNow = async () => {
   intakeResponses.submission.officeEssentialOnly = true;
   officeSkipSplashOpen.value = false;
   officeSkipSplashPendingKind.value = '';
-  const nextIndex = nextRetainedOfficeStepIndex(previousSteps, previousId, flowSteps.value);
+  const retained = flowSteps.value.findIndex(flow => flow.id === previousId);
+  const currentRequiresAnswer = retained >= 0 && flowSteps.value[retained].fields?.some(field => ['main_reason_for_therapy', 'main_reason_and_concerns', 'feel_physically_safe', 'safety_immediate_danger'].includes(field.key));
+  const nextIndex = currentRequiresAnswer ? retained : nextRetainedOfficeStepIndex(previousSteps, previousId, flowSteps.value);
   currentFlowIndex.value = nextIndex < 0 ? Math.max(0, flowSteps.value.length - 1) : nextIndex;
   // Rebase sidebar reachability as well as the current page after filtering.
   maxReachedProgressIndex.value = dfProgressIndex.value;
@@ -12597,7 +12627,7 @@ const finalizePacket = async () => {
           : flow.audience === 'guardian' ? intakeResponses.guardian : intakeResponses.submission;
       const values = mergeShowIfValues(intakeResponses.submission, intakeResponses.guardian, bag);
       return (flow.fields || []).some(field =>
-        ['feel_physically_safe', 'safety_immediate_danger'].includes(field.key)
+        ['feel_physically_safe', 'safety_immediate_danger', 'main_reason_for_therapy', 'main_reason_and_concerns'].includes(field.key)
         && matchesShowIf(field.showIf, values) && isBlankQuestionLikeValue(field, bag));
     });
     if (missingSafety >= 0) {
@@ -13514,14 +13544,14 @@ const intakePagerLabel = computed(() => {
 const intakePagerPrimaryLabel = computed(() => {
   if (step.value === WHO_FOR_STEP) return t('continueToIntakePacket');
   if (step.value === 1) return consentLoading.value ? t('saving') : t('iConsentContinue');
-  if (step.value === 2) return submitLoading.value ? t('submitting') : currentFlowContinueLabel.value;
+  if (step.value === 2) return submitLoading.value ? t('submitting') : flowAdvancePending.value ? t('saving') : currentFlowContinueLabel.value;
   return t('continue');
 });
 
 const intakePagerPrimaryDisabled = computed(() => {
   if (step.value === WHO_FOR_STEP) return false;
   if (step.value === 1) return consentLoading.value;
-  if (step.value === 2) return submitLoading.value || isUploadStepBlockingContinue.value;
+  if (step.value === 2) return submitLoading.value || flowAdvancePending.value || isUploadStepBlockingContinue.value;
   return false;
 });
 
@@ -13880,10 +13910,10 @@ const advanceIntro = () => {
   goToFirstFormStep();
 };
 
-let flowAdvancePending = false;
+const flowAdvancePending = ref(false);
 const nextFlowStep = async () => {
-  if (flowAdvancePending) return;
-  flowAdvancePending = true;
+  if (flowAdvancePending.value) return;
+  flowAdvancePending.value = true;
   try {
   try { await saveServerProgress({ required: true }); }
   catch { stepError.value = progressSaveError.value; return; }
@@ -13914,7 +13944,7 @@ const nextFlowStep = async () => {
   } else {
     await finalizePacket();
   }
-  } finally { flowAdvancePending = false; }
+  } finally { flowAdvancePending.value = false; }
 };
 
 const onUploadStepFilesChange = (e) => {
@@ -14730,7 +14760,7 @@ onMounted(async () => {
   // Prefetch package catalog so empty catalogs skip package_selection without a blank page.
   if (publicKey && (isOfficeInDepthIntake.value || isPaymentOnlyEnrollmentChannel.value || looksLikeOfficeIntake.value)) {
     try {
-      const res = await api.get(`/public-intake/${publicKey}/packages`);
+      const res = await api.get(`/public-intake/${publicKey}/packages`, { skipGlobalLoading: true });
       officePackageCatalogEmpty.value = !(res.data?.packages || []).length;
     } catch {
       officePackageCatalogEmpty.value = true;
@@ -15459,9 +15489,17 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 .checkbox-row > input[type='checkbox'] {
+  box-sizing: border-box;
+  width: 18px;
+  min-width: 18px;
+  max-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
   margin-top: 3px;
-  flex-shrink: 0;
+  flex: 0 0 18px;
 }
+.checkbox-row > span { min-width: 0; overflow-wrap: anywhere; }
 .upload-step {
   margin: 16px 0;
 }

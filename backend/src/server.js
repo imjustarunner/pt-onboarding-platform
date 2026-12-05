@@ -1,3 +1,4 @@
+import collectiveContactReferralRoutes from './routes/collectiveContactReferral.routes.js';
 import secureReferralRoutes,{secureReferralBodyParser} from './routes/secureReferral.routes.js';
 import {createClientTerminationWorkerTick} from './services/clientTerminationWorkerTick.js';
 import { clinicalImportedPlanFrequencyReadiness, clinicalTreatmentObjectiveDateReadiness } from './services/clinicalImportedPlanFrequencySchema.service.js';
@@ -903,6 +904,7 @@ app.use('/api/public/district-schedule', publicDistrictScheduleRoutes);
 app.use('/api/public/agency-support', publicAgencySupportRoutes);
 app.use('/api/public/care', publicCareRoutes);
 app.use('/api/public/secure-referrals',secureReferralRoutes);
+app.use('/api/contact-referrals',collectiveContactReferralRoutes);
 app.use('/api/public/share-preview', publicSharePreviewRoutes);
 app.use('/api/public/skill-builders', publicSkillBuildersRoutes);
 app.use('/api/public/program-event', publicProgramEventKioskRoutes);

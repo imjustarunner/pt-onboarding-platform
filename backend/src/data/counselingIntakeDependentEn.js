@@ -397,6 +397,7 @@ function childAbout() {
       field({ key: 'child_legal_last', label: 'Legal last name', type: 'text' }),
       field({ key: 'child_preferred_name', label: 'What name do they usually go by?', type: 'text' }),
       field({ key: 'child_dob', label: 'Date of birth', type: 'date' }),
+      field({ key: 'school_name', label: 'Current school (optional)', type: 'text', optional: true }),
       field({
         key: 'child_sex',
         label: 'Sex',
@@ -774,7 +775,6 @@ function childSchool() {
     whyWeAsk:
       'School and peer functioning are standard parts of child psychiatric assessment and can provide information that may differ substantially from what is seen at home.',
     fields: [
-      field({ key: 'school_name', label: 'Current school', type: 'school' }),
       field({ key: 'school_grade', label: 'Current grade', type: 'text' }),
       field({
         key: 'feel_about_school',

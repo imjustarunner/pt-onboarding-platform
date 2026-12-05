@@ -16,7 +16,7 @@ afterEach(()=>w?.unmount());
 async function render(){w=mount(View,{global:{plugins:[createPinia()],stubs:{DigitalFormShell:{template:'<main><slot/></main>'},SignaturePad:true,LearningEnrollmentQuestions:true}}});await flushPromises();}
 it('removes clinical inherited steps while keeping the learning and tutoring agreement',async()=>{
  await render();expect(w.vm.isTutoringEnrollment).toBe(true);expect(w.vm.isOfficeInDepthIntake).toBe(false);
- expect(w.vm.intakeSteps.map(s=>s.id)).toEqual(['learning-enrollment','tutoring_provider_preference','tutoring_services_agreement','tutoring_optional_media_release','tutoring_optional_school_release']);
+ expect(w.vm.intakeSteps.map(s=>s.id)).toEqual(['learning-enrollment','tutoring_provider_preference','learning_supporting_documents','tutoring_services_agreement','tutoring_optional_media_release','tutoring_optional_school_release']);
  expect(w.vm.otherGuardianContactOk()).toBe(true);
  w.vm.intakeResponses.submission.other_guardian_portal_requested='yes';
  expect(w.vm.otherGuardianFieldBag()).toEqual({other_guardian_portal_requested:'yes',other_guardian_send_intake_link:'no'});
@@ -24,15 +24,15 @@ it('removes clinical inherited steps while keeping the learning and tutoring agr
 it('rejects malformed email before continuing and allows an omitted tutoring phone',async()=>{
  await render();w.vm.serviceSubject='dependent';w.vm.intakeForSelf=false;w.vm.guardianFirstName='Morgan';w.vm.guardianLastName='QA';w.vm.guardianRelationship='Parent';w.vm.guardianEmail='qa.nlu.parent@';w.vm.guardianPhone='';w.vm.clients=[{firstName:'Parker',lastName:'QA',dateOfBirth:'2016-04-12'}];
  await flushPromises();await w.vm.continueWhoFor();await flushPromises();
- expect(w.vm.consentErrors.guardianEmail).toContain('valid email');expect(w.vm.consentErrors.guardianPhone).toBe('');expect(post.mock.calls.some(([url])=>url.endsWith('/consent'))).toBe(false);
+ expect(w.vm.consentErrors.guardianEmail).toContain('valid email');expect(w.vm.consentErrors.guardianPhone).toBeTruthy();expect(post.mock.calls.some(([url])=>url.endsWith('/consent'))).toBe(false);
 });
-it('submits the tutoring contact step without a parent DOB, phone or automatic co-guardian invitation',async()=>{
- await render();w.vm.serviceSubject='dependent';w.vm.intakeForSelf=false;w.vm.guardianFirstName='Morgan';w.vm.guardianLastName='QA';w.vm.guardianRelationship='Parent';w.vm.guardianEmail='qa.nlu.parent@example.com';w.vm.guardianPhone='';w.vm.clients=[{firstName:'Parker',lastName:'QA',dateOfBirth:'2016-04-12'}];
+it('submits the tutoring contact step with a phone and without a parent DOB or automatic co-guardian invitation',async()=>{
+ await render();w.vm.serviceSubject='dependent';w.vm.intakeForSelf=false;w.vm.guardianFirstName='Morgan';w.vm.guardianLastName='QA';w.vm.guardianRelationship='Parent';w.vm.guardianEmail='qa.nlu.parent@example.com';w.vm.guardianPhone='7195550101';w.vm.clients=[{firstName:'Parker',lastName:'QA',dateOfBirth:'2016-04-12'}];
  w.vm.intakeResponses.submission.other_guardian_portal_requested='yes';await flushPromises();await w.vm.continueWhoFor();await flushPromises();
  expect(w.vm.consentErrors.guardianEmail).toBe('');expect(w.vm.consentErrors.guardianPhone).toBe('');
  const request=post.mock.calls.find(([url])=>url.endsWith('/consent'));
  expect(request).toBeTruthy();expect(request[1].signerEmail).toBe('qa.nlu.parent@example.com');
- expect(request[1].signerPhone||'').toBe('');expect(request[1].intakeData.responses.guardian.other_guardian_send_intake_link).toBe('no');
+ expect(request[1].signerPhone).toMatch(/7195550101$/);expect(request[1].intakeData.responses.guardian.other_guardian_send_intake_link).toBe('no');
 });
 
 it('renders the first tutoring form after starting instead of leaving an empty half-step',async()=>{

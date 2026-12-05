@@ -1,3 +1,4 @@
+import {isBridgeIntake, isTutoringIntake} from '../../../frontend/src/navigation/tutoringEnrollmentPolicy.js';
 import pool from '../config/database.js';
 import {normalizeLearningInquiry,pricePackage,normalizeLearningProfile,matchesGrade} from './learningCatalog.js';
 export async function resolveLearningInquiry(agencyId,raw,providerId=null){
@@ -11,14 +12,20 @@ export async function resolveLearningInquiry(agencyId,raw,providerId=null){
  return {...value,packageSnapshot:pricePackage(catalog,pkg,profile?{tutoring:{profile,providerId:Number(providerId)}}:{})};
 }
 export async function prepareLearningPacket(intakeData,link){
- if(String(link?.master_channel||'').toLowerCase()!=='tutoring'||!intakeData)return;
+ if((!isTutoringIntake(link) && !isBridgeIntake(link)) || !intakeData)return;
  const responses=intakeData.responses || intakeData;
  if (!responses.submission) responses.submission={};
- const preferences=responses.submission.preferred_office_provider_ids || [];
+ const bridge = isBridgeIntake(link);
+ const normalize = (data = {}) => {
+   if (!bridge && data.program === 'bridge') throw Object.assign(new Error('Use the Therapy + Tutoring enrollment packet for the Bridge program.'), {status:400});
+   return { ...data, program: bridge ? 'bridge' : data.program || 'tutoring' };
+ };
+ // A Bridge provider preference in the clinical packet refers to a counselor.
+ const preferences=bridge ? [] : responses.submission.preferred_office_provider_ids || [];
  if (!Array.isArray(preferences) || preferences.length > 10) throw Object.assign(new Error('Choose up to ten provider preferences.'),{status:400});
  const quotedProvider=preferences.length===1?preferences[0]:null;
- responses.submission.learning=await resolveLearningInquiry(link.organization_id,responses.submission.learning || {program:'tutoring'},quotedProvider);
- for(const client of responses.clients||[]){if(client.learning)client.learning=await resolveLearningInquiry(link.organization_id,client.learning,quotedProvider);}
+ responses.submission.learning=await resolveLearningInquiry(link.organization_id,normalize(responses.submission.learning),quotedProvider);
+ for(const client of responses.clients||[]){if(client.learning)client.learning=await resolveLearningInquiry(link.organization_id,normalize(client.learning),quotedProvider);}
  const learners=(responses.clients || []).map(client=>client.learning).filter(Boolean);
  for (const id of preferences) for (const learning of learners.length ? learners : [responses.submission.learning]) await validateLearningProviderSelection(link.organization_id,id,learning);
 }

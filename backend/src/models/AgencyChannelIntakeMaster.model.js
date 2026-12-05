@@ -1,3 +1,4 @@
+import {academicEvaluationSteps} from '../../../frontend/src/navigation/tutoringEnrollmentPolicy.js';
 import { learningIntakeSteps } from '../services/learningIntakeSteps.js';
 import pool from '../config/database.js';
 import crypto from 'crypto';
@@ -417,7 +418,8 @@ class AgencyChannelIntakeMaster {
     const master = await this.getOrCreateForAgency(aid, { channel: 'tutoring', languageCode: link.language_code || 'en' });
     if (!master) return link;
     const lang = normalizeLang(link.language_code || 'en');
-    const intakeSteps = learningIntakeSteps(master.intake_steps || [], { locale: lang });
+    const tutoringSteps = learningIntakeSteps(master.intake_steps || [], { locale: lang });
+    const intakeSteps = ['assessment','evaluation'].includes(link.form_type) ? academicEvaluationSteps(tutoringSteps) : tutoringSteps;
     const intakeFields = flattenIntakeFields(intakeSteps);
     return {
       ...link,
