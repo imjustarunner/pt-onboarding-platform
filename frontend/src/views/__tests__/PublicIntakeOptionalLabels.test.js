@@ -183,3 +183,19 @@ it.each(['en', 'es'])('labels the %s family roster and allows optional member de
   expect(wrapper.vm.currentFlowStep.id).toBe('next-page');
   expect(wrapper.vm.intakeResponses.clients[0]).toMatchObject({ member_legal_first: 'Demo', member_preferred_name: '', member_sex: '', member_relationship_to_primary: '' });
 });
+
+it('keeps the real dependent care-reason page in the essential-only route', async () => {
+ const questionStep=buildCounselingDependentEnSteps().find(s=>s.fields?.some(f=>f.key==='main_reason_and_concerns'));
+ await render({questionStep,subject:'dependent'});
+ wrapper.vm.officeEssentialOnlyMode=true;
+ await flushPromises();
+ expect(wrapper.vm.flowSteps.some(s=>(s.sourceId||s.id)===questionStep.id)).toBe(true);
+ const reason=wrapper.vm.flowSteps.find(s=>(s.sourceId||s.id)===questionStep.id);
+ expect(reason.fields.some(f=>f.key==='main_reason_and_concerns')).toBe(true);
+});
+it('keeps the optional school name on the real child About page and does not require guardian DOB', async () => {
+ const questionStep=buildCounselingDependentEnSteps().find(s=>s.fields?.some(f=>f.key==='child_sex'));
+ await render({questionStep,subject:'dependent'});
+ expect(wrapper.find('[data-question-key="school_name"]').exists()).toBe(true);
+ expect(wrapper.vm.isOfficeRequiredQuestionField({key:'guardian_dob',type:'date',required:true})).toBe(false);
+});

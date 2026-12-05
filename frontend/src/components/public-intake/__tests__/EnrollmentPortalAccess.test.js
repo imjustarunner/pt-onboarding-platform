@@ -22,3 +22,21 @@ it('offers optional school password setup in Spanish',async()=>{
 it('opens with non-secret portal details and sends setup only on request',async()=>{const w=mount(Portal,{props});await flushPromises();expect(api.post).toHaveBeenCalledTimes(1);expect(api.post.mock.calls[0][1]).toEqual({sessionToken:'session',sendSetupEmail:false});expect(w.get('a').attributes('href')).toBe('https://agency.test/login');api.post.mockResolvedValue({data:{username:'parent@example.test',portalLoginUrl:'https://agency.test/login',deliveryStatus:'sent'}});await w.get('button').trigger('click');await flushPromises();expect(w.text()).toContain('Setup link sent');expect(api.post.mock.calls[1][1]).toEqual({sessionToken:'session',sendSetupEmail:true});w.unmount();});
 it('does not label failed or pending delivery as sent',async()=>{const w=mount(Portal,{props});await flushPromises();api.post.mockResolvedValue({data:{username:'parent@example.test',portalLoginUrl:'https://agency.test/login',deliveryStatus:'pending'}});await w.get('button').trigger('click');await flushPromises();expect(w.text()).toContain('could not confirm delivery');expect(w.text()).not.toContain('Setup link sent');w.unmount();});
 it('uses Spanish and shows all three school enrollment brands',async()=>{const w=mount(Portal,{props:{...props,language:'es'}});await flushPromises();expect(w.text()).toContain('Su portal');w.unmount();const b=mount(Brand,{props:{agencyName:'ITSCO',language:'es',branding:{enrollmentProduct:'auricwell',schoolCareBridge:true}}});for(const text of ['ITSCO','SchoolCareBridge','AuricWell','Coordinación escolar','Portal clínico'])expect(b.text()).toContain(text);});
+it('prepares access when completion credentials arrive after mounting and offers agency login while waiting',async()=>{
+ const w=mount(Portal,{props:{publicKey:'packet',language:'en',agency:{slug:'nlu'}}});await flushPromises();
+ expect(api.post).not.toHaveBeenCalled();expect(w.get('a').attributes('href')).toBe('https://app.nextleveluplcc.com/login');
+ expect(w.text()).toContain('No password setup email has been requested');
+ await w.setProps({submissionId:15,sessionToken:'late-token'});await flushPromises();
+ expect(api.post).toHaveBeenCalledExactlyOnceWith('/public-intake/packet/15/portal-credentials',{sessionToken:'late-token',sendSetupEmail:false},expect.objectContaining({timeout:12000}));w.unmount();
+});
+it('keeps a usable agency login and retry after access preparation times out',async()=>{
+ api.post.mockRejectedValueOnce(new Error('timeout'));
+ const w=mount(Portal,{props:{...props,agency:{slug:'nlu'}}});await flushPromises();
+ expect(w.text()).not.toContain('Preparing portal access');expect(w.get('a').attributes('href')).toBe('https://app.nextleveluplcc.com/login');
+ await w.findAll('button').find(b=>b.text()==='Try again').trigger('click');await flushPromises();expect(w.text()).not.toContain('could not prepare');w.unmount();
+});
+it('does not claim no setup request was made after a failed sending attempt',async()=>{
+ const w=mount(Portal,{props});await flushPromises();api.post.mockRejectedValueOnce(new Error('offline'));
+ await w.get('button').trigger('click');await flushPromises();
+ expect(w.text()).not.toContain('No password setup email has been requested');expect(w.find('[role="alert"]').exists()).toBe(true);w.unmount();
+});

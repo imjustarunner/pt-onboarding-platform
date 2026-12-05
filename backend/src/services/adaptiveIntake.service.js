@@ -372,7 +372,7 @@ export async function getAdaptiveIntakeConfig(agencySlugOrId, req, options = {})
   const [practitionerTemplate, fullIntake, providers] = await Promise.all([
     vertical === 'clinical' ? null : loadPathwayTemplate(vertical),
     findFullIntakePublicKey(agencyRow.id, { serviceType: bridge ? 'bridge' : requestedServiceType || activeService?.serviceType }),
-    listProviderPreview(agencyRow.id)
+    ['false', false].includes(req?.query?.includeProviderPreview) ? [] : listProviderPreview(agencyRow.id)
   ]);
 
   let branding = null;

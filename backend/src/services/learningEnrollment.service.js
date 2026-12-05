@@ -27,6 +27,12 @@ export async function prepareLearningPacket(intakeData,link){
  responses.submission.learning=await resolveLearningInquiry(link.organization_id,normalize(responses.submission.learning),quotedProvider);
  for(const client of responses.clients||[]){if(client.learning)client.learning=await resolveLearningInquiry(link.organization_id,normalize(client.learning),quotedProvider);}
  const learners=(responses.clients || []).map(client=>client.learning).filter(Boolean);
+ const enrollmentLearners = responses.clients?.length
+   ? responses.clients.map(client => client.learning || (responses.clients.length === 1 ? responses.submission.learning : null))
+   : [responses.submission.learning];
+ for (const learning of enrollmentLearners) {
+   if (!learning?.grade) throw Object.assign(new Error('Choose the learner’s current grade.'), {status:400});
+ }
  for (const id of preferences) for (const learning of learners.length ? learners : [responses.submission.learning]) await validateLearningProviderSelection(link.organization_id,id,learning);
 }
 

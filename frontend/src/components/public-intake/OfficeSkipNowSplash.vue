@@ -7,15 +7,7 @@
       aria-labelledby="office-skip-splash-title"
       @click="emitContinue"
     >
-      <div class="office-skip-splash__card" :class="{ 'office-skip-splash__card--text': language === 'es' }" @click="emitContinue">
-        <img
-          v-if="language !== 'es'"
-          class="office-skip-splash__art"
-          :src="artSrc"
-          alt=""
-          width="1672"
-          height="941"
-        />
+      <div class="office-skip-splash__card office-skip-splash__card--text" @click="emitContinue">
         <div class="office-skip-splash__footer" @click.stop>
           <p id="office-skip-splash-title" class="office-skip-splash__support">
             {{ supportText }}

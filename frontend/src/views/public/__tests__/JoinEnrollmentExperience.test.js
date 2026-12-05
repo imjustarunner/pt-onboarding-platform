@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import {createPinia} from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import Join from '../AdaptiveJoinView.vue';
 import DigitalFormField from '../../../components/digital-form/DigitalFormField.vue';
@@ -266,3 +267,11 @@ describe('Shared enrollment experience',()=>{
   expect(wrapper.text()).toContain('Horarios preferidos: Mañana / AM'); expect(wrapper.text()).toContain('Martes: 4:00 PM–5:00 PM');
   expect(wrapper.text()).toContain('Denver'); expect(wrapper.text()).toContain('Private notes');
  });
+
+it('passes Bridge identity from the real join route through the saved landing design', async()=>{
+ api.get.mockResolvedValue({data:{agency:{id:6,name:'Next Level Up',slug:'nlu'},copy:{fullTitle:'Tutoring Enrollment'},activeService:{serviceType:'tutoring'},intakeServices:[{serviceType:'tutoring'}],pathways:{full:{enabled:true,publicKey:'synthetic-bridge'}}}});
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/join/:agencySlug/:serviceType',component:Join}]});
+ await router.push('/join/nlu/learning?program=bridge');await router.isReady();
+ wrapper=mount(Join,{global:{plugins:[createPinia(),router]}});await flushPromises();
+ expect(wrapper.get('.ajl-card--full h2').text()).toBe('Therapy + Tutoring Enrollment');
+});

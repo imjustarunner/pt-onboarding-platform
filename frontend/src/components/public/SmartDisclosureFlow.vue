@@ -213,14 +213,14 @@
         <button
           type="button"
           class="btn btn-primary"
-          :disabled="submitting || !signatureData || !acknowledged"
+          :disabled="submitting || enrollmentSubmitting || !signatureData || !acknowledged"
           @click="submitDisclosure"
         >
           {{
             submitting
               ? tr('Submitting...', 'Enviando...')
               : (isEmbeddedMode
-                ? tr('Continue', 'Continuar')
+                ? (finalEnrollmentStep ? tr('Sign and submit enrollment', 'Firmar y enviar inscripción') : tr('Continue', 'Continuar'))
                 : tr('Complete disclosure', 'Completar divulgación'))
           }}
         </button>
@@ -266,6 +266,8 @@ const CATEGORY_LABELS = {
 };
 
 const props = defineProps({
+  finalEnrollmentStep: Boolean,
+  enrollmentSubmitting: Boolean,
   previewOnly: Boolean,
   disclosureContext: {
     type: Object,
@@ -663,6 +665,7 @@ const withRequestTimeout = (promise, ms = 30000) =>
   ]);
 
 const submitDisclosure = async () => {
+  if (submitting.value || props.enrollmentSubmitting) return;
   if (props.previewOnly) return;
   if (!providers.value.length) {
     error.value = tr('The provider disclosure is not ready. Please contact your care team before continuing.', 'La declaración del proveedor aún no está lista. Comuníquese con su equipo de atención antes de continuar.');

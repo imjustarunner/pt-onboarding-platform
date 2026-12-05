@@ -16,6 +16,7 @@ export async function resolveQaIntakeLinkId(req) {
   if (!/^[a-zA-Z0-9_-]{1,200}$/.test(segment) || reservedPaths.has(segment)) return null;
   const link = await IntakeLink.findByPublicKey(segment);
   if (!link || ![true, 1, '1'].includes(link.is_active)) return null;
+  if (Number.isSafeInteger(Number(link.id)) && Number(link.id) > 0) req.verifiedIntakeRateLinkId = Number(link.id);
   let agencyId = null;
   if (link.scope_type === 'agency') agencyId = Number(link.organization_id);
   if (link.scope_type === 'school') {
@@ -31,6 +32,7 @@ export function createPublicIntakeRequestLimiter({
   normalLimiter = publicIntakeLimiter,
   resolveQaLinkId = resolveQaIntakeLinkId,
   qaMax = 2000,
+  enrollmentMax = 600,
   lookupMax = 10000
 } = {}) {
   const options = {
@@ -45,11 +47,19 @@ export function createPublicIntakeRequestLimiter({
     keyGenerator: req => `intake-lookup:${getClientIpAddress(req) || 'unknown'}` });
   const qaLimiter = rateLimit({ ...options, max: qaMax,
     keyGenerator: (_req, res) => `qa-intake:${res.locals.qaIntakeRateLinkId}:${getClientIpAddress(_req) || 'unknown'}` });
+  // A full clinical packet makes many progress, agreement and PDF requests.
+  // Give each stored active link a bounded allowance; unrelated enrollments
+  // behind the same household/school IP do not exhaust each other's packet.
+  const enrollmentLimiter = rateLimit({ ...options, max: enrollmentMax,
+    keyGenerator: req => `enrollment:${req.verifiedIntakeRateLinkId}:${getClientIpAddress(req) || 'unknown'}` });
   return (req, res, next) => lookupLimiter(req, res, async error => {
     if (error) return next(error);
     let qaLinkId = null;
     try { qaLinkId = await resolveQaLinkId(req); } catch { /* Unverified links keep ordinary limits. */ }
-    if (!Number.isSafeInteger(qaLinkId) || qaLinkId <= 0) return normalLimiter(req, res, next);
+    if (!Number.isSafeInteger(qaLinkId) || qaLinkId <= 0) {
+      if (Number.isSafeInteger(req.verifiedIntakeRateLinkId) && req.verifiedIntakeRateLinkId > 0) return enrollmentLimiter(req, res, next);
+      return normalLimiter(req, res, next);
+    }
     res.locals.qaIntakeRateLinkId = qaLinkId;
     return qaLimiter(req, res, next);
   });

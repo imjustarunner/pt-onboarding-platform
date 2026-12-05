@@ -104,7 +104,13 @@ const elements = computed(() => joinDesignElements(presentation.value.design));
 const customRailElements = computed(() => view.value.order.rail.map(id => elements.value.find(e => e.id === id && e.type && !view.value.hidden[id])).filter(Boolean));
 const welcomeParts = computed(() => String(copy.value.welcomeTitle || '').match(/^(Welcome to|Bienvenid[oa]s? a) (.+?)[!.]?$/));
 const elementFor = key => elements.value.find(e => e.id === key);
-const cards = computed(() => joinCards(copy.value, props.quick, props.full));
+const cards = computed(() => {
+  const result = joinCards(copy.value, props.quick, props.full);
+  // Program identity must remain accurate even when a saved page design has
+  // the generic tutoring title from another learning program.
+  if (props.full.programTitle) result.full.title = props.full.programTitle;
+  return result;
+});
 const agencyName = computed(() => props.config?.agency?.name || 'Welcome');
 const platforms = computed(() => enrollmentPlatforms(props.config?.branding, isSpanish.value ? 'es' : 'en'));
 const logoUrl = computed(() => safeJoinImage(props.config?.branding?.logoUrl || props.config?.branding?.agencyLogoUrl || props.config?.branding?.organizationLogoUrl || props.config?.agency?.logo_url || props.config?.agency?.logoUrl || (props.agencySlug === 'itsco' ? '/assets/provider-action/itsco-logo.png' : '')));
