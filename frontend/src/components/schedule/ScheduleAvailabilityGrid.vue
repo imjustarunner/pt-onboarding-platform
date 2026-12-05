@@ -6170,7 +6170,7 @@ import {canPollWorkspace,useSessionPolling} from '../../composables/useSessionPo
 import ScheduledTrainingEditor from './ScheduledTrainingEditor.vue';
 import ClientAlertDialog from '../clients/ClientAlertDialog.vue';
 import ProviderUpdateSchoolSchedule from '../provider/ProviderUpdateSchoolSchedule.vue';
-import {decorateSessionLocations, includeOfficeClientSessions, officeCoveredBySession, virtualSchoolOverlap, scheduleEventSignature} from '../../utils/scheduleLocationProjection.js';
+import {decorateSessionLocations, includeOfficeClientSessions, officeReservationCalendarRows, officeCoveredBySession, virtualSchoolOverlap, scheduleEventSignature} from '../../utils/scheduleLocationProjection.js';
 import ScheduledTrainingPanel from '../meetings/ScheduledTrainingPanel.vue';
 import { canScheduleTraining } from '../../utils/scheduledTraining';
 import { officeRequestWindows } from '../../utils/officeRequestWindows.js';
@@ -12414,6 +12414,7 @@ const schoolTitle = (dayName, hour) => {
   const nameSuffix = names.length ? ` (${names.join(', ')})` : '';
   return `School assigned${agencySuffix(ids)}${nameSuffix} — ${dayName} ${hourLabel(hour)}`;
 };
+const displayOfficeReservations = computed(() => officeReservationCalendarRows(summary.value?.officeEvents, summary.value?.scheduleEvents));
 const officeEventsInCell = (dayName, hour, minute = 0) => {
   const s = summary.value;
   if (!s) return [];
@@ -12422,7 +12423,7 @@ const officeEventsInCell = (dayName, hour, minute = 0) => {
   const cellDate = addDaysYmd(ws, dayIdxFromWeekStartMonday(dayName));
   const cellStart = new Date(`${cellDate}T${pad2(hour)}:${pad2(minute)}:00`);
   const cellEnd = new Date(cellStart.getTime() + ((showQuarterDetail.value ? 15 : 60) * 60 * 1000));
-  const hits = (s?.officeEvents || []).filter((e) => {
+  const hits = displayOfficeReservations.value.filter((e) => {
     const startRaw = String(e.startAt || '').trim();
     if (!startRaw) return false;
     const startLocal = parseGridEventDate(startRaw);
@@ -12714,15 +12715,15 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       : openOfficeEvents.filter((e) => Number(e?.buildingId || 0) === selectedOfficeId);
   const officeByKey = new Map();
   for (const e of officeHits) {
-    if (sessionOfficeIds.has(Number(e.id || e.eventId))) continue;
+    if (!e.calendarOfficeBuffer && sessionOfficeIds.has(Number(e.id || e.eventId))) continue;
     if (e.appointmentId && /^(?:CANCELLED|CANCELED|RELEASED)$/i.test(e.status)) continue;
     if (officeCoveredBySession(e, scheduleEventsInCell(dayName,hour,minute))) continue;
     const aid = Number(e?._agencyId || 0) || null;
     const bid = Number(e?.buildingId || 0) || 0;
     const rid = Number(e?.roomId || 0) || 0;
-    const key = selectedOfficeId === OFFICE_SCOPE_ALL
+    const key = (selectedOfficeId === OFFICE_SCOPE_ALL
       ? `${aid || 'none'}|${bid}|${rid}`
-      : `${aid || 'none'}`;
+      : `${aid || 'none'}`) + (e.calendarOfficeBuffer ? `|buffer:${e.id}:${e.startAt}` : '');
     if (!officeByKey.has(key)) officeByKey.set(key, []);
     officeByKey.get(key).push(e);
   }
@@ -12823,20 +12824,23 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       const assignedLabel = occupied ? `Occupied · ${roomShort}` : top?.roomOccupancy === 'vacant' ? `Vacant · ${roomShort}`
         : (colorBlocksByTenant.value ? `Assigned · ${roomShort}` : roomShort || 'Office');
       blocks.push({
-        key: `office-assigned-${blockKeySuffix}`,
+        key: `office-assigned-${blockKeySuffix}${top?.calendarOfficeBuffer ? `-${top.startAt}` : ''}`,
         kind: 'oa',
+        ...(top.calendarOfficeBuffer ? {isOfficeBuffer:true,draggable:false,startAt:top.startAt,endAt:top.endAt,spanBlock:true,
+          timedSlice:appointmentSpanSlice(top.startAt,top.endAt,dayName,hour,minute)} : {}),
         eventId: Number(top?.id || 0),
         isOfficeBlock: true,
         officeStatus: occupied ? 'occupied' : top?.roomOccupancy === 'vacant' ? 'vacant' : 'reserved',
         officeOccupancyLabel: occupied ? 'Occupied' : top?.roomOccupancy === 'vacant' ? 'Vacant' : 'Not confirmed',
-        roomQuickContext: !occupied && top?.roomOccupancy !== 'vacant' && onSelectedSchedule
+        roomQuickContext: !top.calendarOfficeBuffer && !occupied && top?.roomOccupancy !== 'vacant' && onSelectedSchedule
           && (Number(authStore.user?.id) === Number(props.userId) || ['admin','support','super_admin'].includes(String(authStore.user?.role || '').toLowerCase()))
           ? buildModalContext({dayName,hour,roomId,slot:top}) : null,
         officeStatusLabel: occupied ? 'Assigned available · Occupied' : top?.roomOccupancy === 'vacant' ? 'Assigned available · Vacant' : 'Assigned available',
         officeEmpty: true,
         officeRoomLabel,
         shortLabel: `${buildingPrefix}${assignedLabel}${intakeSuffix}`,
-        title: blocked ? `Occupied between sessions · ${officeTitle(dayName, hour, top)}`
+        title: top.calendarOfficeBuffer ? `Room reservation · ${clockRangeLabel(top.startAt,top.endAt)} · ${occupied ? 'Occupied' : 'Not confirmed'}`
+          : blocked ? `Occupied between sessions · ${officeTitle(dayName, hour, top)}`
           : staffUse ? `Occupied for a meeting or supervision · ${officeTitle(dayName, hour, top)}`
             : officeTitle(dayName, hour, top),
         buildingId,
@@ -27866,6 +27870,7 @@ const dispatchCellBlockAction = (block, dayName, hour, minute = 0, showCancellat
     : () => dispatchCellBlockAction(block, dayName, hour, minute, false);
   if (showCancellation && openCalendarCancellation(block, openDetails)) return;
   if (block?.peerOnly) return;
+  if (block?.isOfficeBuffer) { flashScheduleToast('This time belongs to the room reservation. Open the client session to change its time.'); return; }
   if (block?.borrowedRoom) { void openBorrowedRoom(block.borrowedRoom); return; }
   const kind = String(block?.kind || '');
   if (kind === 'sevt' && (block?.eventKind === 'COMPANY_EVENT_INVITATION')) {
@@ -28018,6 +28023,7 @@ const dispatchCellBlockAction = (block, dayName, hour, minute = 0, showCancellat
 };
 
 const onCellBlockClick = (e, block, dayName, hour, minute = 0, explicitPick = false) => {
+  if (block?.isOfficeBuffer) { e?.preventDefault?.(); e?.stopPropagation?.(); dispatchCellBlockAction(block,dayName,hour,minute); return; }
   const openDetails = () => {
     if (block.canonicalOutcome) outcomeDetailsId.value = Number(block.appointmentId);
     else dispatchCellBlockAction(block, dayName, hour, minute, false);

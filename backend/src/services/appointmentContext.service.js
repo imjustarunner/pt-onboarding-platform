@@ -6,6 +6,7 @@ import clinicalPool from '../config/clinicalDatabase.js';
 import Client from '../models/Client.model.js';
 import TenantService from '../models/TenantService.model.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
+import Appointment from '../models/Appointment.model.js';
 import ClinicalSession from '../models/clinical/ClinicalSession.model.js';
 import AgencyMedicalServiceCode from '../models/AgencyMedicalServiceCode.model.js';
 import AgencyServiceLocation from '../models/AgencyServiceLocation.model.js';
@@ -109,8 +110,11 @@ async function ensureLockedAppointmentContext({
   }
   const boundAppointment = await bindOfficeEventToAppointment({ event, context: bookingContext,
     agencyId: resolvedAgencyId, clientId: resolvedClientId });
-  const startAt = boundAppointment?.startAt || bookingContext.sessionStartAt || event.start_at;
-  const endAt = boundAppointment?.endAt || bookingContext.sessionEndAt || event.end_at;
+  // Room hours may be wider than the visit, especially on older bookings without
+  // precise-time metadata. A room refresh must never reschedule its appointment.
+  const savedAppointment = boundAppointment || await Appointment.findByOfficeEventId(eid);
+  const startAt = savedAppointment?.startAt || bookingContext.sessionStartAt || event.start_at;
+  const endAt = savedAppointment?.endAt || bookingContext.sessionEndAt || event.end_at;
   let actualServiceLocationId = parseIntId(event.service_location_id);
   const syncCanonicalAppointment = async (clinicalSessionId = null) => {
     if (!syncAppointment) return;
