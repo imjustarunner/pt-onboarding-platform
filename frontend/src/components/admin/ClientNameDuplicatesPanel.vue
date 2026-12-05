@@ -110,7 +110,7 @@
           <template v-else-if="mergePreview">
             <h3>Review the combined client record</h3>
             <div v-if="mergePreview.schoolReconciliation" class="cnd-school-plan" role="status">
-              <p><strong>School care status: {{ (mergePreview.schoolReconciliation.lifecycleSource || mergePreview.schoolReconciliation.careSource).status }}</strong> · from chart #{{ (mergePreview.schoolReconciliation.lifecycleSource || mergePreview.schoolReconciliation.careSource).id }}.</p>
+              <p>Choose the value to keep for each field below. The suggested status comes from the older school chart when it is still active.</p>
               <p v-if="mergePreview.schoolReconciliation.keeper?.requiredKeepId">Keeping chart #{{ mergePreview.schoolReconciliation.keeper.requiredKeepId }} to preserve its existing appointment or finalized clinical evidence. Older school care status and newer update work are retained together.</p>
               <p v-if="mergePreview.schoolReconciliation.keeper?.blocked" role="alert">Both charts have protected appointment or clinical evidence. Retain both original charts and review their chart links before combining them.</p>
               <p v-if="mergePreview.schoolReconciliation.serviceSourceId">Overlapping service enrollments use the older school care settings from chart #{{ mergePreview.schoolReconciliation.serviceSourceId }}. Additional services and providers are retained.</p>
@@ -229,9 +229,10 @@ const comparisonRows = computed(() => (mergePreview.value?.fields || []).map(fie
   return {
     key: field.key,
     label: field.label || field.key,
-    values: Object.fromEntries([[keepId, field.keepValue], ...field.otherValues.map(other => [other.id, other.value])]),
-    selected: fieldChoices[field.key] ?? field.chosenSourceId ?? keepId
-      ,locked:field.locked===true
+    values: field.displayValues || Object.fromEntries([[keepId, field.keepValue], ...field.otherValues.map(other => [other.id, other.value])]),
+    selected: fieldChoices[field.key] ?? field.chosenSourceId ?? keepId,
+    locked: field.locked === true,
+    unavailable: field.unavailable
   };
 }));
 function comparisonSources(group) {
@@ -268,15 +269,15 @@ function chooseChart(group, member, checked) {
   keepByGroup[group.key] = mostRecentChart(group.members.filter(row => ids.includes(Number(row.id))));
   cancelMerge();
 }
-function cancelMerge() { reviewGeneration++;mergeGroupKey.value=null;mergePreview.value=null;mergeError.value='';mergeRequestId.value='';identityConfirmed.value=false;mergeBusy.value=false;updateChoiceId.value=null; }
+function cancelMerge() { Object.keys(fieldChoices).forEach(key => delete fieldChoices[key]); reviewGeneration++;mergeGroupKey.value=null;mergePreview.value=null;mergeError.value='';mergeRequestId.value='';identityConfirmed.value=false;mergeBusy.value=false;updateChoiceId.value=null; }
 async function reviewMerge(group) {
   const generation=++reviewGeneration;
+  if (mergeGroupKey.value !== group.key) Object.keys(fieldChoices).forEach(key => delete fieldChoices[key]);
   mergeGroupKey.value=group.key;mergeBusy.value=true;mergeError.value='';mergeRequestId.value='';
   keepCurrentGuardianAccess.value = false;
   mergePreview.value = null;
   identityConfirmed.value = false;
   completedOrganizationIds.value = [];
-  Object.keys(fieldChoices).forEach(key => delete fieldChoices[key]);
   const selected=selectedCharts(group);
   const schoolReconciliation=!isCrossAgency(group)&&selected.some(row=>isSchoolReviewChart(row));
   try {

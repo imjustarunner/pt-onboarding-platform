@@ -2,7 +2,7 @@
   <section v-if="optional || details || error || loading" class="enrollment-portal" aria-labelledby="enrollment-portal-title">
     <h3 id="enrollment-portal-title">{{ optional ? (es ? 'Acceso opcional al portal' : 'Optional portal setup') : (es ? 'Su portal' : 'Your portal') }}</h3>
     <p v-if="optional">{{ es ? 'Su inscripción está completa. Si desea usar el portal, solicite un enlace seguro para crear su contraseña. Puede hacerlo ahora o esperar una invitación de su equipo. No es necesario para recibir servicios.' : 'Your enrollment is complete. If you would like to use the portal, request a secure link to create your password. You can do this now or wait for an invitation from your care team. Portal setup is not required to receive services.' }}</p>
-    <p v-else>{{ es ? 'Abra el enlace de su correo para crear una contraseña y acceder al portal. Si ya tiene una cuenta, puede iniciar sesión con su contraseña actual.' : 'Open the link in your email to choose a password and access your portal. If you already have an account, sign in with your existing password.' }}</p>
+    <p v-else>{{ es ? 'Si ya tiene una cuenta, inicie sesión. Si necesita una contraseña, solicite un enlace seguro.' : 'Sign in if you already have an account. If you need a password, request a secure setup link.' }}</p>
     <p v-if="details?.username"><strong>{{ es ? 'Correo de la cuenta:' : 'Account email:' }}</strong> {{ details.username }}</p>
     <div class="portal-actions" v-if="optional || details">
       <a v-if="details?.portalLoginUrl" class="btn btn-primary" :href="details.portalLoginUrl">{{ es ? 'Abrir mi portal' : 'Open my portal' }} →</a>

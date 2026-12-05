@@ -1,3 +1,4 @@
+import { OFFICE_CARE_REASON_FIELDS } from '../navigation/officeEnrollmentRequirements.js';
 import { isContactOrDemographicField } from './intakeSexField.js';
 
 const LIST_KEYS = ['recent_symptoms', 'diagnoses_given'];
@@ -139,7 +140,7 @@ export function indicatedOfficeInstruments(values = {}, { forDependent = false }
 
 export function isOfficeHardRequiredField(field) {
   const key = String(field?.key || '').trim().toLowerCase();
-  return [
+  return OFFICE_CARE_REASON_FIELDS.has(key) || [
     'legal_first_name',
     'legal_last_name',
     'email_address',
@@ -147,6 +148,9 @@ export function isOfficeHardRequiredField(field) {
     'guardian_legal_first',
     'guardian_legal_last',
     'guardian_email',
+    'emergency_contact_name',
+    'tutoring_service_agreement_2026_11_13',
+    'tutoring_agreement_signature',
     'child_legal_first',
     'child_legal_last',
     'child_dob',
@@ -159,6 +163,7 @@ export function isOfficeHardRequiredField(field) {
 // Match the office runner's existing blocking rules, including contact details.
 // A schema's required flag alone does not describe office enrollment validation.
 export function isOfficeRequiredQuestionField(field) {
+  if (field?.key === 'emergency_contact_name' && field.optional === true) return false;
   return !!field && !field.sexPlus && field.type !== 'info' && field.type !== 'deny_all'
     && (isOfficeHardRequiredField(field) || isContactOrDemographicField(field));
 }

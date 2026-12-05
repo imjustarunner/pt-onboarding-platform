@@ -1,3 +1,4 @@
+import { buildPublicPortalLoginUrl } from '../utils/publicPortalUrl.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { hasEstablishedPortalPassword } from '../utils/portalAccountCredentials.js';
@@ -38,6 +39,7 @@ export async function enrollmentPortalAccess({ submission, agency, schoolOrganiz
     }
   }
   // A session is not proof of email ownership. Never disclose tokens/passwords.
-  return { username:guardian.email,portalLoginUrl:clientPortalInviteUrl({portal,existingAccount:true}),needsPasswordSetup:!hasEstablishedPortalPassword(guardian),deliveryStatus,
+  const nlu = ['nlu','nextlevelup','nextleveluplcc'].includes(String(agency?.slug || '').toLowerCase());
+  return { username:guardian.email,portalLoginUrl:nlu ? buildPublicPortalLoginUrl(agency) : clientPortalInviteUrl({portal,existingAccount:true}),needsPasswordSetup:!hasEstablishedPortalPassword(guardian),deliveryStatus,
     note:'Open the setup link in your email to choose a password. Existing account passwords remain unchanged.' };
 }

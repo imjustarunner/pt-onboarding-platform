@@ -1,3 +1,4 @@
+import { collectiveContactReferrals } from '../services/collectiveContactReferral.service.js';
 import {authenticate} from './auth.middleware.js';
 import {clientReenrollment} from '../services/clientReenrollment.service.js';
 const privateMatchFields=new Set(['registrationReturningAutoMatch','registration_matched_client_id','registration_returning_guardian_auto_match','registration_returning_matched_initials','returningMatchClientInitials']);
@@ -21,12 +22,14 @@ export function assertReenrollmentSubject(row,body={}){
   if(id>0&&id!==Number(expected.id)||name&&expected.full_name&&norm(name)!==norm(expected.full_name)||dob&&expectedDob&&String(dob).slice(0,10)!==expectedDob)throw Object.assign(new Error('This package is linked to one existing client. Contact the team to correct their identity or enroll someone else.'),{status:400});
  }
 }
-export function createReenrollmentPacketGate({auth=authenticate,access=clientReenrollment.packetAccess}={}){
+export function createReenrollmentPacketGate({auth=authenticate,access=clientReenrollment.packetAccess, referralAccess=collectiveContactReferrals.packetAccess}={}){
  return (req,res,next)=>{
-  const key=String(req.params.publicKey||'');if(!key.startsWith('reenroll-'))return next();
+  const key=String(req.params.publicKey||'');
+  const contactReferral=key.startsWith('referral-enroll-');
+  if(!contactReferral&&!key.startsWith('reenroll-'))return next();
   res.set({'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'});
   return auth(req,res,async error=>{if(error)return next(error);try{
-   const row=await access(req.user,key);if(!row)return res.status(404).json({error:{message:'This package is unavailable.'}});
+   const row=await (contactReferral ? referralAccess : access)(req.user,key);if(!row)return res.status(404).json({error:{message:'This package is unavailable.'}});
    if(row.status==='completed'&&req.method==='POST'&&req.path==='/session')return res.status(409).json({error:{message:'This package was already completed.'}});
    // The packet targets one existing person. Public matching, provider selection,
    // additional guardians and credential issuance cannot turn it into new care.
@@ -34,7 +37,9 @@ export function createReenrollmentPacketGate({auth=authenticate,access=clientRee
    const bodies=[req.body?.clients,req.body?.intakeData?.clients,req.body?.intakeData?.responses?.clients];
    if(bodies.some(rows=>Array.isArray(rows)&&rows.length>1)||req.body?.coGuardianToken)return res.status(400).json({error:{message:'This package is for the one client and portal account invited by the team.'}});
    assertReenrollmentSubject(row,req.body);
-   req.reenrollmentPackage=row;return next();
+   req.reenrollmentPackage=row;
+   if(contactReferral)req.contactReferralEnrollment=row;
+   return next();
   }catch(e){next(e);}});
  };
 }

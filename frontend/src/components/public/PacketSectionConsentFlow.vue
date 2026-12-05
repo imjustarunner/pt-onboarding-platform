@@ -243,6 +243,8 @@ const goNext = () => {
   }
 };
 
+watch(acknowledged, checked => { if (checked) error.value = ''; });
+
 defineExpose({ goNext });
 
 watch(

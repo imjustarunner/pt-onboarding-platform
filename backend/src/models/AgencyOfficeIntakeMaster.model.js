@@ -1,3 +1,4 @@
+import {isBridgeIntake, learningEnrollmentStep, learningDocumentsStep, tutoringAgreementSteps} from '../../../frontend/src/navigation/tutoringEnrollmentPolicy.js';
 import pool from '../config/database.js';
 import crypto from 'crypto';
 import IntakeLink from './IntakeLink.model.js';
@@ -527,7 +528,10 @@ class AgencyOfficeIntakeMaster {
     // Both editions use the same questionnaire keys and sequence. The public
     // runner applies curated Spanish to these questions; legal sections still
     // resolve their published Spanish versions independently.
-    const intakeSteps = ensureOfficeProviderStep(link, mergeCounselingOfficeEnIntoSteps(master.intake_steps || []));
+    const clinicalSteps = ensureOfficeProviderStep(link, mergeCounselingOfficeEnIntoSteps(master.intake_steps || []));
+    const intakeSteps = isBridgeIntake(link)
+      ? [...clinicalSteps, learningEnrollmentStep, learningDocumentsStep, ...tutoringAgreementSteps(link.language_code)]
+      : clinicalSteps;
     const intakeFields = flattenIntakeFields(intakeSteps);
     return {
       ...link,

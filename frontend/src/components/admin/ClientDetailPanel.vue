@@ -132,7 +132,7 @@
           <details v-if="!headerCollapsed" class="cdp-more-actions"><summary>More actions</summary><div>
             <router-link v-if="canViewMedicalRecord && isClinicalLikeClientType && router.hasRoute?.('AssistantHumanReviews')" :to="{path:'/assistant-reviews',query:{agencyId:selectedAgencyId || client.agency_id,sourceKind:'clinical_chart',sourceId:client.id}}">Review AI recommendations</router-link>
             <p v-if="canViewMedicalRecord && isClinicalLikeClientType">View saved assistant suggestions and record your decision.</p>
-            <button v-if="canPostClientToExchange" type="button" class="btn btn-secondary btn-sm" @click="openPostToExchangeModal">Refer through Client Exchange</button>
+            <button v-if="canPostClientToExchange" type="button" class="btn btn-secondary btn-sm" @click="openPostToExchangeModal">Refer client</button>
           </div></details>
           <button
             v-if="!props.fullPage && props.client?.id"
@@ -461,6 +461,7 @@
                 <div class="cdp-glance-meta">{{ clientTypeLabel }}</div>
               </article>
             </div>
+            <IncomingContactReferrals v-if="client?.id && isBackofficeRole" :key="client.id" :client-id="client.id" />
             <ClientReferralLinks v-if="client?.id && ['super_admin','admin','staff','support','provider','provider_plus'].includes(authStore.user?.role)" :client-id="client.id" :agency-id="client.agency_id" />
 
           </div>
@@ -2851,6 +2852,7 @@ import ClientTypeEditor from './clientChart/ClientTypeEditor.vue';
 import { useClientChartTypes } from '../../composables/useClientChartTypes';
 import { meaningfulProgram, chartOrganizationLabel } from '../../utils/clientRosterContext.js';
 import ClientFeedbackTrends from '../kiosk/ClientFeedbackTrends.vue';
+import IncomingContactReferrals from '../clientExchange/IncomingContactReferrals.vue';
 import ClientReferralLinks from '../clients/ClientReferralLinks.vue';
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, provide, defineAsyncComponent } from 'vue';
 const ClientOnboardingChecklistPanel = defineAsyncComponent(() => import('../clients/ClientOnboardingChecklistPanel.vue'));

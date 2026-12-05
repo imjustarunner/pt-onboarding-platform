@@ -34,7 +34,7 @@ function parseJson(value, fallback = null) {
   }
 }
 
-const INTAKE_SERVICE_TYPES = new Set(['counseling', 'tutoring', 'coaching', 'consulting']);
+const INTAKE_SERVICE_TYPES = new Set(['counseling', 'tutoring', 'coaching', 'consulting', 'evaluation']);
 
 const ENROLLMENT_SUBJECT_KEYS = ['myself', 'dependent', 'representative', 'couple', 'family'];
 
@@ -75,6 +75,7 @@ function defaultDisplayNameForServiceType(serviceType) {
   if (st === 'tutoring') return 'Tutoring';
   if (st === 'coaching') return 'Life Coaching';
   if (st === 'consulting') return 'Consulting';
+  if (st === 'evaluation') return 'Testing / evaluation';
   return st ? st.charAt(0).toUpperCase() + st.slice(1) : 'Services';
 }
 
@@ -161,7 +162,7 @@ async function listIntakeServices(agencyRow) {
 function verticalFromServiceType(serviceType, organizationType) {
   const st = String(serviceType || '').toLowerCase();
   if (st === 'counseling') return 'clinical';
-  if (st === 'tutoring') return 'tutoring';
+  if (['tutoring','evaluation'].includes(st)) return 'tutoring';
   if (st === 'coaching') return 'life_coach';
   if (st === 'consulting') return 'consultant';
   return verticalFromOrgType(organizationType);
@@ -229,6 +230,13 @@ export async function findFullIntakePublicKey(agencyId, { serviceType = '' } = {
     const IntakeLink = (await import('../models/IntakeLink.model.js')).default;
     const { isTutoringMasterServiceType } = await import('../constants/masterFormChannels.js');
 
+    if (serviceType === 'bridge') {
+      const [rows] = await pool.execute(`SELECT public_key, title, form_type FROM intake_links
+        WHERE organization_id = ? AND master_channel = 'bridge' AND language_code = 'en'
+          AND inherits_office_master = 1 AND is_active = 1 LIMIT 1`, [agencyId]);
+      const link = rows[0];
+      return link ? { publicKey: link.public_key, title: link.title, formType: link.form_type } : null;
+    }
     if (isTutoringMasterServiceType(serviceType)) {
       const tutoringMaster = await AgencyChannelIntakeMaster.getOrCreateForAgency(agencyId, {
         channel: 'tutoring',
@@ -240,7 +248,7 @@ export async function findFullIntakePublicKey(agencyId, { serviceType = '' } = {
       const shellId = AgencyChannelIntakeMaster.publishedPublicKeyFor(tutoringMaster, wanted);
       if (shellId) {
         const shell = await IntakeLink.findById(shellId);
-        if (shell?.is_active && shell.public_key) {
+        if (shell?.is_active && shell.public_key && (wanted === 'intake' || shell.form_type === wanted)) {
           return {
             publicKey: shell.public_key,
             title: shell.title,
@@ -277,6 +285,7 @@ export async function findFullIntakePublicKey(agencyId, { serviceType = '' } = {
        WHERE organization_id = ?
          AND scope_type = 'agency'
          AND is_active = 1
+         AND COALESCE(master_channel, '') <> 'bridge'
          AND (form_type IS NULL OR form_type IN ('intake', 'public_form', ''))
        ORDER BY updated_at DESC, id DESC
        LIMIT 1`,
@@ -359,9 +368,10 @@ export async function getAdaptiveIntakeConfig(agencySlugOrId, req, options = {})
   const vertical = activeService
     ? verticalFromServiceType(activeService.serviceType, agencyRow.organization_type)
     : verticalFromOrgType(agencyRow.organization_type);
+  const bridge = activeService?.serviceType === 'tutoring' && req?.query?.program === 'bridge';
   const [practitionerTemplate, fullIntake, providers] = await Promise.all([
     vertical === 'clinical' ? null : loadPathwayTemplate(vertical),
-    findFullIntakePublicKey(agencyRow.id, { serviceType: requestedServiceType || activeService?.serviceType }),
+    findFullIntakePublicKey(agencyRow.id, { serviceType: bridge ? 'bridge' : requestedServiceType || activeService?.serviceType }),
     listProviderPreview(agencyRow.id)
   ]);
 

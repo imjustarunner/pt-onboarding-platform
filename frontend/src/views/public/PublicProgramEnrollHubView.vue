@@ -136,14 +136,16 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { useRoute, RouterLink } from 'vue-router';
+import { useRoute, useRouter, RouterLink } from 'vue-router';
 import api from '../../services/api';
 import { useBrandingStore } from '../../store/branding';
 import PublicEventsListing from '../../components/public/PublicEventsListing.vue';
+import { NLU_BRIDGE_ENROLLMENT_PATH, isNluBridgeProgram } from '../../utils/publicCareEntry';
 import { buildPublicIntakeUrl } from '../../utils/publicIntakeUrl';
 import PoweredByFooter from '../../components/PoweredByFooter.vue';
 
 const route = useRoute();
+const router = useRouter();
 const brandingStore = useBrandingStore();
 
 const portalSlug = computed(() =>
@@ -290,6 +292,10 @@ async function loadPublicServices() {
 
 async function load() {
   if (!portalSlug.value || !programSlug.value) return;
+  if (['nlu','nextlevelup','nextleveluplcc'].includes(portalSlug.value) && isNluBridgeProgram(programSlug.value)) {
+    await router.replace(NLU_BRIDGE_ENROLLMENT_PATH);
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {

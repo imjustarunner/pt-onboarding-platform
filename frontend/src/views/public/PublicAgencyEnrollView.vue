@@ -29,6 +29,11 @@
           <div class="pea-card-body"><h2 class="pea-card-title">{{ service.displayName }}</h2><p class="pea-card-meta">Start {{ service.displayName.toLowerCase() }} enrollment</p></div><span class="pea-card-cta">Enroll</span>
         </RouterLink>
       </li>
+      <li v-if="hasBridge">
+        <RouterLink class="pea-card" :to="bridgePath">
+          <div class="pea-card-body"><h2 class="pea-card-title">Therapy + Tutoring</h2><p class="pea-card-meta">Combined enrollment for clinical and learning services</p></div><span class="pea-card-cta">Enroll</span>
+        </RouterLink>
+      </li>
       <li v-for="p in programs" :key="`prog-${p.id}`">
         <RouterLink class="pea-card" :to="programEnrollPath(p.slug)">
           <div class="pea-card-body">
@@ -51,7 +56,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import PublicCareEntryView from './PublicCareEntryView.vue';
-import {PUBLIC_CARE_SLUGS} from '../../utils/publicCareEntry';
+import {PUBLIC_CARE_SLUGS, NLU_BRIDGE_ENROLLMENT_PATH, isNluBridgeProgram} from '../../utils/publicCareEntry';
 import { useRoute, RouterLink } from 'vue-router';
 import api from '../../services/api';
 import { useBrandingStore } from '../../store/branding';
@@ -71,6 +76,10 @@ const loading = ref(false);
 const error = ref('');
 const programs = ref([]);
 const services = ref([]);
+const bridgePath = NLU_BRIDGE_ENROLLMENT_PATH;
+const hasBridge = computed(() => ['nlu', 'nextlevelup', 'nextleveluplcc'].includes(slug.value)
+  && services.value.some(service => service.serviceType === 'tutoring'));
+
 const agencyName = ref('');
 
 const pageTitle = computed(() => {
@@ -88,6 +97,7 @@ const eventsPath = computed(() => {
 
 function programEnrollPath(programSlug) {
   const ps = String(programSlug || '').trim();
+  if (hasBridge.value && isNluBridgeProgram(ps)) return bridgePath;
   if (!slug.value || !ps) return '/';
   if (isOpenPath.value) return `/open-events/${slug.value}/programs/${ps}/enroll`;
   return `/${slug.value}/programs/${ps}/enroll`;
@@ -126,7 +136,8 @@ async function load() {
     if (generation !== loadGeneration) return;
     programs.value = programResult.status === 'fulfilled' ? programResult.value.data?.programs || [] : [];
     const hub = serviceResult.status === 'fulfilled' ? serviceResult.value.data : null;
-    services.value = (hub?.serviceTypes || []).filter(service => ['counseling','tutoring','coaching','consulting'].includes(service.serviceType));
+    services.value = (hub?.serviceTypes || []).filter(service => ['counseling','tutoring','coaching','consulting','evaluation'].includes(service.serviceType));
+    if (hasBridge.value) programs.value = programs.value.filter(program => !isNluBridgeProgram(program.slug));
     agencyName.value = String(hub?.agency?.name || (programResult.status === 'fulfilled' && programResult.value.data?.agencyName) || '');
     if (programResult.status === 'rejected' && serviceResult.status === 'rejected') throw programResult.reason;
   } catch (e) {

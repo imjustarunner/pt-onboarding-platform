@@ -379,3 +379,14 @@ it('restores the other guardian after resuming without losing the separate invit
   expect(wrapper.vm.otherGuardianFieldBag()).toMatchObject({other_guardian_has_legal_rights:'yes',other_guardian_email:'second@example.com',other_guardian_send_intake_link:'yes',other_guardian_court_docs:'yes'});
   expect(wrapper.vm.otherGuardianContactOk()).toBe(true);
 });
+
+it('keeps the reason for counseling in the short path and blocks submission when it is empty', async()=>{
+  await render([question('about','legal_first_name'),question('reason','main_reason_for_therapy'),question('safety','feel_physically_safe')], {startId:'about'});
+  wrapper.vm.officeSkipSplashPendingKind='questions';
+  await wrapper.vm.onOfficeSkipNow();
+  await flushPromises();
+  expect(wrapper.vm.flowSteps.some(step=>step.fields?.some(field=>field.key==='main_reason_for_therapy'&&field.required))).toBe(true);
+  await wrapper.vm.finalizePacket();
+  expect(post.mock.calls.some(([url])=>url.endsWith('/finalize'))).toBe(false);
+  expect(wrapper.vm.stepError).toBeTruthy();
+});

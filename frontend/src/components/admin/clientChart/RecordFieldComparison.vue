@@ -17,10 +17,11 @@
           <td v-for="source in sources" :key="source.id">
             <label :class="{ chosen: String(row.selected) === String(source.id) }">
               <input type="radio" :name="`${comparisonId}-${row.key}`" :checked="String(row.selected) === String(source.id)"
-                :disabled="disabled || row.locked || row.unavailable?.includes(source.id)"
+                :disabled="disabled || row.locked || !!unavailableReason(row, source.id)"
                 :aria-label="`${row.label}, ${source.label}`" @change="$emit('choose', row.key, source.id)" />
-              <span>{{ format(row.values[source.id]) }}</span>
+              <span>{{ format(row.values[source.id], row.key) }}</span>
             </label>
+            <small v-if="unavailableReason(row, source.id)">{{ unavailableReason(row, source.id) }}</small>
           </td>
         </tr>
       </tbody>
@@ -34,7 +35,16 @@ import { useId } from 'vue';
 defineProps({ sources: { type: Array, required: true }, rows: { type: Array, required: true }, disabled: Boolean });
 defineEmits(['choose']);
 const comparisonId = useId();
-const format = value => value === null || value === undefined || value === '' ? 'Not recorded' : String(value);
+function format(value, key) {
+  if (value == null || value === '') return 'Not recorded';
+  if (key === 'date_of_birth' && /^\d{4}-\d{2}-\d{2}/.test(value)) return String(value).slice(0, 10);
+  return String(value);
+}
+function unavailableReason(row, id) {
+  return Array.isArray(row.unavailable)
+    ? (row.unavailable.includes(id) ? 'Unavailable' : '')
+    : row.unavailable?.[id] || '';
+}
 </script>
 
 <style scoped>

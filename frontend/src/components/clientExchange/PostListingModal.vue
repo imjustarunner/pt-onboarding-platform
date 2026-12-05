@@ -1,8 +1,8 @@
 <template>
   <div class="modal-backdrop" @click.self="$emit('close')">
-    <div ref="dialog" class="modal-card" role="dialog" aria-modal="true" aria-label="Internal referral" tabindex="-1" data-exchange-form>
+    <div ref="dialog" class="modal-card" role="dialog" aria-modal="true" aria-label="Refer a client" tabindex="-1" data-exchange-form>
       <div class="modal-header">
-        <h3 style="margin: 0;">Internal referral</h3>
+        <h3 style="margin: 0;">Refer a client</h3>
         <button type="button" class="btn-link" @click="$emit('close')">Close</button>
       </div>
 
@@ -26,6 +26,16 @@
           <div class="locked-client">{{ presetClientLabel || 'Selected client' }}</div>
         </div>
 
+        <fieldset v-if="selectedClientId" class="field referral-destinations">
+          <legend>Send referral to</legend>
+          <button type="button" class="btn referral-exchange-first" :aria-pressed="!directDestination" @click="directDestination = null">Client Exchange</button>
+          <button v-for="practice in collectiveOptions.destinations" :key="practice.id" type="button"
+            class="btn btn-secondary" :aria-pressed="directDestination?.id === practice.id"
+            @click="directDestination = practice">{{ practice.name }}</button>
+        </fieldset>
+        <CollectiveContactReferral v-if="directDestination" :key="`${selectedClientId}:${directDestination.id}`"
+          :client-id="selectedClientId" :destination="directDestination" :recipients="collectiveOptions.recipients" />
+        <template v-else>
         <section v-if="selectedClientId" class="field">
           <strong>Shared client information</strong>
           <p class="muted small">Recorded diagnoses and presenting problems are included in the exchange and its notification emails.</p>
@@ -55,7 +65,7 @@
           <button type="button" class="btn btn-secondary" @click="$emit('posted', { ...existingListing, alreadyPosted: true })">Open existing referral</button>
         </div>
         <label class="field">
-          <span class="label">Send referral to</span>
+          <span class="label">Exchange routing</span>
           <select v-model="destination" class="select">
             <option value="exchange">Client Exchange</option>
             <option value="provider">A specific therapist</option>
@@ -129,12 +139,14 @@
           </button>
           <button type="button" class="btn btn-secondary" @click="posted ? $emit('posted', postedListing) : $emit('close')">{{ posted ? 'Done' : 'Cancel' }}</button>
         </div>
+        </template>
       </template>
     </div>
   </div>
 </template>
 
 <script setup>
+import CollectiveContactReferral from './CollectiveContactReferral.vue';
 import { useModalFocus } from '../../composables/useModalFocus';
 import { normalizeExchangeLocation } from '../../navigation/clientExchangeLocation.js';
 import { EXCHANGE_CITIES as exchangeLocations, assertExchangeEssentials, missingExchangeEssentials } from '../../navigation/clientExchangeEssentials.js';
@@ -164,6 +176,19 @@ const loadingClients = ref(false);
 const error = ref('');
 const clients = ref([]);
 const selectedClientId = ref('');
+const directDestination = ref(null);
+const collectiveOptions = ref({destinations:[],recipients:[]});
+watch(selectedClientId, async (clientId, _, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  directDestination.value = null;
+  collectiveOptions.value = {destinations:[],recipients:[]};
+  if (!clientId) return;
+  try {
+    const {data} = await api.get(`/contact-referrals/clients/${clientId}/options`, {skipGlobalLoading:true});
+    if (!stale) collectiveOptions.value = data;
+  } catch { /* Same-agency exchange remains available on other charts. */ }
+});
 const referralKind = ref('transfer');
 const serviceType = ref('individual');
 const destination = ref('exchange');
@@ -329,6 +354,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.referral-exchange-first { background: var(--primary, #1e4b6d); color: white; margin-right: 8px; }
 .modal-backdrop {
   position: fixed;
   inset: 0;

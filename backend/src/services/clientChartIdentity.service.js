@@ -3,9 +3,10 @@ import clinicalPool from '../config/clinicalDatabase.js';
 import { randomUUID,createHash } from 'node:crypto';
 import {schoolProtectedEvidence,schoolKeeperRequirement} from './schoolMergeOverlap.service.js';
 import { schoolDuplicateChartColumns } from './clientNameDuplicate.service.js';
-import { isSchoolChart, requireMatchingClientIdentities, schoolReconciliationIdentity, validBirthDate } from '../utils/clientNameDuplicate.js';
+import { fullNameMatchKey, looksLikeInitialsOnly, isSchoolChart, requireMatchingClientIdentities, schoolReconciliationIdentity, validBirthDate } from '../utils/clientNameDuplicate.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
+import ClientGuardian from '../models/ClientGuardian.model.js';
 import { resolveClientRecordAccess } from './clientRecordAccess.service.js';
 
 const reviewRoles = new Set(['admin', 'super_admin', 'support', 'staff']);
@@ -194,4 +195,36 @@ export async function copyLinkedChartGuardians(db, ids) {
     await db.execute(`INSERT INTO client_guardians(client_id,guardian_user_id,relationship_type,relationship_title,access_enabled,permissions_json)
       VALUES(?,?,?,?,?,?)`,[clientId,link.guardian_user_id,link.relationship_type||'guardian',link.relationship_title||null,link.access_enabled,typeof link.permissions_json==='string'?link.permissions_json:JSON.stringify(link.permissions_json||{})]);
   }
+}
+
+/** Connect records for a verified portal account without extending chart access. */
+export async function linkVerifiedPortalEnrollment({clientId, agencyId, userId}, database=pool) {
+  const db = await database.getConnection();
+  try {
+    await db.beginTransaction();
+    const [[home]] = await db.execute(`SELECT c.id,c.full_name,c.initials,c.date_of_birth FROM clients c
+      WHERE c.id=? AND c.agency_id=? AND c.status<>'ARCHIVED'`, [clientId,agencyId]);
+    const birthDate = validBirthDate(home?.date_of_birth);
+    const name = fullNameMatchKey(home?.full_name);
+    if (!name || !birthDate || looksLikeInitialsOnly(home.full_name,home.initials)) { await db.commit(); return false; }
+    const [rows] = await db.execute(`SELECT c.id,c.agency_id,c.full_name,c.initials,i.identity_id,g.permissions_json
+      FROM clients c JOIN client_guardians g ON g.client_id=c.id AND g.guardian_user_id=? AND g.access_enabled=1
+      LEFT JOIN client_chart_identity_members i ON i.client_id=c.id
+      WHERE c.date_of_birth=? AND c.status<>'ARCHIVED' ORDER BY c.id FOR UPDATE`, [userId,birthDate]);
+    const matches = rows.filter(row => !ClientGuardian.isNoView(row.permissions_json)
+      && !looksLikeInitialsOnly(row.full_name,row.initials) && fullNameMatchKey(row.full_name)===name);
+    const agencies = new Set(matches.map(row => Number(row.agency_id)));
+    const identities = new Set(matches.map(row => row.identity_id).filter(Boolean));
+    if (!matches.some(row => Number(row.id)===Number(clientId)) || agencies.size < 2
+      || agencies.size !== matches.length || identities.size > 1) { await db.commit(); return false; }
+    const identity = [...identities][0] || randomUUID();
+    for (const row of matches.filter(row => !row.identity_id)) {
+      await db.execute('INSERT INTO client_chart_identity_members(client_id,identity_id) VALUES (?,?)', [row.id,identity]);
+      await db.execute(`INSERT INTO client_status_history(client_id,changed_by_user_id,field_changed,from_value,to_value,note)
+        VALUES (?,?,'linked_client_identity',NULL,?,'Matched verified family enrollment by legal name and birth date')`,[row.id,userId,identity]);
+    }
+    await db.commit();
+    return true;
+  } catch (error) { await db.rollback(); throw error; }
+  finally { db.release(); }
 }
