@@ -143,6 +143,16 @@ jobs:
               f.write('GOOGLE_APPLICATION_CREDENTIALS=\nCLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=\nGOOGLE_GHA_CREDS_PATH=\n')
           print('Temporary content-fetch credentials retired; official content checksums verified.')
           PYRETIRE
+      - name: Ticket company roles and edited session duration acceptance
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.support-duration-release.config.js --reporter=default --reporter=json --outputFile=/tmp/support-duration-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.support-duration-release.config.js --reporter=default --reporter=json --outputFile=/tmp/support-duration-frontend.json
+          node --test --test-force-exit backend/src/services/__tests__/sharedSupportEmailAccess.node.test.js backend/src/services/__tests__/supportTicketDepartmentAccess.service.test.js backend/src/services/__tests__/supportTicketEmail.service.test.js backend/src/services/__tests__/supportTicketEmailAttachments.service.test.js backend/src/services/__tests__/supportTicketEmailDeliveryReconcile.service.test.js backend/src/services/__tests__/supportTicketEmailInbound.service.test.js backend/src/services/__tests__/ticketAssignment.test.js backend/src/services/__tests__/ticketAssignmentEmail.test.js > /tmp/support-duration-native.tap
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/support-duration-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const tap=fs.readFileSync('/tmp/support-duration-native.tap','utf8');assert.match(tap,/# fail 0/);assert.match(tap,/# skipped 0/);
+          NODE
       - name: December5 follow-up, calendar, NLU and manual clinical acceptance
         env:
           PEOPLE_FOLLOWUP_TEST_PORT: ${{ job.services.mysql.ports[3306] }}
@@ -259,6 +269,8 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/support-duration-*.json
+            /tmp/support-duration-native.tap
             /tmp/timezone-memory-linux.json
             /tmp/learning-assignment-*.json
             /tmp/dec5-*.json

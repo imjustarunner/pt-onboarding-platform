@@ -1,0 +1,2 @@
+import base from './vitest.support-ticket-working-role.config.js';
+export default {...base,test:{...base.test,fileParallelism:false,testTimeout:30000,hookTimeout:60000,include:["src/services/__tests__/supportTicketWorkingRole.test.js", "src/controllers/__tests__/departmentalTicketClaim.test.js", "src/middleware/__tests__/agencyAccessProfiles.test.js", "src/services/__tests__/plotlineSupport.test.js", "src/services/__tests__/messaging.departmentalBackfill.test.js"]}};
