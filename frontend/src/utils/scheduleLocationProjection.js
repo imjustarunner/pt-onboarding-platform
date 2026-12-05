@@ -82,8 +82,8 @@ export function decorateSessionLocations(events = [], assignments = [], offices 
 export function officeCoveredBySession(office, sessions = []) {
   return sessions.some(event => {
     if (terminal(event) || !isClientCalendarSession(event) || !calendarRangesOverlap(office,event)) return false;
-    if (number(event.appointmentId) && number(event.appointmentId)===number(office.appointmentId)) return true;
-    if (sessionOfficeReservation(event, [office]) !== office) return false;
+    const sameAppointment=number(event.appointmentId) && number(event.appointmentId)===number(office.appointmentId);
+    if (!sameAppointment && sessionOfficeReservation(event, [office]) !== office) return false;
     const [start,end]=range(event), [rs,re]=range(office);
     return +start <= +rs && +end >= +re;
   });
@@ -93,4 +93,45 @@ export function virtualSchoolOverlap(assignments = [], {dayOfWeek,startTime,endT
 }
 export function scheduleEventSignature(row,normalizeInstant = value => String(value || '')) {
   return `${String(row?.kind || '').toUpperCase()}|${normalizeInstant(row?.startAt)}|${normalizeInstant(row?.endAt)}|${String(row?.title || '').trim()}|${number(row?.id) || ''}`;
+}
+
+// Draw a reserved room around its canonical visits without turning the unused
+// room time into a client appointment. The saved reservation stays unchanged.
+export function officeReservationCalendarRows(offices = [], events = []) {
+  const visits=events.filter(event=>isClientCalendarSession(event) && !terminal(event)
+    && String(event.modality || '').toUpperCase()!=='TELEHEALTH');
+  return offices.flatMap(office=>{
+    if (office.borrowedAway || terminal(office) || office.calendarCancellation) return [office];
+    const [start,end]=range(office);
+    if (!start || !end || end<=start) return [office];
+    const owner=number(office.bookedProviderId,office.assignedProviderId,office.providerId);
+    const matches=visits.filter(visit=>{
+      if (!calendarRangesOverlap(office,visit)) return false;
+      if (number(office.appointmentId) && number(visit.appointmentId)===number(office.appointmentId)) return true;
+      if (number(visit.officeEventId)===number(office.id) && number(office.id)) return true;
+      if (number(office.appointmentId) && number(visit.appointmentId)!==number(office.appointmentId)) return false;
+      return owner>0 && number(visit.providerId,visit.providerUserId,visit.bookedProviderId,visit.assignedProviderId)===owner
+        && number(visit.roomId)>0 && number(visit.roomId)===number(office.roomId)
+        && number(visit.officeLocationId,visit.buildingId)===number(office.buildingId,office.officeLocationId);
+    });
+    if (!matches.length) return [office];
+    let gaps=[[+start,+end]];
+    for (const visit of matches) {
+      const [from,to]=range(visit);
+      gaps=gaps.flatMap(([a,b])=>+to<=a || +from>=b ? [[a,b]]
+        : [...(+from>a ? [[a,+from]]:[]),...(+to<b ? [[+to,b]]:[])]);
+    }
+    return gaps.map(([from,to])=>{
+      const vacant=office.roomOccupancy==='vacant';
+      const occupied=!vacant && to-from<=2*60*60*1000;
+      return {...office,startAt:new Date(from).toISOString(),endAt:new Date(to).toISOString(),
+        title:'Room reservation',status:'RELEASED',slotState:'ASSIGNED_AVAILABLE',
+        assignedProviderId:number(office.assignedProviderId,owner),roomOccupancy:vacant?'vacant':occupied?'occupied':'reserved',
+        officeGapBlocked:occupied,calendarOfficeBuffer:true,hasAppointment:false,isClientSession:false,
+        serviceCode:null,tenantServiceId:null,appointmentTypeCode:null,appointmentSubtypeCode:null,
+        appointmentId:null,appointmentStartAt:null,appointmentEndAt:null,appointmentStatus:null,
+        clientId:null,clientName:null,clinicalSessionId:null,noteContextId:null,billingContextId:null,
+        recurrenceSeriesId:null,virtualIntakeEnabled:false,inPersonIntakeEnabled:false};
+    });
+  });
 }

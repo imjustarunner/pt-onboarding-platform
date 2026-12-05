@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {decorateSessionLocations,includeOfficeClientSessions,officeCoveredBySession,virtualSchoolOverlap,scheduleEventSignature} from '../scheduleLocationProjection.js';
+import {decorateSessionLocations,includeOfficeClientSessions,officeReservationCalendarRows,officeCoveredBySession,virtualSchoolOverlap,scheduleEventSignature} from '../scheduleLocationProjection.js';
 import {dayScheduleEntries} from '../providerDaySchedule.js';
 const school={assignmentId:7,schoolOrgId:451,agencyId:450,schoolName:'Cedar Grove',dayOfWeek:'Monday',startTime:'08:00',endTime:'15:00'};
 const session={id:80,appointmentId:20,agencyId:450,clientId:5,kind:'PERSONAL_EVENT',description:'Client id: 5\nSchool: Cedar Grove',title:'School session',startAt:'2026-10-26T14:30:00Z',endAt:'2026-10-26T15:15:00Z'};
@@ -69,4 +69,51 @@ it('keeps a canceled client session separate from the office kept for that time'
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ appointmentId: session.appointmentId, appointmentStatus: 'canceled_by_provider' });
   expect(officeCoveredBySession(keptOffice, rows)).toBe(false);
+});
+
+it('does not treat a 5–7 room reservation as fully covered by a 5:15–6:15 appointment',()=>{
+ const office={id:45,appointmentId:821,clientId:81,assignedProviderId:7,bookedProviderId:7,buildingId:8,roomId:10,startAt:'2026-12-10T00:00:00Z',endAt:'2026-12-10T02:00:00Z'};
+ const visit={kind:'PERSONAL_EVENT',appointmentId:821,clientId:81,providerId:7,officeLocationId:8,roomId:10,startAt:'2026-12-10T00:15:00Z',endAt:'2026-12-10T01:15:00Z',modality:'IN_PERSON'};
+ expect(officeCoveredBySession(office,[visit])).toBe(false);
+});
+
+const reservedRoom={id:45,appointmentId:821,clientId:81,clientName:'Synthetic client',assignedProviderId:7,bookedProviderId:7,buildingId:8,roomId:10,startAt:'2026-12-10T00:00:00Z',endAt:'2026-12-10T02:00:00Z',status:'BOOKED',slotState:'ASSIGNED_BOOKED'};
+const exactVisit={kind:'PERSONAL_EVENT',appointmentId:821,officeEventId:45,clientId:81,providerId:7,officeLocationId:8,roomId:10,startAt:'2026-12-10T00:15:00Z',endAt:'2026-12-10T01:15:00Z',modality:'IN_PERSON'};
+it('draws only the unused room edges as occupied assignments without changing the appointment or reservation',()=>{
+ const original=JSON.stringify(reservedRoom),visit=JSON.stringify(exactVisit);
+ const rows=officeReservationCalendarRows([reservedRoom],[exactVisit]);
+ expect(rows.map(row=>[row.startAt,row.endAt])).toEqual([
+  ['2026-12-10T00:00:00.000Z','2026-12-10T00:15:00.000Z'],['2026-12-10T01:15:00.000Z','2026-12-10T02:00:00.000Z']
+ ]);
+ for(const row of rows)expect(row).toMatchObject({slotState:'ASSIGNED_AVAILABLE',roomOccupancy:'occupied',officeGapBlocked:true,calendarOfficeBuffer:true,appointmentId:null,clientId:null,clientName:null,assignedProviderId:7});
+ expect(JSON.stringify(reservedRoom)).toBe(original);expect(JSON.stringify(exactVisit)).toBe(visit);
+});
+it('keeps the room edges visible when a quarter-hour appointment spans two hourly room records',()=>{
+ const rows=officeReservationCalendarRows([
+  {...reservedRoom,endAt:'2026-12-10T01:00:00Z'},
+  {...reservedRoom,id:46,appointmentId:null,clientId:null,startAt:'2026-12-10T01:00:00Z'}
+ ],[exactVisit]);
+ expect(rows).toHaveLength(2);expect(rows[0].endAt).toBe('2026-12-10T00:15:00.000Z');expect(rows[1].startAt).toBe('2026-12-10T01:15:00.000Z');
+});
+it('does not infer room use from a canceled visit, virtual visit, borrowed room or unrelated provider',()=>{
+ for(const visit of [{...exactVisit,status:'CANCELLED'},{...exactVisit,modality:'TELEHEALTH'},{...exactVisit,appointmentId:999,officeEventId:99,providerId:9}])expect(officeReservationCalendarRows([reservedRoom],[visit])).toEqual([reservedRoom]);
+ expect(officeReservationCalendarRows([{...reservedRoom,borrowedAway:true}],[exactVisit])).toEqual([{...reservedRoom,borrowedAway:true}]);
+});
+it('keeps a long unused assignment unconfirmed rather than marking it vacant or assigning it to a client',()=>{
+ const [before]=officeReservationCalendarRows([{...reservedRoom,startAt:'2026-12-09T15:00:00Z'}],[exactVisit]);
+ expect(before).toMatchObject({slotState:'ASSIGNED_AVAILABLE',roomOccupancy:'reserved',officeGapBlocked:false,clientId:null});
+});
+
+it('preserves an explicit vacancy decision when drawing a room’s unused edges',()=>{
+ const rows=officeReservationCalendarRows([{...reservedRoom,roomOccupancy:'vacant'}],[exactVisit]);
+ expect(rows).toHaveLength(2);for(const row of rows)expect(row).toMatchObject({roomOccupancy:'vacant',officeGapBlocked:false,appointmentId:null,clientId:null});
+});
+
+it('keeps the day list’s client time distinct from its before-and-after office assignments',()=>{
+ const result=dayScheduleEntries({officeEvents:[{...reservedRoom,agencyId:2,appointmentStartAt:exactVisit.startAt,appointmentEndAt:exactVisit.endAt}],scheduleEvents:[{...exactVisit,agencyId:2}]},'2026-12-09','America/Denver');
+ expect(result).toHaveLength(3);
+ expect(result.filter(row=>row.type==='Session')).toHaveLength(1);
+ expect(result.find(row=>row.type==='Session').timeLabel).toBe('5:15 PM–6:15 PM');
+ expect(result.filter(row=>row.type==='Office assigned').map(row=>row.timeLabel)).toEqual(['5:00 PM–5:15 PM','6:15 PM–7:00 PM']);
+ expect(result.filter(row=>row.type==='Office assigned').every(row=>row.serviceCode==='' && row.title==='Assigned available · Occupied')).toBe(true);
 });
