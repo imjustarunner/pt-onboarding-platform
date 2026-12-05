@@ -1,0 +1,162 @@
+Office request backlog and session reconciliation handoff — December 5, 2026
+
+Branch: codex/office-request-queue-repair-20261205
+Base: 3a4a54490687eee3ec77a189631d2c562f73c845
+Implementation: 5f561287f0f1dc85b837b215a14b2e71d95842ff
+The final branch tip includes this handoff; its full SHA is supplied in chat.
+
+FINDINGS AND EVIDENCE LIMITS
+
+The pasted queue and repository implementation establish the following:
+
+- listOfficeApprovals combines the booking, availability and legacy sources and
+  retains every PENDING record. It already computed pastRequestedTime but the
+  page did not show that distinction. It counted ended one-offs and exhausted
+  finite series alongside current work. Merely opening the queue never expired
+  or resolved the underlying records.
+- The displayed date was the ORIGINAL series start, not necessarily the record's
+  creation date or its next remaining occurrence. An ongoing Thursday request
+  anchored February 19 can still request December 10. Conversely, the supplied
+  October 6 weekly seven-occurrence session series has ended by December 5.
+  Repeated dates alone do not prove duplicate reservations.
+- "Client session attached" is derived from client/session request metadata.
+  It does not query or prove a confirmed office reservation. Requests can include
+  an existing appointment reference or describe a session still awaiting creation.
+- The existing December 1 automatic-booking implementation, eb065c25957f6868b519671d865b4147be13077e,
+  runs on NEW session request creation. It does not retroactively settle every
+  existing pending request. Its separate reconciliation CLI is described in
+  docs/qa/2026-12-01-session-room-booking-handoff.txt. Repository evidence cannot
+  establish whether that CLI ran against production or why a particular live
+  request remains unresolved. Conflicts and incomplete attempts also stay pending.
+- A failed automatic confirmation bypassed notifyPending, leaving the saved
+  request without the normal reviewer notification. This branch repairs that.
+- The earlier reconciliation SELECT treated an explicit JSON null series ID as
+  non-NULL, because MySQL JSON_UNQUOTE returns the string "null". This admitted
+  office-only candidates to the report. The downstream automatic-booking guard
+  still rejected office-only requests; this is not evidence they were approved.
+- Agencies visible to the signed-in manager contribute to the combined queue,
+  explaining the supplied mixture of ordinary, demo and QA office locations.
+
+No production application/database reads, production data changes, impersonated
+sessions, application credentials, cloud operations, messages or deployments were
+performed. The exact current state of the 45 supplied records remains unverified.
+
+IMPLEMENTATION
+
+- Current requests are the default view; Past dates and All pending retain access
+  to every unresolved record. Current badges exclude ended requested windows.
+  Existing notification links open the appropriate date view, including history.
+- Ongoing series show their next remaining requested date and original anchor.
+  Timing uses the same remaining-date calculation as approval. Stored anchors,
+  recurrence counts, decisions and audit events are untouched by listing.
+- Legacy RECURRING room requests retain weekly semantics rather than being
+  classified as an ended one-time request.
+- Session and past-date explanations distinguish attached details from confirmed
+  room bookings. Expired-date errors accurately say the request is unresolved.
+- Failed automatic confirmations now enter the normal reviewer alert workflow;
+  successful automatic bookings still avoid pending alerts. Occupied rooms and
+  ordinary additional-office-time requests retain their existing approval rules.
+- Reconciliation ignores null/empty session references, excludes saved session
+  tenants outside the approved scope, and accepts an optional --request-ids list.
+  It remains read-only by default. Its receipt includes the supplied agency and
+  request scope. No new automatic job or write-on-read behavior was introduced.
+- API contract: full list total remains all pending, with currentTotal/pastTotal
+  added. Summary total now means current pending, with pastTotal/pendingTotal
+  supplied separately. Building Master and dashboard badges use summary total.
+
+VALIDATION
+
+PASS: targeted backend suite, 5 files / 50 tests, no skips or failures:
+  SKIP_DB_CONNECT=1 NODE_ENV=test node frontend/node_modules/vitest/vitest.mjs run
+    --config backend/vitest.session-office-booking.config.js
+    backend/src/services/__tests__/scheduling.officeApprovalWorkflow.test.js
+    backend/src/controllers/__tests__/scheduling.officeApprovalDecision.test.js
+    backend/src/models/__tests__/scheduling.officeAutomaticCreation.test.js
+    backend/src/services/__tests__/scheduling.pendingSessionOfficeRequests.test.js
+    backend/src/services/__tests__/scheduling.officeAutomaticApproval.test.js
+    --maxWorkers=2
+
+PASS: broader backend scheduling suite, 171 files passed / 14 skipped;
+1,854 tests passed / 121 skipped; no failures:
+  NODE_OPTIONS=--experimental-sqlite SKIP_DB_CONNECT=1 NODE_ENV=test
+    node frontend/node_modules/vitest/vitest.mjs run
+    --config backend/vitest.session-office-booking.config.js --maxWorkers=2
+
+PASS: separate disposable localhost MySQL integration, 2 files / 13 tests,
+no skips or failures. Eleven fixture candidates cover null/empty references and
+real session references, plus tenant/status/type and explicit request restrictions.
+The suite reproduces the old JSON-null predicate and verifies the repaired query.
+Automatic room tests cover existing reservation reuse, concurrent contenders,
+duration, attribution and idempotence. Clinical context and external transports
+are stubbed; this is not a live provider/guardian test.
+  CI=true SCHEDULING_TEST_MYSQL_PORT=55467 SKIP_DB_CONNECT=1 NODE_ENV=test
+    node frontend/node_modules/vitest/vitest.mjs run
+    --config backend/vitest.session-office-booking.config.js
+    backend/src/services/__tests__/scheduling.officeReconciliation.mysql.test.js
+    backend/src/services/__tests__/scheduling.officeAutomaticBooking.mysql.test.js
+    --maxWorkers=1
+The task-local database, server and port have been retired after testing. Thirteen
+of the broad suite's 121 gated skips were exercised here; the other 108 were not.
+
+PASS: frontend approvals/Building Master suite, 3 files / 28 tests, no skips or
+failures. Includes period counts, date-filtered search, next dates, direct past
+links, pending-session explanations, conflict checks and existing decision flows:
+  SKIP_DB_CONNECT=1 NODE_ENV=test node frontend/node_modules/vitest/vitest.mjs run
+    --config frontend/vitest.office-approvals.config.js --maxWorkers=2
+
+PASS: Vite production app bundle with the 8-GiB heap setting:
+  NODE_OPTIONS=--max-old-space-size=8192 node frontend/node_modules/vite/bin/vite.js
+    build --config frontend/vite.config.js
+Existing chunk-size warnings remain. A subsequent wording-only clarification was
+covered by the final frontend suite without repeating the large build. The full
+npm build pipeline's separate public-site generation scripts were not run.
+
+PASS: git diff --check, changed backend module syntax checks, CLI --help and an
+invalid request-ID invocation rejecting before any database import.
+
+Resolved validation environment failures: the initial sandboxed MySQL initializer
+crashed and the initial integration attempt hit localhost EPERM. Authorized runs
+of the same disposable local database/test operations passed. No failing final
+suite remains. Dependencies were reused by symlink; no install/postinstall ran.
+
+RELEASE AND LIVE FOLLOW-THROUGH — SEPARATE RELEASE CHAT ONLY
+
+1. Integrate this feature branch and validate the combined release. No new schema
+   migration, environment setting, secret or credential is required by this diff.
+   Verify the existing automatic-booking prerequisite migration 1904 is applied
+   before exercising automatic reservations with NULL human creator IDs.
+2. Release paired backend/frontend through the established coordinator process.
+   Target: ptonboard-dev / us-west3, onboarding-backend and onboarding-frontend.
+   This implementation chat has not merged/pushed main, dispatched deployment
+   workflows, canceled deployments, or changed production records.
+3. Through the coordinator's authorized scoped access, verify the real tenant
+   scope and inspect pending session requests against saved appointments and room
+   reservations. Do not infer confirmed bookings or duplicates from this list.
+   Run the reconciliation CLI dry-run first from backend, replacing placeholders:
+     node src/scripts/reconcileSessionOfficeRequests.mjs --agency-ids=VERIFIED_IDS --request-ids=REVIEWED_IDS
+   Review each outcome and retain the scoped receipt, then add --apply only for
+   the intended reconciliation records. --request-ids refers to calendar request
+   IDs, not availability IDs. Do not copy example tenant IDs from older handoffs.
+4. Reconciliation intentionally preserves original dates, including past dates;
+   it can fulfill an original session request. Do not run it indiscriminately to
+   clear an old counter or assume every attachment references an existing session.
+   Existing conflict, appointment, attribution and tenant checks remain in force.
+   It uses available-office-auto-approval with a NULL human actor and never the
+   owner's application identity. Exit 2 means conflicts/failures still need review.
+5. Expired office-only records stay available under Past dates without new bookings,
+   data deletion or automatically emailed denials. Ongoing office-only requests
+   retain normal human review. This branch does not bulk-approve or bulk-close them.
+6. Verify signed-in live counts, next dates, old direct links, new session auto
+   bookings, occupied-room handling, unresolved notifications and actual session
+   linkage. Confirm QA/demo records stay within the intended management scope.
+
+STORAGE
+
+Temporary worktree: /private/tmp/pt-office-request-queue-20261205
+Disposable MySQL: /private/tmp/pt-office-request-mysql-20261205
+The stopped test database and 861-MiB build output were removed. After verifying
+the remote feature tip, remove this task's dependency symlinks and clean worktree
+using ordinary git worktree remove. No unrelated main changes, checkouts, shared
+dependencies, personal files or application history are part of this cleanup.
+
+Awaiting the separate release chat. Not deployed.
