@@ -19,6 +19,7 @@ vi.mock('../practitionerPackage.service.js', () => ({ applyMissedSessionPolicy: 
 vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:vi.fn()}));
 import {readClientInsurance} from '../clientInsurance.service.js';
 import pool from '../../config/database.js';
+import User from '../../models/User.model.js';
 import Appointment from '../../models/Appointment.model.js';
 import BookingPackage from '../../models/BookingPackage.model.js';
 import { getAppointmentBundle, updateAppointment } from '../appointment.service.js';
@@ -49,6 +50,29 @@ beforeEach(() => {
   runSignedAppointmentChange.mockImplementation(async (id, facts, who, { previewChange, applyChange }) => applyChange(id, facts, who, await previewChange(id, facts, who)));
 });
 describe('appointment change consequences and completion', () => {
+  it('attributes a delegated void to the actual staff signer without making it provider cancellation', async () => {
+    User.findById.mockImplementation(async id => ({first_name: id === 9 ? 'Scheduled' : 'Recording',last_name: id === 9 ? 'Provider' : 'Administrator'}));
+    const facts = { eventType: 'void', reasonOther: 'Duplicate appointment', initiator: 'provider', notificationMode: 'none', followUpAction: 'none', signatureConfirmed: true,
+      actorTitle: 'The provider', recordedBy: {userId:9,actorTitle:'The provider'} };
+    const who = { actorUserId: 12, actorRole: 'admin' };
+    const preview = await previewAppointmentChange(1, facts, who);
+    expect(preview.recordedBy).toEqual({userId:12,actorTitle:'Recording Administrator, acting on behalf of Scheduled Provider,'});
+    expect(preview.classification).toBe('void');
+    expect(preview.narrative).toContain('Recording Administrator, acting on behalf of Scheduled Provider, indicated that this appointment was voided');
+    const result = await completeAppointmentChange(1, facts, who);
+    expect(result.narrative).toContain('Recording Administrator, acting on behalf of Scheduled Provider,');
+    expect(result.narrative).toContain('This note is nonbillable');
+    expect(result.preview.classification).toBe('void');
+  });
+  it('continues to identify the scheduled provider when they record their own change', async () => {
+    const preview = await previewAppointmentChange(1,{eventType:'void',notificationMode:'none',followUpAction:'none'},actor);
+    expect(preview.recordedBy).toEqual({userId:9,actorTitle:'The provider'});
+    expect(preview.narrative).toContain('The provider indicated');
+  });
+  it('never attributes an automated void to a human provider', async () => {
+    const preview = await previewAppointmentChange(1,{eventType:'void',notificationMode:'none',followUpAction:'none'},{actorRole:'system'});
+    expect(preview.narrative).toContain('The automated appointment workflow indicated');
+  });
   it('keeps the reviewed no-show reason in the signed note and the optional message in the notice', async () => {
     const facts = {
       eventType: 'no_show', initiator: 'client', reasonKnown: true, reasons: ['transportation'],

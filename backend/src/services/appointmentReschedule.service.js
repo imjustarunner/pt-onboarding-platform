@@ -83,7 +83,13 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const week = await availability.computeWeekAvailability({ agencyId: appointment.agencyId, providerId: appointment.providerUserId,
       weekStartYmd: utcDateToZonedYmd(start, timeZone), intakeOnly: false, includePrivateCalendar: true,
       includePrivateOffers: true, materializeOfficeEvents: true });
-    const owned = coveringReplacementRooms(week.officeReservations, start, end).map(r => ({
+    // The linked office occurrence is occupied by this appointment, not a competing
+    // booking. Keep its existing room eligible; roomAvailable and the locked move
+    // writer still reject other occupants, assignments, and signed documentation.
+    const reservations = (week.officeReservations || []).map(row =>
+      Number(row.id) === Number(appointment.officeEventId) && Number(row.roomId) === Number(appointment.roomId)
+        ? { ...row, hasAppointment: false } : row);
+    const owned = coveringReplacementRooms(reservations, start, end).map(r => ({
       id: r.roomId, buildingId: r.buildingId, needsRequest: false,
       label: `${r.buildingName || 'Office'} · ${r.roomLabel || r.roomId}` }));
     const available = appointment.officeEventId ? await roomOptions(appointment, start, end) : [];

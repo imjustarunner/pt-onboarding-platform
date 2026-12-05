@@ -13794,7 +13794,7 @@ function chooseBookingConflicts(review) {
   });
 }
 const postOfficeBooking = (payload, { background = false } = {}) =>
-  withBookingConflictReview({ ...payload, reviewReservedRoom: !!sessionReservationContext.value }, body => submitOfficeBooking(api, body,
+  withBookingConflictReview({ ...payload, backgroundBooking: background, clientRequestId: crypto.randomUUID(), reviewReservedRoom: !!sessionReservationContext.value }, body => submitOfficeBooking(api, body,
     { background, onProgress: message => { officeBookingProgress.value = message; } }));
 const postScheduledAppointments = payload =>
   withBookingConflictReview({...payload,backgroundBooking:true,clientRequestId:crypto.randomUUID()}, body => api.post('/appointments', body, { skipGlobalLoading: true }));

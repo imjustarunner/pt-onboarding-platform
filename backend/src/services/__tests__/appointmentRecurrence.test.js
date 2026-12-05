@@ -66,3 +66,16 @@ it('records only missing cadence inside the scoped client series and rejects con
   expect(connection.execute).toHaveBeenCalledTimes(2);
   expect(connection.rollback).toHaveBeenCalledOnce();
 });
+
+it('keeps a saved client series when each room was attached as a one-time reservation',()=>{
+ const room={reservedSessionBookingKey:'room-specific',reservedSessionBookingFrequency:'ONCE'};
+ expect(appointmentRecurrence({recurrence_series_id:'client-weekly',recurrence_frequency:'WEEKLY',session_context_json:room})).toEqual({recurrenceSeriesId:'client-weekly',recurrenceFrequency:'WEEKLY'});
+ expect(appointmentRecurrence({recurrence_series_id:'client-weekly',session_context_json:room,series_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:'client-weekly',recurrenceFrequency:'WEEKLY'});
+ expect(appointmentRecurrence({session_context_json:room})).toEqual({recurrenceSeriesId:null,recurrenceFrequency:'ONCE'});
+});
+
+it('reads the saved precise-office client series and request cadence without inferring from room availability',()=>{
+ const context={preciseOfficeRequestId:18,officeSessionSeriesId:'saved-client-series'};
+ expect(appointmentRecurrence({session_context_json:context,office_request_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:'saved-client-series',recurrenceFrequency:'WEEKLY'});
+ expect(appointmentRecurrence({session_context_json:{officeSessionSeriesId:'room-only'},booked_frequency:'WEEKLY'})).toEqual({recurrenceSeriesId:null,recurrenceFrequency:'ONCE'});
+});

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-const m=vi.hoisted(()=>({get:vi.fn()}));
-vi.mock('../../../services/api',()=>({default:{get:m.get}}));
+const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}));
+vi.mock('../../../services/api',()=>({default:{get:m.get,post:m.post}}));
 import Jobs from '../ScheduleBookingJobs.vue';
 let wrapper;const job={id:'job-1',status:'processing',phase:'saving',completed:7,total:26};
 beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();localStorage.clear();m.get.mockImplementation(async url=>({data:url.endsWith('/booking-jobs')?{jobs:[job]}:{job:{...job,status:'completed',completed:26,result:{appointmentIds:[1,2]}}}}));});
@@ -43,4 +43,27 @@ it('polls virtual and non-office appointment jobs through their canonical progre
  wrapper.vm.track({id:'canonical-1',kind:'appointment_booking',status:'queued',phase:'preparing',completed:0,total:3});
  await vi.advanceTimersByTimeAsync(1500);await flushPromises();
  expect(m.get).toHaveBeenCalledWith('/appointments/booking-jobs/canonical-1',expect.objectContaining({skipGlobalLoading:true}));
+});
+
+it('offers durable review choices in the progress panel and resumes without reposting the booking',async()=>{
+ const pending={...job,kind:'appointment_booking',status:'needs_review',completed:0,result:{appointments:[],review:{token:'review-1',code:'REVIEW_BOOKING_CONFLICTS',message:'Overlapping dates',canBookAvailable:true,canOverlap:false,conflicts:[{date:'2030-11-01',reasons:['Busy']}],dates:[],warnings:[]}}};
+ m.get.mockResolvedValue({data:{jobs:[pending]}});m.post.mockResolvedValue({data:{job:{...job,kind:'appointment_booking',status:'queued',completed:0}}});
+ wrapper=mount(Jobs,{props:{actorUserId:7}});await flushPromises();expect(wrapper.text()).toContain('No sessions have been saved');expect(wrapper.text()).toContain('2030-11-01');
+ expect(wrapper.text()).not.toContain('Confirm overlaps');
+ await wrapper.findAll('button').find(b=>b.text()==='Book available dates').trigger('click');await flushPromises();
+ expect(m.post).toHaveBeenCalledExactlyOnceWith('/appointments/booking-jobs/job-1/review',{token:'review-1',choice:'available'},{skipGlobalLoading:true});
+ expect(wrapper.text()).toContain('Scheduling 26 sessions');
+});
+it('keeps a failed review action visible for retry without claiming sessions were saved',async()=>{
+ const pending={...job,kind:'appointment_booking',status:'needs_review',completed:0,result:{review:{token:'review-2',code:'SAME_DAY_SERVICE_WARNING',message:'Check service date',conflicts:[],dates:[],warnings:[]}}};
+ m.get.mockResolvedValue({data:{jobs:[pending]}});m.post.mockRejectedValue({response:{data:{error:{message:'Review changed'}}}});
+ wrapper=mount(Jobs,{props:{actorUserId:7}});await flushPromises();await wrapper.findAll('button').find(b=>b.text()==='Acknowledge & continue').trigger('click');await flushPromises();
+ expect(wrapper.get('[role="alert"]').text()).toBe('Review changed');expect(wrapper.text()).not.toContain('sessions scheduled');
+});
+
+it('reports pending office approval without claiming that sessions were scheduled',async()=>{
+ m.get.mockResolvedValue({data:{jobs:[]}});wrapper=mount(Jobs,{props:{actorUserId:7}});await flushPromises();
+ wrapper.vm.track({...job,status:'completed',completed:0,total:0,result:{appointments:[],officeRequestPending:true,officeBookingRequestId:91}});await flushPromises();
+ expect(wrapper.text()).toContain('Office request awaiting approval');expect(wrapper.text()).toContain('Office request #91');expect(wrapper.text()).not.toContain('sessions scheduled');
+ await vi.advanceTimersByTimeAsync(11000);expect(wrapper.text()).toContain('Office request #91');
 });

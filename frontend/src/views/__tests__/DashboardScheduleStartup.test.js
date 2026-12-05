@@ -80,3 +80,18 @@ it.each([['',''],['&weekStart=2026-11-30','2026-11-30']])('opens today rather th
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/dashboard',component:DashboardView}]});await router.push('/dashboard?tab=my_schedule'+suffix);await router.isReady();
  wrapper=shallowMount(DashboardView,{global:{plugins:[pinia,router],renderStubDefaultSlot:true}});await flushPromises();expect(wrapper.vm.$.setupState.selfScheduleWeekStartYmd).toBe(expected);
 });
+
+it('keeps a cross-organization View as selection when the target grid reports a narrower organization scope',async()=>{
+  m.get.mockImplementation(async(url,options)=>({data:url==='/staff/directory'?{staff:[{id:options.params.agencyId===6?19:8,displayName:'Staff example'}]}:[]}));
+  const pinia=createPinia();setActivePinia(pinia);useAuthStore().user={id:7,role:'super_admin',status:'ACTIVE_EMPLOYEE',has_provider_access:true};
+  const agency={id:2,name:'Agency',organization_type:'agency'},other={id:6,name:'Other practice',organization_type:'agency'};
+  useAgencyStore().currentAgency=agency;useAgencyStore().userAgencies=[agency,other];useAgencyStore().agencies=[agency,other];
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/dashboard',component:DashboardView}]});await router.push('/dashboard?tab=my_schedule');await router.isReady();
+  wrapper=shallowMount(DashboardView,{global:{plugins:[pinia,router],renderStubDefaultSlot:true}});await flushPromises();
+  wrapper.findComponent({name:'ScheduleAvailabilityGrid'}).vm.$emit('schedule-organizations',[2,6]);await flushPromises();
+  const state=wrapper.vm.$.setupState;state.onScheduleModalChangeUser(19);await flushPromises();
+  const grid=wrapper.findComponent({name:'ScheduleAvailabilityGrid'});expect(grid.props()).toMatchObject({userId:19,agencyId:6});
+  grid.vm.$emit('schedule-organizations',[]);await flushPromises();
+  grid.vm.$emit('schedule-organizations',[2]);await flushPromises();
+  expect(state.myScheduleViewAsUserId).toBe(19);expect(grid.props('agencyId')).toBe(6);expect(state.pickerAgencyIds).toEqual([2,6]);
+});

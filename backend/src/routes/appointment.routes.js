@@ -56,6 +56,7 @@ const router = express.Router();
 router.use(authenticate, requireActiveStatus);
 router.use((req,res,next)=>{if(req.method!=='GET'&&['client_guardian','guardian'].includes(req.user?.role))return res.status(403).json({error:{message:'Please request appointment changes through your guardian portal for provider approval.'}});next();});
 router.get('/booking-jobs',async(req,res,next)=>{try{const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');res.json({jobs:await appointmentBookingJobs.list(req.user)});}catch(e){next(e);}});
+router.post('/booking-jobs/:jobId/review',async(req,res,next)=>{try{const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');res.json(await appointmentBookingJobs.review(req.user,req.params.jobId,req.body));}catch(e){next(e);}});
 router.get('/booking-jobs/:jobId',async(req,res,next)=>{try{const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');const job=await appointmentBookingJobs.list(req.user,req.params.jobId);if(!job)return res.status(404).json({error:{message:'Booking progress not found.'}});res.json({job});}catch(e){next(e);}});
 router.get('/booking-access', getClientSessionBookingAccess);
 router.get('/booking-rollout', getClientSessionBookingRollout);

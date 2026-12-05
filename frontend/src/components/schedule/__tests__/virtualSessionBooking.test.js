@@ -505,3 +505,12 @@ it('links an NLU non-tutoring native booking to the full Hub without creating a 
  s.virtualSessionBookingResult={agencyId:2,learning:false,nluVideoChoice:true,appointments:[saved],videoRooms:{}};
  await s.finishVirtualSessionVideoLinks();expect(s.virtualSessionShareUrl).toBe('');expect(s.virtualSessionBookingResult.videoRooms[41]).toBeTruthy();expect(m.post).not.toHaveBeenCalled();expect(saved.serviceCode).toBe('H2014');
 });
+
+it('defaults an H0004 appointment to one hour while preserving an explicitly entered end time',async()=>{
+ const s=await editor();s.bookingEndTimeEdited=false;
+ s.editorTenantServices=[{id:44,businessType:'mental_health',serviceCode:'H0004',defaultDurationMinutes:60}];
+ s.modalStartHour=17;s.modalStartMinute=15;s.modalEndHour=17;s.modalEndMinute=30;await flushPromises();
+ s.onEditorPrimaryServiceCode('H0004');await flushPromises();expect(s.modalEndHour).toBe(18);expect(s.modalEndMinute).toBe(15);
+ s.bookingEndTimeEdited=true;s.modalEndHour=17;s.modalEndMinute=45;s.onEditorPrimaryServiceCode('H0004');await flushPromises();
+ expect(s.modalEndHour).toBe(17);expect(s.modalEndMinute).toBe(45);
+});

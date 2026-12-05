@@ -184,6 +184,14 @@ export const createAppointmentHandler = async (req, res, next) => {
     if (occurrences.length > 1 && (!createPse || req.body?.officeEventId || req.body?.officeBookingRequestId)) {
       return res.status(400).json({ error: { message: 'Use office booking plans for recurring room bookings; calendar session series require calendar events' } });
     }
+    // Persist first: series validation and calendar work belong to the durable
+    // worker. Any required choice pauses the job in the schedule progress panel.
+    if(req.body?.backgroundBooking===true){
+      // Runtime delegation of this authenticated request; no application login or
+      // signature is fabricated for the worker. It rechecks access before saving.
+      const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
+      return res.status(202).json(await appointmentBookingJobs.queue(req.user,req.body,occurrences.length));
+    }
     const conflictReview = await reviewBookingConflicts(req, res, {
       agencyId, providerId: providerUserId, occurrences, timeZone: req.body?.timeZone || 'America/Denver',
       officeEventId: req.body?.officeEventId || null
@@ -202,12 +210,7 @@ export const createAppointmentHandler = async (req, res, next) => {
       providerId: providerUserId, occurrences, timeZone: req.body?.timeZone || 'America/Denver'
     });
     if (acknowledgedGroupSupervision === null) return;
-    if(req.body?.backgroundBooking===true){
-      // Runtime delegation of this authenticated request; no application login or
-      // signature is fabricated for the worker. It rechecks access before saving.
-      const {appointmentBookingJobs}=await import('../services/appointmentBookingJobs.service.js');
-      return res.status(202).json(await appointmentBookingJobs.queue(req.user,req.body,occurrences.length));
-    }
+
 
     const recurrenceSeriesId = req.appointmentCalendarSeries?.seriesId || (requestedOccurrences.length > 1 ? randomUUID() : null);
     const createdAppointments = [];

@@ -1,5 +1,6 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({create:vi.fn(),bundle:vi.fn(),link:vi.fn(),queue:vi.fn(),reminders:vi.fn(),event:vi.fn(),review:vi.fn()}));
+const m=vi.hoisted(()=>({create:vi.fn(),bundle:vi.fn(),link:vi.fn(),queue:vi.fn(),reminders:vi.fn(),event:vi.fn(),review:vi.fn(),jobs:vi.fn(),existing:vi.fn()}));
+vi.mock('../../services/appointmentBookingJobs.service.js',()=>({appointmentBookingJobs:{existing:m.existing,queue:m.jobs}}));
 vi.mock('../../services/bookingConflictReview.service.js',()=>({reviewBookingConflicts:m.review}));
 vi.mock('../../config/database.js',()=>({default:{execute:vi.fn(async()=>[[]])}}));
 vi.mock('../../models/User.model.js',()=>({default:{getAgencies:vi.fn(async()=>[{id:2}]),findById:vi.fn(async()=>({id:5}))}}));
@@ -67,4 +68,12 @@ it.each([1,3])('mirrors saved UTC instants for %i virtual occurrences without sh
  expect(GoogleCalendar.upsertProviderPrimaryCalendarEvent).toHaveBeenCalledTimes(count);
  GoogleCalendar.upsertProviderPrimaryCalendarEvent.mock.calls.forEach(([copy],index)=>{expect(copy.startAt).toBe(saved[index].startAt);expect(utcToRfc3339Wall(copy.startAt,'America/Denver').slice(11,16)).toBe('08:00');});
  expect(saved[0].startAt).toBe('2026-10-30 14:00:00');if(count>1)expect(saved[1].startAt).toBe('2026-11-06 15:00:00');
+});
+
+it('queues a direct weekly booking before any slow conflict checks or calendar writes',async()=>{
+ const req=request();Object.assign(req.body,{backgroundBooking:true,clientRequestId:'00000000-0000-4000-8000-000000000001'});
+ m.jobs.mockResolvedValue({kind:'booking_job',job:{id:'job-1',status:'queued',total:3}});
+ m.review.mockImplementation(()=>new Promise(()=>{}));const res=response(),next=vi.fn();
+ await createAppointmentHandler(req,res,next);expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(202);
+ expect(m.jobs).toHaveBeenCalledWith(req.user,req.body,3);expect(m.review).not.toHaveBeenCalled();expect(m.create).not.toHaveBeenCalled();
 });

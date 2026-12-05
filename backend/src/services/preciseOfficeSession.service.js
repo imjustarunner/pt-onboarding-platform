@@ -1,7 +1,6 @@
 import { officeSessionGapSql } from '../utils/officeSessionGap.js';
 import { canUseOfficeSessionEvent, officeSessionEventsFit } from '../utils/officeSessionRoom.js';
 import { isBorrowableOfficeRelease } from '../utils/officeClientCancellation.js';
-import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 import OfficeEvent from '../models/OfficeEvent.model.js';
 import Appointment from '../models/Appointment.model.js';
@@ -43,7 +42,7 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
   });
 
   return withClientSchedulingLock([clientId], async () => {
-    const groupId = roomWindows.length > 1 ? String(context.officeSessionSeriesId || randomUUID()) : null;
+    const groupId = roomWindows.length > 1 ? String(context.officeSessionSeriesId || `office-request:${Number(request.id)}`) : null;
     const events = [];
     for (const window of roomWindows) {
       await OfficeScheduleMaterializer.materializeWeek({ officeLocationId: office.id, weekStartRaw: window.day, createdByUserId: actorUserId });
@@ -94,6 +93,7 @@ export async function approvePreciseOfficeSessions({ request, office, room, cont
           const persistedContext = lead
             ? { ...context, sessionStartAt: window.session.startAt, sessionEndAt: window.session.endAt,
               preciseOfficeRequestId: Number(request.id), deferScheduleNotice: true,
+              appointmentClientSeriesKey: groupId, reservedSessionBookingFrequency: groupId ? recurrence : 'ONCE',
               ...(context.sessionOffsets && window.hours.length > 1 ? { officeBlockStartAt: startAt, officeBlockEndAt: endAt } : {}) }
             : { ...contextOf(saved), ...(context.sessionOffsets ? { officeSessionLeadEventId: Number(firstId) } : {}) };
           if (isBorrowableOfficeRelease(existing)) persistedContext.officeCancellationDisposition = 'release';
