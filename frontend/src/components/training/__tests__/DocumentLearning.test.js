@@ -227,3 +227,20 @@ it('edits and previews visual points and choice explanations before saving the s
   await w.get('form').trigger('submit'); await flushPromises();
   expect(api.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ expectedVersionId: 0, expectedSourceRevision: 'source-v1', definition: expect.objectContaining({ lessonPresentation: expect.objectContaining({ first: expect.objectContaining({ facts: ['Use the approved workflow.'] }) }), questions: expect.arrayContaining([expect.objectContaining({ choiceExplanations: ['This option skips the required clarification.', ''] })]) }) }));
 });
+
+it('confirms the clicked course beside its row and separates it from an ineligible student course', async () => {
+  const assignedCourse = { ...course, title: 'Mandated Reporting', assignableToLearner: true };
+  const student = { ...course, key: 'student-training-program-foundations', title: 'Student Training Program', assignableToLearner: false };
+  const record = { id: 45, document_key: course.key, title: assignedCourse.title, purpose: 'assigned', status: 'in_progress', learningStatus: 'not_started', recordedSeconds: null };
+  const base = { courses: [assignedCourse, student], history: [], canAssign: true, learnerStatus: 'ACTIVE_EMPLOYEE' };
+  api.get.mockResolvedValueOnce({ data: base }).mockResolvedValueOnce({ data: { ...base, history: [record] } });
+  api.post.mockResolvedValue({ data: { id: 45, alreadyAssigned: false, emailStatus: 'queued' } });
+  const w = await mounted(Staff, { props: { agencyId: 2, userId: 7, availableOnly: true, learnerName: 'Example learner' } });
+  expect(w.text()).not.toContain(student.title);
+  await button(w, 'Assign course').trigger('click'); await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/provider-update/document-learning/staff/7/provider-guide/assign', expect.objectContaining({ agencyId: 2 }));
+  expect(w.get('article [role="status"]').text()).toContain('Mandated Reporting is assigned');
+  expect(w.get('.records').text()).toContain('Assigned · Not started');
+  expect(w.text()).not.toContain('In progress');
+  expect(w.text()).not.toContain(student.title);
+});

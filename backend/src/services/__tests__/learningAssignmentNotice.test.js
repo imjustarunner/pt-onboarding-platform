@@ -59,7 +59,9 @@ it.each([
   [{ redirected: true, id: 'unverified-redirect' }, 'failed'],
   [{ queued: true, id: 'queue-is-not-delivery' }, 'pending'],
   [{ pendingApproval: true }, 'pending'],
-  [{ id: 'provider-accepted' }, 'sent']
+  [{ id: 'provider-accepted' }, 'sent'],
+  [{ messageId: 'alternate-provider-receipt' }, 'sent'],
+  [{ id: '' }, 'failed']
 ])('requires an actual accepted transport receipt for %j', async (result, status) => {
   mocks.execute.mockResolvedValueOnce([[notice]]).mockResolvedValueOnce([{ affectedRows: 1 }]).mockResolvedValueOnce([{ affectedRows: 1 }]);
   mocks.agency.mockResolvedValue(agency);
