@@ -3,7 +3,8 @@
     <header><h2>{{ ft("Appointments") }}</h2><button type="button" @click="load" :disabled="loading">{{ ft("Refresh") }}</button></header>
     <GuardianClinicalBooking v-if="!preview" :client-id="clientId" @booked="load" />
     <p>{{ ft("Your next appointments are shown first. Open an appointment to make a change.") }}</p>
-    <aside v-if="attendance" class="cancellation-suggestion" aria-label="Medicaid attendance policy">
+    <aside v-if="schoolAttendance" class="cancellation-suggestion" aria-label="School attendance"><strong>School attendance · {{ schoolAttendance.year }}</strong><p>{{ schoolAttendance.count }} of 3</p><p>{{ schoolAttendance.message }}</p></aside>
+    <aside v-if="attendance && !schoolAttendance" class="cancellation-suggestion" aria-label="Medicaid attendance policy">
       <strong>{{ ft('Medicaid attendance') }} · {{ attendance.year }}</strong>
       <p>{{ ft('{count} active attendance strikes shown. The count resets on January 1.', {count:attendance.count}) }}</p>
       <p>{{ ft('Late cancellations with less than 24 hours’ notice and no-shows may count. The care team reviews a third active strike.') }}</p>
@@ -30,11 +31,12 @@
     <p v-else-if="!error&&!appointments.length">{{ ft("No appointments are scheduled yet. Contact your team to arrange the next visit.") }} <button type="button" @click="$emit('help')">{{ ft("Contact your team") }}</button></p>
     <section v-for="group in appointmentGroups" :key="group.label"><h3>{{ft(group.label)}}</h3>
     <article v-for="a in group.rows" :key="a.id" :id="`appointment-${a.id}`" tabindex="-1"><p v-for="linked in a.makeupLinks || []" :key="linked.appointmentId">{{linked.relation==='original' ? 'Makeup for' : 'Makeup booking'}} appointment #{{linked.appointmentId}} · {{linked.status}} · {{linked.feeStatus}}</p>
-      <h3>{{ when(a.startAt, a.timeZone) }}<template v-if="a.endAt"> – {{ endTime(a.endAt,a.timeZone) }}</template></h3><p>Appointment #{{a.id}} · {{ a.providerName }} · {{ Number(a.audioOnly) === 1 ? ft('Phone call') : a.modality === 'IN_PERSON' ? ft('In person') : ['VIRTUAL','TELEHEALTH','VIDEO','ONLINE'].includes(a.modality) ? ft('Online') : a.modality }} · {{ ft(a.displayStatus||a.status.replaceAll('_',' ')) }}</p>
+      <h3>{{ when(a.startAt, a.timeZone) }}<template v-if="a.endAt"> – {{ endTime(a.endAt,a.timeZone) }}</template></h3><p>{{ a.serviceSetting?.isSchool ? 'School session' : 'Appointment' }} #{{a.id}} · {{ a.providerName }} · {{ Number(a.audioOnly) === 1 ? ft('Phone call') : a.modality === 'IN_PERSON' ? ft('In person') : ['VIRTUAL','TELEHEALTH','VIDEO','ONLINE'].includes(a.modality) ? ft('Online') : a.modality }} · {{ ft(a.displayStatus||a.status.replaceAll('_',' ')) }}</p>
       <router-link v-if="canJoin(a) && !/^https?:/.test(a.joinUrl)" :to="a.joinUrl" class="join-appointment">{{ ft("Join online appointment →") }}</router-link>
       <a v-if="canJoin(a) && /^https?:/.test(a.joinUrl)" :href="a.joinUrl" target="_blank" rel="noopener noreferrer">{{ft("Join online appointment →")}}</a>
       <SecureSessionCommentButton v-if="!preview && a.secureCommentsAvailable" :appointment-id="a.id" :client-id="clientId" :learning="['tutoring','learning'].includes(a.businessType)" />
       <SecureSessionCommentTip v-if="!preview && a.secureCommentsAvailable" :appointment-id="a.id" :start-at="a.startAt" :user-id="authStore.user?.id" :self="authStore.user?.role === 'client'" />
+      <p v-if="a.serviceSetting?.isSchool" class="school-session-label">{{ a.clientName }} · {{ a.serviceSetting.locationLabel }}</p>
       <p v-if="a.serviceLabel">{{a.serviceLabel}}</p><router-link v-if="a.hubUrl&&!canJoin(a)" :to="a.hubUrl">View session details</router-link>
       <details v-if="a.tutoringSummary">
         <summary>View shared session summary</summary>
@@ -122,7 +124,7 @@ function openCancellation(a,scope='single'){cancellationScope.value=scope;cancel
 async function openAction(a,type){if(type==='cancel'){openCancellation(a);return;}draft(a).type=type;clearReview(a);editingId.value=a.id;await nextTick();actionForm.value?.scrollIntoView?.({block:'center'});actionForm.value?.querySelector('textarea')?.focus();}
 async function cancellationCompleted(result){cancellationAppointment.value=null;notice.value=result.endsService?`Your services have ended. Our team has been notified. Future email and text notifications for this service are off. ${result.count} future appointments canceled. Your other services are unchanged.`:`${result.count} appointment(s) canceled.`;if(result.endsService){exitFeedbackId.value=result.id;exitFeedbackDismissed.value=false;}await load();if(result.endsService)emit('service-ended',result);}
 const preferences=ref(null),preferenceNotice=ref('');
-const attendance=ref(null);
+const attendance=ref(null),schoolAttendance=ref(null);
 const appointments=ref([]),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),drafts=reactive({});let sequence=0;
 const selectedSlots = reactive({}), selectedFormats = reactive({});
 const formats = slot => slot.availableFormats || (slot.modality === 'BOTH' ? ['IN_PERSON','VIRTUAL'] : [slot.modality]);
@@ -202,8 +204,8 @@ async function openLinkedAppointment() {
   }
 }
 watch(() => [route?.query.appointmentId, route?.query.appointmentAction], openLinkedAppointment, {flush:'post'});
-async function load(){const own=++sequence;appointments.value=[];attendance.value=null;preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{params:{agencyId:props.agencyId},skipGlobalLoading:true,timeout:15000});if(own===sequence) {
-    attendance.value=data.attendance||null;
+async function load(){const own=++sequence;appointments.value=[];attendance.value=null;schoolAttendance.value=null;preferences.value=null;preferenceNotice.value='';error.value='';if(!props.clientId||props.preview)return;loading.value=true;try{const {data}=await api.get(`/guardian-portal/clients/${props.clientId}/appointments`,{params:{agencyId:props.agencyId},skipGlobalLoading:true,timeout:15000});if(own===sequence) {
+    schoolAttendance.value=data.schoolAttendance||null;attendance.value=data.attendance||null;
   loading.value=false;
   appointments.value=data.appointments||[];
   const query=new URLSearchParams(window.location.search),requestedExit=query.get('serviceExit');

@@ -64,8 +64,8 @@ export async function resolveDayCancellationEmail({ agencyId, providerId, provid
   const supervisors = await supervisorEmails(d.database, agencyId, providerId);
   const cc = [...new Set([supportEmail, ...supervisors].filter(address => address && address !== providerEmail))];
   return { senderIdentityId: mailbox.identity.id, fromDisplayNameOverride: displayName,
-    replyToOverride: supportEmail, cc, providerEmail, supportEmail,
-    portalEmailBrand: { ...enrollmentMailBrand({ agency, domain, school }), replyTo: supportEmail, displayName },
+    replyToOverride: expectedSender, cc, providerEmail, supportEmail,
+    portalEmailBrand: { ...enrollmentMailBrand({ agency, domain, school }), replyTo: expectedSender, displayName },
     source: 'manual', ...(reviewedCancellationToken ? { reviewedCancellationToken } : {}),
     ...(reviewedCancellationItemKey ? { reviewedCancellationItemKey } : {}) };
 }

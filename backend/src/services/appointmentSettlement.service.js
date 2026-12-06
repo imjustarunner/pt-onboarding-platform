@@ -1,6 +1,7 @@
 import { qaAttendancePolicy } from './qaAppointmentBilling.service.js';
 import {isProBonoFunding,proBonoClientBilling} from '../utils/clinicalFundingPolicy.js';
 import { resolvePolicyForAppointmentContext } from './bookingCancellationPolicy.service.js';
+import { resolveAppointmentServiceSetting } from './appointmentServiceSetting.service.js';
 /**
  * Phase 5 settlement: package autodeduct / no-show forfeit / invoice-pending fee.
  * Separate from clinical Documentation Hub / medical claims — reuses booking + practitioner package ledgers.
@@ -60,6 +61,14 @@ export async function settleAppointmentOutcome(appointmentId, {
   if (appointment.productOrigin === 'auricwell_ehr') return { settled: false, reason: 'PRODUCT_BILLING_REVIEW_REQUIRED' };
 
   const billing = await Appointment.getBilling(id);
+  if(status==='no_show' && (await resolveAppointmentServiceSetting(appointment)).isSchool) {
+    const {recordSchoolSessionAttendance}=await import('./schoolSessionAttendance.service.js');
+    for(const participant of await Appointment.listParticipants(id))await recordSchoolSessionAttendance({appointment,clientId:participant.clientId,eventKind:'no_show'});
+    if(['paid','invoiced','fee_pending','forfeited','package_consumed'].includes(billing?.paymentStatus))
+      return {settled:false,reason:'HISTORICAL_SCHOOL_FEE_REVIEW_REQUIRED',paymentStatus:'review'};
+    await Appointment.upsertBilling(id,{...billing,amountCents:0,paymentStatus:'waived'});
+    return {settled:true,outcome:status,reason:'SCHOOL_NO_MISSED_SESSION_FEE',paymentStatus:'waived',feeCents:0};
+  }
   if (billing?.paymentStatus === 'review') return { settled: false, reason: 'BILLING_REVIEW_REQUIRED', paymentStatus: 'review' };
   if (!force && billing?.paymentStatus && ['package_consumed', 'forfeited', 'fee_pending', 'paid', 'invoiced', 'free_rebook', 'waived'].includes(
     String(billing.paymentStatus)

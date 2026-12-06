@@ -895,6 +895,10 @@ export async function cancelAppointment(appointmentId, {
       await recordFamilyMedicaidLateCancel({
         appointment: existing, clientId, canceledAt: existing.canceledAt, actorUserId
       }).catch(error => console.error('[family cancellation] Attendance strike needs review', existing.id, error.code || 'record_failed'));
+      const {recordSchoolSessionAttendance}=await import('./schoolSessionAttendance.service.js');
+      await recordSchoolSessionAttendance({appointment:existing,clientId,canceledAt:existing.canceledAt,eventKind:'late_cancel'});
+      const {schoolSessionProviderNotices}=await import('./schoolSessionProviderNotice.service.js');
+      await schoolSessionProviderNotices.queue({appointment:existing,clientId,eventKey:'canceled',reason:reason||notes,actorUserId});
     }
     await syncQaAppointmentBalance(existing, actorUserId);
     if(existing.businessType==='tutoring'||await nluTutoringVideoChoice(existing)){const {closeChangedBookedTutoringRoom}=await import('./bookedTutoringRoom.service.js');await closeChangedBookedTutoringRoom(existing,actorUserId);}
@@ -1023,11 +1027,17 @@ export async function cancelAppointment(appointmentId, {
     await recordFamilyMedicaidLateCancel({ appointment: existing, clientId: billingClientId, canceledAt, actorUserId }).catch(error => {
       console.error('[family cancellation] Attendance strike needs review', existing.id, error.code || 'record_failed');
     });
+    const {recordSchoolSessionAttendance}=await import('./schoolSessionAttendance.service.js');
+    await recordSchoolSessionAttendance({appointment:existing,clientId:billingClientId,canceledAt,eventKind:'late_cancel'});
   } else {
     await releaseAppointmentCalendar(existing, actorUserId);
   }
 
   await recordGuardianAppointmentApproval(appointmentId, actorUserId);
+  if(familyCancellationActor && evaluation.policySource==='school_attendance') {
+    const {schoolSessionProviderNotices}=await import('./schoolSessionProviderNotice.service.js');
+    await schoolSessionProviderNotices.queue({appointment:existing,clientId:billingClientId,eventKey:'canceled',reason:reason||notes,actorUserId});
+  }
   const notificationDelivery = deferNotification ? null : await notifyAppointmentCancellation(appointmentId, notificationFacts, actorUserId);
   return { ...bundle, cancellationEvaluation: evaluation, notificationDelivery };
 }

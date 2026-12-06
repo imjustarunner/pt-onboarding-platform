@@ -13,6 +13,7 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { cancellationFollowUp, validateCancellationChoices, appointmentTimeLabel } from './cancellationFollowUp.service.js';
 import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.service.js';
+import {resolveAppointmentServiceSetting} from './appointmentServiceSetting.service.js';
 
 const escapeHtml = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -61,6 +62,9 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
         ...(summary.notificationsDisabled?['Future email and text notifications for this service have been disabled. This is your final service confirmation.']:[]),
         'Your other services and agencies are unchanged.']:['Other appointments outside this selection remain scheduled.']),
       ...(details.clientFacingReason ? [`Reason: ${details.clientFacingReason}`] : []),fee>0?`The total cancellation fee is ${new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(fee/100)}. Review the individual charges in your portal.`:'No additional cancellation fee was charged for this selection.'];
+    if(summary.school)paragraphs.unshift(`${summary.clientName||'Your dependent'}: school session cancellation confirmed.`,...(summary.sessions||[]).map(session=>appointmentTimeLabel(session.startAt,session.timeZone||'America/Denver')),
+      ...(resolved.schoolLabel?[`School: ${resolved.schoolLabel}. Provider: ${appointment.providerName||'Your provider'}.`]:[]),
+      ...(resolved.attendance?[resolved.attendance.message]:[]));
     const note=details.personalNote?`<p><strong>A personal note</strong><br><em>${escapeHtml(details.personalNote).replaceAll('\n','<br>')}</em></p>`:'';
     const html=paragraphs.map(p=>`<p>${escapeHtml(p)}</p>`).join('')+note;
     return {...details,subject:summary.endsService?'Confirmation: your services have ended':'Your appointment cancellation confirmation',
@@ -80,7 +84,7 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
     ? `${followUpText} Open Appointments in your signed-in client portal by ${appointmentTimeLabel(resolved.offer.expires_at, appointment.sourceTimezone)} (${appointment.sourceTimezone || 'America/Denver'}). These times are reserved for invited clients and may be offered to more than one person. The first completed reservation schedules your replacement appointment immediately. Your provider will reach out if there are any changes to their schedule. The link shows only times still available. ${nextText} This offer does not change your recurring schedule.`
     : `No replacement times are currently being offered. ${nextText}`;
   const moved = facts.eventType === 'rescheduled' && resolved.replacement;
-  const feeCents = Number(appointment.cancellationFeeCents);
+  const feeCents = resolved.schoolLabel ? 0 : Number(appointment.cancellationFeeCents);
   const feeText = Number.isFinite(feeCents) && feeCents > 0
     ? `A ${noShow ? 'missed-appointment' : 'cancellation'} fee of ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(feeCents / 100)} was recorded. Review your balance and any payment arrangement in your portal.` : '';
   const paragraphs = [
@@ -213,7 +217,12 @@ export function createCancellationNotificationService({ database = pool, appoint
     // enabled by the organization as well as allowed by the recipient at send time.
     const channels = facts.notificationMode === 'none' ? ['email'] : ['email', ...(tenant?.channelsEnabled?.sms === true && tenant?.changeNotify?.channels?.includes('sms') ? ['sms'] : [])];
     for (const clientId of new Set(participants.map(p => Number(p.clientId)).filter(Boolean))) {
-      const resolved = {};
+      const setting=await resolveAppointmentServiceSetting(appointment);
+      const resolved = setting.isSchool?{schoolLabel:setting.locationLabel}:{};
+      if(setting.isSchool){
+        const {schoolAttendanceSummary}=await import('./schoolSessionAttendance.service.js');
+        resolved.attendance=await schoolAttendanceSummary({agencyId:appointment.agencyId,clientId,asOf:appointment.startAt,timeZone:appointment.sourceTimezone},database);
+      }
       if (facts.eventType === 'canceled') {
         resolved.nextAppointment = await followUp.nextAppointment(appointment, clientId, { afterAt: facts.followUpAfterAt || null, excludeAppointmentIds: facts.followUpExcludedAppointmentIds || [] });
       }

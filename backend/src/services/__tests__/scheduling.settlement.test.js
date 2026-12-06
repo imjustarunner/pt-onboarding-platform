@@ -1,3 +1,4 @@
+vi.mock('../appointmentServiceSetting.service.js',()=>({resolveAppointmentServiceSetting:async()=>({isSchool:false})}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../models/Appointment.model.js', () => ({ default: { findById: vi.fn(), getBilling: vi.fn(), listParticipants: vi.fn(), upsertBilling: vi.fn() } }));
 vi.mock('../../models/BookingPackage.model.js', () => ({ default: { applyAppointmentUsage: vi.fn() } }));

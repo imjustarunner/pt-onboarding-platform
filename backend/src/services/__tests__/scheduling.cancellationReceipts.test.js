@@ -89,7 +89,7 @@ describe('authorship, recipient eligibility and retained records',()=>{
     expect(visibleMeetingRsvpParticipants(people,false,7).map(p=>p.id)).toEqual([7,9]);
     const event={id:540,provider_id:1438,kind:'TEAM_MEETING',status:'ACTIVE',start_at:'2030-01-02 16:00:00'},database={execute:vi.fn(async()=>[[{linked:1}]])};
     await saveMeetingSelfRsvp(event,1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([1433,'accepted',1,540]);
-    await saveMeetingSelfRsvp({...event,agency_id:2,meeting_settings_json:{agencyOpen:true}},1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute.mock.lastCall[1]).toEqual([1433,'accepted',0,540]);
+    await saveMeetingSelfRsvp({...event,agency_id:2,meeting_settings_json:{agencyOpen:true}},1433,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')});expect(database.execute).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO meeting_participant_preferences'),[1433,'accepted',0,540]);
     database.execute.mockResolvedValue([[]]);await expect(saveMeetingSelfRsvp(event,7,'accepted',{database,now:()=>new Date('2030-01-01T12:00:00Z')})).rejects.toMatchObject({status:403});
   });
 });

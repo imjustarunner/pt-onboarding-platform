@@ -1,6 +1,6 @@
 <template>
   <dialog ref="dialog" class="guardian-cancel-dialog" aria-labelledby="guardian-cancel-title" aria-modal="true" @cancel.prevent="emit('close')">
-    <header><div><h2 id="guardian-cancel-title">{{ ft('Cancel appointments') }}</h2><p>{{ appointment.providerName }}</p></div><button type="button" aria-label="Close cancellation" @click="emit('close')">×</button></header>
+    <header><div><h2 id="guardian-cancel-title">{{ ft(school?'Cancel school session':'Cancel appointments') }}</h2><p>{{ appointment.providerName }}</p></div><button type="button" aria-label="Close cancellation" @click="emit('close')">×</button></header>
     <div class="cancel-body">
       <p v-if="error" role="alert" class="cancel-error">{{ error }}</p>
       <template v-if="step==='scope'">
@@ -16,7 +16,7 @@
       <template v-else-if="step==='reason'">
         <h3>{{ ft(learning?'Tell your tutoring team why':'Tell your care team why') }}</h3>
         <label>{{ ft('Reason (required)') }}<select v-model="reasonChoice"><option value="">{{ ft('Choose a reason') }}</option><option v-for="reason in reasons" :key="reason" :value="reason">{{ ft(reason) }}</option><option value="other">{{ ft('Other') }}</option></select></label>
-        <label v-if="reasonChoice==='other'">{{ ft('Your reason') }}<textarea v-model="otherReason" maxlength="500" rows="3" required /></label>
+        <label v-if="reasonChoice==='other'">{{ ft('Your reason') }}<textarea v-model="otherReason" maxlength="500" rows="3" :required="!school" /></label>
         <label>{{ ft('Personal note (optional)') }}<textarea v-model="personalNote" maxlength="1000" rows="3" /></label>
         <p>Your {{ learning ? 'tutoring' : 'care' }} team and your own confirmation email will include this note. Other guardians receive the schedule update without your personal explanation.</p>
       </template>
@@ -26,8 +26,8 @@
         <p v-else>No future appointments remain to cancel. You can still end {{ review.serviceLabel }} with this provider.</p>
         <p v-if="review.endsService">No later appointments in this service will remain scheduled or generate reminders. Other services and agencies remain unchanged.</p>
         <p v-if="review.endsService">Our team will be notified. Future email and text notifications for this service will stop, and you will receive one confirmation email. You can then leave optional feedback.</p>
-        <p><strong>{{ review.totalFeeCents ? `Total cancellation fee: ${money(review.totalFeeCents)}` : 'No cancellation fee applies.' }}</strong></p>
-        <details><summary>{{ ft('Dates, deadlines, and fees') }}</summary><ul><li v-for="fee in review.fees" :key="fee.appointmentId">
+        <p v-if="!school"><strong>{{ review.totalFeeCents ? `Total cancellation fee: ${money(review.totalFeeCents)}` : 'No cancellation fee applies.' }}</strong></p>
+        <p v-if="school">No missed-session or cancellation fees apply to school sessions. Late cancellations and missed sessions count toward the school attendance review.</p><details v-if="!school"><summary>{{ ft('Dates, deadlines, and fees') }}</summary><ul><li v-for="fee in review.fees" :key="fee.appointmentId">
           <strong>{{ when(fee.startAt,fee.timeZone) }} · {{ money(fee.feeCents) }}</strong>
           <p>{{ fee.policyName }} · {{ fee.noticeHours }} hours’ notice.<template v-if="fee.cancelDeadlineAt"> Cancel by {{ when(fee.cancelDeadlineAt,fee.timeZone) }}.</template> {{ fee.isLate ? 'This is inside the late-cancellation window.' : 'This meets the required notice.' }}</p>
           <p v-if="fee.hasPackage">{{ fee.packageCourtesyApplies ? 'One courtesy late cancellation will be used. This package session will be returned; one fewer courtesy cancellation will remain.' : ['forfeit','late_forfeit'].includes(fee.packageAction) ? 'This package session will be used.' : fee.packageAction==='review' ? learning ? 'The tutoring office will review the package credit.' : 'The care team will review the package credit.' : 'This package session will be returned.' }}</p>
@@ -35,7 +35,7 @@
         </li></ul></details>
         <details><summary>{{ ft('Preview your confirmation') }}</summary><p v-if="review.count">{{ review.count }} future appointment{{ review.count===1?' has':'s have' }} been canceled.</p><p v-else>No future appointments remained to cancel.</p><p v-if="review.endsService">You have ended {{ review.serviceLabel }} with this provider. Other services are unchanged.</p><p>Reason: {{ reason }}</p><blockquote v-if="personalNote.trim()"><strong>A personal note</strong><br><em>{{ personalNote.trim() }}</em></blockquote></details>
         <p>One summary will be sent, rather than a separate email for every appointment.</p>
-        <label class="cancel-confirm"><input v-model="confirmed" type="checkbox" /> I confirm this selection{{ review.endsService ? ' and that I want to end this service' : '' }}, and acknowledge the {{ money(review.totalFeeCents) }} total fee.</label>
+        <label class="cancel-confirm"><input v-model="confirmed" type="checkbox" /> I confirm this selection{{ review.endsService ? ' and that I want to end this service' : '' }}<template v-if="!school">, and acknowledge the {{ money(review.totalFeeCents) }} total fee</template>.</label>
       </template>
       <template v-else>
         <h3>{{ cancellation?.status==='failed' ? learning ? 'Your request needs tutoring-team follow-up' : 'Your request needs care-team follow-up' : 'Finishing your cancellation' }}</h3>
@@ -46,7 +46,7 @@
     <footer>
       <button v-if="['reason','review'].includes(step)" type="button" :disabled="busy" @click="back">{{ ft('Back') }}</button>
       <button v-if="step==='scope'" type="button" @click="step='reason'">{{ ft('Continue') }}</button>
-      <button v-else-if="step==='reason'" type="button" :disabled="busy||!reason" @click="preview">{{ busy ? 'Reviewing…' : ft('Review dates and fees') }}</button>
+      <button v-else-if="step==='reason'" type="button" :disabled="busy||!reason" @click="preview">{{ busy ? 'Reviewing…' : ft(school?'Review session':'Review dates and fees') }}</button>
       <button v-else-if="step==='review'" type="button" class="cancel-danger" :disabled="busy||!confirmed" @click="confirm">{{ busy ? 'Saving your request…' : review.endsService ? cancelFutureLabel : 'Confirm cancellation' }}</button>
       <button v-else type="button" :disabled="busy" @click="poll">{{ ft('Check status') }}</button>
     </footer>
@@ -63,8 +63,10 @@ const learning=computed(()=>['tutoring','learning'].includes(String(props.appoin
 const cancelFutureLabel=computed(()=>learning.value?'Cancel all future tutoring sessions and end tutoring':'Cancel all future sessions and end services');
 const dialog=ref(null);
 const step=ref('scope'),scope=ref(props.initialScope),reasonChoice=ref(''),otherReason=ref(''),personalNote=ref(''),review=ref(null),confirmed=ref(false),busy=ref(false),error=ref(''),cancellation=ref(null);
-const reasons=['Scheduling conflict','Taking a break','Goals reached or feeling better','Changing provider or service'];
-const reason=computed(()=>String(reasonChoice.value==='other'?otherReason.value:reasonChoice.value).trim());
+const school=computed(()=>props.appointment.serviceSetting?.isSchool===true);
+const officeReasons=['Scheduling conflict','Taking a break','Goals reached or feeling better','Changing provider or service'];
+const reasons=computed(()=>school.value?['Sick today','Absent from school','Family conflict']:officeReasons);
+const reason=computed(()=>String(reasonChoice.value==='other'?(school.value?otherReason.value.trim()||'Other':otherReason.value):reasonChoice.value).trim());
 const requestId=ref(null);let timer=null,disposed=false;
 const base=computed(()=>`/guardian-portal/clients/${props.clientId}/appointments/${props.appointment.id}`);
 const payload=()=>({requestVersion:2,scope:scope.value,reason:reason.value,personalNote:personalNote.value.trim()});

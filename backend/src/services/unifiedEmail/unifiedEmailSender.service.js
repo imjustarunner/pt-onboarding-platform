@@ -1071,6 +1071,7 @@ export async function sendEmailFromIdentity({
   internetMessageIdOverride = null,
   afterHoursReplyContext = null,
   portalEmailBrand = null,
+  familyNotificationContext = null,
   schoolSessionScopeKey = null,
   reviewedCancellationToken = null,
   reviewedCancellationItemKey = null,
@@ -1384,6 +1385,9 @@ export async function sendEmailFromIdentity({
   let comm = null;
   if (existingCommunicationId) {
     comm = { id: Number(existingCommunicationId) };
+    if(familyNotificationContext) await pool.execute(`UPDATE user_communications
+      SET metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=? AND client_id=?`,
+    [JSON.stringify({familyNotification:familyNotificationContext}),comm.id,identity.agency_id,clientId]);
     if(operational) await pool.execute(`UPDATE user_communications SET template_type=?,
       metadata=JSON_MERGE_PATCH(COALESCE(metadata,JSON_OBJECT()),CAST(? AS JSON)) WHERE id=? AND agency_id=?`,
     [templateType,JSON.stringify({...operationalMetadata,source:'manual',senderIdentityId:identity.id,
@@ -1447,6 +1451,7 @@ export async function sendEmailFromIdentity({
             privateDocumentEnvelope:encryptPrivateRequest(JSON.stringify({text:signedContent.text,html:signedContent.html}))
           }:{}),
           senderIdentityId: identity.id,
+          ...(familyNotificationContext ? {familyNotification: familyNotificationContext} : {}),
           fromEmail: identity.from_email,
           fromDisplayName: effectiveDisplayName,
           replyTo: replyToOverride || identity.reply_to || null,

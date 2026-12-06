@@ -7,6 +7,7 @@ import { ensurePortalGroupSender } from './portalGroupSender.service.js';
 import { enrollmentMailBrand, renderPortalEmail } from './portalEmailBranding.service.js';
 import { resolveClientPortalContext, clientPortalAppUrl } from './clientPortalContext.service.js';
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
+import { familyNotificationReplyTo } from './familyNotificationReplyPolicy.js';
 
 export async function clientEmailContext({ agencyId, clientId, client = null, learning, clinical } = {}) {
   client ||= clientId ? await Client.findById(clientId) : null;
@@ -46,11 +47,13 @@ export async function clientPortalSender(context, { billing = false, appointment
 /** Shared standard delivery for clinical and learning family correspondence. */
 export async function sendClientPortalEmail({ agencyId, clientId = null, context = null, billing = false, appointments = false, ...message }) {
   context ||= await clientEmailContext({agencyId,clientId});
+  clientId ||= context.client?.id || null;
   message = clinicalFamilyPortalContent(message,context);
   const identity = await clientPortalSender(context,{billing,appointments});
-  const brand = {...context.brand,replyTo:billing ? identity.from_email : identity.qaSenderSource ? identity.reply_to || identity.from_email : context.brand.replyTo,
+  const brand = {...context.brand,replyTo:billing ? identity.from_email : identity.qaSenderSource ? identity.reply_to || identity.from_email : familyNotificationReplyTo(context),
     displayName:billing ? context.clinical ? 'AuricWell Billing' : `${context.tenant.name} Billing` : context.clinical ? appointments ? 'AuricWell Notifications' : 'AuricWell Portal' : `${context.tenant.name} Notifications`};
   const result = await sendEmailFromIdentity({...message,clientId,agencyId,senderIdentityId:identity.id,
+    ...(!billing && clientId ? {familyNotificationContext: message.familyNotificationContext || {clientId}} : {}),
     replyToOverride:brand.replyTo,fromDisplayNameOverride:billing?`${context.tenant.name} Billing`:brand.displayName,portalEmailBrand:brand,
     html:renderPortalEmail({brand,...message}),usedFallbackSender:false});
   return identity.qaSenderSource ? {...result,qaSenderSource:identity.qaSenderSource} : result;

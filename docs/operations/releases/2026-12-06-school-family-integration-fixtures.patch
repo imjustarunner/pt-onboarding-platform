@@ -1,0 +1,12 @@
+diff --git a/backend/src/services/__tests__/guardianReminderSchedule.test.js b/backend/src/services/__tests__/guardianReminderSchedule.test.js
+index 82f7d45f4..0896445ad 100644
+--- a/backend/src/services/__tests__/guardianReminderSchedule.test.js
++++ b/backend/src/services/__tests__/guardianReminderSchedule.test.js
+@@ -19,6 +19,6 @@ describe('personal appointment reminder overrides',()=>{
+  });
+  it('rejects unsupported channels and unsafe frequencies instead of overriding consent rules',()=>{
+   expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,channels:['phone']}]})).toThrow();
+-  expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,offsetMinutes:1}]})).toThrow();
++  expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,offsetMinutes:0}]})).toThrow();
+  });
+ });

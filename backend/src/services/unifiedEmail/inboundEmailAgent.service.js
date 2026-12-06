@@ -1002,6 +1002,15 @@ export async function runInboundEmailAgentOnce({ maxMessages = 10 } = {}) {
     const sessionNotificationReply = isAutoReply(hdrs) ? null : await ingestSessionNotificationEmailReply({fromEmail:rawFromEmail,
       inReplyTo:hdrs.get('in-reply-to'),referencesHeader:hdrs.get('references'),messageId:hdrs.get('message-id')||`gmail:${id}`,
       subject,bodyText:await extractSessionReplyText(payload),gmailPayload:payload});
+    const {ingestFamilyNotificationReply}=await import('../familyNotificationReplyRouting.service.js');
+    const familyReply=isAutoReply(hdrs)?null:await ingestFamilyNotificationReply({fromEmail:rawFromEmail,
+      inReplyTo:hdrs.get('in-reply-to'),referencesHeader:hdrs.get('references'),messageId:hdrs.get('message-id')||`gmail:${id}`,
+      subject,bodyText:await extractSessionReplyText(payload),gmailPayload:payload,gmail,gmailMessageId:id,
+      to:routed.to,cc:routed.cc,receivedAt:new Date(Number(full.data?.internalDate)||Date.now())});
+    if(familyReply?.ingested){
+      await gmail.users.messages.modify({userId:'me',id,requestBody:{removeLabelIds:['UNREAD'],addLabelIds:[processedLabelId]}});
+      results.inboxDeliveries++;continue;
+    }
     const {handleUnmonitoredMailboxReply}=await import('../unmonitoredMailbox.service.js');
     const unmonitored=sessionNotificationReply?.matched ? {handled:false} : await handleUnmonitoredMailboxReply({headers:hdrs,fromEmail,gmailMessageId:id});
     if(unmonitored.handled){

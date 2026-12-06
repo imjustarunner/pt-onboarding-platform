@@ -79,7 +79,7 @@ it('offers school cancellation only and preserves older absence links',async()=>
  m.setting.mockResolvedValue({isSchool:true});
  for(const action of ['confirm','reschedule'])await expect(submitAppointmentEmailAction(token,action)).rejects.toMatchObject({status:400});
  m.reply.mockResolvedValue({ackMessage:'Your school session has been canceled.'});
- expect(await submitAppointmentEmailAction(token,'absence')).toContain('canceled');
+ expect(await submitAppointmentEmailAction(token,'absence',{reason:'Absent from school'})).toContain('canceled');
  expect(m.reply).toHaveBeenCalledWith(expect.objectContaining({autoApply:true,rawBody:'N'}));
 });
 it('holds uncertain responses for review instead of repeating mutations',async()=>{
@@ -96,12 +96,17 @@ it('builds action buttons for email without SMS reply instructions or full names
  expect(school.subject).toBe('ITSCO: School session notice');expect(school.html).toContain('Cancel school session');expect(school.html).not.toContain('action=confirm');expect(school.html).not.toContain('action=reschedule');expect(school.text).toContain('seen today at school');expect(school.text).toContain('schedule changes');
  expect(school.html).toContain('Stop school appointment reminder emails for this child');expect(school.templateType).toBe('school_session_notice');expect(message.html).not.toContain('school-session-emails');
 });
-it('copies the assigned active provider work account on school notices using the appointment sender',async()=>{
+it('does not expose guardian action links or capability copies to the provider',async()=>{
  m.setting.mockResolvedValue({isSchool:true});appt.providerUserId=77;
- const execute=m.execute.getMockImplementation();m.execute.mockImplementation((sql,args)=>sql.includes('SELECT u.work_email,u.email')?Promise.resolve([[{work_email:'provider@example.test',email:'login@example.test'}]]):execute(sql,args));
- await sendAppointmentEmail({appointment:appt,clientId:22,to:email,actionUrl:null});
- expect(m.send).toHaveBeenCalledWith(expect.objectContaining({appointments:true,cc:['provider@example.test']}));
- expect(m.execute).toHaveBeenCalledWith(expect.stringContaining('ua.agency_id=?'),[2,77]);
+ await sendAppointmentEmail({appointment:appt,clientId:22,to:email,actionUrl:'https://example.test/secret'});
+ expect(m.send).toHaveBeenCalledWith(expect.objectContaining({appointments:true,to:email}));
+ expect(m.send.mock.lastCall[0].cc).toBeUndefined();
+});
+it('requires a school absence reason before mutating the response',async()=>{
+ m.setting.mockResolvedValue({isSchool:true});
+ await expect(submitAppointmentEmailAction(token,'cancel')).rejects.toMatchObject({status:400});
+ expect(m.reply).not.toHaveBeenCalled();
+ expect(m.execute.mock.calls.some(([sql])=>sql.includes("status='processing'"))).toBe(false);
 });
 it('routes virtual tutoring email joins through the appointment check, retaining the agency and student',async()=>{
  const message=await buildAppointmentEmail({appointment:{...appt,businessType:'learning',modality:'VIRTUAL'},clientId:22,to:email,actionUrl:null});

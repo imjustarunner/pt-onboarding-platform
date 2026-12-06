@@ -8,6 +8,7 @@ import { withClientSchedulingLock } from './clientSchedulingGuard.service.js';
 import { encryptFamilyBilling, decryptFamilyBilling } from './familyBillingEncryption.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { activeAppointment, appointmentServiceKind, cancellationSeries, sameCancellationSeries, guardianCancellationDetails } from '../utils/guardianCancellationScope.js';
+import {formatAppointmentTime} from './appointmentServiceSetting.service.js';
 
 const fail = (message,status=400) => Object.assign(new Error(message),{status});
 const parse = v => typeof v === 'string' ? JSON.parse(v) : v;
@@ -88,10 +89,12 @@ export function createGuardianServiceCancellationService(overrides={}) {
       candidates.push(a);
       fees.push({appointmentId:a.id,startAt:a.startAt,timeZone:a.sourceTimezone||'America/Denver',policyId:e.policy?.id||null,
         policyName:e.policy?.name||'Cancellation policy',noticeHours:e.policy?.noticeHours??24,cancelDeadlineAt:e.cancelDeadlineAt||null,
-        feeCents:Number(e.recommendedFeeCents||0),isLate:!!e.isLate,hasPackage:!!a.packageEntitlementId,packageAction:e.recommendedPackageAction||'release',packageCourtesyApplies,packageCourtesyRemaining});
+        feeCents:Number(e.recommendedFeeCents||0),isSchool:e.policySource==='school_attendance',isLate:!!e.isLate,hasPackage:!!a.packageEntitlementId,packageAction:e.recommendedPackageAction||'release',packageCourtesyApplies,packageCourtesyRemaining});
     }
     if(!candidates.length&&scope!=='end_services')throw fail('There are no future appointments left in this selection. Refresh your appointments.',409);
     const review={scope,count:candidates.length,serviceKind,serviceLabel:scopeLabel(serviceKind),fees,
+      school:fees.length>0&&fees.every(f=>f.isSchool),
+      clientName:client.full_name || client.initials || 'Your dependent',
       totalFeeCents:fees.reduce((n,f)=>n+f.feeCents,0),endsService:scope==='end_services'};
     review.reviewToken=hash([scope,anchor.id,fees]);
     return {client,anchor,serviceKind,identity,candidates,selectedSeries,review,reason,personalNote,now};
@@ -205,7 +208,7 @@ export function createGuardianServiceCancellationService(overrides={}) {
       if(!held.team_notified_at){
         await team.execute(`INSERT INTO notifications (type,severity,title,message,user_id,agency_id,related_entity_type,related_entity_id,actor_user_id,actor_source)
           VALUES ('public_appointment_request_received','info',?,?,?,?,'appointment',?,?,'guardian_portal')`,
-        [review.endsService?'Client ended services':'Client appointments canceled',`${review.count} appointment(s) canceled. Reason: ${details.reason}${details.personalNote?` Personal note: ${details.personalNote}`:''}`,row.provider_user_id,row.agency_id,row.appointment_id,row.actor_user_id]);
+        [review.endsService?'Client ended services':review.school?'School session canceled':'Client appointments canceled',`${review.school?`${review.clientName} · ${review.fees.map(f=>formatAppointmentTime({startAt:f.startAt,sourceTimezone:f.timeZone})).join(', ')}. `:''}${review.count} appointment(s) canceled. Reason: ${details.reason}${details.personalNote?` Personal note: ${details.personalNote}`:''}`,row.provider_user_id,row.agency_id,row.appointment_id,row.actor_user_id]);
         await team.execute('UPDATE guardian_service_cancellations SET team_notified_at=UTC_TIMESTAMP(3) WHERE id=? AND lease_token=?',[row.id,token]);
       }
       await team.commit();
@@ -213,6 +216,7 @@ export function createGuardianServiceCancellationService(overrides={}) {
     await d.notify(row.appointment_id,{eventType:'canceled',cancellationActorRole:details.actorRole||'guardian',cancellationActorUserId:row.actor_user_id,
       clientFacingReason:details.reason,followUpAction:'none',guardianCancellationOperationId:row.id,
       guardianSummary:{count:review.count,endsService:review.endsService,serviceLabel:review.serviceLabel,totalFeeCents,
+        school:review.school,clientName:review.clientName,sessions:review.fees.map(f=>({startAt:f.startAt,timeZone:f.timeZone})),
         teamNotified:true,notificationsDisabled:review.endsService},
       ...(review.endsService?{emailOnly:true}:{}),personalNote:details.personalNote},row.actor_user_id);
     await d.db.execute(`UPDATE guardian_service_cancellations SET status='completed',error_message=NULL,lease_token=NULL,lease_until=NULL WHERE id=? AND lease_token=?`,[row.id,token]);

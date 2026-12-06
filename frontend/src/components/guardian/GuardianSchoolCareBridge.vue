@@ -18,7 +18,10 @@
         <h3>{{ ft("Service day & provider") }}</h3>
         <ul v-if="school?.providers?.length">
           <li v-for="(provider, index) in school.providers" :key="index">
-            <strong>{{ provider.name }}</strong>
+            <img v-if="provider.photo_url" class="provider-photo" :src="provider.photo_url" :alt="provider.name" />
+            <strong>{{ provider.name }}<template v-if="provider.credential">, {{ provider.credential }}</template></strong>
+            <span v-if="provider.title">{{ provider.title }}</span>
+            <p v-if="provider.bio">{{ provider.bio.length > 360 ? provider.bio.slice(0,360) + '…' : provider.bio }}</p>
             <span>{{ ft(provider.service_day || 'Day not yet assigned') }}<template v-if="provider.soft_time"> · {{ provider.soft_time }}</template> · {{ ft(provider.status === 'former' ? 'Previous assignment' : 'Current assignment') }}</span>
             <a v-if="provider.profile_url" :href="provider.profile_url" target="_blank" rel="noopener noreferrer">{{ ft("Public profile") }}</a>
           </li>
@@ -95,6 +98,7 @@ async function openRoi() {
 }
 </script>
 <style scoped>
+.provider-photo { width:64px; height:64px; border-radius:50%; object-fit:cover; }
 .school-bridge{background:#f4faf7;border:1px solid #cfe7db;border-radius:16px;padding:24px;color:#183d35}.school-bridge header{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.school-bridge header img{width:140px;max-width:100%;height:auto}.school-bridge h2{margin:4px 0 12px;overflow-wrap:anywhere}.eyebrow{font-size:13px;font-weight:600;margin:0}.school-status{display:inline-block;background:#d8eee3;padding:5px 10px;border-radius:20px;font-size:13px}.school-status.former{background:#e8edf3;color:#40556c}.school-picker{display:grid;gap:8px;margin:24px 0;font-weight:600}.school-picker select{max-width:100%;min-width:0;padding:10px;border:1px solid #bad2c9;border-radius:8px;background:white;color:inherit}.school-bridge p{line-height:1.6}.school-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:22px 0}.school-details section{text-align:left;background:#fff;border:1px solid #cfe0d9;border-radius:10px;padding:16px;color:inherit;}.school-details strong,.school-details span,.school-details a{display:block}.school-details span,.school-details a{margin-top:8px;line-height:1.5;font-size:14px}.school-details a{color:#176b50}.return-care{border:0;background:#176b50;color:#fff;padding:12px 16px;border-radius:8px;cursor:pointer}
 .school-details h3{margin-top:0}.school-details ul{list-style:none;padding:0}.school-details li{margin:12px 0}.school-details button{padding:10px;background:white;border:1px solid #a5c5b8;border-radius:8px;color:inherit;cursor:pointer}
 </style>

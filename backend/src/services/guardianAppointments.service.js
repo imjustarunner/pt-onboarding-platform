@@ -231,6 +231,7 @@ export async function listGuardianAppointments({ userId, clientId, agencyId, ser
     delete row.googleMeetLink;
     row.requests = (await appointmentRequests(row.id)).filter(r => Number(r.clientId) === Number(clientId));
     row.serviceSetting = await resolveAppointmentServiceSetting(row);
+    row.clientName=client.full_name || client.initials || 'Your dependent';
     row.rsvp = sessionRsvpState(row);
     row.canConfirm = Number(row.responseRecipientCount) === 1 && !row.serviceSetting.isSchool;
     delete row.responseRecipientCount;

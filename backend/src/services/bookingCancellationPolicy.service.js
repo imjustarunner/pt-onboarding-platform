@@ -12,6 +12,7 @@ import TenantService from '../models/TenantService.model.js';
 import BookingPackage from '../models/BookingPackage.model.js';
 import Agency from '../models/Agency.model.js';
 import {isProBonoFunding} from '../utils/clinicalFundingPolicy.js';
+import { resolveAppointmentServiceSetting } from './appointmentServiceSetting.service.js';
 
 const SCOPE_RANK = {
   appointment: 100,
@@ -171,6 +172,16 @@ export async function evaluateCancel({
 } = {}) {
   const appt = appointment || (appointmentId ? await Appointment.findById(appointmentId) : null);
   if (!appt) throw Object.assign(new Error('Appointment not found'), { status: 404 });
+  if (!(now instanceof Date) || !Number.isFinite(+now)) throw Object.assign(new Error('A valid cancellation time is required.'),{status:400});
+
+  // School care uses attendance review, regardless of payer or old fee snapshots.
+  if ((await resolveAppointmentServiceSetting(appt)).isSchool) {
+    const deadline=deadlineFromStart(appt.startAt,24),withinNotice=!deadline||now<=deadline;
+    return {appointmentId:appt.id,policy:{id:null,name:'School session attendance',noticeHours:24,lateFeeCents:0,noShowFeeCents:0,noShowPackageAction:'release',allowClientCancel:true,requireReason:true},
+      policySource:'school_attendance',cancelDeadlineAt:deadline?.toISOString()||null,withinNotice,isLate:!withinNotice,
+      allowed:true,blockReason:null,recommendedFeeCents:0,recommendedPackageAction:'release',usedComplimentary:false,requireReason:true,
+      statusSuggestion:'canceled_by_guardian'};
+  }
 
   const { policy } = await resolvePolicyForAppointmentContext({
     agencyId: appt.agencyId,

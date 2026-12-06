@@ -17,6 +17,10 @@ it('correlates an authenticated Y reply to the exact session, recipient and remi
  expect(await service(reply)).toEqual({matched:true,actionStatus:'applied'});
  expect(apply).toHaveBeenCalledWith({appointmentId:12,agencyId:377,clientId:9,guardianUserId:5,channel:'email',rawBody:'Y',autoApply:true});expect(conn.commit).toHaveBeenCalled();
 });
+it.each(['Y','N','R'])('recognizes a short %s reply above quoted notification text',async body=>{
+ await service({...reply,bodyText:`${body}\n\nOn Monday Staff wrote:\n> original notification`});
+ expect(apply).toHaveBeenCalledWith(expect.objectContaining({rawBody:body,autoApply:true}));
+});
 it('retains free text and strips quoted notification text without treating a phrase as N',async()=>{
  await service({...reply,bodyText:'No problem, see you there!\n\nOn Friday Staff wrote:\n> Reply Y to confirm'});
  expect(apply).not.toHaveBeenCalled();expect(log.mock.calls[0][0]).toMatchObject({kind:'notification_reply',metadata:{body:'No problem, see you there!',deliveryStatus:'received',needsSupport:true}});

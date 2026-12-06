@@ -4,7 +4,7 @@ vi.mock('../../config/database.js', () => ({default:{execute}}));
 import {attachGuardianSchoolAffiliations} from '../guardianSchoolAffiliations.service.js';
 const client = {client_id:8,organization_id:20,organization_type:'school',organization_name:'Current School',permissions_json:{canViewDocs:true}};
 const options = {guardianUserId:4,providerClientIds:[8],documentClientIds:[8],loadStaffRoster:async()=>[],loadConsent:async()=>new Map()};
-beforeEach(() => execute.mockReset());
+beforeEach(() => {execute.mockReset().mockResolvedValue([[]]);});
 function seed() {
  execute.mockResolvedValueOnce([[{client_id:8,organization_id:20,name:'Current School',is_active:1,is_primary:1},{client_id:8,organization_id:19,name:'Former School',is_active:0,is_primary:0}]])
  .mockResolvedValueOnce([[{client_id:8,organization_id:20,name:'Current Provider',service_day:'Tuesday',is_active:1},{client_id:8,organization_id:19,name:'Previous Provider',service_day:'Monday',is_active:1}]])
@@ -81,4 +81,17 @@ it('lists current school staff including those without a grant, projecting only 
 it.each([{learningOnly:true,serviceAgencyIds:[2]},{serviceKinds:['counseling'],serviceAgencyIds:[9]},{billingOnly:true},{relationshipRevoked:true}])('hides school details from restricted relationships',async permissions_json=>{
  const [row]=await attachGuardianSchoolAffiliations([{...client,agency_id:2,permissions_json}],options);
  expect(row.school_affiliations).toEqual([]);expect(execute).not.toHaveBeenCalled();
+});
+
+it('shows only public provider presentation for a visible actual school appointment assignment',async()=>{
+ execute.mockImplementation(async sql=>{
+  if(sql.includes('FROM client_organization_assignments'))return [[{client_id:8,organization_id:20,name:'Current School',is_active:1}]];
+  if(sql.includes('SELECT DISTINCT ap.client_id'))return [[{client_id:8,organization_id:20,provider_user_id:12,is_active:1,name:'Taylor Provider',agency_slug:'synthetic'}]];
+  if(sql.includes('u.credential,u.title,u.profile_photo_path'))return [[{id:12,credential:'LPC',title:'Counselor',profile_photo_path:'uploads/profiles/provider.png',public_blurb:'Public school biography',email:'never disclose'}]];
+  return [[]];
+ });
+ const [row]=await attachGuardianSchoolAffiliations([client],options);
+ expect(row.school_affiliations[0].providers[0]).toMatchObject({id:12,name:'Taylor Provider',credential:'LPC',bio:'Public school biography'});
+ expect(row.school_affiliations[0].providers[0].photo_url).toContain('uploads/profiles/provider.png');
+ expect(JSON.stringify(row)).not.toContain('never disclose');
 });

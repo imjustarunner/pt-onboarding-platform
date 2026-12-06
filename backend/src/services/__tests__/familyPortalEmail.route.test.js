@@ -21,7 +21,7 @@ it('GET renders a review form without applying a response, including email-link 
 });
 it('accepts the canonical AuricWell origin when a reverse proxy supplies the backend host',async()=>{
  req.body={confirm:'yes',action:'confirm'};req.get=h=>h==='origin'?'https://auricwell.com':h==='host'?'backend-service.run.app':undefined;
- await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm');expect(res.status).not.toHaveBeenCalled();
+ await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm',{reason:undefined,reasonDetail:undefined});expect(res.status).not.toHaveBeenCalled();
 });
 it('confirms from the email link using one browser POST while GET itself stays read-only',async()=>{
  req.query.action='confirm';await handler('get')(req,res);expect(m.submit).not.toHaveBeenCalled();
@@ -44,7 +44,7 @@ it('requires an explicit submission and rejects a foreign-origin form',async()=>
 });
 it('accepts an explicit same-origin response and redirects to its receipt',async()=>{
  req.body={confirm:'yes',action:'confirm'};req.get=h=>h==='origin'?'https://portal.example.test':'portal.example.test';
- await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm');expect(res.redirect).toHaveBeenCalledWith(303,`${req.baseUrl}/${req.params.token}`);
+ await handler('post')(req,res);expect(m.submit).toHaveBeenCalledWith(req.params.token,'confirm',{reason:undefined,reasonDetail:undefined});expect(res.redirect).toHaveBeenCalledWith(303,`${req.baseUrl}/${req.params.token}`);
 });
 it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signed-out browser POST without a null Origin',async()=>{
  const stages=[],started=Date.now(),stage=name=>stages.push({name,elapsedMs:Date.now()-started});

@@ -152,6 +152,18 @@ it('replaces the organization timing with a complete custom five-hour schedule',
  m.execute.mockImplementation(async(sql,...args)=>sql.includes('FROM appointment_notification_customizations')?[[{rules_json:JSON.stringify([{id:'custom',channels:['email'],offsetMinutes:300,askConfirmation:true}])}]]:original(sql,...args));
  const plan=await buildDeliveryPlan(104);expect(plan.deliveries).toHaveLength(1);expect(plan.deliveries[0]).toMatchObject({channel:'email',offsetMinutes:300,recipientAffiliationId:77});
 });
+it('delivers an explicit custom school reminder at its saved time after the morning notice window',async()=>{
+ const {resolveAppointmentServiceSetting}=await import('../appointmentServiceSetting.service.js');
+ resolveAppointmentServiceSetting.mockResolvedValue({isSchool:true});
+ try {
+  vi.setSystemTime(new Date('2026-11-09T16:57:00Z'));
+  m.find.mockResolvedValue({...appointment,notificationMode:'customizable'});
+  due=[row({rule_key:'appointment_custom:three-minutes',offset_minutes:3})];
+  expect(await processDueSessionNotifications({agencyId:450})).toMatchObject({sent:1,failed:0});
+  expect(m.appointmentEmail).toHaveBeenCalledWith(expect.objectContaining({to:'grandparent@example.org'}));
+  expect(m.execute.mock.calls.some(([sql])=>sql.includes("skip_reason='school_morning_window_ended'"))).toBe(false);
+ } finally {resolveAppointmentServiceSetting.mockResolvedValue({isSchool:false});}
+});
 it('does not send or plan any reminders after a declined RSVP',async()=>{
  m.find.mockResolvedValue({...appointment,cancellationRecommendationJson:{clientReply:'declined'}});
  expect((await buildDeliveryPlan(104)).deliveries).toEqual([]);expect(await processDueSessionNotifications({agencyId:450})).toMatchObject({sent:0,skipped:1});expect(m.sendEmail).not.toHaveBeenCalled();expect(m.sendSms).not.toHaveBeenCalled();

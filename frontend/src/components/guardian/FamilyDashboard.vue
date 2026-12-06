@@ -8,7 +8,7 @@
     <article><h2>{{ ft("Your assigned balance") }}</h2><strong class="total">{{ balanceLoading ? ft('Loading…') : balanceFailed ? ft('Unavailable') : money(totalDue) }}</strong><p>{{ ft("For the organizations linked to your family. Shared statements assigned to another payer are not included.") }}</p><button @click="$emit('navigate','family_billing')">{{ ft("View balances & receipts →") }}</button></article>
     <article><h2>{{ ft("Upcoming appointments") }}</h2><ul><li v-for="a in upcoming" :key="`${a.clientId}:${a.id}`"><button @click="$emit('profile',a.clientId,'appointments',a.agencyId,a.serviceId)"><strong>{{ a.name }}</strong><span>{{ when(a.startAt,a.timeZone) }}</span><small>{{ a.providerName }} · {{ a.agencyName }}</small></button><a v-if="a.joinUrl" :href="a.joinUrl" target="_blank" rel="noopener">{{ ft("Join online appointment →") }}</a></li></ul><p v-if="!loading&&!upcoming.length">{{ ft("No upcoming appointments are shared with your account.") }}</p></article>
     <article><h2>{{ ft("Recent appointments") }}</h2><ul><li v-for="a in recent" :key="`${a.clientId}:${a.id}`"><button @click="$emit('profile',a.clientId,'appointments',a.agencyId,a.serviceId)"><strong>{{ a.name }}</strong><span>{{ when(a.startAt,a.timeZone) }}</span><small>{{ String(a.status).replaceAll('_',' ') }} · {{ a.providerName }}</small></button></li></ul><p v-if="!loading&&!recent.length">{{ ft("No recent appointments to show.") }}</p></article>
-    <article><h2>{{ ft(teamHeading) }}</h2><ul><li v-for="t in threads" :key="t.thread_id || `${t.client_id}:${t.agency_id}:${t.service_id}`"><button @click="$emit('profile',t.client_id,'messages',t.agency_id,t.service_id)"><strong>{{ teamName(t) }}</strong><span>{{ personName(t.client_id) }}</span><small>{{ ft("Open secure messages →") }}</small></button></li></ul><p v-if="!loading&&!threads.length">{{ ft("Your teams will appear when they are assigned.") }}</p></article>
+    <article><h2>{{ ft(teamHeading) }}</h2><ul><li v-for="t in threads" :key="t.thread_id || `${t.client_id}:${t.agency_id}:${t.service_id}`"><button @click="$emit('profile',t.client_id,'messages',t.agency_id,t.service_id)"><strong>{{ teamName(t) }}</strong><span>{{ personName(t.client_id) }}</span><small>{{ ft("Open secure messages →") }}</small></button></li></ul><ul v-if="schoolProviders.length" class="school-care-team"><li v-for="person in schoolProviders" :key="person.key"><img v-if="person.photo_url" :src="person.photo_url" :alt="person.name" /><strong>{{ person.name }}<template v-if="person.credential">, {{ person.credential }}</template></strong><span>{{ person.childName }} · {{ person.schoolName }}</span><p v-if="person.bio">{{ person.bio.length>240?person.bio.slice(0,240)+'…':person.bio }}</p><a v-if="person.profile_url" :href="person.profile_url" target="_blank" rel="noopener noreferrer">{{ ft('Public profile') }}</a></li></ul><p v-if="!loading&&!threads.length&&!schoolProviders.length">{{ ft("Your teams will appear when they are assigned.") }}</p></article>
     <article><h2>{{ ft("Recent messages") }}</h2><ul><li v-for="t in recentThreads" :key="t.thread_id || `${t.client_id}:${t.agency_id}:${t.service_id}`"><button @click="$emit('profile',t.client_id,'messages',t.agency_id,t.service_id)"><strong>{{ personName(t.client_id) }}</strong><span>{{ t.last_message_at ? when(t.last_message_at) : ft('Open conversation') }}</span><small>{{ t.unread_count ? `${t.unread_count} unread` : ft('View conversation →') }}</small></button></li></ul><p v-if="!loading&&!recentThreads.length">{{ ft("No recent secure messages.") }}</p><button @click="$emit('navigate','family_messages')">{{ ft("All conversations →") }}</button></article>
   </div>
 </section>
@@ -22,6 +22,17 @@ const props=defineProps({profiles:{type:Array,default:()=>[]},preview:Boolean});
 const learningOnly=computed(()=>familyProfilesLearningOnly(props.profiles));
 const teamHeading=computed(()=>learningOnly.value?'Your learning team':props.profiles.some(p=>familyProfilesLearningOnly([p]))?'Your care & learning teams':'Your care team');
 const readableProfiles=computed(()=>props.profiles.filter(familyProfileHasRecordAccess));
+const schoolProviders=computed(()=>{
+ const people=new Map();
+ for(const profile of readableProfiles.value) for(const context of profile.care_contexts?.length?profile.care_contexts:[profile]) {
+  for(const school of context.school_affiliations||profile.school_affiliations||[]) for(const provider of school.providers||[]) {
+   if(school.status==='former'||provider.status==='former')continue;
+   const key=`${profile.client_id}:${context.agency_id}:${provider.id||provider.name}`;
+   people.set(key,{...provider,key,childName:profile.full_name||profile.initials||ft('Profile'),schoolName:school.name});
+  }
+ }
+ return [...people.values()];
+});
 const restrictedProfiles=computed(()=>props.profiles.filter(profile=>!familyProfileHasRecordAccess(profile)));
 const loading=ref(false),errors=ref([]),appointments=ref([]),balances=ref([]),threads=ref([]),balanceFailed=ref(false),pendingBalanceReads=ref(0);let seq=0;
 const balanceLoading=computed(()=>pendingBalanceReads.value>0);
@@ -55,5 +66,6 @@ watch(()=>[JSON.stringify(props.profiles.map(p=>[p.client_id,p.agency_id,p.care_
 onBeforeUnmount(()=>{seq++;});
 </script>
 <style scoped>
+.school-care-team img { width:56px; height:56px; border-radius:50%; object-fit:cover; }
 .family-dashboard{display:grid;gap:20px;margin-bottom:28px}.family-quick{display:flex;gap:10px;flex-wrap:wrap}.family-summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.family-summary-grid article{padding:22px;background:white;border:1px solid #d7e3ef;border-radius:14px}.family-summary-grid h2{font-size:18px;margin:0 0 14px;color:#173451}.total{font-size:32px}.family-summary-grid p{font-size:14px;line-height:1.6;color:#526784}.family-dashboard button,.family-dashboard a{font:inherit;color:#16457c;cursor:pointer}.family-quick button{border:1px solid #c9d8e7;border-radius:9px;padding:12px;background:white}.family-summary-grid button{border:0;background:transparent;text-align:left;padding:8px 0}.family-summary-grid ul{list-style:none;padding:0;margin:0}.family-summary-grid li+li{border-top:1px solid #e1e9f1}.family-summary-grid li button{display:grid;gap:4px;width:100%}.family-summary-grid small{color:#526784}[role=alert]{color:#a12727}@media(max-width:650px){.family-summary-grid{grid-template-columns:1fr}.family-summary-grid article{padding:18px}}
 </style>

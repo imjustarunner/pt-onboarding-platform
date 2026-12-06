@@ -130,7 +130,8 @@ export async function applyAppointmentReply({
   rawBody,
   clientId = null,
   guardianUserId = null,
-  autoApply = true
+  autoApply = true,
+  cancellationReason = null
 } = {}) {
   const intent = interpretAppointmentReply(rawBody);
   const appt = await Appointment.findById(appointmentId);
@@ -226,11 +227,8 @@ export async function applyAppointmentReply({
       `Client confirmed appointment #${appt.id} (${appt.title || 'session'} on ${appt.startAt}).`
     );
   } else if (intent === 'cancel') {
-    // An authenticated N declines reminders even while a fee needs acknowledgment.
-    await pool.execute(`UPDATE appointments SET cancellation_recommendation_json=JSON_SET(
-      COALESCE(cancellation_recommendation_json,JSON_OBJECT()),'$.clientReply','declined',
-      '$.clientReplyChannel',?,'$.clientRepliedAt',DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%sZ')) WHERE id=?`,[channel,appt.id]);
-    await pool.execute("UPDATE appointment_reminders SET status='canceled',skip_reason='rsvp_declined' WHERE appointment_id=? AND status='pending'",[appt.id]);
+    // A request is not a completed cancellation. Keep the scheduled visit and
+    // its reminders consistent until the cancellation service commits it.
     try {
       const { evaluateCancel } = await import('./bookingCancellationPolicy.service.js');
       const evaluation = await evaluateCancel({ appointment: appt, actorRole: 'client', clientId });
@@ -252,9 +250,13 @@ export async function applyAppointmentReply({
         actorRole: guardianUserId ? 'guardian' : 'client',
         actorUserId: guardianUserId,
         clientId: clientId || null,
-        reason: `Client replied ${String(rawBody || '').trim().slice(0, 40)} via ${channel}`,
+        reason: cancellationReason || `Client replied ${String(rawBody || '').trim().slice(0, 40)} via ${channel}`,
         notes: `Canceled via appointment reminder reply (${channel})`
       });
+      await pool.execute(`UPDATE appointments SET cancellation_recommendation_json=JSON_SET(
+        COALESCE(cancellation_recommendation_json,JSON_OBJECT()),'$.clientReply','declined',
+        '$.clientReplyChannel',?,'$.clientRepliedAt',DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%sZ')) WHERE id=?`,[channel,appt.id]);
+      await pool.execute("UPDATE appointment_reminders SET status='canceled',skip_reason='appointment_canceled' WHERE appointment_id=? AND status='pending'",[appt.id]);
       await pool.execute(
         `UPDATE appointment_reply_reviews SET status = 'applied', reviewed_at = NOW() WHERE id = ?`,
         [reviewId]
@@ -269,6 +271,14 @@ export async function applyAppointmentReply({
         `Client canceled appointment #${appt.id} (${appt.title || 'session'} on ${appt.startAt}) via ${channel}.`
       );
     } catch (e) {
+      // A downstream calendar/notice failure may follow a committed cancellation.
+      // Do not tell a family that this visit remains scheduled in that case.
+      const saved=await Appointment.findById(appt.id).catch(()=>null);
+      if(['canceled_by_client','canceled_by_guardian','late_canceled'].includes(saved?.status)) {
+        await pool.execute("UPDATE appointment_reply_reviews SET status='applied',reviewed_at=NOW() WHERE id=?",[reviewId]);
+        return {reviewId,intent,status:'applied',appointmentId:appt.id,clientReply:'cancel',needsReview:true,
+          ackMessage:'The session has been canceled. The care team will review the remaining notification or calendar updates.'};
+      }
       await pool.execute(
         `UPDATE appointment_reply_reviews SET status = 'pending_review' WHERE id = ?`,
         [reviewId]

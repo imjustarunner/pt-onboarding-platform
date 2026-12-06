@@ -9,6 +9,7 @@ import {appointmentEmailTutorName} from '../services/appointmentEmailDetails.ser
 import {appointmentActionsHtml} from '../utils/appointmentEmailContent.js';
 import {appointmentServiceLabel} from '../utils/appointmentPresentation.js';
 import {parseUtcDate} from '../utils/officeEventDateTime.util.js';
+import {SCHOOL_SESSION_REASONS} from '../utils/schoolSessionCancellation.js';
 
 const router=express.Router();
 // no-referrer makes browser navigation POSTs send Origin: null. strict-origin
@@ -60,8 +61,10 @@ router.get('/:token',async(req,res)=>{
     const minutes=(+parseUtcDate(appt.endAt)-+parseUtcDate(appt.startAt))/60000;
     const details=context.learning?`<h2>${e(appointmentServiceLabel(appt))} · Appointment #${e(appt.id)}</h2><p>${e(formatAppointmentTime(appt))}${Number.isFinite(minutes)&&minutes>0?` · ${minutes} minutes`:''}</p>${tutorName?`<p>Your tutor: ${e(tutorName)}</p>`:''}<p>${e(appt.modality==='IN_PERSON'?'In person':'Virtual')}${appt.modality==='IN_PERSON'&&appt.locationLabel?' · '+e(appt.locationLabel):''} · ${e(String(appt.status||'').replaceAll('_',' '))}</p>${join?appointmentActionsHtml([{label:join.label||'Join tutoring session',url:join.url}]):''}`:'';
     const canChangeConfirmation=done&&row.chosen_action==='confirm'&&['scheduled','confirmed','client_confirmed'].includes(appt.status);
+    const schoolForm=`<form method="post" action="${e(req.baseUrl+'/'+req.params.token)}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="confirm" value="yes"><fieldset><legend>Why will this session be missed?</legend>${SCHOOL_SESSION_REASONS.map(reason=>`<p><button name="reason" value="${e(reason)}" type="submit" style="font:700 17px Arial;padding:14px 20px;border:1px solid #16457c;border-radius:8px;background:#16457c;color:white">${e(reason)}</button></p>`).join('')}<label>Details for Other (optional)<br><textarea name="reasonDetail" maxlength="500" rows="2"></textarea></label></fieldset></form>`;
+    const schoolDetails=setting.isSchool?`<p><strong>${e(context.client?.full_name||context.client?.initials||'Your dependent')}</strong> · ${e(setting.locationLabel)}${tutorName?` · ${e(tutorName)}`:''}</p>`:'';
     const html=details+(done?`<h2>Response received</h2><p>${e(row.result_message)}</p>${canChangeConfirmation?allowed.filter(a=>a!=='confirm').map(a=>form(a,a===selected)).join(''):''}`:row.status!=='ready'?'<h2>Response under review</h2><p>Please contact your team before submitting another response.</p>':
-      `<h2>${e(context.tenant.name)}: ${setting.isSchool?'school session':'appointment'}</h2><p>${e(formatAppointmentTime(appt))}</p><p>${setting.isSchool?'No confirmation is needed. If your dependent cannot attend today, cancel the session below. Please report school absences to the school as usual.':selected==='confirm'&&!review?'Confirming your appointment… If confirmation does not finish, use the button below.':'Submit your response below. Your practice’s cancellation policy still applies; a late cancellation may require staff review.'}</p>${form(selected,true)}${setting.isSchool?'':allowed.filter(a=>a!==selected).map(a=>form(a)).join('')}<p>No sign-in is needed.</p>`);
+      `<h2>${e(context.tenant.name)}: ${setting.isSchool?'school session':'appointment'}</h2><p>${e(formatAppointmentTime(appt))}</p><p>${setting.isSchool?'No confirmation is needed. If your dependent cannot attend today, cancel the session below. Please report school absences to the school as usual.':selected==='confirm'&&!review?'Confirming your appointment… If confirmation does not finish, use the button below.':'Submit your response below. Your practice’s cancellation policy still applies; a late cancellation may require staff review.'}</p>${schoolDetails}${setting.isSchool?schoolForm:form(selected,true)}${setting.isSchool?'':allowed.filter(a=>a!==selected).map(a=>form(a)).join('')}<p>No sign-in is needed.</p>`);
     // Email scanners and GET/prefetch requests never change the booking. The
     // opened, visible browser submits a POST only for an explicit email action.
     const prefetch=/prefetch|prerender/i.test(`${req.get('purpose')||''} ${req.get('sec-purpose')||''}`);
@@ -79,7 +82,7 @@ router.post('/:token',async(req,res)=>{
       const origins=new Set([new URL(appointmentResponseUrl(req.params.token,context)).origin,`https://${req.get('host')}`]);
       if(!origins.has(origin)) throw Object.assign(new Error('Open the link from your email and try again.'),{status:403});
     }
-    await submitAppointmentEmailAction(req.params.token,req.body.action);
+    await submitAppointmentEmailAction(req.params.token,req.body.action,{reason:req.body.reason,reasonDetail:req.body.reasonDetail});
     res.redirect(303,`${req.baseUrl}/${req.params.token}`);
   }catch(error){errorResponse(res,error);}
 });

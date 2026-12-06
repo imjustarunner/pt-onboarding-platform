@@ -36,3 +36,8 @@ it('shows each person’s effective ROI even if a previously signed release is o
    'deniedPermission to share was denied','expiredSchool release expired','limitedSchool coordination only','noneNo current sharing permission']);
  w.unmount();
 });
+
+it('shows the assigned provider’s public photo, credential, biography and profile link',()=>{
+ const w=mount(Bridge,{props:{clientId:8,schools:[{...schools[0],providers:[{name:'Taylor Provider',credential:'LPC',photo_url:'/public-photo.png',bio:'Public school biography',profile_url:'/synthetic/provider/12',status:'current'}]}]}});
+ expect(w.get('img.provider-photo').attributes('src')).toBe('/public-photo.png');expect(w.text()).toContain('Taylor Provider, LPC');expect(w.text()).toContain('Public school biography');expect(w.get('a[href="/synthetic/provider/12"]').text()).toBe('Public profile');w.unmount();
+});
