@@ -415,7 +415,11 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     // choice, but its older contact details must not replace a removed phone.
     const phoneNumber = recipientGuardianUserId ? recipientGuardian.phone || null
       : c.phone || c.guardian_phone || (signed ? cp.recipientPhone : null) || null;
-    const recorded = await recordedReminderConsent(agencyId, phoneNumber, {clientId,recipientUserId:recipientGuardianUserId || 0,requireActive:true});
+    // SMS registration and suppression are independent of the family's email
+    // choice. Fail closed for texts if that lookup is unavailable.
+    const recorded = phoneNumber
+      ? await recordedReminderConsent(agencyId, phoneNumber, {clientId,recipientUserId:recipientGuardianUserId || 0,requireActive:true}).catch(() => null)
+      : null;
     const declinedAt = cp?.signedAt || cp?.submittedAt;
     const laterReviewedConsent = recorded && declinedAt && Date.parse(recorded.collectedAt) > new Date(declinedAt).getTime();
     const matchingGuardians = guardians.filter(g => Number(g.access_enabled) === 1 && PhoneNumber.normalizePhone(g.phone)
@@ -441,7 +445,7 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     };
   } catch {
     // A failed consent lookup cannot be treated as permission to email a family.
-    return { email: false, sms: false, phone: false };
+    return { email: false, sms: false, phone: false, lookupFailed: true };
   }
 }
 
@@ -470,10 +474,40 @@ export async function buildDeliveryPlan(appointmentId, options = {}) {
   if (!appointment || appointment.productOrigin === 'auricwell_ehr'
     || (!options.manual && appointment.notificationMode === 'off')) return { appointment, deliveries: [] };
   const participants = await Appointment.listParticipants(appointmentId);
-  const clientId = participants.find(p => p.clientId)?.clientId;
+  const clientIds = [...new Set(participants.map(p => Number(p.clientId)).filter(Boolean))];
+  const clientId = clientIds[0];
   if (!clientId) return buildRecipientDeliveryPlan(appointmentId, null, null, null, options);
+  const plan = await buildClientDeliveryPlan(appointment, clientId, options);
+  if (clientIds.length < 2) return plan;
+  const { isSchool } = await resolveAppointmentServiceSetting(appointment);
+  if (isSchool) {
+    for (const otherClientId of clientIds.slice(1)) {
+      const other = await buildClientDeliveryPlan(appointment, otherClientId, options);
+      plan.start ||= other.start;
+      plan.deliveries.push(...other.deliveries);
+    }
+  } else if (!options.manual && isVirtualSession(appointment)) {
+    for (const otherClientId of clientIds.slice(1)) {
+      const family = await appointmentFamilyRecipients(otherClientId, appointment.agencyId);
+      for (const recipient of family.recipients) {
+        const own = await buildRecipientDeliveryPlan(appointmentId, recipient.userId, otherClientId, null, options);
+        const joinLinks = own.deliveries.filter(delivery => delivery.ruleKey === 'virtual_join_5m');
+        if (joinLinks.length) {
+          plan.start ||= own.start;
+          plan.deliveries.push(...joinLinks.map(delivery => ({
+            ...delivery, recipientGuardianUserId: recipient.userId, recipientClientId: otherClientId
+          })));
+        }
+      }
+    }
+  }
+  return plan;
+}
+
+async function buildClientDeliveryPlan(appointment, clientId, options) {
+  const appointmentId = appointment.id;
   const family = await appointmentFamilyRecipients(clientId, appointment.agencyId);
-  let plan = family.hasRelationships ? { appointment, deliveries: [] } : await buildRecipientDeliveryPlan(appointmentId, null, null, null, options);
+  let plan = family.hasRelationships ? { appointment, deliveries: [] } : await buildRecipientDeliveryPlan(appointmentId, null, clientId, null, options);
   const seen = new Set(plan.deliveries.map(delivery => JSON.stringify([delivery.kind, delivery.channel, delivery.channel === 'sms' ? PhoneNumber.normalizePhone(plan.consent?.phoneNumber) : String(plan.consent?.emailAddress || '').toLowerCase(), delivery.offsetMinutes, delivery.ruleKey, delivery.sendImmediately])));
   for (const recipient of family.recipients) {
     const own = await buildRecipientDeliveryPlan(appointmentId, recipient.userId, clientId, null, options);
@@ -500,20 +534,6 @@ export async function buildDeliveryPlan(appointmentId, options = {}) {
       recipientAffiliationId: contact.affiliation_id, recipientClientId: clientId }))] };
   }
   plan.deliveries = plan.deliveries.map(delivery => ({ ...delivery, recipientClientId: clientId }));
-  if (!options.manual && isVirtualSession(appointment)) {
-    const additionalClients = new Set(participants.map(p => p.clientId).filter(id => id && id !== clientId));
-    for (const additionalClientId of additionalClients) {
-      const family = await appointmentFamilyRecipients(additionalClientId, appointment.agencyId);
-      for (const recipient of family.recipients) {
-        const own = await buildRecipientDeliveryPlan(appointmentId, recipient.userId, additionalClientId, null, options);
-        const joinLinks = own.deliveries.filter(delivery => delivery.ruleKey === 'virtual_join_5m');
-        if (joinLinks.length) {
-          plan.start ||= own.start;
-          plan.deliveries.push(...joinLinks.map(delivery => ({ ...delivery, recipientGuardianUserId: recipient.userId, recipientClientId: additionalClientId })));
-        }
-      }
-    }
-  }
   return plan;
 }
 
@@ -546,7 +566,7 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
     if (contact && !['email', 'sms'].includes(ch)) return false;
     if(ch === 'in_app' && !recipientGuardianUserId) return false;
     if (contactChannels && !contactChannels[ch]) return false;
-    if (!effectiveChannels[ch] || participants.find(p => p.clientId === clientId)?.receivesReminders === false) return false;
+    if (!effectiveChannels[ch] || participants.find(p => Number(p.clientId) === Number(clientId))?.receivesReminders === false) return false;
     // A configured minimum never overrides a recipient's channel choice.
     if (!prefs?.isDefault && prefs?.channels && prefs.channels[ch] === false) return false;
     if (ch === 'sms' && !consent.sms) return false;
@@ -878,8 +898,8 @@ async function includeReminderJoinLink(appointment, row, settings, preferences) 
 async function sendSessionEmail({to,agencyId,clientId,kind='reminder',appointment,text,reminderId=null,guardianUserId=null,includeJoinLink=true,requireJoinLink=false}) {
   const {sendAppointmentEmail}=await import('./appointmentEmailActions.service.js');
   const result=await sendAppointmentEmail({to,clientId,kind,appointment,message:text,reminderId,guardianUserId,includeJoinLink,requireJoinLink});
-  if(['school_session_email_opted_out','service_ended_notifications_disabled','appointment_declined'].includes(result?.reason)) return result;
-  if(!result?.id || result.skipped || result.blocked || result.queued || result.pendingApproval) throw new Error('The appointment email was not confirmed as sent.');
+  if (result?.skipped || result?.blocked) return { ...result, skipped: true };
+  if (!notificationTransportReceipt(result, agencyId).accepted) throw new Error('The appointment email was not confirmed as sent.');
   return result;
 }
 
@@ -1163,13 +1183,14 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       message:formatQueuedSessionMessage(appt,row.message_body),nearSession:+parseStartAt(appt.startAt)-Date.now()<=5*3600000});
     const contactBody = minimalContactSessionReminder(appt);
     const prefs = clientId ? await getClientPreferences(appt.agencyId, clientId, consent.guardianUserId, consent) : null;
-    const participant = participants.find((p) => p.clientId === clientId);
+    const participant = participants.find(p => Number(p.clientId) === Number(clientId));
     const optedOut = participant?.receivesReminders === false || (!prefs?.isDefault && prefs?.channels?.[channel] === false)
       || (channel === 'email' && !consent.email)
       || (!row.is_required && prefs?.optionalRemindersEnabled === false && kind.includes('reminder'))
       || (!serviceSetting.isSchool && kind.startsWith('confirmation') && prefs?.confirmationRequestsEnabled === false);
     if (optedOut) {
-      await pool.execute("UPDATE appointment_reminders SET status = 'skipped', skip_reason = 'recipient_opted_out' WHERE id = ?", [row.id]);
+      await pool.execute("UPDATE appointment_reminders SET status = 'skipped', skip_reason = ? WHERE id = ?",
+        [consent.lookupFailed ? 'recipient_preferences_unavailable' : 'recipient_opted_out', row.id]);
       results.skipped += 1;
       continue;
     }
@@ -1283,7 +1304,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       continue;
     }
     try {
-      let emailSent=false,emailDelivery=null,emailSkipReason='school_session_email_opted_out';
+      let emailSent=false,emailDelivery=null,emailSkipReason='email_delivery_blocked';
       if (consent.emailAddress) {
         const delivery=await sendSessionEmail({
           to: consent.emailAddress,
@@ -1300,7 +1321,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
         });
         emailDelivery=delivery;emailSent=!delivery?.skipped;
         if(emailSent)await trackReminderEmail({appointment:appt,row,clientId,to:consent.emailAddress,result:delivery});
-        if(delivery?.reason)emailSkipReason=delivery.reason;
+        if (/^[a-z0-9_]{1,80}$/.test(delivery?.reason || '')) emailSkipReason = delivery.reason;
       }
       if(emailSent) {
       const recordedBody = isJoinOnlyNotice(row) ? 'Virtual session join link' : body;

@@ -276,6 +276,9 @@
             </p>
             <p v-if="viewingEmail.templateType"><strong>Type:</strong> {{ viewingEmail.templateType }}</p>
 
+            <p v-if="viewingEmail.deliveryStatus === 'skipped'" class="muted small">
+              {{ viewingEmail.deliveryExplanation || 'The email record does not identify a specific skip reason.' }}
+            </p>
             <div class="delivery-timeline">
               <div
                 class="timeline-step"
@@ -634,6 +637,7 @@ const looksLikeHtml = (s) => /<[a-z][^>]*>/i.test(String(s || ''));
 
 const openEmailBody = async (item) => {
   viewingEmail.value = { ...item };
+  const selection = viewingEmail.value;
   bodyHtml.value = '';
   bodyText.value = '';
   bodyIsHtml.value = false;
@@ -641,6 +645,8 @@ const openEmailBody = async (item) => {
   bodyLoading.value = true;
   try {
     const resp = await api.get(`/clients/${props.clientId}/communications/email/${item.id}/body`);
+    if (viewingEmail.value !== selection) return;
+    if (resp.data?.deliveryExplanation) selection.deliveryExplanation = resp.data.deliveryExplanation;
     const body = String(resp.data?.body || '');
     if (looksLikeHtml(body)) {
       bodyIsHtml.value = true;
@@ -650,13 +656,13 @@ const openEmailBody = async (item) => {
       bodyIsHtml.value = false;
       bodyText.value = body;
     }
-    if (resp.data?.subject && !viewingEmail.value.subject) {
-      viewingEmail.value.subject = resp.data.subject;
+    if (resp.data?.subject && !selection.subject) {
+      selection.subject = resp.data.subject;
     }
   } catch (err) {
-    bodyError.value = err.response?.data?.error?.message || 'Failed to load email body';
+    if (viewingEmail.value === selection) bodyError.value = err.response?.data?.error?.message || 'Failed to load email body';
   } finally {
-    bodyLoading.value = false;
+    if (viewingEmail.value === selection) bodyLoading.value = false;
   }
 };
 

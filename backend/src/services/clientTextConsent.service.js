@@ -120,6 +120,9 @@ export async function recordAffirmativeClientTexts(input, {
         throw fail('This text category is stopped. Review the current agreement before restarting.');
       }
       if (await laterDecline({ ...context, purpose }, connection)) throw fail('A later communication choice declined these texts. Review your current preferences.');
+      if (input.source === 'enrollment' && input.recoverSignedIntake && prior?.status === 'opted_in') {
+        throw fail('This phone has an existing permission for these texts. Review its current status before making changes.');
+      }
       const reference = createHash('sha256').update(`${input.source}:${input.reference}:${input.clientId}:${context.recipientUserId}:${purpose}`).digest('hex');
       const eventScope = scopeFor(input.agencyId, purpose);
       const [[existing]] = await connection.execute('SELECT id,evidence_json FROM sms_permission_events WHERE scope_key=? AND phone=? AND purpose=? AND provider_message_id=?', [eventScope, phone, purpose, reference]);
@@ -236,22 +239,50 @@ export async function affirmativeClientTextGrant({ evidence, sender, phone, purp
   return null;
 }
 
+export function signedIntakeTextPurposes(cp) {
+  const combined = [COMBINED_ENROLLMENT_VERSION, '2026-11-28.1'].includes(cp?.combinedTextVersion);
+  if (!cp || cp.signatureAccepted !== true || !cp.signerName || !cp.disclosureHash || !cp.disclosure
+      || !cp.termsUrl || !cp.privacyUrl || !normalizeSmsPhone(cp.recipientPhone)
+      || !Number.isFinite(time(cp.signedAt)) || time(cp.signedAt) > Date.now()
+      || (!combined && !cp.version)) return [];
+  return [
+    ...(['scheduling_only', 'yes_restricted'].includes(cp.smsPreference) ? ['reminders'] : []),
+    ...(combined && cp.providerTextingOptIn === 'yes' ? ['care'] : [])
+  ];
+}
+
 // Enrollment signatures are affirmative evidence, but must still match a current
 // authorized account phone. Incomplete relationships wait for normal portal setup.
-export async function activateEnrollmentClientTexts({ agencyId, clientIds, recipientUserId, submissionId = null }, overrides = {}) {
+export async function activateEnrollmentClientTexts({ agencyId, clientIds, recipientUserId, submissionId = null, recovery = null }, overrides = {}) {
   const results = [];
   for (const clientId of new Set(clientIds.map(Number).filter(Boolean))) {
-    const cp = await latestIntakeCommunicationChoices(clientId, agencyId, recipientUserId || null);
-    if (!cp || cp.signatureAccepted !== true || !cp.signedAt || !cp.signerName || !cp.disclosureHash
-        || submissionId && Number(cp.submissionId) !== Number(submissionId)) continue;
-    const purposes = [...(cp.smsPreference === 'scheduling_only' ? ['reminders'] : []),
-      ...([COMBINED_ENROLLMENT_VERSION, '2026-11-28.1'].includes(cp.combinedTextVersion) && cp.providerTextingOptIn === 'yes' ? ['care'] : [])];
+    const cp = await latestIntakeCommunicationChoices(clientId, agencyId, recipientUserId || null,
+      recovery?.email || null, { matchUnlinkedSigner: !!recovery });
+    if (!cp || (submissionId && Number(cp.submissionId) !== Number(submissionId))) continue;
+    if (recovery && (normalizeSmsPhone(cp.recipientPhone) !== recovery.phone
+        || (cp.guardianUserId && Number(cp.guardianUserId) !== Number(recipientUserId || 0)))) continue;
+    const signedPurposes = signedIntakeTextPurposes(cp);
+    const purposes = recovery?.purposes ? signedPurposes.filter(purpose => recovery.purposes.includes(purpose)) : signedPurposes;
     if (!purposes.length) continue;
+    const recoveryChecks = recovery ? {
+      ...overrides,
+      beforeRecord: async connection => {
+        await overrides.beforeRecord?.(connection);
+        const latest = await latestIntakeCommunicationChoices(clientId, agencyId, recipientUserId || null,
+          recovery.email || null, { matchUnlinkedSigner: true });
+        if (Number(latest?.submissionId) !== Number(cp.submissionId)
+            || normalizeSmsPhone(latest?.recipientPhone) !== recovery.phone
+            || !purposes.every(purpose => signedIntakeTextPurposes(latest).includes(purpose))) {
+          throw fail('The saved intake changed. Refresh and review the current consent.');
+        }
+      }
+    } : overrides;
     try {
       results.push(await recordAffirmativeClientTexts({ agencyId, clientId, recipientUserId: recipientUserId || 0,
         phone: cp.recipientPhone, source: 'enrollment', reference: `intake_submission:${cp.submissionId}`, version: cp.combinedTextVersion || cp.version,
         guardianAccountScope: cp.combinedTextVersion === COMBINED_ENROLLMENT_VERSION,
-        disclosure: `${cp.disclosure}\nTerms: ${cp.termsUrl}\nPrivacy: ${cp.privacyUrl}`, purposes, collectedAt: cp.signedAt, restoreCategories:true }, overrides));
+        disclosure: `${cp.disclosure}\nTerms: ${cp.termsUrl}\nPrivacy: ${cp.privacyUrl}`, purposes, collectedAt: cp.signedAt, restoreCategories: !recovery && submissionId != null,
+        recoverSignedIntake: !!recovery, ...(recovery?.staffUserId ? { requestedByStaffUserId: recovery.staffUserId } : {}) }, recoveryChecks));
     } catch (error) {
       results.push({ activated: false, reason: error.status === 409 ? error.message : 'Enrollment texting needs review.' });
     }

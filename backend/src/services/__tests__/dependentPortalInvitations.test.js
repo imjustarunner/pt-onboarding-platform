@@ -18,6 +18,17 @@ it('requires the parent’s clinical access before inviting a counseling client'
 it('does not merge an existing email into a child login',async()=>{const db={execute:vi.fn(async sql=>sql.includes('SELECT c.*')?[[parent]]:sql.includes('LOWER(email)')?[[{id:99}]]:[[]]),beginTransaction:vi.fn(),rollback:vi.fn(),release:vi.fn()};pool.getConnection.mockResolvedValue(db);await expect(inviteDependent({userId:3,clientId:8,email:'parent@example.com',confirmed:true})).rejects.toMatchObject({status:409});expect(db.execute.mock.calls.some(([q])=>q.includes('INSERT INTO users'))).toBe(false);expect(db.rollback).toHaveBeenCalled();});
 it('rejects an unconfirmed invitation before changing any account',async()=>{await expect(inviteDependent({userId:3,clientId:8,email:'child@example.com'})).rejects.toMatchObject({status:400});expect(pool.getConnection).not.toHaveBeenCalled();});
 it('deduplicates invitation sends before replacing the setup token',async()=>{const db={execute:vi.fn(async q=>q.includes('SELECT c.*')?[[parent]]:q.startsWith('SELECT d.')?[[{user_id:12,email:'child@example.com'}]]:q.startsWith('UPDATE')?[{affectedRows:0}]:[[]]),beginTransaction:vi.fn(),rollback:vi.fn(),release:vi.fn()};pool.getConnection.mockResolvedValue(db);await expect(resendDependentInvitation({userId:3,clientId:8})).rejects.toMatchObject({status:429});expect(User.generatePasswordlessToken).not.toHaveBeenCalled();});
+it('keeps an established portal account on the standard password recovery path', async () => {
+  const db = { execute: vi.fn(async sql => sql.includes('SELECT c.*') ? [[parent]] : sql.startsWith('SELECT d.')
+    ? [[{ user_id: 12, email: 'child@example.com', password_set: 1 }]] : [[]]),
+  beginTransaction: vi.fn(), rollback: vi.fn(), release: vi.fn() };
+  pool.getConnection.mockResolvedValue(db);
+  await expect(resendDependentInvitation({ userId: 3, clientId: 8 })).rejects.toMatchObject({
+    status: 409, message: expect.stringContaining('Forgot password')
+  });
+  expect(User.generatePasswordlessToken).not.toHaveBeenCalled();
+  expect(sendClientPortalEmail).not.toHaveBeenCalled();
+});
 it('rejects sharing into an unrelated tenant even for an administrator',async()=>{resolveClientRecordAccess.mockResolvedValue({ok:true});clientAgencyMembership.mockResolvedValue(false);await expect(staffDependentSharing({id:1,role:'super_admin'},8,{agencyId:9,scopes:['treatment_plan'],reviewed:true})).rejects.toMatchObject({status:403});});
 it('revokes active sessions and unused setup links as well as the profile link',async()=>{const db={execute:vi.fn(async q=>q.includes('SELECT c.*')?[[parent]]:q.startsWith('SELECT')?[[{user_id:12}]]:[{affectedRows:1}]),beginTransaction:vi.fn(),commit:vi.fn(),rollback:vi.fn(),release:vi.fn()};pool.getConnection.mockResolvedValue(db);await revokeDependentInvitation({userId:3,clientId:8});const sql=db.execute.mock.calls.map(([q])=>q).join('\n');expect(sql).toContain('passwordless_token=NULL');expect(sql).toContain('UPDATE auth_session_security');expect(sql).toContain('access_enabled=0');expect(db.commit).toHaveBeenCalled();});
 

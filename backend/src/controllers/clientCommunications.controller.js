@@ -24,7 +24,38 @@ import UserCommunication from '../models/UserCommunication.model.js';
  * Body intentionally omitted from list payloads — fetched separately via the body endpoint.
  */
 function receiptMetadata(row) { try { const m=typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata; return {receiptRequired:!!m?.cancellationReceiptId,receiptConfirmedAt:m?.cancellationReceiptConfirmedAt || null}; } catch {return {receiptRequired:false,receiptConfirmedAt:null};} }
+const emailDeliveryReasons = {
+  enrollment_email_choice_off: 'The recipient’s enrollment email preference excludes this type of message.',
+  guardian_scheduling_email_off: 'The recipient turned off scheduling emails.',
+  school_session_email_opted_out: 'The recipient opted out of school reminders for this child.',
+  family_notification_category_off: 'The recipient turned off this type of notice.',
+  enrollment_automatic_email_off: 'The recipient asked the practice to avoid automatic email.',
+  routine_parent_emails_paused: 'Routine family emails were paused for this agency.',
+  manual_only: 'Automated email delivery was set to manual only.',
+  notifications_disabled: 'Email notifications were disabled for this send.',
+  trigger_email_disabled: 'Email was disabled for this notification type.',
+  missing_sender_alias_blocked: 'The sending mailbox was not configured for this notice.',
+  recipient_opted_out: 'This email address had opted out.',
+  recipient_unsubscribed: 'This email address had opted out.',
+  'recipient opted out of emails': 'This email address had opted out.',
+  independent_client_access_restricted: 'This recipient’s current portal access does not allow this notice.',
+  quality_check_failed: 'This message did not pass the email delivery checks.',
+  access_or_unread_changed: 'The notification was no longer eligible when it was checked.'
+};
+
+function emailDeliveryExplanation(row) {
+  if (row.delivery_status !== 'skipped') return null;
+  let metadata;
+  try { metadata = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata; } catch { /* Older rows may not contain JSON. */ }
+  for (const reason of [metadata?.reason, row.error_message]) {
+    const key = String(reason || '').trim().toLowerCase().replace(/^send skipped\s*[—:-]\s*/, '');
+    if (Object.hasOwn(emailDeliveryReasons, key)) return emailDeliveryReasons[key];
+  }
+  return 'The email record does not identify a specific skip reason.';
+}
+
 function shapeEmailRow(row) {
+  const deliveryExplanation = emailDeliveryExplanation(row);
   const recipientUserId = row.recipient_user_id || row.user_id || null;
   const recipientName = [row.recipient_first_name, row.recipient_last_name]
     .filter(Boolean)
@@ -49,7 +80,8 @@ function shapeEmailRow(row) {
     deliveredAt: row.delivered_at || null,
     openedAt: row.opened_at || null,
     firstClickedAt: row.first_clicked_at || null,
-    errorMessage: row.error_message || null,
+    errorMessage: deliveryExplanation || row.error_message || null,
+    deliveryExplanation,
     templateType: row.template_type || null,
     externalMessageId: row.external_message_id || null,
     agencyId: row.agency_id || null,
@@ -305,7 +337,7 @@ export const getClientCommunicationBody = async (req, res, next) => {
     const [rows] = await pool.execute(
       `SELECT uc.id, uc.user_id, uc.client_id, uc.subject, uc.body, uc.channel,
               uc.recipient_address, uc.sent_at, uc.delivered_at, uc.opened_at,
-              uc.delivery_status, uc.template_type, uc.external_message_id,
+              uc.delivery_status, uc.template_type, uc.external_message_id, uc.error_message, uc.metadata,
               EXISTS (
                 SELECT 1 FROM client_guardians cg
                 WHERE cg.client_id = ? AND cg.guardian_user_id = uc.user_id
@@ -336,6 +368,7 @@ export const getClientCommunicationBody = async (req, res, next) => {
       openedAt: row.opened_at || null,
       ...receiptMetadata(row),
       deliveryStatus: row.delivery_status || null,
+      deliveryExplanation: emailDeliveryExplanation(row),
       templateType: row.template_type || null,
       externalMessageId: row.external_message_id || null
     });

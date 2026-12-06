@@ -74,3 +74,18 @@ it('offers a first password to a new guardian in the packet language',()=>{
 });
 
 it('uses the same public Inner Strength PNG mark in ordinary clinical email without QA-only configuration',()=>{const brand=enrollmentMailBrand({agency:{name:'The Inner Strength Institute',slug:'tisi'},domain:'innerstrengthin.com',clinicalOverride:true});const html=renderPortalEmail({brand,text:'Your appointment is ready.'});expect(html).toContain('https://auricwell.com/assets/branding/innerstrength-mark.png');expect(html).toContain('AuricWell');expect(html).toContain('The Inner Strength Institute');});
+
+it('ships the Inner Strength mark as an inline image and preserves ordinary attachments', async () => {
+  const brand = enrollmentMailBrand({ agency: { name: 'The Inner Strength Institute', slug: 'tisi' }, clinicalOverride: true });
+  const html = renderPortalEmail({ brand, text: 'A secure notice is waiting.' });
+  const raw = buildMimeMessage({ from: 'sender@example.test', to: 'parent@example.test', subject: 'Test notice', html,
+    attachments: [{ filename: 'test.txt', contentType: 'text/plain', contentBase64: 'dGVzdA==' }] });
+  const parsed = await simpleParser(raw, { skipImageLinks: true });
+  expect(parsed.html).toContain('cid:inner-strength-portal-mark');
+  expect(raw).toContain('Content-Type: multipart/related; type="text/html"');
+  const mark = parsed.attachments.find(attachment => attachment.cid === 'inner-strength-portal-mark');
+  expect(mark).toMatchObject({ contentType: 'image/png', contentDisposition: 'inline', related: true });
+  expect(mark.content.subarray(1, 4).toString()).toBe('PNG');
+  expect(parsed.attachments.find(attachment => attachment.filename === 'test.txt').content.toString()).toBe('test');
+  expect(html).toContain('https://auricwell.com/assets/branding/innerstrength-mark.png');
+});

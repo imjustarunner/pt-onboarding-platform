@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { INNER_STRENGTH_EMAIL_MARK } from '../../constants/platformBranding.js';
 function base64UrlEncode(str) {
   return Buffer.from(str)
     .toString('base64')
@@ -87,6 +89,48 @@ function blindClientEmailEnvelope({ to, cc, bcc }) {
   return { to: 'undisclosed-recipients:;', cc: null, bcc: [recipient, bcc].filter(Boolean).join(', ') };
 }
 
+// The stored preview keeps a public image URL. Only outgoing portal MIME
+// uses the local official mark, so the recipient need not load a remote image.
+let innerStrengthAttachment;
+
+function embedPortalMark(html, attachments) {
+  if (!html?.includes('data-portal-email="v2"') || !html.includes(`src="${INNER_STRENGTH_EMAIL_MARK}"`)) {
+    return { html, attachments };
+  }
+  innerStrengthAttachment ||= {
+    filename: 'inner-strength-mark.png',
+    contentType: 'image/png',
+    contentId: 'inner-strength-portal-mark',
+    contentBase64: readFileSync(new URL('../../assets/innerstrength-email-mark.png', import.meta.url))
+      .toString('base64').match(/.{1,76}/g).join('\r\n')
+  };
+  return {
+    html: html.replaceAll(`src="${INNER_STRENGTH_EMAIL_MARK}"`, `src="cid:${innerStrengthAttachment.contentId}"`),
+    attachments: [...(attachments || []).filter(item => item.contentId !== innerStrengthAttachment.contentId), innerStrengthAttachment]
+  };
+}
+
+function attachmentContentId(attachment) {
+  const id = String(attachment.contentId || '');
+  return /^[a-zA-Z0-9_.@-]{1,100}$/.test(id) ? id : null;
+}
+
+function appendAttachment(parts, boundary, attachment) {
+  const filename = normalizeHeaderValue(attachment.filename || 'attachment').replace(/["\\]/g, '_');
+  const contentType = normalizeHeaderValue(attachment.contentType || 'application/octet-stream');
+  const contentId = attachmentContentId(attachment);
+  parts.push(
+    `--${boundary}`,
+    `Content-Type: ${contentType}; name="${filename}"`,
+    'Content-Transfer-Encoding: base64',
+    `Content-Disposition: ${contentId ? 'inline' : 'attachment'}; filename="${filename}"`,
+    ...(contentId ? [`Content-ID: <${contentId}>`] : []),
+    '',
+    attachment.contentBase64 || '',
+    ''
+  );
+}
+
 function buildMimeMessage({
   to,
   subject,
@@ -102,6 +146,7 @@ function buildMimeMessage({
   attachments = null,
   autoSubmitted = false
 }) {
+  ({ html, attachments } = embedPortalMark(html, attachments));
   const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
   const ccHeader = Array.isArray(cc)
     ? cc.map((x) => normalizeHeaderValue(x)).filter(Boolean).join(', ')
@@ -126,6 +171,9 @@ function buildMimeMessage({
   if (hasAttachments) {
     const boundary = `mixed_${Math.random().toString(16).slice(2)}`;
     const altBoundary = `alt_${Math.random().toString(16).slice(2)}`;
+    const inlineAttachments = attachments.filter(attachmentContentId);
+    const fileAttachments = attachments.filter(attachment => !attachmentContentId(attachment));
+    const relatedBoundary = inlineAttachments.length ? `related_${Math.random().toString(16).slice(2)}` : null;
     headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
 
     const parts = [
@@ -141,31 +189,21 @@ function buildMimeMessage({
       utf8ToQuotedPrintable(String(text || '')),
       '',
       `--${altBoundary}`,
+      ...(relatedBoundary ? [
+        `Content-Type: multipart/related; type="text/html"; boundary="${relatedBoundary}"`, '', `--${relatedBoundary}`
+      ] : []),
       'Content-Type: text/html; charset="UTF-8"',
       'Content-Transfer-Encoding: quoted-printable',
       '',
       utf8ToQuotedPrintable(String(html || text || '')),
-      '',
-      `--${altBoundary}--`,
       ''
     ];
-
-    attachments.forEach((att) => {
-      const filename = normalizeHeaderValue(att.filename || 'attachment').replace(/["\\]/g, '_');
-      const contentType = normalizeHeaderValue(att.contentType || 'application/octet-stream');
-      const content = att.contentBase64 || '';
-      const contentId = /^[a-zA-Z0-9_.@-]{1,100}$/.test(String(att.contentId || '')) ? String(att.contentId) : null;
-      parts.push(
-        `--${boundary}`,
-        `Content-Type: ${contentType}; name="${filename}"`,
-        'Content-Transfer-Encoding: base64',
-        `Content-Disposition: ${contentId ? 'inline' : 'attachment'}; filename="${filename}"`,
-        ...(contentId ? [`Content-ID: <${contentId}>`] : []),
-        '',
-        content,
-        ''
-      );
-    });
+    if (relatedBoundary) {
+      inlineAttachments.forEach(attachment => appendAttachment(parts, relatedBoundary, attachment));
+      parts.push(`--${relatedBoundary}--`, '');
+    }
+    parts.push(`--${altBoundary}--`, '');
+    fileAttachments.forEach(attachment => appendAttachment(parts, boundary, attachment));
 
     parts.push(`--${boundary}--`, '');
     return parts.join('\r\n');

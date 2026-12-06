@@ -84,19 +84,19 @@ export async function resendDependentInvitation({userId,clientId,staffUser=null,
  const authority={userId,clientId,staffUser,agencyId};
  const client=await invitationAuthority(authority);
  const context=await clientEmailContext({agencyId:staffUser?agencyId:client.agency_id,clientId});
- const db=await pool.getConnection();let a,account,token;
+ const db=await pool.getConnection();let a,token;
  try{
   await db.beginTransaction();await db.execute('SELECT id FROM clients WHERE id=? FOR UPDATE',[clientId]);
   await invitationAuthority(authority,db);
-  [[a]]=await db.execute('SELECT d.*,u.email,u.first_name FROM dependent_portal_access d JOIN users u ON u.id=d.user_id WHERE d.client_id=?',[clientId]);
+  [[a]]=await db.execute('SELECT d.*,u.email,u.first_name,u.password_hash IS NOT NULL AS password_set FROM dependent_portal_access d JOIN users u ON u.id=d.user_id WHERE d.client_id=? FOR UPDATE',[clientId]);
   if(!a||a.revoked_at)throw fail(409,'This personal login is not active. Ask the care team to review it.');
+  if (Number(a.password_set)) throw fail(409, 'This client has already set up their account. They can use Forgot password on the sign-in page.');
   const [reserved]=await db.execute('UPDATE dependent_portal_access SET last_invited_at=UTC_TIMESTAMP() WHERE user_id=? AND revoked_at IS NULL AND (last_invited_at IS NULL OR last_invited_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE))',[a.user_id]);
   if(!reserved.affectedRows)throw fail(429,'Wait a minute before sending another invitation.');
-  account=await User.findById(a.user_id);
-  token=await User.generatePasswordlessToken(a.user_id,48,account.password_hash?'reset':'setup',db);
+  token=await User.generatePasswordlessToken(a.user_id,48,'setup',db);
   await db.commit();
  }catch(e){await db.rollback();throw e;}finally{db.release();}
- const url=account.password_hash?context.url(`reset-password/${encodeURIComponent(token.token)}`):clientPortalInviteUrl({portal:context.portal,token:token.token,existingAccount:false});
+ const url=clientPortalInviteUrl({portal:context.portal,token:token.token,existingAccount:false});
  const intro=`Hi ${a.first_name}, your personal portal with ${context.tenant.name} is ready. This login opens only your own appointments, learning materials, messages, and records your care team shares with you.`;
  const result=await sendClientPortalEmail({agencyId:staffUser?agencyId:client.agency_id,clientId,context,to:a.email,userId:a.user_id,generatedByUserId:userId,source:'manual',templateType:'hub_portal_invite',subject:`Your personal ${context.tenant.name} portal`,
   text:`${intro}\n\nYour username: ${a.email}\nSet your password: ${url}\n\nThis link expires in 48 hours.`,

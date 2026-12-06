@@ -2,6 +2,7 @@ import { EMAIL_RESPONSIVE_STYLES } from '../utils/emailResponsiveLayout.js';
 import { getMedicalBillingFlags } from './medicalBillingFlags.service.js';
 import { publicUploadsUrlFromStoredPath } from '../utils/uploads.js';
 
+import { INNER_STRENGTH_EMAIL_MARK } from '../constants/platformBranding.js';
 export const SCHOOL_ENROLLMENT_SENDER_NAME = 'Schools Team';
 export const isClinicalPortalIdentity = identity => ['clinical_enrollment_portal', 'clinical_appointment_reminders', 'school_enrollment_portal'].includes(identity?.identity_key);
 export const isPortalIdentity = identity => isClinicalPortalIdentity(identity) || identity?.identity_key === 'enrollment_portal';
@@ -22,7 +23,7 @@ export function enrollmentMailBrand({ agency, domain, school = false, channel = 
   let agencyLogo = publicUrl(rawLogo) || publicUrl(rawLogo ? publicUploadsUrlFromStoredPath(rawLogo) : '');
   const slug = String(agency.slug || agency.portal_url || '').toLowerCase();
   if (slug === 'itsco' || name === 'ITSCO') agencyLogo = 'https://itsco.health/assets/plotline/careers/itsco-logo.png';
-  if (['tisi','innerstrength','inner-strength','the-inner-strength-institute'].includes(slug) || /inner strength institute/i.test(name)) agencyLogo = 'https://auricwell.com/assets/branding/innerstrength-mark.png';
+  if (['tisi','innerstrength','inner-strength','the-inner-strength-institute'].includes(slug) || /inner strength institute/i.test(name)) agencyLogo = INNER_STRENGTH_EMAIL_MARK;
   if (slug === 'nlu' || name === 'Next Level Up') agencyLogo = 'https://nextleveluplcc.com/assets/nlu/logo.png';
   return {
     clinical, learning: !clinical && ['tutoring','learning'].includes(channel), name, agencyLogo,

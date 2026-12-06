@@ -251,3 +251,24 @@ it('reports incomplete no-show coverage without stopping unrelated reminder queu
  expect(result.noShowReviews).toEqual({failed:1,coverage:'incomplete',code:'NO_SHOW_SOURCE_UNAVAILABLE'});
  expect(result).toHaveProperty('scheduleUpdates');
 });
+
+it('plans no-RSVP school emails for each eligible participant in a group', async () => {
+  Appointment.listParticipants.mockResolvedValue([
+    { clientId: 4, receivesReminders: true }, { clientId: 5, receivesReminders: true },
+    { clientId: 6, receivesReminders: false }
+  ]);
+  Guardians.listForClient.mockImplementation(async id => [{
+    guardian_user_id: id + 90, access_enabled: 1, email: `guardian-${id}@example.test`, phone: '+17195550101'
+  }]);
+  const { deliveries } = await buildDeliveryPlan(12);
+  expect(deliveries.filter(row => row.channel === 'email')).toEqual([
+    expect.objectContaining({ recipientClientId: 4, recipientGuardianUserId: 94, requiresConfirmation: false }),
+    expect.objectContaining({ recipientClientId: 5, recipientGuardianUserId: 95, requiresConfirmation: false })
+  ]);
+});
+
+it('keeps a permitted school email when checking SMS consent fails', async () => {
+  recordedReminderConsent.mockRejectedValue(new Error('SMS consent lookup unavailable'));
+  const { deliveries } = await buildDeliveryPlan(12);
+  expect(deliveries).toEqual([expect.objectContaining({ channel: 'email', requiresConfirmation: false })]);
+});

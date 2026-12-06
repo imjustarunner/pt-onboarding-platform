@@ -1,14 +1,14 @@
 <template>
   <section class="personal-invite" aria-label="Client’s own portal login">
     <h3>Client’s own login</h3>
-    <p>Invite the client using their own email address. Their login is separate from the guardian’s and shows their appointments, messages, learning materials, and records shared with them.</p>
+    <p>The client’s login shows their appointments, messages, learning materials, and records shared with them.</p>
     <p>Guardian access stays in place. Family billing, sibling records, and parent-only conversations stay outside this login.</p>
     <p v-if="loading" role="status">Checking client login…</p>
     <template v-else-if="data">
       <template v-if="data.invitation">
         <p><strong>{{ data.invitation.email }}</strong> · {{ !data.invitation.active ? 'Access turned off' : data.invitation.passwordSet ? 'Account set up' : 'Waiting for password setup' }}</p>
-        <button v-if="data.invitation.active" type="button" :disabled="busy" @click="submit('resend')">{{ busy ? 'Sending…' : 'Resend client invitation' }}</button>
-        <p v-else>Review personal portal access with the care team before restoring it.</p>
+        <button v-if="data.invitation.active && !data.invitation.passwordSet" type="button" :disabled="busy" @click="submit('resend')">{{ busy ? 'Sending…' : 'Resend client invitation' }}</button>
+        <p v-else-if="!data.invitation.active">Review personal portal access with the care team before restoring it.</p>
       </template>
       <form v-else @submit.prevent="submit('invite')">
         <label>Client’s email<input v-model.trim="email" type="email" required maxlength="254" autocomplete="off" /></label>
