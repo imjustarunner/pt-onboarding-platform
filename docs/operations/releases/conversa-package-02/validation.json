@@ -1,0 +1,113 @@
+{
+  "branch": "codex/conversa-package-02-20261206",
+  "base": "8242953a2ef21e35478b6eeaf107361200bca918",
+  "application": "8fa5a675267a04cf6ca0b6870827ee1868cb2420",
+  "servingObserved": {
+    "checkedUtc": "2026-12-06T22:00:08.476921+00:00",
+    "services": {
+      "onboarding-backend": [
+        {
+          "revision": "onboarding-backend-codexe3f66e4c77af",
+          "percent": 100
+        }
+      ],
+      "onboarding-frontend": [
+        {
+          "revision": "onboarding-frontend-codexe3f66e4c77af",
+          "percent": 100
+        }
+      ]
+    }
+  },
+  "native": {
+    "passed": 35,
+    "failed": 0,
+    "skipped": 0
+  },
+  "regressionCommands": {
+    "backend": {
+      "files": "190 passed | 9 skipped (199)",
+      "tests": "2353 passed | 48 skipped (2401)"
+    },
+    "inheritedGates": {
+      "files": "9 passed (9)",
+      "tests": "57 passed (57)"
+    },
+    "fixedSocket": {
+      "files": "1 passed (1)",
+      "tests": "3 passed (3)"
+    },
+    "frontendFourHandoffs": {
+      "files": "78 passed (78)",
+      "tests": "661 passed (661)"
+    },
+    "frontendConversa": {
+      "files": "8 passed (8)",
+      "tests": "157 passed (157)"
+    }
+  },
+  "backendCoverage": "2401 distinct selected cases: 2353 passed in the broad run, 45 additional cases in the 57-case follow-up and 3 fixed-socket cases. Zero outstanding skips in this selection. Other frontend/backend suites may overlap.",
+  "mysql": "8.0.44, isolated loopback, fake records, no delivery worker",
+  "workspaceBrowser": {
+    "passes": 31,
+    "coldAssetReaderP95ms": 1040,
+    "warmReaderP95ms": 900,
+    "coldAssetComposerP95ms": 534,
+    "warmComposerP95ms": 397
+  },
+  "inboxBrowser": {
+    "firstMs": 794,
+    "repeatP95ms": 574,
+    "faultRecovery": "passed"
+  },
+  "historicalBenchmark": {
+    "threads": 128,
+    "allowed": 64,
+    "denied": 64,
+    "concurrent": 3,
+    "reviewer": {
+      "name": "historical specialty 128",
+      "samples": 9,
+      "concurrency": 3,
+      "wall": {
+        "p50": 1292.21,
+        "p95": 1310.35
+      },
+      "calls": {
+        "p50": 1347,
+        "p95": 1347
+      },
+      "queue": {
+        "p50": 2.49,
+        "p95": 2.94
+      },
+      "sql": {
+        "p50": 1233.04,
+        "p95": 1258.06
+      }
+    },
+    "integrated": {
+      "name": "historical specialty 128",
+      "samples": 9,
+      "concurrency": 3,
+      "wall": {
+        "p50": 18.78,
+        "p95": 19.17
+      },
+      "calls": {
+        "p50": 3,
+        "p95": 3
+      },
+      "queue": {
+        "p50": 0.06,
+        "p95": 0.08
+      },
+      "sql": {
+        "p50": 18.68,
+        "p95": 19.03
+      }
+    }
+  },
+  "externalReviewerBotReceipt": "Pending. Local independent-driver Chrome checks are development evidence.",
+  "releaseApproval": "Coordinator only. Package 01 gates carry forward."
+}

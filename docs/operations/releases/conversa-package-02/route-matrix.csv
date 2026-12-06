@@ -1,0 +1,27 @@
+ID,Scenario,Disposition,Evidence and limits
+A01,Ordinary authorized employee,PASS scoped,"Normal signed-in direct reader, folder, Pulse, current count and attachment metadata; channel-specific tests are recorded separately."
+A02,Revoked direct membership while participant remains,PASS server; client residual,Previously displayed text remained visible in the open tab. The next signed-in reader request returned 403. No device-wide invalidation claim.
+A03,Disabled account or archived organization,PASS ordinary,Actual MySQL disabled actor and archived organization lost ordinary access; SQLite covered assistant and termination variants.
+A04,Current school affiliation,PASS,Current linked-school grant retained by real MySQL and signed-in school reader.
+A05,Old school affiliation superseded,PASS,Repointed the active affiliation in disposable MySQL; former linked conversation disappeared.
+A06,Access-only grant enabled then revoked,PASS between operations,"Real saved access-only grant allowed retrieval, disabling its last usable permission removed it on the next operation. Mid-request explicit-grant timing remains open."
+A07,Direct grant revoked before final SELECT,PASS,Deactivated membership after predicate preparation. The final MySQL SELECT returned no ordinary row. Clinical assignment/expiry also rechecked in the final SQL.
+A08,"Support A, provider B",PASS scoped,"Support in A, provider in B resolved in MySQL; authorized B assignment accessible while another B private mailbox remained hidden in Chrome."
+A09,Parallel agency pages and tenant switches,PASS,Concurrent target principal resolution and signed-in simultaneous A/B folders were isolated.
+A10,Preview/demo/pin with explicit target,PARTIAL,Restricted preview and strict cross-agency event exclusion exercised by native tests and real MySQL. A complete live preview/demo/PIN session matrix remains open.
+A11,Cross-agency explicitly invited event,PASS,Explicit cross-agency invitation retained in signed-in Chrome and normal SQL collection. Other event denied. Strict preview excluded invited external event.
+A12,Retained family/dependent history,PARTIAL,"Historical clinical positive and negative reader/collection agreement, family/dependent dedicated dispatch and family regression suites passed. Full signed-in guardian/dependent persona matrix remains open."
+A13,Team/club/managed groups,PARTIAL,"Existing team and club participant boundaries compared to individual reader in MySQL. Full roster removal, manager transfer and independent club paths remain open."
+A14,Same contact email in two organizations,PASS,Same address in A and B; each signed-in attachment list showed its permitted record and omitted the other organization and the unrelated private copy.
+A15,Same coworker in two organizations,PASS scoped,Same coworker in two organizations. Read and unread changed only the selected thread rows in MySQL. Allowed topic persisted against its original thread; denied topic rejected.
+A16,Denied newer rows before pagination,PASS,MySQL history included 64 permitted and 64 denied rows. Limited page matched the prefix of the authorized result; focused tests cover preview/count agreement.
+A17,Pulse/topic/reaction metadata,PASS scoped,"Pulse allowed/denied in Chrome, real topic write/read guard, and native reaction entry-point tests. Reaction toggle parity outside the touched reader remains open."
+A18,Notice review,PASS boundary,Real signed-in notice review accepted the current organization and denied the unrelated one. Category business behavior retains the existing rules.
+A19,Injected count failure,PASS,"Native failed-count propagation; signed-in Hub bot injected a local 503, observed unavailable status, confirmed old badge hidden, then recovered via Refresh."
+A20,File list and authenticated download,PARTIAL,"Authorized email file metadata in Chrome and P01 protected-storage/registry regressions passed. Live protected bytes, signed-in revoked download, and guard rollout remain coordinator checks."
+A21,Email assign/reply/resolve,PASS synthetic,"Assigned, scheduled a fictional reply, resolved the existing shared email, verified retained owner, no extra ticket, and continued manager access. No external send."
+A22,N1/N2/N3 and school workflow,PASS synthetic,"Native MySQL exact cancellation parent, sibling separation, immediate filed visibility, first-confirmation races and school-family suites passed. No live delivery or retrospective repair."
+A23,Existing legitimate private/shared/global email,PARTIAL,Assigned and private/shared email verified with real scopes and Chrome. Batch global inclusion and fixed preview restrictions covered by regression. Full null-agency/global and delegated mailbox matrix remains open.
+A24,Directory-only contact search and mobile notification/session,PARTIAL,"Directory-only search, independent mobile session and push policies remain separately owned. Responsive 390px signed-in Hub and existing mobile SQL/route suites passed; device push was not exercised."
+P01,Production-shaped MySQL and concurrent workload,PASS local workload,"Plans, counts, queue and elapsed SQL estimates, positive/negative and separate group/projection-route costs in validation/mysql-*.json. Non-local production latency and remaining specialty mix pending."
+P02,Browser inbox/conversation openings,PASS local workload,"First authorized inbox row, conversation body and composer measured separately. Request timelines use synthetic IDs only."
