@@ -155,6 +155,28 @@ jobs:
             sleep 1
           done
           test -S "$SERIES_ROOMS_MYSQL_SOCKET"
+      - name: Conversa folders, family notices and NLU parent experience acceptance
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          SCHEDULE_DISPLAY_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
+        run: |
+          test -x "$CHROME_PATH"
+          node --input-type=module <<'NODE'
+          import mysql from './backend/node_modules/mysql2/promise.js';
+          import {assertIsolatedMysqlPort} from './backend/src/services/__tests__/fixtures/isolatedMysqlPort.mjs';
+          const port=Number(process.env.WORKFLOW_MYSQL_ASSIGNED_PORT);
+          assertIsolatedMysqlPort({host:'127.0.0.1',port,legacyPorts:[]});
+          const db=await mysql.createConnection({host:'127.0.0.1',port,user:'root',password:process.env.MOBILE_MYSQL_PASSWORD||''});
+          try{await db.query('CREATE DATABASE calendar_display_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');}finally{await db.end();}
+          NODE
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.conversa-family-nlu-release.config.js --reporter=default --reporter=json --outputFile=/tmp/conversa-family-nlu-backend.json
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.conversa-family-nlu-release.config.mjs --reporter=default --reporter=json --outputFile=/tmp/conversa-family-nlu-frontend.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import mysql from './backend/node_modules/mysql2/promise.js';
+          for(const area of ['backend','frontend']){const r=JSON.parse(fs.readFileSync('/tmp/conversa-family-nlu-'+area+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);}
+          const db=await mysql.createConnection({host:'127.0.0.1',port:Number(process.env.WORKFLOW_MYSQL_ASSIGNED_PORT),user:'root',password:process.env.MOBILE_MYSQL_PASSWORD||''});
+          try{await db.query('DROP DATABASE calendar_display_test');}finally{await db.end();}
+          NODE
       - name: Shared note exception and scheduling recovery acceptance
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.shared-note-scheduling-release.config.js --reporter=default --reporter=json --outputFile=/tmp/shared-note-scheduling-backend.json
@@ -303,6 +325,7 @@ jobs:
         with:
           name: provider-referrals-release-results
           path: |
+            /tmp/conversa-family-nlu-*.json
             /tmp/shared-note-scheduling-*.json
             /tmp/shared-note-scheduling-native.tap
             /tmp/clinical-enrollment-office-*.json

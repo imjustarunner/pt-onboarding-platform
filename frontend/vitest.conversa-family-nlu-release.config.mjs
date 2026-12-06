@@ -1,0 +1,5 @@
+import nlu from './vitest.nlu-parent-experience.config.js';
+import family from './vitest.family-communications.config.js';
+import calendar from './vitest.calendar-display.config.js';
+import consent from './vitest.client-text-consent.config.js';
+export default {...nlu,test:{...nlu.test,maxWorkers:2,testTimeout:30000,hookTimeout:60000,include:[...new Set([...nlu.test.include,...family.test.include,...calendar.test.include,...consent.test.include,'src/components/messages/__tests__/MessagesHubShell.threading.test.js','src/components/messages/__tests__/MessagesHubShell.secureClientLink.test.js','src/components/messages/__tests__/HubSmsComposer.test.js','src/mobile/__tests__/MobileMessages.test.js','src/components/schedule/__tests__/AppointmentInfoPanel.policy.test.js','src/components/clients/__tests__/ClientPersonalPortalInvite.test.js','src/components/guardian/__tests__/DependentPortalInvitation.test.js','src/components/admin/__tests__/ClientReminderTextConsent.test.js','src/components/admin/__tests__/ClientCommunicationsTab.race.test.js'])]}};
