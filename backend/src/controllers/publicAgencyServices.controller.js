@@ -995,6 +995,7 @@ export const listTutors = async (req, res, next) => {
     const agency = await requireAgencyBySlug(res, req.params.agencySlug);
     if (!agency) return;
 
+    const serviceType = 'tutoring';
     const bookingMode = 'NEW_CLIENT';
     const programType = normalizeProgramType(req.query.programType || req.query.program);
     const weekStartRaw = String(req.query.weekStart || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -1118,6 +1119,7 @@ export const listEvaluators = async (req, res, next) => {
     const agency = await requireAgencyBySlug(res, req.params.agencySlug);
     if (!agency) return;
 
+    const serviceType = 'evaluation';
     const bookingMode = 'NEW_CLIENT';
     const programType = normalizeProgramType(req.query.programType || req.query.program);
     const weekStartRaw = String(req.query.weekStart || new Date().toISOString().slice(0, 10)).slice(0, 10);

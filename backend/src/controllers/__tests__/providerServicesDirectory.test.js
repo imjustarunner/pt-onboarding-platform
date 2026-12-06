@@ -4,7 +4,7 @@ import Availability from '../../services/providerAvailability.service.js';
 import * as Snapshots from '../../services/publicAvailabilitySnapshot.service.js';
 import * as PublicReads from '../../services/publicReadSnapshot.service.js';
 import {createSharedPublicSnapshotCache} from '../../services/sharedPublicSnapshotCache.js';
-import {listTutors,listCounselors,createBookingRequest,createProviderSlotHold,joinProviderWaitlist,getProviderScheduleSummary,getProviderDetail,getProviderSlots,getTutoringProfileForUser} from '../publicAgencyServices.controller.js';
+import {listEvaluators,listTutors,listCounselors,createBookingRequest,createProviderSlotHold,joinProviderWaitlist,getProviderScheduleSummary,getProviderDetail,getProviderSlots,getTutoringProfileForUser} from '../publicAgencyServices.controller.js';
 import Profile from '../../models/ProviderPublicProfile.model.js';
 import {createPublicAgencySupportTicket} from '../../services/publicAgencySupport.service.js';
 import {readPublicProviderSchedule} from '../../services/publicProviderSchedule.service.js';
@@ -40,6 +40,22 @@ beforeEach(()=>{
  });
 });
 describe('public multi-service directories',()=>{
+ it.each([['tutoring',listTutors,'providers'],['evaluation',listEvaluators,'evaluators']])('loads actual %s availability for an enrolled provider',async(serviceType,handler,listKey)=>{
+  active=true;selected=[serviceType];
+  const original=pool.execute.getMockImplementation();
+  pool.execute.mockImplementation(async(sql,...args)=>{
+   if(sql.includes('FROM agency_public_service_types'))return [[{service_type:serviceType}]];
+   if(sql.includes('FROM provider_tutoring_profiles'))return [[{session_rate_cents:7500,accepting_new_students:1}]];
+   return original(sql,...args);
+  });
+  const slot={startAt:'2035-01-02T17:00:00Z',endAt:'2035-01-02T18:00:00Z'};
+  Availability.computeWeekAvailability.mockResolvedValue({virtualSlots:[slot],inPersonSlots:[]});
+  const res=response(),next=vi.fn();await handler({...request(),query:{view:'availability',programType:'VIRTUAL',weekStart:'2035-01-01'}},res,next);
+  expect(next).not.toHaveBeenCalled();
+  expect(Availability.computeWeekAvailability).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,providerId:9,serviceType}));
+  expect(res.json.mock.calls[0][0][listKey][0].availability.nextAvailableAt).toBe(slot.startAt);
+ });
+
  it.each([[null,null],[7500,'$75.00'],[0,'$0.00']])('keeps a missing tutoring fee distinct from an explicitly configured fee: %s',async(cents,label)=>{
   const original=pool.execute.getMockImplementation();
   pool.execute.mockImplementation(async(sql,...args)=>sql.includes('FROM provider_tutoring_profiles')?[[{session_rate_cents:cents}]]:original(sql,...args));
