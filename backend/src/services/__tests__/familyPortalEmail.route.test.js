@@ -69,7 +69,7 @@ it.skipIf(process.env.NLU_EMAIL_BROWSER!=='1')('confirms through an actual signe
    await page.goto(actionUrl+'?action='+action,{waitUntil:'domcontentloaded',timeout:5000}).catch(error=>{if(!error.message.includes('net::ERR_ABORTED'))throw error;});
    expect((await posted).status()).toBe(303);expect((await receipt).status()).toBe(200);stage('post_'+action);
    await page.waitForFunction(()=>[...document.querySelectorAll('h1,h2')].some(node=>node.textContent==='Response received')&&document.body.textContent.includes('Your appointment is confirmed.'),{timeout:5000});
-   expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action);
+   expect(await page.$eval('body',node=>node.textContent)).toContain('Your appointment is confirmed.');expect(m.submit).toHaveBeenLastCalledWith(req.params.token,action,{reason:undefined,reasonDetail:undefined});
   }
   expect(m.submit).toHaveBeenCalledTimes(3);expect(origins).toEqual([origin,origin,origin]);expect(decorativeRequests).toBeGreaterThan(0);await page.waitForFunction(()=>document.readyState!=='loading',{timeout:5000});
   stage('read_receipt');const receipt=await fetch(actionUrl);expect(receipt.headers.get('referrer-policy')).toBe('strict-origin');await receipt.arrayBuffer();

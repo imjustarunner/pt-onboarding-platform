@@ -360,3 +360,120 @@ jobs:
             /tmp/clinical-context-*.json
             /tmp/clinical-context-*.tap
           retention-days: 14
+
+  dec6-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0.44
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      NODE_ENV: test
+      TZ: America/Denver
+      SKIP_DB_CONNECT: '1'
+      SKIP_CLINICAL_DB_CONNECT: '1'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '1'
+      DB_NAME: never_production
+      DB_USER: fixture_only
+      DB_PASSWORD: unused
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      NLU_EMAIL_BROWSER: '1'
+      CHROME_PATH: /usr/bin/google-chrome
+      WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+      WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
+      RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
+      RECOVERY_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+      GUARDIAN_INVITE_TEST_MYSQL_HOST: 127.0.0.1
+      GUARDIAN_INVITE_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+      CLINICAL_INTEGRATION_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+      MEETING_COMMUNICATIONS_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
+      MEETING_RESERVATIONS_TEST_SOCKET: /private/tmp/pt-release-mysql-four-handoff-20261206/mysql.sock
+      PROVIDER_REFERRAL_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
+      CHART_CARE_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
+      SCHOOL_FAMILY_TEST_SOCKET: /private/tmp/pt-school-family-validation-release-20261206/mysql.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies without application builds
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm rebuild bcrypt --prefix backend --no-audit --no-fund
+      - name: Bridge the owned MySQL service to guarded fixture sockets
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends socat
+          sudo mkdir -p /private/tmp
+          sudo chown "$USER" /private/tmp
+          for socket in "$MEETING_COMMUNICATIONS_TEST_SOCKET" "$MEETING_RESERVATIONS_TEST_SOCKET" "$SCHOOL_FAMILY_TEST_SOCKET"; do
+            mkdir -p "$(dirname "$socket")"
+            test ! -e "$socket"
+            socat "UNIX-LISTEN:$socket,fork,mode=600" "TCP:127.0.0.1:$WORKFLOW_MYSQL_ASSIGNED_PORT" &
+          done
+          for count in {1..40}; do
+            if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET"; then break; fi
+            sleep 0.25
+          done
+          test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET"
+          google-chrome --version
+      - name: Rehearse all five migrations and verify the pinned schema manifest
+        env:
+          DEC6_SCHEMA_MANIFEST_OUT: /tmp/dec6-native-schema-manifest.json
+          DEC6_SCHEMA_RESULTS: /tmp/dec6-native-schema-results.json
+        run: |
+          node scripts/check-dec6-release-migrations-native.mjs
+          node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';assert.deepEqual(JSON.parse(fs.readFileSync('/tmp/dec6-native-schema-manifest.json')),JSON.parse(fs.readFileSync('scripts/release/dec6-migration-manifest.json')));"
+      - name: Combined four-handoff backend and MySQL contracts
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.four-handoff-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-backend.json
+      - name: Existing direct consumers of changed backend modules
+        run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.four-handoff-compatibility.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-compatibility-backend.json
+      - name: Verify complete core results and explicitly accounted baseline exclusions
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [file,min,pending]of [['dec6-backend',1952,0],['dec6-compatibility-backend',1740,2]]){const r=JSON.parse(fs.readFileSync('/tmp/'+file+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.ok(r.numPassedTests>=min);assert.equal(r.numPendingTests,pending);}
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dec6-four-handoff-backend
+          path: /tmp/dec6-*.json
+
+  dec6-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      NODE_ENV: test
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - name: Combined four-handoff frontend contracts
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.four-handoff-release.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-frontend.json
+      - name: Existing direct consumers of changed frontend modules
+        run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.four-handoff-compatibility.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-compatibility-frontend.json
+      - name: Verify results with the six proven existing failures explicitly excluded
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          for(const [file,min,pending]of [['dec6-frontend',661,0],['dec6-compatibility-frontend',770,6]]){const r=JSON.parse(fs.readFileSync('/tmp/'+file+'.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.ok(r.numPassedTests>=min);assert.equal(r.numPendingTests,pending);}
+          NODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dec6-four-handoff-frontend
+          path: /tmp/dec6-*.json

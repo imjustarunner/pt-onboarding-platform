@@ -27,10 +27,10 @@ it('uses the agency notifications identity and noreply Reply-To for a selected r
   expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({senderIdentityId:17,to:'provider@example.test',replyToOverride:'noreply@example.test',templateType:'replacement_time_selected',text:expect.stringContaining('Appointment #88 is scheduled; no approval is needed')}));
 });
 
-it('uses notifications and support for reviewed day-cancellation family messages, including clinical portals',async()=>{
+it('uses notifications and Messages for reviewed day-cancellation family messages, including clinical portals',async()=>{
  m.mailboxes.mockResolvedValue({senderIdentityId:7,from:'notifications@itsco.health',support:'support@itsco.health'});
  await sendScheduleNotificationEmail({agencyId:2,clientId:8,to:'parent@example.test',text:'Weather conditions',entries:[{appointment:{id:1},payload:{facts:{reasonCategory:'weather'}}}]});
- expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({senderIdentityId:7,replyToOverride:'support@itsco.health',portalEmailBrand:expect.objectContaining({displayName:'Test organization Notifications'})}));
+ expect(m.identity).toHaveBeenCalledWith(expect.objectContaining({senderIdentityId:7,replyToOverride:'messages@example.test',portalEmailBrand:expect.objectContaining({displayName:'Test organization Notifications'})}));
 });
 
 

@@ -25,7 +25,7 @@ const notice = { agencyId: 453, clientId: 2547, to: 'qa@example.com', existingCo
     facts: { noShowReviewFinalized: true, reasonCategory: 'attendance_no_show' } } }] };
 beforeEach(() => {
   vi.resetAllMocks();
-  mock.context.mockResolvedValue({ tenant: qa, brand: {} });
+  mock.context.mockResolvedValue({ tenant: qa, domain:'nextleveluplcc.com', brand: {} });
   mock.mailboxes.mockRejectedValue(Object.assign(new Error('Sender missing'), { code: 'WAITLIST_MAILBOX_NOT_CONFIGURED' }));
 });
 
@@ -35,10 +35,10 @@ it('uses the verified redirected QA portal sender for finalized tutoring no-show
   expect(mock.send).not.toHaveBeenCalled();
 });
 
-it('uses the configured notifications identity and Support Reply-To when available', async () => {
-  mock.mailboxes.mockResolvedValue({ senderIdentityId: 123, support: 'support@nextleveluplcc.com' });
+it('uses the configured notifications identity and Messages Reply-To when available', async () => {
+  mock.mailboxes.mockResolvedValue({ senderIdentityId: 123, support: 'support@nextleveluplcc.com', from: 'notifications@nextleveluplcc.com' });
   await sendScheduleNotificationEmail(notice);
-  expect(mock.send).toHaveBeenCalledWith(expect.objectContaining({ senderIdentityId: 123, replyToOverride: 'support@nextleveluplcc.com' }));
+  expect(mock.send).toHaveBeenCalledWith(expect.objectContaining({ senderIdentityId: 123, replyToOverride: 'messages@nextleveluplcc.com' }));
   expect(mock.portalSend).not.toHaveBeenCalled();
 });
 

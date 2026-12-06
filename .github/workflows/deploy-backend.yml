@@ -229,6 +229,19 @@ jobs:
           echo "CANDIDATE_TAG=verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
           echo "CANDIDATE_SUFFIX=g${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
+      - name: Require Dec 6 schema readiness before new backend workers
+        env:
+          DEC6_SCHEMA_OUTPUT: /tmp/dec6-schema-gate
+        run: node scripts/execute-dec6-release-schema.mjs gate "$GITHUB_SHA"
+
+      - name: Preserve Dec 6 schema execution receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dec6-schema-gate
+          path: /tmp/dec6-schema-gate/
+          if-no-files-found: ignore
+
       - name: Deploy to Cloud Run
         env:
           # Explicit operator attestation; unset preserves the deployed setting.

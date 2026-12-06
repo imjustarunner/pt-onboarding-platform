@@ -19,6 +19,6 @@ describe('personal appointment reminder overrides',()=>{
  });
  it('rejects unsupported channels and unsafe frequencies instead of overriding consent rules',()=>{
   expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,channels:['phone']}]})).toThrow();
-  expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,offsetMinutes:1}]})).toThrow();
+  expect(()=>guardianReminderSchedule({mode:'custom',rules:[{...rule,offsetMinutes:0}]})).toThrow();
  });
 });

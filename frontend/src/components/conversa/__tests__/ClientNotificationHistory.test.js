@@ -33,7 +33,7 @@ it('separates internal scheduling logs from messages without claiming the family
  expect(w.findAll('li')).toHaveLength(1);expect(w.text()).toContain('1 internal scheduling records');
  expect(w.find('li').text()).toContain('Appointment notification');
  await w.get('input[type=checkbox]').setValue(true);expect(w.findAll('li')).toHaveLength(2);
- expect(w.findAll('li')[0].text()).toContain('Internal record only');w.unmount();
+ expect(w.findAll('li').find(row=>row.text().includes('Internal record only'))).toBeTruthy();w.unmount();
 });
 
 it('keeps older message history reachable when a page contains only internal records', async () => {

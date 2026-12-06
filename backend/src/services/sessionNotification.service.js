@@ -1046,9 +1046,9 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       results.skipped++;
       continue;
     }
-  if (serviceSetting.isSchool && row.rule_key !== 'virtual_link'
-      && !String(row.rule_key || '').startsWith('guardian_override:')
-      && !String(row.rule_key || '').startsWith('appointment_custom:')) {
+    if (serviceSetting.isSchool && row.rule_key !== 'virtual_link'
+        && !String(row.rule_key || '').startsWith('guardian_override:')
+        && !String(row.rule_key || '').startsWith('appointment_custom:')) {
       const window = schoolAppointmentReminderWindow(appt);
       if (!window || Date.now() >= +window.deadline) {
         await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='school_morning_window_ended' WHERE id=?", [row.id]);

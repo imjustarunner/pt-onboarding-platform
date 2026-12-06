@@ -1196,7 +1196,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     await flushPromises();
     expect(state.generateDisabled).toBe(true);
     expect(state.canContinueToWriteStep).toBe(false);
-    expect(state.generateBlockedReason).toContain('Complete a treatment plan');
+    expect(state.generateBlockedReason).toContain('No active completed treatment plan');
     await state.generateNote();
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === '/clinical-notes/generate')).toBe(false);
     state.latestTreatmentPlan = { id: 81, agency_id: 7, client_id: 202, status: 'active', effective_date: '2020-01-01', goals: [{ goal_text: 'Coping', objectives: [{ objective_text: 'Practice coping' }] }] };

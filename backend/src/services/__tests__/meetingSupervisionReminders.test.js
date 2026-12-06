@@ -1,5 +1,5 @@
 import {beforeEach,describe,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({execute:vi.fn(),db:vi.fn(),send:vi.fn(),sms:vi.fn(),sender:vi.fn(),gate:vi.fn(),release:vi.fn()}));
+const m=vi.hoisted(()=>({execute:vi.fn(),db:vi.fn(),send:vi.fn(),sms:vi.fn(),sender:vi.fn(),gate:vi.fn(),release:vi.fn(),attempt:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute,getConnection:async()=>({execute:m.db,release:m.release})}}));
 vi.mock('../../models/User.model.js',()=>({default:{findById:async id=>({id,email:`person${id}@example.test`,personal_phone:'+13035550101'})}}));
 vi.mock('../../models/PhoneNumber.model.js',()=>({default:{normalizePhone:v=>v}}));
@@ -14,6 +14,7 @@ vi.mock('../meetingInvitations.service.js',()=>({personalMeetingInvitation:async
 vi.mock('../meetingParticipants.service.js',()=>({meetingReplyTo:async()=> 'host@tenant.test'}));
 vi.mock('../../utils/tenantMeetingUrl.js',()=>({tenantMeetingBase:async()=> 'https://tenant.test'}));
 vi.mock('../supervisionEmail.service.js',()=>({sendSupervisionEmail:m.send}));
+vi.mock('../meetingNotificationDelivery.service.js',()=>({sendMeetingNotificationAttempt:m.attempt}));
 import {runJoinReminderTick} from '../joinReminder.service.js';
 let session,sent,attendees;
 beforeEach(()=>{
@@ -26,6 +27,7 @@ beforeEach(()=>{
   if(sql.includes('INSERT INTO join_reminder_sent')){sent.add([args[0],args[1],args[3]].join('|'));return [{}];}
   return [[]];
  });
+ m.attempt.mockImplementation(async(type,eventId,userId,rule,channel)=>{if(channel==='email')m.send({user:{id:userId},kind:rule.id.replace('legacy_','join:').replace(/_2026.*/, '')});return {id:1};});
  m.db.mockImplementation(async sql=>sql.includes('GET_LOCK')?[[{acquired:1}]]:[[]]);m.send.mockResolvedValue({ok:true});
 });
 describe('supervision multiple reminder delivery',()=>{
@@ -71,32 +73,26 @@ it('sends unanswered optional group invitations one week and three days before, 
  m.send.mockClear();for(const time of ['2026-10-04T18:00:00Z','2026-10-05T17:55:00Z'])await runJoinReminderTick({now:new Date(time)});expect(m.send).not.toHaveBeenCalled();
 });
 
-it('uses the session agency approved workforce sender and an authenticated invitation, without a meeting title in SMS',async()=>{
- m.gate.mockResolvedValue({email:false,sms:true});session.title='Private discussion title';
+it('delegates email and SMS delivery to the consent-checked durable dispatcher',async()=>{
+ m.gate.mockResolvedValue({email:true,sms:true});session.title='Private discussion title';
  await runJoinReminderTick({now:new Date('2026-10-05T17:55:00Z')});
- expect(m.sender).toHaveBeenCalledWith({agencyId:2,purpose:'workforce'});
- expect(m.sms).toHaveBeenCalledTimes(2);
- for(const [args] of m.sms.mock.calls){expect(args).toMatchObject({purpose:'workforce',agencyId:2,from:'+13035550100',to:'+13035550101',reminderFooter:'noremind'});expect(args.body).toContain('https://tenant.test/join/invitation/personal');expect(args.body).not.toContain('Private discussion title');expect(args.body).toContain('Your supervision');expect(args.body).toContain('Reply NOREMIND to stop reminders.');expect(args.body).not.toContain('Reply STOP');expect(args.body).not.toContain('staff meeting');expect(args.body).not.toContain('Sign in');}
-});
-it('does not fall back to another campaign when no staff sender is registered',async()=>{
- m.gate.mockResolvedValue({email:false,sms:true});m.sender.mockResolvedValue(null);
- await runJoinReminderTick({now:new Date('2026-10-05T17:55:00Z')});
- expect(m.sms).not.toHaveBeenCalled();expect(sent.size).toBe(0);
+ expect(m.attempt).toHaveBeenCalledTimes(4);
+ for(const uid of [7,8])for(const channel of ['email','sms'])expect(m.attempt).toHaveBeenCalledWith('supervision',10,uid,expect.objectContaining({id:expect.stringMatching(/^legacy_5_/),askConfirmation:true,message:''}),channel);
 });
 
-it('never sends generic group supervision texts, even when the generic SMS channel is enabled',async()=>{
+it('delegates group channel eligibility to the live consent-checked dispatcher',async()=>{
  session.session_type='group';m.gate.mockResolvedValue({email:true,sms:true});
  attendees=[{user_id:8,is_required:1,status:'SIGNED_UP'},{user_id:9,is_required:0,status:'INVITED'}];
  await runJoinReminderTick({now:new Date('2026-10-05T17:55:00Z')});
- expect(m.send).toHaveBeenCalled();expect(m.sms).not.toHaveBeenCalled();
+ expect(m.attempt).toHaveBeenCalledWith('supervision',10,7,expect.anything(),'sms');expect(m.sms).not.toHaveBeenCalled();
 });
 
-it('keeps the day-before individual reminder by email and sends SMS only when it is time to join',async()=>{
+it('delegates each individual reminder offset once per enabled channel',async()=>{
  m.gate.mockResolvedValue({email:true,sms:true});
  await runJoinReminderTick({now:new Date('2026-10-04T18:00:00Z')});
  expect(m.send).toHaveBeenCalledTimes(2);expect(m.sms).not.toHaveBeenCalled();
  await runJoinReminderTick({now:new Date('2026-10-05T17:30:00Z')});
  expect(m.send).toHaveBeenCalledTimes(4);expect(m.sms).not.toHaveBeenCalled();
  await runJoinReminderTick({now:new Date('2026-10-05T17:55:00Z')});
- expect(m.send).toHaveBeenCalledTimes(6);expect(m.sms).toHaveBeenCalledTimes(2);
+ expect(m.send).toHaveBeenCalledTimes(6);expect(m.attempt).toHaveBeenCalledTimes(12);expect(m.sms).not.toHaveBeenCalled();
 });

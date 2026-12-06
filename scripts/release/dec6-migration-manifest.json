@@ -1,0 +1,844 @@
+{
+  "1936_staff_meeting_invitations_and_finalization": {
+    "sourceSha256": "c6dab7beaebd5ec629fab4c467a00cbf942cc81f26853d678639cc9293a4e697",
+    "shape": {
+      "tables": [
+        {
+          "name": "meeting_personal_invitation_copies",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "name": "scheduled_meeting_finalizations",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_unicode_ci"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "invitation_id",
+          "kind": "bigint unsigned",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "delivery_status",
+          "kind": "varchar(16)",
+          "nullable": "NO",
+          "defaultValue": "pending",
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "recipient_email",
+          "kind": "varchar(320)",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "communication_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "created_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "sent_at",
+          "kind": "datetime",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "event_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "log_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "actor_user_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "scheduled_start_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "scheduled_end_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "actual_start_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "actual_end_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "created_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "ix_personal_meeting_invitation_due",
+          "position": 1,
+          "columnName": "delivery_status",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "invitation_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "fk_scheduled_meeting_finalization_log",
+          "position": 1,
+          "columnName": "log_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "event_id",
+          "nonUnique": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "tableName": "meeting_personal_invitation_copies",
+          "name": "fk_personal_meeting_invitation",
+          "columnName": "invitation_id",
+          "parentTable": "meeting_email_invitations",
+          "parentColumn": "id"
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "fk_scheduled_meeting_finalization_event",
+          "columnName": "event_id",
+          "parentTable": "provider_schedule_events",
+          "parentColumn": "id"
+        },
+        {
+          "tableName": "scheduled_meeting_finalizations",
+          "name": "fk_scheduled_meeting_finalization_log",
+          "columnName": "log_id",
+          "parentTable": "manual_meeting_logs",
+          "parentColumn": "id"
+        }
+      ]
+    }
+  },
+  "1937_meeting_notification_attempts": {
+    "sourceSha256": "6b8564e61cd996166d5f71ded07e6ab74d1eee4a3dcb4772e650fa52a3d0887a",
+    "shape": {
+      "tables": [
+        {
+          "name": "meeting_notification_attempts",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_unicode_ci"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "meeting_change_deliveries",
+          "name": "event_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_change_deliveries",
+          "name": "communication_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_change_deliveries",
+          "name": "delivery_status",
+          "kind": "varchar(24)",
+          "nullable": "NO",
+          "defaultValue": "sent",
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "id",
+          "kind": "bigint unsigned",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "auto_increment",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "meeting_type",
+          "kind": "varchar(24)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "meeting_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "agency_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "user_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "notification_key",
+          "kind": "varchar(80)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "start_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "channel",
+          "kind": "varchar(16)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "delivery_status",
+          "kind": "varchar(24)",
+          "nullable": "NO",
+          "defaultValue": "sending",
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "recipient_address",
+          "kind": "varchar(320)",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "requested_rsvp",
+          "kind": "tinyint(1)",
+          "nullable": "NO",
+          "defaultValue": "0",
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "communication_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "sms_log_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "notification_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "error_code",
+          "kind": "varchar(100)",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci"
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "created_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "sent_at",
+          "kind": "datetime",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "meeting_reminder_deliveries",
+          "name": "sms_log_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "meeting_change_deliveries",
+          "name": "ix_meeting_change_history",
+          "position": 1,
+          "columnName": "event_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_change_deliveries",
+          "name": "ix_meeting_change_history",
+          "position": 2,
+          "columnName": "created_at",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "ix_meeting_notification_history",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "ix_meeting_notification_history",
+          "position": 2,
+          "columnName": "created_at",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "ix_meeting_notification_message",
+          "position": 1,
+          "columnName": "communication_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 1,
+          "columnName": "meeting_type",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 2,
+          "columnName": "meeting_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 3,
+          "columnName": "user_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 4,
+          "columnName": "notification_key",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 5,
+          "columnName": "start_at",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "meeting_notification_attempts",
+          "name": "uq_meeting_notification_channel",
+          "position": 6,
+          "columnName": "channel",
+          "nonUnique": 0
+        }
+      ],
+      "foreignKeys": []
+    }
+  },
+  "1936_client_note_record_dates": {
+    "sourceSha256": "cb2035b1e7b337517e92ba0bad2ef1d48badb1cc954322e7dedd20c34eb8f207",
+    "shape": {
+      "tables": [],
+      "columns": [
+        {
+          "tableName": "client_notes",
+          "name": "record_date",
+          "kind": "date",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [],
+      "foreignKeys": []
+    }
+  },
+  "048_treatment_plan_publication_history": {
+    "sourceSha256": "5b0890cb8d341904c652e0981919cbd6336654eacade19dbc0a36978a133dd92",
+    "shape": {
+      "tables": [],
+      "columns": [
+        {
+          "tableName": "clinical_treatment_plans",
+          "name": "was_active",
+          "kind": "tinyint(1)",
+          "nullable": "NO",
+          "defaultValue": "0",
+          "extra": "",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [],
+      "foreignKeys": []
+    }
+  },
+  "1938_school_session_attendance": {
+    "sourceSha256": "211b7aece7f61a600d6c2717dfd6b883fe3b1f51942562d93b2e2fa0f2ea5066",
+    "shape": {
+      "tables": [
+        {
+          "name": "school_session_attendance_events",
+          "engine": "InnoDB",
+          "collation": "database-default"
+        },
+        {
+          "name": "school_session_provider_notices",
+          "engine": "InnoDB",
+          "collation": "database-default"
+        }
+      ],
+      "columns": [
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "id",
+          "kind": "bigint unsigned",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "auto_increment",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "agency_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "client_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "appointment_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "school_year",
+          "kind": "varchar(9)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "event_kind",
+          "kind": "enum('late_cancel','no_show')",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "created_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "id",
+          "kind": "bigint unsigned",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "auto_increment",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "appointment_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "agency_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "client_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "provider_id",
+          "kind": "int",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "event_key",
+          "kind": "varchar(120)",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "payload",
+          "kind": "longtext",
+          "nullable": "NO",
+          "defaultValue": null,
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "status",
+          "kind": "enum('pending','sending','sent','review','skipped')",
+          "nullable": "NO",
+          "defaultValue": "pending",
+          "extra": "",
+          "charset": "utf8mb4",
+          "collation": "database-default"
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "communication_id",
+          "kind": "int",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "claimed_at",
+          "kind": "datetime",
+          "nullable": "YES",
+          "defaultValue": null,
+          "extra": "",
+          "charset": null,
+          "collation": null
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "created_at",
+          "kind": "datetime",
+          "nullable": "NO",
+          "defaultValue": "CURRENT_TIMESTAMP",
+          "extra": "DEFAULT_GENERATED",
+          "charset": null,
+          "collation": null
+        }
+      ],
+      "indexes": [
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "ix_school_attendance_year",
+          "position": 1,
+          "columnName": "agency_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "ix_school_attendance_year",
+          "position": 2,
+          "columnName": "client_id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "ix_school_attendance_year",
+          "position": 3,
+          "columnName": "school_year",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "uq_school_attendance_visit",
+          "position": 1,
+          "columnName": "appointment_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "school_session_attendance_events",
+          "name": "uq_school_attendance_visit",
+          "position": 2,
+          "columnName": "client_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "ix_school_provider_notice_pending",
+          "position": 1,
+          "columnName": "status",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "ix_school_provider_notice_pending",
+          "position": 2,
+          "columnName": "id",
+          "nonUnique": 1
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "PRIMARY",
+          "position": 1,
+          "columnName": "id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "uq_school_provider_notice",
+          "position": 1,
+          "columnName": "appointment_id",
+          "nonUnique": 0
+        },
+        {
+          "tableName": "school_session_provider_notices",
+          "name": "uq_school_provider_notice",
+          "position": 2,
+          "columnName": "event_key",
+          "nonUnique": 0
+        }
+      ],
+      "foreignKeys": []
+    }
+  }
+}

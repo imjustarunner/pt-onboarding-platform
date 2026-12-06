@@ -31,7 +31,8 @@ it('honors a one-hour-only test override for all nondeclined invitees',async()=>
  const training={...event,title:'Test Training',meeting_subtype:'training',end_at:'2026-09-22 20:30:00',meeting_settings_json:{reminders:[60],trainingReminderMode:'configured_only'}};
  m.execute.mockImplementation(async sql=>sql.includes('FROM provider_schedule_events')?[[training]]:[[{id:1,email:'optional@test.local',is_required:0,training_rsvp:'pending'},{id:2,email:'accepted@test.local',is_required:1,training_rsvp:'accepted'},{id:3,email:'declined@test.local',is_required:1,training_rsvp:'declined'}]]);
  await sendConfiguredMeetingReminders(new Date('2026-09-22T17:30:00Z'));expect(m.send).toHaveBeenCalledTimes(2);
- expect(m.send.mock.calls.every(([content])=>content.text.includes('1 hour before each date'))).toBe(true);
+ expect(m.send.mock.calls.find(([content])=>content.to==='optional@test.local')[0].text).toContain('1 hour before each date');
+ expect(m.send.mock.calls.find(([content])=>content.to==='accepted@test.local')[0].text).toContain('Your RSVP is confirmed');
  m.send.mockClear();await sendConfiguredMeetingReminders(new Date('2026-09-21T18:30:00Z'));await sendConfiguredMeetingReminders(new Date('2026-09-22T18:25:00Z'));expect(m.send).not.toHaveBeenCalled();
 });
 it('uses RSVP status to switch training from registration reminders to 24-hour and 5-minute join links',async()=>{

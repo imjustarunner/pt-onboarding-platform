@@ -164,6 +164,19 @@ it('delivers an explicit custom school reminder at its saved time after the morn
   expect(m.execute.mock.calls.some(([sql])=>sql.includes("skip_reason='school_morning_window_ended'"))).toBe(false);
  } finally {resolveAppointmentServiceSetting.mockResolvedValue({isSchool:false});}
 });
+it('combined handoffs preserve a guardian-selected school reminder after the morning window',async()=>{
+ const {resolveAppointmentServiceSetting}=await import('../appointmentServiceSetting.service.js');
+ const {guardianReminderRuleKey}=await import('../guardianReminderSchedule.service.js');
+ const {buildSchoolReminder}=await import('../appointmentServiceSetting.service.js');buildSchoolReminder.mockReturnValue('School session notice. No confirmation is needed.');
+ resolveAppointmentServiceSetting.mockResolvedValue({isSchool:true});
+ try {
+  vi.setSystemTime(new Date('2026-11-09T16:57:00Z'));familyChannels={email:true,sms:false};m.contacts.mockResolvedValue([]);
+  ownSchedule={mode:'custom',rules:[{id:'own-school',channels:['email'],offsetMinutes:3}]};
+  due=[row({recipient_affiliation_id:null,recipient_guardian_user_id:900,rule_key:guardianReminderRuleKey(ownSchedule.rules[0]),offset_minutes:3})];
+  expect(await processDueSessionNotifications({agencyId:450})).toMatchObject({sent:1,failed:0});
+  expect(m.appointmentEmail).toHaveBeenCalledWith(expect.objectContaining({to:'parent@example.org',guardianUserId:900}));
+ }finally{resolveAppointmentServiceSetting.mockResolvedValue({isSchool:false});}
+});
 it('does not send or plan any reminders after a declined RSVP',async()=>{
  m.find.mockResolvedValue({...appointment,cancellationRecommendationJson:{clientReply:'declined'}});
  expect((await buildDeliveryPlan(104)).deliveries).toEqual([]);expect(await processDueSessionNotifications({agencyId:450})).toMatchObject({sent:0,skipped:1});expect(m.sendEmail).not.toHaveBeenCalled();expect(m.sendSms).not.toHaveBeenCalled();
