@@ -231,15 +231,77 @@ describe('scoped message workspace', () => {
     await state.bulkUpdateMessages('read');
     expect(api.post.mock.calls.map(([url]) => url)).toEqual(['/support-tickets/10/read', '/support-tickets/20/read']);
   });
-  it('loads My tickets as an assigned unread queue and opens tickets here', async () => {
+  it('loads My tickets Inbox across read states and statuses and opens tickets here', async () => {
     state.selected = null; state.navId = 'my_tickets';
     state.departmentInboxes = [{ id: 7, agency_id: 2, is_ticketed_group: true }];
     api.get.mockResolvedValue({ data: [{ id: 101, agency_id: 2, is_unread: 1, claimed_by_user_id: 5 }] });
     await state.loadConversations();
-    expect(api.get).toHaveBeenCalledWith('/support-tickets', expect.objectContaining({ params: expect.objectContaining({ agencyId: 2, mine: '1', unread: '1' }) }));
+    expect(api.get).toHaveBeenCalledWith('/support-tickets', expect.objectContaining({ params: expect.objectContaining({ agencyId: 2, mine: '1', unread: undefined, status: undefined }) }));
     await state.pickConversation(state.conversations[0]);
     expect(state.activeTicketId).toBe(101);
     expect(routing.push).not.toHaveBeenCalled();
+  });
+
+  it('offers only ticket folders and retains an opened ticket in Inbox', async () => {
+    state.selected = null; state.navId = 'my_tickets';
+    state.conversations = [{id:'ticket-101',support_ticket_id:101,hubKind:'ticket',channel:'email',is_unread:true}];
+    await nextTick();
+    expect(state.inboxNavItems.map(item=>item.label)).toEqual(['Inbox','Unread','Open','Closed']);
+    expect(wrapper.get('.msg-hub-rail').text()).not.toMatch(/People|Team texts|Voicemail|Shared Files|Team chat|Assistant|Settings/);
+    await state.pickConversation(state.conversations[0]);
+    await state.onTicketLoaded({ticketId:101,readBefore:'2026-12-05T17:00:00Z'});
+    expect(state.conversations).toHaveLength(1);
+    expect(state.conversations[0].is_unread).toBe(false);
+  });
+  it.each([
+    ['inbox',undefined,undefined,undefined],
+    ['unread','1',undefined,undefined],
+    ['open',undefined,undefined,'1'],
+    ['closed',undefined,'closed',undefined]
+  ])('applies the %s ticket folder without changing the assignment scope', async (folder,unread,status,excludeClosed) => {
+    state.selected=null;state.navId='my_tickets';state.ticketFolder=folder;
+    state.departmentInboxes=[{id:7,agency_id:2,is_ticketed_group:true}];
+    api.get.mockResolvedValue({data:[]});
+    await state.loadConversations();
+    expect(api.get).toHaveBeenCalledWith('/support-tickets',expect.objectContaining({params:expect.objectContaining({mine:'1',unread,status,excludeClosed})}));
+  });
+  it('loads additional ticket pages without losing previously shown assignments', async () => {
+    state.selected=null;state.navId='my_tickets';
+    state.departmentInboxes=[{id:7,agency_id:2,is_ticketed_group:true}];
+    api.get.mockResolvedValueOnce({data:{pages:[{agencyId:2,tickets:[{id:101,agency_id:2}],nextCursor:'200'}]}});
+    await state.loadConversations();
+    expect(state.hasMoreConversations).toBe(true);
+    api.get.mockResolvedValueOnce({data:{pages:[{agencyId:2,tickets:[{id:102,agency_id:2}],nextCursor:null}]}});
+    await state.loadConversations({append:true});
+    const last=api.get.mock.calls.at(-1)[1].params;
+    expect(JSON.parse(last.agencyScopes)).toEqual([{agencyId:2,cursor:'200'}]);
+    expect(state.conversations.map(row=>row.support_ticket_id)).toEqual([101,102]);
+    expect(state.hasMoreConversations).toBe(false);
+  });
+  it.each([
+    ['email',['settings']],
+    ['sms',['calls','settings']],
+    ['secure',['settings']],
+    ['internal',['shared_files','mentions_chat','team_chat','settings']]
+  ])('scopes tools to the %s message area', async (channel,ids) => {
+    state.selectInboxChannel(channel);await flushPromises();
+    expect(state.toolsNavItems.map(item=>item.id)).toEqual(ids);
+  });
+
+  it('selects ticket folders through the sidebar and restores Inbox on reentry', async () => {
+    state.selectTicketQueue('my_tickets');await flushPromises();
+    const rail=wrapper.get('.msg-hub-rail');
+    await rail.findAll('button').find(button=>button.text()==='Closed').trigger('click');await flushPromises();
+    expect(state.ticketFolder).toBe('closed');
+    expect(state.navId).toBe('my_tickets');
+    expect(rail.findAll('.active').map(button=>button.text())).toEqual(['Closed']);
+    state.selectInboxChannel('email');await flushPromises();
+    state.selectTicketQueue('my_tickets');await flushPromises();
+    expect(state.ticketFolder).toBe('inbox');
+  });
+  it('limits secure messaging people to clients, guardians, and recent recipients', async () => {
+    state.selectInboxChannel('secure');await flushPromises();
+    expect(state.peopleNavItems.map(item=>item.id)).toEqual(['caseload','guardians','recent']);
   });
   it('switches from My tickets to Groups and opens notice filters from their matching list', async () => {
     state.selected = null;

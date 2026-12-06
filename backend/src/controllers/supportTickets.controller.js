@@ -1310,6 +1310,8 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       params.push(status);
     }
 
+    if (req.query?.excludeClosed === '1') where.push("LOWER(COALESCE(t.status,'')) <> 'closed'");
+
     if (sourceChannel) {
       where.push('LOWER(COALESCE(t.source_channel, ?)) = ?');
       params.push('portal', sourceChannel);
@@ -1415,9 +1417,14 @@ export const listSupportTicketsQueue = async (req, res, next) => {
       ${whereSql}
     `;
 
-    const load = async (agencyId = null) => {
+    const load = async (agencyId = null, cursor = null) => {
+      const rawOffset = cursor ?? req.query?.offset ?? '0';
+      const offset = Number(rawOffset);
+      if (!/^\d+$/.test(String(rawOffset)) || !Number.isSafeInteger(offset) || offset < 0) {
+        throw Object.assign(new Error('Invalid ticket page.'), { status: 400 });
+      }
       const [rows] = await pool.execute(
-        `${sql} ${agencyId ? 'AND t.agency_id = ?' : ''} ORDER BY ${order} LIMIT ${limit}`,
+        `${sql} ${agencyId ? 'AND t.agency_id = ?' : ''} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`,
         agencyId ? [...params, agencyId] : params
       );
       const tickets = Array.isArray(rows) ? rows : [];
@@ -1456,7 +1463,10 @@ export const listSupportTicketsQueue = async (req, res, next) => {
     };
     if (agencyScopes) {
       const pages = await readConversaAgencies({ scopes: agencyScopes, memberships, res },
-        async ({ agencyId }) => ({ tickets: await load(agencyId) }));
+        async ({ agencyId, cursor }) => {
+          const tickets = await load(agencyId, cursor);
+          return { tickets, nextCursor: tickets.length === limit ? String(Number(cursor || 0) + tickets.length) : null };
+        });
       if (!res.destroyed) res.json({ pages });
       return;
     }

@@ -204,7 +204,7 @@ it('preserves per-agency ticket limits and excludes organizations without member
   } }, res, next);
   expect(next).not.toHaveBeenCalled();
   expect(res.json).toHaveBeenCalledWith({ pages: [
-    { agencyId: 2, tickets: [] }, { agencyId: 6, tickets: [] }, { agencyId: 123, inaccessible: true }
+    { agencyId: 2, tickets: [], nextCursor:null }, { agencyId: 6, tickets: [], nextCursor:null }, { agencyId: 123, inaccessible: true }
   ] });
   const queries = pool.execute.mock.calls.filter(([sql]) => sql.includes('SELECT t.*'));
   expect(queries).toHaveLength(2);
@@ -228,4 +228,42 @@ it('rejects an ambient administrator whose ticket-company role is provider',asyn
   const req=request();req.user.role='admin';const res=response();
   await claimSupportTicket(req,res,vi.fn());
   expect(res.status).toHaveBeenCalledWith(403);
+});
+
+it('loads ticket Inbox without status or unread restrictions, preserving mine and offset in SQL',async()=>{
+ pool.execute.mockImplementation(async sql=>sql.includes('information_schema')?[[{cnt:1}]]:[[]]);
+ const res=response(),next=vi.fn();
+ await listSupportTicketsQueue({user:{id:5,role:'super_admin'},query:{mine:'1',includeReadState:'1',offset:'200'}},res,next);
+ expect(next).not.toHaveBeenCalled();
+ const [sql,params]=pool.execute.mock.calls.find(([sql])=>sql.includes('SELECT t.*'));
+ expect(sql).toContain('t.claimed_by_user_id = ?');
+ expect(params).toContain(5);
+ expect(sql).toContain('OFFSET 200');
+ expect(sql).not.toContain('LOWER(t.status) = ?');
+});
+it('Open includes answered tickets while excluding closed tickets',async()=>{
+ pool.execute.mockImplementation(async sql=>sql.includes('information_schema')?[[{cnt:1}]]:[[]]);
+ const next=vi.fn();
+ await listSupportTicketsQueue({user:{id:5,role:'super_admin'},query:{excludeClosed:'1'}},response(),next);
+ expect(next).not.toHaveBeenCalled();
+ expect(pool.execute.mock.calls.find(([sql])=>sql.includes('SELECT t.*'))[0]).toContain("LOWER(COALESCE(t.status,'')) <> 'closed'");
+});
+it('rejects an invalid ticket page before issuing the list query',async()=>{
+ pool.execute.mockImplementation(async sql=>sql.includes('information_schema')?[[{cnt:1}]]:[[]]);
+ const next=vi.fn();
+ await listSupportTicketsQueue({user:{id:5,role:'super_admin'},query:{offset:'-1'}},response(),next);
+ expect(next).toHaveBeenCalledWith(expect.objectContaining({status:400}));
+ expect(pool.execute.mock.calls.some(([sql])=>sql.includes('SELECT t.*'))).toBe(false);
+});
+
+it('uses the requested organization page cursor in the authorized batch query',async()=>{
+ User.getAgencies.mockResolvedValue([{id:2}]);
+ pool.execute.mockImplementation(async sql=>sql.includes('information_schema')?[[{cnt:1}]]:[[]]);
+ const res=response(),next=vi.fn();
+ await listSupportTicketsQueue({user:{id:5,role:'super_admin'},query:{agencyScopes:JSON.stringify([{agencyId:2,cursor:'200'}])}},res,next);
+ expect(next).not.toHaveBeenCalled();
+ expect(res.json).toHaveBeenCalledWith({pages:[{agencyId:2,tickets:[],nextCursor:null}]});
+ const [sql,params]=pool.execute.mock.calls.find(([sql])=>sql.includes('SELECT t.*'));
+ expect(sql).toContain('OFFSET 200');
+ expect(params.at(-1)).toBe(2);
 });
