@@ -56,10 +56,10 @@
       <div v-if="viewingAnotherSchedule" class="schedule-subject-banner" role="status" data-testid="schedule-subject-banner">
         <UserAvatar :key="userId" :photo-path="scheduleSubject?.profilePhotoUrl" :first-name="scheduleSubject?.firstName" :last-name="scheduleSubject?.lastName" size="md" />
         <div><strong>{{ scheduleSubjectName }}’s schedule</strong>
-          <p>{{ editingScheduleDisplay ? 'Changes here save to ' + scheduleSubjectName + '’s calendar display settings.' : 'You are viewing ' + scheduleSubjectName + '’s schedule.' }}</p>
+          <p>{{ editingScheduleDisplay ? 'Changes here save to ' + scheduleSubjectName + '’s calendar display settings.' : 'You are viewing ' + scheduleSubjectName + '’s schedule. Display changes save to your own calendar.' }}</p>
         </div>
         <button v-if="canAssistScheduleDisplay" type="button" class="btn btn-secondary btn-sm" :disabled="scheduleColorsSaving || scheduleDisplayLoading" @click="toggleAssistedDisplay">
-          {{ editingScheduleDisplay ? 'Finish editing display settings' : 'Edit this person’s display settings' }}
+          {{ displayPreferencesReady ? 'Edit this person’s display settings' : 'Retry display settings' }}
         </button>
         <p v-if="scheduleColorsError" role="alert">{{ scheduleColorsError }}</p>
       </div>
@@ -498,9 +498,11 @@
         </summary>
         <div class="sched-calendar-settings__body">
           <div class="sched-settings-heading">
-            <strong>Schedule settings</strong>
-            <button type="button" class="sched-pill" aria-label="Close schedule settings" @click="calendarSettingsOpen = false">Close</button>
+            <strong>{{ editingScheduleDisplay ? scheduleSubjectName + "’s calendar settings" : "Your calendar settings" }}</strong>
+            <button type="button" class="sched-pill" aria-label="Close schedule settings" @click="closeCalendarSettings">Close</button>
           </div>
+          <p v-if="editingScheduleDisplay" class="schedule-display-owner" role="status" data-testid="schedule-settings-owner">Changes save to {{ scheduleSubjectName }}’s calendar display settings.</p>
+          <p v-if="scheduleDisplayLoading" role="status">Loading calendar display settings…</p>
           <label v-if="canShowDeletedCalendarItems" class="sched-pill">
             <input data-testid="schedule-show-deleted" type="checkbox" :checked="showDeletedCalendarItems" @change="setShowDeletedCalendarItems($event.target.checked)" />
             Show deleted
@@ -511,6 +513,7 @@
               :tabindex="activeSettingsSection === section.id ? 0 : -1" :class="{ on: activeSettingsSection === section.id }"
               @click="toggleSettingsSection(section.id)">{{ section.label }}</button>
           </div>
+          <fieldset class="sched-settings-controls" :disabled="editingScheduleDisplay && !displayPreferencesReady" data-testid="schedule-settings-controls">
           <section id="sched-settings-privacy" v-show="activeSettingsSection === 'privacy'" role="tabpanel" aria-labelledby="sched-tab-privacy" class="sched-settings-section">
             <h3>Client privacy</h3>
             <p class="hint">Choose what appears on your calendar cards and hover text. Open a session to see its client details.</p>
@@ -847,6 +850,7 @@
         </div>
           <div ref="scheduleToolsTarget" class="sched-settings-tools-target" />
       </div>
+          </fieldset>
         </div>
       </details>
 
@@ -6501,7 +6505,7 @@ const displayScheduleColors = computed(() => effectiveScheduleColors(scheduleCol
   singleColorEnabled: singleColorEnabled.value, singleColor: singleScheduleColor.value
 }));
 const viewingAnotherSchedule = computed(() => !props.teamCalendar && Number(props.userId) !== Number(authStore.user?.id));
-const editingScheduleDisplay = ref(false);
+const loadedDisplayPreferenceUserId = ref(0);
 const scheduleDisplayLoading = ref(false);
 const applyingScheduleDisplayPrefs = ref(false);
 const assistedScheduleSubject = ref(null);
@@ -6512,32 +6516,20 @@ const scheduleSubject = computed(() => {
 const scheduleSubjectName = computed(() => [scheduleSubject.value?.firstName,scheduleSubject.value?.lastName].filter(Boolean).join(' ') || 'Selected staff member');
 const canAssistScheduleDisplay = computed(() => viewingAnotherSchedule.value &&
   ['support','admin','clinical_practice_assistant','super_admin','superadmin'].includes(String(authStore.user?.role || '').toLowerCase()));
+// The settings owner follows View as. Closing Settings never switches writes
+// back to the helper's account while another person's calendar is selected.
+const editingScheduleDisplay = computed(() => canAssistScheduleDisplay.value);
+const displayPreferencesReady = computed(() => !editingScheduleDisplay.value ||
+  loadedDisplayPreferenceUserId.value === Number(props.userId) && !scheduleDisplayLoading.value);
 const displayPreferenceUserId = computed(() => Number(editingScheduleDisplay.value ? props.userId : authStore.user?.id));
 const displayPreferencesEndpoint = () => editingScheduleDisplay.value
   ? `/users/${displayPreferenceUserId.value}/schedule-display-preferences`
   : `/users/${displayPreferenceUserId.value}/preferences`;
 async function toggleAssistedDisplay() {
   if (!canAssistScheduleDisplay.value || scheduleDisplayLoading.value) return;
-  scheduleColorsStatus.value = '';
   if (!await flushPendingDisplaySave()) return;
-  if (editingScheduleDisplay.value) {
-    editingScheduleDisplay.value = false;
-    calendarDisplayTimezoneEdited = false; clientNameDisplayEdited = false;
-    await loadMyScheduleColors();
-    return;
-  }
-  const userId = Number(props.userId);
-  scheduleDisplayLoading.value = true; scheduleColorsError.value = '';
-  try {
-    const {data} = await api.get(`/users/${userId}/schedule-display-preferences`, {skipGlobalLoading:true});
-    if (userId !== Number(props.userId)) return;
-    assistedScheduleSubject.value = data.subject;
-    editingScheduleDisplay.value = true;
-    calendarDisplayTimezoneEdited = false; clientNameDisplayEdited = false;
-    toggleSettingsSection('layout');
-    await loadMyScheduleColors();
-  } catch(error) { scheduleColorsError.value = error.response?.data?.error?.message || 'Could not open display settings.'; }
-  finally { scheduleDisplayLoading.value = false; }
+  toggleSettingsSection('layout');
+  if (!displayPreferencesReady.value) await loadMyScheduleColors();
 }
 // Advance only with a persisted palette so a layout save cannot skip color migration.
 const schedulePaletteVersion = ref(0);
@@ -6550,7 +6542,7 @@ const saveScheduleColors = async () => {
   const scoped = editingScheduleDisplay.value;
   const colors = {...scheduleColors.value};
   const singleColor = singleScheduleColor.value, enabled = singleColorEnabled.value;
-  if (!uid || scheduleColorsSaving.value) return;
+  if (!uid || scheduleColorsSaving.value || !displayPreferencesReady.value) return;
   scheduleColorsSaving.value = true;
   scheduleColorsStatus.value = '';
   scheduleColorsError.value = '';
@@ -6587,10 +6579,16 @@ const loadMyScheduleColors = async () => {
   const version = ++scheduleDisplayLoadVersion;
   const myId = displayPreferenceUserId.value;
   const endpoint = displayPreferencesEndpoint();
+  const scoped = editingScheduleDisplay.value;
+  if (scoped) { scheduleDisplayLoading.value = true; loadedDisplayPreferenceUserId.value = 0; }
   try {
     if (!myId) return;
-    const resp = await api.get(endpoint);
+    const resp = await api.get(endpoint, {skipGlobalLoading:true});
     if (version !== scheduleDisplayLoadVersion || myId !== displayPreferenceUserId.value) return;
+    if (scoped) {
+      if (Number(resp.data?.subject?.id) !== myId) throw new Error('The calendar owner changed. Retry display settings.');
+      assistedScheduleSubject.value = resp.data.subject;
+    }
     applyingScheduleDisplayPrefs.value = true;
     const colors = parseJsonMaybe(resp.data?.schedule_color_overrides);
     const originalDisplay = parseJsonMaybe(resp.data?.schedule_display_prefs);
@@ -6624,17 +6622,18 @@ const loadMyScheduleColors = async () => {
       applyDisplayPrefs(display);
       saveDisplayPrefsLocal();
     }
-  } catch {
+    loadedDisplayPreferenceUserId.value = myId;
+  } catch(error) {
     if (version !== scheduleDisplayLoadVersion) return;
     // Best effort for the viewer; assisted editing must report a failed load.
-    if (editingScheduleDisplay.value) { scheduleColorsError.value = 'Could not load this person’s display settings. Please try again.'; editingScheduleDisplay.value = false; return; }
+    if (scoped) { scheduleColorsError.value = error.response?.data?.error?.message || 'Could not load this person’s display settings. Please try again.'; return; }
     singleColorEnabled.value = false;
     singleScheduleColor.value = DEFAULT_SINGLE_SCHEDULE_COLOR;
     scheduleColors.value = defaultScheduleColors();
     loadCustomHoldReasonsFromPrefs(null);
   } finally {
     await nextTick();
-    if (version === scheduleDisplayLoadVersion) applyingScheduleDisplayPrefs.value = false;
+    if (version === scheduleDisplayLoadVersion) { applyingScheduleDisplayPrefs.value = false; scheduleDisplayLoading.value = false; }
   }
 };
 
@@ -7034,8 +7033,13 @@ function onHubTitleDocClick(e) {
     hubViewMenuOpen.value = false;
   }
 }
+async function closeCalendarSettings() {
+  if (!await flushPendingDisplaySave()) return;
+  calendarSettingsOpen.value = false;
+}
 function toggleCalendarSettings() {
-  calendarSettingsOpen.value = !calendarSettingsOpen.value;
+  if (calendarSettingsOpen.value) return closeCalendarSettings();
+  calendarSettingsOpen.value = true;
 }
 function toggleSettingsSection(id) {
   calendarSettingsOpen.value = true;
@@ -7405,6 +7409,7 @@ const flushPendingDisplaySave = async () => {
 
 let clientNameSaveQueue = Promise.resolve();
 const saveClientNameDisplay = () => {
+  if (!displayPreferencesReady.value) return;
   clientNameDisplayEdited = true;
   const uid = displayPreferenceUserId.value;
   const endpoint = displayPreferencesEndpoint();
@@ -7427,7 +7432,7 @@ const saveClientNameDisplay = () => {
 };
 
 const saveDisplayPrefs = () => {
-  if (applyingScheduleDisplayPrefs.value || (props.mode !== 'self' && !editingScheduleDisplay.value)) return;
+  if (!displayPreferencesReady.value || applyingScheduleDisplayPrefs.value || (props.mode !== 'self' && !editingScheduleDisplay.value)) return;
   saveDisplayPrefsLocal();
   try { if (!editingScheduleDisplay.value) window?.localStorage?.setItem?.('schedule.weekStartsOn', weekStartsOnLocal.value); } catch { /* ignore */ }
   if (displayPrefsServerTimer) clearTimeout(displayPrefsServerTimer);
@@ -14223,6 +14228,7 @@ function restoreHiddenHoldReasons() {
 }
 
 function persistCustomHoldReasons() {
+  if (!displayPreferencesReady.value) return;
   const uid = displayPreferenceUserId.value;
   const payload = (customHoldReasons.value || [])
     .map((r) => ({
@@ -22986,10 +22992,10 @@ const ensureOfficeAgencyIds = async (officeLocationId) => {
 
 // Must run after `loadOfficeLocations` + `officeLocations` are declared (avoids TDZ ReferenceError).
 watch(
-  () => [authStore.user?.id, props.userId],
+  () => [authStore.user?.id, authStore.user?.role, props.userId, props.teamCalendar],
   () => {
     void flushPendingDisplaySave();
-    editingScheduleDisplay.value = false;
+    loadedDisplayPreferenceUserId.value = 0;
     assistedScheduleSubject.value = null;
     scheduleColorsStatus.value = ''; scheduleColorsError.value = '';
     calendarDisplayTimezoneEdited = false;
@@ -35584,4 +35590,9 @@ watch(editorClientSchoolLocationOptions, (schools, previous) => {
 .schedule-subject-banner p { margin:4px 0 0; font-size:13px; }
 .schedule-subject-banner .btn { margin-left:auto; }
 .schedule-display-owner { font-weight:700; width:100%; }
+</style>
+
+<style scoped>
+.sched-settings-controls{border:0;padding:0;margin:0;min-width:0}
+.sched-settings-controls:disabled{opacity:.65}
 </style>

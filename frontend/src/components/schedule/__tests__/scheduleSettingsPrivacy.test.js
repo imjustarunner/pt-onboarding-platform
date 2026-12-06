@@ -18,7 +18,7 @@ beforeEach(() => {
   m.route = reactive({ path: '/dashboard', params: {}, query: {} });
   m.prefs = { schedule_display_prefs: { schedulePaletteVersion: 2, clientNameDisplay: 'full', unrelatedPreference: 'keep' } };
   m.summary = { providerId: 7, weekStart: '2026-11-09', scheduleEvents: [], scheduleAgencyIds: [2] };
-  m.get.mockImplementation(async url => ({ data: url.includes('/schedule-summary') ? m.summary : url.endsWith('/preferences') ? m.prefs : {} }));
+  m.get.mockImplementation(async url => ({ data: url.includes('/schedule-summary') ? m.summary : url.endsWith('/schedule-display-preferences') ? {...m.prefs,subject:{id:Number(url.split('/')[2]),firstName:'Calendar',lastName:'Owner'}} : url.endsWith('/preferences') ? m.prefs : {} }));
   m.put.mockResolvedValue({ data: {} });
 });
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; clearScheduleSummaryCache(); vi.useRealTimers(); });
@@ -83,6 +83,7 @@ it('applies hide, initials and full names to timed, untimed, all-day, day and ag
   expect(state.summary.scheduleEvents[0].clientName).toBe('Jane Doe');
 });
 it('saves and restores the viewer’s name preference while viewing someone else', async () => {
+  m.role = 'provider';
   m.prefs.schedule_display_prefs.clientNameDisplay = 'initials';
   const state = await mountGrid({ userId: 8, mode: 'admin' });
   expect(state.clientNameDisplay).toBe('initials');
@@ -154,26 +155,28 @@ function mockAssistedCalendar(){
  m.prefs.schedule_display_prefs={...m.prefs.schedule_display_prefs,scheduleDefaultsVersion:1,rowHeightMode:'xl'};
  m.summary={...m.summary,providerId:8,scheduleSubject:subject};
  const get=m.get.getMockImplementation();
- m.get.mockImplementation((url,options)=>url.endsWith('/schedule-display-preferences')?Promise.resolve({data:targetPrefs}):get(url,options));
+ m.get.mockImplementation((url,options)=>url.endsWith('/schedule-display-preferences')?Promise.resolve({data:{...targetPrefs,subject:{...subject,id:Number(url.split('/')[2])}}}):get(url,options));
 }
-it.each(['support','admin','clinical_practice_assistant','super_admin','superadmin'])('gives %s explicit scoped editing with the calendar owner’s photo and restores the viewer afterward',async role=>{
+it.each(['support','admin','clinical_practice_assistant','super_admin','superadmin'])('makes Settings edit the selected calendar automatically for %s and restores the viewer on returning to self',async role=>{
  m.role=role;mockAssistedCalendar();
  const state=await mountGrid({userId:8,mode:'admin'});m.put.mockClear();
  const banner=wrapper.get('[data-testid="schedule-subject-banner"]');
  expect(banner.text()).toContain('Calendar Owner’s schedule');
  expect(banner.get('img').attributes('src')).toContain('test-owner.jpg');
- expect(m.get.mock.calls.some(([url])=>url.endsWith('/schedule-display-preferences'))).toBe(false);
- await banner.get('button').trigger('click');await flushPromises();
- expect(state.editingScheduleDisplay).toBe(true);expect(state.activeSettingsSection).toBe('layout');expect(state.calendarSettingsOpen).toBe(true);
+ expect(m.get).toHaveBeenCalledWith('/users/8/schedule-display-preferences',expect.anything());
+ state.toggleCalendarSettings();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(true);expect(wrapper.get('[data-testid="schedule-settings-owner"]').text()).toContain('Calendar Owner');expect(state.calendarSettingsOpen).toBe(true);
  expect(banner.text()).toContain('Changes here save to Calendar Owner');
  expect(state.singleColorEnabled).toBe(true);expect(state.rowHeightMode).toBe('compact');
  expect(m.put).not.toHaveBeenCalled();
  state.singleScheduleColor='#abcdef';await state.saveScheduleColors();await flushPromises();
  expect(m.put).toHaveBeenCalledWith('/users/8/schedule-display-preferences',expect.objectContaining({schedule_display_prefs:{singleColorEnabled:true,singleColor:'#abcdef',schedulePaletteVersion:2}}),expect.anything());
  state.rowHeightMode='large';state.setCalendarDisplayTimezone('America/New_York');await flushPromises();
- await banner.get('button').trigger('click');await flushPromises();
+ await wrapper.get('[aria-label="Close schedule settings"]').trigger('click');await flushPromises();
+ expect(state.calendarSettingsOpen).toBe(false);expect(state.editingScheduleDisplay).toBe(true);
  expect(m.put.mock.calls.at(-1)[0]).toBe('/users/8/schedule-display-preferences');
  expect(m.put.mock.calls.at(-1)[1].schedule_display_prefs.rowHeightMode).toBe('large');
+ await wrapper.setProps({userId:7,mode:'self'});await flushPromises();
  expect(state.editingScheduleDisplay).toBe(false);expect(state.singleColorEnabled).toBe(false);expect(state.rowHeightMode).toBe('xl');expect(state.calendarDisplayTimezone).toBe('');
  expect(m.put.mock.calls.some(([url])=>url==='/users/8/preferences')).toBe(false);
 });
@@ -181,6 +184,7 @@ it('lets providers see the owner identity without offering delegated display edi
  m.role='provider';mockAssistedCalendar();await mountGrid({userId:8,mode:'admin'});
  expect(wrapper.get('[data-testid="schedule-subject-banner"]').text()).toContain('Calendar Owner’s schedule');
  expect(wrapper.get('[data-testid="schedule-subject-banner"]').find('button').exists()).toBe(false);
+ expect(wrapper.get('[data-testid="schedule-subject-banner"]').text()).toContain('Display changes save to your own calendar.');
 });
 it('flushes pending display edits to their captured owner when switching staff calendars',async()=>{
  mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
@@ -189,8 +193,9 @@ it('flushes pending display edits to their captured owner when switching staff c
  await wrapper.setProps({userId:9});await flushPromises();
  expect(m.put.mock.calls[0][0]).toBe('/users/8/schedule-display-preferences');
  expect(m.put.mock.calls[0][1].schedule_display_prefs.rowHeightMode).toBe('large');
- expect(state.editingScheduleDisplay).toBe(false);
+ expect(state.editingScheduleDisplay).toBe(true);expect(state.displayPreferenceUserId).toBe(9);
  expect(m.put.mock.calls.some(([url])=>url==='/users/9/schedule-display-preferences')).toBe(false);
+ expect(m.put.mock.calls.some(([url])=>url==='/users/7/preferences')).toBe(false);
 });
 it('captures colors before a slow save and never copies a later calendar’s values to its old owner',async()=>{
  mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
@@ -202,11 +207,16 @@ it('captures colors before a slow save and never copies a later calendar’s val
  state.singleScheduleColor='#aabbcc';finish({data:targetPrefs});await saving;
  expect(m.put.mock.calls.find(([url])=>url==='/users/8/schedule-display-preferences')[1].schedule_display_prefs.singleColor).toBe('#112233');
 });
-it('reports denied assisted access without entering the editing mode',async()=>{
+it('keeps denied assisted settings blocked without falling back to the viewer account',async()=>{
  mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
  m.get.mockRejectedValueOnce({response:{status:403,data:{error:{message:'Access denied'}}}});
- await state.toggleAssistedDisplay();await flushPromises();
- expect(state.editingScheduleDisplay).toBe(false);expect(wrapper.get('[data-testid="schedule-subject-banner"] [role="alert"]').text()).toBe('Access denied');
+ await state.loadMyScheduleColors();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(true);expect(state.displayPreferencesReady).toBe(false);
+ expect(wrapper.get('[data-testid="schedule-settings-controls"]').element.disabled).toBe(true);
+ expect(wrapper.get('[data-testid="schedule-subject-banner"] [role="alert"]').text()).toBe('Access denied');
+ m.put.mockClear();state.singleColorEnabled=true;state.rowHeightMode='large';state.clientNameDisplay='hidden';
+ await state.saveScheduleColors();await state.saveClientNameDisplay();state.saveDisplayPrefs();await flushPromises();await state.flushPendingDisplaySave();
+ expect(m.put).not.toHaveBeenCalled();
 });
 it('honors custom colors and a uniform palette for school, office, meetings and external items in calendar and agenda views',async()=>{
  const state=await mountGrid();
@@ -223,15 +233,50 @@ it('restores a saved single-color preference on the owner’s next visit',async(
  expect(state.singleColorEnabled).toBe(true);expect(new Set(Object.values(state.displayScheduleColors))).toEqual(new Set(['#789ABC']));
  expect(wrapper.get('input[aria-label="Calendar color"]').element.value).toBe('#789abc');
 });
-it('keeps assisted editing open and retries a failed save before finishing',async()=>{
+it('keeps settings open and retries a failed save before closing without changing the owner',async()=>{
  mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});
- await state.toggleAssistedDisplay();await flushPromises();
+ state.toggleCalendarSettings();await flushPromises();
  state.rowHeightMode='large';await flushPromises();
  m.put.mockRejectedValueOnce(Error('Connection interrupted'));
- await state.toggleAssistedDisplay();await flushPromises();
+ await state.closeCalendarSettings();await flushPromises();
  expect(state.editingScheduleDisplay).toBe(true);expect(wrapper.get('[data-testid="schedule-subject-banner"] [role="alert"]').text()).toContain('could not be saved');
- await state.toggleAssistedDisplay();await flushPromises();
- expect(state.editingScheduleDisplay).toBe(false);
+ await state.closeCalendarSettings();await flushPromises();
+ expect(state.editingScheduleDisplay).toBe(true);expect(state.calendarSettingsOpen).toBe(false);
  expect(wrapper.get('[data-testid="schedule-subject-banner"]').find('[role="alert"]').exists()).toBe(false);
  expect(m.put.mock.calls.at(-1)[1].schedule_display_prefs.rowHeightMode).toBe('large');
+});
+
+it('keeps colors, privacy and layout edits on the selected person after repeatedly opening and closing Settings',async()=>{
+ mockAssistedCalendar();localStorage.setItem('schedule.displayPrefs.v1:7',JSON.stringify({singleColor:'#fedcba',rowHeightMode:'xl',clientNameDisplay:'initials'}));
+ const ownLocal=localStorage.getItem('schedule.displayPrefs.v1:7');
+ const state=await mountGrid({userId:8,mode:'admin'});m.put.mockClear();
+ for(let step=0;step<2;step++){
+  state.toggleCalendarSettings();await flushPromises();state.singleScheduleColor='#abcdef';await state.saveScheduleColors();
+  state.rowHeightMode=step?'xl':'large';state.showAllHours=true;state.showMyRooms=true;await flushPromises();
+  state.clientNameDisplay='hidden';await state.saveClientNameDisplay();await state.closeCalendarSettings();await flushPromises();
+ }
+ expect(m.put.mock.calls.length).toBeGreaterThan(3);
+ expect(m.put.mock.calls.every(([url])=>url==='/users/8/schedule-display-preferences')).toBe(true);
+ expect(localStorage.getItem('schedule.displayPrefs.v1:7')).toBe(ownLocal);
+ expect(JSON.parse(localStorage.getItem('schedule.displayPrefs.v1:8'))).toMatchObject({singleColor:'#abcdef',rowHeightMode:'xl',clientNameDisplay:'hidden',showAllHours:true,showMyRooms:true});
+});
+it('ignores a late previous-owner load and blocks writes while the new owner is loading',async()=>{
+ mockAssistedCalendar();const state=await mountGrid({userId:8,mode:'admin'});let finishOld,finishNew;
+ const get=m.get.getMockImplementation();m.get.mockImplementation((url,options)=>url==='/users/8/schedule-display-preferences'?new Promise(resolve=>{finishOld=resolve;}):url==='/users/9/schedule-display-preferences'?new Promise(resolve=>{finishNew=resolve;}):get(url,options));
+ const old=state.loadMyScheduleColors();await flushPromises();await wrapper.setProps({userId:9});await flushPromises();m.put.mockClear();
+ expect(state.displayPreferenceUserId).toBe(9);expect(state.displayPreferencesReady).toBe(false);
+ state.rowHeightMode='xl';state.saveDisplayPrefs();await state.saveScheduleColors();expect(m.put).not.toHaveBeenCalled();
+ finishNew({data:{...targetPrefs,subject:{...subject,id:9,firstName:'New'},schedule_display_prefs:{...targetPrefs.schedule_display_prefs,singleColor:'#112233',rowHeightMode:'normal'}}});await flushPromises();
+ finishOld({data:targetPrefs});await old;await flushPromises();
+ expect(state.scheduleSubjectName).toBe('New Owner');expect(state.singleScheduleColor).toBe('#112233');expect(state.rowHeightMode).toBe('normal');
+ expect(state.displayPreferencesReady).toBe(true);expect(m.put).not.toHaveBeenCalled();
+});
+
+it('blocks settings when a response identifies a different calendar owner',async()=>{
+ mockAssistedCalendar();const get=m.get.getMockImplementation();
+ m.get.mockImplementation((url,options)=>url==='/users/8/schedule-display-preferences'?Promise.resolve({data:{...targetPrefs,subject:{...subject,id:9}}}):get(url,options));
+ const state=await mountGrid({userId:8,mode:'admin'});m.put.mockClear();
+ expect(state.displayPreferenceUserId).toBe(8);expect(state.displayPreferencesReady).toBe(false);expect(wrapper.get('[data-testid="schedule-settings-controls"]').element.disabled).toBe(true);
+ state.singleScheduleColor='#abcdef';await state.saveScheduleColors();state.saveDisplayPrefs();await state.flushPendingDisplaySave();
+ expect(m.put).not.toHaveBeenCalled();
 });
