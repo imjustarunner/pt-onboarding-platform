@@ -1953,6 +1953,7 @@
               :recurrence-label="editorIsClinical ? sessionRecurrenceLabel(editorSavedSchedule || editorCalendarSchedule) : ''"
               :type-label="editorInfoTypeLabel"
               :status-label="editorIsMeeting ? '' : editorIsSupervision ? supervisionStatusLabel : editorStatus"
+              :school-visit="editorInfoSchoolVisit"
               :modality-label="editorInfoModalityLabel"
               :tenant-label="editorIsSupervision ? supervisionRecordAgencyName || modalTenantLabel : modalTenantLabel"
               :tenant-icon-url="editorTenantIconUrl"
@@ -16482,6 +16483,12 @@ const editorInfoServiceLabel = computed(() => {
   const codes = [...new Set([code, ...editorInfoAddonServiceCodes.value.map(item=>typeof item==='string'?item:item.code)].filter(Boolean))];
   return codes.length ? `${codes.join(' + ')} · ${svc?.name || editorInfoTypeLabel.value || 'Service'}` : '';
 });
+const editorInfoSchoolVisit = computed(() => {
+  const locationId = Number(editorServiceLocationId.value || bookingServiceLocationId.value || 0);
+  const location = (editorServiceLocationOptions.value || []).find(row => Number(row.id) === locationId);
+  return location ? location.isSchool === true || isSchoolVisitSetting(location)
+    : isSchoolVisitSetting(editorSavedSchedule.value) || isSchoolVisitSetting(editorCalendarSchedule.value);
+});
 const editorInfoLocationLabel = computed(() => {
   if (editorIsMeeting.value) {
     if (editorVirtualLink.value) return 'In-app video';
@@ -28231,9 +28238,15 @@ function parseClientIdFromScheduleEvent(evOrItem) {
 }
 
 
+function isSchoolVisitSetting(event) {
+  return event?.serviceSetting?.isSchool === true || event?.calendarLocationKind === 'school'
+    || String(event?.placeOfService ?? event?.place_of_service ?? '').padStart(2, '0') === '03'
+    || event?.locationKind === 'school';
+}
+
 function sessionConfirmationState(ev = null) {
   if (!ev || !isClientSessionScheduleEvent(ev)) return null;
-  if (isScheduleEventCancelled(ev)) return null;
+  if (isScheduleEventCancelled(ev) || isSchoolVisitSetting(ev)) return null;
   if (['tutoring','learning'].includes(ev.businessType) && calendarSessionState(ev)) return null;
   const st = String(ev?.appointmentStatus || ev?.appointment_status || '').trim().toLowerCase();
   if (st === 'in_progress' || st === 'no_show_pending') return null;

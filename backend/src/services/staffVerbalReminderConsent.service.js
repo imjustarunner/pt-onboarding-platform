@@ -185,6 +185,49 @@ async function textChoice(client, person, purpose, program, row, stopped) {
   };
 }
 
+async function intakeRecovery(client, person) {
+  if (!person.phone) return null;
+  const intake = await latestIntakeCommunicationChoices(client.id, client.agency_id, person.id || null, person.email,
+    { matchUnlinkedSigner: true });
+  if (!intake || (intake.guardianUserId && Number(intake.guardianUserId) !== person.id)
+      || (!person.id && (!person.email || String(intake.recipientEmail || '').toLowerCase() !== person.email.toLowerCase()))) return null;
+  const { signedIntakeTextPurposes } = await import('./clientTextConsent.service.js');
+  const recordedChoices = [
+    ...(['scheduling_only', 'yes_restricted'].includes(intake.smsPreference) ? ['reminders'] : []),
+    ...(intake.providerTextingOptIn === 'yes' ? ['care'] : [])
+  ];
+  if (!recordedChoices.length) return null;
+  const documentMatches = normalizeSmsPhone(intake.recipientPhone) === person.phone;
+  const signed = documentMatches ? signedIntakeTextPurposes(intake) : [];
+  const choices = person.textChoices;
+  return {
+    signedAt: intake.signedAt || intake.submittedAt || null,
+    submissionId: Number(intake.submissionId),
+    purposes: signed.filter(purpose => !person.stopped && choices[purpose]?.canEnroll
+      && ['pending', 'no_consent', 'inactive'].includes(choices[purpose].state)),
+    reviewPurposes: recordedChoices.filter(purpose => !signed.includes(purpose)
+      && ['pending', 'no_consent', 'inactive'].includes(choices[purpose]?.state))
+  };
+}
+
+export async function recoverStaffIntakeTextConsent({ user, clientId, input, sendConfirmation, refreshReminders }) {
+  const { agencyId, recipients } = await staffReminderConsentContext(user, clientId, { agencyId: input.agencyId,
+    guardianId: input.recipientId === 'client' ? null : input.recipientId });
+  const person = recipients.find(row => row.id === recipientId(input.recipientId));
+  const recovery = person?.intakeTextRecovery;
+  if (!recovery?.purposes?.length || recovery.submissionId !== Number(input.submissionId)
+      || person.phone !== normalizeSmsPhone(input.phone)) {
+    throw fail('No eligible signed intake is available for this recipient and phone. Refresh and review the saved choices.', 409);
+  }
+  const { activateEnrollmentClientTexts } = await import('./clientTextConsent.service.js');
+  const [result] = await activateEnrollmentClientTexts({
+    agencyId, clientIds: [Number(clientId)], recipientUserId: person.id, submissionId: recovery.submissionId,
+    recovery: { phone: person.phone, email: person.email, purposes: recovery.purposes, staffUserId: Number(user.id) }
+  }, { send: sendConfirmation, refresh: refreshReminders });
+  if (!result?.activated) throw fail(result?.reason || 'The saved intake changed. Refresh and review the current consent.', 409);
+  return result;
+}
+
 export async function staffReminderConsentContext(user, clientId, { guardianId = null, agencyId = null } = {}) {
   const client = await requireStaffTextConsentAccess(user, clientId, agencyId);
   if (guardianId != null && (!Number.isSafeInteger(Number(guardianId)) || Number(guardianId) < 1)) throw fail('Choose a linked guardian.');
@@ -205,6 +248,10 @@ export async function staffReminderConsentContext(user, clientId, { guardianId =
     for (const [purpose, p] of Object.entries(programs)) {
       const row = permissions.find(r => r.purpose === purpose && r.scope_key === p.sender?.scope);
       person.textChoices[purpose] = await textChoice(client, person, purpose, p, row, stopped);
+    }
+    person.intakeTextRecovery = await intakeRecovery(client, person);
+    if (person.intakeTextRecovery) {
+      person.intakeTextRecovery.purposes = person.intakeTextRecovery.purposes.filter(purpose => programs[purpose].deliveryReady);
     }
     person.reminderPreferences = await reminderRecipientPreferences(client, person, {smsReady:programs.reminders.deliveryReady});
     person.lastConsent = person.textChoices.reminders.lastConsent;

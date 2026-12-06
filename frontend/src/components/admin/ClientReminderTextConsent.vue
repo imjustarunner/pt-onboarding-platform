@@ -86,6 +86,17 @@
               {{ program.purpose === 'reminders' ? 'NOREMIND stops appointment reminders.' : 'NOPROVIDER stops provider texts.' }} STOP turns off all texts.
             </p>
           </article>
+          <section v-if="person.intakeTextRecovery?.purposes?.length || person.intakeTextRecovery?.reviewPurposes?.length">
+            <p v-if="person.intakeTextRecovery.purposes.length">
+              This recipient has signed intake consent for {{ intakePurposeLabels(person.intakeTextRecovery.purposes) }}.
+            </p>
+            <button v-if="person.intakeTextRecovery.purposes.length" type="button" class="btn btn-primary"
+              :disabled="busy" @click="activateSavedIntake">Activate signed intake consent</button>
+            <p v-if="person.intakeTextRecovery.reviewPurposes.length" class="pending">
+              Review the original signed form for {{ intakePurposeLabels(person.intakeTextRecovery.reviewPurposes) }}.
+              The saved answers alone do not establish the agreement for this phone and type of text.
+            </p>
+          </section>
           <button v-if="savedPrograms.length" class="btn btn-primary" type="button" :disabled="busy" @click="save(savedPrograms, true)">Activate saved consent</button>
           <form v-if="availablePrograms.length" @submit.prevent="save(selectedPrograms)">
             <h4>Record verbal consent</h4>
@@ -234,6 +245,33 @@ async function load(token = generation) {
     if (token === generation) error.value ||= e.response?.data?.error?.message || 'Unable to load text consent.';
   } finally {
     if (token === generation) loading.value = false;
+  }
+}
+
+const intakePurposeLabels = purposes => purposes.map(purpose => textLabels[purpose].toLowerCase()).join(' and ');
+
+async function activateSavedIntake() {
+  const recipient = person.value;
+  const recovery = recipient?.intakeTextRecovery;
+  if (busy.value || !recovery?.purposes.length) return;
+  const token = generation;
+  busy.value = true;
+  notice.value = '';
+  error.value = '';
+  try {
+    const { data } = await api.post(`/clients/${props.clientId}/reminder-text-consent`, {
+      activateSavedIntake: true, submissionId: recovery.submissionId,
+      recipientId: recipient.id || 'client', phone: recipient.phone, ...(props.agencyId ? { agencyId: props.agencyId } : {})
+    });
+    if (token !== generation) return;
+    notice.value = Object.entries(data.outcomes || {}).map(([purpose, result]) =>
+      outcome({ label: textLabels[purpose] }, { ...result, reminderSchedule: purpose === 'reminders' ? data.reminderSchedule : null })).join(' ');
+    await load(token);
+    if (token === generation && person.value) emit('consent-updated', person.value);
+  } catch (e) {
+    if (token === generation) error.value = e.response?.data?.error?.message || 'Could not activate the saved intake consent.';
+  } finally {
+    if (token === generation) busy.value = false;
   }
 }
 

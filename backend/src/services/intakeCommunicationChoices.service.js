@@ -108,22 +108,32 @@ export async function validateAndStampIntakeCommunications({ link, agencyId, int
   cp.providerTextingActivationStatus = cp.providerTextingOptIn === 'yes' ? 'awaiting_recipient_and_campaign_review' : 'declined';
 }
 
-export async function latestIntakeCommunicationChoices(clientId, agencyId, guardianUserId = null, recipientEmail = null) {
+export async function latestIntakeCommunicationChoices(clientId, agencyId, guardianUserId = null, recipientEmail = null, { matchUnlinkedSigner = false } = {}) {
   const [rows] = await pool.execute(
     `SELECT DISTINCT s.id FROM intake_submissions s
      LEFT JOIN intake_submission_clients ic ON ic.intake_submission_id = s.id
      JOIN intake_links l ON l.id = s.intake_link_id
      WHERE (ic.client_id = ? OR s.client_id = ?) AND s.status = 'submitted'
-       AND (? IS NULL OR s.guardian_user_id = ?)
+       AND (? IS NULL OR s.guardian_user_id = ? OR (? = 1 AND s.guardian_user_id IS NULL))
        AND ((l.scope_type = 'agency' AND l.organization_id = ?)
          OR EXISTS (SELECT 1 FROM organization_affiliations oa WHERE oa.organization_id = l.organization_id AND oa.agency_id = ? AND oa.is_active = TRUE)
          OR EXISTS (SELECT 1 FROM agency_schools sc WHERE sc.school_organization_id = l.organization_id AND sc.agency_id = ? AND sc.is_active = TRUE))
-     ORDER BY s.id DESC LIMIT 20`, [clientId, clientId, guardianUserId, guardianUserId, agencyId, agencyId, agencyId]);
+     ORDER BY s.id DESC LIMIT 20`, [clientId, clientId, guardianUserId, guardianUserId, matchUnlinkedSigner && recipientEmail ? 1 : 0, agencyId, agencyId, agencyId]);
   for (const row of rows) {
     const submission = await IntakeSubmission.findById(row.id);
-    if (recipientEmail && String(submission?.signer_email || '').trim().toLowerCase() !== String(recipientEmail).trim().toLowerCase()) continue;
+    if (recipientEmail && (!matchUnlinkedSigner || !submission?.guardian_user_id)
+      && String(submission?.signer_email || '').trim().toLowerCase() !== String(recipientEmail).trim().toLowerCase()) continue;
     const cp = getIntakeCommunicationChoices(submission?.intake_data);
-    if (cp && (!cp.agencyId || Number(cp.agencyId) === Number(agencyId))) return { ...cp, submissionId: row.id, submittedAt: submission.submitted_at, guardianUserId: submission.guardian_user_id || null, recipientEmail: submission.signer_email || null };
+    if (cp && (!cp.agencyId || Number(cp.agencyId) === Number(agencyId))) {
+      const legacyScheduling = value => String(value || '').trim().toLowerCase() === 'yes_restricted';
+      return {
+        ...cp,
+        emailPreference: legacyScheduling(cp.emailPreference) ? 'scheduling_only' : cp.emailPreference,
+        smsPreference: legacyScheduling(cp.smsPreference) ? 'scheduling_only' : cp.smsPreference,
+        submissionId: row.id, submittedAt: submission.submitted_at, guardianUserId: submission.guardian_user_id || null,
+        recipientEmail: submission.signer_email || null
+      };
+    }
   }
   return null;
 }

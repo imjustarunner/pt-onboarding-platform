@@ -256,6 +256,7 @@ const props = defineProps({
   whenDateLabel: { type: String, default: '' },
   whenTimeLabel: { type: String, default: '' },
   typeLabel: { type: String, default: '' },
+  schoolVisit: { type: Boolean, default: false },
   statusLabel: { type: String, default: '' },
   modalityLabel: { type: String, default: '' },
   tenantLabel: { type: String, default: '' },
@@ -333,6 +334,8 @@ watch(() => [props.clientId,props.canOpenProvider], async () => {
 const statusPretty = computed(() => {
   const s = String(props.statusLabel || '').trim();
   if (!s) return '—';
+  if (props.schoolVisit && ['scheduled', 'confirmed', 'client_confirmed'].includes(s.toLowerCase())) return 'Scheduled';
+  if (props.schoolVisit && /^(canceled|cancelled|late_canceled|late_cancelled)/i.test(s)) return 'Canceled';
   if (props.clientId && s.toLowerCase() === 'scheduled') return 'Unconfirmed';
   if (props.clientId && ['confirmed','client_confirmed'].includes(s.toLowerCase())) return 'Confirmed';
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

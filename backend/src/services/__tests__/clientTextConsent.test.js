@@ -132,6 +132,34 @@ it('does not turn an unsigned, mismatched or declined enrollment into consent',a
   }
   expect(send).not.toHaveBeenCalled();expect(events).toHaveLength(0);
 });
+it('recovers an explicitly signed legacy scheduling choice without activating provider texting', async () => {
+  const cp = { signatureAccepted: true, signerName: 'Test signer', signedAt: input.collectedAt,
+    disclosureHash: 'test-hash', smsPreference: 'yes_restricted', providerTextingOptIn: 'yes',
+    guardianUserId: 55, recipientPhone: phone, submissionId: 90, version: 'legacy',
+    disclosure: 'Appointment reminders', termsUrl: 'https://example.test/terms', privacyUrl: 'https://example.test/privacy' };
+  const recovery = { phone, email: 'guardian@example.test', purposes: ['reminders', 'care'], staffUserId: 7 };
+  const activate = () => activateEnrollmentClientTexts({ agencyId: 2, clientIds: [101], recipientUserId: 55, submissionId: 90, recovery }, options());
+  latestIntakeCommunicationChoices.mockResolvedValue(cp);
+  expect(await activate()).toEqual([expect.objectContaining({ activated: true })]);
+  expect(latestIntakeCommunicationChoices).toHaveBeenCalledWith(101, 2, 55, recovery.email, { matchUnlinkedSigner: true });
+  expect(events.map(event => event.purpose)).toEqual(['reminders']);
+  expect(send).toHaveBeenCalledOnce();
+  expect(await activate()).toEqual([expect.objectContaining({ activated: false })]);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('rejects recovery if a different intake appears while consent is being saved', async () => {
+  const cp = { signatureAccepted: true, signerName: 'Test signer', signedAt: input.collectedAt,
+    disclosureHash: 'test-hash', smsPreference: 'yes_restricted', guardianUserId: 55, recipientPhone: phone,
+    submissionId: 90, version: 'legacy', disclosure: 'Appointment reminders',
+    termsUrl: 'https://example.test/terms', privacyUrl: 'https://example.test/privacy' };
+  latestIntakeCommunicationChoices.mockResolvedValueOnce(cp).mockResolvedValueOnce({ ...cp, submissionId: 91, smsPreference: 'no' });
+  const result = await activateEnrollmentClientTexts({ agencyId: 2, clientIds: [101], recipientUserId: 55, submissionId: 90,
+    recovery: { phone, email: 'guardian@example.test', purposes: ['reminders'] } }, options());
+  expect(result).toEqual([expect.objectContaining({ activated: false })]);
+  expect(events).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+});
 it('sends START confirmations through each configured number with ordinary consent checks',async()=>{
   await record();send.mockClear();
   await confirmClientStartPrograms({sender:programs.reminders,phone,messageId:'carrier-event'},send,{db,loadPrograms:async()=>programs});

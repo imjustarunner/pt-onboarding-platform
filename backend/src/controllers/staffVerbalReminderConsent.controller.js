@@ -1,4 +1,4 @@
-import {staffReminderConsentContext,recordStaffCombinedTextConsent,recordStaffVerbalReminderConsent} from '../services/staffVerbalReminderConsent.service.js';
+import {staffReminderConsentContext,recordStaffCombinedTextConsent,recordStaffVerbalReminderConsent,recoverStaffIntakeTextConsent} from '../services/staffVerbalReminderConsent.service.js';
 import Sms from '../services/vonage.service.js';
 import { refreshClientSessionNotifications } from '../services/sessionPreferenceSchedule.service.js';
 import {logClientAccess} from '../services/clientAccessLog.service.js';
@@ -7,9 +7,10 @@ export async function getStaffReminderConsent(req,res,next){
 }
 export async function saveStaffReminderConsent(req,res,next){
   try {
-    if (req.guardianPreviewMode) return res.status(403).json({error:{message:'Use your own staff account to record consent.'}});
+    if (req.guardianPreviewMode || req.user?.demoMode || req.user?.switchedFromUserId) return res.status(403).json({error:{message:'Use your own staff account to record consent.'}});
     const input = req.body || {};
-    const record = input.purpose === 'both' ? recordStaffCombinedTextConsent : recordStaffVerbalReminderConsent;
+    const record = input.activateSavedIntake === true ? recoverStaffIntakeTextConsent
+      : input.purpose === 'both' ? recordStaffCombinedTextConsent : recordStaffVerbalReminderConsent;
     const result = await record({
       user: req.user, clientId: req.params.id, agencyId: input.agencyId, input,
       sendConfirmation: message => Sms.sendSms(message), refreshReminders: refreshClientSessionNotifications

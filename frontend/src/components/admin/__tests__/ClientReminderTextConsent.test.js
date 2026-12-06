@@ -7,6 +7,20 @@ const person={id:55,name:'Guardian QA',relationship:'guardian',phone:'+130355501
 const context={agencyId:2,version:'2026-11-01.1',disclosure:'The current optional-text disclosure.',recipients:[person],activationBlocked:null};
 beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:structuredClone(context)});api.post.mockResolvedValue({data:{recorded:true,activated:true,confirmation:'accepted'}});});
 async function selected(){const w=mount(Component,{props:{clientId:101}});await flushPromises();await w.find('select').setValue('55');return w;}
+it('activates eligible signed intake consent from the selected recipient without a new attestation', async () => {
+  api.get.mockResolvedValue({ data: { ...context, recipients: [{ ...person, intakeTextRecovery: {
+    submissionId: 90, purposes: ['reminders'], reviewPurposes: ['care']
+  } }] } });
+  api.post.mockResolvedValue({ data: { outcomes: { reminders: { activated: true, confirmation: 'accepted' } } } });
+  const wrapper = await selected();
+  await wrapper.findAll('button').find(button => button.text() === 'Activate signed intake consent').trigger('click');
+  await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/clients/101/reminder-text-consent', {
+    activateSavedIntake: true, submissionId: 90, recipientId: 55, phone: person.phone
+  });
+  expect(wrapper.text()).toContain('Confirmation accepted for sending');
+  wrapper.unmount();
+});
 it('uses only the profile guardian’s account and switches when the profile changes',async()=>{
  const w=mount(Component,{props:{clientId:101,recipientId:55}});
  await flushPromises();
