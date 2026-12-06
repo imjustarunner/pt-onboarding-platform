@@ -31,7 +31,7 @@ beforeEach(async () => {
   lock = reactive({isLocked:false,warningActive:false});
   useSessionLockStore.mockReturnValue(lock);
   routing.push.mockResolvedValue(undefined);
-  api.get.mockResolvedValue({ data: {} });
+  api.get.mockImplementation(async url => ({data: url === '/communications/attention-summary' ? {summary:{unread:0}} : {}}));
   api.patch.mockResolvedValue({ data: {} });
   api.post.mockResolvedValue({ data: { threadRef: { conversationId: 20 } } });
   wrapper = shallowMount(Hub, { global: { stubs: { RouterLink: true, Teleport: false } } });
@@ -1021,6 +1021,19 @@ describe('reading layout and unread navigation', () => {
     expect(state.inboxBadgeCount('unread')).toBe(1);
     state.inboxChannel = 'all';
     expect(state.inboxBadgeCount('unread')).toBe(6);
+  });
+  it('labels an unavailable count and restores the badge on a successful refresh', async () => {
+    state.inboxChannel = 'all';
+    api.get.mockRejectedValue(new Error('Summary unavailable'));
+    await state.loadInboxCounts({fresh:true});
+    await nextTick();
+    expect(wrapper.text()).toContain('Message counts are unavailable');
+    expect(state.channelUnreadCount('all')).toBeNull();
+    api.get.mockResolvedValue({data:{summary:{unread:7, unreadByChannel:{internal:7}}}});
+    await state.loadInboxCounts({fresh:true});
+    await nextTick();
+    expect(wrapper.text()).not.toContain('Message counts are unavailable');
+    expect(state.channelUnreadCount('all')).toBe(7);
   });
   it('shows every channel’s unread badge independently of the open folder and loaded page', async () => {
     state.inboxChannel = 'email';

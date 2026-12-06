@@ -2,7 +2,7 @@ import { assertCompanyEventConversationMember, pruneUserCompanyEventConversation
 import { familyMessageVisibilitySql, assertCanReadFamilySecureMessage, describeFamilySecureThread } from '../services/familySecureMessageAccess.service.js';
 import {listMobileAgencies} from '../services/mobile/agencyScope.service.js';
 import {linkedInternalOrganizationSql} from '../services/mobile/conversa.service.js';
-import { requireCurrentChatAgencyAccess, requireCurrentChatThreadAccess } from '../services/chatResourceAccess.service.js';
+import { requireCurrentChatAgencyAccess, requireCurrentChatThreadAccess, currentChatCollectionFilterSql } from '../services/chatResourceAccess.service.js';
 import {mobileQaAgencyId,mobileQaScopeError} from '../services/mobile/qaConversaScope.service.js';
 import { assertSecureAttachmentPath } from '../services/secureChatAttachment.service.js';
 import { hasChatMessagesAnnouncementColumn, assertInternalChatAttachmentPath, chatAttachmentAccessFields } from '../utils/chatAttachmentPolicy.js';
@@ -858,6 +858,13 @@ async function resolveActiveAgencyIdForOrg(orgId) {
   }
 }
 
+async function chatCollectionScope(req, options = {}) {
+  const strictAgencyId = mobileQaAgencyId(req) || req.auricwellPreview?.agencyId || null;
+  return currentChatCollectionFilterSql(req.user.id, 't', {
+    ...options, requireActiveAgency: Boolean(req.quickView?.mobileDeviceSessionId), strictAgencyId
+  });
+}
+
 export const listMyThreads = async (req, res, next) => {
   try {
     await pruneUserCompanyEventConversations(req.user.id);
@@ -903,6 +910,7 @@ export const listMyThreads = async (req, res, next) => {
     const previewEncryption=await hasChatMessageEncryptionColumns();
     const previewColumns=previewEncryption?', lm.body_ciphertext AS preview_ciphertext,lm.body_iv AS preview_iv,lm.body_auth_tag AS preview_tag,lm.encryption_key_id AS preview_key':'';
     const attachmentCountSql=await hasChatMessageAttachmentsTable()?'(SELECT COUNT(*) FROM chat_message_attachments attachment WHERE attachment.message_id=lm.id)':'0';
+    const currentAccess = await chatCollectionScope(req, { scopeAgencyId: agencyId || null, includeCrossAgencyEvents: true });
     const [rows] = await pool.execute(
       `SELECT t.id AS thread_id,
               t.agency_id,
@@ -951,6 +959,7 @@ export const listMyThreads = async (req, res, next) => {
          ${req.quickView && !req.quickView.mobileDeviceSessionId ? "AND t.message_channel = 'internal'" : ''}
          ${req.quickView?.mobileDeviceSessionId && req.user.role==='school_staff'?"AND t.message_channel='internal'":''}
          ${mobile?'AND a.is_active=1 AND COALESCE(a.is_archived,0)=0':''}
+         AND ${currentAccess}
          AND (td.deleted_at IS NULL OR (lm.created_at IS NOT NULL AND lm.created_at > td.deleted_at))
        ORDER BY t.updated_at DESC`,
       [userId, userId, userId, userId, userId, userId, ...agencyIds]
@@ -1821,6 +1830,7 @@ export const listThreadsInbox = async (req, res, next) => {
     const previewEncryption=await hasChatMessageEncryptionColumns();
     const rootEncryption=previewEncryption?', root.body_ciphertext AS root_ciphertext,root.body_iv AS root_iv,root.body_auth_tag AS root_tag,root.encryption_key_id AS root_key':'';
     const latestEncryption=previewEncryption?', latest.body_ciphertext AS latest_ciphertext,latest.body_iv AS latest_iv,latest.body_auth_tag AS latest_tag,latest.encryption_key_id AS latest_key':'';
+    const currentAccess = await chatCollectionScope(req, { internalOnly: true });
     const [rows] = await pool.execute(
       `SELECT
           root.id AS root_message_id,
@@ -1869,7 +1879,7 @@ export const listThreadsInbox = async (req, res, next) => {
        ) mx ON mx.parent_message_id = root.id
        JOIN chat_messages latest ON latest.id = mx.max_id
        JOIN users lu ON lu.id = latest.sender_user_id
-      WHERE t.message_channel = 'internal' AND root.parent_message_id IS NULL
+      WHERE t.message_channel = 'internal' AND root.parent_message_id IS NULL AND ${currentAccess}
         AND (
           ${req.quickView?.mobileDeviceSessionId?'TRUE OR ':''}root.sender_user_id = ?
           OR EXISTS (
@@ -1943,6 +1953,7 @@ export const listMentionsInbox = async (req, res, next) => {
     if (agencyClause) sqlParams.push(agencyId);
 
     const mobileCutoff=mobileInboxCutoff(req,sqlParams,'mn.created_at','m.id');
+    const currentAccess = await chatCollectionScope(req, { internalOnly: true });
     const [rows] = await pool.execute(
       `SELECT
           m.id AS message_id,
@@ -1972,7 +1983,7 @@ export const listMentionsInbox = async (req, res, next) => {
        JOIN chat_threads t ON t.id = m.thread_id
        JOIN chat_thread_participants tp ON tp.thread_id = t.id AND tp.user_id = ?
        JOIN users u ON u.id = m.sender_user_id
-      WHERE t.message_channel = 'internal' AND mn.mentioned_user_id = ?
+      WHERE t.message_channel = 'internal' AND mn.mentioned_user_id = ? AND ${currentAccess}
         ${agencyClause} ${mobileCutoff}
         ${req.quickView?.mobileDeviceSessionId?`AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=${Number(me)})`:''}
         ${req.quickView?.mobileDeviceSessionId && ['unread','needs'].includes(req.query.filter)?`AND ${mobileUnreadMessage(req)}`:''}
@@ -2390,6 +2401,7 @@ export const listFilesInbox = async (req, res, next) => {
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(limitRaw, 100)) : 50;
     const sqlParams=[req.user.id,req.user.id];const mobileCutoff=mobileInboxCutoff(req,sqlParams,'a.created_at','a.id');
     const qaAgencyId=mobileQaAgencyId(req);if(qaAgencyId)sqlParams.push(qaAgencyId);
+    const currentAccess = await chatCollectionScope(req, { internalOnly: true });
     const [rows] = await pool.execute(
       `SELECT a.id, a.message_id, a.file_path, a.mime_type, a.file_kind, a.original_filename,
               a.byte_size, a.created_at,
@@ -2402,7 +2414,7 @@ export const listFilesInbox = async (req, res, next) => {
        INNER JOIN chat_thread_participants p ON p.thread_id = t.id AND p.user_id = ?
        LEFT JOIN users u ON u.id = m.sender_user_id
        LEFT JOIN chat_message_deletes d ON d.message_id = m.id AND d.user_id = ?
-       WHERE t.message_channel = 'internal' AND d.message_id IS NULL ${mobileCutoff} ${qaAgencyId?'AND t.agency_id=?':''}
+       WHERE t.message_channel = 'internal' AND d.message_id IS NULL AND ${currentAccess} ${mobileCutoff} ${qaAgencyId?'AND t.agency_id=?':''}
          ${req.quickView?.mobileDeviceSessionId && req.query.filter==='unread'?`AND ${mobileUnreadMessage(req)}`:req.quickView?.mobileDeviceSessionId && req.query.filter==='needs'?'AND 1=0':''}
        ORDER BY a.created_at DESC,a.id DESC
        LIMIT ${limit}`,
@@ -2448,6 +2460,7 @@ export const listBookmarksInbox = async (req, res, next) => {
     if (!(await tableExists('chat_message_bookmarks'))) {
       return res.json({ bookmarks: [] });
     }
+    const currentAccess = await chatCollectionScope(req, { internalOnly: true });
     const [rows] = await pool.execute(
       `SELECT b.message_id, b.created_at AS bookmarked_at,
               m.thread_id, m.body, m.sender_user_id, m.created_at,
@@ -2458,7 +2471,7 @@ export const listBookmarksInbox = async (req, res, next) => {
        INNER JOIN chat_threads t ON t.id = m.thread_id
        INNER JOIN chat_thread_participants p ON p.thread_id = t.id AND p.user_id = ?
        LEFT JOIN users u ON u.id = m.sender_user_id
-       WHERE t.message_channel = 'internal' AND b.user_id = ?
+       WHERE t.message_channel = 'internal' AND b.user_id = ? AND ${currentAccess}
        ORDER BY b.created_at DESC
        LIMIT 100`,
       [req.user.id, req.user.id]
@@ -2536,6 +2549,7 @@ export const listPinsInbox = async (req, res, next) => {
     if (!(await tableExists('chat_thread_pins'))) {
       return res.json({ pins: [] });
     }
+    const currentAccess = await chatCollectionScope(req, { internalOnly: true });
     const [rows] = await pool.execute(
       `SELECT pin.thread_id, pin.message_id, pin.pinned_by_user_id, pin.created_at AS pinned_at,
               m.body, m.sender_user_id, m.created_at,
@@ -2543,10 +2557,10 @@ export const listPinsInbox = async (req, res, next) => {
               u.first_name AS sender_first_name, u.last_name AS sender_last_name
        FROM chat_thread_pins pin
        INNER JOIN chat_messages m ON m.id = pin.message_id
-       INNER JOIN chat_threads t ON t.id = pin.thread_id
+       INNER JOIN chat_threads t ON t.id = pin.thread_id AND m.thread_id=t.id
        INNER JOIN chat_thread_participants p ON p.thread_id = t.id AND p.user_id = ?
        LEFT JOIN users u ON u.id = m.sender_user_id
-       WHERE t.message_channel = 'internal'
+       WHERE t.message_channel = 'internal' AND ${currentAccess}
        ORDER BY pin.created_at DESC
        LIMIT 100`,
       [req.user.id]

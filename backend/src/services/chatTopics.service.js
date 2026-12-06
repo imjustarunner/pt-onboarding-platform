@@ -1,9 +1,11 @@
+import { requireCurrentChatThreadAccess } from './chatResourceAccess.service.js';
 import { randomUUID } from 'node:crypto';
 import pool from '../config/database.js';
 
 export async function resolveChatTopic({ threadId, userId, topicId = null, legacyRootMessageId = null, subject = null }) {
   const [members] = await pool.execute('SELECT 1 FROM chat_thread_participants WHERE thread_id = ? AND user_id = ? LIMIT 1', [threadId, userId]);
   if (!members.length) throw Object.assign(new Error('Chat topic not found'), { status: 404 });
+  await requireCurrentChatThreadAccess(userId, threadId);
   if (topicId) {
     const [topics] = await pool.execute('SELECT id FROM chat_topics WHERE id = ? AND thread_id = ? LIMIT 1', [topicId, threadId]);
     if (!topics.length) throw Object.assign(new Error('Chat topic not found'), { status: 404 });
@@ -44,5 +46,6 @@ export async function findExistingTopicThread({ userId, otherUserId, topicId, le
     [userId, otherUserId, topicId || legacyRootMessageId || threadId,
       ...(agencyId != null ? [agencyId] : []), ...(messageChannel != null ? [messageChannel] : [])]);
   if (!rows.length) throw Object.assign(new Error('Chat topic not found for this recipient'), { status: 404 });
+  await requireCurrentChatThreadAccess(userId, Number(rows[0].thread_id));
   return Number(rows[0].thread_id);
 }

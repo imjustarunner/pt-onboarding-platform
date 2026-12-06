@@ -1,3 +1,4 @@
+import { assignedLegacyProviderSql, currentSecureProviderSql } from './secureProviderPredicate.js';
 import pool from '../config/database.js';
 import { guardianContactRows, sharedGuardianContact } from './guardianContactSharing.service.js';
 import {clientAgencyMembership,listClientServices} from './clientServiceEnrollment.service.js';
@@ -49,12 +50,9 @@ export async function clientSecureAudience(clientId, db = pool, context = {}) {
   const guardians = participants.filter(p => p.role === 'guardian').map(p => p.id);
   const [providers] = await db.execute(
     `SELECT DISTINCT u.id, u.first_name, u.last_name FROM users u
-     WHERE LOWER(u.status) IN ('active', 'active_employee','ehr_only') AND u.is_active=1 AND COALESCE(u.is_archived,0)=0
-       AND u.terminated_at IS NULL AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
-       AND u.role IN ('provider','provider_plus','intern','intern_plus','clinician','therapist','supervisor','clinical_practice_assistant','admin','super_admin') AND
-       ((?=1 AND u.id=?) OR (?=0 AND (
-        (u.id = ? AND NOT EXISTS(SELECT 1 FROM client_provider_assignments ended WHERE ended.client_id=? AND ended.provider_user_id=u.id))
-        OR u.id IN (SELECT provider_user_id FROM client_provider_assignments WHERE client_id = ? AND is_active = 1))))
+     WHERE ${currentSecureProviderSql} AND
+       ((?=1 AND u.id=?) OR (?=0 AND
+        ${assignedLegacyProviderSql('?','?')}))
        AND EXISTS (SELECT 1 FROM user_agencies ua WHERE ua.user_id=u.id AND ua.agency_id=? AND ua.is_active=1)
        AND (? IS NULL OR u.id=?)`, [service?1:0,service?.provider_user_id||0,service?1:0,owningAgency===agencyId?client.provider_id:null,clientId,clientId,agencyId,service?Number(service.provider_user_id):null,service?Number(service.provider_user_id):null]);
   for (const provider of providers) participants.push({ id: Number(provider.id), name: [provider.first_name, provider.last_name].filter(Boolean).join(' '), role: 'provider' });
@@ -73,7 +71,7 @@ export async function ensureClientSecureConversation({ clientId, actorUserId, ag
   return familySharedConversations.open({clientId,userId:actorUserId,agencyId,serviceId});
 }
 
-export async function refreshClientSecureAccess(threadId, actorUserId) {
+export async function refreshClientSecureAccess(threadId, actorUserId, { pruneParticipants = true } = {}) {
   const {familySharedConversations}=await import('./familySharedConversations.service.js');
   if(await familySharedConversations.requireAccess(actorUserId,threadId))return;
   const {assertDependentThreadAccess}=await import('./dependentPortalMessages.service.js');
@@ -103,5 +101,5 @@ export async function refreshClientSecureAccess(threadId, actorUserId) {
   const audience=await clientSecureAudience(rows[0].client_id,pool,{agencyId:rows[0].agency_id,serviceId:rows[0].service_enrollment_id});
   const [[member]]=await pool.execute('SELECT user_id FROM chat_thread_participants WHERE thread_id=? AND user_id=?',[threadId,actorUserId]);
   if(!member||!audience.userIds.includes(Number(actorUserId)))throw Object.assign(new Error('Your access to this historical secure conversation has changed.'),{status:403});
-  if(audience.userIds.length)await pool.execute(`DELETE FROM chat_thread_participants WHERE thread_id=? AND user_id NOT IN (${audience.userIds.map(()=>'?').join(',')})`,[threadId,...audience.userIds]);
+  if(pruneParticipants && audience.userIds.length)await pool.execute(`DELETE FROM chat_thread_participants WHERE thread_id=? AND user_id NOT IN (${audience.userIds.map(()=>'?').join(',')})`,[threadId,...audience.userIds]);
 }

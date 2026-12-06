@@ -80,8 +80,8 @@
           <button type="button" class="btn btn-secondary btn-sm" @click="openGroupPicker">Choose a group</button>
         </div>
         <div class="msg-hub-memberships">
-          <button type="button" :aria-pressed="selectedGroupInboxId == null && !selectedReviewCategory && navId !== claimedTicketNoticeCategory" @click="selectGroupInbox(null)">All groups <span class="msg-hub-channel-count">{{ channelUnreadCount('group') }}</span></button>
-          <button v-for="box in visibleDepartmentInboxes" :key="`department-${box.id}`" type="button" :title="box.from_email" :aria-pressed="String(selectedGroupInboxId) === String(box.id)" @click="selectGroupInbox(box.id)"><GroupEmailBadge :mailbox="box" /><span class="msg-hub-channel-count">{{ groupMailboxCount(box, 'unreadByInbox') }}</span></button>
+          <button type="button" :aria-pressed="selectedGroupInboxId == null && !selectedReviewCategory && navId !== claimedTicketNoticeCategory" @click="selectGroupInbox(null)">All groups <span v-if="!countsUnavailable" class="msg-hub-channel-count">{{ channelUnreadCount('group') }}</span></button>
+          <button v-for="box in visibleDepartmentInboxes" :key="`department-${box.id}`" type="button" :title="box.from_email" :aria-pressed="String(selectedGroupInboxId) === String(box.id)" @click="selectGroupInbox(box.id)"><GroupEmailBadge :mailbox="box" /><span v-if="!countsUnavailable" class="msg-hub-channel-count">{{ groupMailboxCount(box, 'unreadByInbox') }}</span></button>
           <span class="msg-hub-group-label">Email notices</span>
           <button v-for="category in reviewCategories" :key="category.id" type="button" :aria-pressed="selectedReviewCategory === category.id" @click="selectReviewCategory(category.id)">{{ category.label }} <span class="msg-hub-review-count">{{ inboxCounts.reviewByCategory?.[category.id] || 0 }} to review</span></button>
           <button type="button" :aria-pressed="navId === claimedTicketNoticeCategory" @click="openGroupClaimedTicketNotices">
@@ -97,6 +97,7 @@
       <button type="button" class="btn btn-secondary" :disabled="reviewingNotices || !inboxCounts.reviewByCategory?.[selectedReviewCategory]" @click="reviewAllNotices">{{ reviewingNotices ? 'Updating…' : 'Mark all reviewed' }}</button>
     </div>
     <div v-if="error || (isConversationMode || isQueuedMode) && listLoadError" class="msg-hub-error" role="alert">{{ error || listLoadError }}</div>
+    <p v-if="countsUnavailable && !isTicketQueue" class="msg-hub-group-help" role="status">Message counts are unavailable. Refresh to try again.</p>
     <div v-if="isConversationMode && partialListNotice && !listLoadError" class="msg-hub-group-help" role="status">{{ partialListNotice }}</div>
 
     <div class="msg-hub-reading-controls" role="toolbar" aria-label="Reading layout">
@@ -491,7 +492,7 @@
 
           <div v-else class="msg-hub-empty">
             <p>{{ listLoadError ? 'Messages could not be loaded. Please try Refresh.' : emptyListCopy }}</p>
-            <button v-if="navId === 'unread' && !selectedReviewCategory && inboxChannel !== 'all' && inboxCounts.unread > inboxBadgeCount('unread')" type="button" class="btn btn-secondary" @click="selectInboxChannel('all')">Show unread across all channels ({{ inboxCounts.unread }})</button>
+            <button v-if="!countsUnavailable && navId === 'unread' && !selectedReviewCategory && inboxChannel !== 'all' && inboxCounts.unread > inboxBadgeCount('unread')" type="button" class="btn btn-secondary" @click="selectInboxChannel('all')">Show unread across all channels ({{ inboxCounts.unread }})</button>
             <button
               v-if="navSection !== 'tools' && !selectedReviewCategory && !isTicketQueue"
               type="button"
@@ -2383,6 +2384,8 @@ watch(() => {
   }
 });
 
+const failedCountScope = ref(null);
+const countsUnavailable = computed(() => failedCountScope.value !== null && failedCountScope.value === currentCountScope());
 const inboxCounts = ref({ unread: 0, snoozed: 0, unknown: 0, queued: 0 });
 const showResolveUnknown = ref(false);
 const snoozeMenuFor = ref(null);
@@ -4838,8 +4841,11 @@ async function readAttentionSummaries(ids, params, signal) {
       agencyScopes: scopes.length > 1 ? JSON.stringify(scopes) : undefined },
     signal
   });
-  if (scopes.length === 1) return [data?.summary || {}];
-  if (!Array.isArray(data?.pages) || data.pages.some(page => page?.unavailable)) throw new Error('Some message counts are unavailable.');
+  if (scopes.length === 1) {
+    if (!data?.summary) throw new Error('Message counts are unavailable.');
+    return [data.summary];
+  }
+  if (!Array.isArray(data?.pages) || data.pages.some(page => page?.unavailable || (!page?.inaccessible && !page?.summary))) throw new Error('Some message counts are unavailable.');
   return data.pages.filter(page => !page.inaccessible).map(page => page.summary || {});
 }
 
@@ -4876,8 +4882,12 @@ function loadInboxCounts({ passive = false, fresh = false } = {}) {
         scopedCountScope.value = countScope;
         scopedInboxCounts.value = mergeInboxSummaries(scoped);
       } else scopedInboxCounts.value = null;
+      failedCountScope.value = null;
       return true;
-    } catch { return false; }
+    } catch {
+      if (!signal.aborted && countScope === currentCountScope()) failedCountScope.value = countScope;
+      return false;
+    }
   }, { recentMs: passive ? backgroundRefreshMs : 0, fresh });
 }
 
@@ -4885,6 +4895,7 @@ function inboxBadgeCount(id) {
   if (isTicketQueue.value) return id === 'unread' ? ticketUnreadCounts.value[navId.value === 'my_tickets' ? 'mine' : 'total'] : 0;
   if (id === 'drafts') return emailWorkspace.value?.draftCount || 0;
   if (id === 'needs_attention') return emailWorkspace.value?.attentionCount || 0;
+  if (countsUnavailable.value) return null;
   if (id === claimedTicketNoticeCategory) {
     if (inboxChannel.value === 'group' && selectedDepartment.value) return groupMailboxCount(selectedDepartment.value, 'claimedTicketNoticesByInbox');
     const counts = inboxCounts.value.claimedTicketNoticesByChannel || {};
@@ -4907,6 +4918,7 @@ function inboxBadgeCount(id) {
 }
 
 function channelUnreadCount(channel) {
+  if (countsUnavailable.value) return null;
   const count = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0;
   if (channel === 'all') return count(inboxCounts.value.unread);
   const counts = inboxCounts.value.unreadByChannel || {};

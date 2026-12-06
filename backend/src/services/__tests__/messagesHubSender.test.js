@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ execute: vi.fn(), list: vi.fn() }));
-vi.mock('../../config/database.js', () => ({ default: { execute: mocks.execute } }));
+vi.mock('../chatResourceAccess.service.js', () => ({ currentChatCollectionFilterSql: async () => '1=1' }));
+vi.mock('../communicationResourcePrincipal.service.js', () => ({
+  resolveCommunicationResourcePrincipal: async (viewer, agencyId) => ({ principal: { ...viewer, scopedAgencyId: agencyId } })
+}));
+vi.mock('../../config/database.js', () => ({ default: { execute: mocks.execute }, onTableWrite: vi.fn() }));
 vi.mock('../../models/CommunicationConversation.model.js', () => ({ default: { list: mocks.list } }));
 vi.mock('../hubMessageReactions.service.js', () => ({ listMessageReactions: vi.fn() }));
 vi.mock('../communicationDirectory.service.js', () => ({ searchCommunicationDirectory: vi.fn(), listCommunicationDirectoryByKind: vi.fn() }));

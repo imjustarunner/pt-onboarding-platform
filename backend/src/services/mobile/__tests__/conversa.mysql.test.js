@@ -46,7 +46,7 @@ describe.runIf(process.env.MOBILE_MYSQL_TEST==='1')('personal mobile inbox SQL',
     CREATE TABLE clients(id INT PRIMARY KEY,full_name VARCHAR(100),initials VARCHAR(10),contact_phone VARCHAR(20),agency_id INT,created_via_dev_fill BOOLEAN DEFAULT 0);
     CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,relationship_type VARCHAR(24),relationship_title VARCHAR(30),access_enabled BOOLEAN);
     ALTER TABLE users ADD first_name VARCHAR(50),ADD last_name VARCHAR(50),ADD phone_number VARCHAR(20),ADD personal_phone VARCHAR(20),ADD work_phone VARCHAR(20),ADD is_active BOOLEAN DEFAULT 1;
-    ALTER TABLE users ADD username VARCHAR(100), ADD is_archived BOOLEAN DEFAULT 0;
+    ALTER TABLE users ADD username VARCHAR(100), ADD is_archived BOOLEAN DEFAULT 0, ADD is_assistant_account BOOLEAN DEFAULT 0, ADD status VARCHAR(40) DEFAULT NULL;
     ALTER TABLE email_sender_identities ADD agency_id INT;
     CREATE TABLE user_communications(id INT AUTO_INCREMENT PRIMARY KEY,agency_id INT,template_type VARCHAR(60),subject VARCHAR(100),metadata JSON);
     CREATE TABLE support_ticket_email_messages(ticket_id INT,direction VARCHAR(10),from_email VARCHAR(100),from_name VARCHAR(100),internet_message_id VARCHAR(255));

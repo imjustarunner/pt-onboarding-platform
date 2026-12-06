@@ -1,3 +1,4 @@
+import { requireCurrentChatThreadAccess } from '../services/chatResourceAccess.service.js';
 import pool from '../config/database.js';
 
 const positiveId = (value) => (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)))
@@ -14,6 +15,7 @@ async function assertPulseAccess(userId, threadId) {
     [userId, threadId]
   );
   if (!rows.length) throw Object.assign(new Error('Access denied to this conversation’s Pulse'), { status: 403 });
+  await requireCurrentChatThreadAccess(userId, threadId);
 }
 
 export async function recordMessageViews(req, res, next) {

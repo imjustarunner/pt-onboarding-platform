@@ -1,5 +1,10 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({execute:vi.fn(),decrypt:vi.fn(),refresh:vi.fn(),rows:[],attachments:true}));
+// These fixture queries isolate presentation and legacy scope behavior. The actual
+// collection predicate and revoked/specialized cases are tested in current-access.test.mjs.
+vi.mock('../../chatResourceAccess.service.js', async importOriginal => ({
+ ...await importOriginal(),currentChatCollectionFilterSql:async()=> '1=1'
+}));
 vi.mock('../../../config/database.js',()=>({default:{execute:mocks.execute}}));
 vi.mock('../../../models/User.model.js',()=>({default:{findById:vi.fn(async()=>({id:1,role:'provider'})),getAgencies:vi.fn(async()=>[{id:20}])}}));
 vi.mock('../../../models/ClientGuardian.model.js',()=>({default:{}}));

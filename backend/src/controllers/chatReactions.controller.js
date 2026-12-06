@@ -1,3 +1,4 @@
+import { requireCurrentChatThreadAccess } from '../services/chatResourceAccess.service.js';
 import { canReadFamilySecureMessage } from '../services/familySecureMessageAccess.service.js';
 import pool from '../config/database.js';
 
@@ -20,7 +21,11 @@ const VALID_EMOJI = new Set([
 const isIconRef = (v) => /^icon:\d+$/.test(String(v || ''));
 
 async function assertCallerInThreadForMessage(userId, messageId) {
-  return canReadFamilySecureMessage({userId,messageId});
+  const [[message]] = await pool.execute('SELECT thread_id FROM chat_messages WHERE id=? LIMIT 1', [messageId]);
+  if (!message) return false;
+  try { await requireCurrentChatThreadAccess(userId, message.thread_id); }
+  catch (error) { if ([403,404].includes(error.status)) return false; throw error; }
+  return canReadFamilySecureMessage({userId,messageId,threadId:message.thread_id,checkCurrent:false});
 }
 
 export const addReaction = async (req, res, next) => {

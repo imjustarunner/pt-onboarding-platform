@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+// The resource policy has its own revocation/denial tests; isolate topic routing here.
+vi.mock('../chatResourceAccess.service.js', async importOriginal => ({
+  ...await importOriginal(), requireCurrentChatThreadAccess: async () => {}
+}));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() }, onTableWrite: vi.fn(() => () => {}) }));
 vi.mock('../../controllers/chat.controller.js', () => ({ findOrCreateDirectThread: vi.fn(), findExistingDirectThreadBetweenUsers: vi.fn(), assertThreadAccess: vi.fn() }));
 vi.mock('../unifiedInbox.service.js', () => ({ composeNewEmail: vi.fn() }));

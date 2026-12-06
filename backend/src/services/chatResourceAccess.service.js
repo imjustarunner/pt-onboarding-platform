@@ -1,3 +1,4 @@
+import { createChatCollectionAccess } from './chatCurrentAccessPolicy.js';
 import pool from '../config/database.js';
 import User from '../models/User.model.js';
 import { isInactiveStaffAccount } from '../utils/staffEligibility.js';
@@ -40,11 +41,12 @@ export async function requireCurrentChatAgencyAccess(reqUser, agencyId, organiza
   throw denied();
 }
 
-export async function requireCurrentChatThreadAccess(userId, threadId, { requireActiveAgency = false } = {}) {
+export async function requireCurrentChatThreadAccess(userId, threadId, { requireActiveAgency = false, collectionRead = false } = {}) {
   if (!validId(userId) || !validId(threadId)) throw denied();
   // These existing policies revalidate immutable family audiences, dependent
   // portal access and deliberately shared company-event invitations.
-  await refreshClientSecureAccess(threadId, userId);
+  if (collectionRead) await refreshClientSecureAccess(threadId, userId, { pruneParticipants: false });
+  else await refreshClientSecureAccess(threadId, userId);
   if (await assertCompanyEventConversationMember({ threadId, userId })) return true;
   if (requireActiveAgency) return requireMobileThreadMembership(userId, threadId);
 
@@ -59,4 +61,16 @@ export async function requireCurrentChatThreadAccess(userId, threadId, { require
     && !thread.client_id && thread.message_channel !== 'secure';
   if (ordinary) return requireMobileThreadMembership(userId, threadId);
   return true;
+}
+
+// Query-time guard used by collection consumers. The reader above remains
+// the authority for specialized and historical conversation access.
+const prepareCurrentChatCollectionAccess = createChatCollectionAccess({
+  db: pool,
+  readAccess: (userId, agencyId) => readAgencyAccess(userId, agencyId),
+  requireSpecialAccess: (uid, id, opts) => requireCurrentChatThreadAccess(uid, id, { ...opts, collectionRead: true }),
+  batchLegacyProviders: true
+});
+export async function currentChatCollectionFilterSql(userId, alias = 't', options = {}) {
+  return (await prepareCurrentChatCollectionAccess(userId, options))(alias);
 }

@@ -1,6 +1,8 @@
+import { currentChatCollectionFilterSql } from './chatResourceAccess.service.js';
+import { resolveCommunicationResourcePrincipal } from './communicationResourcePrincipal.service.js';
 import { messageFeedBoundary, messageFeedPosition } from '../utils/messageFeedCursor.js';
 import { pruneUserCompanyEventConversations } from './companyEventConversation.service.js';
-import { familyMessageVisibilitySql, currentSecureThreadFilterSql } from './familySecureMessageAccess.service.js';
+import { familyMessageVisibilitySql } from './familySecureMessageAccess.service.js';
 import { resolveClientForSecureRecipients, refreshClientSecureAccess } from './clientSecureConversation.service.js';
 import { protectSecurePreview } from './secureMessageBoundary.service.js';
 import { messageSender } from '../utils/messageSender.js';
@@ -1204,6 +1206,7 @@ export async function browseHubPeople({
 
     // Also include internal/secure chat recipients you messaged recently.
     try {
+      const currentAccess = await currentChatCollectionFilterSql(userId, 't', { strictAgencyIds: ids, threadTypes: ['direct'] });
       const [chatRows] = await pool.execute(
         `SELECT t.agency_id,
                 p_other.user_id AS other_user_id,
@@ -1215,6 +1218,7 @@ export async function browseHubPeople({
          JOIN chat_thread_participants p_other
            ON p_other.thread_id = t.id AND p_other.user_id <> ?
          WHERE m.sender_user_id = ?
+           AND ${currentAccess} AND ${familyMessageVisibilitySql(userId)}
            AND t.agency_id IN (${ph})
          GROUP BY t.agency_id, p_other.user_id
          ORDER BY last_at DESC
@@ -1381,15 +1385,16 @@ export async function browseHubPeople({
     }
 
     try {
+      const currentAccess = await currentChatCollectionFilterSql(userId, 't', { strictAgencyIds: ids, threadTypes: ['direct'] });
       const [dmRows] = await pool.execute(
         `SELECT other.user_id AS other_user_id, t.agency_id, MAX(lm.created_at) AS last_at
          FROM chat_threads t
          INNER JOIN chat_thread_participants me ON me.thread_id = t.id AND me.user_id = ?
          INNER JOIN chat_thread_participants other ON other.thread_id = t.id AND other.user_id <> ?
          LEFT JOIN chat_messages lm ON lm.id = (
-           SELECT m.id FROM chat_messages m WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1
+           SELECT m.id FROM chat_messages m WHERE m.thread_id = t.id AND ${familyMessageVisibilitySql(userId)} ORDER BY m.id DESC LIMIT 1
          )
-         WHERE t.agency_id IN (${ph}) AND t.thread_type = 'direct'
+         WHERE t.agency_id IN (${ph}) AND t.thread_type = 'direct' AND ${currentAccess}
          GROUP BY other.user_id, t.agency_id
          ORDER BY last_at DESC
          LIMIT ${lim}`,
@@ -2137,6 +2142,7 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
 async function loadSmsTimeline({ agencyId, actorUserId, clientId, contactId, limit = 40, beforeId = null }) {
   if (!clientId && !contactId) return [];
   try {
+    await resolveCommunicationResourcePrincipal({ id: actorUserId, role: 'provider' }, agencyId, { restrictBroadMailboxRole: true });
     const conversationId = `(SELECT c.id FROM communication_conversations c
       WHERE c.agency_id=message_logs.agency_id AND c.channel='sms'
         AND c.external_thread_id=message_logs.sms_thread_key
@@ -2192,6 +2198,7 @@ export function normalizeHubEmailSubjectKey(subject) {
 }
 
 async function hubDepartmentEmailScope({ agencyId, userId }) {
+  await resolveCommunicationResourcePrincipal({ id: userId, role: 'provider' }, agencyId, { restrictBroadMailboxRole: true });
   const [{ loadGroupEmailInboxScope }, { groupEmailConversationSql }] = await Promise.all([
     import('./unifiedInbox.service.js'), import('./groupEmailConversationPolicy.js')
   ]);
@@ -2417,7 +2424,7 @@ export async function markChatThreadReadToLatest({ threadId, userId } = {}) {
   const tid = Number(threadId || 0);
   const uid = Number(userId || 0);
   if (!tid || !uid) return false;
-  await refreshClientSecureAccess(tid,uid);
+  await assertThreadAccess(uid, tid);
   const [rows] = await pool.execute(
     `SELECT MAX(m.id) AS max_id FROM chat_messages m WHERE thread_id = ? AND ${familyMessageVisibilitySql(uid)}`,
     [tid]
@@ -2442,12 +2449,14 @@ export async function markChatThreadReadToLatest({ threadId, userId } = {}) {
 export async function markHubPersonRead({ agencyId, userId, person, includeEmail = true, channel = 'internal' } = {}) {
   const uid = Number(userId || 0);
   if (!uid || !person) return { chat: 0, email: 0 };
-  const aid = Number(person.agencyId || agencyId || 0) || null;
+  const aid = Number(person.agencyId || agencyId || 0);
+  if (!Number.isSafeInteger(aid) || aid < 1) throw Object.assign(new Error('Choose an organization for this conversation'), { status: 400 });
   let chat = 0;
   let email = 0;
 
   if (person.userId) {
     try {
+      const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId: aid });
       const [threadRows] = await pool.execute(
         `SELECT t.id AS thread_id
          FROM chat_threads t
@@ -2455,8 +2464,8 @@ export async function markHubPersonRead({ agencyId, userId, person, includeEmail
            ON p_me.thread_id = t.id AND p_me.user_id = ?
          INNER JOIN chat_thread_participants p_other
            ON p_other.thread_id = t.id AND p_other.user_id = ?
-         WHERE t.thread_type = 'direct' AND t.message_channel = ?`,
-        [uid, Number(person.userId), channel]
+         WHERE t.thread_type = 'direct' AND t.message_channel = ? AND t.agency_id = ? AND ${currentAccess}`,
+        [uid, Number(person.userId), channel, aid]
       );
       for (const row of threadRows || []) {
         const ok = await markChatThreadReadToLatest({ threadId: row.thread_id, userId: uid });
@@ -2511,7 +2520,7 @@ export async function markChatThreadUnread({ threadId, userId } = {}) {
   const tid = Number(threadId || 0);
   const uid = Number(userId || 0);
   if (!tid || !uid) return false;
-  await refreshClientSecureAccess(tid,uid);
+  await assertThreadAccess(uid, tid);
   const [rows] = await pool.execute(
     `SELECT MAX(m.id) AS last_inbound
      FROM chat_messages m
@@ -2539,12 +2548,14 @@ export async function markChatThreadUnread({ threadId, userId } = {}) {
 export async function markHubPersonUnread({ agencyId, userId, person } = {}) {
   const uid = Number(userId || 0);
   if (!uid || !person) return { chat: 0, email: 0 };
-  const aid = Number(person.agencyId || agencyId || 0) || null;
+  const aid = Number(person.agencyId || agencyId || 0);
+  if (!Number.isSafeInteger(aid) || aid < 1) throw Object.assign(new Error('Choose an organization for this conversation'), { status: 400 });
   let chat = 0;
   let email = 0;
 
   if (person.userId) {
     try {
+      const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId: aid });
       const [threadRows] = await pool.execute(
         `SELECT t.id AS thread_id
          FROM chat_threads t
@@ -2552,8 +2563,8 @@ export async function markHubPersonUnread({ agencyId, userId, person } = {}) {
            ON p_me.thread_id = t.id AND p_me.user_id = ?
          INNER JOIN chat_thread_participants p_other
            ON p_other.thread_id = t.id AND p_other.user_id = ?
-         WHERE t.thread_type = 'direct'`,
-        [uid, Number(person.userId)]
+         WHERE t.thread_type = 'direct' AND t.agency_id = ? AND ${currentAccess}`,
+        [uid, Number(person.userId), aid]
       );
       for (const row of threadRows || []) {
         const ok = await markChatThreadUnread({ threadId: row.thread_id, userId: uid });
@@ -2700,21 +2711,24 @@ export async function getHubPersonFiles({ agencyId, userId, personKey, limit = 2
       const email = String(person.email).trim().toLowerCase();
       const uid = Number(userId || 0);
       if (uid) {
+        const aid = Number(person.agencyId || agencyId);
+        const groupScope = await hubDepartmentEmailScope({ agencyId: aid, userId: uid });
         const [rows] = await pool.execute(
         `SELECT a.id, a.filename, m.conversation_id, a.content_type, a.created_at, m.id AS message_id, m.subject
          FROM communication_attachments a
          JOIN communication_messages m ON m.id = a.message_id
          JOIN communication_conversations c ON c.id = m.conversation_id
-         WHERE c.channel = 'email'
+         WHERE c.channel = 'email' AND c.agency_id = ?
            AND EXISTS (
              SELECT 1 FROM communication_participants p
              WHERE p.conversation_id = c.id
                AND LOWER(COALESCE(p.email, '')) = ?
            )
-           AND ${HUB_EMAIL_ACTOR_SCOPE_SQL}
+           AND ${groupScope.access} AND (${groupScope.allowedGroup} OR ${HUB_EMAIL_ACTOR_SCOPE_SQL})
+           AND COALESCE(m.is_internal_note, 0)=0 AND COALESCE(m.send_status,'sent')<>'cancelled'
          ORDER BY COALESCE(a.created_at, m.created_at) DESC, a.id DESC
          LIMIT 40`,
-        [email, uid, uid, uid]
+        [aid, email, uid, uid, uid]
       );
       for (const r of rows || []) {
         files.push({
@@ -3304,18 +3318,19 @@ async function listHubChatGroups({ agencyIds, userId, limit = 8, q = '' } = {}) 
   const like = query.length >= 2 ? likeParam(query) : null;
   try {
     const ph = ids.map(() => '?').join(',');
+    const currentAccess = await currentChatCollectionFilterSql(userId, 't', { threadTypes: ['group', 'channel', 'team'] });
     const [rows] = await pool.execute(
       `SELECT t.id, t.name, t.agency_id, t.thread_type, COUNT(DISTINCT p.user_id) AS member_count,
-       EXISTS (SELECT 1 FROM chat_messages gm WHERE gm.thread_id=t.id AND NOT EXISTS (SELECT 1 FROM chat_message_deletes hd WHERE hd.message_id=gm.id AND hd.user_id=${Number(userId) || 0})) AS has_messages,
+       EXISTS (SELECT 1 FROM chat_messages gm WHERE gm.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'gm')} AND NOT EXISTS (SELECT 1 FROM chat_message_deletes hd WHERE hd.message_id=gm.id AND hd.user_id=${Number(userId) || 0})) AS has_messages,
        (SELECT COUNT(*) FROM chat_messages gm LEFT JOIN chat_thread_reads gr ON gr.thread_id=gm.thread_id AND gr.user_id=${Number(userId) || 0}
-         WHERE gm.thread_id=t.id AND gm.sender_user_id<>${Number(userId) || 0} AND gm.id>COALESCE(gr.last_read_message_id,0)
+         WHERE gm.thread_id=t.id AND ${familyMessageVisibilitySql(userId, 'gm')} AND gm.sender_user_id<>${Number(userId) || 0} AND gm.id>COALESCE(gr.last_read_message_id,0)
            AND NOT EXISTS (SELECT 1 FROM chat_message_deletes gd WHERE gd.message_id=gm.id AND gd.user_id=${Number(userId) || 0})) AS unread_count
        FROM chat_threads t
        INNER JOIN chat_thread_participants me ON me.thread_id = t.id AND me.user_id = ?
        LEFT JOIN chat_thread_participants p ON p.thread_id = t.id
        LEFT JOIN chat_thread_deletes td ON td.thread_id=t.id AND td.user_id=${Number(userId) || 0}
        WHERE t.thread_type IN ('group', 'channel', 'team')
-         AND ${chatInboxVisibilitySql(userId)}
+         AND ${currentAccess} AND ${chatInboxVisibilitySql(userId)}
          AND td.deleted_at IS NULL
          AND t.archived_at IS NULL
          AND (t.agency_id IN (${ph}) OR t.agency_id IS NULL OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))
@@ -4077,10 +4092,11 @@ export async function listHubConversationFeed({
   limit = 60,
   sort = 'newest',
   channel: channelFilter = 'all',
-  mode = 'inbox', inboxId = null, category = null, claimState = null, includeGlobal = true, cursor = null
+  mode = 'inbox', inboxId = null, category = null, claimState = null, includeGlobal = true, cursor = null, viewer = null, strictAgencyId = null
 } = {}) {
   const aid = Number(agencyId || 0) || null;
   const uid = Number(userId || 0);
+  if (viewer && Number(viewer.id) !== uid) throw Object.assign(new Error('Invalid viewer'), { status: 403 });
   const lim = Math.min(Math.max(Number(limit) || 60, 1), 120);
   const sortNewest = String(sort || 'newest').toLowerCase() !== 'oldest';
   const claimedTicketNotices = category === CLAIMED_TICKET_NOTICE_CATEGORY;
@@ -4103,7 +4119,9 @@ export async function listHubConversationFeed({
   // Email / SMS / call conversations (personal-scoped like hubScope)
   try {
     const { listConversations } = await import('./unifiedInbox.service.js');
+    const { principal: mailViewer } = await resolveCommunicationResourcePrincipal(viewer || { id: uid, role: 'provider' }, aid, { restrictBroadMailboxRole: !viewer });
     const emailRows = await listConversations({
+      viewer: mailViewer,
       agencyId: aid,
       filter: assignedOnly ? 'assigned' : unreadOnly ? 'unread' : 'all',
       channel: channelFilter === 'calls' ? 'call' : ['group','groups','email'].includes(channelFilter) ? 'email' : channelFilter === 'sms' ? 'sms' : null,
@@ -4113,7 +4131,7 @@ export async function listHubConversationFeed({
       hideSupportReminderSms: true,
       userId: uid,
       scopeToUserId: uid,
-      inboxId, category, sort, claimState, includeGlobal,
+      inboxId, category, sort, claimState, includeGlobal: strictAgencyId == null && includeGlobal,
       limit: lim + 1,
       offset: 0,
       isAdminViewer: false, feedCursor: cursor
@@ -4222,7 +4240,9 @@ export async function listHubConversationFeed({
     }
   } catch (e) {
     console.warn('[listHubConversationFeed] email:', e?.code || 'load_failed');
-    if (['all', 'email', 'sms', 'calls', 'group', 'groups'].includes(channelFilter)) {
+    if ([401,403,404].includes(Number(e.status))) {
+      if (['email', 'sms', 'calls'].includes(channelFilter)) throw e;
+    } else if (['all', 'email', 'sms', 'calls', 'group', 'groups'].includes(channelFilter)) {
       const failure = new Error('Could not load your conversations. Please try Refresh.');
       failure.status = 503;
       throw failure;
@@ -4230,7 +4250,8 @@ export async function listHubConversationFeed({
   }
 
   // Chat threads (direct + channels / team / club)
-  if (!['email', 'sms', 'calls'].includes(channelFilter)) try {
+  if (!['email', 'sms', 'calls'].includes(channelFilter) && !(inboxId || category || claimState)) try {
+    const currentAccess = await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: true });
     const agencyClause = aid ? "AND (t.agency_id = ? OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))" : '';
     // unread(2) + other(1) + tp/r/td(3) + lm delete(1) + ou(1) [+ agency]
     // For inbox, last message is any sender; for unread, prefer unread inbound preview.
@@ -4321,7 +4342,7 @@ export async function listHubConversationFeed({
          ORDER BY tp2.user_id ASC
          LIMIT 1
        )
-       WHERE td.deleted_at IS NULL
+       WHERE td.deleted_at IS NULL AND ${currentAccess}
          AND ${inboxId || category || claimState ? '0=1' : chatInboxVisibilitySql(uid)}
          ${agencyClause} ${chatFilter} ${boundary.sql}
        ${havingClause}
@@ -4516,14 +4537,14 @@ export async function listHubInboxFeed(opts = {}) {
 /**
  * Count unread chat threads only (for Hub badge merge with email unread).
  */
-export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = false } = {}) {
+export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = false, strictAgencyId = null } = {}) {
   const aid = Number(agencyId || 0) || null;
   const uid = Number(userId || 0);
   if (!uid) return byChannel ? {} : 0;
   try {
     await pruneUserCompanyEventConversations(uid);
     const agencyClause = aid ? "AND (t.agency_id = ? OR (t.thread_type='group' AND t.company_event_id IS NOT NULL AND t.message_channel='internal'))" : '';
-    const secureAccessSql=await currentSecureThreadFilterSql(uid);
+    const currentAccess=await currentChatCollectionFilterSql(uid, 't', { strictAgencyId, scopeAgencyId: aid, includeCrossAgencyEvents: true });
     const params = [uid, uid, uid, uid, uid];
     if (aid) params.push(aid);
     const [rows] = await pool.execute(
@@ -4546,7 +4567,7 @@ export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = 
          JOIN chat_thread_participants tp ON tp.thread_id = t.id AND tp.user_id = ?
          LEFT JOIN chat_thread_reads r ON r.thread_id = t.id AND r.user_id = ?
          LEFT JOIN chat_thread_deletes td ON td.thread_id = t.id AND td.user_id = ?
-         WHERE td.deleted_at IS NULL AND ${secureAccessSql} AND ${chatInboxVisibilitySql(userId)}
+         WHERE td.deleted_at IS NULL AND ${currentAccess} AND ${chatInboxVisibilitySql(userId)}
            ${agencyClause}
          HAVING unread_count > 0
        ) x GROUP BY channel`,
@@ -4555,8 +4576,8 @@ export async function countHubChatUnreadThreads({ agencyId, userId, byChannel = 
     const counts = Object.fromEntries(rows.map(row => [row.channel, Number(row.n || 0)]));
     return byChannel ? counts : Object.values(counts).reduce((total, n) => total + n, 0);
   } catch (e) {
-    console.warn('[countHubChatUnreadThreads]', e?.message || e);
-    return byChannel ? {} : 0;
+    console.warn('[countHubChatUnreadThreads]', e?.code || 'read_failed');
+    throw e;
   }
 }
 

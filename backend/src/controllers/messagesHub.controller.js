@@ -344,6 +344,9 @@ export const getMessagesHubPersonFiles = async (req, res, next) => {
   try {
     const agencyId = parseAgencyId(req);
     const personKey = decodeURIComponent(String(req.params.personKey || ''));
+    const preview = req.auricwellPreview?.agencyId;
+    if (preview != null && (Number(preview) !== agencyId ||
+        Number(parsePersonKey(personKey)?.agencyId || agencyId) !== Number(preview))) return res.sendStatus(403);
     const data = await getHubPersonFiles({
       agencyId,
       userId: req.user.id,
@@ -1076,7 +1079,7 @@ async function getMessagesHubFeed(req, res, next, listFeed) {
     const sort = String(req.query.sort || 'newest').toLowerCase() === 'oldest' ? 'oldest' : 'newest';
     const limit = Math.min(Math.max(parseInt(String(req.query.limit || '80'), 10) || 80, 1), 120);
     const loadFeed = ({ agencyId, cursor, inboxId }, includeGlobal) => listFeed({
-      agencyId, userId: req.user.id, limit, cursor: decodeMessageFeedCursor(cursor),
+      agencyId, userId: req.user.id, viewer: req.user, strictAgencyId: req.auricwellPreview?.agencyId || null, limit, cursor: decodeMessageFeedCursor(cursor),
       channel: String(req.query.channel || 'all'), sort, inboxId,
       claimState: req.query.claimState, includeGlobal, category: String(req.query.category || '') || null
     });
@@ -1088,6 +1091,7 @@ async function getMessagesHubFeed(req, res, next, listFeed) {
     }
     const agencyId = parseAgencyId(req);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
+    if (req.auricwellPreview?.agencyId != null && Number(req.auricwellPreview.agencyId) !== agencyId) return res.sendStatus(403);
     res.json(await loadFeed({ agencyId, cursor: req.query.cursor, inboxId: Number(req.query.inboxId) || null },
       req.query.includeGlobal !== '0'));
   } catch (error) {

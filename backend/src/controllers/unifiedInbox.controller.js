@@ -1,3 +1,5 @@
+import { countHubChatUnreadThreads } from '../services/messagesHub.service.js';
+import { withCurrentCommunicationAgency } from '../services/communicationCollectionAccess.service.js';
 import { readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { listMessageReactions } from '../services/hubMessageReactions.service.js';
 import {
@@ -64,13 +66,22 @@ function deny(res) {
   return res.status(403).json({ error: { message: 'Communications inbox access required' } });
 }
 
+// All folder, summary and review commands use the persisted target agency's
+// current principal. Never mutate req.user in a multi-agency read.
+function withInboxAgency(user, agencyId, work, previewAgencyId = null) {
+  return withCurrentCommunicationAgency(user, agencyId, principal => {
+    if (!isAllowedRole(principal)) throw conversationListError(403, 'Communications inbox access required');
+    return work(principal);
+  }, { previewAgencyId });
+}
+
 export async function postReviewInboxNotices(req, res, next) {
   try {
     if (!isAllowedRole(req.user)) return deny(res);
     const agencyId = resolveAgencyId(req);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
-    res.json(await reviewInboxNotices({ agencyId, userId: req.user.id, category: req.body?.category,
-      conversationIds: Array.isArray(req.body?.conversationIds) ? req.body.conversationIds : [] }));
+    res.json(await withInboxAgency(req.user, agencyId, principal => reviewInboxNotices({ agencyId, userId: principal.id, category: req.body?.category,
+      viewer: principal, conversationIds: Array.isArray(req.body?.conversationIds) ? req.body.conversationIds : [] }), req.auricwellPreview?.agencyId));
   } catch (error) { next(error); }
 }
 
@@ -82,11 +93,9 @@ export async function getUnifiedInboxes(req, res, next) {
     if (!isAllowedRole(req.user)) return deny(res);
     const agencyId = resolveAgencyId(req);
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
-    const inboxes = await listInboxes({
-      agencyId,
-      userId: req.user.id,
-      includeShared: isBackofficeRole(req.user)
-    });
+    const inboxes = await withInboxAgency(req.user, agencyId, principal => listInboxes({
+      agencyId, userId: principal.id, viewer: principal, includeShared: isBackofficeRole(principal)
+    }), req.auricwellPreview?.agencyId);
     res.json({ inboxes });
   } catch (e) {
     next(e);
@@ -105,19 +114,19 @@ export async function getUnifiedAttentionSummary(req, res, next) {
       if (!['1', 'true'].includes(req.query.hubScope)) return deny(res);
       const scopes = readConversaAgencyScopes(req.query.agencyScopes);
       const pages = await readConversaAgencies({ scopes, userId: req.user.id, res, previewAgencyId: req.auricwellPreview?.agencyId },
-        ({ agencyId: id, inboxId }, includeGlobal) => readUnifiedAttentionSummary(req.user, id, {
+        ({ agencyId: id, inboxId }, includeGlobal) => withInboxAgency(req.user, id, principal => readUnifiedAttentionSummary(principal, id, {
           ...req.query, inboxId, includeGlobal: includeGlobal ? '1' : '0'
-        }));
+        }, req.auricwellPreview?.agencyId), req.auricwellPreview?.agencyId));
       if (!res.destroyed) res.json({ pages });
       return;
     }
-    res.json(await readUnifiedAttentionSummary(req.user, agencyId, req.query));
+    res.json(await withInboxAgency(req.user, agencyId, principal => readUnifiedAttentionSummary(principal, agencyId, req.query, req.auricwellPreview?.agencyId), req.auricwellPreview?.agencyId));
   } catch (error) {
     next(error);
   }
 }
 
-async function readUnifiedAttentionSummary(user, agencyId, query) {
+async function readUnifiedAttentionSummary(user, agencyId, query, previewAgencyId = null) {
   // Match Hub / conversation list: non-ops see assigned + personal App inbox only.
   // Messages Hub always personal-scopes (even for admins) so shared school/ticket mail stays in Communications Center.
   const hubScope = query.hubScope === '1' || query.hubScope === 'true';
@@ -126,11 +135,12 @@ async function readUnifiedAttentionSummary(user, agencyId, query) {
   const summary = await getAttentionSummary({
     agencyId,
     userId: user.id,
+    viewer: user,
     scopeToUserId,
     unreadOnly: hubScope && query.unreadOnly === '1',
     includeResponseTime: !hubScope,
     hideSupportReminderSms: hubScope || !isBackofficeRole(user),
-    includeGlobal: query.includeGlobal !== '0',
+    includeGlobal: previewAgencyId == null && query.includeGlobal !== '0',
     channel: query.channel === 'group' ? 'email' : query.channel,
     groupOnly: query.channel === 'group',
     excludeGroup: query.channel === 'email' && hubScope,
@@ -139,12 +149,12 @@ async function readUnifiedAttentionSummary(user, agencyId, query) {
   });
   // Hub Unread badge = email unread + unread chat/channel threads
   if (hubScope && !query.channel && !query.inboxId && !query.claimState) {
-    try {
-      const { countHubChatUnreadThreads } = await import('../services/messagesHub.service.js');
+    {
+      // An unavailable chat count is not a successful email-only total.
       const chatByChannel = await countHubChatUnreadThreads({
         agencyId,
         userId: user.id,
-        byChannel: true
+        byChannel: true, ...(previewAgencyId != null ? { strictAgencyId: previewAgencyId } : {})
       });
       const unreadByChannel = { ...(summary.unreadByChannel || {}) };
       for (const [channel, count] of Object.entries(chatByChannel)) {
@@ -154,8 +164,6 @@ async function readUnifiedAttentionSummary(user, agencyId, query) {
       summary.chatUnread = Object.values(chatByChannel).reduce((total, count) => total + count, 0);
       summary.unreadByChannel = unreadByChannel;
       summary.unread = Object.values(unreadByChannel).reduce((total, count) => total + count, 0);
-    } catch (e) {
-      console.warn('[attention-summary] chat unread:', e?.message || e);
     }
   }
   return { summary };
@@ -171,7 +179,9 @@ export async function getUnifiedConversations(req, res, next) {
     if (!agencyId) return res.status(400).json({ error: { message: 'agencyId is required' } });
 
     if (req.query.agencyScopes == null) {
-      const conversations = await listUnifiedConversationsForAgency(req.user, agencyId, req.query);
+      const previewAgencyId = req.auricwellPreview?.agencyId;
+      const conversations = await withInboxAgency(req.user, agencyId, principal => listUnifiedConversationsForAgency(principal, agencyId,
+        previewAgencyId == null ? req.query : { ...req.query, includeGlobal: '0' }, { confirmedMembership: true }), previewAgencyId);
       return res.json({ conversations });
     }
 
@@ -179,7 +189,8 @@ export async function getUnifiedConversations(req, res, next) {
     const scopes = readConversationScopes(req.query.agencyScopes);
     const { default: User } = await import('../models/User.model.js');
     const memberships = new Set((await User.getAgencies(req.user.id)).map(agency => Number(agency.id)));
-    if (scopes.some(scope => !memberships.has(scope.agencyId))) return deny(res);
+    const previewAgencyId = req.auricwellPreview?.agencyId;
+    if (scopes.some(scope => !memberships.has(scope.agencyId) || (previewAgencyId != null && Number(previewAgencyId) !== scope.agencyId))) return deny(res);
 
     // Keep at most four agency reads in flight per request. A canceled folder
     // navigation stops launching further reads for the old view.
@@ -191,9 +202,9 @@ export async function getUnifiedConversations(req, res, next) {
         const index = cursor++;
         const { agencyId, offset, groupInboxId } = scopes[index];
         try {
-          const rows = await listUnifiedConversationsForAgency(req.user, agencyId, {
-            ...req.query, offset, groupInboxId, includeGlobal: index === 0 ? '1' : '0'
-          }, { confirmedMembership: true });
+          const rows = await withInboxAgency(req.user, agencyId, principal => listUnifiedConversationsForAgency(principal, agencyId, {
+            ...req.query, offset, groupInboxId, includeGlobal: index === 0 && previewAgencyId == null ? '1' : '0'
+          }, { confirmedMembership: true }), previewAgencyId);
           pages[index] = rows.map(row => ({ ...row, agency_id: row.agency_id || agencyId }));
         } catch (error) {
           failed = true;
@@ -307,6 +318,7 @@ async function listUnifiedConversationsForAgency(user, agencyId, query, { confir
     limit: query.limit,
     offset: query.offset,
     userId: user.id,
+    viewer: user,
     syncTickets: query.sync !== '0' && adminViewer && !hubScope,
     isAdminViewer: adminViewer && !hubScope,
     scopeToUserId,

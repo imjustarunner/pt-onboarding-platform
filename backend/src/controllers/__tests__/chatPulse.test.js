@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+// These cases exercise Pulse's message/participant rules after the shared reader decision.
+vi.mock('../../services/chatResourceAccess.service.js', () => ({ requireCurrentChatThreadAccess: async () => {} }));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 import pool from '../../config/database.js';
 import { getMessagePulse, recordMessageViews } from '../chatPulse.controller.js';

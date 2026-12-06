@@ -1,3 +1,4 @@
+import { departmentalGroupKeysForUser } from './departmentalGroupPolicy.js';
 import { describeSmsConversations } from './smsConversationPresentation.service.js';
 import {groupEmailIdentity} from './groupEmailIdentity.js';
 import { publicUploadsUrlFromStoredPath } from '../utils/uploads.js';
@@ -32,15 +33,17 @@ import { INBOX_REVIEW_CATEGORIES } from './messageInboxPolicy.js';
 import { markSupportTicketRead } from './supportTicketRead.service.js';
 import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
 
-export async function loadGroupEmailInboxScope({ agencyId, userId }) {
+export async function loadGroupEmailInboxScope({ agencyId, userId, viewer = null }) {
   const [inboxes, keys, [managedGroups], [memberGroups]] = await Promise.all([
     CommunicationInbox.listForAgency({ agencyId }), listUserDepartmentalGroupKeys({ agencyId, userId }),
     pool.execute('SELECT * FROM managed_workspace_groups WHERE agency_id=?',[agencyId]),
     pool.execute('SELECT g.* FROM managed_workspace_groups g JOIN chat_thread_participants p ON p.thread_id=g.chat_thread_id AND p.user_id=? WHERE g.agency_id=?',[userId,agencyId])
   ]);
+  const permittedKeys = viewer?.demoMode === true ? keys.filter(key => departmentalGroupKeysForUser({ ...viewer,
+    agency_role: viewer.role, is_active: 1, is_archived: 0, is_demo: 0, is_assistant_account: 0, membership_active: 1, status: 'ACTIVE' }).includes(key)) : keys;
   const groups = inboxes.filter(inbox=>groupEmailIdentity(inbox,managedGroups));
   return { groups, managedGroups, schoolGroupInboxIds: groups.filter(i => ['schools','school_groups'].includes(groupKeyForIdentity(i)) || groupEmailIdentity(i,managedGroups)?.groupKey === 'school_groups').map(i => Number(i.id)), groupInboxIds: groups.map((i) => Number(i.id)),
-    allowedGroupInboxIds: groups.filter(i=>{const key=groupKeyForIdentity(i);return key?keys.includes(key):!!groupEmailIdentity(i,memberGroups);}).map(i=>Number(i.id)) };
+    allowedGroupInboxIds: groups.filter(i=>{const key=groupKeyForIdentity(i);return key?permittedKeys.includes(key):!!groupEmailIdentity(i,memberGroups);}).map(i=>Number(i.id)) };
 }
 
 export function withGroupEmailMetadata(conversation, userId, managedGroups=[]) {
@@ -164,7 +167,7 @@ function snoozeUntilPreset(preset) {
   return null;
 }
 
-export async function listInboxes({ agencyId, userId, includeShared = true }) {
+export async function listInboxes({ agencyId, userId, includeShared = true, viewer = null }) {
   await CommunicationInbox.ensureFromSenderIdentities(agencyId);
   try {
     const { ensureTenantMessageMailboxes } = await import('./tenantMessageMailboxes.service.js');
@@ -173,7 +176,7 @@ export async function listInboxes({ agencyId, userId, includeShared = true }) {
     console.warn('[unifiedInbox] messages@ mailbox:', e?.message || e);
   }
   const rows = await CommunicationInbox.listForAgency({ agencyId, userId, includeActivity: true });
-  const groupScope = await loadGroupEmailInboxScope({agencyId,userId});
+  const groupScope = await loadGroupEmailInboxScope({agencyId,userId,viewer});
   const groupIds=new Set(groupScope.groupInboxIds),allowedGroups=new Set(groupScope.allowedGroupInboxIds);
   const personal = rows.find((r) => r.kind === 'personal' && Number(r.owner_user_id) === Number(userId));
   const shared = rows.filter((r) => r.kind === 'shared' &&
@@ -246,7 +249,7 @@ function requestInboxReconciliation(agencyId, channel) {
 }
 
 export async function listConversations(opts) {
-  const { agencyId, syncTickets = true, channel = null, userId = null } = opts;
+  const { agencyId, syncTickets = true, channel = null, userId = null, viewer = null } = opts;
   try {
     await CommunicationConversation.wakeExpiredSnoozes({ agencyId, userId });
   } catch (e) {
@@ -255,15 +258,15 @@ export async function listConversations(opts) {
   // Intake/reply handlers mirror their own changed ticket. Browsing must not
   // serialize every reader behind an agency-wide reconciliation.
   if (syncTickets && agencyId) requestInboxReconciliation(agencyId, channel);
-  const scope = await loadGroupEmailInboxScope({ agencyId, userId });
+  const scope = await loadGroupEmailInboxScope({ agencyId, userId, viewer });
   const rows = await CommunicationConversation.list({ ...opts, ...scope });
   const visible = rows.map(row => withGroupEmailMetadata(row, userId, scope.managedGroups));
   return describeSmsConversations(await addSchoolGroupIdentity(visible));
 }
 
-export async function getAttentionSummary({ agencyId, userId, scopeToUserId = null, includeResponseTime = true, ...filters } = {}) {
+export async function getAttentionSummary({ agencyId, userId, scopeToUserId = null, includeResponseTime = true, viewer = null, ...filters } = {}) {
   // Do not re-sync tickets here — listConversations already syncs on load.
-  const scope = await loadGroupEmailInboxScope({ agencyId, userId });
+  const scope = await loadGroupEmailInboxScope({ agencyId, userId, viewer });
   const summary = await CommunicationConversation.attentionSummary({
     agencyId,
     userId,
@@ -384,14 +387,14 @@ export async function updateConversation(conversationId, patch, { userId } = {})
   return CommunicationConversation.update(conversationId, updates);
 }
 
-export async function reviewInboxNotices({ agencyId, userId, category, conversationIds = [] }) {
+export async function reviewInboxNotices({ agencyId, userId, category, conversationIds = [], viewer = null }) {
   if (!INBOX_REVIEW_CATEGORIES.includes(category)) throw supportEmailError('Choose a review category.', 400);
   const requested = new Set(conversationIds.map(Number).filter(Number.isSafeInteger));
   const reviewed = [];
   const reviewBefore = new Date();
   // Query each page after marking it read. No offset can skip rows as the queue shrinks.
   for (;;) {
-    const rows = await listConversations({ agencyId, userId, scopeToUserId: userId,
+    const rows = await listConversations({ agencyId, userId, viewer, scopeToUserId: userId,
       category, filter: 'unread', syncTickets: false, limit: 200, reviewBefore });
     const batch = rows.filter(row => !requested.size || requested.has(Number(row.id)));
     if (!batch.length) break;

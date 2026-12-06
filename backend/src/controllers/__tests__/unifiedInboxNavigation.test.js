@@ -1,5 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), chat: vi.fn() }));
+// The consumer tests use a synthetic current principal; resolver behavior is covered by current-access.test.mjs.
+vi.mock('../../services/communicationCollectionAccess.service.js', () => ({
+  withCurrentCommunicationAgency: async (user, agencyId, work, { previewAgencyId } = {}) => {
+    if (previewAgencyId != null && Number(previewAgencyId) !== agencyId) throw Object.assign(new Error('Preview scope mismatch'), { status: 403 });
+    return work({ ...user, scopedAgencyId: agencyId });
+  }
+}));
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn() } }));
 vi.mock('../../services/unifiedInbox.service.js', () => ({ getAttentionSummary: mocks.summary }));
