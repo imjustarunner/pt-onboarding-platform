@@ -1,5 +1,6 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{},onTableWrite:()=>{}}));
+import {cancellationClientDetails} from '../appointmentCancellationNotification.service.js';
 import {createAppointmentSeriesCancellation} from '../appointmentSeriesCancellation.service.js';
 let d,rows,appointments,workflows,operation,service,role;
 const user={id:7,role:'provider',is_active:1},requestId='11111111-1111-4111-8111-111111111111';
@@ -102,4 +103,12 @@ it('recognizes an existing precise-office series without rewriting its saved app
  for(const a of appointments.values())a.source=null;
  expect(await service.options(user,1)).toMatchObject({seriesAvailable:true});expect((await service.preview(user,1,input)).seriesChange.count).toBe(3);
  expect(d.execute.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+});
+
+it('reviews and signs a no-email/text future series without a required client-facing message',async()=>{
+ d.validate.mockImplementation(facts=>cancellationClientDetails(facts));
+ const facts={...input,notificationMode:'none',clientFacingReason:'',suppressionReason:''};
+ const preview=await service.preview(user,1,facts);expect(preview.seriesChange.count).toBe(3);
+ await service.submit(user,1,{...facts,cancellationReviewToken:preview.seriesChange.reviewToken,cancellationRequestId:requestId,signatureConfirmed:true});await service.processPending();
+ expect(d.complete).toHaveBeenCalledTimes(3);expect(d.complete.mock.calls.every(([,saved])=>saved.notificationMode==='none'&&!saved.clientFacingReason)).toBe(true);
 });

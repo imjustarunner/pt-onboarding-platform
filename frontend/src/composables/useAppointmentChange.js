@@ -341,7 +341,7 @@ export function useAppointmentChange({identity,recoverOperations=true}={}) {
     if (n === 2) {
       if (facts.eventType === 'void') return !!String(facts.reasonOther || '').trim();
       if (facts.eventType === 'rescheduled' && !Number(facts.replacementAppointmentId)) return false;
-      if (!retrospective.value && ['canceled', 'rescheduled'].includes(facts.eventType) && !String(facts.clientFacingReason || '').trim()) return false;
+      if (!retrospective.value && facts.notificationMode !== 'none' && ['canceled', 'rescheduled'].includes(facts.eventType) && !String(facts.clientFacingReason || '').trim()) return false;
       if (facts.followUpAction === 'replacement_booked' && !Number(facts.replacementAppointmentId)) return false;
       if (!retrospective.value && ['private_slots', 'portal_booking'].includes(facts.followUpAction)) {
         if (facts.eventType !== 'canceled' || facts.notificationMode === 'none') return false;

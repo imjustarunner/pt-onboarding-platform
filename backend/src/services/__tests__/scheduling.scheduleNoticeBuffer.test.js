@@ -463,3 +463,10 @@ it('gives an authorized pending family its existing recipient-checked setup acti
  expect(h.deps.portalAccess).toHaveBeenCalledWith(expect.objectContaining({clientId:8,to:'guardian@example.test'}));
  const delivery=h.deliveries.find(row=>row.channel==='email');expect(JSON.parse(h.deps.decrypt(delivery.message_json)).html).toContain(setup.url);
 });
+
+it.each(['occurrence','future'])('keeps the no-email/text choice suppressed through the buffered delivery worker for %s scope',async scope=>{
+ const h=harness();h.appointments.get(1).status='canceled_by_organization';
+ const result=await h.service.queue(1,{eventType:'canceled',actorUserId:9,facts:{notificationMode:'none',clientFacingReason:'',cancellationScope:scope,followUpAction:'none'}});
+ expect(result.pending).toBe(0);expect(result.sent).toBe(0);expect(result.suppressed).toBeGreaterThan(0);
+ h.advance(120);await h.service.process(1);expect(h.deps.sendEmail).not.toHaveBeenCalled();expect(h.deps.sendSms).not.toHaveBeenCalled();expect(h.notices.every(row=>row.status==='suppressed')).toBe(true);
+});

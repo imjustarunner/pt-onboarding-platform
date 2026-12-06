@@ -93,3 +93,27 @@ it('advances immediately on an event choice and explains the required void reaso
  expect(change.step.value).toBe(2);expect(wrapper.text()).toContain('Enter a short reason');expect(wrapper.get('#void-reason').attributes('aria-required')).toBe('true');
  expect(change.canContinueFromStep(2)).toBe(false);await wrapper.get('#void-reason').setValue('Duplicate booking');expect(change.canContinueFromStep(2)).toBe(true);wrapper.unmount();
 });
+
+it('makes the portal explanation optional when no email or text is selected',async()=>{
+ const {wrapper,change}=await setup();change.step.value=2;
+ Object.assign(change.facts,{eventType:'canceled',initiator:'agency',reasons:['scheduling_error'],notificationMode:'none',clientFacingReason:'',cancellationScope:'future'});
+ change.replacementOptions.value={nextAppointment:{displayWhen:'Dec 30 at 4 PM',timeZone:'America/Denver'}};await flushPromises();
+ expect(wrapper.text()).toContain('No client message is required');expect(wrapper.text()).toContain('Explanation shown in the client portal (optional)');
+ expect(wrapper.text()).not.toContain('Reason to share with the client (required)');expect(wrapper.text()).not.toContain('Additional client follow-up instructions');expect(wrapper.text()).not.toContain('Email comes from');
+ expect(wrapper.text()).not.toContain('Next appointment: Dec 30');expect(change.canContinueFromStep(2)).toBe(true);
+ const mode=wrapper.findAll('select').find(s=>s.find('option[value="send"]').exists());
+ await mode.setValue('send');await flushPromises();expect(wrapper.text()).toContain('Reason to share with the client (required)');expect(change.canContinueFromStep(2)).toBe(false);
+ await mode.setValue('none');await flushPromises();expect(change.canContinueFromStep(2)).toBe(true);wrapper.unmount();
+});
+it.each(['canceled','no_show'])('reviews %s without a client-addressed message when email and text are off',async eventType=>{
+ const {wrapper,change}=await setup();change.step.value=4;Object.assign(change.facts,{eventType,notificationMode:'none',clientFacingReason:''});await flushPromises();
+ const summary=wrapper.get('[data-no-notification-summary]');expect(summary.text()).toContain('No email or text will be sent');expect(summary.text()).toContain('client portal');
+ expect(wrapper.find('[data-client-message-preview]').exists()).toBe(false);expect(wrapper.text()).not.toContain('Your appointment scheduled');expect(wrapper.text()).not.toContain('Replies go to support');expect(wrapper.text()).not.toContain('Client email preview');
+ change.facts.clientFacingReason='This appointment was scheduled in error.';await flushPromises();expect(wrapper.get('[data-no-notification-summary]').text()).toContain('Optional explanation shown in the client portal:');expect(wrapper.get('[data-no-notification-summary]').text()).toContain('scheduled in error');
+ expect(wrapper.find('[data-client-message-preview]').exists()).toBe(false);wrapper.unmount();
+});
+it('shows a client message preview only after selecting notification delivery',async()=>{
+ const {wrapper,change}=await setup();change.step.value=4;Object.assign(change.facts,{eventType:'canceled',notificationMode:'none',clientFacingReason:'Entered in error',cancellationScope:'future'});await flushPromises();
+ change.facts.notificationMode='send';await flushPromises();
+ expect(wrapper.find('[data-no-notification-summary]').exists()).toBe(false);expect(wrapper.get('[data-client-message-preview]').text()).toContain('Client message to review');expect(wrapper.text()).toContain('Replies go to support');wrapper.unmount();
+});

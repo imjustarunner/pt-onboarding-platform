@@ -159,3 +159,22 @@ describe('actual outcome fee disclosure', () => {
     expect(await service.notify(1, facts)).toMatchObject({ sent: 2, held: 0 });
   });
 });
+
+it.each(['canceled','rescheduled'])('allows an optional portal explanation when %s email/text delivery is off',eventType=>{
+ const noMessage={eventType,notificationMode:'none',clientFacingReason:'',followUpAction:'none',reasonOther:'Private scheduling detail'};
+ expect(cancellationClientDetails(noMessage)).toMatchObject({notificationMode:'none',clientFacingReason:''});
+ expect(()=>cancellationClientDetails({...noMessage,notificationMode:'send'})).toThrow('share with the client');
+ expect(()=>cancellationClientDetails({...noMessage,clientFacingReason:'x'.repeat(501)})).toThrow('500');
+ expect(()=>cancellationClientDetails({...noMessage,followUpAction:'private_slots',offeredSlots:[{}]})).toThrow('Send a notification');
+});
+it('records suppression without contacting either email or SMS when no public reason is entered',async()=>{
+ const result=await service.notify(1,{eventType:'canceled',notificationMode:'none',clientFacingReason:'',followUpAction:'none',additionalComments:'PRIVATE internal reason'},6);
+ expect(result.sent).toBe(0);expect(result.suppressed).toBe(2);expect(sendEmail).not.toHaveBeenCalled();expect(sendSms).not.toHaveBeenCalled();expect(consent).not.toHaveBeenCalled();
+ expect(rows.every(row=>row.delivery_status==='suppressed')).toBe(true);
+});
+it('never inserts an empty Reason paragraph into a suppressed cancellation summary',async()=>{
+ const message=buildCancellationNotification(await appointments.findById(),{eventType:'canceled',notificationMode:'none',clientFacingReason:'',followUpAction:'none',additionalComments:'PRIVATE chart reason'});
+ expect(message.text).not.toContain('Reason:');expect(message.text).not.toContain('PRIVATE');
+ const series=buildCancellationNotification(await appointments.findById(),{eventType:'canceled',notificationMode:'none',clientFacingReason:'',followUpAction:'none',guardianCancellationOperationId:'series-1',guardianSummary:{count:3,serviceKind:'counseling'}});
+ expect(series.text).not.toContain('Reason:');
+});
