@@ -35,12 +35,13 @@
         <button
           type="button"
           class="btn btn-secondary btn-xs"
+          v-if="!isTicketQueue && !selectedReviewCategory && ['all','internal','group','channel'].includes(inboxChannel)"
           @click="openTeamChat('channels')"
         >
           # Channels
         </button>
-        <button type="button" class="btn btn-secondary" @click="openGroupPicker">Group chat</button>
-        <button type="button" class="btn btn-primary" @click="openNewConversation()" :disabled="channelNeedsActivation" :title="channelActivationMessage || newMessageLabel">
+        <button v-if="!isTicketQueue && !selectedReviewCategory && ['all','internal','group','channel'].includes(inboxChannel)" type="button" class="btn btn-secondary" @click="openGroupPicker">Group chat</button>
+        <button v-if="!isTicketQueue && !selectedReviewCategory" type="button" class="btn btn-primary" @click="openNewConversation()" :disabled="channelNeedsActivation" :title="channelActivationMessage || newMessageLabel">
           + {{ newMessageLabel }}
         </button>
       </div>
@@ -115,7 +116,7 @@
       <label v-if="inboxChannel === 'group' && !selectedReviewCategory && navId !== claimedTicketNoticeCategory" class="msg-hub-sort">Ownership
         <select v-model="claimState" @change="changeMessageScope"><option value="">All</option><option value="claimed">Claimed</option><option value="unclaimed">Unclaimed</option></select>
       </label>
-      <label v-if="isTicketQueue" class="msg-hub-sort"><input v-model="ticketUnreadOnly" type="checkbox" @change="loadConversations" /> Unread only</label>
+
       <div v-if="hasOpenReader" class="msg-hub-message-navigation">
         <button type="button" class="btn btn-secondary" :disabled="readerNavigating || loadingEmail || readingIndex <= 0" @click="navigateReader(-1)">← Previous</button>
         <span v-if="readingIndex >= 0" role="status">{{ readingIndex + 1 }} of {{ readingSequence.length }}</span>
@@ -144,8 +145,8 @@
             :key="'inbox-' + item.id"
             type="button"
             class="msg-hub-rail-item"
-            :class="{ active: navSection === 'inbox' && navId === item.id }"
-            @click="selectNav('inbox', item.id)"
+            :class="{ active: navSection === 'inbox' && (isTicketQueue ? ticketFolder === item.id : navId === item.id) }"
+            @click="isTicketQueue ? selectTicketFolder(item.id) : selectNav('inbox', item.id)"
           >
             <span>{{ item.label }}</span>
             <span
@@ -155,10 +156,10 @@
             >{{ inboxBadgeCount(item.id) }}</span>
           </button>
         </div>
-        <div v-if="canUseTickets" class="msg-hub-rail-section">
+        <div v-if="canUseTickets && !isTicketQueue" class="msg-hub-rail-section">
           <button type="button" class="msg-hub-rail-item" @click="selectTicketQueue('tickets')">Tickets</button>
         </div>
-        <div class="msg-hub-rail-section">
+        <div v-if="peopleNavItems.length" class="msg-hub-rail-section">
           <p class="msg-hub-rail-label">People</p>
           <button
             v-for="item in peopleNavItems"
@@ -171,7 +172,7 @@
             {{ item.label }}
           </button>
         </div>
-        <div class="msg-hub-rail-section">
+        <div v-if="toolsNavItems.length" class="msg-hub-rail-section">
           <p class="msg-hub-rail-label">Tools</p>
           <button
             v-for="item in toolsNavItems"
@@ -249,7 +250,7 @@
             <label><input type="checkbox" :checked="allVisibleSelected" :indeterminate="selectedMessageKeys.length > 0 && !allVisibleSelected" :disabled="bulkUpdating" @change="selectAllVisible($event.target.checked)" /> Select all shown</label>
             <span role="status">{{ selectedMessageKeys.length }} selected</span>
             <button type="button" class="btn btn-secondary btn-sm" :disabled="bulkUpdating || !selectedMessageKeys.length" @click="bulkUpdateMessages('read')">Mark read</button>
-            <button v-if="!selectionContainsTickets" type="button" class="btn btn-secondary btn-sm" :disabled="bulkUpdating || !selectedMessageKeys.length" @click="bulkUpdateMessages('archive')">Archive</button>
+            <button v-if="!isTicketQueue && !selectionContainsTickets" type="button" class="btn btn-secondary btn-sm" :disabled="bulkUpdating || !selectedMessageKeys.length" @click="bulkUpdateMessages('archive')">Archive</button>
             <button v-if="selectedMessageKeys.length" type="button" class="btn btn-secondary btn-sm" :disabled="bulkUpdating" @click="selectedMessageKeys = []">Clear</button>
           </div>
           <div v-if="loadingList || loadingQueued" class="msg-hub-muted pad">Loading…</div>
@@ -503,7 +504,7 @@
               + {{ newMessageLabel }}
             </button>
           </div>
-          <button v-if="hasMoreConversations && !['my_tickets','tickets','assigned'].includes(navId) && !(emailSearchEnabled && listSearch.trim())" type="button" class="btn btn-secondary" :disabled="loadingList || loadingMoreList" @click="loadConversations({ append: true })">{{ loadingMoreList ? 'Loading more…' : 'Show more messages' }}</button>
+          <button v-if="hasMoreConversations && navId !== 'assigned' && !(emailSearchEnabled && listSearch.trim())" type="button" class="btn btn-secondary" :disabled="loadingList || loadingMoreList" @click="loadConversations({ append: true })">{{ loadingMoreList ? 'Loading more…' : isTicketQueue ? 'Show more tickets' : 'Show more messages' }}</button>
         </section>
 
         <section class="msg-hub-thread-col" aria-label="Conversation">
@@ -1389,11 +1390,11 @@
             <button v-if="!loadingEmail" type="button" class="btn btn-secondary" @click="pickConversation(selectedConversation)">Try again</button>
           </div>
           <div v-else class="msg-hub-thread-empty">
-            <h3>Who do you want to reach?</h3>
+            <h3>{{ isTicketQueue ? 'Select a ticket' : 'Who do you want to reach?' }}</h3>
             <p>
-              Browse your clients by name or school, open someone recent, or search by name, email, or phone.
+              {{ isTicketQueue ? 'Open a ticket from the list to read or respond.' : 'Browse your clients by name or school, open someone recent, or search by name, email, or phone.' }}
             </p>
-            <button type="button" class="btn btn-primary" @click="openNewConversation()" :disabled="channelNeedsActivation" :title="channelActivationMessage || newMessageLabel">
+            <button v-if="!isTicketQueue && !selectedReviewCategory" type="button" class="btn btn-primary" @click="openNewConversation()" :disabled="channelNeedsActivation" :title="channelActivationMessage || newMessageLabel">
               + {{ newMessageLabel }}
             </button>
           </div>
@@ -1796,7 +1797,7 @@ const channelActivationMessage = computed(() => ({
 })[inboxChannel.value] || '');
 const inboxChannels = [{id:'all',label:'All'},{id:'email',label:'Email'},{id:'group',label:'Groups'},{id:'internal',label:'Direct message'},{id:'secure',label:'Secure'},{id:'sms',label:'SMS'},{id:'calls',label:'Calls / Voicemails'},{id:'channel',label:'Channels'}];
 const departmentInboxes = ref([]), internalGroups = ref([]), selectedGroupInboxId = ref(null);
-const claimState = ref(''), ticketUnreadOnly = ref(true), scopedInboxCounts = ref(null), scopedCountScope = ref('');
+const claimState = ref(''), ticketFolder = ref('inbox'), scopedInboxCounts = ref(null), scopedCountScope = ref('');
 const scopedSummary = computed(() => scopedCountScope.value === currentCountScope() ? scopedInboxCounts.value : null);
 const groupedDepartmentInboxes = computed(() => groupMailboxes(departmentInboxes.value));
 const visibleDepartmentInboxes = computed(() => groupedDepartmentInboxes.value.filter(box => String(selectedGroupInboxId.value) === String(box.id) || groupMailboxCount(box, 'unreadByInbox') > 0 || box.mailboxes.some(mailbox => ![false, 0, '0'].includes(mailbox.has_communications))));
@@ -1805,7 +1806,12 @@ const selectedDepartment = computed(() => groupedDepartmentInboxes.value.find(bo
 const ticketUnreadCounts = ref({ mine: 0, total: 0 });
 const isTicketQueue = computed(() => ['my_tickets', 'tickets'].includes(navId.value));
 function groupMailboxCount(box, field) { return box.mailboxes.reduce((sum, mailbox) => sum + Number(inboxCounts.value[field]?.[mailbox.id] || 0), 0); }
-function selectTicketQueue(id) { inboxChannel.value = 'all'; selectedGroupInboxId.value = null; selectedReviewCategory.value = null; claimState.value = ''; selectNav('inbox', id); }
+function selectTicketFolder(folder) {
+  if (!['inbox', 'unread', 'open', 'closed'].includes(folder)) return;
+  ticketFolder.value = folder;
+  selectNav('inbox', navId.value);
+}
+function selectTicketQueue(id) { ticketFolder.value = 'inbox'; inboxChannel.value = 'all'; selectedGroupInboxId.value = null; selectedReviewCategory.value = null; claimState.value = ''; selectNav('inbox', id); }
 function changeMessageScope() { closePerson(); scopedInboxCounts.value = null; selectedMessageKeys.value = []; void loadConversations(); }
 function scopeInboxId(aid) { return selectedDepartment.value?.mailboxes.find(box => Number(box.agency_id) === Number(aid))?.id || (selectedDepartment.value ? null : selectedGroupInboxId.value); }
 function scopeAgencyIds() { return selectedDepartment.value ? [...new Set(selectedDepartment.value.mailboxes.map(box => Number(box.agency_id || agencyId.value)))] : messageAgencyIds.value; }
@@ -2214,6 +2220,7 @@ const clientSort = ref('name');
 const unreadSort = ref('newest');
 const inboxSort = ref('newest'), loadingMoreList = ref(false), hubPagesExpanded = ref(false);
 let hubPageCursors = new Map();
+let ticketPageCursors = new Map();
 function changeInboxSort() {
   if (!['newest', 'oldest'].includes(inboxSort.value) || unreadSort.value === inboxSort.value) return;
   unreadSort.value = inboxSort.value;
@@ -2290,11 +2297,12 @@ async function navigateReader(offset) {
   readerNavigating.value = true;
   try {
     let target = offset > 0 ? nextReader.value : readingSequence.value[readingIndex.value - 1];
-    if (!target && offset > 0 && hasMoreConversations.value) {
-      await loadConversations({ nextUnread: true, append: !isTicketQueue.value });
+    while (!target && offset > 0 && hasMoreConversations.value) {
+      const loaded = await loadConversations({ nextUnread: true, append: true });
       const known = new Set(readingSequence.value.map(readerKey));
       readingSequence.value.push(...filteredConversations.value.filter(row => !known.has(readerKey(row))));
       target = nextReader.value;
+      if (!isTicketQueue.value || loaded !== true) break;
     }
     if (target) {
       const navigatingTicket = !!activeTicketId.value;
@@ -2478,7 +2486,7 @@ const baseInboxNavItems = [
   { id: 'needs_attention', label: 'Needs attention' }
 ];
 const inboxNavItems = computed(() => {
-  if (isTicketQueue.value) return [{ id: navId.value, label: navId.value === 'my_tickets' ? 'My tickets' : 'Tickets' }];
+  if (isTicketQueue.value) return [{ id: 'inbox', label: 'Inbox' }, { id: 'unread', label: 'Unread' }, { id: 'open', label: 'Open' }, { id: 'closed', label: 'Closed' }];
   if (inboxChannel.value === 'group' && selectedReviewCategory.value) return [{ id: 'unread', label: 'To review' }, { id: 'inbox', label: 'All notices' }];
   const allowed = inboxChannel.value === 'group' ? ['inbox', 'unread', claimedTicketNoticeCategory, 'unknown', 'sent']
     : inboxChannel.value === 'email' ? ['inbox', 'assigned', 'unread', claimedTicketNoticeCategory, 'unknown', 'starred', 'queued', 'snoozed', 'sent', 'drafts', 'needs_attention']
@@ -2487,7 +2495,7 @@ const inboxNavItems = computed(() => {
   return baseInboxNavItems.filter(item => allowed.includes(item.id));
 });
 
-const peopleNavItems = [
+const basePeopleNavItems = [
   { id: 'contacts', label: 'Contacts' },
   { id: 'caseload', label: 'My clients' },
   { id: 'guardians', label: 'Guardians' },
@@ -2496,7 +2504,18 @@ const peopleNavItems = [
   { id: 'recent', label: 'Recent' }
 ];
 
-const toolsNavItems = [
+const peopleNavItems = computed(() => {
+  if (isTicketQueue.value || selectedReviewCategory.value) return [];
+  const allowed = {
+    internal: ['staff', 'school_staff', 'recent'],
+    channel: ['staff', 'school_staff', 'recent'],
+    group: ['staff', 'school_staff', 'recent'],
+    secure: ['caseload', 'guardians', 'recent']
+  }[inboxChannel.value];
+  return allowed ? basePeopleNavItems.filter(item => allowed.includes(item.id)) : basePeopleNavItems;
+});
+
+const baseToolsNavItems = [
   ...(canManageConversaTeam(authStore.user) ? [{ id: 'team_communications', label: 'Team texts & polls' }] : []),
   ...(['admin', 'support', 'super_admin', 'clinical_practice_assistant', 'schedule_manager', 'provider', 'staff'].includes(authStore.user?.role) ? [{ id: 'calls', label: 'Calls & Voicemail' }] : []),
   { id: 'shared_files', label: 'Shared Files' },
@@ -2507,10 +2526,27 @@ const toolsNavItems = [
   { id: 'settings', label: 'Settings' }
 ];
 
+const toolsNavItems = computed(() => {
+  if (isTicketQueue.value || selectedReviewCategory.value) return [];
+  const allowed = {
+    email: ['settings'],
+    sms: ['team_communications', 'calls', 'settings'],
+    calls: ['calls', 'settings'],
+    secure: ['settings'],
+    internal: ['shared_files', 'mentions_chat', 'team_chat', 'settings'],
+    channel: ['channels', 'shared_files', 'mentions_chat', 'settings'],
+    group: ['team_communications', 'settings']
+  }[inboxChannel.value];
+  return allowed ? baseToolsNavItems.filter(item => allowed.includes(item.id)) : baseToolsNavItems;
+});
+
 const isDrawerLayout = computed(() => props.layout === 'drawer');
 const isPageLayout = computed(() => !isDrawerLayout.value);
 
 const hubSubtitle = computed(() => {
+  if (isTicketQueue.value) return navId.value === 'my_tickets'
+    ? 'Tickets assigned to you across your authorized organizations. Inbox includes open and closed tickets.'
+    : 'Agency tickets across your authorized organizations. Inbox includes open and closed tickets.';
   if (navSection.value === 'tools' && navId.value === 'calls') {
     return 'Calls and voicemail in Communications management.';
   }
@@ -2533,6 +2569,7 @@ const hubSubtitle = computed(() => {
 });
 
 const listColumnTitle = computed(() => {
+  if (isTicketQueue.value) return `${navId.value === 'my_tickets' ? 'My tickets' : 'Tickets'} · ${inboxNavItems.value.find(item => item.id === ticketFolder.value)?.label || 'Inbox'}`;
   if (claimedNoticeView.value) return claimedTicketNoticeLabel;
   if (inboxChannel.value === 'group' && selectedReviewCategory.value) return reviewCategories.find(item => item.id === selectedReviewCategory.value)?.label || 'To review';
   if (personFocus.value && isSubjectChannel.value) {
@@ -2542,9 +2579,9 @@ const listColumnTitle = computed(() => {
     return inboxNavItems.value.find((x) => x.id === navId.value)?.label || 'Inbox';
   }
   if (navSection.value === 'tools') {
-    return toolsNavItems.find((x) => x.id === navId.value)?.label || 'Tools';
+    return toolsNavItems.value.find((x) => x.id === navId.value)?.label || 'Tools';
   }
-  return peopleNavItems.find((x) => x.id === navId.value)?.label || 'People';
+  return peopleNavItems.value.find((x) => x.id === navId.value)?.label || 'People';
 });
 
 const emailSearchEnabled = computed(() => inboxChannel.value==='email' && isConversationMode.value && !['drafts','needs_attention','mentions'].includes(navId.value));
@@ -2744,7 +2781,7 @@ const filteredConversations = computed(() => {
 
 const emptyListCopy = computed(() => {
   if (claimedNoticeView.value) return 'No claimed tickets need review.';
-  if (isTicketQueue.value) return ticketUnreadOnly.value ? 'No unread tickets in this queue.' : 'No open tickets in this queue.';
+  if (isTicketQueue.value) return ({ unread: 'No unread tickets in this queue.', open: 'No open tickets in this queue.', closed: 'No closed tickets in this queue.' }[ticketFolder.value] || 'No tickets in this inbox.');
   if (inboxChannel.value === 'group' && selectedReviewCategory.value) return 'No email notices in this category.';
   if (navSection.value === 'tools' && navId.value === 'calls') {
     return 'Calls and voicemail in Communications management.';
@@ -4544,7 +4581,7 @@ function loadConversations(options = {}) {
   if (inboxReadsSuspended.value) return;
   const { quiet = false, append = false, nextUnread = false } = options;
   const scope = JSON.stringify([currentCountScope(), scopeAgencyIds(), navId.value, unreadSort.value,
-    emailSearchEnabled.value ? listSearch.value.trim() : '', ticketUnreadOnly.value]);
+    emailSearchEnabled.value ? listSearch.value.trim() : '', ticketFolder.value]);
   const key = JSON.stringify([scope, append, nextUnread]);
   if (activeListRead?.key === key && !inboxController?.signal.aborted) return activeListRead.promise;
   if ((quiet || append) && (loadingList.value || loadingMoreList.value)) return;
@@ -4586,13 +4623,16 @@ async function fetchConversations({ quiet = false, append = false, nextUnread = 
     }
     const id = navId.value;
     if (isTicketQueue.value) {
-      const ids = [...ticketAgencyIds.value];
+      const ids = [...ticketAgencyIds.value].filter(id => !append || ticketPageCursors.has(id));
+      if (!append) ticketPageCursors = new Map();
       let pages = [];
       if (ids.length) {
         const { data } = await api.get('/support-tickets', {
-          params: { agencyId: ids[0], agencyScopes: ids.length > 1 ? JSON.stringify(ids.map(agencyId => ({ agencyId }))) : undefined,
+          params: { agencyId: ids[0], agencyScopes: JSON.stringify(ids.map(agencyId => ({ agencyId, cursor: append ? ticketPageCursors.get(agencyId) : undefined }))),
             mine: id === 'my_tickets' ? '1' : undefined, includeReadState: '1',
-            unread: ticketUnreadOnly.value || nextUnread ? '1' : undefined, status: 'open', limit: 200 },
+            unread: ticketFolder.value === 'unread' ? '1' : undefined,
+            status: ticketFolder.value === 'closed' ? 'closed' : undefined,
+            excludeClosed: ticketFolder.value === 'open' ? '1' : undefined, limit: 200 },
           signal: controller.signal
         });
         pages = Array.isArray(data?.pages) ? data.pages : [{ agencyId: ids[0], tickets: Array.isArray(data) ? data : [] }];
@@ -4601,7 +4641,7 @@ async function fetchConversations({ quiet = false, append = false, nextUnread = 
       const deniedIds = new Set(pages.filter(page => page.inaccessible).map(page => page.agencyId));
       const failedIds = new Set(ids.filter(aid => !deniedIds.has(aid) && !pages.some(page => page.agencyId === aid && !page.unavailable)));
       if (ids.length && failedIds.size === ids.length) throw new Error('The ticket list is unavailable.');
-      const retained = lastLoadedListScope === scope
+      const retained = append ? conversations.value : lastLoadedListScope === scope
         ? conversations.value.filter(row => failedIds.has(Number(row.agency_id))) : [];
       const rows = pages.flatMap(page => (page.tickets || []).map(ticket => ({
         ...ticket, id: `ticket-${ticket.id}`, hubKind: 'ticket', channel: 'email', support_ticket_id: ticket.id, ticket_status: ticket.status,
@@ -4609,7 +4649,13 @@ async function fetchConversations({ quiet = false, append = false, nextUnread = 
         last_message_at: ticket.updated_at || ticket.created_at, is_unread: !!Number(ticket.is_unread), agency_id: ticket.agency_id || page.agencyId
       })));
       conversations.value = uniqueMessageRows([...retained, ...rows]);
-      hasMoreConversations.value = false;
+      for (const page of pages) {
+        if (page.unavailable) continue;
+        if (page.nextCursor) ticketPageCursors.set(page.agencyId, page.nextCursor);
+        else ticketPageCursors.delete(page.agencyId);
+      }
+      hasMoreConversations.value = ticketPageCursors.size > 0;
+      if (append) hubPagesExpanded.value = true;
       partialListNotice.value = failedIds.size ? 'Some organizations could not refresh. Available tickets are shown.' : '';
       return failedIds.size === 0;
     }
@@ -4756,7 +4802,7 @@ function loadTicketUnreadCounts({ passive = false } = {}) {
     }
     try {
       const { data } = await api.get('/support-tickets', {
-        params: { agencyId: ids[0], status: 'open', unread: '1', countOnly: '1',
+        params: { agencyId: ids[0], unread: '1', countOnly: '1',
           agencyScopes: ids.length > 1 ? JSON.stringify(ids.map(agencyId => ({ agencyId }))) : undefined },
         signal
       });
@@ -4822,6 +4868,7 @@ function loadInboxCounts({ passive = false, fresh = false } = {}) {
 }
 
 function inboxBadgeCount(id) {
+  if (isTicketQueue.value) return id === 'unread' ? ticketUnreadCounts.value[navId.value === 'my_tickets' ? 'mine' : 'total'] : 0;
   if (id === 'drafts') return emailWorkspace.value?.draftCount || 0;
   if (id === 'needs_attention') return emailWorkspace.value?.attentionCount || 0;
   if (id === claimedTicketNoticeCategory) {
