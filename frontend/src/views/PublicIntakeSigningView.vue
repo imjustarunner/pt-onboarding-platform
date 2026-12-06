@@ -1592,7 +1592,7 @@
           />
         </div>
         <div v-if="currentFlowStep?.type === 'upload'" class="upload-step">
-          <p class="muted">{{ tx(currentFlowStep?.label) || t('upload') }} ({{ currentFlowStep?.required ? t('required') : t('optional') }})</p>
+          <p class="muted">{{ (tx(currentFlowStep?.label) || t('upload')).replace(/\s*\((?:optional|opcional)\)\s*$/i, '') }} ({{ currentFlowStep?.required ? t('required') : t('optional') }})</p>
           <div v-if="isUploadPasteEnabled" class="radio-group" style="margin-bottom: 8px;">
             <label class="radio-row">
               <input v-model="coverLetterInputMode" type="radio" value="upload" />
@@ -1901,9 +1901,10 @@
           </p>
           <section class="communications-campaign-card">
             <h4>{{ communicationsEmailTitle }} <span class="required-indicator">*</span></h4>
-            <p class="communications-disclosure">
-              {{ communicationsEmailDisclosure }}
-            </p>
+            <component :is="isTutoringEnrollment ? 'details' : 'div'" class="communications-terms">
+              <summary v-if="isTutoringEnrollment">{{ tx('Read what each email choice includes') }}</summary>
+              <p class="communications-disclosure">{{ communicationsEmailDisclosure }}</p>
+            </component>
             <div class="radio-group">
               <label class="radio-row">
                 <input type="radio" name="communications_email_preference" value="all" v-model="communications.emailPreference" />
@@ -1923,11 +1924,15 @@
 
           <section class="communications-campaign-card">
             <h4>{{ communicationsCombinedText ? tx('Appointment reminders and provider texting') : communicationsSmsTitle }} <span class="required-indicator">*</span></h4>
+            <p v-if="isTutoringEnrollment">{{ tx('Texting is optional. You can choose appointment reminders and provider texts, or choose No and still receive tutoring.') }}</p>
+            <component :is="isTutoringEnrollment ? 'details' : 'div'" class="communications-terms" :open="communications.smsPreference === 'scheduling_only'">
+              <summary v-if="isTutoringEnrollment">{{ tx('Read texting terms and privacy information') }}</summary>
             <p class="communications-disclosure">
               {{ communicationsCombinedText || communicationsSmsDisclosure }}
               {{ tx('Terms:') }} <a :href="platformTermsHref" target="_blank" rel="noopener noreferrer">{{ platformTermsHref }}</a>.
               {{ tx('Privacy:') }} <a :href="platformPrivacyHref" target="_blank" rel="noopener noreferrer">{{ platformPrivacyHref }}</a>.
             </p>
+            </component>
             <div class="radio-group">
               <label class="radio-row">
                 <input type="radio" name="communications_sms_preference" value="scheduling_only" v-model="communications.smsPreference" />
@@ -2133,8 +2138,9 @@
             <ChooseProviderDirectory
               v-if="providerChoicesVisible"
               mode="intake"
-              :title="tx('Choose a provider (optional)')"
-              :lead="tx('Selecting a provider does not guarantee placement. Our support team or a care coordinator will contact you to confirm availability and coordinate care.')"
+              :title="isTutoringEnrollment ? tx('Choose a tutor (optional)') : tx('Choose a provider (optional)')"
+              :lead="isTutoringEnrollment ? tx('Choose a tutor you would like to work with, or let our team help. We will confirm fit, availability, and price with you.') : tx('Selecting a provider does not guarantee placement. Our support team or a care coordinator will contact you to confirm availability and coordinate care.')"
+              :preference-disclaimer="isTutoringEnrollment ? '' : undefined"
               :show-header="true"
               :providers="matchingOfficeProviders"
               :loading="officeProvidersLoading"
@@ -2702,7 +2708,7 @@
       </div>
       <div v-else-if="step === 3 && isOfficeInDepthIntake" class="step office-complete">
         <p v-if="confirmedSubmissionId" class="intake-thankyou-reference">{{ intakeLocale === 'es' ? 'Número de referencia' : 'Reference number' }}: {{ confirmedSubmissionId }}</p>
-        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
+        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :account-email="guardianEmail" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
         <p v-if="packetNeedsReview" class="error" role="status">{{ intakeLocale === 'es'
           ? 'Guardamos sus respuestas y firmas. Uno de los paquetes necesita revisión de nuestra oficina. No necesita volver a completar la inscripción.'
           : 'Your answers and signatures are saved. One of the packets needs our office to review it. You do not need to complete enrollment again.' }}</p>
@@ -2818,12 +2824,7 @@
       </div>
 
       <div v-else-if="step === 3" class="step">
-        <aside v-if="isTutoringEnrollment" class="office-complete-aside">
-          <h3>{{ t('nextSteps') }}</h3>
-          <ol class="office-complete-aside-list"><li>{{ t('officeAsideReview') }}</li><li>{{ t('officeAsideReachOut') }}</li><li>{{ t('officeAsideFit') }}</li></ol>
-          <div class="office-complete-support"><a v-if="splashContactTel" :href="`tel:${splashContactTel}`">{{ splashContactPhone }}</a><a v-if="splashContactEmail" :href="`mailto:${splashContactEmail}`">{{ splashContactEmail }}</a><button type="button" class="df-btn df-btn-secondary" @click="openSplashSupportModal">{{ t('contactSupport') }}</button></div>
-        </aside>
-        <EnrollmentPortalAccess v-if="link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
+        <EnrollmentPortalAccess v-if="!isTutoringEnrollment && link?.create_guardian && !jobApplicationSubmitted" :agency="agencyInfo" :account-email="guardianEmail" :optional="guardianPortalInvitationDeferred" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
         <p v-if="packetNeedsReview" class="error" role="status">{{ intakeLocale === 'es'
           ? 'Guardamos sus respuestas y firmas. Uno de los paquetes necesita revisión de nuestra oficina. No necesita volver a completar la inscripción.'
           : 'Your answers and signatures are saved. One of the packets needs our office to review it. You do not need to complete enrollment again.' }}</p>
@@ -3090,6 +3091,10 @@
           </div>
         </div>
         <p v-if="completedRoiError" role="status">{{ completedRoiError }} <button type="button" class="btn btn-secondary btn-sm" @click="loadCompletedRois">{{ tx('Try again') }}</button></p>
+        <template v-if="isTutoringEnrollment">
+          <TutoringEnrollmentNextSteps :es="intakeLocale === 'es'" :phone="splashContactPhone" :phone-tel="splashContactTel" :email="splashContactEmail" @support="openSplashSupportModal" />
+          <EnrollmentPortalAccess v-if="link?.create_guardian" :agency="agencyInfo" :account-email="guardianEmail" :public-key="publicKey" :submission-id="submissionId" :session-token="sessionToken" :language="intakeLocale" />
+        </template>
         <div class="actions">
           <button v-if="!endSessionPrompt" class="btn btn-secondary" type="button" @click="endSessionPrompt = true">
             {{ tx('End session') }}
@@ -3232,6 +3237,7 @@ import { useEnrollmentTermination } from '../composables/useEnrollmentTerminatio
 import { withSchoolEnrollmentReview, pscReviewStatus } from '../navigation/intake/schoolEnrollmentReview.js';
 import { asqFieldCopy } from '../navigation/intake/asqRespondentCopy.js';
 import { createIntakeProgressWriter } from '../utils/intakeProgressWriter.js';
+import TutoringEnrollmentNextSteps from '../components/public-intake/TutoringEnrollmentNextSteps.vue';
 import EnrollmentPortalAccess from '../components/public-intake/EnrollmentPortalAccess.vue';
 import { i18n, setPublicLocale } from '../i18n.js';
 import { readJoinBrandingForPacket } from '../utils/joinLandingTemplate.js';
@@ -5181,7 +5187,9 @@ watch([enrollmentPreferredDays, enrollmentPreferredTimes, () => intakeResponses.
 });
 const enrollmentModality=computed(()=>enrollmentFormat(intakeResponses.submission?.preferred_service_format
   || intakeResponses.submission?.preferredModality || intakeResponses.submission?.preferred_modality
-  || intakeResponses.clients.find(c=>c.preferred_service_format)?.preferred_service_format));
+  || intakeResponses.clients.find(c=>c.preferred_service_format)?.preferred_service_format
+  || (intakeResponses.clients.find(c=>c.learning?.format)?.learning?.format)
+  || intakeResponses.submission.learning?.format));
 const enrollmentTherapistGender = computed({
   get: () => intakeResponses.submission.preferred_provider_gender || '',
   set: value => { intakeResponses.submission.preferred_provider_gender = value; }
@@ -5266,8 +5274,10 @@ function toggleOfficeProvider(row) {
   else cur.push(id);
   setSelectedOfficeProviderIds(cur);
 }
+let officeProviderReloadRequested = false;
 async function loadOfficeIntakeProviders() {
-  if (!publicKey || officeProvidersLoading.value || !allowsFullProviderChoice.value) return;
+  if (!publicKey || !allowsFullProviderChoice.value) return;
+  if (officeProvidersLoading.value) { officeProviderReloadRequested = true; return; }
   officeProvidersLoading.value = true;officeProvidersError.value='';
   try {
     const ages = (clients.value || [])
@@ -5276,7 +5286,7 @@ async function loadOfficeIntakeProviders() {
     const clientLearning = intakeResponses.clients.map(client => client?.learning).filter(Boolean);
     const requests = link.value?.master_channel === 'tutoring' && clientLearning.length ? clientLearning : [intakeResponses.submission.learning || {}];
     const results = await Promise.all(requests.map(learning => api.get(`/public-intake/${encodeURIComponent(publicKey)}/available-providers`, {
-      params: {serviceMode:serviceSubject.value,...(ages.length ? {ages: ages.join(',')} : {}), learningProgram: learning.program || route.query.program, learningFormat: learning.format, gradeLevel: learning.grade, subject: learning.subject, programType: link.value?.master_channel==='tutoring'?(learning.format === 'in-person' ? 'IN_PERSON' : 'VIRTUAL'):'ALL'},
+      params: {serviceMode:serviceSubject.value,...(ages.length ? {ages: ages.join(',')} : {}), learningProgram: learning.program || route.query.program, learningFormat: learning.format, gradeLevel: learning.grade, subject: learning.subject, programType: link.value?.master_channel==='tutoring'?enrollmentFormat(intakeResponses.submission.preferred_service_format || learning.format):'ALL'},
       skipGlobalLoading: true
     })));
     // The shared preference must fit every student in a multi-student packet.
@@ -5289,6 +5299,7 @@ async function loadOfficeIntakeProviders() {
     officeProviders.value = [];
   } finally {
     officeProvidersLoading.value = false;
+    if (officeProviderReloadRequested) { officeProviderReloadRequested = false; void loadOfficeIntakeProviders(); }
   }
 }
 let providerPrefillApplied=false;
@@ -5313,6 +5324,12 @@ async function changeEnrollmentModality(value) {
       sessionStorage.removeItem(key);saveOpeningPreference(null);
     }
     intakeResponses.submission.preferred_service_format=format;
+    if (isTutoringEnrollment.value) {
+      for (const answers of [intakeResponses.submission, ...intakeResponses.clients]) {
+        if (answers.learning) answers.learning = {...answers.learning, format: format === 'VIRTUAL' ? 'virtual' : format === 'IN_PERSON' ? 'in-person' : answers.learning.format === 'small-group' ? 'small-group' : ''};
+      }
+      await loadOfficeIntakeProviders();
+    }
     const eligible=selectedOfficeProviderIds.value.filter(id=>officeProviders.value.some(p=>String(p.id)===id&&enrollmentProviderStatus(p,format)!=='unavailable'));
     if(eligible.length!==selectedOfficeProviderIds.value.length)await setSelectedOfficeProviderIds(eligible);
   }catch{providerHoldChangeError.value='Could not release the previous time. Please try again before changing format.';}
@@ -5906,7 +5923,7 @@ async function loadOfficeJoinChrome() {
   if (cached) applyJoinChrome(cached);
   try {
     const { data } = await api.get(`/public/adaptive-intake/${encodeURIComponent(slug)}`, {
-      params: { serviceType },
+      params: { serviceType, includeProviderPreview: false },
       skipGlobalLoading: true
     });
     applyJoinChrome(data);
@@ -14865,6 +14882,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.communications-terms {margin:10px 0 16px;line-height:1.6;}
+.communications-terms summary {cursor:pointer;padding:10px 0;min-height:44px;box-sizing:border-box;font-weight:600;}
+.communications-campaign-card input[autocomplete="name"] {display:block;width:min(100%,480px);min-height:44px;box-sizing:border-box;padding:10px;font:inherit;border:1px solid #91aaa0;border-radius:7px;margin-top:8px;}
+
+.public-intake :deep(.intake-add-dependent), .public-intake :deep(.intake-same-as-me), .public-intake :deep(a:not(.btn):not(.df-btn)) { color: var(--df-heading, #173c31); }
+.public-intake :deep(.btn-primary), .public-intake :deep(.df-btn-primary) { background-color: var(--df-primary, #1e4d3b); color: var(--df-on-primary, #fff); }
+.public-intake :deep(h1), .public-intake :deep(h2), .public-intake :deep(h3), .public-intake :deep(h4), .public-intake :deep(.intake-child-banner strong) { color: var(--df-heading, #173c31) !important; }
+
 .enrollment-submit-status { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10000; width: min(90vw, 620px); padding: 20px; box-sizing: border-box; border: 2px solid #245b49; border-radius: 12px; background: #f1fbf5; color: #163f30; font-size: 18px; font-weight: 650; box-shadow: 0 6px 30px #0003; }
 .instrument-language-notice { display: block; margin: 0 0 20px; padding: 12px; line-height: 1.6; background: #f3f7f5; border-radius: 8px; }
 .validation-field-link { background: transparent; border: 0; padding: 4px 0; color: inherit; text-decoration: underline; text-align: left; cursor: pointer; }

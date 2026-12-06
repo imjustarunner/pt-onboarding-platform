@@ -52,7 +52,7 @@
                 <h2>{{ cards[cardKey].title }}</h2><p class="ajl-card-tag">{{ cards[cardKey].tagline }}</p><p class="ajl-card-desc">{{ cards[cardKey].description }}</p>
                 <ul v-if="cards[cardKey].bullets?.length"><li v-for="(bullet, i) in cards[cardKey].bullets" :key="i"><PublicEntryIcon v-if="serene" name="check" />{{ bullet }}</li></ul>
                 <div class="ajl-card-fit" translate="no"><span v-if="serene" class="ajl-fit-icon"><PublicEntryIcon :name="cardKey === 'quick' ? 'people' : 'person'" /></span><div><strong>{{ isSpanish ? 'Ideal para ti si…' : 'Best for you if…' }}</strong><p>{{ choiceHelp[cardKey] }}</p></div></div>
-                <button type="button" class="ajl-cta" :disabled="!designMode && cardKey === 'full' && !full.enabled" @click="continueAction('continue', cardKey)">{{ cardKey === 'full' && !full.enabled ? (full.disabledReason || 'Not available yet') : cards[cardKey].cta }}</button>
+                <button type="button" class="ajl-cta" :style="{color: contrastTextColor(themeVars[cardKey === 'full' ? '--ajl-secondary-color' : '--ajl-primary-color'])}" :disabled="!designMode && cardKey === 'full' && !full.enabled" @click="continueAction('continue', cardKey)">{{ cardKey === 'full' && !full.enabled ? (full.disabledReason || 'Not available yet') : cards[cardKey].cta }}</button>
                 <p v-if="!serene" class="ajl-card-foot">{{ cards[cardKey].footer }}</p>
               </article>
             </template>
@@ -77,6 +77,7 @@
   <JoinPageDesigner v-if="designerOpen && canEdit" :config="config" :agency-slug="agencySlug" :service-type="serviceType" :quick="quick" :full="full" :contact-phone="contactPhone" :contact-tel="contactTel" :contact-email="contactEmail" @close="closeDesigner" @saved="onSaved" />
 </template>
 <script setup>
+import {contrastTextColor} from '../../utils/colorContrast.js';
 import { enrollmentPlatforms } from '../../utils/enrollmentPlatform';
 import { i18n } from '../../i18n.js';
 import PublicEntryIcon from '../digital-form/PublicEntryIcon.vue';

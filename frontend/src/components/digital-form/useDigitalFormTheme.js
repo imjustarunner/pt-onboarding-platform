@@ -1,4 +1,5 @@
 import { computed } from 'vue';
+import {contrastTextColor,readableBrandText} from '../../utils/colorContrast.js';
 
 const DEFAULTS = {
   primary: '#1e4d3b',
@@ -26,6 +27,8 @@ export function useDigitalFormTheme(brandingSource) {
     const p = palette.value || {};
     return {
       '--df-primary': p.primary || DEFAULTS.primary,
+      '--df-on-primary': contrastTextColor(p.primary || DEFAULTS.primary),
+      '--df-heading': readableBrandText(p.primary || DEFAULTS.primary),
       '--df-secondary': p.secondary || DEFAULTS.secondary,
       '--df-accent': p.accent || DEFAULTS.accent,
       '--df-bg': p.backgroundColor || p.secondaryBackground || DEFAULTS.backgroundColor,

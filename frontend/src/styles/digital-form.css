@@ -441,13 +441,13 @@
 }
 
 .df-progress-step--active {
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
 }
 
 .df-progress-step--active .df-progress-num {
   background: var(--df-primary);
   border-color: var(--df-primary);
-  color: #fff;
+  color: var(--df-on-primary, #fff);
 }
 
 .df-progress-step--done {
@@ -468,14 +468,14 @@
 }
 
 .df-progress-compact strong {
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
 }
 
 /* —— Typography —— */
 .df-title {
   font-size: 1.65rem;
   font-weight: 750;
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   letter-spacing: -0.02em;
   margin: 0 0 0.35rem;
   line-height: 1.2;
@@ -491,7 +491,7 @@
 .df-section-title {
   font-size: 1.1rem;
   font-weight: 700;
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   margin: 1.5rem 0 0.35rem;
 }
 
@@ -538,7 +538,7 @@
 }
 
 .df-notice-icon {
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   flex-shrink: 0;
   margin-top: 0.1rem;
 }
@@ -678,7 +678,7 @@
   height: 40px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--df-primary) 10%, #fff);
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -841,7 +841,7 @@
 
 .df-btn-primary {
   background: var(--df-primary);
-  color: #fff;
+  color: var(--df-on-primary, #fff);
   border-color: var(--df-primary);
   min-width: 180px;
 }
@@ -906,7 +906,7 @@
 .df-success-title {
   font-size: 1.75rem;
   font-weight: 750;
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   margin: 0 0 0.5rem;
 }
 
@@ -956,7 +956,7 @@
 .df-cover-program {
   font-size: clamp(1.65rem, 4vw, 2.1rem);
   font-weight: 750;
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
   margin: 0.2rem 0 0;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -1055,7 +1055,7 @@
 .df-shell button.btn-primary {
   background: var(--df-primary) !important;
   border-color: var(--df-primary) !important;
-  color: #fff !important;
+  color: var(--df-on-primary, #fff) !important;
   border-radius: var(--df-radius-sm);
   font-weight: 650;
 }
@@ -1064,7 +1064,7 @@
 .df-shell button.btn-secondary {
   border-radius: var(--df-radius-sm);
   border-color: color-mix(in srgb, var(--df-primary) 30%, var(--df-border));
-  color: var(--df-primary);
+  color: var(--df-heading, var(--df-primary));
 }
 
 .df-shell input[type='text'],

@@ -155,3 +155,17 @@ describe('compact full enrollment provider choice', () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 });
+it('offers tutoring team matching instead of a search dead end when no eligible tutors are listed',async()=>{
+ const w=render({serviceType:'tutoring',providers:[]});
+ expect(w.text()).toContain('No tutors are listed for these preferences yet.');
+ expect(w.text()).toContain('Your enrollment can still continue.');
+ expect(w.find('input[type="search"]').exists()).toBe(false);
+ const button=w.findAll('button').find(b=>b.text()==='Let our team match a tutor');
+ await button.trigger('click');expect(w.emitted('skip')).toHaveLength(1);expect(api.get).not.toHaveBeenCalled();
+});
+it('keeps a filtered tutoring search recoverable without showing an ineligible provider',async()=>{
+ const w=render({serviceType:'tutoring',providers:[openProvider]});await w.get('input[type="search"]').setValue('No matching name');
+ expect(w.findAll('.cpd-compact-row')).toHaveLength(0);
+ await w.findAll('button').find(b=>b.text()==='Clear tutor search').trigger('click');
+ expect(w.findAll('.cpd-compact-row')).toHaveLength(1);
+});

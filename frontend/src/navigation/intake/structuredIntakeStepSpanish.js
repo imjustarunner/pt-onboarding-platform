@@ -8,6 +8,16 @@ import { OFFICE_SCREEN_ES } from './officeClinicalSpanish.js';
  */
 
 export const STRUCTURED_INTAKE_STEP_ES = {
+  "Read what each email choice includes": "Lea qué incluye cada opción de correo",
+  "Texting is optional. You can choose appointment reminders and provider texts, or choose No and still receive tutoring.": "Los textos son opcionales. Puede elegir recordatorios y textos del proveedor, o elegir No y seguir recibiendo tutoría.",
+  "Read texting terms and privacy information": "Lea los términos de los textos y la información de privacidad",
+  "Choose a tutor (optional)": "Elegir un tutor (opcional)",
+  "Choose a tutor you would like to work with, or let our team help. We will confirm fit, availability, and price with you.": "Elija un tutor con quien le gustaría trabajar o permita que nuestro equipo le ayude. Confirmaremos con usted el apoyo, la disponibilidad y el precio.",
+  "No tutors are listed for these preferences yet.": "Aún no hay tutores publicados para estas preferencias.",
+  "Your enrollment can still continue. Our team will review the grade, subject, and availability you shared and help with a match.": "Puede continuar con la inscripción. Nuestro equipo revisará el grado, la materia y la disponibilidad que compartió y le ayudará a encontrar apoyo.",
+  "Let our team match a tutor": "Permita que nuestro equipo le ayude a encontrar tutor",
+  "Clear tutor search": "Borrar búsqueda de tutor",
+
   "Current school (optional)": "Escuela actual (opcional)",
   "Responsible billing party": "Persona responsable de la facturación",
   "Who should receive balances and billing follow-up for this client?": "¿Quién debe recibir los saldos y el seguimiento de facturación de este cliente?",
