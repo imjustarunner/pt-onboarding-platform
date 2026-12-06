@@ -91,27 +91,27 @@ jobs:
           echo "PLANNED_CLAIM_MYSQL_TEST=1" >> "$GITHUB_ENV"
           echo "PLANNED_CLAIM_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "DB_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
-          socat UNIX-LISTEN:$HUB_SCOPE_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          socat UNIX-LISTEN:$HUB_SCOPE_MYSQL_SOCKET,fork,mode=0600,backlog=128 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$HUB_SCOPE_MYSQL_SOCKET" ]; then break; fi
             sleep 1
           done
           test -S "$HUB_SCOPE_MYSQL_SOCKET"
-          socat UNIX-LISTEN:$SERIES_DATES_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          socat UNIX-LISTEN:$SERIES_DATES_MYSQL_SOCKET,fork,mode=0600,backlog=128 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$SERIES_DATES_MYSQL_SOCKET" ]; then break; fi
             sleep 1
           done
           test -S "$SERIES_DATES_MYSQL_SOCKET"
           mkdir -p /private/tmp/pt-note-followup-validation
-          socat UNIX-LISTEN:$NOTE_CONTEXT_TEST_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          socat UNIX-LISTEN:$NOTE_CONTEXT_TEST_SOCKET,fork,mode=0600,backlog=128 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$NOTE_CONTEXT_TEST_SOCKET" ]; then break; fi
             sleep 1
           done
           test -S "$NOTE_CONTEXT_TEST_SOCKET"
           mkdir -p /private/tmp/pt-release-mysql-meeting-pdf
-          socat UNIX-LISTEN:$MEETING_RESERVATIONS_TEST_SOCKET,fork,mode=0600 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
+          socat UNIX-LISTEN:$MEETING_RESERVATIONS_TEST_SOCKET,fork,mode=0600,backlog=128 TCP:127.0.0.1:$ASSIGNED_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$MEETING_RESERVATIONS_TEST_SOCKET" ]; then break; fi
             sleep 1
@@ -149,7 +149,7 @@ jobs:
           PYRETIRE
       - name: Configure private socket for full appointment room fixtures
         run: |
-          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$SCHEDULING_TEST_MYSQL_PORT &
+          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600,backlog=128 TCP:127.0.0.1:$SCHEDULING_TEST_MYSQL_PORT &
           for attempt in {1..20}; do
             if [ -S "$SERIES_ROOMS_MYSQL_SOCKET" ]; then break; fi
             sleep 1
