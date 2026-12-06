@@ -428,7 +428,7 @@ jobs:
             socat "UNIX-LISTEN:$socket,fork,mode=600,backlog=128" "TCP:127.0.0.1:$WORKFLOW_MYSQL_ASSIGNED_PORT" &
           done
           for count in {1..40}; do
-            if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET" && test -S "$NOTE_CONTEXT_TEST_SOCKET"; then break; fi
+            if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET" && test -S "$NOTE_CONTEXT_TEST_SOCKET" && test -S "$CONVERSA_TEST_MYSQL_SOCKET"; then break; fi
             sleep 0.25
           done
           test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET"
