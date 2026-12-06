@@ -14,19 +14,20 @@ import { loadTreatmentPlanReview } from '../narrivaTreatmentPlanReview.service.j
 import { loadClinicalMseHistory } from '../clinicalMseHistory.service.js';
 
 const plan = { id: 10, agency_id: 4, client_id: 50, created_by_user_id: 8, status: 'active', effective_date: '2026-11-17', goals: [{ id: 20, goal_text: 'Synthetic coping goal', objectives: [{ id: 30, objective_text: 'Practice a coping skill', scale_start: 2, scale_target: 8, scale_direction: 'increase' }] }] };
-test('encounter eligibility blocks missing/draft plans and permits the actual-date seven-day exception', () => {
+test('encounter eligibility blocks missing/draft plans and preserves actual dates for an earlier session', () => {
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [], dateOfService: '2026-11-16' }).code, 'treatment_plan_required');
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [{ ...plan, status: 'draft' }], dateOfService: '2026-11-16' }).eligible, false);
   const yesterday = evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-11-16' });
   assert.equal(yesterday.eligible, true); assert.equal(yesterday.planDate, '2026-11-17'); assert.equal(yesterday.dateOfService, '2026-11-16'); assert.equal(yesterday.lateByDays, 1);
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-11-10' }).eligible, true);
-  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-11-09' }).eligible, false);
+  const earlier=evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-11-09' });
+  assert.equal(earlier.eligible,true);assert.equal(earlier.lateByDays,8);assert.equal(earlier.planDate,'2026-11-17');assert.equal(earlier.dateOfService,'2026-11-09');
   assert.equal(plan.effective_date, '2026-11-17');
 });
-test('a prior approved plan stays authoritative while a new revision is pending', () => {
+test('a prior approved plan remains the default until the newer revision is active', () => {
   const prior = { ...plan, id: 9, effective_date: '2026-10-17' };
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [{ ...plan, status: 'draft' }, prior], dateOfService: '2026-11-16' }).planId, 9);
-  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan, prior], dateOfService: '2026-11-16' }).planId, 9);
+  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan, prior], dateOfService: '2026-11-16' }).planId, 10);
 });
 test('agency review interval and unmet goal deadline each enforce expiry at the encounter date', () => {
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [plan], dateOfService: '2026-12-17', policy: { renewAfterDays: 30 } }).code, 'treatment_plan_expired');
@@ -73,7 +74,7 @@ test('an expired current plan cannot fall back to an older unexpired plan', () =
   const current = { ...plan, id: 2, effective_date: '2026-11-01', goals: [{ goal_text: 'Current goal', projected_completion: '2026-11-10', objectives: [] }] };
   const blocked = evaluateTreatmentPlanForEncounter({ plans: [older, current], dateOfService: '2026-11-16', policy: { renewAfterDays: 90 } });
   assert.equal(blocked.eligible, false); assert.equal(blocked.planId, 2); assert.equal(blocked.code, 'treatment_plan_expired');
-  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [older, current], dateOfService: '2026-10-20', policy: { renewAfterDays: 90 } }).planId, 1);
+  assert.equal(evaluateTreatmentPlanForEncounter({ plans: [older, current], dateOfService: '2026-10-20', policy: { renewAfterDays: 90 } }).planId, 2);
   const renewed = { ...plan, id: 3, effective_date: '2026-11-17', goals: [] };
   const allowed = evaluateTreatmentPlanForEncounter({ plans: [older, current, renewed], dateOfService: '2026-11-16', policy: { renewAfterDays: 90 } });
   assert.equal(allowed.eligible, true); assert.equal(allowed.planId, 3); assert.equal(allowed.latePlan, true);
@@ -195,9 +196,11 @@ test('the latest same-day plan is the default and a previous version can supply 
   const plans = [prior, newest];
   const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-17', includePlan: true,
     scopePlans: async ({plans}) => plans, policyLoader: async () => ({}), planModel: { listByClient: async () => plans, findById: async id => plans.find(row => row.id === id) } };
+  const automatic=await loadEncounterTreatmentPlanEligibility(options);
+  assert.equal(automatic.plan.id,newest.id);assert.equal(automatic.plan.goals[0].objectives[0].scale_start,5);
   const selected = await loadEncounterTreatmentPlanEligibility({ ...options, referencePlanId: prior.id });
-  assert.equal(selected.plan.id, newest.id);
-  assert.equal(selected.plan.goals[0].objectives[0].scale_start, 5);
+  assert.equal(selected.plan.id, prior.id);
+  assert.equal((await loadEncounterTreatmentPlanEligibility(options)).plan.id,newest.id);
   assert.equal(selected.referencePlan.id, prior.id);
   const replacedImport = { ...prior, source_tool_id: 'client_records_import:legacy' };
   assert.equal(evaluateTreatmentPlanForEncounter({ plans: [replacedImport], dateOfService: options.dateOfService }).eligible, false);
