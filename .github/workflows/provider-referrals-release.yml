@@ -393,6 +393,10 @@ jobs:
       MEETING_RESERVATIONS_TEST_SOCKET: /private/tmp/pt-release-mysql-four-handoff-20261206/mysql.sock
       PROVIDER_REFERRAL_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       CHART_CARE_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
+      CONVERSA_TEST_MYSQL_SOCKET: /tmp/conversa-candidate-mysql-release-20261206/mysql.sock
+      CONVERSA_ATTACHMENT_MYSQL_SOCKET: /tmp/conversa-candidate-mysql-release-20261206/mysql.sock
+      CONVERSA_ATTACHMENT_MYSQL_TEST: '1'
+      CONVERSA_ATTACHMENT_MYSQL_DISPOSABLE: isolated_synthetic_only
       SCHOOL_FAMILY_TEST_SOCKET: /private/tmp/pt-school-family-validation-release-20261206/mysql.sock
       NOTE_CONTEXT_TEST_SOCKET: /private/tmp/pt-note-followup-validation/dec6-release.sock
     steps:
@@ -418,16 +422,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends socat
           sudo mkdir -p /private/tmp
           sudo chown "$USER" /private/tmp
-          for socket in "$MEETING_COMMUNICATIONS_TEST_SOCKET" "$MEETING_RESERVATIONS_TEST_SOCKET" "$SCHOOL_FAMILY_TEST_SOCKET" "$NOTE_CONTEXT_TEST_SOCKET"; do
+          for socket in "$MEETING_COMMUNICATIONS_TEST_SOCKET" "$MEETING_RESERVATIONS_TEST_SOCKET" "$SCHOOL_FAMILY_TEST_SOCKET" "$NOTE_CONTEXT_TEST_SOCKET" "$CONVERSA_TEST_MYSQL_SOCKET"; do
             mkdir -p "$(dirname "$socket")"
             test ! -e "$socket"
-            socat "UNIX-LISTEN:$socket,fork,mode=600" "TCP:127.0.0.1:$WORKFLOW_MYSQL_ASSIGNED_PORT" &
+            socat "UNIX-LISTEN:$socket,fork,mode=600,backlog=128" "TCP:127.0.0.1:$WORKFLOW_MYSQL_ASSIGNED_PORT" &
           done
           for count in {1..40}; do
             if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET" && test -S "$NOTE_CONTEXT_TEST_SOCKET"; then break; fi
             sleep 0.25
           done
           test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET"
+          test -S "$CONVERSA_TEST_MYSQL_SOCKET"
           google-chrome --version
       - name: Check release workflow context and deployment ordering
         run: node --test scripts/check-dec6-release-wiring.test.mjs
@@ -442,6 +447,10 @@ jobs:
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.four-handoff-release.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-backend.json
       - name: Existing direct consumers of changed backend modules
         run: node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.four-handoff-compatibility.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-compatibility-backend.json
+      - name: Package 01 authorization, attachment registry, recovery and rollback contracts
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.conversa-candidate.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-package01-backend.json
+          node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/dec6-package01-backend.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=341);"
       - name: Verify complete core results and explicitly accounted baseline exclusions
         run: |
           node --input-type=module <<'NODE'
@@ -471,6 +480,10 @@ jobs:
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.four-handoff-release.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-frontend.json
       - name: Existing direct consumers of changed frontend modules
         run: node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.four-handoff-compatibility.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-compatibility-frontend.json
+      - name: Package 01 frontend privacy and ownership contracts
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.conversa-candidate.config.mjs --reporter=default --reporter=json --outputFile=/tmp/dec6-package01-frontend.json
+          node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/dec6-package01-frontend.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=156);"
       - name: Verify results with the six proven existing failures explicitly excluded
         run: |
           node --input-type=module <<'NODE'
