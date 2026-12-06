@@ -15,7 +15,12 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
   attachments = prepareInboundAttachments, html = readGmailBodyHtml } = {}) {
   return async function ingest(input) {
     const { fromEmail, inReplyTo, referencesHeader, messageId, gmailPayload } = input;
-    const ids = replyMessageIds(inReplyTo, referencesHeader);
+    // In-Reply-To names the direct parent. References supplies context only when
+    // that header is absent; it must never replace an ordinary direct parent.
+    const hasDirectParent = !!String(inReplyTo || '').trim();
+    const directIds = replyMessageIds(inReplyTo);
+    if (hasDirectParent && directIds.length !== 1) return { ingested: false };
+    const ids = hasDirectParent ? directIds : replyMessageIds(null, referencesHeader);
     if (!messageId || !ids.length || !authenticatedFamilySender(gmailPayload?.headers || [], fromEmail)) return { ingested: false };
     // Only an actual sent family notification can establish a chart association.
     // A name, subject, Gmail thread or sender alone is never sufficient.
@@ -29,7 +34,8 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
       ORDER BY id DESC LIMIT 20`, ids);
     const sender = String(fromEmail || '').trim().toLowerCase();
     const matching = rows.filter(row => String(row.recipient_address || '').trim().toLowerCase() === sender);
-    if (!matching.length || new Set(matching.map(row => `${row.agency_id}:${row.client_id}`)).size !== 1) return { ingested: false };
+    // Multiple notices remain ambiguous even when they concern the same child.
+    if (matching.length !== 1) return { ingested: false };
     const delivery = matching[0];
     if (!(await candidates(delivery.agency_id, [sender])).some(client => Number(client.id) === Number(delivery.client_id))) return { ingested: false };
     const metadata = typeof delivery.metadata === 'string' ? JSON.parse(delivery.metadata) : delivery.metadata;
@@ -52,15 +58,24 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
       ownerUserId: provider?.id || null, fromEmail, subject: input.subject,
       bodyText: body,
       bodyHtml: await html(gmailPayload, { gmail: input.gmail, gmailMessageId: input.gmailMessageId }),
-      inReplyTo, referencesHeader, receivedAt: input.receivedAt || new Date(),
+      inReplyTo, referencesHeader,
+      verifiedParentMessageId: hasDirectParent ? directIds[0] : metadata.internetMessageId,
+      receivedAt: input.receivedAt || new Date(),
       attachments: await attachments({ gmail: input.gmail, gmailMessageId: input.gmailMessageId, payload: gmailPayload, inboxId: inbox.id }),
       to: (input.to || []).map(email => ({ email })), cc: (input.cc || []).map(email => ({ email })) });
     // Retry this projection even after an idempotent message receipt. A transient
     // failure must not label the original Gmail delivery as processed.
-    if (result.conversationId) await link(result.conversationId, [Number(delivery.client_id)]);
+    if (result.conversationId) {
+      await link(result.conversationId, [Number(delivery.client_id)]);
+      // Authentication, exact notification and current chart relationship were
+      // checked above. Publish this filing immediately instead of waiting for
+      // the generic unknown-sender worker. Keep inbox/agency access unchanged.
+      await db.execute(`UPDATE communication_conversations SET is_unknown_sender=0
+        WHERE id=? AND agency_id=? AND inbox_id=?`, [result.conversationId,delivery.agency_id,inbox.id]);
+    }
     // A direct authenticated response proves receipt of that exact cancellation
     // notice. Opens, automated responses and unrelated family mail do not.
-    if(metadata.cancellationReceiptId && body) {
+    if(hasDirectParent && metadata.cancellationReceiptId && body) {
       await db.execute(`UPDATE cancellation_email_receipts SET confirmed_at=COALESCE(confirmed_at,UTC_TIMESTAMP())
         WHERE id=? AND agency_id=? AND client_id=? AND communication_id=? AND delivery_status='sent'`,
       [metadata.cancellationReceiptId,delivery.agency_id,delivery.client_id,delivery.id]);

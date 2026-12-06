@@ -15,7 +15,7 @@ export async function restoreMissingInboundHtml(db, messageId, bodyHtml) {
 }
 
 /** Inbox row lock serializes thread creation; receipt+message+attachments commit together. */
-export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conversationId = null, threadId = null, ownerUserId = null, fromEmail, replyToEmail = null, subject, bodyText, bodyHtml = null, to = [], cc = [], inReplyTo = null, referencesHeader = null, receivedAt = new Date(), attachments = [], isGroupEmail = false, internalNote = false, isAutoReply = false, standalone = false, suppressPush = false, autoReplyKind = null, verifiedSchoolGroup = null }) {
+export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conversationId = null, threadId = null, ownerUserId = null, fromEmail, replyToEmail = null, subject, bodyText, bodyHtml = null, to = [], cc = [], inReplyTo = null, referencesHeader = null, receivedAt = new Date(), attachments = [], isGroupEmail = false, internalNote = false, isAutoReply = false, standalone = false, suppressPush = false, autoReplyKind = null, verifiedSchoolGroup = null, verifiedParentMessageId = null }) {
   if (isExternalTestingEmail(fromEmail, replyToEmail, to, cc)) {
     return { ingested: true, ignored: true, reason: 'external_testing_mail' };
   }
@@ -51,7 +51,10 @@ export async function persistInboundEmail({ inboxId, agencyId, deliveryId, conve
     }
     let ambiguousParent = false;
     if (!cid && !standaloneVoicemail) {
-      for (const ancestor of replyMessageIds(inReplyTo, referencesHeader)) {
+      // A router may have established one exact notification parent. Preserve
+      // the original headers, while preventing unrelated ancestors from joining
+      // its reply to another chart's conversation. Other importers are unchanged.
+      for (const ancestor of verifiedParentMessageId ? [verifiedParentMessageId] : replyMessageIds(inReplyTo, referencesHeader)) {
         const [matched] = await db.execute(`SELECT DISTINCT c.id FROM communication_messages m JOIN communication_conversations c ON c.id=m.conversation_id WHERE c.inbox_id=? AND m.internet_message_id=? LIMIT 2`, [inboxId, ancestor]);
         if (matched.length > 1) { ambiguousParent = true; break; }
         if (matched.length === 1) { cid = matched[0].id; break; }

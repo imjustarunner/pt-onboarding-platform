@@ -1,6 +1,12 @@
 import base from './vitest.family-email.config.js';
 export default {...base,test:{...base.test,env:{SKIP_DB_CONNECT:'1'},fileParallelism:false,exclude:['**/appointmentReplyTextPreferences.mysql.test.js'],include:[...base.test.include,
  'src/services/__tests__/familyNotificationReplyRouting.test.js',
+ 'src/services/__tests__/familyNotificationReplyRelease*.test.js',
+ 'src/services/__tests__/messaging.senderReclassification.test.js',
+ 'src/services/__tests__/messaging.inboundHtml.test.js',
+ 'src/services/__tests__/messaging.personalThreadPolicy.test.js',
+ 'src/services/__tests__/privateMailboxAccess.test.js',
+ 'src/services/__tests__/messaging.conversationModel.test.js',
  'src/services/__tests__/schoolSession*.test.js',
  'src/services/__tests__/sessionNotification*.test.js',
  'src/services/__tests__/appointmentReply*.test.js',
