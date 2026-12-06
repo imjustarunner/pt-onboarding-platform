@@ -1,4 +1,5 @@
 <script setup>
+import { smsDeliveryLabel } from '../../utils/smsDeliveryPresentation.js';
 import MessageLinkText from '../messages/MessageLinkText.vue';
 import MessageLinkControl from '../messages/MessageLinkControl.vue';
 import EmailAudioAttachment from '../messages/EmailAudioAttachment.vue';
@@ -590,6 +591,7 @@ watch([to, cc, bcc, body, subject], () => { availabilityPrompt.value = null; });
             <time>{{ formatWhen(msg.sent_at || msg.scheduled_send_at || msg.created_at) }}</time>
             <span v-if="msg.is_internal_note" class="uc-tag">Internal</span>
             <span v-else-if="msg.is_auto_reply" class="uc-tag auto">Auto-reply</span>
+            <span v-else-if="msg.direction === 'outbound' && (msg.channel || conv.channel) === 'sms'" class="uc-tag">{{ smsDeliveryLabel(msg.send_status) }}</span>
             <span v-else-if="msg.send_status === 'failed'" class="uc-tag">Delivery failed — verify before resending</span>
             <span v-else-if="msg.send_status === 'sending'" class="uc-tag">Sending…</span>
             <span v-else-if="msg.send_status === 'scheduled'" class="uc-tag sched">Scheduled</span>

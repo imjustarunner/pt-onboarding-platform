@@ -1,3 +1,4 @@
+import { isClinicalSmsReviewError } from './clinicalSmsAttempt.service.js';
 import crypto from 'node:crypto';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -138,7 +139,7 @@ export function createAttendanceLetterDelivery({db=clinicalPool,directory=pool,.
      results.push({recipientKey:recipient.key,channel,status,error});
      try{await d.log({plan,user,channel,status});}catch{/* The accepted delivery remains authoritative. */}
     }catch(error){
-     const status=!accepted&&error.status&&error.status<500?'failed':'review';
+     const status=!accepted&&!isClinicalSmsReviewError(error)&&error.status&&error.status<500?'failed':'review';
      const message=status==='failed'?String(error.message).slice(0,500):'Delivery could not be confirmed. Check Communications before trying again.';
      await recordState(status);results.push({recipientKey:recipient.key,channel,status,error:message});
      try{await d.log({plan,user,channel,status});}catch{/* Receipt and audit history remain available. */}

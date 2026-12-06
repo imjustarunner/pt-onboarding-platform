@@ -33,6 +33,11 @@ it('returns individual results for a combination and never repeats an accepted o
  expect((await send(['email','portal','sms'])).deliveries.map(row=>[row.channel,row.status])).toEqual([['email','sent'],['portal','sent'],['sms','review']]);
  await send(['email','portal','sms']);expect(m.email).toHaveBeenCalledOnce();expect(m.share).toHaveBeenCalledOnce();expect(m.sms).toHaveBeenCalledOnce();
 });
+it.each(['SMS_DELIVERY_REVIEW_REQUIRED','SMS_ACCEPTANCE_RECORDING_PENDING'])('keeps a typed %s in review across a second request',async(code)=>{
+ m.sms.mockRejectedValue(Object.assign(new Error('Check communication history before resending.'),{status:409,code}));
+ expect((await send(['sms'])).deliveries[0].status).toBe('review');
+ await send(['sms']);expect(m.sms).toHaveBeenCalledOnce();
+});
 it('keeps accepted delivery authoritative if history projection fails',async()=>{
  m.log.mockRejectedValue(new Error('temporary history error'));expect(await send(['email'])).toMatchObject({deliveries:[{status:'sent'}]});
 });

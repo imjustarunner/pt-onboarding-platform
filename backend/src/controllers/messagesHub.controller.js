@@ -1,4 +1,5 @@
-import { readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
+import { isClinicalSmsReviewError } from '../services/clinicalSmsAttempt.service.js';
+import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { annotateManagedGroupEmailAvailability } from '../services/managedWorkspaceGroupAccess.service.js';
 import { decodeMessageFeedCursor } from '../utils/messageFeedCursor.js';
 import { openQueuedMessage } from '../services/secureQueuePayload.service.js';
@@ -35,6 +36,7 @@ import { generateHubSmartReply } from '../services/hubSmartReply.service.js';
 import {
   enqueueHubMessage,
   listHubQueuedMessages,
+  listHubDeliveryReviews,
   cancelHubQueuedMessage,
   listDueHubQueue,
   claimHubQueueRow,
@@ -1137,13 +1139,16 @@ export const getMessagesHubQueued = async (req, res, next) => {
       if (!res.destroyed) res.json({ pages });
       return;
     }
-    res.json(await readMessagesHubQueued(req.user.id, parseAgencyId(req)));
+    const memberships = await conversaAgencyMemberships(req.user.id, req.auricwellPreview?.agencyId);
+    const agencyId = parseAgencyId(req);
+    const reviewAgencyIds = [...memberships].filter(id => !agencyId || id === agencyId);
+    res.json(await readMessagesHubQueued(req.user.id, agencyId, { reviewAgencyIds }));
   } catch (error) {
     next(error);
   }
 };
 
-async function readMessagesHubQueued(userId, agencyId, { batch = false } = {}) {
+async function readMessagesHubQueued(userId, agencyId, { batch = false, reviewAgencyIds = [agencyId] } = {}) {
   const hubRows = await listHubQueuedMessages({
     userId: userId,
     agencyId: agencyId || null,
@@ -1161,6 +1166,12 @@ async function readMessagesHubQueued(userId, agencyId, { batch = false } = {}) {
     queueReason: r.queue_reason,
     agencyId: r.agency_id
   }));
+
+  const reviews = await listHubDeliveryReviews({ userId, agencyIds: reviewAgencyIds });
+  for (const row of reviews) {
+    items.push({ id: `hubq-${row.id}`, source: 'hub_queue', channel: row.channel,
+      agencyId: row.agency_id, scheduledSendAt: row.scheduled_send_at, requiresDeliveryReview: true });
+  }
 
   // Scheduled / undo-delayed emails authored by this user
   try {
@@ -1217,7 +1228,7 @@ async function readMessagesHubQueued(userId, agencyId, { batch = false } = {}) {
     userId: userId,
     agencyId: agencyId || null
   }).catch(() => hubRows?.length || 0);
-  return { items, count: items.length, hubCount };
+  return { items, count: items.length, hubCount: hubCount + reviews.length };
 }
 
 /**
@@ -1258,6 +1269,7 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
   let sent = 0;
   let failed = 0;
   let skipped = 0;
+  let needsReview = 0;
 
   const runWithMockRes = (handler, reqLike) =>
     new Promise((resolve, reject) => {
@@ -1271,7 +1283,9 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
         json(payload) {
           this.payload = payload;
           if (this.statusCode >= 400 || payload?.error) {
-            reject(new Error(payload?.error?.message || `HTTP ${this.statusCode}`));
+            reject(Object.assign(new Error(payload?.error?.message || `HTTP ${this.statusCode}`), {
+              status: this.statusCode, code: payload?.error?.code, details: payload?.error?.details
+            }));
           } else {
             resolve(payload);
           }
@@ -1285,6 +1299,7 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
 
   for (let row of due) {
     let claimed = false;
+    let dispatchCompleted = false;
     try {
       claimed = await claimHubQueueRow(row.id);
       if (!claimed) {
@@ -1358,15 +1373,20 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
       } else {
         throw new Error(`Unsupported queue channel: ${row.channel}`);
       }
-      await markHubQueueSent(row.id);
+      dispatchCompleted = true;
+      // Retry the queue-completion write only, not the dispatch itself.
+      try { await markHubQueueSent(row.id); }
+      catch { await markHubQueueSent(row.id); }
       sent += 1;
     } catch (e) {
-      console.warn('[processHubMessageQueue]', row.id, e?.message || e);
-      if (claimed) {
-        await markHubQueueFailed(row.id, e?.message || 'send failed').catch(() => {});
-      }
-      failed += 1;
+      const review = dispatchCompleted || isClinicalSmsReviewError(e);
+      const reason = dispatchCompleted
+        ? 'Message accepted or saved; queue completion needs review. Do not resend.'
+        : isClinicalSmsReviewError(e) ? e.message : e?.message || 'send failed';
+      console.warn('[processHubMessageQueue]', row.id, review ? 'delivery_review_required' : (e?.code || 'send_failed'));
+      if (claimed) await markHubQueueFailed(row.id, reason, { requiresReview: review }).catch(() => {});
+      if (review) needsReview += 1; else failed += 1;
     }
   }
-  return { sent, failed, skipped, checked: due.length };
+  return { sent, failed, skipped, needsReview, checked: due.length };
 }

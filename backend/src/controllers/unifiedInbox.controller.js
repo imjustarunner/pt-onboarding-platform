@@ -1,4 +1,5 @@
 import { countHubChatUnreadThreads } from '../services/messagesHub.service.js';
+import { requireConversationAccess } from '../services/communicationAccess.service.js';
 import { withCurrentCommunicationAgency } from '../services/communicationCollectionAccess.service.js';
 import { readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { listMessageReactions } from '../services/hubMessageReactions.service.js';
@@ -387,7 +388,22 @@ export async function postUnifiedReply(req, res, next) {
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ error: { message: 'Invalid id' } });
     const result = await replyToConversation(id, {...req.body,deliveryPlan:undefined,availabilityChoiceRequired:true}, { userId: req.user.id });
-    const detail = await getConversationDetail(result.forwardedConversationId || id, { userId: req.user.id, markRead: true });
+    let detail;
+    const detailId = result.forwardedConversationId || id;
+    try {
+      // Carrier I/O may outlive a membership or assignment. Recheck before hydrating the reply.
+      if (result.channel === 'sms' && result.deliveryOutcome === 'accepted') {
+        await requireConversationAccess(req.user, detailId);
+      }
+      detail = await getConversationDetail(detailId, { userId: req.user.id, markRead: true });
+      if (!detail && result.deliveryOutcome === 'accepted') throw new Error('Conversation unavailable');
+    }
+    catch (error) {
+      if (result.channel !== 'sms' || result.deliveryOutcome !== 'accepted') throw error;
+      // Do not return inaccessible detail, and do not report a new failed send.
+      return res.json({ sent: true, channel: 'sms', deliveryOutcome: 'accepted', messageLogId: result.messageLogId,
+        refreshRequired: true, projectionPending: true });
+    }
     res.json({ ...result, ...detail });
   } catch (e) {
     const msg = e?.message || 'Reply failed';

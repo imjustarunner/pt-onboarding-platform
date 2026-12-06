@@ -1252,22 +1252,24 @@ async function replySmsConversation(conversationId, conv, payload, { userId } = 
     supportInbox: payload.supportInbox === true
   });
 
-  const preview = previewText(text);
-  await CommunicationConversation.update(conversationId, {
-    lastMessageAt: new Date(),
-    lastMessagePreview: preview,
-    status: payload.setStatus || 'waiting_on_them'
-  });
-
-  if (conv.agency_id) {
-    await syncSmsAndCallsToInbox({ agencyId: conv.agency_id, limit: 5 }).catch(() => {});
+  // The accepted SMS already has a durable message log. Updating its inbox
+  // projection must not invite a resend when that local work fails.
+  let projectionPending = result.projectionPending === true;
+  try {
+    await CommunicationConversation.update(conversationId, {
+      lastMessageAt: new Date(),
+      lastMessagePreview: previewText(text),
+      status: payload.setStatus || 'waiting_on_them'
+    });
+    // sendClinicalSms already attempts to project the exact SMS thread; avoid
+    // a second agency-wide SMS/call/voicemail scan in this reply path.
+  } catch {
+    projectionPending = true;
+    console.warn('[unifiedInbox] accepted SMS projection needs review:', result.messageLog?.id || null);
   }
-
   return {
-    sent: true,
-    channel: 'sms',
+    sent: true, channel: 'sms', deliveryOutcome: 'accepted', projectionPending,
     messageLogId: result.messageLog?.id || null,
-    clientId: result.clientId,
-    contactId: result.contactId
+    clientId: result.clientId, contactId: result.contactId
   };
 }

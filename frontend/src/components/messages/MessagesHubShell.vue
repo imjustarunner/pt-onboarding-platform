@@ -96,6 +96,9 @@
       <span>These email notices stay here for review and are excluded from unread mail and app notifications.</span>
       <button type="button" class="btn btn-secondary" :disabled="reviewingNotices || !inboxCounts.reviewByCategory?.[selectedReviewCategory]" @click="reviewAllNotices">{{ reviewingNotices ? 'Updating…' : 'Mark all reviewed' }}</button>
     </div>
+    <div v-if="smsReceiptNotice" role="status">{{ smsReceiptNotice }}
+      <button type="button" class="btn btn-ghost btn-sm" @click="smsReceiptNotice = ''">Dismiss</button>
+    </div>
     <div v-if="error || (isConversationMode || isQueuedMode) && listLoadError" class="msg-hub-error" role="alert">{{ error || listLoadError }}</div>
     <p v-if="countsUnavailable && !isTicketQueue" class="msg-hub-group-help" role="status">Message counts are unavailable. Refresh to try again.</p>
     <div v-if="isConversationMode && partialListNotice && !listLoadError" class="msg-hub-group-help" role="status">{{ partialListNotice }}</div>
@@ -264,12 +267,13 @@
               </div>
               <div class="msg-hub-row-body">
                 <div class="msg-hub-row-top">
-                  <strong>{{ methodLabel(q.channel) || q.channel }} · {{ queueReasonLabel(q.queueReason) }}</strong>
+                  <strong>{{ methodLabel(q.channel) || q.channel }} · {{ q.requiresDeliveryReview ? 'Delivery needs review' : queueReasonLabel(q.queueReason) }}</strong>
                   <span v-if="q.scheduledSendAt" class="msg-hub-time">{{ formatTime(q.scheduledSendAt) }}</span>
                 </div>
-                <p class="msg-hub-snippet">{{ q.subject || q.bodyPreview || '' }}</p>
+                <p v-if="q.requiresDeliveryReview" class="msg-hub-snippet">Check communication history or contact Support before resending. Queue #{{ q.id.replace('hubq-', '') }}</p>
+                <p v-else class="msg-hub-snippet">{{ q.subject || q.bodyPreview || '' }}</p>
               </div>
-              <button type="button" class="btn btn-ghost btn-sm" @click="undoQueuedItem(q)">Undo</button>
+              <button v-if="!q.requiresDeliveryReview" type="button" class="btn btn-ghost btn-sm" @click="undoQueuedItem(q)">Undo</button>
             </li>
           </ul>
           <div v-else-if="isQueuedMode" class="msg-hub-empty">
@@ -785,6 +789,10 @@
                         v-if="msg.meta?.sendStatus === 'scheduled'"
                         class="msg-hub-sent-tag"
                       >Queued</span>
+                      <span
+                        v-else-if="msg.direction === 'outbound' && msg.channel === 'sms'"
+                        class="msg-hub-sent-tag"
+                      >{{ smsDeliveryLabel(msg.meta?.sendStatus) }}</span>
                       <span
                         v-else-if="msg.direction === 'outbound' && isChatChannel(msg.channel)"
                         class="msg-hub-sent-tag"
@@ -1358,6 +1366,7 @@
                 <article v-for="msg in conversationPreview.messages || []" :key="msg.id" class="msg-hub-bubble"
                   :class="{ 'msg-hub-sms-outbound': String(msg.direction).toLowerCase() === 'outbound' }">
                   <p class="msg-hub-bubble-body"><MessageLinkText :text="msg.body_text || msg.subject" /></p>
+                  <span v-if="msg.direction === 'outbound' && !msg.is_internal_note" class="msg-hub-sent-tag">{{ smsDeliveryLabel(msg.send_status) }}</span>
                   <time>{{ formatTime(msg.sent_at || msg.created_at) }}</time>
                 </article>
               </div>
@@ -1744,6 +1753,7 @@
 </template>
 
 <script setup>
+import { smsDeliveryLabel } from '../../utils/smsDeliveryPresentation.js';
 import MessageLinkText from './MessageLinkText.vue';
 import MessageLinkControl from './MessageLinkControl.vue';
 import QaRecipientEmailInbox from './QaRecipientEmailInbox.vue';
@@ -2029,6 +2039,7 @@ async function claimPreviewTicket() {
   } finally { claimingGroupTicket.value = false; }
 }
 const readerSmsText = ref('');
+const smsReceiptNotice = ref('');
 const readerSmsEligibility = ref(null);
 function smsLineLabel(sms) {
   return [sms?.organizationName, sms?.fromNumber].filter(Boolean).join(' · ');
@@ -2039,11 +2050,20 @@ async function replyReaderSms() {
   if (!id || !text || sending.value || !readerSmsEligibility.value?.eligible) return;
   sending.value = true;
   try {
-    await api.post(`/communications/conversations/${id}/reply`, {
+    const { data } = await api.post(`/communications/conversations/${id}/reply`, {
       text, mode: 'reply', numberId: readerSmsEligibility.value.numberId
     }, { skipGlobalLoading: true });
-    if (conversationPreview.value?.conversation?.id === id) readerSmsText.value = '';
-    await refreshMail();
+    if (conversationPreview.value?.conversation?.id === id) {
+      readerSmsText.value = '';
+      if (data.refreshRequired) {
+        selectedConversation.value = null;
+        conversationPreview.value = null;
+      } else if (data.conversation) conversationPreview.value = data;
+    }
+    smsReceiptNotice.value = data.refreshRequired || data.projectionPending
+      ? 'Carrier accepted the text. Conversation history needs refreshing. Do not resend.' : '';
+    try { await refreshMail(); }
+    catch { smsReceiptNotice.value = 'Carrier accepted the text. Refresh Messages to see the latest history.'; }
   } catch (e) { error.value = messagingError(e, 'Could not send text.'); }
   finally { sending.value = false; }
 }

@@ -12,6 +12,7 @@ import ContactCommunicationLog from '../models/ContactCommunicationLog.model.js'
 import NotificationGatekeeperService from './notificationGatekeeper.service.js';
 import VonageService from './vonage.service.js';
 import { resolveClinicalSmsLine } from './clinicalSmsLine.service.js';
+import { dispatchClinicalSmsAttempt } from './clinicalSmsAttempt.service.js';
 
 function parseIntOrNull(v) {
   const n = parseInt(v, 10);
@@ -201,7 +202,8 @@ export async function sendClinicalSms({
   });
 
   const outboundMetadata = {
-    provider: 'vonage', gatekeeper: decision, numberId: resolvedNumberId,
+    provider: 'unknown', gatekeeper: decision, numberId: resolvedNumberId,
+    clinicalSmsAttempt: { version: 1, outcome: 'awaiting_provider' },
     guardianUserId: recipient?.guardianUserId || null,
     startsParentContactConversation
   };
@@ -218,22 +220,29 @@ export async function sendClinicalSms({
     body: authored.body,
     fromNumber,
     toNumber: targetPhone,
-    deliveryStatus: 'pending',
+    // This durable row is recorded before transport I/O. A process crash at
+    // any later point leaves a conservative review state, not a retryable failure.
+    deliveryStatus: 'unknown',
     providerMessageSid: null,
     metadata: outboundMetadata
   });
 
-  try {
-    const msg = await VonageService.sendSms({ purpose: 'care', requireConfirmedCare, agencyId: targetAgencyId, clientId: cid || contact?.client_id || null, recipientUserId: recipient?.guardianUserId ?? null,
+  const { messageLog: updated } = await dispatchClinicalSmsAttempt({
+    attemptId: outboundLog?.id,
+    send: () => VonageService.sendSms({ purpose: 'care', requireConfirmedCare, agencyId: targetAgencyId, clientId: cid || contact?.client_id || null, recipientUserId: recipient?.guardianUserId ?? null,
       to: MessageLog.normalizePhone(targetPhone) || targetPhone,
       from: MessageLog.normalizePhone(fromNumber) || fromNumber,
       body: authored.body, senderFirstName: authored.senderFirstName,
       mediaUrl: hasMedia ? mediaUrls : null
-    });
-    const sentMetadata = { ...outboundMetadata, status: msg.status };
-    if (hasMedia) sentMetadata.media_urls = mediaUrls;
-    const updated = await MessageLog.markSent(outboundLog.id, msg.sid, sentMetadata);
+    }),
+    persist: outcome => MessageLog.recordClinicalSmsOutcome(outboundLog.id, {
+      agencyId: targetAgencyId || null, userId: uid, ...outcome
+    })
+  });
 
+  // From here on, acceptance is authoritative. Projection/audit failures are
+  // repairable local work, not reasons to mark an accepted text rejected.
+  try {
     try {
       const matchedContact =
         aid ? await AgencyContact.findById(aid) : await AgencyContact.findByPhone(targetPhone, targetAgencyId);
@@ -281,7 +290,7 @@ export async function sendClinicalSms({
     });
     if (key) {
       const { syncSmsThreads } = await import('./channelInboxAdapter.service.js');
-      await syncSmsThreads({ agencyId: targetAgencyId, threadKey: key, limit: 1 }).catch(() => {});
+      await syncSmsThreads({ agencyId: targetAgencyId, threadKey: key, limit: 1 });
     }
 
     return {
@@ -290,12 +299,9 @@ export async function sendClinicalSms({
       contactId: aid,
       auditUserId: auditUserId || uid
     };
-  } catch (sendErr) {
-    await MessageLog.markFailed(outboundLog.id, sendErr.message);
-    if (sendErr.status && sendErr.status < 500) throw sendErr;
-    const err = Object.assign(new Error('The carrier did not accept the text'), { status: 502 });
-    err.details = sendErr.message;
-    throw err;
+  } catch {
+    console.warn('[clinical SMS] accepted message needs projection review:', outboundLog.id);
+    return { messageLog: updated, clientId: cid, contactId: aid, auditUserId: auditUserId || uid, projectionPending: true };
   }
 }
 

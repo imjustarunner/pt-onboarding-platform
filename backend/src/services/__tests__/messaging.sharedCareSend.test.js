@@ -3,7 +3,7 @@ vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../models/User.model.js', () => ({ default: { findById: vi.fn(), getAgencies: vi.fn() } }));
 vi.mock('../../models/Client.model.js', () => ({ default: { findById: vi.fn() } }));
 vi.mock('../../models/AgencyContact.model.js', () => ({ default: { findById: vi.fn(), findByPhone: vi.fn() } }));
-vi.mock('../../models/MessageLog.model.js', () => ({ default: { createOutbound: vi.fn(), markSent: vi.fn(), markFailed: vi.fn(), normalizePhone: x => x } }));
+vi.mock('../../models/MessageLog.model.js', () => ({ default: { createOutbound: vi.fn(), recordClinicalSmsOutcome: vi.fn(), markSent: vi.fn(), markFailed: vi.fn(), normalizePhone: x => x } }));
 vi.mock('../../models/UserCallSettings.model.js', () => ({ default: { getByUserId: vi.fn(async () => ({})) } }));
 vi.mock('../../models/SmsThreadEscalation.model.js', () => ({ default: { findActive: vi.fn(async () => null), resolveActive: vi.fn(async () => {}) } }));
 vi.mock('../notificationGatekeeper.service.js', () => ({ default: { decideChannels: vi.fn(async () => ({})) } }));
@@ -43,7 +43,7 @@ beforeEach(() => {
  configuredReminderNumberId.mockResolvedValue(2);
  PhoneNumber.findById.mockImplementation(async id => Number(id) === 2 ? reminderLine : providerLine);
  ClientGuardian.listForClient.mockResolvedValue([]);
- MessageLog.createOutbound.mockResolvedValue({ id: 50 }); MessageLog.markSent.mockResolvedValue({ id: 50, delivery_status: 'sent' });
+ MessageLog.createOutbound.mockResolvedValue({ id: 50 }); MessageLog.recordClinicalSmsOutcome.mockResolvedValue({ id: 50, delivery_status: 'sent' });
  Vonage.sendSms.mockResolvedValue({ sid: 'example', status: 'sent' }); Contact.findByPhone.mockResolvedValue(null);
 });
 it('checks the real clinical SMS route and consent for a preview without sending or creating a message log',async()=>{

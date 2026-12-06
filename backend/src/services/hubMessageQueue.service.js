@@ -212,17 +212,36 @@ export async function listHubQueuedForPerson({
 }
 
 export async function markHubQueueSent(id) {
-  await pool.execute(
-    `UPDATE hub_message_queue SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-    [id]
+  const [result] = await pool.execute(
+    `UPDATE hub_message_queue SET status = 'sent', error_message = NULL, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'sending'`, [id]
   );
+  if (Number(result?.affectedRows || 0) === 1) return;
+  const [[row]] = await pool.execute('SELECT status FROM hub_message_queue WHERE id = ? LIMIT 1', [id]);
+  // A lost DB acknowledgement can mean the previous update already committed.
+  if (row?.status !== 'sent') throw new Error('Queue completion requires review');
 }
 
-export async function markHubQueueFailed(id, message) {
+const REVIEW_MESSAGE = 'Delivery needs review. Check communication history or contact Support before resending.';
+const INTERRUPTED_MESSAGE = 'Delivery interrupted; verify before resending';
+
+export async function listHubDeliveryReviews({ userId, agencyIds }) {
+  if (!agencyIds.length) return [];
+  const [rows] = await pool.execute(
+    `SELECT id, agency_id, channel, scheduled_send_at FROM hub_message_queue
+       WHERE user_id = ? AND agency_id IN (${agencyIds.map(() => '?').join(',')})
+         AND status = 'failed' AND error_message IN (?, ?)
+       ORDER BY updated_at DESC, id DESC LIMIT 60`,
+    [userId, ...agencyIds, REVIEW_MESSAGE, INTERRUPTED_MESSAGE]
+  );
+  return rows;
+}
+
+export async function markHubQueueFailed(id, message, { requiresReview = false } = {}) {
   await pool.execute(
     `UPDATE hub_message_queue
      SET status = 'failed', error_message = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    [String(message || '').slice(0, 500), id]
+     WHERE id = ? AND status = 'sending'`,
+    [requiresReview ? REVIEW_MESSAGE : String(message || '').slice(0, 500), id]
   );
 }

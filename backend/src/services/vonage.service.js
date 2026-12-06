@@ -3,6 +3,7 @@ import { Vonage } from '@vonage/server-sdk';
 import { prepareSmsDelivery } from './smsCompliance.service.js';
 import { verifyCarrierSmsDelivery } from './vonage10dlc.service.js';
 import { recordStaffSmsDisclosure } from './staffSmsDisclosure.service.js';
+import { tagSmsSubmissionError, classifyVonageSubmission } from './clinicalSmsAttempt.service.js';
 
 class VonageService {
   static getClient() {
@@ -28,26 +29,41 @@ class VonageService {
   }
 
   static async sendSms(options) {
-    const delivery = await prepareSmsDelivery(options);
-    const transport = smsTransport(delivery);
-    if (transport === 'vonage') await verifyCarrierSmsDelivery(delivery);
-    // A combined enrollment confirmation still checks consent and live carrier
-    // approval for every selected type before making one outbound request.
-    for (const purpose of new Set(options.confirmationPurposes || [])) {
-      if (purpose === options.purpose) continue;
-      const additional = await prepareSmsDelivery({ ...options, purpose });
-      if (smsTransport(additional) !== transport) throw new Error('Confirmation purposes must use the same carrier.');
-      if (transport === 'vonage') await verifyCarrierSmsDelivery(additional);
-    }
+    let delivery, transport, vonage;
+    try {
+      delivery = await prepareSmsDelivery(options);
+      transport = smsTransport(delivery);
+      if (transport === 'vonage') await verifyCarrierSmsDelivery(delivery);
+      // Preserve every existing consent and carrier readiness gate.
+      for (const purpose of new Set(options.confirmationPurposes || [])) {
+        if (purpose === options.purpose) continue;
+        const additional = await prepareSmsDelivery({ ...options, purpose });
+        if (smsTransport(additional) !== transport) throw new Error('Confirmation purposes must use the same carrier.');
+        if (transport === 'vonage') await verifyCarrierSmsDelivery(additional);
+      }
+      if (transport === 'vonage') vonage = this.getClient();
+    } catch (error) { throw tagSmsSubmissionError(error, 'not_submitted', transport); }
     if (transport === 'notifyre') return sendNotifyreSms(delivery);
     const { to, from, body } = delivery;
-    const vonage = this.getClient();
-    const result = await vonage.sms.send({ to, from, text: body });
+    let result;
+    try { result = await vonage.sms.send({ to, from, text: body }); }
+    catch (error) {
+      // The installed SDK throws for both all-failed and partially accepted responses.
+      const response = error?.getResponse?.();
+      const classification = classifyVonageSubmission(response?.messages, response?.messageCount);
+      const tagged = tagSmsSubmissionError(error, classification === 'rejected' ? 'rejected' : 'uncertain', 'vonage');
+      const acceptedPart = Array.isArray(response?.messages)
+        ? response.messages.find(part => String(part?.status) === '0') : null;
+      const partialId = acceptedPart?.messageId || acceptedPart?.['message-id'];
+      if (typeof partialId === 'string' && partialId.length <= 255) tagged.smsPartialReceiptId = partialId;
+      throw tagged;
+    }
     const msg = result?.messages?.[0];
+    const smsSubmissionOutcome = classifyVonageSubmission(result?.messages, result?.messageCount);
     if (!msg || String(msg.status) !== '0') {
       const errText = msg?.['error-text'] || 'Unknown error';
       const errStatus = msg?.status ?? 'no_response';
-      throw new Error(`Vonage SMS failed (status ${errStatus}): ${errText}`);
+      throw tagSmsSubmissionError(new Error(`Vonage SMS failed (status ${errStatus}): ${errText}`), smsSubmissionOutcome, 'vonage');
     }
     // A logging failure must not turn an accepted text into a resend. At worst,
     // a later message repeats the reminder until its receipt can be recorded.
@@ -58,6 +74,8 @@ class VonageService {
       sid: msg['message-id'] || msg.messageId || null,
       status: 'sent',
       to: msg.to,
+      // Clinical attempt callers use this field to distinguish mixed/partial results.
+      ...(smsSubmissionOutcome !== 'accepted' ? { smsSubmissionOutcome } : {}),
     };
   }
 

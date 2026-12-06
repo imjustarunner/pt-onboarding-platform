@@ -1344,6 +1344,9 @@ app.use((err, req, res, next) => {
       ...familySharingDetails,
       ...(err.code === 'PROVIDER_TIME_CONFLICT' ? { code: err.code, overridable: !!err.overridable } : {}),
       ...(err.code === 'PAYMENT_SETUP_REVIEW_REQUIRED' ? { code: err.code } : {}),
+      ...(['SMS_DELIVERY_REVIEW_REQUIRED','SMS_ACCEPTANCE_RECORDING_PENDING','SMS_PROVIDER_REJECTED','SMS_NOT_SUBMITTED'].includes(err.code) ? {
+        code: err.code, ...(err.requiresDeliveryReview ? { requiresDeliveryReview: true, details: { messageLogId: Number(err.details?.messageLogId), deliveryOutcome: err.details?.deliveryOutcome } } : {})
+      } : {}),
       ...(err.code === 'INSURANCE_VERIFICATION_REQUIRED' ? { code: err.code, clientId: Number(err.details?.clientId), agencyId: Number(err.details?.agencyId) } : {}),
       ...(err.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED' ? { code: err.code, availability: err.availability } : {}),
       ...(['ACTIVITY_REVIEW_REQUIRED','MFA_REQUIRED','MFA_FRESH_REQUIRED','SELF_APPROVAL_FORBIDDEN','INVALID_REVIEW_REQUEST','INVALID_REVIEW','LOGIN_PROTECTION_UNAVAILABLE','EMAIL_RECIPIENT_REQUIRED','ACCOUNT_DISABLED','ACCOUNT_UNAVAILABLE'].includes(err.code) ? { code: err.code } : {}),

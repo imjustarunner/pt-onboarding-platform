@@ -54,6 +54,7 @@ const detailLoading = ref(false);
 const claimBusy = ref(false);
 const ticketArchiveBusy = ref(false);
 const ticketArchives = ref([]);
+const smsReceiptNotice = ref('');
 const archiveTimers = new Map();
 const activeTicketId = ref(null);
 
@@ -381,6 +382,8 @@ function onDraftInput(text, conversationId) {
 }
 
 async function sendReply(data) {
+  smsReceiptNotice.value = data?.deliveryOutcome === 'accepted' && (data.refreshRequired || data.projectionPending)
+    ? 'Carrier accepted the text. Conversation history needs refreshing. Do not resend.' : '';
   if (data?.conversation || data?.messages) {
     if (data?.conversation?.id) selectedId.value = data.conversation.id;
     detail.value = data;
@@ -656,6 +659,9 @@ defineExpose({ refreshAll });
 
     <div v-if="error" class="uc-error" role="alert">{{ error }} <button type="button" class="btn btn-secondary btn-sm" @click="refreshAll">Retry</button></div>
 
+    <div v-if="smsReceiptNotice" class="uc-archive-receipt" role="status">
+      {{ smsReceiptNotice }} <button type="button" @click="smsReceiptNotice = ''">Dismiss</button>
+    </div>
     <div v-for="archive in ticketArchives" :key="archive.undoId" class="uc-archive-receipt" role="status">
       <span>Ticket #{{ archive.ticketId }} closed and archived.</span>
       <button type="button" class="btn btn-secondary btn-sm" :disabled="ticketArchiveBusy" @click="closeAndArchiveTicket(archive)">Undo</button>

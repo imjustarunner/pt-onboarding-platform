@@ -2150,7 +2150,7 @@ async function loadSmsTimeline({ agencyId, actorUserId, clientId, contactId, lim
     let sql;
     let params;
     if (clientId) {
-      sql = `SELECT id, body, direction, created_at, sms_thread_key, from_number, to_number, ${conversationId}
+      sql = `SELECT id, body, direction, created_at, sms_thread_key, from_number, to_number, delivery_status, ${conversationId}
              FROM message_logs
              WHERE client_id = ?
                AND agency_id = ?
@@ -2160,7 +2160,7 @@ async function loadSmsTimeline({ agencyId, actorUserId, clientId, contactId, lim
              LIMIT ${Math.min(Math.max(Number(limit) || 40, 1), 200)}`;
       params = [clientId, agencyId, actorUserId, actorUserId, actorUserId];
     } else {
-      sql = `SELECT id, body, direction, created_at, sms_thread_key, from_number, to_number, ${conversationId}
+      sql = `SELECT id, body, direction, created_at, sms_thread_key, from_number, to_number, delivery_status, ${conversationId}
              FROM message_logs
              WHERE agency_contact_id = ?
                AND agency_id = ?
@@ -2177,7 +2177,7 @@ async function loadSmsTimeline({ agencyId, actorUserId, clientId, contactId, lim
       bodyPreview: String(r.body || ''),
       createdAt: r.created_at,
       direction: String(r.direction || '').toLowerCase().includes('in') ? 'inbound' : 'outbound',
-      meta: { messageLogId: r.id, conversationId: r.conversation_id, smsThreadKey: r.sms_thread_key, fromNumber: r.from_number, toNumber: r.to_number, clientId, contactId }
+      meta: { messageLogId: r.id, conversationId: r.conversation_id, smsThreadKey: r.sms_thread_key, fromNumber: r.from_number, toNumber: r.to_number, clientId, contactId, sendStatus: r.delivery_status || 'unknown' }
     }));
   } catch {
     return [];

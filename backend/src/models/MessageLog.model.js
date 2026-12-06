@@ -108,6 +108,50 @@ class MessageLog {
     return this.findById(id);
   }
 
+  /**
+   * Persist the outcome for the exact clinical attempt created before dispatch.
+   * Safe to repeat the same write after an ambiguous DB response. Preserve
+   * unrelated metadata and later delivery callbacks. A partial receipt ID is
+   * evidence only, never the canonical ID for a whole accepted text.
+   */
+  static async recordClinicalSmsOutcome(id, { agencyId, userId, outcome, provider = null,
+    sid = null, providerStatus = null, reason = null } = {}) {
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0 ||
+        !['accepted','not_submitted','rejected','uncertain'].includes(outcome) ||
+        (outcome === 'accepted' && !sid)) throw new Error('Invalid clinical SMS outcome');
+    const canonicalSid = outcome === 'accepted' ? sid : null;
+    const status = outcome === 'accepted' ? 'sent' : outcome === 'uncertain' ? 'unknown' : 'failed';
+    const params = [status, canonicalSid, outcome, provider, providerStatus, sid, reason,
+      provider, outcome === 'accepted' ? providerStatus : null, id, agencyId ?? null, userId, canonicalSid, canonicalSid];
+    await pool.execute(`UPDATE message_logs
+       SET delivery_status = CASE WHEN delivery_status IN ('pending','unknown') THEN ? ELSE delivery_status END,
+           twilio_message_sid = COALESCE(twilio_message_sid, ?),
+           metadata = JSON_SET(metadata,
+             '$.clinicalSmsAttempt.outcome', ?, '$.clinicalSmsAttempt.provider', ?,
+             '$.clinicalSmsAttempt.providerStatus', ?, '$.clinicalSmsAttempt.providerReceiptId', ?,
+             '$.clinicalSmsAttempt.reason', ?, '$.provider', COALESCE(?, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.provider'))),
+             '$.status', COALESCE(?, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.status'))))
+       WHERE id = ? AND agency_id <=> ? AND user_id = ? AND direction = 'OUTBOUND'
+         AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.clinicalSmsAttempt.version')) = '1'
+         AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.clinicalSmsAttempt.outcome')) = 'awaiting_provider'
+         AND (? IS NULL OR twilio_message_sid IS NULL OR HEX(twilio_message_sid) = HEX(?))`, params);
+    const [[row]] = await pool.execute(`SELECT * FROM message_logs
+      WHERE id = ? AND agency_id <=> ? AND user_id = ? AND direction = 'OUTBOUND' LIMIT 1`, [id, agencyId ?? null, userId]);
+    let meta = row?.metadata;
+    if (typeof meta === 'string') meta = JSON.parse(meta);
+    const saved = meta?.clinicalSmsAttempt;
+    if (saved?.version !== 1 || saved?.outcome !== outcome ||
+        (saved.providerReceiptId ?? null) !== (sid ?? null) ||
+        (saved.provider ?? null) !== (provider ?? null) ||
+        (saved.providerStatus ?? null) !== (providerStatus ?? null) ||
+        (saved.reason ?? null) !== (reason ?? null) ||
+        (canonicalSid && row.twilio_message_sid !== canonicalSid)) {
+      throw new Error('Clinical SMS outcome could not be verified');
+    }
+    if (outcome === 'accepted') await this.syncParentContact(id);
+    return row;
+  }
+
   static async markFailed(id, errorMessage) {
     const metadata = { error: errorMessage };
     await pool.execute(

@@ -10,7 +10,7 @@ vi.mock('../../config/database.js', () => ({ default: { execute: async (sql, ...
   }
   return state.db.execute(sql, ...args);
 } } }));
-import { enqueueHubMessage, findHubQueueItem, listHubQueuedMessages, listHubQueuedForPerson,
+import { enqueueHubMessage, findHubQueueItem, listHubQueuedMessages, listHubQueuedForPerson, listHubDeliveryReviews,
   countHubQueuedMessages, listDueHubQueue, claimHubQueueRow, cancelHubQueuedMessage, markHubQueueSent, markHubQueueFailed } from '../hubMessageQueue.service.js';
 
 describe.skipIf(!recoveryMysqlEnabled)('secure Hub queue rolling-worker protocol on isolated MySQL', () => {
@@ -51,6 +51,22 @@ describe.skipIf(!recoveryMysqlEnabled)('secure Hub queue rolling-worker protocol
     const replacement = await enqueue({ ...args, payload: { threadId: 100, attachments: [current] } });
     expect(replacement.status).toBe('queued');
     expect(replacement.id).not.toBe(old.insertId);
+  });
+
+  it('retains a scoped review receipt after interruption without decrypting or reclaiming the payload', async () => {
+    const secure = await enqueue(), sms = await enqueue({ channel: 'sms' }), internal = await enqueue({ channel: 'internal' });
+    for (const row of [secure, sms, internal]) expect(await claimHubQueueRow(row.id)).toBe(true);
+    await markHubQueueFailed(secure.id, 'sensitive error', { requiresReview: true });
+    await markHubQueueFailed(internal.id, 'generic failure');
+    await db.execute('UPDATE hub_message_queue SET updated_at=DATE_SUB(NOW(), INTERVAL 20 MINUTE) WHERE id=?', [sms.id]);
+    expect(await listDueHubQueue()).toEqual([]);
+    const reviews = await listHubDeliveryReviews({ userId: 1, agencyIds: [450] });
+    expect(reviews.map(r => r.id).sort()).toEqual([secure.id, sms.id].sort());
+    expect(Object.keys(reviews[0]).sort()).toEqual(['agency_id','channel','id','scheduled_send_at']);
+    expect(await listHubDeliveryReviews({userId: 2, agencyIds: [450]})).toEqual([]);
+    expect(await listHubDeliveryReviews({userId: 1, agencyIds: [451]})).toEqual([]);
+    expect(await claimHubQueueRow(sms.id)).toBe(false);
+    await expect(cancelHubQueuedMessage({id: secure.id, userId: 1})).rejects.toThrow();
   });
 
   it('writes the new secure protocol while preserving encrypted storage and the owner queued API contract', async () => {
@@ -106,7 +122,10 @@ describe.skipIf(!recoveryMysqlEnabled)('secure Hub queue rolling-worker protocol
     const legacy = await enqueue(), internal = await enqueue({ channel: 'internal' }), sms = await enqueue({ channel: 'sms' });
     const failed = await enqueue(), sent = await enqueue();
     await db.execute("UPDATE hub_message_queue SET status='queued' WHERE id=?", [legacy.id]);
-    await markHubQueueFailed(failed.id, 'Prior attempt failed; manual review required'); await markHubQueueSent(sent.id); await due();
+    expect(await claimHubQueueRow(failed.id)).toBe(true); expect(await claimHubQueueRow(sent.id)).toBe(true);
+    await markHubQueueFailed(failed.id, 'Prior attempt failed; manual review required'); await markHubQueueSent(sent.id);
+    await markHubQueueSent(sent.id); // lost completion acknowledgment
+    await markHubQueueFailed(sent.id, 'Late failure must not overwrite accepted work'); await due();
     const jobs = await listDueHubQueue(); expect(jobs.map(row => row.id).sort()).toEqual([legacy.id, internal.id, sms.id].sort());
     for (const row of jobs) expect(await claimHubQueueRow(row.id)).toBe(true);
     for (const item of [failed, sent]) expect(await claimHubQueueRow(item.id)).toBe(false);

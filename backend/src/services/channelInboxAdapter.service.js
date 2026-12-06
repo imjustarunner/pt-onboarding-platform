@@ -235,11 +235,11 @@ async function hydrateSmsMessages(conversation) {
   let rows = [];
   const phoneThread = parseSmsThreadKey(ext);
   if (phoneThread) {
-    const [r] = await pool.execute(`SELECT id, direction, body, created_at, user_id, metadata FROM message_logs WHERE agency_id = ? AND sms_thread_key = ? ORDER BY id DESC LIMIT 200`, [conversation.agency_id, ext]);
+    const [r] = await pool.execute(`SELECT id, direction, body, created_at, user_id, metadata, delivery_status FROM message_logs WHERE agency_id = ? AND sms_thread_key = ? ORDER BY id DESC LIMIT 200`, [conversation.agency_id, ext]);
     rows = r || [];
   } else   if (clientMatch) {
     const [r] = await pool.execute(
-      `SELECT id, direction, body, created_at, user_id, metadata
+      `SELECT id, direction, body, created_at, user_id, metadata, delivery_status
        FROM message_logs
        WHERE client_id = ? AND agency_id = ?
        ORDER BY created_at DESC
@@ -249,7 +249,7 @@ async function hydrateSmsMessages(conversation) {
     rows = r || [];
   } else if (contactMatch) {
     const [r] = await pool.execute(
-      `SELECT id, direction, body, created_at, user_id, metadata
+      `SELECT id, direction, body, created_at, user_id, metadata, delivery_status
        FROM message_logs
        WHERE agency_contact_id = ? AND agency_id = ?
        ORDER BY created_at DESC
@@ -272,6 +272,7 @@ async function hydrateSmsMessages(conversation) {
       channel: 'sms',
       direction: outbound ? 'outbound' : 'inbound',
       author_user_id: outbound ? m.user_id : null,
+      send_status: outbound ? (m.delivery_status || 'unknown') : 'received',
       is_auto_reply: outbound && !!(metadata?.communicationNotice || metadata?.outOfOfficeNotice || metadata?.autoReply || metadata?.forwardOffer),
       body_text: m.body,
       body_html: null,
