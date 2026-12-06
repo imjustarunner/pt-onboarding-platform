@@ -1,0 +1,1189 @@
+{
+  "sourceCommit": "076d95c3e318e3a9ab41d9d5e9b2961682999ca6",
+  "baseMain": "6e373f4e2b1205bfa646910b4879823fa82391e4",
+  "servingApplication": "e3f66e4c77af9e5dd10b54d84220f02ca860feef",
+  "featureBranch": "codex/conversa-package-01-20261206",
+  "packageSha256": "782e58949713e2152e198309230f61bd4530417da289b386687ab22d2f6d62d7",
+  "reviewerPatchSha256": "e48c050906c503c80ad0d372339e78e5a2bd4d55c52d3b7631adc8fa197d3bb5",
+  "preimages": {
+    "matched": 41,
+    "newPathsAvailable": 42,
+    "rawDrift": 0,
+    "transformedSourceFiles": 15,
+    "primaryCheckoutOverlapPreserved": [
+      "backend/src/controllers/messagesHub.controller.js",
+      "backend/src/models/CommunicationConversation.model.js",
+      "backend/src/server.js",
+      "backend/src/services/__tests__/privateMailboxAccess.test.js",
+      "backend/src/services/__tests__/supportTicketRead.test.js",
+      "backend/src/services/communicationAccess.service.js",
+      "backend/src/services/messagesHub.service.js",
+      "backend/src/services/supportTicketRead.service.js",
+      "backend/src/services/unifiedInbox.service.js",
+      "frontend/src/components/messages/MessagesHubShell.vue",
+      "frontend/src/components/messages/__tests__/MessagesHubShell.threading.test.js"
+    ]
+  },
+  "runtime": {
+    "node": "22.12.0",
+    "database": "MySQL 8.0.44, task-owned tmpfs Docker data, loopback and guarded Unix sockets",
+    "frontend": "npm ci from feature lockfile; npm run build completed with 12288 MiB Node heap",
+    "backend": "Existing packages verified against every nonoptional lockfile package version; native bcrypt loaded",
+    "javascriptSyntaxFiles": 80,
+    "vueSfcCompiled": 6
+  },
+  "suites": {
+    "candidate-backend": {
+      "passed": 333,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "backend/src/middleware/__tests__/agencyAccessProfiles.test.js": {
+          "passed": 12
+        },
+        "backend/src/utils/__tests__/agencyAccessContext.test.js": {
+          "passed": 4
+        },
+        "backend/src/utils/__tests__/agencyAccessPolicy.test.js": {
+          "passed": 15
+        },
+        "backend/src/controllers/__tests__/chatPulse.unsend.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/cancellationEmailReceipt.confirmation.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/cancellationReceiptConfirmation.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/chatAttachmentBoundary.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/chatAttachmentPolicy.test.js": {
+          "passed": 15
+        },
+        "backend/src/services/__tests__/chatDirectOrganization.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/chatResourceAccess.test.js": {
+          "passed": 19
+        },
+        "backend/src/services/__tests__/communicationResourceAccess.test.js": {
+          "passed": 18
+        },
+        "backend/src/services/__tests__/communicationResourcePrincipal.test.js": {
+          "passed": 23
+        },
+        "backend/src/services/__tests__/conversaEmailWork.mysql.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/conversationTicketAssociation.test.js": {
+          "passed": 16
+        },
+        "backend/src/services/__tests__/familyNotificationReplyRelease.mysql.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/familyNotificationReplyReleaseRegression.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/familyNotificationReplyRouting.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/legacyChatAttachmentRegistry.mysql.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/legacyChatAttachmentRegistryMigration.test.js": {
+          "passed": 1
+        },
+        "backend/src/services/__tests__/messagesHub.tenantContext.test.js": {
+          "passed": 10
+        },
+        "backend/src/services/__tests__/messaging.access.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/messaging.conversationModel.test.js": {
+          "passed": 14
+        },
+        "backend/src/services/__tests__/messaging.quickViewSecureBoundary.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/messaging.qv.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/messaging.secureAttachmentAccess.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/privateChatAttachment.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/privateMailboxAccess.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/publicChatAttachmentGuard.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/supportTicketRead.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/unifiedInbox.ticketAssociation.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/mobile/__tests__/agencyScope.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/mobile/__tests__/conversa.routes.test.js": {
+          "passed": 29
+        }
+      }
+    },
+    "candidate-frontend": {
+      "passed": 156,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "frontend/src/utils/__tests__/conversaReadContext.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/messages/__tests__/AuthorizedChatAttachment.test.js": {
+          "passed": 10
+        },
+        "frontend/src/components/messages/__tests__/MessagesHubShell.readerLifecycle.test.js": {
+          "passed": 12
+        },
+        "frontend/src/components/messages/__tests__/MessagesHubShell.secureClientLink.test.js": {
+          "passed": 13
+        },
+        "frontend/src/components/messages/__tests__/MessagesHubShell.threading.test.js": {
+          "passed": 101
+        },
+        "frontend/src/components/messages/__tests__/MessagesWorkspace.readContext.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/unifiedInbox/__tests__/UnifiedContextPanel.ticketWork.test.js": {
+          "passed": 4
+        },
+        "frontend/src/components/unifiedInbox/__tests__/UnifiedConversationThread.test.js": {
+          "passed": 9
+        }
+      }
+    },
+    "four-handoff-backend": {
+      "passed": 2015,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "backend/src/middleware/__tests__/publicIntakeRateLimit.test.js": {
+          "passed": 21
+        },
+        "backend/src/models/__tests__/officeMasterLanguageParity.test.js": {
+          "passed": 2
+        },
+        "backend/src/controllers/__tests__/clientCareOverview.test.js": {
+          "passed": 4
+        },
+        "backend/src/controllers/__tests__/clientCommunicationPages.test.js": {
+          "passed": 2
+        },
+        "backend/src/controllers/__tests__/employeeLoginRouting.test.js": {
+          "passed": 16
+        },
+        "backend/src/controllers/__tests__/enrollmentCompletion.coGuardianRetry.test.js": {
+          "passed": 21
+        },
+        "backend/src/controllers/__tests__/familyPortalEmail.guardianBillingTickets.test.js": {
+          "passed": 24
+        },
+        "backend/src/controllers/__tests__/guardianAccess.notificationHistory.test.js": {
+          "passed": 20
+        },
+        "backend/src/controllers/__tests__/meetingAudienceScope.test.js": {
+          "passed": 2
+        },
+        "backend/src/controllers/__tests__/meetingCompensationAccess.test.js": {
+          "passed": 23
+        },
+        "backend/src/controllers/__tests__/meetingLaunchAccess.test.js": {
+          "passed": 19
+        },
+        "backend/src/controllers/__tests__/scheduledMeetingFinalizationAccess.test.js": {
+          "passed": 6
+        },
+        "backend/src/utils/__tests__/scheduleCoworkerRoles.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/appointmentReply.service.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/appointmentReplyEmail.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/appointmentReplyFeeAcknowledgement.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/bookingCancellationPolicy.service.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/chartDocumentationContext.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/chartSetupSchoolParity.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/chartSetupStatus.consistency.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/clientChartCare.mysql.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/clientChartPlanSummary.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/clientExchangeSummary.test.js": {
+          "passed": 16
+        },
+        "backend/src/services/__tests__/clientSignedCareEvidence.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/clinicalSessionNoteReview.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/contactNoteBillability.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/enrollmentCompletion.confirmation.test.js": {
+          "passed": 19
+        },
+        "backend/src/services/__tests__/familyNotificationReplyRelease.mysql.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/familyNotificationReplyReleaseRegression.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/familyNotificationReplyRouting.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/familyPortalEmail.accountPreparation.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/familyPortalEmail.accountSettings.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/familyPortalEmail.actions.test.js": {
+          "passed": 30
+        },
+        "backend/src/services/__tests__/familyPortalEmail.appointmentCatalog.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/familyPortalEmail.appointmentUrl.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/familyPortalEmail.coGuardianAccounts.test.js": {
+          "passed": 16
+        },
+        "backend/src/services/__tests__/familyPortalEmail.content.test.js": {
+          "passed": 18
+        },
+        "backend/src/services/__tests__/familyPortalEmail.dayCancellationSender.test.js": {
+          "passed": 10
+        },
+        "backend/src/services/__tests__/familyPortalEmail.guardianPortalHelp.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/familyPortalEmail.guardianScreenshot.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/familyPortalEmail.individualCancellationProof.test.js": {
+          "passed": 53
+        },
+        "backend/src/services/__tests__/familyPortalEmail.legacyLinks.test.js": {
+          "passed": 16
+        },
+        "backend/src/services/__tests__/familyPortalEmail.loginContext.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/familyPortalEmail.migrationAccess.test.js": {
+          "passed": 17
+        },
+        "backend/src/services/__tests__/familyPortalEmail.migrationBenefits.test.js": {
+          "passed": 23
+        },
+        "backend/src/services/__tests__/familyPortalEmail.native.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/familyPortalEmail.notificationChoices.test.js": {
+          "passed": 38
+        },
+        "backend/src/services/__tests__/familyPortalEmail.notificationPage.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/familyPortalEmail.onboardingReminders.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/familyPortalEmail.parentPause.test.js": {
+          "passed": 22
+        },
+        "backend/src/services/__tests__/familyPortalEmail.pauseTransport.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/familyPortalEmail.providerCopy.test.js": {
+          "passed": 14
+        },
+        "backend/src/services/__tests__/familyPortalEmail.recipient.mysql.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/familyPortalEmail.requestedAccess.test.js": {
+          "passed": 32
+        },
+        "backend/src/services/__tests__/familyPortalEmail.retiredSchoolAssignment.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/familyPortalEmail.route.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/familyPortalEmail.scheduleScope.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/familyPortalEmail.schoolOptOut.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/familyPortalEmail.schoolOptOutRoute.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/familyPortalEmail.secureNotify.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/familyPortalEmail.secureThreadNotifications.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/familyPortalEmail.sender.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/familyPortalEmail.transportRetry.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/familyPortalEmail.tutoringBooking.test.js": {
+          "passed": 10
+        },
+        "backend/src/services/__tests__/guardianAccess.planProgress.test.js": {
+          "passed": 30
+        },
+        "backend/src/services/__tests__/guardianAccess.sharedMessages.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/guardianAppointmentAccess.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/guardianCancellation.mysql.test.js": {
+          "passed": 1
+        },
+        "backend/src/services/__tests__/guardianCancellation.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/guardianCancellationBoundary.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/guardianCancellationCalendar.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianCancellationEmail.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/guardianCancellationExitFeedback.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianCancellationNotificationStop.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/guardianCancellationOperations.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/guardianCancellationPolicyPath.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/guardianCancellationPortalAccess.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/guardianCancellationReenrollment.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/guardianCancellationReminderStop.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/guardianCancellationReturnRequests.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianCancellationServiceGuard.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/guardianCancellationServiceStatus.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/guardianNotificationSetup.test.js": {
+          "passed": 20
+        },
+        "backend/src/services/__tests__/guardianPortalExpansion.test.js": {
+          "passed": 17
+        },
+        "backend/src/services/__tests__/guardianReminderOverrideAccess.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianReminderPreferences.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianReminderSchedule.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/guardianSchoolAffiliations.test.js": {
+          "passed": 15
+        },
+        "backend/src/services/__tests__/hire.interviewEmail.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/hire.interviewReminder.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/hire.interviewSms.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/importedGuardianNotifications.test.js": {
+          "passed": 34
+        },
+        "backend/src/services/__tests__/intakeDraftReview.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/manualMeetingLog.test.js": {
+          "passed": 33
+        },
+        "backend/src/services/__tests__/medicalRecordList.imports.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/meetingAutoCompletion.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/meetingClaimRate.test.js": {
+          "passed": 19
+        },
+        "backend/src/services/__tests__/meetingCommunications.mysql.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/meetingCommunications.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/meetingCompensationPolicy.test.js": {
+          "passed": 25
+        },
+        "backend/src/services/__tests__/meetingExpiry.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/meetingInvitations.test.js": {
+          "passed": 32
+        },
+        "backend/src/services/__tests__/meetingJoinPolicy.test.js": {
+          "passed": 34
+        },
+        "backend/src/services/__tests__/meetingNotificationDelivery.test.js": {
+          "passed": 15
+        },
+        "backend/src/services/__tests__/meetingNotificationDispatcher.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/meetingNotificationPolicy.test.js": {
+          "passed": 21
+        },
+        "backend/src/services/__tests__/meetingParticipants.test.js": {
+          "passed": 1
+        },
+        "backend/src/services/__tests__/meetingPersonalCopies.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/meetingRecipientIdentity.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/meetingReminders.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/meetingScheduleChange.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/meetingScheduleChanges.test.js": {
+          "passed": 8
+        },
+        "backend/src/services/__tests__/meetingSettingsAccess.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/meetingSettingsPolicy.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/messaging.conversationModel.test.js": {
+          "passed": 14
+        },
+        "backend/src/services/__tests__/messaging.inboundHtml.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/messaging.outboundSignature.test.js": {
+          "passed": 34
+        },
+        "backend/src/services/__tests__/messaging.personalThreadPolicy.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/messaging.senderReclassification.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/messaging.sharedSecureAudience.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/myMeetings.test.js": {
+          "passed": 23
+        },
+        "backend/src/services/__tests__/nonbillableNoteCompletion.test.js": {
+          "passed": 17
+        },
+        "backend/src/services/__tests__/noteContextFollowup.mysql.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/packetWorkspace.mysql.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/privateMailboxAccess.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/providerTreatmentPlan.test.js": {
+          "passed": 18
+        },
+        "backend/src/services/__tests__/scheduledMeetingFinalization.test.js": {
+          "passed": 12
+        },
+        "backend/src/services/__tests__/scheduling.cancellationNoticePreview.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/scheduling.cancellationNotifications.test.js": {
+          "passed": 25
+        },
+        "backend/src/services/__tests__/scheduling.cancellationOutreach.test.js": {
+          "passed": 29
+        },
+        "backend/src/services/__tests__/scheduling.cancellationReceipts.test.js": {
+          "passed": 15
+        },
+        "backend/src/services/__tests__/scheduling.cancellationStorage.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/scheduling.changeNote.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/scheduling.changeService.test.js": {
+          "passed": 36
+        },
+        "backend/src/services/__tests__/scheduling.changeWorkflow.test.js": {
+          "passed": 16
+        },
+        "backend/src/services/__tests__/scheduling.dayCancellation.test.js": {
+          "passed": 47
+        },
+        "backend/src/services/__tests__/scheduling.dayCancellationEmail.test.js": {
+          "passed": 24
+        },
+        "backend/src/services/__tests__/scheduling.meetingReservations.mysql.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/scheduling.scheduleNoticeBuffer.test.js": {
+          "passed": 55
+        },
+        "backend/src/services/__tests__/scheduling.settlement.test.js": {
+          "passed": 10
+        },
+        "backend/src/services/__tests__/schoolIntakeCommunications.test.js": {
+          "passed": 32
+        },
+        "backend/src/services/__tests__/schoolSessionAttendance.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/schoolSessionPolicy.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/schoolSessionProviderNotice.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/schoolSessionReplies.mysql.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/sessionNotification.affiliatedRecipients.test.js": {
+          "passed": 36
+        },
+        "backend/src/services/__tests__/sessionNotification.recipientIsolation.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/sessionNotification.service.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/sessionNotificationEmailReplies.test.js": {
+          "passed": 10
+        },
+        "backend/src/services/__tests__/sessionNotificationWorker.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/sessionReminderPolicy.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/staffMeetingPolicy.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/staffReminderEmailPreference.test.js": {
+          "passed": 2
+        },
+        "backend/src/services/__tests__/supervisionEmail.test.js": {
+          "passed": 36
+        },
+        "backend/src/services/__tests__/supervisionEmailDelivery.test.js": {
+          "passed": 29
+        },
+        "backend/src/services/__tests__/supervisionRsvp.test.js": {
+          "passed": 32
+        },
+        "backend/src/services/__tests__/supervisionRsvpAbsence.test.js": {
+          "passed": 1
+        },
+        "backend/src/services/__tests__/supervisionRsvpSms.test.js": {
+          "passed": 14
+        },
+        "backend/src/services/__tests__/treatmentGoalProgress.test.js": {
+          "passed": 24
+        },
+        "backend/src/services/__tests__/treatmentPlanAchievement.followup.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/__tests__/treatmentPlanApproval.mysql.test.js": {
+          "passed": 7
+        },
+        "backend/src/services/__tests__/treatmentPlanCalendarDate.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/treatmentPlanGoalHistory.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/tutoringIntakeScope.test.js": {
+          "passed": 15
+        }
+      }
+    },
+    "four-handoff-frontend": {
+      "passed": 661,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "frontend/src/__tests__/App.publicLogin.test.js": {
+          "passed": 29
+        },
+        "frontend/src/__tests__/App.workspaceLoading.test.js": {
+          "passed": 1
+        },
+        "frontend/src/config/__tests__/noteAidWorkspace.test.js": {
+          "passed": 21
+        },
+        "frontend/src/constants/__tests__/structuredIntakeStepSpanish.test.js": {
+          "passed": 2
+        },
+        "frontend/src/composables/__tests__/useMedicalRecordHistory.communications.test.js": {
+          "passed": 1
+        },
+        "frontend/src/navigation/__tests__/tutoringEnrollmentPolicy.test.js": {
+          "passed": 12
+        },
+        "frontend/src/services/__tests__/publicLearningCatalog.test.js": {
+          "passed": 4
+        },
+        "frontend/src/views/__tests__/MyMeetingsView.test.js": {
+          "passed": 12
+        },
+        "frontend/src/views/__tests__/PublicIntakeCaptchaLifecycle.test.js": {
+          "passed": 10
+        },
+        "frontend/src/views/__tests__/PublicIntakeCoGuardianInsurance.test.js": {
+          "passed": 10
+        },
+        "frontend/src/views/__tests__/PublicIntakeFinalizePending.test.js": {
+          "passed": 4
+        },
+        "frontend/src/views/__tests__/PublicIntakeGuardianResume.test.js": {
+          "passed": 15
+        },
+        "frontend/src/views/__tests__/PublicIntakeInsuranceContinue.test.js": {
+          "passed": 14
+        },
+        "frontend/src/views/__tests__/PublicIntakeOptionalLabels.test.js": {
+          "passed": 14
+        },
+        "frontend/src/views/__tests__/PublicIntakeProviderSelection.test.js": {
+          "passed": 29
+        },
+        "frontend/src/views/__tests__/PublicIntakeSchoolChildren.test.js": {
+          "passed": 9
+        },
+        "frontend/src/views/__tests__/PublicIntakeTutoringScope.test.js": {
+          "passed": 18
+        },
+        "frontend/src/utils/__tests__/clientChartHubs.test.js": {
+          "passed": 13
+        },
+        "frontend/src/utils/__tests__/clientChartNavigation.test.js": {
+          "passed": 2
+        },
+        "frontend/src/utils/__tests__/clientCommunicationPages.test.js": {
+          "passed": 3
+        },
+        "frontend/src/utils/__tests__/clientProfileActions.test.js": {
+          "passed": 6
+        },
+        "frontend/src/utils/__tests__/clinicalEncounterRequirements.test.js": {
+          "passed": 1
+        },
+        "frontend/src/utils/__tests__/colorContrast.test.js": {
+          "passed": 8
+        },
+        "frontend/src/utils/__tests__/enrollmentCoverage.test.js": {
+          "passed": 9
+        },
+        "frontend/src/utils/__tests__/intakeProgressWriter.test.js": {
+          "passed": 2
+        },
+        "frontend/src/utils/__tests__/noteAidUiHelpers.test.js": {
+          "passed": 13
+        },
+        "frontend/src/utils/__tests__/notificationActions.test.js": {
+          "passed": 20
+        },
+        "frontend/src/utils/__tests__/officeQuestionnaireRecommend.test.js": {
+          "passed": 3
+        },
+        "frontend/src/utils/__tests__/scheduleRecordDetails.test.js": {
+          "passed": 2
+        },
+        "frontend/src/utils/__tests__/teamMeetingInvitationAccess.test.js": {
+          "passed": 4
+        },
+        "frontend/src/components/adaptive-intake/__tests__/AdaptiveJoinLanding.test.js": {
+          "passed": 9
+        },
+        "frontend/src/components/admin/__tests__/ClientCommunicationPages.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/admin/__tests__/ClientCommunicationsTab.race.test.js": {
+          "passed": 1
+        },
+        "frontend/src/components/admin/__tests__/ClientReminderTextConsent.test.js": {
+          "passed": 16
+        },
+        "frontend/src/components/dashboard/__tests__/ClientChartHeaderActions.test.js": {
+          "passed": 1
+        },
+        "frontend/src/components/digital-form/__tests__/IntakeQuestionOptional.test.js": {
+          "passed": 33
+        },
+        "frontend/src/components/enrollment/__tests__/TutoringPriceReview.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/guardian/__tests__/FamilySchoolCareTeam.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/guardian/__tests__/GuardianAppointmentsPanel.test.js": {
+          "passed": 11
+        },
+        "frontend/src/components/guardian/__tests__/GuardianCancellationDialog.test.js": {
+          "passed": 7
+        },
+        "frontend/src/components/guardian/__tests__/GuardianGoalHistory.test.js": {
+          "passed": 1
+        },
+        "frontend/src/components/guardian/__tests__/GuardianPlanProgress.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/guardian/__tests__/GuardianReminderSchedule.test.js": {
+          "passed": 4
+        },
+        "frontend/src/components/guardian/__tests__/GuardianSchoolCareBridge.test.js": {
+          "passed": 8
+        },
+        "frontend/src/components/learning/__tests__/LearningEnrollment.test.js": {
+          "passed": 6
+        },
+        "frontend/src/components/meetings/__tests__/InPersonMeetingFinalizer.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/meetings/__tests__/ManualMeetingLog.test.js": {
+          "passed": 7
+        },
+        "frontend/src/components/meetings/__tests__/MeetingNotificationCenter.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/meetings/__tests__/MeetingTimeClaimsPanel.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/public/__tests__/ChooseProviderDirectory.test.js": {
+          "passed": 11
+        },
+        "frontend/src/components/public/__tests__/NluTutoringOverview.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/public-intake/__tests__/EnrollmentPortalAccess.test.js": {
+          "passed": 8
+        },
+        "frontend/src/components/public-intake/__tests__/InsurancePaymentEnrollment.test.js": {
+          "passed": 40
+        },
+        "frontend/src/components/public-intake/__tests__/TutoringEnrollmentNextSteps.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/schedule/__tests__/AppointmentEditorShell.test.js": {
+          "passed": 7
+        },
+        "frontend/src/components/schedule/__tests__/AppointmentInfoPanel.policy.test.js": {
+          "passed": 8
+        },
+        "frontend/src/components/schedule/__tests__/AppointmentReminderSettings.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/schedule/__tests__/MeetingSettingsEditor.test.js": {
+          "passed": 9
+        },
+        "frontend/src/components/schedule/__tests__/OfficeEventSessionNotePanel.test.js": {
+          "passed": 25
+        },
+        "frontend/src/components/schedule/__tests__/SavedAppointmentEmail.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/schedule/__tests__/ScheduleBookingJobs.test.js": {
+          "passed": 9
+        },
+        "frontend/src/components/schedule/__tests__/SessionNotificationEditor.policy.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/schedule/__tests__/meetingReminderControls.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/schedule/__tests__/meetingSchedulingCleanup.test.js": {
+          "passed": 6
+        },
+        "frontend/src/components/schedule/__tests__/sessionNotificationEditor.test.js": {
+          "passed": 4
+        },
+        "frontend/src/views/public/__tests__/JoinEnrollmentExperience.test.js": {
+          "passed": 26
+        },
+        "frontend/src/views/public/__tests__/NluPublicWebsite.test.js": {
+          "passed": 16
+        },
+        "frontend/src/views/public/__tests__/PublicAgencyEnrollment.test.js": {
+          "passed": 2
+        },
+        "frontend/src/views/public/__tests__/PublicCareEntry.test.js": {
+          "passed": 24
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientChartCareWorkflow.test.js": {
+          "passed": 2
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientChartClarity.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientChartShell.collapse.test.js": {
+          "passed": 1
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientCommunicationsOverview.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientOverviewHub.familyWelcome.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientOverviewHub.secureAction.test.js": {
+          "passed": 3
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientProfileSessionNotes.test.js": {
+          "passed": 8
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientRecordsOverview.receipts.test.js": {
+          "passed": 5
+        },
+        "frontend/src/components/admin/clientChart/__tests__/ClientSchedulePanel.test.js": {
+          "passed": 2
+        }
+      }
+    },
+    "secure-subjects-and-queue": {
+      "passed": 127,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "backend/src/controllers/__tests__/chat.secureSubjects.mysql.test.js": {
+          "passed": 37
+        },
+        "backend/src/controllers/__tests__/chatPulse.unsend.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/chatEncryption.content.test.js": {
+          "passed": 4
+        },
+        "backend/src/services/__tests__/familySecureMessageAccess.mysql.test.js": {
+          "passed": 21
+        },
+        "backend/src/services/__tests__/hubMessageQueue.protocol.mysql.test.js": {
+          "passed": 6
+        },
+        "backend/src/services/__tests__/messaging.hub.test.js": {
+          "passed": 5
+        },
+        "backend/src/services/__tests__/messaging.secureBoundaries.test.js": {
+          "passed": 11
+        },
+        "backend/src/services/__tests__/messaging.send.test.js": {
+          "passed": 22
+        },
+        "backend/src/services/__tests__/messaging.sharedSecureAudience.test.js": {
+          "passed": 9
+        },
+        "backend/src/services/mobile/__tests__/chat.preview.test.js": {
+          "passed": 6
+        }
+      }
+    },
+    "cancellation-notice-clarity": {
+      "passed": 176,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "backend/src/services/__tests__/appointmentSeriesCancellation.test.js": {
+          "passed": 13
+        },
+        "backend/src/services/__tests__/scheduling.cancellationNotifications.test.js": {
+          "passed": 25
+        },
+        "backend/src/services/__tests__/scheduling.cancellationOutreach.test.js": {
+          "passed": 29
+        },
+        "backend/src/services/__tests__/scheduling.cancellationReceipts.test.js": {
+          "passed": 15
+        },
+        "backend/src/services/__tests__/scheduling.cancellationStorage.test.js": {
+          "passed": 3
+        },
+        "backend/src/services/__tests__/scheduling.changeService.test.js": {
+          "passed": 36
+        },
+        "backend/src/services/__tests__/scheduling.scheduleNoticeBuffer.test.js": {
+          "passed": 55
+        }
+      }
+    },
+    "ticket-desk-frontend": {
+      "passed": 46,
+      "failed": 0,
+      "skipped": 0,
+      "files": {
+        "frontend/src/utils/__tests__/supportReplyEdits.test.js": {
+          "passed": 4
+        },
+        "frontend/src/components/tickets/__tests__/TicketDeskView.test.js": {
+          "passed": 37
+        },
+        "frontend/src/views/admin/__tests__/SupportReplyFeedbackView.test.js": {
+          "passed": 5
+        }
+      }
+    },
+    "canonical-email-node": {
+      "passed": 56,
+      "failed": 0,
+      "skipped": 0,
+      "runner": "node:test",
+      "files": [
+        "backend/src/services/__tests__/supportTicketEmailInbound.service.test.js",
+        "backend/src/services/__tests__/supportTicketEmail.service.test.js",
+        "backend/src/services/__tests__/supportTicketEmailDeliveryReconcile.service.test.js",
+        "backend/src/services/__tests__/supportTicketEmailAttachments.service.test.js"
+      ]
+    }
+  },
+  "candidateNativeCases": {
+    "backend/src/services/__tests__/conversaEmailWork.mysql.test.js": {
+      "passed": 11
+    },
+    "backend/src/services/__tests__/familyNotificationReplyRelease.mysql.test.js": {
+      "passed": 9
+    },
+    "backend/src/services/__tests__/legacyChatAttachmentRegistry.mysql.test.js": {
+      "passed": 7
+    }
+  },
+  "browser": {
+    "environment": "Local Chrome, built frontend, real Express route modules and auth middleware, normal login under distinct scoped automation provider/support/guardian accounts, isolated MySQL and storage; no worker or transport delivery. Test TLS on loopback. Shell-only unavailable ancillary endpoints are outside these journeys.",
+    "passedJourneys": {
+      "Authorized upload and download": {
+        "status": 200,
+        "size": 68
+      },
+      "Tenant and revoked membership": "Membership revocation took effect on the existing session",
+      "Canonical email claim": "Original ticket 732 claimed by automation support",
+      "Secure family audience": "Guardian and provider could read the shared thread. Support could not.",
+      "Existing email work": "Existing historical email record assigned, reply staged locally, resolved; related ticket preserved.",
+      "Hub body and passive refresh": {
+        "message": 1818,
+        "passiveReceipts": 0
+      },
+      "Receipt button and replay": "Deliberate confirmation and repeat open",
+      "Team chat rapid switch": "B remained visible after A completed",
+      "Family inbox N1 N2 N3": {
+        "directParentFiled": true,
+        "ancestorConfirmed": false,
+        "firstMethod": "authenticated_email_reply",
+        "visibleBeforeWorker": true
+      },
+      "Legacy queue recovery": "Original draft returned to its owner with file metadata, source retained, no replacement send",
+      "Scoped email management": "Authorized canonical work visible in A; private B mailbox denied from A",
+      "Communications management Support Hub": {
+        "canonicalTicket": 732,
+        "normalReader": true,
+        "extraCreationControls": 0
+      },
+      "Email reader timing": {
+        "bodyMs": 131,
+        "composerSetupRequestsBeforeBody": 0,
+        "requests": [
+          {
+            "id": "p01-1174",
+            "path": "/api/communications/conversations/841",
+            "server": "app;dur=25.8",
+            "ms": 26
+          }
+        ]
+      }
+    },
+    "traceUnits": "ms is browser request to first response; server is measured upstream roundtrip at the loopback HTTPS proxy. Request IDs are fixture-run-local.",
+    "sampleRequests": [
+      {
+        "id": "p01-1518",
+        "method": "GET",
+        "path": "/api/messages/hub/people/user%3A302%40101/timeline",
+        "status": 200,
+        "ms": 52,
+        "server": "app;dur=49.8"
+      },
+      {
+        "id": "p01-1543",
+        "method": "GET",
+        "path": "/api/messages/hub/people/user%3A302%40101/timeline",
+        "status": 200,
+        "ms": 93,
+        "server": "app;dur=91.0"
+      },
+      {
+        "id": "p01-1562",
+        "method": "GET",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 21,
+        "server": "app;dur=20.2"
+      },
+      {
+        "id": "p01-1563",
+        "method": "PATCH",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 18,
+        "server": "app;dur=17.6"
+      },
+      {
+        "id": "p01-1564",
+        "method": "POST",
+        "path": "/api/communications/conversations/841/reply",
+        "status": 200,
+        "ms": 47,
+        "server": "app;dur=46.5"
+      },
+      {
+        "id": "p01-1565",
+        "method": "PATCH",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 17,
+        "server": "app;dur=16.8"
+      },
+      {
+        "id": "p01-2265",
+        "method": "GET",
+        "path": "/api/messages/hub/people/user%3A302%40101/timeline",
+        "status": 200,
+        "ms": 34,
+        "server": "app;dur=32.9"
+      },
+      {
+        "id": "p01-2283",
+        "method": "GET",
+        "path": "/api/messages/hub/people/user%3A302%40101/timeline",
+        "status": 200,
+        "ms": 106,
+        "server": "app;dur=97.3"
+      },
+      {
+        "id": "p01-797",
+        "method": "GET",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 41,
+        "server": "app;dur=40.3"
+      },
+      {
+        "id": "p01-801",
+        "method": "GET",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 40,
+        "server": "app;dur=39.9"
+      },
+      {
+        "id": "p01-1174",
+        "method": "GET",
+        "path": "/api/communications/conversations/841",
+        "status": 200,
+        "ms": 26,
+        "server": "app;dur=25.8"
+      }
+    ]
+  },
+  "registryRehearsal": {
+    "version": "8.0.44",
+    "triggerBodiesMatch": 2,
+    "coverage": {
+      "attachment_rows": 1,
+      "supported_legacy_keys": 1,
+      "missing_registry_keys": 0,
+      "other_internal_paths_to_review": 0,
+      "incomplete_references": 0
+    },
+    "queued": [
+      {
+        "status": "queued",
+        "internal_items_with_attachment_entries": 1,
+        "attachment_entries": 1,
+        "legacy_or_unrecognized_entries": "1"
+      }
+    ],
+    "cascade": {
+      "references_after_cascade": 0,
+      "retained_keys": 1
+    }
+  },
+  "production": {
+    "observedTraffic": {
+      "onboarding-backend-codexe3f66e4c77af": 100,
+      "onboarding-frontend-codexe3f66e4c77af": 100
+    },
+    "productionDataAccess": false,
+    "deployed": false,
+    "migrationsApplied": 0,
+    "externalTestSends": 0
+  },
+  "limits": [
+    "Suite counts overlap",
+    "Production release ledger and grant/definer checks are coordinator gates",
+    "Real transport, production signed-in acceptance, historical impact and previously orphaned objects remain unverified",
+    "No post-candidate independent bot report was supplied"
+  ]
+}
