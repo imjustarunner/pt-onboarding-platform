@@ -21,3 +21,10 @@ it('closes the task when the approved replacement changes that achieved objectiv
 it('restores a prematurely completed task when its achieved objective remains unchanged',async()=>{
  const db=await sync([{...original,id:21}],'completed');expect(db.execute.mock.calls[1][1]).toEqual(['pending','pending',81]);
 });
+
+it.each([['scale_start',5],['scale_target',9],['scale_direction','decrease'],['measurement_method','Observed performance']])('closes the follow-up after an approved replacement changes %s',async(field,value)=>{
+ const db=await sync([{...original,id:21,[field]:value}]);expect(db.execute.mock.calls[1][1]).toEqual(['completed','completed',81]);
+});
+it('keeps the follow-up open when only the latest rating changes',async()=>{
+ const db=await sync([{...original,id:21,scale_current:8}]);expect(db.execute).toHaveBeenCalledTimes(1);
+});

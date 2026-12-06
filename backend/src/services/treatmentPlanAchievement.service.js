@@ -47,7 +47,8 @@ export async function queueSignedObjectiveAchievements(note, { database = clinic
 }
 
 const metadataOf = task => { try { return typeof task.metadata === 'string' ? JSON.parse(task.metadata) : task.metadata || {}; } catch { return {}; } };
-const objectiveFingerprint = row => JSON.stringify([treatmentGoalIdentity(row.goal_text),treatmentGoalIdentity(row.objective_text)]);
+const objectiveFingerprint = row => JSON.stringify([treatmentGoalIdentity(row.goal_text),treatmentGoalIdentity(row.objective_text),
+  ...[row.scale_start,row.scale_target,row.scale_direction,row.measurement_method].map(value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase())]);
 
 export async function syncTreatmentPlanAchievementTasks(userId, {database=pool, clinical=clinicalPool}={}) {
   const [tasks] = await database.execute("SELECT id,status,metadata FROM tasks WHERE assigned_to_user_id=? AND source_ref_type='treatment_plan_achievement'", [userId]);

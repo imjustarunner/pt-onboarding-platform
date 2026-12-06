@@ -394,6 +394,7 @@ jobs:
       PROVIDER_REFERRAL_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       CHART_CARE_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       SCHOOL_FAMILY_TEST_SOCKET: /private/tmp/pt-school-family-validation-release-20261206/mysql.sock
+      NOTE_CONTEXT_TEST_SOCKET: /private/tmp/pt-note-followup-validation/dec6-release.sock
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -417,13 +418,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends socat
           sudo mkdir -p /private/tmp
           sudo chown "$USER" /private/tmp
-          for socket in "$MEETING_COMMUNICATIONS_TEST_SOCKET" "$MEETING_RESERVATIONS_TEST_SOCKET" "$SCHOOL_FAMILY_TEST_SOCKET"; do
+          for socket in "$MEETING_COMMUNICATIONS_TEST_SOCKET" "$MEETING_RESERVATIONS_TEST_SOCKET" "$SCHOOL_FAMILY_TEST_SOCKET" "$NOTE_CONTEXT_TEST_SOCKET"; do
             mkdir -p "$(dirname "$socket")"
             test ! -e "$socket"
             socat "UNIX-LISTEN:$socket,fork,mode=600" "TCP:127.0.0.1:$WORKFLOW_MYSQL_ASSIGNED_PORT" &
           done
           for count in {1..40}; do
-            if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET"; then break; fi
+            if test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET" && test -S "$MEETING_RESERVATIONS_TEST_SOCKET" && test -S "$SCHOOL_FAMILY_TEST_SOCKET" && test -S "$NOTE_CONTEXT_TEST_SOCKET"; then break; fi
             sleep 0.25
           done
           test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET"
