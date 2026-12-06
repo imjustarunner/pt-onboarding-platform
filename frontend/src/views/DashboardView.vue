@@ -299,7 +299,7 @@
           </label>
         </div>
         <button v-if="railEffectiveCollapsed && railMode === 'collapsed'" type="button" class="rail-expand-btn rail-reopen" aria-label="Expand navigation" title="Expand navigation" @click="railMode = 'open'">›</button>
-        <div v-if="!railEffectiveCollapsed" class="rail-mode-controls" role="group" aria-label="Navigation behavior">
+        <div class="rail-mode-controls" :class="{ 'rail-mode-controls--hidden': railEffectiveCollapsed }" :inert="railEffectiveCollapsed" :aria-hidden="railEffectiveCollapsed" role="group" aria-label="Navigation behavior">
           <button
             v-for="mode in railModes"
             :key="mode.value"
@@ -5524,6 +5524,9 @@ h1 {
   border-bottom: 1px solid var(--border);
 }
 .rail-dark-mode-toggle.rail-dark-mode-top {
+  box-sizing: border-box;
+  height: 42px;
+  flex: 0 0 42px;
   padding-top: 0;
   padding-bottom: 10px;
   margin-top: 0;
@@ -5635,9 +5638,17 @@ h1 {
   display: none;
 }
 .rail-mode-controls {
+  height: 28px;
+  flex: 0 0 28px;
+  min-width: 0;
   display: flex;
   flex-direction: row;
   gap: 3px;
+}
+.rail-mode-controls--hidden {
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
 }
 .rail-mode-controls .rail-expand-btn {
   flex: 1 1 auto;
@@ -5990,6 +6001,8 @@ h1 {
 }
 
 .rail-card-row {
+  min-height: 60px;
+  flex-shrink: 0;
   display: flex;
   align-items: stretch;
   gap: 8px;

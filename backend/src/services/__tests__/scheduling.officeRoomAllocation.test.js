@@ -190,3 +190,12 @@ it('checks the enclosing room slots for an exact half-hour tutoring appointment 
  expect(validateOfficeSlotSeries).toHaveBeenLastCalledWith(expect.objectContaining({startHour:17,endHour:18}));
  expect(input.startAt).toBe('2026-11-04 00:30:00');expect(input.endAt).toBe('2026-11-04 01:00:00');
 });
+
+it('does not allocate a second room over a provider’s already booked office hours', async () => {
+  loadOfficeSlotInventory.mockResolvedValueOnce({
+    events: [{ id: 50, room_id: 7, status: 'BOOKED', booked_provider_id: 10,
+      start_at: '2026-11-03 20:00:00', end_at: '2026-11-03 22:00:00' }],
+    assignments: [], plans: [], legacy: []
+  });
+  await expect(allocateOfficeRoom(database(), { ...window, roomId: 4 })).rejects.toMatchObject({ code: 'NO_SUITABLE_OFFICE' });
+});

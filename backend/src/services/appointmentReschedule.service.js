@@ -1,3 +1,4 @@
+import { roomBlockForSession } from '../utils/officeSessionWindow.js';
 import { shiftedAppointmentWindow } from '../utils/appointmentSeriesMove.js';
 import Appointment from '../models/Appointment.model.js';
 import pool from '../config/database.js';
@@ -89,7 +90,8 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
     const reservations = (week.officeReservations || []).map(row =>
       Number(row.id) === Number(appointment.officeEventId) && Number(row.roomId) === Number(appointment.roomId)
         ? { ...row, hasAppointment: false } : row);
-    const owned = coveringReplacementRooms(reservations, start, end).map(r => ({
+    const block = roomBlockForSession(startAt, endAt, timeZone);
+    const owned = coveringReplacementRooms(reservations, parseUtcDate(block.startAt), parseUtcDate(block.endAt)).map(r => ({
       id: r.roomId, buildingId: r.buildingId, needsRequest: false,
       label: `${r.buildingName || 'Office'} · ${r.roomLabel || r.roomId}` }));
     const available = appointment.officeEventId ? await roomOptions(appointment, start, end) : [];
@@ -97,7 +99,7 @@ export function createAppointmentRescheduleService({ appointments = Appointment,
       .filter(r => !appointment.officeLocationId || Number(r.buildingId) === Number(appointment.officeLocationId));
     rooms.sort((a, b) => Number(a.needsRequest) - Number(b.needsRequest)
       || Number(b.id === appointment.roomId) - Number(a.id === appointment.roomId));
-    return { ...reviewed, startAt, endAt, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: !appointment.officeEventId };
+    return { ...reviewed, startAt, endAt, roomWindow: { startAt: parseUtcDate(block.startAt).toISOString(), endAt: parseUtcDate(block.endAt).toISOString() }, rooms, selectedRoomId: rooms[0]?.id || null, requiresReservedRoom: !appointment.officeEventId };
   }
   return { context, options };
 }

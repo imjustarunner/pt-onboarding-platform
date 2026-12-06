@@ -28,6 +28,14 @@ it('mounts My Schedule without mounting the overview while the onboarding reques
   await flushPromises();
   expect(wrapper.find('schedule-availability-grid-stub').exists()).toBe(true);
   expect(wrapper.find('dashboard-overview-home-stub').exists()).toBe(false);
+  wrapper.vm.$.setupState.updateRailCollapsedMode();
+  await flushPromises();
+  const modeControls = wrapper.get('.rail-mode-controls').element;
+  expect(wrapper.get('.rail-mode-controls').attributes('aria-hidden')).toBe('true');
+  await wrapper.get('.dashboard-rail-wrap').trigger('mouseenter');
+  expect(wrapper.get('.rail-mode-controls').element).toBe(modeControls);
+  expect(wrapper.get('.rail-mode-controls').attributes('aria-hidden')).toBe('false');
+
   expect(m.get.mock.calls.some(([url])=>url.endsWith('/onboarding-checklist'))).toBe(true);
 });
 
