@@ -387,13 +387,8 @@ jobs:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       NLU_EMAIL_BROWSER: '1'
       CHROME_PATH: /usr/bin/google-chrome
-      WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
-      WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
       RECOVERY_TEST_MYSQL_HOST: 127.0.0.1
-      RECOVERY_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
       GUARDIAN_INVITE_TEST_MYSQL_HOST: 127.0.0.1
-      GUARDIAN_INVITE_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
-      CLINICAL_INTEGRATION_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
       MEETING_COMMUNICATIONS_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
       MEETING_RESERVATIONS_TEST_SOCKET: /private/tmp/pt-release-mysql-four-handoff-20261206/mysql.sock
       PROVIDER_REFERRAL_TEST_SOCKET: /private/tmp/pt-meeting-communications-mysql/mysql.sock
@@ -410,7 +405,14 @@ jobs:
           npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
           npm rebuild bcrypt --prefix backend --no-audit --no-fund
       - name: Bridge the owned MySQL service to guarded fixture sockets
+        env:
+          WORKFLOW_MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+          WORKFLOW_MYSQL_ASSIGNED_PORT: ${{ job.services.mysql.ports[3306] }}
         run: |
+          echo "WORKFLOW_MYSQL_SERVICE_ID=$WORKFLOW_MYSQL_SERVICE_ID" >> "$GITHUB_ENV"
+          for key in WORKFLOW_MYSQL_ASSIGNED_PORT RECOVERY_TEST_MYSQL_PORT GUARDIAN_INVITE_TEST_MYSQL_PORT CLINICAL_INTEGRATION_MYSQL_PORT; do
+            echo "$key=$WORKFLOW_MYSQL_ASSIGNED_PORT" >> "$GITHUB_ENV"
+          done
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends socat
           sudo mkdir -p /private/tmp
