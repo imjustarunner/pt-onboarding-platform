@@ -39,6 +39,7 @@ describe.skipIf(!process.env.SCHOOL_TRANSITION_TEST_MYSQL_PORT)('school transiti
    'CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOLEAN,PRIMARY KEY(user_id,agency_id))',
    'CREATE TABLE client_service_enrollments(id INT PRIMARY KEY,client_id INT,agency_id INT,provider_user_id INT,is_active BOOLEAN,service_status VARCHAR(30))',
    'CREATE TABLE office_locations(id INT PRIMARY KEY,agency_id INT,physical_office_location_id INT)',
+   'CREATE TABLE office_booking_requests(id INT PRIMARY KEY,requested_provider_id INT,client_id INT,recurrence VARCHAR(32))',
    'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(30),session_context_json JSON)',
    'CREATE TABLE client_status_history(id INT AUTO_INCREMENT PRIMARY KEY,client_id INT,changed_by_user_id INT,field_changed VARCHAR(80),from_value TEXT,to_value TEXT,note TEXT)',
    'CREATE TABLE provider_school_assignments(id INT AUTO_INCREMENT PRIMARY KEY,school_organization_id INT,provider_user_id INT,day_of_week VARCHAR(20),is_active BOOLEAN,start_time TIME,end_time TIME,slots_total INT DEFAULT 6,slots_available INT DEFAULT 6,UNIQUE(provider_user_id,school_organization_id,day_of_week))',

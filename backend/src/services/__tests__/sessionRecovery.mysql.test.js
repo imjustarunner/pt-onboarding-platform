@@ -28,6 +28,7 @@ describe.skipIf(!recoveryMysqlEnabled)('appointment recovery against disposable 
       'CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT,provider_schedule_event_id INT,office_event_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(40))',
       'CREATE TABLE appointment_participants(appointment_id INT,client_id INT)',
       'CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,start_at DATETIME,end_at DATETIME,status VARCHAR(40),recurrence_series_id VARCHAR(100),recurrence_frequency VARCHAR(30),google_event_id VARCHAR(100),google_html_link VARCHAR(255),event_timezone VARCHAR(80),updated_by_user_id INT)',
+      'CREATE TABLE office_booking_requests(id INT PRIMARY KEY,requested_provider_id INT,client_id INT,recurrence VARCHAR(32))',
       'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(30),session_context_json JSON)',
       'CREATE TABLE office_locations(id INT PRIMARY KEY,name VARCHAR(100),timezone VARCHAR(80))',
       'CREATE TABLE office_rooms(id INT PRIMARY KEY,name VARCHAR(80),room_number VARCHAR(20),label VARCHAR(80),google_resource_email VARCHAR(100))',

@@ -15,6 +15,7 @@ describe.skipIf(!socket)('real MySQL room history and concurrency',()=>{
    'CREATE TABLE appointment_participants(appointment_id INT,client_id INT)',
    'CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,recurrence_series_id VARCHAR(128),recurrence_frequency VARCHAR(32))',
    'CREATE TABLE office_events(id INT PRIMARY KEY,booked_provider_id INT,assigned_provider_id INT,client_id INT,booking_plan_id INT,standing_assignment_id INT,session_context_json JSON)',
+   'CREATE TABLE office_booking_requests(id INT PRIMARY KEY,requested_provider_id INT,client_id INT,recurrence VARCHAR(32))',
    'CREATE TABLE office_booking_plans(id INT PRIMARY KEY,standing_assignment_id INT,booked_frequency VARCHAR(32),session_context_json JSON)'
   ])await db.execute(sql);
   const migration=await readFile(new URL('../../../../database/migrations/1898_appointment_virtual_rooms.sql',import.meta.url),'utf8');await db.query(migration);await db.query(migration);

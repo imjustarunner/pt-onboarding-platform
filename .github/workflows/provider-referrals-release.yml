@@ -78,6 +78,10 @@ jobs:
           echo "MOBILE_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "SCHEDULING_LINKS_DRAFTS_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "SCHEDULING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "SCHOOL_TRANSITION_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "RECOVERY_TEST_MYSQL_HOST=127.0.0.1" >> "$GITHUB_ENV"
+          echo "RECOVERY_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
+          echo "SERIES_ROOMS_MYSQL_SOCKET=/private/tmp/pt-series-rooms-mysql.shared-note-release.sock" >> "$GITHUB_ENV"
           echo "HIRING_INACTIVE_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "HIRING_ONBOARDING_TEST_MYSQL_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
           echo "WORKFLOW_MYSQL_ASSIGNED_PORT=$ASSIGNED_MYSQL_PORT" >> "$GITHUB_ENV"
@@ -143,6 +147,14 @@ jobs:
               f.write('GOOGLE_APPLICATION_CREDENTIALS=\nCLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=\nGOOGLE_GHA_CREDS_PATH=\n')
           print('Temporary content-fetch credentials retired; official content checksums verified.')
           PYRETIRE
+      - name: Configure private socket for full appointment room fixtures
+        run: |
+          socat UNIX-LISTEN:$SERIES_ROOMS_MYSQL_SOCKET,fork,mode=0600 TCP:127.0.0.1:$SCHEDULING_TEST_MYSQL_PORT &
+          for attempt in {1..20}; do
+            if [ -S "$SERIES_ROOMS_MYSQL_SOCKET" ]; then break; fi
+            sleep 1
+          done
+          test -S "$SERIES_ROOMS_MYSQL_SOCKET"
       - name: Shared note exception and scheduling recovery acceptance
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.shared-note-scheduling-release.config.js --reporter=default --reporter=json --outputFile=/tmp/shared-note-scheduling-backend.json

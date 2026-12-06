@@ -28,6 +28,7 @@ describe.skipIf(!socket)('series dates, metadata transaction and released calend
    'CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,agency_id INT,provider_id INT,client_id INT,recurrence_series_id VARCHAR(64),recurrence_frequency VARCHAR(32),status VARCHAR(20),start_at DATETIME,end_at DATETIME,kind VARCHAR(30),reason_code VARCHAR(30),all_day INT,start_date DATE,end_date DATE,event_timezone VARCHAR(64),updated_by_user_id INT)',
    'CREATE TABLE provider_schedule_event_attendees(event_id INT,user_id INT)',
    'CREATE TABLE office_events(id INT,client_id INT,booked_provider_id INT,assigned_provider_id INT,booking_plan_id INT,standing_assignment_id INT,session_context_json JSON,status VARCHAR(32),start_at DATETIME,end_at DATETIME,updated_at DATETIME)',
+   'CREATE TABLE office_booking_requests(id INT PRIMARY KEY,requested_provider_id INT,client_id INT,recurrence VARCHAR(32))',
    'CREATE TABLE office_booking_plans(id INT,standing_assignment_id INT,booked_frequency VARCHAR(32),session_context_json JSON)',
    'CREATE TABLE tenant_services(id INT,agency_id INT,service_code VARCHAR(12))',
    'CREATE TABLE agency_service_locations(id INT,agency_id INT,school_organization_id INT)',
