@@ -136,7 +136,10 @@ it('returns a completed session receipt when a free room was automatically reser
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({serviceLocationId:22}));
 });
 
-it('offers only rooms covering the complete rounded block, including the provider’s own available hour', async () => {
+it.each([
+  { occupant: 'another provider', bookedProviderId: 555, availableRoomIds: [8] },
+  { occupant: 'the requesting provider', bookedProviderId: 501, availableRoomIds: [] }
+])('offers only complete rounded blocks without a second room held by $occupant', async ({ bookedProviderId, availableRoomIds }) => {
   const rooms = [7, 8, 9].map(id => ({ id, name: 'Counseling Office', timezone: 'America/Denver' }));
   const own = { id: 82, room_id: 8, start_at: '2026-12-10 01:00:00', end_at: '2026-12-10 02:00:00',
     assigned_provider_id: 501, status: 'RELEASED', slot_state: 'ASSIGNED_AVAILABLE' };
@@ -145,7 +148,7 @@ it('offers only rooms covering the complete rounded block, including the provide
     if (sql.includes('FROM office_events e JOIN office_rooms')) return [[
       { ...own, id: 71, room_id: 7, start_at: '2026-12-10 01:30:00', booked_provider_id: 555, status: 'BOOKED' },
       own,
-      { ...own, id: 91, room_id: 9, client_id: 400, booked_provider_id: 501, status: 'BOOKED' }
+      { ...own, id: 91, room_id: 9, client_id: 400, assigned_provider_id: bookedProviderId, booked_provider_id: bookedProviderId, status: 'BOOKED' }
     ]];
     if (sql.includes('FROM office_standing_assignments a')) return [[{ id: 2, room_id: 8, provider_id: 501, weekday: 3, hour: 17 }]];
     return [[]];
@@ -156,7 +159,7 @@ it('offers only rooms covering the complete rounded block, including the provide
   } }, res, next);
   expect(next).not.toHaveBeenCalled();
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-    rooms: [expect.objectContaining({ id: 8 })], checkedOccurrences: 1, anyRoomAvailable: true,
+    rooms: availableRoomIds.map(id => expect.objectContaining({ id })), checkedOccurrences: 1, anyRoomAvailable: availableRoomIds.length > 0,
     roomBlock: { startAt: '2026-12-10T00:00:00.000Z', endAt: '2026-12-10T02:00:00.000Z', timeZone: 'America/Denver', includesBuffer: true }
   }));
   expect(m.execute.mock.calls.every(([sql]) => sql.trim().startsWith('SELECT'))).toBe(true);

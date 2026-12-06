@@ -1,6 +1,7 @@
 import base from './vitest.cancellation-notice-clarity.config.js';
 export default {...base,test:{...base.test,fileParallelism:false,include:[
  ...base.test.include,
+ 'src/controllers/__tests__/scheduling.sharedOfficeBooking.test.js',
  'src/services/__tests__/scheduling.appointmentReschedule.test.js',
  'src/services/__tests__/scheduling.officeOccurrenceSeriesMove.test.js',
  'src/services/__tests__/scheduling.officeRoomAllocation.test.js',
