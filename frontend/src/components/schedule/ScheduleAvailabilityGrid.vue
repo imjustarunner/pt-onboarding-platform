@@ -2626,7 +2626,8 @@
               Staff can join from My Schedule or the meeting link. Select participants only if they need an individual calendar entry or invitation.
             </p>
           </TeamMeetingBody>
-          <MeetingSettingsEditor v-if="editorIsMeeting" :agency-id="Number(editorAgencyId || 0)" :type="editorMeetingKind === 'huddle' && !['cpa', 'mentorship'].includes(meetingSubtype) ? 'huddle' : meetingSubtype" v-model="meetingSettings" :legacy-reminders="isScheduleEventEditMode ? (meetingReminderMinutes == null ? [] : [meetingReminderMinutes]) : null" :notify-participants="notifyMeetingParticipants" :disabled="submitting || scheduleEventSaving" />
+          <section v-if="isScheduleEventEditMode && editingScheduleStackItem?.inPersonFinalizationPending" class="meeting-time-pending"><strong>Actual meeting time needs confirmation.</strong><p>The host confirms who attended and the actual time before eligible payroll claims are submitted.</p><InPersonMeetingFinalizer v-if="Number(editingScheduleStackItem.providerId)===Number(authStore.user?.id)" :event-id="Number(scheduleEventEditId)" @saved="refreshScheduleSummaryInBackground();showRequestModal=false" /></section>
+          <MeetingSettingsEditor v-if="editorIsMeeting" :agency-id="Number(editorAgencyId || 0)" :type="editorMeetingKind === 'huddle' && !['cpa', 'mentorship'].includes(meetingSubtype) ? 'huddle' : meetingSubtype" v-model="meetingSettings" :format="editorMeetingIsVirtual ? 'VIRTUAL' : 'IN_PERSON'" @format-change="editorMeetingIsVirtual = $event === 'VIRTUAL'" :invitees="selectedMeetingInvitationPeople" :legacy-reminders="isScheduleEventEditMode ? (meetingReminderMinutes == null ? [] : [meetingReminderMinutes]) : null" :notify-participants="notifyMeetingParticipants" :disabled="submitting || scheduleEventSaving" />
           <label v-if="editorIsMeeting && isScheduleEventEditMode && notifyMeetingParticipants" class="sched-toggle"><input v-model="notifyMeetingChanges" type="checkbox" /> Notify participants of changes (after 5 minutes)</label>
 
           <SupervisionBody
@@ -6300,6 +6301,7 @@ import OfficeEventSessionNotePanel from './OfficeEventSessionNotePanel.vue';
 import ClinicalSessionBody from './ClinicalSessionBody.vue';
 import ServiceInformation from '../notes/ServiceInformation.vue';
 import MeetingParticipantsPicker from './MeetingParticipantsPicker.vue';
+import InPersonMeetingFinalizer from '../meetings/InPersonMeetingFinalizer.vue';
 import MeetingSettingsEditor from './MeetingSettingsEditor.vue';
 import TeamMeetingBody from './TeamMeetingBody.vue';
 import VirtualLinkControls from './VirtualLinkControls.vue';
@@ -13062,7 +13064,7 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
         && ['TELEHEALTH', 'VIRTUAL', 'VIDEO', 'ONLINE'].includes(String(ev.modality || '').toUpperCase()),
       meetingSettings: ev?.meetingSettings || null,
       allDay: !!ev?.allDay,
-      shortLabel: [scheduleEventShortLabel(ev, 'start', { multiline: true }),locationLabel].filter(Boolean).join('\n'),
+      shortLabel: [scheduleEventShortLabel(ev, 'start', { multiline: true }),ev?.inPersonFinalizationPending ? 'Time to finalize' : '',ev?.meetingLocation || locationLabel].filter(Boolean).join('\n'),
       calendarLocationKind:ev.calendarLocationKind,
       locationLabel,
       title: scheduleEventBlockTitle(ev, dayName, hour),
@@ -13089,6 +13091,8 @@ const buildCellBlocks = (dayName, hour, minute = 0, expanded = false, forLayout 
       schedulingNoteSnippet: sessionSchedulingNoteSnippet(ev),
       meetingCompleted: isScheduleMeetingCompleted(ev),
       meetingCompletedAt: ev?.meetingCompletedAt || null,
+      inPersonFinalizationPending: !!ev?.inPersonFinalizationPending,
+      meetingLocation: ev?.meetingLocation || null,
       segmentClass: 'single',
       hideAgencyDot: false,
       startAt: ev?.startAt || null,
@@ -15565,6 +15569,7 @@ watch(editorOthersPresentNames, (v) => {
   editorClinicalParticipantsDetail.value = String(v || '');
 });
 const editorMeetingIsVirtual = ref(true);
+watch(editorMeetingIsVirtual,value=>{ if(editorIsMeeting.value && meetingSettings.value)meetingSettings.value={...meetingSettings.value,modality:value ? 'VIRTUAL' : 'IN_PERSON'}; });
 const editorSupervisionIsVirtual = ref(true);
 const editorSupervisionWaitingRoomEnabled = ref(true);
 const editorOpenSlotEnabled = ref(true);
@@ -16510,9 +16515,9 @@ const editorInfoSchoolVisit = computed(() => {
 });
 const editorInfoLocationLabel = computed(() => {
   if (editorIsMeeting.value) {
-    if (editorVirtualLink.value) return 'In-app video';
-    if (editorMeetLink.value) return 'Google Meet';
-    return editorMeetingIsVirtual.value ? 'Online' : editingScheduleStackItem.value?.locationText || 'In person';
+    if (editorMeetingIsVirtual.value && editorVirtualLink.value) return 'In-app video';
+    if (editorMeetingIsVirtual.value && editorMeetLink.value) return 'Google Meet';
+    return editorMeetingIsVirtual.value ? 'Online' : meetingSettings.value?.locationText || editingScheduleStackItem.value?.meetingLocation || editingScheduleStackItem.value?.locationText || 'In person';
   }
   if(editorIsLearning.value) return Number(editorLearningDetails.value?.appointmentId)===Number(editorAppointmentId.value) ? (String(editorLearningDetails.value?.serviceSetting?.locationLabel||'Location needs review').replace(/telehealth/gi,'Online')) : 'Loading appointment location…';
   const id = Number(editorServiceLocationId.value || bookingServiceLocationId.value || 0);
@@ -20012,7 +20017,7 @@ const availableMeetingCandidates = computed(() => {
   const rows = Array.isArray(meetingCandidates.value) ? meetingCandidates.value : [];
   return rows.filter((row) => {
     const id = Number(row?.id || 0);
-    return id > 0 && id !== actorId && id !== viewedUserId;
+    return id > 0 && id !== Number(bookingTargetUserId.value || viewedUserId);
   });
 });
 const filteredMeetingCandidates = computed(() => {
@@ -20027,6 +20032,8 @@ const filteredMeetingCandidates = computed(() => {
     return first.includes(q) || last.includes(q) || full.includes(q) || email.includes(q);
   });
 });
+watch(selectedMeetingParticipantIds,ids=>{ if(meetingSettings.value?.personalEmailInviteeIds)meetingSettings.value={...meetingSettings.value,personalEmailInviteeIds:meetingSettings.value.personalEmailInviteeIds.filter(id=>ids.includes(Number(id)))}; });
+const selectedMeetingInvitationPeople = computed(() => (meetingCandidates.value || []).filter(person => (selectedMeetingParticipantIds.value || []).map(Number).includes(Number(person.id))));
 const selectedMeetingParticipantIdSet = computed(
   () => new Set((selectedMeetingParticipantIds.value || []).map((n) => Number(n || 0)).filter((n) => n > 0))
 );
@@ -28698,7 +28705,7 @@ const saveScheduleStackItem = async (item, { scope = null, pastConfirmed = false
                 notifyParticipants: !!notifyMeetingParticipants.value,
                 ...(meetingAgencyOpen.value !== (item?.agencyOpen === true) ? { agencyOpen: meetingAgencyOpen.value } : {}),
                 reminderMinutes: meetingReminderMinutes.value,
-                  meetingSettings: meetingSettings.value,
+                  meetingSettings: {...meetingSettings.value,modality:editorMeetingIsVirtual.value ? 'VIRTUAL' : 'IN_PERSON'},
                   notifyChanges: notifyMeetingChanges.value,
                 ...(String(item?.eventKind || '').toUpperCase() === 'TEAM_MEETING'
                   ? {

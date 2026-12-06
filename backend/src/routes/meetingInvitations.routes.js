@@ -1,3 +1,4 @@
+import { inPersonMeeting, meetingLocation } from '../services/staffMeetingPolicy.js';
 import { persistMeetingRsvp } from '../services/meetingSelfRsvp.service.js';
 import { meetingRsvpEnabled } from '../services/meetingSettingsPolicy.js';
 import { invitationSnoozedUntil } from '../services/trainingRegistrationPolicy.js';
@@ -58,7 +59,7 @@ router.get('/:token/calendar.ics', async (req,res,next) => {
     if(!rows[0])return res.sendStatus(404);
     const event=(await invitationEvents(rows[0])).find(e=>Number(e.id)===Number(req.query.eventId));
     if(!event || (rows[0].meeting_type!=='supervision' && event.kind!=='HUDDLE'))return res.sendStatus(404);
-    const calendarEvent=event.participant_join_token||event.join_token?event:await (event.kind==='HUDDLE'?ProviderScheduleEvent:SupervisionSession).resolveByJoinRef(String(event.id));
+    const calendarEvent=inPersonMeeting(event)||event.participant_join_token||event.join_token?event:await (event.kind==='HUDDLE'?ProviderScheduleEvent:SupervisionSession).resolveByJoinRef(String(event.id));
     const calendar=supervisionCalendar({...event,...calendarEvent},`${await tenantMeetingBase(event.agency_id)}/join/invitation/${req.params.token}`);
     if(!calendar)return res.sendStatus(404);
     res.set({'Content-Type':'text/calendar; charset=utf-8','Content-Disposition':`attachment; filename="${event.kind==='HUDDLE'?'huddle':'supervision'}.ics"`,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}).send(calendar.ics);
@@ -143,7 +144,7 @@ router.get('/:token', async (req,res,next) => {
         sessionDate:new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(parseUtcDate(event.start_at)),
         title:event.kind==='HUDDLE'?huddleTitle(event):event.session_type==='group'?'Group supervision':event.title||(invitation.meeting_type==='supervision'?'Supervision':'Meeting'),
         when:format.format(parseUtcDate(event.start_at))+' – '+format.format(parseUtcDate(event.end_at))+` (${tz})`,
-        location:event.location_text || (['IN_PERSON','IN-PERSON'].includes(String(event.modality).toUpperCase())?'In person':'Virtual'),
+        location:meetingLocation(event) || (inPersonMeeting(event)?'In person':'Virtual'),
         canSeeDeclined:canSeeDeclineReasons,
         participants:visibleMeetingRsvpParticipants(people,canSeeDeclineReasons).map(p=>({name:p.name,status:p.status||p.rsvp,isRequired:!!Number(p.is_required),isPresenter:p.isPresenter,
           ...((canSeeDeclineReasons || Number(p.id)===Number(userId)) && (p.decline_reason || p.rsvp_decline_reason) ? {declineReason:p.decline_reason || p.rsvp_decline_reason} : {})}))

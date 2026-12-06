@@ -34,6 +34,9 @@ export function meetingInvitationContent({ dialIn = null, events, joinUrl, hostN
   const modality = first.modality || parseMeetingSettings(first.meeting_settings_json).modality;
   const isInPerson = modality ? ['IN_PERSON','IN-PERSON'].includes(String(modality).toUpperCase())
     : first.platform_video_link != null && Number(first.platform_video_link)===0 && !first.google_meet_link;
+  const settings = parseMeetingSettings(first.meeting_settings_json);
+  const location = isInPerson ? `In person: ${first.location_text || settings.locationText || 'See the host for the meeting point.'}` : '';
+  const message = String(settings.invitationMessage || '').trim();
   const action = isInPerson ? 'View your meeting' : 'Join your meeting';
   const tz = first.event_timezone || 'America/Denver';
   const dateLabel = e => e.all_day
@@ -42,7 +45,7 @@ export function meetingInvitationContent({ dialIn = null, events, joinUrl, hostN
   const frequency = {WEEKLY:'Weekly',BIWEEKLY:'Every 2 weeks',EVERY_3_WEEKS:'Every 3 weeks',EVERY_4_WEEKS:'Every 4 weeks',MONTHLY:'Monthly'}[first.recurrence_frequency] || 'Recurring';
   const heading = `${hostName || 'Your host'} invited you to ${recurring ? 'a recurring meeting' : 'a meeting'}: ${title}`;
   const when = training ? events.map(e=>`${dateLabel(e)} – ${new Intl.DateTimeFormat('en-US',{timeStyle:'short',timeZone:tz}).format(parseUtcDate(e.end_at))} (${tz})`).join('; ') : `${recurring ? `${frequency}. First scheduled date: ` : ''}${dateLabel(first)} (${tz}).`;
-  const instructions = guest ? 'This is your private interview link. It identifies you; do not share or forward it. Wait for the host to admit you.' : 'This is your private, personal join link and identifies you in the meeting. Do not share or forward it. Your attendance is recorded under your account when tracking is enabled. The waiting-room rules still apply. Calendar links join as a guest unless you are signed in.';
+  const instructions = isInPerson ? 'Meet at the location above. A room reservation is optional and separate. Open your private invitation for details; no video call is required.' : guest ? 'This is your private interview link. It identifies you; do not share or forward it. Wait for the host to admit you.' : 'This is your private, personal join link and identifies you in the meeting. Do not share or forward it. Your attendance is recorded under your account when tracking is enabled. The waiting-room rules still apply. Calendar links join as a guest unless you are signed in.';
   const seriesNote = recurring ? 'Use this same personal link for the current or next scheduled occurrence. All dates are in My Schedule; reminders are sent separately for each date when enabled.' : '';
   const roster = participants.length ? `Attendees: ${participants.map(p => p.name || p.email || 'Guest').join(', ')}` : '';
   const rsvpEnabled = acceptsRsvp && first.meeting_type !== 'supervision' && !confirmed;
@@ -51,7 +54,7 @@ export function meetingInvitationContent({ dialIn = null, events, joinUrl, hostN
   return {
     trainingRequirement: requirement,
     subject: training ? `${requirement} invitation: ${title}` : `${recurring ? 'Recurring meeting invitation' : 'Meeting invitation'}: ${title}`,
-    text: `${heading}\n\n${roster}\n${details}\n${rsvpEnabled ? `${rsvpLabel}: ${rsvpUrl}` : ''}\n\n${when}\n${seriesNote}\n\nJoin: ${joinUrl}\n\n${dialIn ? `${dialIn.text}\n\n` : ''}${instructions}`,
-    html: `<h2>${escapeMeetingHtml(title)}</h2><p>${escapeMeetingHtml(roster)}</p><p>${escapeMeetingHtml(details).replace(/\n/g,'<br>')}</p>${rsvpEnabled ? `${emailActionButton(rsvpLabel,rsvpUrl)}` : ''}<p>${escapeMeetingHtml(heading)}</p><p>${escapeMeetingHtml(when)}</p><p>${escapeMeetingHtml(seriesNote)}</p>${emailActionButton(action,joinUrl,true)}${dialInEmailHtml(dialIn)}<p>${escapeMeetingHtml(instructions)}</p><p>${escapeMeetingHtml(joinUrl)}</p>`
+    text: `${heading}\n\n${message ? `Message from your host: ${message}\n\n` : ''}${location}\n${roster}\n${details}\n${rsvpEnabled ? `${rsvpLabel}: ${rsvpUrl}` : ''}\n\n${when}\n${seriesNote}\n\n${isInPerson ? 'Details' : 'Join'}: ${joinUrl}\n\n${dialIn ? `${dialIn.text}\n\n` : ''}${instructions}`,
+    html: `<h2>${escapeMeetingHtml(title)}</h2>${message ? `<p><strong>Message from your host</strong><br>${escapeMeetingHtml(message).replace(/\n/g,'<br>')}</p>` : ''}<p>${escapeMeetingHtml(location)}</p><p>${escapeMeetingHtml(roster)}</p><p>${escapeMeetingHtml(details).replace(/\n/g,'<br>')}</p>${rsvpEnabled ? `${emailActionButton(rsvpLabel,rsvpUrl)}` : ''}<p>${escapeMeetingHtml(heading)}</p><p>${escapeMeetingHtml(when)}</p><p>${escapeMeetingHtml(seriesNote)}</p>${emailActionButton(action,joinUrl,true)}${dialInEmailHtml(dialIn)}<p>${escapeMeetingHtml(instructions)}</p><p>${escapeMeetingHtml(joinUrl)}</p>`
   };
 }

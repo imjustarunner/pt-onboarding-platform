@@ -4,6 +4,8 @@ export async function meetingTypesForAgency(agencyId) {
   const [rows] = await pool.execute('SELECT type_key,settings_json FROM agency_meeting_types WHERE agency_id=?',[agencyId]);
   return Object.entries(MEETING_TYPES).map(([key,label]) => {
     const settings = normalizeMeetingSettings(rows.find(r=>r.type_key===key)?.settings_json,defaultMeetingSettings(key));
+    delete settings.personalEmailInviteeIds;
+    delete settings.invitationMessage;
     if (key === 'interview') settings.compensation = true;
     return { key, label, settings };
   });

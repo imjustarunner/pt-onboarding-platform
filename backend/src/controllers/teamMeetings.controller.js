@@ -1140,12 +1140,10 @@ export const addTeamMeetingAttendee = async (req, res, next) => {
     if (!newAttendee) return res.status(404).json({ error: { message: 'User not found' } });
 
     const agencyId = Number(row.agency_id || 0);
-    if (agencyId) {
-      const attendeeAgencies = await User.getAgencies(userId);
-      const inAgency = (attendeeAgencies || []).some((a) => Number(a?.id) === agencyId);
-      if (!inAgency) {
-        return res.status(400).json({ error: { message: 'That person is not in this agency.' } });
-      }
+    const { isMeetingAttendeeEligible }=await import('../utils/scheduleCoworkerRoles.js');
+    const inAgency=agencyId && await hasActiveMeetingMembership(agencyId,userId);
+    if(!inAgency || !isMeetingAttendeeEligible({attendeeRow:{...newAttendee,in_agency:1},agencyId,actorRole:role})) {
+      return res.status(400).json({error:{message:'Choose active agency staff or an explicitly invited platform operator.'}});
     }
 
     if (isInterviewMeeting(row)) {

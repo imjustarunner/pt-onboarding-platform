@@ -32,6 +32,7 @@ describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transa
     await setup.query('CREATE DATABASE meeting_reservations_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
     await setup.end();
     db = mysql.createPool({ ...connection, database: 'meeting_reservations_test', timezone: 'Z', connectionLimit: 8 });
+    await db.query('CREATE TABLE manual_meeting_logs (id INT PRIMARY KEY,event_id INT NOT NULL,INDEX(event_id))');
     const migration = await fs.readFile(new URL('../../../../database/migrations/1693_meeting_reservation_offers.sql', import.meta.url), 'utf8');
     for (const sql of migration.split(';').map(s => s.trim()).filter(Boolean)) await db.query(sql);
     await db.query(`CREATE TABLE users (id INT PRIMARY KEY, preferred_name VARCHAR(100), first_name VARCHAR(100), last_name VARCHAR(100),

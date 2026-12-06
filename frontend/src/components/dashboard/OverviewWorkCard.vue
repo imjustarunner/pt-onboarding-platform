@@ -1,4 +1,5 @@
 <template>
+  <InPersonMeetingFinalizationQueue />
   <NoteAidWorkQueuePanel class="overview-work" :items="items" :loading="loading" :error="error"
     :reports-url="['admin','agency_admin','super_admin'].includes(auth.user?.role) ? `${route.params.organizationSlug ? '/'+encodeURIComponent(route.params.organizationSlug) : ''}/admin/narriva-compliance` : ''"
     openable @open-work="openWorkspace" :collapsible="false" :allow-remove="false" :show-cosign-mode="isSupervisor" :cosign-items="cosigns"
@@ -11,6 +12,7 @@ import { ref, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../store/auth';
 import api from '../../services/api';
+import InPersonMeetingFinalizationQueue from '../meetings/InPersonMeetingFinalizationQueue.vue';
 import NoteAidWorkQueuePanel from '../clinical/NoteAidWorkQueuePanel.vue';
 import { useNoteAidWorkQueue } from '../../composables/useNoteAidWorkQueue.js';
 import { fetchWorkQueueFromApi } from '../../utils/noteAidWorkQueue.js';

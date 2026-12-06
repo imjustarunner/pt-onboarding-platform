@@ -1,3 +1,5 @@
+import { queuePersonalMeetingCopy, sendDuePersonalMeetingCopies } from './meetingPersonalCopies.service.js';
+import { meetingLocation, inPersonMeeting } from './staffMeetingPolicy.js';
 import { optionalMeetingDialIn } from './meetingDialInDelivery.service.js';
 import { emailActionButton } from '../utils/emailActionButton.js';
 import { supervisionDisplayTitle } from '../utils/supervisionDisplayTitle.js';
@@ -36,7 +38,7 @@ export async function personalMeetingInvitation(rawEvent, userId, { queue = fals
 export async function queueMeetingInvitations(event, userIds) {
   let failed = 0;
   for (const uid of new Set(userIds.map(Number).filter(Boolean))) {
-    try { await personalMeetingInvitation(event,uid,{queue:true}); }
+    try { const invitation=await personalMeetingInvitation(event,uid,{queue:true}); await queuePersonalMeetingCopy(event,invitation); }
     catch (error) { failed++; console.warn('[Meeting invitation] Queue failed',event.id,uid,error.code || 'unknown'); }
   }
   return {failed};
@@ -163,9 +165,9 @@ export async function resolvePersonalMeetingInvitation(token, userId, now = new 
   if (!event) throw Object.assign(new Error('This meeting has ended, was cancelled, or you are no longer invited.'),{status:410});
   const base = await tenantMeetingBase(event.agency_id);
   if ((invitation.meeting_type === 'supervision' && ['IN_PERSON','IN-PERSON'].includes(String(event.modality || '').toUpperCase()))
-    || (invitation.meeting_type !== 'supervision' && event.platform_video_link != null && Number(event.platform_video_link)===0 && !event.google_meet_link)) {
+    || (invitation.meeting_type !== 'supervision' && inPersonMeeting(event))) {
     const tz = event.event_timezone || 'America/Denver';
-    return {joinUrl:null,meeting:{title:event.title || 'Supervision',location:event.location_text || '',
+    return {joinUrl:null,meeting:{title:event.title || 'Supervision',location:meetingLocation(event),
       when:event.all_day ? String(event.start_date).slice(0,10) : `${new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:tz}).format(parseUtcDate(event.start_at))} (${tz})`}};
   }
   if (invitation.meeting_type === 'supervision') return {joinUrl:joinUrlForSupervision(base,event.participant_join_token || event.join_token || event.id)};
@@ -224,4 +226,5 @@ export async function sendDueMeetingInvitations() {
       db.release();
     }
   }
+  await sendDuePersonalMeetingCopies();
 }

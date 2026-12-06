@@ -33,11 +33,12 @@ export function isMeetingAttendeeEligible({
   hostRole = null
 } = {}) {
   if (!attendeeRow || isPrivateFamilyProfile(attendeeRow) || !isScheduleCoworkerRole(attendeeRow.role)) return false;
+  if (Number(attendeeRow.is_active ?? 1)!==1 || Number(attendeeRow.is_archived || 0) || Number(attendeeRow.is_demo || 0) || ['INACTIVE','INACTIVE_EMPLOYEE','ARCHIVED','TERMINATED','DELETED'].includes(String(attendeeRow.status || '').toUpperCase())) return false;
   if (Number(attendeeRow?.in_agency || 0) === 1) return true;
   if (!agencyId) return false;
-  const actorIsSuperAdmin = isPlatformSuperadminRole(actorRole) || isPlatformSuperadminRole(hostRole);
-  const attendeeIsSuperAdmin = isPlatformSuperadminRole(attendeeRow?.role);
-  return actorIsSuperAdmin && attendeeIsSuperAdmin;
+  // A selected platform operator may be invited by ordinary authorized staff.
+  // The meeting's normal roster check still applies when the invitee joins.
+  return isPlatformSuperadminRole(attendeeRow.role);
 }
 
 export function scheduleCoworkerRoleSqlClause(columnExpr = 'u.role') {

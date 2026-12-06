@@ -1,3 +1,4 @@
+import { inPersonMeetingSql } from './staffMeetingPolicy.js';
 import pool from '../config/database.js';
 import { triggerTeamMeetingSummaryFromTranscript } from './teamMeetingTranscriptSummary.service.js';
 // Only close after the scheduled end AND ten minutes with nobody connected.
@@ -6,6 +7,7 @@ export async function completeEmptyPastMeetings({eventId=null,enqueue=true}={}) 
   let completed=0;
   const [rows]=await pool.execute(`SELECT e.id FROM provider_schedule_events e
     WHERE (? IS NULL OR e.id=?) AND e.kind IN ('TEAM_MEETING','HUDDLE') AND COALESCE(e.meeting_subtype,'')<>'interview' AND e.status='ACTIVE' AND e.meeting_completed_at IS NULL
+      AND NOT (e.kind='HUDDLE' AND COALESCE(e.meeting_subtype,'') IN ('cpa','mentorship') AND ${inPersonMeetingSql('e')})
       AND e.end_at<UTC_TIMESTAMP()-INTERVAL 10 MINUTE AND e.start_at>UTC_TIMESTAMP()-INTERVAL 2 DAY
       AND EXISTS(SELECT 1 FROM provider_schedule_event_attendance_segments a WHERE a.event_id=e.id AND a.ended_at IS NOT NULL)
       AND NOT EXISTS(SELECT 1 FROM provider_schedule_event_attendance_segments a WHERE a.event_id=e.id AND a.ended_at IS NULL)

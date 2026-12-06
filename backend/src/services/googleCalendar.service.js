@@ -453,6 +453,7 @@ export class GoogleCalendarService {
     timeZone = 'America/New_York',
     summary,
     description = null,
+    location = null,
     kind = 'PERSONAL_EVENT',
     reasonCode = null,
     isPrivate = false,
@@ -512,6 +513,7 @@ export class GoogleCalendarService {
       description: description ? String(description) : undefined,
       ...(['TEAM_MEETING', 'HUDDLE'].includes(normalizedKind) ? { reminders: { useDefault: false, overrides: [] } } : {}),
       visibility: isPrivate ? 'private' : undefined,
+      ...(location ? {location:String(location)} : {}),
       ...(normalizedColorId ? { colorId: normalizedColorId } : {}),
       ...(isAllDay
         ? {

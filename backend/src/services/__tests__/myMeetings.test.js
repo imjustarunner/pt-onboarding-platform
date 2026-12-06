@@ -114,3 +114,9 @@ it('lets an invited non-attendee read shared notes while withholding transcript,
  const detail=await myMeetingDetail('team',7,10);expect(detail).toMatchObject({attended:false,summary:'Summary',transcript:'',personalNote:'',attendance:[],attendanceLog:[]});
  expect(mocks.execute.mock.calls.some(([sql])=>sql.includes('FROM meeting_personal_notes'))).toBe(false);
 });
+
+it('makes an invited upcoming CPA or mentorship meeting available with its meeting point',async()=>{
+ mocks.execute.mockImplementation(async sql=>sql.includes('SELECT m.id') && sql.includes('provider_schedule_events')?[[{id:7,agency_id:2,provider_id:10,title:'Future onboarding',kind:'HUDDLE',meeting_subtype:'cpa',status:'ACTIVE',start_at:'2099-12-06 17:00:00',end_at:'2099-12-06 18:00:00',platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON',locationText:'Reception',personalEmailInviteeIds:[11]}}]]:[[]]);
+ const result=await listMyMeetings({agencyId:2,userId:11});expect(result.meetings[0]).toMatchObject({title:'Future onboarding',inPerson:true,location:'Reception',canFinalize:false});expect(result.meetings[0].meeting_settings_json).toBeUndefined();
+ const sql=mocks.execute.mock.calls.find(([query])=>query.includes('SELECT m.id') && query.includes('provider_schedule_events'))[0];expect(sql).toContain("m.kind='HUDDLE' AND m.meeting_subtype IN ('cpa','mentorship')");expect(sql).toContain('invited.user_id=11');
+});

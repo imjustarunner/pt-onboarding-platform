@@ -1,3 +1,4 @@
+import { inPersonMeeting, meetingLocation } from './staffMeetingPolicy.js';
 import { optionalMeetingDialIn } from './meetingDialInDelivery.service.js';
 import { notificationTransportReceipt } from '../utils/notificationTransportReceipt.js';
 import { emailWorkerAccountSql } from '../utils/qaEmailPolicy.js';
@@ -35,9 +36,11 @@ export function signupInvitationDue(session, now = new Date()) {
 }
 
 export function supervisionCalendar(session, joinUrl) {
- const calendarJoinUrl=sharedCalendarJoinUrl(session,joinUrl);
+ const inPerson=inPersonMeeting(session);
+ const personal=new URL(joinUrl);
+ const calendarJoinUrl=inPerson ? `${personal.origin}${personal.pathname.replace(/\/join\/.*$/,'')}/my-meetings?type=${session.kind==='HUDDLE'?'team':'supervision'}&meetingId=${session.id}` : sharedCalendarJoinUrl(session,joinUrl);
  if (!calendarJoinUrl) return null;
- const calendar=interviewCalendar({startsAt:session.start_at,endsAt:session.end_at,timezone:session.event_timezone||'America/Denver',title:session.kind==='HUDDLE'?huddleTitle(session,session.host_role):session.session_type==='group'?'Group supervision':'Individual supervision',publicJoinUrl:calendarJoinUrl,uid:`${session.kind==='HUDDLE'?'huddle':'supervision'}-${session.agency_id}-${session.id}@meetings`,description:'Calendar links join as a guest unless you are signed in. Use the private link in your email to join as yourself without signing in.'});
+ const calendar=interviewCalendar({startsAt:session.start_at,endsAt:session.end_at,timezone:session.event_timezone||'America/Denver',title:session.kind==='HUDDLE'?huddleTitle(session,session.host_role):session.session_type==='group'?'Group supervision':'Individual supervision',publicJoinUrl:calendarJoinUrl,uid:`${session.kind==='HUDDLE'?'huddle':'supervision'}-${session.agency_id}-${session.id}@meetings`,location:inPerson ? meetingLocation(session) || 'In person' : null,description:inPerson ? `In person: ${meetingLocation(session) || 'See the host for the meeting point.'}. Open My Meetings in the app for details. A room reservation is optional and separate.` : 'Calendar links join as a guest unless you are signed in. Use the private link in your email to join as yourself without signing in.'});
  if(calendar){const url=new URL(joinUrl);calendar.downloadUrl=`${url.origin}/api/meeting-invitations/${encodeURIComponent(url.pathname.split('/').pop())}/calendar.ics?eventId=${session.id}`;}
  return calendar;
 }
@@ -72,6 +75,7 @@ export async function prepareSupervisionEmail({session,user,joinUrl,kind='invita
    subject:`Optional group supervision — sign up for ${when}`,text,html:`<p>${esc(text).replace(/\n/g,'<br>')}</p><p><a href="${esc(base)}/dashboard?tab=my_schedule">Open My Schedule to sign up</a></p>`,
    agencyId:session.agency_id,userId:user.id,templateType:'meeting_invited',source:'auto'};
  }
+ session={...session,modality:inPersonMeeting(session)?'IN_PERSON':session.modality || 'VIRTUAL',location_text:meetingLocation(session)};
  const people=await supervisionEmailPeople(session);
  const recipient=people.find(p=>Number(p.id)===Number(user.id));
  if(!recipient||['DECLINED','WITHDRAWN','REMOVED','CANCELLED'].includes(recipient.status))return {skipped:true,reason:'not_attending'};
@@ -92,7 +96,7 @@ export async function prepareSupervisionEmail({session,user,joinUrl,kind='invita
  const base=await tenantMeetingBase(session.agency_id);
  const personal=joinUrl||(await personalMeetingInvitation(session,user.id)).url;
  const hostRole=hosts[0]?.role;
- const calendarSession=session.participant_join_token||session.join_token?session:await (huddle?ProviderScheduleEvent:SupervisionSession).resolveByJoinRef(String(session.id));
+ const calendarSession=inPersonMeeting(session)||session.participant_join_token||session.join_token?session:await (huddle?ProviderScheduleEvent:SupervisionSession).resolveByJoinRef(String(session.id));
  const calendar=supervisionCalendar({...session,...calendarSession,host_role:hostRole},personal);
  if(!calendar) return {skipped:true,reason:'invalid_dates'};
  const recipientIdentity=await resolveMeetingRecipient({agencyId:session.agency_id,user});
@@ -105,7 +109,7 @@ export async function prepareSupervisionEmail({session,user,joinUrl,kind='invita
  rsvpUrl:`${personal}?rsvp=1&eventId=${session.id}`,presentationUrl:`${base}/supervision/sessions/${session.id}/presentation`,detailsUrl,
  recipient,preparationComplete:['ready','presented'].includes(recipient.presentationStatus),
  isRequired:recipient.isPresenter || (recipient.is_required == null ? hostIds.includes(Number(user.id)) : !!Number(recipient.is_required)),isPresenter:recipient.isPresenter,isHost:hostIds.includes(Number(user.id)),kind,leadershipReplyTo});
- return {...content,to:recipientIdentity.email,senderIdentityId:mailboxes.notifications.id,replyToOverride:leadershipReplyTo || `"${hosts.map(p=>p.name).join(" & ").replace(/[\r\n"<>]/g, "")} via the app" <${replyMailbox.from_email}>`,
+ return {...content,agencyId:session.agency_id,to:recipientIdentity.email,senderIdentityId:mailboxes.notifications.id,replyToOverride:leadershipReplyTo || `"${hosts.map(p=>p.name).join(" & ").replace(/[\r\n"<>]/g, "")} via the app" <${replyMailbox.from_email}>`,
  attachments:[{filename:huddle?'huddle.ics':'supervision.ics',contentType:'text/calendar; charset=utf-8',contentBase64:Buffer.from(calendar.ics).toString('base64')}],
  userId:user.id,source:'auto',templateType:kind==='invitation'?'meeting_invited':'meeting_join_reminder'};
 }
