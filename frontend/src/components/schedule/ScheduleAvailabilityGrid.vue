@@ -1516,6 +1516,10 @@
                     {{ scheduleSideBySide ? 'Turn off side-by-side mode' : 'Keep side by side' }}
                   </button>
                 </div>
+                <p v-if="calendarStackOfficeRooms > 1" class="nr-warn">
+                  {{ calendarStackOfficeRooms }} office rooms are assigned or reserved at this time.
+                  Review the room assignments in Building Master before releasing unused time.
+                </p>
                 <div class="cell-expanded-cards">
                   <button v-for="item in calendarStackItems" :key="`expanded-${item.key}`"
                     type="button" class="cell-expanded-item" :class="[`cell-block-${item.kind}`, {'cell-block--type-colored': !!scheduleBlockColorKey(item)}]" :style="calendarStackItemStyle(item)"
@@ -13609,9 +13613,18 @@ const isCellPickExpanded = (dayName, hour, minute) => (
   && calendarStackItems.value.length > 0
 );
 
+const calendarStackOfficeRooms = computed(() => new Set(calendarStackItems.value
+  .filter(item => item.isOfficeBlock && !item.isOfficeBuffer)
+  .map(item => Number(item.roomId)).filter(Boolean)).size);
+
 const cellBlockKindLabel = (block) => {
   const kind = String(block?.kind || '');
-  if (block?.isOfficeBlock) return 'Office booking';
+  if (block?.isOfficeBlock) {
+    if (block.appointmentId) return 'Office appointment';
+    if (block.kind === 'oa') return block.isOfficeBuffer ? 'Reserved office buffer' : 'Office assignment';
+    if (block.kind === 'ot') return 'Temporary office assignment';
+    return 'Office reservation';
+  }
   if (kind === 'portal') return 'Saved virtual availability';
   if (kind === 'school') return 'School assignment';
   if (kind === 'school-soft') return 'School soft schedule';

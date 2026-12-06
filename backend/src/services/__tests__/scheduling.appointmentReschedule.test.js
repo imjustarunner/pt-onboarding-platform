@@ -45,6 +45,17 @@ describe('canonical appointment moves', () => {
     expect(result).toMatchObject({ selectedRoomId: 7, startAt: '2026-11-20 00:15:00', endAt: '2026-11-20 01:15:00' });
     expect(result.rooms[0]).toMatchObject({ id: 7, needsRequest: false });
   });
+  it('offers own reservations only when they cover the entire rounded room block', async () => {
+    h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [
+      own(7, { startAt: '2026-11-20T00:15:00Z', endAt: '2026-11-20T01:15:00Z' }),
+      own(10, { startAt: '2026-11-20T00:00:00Z', endAt: '2026-11-20T02:00:00Z' })
+    ] });
+    const result = await createAppointmentRescheduleService(h).options(appointment, {
+      startAt: '2026-11-19T17:15:00', endAt: '2026-11-19T18:15:00'
+    });
+    expect(result.rooms.map(room => room.id)).toEqual([10]);
+    expect(result.roomWindow).toEqual({ startAt: '2026-11-20T00:00:00.000Z', endAt: '2026-11-20T02:00:00.000Z' });
+  });
   it.each([{id:99}, {roomId:10}, {roomAvailable:false}])('does not reuse another appointment or an unavailable room: %j', async blocked => {
     h.availability.computeWeekAvailability.mockResolvedValue({ officeReservations: [own(7, {id:18,hasAppointment:true,...blocked})] });
     expect((await createAppointmentRescheduleService(h).options(appointment, input)).rooms).toEqual([]);

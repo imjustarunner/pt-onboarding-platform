@@ -25,7 +25,7 @@ export async function keepUnusedReservationSegments(db, event, startAt, endAt, a
     await db.execute(`INSERT INTO office_events
       (office_location_id,room_id,start_at,end_at,status,slot_state,standing_assignment_id,booking_plan_id,
        assigned_provider_id,source,created_by_user_id,google_sync_status,session_context_json)
-      VALUES (?,?,?,?,'RELEASED','ASSIGNED_AVAILABLE',?,?,?,?, 'PENDING',?)`,
+      VALUES (?,?,?,?,'RELEASED','ASSIGNED_AVAILABLE',?,?,?,?,?, 'PENDING',?)`,
     [event.office_location_id, event.room_id, from, to, event.standing_assignment_id || null,
       event.booking_plan_id || null, owner, event.source || null, actorUserId, JSON.stringify(context)]);
   }

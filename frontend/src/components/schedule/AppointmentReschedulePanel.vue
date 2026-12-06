@@ -16,6 +16,7 @@
       <p v-if="scope === 'future' && roomRequired">The selected room will be used for the sessions you move. Available rooms are reserved automatically.</p>
       <p v-if="checking" role="status">{{ roomRequired ? 'Checking the new time and rooms…' : 'Checking the new time…' }}</p>
       <template v-if="checked && roomRequired">
+        <p v-if="roomWindowLabel">Offices are reserved on the hour. Your room will be held {{ roomWindowLabel }}, including time around the session.</p>
         <label>Office room
           <select v-model.number="roomId" :disabled="busy || saved">
             <option v-for="room in checked.rooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.needsRequest ? 'Available room' : 'Your reserved room' }}</option>
@@ -71,6 +72,13 @@ const roomRequired = computed(() => checked.value?.requiresOfficeRoom ?? info.va
 const overlapBlocked = computed(() => checked.value?.conflicts?.length && (!overlapConfirmed.value || checked.value.conflicts.some(c => !c.allowOverlap)));
 const saved = computed(() => !!result.value);
 const needsRequest = computed(() => checked.value?.rooms?.find(r => r.id === roomId.value)?.needsRequest === true);
+const roomWindowLabel = computed(() => {
+  const window = checked.value?.roomWindow;
+  if (!window || !checked.value || window.startAt.slice(0,19).replace('T',' ') === checked.value.startAt
+    && window.endAt.slice(0,19).replace('T',' ') === checked.value.endAt) return '';
+  const format = new Intl.DateTimeFormat('en-US', { timeZone: info.value.timeZone, hour: 'numeric', minute: '2-digit' });
+  return `${format.format(new Date(window.startAt))} to ${format.format(new Date(window.endAt))}`;
+});
 let version = 0;
 const initialValue = (wall, instant, zone) => wall
   ? props.initialTimeZone ? toZonedDatetimeLocalValue(wallDatetimeLocalToSummaryIso(wall, props.initialTimeZone), zone) : wall.slice(0, 16)

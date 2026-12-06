@@ -8,6 +8,7 @@ import {
 import {
   mysqlDateTimeForDateHour,
   utcToZonedMysqlWall,
+  toMysqlUtcDateTime,
 } from "../utils/officeEventDateTime.util.js";
 import {
   loadOfficeSlotInventory,
@@ -255,13 +256,25 @@ export async function findBookableOfficeRooms(db, input) {
   if (!dates.length)
     throw fail("Choose a date within the next year.", { status: 400 });
   const inventory = await loadOfficeSlotInventory(db, {
-    roomIds: ranked.map((r) => r.id),
+    roomIds: rooms.map((r) => r.id),
     startAt: mysqlDateTimeForDateHour(dates[0], window.startHour, timezone),
     endAt: mysqlDateTimeForDateHour(dates.at(-1), window.endHour, timezone),
     sessionBooking: input.sessionBooking,
   });
+  // A provider can reuse the booked room, while new requests cannot reserve a
+  // second room over the same hours. The request lock serializes concurrent requests.
+  const providerBookings = inventory.events.filter(event => event.status === 'BOOKED'
+    && Number(event.booked_provider_id || event.assigned_provider_id) === Number(input.providerId));
+  const roomWindows = dates.map(day => ({
+    startAt: mysqlDateTimeForDateHour(day, window.startHour, timezone),
+    endAt: mysqlDateTimeForDateHour(day, window.endHour, timezone)
+  }));
   const available = [];
   for (const room of ranked) {
+    const otherRoomBooked = providerBookings.some(event => Number(event.room_id) !== Number(room.id)
+      && roomWindows.some(window => toMysqlUtcDateTime(event.start_at) < window.endAt
+        && toMysqlUtcDateTime(event.end_at) > window.startAt));
+    if (otherRoomBooked) continue;
     if (overlaps.some((p) => p.roomId === Number(room.id))) continue;
     const checked = await validateOfficeSlotSeries({
       pool: db,

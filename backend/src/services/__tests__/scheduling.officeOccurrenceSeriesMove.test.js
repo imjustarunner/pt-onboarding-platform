@@ -26,6 +26,7 @@ beforeEach(() => {
     beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn(), release: vi.fn(),
     execute: vi.fn(async (sql, args) => {
       const event = id => events.find(row => row.id === id);
+      if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
       if (sql.includes('SELECT e.booking_plan_id')) {
         return [[{ ...event(args[0]), session_start_at: appointments[args[0] - 1].start_at, provider_user_id: 7, agency_id: 5 }]];
       }
@@ -39,7 +40,8 @@ beforeEach(() => {
       if (sql.includes('SELECT skipped_dates_json')) return [[{ skipped_dates_json: skips }]];
       if (sql.startsWith('UPDATE office_booking_plans')) skips = JSON.parse(args[0]);
       if (sql.startsWith('UPDATE office_events SET room_id')) {
-        const [room_id, start_at, end_at, recurrence_group_id, , id] = args;
+        const [room_id, start_at, end_at, recurrence_group_id] = args;
+        const id = args.at(-1);
         Object.assign(event(id), { room_id, start_at, end_at, recurrence_group_id, booking_plan_id: null, standing_assignment_id: null });
       }
       if (sql.startsWith('UPDATE appointments SET room_id')) {
