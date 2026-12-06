@@ -1,3 +1,5 @@
+import {interviewRsvpUrl} from '../utils/interviewJoinUrl.js';
+import {meetingRsvpEnabled} from './meetingSettingsPolicy.js';
 import pool from '../config/database.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { formatRegisteredSms, smsPolicyError, validateSmsRegistration } from '../utils/smsCompliancePolicy.js';
@@ -138,15 +140,22 @@ export async function sendPendingInterviewSmsConfirmations() {
   }
 }
 
-export async function sendHiringInterviewSmsReminder(event, candidate) {
-  const [[interview]] = await pool.execute(`SELECT id, agency_id, guest_join_token FROM hiring_interviews
-    WHERE provider_schedule_event_id=? AND candidate_user_id=? AND status IN ('scheduled','in_progress') AND guest_access_ended_at IS NULL
-    ORDER BY id DESC LIMIT 1`, [event.id, candidate.id]);
-  if (!interview?.guest_join_token) return { skipped: true };
+export async function sendHiringInterviewSmsReminder(event, candidate, {requestRsvp=true,messageOverride=null,record=false}={}) {
+  const [[interview]] = await pool.execute(`SELECT h.id,h.agency_id,h.guest_join_token,COALESCE(mp.rsvp,'pending') rsvp,e.meeting_settings_json FROM hiring_interviews h
+    JOIN provider_schedule_events e ON e.id=h.provider_schedule_event_id AND e.agency_id=h.agency_id
+    LEFT JOIN meeting_participant_preferences mp ON mp.event_id=e.id AND mp.user_id=h.candidate_user_id
+    WHERE h.provider_schedule_event_id=? AND h.candidate_user_id=? AND h.status IN ('scheduled','in_progress') AND h.guest_access_ended_at IS NULL
+    ORDER BY h.id DESC LIMIT 1`, [event.id, candidate.id]);
+  if (!interview?.guest_join_token || interview.rsvp==='declined') return { skipped: true };
   const consent = await latestConsent(interview.id);
   if (consent?.confirmation_status !== 'sent') return { skipped: true };
   const zone = event.event_timezone || 'America/Denver';
   const time = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone }).format(parseUtcDate(event.start_at));
   const link = await tenantInterviewJoinUrl(interview.agency_id, interview.guest_join_token);
-  return sendInterviewText(interview, consent, `Interview reminder for ${time} (${zone}). Join: ${link}. Reply HELP for help, STOP to opt-out.`, { expectedStartAt: event.start_at });
+  const rsvp=meetingRsvpEnabled(interview) && requestRsvp && interview.rsvp!=='accepted' ? ` RSVP: ${interviewRsvpUrl(link)}.` : '';
+  const body=`${messageOverride?`${messageOverride}\n`:''}Interview reminder for ${time} (${zone}). Join: ${link}.${rsvp} Reply HELP for help, STOP to opt-out.`;
+  let receipt=null,log;
+  if(record){log=(await import('../models/NotificationSmsLog.model.js')).default;const sender=await interviewSmsSender(interview.agency_id);if(!sender)return {skipped:true};receipt=await log.create({userId:candidate.id,agencyId:interview.agency_id,toNumber:consent.phone,fromNumber:sender.phone_number,body:formatRegisteredSms(body,sender.registration.brandName)});}
+  try{const result=await sendInterviewText(interview,consent,body,{expectedStartAt:event.start_at});if(receipt)await log.updateStatus(receipt.id,{status:result?.sid?'sent':'failed',providerRef:result?.sid || null});return {...result,recipientAddress:consent.phone,smsLogId:receipt?.id || null};}
+  catch(error){if(receipt){error.smsLogId=receipt.id;error.recipientAddress=consent.phone;}throw error;}
 }

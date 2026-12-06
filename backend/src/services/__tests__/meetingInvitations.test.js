@@ -1,3 +1,4 @@
+vi.mock('../meetingNotificationDelivery.service.js',()=>({sendMeetingNotificationAttempt:vi.fn(async()=>({ok:true}))}));
 vi.mock('../meetingPersonalCopies.service.js',()=>({queuePersonalMeetingCopy:vi.fn(),sendDuePersonalMeetingCopies:vi.fn()}));
 vi.mock('../meetingRecipientIdentity.service.js',()=>({resolveMeetingRecipient:async({user})=>({email:user.email,displayName:[user.first_name,user.last_name].filter(Boolean).join(' '),calendarAccountEmail:user.email})}));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

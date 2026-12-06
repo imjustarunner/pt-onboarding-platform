@@ -70,3 +70,11 @@ it('allows a technical interruption to resume without provider approval',async()
   await w.findAll('button').find(b=>b.text()==='Refresh reservation').trigger('click');await flushPromises();
   expect(api.post).toHaveBeenCalledWith('/guardian-portal/clients/4/appointments/12/replacement-offer',{action:'select'},expect.anything());expect(w.text()).toContain('Your time has been reserved');w.unmount();
 });
+
+it('retains portal confirmation and cancellation when provider reminders are off',async()=>{
+ api.get.mockImplementation(async url=>({data:url.endsWith('/appointments')?{appointments:[{id:12,startAt:'2099-12-07T17:00:00Z',status:'scheduled',requests:[],notificationMode:'off',rsvp:'unanswered',canConfirm:true,serviceSetting:{isSchool:false}}]}:prefs()}));const w=mount(Panel,{props:{clientId:4}});await flushPromises();expect(w.findAll('button').some(button=>button.text().includes('Confirm'))).toBe(true);expect(w.findAll('button').some(button=>button.text().includes('Cancel'))).toBe(true);w.unmount();
+});
+
+it('preserves a newly saved personal cadence when the older channel preferences are saved afterward',async()=>{
+ const w=mount(Panel,{props:{clientId:4}});await flushPromises();const own={...prefs(),reminderLead:{mode:'custom',rules:[{id:'own',offsetMinutes:90,channels:['email']}]}};w.findComponent({name:'GuardianReminderSchedule'}).vm.$emit('saved',own);await flushPromises();await w.findAll('button').find(button=>button.text()==='Save my preferences').trigger('click');await flushPromises();expect(api.put.mock.calls.at(-1)[1].reminderLead).toEqual(own.reminderLead);w.unmount();
+});

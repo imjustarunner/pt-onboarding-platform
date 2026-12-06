@@ -23,6 +23,7 @@
       <button type="button" :disabled="busy" @click="savePreferences">{{ ft("Save my preferences") }}</button>
       <p v-if="preferenceNotice" role="status">{{ preferenceNotice }}</p>
     </details>
+    <GuardianReminderSchedule :client-id="Number(clientId)" :agency-id="Number(agencyId || 0)" :preview="preview" @saved="preferences=$event" />
     <p v-if="notice" role="status">{{ notice }}</p>
     <GuardianServiceExitFeedback v-if="exitFeedbackId&&!preview" :key="`${clientId}:${exitFeedbackId}`" :client-id="clientId" :operation-id="exitFeedbackId" @close="exitFeedbackId='';exitFeedbackDismissed=true" />
     <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">Try again</button></p><p v-if="loading" role="status">{{ ft("Loading appointments…") }}</p>
@@ -101,6 +102,7 @@ import { useFamilyLocale } from '../../composables/useFamilyLocale';
 const { ft, locale: familyLocale } = useFamilyLocale();
 import { ref, reactive, computed, watch, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
+import GuardianReminderSchedule from './GuardianReminderSchedule.vue';
 import GuardianCancellationDialog from './GuardianCancellationDialog.vue';
 import GuardianServiceExitFeedback from './GuardianServiceExitFeedback.vue';
 import GuardianClinicalBooking from './GuardianClinicalBooking.vue';

@@ -73,7 +73,7 @@ export async function prepareHiringInterviewInviteEmail({
   startsAt, endsAt, timezone = 'America/Denver', interviewId,
   publicJoinUrl,
   eventId = null,
-  rsvpEnabled,
+  rsvpEnabled, requestRsvp=true,
   interviewerRows = [],
   jobDescriptionId = null,
   jobTitle = ''
@@ -95,11 +95,13 @@ export async function prepareHiringInterviewInviteEmail({
   const attachments = [];
   const { interviewCalendar } = await import('../utils/interviewCalendar.js');
   if (Number(interviewId)) {
-    const [[event]] = await pool.execute(`SELECT h.provider_schedule_event_id,p.meeting_settings_json
+    const [[event]] = await pool.execute(`SELECT h.provider_schedule_event_id,p.meeting_settings_json,COALESCE(mp.rsvp,'pending') rsvp
       FROM hiring_interviews h JOIN provider_schedule_events p ON p.id=h.provider_schedule_event_id
+      LEFT JOIN meeting_participant_preferences mp ON mp.event_id=p.id AND mp.user_id=h.candidate_user_id
       WHERE h.id=? AND h.agency_id=? AND p.agency_id=h.agency_id`, [Number(interviewId),agencyId]);
     eventId ||= event?.provider_schedule_event_id;
-    rsvpEnabled = meetingRsvpEnabled(event);
+    if(event?.rsvp==='declined')return {skipped:true,reason:'declined'};
+    rsvpEnabled = meetingRsvpEnabled(event) && requestRsvp && event?.rsvp!=='accepted';
   }
   const calendar = eventId ? interviewCalendar({ startsAt, endsAt, timezone, title, publicJoinUrl:interviewCalendarJoinUrl(publicJoinUrl,eventId), interviewId }) : null;
   if (calendar) {
@@ -187,7 +189,7 @@ export async function prepareHiringInterviewInviteEmail({
   const replyTo = String(identity.from_email).trim();
 
   const subject = String(title || 'Interview invitation').trim();
-  const rsvpUrl = rsvpEnabled === false ? '' : interviewRsvpUrl(publicJoinUrl);
+  const rsvpUrl = rsvpEnabled === false || !requestRsvp ? '' : interviewRsvpUrl(publicJoinUrl);
   const text = [
     `Hi ${firstName},`,
     '',

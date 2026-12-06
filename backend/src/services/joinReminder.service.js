@@ -1,3 +1,4 @@
+import { customMeetingNotificationRules } from './meetingNotificationPolicy.js';
 import { resolveRegisteredSmsSender } from './smsCompliance.service.js';
 import { meetingReminderSchedule } from './meetingReminderPolicy.js';
 import { supervisionReminderEvent } from './supervisionAttendancePolicy.js';
@@ -74,6 +75,17 @@ async function deliverJoinReminderToUser({ userId, agencyId, joinUrl, label, ses
 
   const user = await User.findById(userId);
   if (!user) return { email: false, sms: false };
+  if(['team_meeting','supervision'].includes(sessionType)) {
+    const type=sessionType==='supervision'?'supervision':'team';
+    const prefs=await NotificationGatekeeperService.decideChannels({userId,context:{severity:'info',isMeetingReminder:true}});
+    const result={email:false,sms:false};
+    const rule={id:`legacy_${String(reminderKey || 'join').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,55)}`,askConfirmation:true,message:''};
+    for(const channel of ['email','sms'])if(prefs[channel]) {
+      const sent=await (await import('./meetingNotificationDelivery.service.js')).sendMeetingNotificationAttempt(type,sessionId,userId,rule,channel);result[channel]=!!(sent?.id || sent?.sid || sent?.messageId) && !sent.skipped;
+    }
+    if(result.email || result.sms)await recordSent(sessionType,sessionId,recipientKey,userId);
+    return result;
+  }
 
   const toEmail = user.email || user.work_email || null;
   const toPhone = user.personal_phone || user.work_phone || user.phone_number || null;
@@ -295,6 +307,7 @@ export async function runJoinReminderTick({ now = new Date() } = {}) {
     );
 
     for (const r of supvRows || []) {
+      if(customMeetingNotificationRules(r)!==null){await (await import('./meetingNotificationDelivery.service.js')).sendCustomMeetingNotifications('supervision',r,now);continue;}
       // Avoid roster and tenant lookups when neither attendee tier is due.
       const isDue = reminder => reminder.at <= now && now - reminder.at <= 180000;
       if (![0, 1].some(is_required => ['INVITED','SIGNED_UP'].some(status => meetingReminderSchedule(
@@ -369,6 +382,7 @@ export async function runJoinReminderTick({ now = new Date() } = {}) {
     );
 
     for (const r of teamRows || []) {
+      if(customMeetingNotificationRules(r)!==null)continue;
       if (r.notify_participants === 0 || r.notify_participants === false || r.notify_participants === '0') {
         continue;
       }

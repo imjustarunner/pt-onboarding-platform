@@ -6678,7 +6678,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
       if (delivery.failed) invitationWarning = 'Meeting saved, but some app invitations could not be queued. Please contact support before relying on email delivery.';
     }
     // Notify attendees / host counterparts so their schedule can refresh.
-    if (notifyParticipants && saved?.id && (!recurrenceSeriesId || Number(recurrenceIndex || 0) === 0) && (kind === 'TEAM_MEETING' || kind === 'HUDDLE')) {
+    if (notifyParticipants && (submittedMeetingSettings?.invitationChannels || ['in_app']).includes('in_app') && saved?.id && (!recurrenceSeriesId || Number(recurrenceIndex || 0) === 0) && (kind === 'TEAM_MEETING' || kind === 'HUDDLE')) {
       try {
         const { createNotificationAndDispatch } = await import('../services/notificationDispatcher.service.js');
         const actorName = `${String(req.user?.first_name || req.user?.firstName || '').trim()} ${String(req.user?.last_name || req.user?.lastName || '').trim()}`.trim()
@@ -6696,7 +6696,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
           type: 'team_meeting_scheduled',
           severity: 'info',
           title: `${kind === 'HUDDLE' ? 'Huddle' : 'Meeting'}${recurrenceSeriesId ? ' series' : ''} scheduled`,
-          message: `${actorName} scheduled “${titleText}” for ${whenLabel}. Open My Schedule to see it.`,
+          message: `${actorName} scheduled “${titleText}” for ${whenLabel}. Open My Schedule to see it.${submittedMeetingSettings?.rsvpEnabled!==false?' Please RSVP in the meeting.':''}`,
           userId: uid,
           agencyId,
           relatedEntityType: 'provider_schedule_events',
@@ -6709,7 +6709,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
             endAt: allDay ? null : (storedEndAt || endAt),
             refreshSchedule: true
           }
-        }).catch((err) => {
+        },{context:{inAppOnly:true}}).catch((err) => {
           console.warn('[createUserScheduleEvent] schedule notify failed', uid, err?.message || err);
           return null;
         })));

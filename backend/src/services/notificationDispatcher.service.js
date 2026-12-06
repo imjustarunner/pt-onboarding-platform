@@ -112,7 +112,7 @@ class NotificationDispatcherService {
       return { ...notificationData, id: null, suppressed: true, reason: 'message_review_queue' };
     }
     const created = await Notification.create(notificationData);
-    const sms = await this.dispatchForNotification(created, { context }).catch(() => ({ dispatched: false, reason: 'dispatch_error' }));
+    const sms = context.inAppOnly===true ? {dispatched:false,reason:'in_app_only'} : await this.dispatchForNotification(created, { context }).catch(() => ({ dispatched: false, reason: 'dispatch_error' }));
     if (created.type === 'client_appointment_reply') {
       console.info('[appointment reply SMS]', JSON.stringify({
         appointmentId: created.related_entity_id,

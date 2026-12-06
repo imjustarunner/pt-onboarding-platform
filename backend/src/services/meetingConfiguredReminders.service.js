@@ -1,3 +1,4 @@
+import { meetingNotificationDecision,customMeetingNotificationRules } from './meetingNotificationPolicy.js';
 import { optionalMeetingDialIn } from './meetingDialInDelivery.service.js';
 import { resolveMeetingRecipient } from './meetingRecipientIdentity.service.js';
 import { tenantMeetingBase } from '../utils/tenantMeetingUrl.js';
@@ -17,7 +18,9 @@ export async function sendConfiguredMeetingReminders(now=new Date()) {
   const [events]=await pool.execute(`SELECT * FROM provider_schedule_events WHERE kind IN ('TEAM_MEETING','HUDDLE') AND status='ACTIVE'
     AND meeting_completed_at IS NULL AND (notify_participants=1 OR (meeting_subtype='interview' AND (JSON_EXTRACT(meeting_settings_json,'$.interviewSmsReminders')=TRUE OR JSON_EXTRACT(meeting_settings_json,'$.interviewEmailReminders')=TRUE))) AND (meeting_settings_json IS NOT NULL OR meeting_subtype='interview')
     AND start_at>UTC_TIMESTAMP() AND start_at<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 8 DAY)`);
-  for(const event of events)for(const reminder of new Map([
+  for(const event of events) {
+   if(customMeetingNotificationRules(event)!==null){await (await import('./meetingNotificationDelivery.service.js')).sendCustomMeetingNotifications('team',event,now);continue;}
+   for(const reminder of new Map([
     ...meetingReminderSchedule(event),
     ...(event.meeting_subtype==='training' ? [...meetingReminderSchedule(event,{rsvp:'accepted'}), ...meetingReminderSchedule(event,{isRequired:false})] : [])
   ].map(r=>[r.key,r])).values()) {
@@ -26,6 +29,7 @@ export async function sendConfiguredMeetingReminders(now=new Date()) {
     const settings = parseMeetingSettings(event.meeting_settings_json);
     const host=users.find(u=>Number(u.id)===Number(event.provider_id));
     for(const user of users) {
+      if(user.training_rsvp==='declined')continue;
       if (event.meeting_subtype === 'interview') {
         if (user.training_rsvp === 'declined') continue;
         if (user.guest_join_token && settings.interviewSmsReminders === true) {
@@ -38,6 +42,8 @@ export async function sendConfiguredMeetingReminders(now=new Date()) {
       try {
         const [locks]=await db.execute('SELECT GET_LOCK(?,0) acquired',[lock]);acquired=!!locks[0]?.acquired;if(!acquired)continue;
         const params=[event.id,user.id,reminder.key,event.start_at];const [sent]=await db.execute('SELECT 1 FROM meeting_reminder_deliveries WHERE event_id=? AND user_id=? AND reminder_key=? AND start_at=?',params);if(sent.length)continue;
+        const [[latestPreference]]=await db.execute('SELECT rsvp FROM meeting_participant_preferences WHERE event_id=? AND user_id=?',[event.id,user.id]);
+        user.training_rsvp=latestPreference?.rsvp || user.training_rsvp;if(user.training_rsvp==='declined')continue;
         const finalOptionalReminder=event.meeting_subtype==='training' && Number(user.is_required)===0 && user.training_rsvp!=='accepted' && reminder.key==='4320';
         const invite=user.guest_join_token ? {url:`${await tenantMeetingBase(event.agency_id)}/join/team-meeting/${user.guest_join_token}`} : await personalMeetingInvitation(event,user.id);const content=meetingInvitationContent({events:[event],dialIn:user.guest_join_token?null:await optionalMeetingDialIn(event,user.id),recipientUserId:user.id,recipientRsvp:user.training_rsvp,recipientRequired:Number(user.is_required ?? 1)===1,finalOptionalReminder,joinUrl:invite.url,guest:!!user.guest_join_token,hostName:[host?.first_name,host?.last_name].filter(Boolean).join(' '),participants:await meetingParticipantRows(event,{resolveEmails:event.meeting_subtype!=='training'}),details:await meetingEmailDetails(event)});
         const recipientIdentity=await resolveMeetingRecipient({agencyId:event.agency_id,user,guest:!!user.guest_join_token});
@@ -46,10 +52,11 @@ export async function sendConfiguredMeetingReminders(now=new Date()) {
           : event.meeting_subtype === 'interview'
             ? await (await import('./hiringInterviewReminder.service.js')).sendStaffInterviewEmail(event, user, invite.url, { reminder: true })
           : event.kind==='HUDDLE' ? await (await import('./supervisionEmail.service.js')).sendSupervisionEmail({session:event,user,joinUrl:invite.url,kind:`reminder:${reminder.key}`})
-          : await sendNotificationEmail({agencyId:event.agency_id,triggerKey:'meeting_join_reminder',to:recipientIdentity.email,replyToOverride:await meetingReplyTo(event),...content,subject:`${finalOptionalReminder?'Final optional training reminder':`${content.trainingRequirement ? `${content.trainingRequirement} ${user.training_rsvp==='accepted'?'join':'RSVP'}` : 'Meeting'} reminder`}: ${event.title}`,userId:user.id,templateType:'meeting_join_reminder',source:'auto'});
+          : await sendNotificationEmail({agencyId:event.agency_id,triggerKey:'meeting_join_reminder',to:recipientIdentity.email,replyToOverride:await meetingReplyTo(event),...content,subject:`${finalOptionalReminder?'Final optional training reminder':`${content.trainingRequirement ? `${content.trainingRequirement} ${meetingNotificationDecision(event,{rsvp:user.training_rsvp}).requestRsvp?'RSVP':'join'}` : 'Meeting'} reminder`}: ${event.title}`,userId:user.id,templateType:'meeting_join_reminder',source:'auto'});
         if(!result?.skipped)await db.execute('INSERT IGNORE INTO meeting_reminder_deliveries (event_id,user_id,reminder_key,start_at,delivery_status,communication_id) VALUES (?,?,?,?,?,?)',[...params,result?.pendingApproval?'pending_approval':'sent',result?.communicationId || null]);
       } catch(error){console.warn('[Meeting reminder]',event.id,user.id,error.code||error.message);} finally{if(acquired)await db.execute('SELECT RELEASE_LOCK(?)',[lock]);db.release();}
     }
+  }
   }
 }
 
@@ -66,9 +73,9 @@ async function sendInterviewReminderText(event, user, reminderKey) {
     const [sent] = await db.execute('SELECT 1 FROM meeting_reminder_deliveries WHERE event_id=? AND user_id=? AND reminder_key=? AND start_at=?', params);
     if (sent.length) return;
     const { sendHiringInterviewSmsReminder } = await import('./hiringInterviewSms.service.js');
-    const result = await sendHiringInterviewSmsReminder(event, user);
+    const result = await sendHiringInterviewSmsReminder(event, user,{record:true});
     if (result?.sid) {
-      await db.execute("INSERT IGNORE INTO meeting_reminder_deliveries (event_id,user_id,reminder_key,start_at,delivery_status) VALUES (?,?,?,?,'sent')", params);
+      await db.execute("INSERT IGNORE INTO meeting_reminder_deliveries (event_id,user_id,reminder_key,start_at,delivery_status,sms_log_id) VALUES (?,?,?,?,'sent',?)", [...params,result.smsLogId || null]);
     }
   } catch (error) {
     console.warn('[Plotline interview text reminder]', event.id, user.id, error.code || 'delivery_failed');

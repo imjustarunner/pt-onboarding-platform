@@ -61,7 +61,7 @@ export async function supervisionEmailPeople(session) {
  WHERE u.id IN (?,?,?) OR (a.user_id IS NOT NULL AND a.status NOT IN ('REMOVED','CANCELLED'))`,[session.id,session.id,session.agency_id,session.supervisor_user_id,session.co_facilitator_user_id||null,session.supervisee_user_id||null]);
  return rows.map(row=>({...row,name:[row.first_name,row.last_name].filter(Boolean).join(' '),isPresenter:!!Number(row.isPresenter)}));
 }
-export async function prepareSupervisionEmail({session,user,joinUrl,kind='invitation'}) {
+export async function prepareSupervisionEmail({session,user,joinUrl,kind='invitation',requestRsvp=true,messageOverride=null,customAttempt=false}) {
  if (kind === 'signup_invitation') {
   if (['DECLINED','WITHDRAWN'].includes((await getViewerSignupState(session.id,user.id)).status)) return {skipped:true,reason:'not_interested'};
   if (session.enrollment_mode !== 'signup_only' || parseMeetingSettings(session.meeting_settings_json).signupInvitationEnabled !== true
@@ -89,8 +89,8 @@ export async function prepareSupervisionEmail({session,user,joinUrl,kind='invita
  if(!huddle && kind.startsWith('presenter:') && !recipient.isPresenter)return {skipped:true,reason:'no_longer_presenting'};
  // Presenter preparation has its own five deadlines. Do not also send the
  // generic attendee reminder at the same time (or the default five-minute one).
- if(!huddle && recipient.isPresenter && kind!=='invitation' && !kind.startsWith('presenter:'))return {skipped:true,reason:'presenter_reminder_schedule'};
- if(pendingOptionalSupervision(session,recipient) && kind!=='invitation' && !['join:10080','join:4320'].includes(kind))return {skipped:true,reason:'optional_registration_reminder_schedule'};
+ if(!customAttempt && !huddle && recipient.isPresenter && kind!=='invitation' && !kind.startsWith('presenter:'))return {skipped:true,reason:'presenter_reminder_schedule'};
+ if(!customAttempt && pendingOptionalSupervision(session,recipient) && kind!=='invitation' && !['join:10080','join:4320'].includes(kind))return {skipped:true,reason:'optional_registration_reminder_schedule'};
  const hostIds=huddle?[Number(session.provider_id),...people.filter(p=>Number(p.is_cohost)).map(p=>Number(p.id))]:[session.supervisor_user_id,session.co_facilitator_user_id].map(Number);
  const hosts=people.filter(p=>hostIds.includes(Number(p.id)));
  const base=await tenantMeetingBase(session.agency_id);
@@ -105,7 +105,7 @@ export async function prepareSupervisionEmail({session,user,joinUrl,kind='invita
  const replyMailbox=huddle ? await ensureSupervisionReplyMailbox(session.agency_id,{replyEmail:delivery.to}) : null;
  const leadershipReplyTo = !huddle ? `leadership@${mailboxes.domain || mailboxes.notifications.from_email.split('@')[1]}` : null;
  const detailsUrl=`${personal}?details=1&eventId=${session.id}`;
- const content=supervisionEmailBody({dialIn:await optionalMeetingDialIn(session,user.id),session:huddle?{...session,session_type:people.length>2?'group':'individual'}:session,meetingTitle:huddle?huddleTitle(session,hostRole):null,hostLabel:huddle?(huddleTitle(session,hostRole)==='CPA Meeting'?'Clinical Practice Assistant':'Internship Mentor'):null,people,recipientName:user.first_name||recipient.name,hostNames:hosts.map(p=>p.name),calendar,joinUrl:personal,
+ const content=supervisionEmailBody({requestRsvp,messageOverride,dialIn:await optionalMeetingDialIn(session,user.id),session:huddle?{...session,session_type:people.length>2?'group':'individual'}:session,meetingTitle:huddle?huddleTitle(session,hostRole):null,hostLabel:huddle?(huddleTitle(session,hostRole)==='CPA Meeting'?'Clinical Practice Assistant':'Internship Mentor'):null,people,recipientName:user.first_name||recipient.name,hostNames:hosts.map(p=>p.name),calendar,joinUrl:personal,
  rsvpUrl:`${personal}?rsvp=1&eventId=${session.id}`,presentationUrl:`${base}/supervision/sessions/${session.id}/presentation`,detailsUrl,
  recipient,preparationComplete:['ready','presented'].includes(recipient.presentationStatus),
  isRequired:recipient.isPresenter || (recipient.is_required == null ? hostIds.includes(Number(user.id)) : !!Number(recipient.is_required)),isPresenter:recipient.isPresenter,isHost:hostIds.includes(Number(user.id)),kind,leadershipReplyTo});
@@ -123,12 +123,12 @@ export async function sendSupervisionEmail({session,user,joinUrl,kind='invitatio
  const [locks]=await db.execute('SELECT GET_LOCK(?,0) acquired',[lock]);acquired=!!locks[0]?.acquired;if(!acquired)return {skipped:true};
  const key=[session.id,user.id,kind,session.start_at];
  const [prior]=await db.execute(`SELECT * FROM ${table} WHERE session_id=? AND user_id=? AND delivery_kind=? AND start_at=?`,key);
- if(prior.length){if(prior[0].delivery_status==='sent')await sendSupervisionRsvpSms({session,user,kind});return {id:prior[0].delivery_status==='sent'?'already_sent':null,skipped:prior[0].delivery_status!=='sent'};}
+ if(prior.length){if(prior[0].delivery_status==='sent')await sendSupervisionRsvpSms({session,user,kind});return {id:prior[0].delivery_status==='sent'?'already_sent':null,communicationId:prior[0].communication_id || null,skipped:prior[0].delivery_status!=='sent'};}
  const email=await prepareSupervisionEmail({session,user,joinUrl,kind});if(email.skipped)return email;
  await db.execute(`INSERT INTO ${table} (session_id,user_id,delivery_kind,start_at,delivery_status) VALUES (?,?,?,?,'sending')`,key);
  let result;
  try { result=await sendEmailFromIdentity(email); }
- catch(error){await db.execute(`UPDATE ${table} SET delivery_status='review' WHERE session_id=? AND user_id=? AND delivery_kind=? AND start_at=?`,key);throw error;}
+ catch(error){await db.execute(`UPDATE ${table} SET delivery_status='review',communication_id=COALESCE(?,communication_id) WHERE session_id=? AND user_id=? AND delivery_kind=? AND start_at=?`,[error.communicationId || null,...key]);throw error;}
  await db.execute(`UPDATE ${table} SET delivery_status=?,internet_message_id=?,gmail_thread_id=?,communication_id=? WHERE session_id=? AND user_id=? AND delivery_kind=? AND start_at=?`,[notificationTransportReceipt(result,session.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held',result.internetMessageId||null,result.threadId||null,result.communicationId||null,...key]);
  if(result?.id&&!result.redirected&&!result.pendingApproval)await sendSupervisionRsvpSms({session,user,kind});
  return result;
@@ -138,6 +138,7 @@ export async function sendSupervisionEmail({session,user,joinUrl,kind='invitatio
 export async function sendSupervisionDayAheadReminders(now=new Date()) {
  const [sessions]=await pool.execute(`SELECT * FROM supervision_sessions WHERE status IN ('SCHEDULED','IN_PROGRESS','COMPLETED_PENDING_FINALIZE') AND live_ended_at IS NULL AND finalized_at IS NULL AND notify_participants=1 AND start_at>? AND start_at<=DATE_ADD(?,INTERVAL 7 DAY)`,[now,now]);
  for(const session of sessions){
+  if(Array.isArray(parseMeetingSettings(session.meeting_settings_json).notificationRules))continue;
   if (session.enrollment_mode === 'signup_only') {
    if (signupInvitationDue(session,now)) {
     const [candidates] = await pool.execute(`SELECT u.id,u.email,u.work_email,COALESCE(NULLIF(TRIM(u.preferred_name), SPACE(0)), u.first_name) AS first_name,u.last_name,u.role,u.credential,u.title,u.employment_type FROM users u

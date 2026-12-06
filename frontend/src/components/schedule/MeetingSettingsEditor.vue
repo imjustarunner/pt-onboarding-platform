@@ -8,16 +8,17 @@
       <label v-if="format==='IN_PERSON'">Where are you meeting?<input :value="current.locationText || ''" :disabled="disabled" maxlength="500" placeholder="Building, address, or meeting point" @input="change('locationText',$event.target.value)" /></label>
       <p v-if="format==='IN_PERSON'">A room reservation is optional and separate. The host confirms actual time and attendees after the meeting; transcription is optional.</p>
       <label>Message with invitation (optional)<textarea :value="current.invitationMessage || ''" :disabled="disabled" maxlength="5000" rows="3" placeholder="Add a welcome, what to bring, or how to prepare. This message goes with the invitation." @input="change('invitationMessage',$event.target.value)" /></label>
-      <fieldset v-if="invitees.length"><legend>Invitation email copies</legend><p>Invitations go to each selected person's work inbox. Choose an additional personal copy explicitly.</p><p v-if="!notifyParticipants">Invitation emails are off. These choices will not send email while invitations are off.</p>
+      <fieldset v-if="invitees.length && (current.invitationChannels || ['email']).includes('email')"><legend>Invitation email copies</legend><p>Invitations go to each selected person's work inbox. Choose an additional personal copy explicitly.</p><p v-if="!notifyParticipants">Invitation emails are off. These choices will not send email while invitations are off.</p>
         <label v-for="person in invitees" :key="person.id"><input type="checkbox" :checked="(current.personalEmailInviteeIds || []).includes(Number(person.id))" :disabled="disabled || !person.hasPersonalEmail" @change="togglePersonal(person.id,$event.target.checked)" />{{person.firstName}} {{person.lastName}} — Also invite their personal email also<span v-if="!person.hasPersonalEmail"> (no separate personal email on file)</span></label>
       </fieldset>
     </template>
+    <MeetingNotificationRulesEditor v-if="!editingDefaults" :agency-id="agencyId" :model-value="current" :disabled="disabled" @update:modelValue="emit('update:modelValue',$event)" />
     <div class="settings-checks">
       <label v-for="(label, key) in labels" :key="key"><input type="checkbox" :checked="key === 'rsvpEnabled' ? current[key] !== false : current[key]" :disabled="disabled || (key === 'compensation' && (!canEdit || type === 'interview'))" @change="change(key, $event.target.checked)" /> {{ label }}</label>
     </div>
     <p v-if="type === 'interview'">Interview staff time uses recorded attendance and an assigned administrative or indirect-time rate. Salaried coverage and payroll review still apply.</p>
     <p>Google Meet phone instructions are included only when Google returns a number and PIN for this meeting. This option does not enable phone access in Google Workspace.</p>
-    <fieldset v-if="editingDefaults || notifyParticipants"><legend>Reminder emails</legend>
+    <fieldset v-if="(editingDefaults || notifyParticipants) && !Array.isArray(current.notificationRules)"><legend>Reminder emails</legend>
       <button type="button" class="btn btn-ghost btn-sm" :disabled="disabled || !current.reminders?.length" @click="change('reminders', [])">Turn off all reminder emails</button>
       <label v-for="option in reminderOptions" :key="option.key"><input type="checkbox" :checked="(current.reminders || []).includes(option.key)" :disabled="disabled" @change="toggleReminder(option.key, $event.target.checked)" /> {{ option.label }}</label>
       <div class="custom-reminder"><input v-model.number="customMinutes" type="number" min="1" max="10080" :disabled="disabled" aria-label="Custom reminder minutes before" placeholder="Minutes before" /><button type="button" class="btn btn-secondary btn-sm" :disabled="disabled" @click="addReminder">Add reminder</button></div>
@@ -28,6 +29,7 @@
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue';
+import MeetingNotificationRulesEditor from './MeetingNotificationRulesEditor.vue';
 import api from '../../services/api';
 const props = defineProps({ agencyId: Number, type: { type: String, default:'general' }, modelValue: Object, disabled: Boolean, legacyReminders: Array, notifyParticipants: { type: Boolean, default: true },format:{type:String,default:'VIRTUAL'},invitees:{type:Array,default:()=>[]} });
 const emit = defineEmits(['update:modelValue','format-change']);

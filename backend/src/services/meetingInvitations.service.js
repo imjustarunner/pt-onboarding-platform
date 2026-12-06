@@ -1,3 +1,5 @@
+import { notificationTransportReceipt } from '../utils/notificationTransportReceipt.js';
+import { parseMeetingSettings } from './meetingSettingsPolicy.js';
 import { queuePersonalMeetingCopy, sendDuePersonalMeetingCopies } from './meetingPersonalCopies.service.js';
 import { meetingLocation, inPersonMeeting } from './staffMeetingPolicy.js';
 import { optionalMeetingDialIn } from './meetingDialInDelivery.service.js';
@@ -208,19 +210,24 @@ export async function sendDueMeetingInvitations() {
         await db.execute("UPDATE meeting_email_invitations SET delivery_status='cancelled' WHERE id=?",[invitation.id]);
         continue;
       }
+      const channels=parseMeetingSettings(events[0].meeting_settings_json).invitationChannels || ['email','in_app'];
+      if(channels.includes('in_app'))await (await import('./meetingNotificationDelivery.service.js')).sendMeetingNotificationAttempt(invitation.meeting_type==='supervision'?'supervision':'team',events[0].id,invitation.user_id,{id:'invitation',kind:'invitation',askConfirmation:true,message:''},'in_app');
+      if(channels.includes('sms'))await (await import('./meetingNotificationDelivery.service.js')).sendMeetingNotificationAttempt(invitation.meeting_type==='supervision'?'supervision':'team',events[0].id,invitation.user_id,{id:'invitation',kind:'invitation',askConfirmation:true,message:''},'sms');
+      if(!channels.includes('email')){await db.execute("UPDATE meeting_email_invitations SET delivery_status='none' WHERE id=?",[invitation.id]);continue;}
       const content = meetingInvitationContent({events,joinUrl,dialIn:await optionalMeetingDialIn(events[0],invitation.user_id),recipientUserId:invitation.user_id,
         recipientRsvp:preference?.rsvp,recipientRequired:Number(preference?.is_required ?? 1)===1,
         hostName:[host?.first_name,host?.last_name].filter(Boolean).join(' '),participants,details:await meetingEmailDetails(events[0])});
+      await db.execute("UPDATE meeting_email_invitations SET delivery_status='sending' WHERE id=?",[invitation.id]);
       const result = events[0].meeting_subtype === 'interview'
         ? await (await import('./hiringInterviewReminder.service.js')).sendStaffInterviewEmail(events[0], recipient, joinUrl)
         : (invitation.meeting_type === 'supervision' || events[0].kind==='HUDDLE')
         ? await (await import('./supervisionEmail.service.js')).sendSupervisionEmail({session:events[0],user:recipient,joinUrl})
         : await sendNotificationEmail({agencyId:invitation.agency_id,triggerKey:'meeting_invited',replyToOverride:await meetingReplyTo(events[0]),to:recipientIdentity.email,...content,source:'auto',userId:invitation.user_id,templateType:'meeting_invited'});
-      if (!result?.skipped) await db.execute("UPDATE meeting_email_invitations SET delivery_status=?,sent_at=IF(?='sent',UTC_TIMESTAMP(),NULL),communication_id=? WHERE id=?",[result?.pendingApproval?'approval':'sent',result?.pendingApproval?'approval':'sent',result?.communicationId||null,invitation.id]);
-      else await db.execute('UPDATE meeting_email_invitations SET ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR) WHERE id=?',[invitation.id]);
+      if (!result?.skipped) await db.execute("UPDATE meeting_email_invitations SET delivery_status=?,sent_at=IF(?='sent',UTC_TIMESTAMP(),NULL),communication_id=? WHERE id=?",[notificationTransportReceipt(result,invitation.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held',notificationTransportReceipt(result,invitation.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held',result?.communicationId||null,invitation.id]);
+      else await db.execute("UPDATE meeting_email_invitations SET delivery_status='pending',ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR) WHERE id=?",[invitation.id]);
     } catch (error) {
       console.warn('[Meeting invitation] Delivery failed',invitation.id,error.code || 'send_failed');
-      await db.execute('UPDATE meeting_email_invitations SET ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE) WHERE id=?',[invitation.id]);
+      await db.execute("UPDATE meeting_email_invitations SET delivery_status='review',communication_id=COALESCE(?,communication_id) WHERE id=?",[error.communicationId || null,invitation.id]);
     } finally {
       if (acquired) await db.execute('SELECT RELEASE_LOCK(?)',[lock]);
       db.release();

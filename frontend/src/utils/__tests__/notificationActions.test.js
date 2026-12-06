@@ -113,3 +113,7 @@ it('opens Plotline support notifications in the operator platform queue, outside
 });
 
 it('opens the exact supervision agreement from its private pending-signature notice',()=>{expect(notificationDestination({type:'supervision_agreement_signature_required',related_entity_type:'supervision_agreement',related_entity_id:503,agency_id:2},{organizationSlug:'itsco'})).toEqual({path:'/itsco/supervision/agreements',query:{agencyId:'2',agreementId:'503'}});});
+
+it('opens in-app reminder RSVP links using a local invitation path',()=>{
+ const notification={type:'meeting_reminder',audience_json:{navigationUrl:'https://example.test/join/invitation/private-test-token?rsvp=1&eventId=7'}};expect(notificationDestination(notification)).toBe('/join/invitation/private-test-token?rsvp=1&eventId=7');expect(notificationDestination({...notification,audience_json:{navigationUrl:'https://example.test/other/path'}})).toBeNull();
+});

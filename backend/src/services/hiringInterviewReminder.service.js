@@ -1,3 +1,4 @@
+import pool from '../config/database.js';
 import { meetingRsvpEnabled } from './meetingSettingsPolicy.js';
 import Agency from '../models/Agency.model.js';
 import { resolveMeetingRecipient } from './meetingRecipientIdentity.service.js';
@@ -13,7 +14,7 @@ import { prepareHiringInterviewInviteEmail } from './hiringInterviewInviteEmail.
 import { sendEmailFromIdentity } from './unifiedEmail/unifiedEmailSender.service.js';
 import { tenantInterviewJoinUrl } from '../utils/tenantMeetingUrl.js';
 
-export async function sendHiringInterviewReminder(event, candidate) {
+export async function prepareHiringInterviewReminder(event, candidate, {requestRsvp=true,messageOverride=null}={}) {
   const interview = await HiringInterview.findByScheduleEventId(event.id);
   if (!interview || Number(interview.candidate_user_id) !== Number(candidate.id) || interview.guest_access_ended_at || ['completed', 'cancelled'].includes(interview.status)) return { skipped: true };
   const profile = await HiringProfile.findByCandidateUserId(candidate.id);
@@ -21,15 +22,18 @@ export async function sendHiringInterviewReminder(event, candidate) {
   const email = await prepareHiringInterviewInviteEmail({
     agencyId: event.agency_id, candidate, title: interview.display_title || event.title,
     startsAt: event.start_at, endsAt: event.end_at, timezone: event.event_timezone || interview.interview_timezone || 'America/Denver',
-    interviewId: interview.id, publicJoinUrl: (interview.guest_join_token ? await tenantInterviewJoinUrl(interview.agency_id, interview.guest_join_token) : interview.public_join_url),
+    requestRsvp,interviewId: interview.id, publicJoinUrl: (interview.guest_join_token ? await tenantInterviewJoinUrl(interview.agency_id, interview.guest_join_token) : interview.public_join_url),
     interviewerRows: interviewers.filter(Boolean), jobDescriptionId: profile?.job_description_id, jobTitle: profile?.applied_role
   });
   if (email.skipped) return email;
   const { from, ...delivery } = email;
-  return sendEmailFromIdentity({ ...delivery, subject: `Interview reminder: ${email.subject}`, templateType: 'meeting_join_reminder' });
+  return { ...delivery, subject: `Interview reminder: ${email.subject}`, templateType: 'meeting_join_reminder',...(messageOverride?{text:`${messageOverride}\n\n${delivery.text || ''}`,html:`<p>${escapeInterviewHtml(messageOverride)}</p>${delivery.html}`}:{}) };
+}
+export async function sendHiringInterviewReminder(event,candidate,options) {
+ const email=await prepareHiringInterviewReminder(event,candidate,options);return email.skipped?email:sendEmailFromIdentity(email);
 }
 
-export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminder = false } = {}) {
+export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminder = false, requestRsvp = true, messageOverride = null } = {}) {
   const interview = await HiringInterview.findByScheduleEventId(event.id);
   if (interview && (interview.guest_access_ended_at || ['completed','cancelled'].includes(interview.status))) return { skipped: true };
   const [agency, identity, recipient] = await Promise.all([
@@ -43,7 +47,9 @@ export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminde
   const zone = event.event_timezone || interview?.interview_timezone || 'America/Denver';
   const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'short', timeZone: zone });
   const when = `${date.formatRange(parseUtcDate(event.start_at), parseUtcDate(event.end_at))} (${zone})`;
-  const rsvpEnabled = meetingRsvpEnabled(event);
+  const [[preference]]=await pool.execute('SELECT rsvp FROM meeting_participant_preferences WHERE event_id=? AND user_id=?',[event.id,user.id]);
+  if(preference?.rsvp==='declined')return {skipped:true,reason:'declined'};
+  const rsvpEnabled = meetingRsvpEnabled(event) && requestRsvp && preference?.rsvp!=='accepted';
   const rsvp = new URL(joinUrl);
   rsvp.searchParams.set('rsvp', '1');
   rsvp.searchParams.set('eventId', String(event.id));
@@ -52,7 +58,7 @@ export async function prepareStaffInterviewEmail(event, user, joinUrl, { reminde
   const choiceUrl = response => { const url = new URL(rsvp);url.searchParams.set('response', response);return url.href; };
   const html = referenceEmailFrame({ agency, heading, marketing: false, body: `
     <p>Hello ${escapeInterviewHtml(user.preferred_name || user.first_name || 'there')},</p>
-    <p>${escapeInterviewHtml(message)}</p>
+    <p>${escapeInterviewHtml(message)}</p>${messageOverride?`<p>${escapeInterviewHtml(messageOverride)}</p>`:''}${preference?.rsvp==='accepted'?'<p>Your attendance is confirmed.</p>':''}
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0;background:#f0f5f2;border:1px solid #dce6e1;border-radius:10px"><tr><td style="padding:18px"><strong>${escapeInterviewHtml(title)}</strong><br>${escapeInterviewHtml(when)}</td></tr></table>
     ${emailActionButton('Join interview', joinUrl, true)}
     <p style="font-size:13px;color:#546c62">This personal email link identifies you as the invited staff member and opens only this interview. No app sign-in is required. Do not forward it.</p>

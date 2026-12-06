@@ -2896,7 +2896,8 @@
           </div>
           <div v-show="editorWorkspaceTab === 'notifications'" class="appt-workspace-panel appt-workspace-panel--flush">
             <SupervisionScheduleHistory v-if="isSupervisionEditMode && editorWorkspaceTab === 'notifications'" :key="selectedSupvSessionId" :session-id="Number(selectedSupvSessionId)" :timezone="scheduleMeetingTimeZone()" />
-            <AppointmentRemindersPanel
+            <MeetingNotificationCenter v-if="(editorIsMeeting && Number(scheduleEventEditId)>0) || isSupervisionEditMode" :meeting-type="isSupervisionEditMode?'supervision':'team'" :meeting-id="Number(isSupervisionEditMode?selectedSupvSessionId:scheduleEventEditId)" :agency-id="Number(editorAgencyId || 0)" @saved="meetingSettings=$event.settings;notifyMeetingParticipants=$event.notifyParticipants;refreshScheduleSummaryInBackground()" />
+            <AppointmentRemindersPanel v-else
               :appointment-id="editorAppointmentId"
               :schedule-event-id="editorNotificationsScheduleEventId"
               :loading="editorRemindersLoading"
@@ -6302,6 +6303,7 @@ import ClinicalSessionBody from './ClinicalSessionBody.vue';
 import ServiceInformation from '../notes/ServiceInformation.vue';
 import MeetingParticipantsPicker from './MeetingParticipantsPicker.vue';
 import InPersonMeetingFinalizer from '../meetings/InPersonMeetingFinalizer.vue';
+import MeetingNotificationCenter from '../meetings/MeetingNotificationCenter.vue';
 import MeetingSettingsEditor from './MeetingSettingsEditor.vue';
 import TeamMeetingBody from './TeamMeetingBody.vue';
 import VirtualLinkControls from './VirtualLinkControls.vue';

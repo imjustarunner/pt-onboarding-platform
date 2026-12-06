@@ -31,7 +31,7 @@ function attendedSql(type) {
 function invitedRecordSql(type,userId) {
   const uid=Number(userId); if(!Number.isSafeInteger(uid) || uid<1)deny();
   return type === 'team'
-    ? `(COALESCE(m.meeting_subtype,'')<>'interview' AND NOT EXISTS(SELECT 1 FROM hiring_interviews hi WHERE hi.provider_schedule_event_id=m.id) AND (m.provider_id=${uid} OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees invited WHERE invited.event_id=m.id AND invited.user_id=${uid})))`
+    ? `(m.kind IN ('TEAM_MEETING','HUDDLE') AND (m.provider_id=${uid} OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees invited WHERE invited.event_id=m.id AND invited.user_id=${uid})))`
     : `(m.supervisor_user_id=${uid} OR m.supervisee_user_id=${uid} OR EXISTS(SELECT 1 FROM supervision_session_attendees invited WHERE invited.session_id=m.id AND invited.user_id=${uid} AND invited.status NOT IN ('REMOVED','CANCELLED','WITHDRAWN')))`;
 }
 const attendanceArgs = userId => [Number(userId), `user-${userId}`, Number(userId), Number(userId)];
@@ -62,7 +62,7 @@ export async function listMyMeetings({ agencyId, userId, actor = { id: userId },
       j.status AS summary_status FROM ${s.table} m
       LEFT JOIN meeting_summary_jobs j ON j.meeting_type=? AND j.meeting_id=m.id
       LEFT JOIN users host ON host.id=m.${s.host} ${interviewJoin(type)} ${type === 'supervision' ? 'LEFT JOIN users supervisee ON supervisee.id=m.supervisee_user_id' : ''}
-      WHERE ${scope} AND (${attendedSql(type)} OR (${invitedRecordSql(type,userId)} AND (m.start_at<UTC_TIMESTAMP() ${type==='team' ? "OR (m.kind='HUDDLE' AND m.meeting_subtype IN ('cpa','mentorship'))" : ''})))
+      WHERE ${scope} AND (${attendedSql(type)} OR ${invitedRecordSql(type,userId)})
       AND (?='' OR m.start_at>=?) AND (?='' OR m.start_at<DATE_ADD(?,INTERVAL 1 DAY))`,
       [type,Number(agencyId),...guests,...attendanceArgs(userId),from,from || null,to,to || null]);
     for (const row of rows) {
@@ -132,8 +132,8 @@ export async function myMeetingDetail(type,id,userId,actor = { id: userId }) {
   catch(error) {
     if(error.status!==403)throw error;
     const source=sources[type]; if(!source)deny();
-    const [[invited]]=await pool.execute(`SELECT m.*, ${type==='team' ? 'EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=m.id) AS manual_meeting_logged,' : ''} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) facilitator FROM ${source.table} m LEFT JOIN users host ON host.id=m.${source.host} WHERE m.id=? AND ${invitedRecordSql(type,userId)}`,[Number(id)]);
-    if(!invited || invited.meeting_subtype==='interview' || invited.interview_id || (!await hasActiveMeetingMembership(invited.agency_id,userId)&&!(type==='team'&&await hasTransitionTrainingGuestAccess(invited,userId))))deny();
+    const [[invited]]=await pool.execute(`SELECT m.*, ${type==='team' ? 'EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=m.id) AS manual_meeting_logged,' : ''} ${interviewColumn(type)} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) facilitator FROM ${source.table} m LEFT JOIN users host ON host.id=m.${source.host} ${interviewJoin(type)} WHERE m.id=? AND ${invitedRecordSql(type,userId)}`,[Number(id)]);
+    if(!invited || (meetingCategory(type,invited)==='interview' && !await allowedInterview(id,actor)) || (!await hasActiveMeetingMembership(invited.agency_id,userId)&&!(type==='team'&&await hasTransitionTrainingGuestAccess(invited,userId))))deny();
     meeting=invited;attended=false;
   }
   const s = sources[type];

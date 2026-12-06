@@ -22,7 +22,7 @@ export async function validatePersonalInvitees(settings, rosterIds) {
   if (ids.some(id=>!String(rows.find(row=>Number(row.id)===Number(id))?.personal_email || '').trim())) throw Object.assign(new Error('A selected participant has no personal email on file.'),{status:400});
 }
 export async function queuePersonalMeetingCopy(event, invitation) {
-  if (!selected(event, invitation.user_id) || Number(event.notify_participants ?? 1) === 0) return;
+  if (!(parseMeetingSettings(event.meeting_settings_json).invitationChannels || ['email']).includes('email') || !selected(event, invitation.user_id) || Number(event.notify_participants ?? 1) === 0) return;
   await pool.execute('INSERT IGNORE INTO meeting_personal_invitation_copies (invitation_id) VALUES (?)',[invitation.id]);
 }
 
@@ -39,7 +39,7 @@ export async function sendDuePersonalMeetingCopies() {
       const [[held]]=await db.execute('SELECT GET_LOCK(?,0) acquired',[lock]); acquired=!!Number(held?.acquired); if(!acquired)continue;
       const [[fresh]]=await db.execute("SELECT invitation_id FROM meeting_personal_invitation_copies WHERE invitation_id=? AND delivery_status='pending'",[invitation.id]); if(!fresh)continue;
       const { invitationEvents }=await import('./meetingInvitations.service.js');
-      const events=(await invitationEvents(invitation)).filter(event=>selected(event,invitation.user_id) && Number(event.notify_participants ?? 1)!==0 && !event.meeting_completed_at && parseUtcDate(event.end_at)>new Date());
+      const events=(await invitationEvents(invitation)).filter(event=>selected(event,invitation.user_id) && (parseMeetingSettings(event.meeting_settings_json).invitationChannels || ['email']).includes('email') && Number(event.notify_participants ?? 1)!==0 && !event.meeting_completed_at && parseUtcDate(event.end_at)>new Date());
       const [[user]]=await db.execute(`SELECT id,email,work_email,personal_email,COALESCE(NULLIF(TRIM(preferred_name),''),first_name) first_name,last_name
         FROM users WHERE id=? AND COALESCE(is_active,1)=1 AND COALESCE(is_archived,0)=0 AND COALESCE(is_demo,0)=0`,[invitation.user_id]);
       const event=events[0],address=String(user?.personal_email || '').trim();
@@ -55,7 +55,7 @@ export async function sendDuePersonalMeetingCopies() {
         email=await prepareSupervisionEmail({session:event,user,joinUrl,kind:'invitation'});
       } else {
         const [[host]]=await db.execute("SELECT CONCAT_WS(' ',first_name,last_name) name FROM users WHERE id=?",[event.provider_id]);
-        email={...meetingInvitationContent({events,joinUrl,hostName:host?.name,participants:roster,details:await meetingEmailDetails(event),recipientUserId:user.id}),
+        email={...meetingInvitationContent({events,joinUrl,hostName:host?.name,participants:roster,details:await meetingEmailDetails(event),recipientUserId:user.id,recipientRsvp:roster.find(person=>Number(person.id)===Number(user.id))?.rsvp}),
           agencyId:event.agency_id,userId:user.id,replyToOverride:await meetingReplyTo(event),templateType:'meeting_invited',source:'auto'};
       }
       if(email.skipped) { await db.execute("UPDATE meeting_personal_invitation_copies SET delivery_status='cancelled' WHERE invitation_id=?",[invitation.id]);continue; }
@@ -65,7 +65,7 @@ export async function sendDuePersonalMeetingCopies() {
       const status=notificationTransportReceipt(result,event.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held';
       await db.execute('UPDATE meeting_personal_invitation_copies SET delivery_status=?,communication_id=?,sent_at=IF(?=\'sent\',UTC_TIMESTAMP(),NULL) WHERE invitation_id=?',[status,result?.communicationId || null,status,invitation.id]);
     } catch(error) {
-      if(claimed)await db.execute("UPDATE meeting_personal_invitation_copies SET delivery_status='review' WHERE invitation_id=?",[invitation.id]);
+      if(claimed)await db.execute("UPDATE meeting_personal_invitation_copies SET delivery_status='review',communication_id=COALESCE(?,communication_id) WHERE invitation_id=?",[error.communicationId || null,invitation.id]);
       console.warn('[Meeting personal copy]',invitation.id,error.code || 'delivery_failed');
     } finally { if(acquired)await db.execute('SELECT RELEASE_LOCK(?)',[lock]);db.release(); }
   }

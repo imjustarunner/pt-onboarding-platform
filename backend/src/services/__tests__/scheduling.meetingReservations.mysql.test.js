@@ -62,7 +62,7 @@ describe.skipIf(!socketPath && !port)('meeting reservations with real SQL transa
   beforeEach(async () => {
     for (const table of ['meeting_reservation_deliveries', 'meeting_reservation_invitees', 'meeting_reservation_slots', 'meeting_reservation_offers', 'provider_schedule_event_attendees', 'provider_schedule_events']) await db.query(`DELETE FROM ${table}`);
   });
-  afterAll(async () => { await db?.end(); });
+  afterAll(async () => { await db?.end();if(db){const cleanup=await mysql.createConnection(connection);await cleanup.query('DROP DATABASE meeting_reservations_test');await cleanup.end();} });
   it('discovers and authorizes optional town halls only for current staff in the owning agency', async () => {
     const insert = (agencyId, subtype, isPrivate, status, agencyOpen) => db.execute(
       `INSERT INTO provider_schedule_events (agency_id,provider_id,kind,title,all_day,start_at,end_at,

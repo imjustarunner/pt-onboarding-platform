@@ -1,3 +1,4 @@
+import {guardianReminderSchedule} from './guardianReminderSchedule.service.js';
 import {appointmentServiceLabel,appointmentAttendanceView} from '../utils/appointmentPresentation.js';
 import { guardianAppointmentJoin } from './guardianVirtualJoin.js';
 import { listPublishedTutoringSummaries } from './tutoringNotePublication.service.js';
@@ -296,7 +297,14 @@ export async function recordGuardianAppointmentApproval(appointmentId, userId) {
 export async function guardianReminderPreferences({ userId, clientId, agencyId, input = null }) {
   // Personal channel choices disclose no appointment data; viewing and delivery retain their clinical grants.
   const client = await authorizedClient(userId, clientId, null, {agencyId});
-  const { getClientPreferences, putClientPreferences } = await import('./sessionNotification.service.js');
+  const { getClientPreferences, putClientPreferences, getTenantSettings, resolveEffectiveChannels, loadClientConsent } = await import('./sessionNotification.service.js');
+  const channelOptions=async()=>{try{
+    const tenant=await getTenantSettings(client.agency_id),available=resolveEffectiveChannels(tenant.platform,tenant.channelsEnabled);
+    const consent=await loadClientConsent(clientId,client.agency_id,userId);
+    const {resolveRegisteredSmsSender}=await import('./smsCompliance.service.js');
+    const text=available.sms && consent.sms && await resolveRegisteredSmsSender({agencyId:client.agency_id,purpose:'reminders'});
+    return ['in_app','email','sms'].filter(channel=>channel==='in_app'?available.in_app:channel==='email'?available.email && consent.email:!!text);
+  }catch{return [];}};
   if (!input) {
     const preferences = await getClientPreferences(client.agency_id, clientId, userId);
     if (preferences.isDefault) {
@@ -311,16 +319,22 @@ export async function guardianReminderPreferences({ userId, clientId, agencyId, 
         preferences.channels.sms = cp.smsPreference === 'scheduling_only';
       }
     }
-    return preferences;
+    return {...preferences,availableChannels:await channelOptions()};
   }
   // An account holder changes only their own reminder preferences. No campaign
   // enrollment, phone reassignment, or another guardian's preferences is implied.
+  const existing=await getClientPreferences(client.agency_id,clientId,userId);
+  if(input.reminderLead!=null && (typeof input.reminderLead!=='object' || !['inherit','off','custom'].includes(input.reminderLead.mode)))throw Object.assign(new Error('Choose a valid reminder schedule.'),{status:400});
+  const reminderLead=Object.prototype.hasOwnProperty.call(input,'reminderLead') ? guardianReminderSchedule(input.reminderLead) : existing.reminderLead;
+  const availableChannels=await channelOptions();
+  if(reminderLead?.mode==='custom' && reminderLead.rules.some(rule=>(rule.channels || [rule.channel]).some(channel=>!availableChannels.includes(channel))))throw Object.assign(new Error('One of your selected reminder channels is unavailable. Review your notification choices and recorded text consent.'),{status:400});
   const clean = {
+    reminderLead,
     channels: { in_app: true, email: input.channels?.email !== false, sms: input.channels?.sms === true, phone: false },
     optionalRemindersEnabled: input.optionalRemindersEnabled !== false,
     confirmationRequestsEnabled: input.confirmationRequestsEnabled !== false,
     providerPushedUpdatesEnabled: input.providerPushedUpdatesEnabled !== false,
     schedulingChangesEnabled: input.schedulingChangesEnabled !== false
   };
-  return putClientPreferences(client.agency_id, clientId, clean, userId);
+  return {...await putClientPreferences(client.agency_id,clientId,clean,userId),availableChannels};
 }
