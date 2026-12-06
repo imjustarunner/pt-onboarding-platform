@@ -195,7 +195,12 @@ export const getMobileSmsRecipients = mobile(async (req, res) => {
   if (!lines.some(line => Number(line.agencyId) === agencyId && Number(line.numberId) === numberId)) {
     throw fail(403, 'Choose an available provider line for this organization.');
   }
-  const { findConfirmedSmsRecipients } = await import('../services/clinicalSmsDirectory.service.js');
+  const { findConfirmedSmsRecipients, browseConfirmedSmsRecipients } = await import('../services/clinicalSmsDirectory.service.js');
+  if (req.query.browse === '1') {
+    return res.json(await browseConfirmedSmsRecipients({
+      userId: req.quickView.userId, agencyId, numberId, query: req.query.q, cursor: req.query.cursor
+    }));
+  }
   res.json({ recipients: await findConfirmedSmsRecipients({
     userId: req.quickView.userId, agencyId, numberId, query: req.query.q
   }) });

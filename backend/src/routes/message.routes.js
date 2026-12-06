@@ -61,8 +61,14 @@ router.get('/hub/sms-lines', async (req, res, next) => {
 });
 router.get('/hub/sms-recipients', async (req, res, next) => {
   try {
-    const { findConfirmedSmsRecipients } = await import('../services/clinicalSmsDirectory.service.js');
+    const { findConfirmedSmsRecipients, browseConfirmedSmsRecipients } = await import('../services/clinicalSmsDirectory.service.js');
     res.set('Cache-Control', 'private, no-store');
+    if (req.query.browse === '1') {
+      return res.json(await browseConfirmedSmsRecipients({
+        userId: req.user.id, agencyId: Number(req.query.agencyId), numberId: Number(req.query.numberId),
+        query: req.query.q, cursor: req.query.cursor
+      }));
+    }
     res.json({ recipients: await findConfirmedSmsRecipients({
       userId: req.user.id, agencyId: Number(req.query.agencyId), numberId: Number(req.query.numberId), query: req.query.q
     }) });

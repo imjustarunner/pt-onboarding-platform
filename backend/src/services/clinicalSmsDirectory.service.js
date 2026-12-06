@@ -32,13 +32,18 @@ export async function listClinicalSmsLines(userId) {
 
 const labelFor = person => [person.first_name, person.last_name].filter(Boolean).join(' ').trim();
 
-export async function findConfirmedSmsRecipients({ userId, agencyId, numberId, query }) {
+async function readConfirmedSmsRecipients({ userId, agencyId, numberId, query, browse = false, cursor = null }) {
   const q = String(query || '').trim().slice(0, 80).replace(/[%_]/g, '');
-  if (q.length < 2) return [];
+  const empty = { recipients: [], nextCursor: null };
+  if (!browse && q.length < 2) return empty;
+  const offset = cursor == null ? 0 : Number(cursor);
+  if (cursor != null && (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(offset))) {
+    throw Object.assign(new Error('Invalid recipient page.'), { status: 400 });
+  }
   const user = await currentSmsStaff(userId);
-  if (!user || !(await User.getAgencies(userId)).some(agency => Number(agency.id) === agencyId)) return [];
+  if (!user || !(await User.getAgencies(userId)).some(agency => Number(agency.id) === agencyId)) return empty;
   const line = await availableClinicalSmsLine(user, agencyId);
-  if (!line || Number(line.numberId) !== numberId) return [];
+  if (!line || Number(line.numberId) !== numberId) return empty;
 
   const like = `%${q}%`;
   const [candidates] = await pool.execute(`SELECT c.id,c.full_name,c.initials FROM clients c
@@ -47,7 +52,7 @@ export async function findConfirmedSmsRecipients({ userId, agencyId, numberId, q
     AND (c.full_name LIKE ? OR c.initials LIKE ? OR EXISTS (
       SELECT 1 FROM client_guardians cg JOIN users g ON g.id=cg.guardian_user_id
       WHERE cg.client_id=c.id AND cg.access_enabled=1 AND CONCAT_WS(' ',g.first_name,g.last_name) LIKE ?
-    )) ORDER BY c.full_name,c.id LIMIT 25`, [agencyId, like, like, like]);
+    )) ORDER BY c.full_name,c.id LIMIT 25 OFFSET ${offset}`, [agencyId, like, like, like]);
   const results = [];
   for (const candidate of candidates) {
     const client = await Client.findById(candidate.id, { includeSensitive: true });
@@ -74,7 +79,19 @@ export async function findConfirmedSmsRecipients({ userId, agencyId, numberId, q
         if (!error.status || error.status >= 500) throw error;
       }
     }
-    if (results.length >= 25) break;
+    if (!browse && results.length >= 25) break;
   }
-  return results.slice(0, 25);
+  return {
+    recipients: browse ? results : results.slice(0, 25),
+    nextCursor: browse && candidates.length === 25 ? String(offset + candidates.length) : null
+  };
+}
+
+// Preserve the existing search response for callers that request at least two characters.
+export async function findConfirmedSmsRecipients(input) {
+  return (await readConfirmedSmsRecipients(input)).recipients;
+}
+
+export async function browseConfirmedSmsRecipients(input) {
+  return readConfirmedSmsRecipients({ ...input, browse: true });
 }

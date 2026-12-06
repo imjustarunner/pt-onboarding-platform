@@ -17,19 +17,22 @@
           </select>
         </label>
         <label>
-          Recipient
-          <input v-model="query" type="search" placeholder="Search by client or guardian name" :disabled="sending" />
+          Find a client or guardian
+          <input v-model="query" type="search" placeholder="Search this list by client or guardian name" :disabled="sending" />
         </label>
-        <p v-if="searching" role="status">Checking text eligibility…</p>
-        <ul v-else-if="recipients.length && !recipient" class="sms-recipients">
+        <p v-if="!recipient" class="sms-browse-help">Choose a client below, or search by client or guardian name. Only confirmed text recipients for this organization are listed.</p>
+        <p v-if="searching && !recipient" role="status">Checking text eligibility…</p>
+        <ul v-if="recipients.length && !recipient" class="sms-recipients" aria-label="Clients and confirmed text recipients">
           <li v-for="item in recipients" :key="recipientKey(item)">
             <button type="button" @click="choose(item)">
-              <strong>{{ item.name }}</strong>
-              <span>{{ item.relationship === 'Client' ? 'Client' : `${item.relationship} for ${item.clientName}` }} · ending in {{ item.phoneEnding }}</span>
+              <strong>{{ item.clientName }}</strong>
+              <span>{{ item.relationship === 'Client' ? 'Text client' : `Text ${item.name} · ${item.relationship}` }} · ending in {{ item.phoneEnding }}</span>
             </button>
           </li>
         </ul>
-        <p v-else-if="query.trim().length >= 2 && !recipient && !error" role="status">No confirmed recipients match this search on this line.</p>
+        <p v-if="!searching && !recipients.length && !recipient && !error" role="status">{{ nextCursor ? 'No confirmed recipients in this part of the list. Load more clients to continue.' : query.trim() ? 'No confirmed recipients match this search on this line.' : 'No confirmed text recipients are available on this line.' }}</p>
+        <button v-if="nextCursor && !recipient" type="button" class="btn btn-secondary" :disabled="searching || sending" @click="loadRecipients({ append: true })">Load more clients</button>
+        <button v-if="error && !recipient && line" type="button" class="btn btn-secondary" :disabled="searching || sending" @click="loadRecipients({ append: !!recipients.length })">Try again</button>
         <template v-if="recipient">
           <div class="sms-compose-recipient">
             <div><strong>{{ recipient.name }}</strong><span>{{ recipient.relationship === 'Client' ? 'Client' : `${recipient.relationship} for ${recipient.clientName}` }} · ending in {{ recipient.phoneEnding }}</span></div>
@@ -70,6 +73,7 @@ const lineId = ref(null);
 const line = computed(() => lines.value.find(item => item.numberId === lineId.value));
 const query = ref('');
 const recipients = ref([]);
+const nextCursor = ref(null);
 const recipient = ref(null);
 const body = ref('');
 const error = ref('');
@@ -89,32 +93,42 @@ function choose(item) {
   recipient.value = item;
 }
 
+async function loadRecipients({ append = false } = {}) {
+  const selectedLine = line.value;
+  if (!selectedLine) return;
+  searchController?.abort();
+  const controller = new AbortController();
+  searchController = controller;
+  searching.value = true;
+  error.value = '';
+  try {
+    const { data } = await props.apiClient.get('/messages/hub/sms-recipients', {
+      params: {
+        agencyId: selectedLine.agencyId, numberId: selectedLine.numberId,
+        q: query.value.trim(), browse: '1', cursor: append ? nextCursor.value : undefined
+      },
+      signal: controller.signal, skipGlobalLoading: true
+    });
+    if (controller.signal.aborted) return;
+    const rows = append ? [...recipients.value, ...(data?.recipients || [])] : data?.recipients || [];
+    recipients.value = [...new Map(rows.map(item => [recipientKey(item), item])).values()];
+    nextCursor.value = data?.nextCursor || null;
+  } catch {
+    if (!controller.signal.aborted) error.value = 'Could not check text eligibility. Try again.';
+  } finally {
+    if (!controller.signal.aborted) searching.value = false;
+  }
+}
+
 watch([lineId, query], () => {
   clearTimeout(searchTimer);
   searchController?.abort();
-  const selectedLine = line.value;
-  const q = query.value.trim();
   recipients.value = [];
   recipient.value = null;
+  nextCursor.value = null;
   error.value = '';
-  searching.value = false;
-  if (!selectedLine || q.length < 2) return;
-  searching.value = true;
-  const controller = new AbortController();
-  searchController = controller;
-  searchTimer = setTimeout(async () => {
-    try {
-      const { data } = await props.apiClient.get('/messages/hub/sms-recipients', {
-        params: { agencyId: selectedLine.agencyId, numberId: selectedLine.numberId, q },
-        signal: controller.signal, skipGlobalLoading: true
-      });
-      if (!controller.signal.aborted) recipients.value = data?.recipients || [];
-    } catch {
-      if (!controller.signal.aborted) error.value = 'Could not check text eligibility. Try searching again.';
-    } finally {
-      if (!controller.signal.aborted) searching.value = false;
-    }
-  }, 300);
+  searching.value = !!line.value;
+  if (line.value) searchTimer = setTimeout(() => loadRecipients(), 300);
 });
 
 async function send() {
@@ -161,6 +175,7 @@ onUnmounted(() => {
 .sms-compose footer { justify-content: flex-end; }
 .sms-compose label { display: grid; gap: 5px; font-weight: 600; }
 .sms-compose input, .sms-compose select, .sms-compose textarea { width: 100%; box-sizing: border-box; font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border, #cbd5e1); border-radius: 8px; background: var(--bg-primary, #fff); color: inherit; }
+.sms-browse-help { font-size: .86rem; color: var(--text-secondary, #475569); }
 .sms-recipients { list-style: none; padding: 0; margin: 0; max-height: 12rem; overflow-y: auto; }
 .sms-recipients button { text-align: left; width: 100%; display: grid; gap: 2px; padding: 8px; border: 0; border-bottom: 1px solid var(--border, #e2e8f0); background: transparent; color: inherit; cursor: pointer; }
 .sms-recipients span, .sms-compose-recipient span { display: block; color: var(--text-secondary, #475569); font-size: .86rem; }

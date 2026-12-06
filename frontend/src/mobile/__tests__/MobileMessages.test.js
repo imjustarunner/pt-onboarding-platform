@@ -357,7 +357,7 @@ it('uses the selected provider line and guardian, then refreshes Texts Sent once
  const search=dialog.querySelector('input');
  search.value='Casey';search.dispatchEvent(new Event('input'));
  await vi.waitFor(()=>expect(dialog.querySelector('.sms-recipients button')).toBeTruthy());
- expect(api.get).toHaveBeenCalledWith('/api/quick-view/messages/hub/sms-recipients',expect.objectContaining({params:{agencyId:3,numberId:10,q:'Casey'},headers:{'X-Quick-View-Session':'scoped'}}));
+ expect(api.get).toHaveBeenCalledWith('/api/quick-view/messages/hub/sms-recipients',expect.objectContaining({params:{agencyId:3,numberId:10,q:'Casey',browse:'1',cursor:undefined},headers:{'X-Quick-View-Session':'scoped'}}));
  dialog.querySelector('.sms-recipients button').click();await flushPromises();
  const body=dialog.querySelector('textarea');
  body.value='Synthetic text';body.dispatchEvent(new Event('input'));await flushPromises();
