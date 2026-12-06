@@ -36,7 +36,7 @@
     />
 
     <template v-else>
-      <TutoringAgreementContent v-if="field.agreementSections?.length" :sections="field.agreementSections" :version="field.agreementVersion || ''" :locale="locale" />
+      <TutoringAgreementContent v-if="field.agreementSections?.length" :sections="field.agreementSections" :version="field.agreementVersion || ''" :locale="locale" :agency-slug="agencySlug" />
       <DigitalFormField
         :id="inputId"
         :address-autocomplete="addressAutocomplete"
@@ -81,6 +81,7 @@ const { tx } = useIntakeStepTx();
 const props = defineProps({
   field: { type: Object, required: true },
   locale: { type: String, default: 'en' },
+  agencySlug: {type: String, default: ''},
   modelValue: { type: [String, Number, Boolean, Array], default: '' },
   label: { type: String, default: '' },
   help: { type: String, default: '' },

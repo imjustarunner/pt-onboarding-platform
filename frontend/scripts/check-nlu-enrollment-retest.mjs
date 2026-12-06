@@ -55,12 +55,13 @@ try{
   await page.goto('http://127.0.0.1:'+port+'/__retest',{waitUntil:'networkidle0'});await page.waitForFunction(()=>!!window.retest,{timeout:30000});
   const metrics=await page.evaluate(()=>{
    const block=document.querySelector('.tutoring-agreement-content');const p=block.querySelector('section p');const box=block.getBoundingClientRect();
-   return {headings:block.querySelectorAll('h3').length,font:parseFloat(getComputedStyle(p).fontSize),width:box.width,right:box.right,viewport:innerWidth,open:block.querySelector('details').open,innerScroll:block.querySelector('details').scrollHeight>block.querySelector('details').clientHeight+1,overflow:document.documentElement.scrollWidth>innerWidth+1};
+   return {headings:block.querySelectorAll('details h3').length,font:parseFloat(getComputedStyle(p).fontSize),width:box.width,right:box.right,viewport:innerWidth,open:block.querySelector('details').open,innerScroll:block.querySelector('details').scrollHeight>block.querySelector('details').clientHeight+1,overflow:document.documentElement.scrollWidth>innerWidth+1};
   });
   assert.equal(metrics.headings,8);assert.ok(metrics.font>=16);assert.ok(metrics.width>=Math.min(300,width-80));assert.ok(metrics.right<=width+1);assert.equal(metrics.open,true);assert.equal(metrics.overflow,false);assert.equal(metrics.innerScroll,false);
+  assert.ok((await page.$eval('.tutoring-price-review',el=>el.textContent)).includes('$40–$65'));
   const buttonColors=await page.evaluate(()=>window.retest.colors('.public-intake .actions .btn-primary'));assert.ok(buttonColors.ratio>=4.5,JSON.stringify(buttonColors));
   await page.evaluate(async()=>{window.retest.w.vm.inPageLocale='es';await window.retest.tick();});
-  assert.ok((await page.$eval('.tutoring-agreement-content h3',el=>el.textContent)).includes('Servicios educativos'));
+  assert.ok((await page.$eval('.tutoring-agreement-content details h3',el=>el.textContent)).includes('Servicios educativos'));
   await page.evaluate(async()=>{window.retest.w.vm.inPageLocale='en';await window.retest.tick();});
   await page.evaluate(async()=>{await window.retest.page('learning-enrollment');});
   await page.select('select[aria-required="true"]','7');
@@ -68,6 +69,8 @@ try{
   assert.equal(await page.$eval('select[aria-required="true"]',el=>el.value),'7');
   await page.evaluate(async()=>{await window.retest.page('tutoring_optional_school_release');const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Yes, for the uses I select');button.click();await window.retest.tick();});
   assert.ok(await page.$('[data-question-key="tutoring_school_contact"]'));
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.df-choice-btn--selected')).backgroundColor==='rgb(109, 204, 192)');
+  const choiceColors=await page.evaluate(()=>window.retest.colors('.df-choice-btn--selected'));assert.ok(choiceColors.ratio>=4.5,JSON.stringify(choiceColors));
   const completion=await page.evaluate(async()=>{window.retest.w.vm.step=3;await window.retest.tick();const success=document.querySelector('.intake-thankyou-banner'),portal=document.querySelector('.enrollment-portal');return{successFirst:!!(success.compareDocumentPosition(portal)&Node.DOCUMENT_POSITION_FOLLOWING),setupEnabled:!portal.querySelector('button').disabled,preparing:portal.textContent.includes('Preparing portal access'),previewRequests:window.retest.requests.filter(url=>url.endsWith('/portal-credentials')).length,nextSteps:document.querySelectorAll('.tutoring-next-steps li').length};});
   assert.equal(completion.successFirst,true);assert.equal(completion.setupEnabled,true);assert.equal(completion.preparing,false);assert.equal(completion.previewRequests,0);assert.equal(completion.nextSteps,3);
   const signature=await page.evaluate(async()=>{window.retest.w.unmount();const p=window.retest.payment();await window.retest.tick();return !!document.querySelector('.pi-ip-auth input[type="text"]');});
@@ -77,9 +80,10 @@ try{
   assert.ok(signatureInput,'Payment signature input rendered');await signatureInput.type('Demo Middle Parent');assert.equal(await signatureInput.evaluate(el=>el.value),'Demo Middle Parent');
   await page.evaluate(async()=>{await window.retest.website();});
   const website=await page.evaluate(()=>({pricing:document.querySelector('#nlu-learning-start').textContent.includes('$40–$65'),anchor:!!document.querySelector('.nlu-hero a[href="#nlu-learning-start"]'),overflow:document.documentElement.scrollWidth>innerWidth+1}));
+  assert.equal(await page.evaluate(()=>window.retest.requests.filter(url=>url.endsWith('learning-catalog')).length),1);
   assert.equal(website.pricing,true);assert.equal(website.anchor,true);assert.equal(website.overflow,false);
   assert.deepEqual(errors,[],'No browser script errors');
-  results.push({width,...metrics,buttonColors,completion,website,gradeRetained:true,schoolPermission:true,signatureSpaces:true,spanishAgreement:true});
+  results.push({width,...metrics,buttonColors,choiceColors,completion,website,gradeRetained:true,schoolPermission:true,signatureSpaces:true,spanishAgreement:true});
   await page.close();
  }
  const page=await browser.newPage();await page.setViewport({width:390,height:900});
@@ -95,6 +99,10 @@ try{
  await startup.goto('http://127.0.0.1:'+server.httpServer.address().port+'/p/nlu',{waitUntil:'domcontentloaded'});
  await startup.waitForSelector('#portal-startup-status img[alt="Next Level Up"]');
  assert.ok((await startup.$eval('#portal-startup-status',el=>el.textContent)).includes('Opening Next Level Up'));
- results.push({brandedStartupBeforeApp:true});await startup.close();
+ await startup.waitForFunction(()=>{const logo=document.querySelector('#portal-startup-status img');return logo?.complete&&logo.naturalWidth>0;});
+ const startupLogo=await startup.$eval('#portal-startup-status img',el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,naturalWidth:el.naturalWidth,naturalHeight:el.naturalHeight,fit:getComputedStyle(el).objectFit,visibility:getComputedStyle(el).visibility};});
+ assert.equal(startupLogo.width,180);assert.equal(startupLogo.height,80);assert.equal(startupLogo.fit,'contain');assert.equal(startupLogo.visibility,'visible');
+ assert.ok(startupLogo.naturalHeight/startupLogo.naturalWidth>0.4);
+ results.push({brandedStartupBeforeApp:true,startupLogo});await startup.close();
  console.log(JSON.stringify({localOnly:true,results},null,2));
 }finally{await browser?.close();await server.close();rmSync(cacheDir,{recursive:true,force:false});}

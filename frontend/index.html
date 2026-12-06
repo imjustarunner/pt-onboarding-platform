@@ -63,7 +63,7 @@
         var status=document.getElementById('portal-startup-status');
         if (!status) return;
         status.style.display='flex';status.style.flexDirection='column';status.style.justifyContent='center';status.style.gap='20px';
-        var logo=document.createElement('img');logo.src='/assets/nlu/logo.png';logo.alt='Next Level Up';logo.width=180;logo.style.height='auto';
+        var logo=document.createElement('img');logo.alt='Next Level Up';logo.width=180;logo.height=80;logo.style.cssText='display:block;width:180px;height:80px;object-fit:contain;flex:none;visibility:hidden';logo.onload=function(){logo.style.visibility='visible';};logo.onerror=function(){logo.remove();};logo.src='/assets/nlu/logo.png';logo.decoding='sync';logo.fetchPriority='high';
         status.textContent='';status.appendChild(logo);
         var label=document.createElement('p');label.textContent='Opening Next Level Up…';status.appendChild(label);
       })();

@@ -82,7 +82,7 @@ it('starts tutoring directly on the contact form without a duplicate welcome/ack
 it('renders structured agreement sections through the normal paged question renderer',async()=>{
  await render();w.vm.intakeForSelf=true;w.vm.serviceSubject='self';w.vm.step=2;await flushPromises();
  w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>(s.sourceId||s.id)==='tutoring_services_agreement');await flushPromises();
- expect(w.findAll('.tutoring-agreement-content h3')).toHaveLength(8);
+ expect(w.findAll('.tutoring-agreement-content details h3')).toHaveLength(8);
  expect(w.get('.tutoring-agreement-content details').attributes()).toHaveProperty('open');
  expect(w.get('[data-question-key="tutoring_service_agreement_2026_11_13"] label').text()).toContain('I have read and agree');
 });
@@ -131,4 +131,28 @@ it('keeps an undecided tutoring format open to both modalities and refreshes aft
  await w.vm.changeEnrollmentModality('IN_PERSON');await flushPromises();
  requests=get.mock.calls.filter(([url])=>url.endsWith('/available-providers'));
  expect(requests.at(-1)[1].params.programType).toBe('IN_PERSON');expect(w.vm.intakeResponses.clients[0].learning).toMatchObject({grade:'7',subject:'Math',format:'in-person'});
+});
+
+it('uses and submits the tutoring email notice and requests a fresh signature for an older draft', async () => {
+ await render();
+ w.vm.communicationConsent = {version:'2026-10-06.2',emailNoticeVersion:'2026-10-28.1',tutoringEmailNoticeVersion:'2026-12-06.1',
+  tutoringEmailText:'NLU offers optional tutoring emails.',officeEmailText:'Clinical insurance notice.',essentialText:'Essential messages are separate.',officeText:'Optional texts.'};
+ w.vm.link.intake_steps.push({id:'communications',type:'communications',label:'Communication choices'});
+ w.vm.intakeResponses.submission.communicationDraft={version:'2026-10-06.2',emailNoticeVersion:'2026-10-28.1',signatureAccepted:true,emailPreference:'no',smsPreference:'no',signerName:'Demo Parent'};
+ w.vm.step=2;await flushPromises();w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>s.type==='communications');await flushPromises();
+ expect(w.vm.communications.signatureAccepted).toBe(false);
+ expect(w.vm.communicationsEmailDisclosure).toBe('NLU offers optional tutoring emails.');
+ w.vm.communications.signatureAccepted=true;await w.vm.completeCommunicationsStep();await flushPromises();
+ expect(w.vm.intakeResponses.submission.communicationPreferences).toMatchObject({emailNoticeVersion:'2026-12-06.1',emailDisclosure:'NLU offers optional tutoring emails.',displayedEmailDisclosure:'NLU offers optional tutoring emails.'});
+});
+it('broadens optional tutor filters while retaining every learner’s grade, program and goals', async () => {
+ await render();w.vm.intakeResponses.clients=[{learning:{program:'tutoring',grade:'3',subject:'Math',format:'virtual',goals:'Fractions'}},{learning:{program:'tutoring',grade:'5',subject:'Reading',format:'virtual',goals:'Fluency'}}];
+ await w.vm.broadenTutorPreferences();await flushPromises();
+ const calls=get.mock.calls.filter(([url])=>url.endsWith('/available-providers')).slice(-2);
+ expect(calls).toHaveLength(2);
+ expect(calls.map(([,config])=>config.params)).toEqual(expect.arrayContaining([
+  expect.objectContaining({learningProgram:'tutoring',gradeLevel:'3',programType:'ALL',subject:undefined}),
+  expect.objectContaining({learningProgram:'tutoring',gradeLevel:'5',programType:'ALL',subject:undefined})]));
+ expect(w.vm.intakeResponses.clients[0].learning).toMatchObject({subject:'Math',goals:'Fractions',grade:'3'});
+ expect(w.vm.intakeResponses.clients[1].learning).toMatchObject({subject:'Reading',goals:'Fluency',grade:'5'});
 });

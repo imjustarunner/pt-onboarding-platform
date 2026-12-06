@@ -17,19 +17,11 @@
 </template>
 <script setup>
 import {computed,onMounted,onBeforeUnmount,ref} from 'vue';
-import api from '../../services/api';
-const catalog=ref(null),loading=ref(true),failed=ref(false);let generation=0;
-const formats=[['virtual','Virtual'],['in-person','In person'],['small-group','Small group']];
-const money=c=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:c%100?2:0}).format(c/100);
-const fees=computed(()=>formats.flatMap(([format,label])=>{
- const tierFees=(catalog.value?.tiers||[]).map(t=>t.fees?.[format]);
- const rateFees=(catalog.value?.rates||[]).filter(r=>r.service==='tutoring'&&r.format===format).map(r=>r.hourlyRateCents);
- const values=[...tierFees,...rateFees].filter(n=>Number.isSafeInteger(n)&&n>=0);
- if(!values.length)return [];
- const min=Math.min(...values),max=Math.max(...values);
- return [{format,label,price:min===max?money(min):`${money(min)}–${money(max)}`}];
-}));
-async function load(){const request=++generation;loading.value=true;failed.value=false;try{const{data}=await api.get('/public/agency-services/nlu/learning-catalog',{skipAuthRedirect:true,skipGlobalLoading:true,timeout:10000});if(request===generation)catalog.value=data?.catalog||null;}catch{if(request===generation)failed.value=true;}finally{if(request===generation)loading.value=false;}}
+import {cachedLearningCatalog, loadPublicLearningCatalog, publishedTutoringFees} from '../../services/publicLearningCatalog';
+const catalog=ref(cachedLearningCatalog('nlu')),loading=ref(!catalog.value),failed=ref(false);let generation=0;
+const labels={'virtual':'Virtual','in-person':'In person','small-group':'Small group'};
+const fees=computed(()=>publishedTutoringFees(catalog.value).map(fee=>({...fee,label:labels[fee.format]})));
+async function load(){const request=++generation;loading.value=!catalog.value;failed.value=false;try{const data=await loadPublicLearningCatalog('nlu');if(request===generation)catalog.value=data;}catch{if(request===generation)failed.value=true;}finally{if(request===generation)loading.value=false;}}
 onMounted(load);onBeforeUnmount(()=>{generation++;});
 </script>
 <style scoped>

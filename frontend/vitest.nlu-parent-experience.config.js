@@ -1,5 +1,7 @@
 import config from './vitest.nlu-enrollment-retest.config.js';
 export default {...config,test:{...config.test,include:[...config.test.include,
+ 'src/services/__tests__/publicLearningCatalog.test.js',
+ 'src/components/enrollment/__tests__/TutoringPriceReview.test.js',
  'src/views/public/__tests__/NluPublicWebsite.test.js',
  'src/components/public/__tests__/ChooseProviderDirectory*.test.js',
  'src/components/public/__tests__/NluTutoringOverview.test.js',

@@ -746,7 +746,7 @@
 .df-choice-btn--selected {
   background: var(--df-primary);
   border-color: var(--df-primary);
-  color: #fff;
+  color: var(--df-on-primary, #fff);
 }
 
 .df-choice-group--cards {

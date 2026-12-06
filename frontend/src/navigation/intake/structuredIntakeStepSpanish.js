@@ -8,6 +8,9 @@ import { OFFICE_SCREEN_ES } from './officeClinicalSpanish.js';
  */
 
 export const STRUCTURED_INTAKE_STEP_ES = {
+  'Check other subjects and formats': 'Consultar otras materias y modalidades',
+  'Try other subjects and formats while keeping the learner’s grade and program. Your learning goals stay saved.': 'Consulte otras materias y modalidades sin cambiar el grado ni el programa del estudiante. Sus metas de aprendizaje quedan guardadas.',
+
   "Read what each email choice includes": "Lea qué incluye cada opción de correo",
   "Texting is optional. You can choose appointment reminders and provider texts, or choose No and still receive tutoring.": "Los textos son opcionales. Puede elegir recordatorios y textos del proveedor, o elegir No y seguir recibiendo tutoría.",
   "Read texting terms and privacy information": "Lea los términos de los textos y la información de privacidad",
@@ -633,6 +636,8 @@ export const STRUCTURED_INTAKE_STEP_ES = {
 
 // Translate only the known application-authored disclosures. Keep custom agency text intact.
 const BRANDED_DISCLOSURES_ES = [
+  [' offers optional tutoring emails about session reminders, schedule changes, secure-message alerts, learning forms and signatures, enrollment follow-ups and tutoring billing. Choose all optional account emails, scheduling only, or essential messages only. This choice does not include marketing, enroll another adult, or affect tutoring services. Requested login, password recovery and essential security messages are separate.',
+   ' ofrece correos opcionales de tutoría sobre recordatorios de sesiones, cambios de horario, alertas de mensajes seguros, formularios educativos y firmas, seguimiento de inscripción y facturación de tutoría. Elija todos los correos opcionales de la cuenta, solo programación o solo mensajes esenciales. Esta elección no incluye publicidad, no inscribe a otro adulto ni afecta los servicios de tutoría. Los mensajes solicitados de acceso, recuperación de contraseña y seguridad esencial se gestionan por separado.'],
   [' offers optional account emails about appointments, school sessions when applicable, schedule changes, secure-message alerts, forms and signatures, enrollment follow-ups, billing and required insurance cards. Medicaid cards are not requested. Choose all optional account emails, scheduling only, or essential messages only. This choice does not include marketing, enroll another adult, or affect your care. Requested login, password recovery and essential security messages are separate.',
    ' ofrece correos opcionales de la cuenta sobre citas, sesiones escolares cuando corresponda, cambios de horario, alertas de mensajes seguros, formularios y firmas, seguimiento de inscripción, facturación y tarjetas de seguro requeridas. No se solicitan tarjetas de Medicaid. Elija todos los correos opcionales de la cuenta, solo programación o solo mensajes esenciales. Esta elección no incluye publicidad, no inscribe a otro adulto ni afecta su atención. Los mensajes solicitados de acceso, recuperación de contraseña y seguridad esencial se gestionan por separado.'],
   [' offers optional text messages for appointment reminders, schedule changes, cancellations and links to sign in or join a scheduled session. Choose Yes or No below. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Choosing No does not affect care, enrollment or school services. This choice does not authorize marketing or enroll other contacts. Texts may appear on a shared phone or lock screen; use the secure app for private details.',
