@@ -2,7 +2,7 @@ import {beforeEach,expect,it,vi} from 'vitest';
 vi.mock('../../config/database.js',()=>({default:{},onTableWrite:vi.fn()}));
 import {createFamilyNotificationReplyRouter} from '../familyNotificationReplyRouting.service.js';
 
-let db,persist,link,candidates,route,rows;
+let db,persist,link,candidates,route,rows,confirmReceipt;
 const notice=(id,messageId,appointmentId,receiptId,extra={})=>({id,agency_id:2,client_id:7,recipient_address:'parent@example.test',metadata:{internetMessageId:messageId,familyNotification:{appointmentId},cancellationReceiptId:receiptId},...extra});
 const reply={fromEmail:'parent@example.test',messageId:'<reply@example.test>',inReplyTo:'<direct@example.test>',referencesHeader:'<newer@example.test>',subject:'Re: Session',bodyText:'Received, thanks.',gmailPayload:{headers:[{name:'From',value:'Parent <parent@example.test>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.test'}]}};
 beforeEach(()=>{
@@ -14,9 +14,10 @@ beforeEach(()=>{
   return [{affectedRows:1}];
  })};
  persist=vi.fn(async()=>({ingested:true,conversationId:44,messageId:99}));link=vi.fn();candidates=vi.fn(async()=>[{id:7},{id:8}]);
- route=createFamilyNotificationReplyRouter({db,persist,link,candidates,attachments:async()=>[],html:async()=>null});
+ confirmReceipt=vi.fn(async()=>({confirmed:true}));
+ route=createFamilyNotificationReplyRouter({db,persist,link,candidates,confirmReceipt,attachments:async()=>[],html:async()=>null});
 });
-const acknowledgments=()=>db.execute.mock.calls.filter(([sql])=>sql.includes('UPDATE cancellation_email_receipts')).map(([,params])=>params);
+const acknowledgments=()=>confirmReceipt.mock.calls.map(([input])=>[input.receiptId,input.agencyId,input.clientId,input.communicationId]);
 it('uses the direct cancellation parent, even when References contains a newer notice for the same child',async()=>{
  await route(reply);
  expect(persist).toHaveBeenCalledWith(expect.objectContaining({ownerUserId:12,verifiedParentMessageId:reply.inReplyTo,inReplyTo:reply.inReplyTo,referencesHeader:reply.referencesHeader}));

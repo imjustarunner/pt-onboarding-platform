@@ -125,10 +125,10 @@ describe('scoped message workspace', () => {
   });
   it('hides empty chats while retaining read conversations with messages', async () => {
     state.inboxChannel = 'group';
-    state.internalGroups = [{ groupId: 1, displayName: 'Empty payroll' }, { groupId: 2, displayName: 'Office', hasMessages: true, unreadCount: 0 }];
+    state.internalGroups = [{ groupId: 1, displayName: 'Empty example group' }, { groupId: 2, displayName: 'Example office', hasMessages: true, unreadCount: 0 }];
     await nextTick();
-    expect(wrapper.get('[aria-label="Your groups"]').text()).not.toContain('Empty payroll');
-    expect(wrapper.get('[aria-label="Your groups"]').text()).toContain('Office · Chat');
+    expect(wrapper.get('[aria-label="Your groups"]').text()).not.toContain('Empty example group');
+    expect(wrapper.get('[aria-label="Your groups"]').text()).toContain('Example office · Chat');
   });
   it('hides empty department mailboxes while retaining departments with read mail', () => {
     state.departmentInboxes = [{ id: 7, group_key: 'payroll', has_communications: false }, { id: 8, group_key: 'billing', has_communications: true }];
@@ -434,6 +434,57 @@ describe('Messages hub thread interactions', () => {
     expect(wrapper.findComponent({ name: 'TicketDetailModal' }).props()).toMatchObject({ ticketId: 4, agencyId: 2 });
     expect(routing.push).not.toHaveBeenCalled();
     expect(api.post.mock.calls.some(([url]) => url.endsWith('/reply') || url.endsWith('/messages'))).toBe(false);
+  });
+  it('allows native email replies when detail identifies a historical related ticket', async () => {
+    state.selected = null;
+    // The raw list row still has the historical ID. Resolved detail is the
+    // authority for the workflow and must not fall back to that stale row.
+    state.selectedConversation = { id: 20, agency_id: 2, channel: 'email', support_ticket_id: 793 };
+    const conversation = { ...state.selectedConversation, ticket_relationship: 'related_followup', is_ticketed_group: true, can_claim_ticket: true };
+    state.conversationPreview = { conversation, messages: [] };
+    await nextTick();
+    expect(state.ticketedEmailPreview).toBe(false);
+    expect(wrapper.findComponent({ name: 'EmailThreadReader' }).props('readOnly')).toBe(false);
+    expect(wrapper.find('.msg-hub-ticket-panel').exists()).toBe(false);
+    expect(state.canArchivePreviewTicket).toBe(false);
+    state.composeEmail('reply');
+    expect(openEmailComposer).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mode: 'reply', conversationId: 20, agencyId: 2 }));
+    expect(state.activeTicketId).toBeNull();
+    await state.claimPreviewTicket();
+    await state.closePreviewTicketWithoutReply();
+    state.openPreviewTicket();
+    expect(state.activeTicketId).toBeNull();
+    expect(api.post.mock.calls.some(([url]) => /\/claim$|\/close$|close-and-archive/.test(url))).toBe(false);
+    expect(state.conversationPreview.conversation.support_ticket_id).toBe(793);
+  });
+  it('retains canonical email ticket workflow controls after classification', async () => {
+    state.selected = null;
+    const conversation = { id: 20, agency_id: 2, channel: 'email', support_ticket_id: 793, ticket_relationship: 'email_workflow', ticket_status: 'open' };
+    state.selectedConversation = conversation;
+    state.conversationPreview = { conversation, messages: [] };
+    await nextTick();
+    expect(state.ticketedEmailPreview).toBe(true);
+    expect(state.canArchivePreviewTicket).toBe(true);
+    state.composeEmail('reply');
+    expect(state.activeTicketId).toBe(793);
+    expect(openEmailComposer).not.toHaveBeenCalled();
+  });
+  it('keeps ticket shortcuts permission gated at the top and out of every channel rail', async () => {
+    state.selected = null;
+    for (const channel of ['all', 'email', 'group', 'internal', 'secure', 'sms']) {
+      state.inboxChannel = channel;
+      await nextTick();
+      expect(wrapper.findAll('.msg-hub-rail-item').some(button => button.text().trim() === 'Tickets')).toBe(false);
+      expect(wrapper.find('[data-ticket-queue]').exists()).toBe(false);
+    }
+    state.authStore.user.role = 'support';
+    state.departmentInboxes = [{ id: 7, agency_id: 2, is_ticketed_group: true }];
+    await nextTick();
+    expect(wrapper.findAll('[data-ticket-queue]')).toHaveLength(2);
+    expect(wrapper.findAll('.msg-hub-rail-item').some(button => button.text().trim() === 'Tickets')).toBe(false);
+    await wrapper.get('[data-ticket-queue="mine"]').trigger('click');
+    expect(state.navId).toBe('my_tickets');
+    expect(state.isTicketQueue).toBe(true);
   });
   it('preserves an explicit new-text selection when the existing phone thread refreshes', async () => {
     state.selected = { ...person, methods: [{ id: 'sms', available: true }], preferredMethod: 'sms' };

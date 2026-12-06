@@ -6,13 +6,15 @@ import { emailClientCandidates, linkConversationClients } from './clientConversa
 import { persistInboundEmail } from './inboundEmailPersistence.service.js';
 import { readGmailBodyHtml } from '../utils/gmailMessageParse.shared.js';
 import { prepareInboundAttachments } from './communicationAttachments.service.js';
+import { recordCancellationReceiptConfirmation } from './cancellationReceiptConfirmation.service.js';
 
 // The login method does not decide where a family's reply is delivered. Existing
 // SSO charts and portal users share the agency's staffed Messages inbox.
 
 export function createFamilyNotificationReplyRouter({ db = pool, candidates = emailClientCandidates,
   persist = persistInboundEmail, link = linkConversationClients,
-  attachments = prepareInboundAttachments, html = readGmailBodyHtml } = {}) {
+  attachments = prepareInboundAttachments, html = readGmailBodyHtml,
+  confirmReceipt = recordCancellationReceiptConfirmation } = {}) {
   return async function ingest(input) {
     const { fromEmail, inReplyTo, referencesHeader, messageId, gmailPayload } = input;
     // In-Reply-To names the direct parent. References supplies context only when
@@ -76,15 +78,9 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
     // A direct authenticated response proves receipt of that exact cancellation
     // notice. Opens, automated responses and unrelated family mail do not.
     if(hasDirectParent && metadata.cancellationReceiptId && body) {
-      await db.execute(`UPDATE cancellation_email_receipts SET confirmed_at=COALESCE(confirmed_at,UTC_TIMESTAMP())
-        WHERE id=? AND agency_id=? AND client_id=? AND communication_id=? AND delivery_status='sent'`,
-      [metadata.cancellationReceiptId,delivery.agency_id,delivery.client_id,delivery.id]);
-      await db.execute(`UPDATE user_communications uc JOIN cancellation_email_receipts r
-        ON r.communication_id=uc.id AND r.agency_id=uc.agency_id AND r.client_id=uc.client_id
-        AND r.id=? AND r.delivery_status='sent' AND r.confirmed_at IS NOT NULL
-        SET uc.metadata=JSON_SET(COALESCE(uc.metadata,JSON_OBJECT()),
-        '$.cancellationReceiptConfirmedAt',DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%sZ'),
-        '$.cancellationReceiptMethod','authenticated_email_reply') WHERE uc.id=? AND uc.agency_id=?`,[metadata.cancellationReceiptId,delivery.id,delivery.agency_id]);
+      await confirmReceipt({ database: db, receiptId: metadata.cancellationReceiptId,
+        agencyId: delivery.agency_id, clientId: delivery.client_id, communicationId: delivery.id,
+        method: 'authenticated_email_reply' });
     }
     return result;
   };

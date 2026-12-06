@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
-vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn(async () => [{ id: 2 }]) } }));
+vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn(async () => [{ id: 2 }]), findById: vi.fn(async id => ({ id, role: 'staff', is_active: 1 })) } }));
+vi.mock('../agencyAccessProfiles.service.js', () => ({ accessProfileSchemaReady: vi.fn(async () => true), readAgencyAccess: vi.fn(async () => ({ role: 'staff', permissions: {} })) }));
 import pool from '../../config/database.js';
 import CommunicationInbox from '../../models/CommunicationInbox.model.js';
 import { requireConversationAccess } from '../communicationAccess.service.js';

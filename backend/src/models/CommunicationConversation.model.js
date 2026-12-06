@@ -6,6 +6,7 @@ import { decryptTicketMessageRow } from '../utils/supportTicketCrypto.js';
 import { groupEmailConversationSql, schoolGroupConversationSql, personalConversationUnreadSql } from '../services/groupEmailConversationPolicy.js';
 import { messageInboxPolicySql, messageInboxPolicyCteSql, INBOX_REVIEW_CATEGORIES, CLAIMED_TICKET_NOTICE_CATEGORY, claimedTicketEmailSql } from '../services/messageInboxPolicy.js';
 import { mailboxAccessCteSql, resolvedMailboxVisibilitySql } from '../services/privateMailboxPolicy.js';
+import { authoritativeConversationTicketSql, conversationTicketRelationshipSql, legacyEmailAppTicketSql } from '../services/conversationTicketPolicy.js';
 
 async function hydrateTicketMessageBodies(messages) {
   const ids = [...new Set(messages.map((m) => Number(m?.support_ticket_message_id)).filter(Boolean))];
@@ -52,10 +53,15 @@ class CommunicationConversation {
   static async findById(id, executor = pool) {
     const [rows] = await executor.execute(
       `SELECT c.*,
+              ${conversationTicketRelationshipSql()} AS ticket_relationship,
               (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END) AS owner_user_id,
-              (SELECT e.direction FROM support_ticket_email_messages e WHERE e.ticket_id=c.support_ticket_id
+              CASE WHEN ${legacyEmailAppTicketSql()} THEN
+                (SELECT m.direction FROM communication_messages m WHERE m.conversation_id=c.id
+                  AND COALESCE(m.is_internal_note,0)=0 AND COALESCE(m.send_status,'sent') IN ('sent','received')
+                  ORDER BY COALESCE(m.sent_at,m.created_at) DESC,m.id DESC LIMIT 1)
+              ELSE (SELECT e.direction FROM support_ticket_email_messages e WHERE e.ticket_id=c.support_ticket_id
                 AND (e.direction='inbound' OR e.send_status='sent')
-                ORDER BY COALESCE(e.sent_at,e.created_at) DESC,e.id DESC LIMIT 1) AS last_message_direction,
+                ORDER BY COALESCE(e.sent_at,e.created_at) DESC,e.id DESC LIMIT 1) END AS last_message_direction,
               i.owner_user_id AS inbox_owner_user_id,
               i.display_name AS inbox_display_name,
               i.from_email AS inbox_from_email,
@@ -65,7 +71,7 @@ class CommunicationConversation {
               u.last_name AS owner_last_name
        FROM communication_conversations c
        LEFT JOIN communication_inboxes i ON i.id = c.inbox_id
-       LEFT JOIN support_tickets t ON t.id = c.support_ticket_id
+       LEFT JOIN support_tickets t ON t.id = c.support_ticket_id AND ${authoritativeConversationTicketSql()}
        LEFT JOIN users u ON u.id = (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
        WHERE c.id = ?
        LIMIT 1`,
@@ -432,18 +438,19 @@ class CommunicationConversation {
          c.external_thread_id,c.support_ticket_id,c.last_message_at,c.updated_at,c.created_at
          FROM communication_conversations c
          LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
          WHERE ${accessWhere.join(' AND ')} ${feedBoundary.sql}
          LIMIT 18446744073709551615), ${messageInboxPolicyCteSql()}, page_conversations AS (
          SELECT c.id FROM authorized_conversations c
          LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
          LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+         LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
          WHERE ${categoryPredicate}
          ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}
          LIMIT ${lim} OFFSET ${off}
        )
        SELECT /*+ MAX_EXECUTION_TIME(12000) */ c.*,
+              ${conversationTicketRelationshipSql()} AS ticket_relationship,
               ${policy.category} AS message_category, (${policy.schoolAutoRead}) AS school_auto_read,
               (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END) AS owner_user_id,
               t.status AS ticket_status, t.claimed_by_user_id AS ticket_claimed_by_user_id,
@@ -517,7 +524,7 @@ class CommunicationConversation {
        FROM page_conversations page JOIN communication_conversations c ON c.id=page.id
        LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
        LEFT JOIN mailbox_access i ON i.id = c.inbox_id
-       LEFT JOIN support_tickets t ON t.id = c.support_ticket_id
+       LEFT JOIN support_tickets t ON t.id = c.support_ticket_id AND ${authoritativeConversationTicketSql()}
        LEFT JOIN users u ON u.id = (CASE WHEN t.id IS NOT NULL THEN t.claimed_by_user_id ELSE c.owner_user_id END)
        ORDER BY ${activitySql} ${sort === 'oldest' ? 'ASC' : 'DESC'}, c.id ${sort === 'oldest' ? 'ASC' : 'DESC'}` ,
       [...params, ...feedBoundary.params]
@@ -633,7 +640,7 @@ class CommunicationConversation {
     const noticeWhere = [...where];
     const accessible = `(SELECT c.id,c.agency_id,c.inbox_id,c.channel,c.status,c.starred,c.snoozed_until,c.is_unknown_sender,c.owner_user_id,c.support_ticket_id,c.due_at,c.last_message_at,c.created_at,c.external_thread_id,c.subject FROM communication_conversations c
       LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-      LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+      LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
       WHERE ${noticeWhere.join(' AND ')} LIMIT 18446744073709551615)`;
     // The accessible derived table enforces every visibility predicate first.
     // A single statement shares classification between badges and notice counts.
@@ -644,7 +651,7 @@ class CommunicationConversation {
     const classification = `WITH ${mailboxAccessCteSql({ agencyId, includeGlobal })}, authorized_conversations AS ${accessible}, ${messageInboxPolicyCteSql()}, classified_conversations AS (
         SELECT c.*,${policy.category} AS inbox_read_category
         FROM authorized_conversations c LEFT JOIN inbox_policy_matches inbox_policy ON inbox_policy.conversation_id=c.id
-        LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+        LEFT JOIN mailbox_access i ON i.id=c.inbox_id LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
         LIMIT 18446744073709551615
       )`;
     if (unreadOnly) {
@@ -687,7 +694,7 @@ class CommunicationConversation {
         (CASE WHEN c.inbox_read_category='correspondence' THEN ((${personalConversationUnreadSql(userId)}) AND NOT (${policy.schoolAutoRead}) AND (c.snoozed_until IS NULL OR c.snoozed_until<=NOW())) ELSE 0 END) AS is_unread
         FROM classified_conversations c
         LEFT JOIN mailbox_access i ON i.id=c.inbox_id
-        LEFT JOIN support_tickets t ON t.id=c.support_ticket_id
+        LEFT JOIN support_tickets t ON t.id=c.support_ticket_id AND ${authoritativeConversationTicketSql()}
         WHERE c.inbox_read_category IN ('correspondence','provider_assignments','enrollment_packets','email_notifications')
         LIMIT 18446744073709551615) visible
       GROUP BY inbox_id,channel,inbox_read_category`,params);

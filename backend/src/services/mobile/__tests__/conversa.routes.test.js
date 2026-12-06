@@ -19,19 +19,33 @@ vi.mock('../../../controllers/quickViewSurfaces.controller.js',()=>({qvListChatT
 vi.mock('../../../services/communicationAccess.service.js',()=>({requireConversationAccess:mocks.conversationAccess}));
 vi.mock('../../../services/unifiedInbox.service.js',()=>({updateConversation:vi.fn()}));
 vi.mock('../conversa.service.js',async importOriginal=>{const actual=await importOriginal();return {...actual,mobileConversaStore:{emailInbox:async(id,options)=>Promise.all([mocks.emails(id,options),options.includeCounts===false?[]:mocks.emailCounts(id,options.includeArchived,options.agencyId)]),archive:mocks.archive,emails:mocks.emails,emailCounts:mocks.emailCounts,archives:mocks.archives,extraCounts:mocks.extraCounts}};});
-vi.mock('../../../controllers/chatAttachments.controller.js',()=>({downloadSecureChatAttachment:vi.fn()}));
+vi.mock('../../../controllers/chatAttachments.controller.js',()=>({downloadChatAttachment:vi.fn()}));
 vi.mock('../documentationQueue.service.js',()=>({getMobileDocumentationQueue:vi.fn()}));
 vi.mock('../../../services/storage.service.js',()=>({default:{}}));
 import {listMobileAgencies} from '../agencyScope.service.js';
+import {downloadChatAttachment} from '../../../controllers/chatAttachments.controller.js';
 import {qvListChatChannels} from '../../../controllers/quickViewSurfaces.controller.js';
 import {getMobileWorkspaceCounts,postMobileSpam,postMobileKnownSender,patchMobileMessageState,getMobileInbox,patchMobileArchive,getMobileChatContext,getMobileFile,getMobileSmsLines,getMobileSmsRecipients,postMobileSms} from '../../../controllers/mobileConversa.controller.js';
 const request=()=>({quickView:{userId:3,agencyId:2,mobileDeviceSessionId:7},params:{id:'10',kind:'chat',threadId:'10'},query:{},headers:{},body:{archived:true,userId:999}});
 const response=()=>({set:vi.fn().mockReturnThis(),status:vi.fn().mockReturnThis(),json:vi.fn()});
-beforeEach(()=>{vi.resetAllMocks();listMobileAgencies.mockResolvedValue({agencies:[]});qvListChatChannels.mockImplementation((req,res)=>res.json({channels:[]}));mocks.access.mockResolvedValue(true);mocks.emails.mockResolvedValue([]);mocks.emailCounts.mockResolvedValue([]);mocks.archives.mockResolvedValue(new Map());mocks.extraCounts.mockResolvedValue({threads:{total:0,unread:0,needs:0},mentions:{total:0,unread:0,needs:0},files:{total:0,unread:0,needs:0}});mocks.threads.mockImplementation((req,res)=>res.json([{thread_id:10,thread_type:'client_secure',message_channel:'secure',participants:[{id:5,first_name:'Private',last_name:'Person'}],last_message:{id:50,body:'SENSITIVE MESSAGE',sender_user_id:5,created_at:'2026-11-06T10:00:00Z'},unread_count:1}]));});
+beforeEach(()=>{vi.resetAllMocks();listMobileAgencies.mockResolvedValue({agencies:[]});qvListChatChannels.mockImplementation((req,res)=>res.json({channels:[]}));mocks.access.mockResolvedValue(true);mocks.emails.mockResolvedValue([]);mocks.emailCounts.mockResolvedValue([]);mocks.archives.mockResolvedValue(new Map());mocks.extraCounts.mockResolvedValue({threads:{total:0,unread:0,needs:0},mentions:{total:0,unread:0,needs:0},files:{total:0,unread:0,needs:0}});mocks.threads.mockImplementation((req,res)=>res.json([{thread_id:10,thread_type:'client_secure',message_channel:'secure',participants:[{id:5,first_name:'SyntheticGivenName',last_name:'SyntheticFamilyName'}],last_message:{id:50,body:'SENSITIVE MESSAGE',sender_user_id:5,created_at:'2026-11-06T10:00:00Z'},unread_count:1}]));});
 it('does not let a legacy Quick View PIN session open the new mobile features',async()=>{for(const handler of [getMobileWorkspaceCounts,getMobileInbox,patchMobileArchive,getMobileChatContext,getMobileFile]){const req=request();delete req.quickView.mobileDeviceSessionId;const res=response();await handler(req,res,vi.fn());expect(res.status).toHaveBeenCalledWith(403);}expect(mocks.execute).not.toHaveBeenCalled();expect(mocks.access).not.toHaveBeenCalled();});
 it('archives only as the session user and checks current active agency access',async()=>{const req=request(),res=response();await patchMobileArchive(req,res,vi.fn());expect(mocks.access).toHaveBeenCalledWith(3,10,{requireActiveAgency:true});expect(mocks.archive).toHaveBeenCalledWith(3,'chat',10,true);});
 it('rechecks secure membership before returning names or file bytes',async()=>{mocks.access.mockRejectedValue(Object.assign(new Error('Access revoked'),{status:403}));const res=response();await getMobileChatContext(request(),res,vi.fn());expect(res.status).toHaveBeenCalledWith(403);expect(mocks.execute).not.toHaveBeenCalled();});
-it('does not put secure body text or full names in the combined inbox',async()=>{const res=response();await getMobileInbox(request(),res,vi.fn());const body=res.json.mock.calls[0][0];expect(body.items[0]).toMatchObject({category:'secure',title:'Pr••• Pe•••',preview:'Secure message · tap to unlock'});expect(JSON.stringify(body)).not.toContain('Private Person');expect(JSON.stringify(body)).not.toContain('SENSITIVE MESSAGE');expect(body.counts.all.unread).toBe(1);});
+it.each(['internal','secure'])('uses the shared attachment download after current mobile access checks for %s',async channel=>{
+ const req=request();req.params.attachmentId='50';const res=response(),next=vi.fn();
+ mocks.execute.mockResolvedValue([[{id:50,thread_id:10,message_channel:channel}]]);User.findById.mockResolvedValue({id:3,role:'provider'});
+ await getMobileFile(req,res,next);
+ expect(mocks.access).toHaveBeenCalledWith(3,10,{requireActiveAgency:true});
+ expect(downloadChatAttachment).toHaveBeenCalledWith(req,res,next);expect(req.user).toEqual({id:3,role:'provider'});
+});
+it('does not reach attachment storage after mobile thread access is revoked',async()=>{
+ const req=request();req.params.attachmentId='50';const res=response();
+ mocks.execute.mockResolvedValue([[{id:50,thread_id:10,message_channel:'internal'}]]);
+ mocks.access.mockRejectedValue(Object.assign(new Error('Access revoked'),{status:403}));
+ await getMobileFile(req,res,vi.fn());expect(res.status).toHaveBeenCalledWith(403);expect(downloadChatAttachment).not.toHaveBeenCalled();
+});
+it('does not put secure body text or full names in the combined inbox',async()=>{const res=response();await getMobileInbox(request(),res,vi.fn());const body=res.json.mock.calls[0][0];expect(body.items[0]).toMatchObject({category:'secure',title:'Sy••• Sy•••',preview:'Secure message · tap to unlock'});expect(JSON.stringify(body)).not.toContain('SyntheticGivenName');expect(JSON.stringify(body)).not.toContain('SyntheticFamilyName');expect(JSON.stringify(body)).not.toContain('SENSITIVE MESSAGE');expect(body.counts.all.unread).toBe(1);});
 it.each(['direct','groups','all'])('shows an invited named event group in %s without counting it twice in All',async suite=>{
  mocks.threads.mockImplementation((req,res)=>res.json([
   {thread_id:10,agency_id:20,thread_type:'group',message_channel:'internal',company_event_id:12,channel_name:'Our second anniversary',participants:[{id:5,first_name:'Avery'}],last_message:{id:50,body:'Choose a date together.',sender_user_id:5,created_at:'2026-11-06T10:00:00Z'},unread_count:1},

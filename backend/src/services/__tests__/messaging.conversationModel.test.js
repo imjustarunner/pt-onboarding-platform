@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 import pool from '../../config/database.js';
 import Conversation from '../../models/CommunicationConversation.model.js';
+import { authoritativeConversationTicketSql } from '../conversationTicketPolicy.js';
 beforeEach(() => { vi.clearAllMocks(); });
 describe('conversation persistence', () => {
   it('loads the newest messages and returns them in chronological order', async () => {
@@ -68,6 +69,26 @@ describe('conversation persistence', () => {
     pool.execute.mockResolvedValueOnce([{ insertId: 2 }]);
     await Conversation.addMessage({ conversationId: 1, direction: 'outbound', bodyText: 'Draft', sendStatus: 'preparing' });
     expect(pool.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['detail', 'list', 'summary', 'unread_summary'])('excludes related email app tickets consistently from %s ownership projections', async path => {
+    pool.execute.mockResolvedValue([[]]);
+    if (path === 'detail') await Conversation.findById(11);
+    if (path === 'list') await Conversation.list({ agencyId: 2, userId: 12, scopeToUserId: 12, filter: 'assigned' });
+    if (path === 'summary') await Conversation.attentionSummary({ agencyId: 2, userId: 12, scopeToUserId: 12 });
+    if (path === 'unread_summary') await Conversation.attentionSummary({ agencyId: 2, userId: 12, scopeToUserId: 12, unreadOnly: true });
+    const sql = pool.execute.mock.calls[0][0];
+    const joins = sql.match(/LEFT JOIN support_tickets t ON[^\n]+/g);
+    expect(joins.length).toBeGreaterThan(0);
+    expect(joins.every(join => join.includes(authoritativeConversationTicketSql()))).toBe(true);
+    if (path === 'detail' || path === 'list') {
+      expect(sql).toContain('AS ticket_relationship');
+      expect(sql).toContain("related_ticket.source_channel='app'");
+    }
+    if (path !== 'detail') {
+      expect(sql).toContain("private_box.kind='personal'");
+      expect(sql).toContain('inferred_owner_user_id');
+    }
   });
 
 });

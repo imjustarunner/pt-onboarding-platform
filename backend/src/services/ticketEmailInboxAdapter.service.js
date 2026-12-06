@@ -4,6 +4,7 @@ import CommunicationConversation from '../models/CommunicationConversation.model
 import CommunicationInbox from '../models/CommunicationInbox.model.js';
 import { classifyTicketHistoryMessage, parseEmailList } from './supportTicketEmailPolicy.js';
 import { DEPARTMENTAL_GROUPS, groupKeyForIdentity } from './departmentalGroupAccess.service.js';
+import { isEmailWorkTicket } from './conversationTicketAssociation.service.js';
 
 export function resolveTicketInbox(ticket, inboxes) {
   const recipients = new Set(parseEmailList(ticket.source_email_recipients));
@@ -229,12 +230,16 @@ export async function buildConversationContext(conversation) {
   }
 
   if (ticketLink || conversation.support_ticket_id) {
-    const tid = ticketLink?.entity_id || conversation.support_ticket_id;
+    // A historical extra link must not override the canonical email-work ID.
+    const tid = conversation.support_ticket_id || ticketLink?.entity_id;
     const [rows] = await pool.execute(
-      `SELECT id, subject, status, priority, topic, claimed_by_user_id, claimed_at FROM support_tickets WHERE id = ? LIMIT 1`,
-      [tid]
+      `SELECT id, subject, status, priority, topic, claimed_by_user_id, claimed_at,
+        source_channel,created_by_source_key FROM support_tickets WHERE id = ? AND agency_id <=> ? LIMIT 1`,
+      [tid, conversation.agency_id ?? null]
     );
-    if (rows[0]) ticket = rows[0];
+    if (rows[0]) ticket = { ...rows[0], relationship:
+      Number(conversation.support_ticket_id) === Number(rows[0].id) && isEmailWorkTicket(rows[0])
+        ? 'email_workflow' : 'related_followup' };
   }
 
   let recognized = null;

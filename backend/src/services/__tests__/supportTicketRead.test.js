@@ -26,3 +26,11 @@ it('can keep a ticket unread without modifying its work status', async () => {
   await markSupportTicketRead({ ticketId: 101, userId: 5, unread: true });
   expect(pool.execute.mock.calls.every(([, params]) => params[2] === 1)).toBe(true);
 });
+
+it('does not let reading related app work mark its legacy email conversation read', async () => {
+  await markSupportTicketRead({ ticketId: 101, userId: 5 });
+  const [sql] = pool.execute.mock.calls[1];
+  expect(sql).toContain("AND NOT (c.channel='email' AND EXISTS");
+  expect(sql).toContain("related_ticket.source_channel='app'");
+  expect(sql).toContain('related_ticket.agency_id <=> c.agency_id');
+});

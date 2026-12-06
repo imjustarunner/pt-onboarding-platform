@@ -1,9 +1,11 @@
 import { assertCompanyEventConversationMember, pruneUserCompanyEventConversations } from '../services/companyEventConversation.service.js';
 import { familyMessageVisibilitySql, assertCanReadFamilySecureMessage, describeFamilySecureThread } from '../services/familySecureMessageAccess.service.js';
 import {listMobileAgencies} from '../services/mobile/agencyScope.service.js';
-import {linkedInternalOrganizationSql,requireMobileThreadMembership} from '../services/mobile/conversa.service.js';
+import {linkedInternalOrganizationSql} from '../services/mobile/conversa.service.js';
+import { requireCurrentChatAgencyAccess, requireCurrentChatThreadAccess } from '../services/chatResourceAccess.service.js';
 import {mobileQaAgencyId,mobileQaScopeError} from '../services/mobile/qaConversaScope.service.js';
 import { assertSecureAttachmentPath } from '../services/secureChatAttachment.service.js';
+import { hasChatMessagesAnnouncementColumn, assertInternalChatAttachmentPath, chatAttachmentAccessFields } from '../utils/chatAttachmentPolicy.js';
 import { ensureClientSecureConversation, resolveClientForSecureRecipients, refreshClientSecureAccess } from '../services/clientSecureConversation.service.js';
 import { resolveSecureMessageClient, recordSecureMessageInChart } from '../services/secureMessageRecord.service.js';
 import { defaultChatChannel, recordSecureMessageEvent, recordSecureThreadOpen } from '../services/secureMessageBoundary.service.js';
@@ -20,19 +22,6 @@ async function hasChatMessageEncryptionColumns() {
     const [rows] = await pool.execute(
       `SELECT 1 FROM information_schema.columns
        WHERE table_schema = DATABASE() AND table_name = 'chat_messages' AND column_name = 'body_ciphertext'
-       LIMIT 1`
-    );
-    return rows?.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-async function hasChatMessagesAnnouncementColumn() {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT 1 FROM information_schema.columns
-       WHERE table_schema = DATABASE() AND table_name = 'chat_messages' AND column_name = 'announcement_id'
        LIMIT 1`
     );
     return rows?.length > 0;
@@ -268,26 +257,26 @@ function normalizeIncomingAttachment(raw) {
   return { filePath, mimeType, kind, width, height, byteSize, originalFilename };
 }
 
-async function loadAttachmentsForMessages(messageIds) {
+async function loadAttachmentsForMessages(messageIds, hasAnnouncementCol) {
   if (!messageIds.length) return new Map();
   if (!(await hasChatMessageAttachmentsTable())) return new Map();
   const placeholders = messageIds.map(() => '?').join(',');
   const [rows] = await pool.execute(
-    `SELECT id, message_id, file_path, mime_type, file_kind, width, height, byte_size, original_filename, created_at
-       FROM chat_message_attachments
-       WHERE message_id IN (${placeholders})
-       ORDER BY id ASC`,
+    `SELECT a.id, a.message_id, a.file_path, a.mime_type, a.file_kind, a.width, a.height, a.byte_size,
+            a.original_filename, a.created_at, t.message_channel, ${hasAnnouncementCol ? 'm.announcement_id' : 'NULL AS announcement_id'}
+       FROM chat_message_attachments a
+       JOIN chat_messages m ON m.id=a.message_id JOIN chat_threads t ON t.id=m.thread_id
+       WHERE a.message_id IN (${placeholders})
+       ORDER BY a.id ASC`,
     messageIds
   );
-  const baseUrl = String(process.env.BACKEND_PUBLIC_URL || process.env.BACKEND_URL || '').replace(/\/$/, '');
   const out = new Map();
   for (const r of rows || []) {
     const arr = out.get(Number(r.message_id)) || [];
     arr.push({
       id: Number(r.id),
       file_path: r.file_path,
-      file_url: r.file_path.startsWith('secure-messages/') ? null : `${baseUrl}/uploads/${r.file_path}`,
-      downloadPath: r.file_path.startsWith('secure-messages/') ? `/chat/attachments/${r.id}` : null,
+      ...chatAttachmentAccessFields(r),
       mime_type: r.mime_type || null,
       file_kind: r.file_kind || 'file',
       width: r.width != null ? Number(r.width) : null,
@@ -356,40 +345,11 @@ async function loadReactionsForMessages(messageIds, viewerUserId) {
 }
 
 async function assertAgencyOrOrgAccess(reqUser, agencyId, organizationId = null) {
-  if (reqUser.role === 'super_admin') return true;
-  // Direct user_agencies check (handles club managers in affiliation-type orgs)
-  const [direct] = await pool.execute(
-    'SELECT 1 FROM user_agencies WHERE user_id = ? AND agency_id = ? LIMIT 1',
-    [reqUser.id, agencyId]
-  );
-  if (direct?.length > 0) return true;
-  const agencies = await User.getAgencies(reqUser.id);
-  const ids = (agencies || []).map((a) => Number(a?.id)).filter(Boolean);
-  const okAgency = ids.includes(Number(agencyId));
-  const okOrg = organizationId ? ids.includes(Number(organizationId)) : false;
-  if (!okAgency && !okOrg) {
-    const err = new Error('Access denied to this agency');
-    err.status = 403;
-    throw err;
-  }
-  return true;
+  return requireCurrentChatAgencyAccess(reqUser, agencyId, organizationId);
 }
 
 export async function assertThreadAccess(reqUserId, threadId, {requireActiveAgency=false}={}) {
-  await refreshClientSecureAccess(threadId, reqUserId);
-  if (await assertCompanyEventConversationMember({ threadId, userId: reqUserId })) return true;
-  if(requireActiveAgency)return requireMobileThreadMembership(reqUserId,threadId);
-  const [rows] = await pool.execute(
-    'SELECT 1 FROM chat_thread_participants WHERE thread_id = ? AND user_id = ? LIMIT 1',
-    [threadId, reqUserId]
-  );
-  const ok = rows.length > 0;
-  if (!ok) {
-    const err = new Error('Access denied to this chat thread');
-    err.status = 403;
-    throw err;
-  }
-  return true;
+  return requireCurrentChatThreadAccess(reqUserId, threadId, { requireActiveAgency });
 }
 
 async function otherUserAllowedInAgency(otherUserId, agencyId, organizationId = null) {
@@ -431,7 +391,8 @@ async function userInAgency(userId, agencyId) {
 
 /**
  * Reuse an existing direct thread between two users when one already exists.
- * Prefers school-scoped threads when organizationId is provided, then unread/recent activity.
+ * With an explicit compose scope, unread/recent activity ranks only threads
+ * inside that organization and school scope.
  */
 export async function findExistingDirectThreadBetweenUsers(
   meUserId,
@@ -467,9 +428,9 @@ export async function findExistingDirectThreadBetweenUsers(
        ON p_other.thread_id = t.id AND p_other.user_id = ?
      WHERE t.thread_type = 'direct' AND t.message_channel = ?
        AND (? <> 'secure' OR t.agency_id = ?)
-       ${strictAgencyId?'AND t.agency_id = ? AND t.organization_id IS NULL AND (SELECT COUNT(*) FROM chat_thread_participants exact_members WHERE exact_members.thread_id=t.id)=2':''}
+       ${strictAgencyId?'AND t.agency_id = ? AND (t.organization_id <=> ?) AND (SELECT COUNT(*) FROM chat_thread_participants exact_members WHERE exact_members.thread_id=t.id)=2':''}
      GROUP BY t.id, t.agency_id, t.organization_id, t.updated_at`,
-    [me, me, me, me, other, messageChannel, messageChannel, requestedAgencyId,...(strictAgencyId?[strictAgencyId]:[])]
+    [me, me, me, me, other, messageChannel, messageChannel, requestedAgencyId,...(strictAgencyId?[strictAgencyId, organizationId || null]:[])]
   );
   if (!rows?.length) return null;
 
@@ -507,7 +468,7 @@ export async function findExistingDirectThreadBetweenUsers(
   };
 }
 
-/** Pick an agency both users can use for a direct thread (shared membership preferred). */
+/** Validate the explicitly selected compose organization; never choose another. */
 async function resolveDirectThreadAgencyId(
   meUserId,
   otherUserId,
@@ -526,23 +487,6 @@ async function resolveDirectThreadAgencyId(
     if (meInAgency || meInOrg) {
       return reqAgency;
     }
-  }
-
-  const [shared] = await pool.execute(
-    `SELECT ua1.agency_id AS id
-     FROM user_agencies ua1
-     INNER JOIN user_agencies ua2 ON ua2.agency_id = ua1.agency_id
-     INNER JOIN agencies a ON a.id = ua1.agency_id
-     WHERE ua1.user_id = ? AND ua2.user_id = ?
-       AND LOWER(COALESCE(a.organization_type, 'agency')) IN ('agency', 'organization', '')
-     ORDER BY CASE WHEN ua1.agency_id = ? THEN 0 ELSE 1 END, a.name ASC
-     LIMIT 1`,
-    [meUserId, otherUserId, reqAgency]
-  );
-  if (shared.length) return Number(shared[0].id);
-
-  if (isSuperAdmin && (await otherUserAllowedInAgency(otherUserId, reqAgency, organizationId))) {
-    return reqAgency;
   }
 
   return null;
@@ -629,6 +573,7 @@ export async function findOrCreateDirectThread(agencyId, organizationId, userAId
        AND (t.organization_id <=> ?)
        AND t.thread_type = 'direct' AND t.message_channel = ?
        AND tp.user_id IN (?, ?)
+       AND (SELECT COUNT(*) FROM chat_thread_participants all_members WHERE all_members.thread_id=t.id) = 2
      GROUP BY tp.thread_id
      HAVING COUNT(DISTINCT tp.user_id) = 2
      LIMIT 1`,
@@ -1166,12 +1111,14 @@ export const listMyThreads = async (req, res, next) => {
 
 export const createOrGetDirectThread = async (req, res, next) => {
   try {
-    const agencyId = req.body.agencyId ? parseInt(req.body.agencyId, 10) : null;
-    const otherUserId = req.body.otherUserId ? parseInt(req.body.otherUserId, 10) : null;
-    const organizationId = req.body.organizationId ? parseInt(req.body.organizationId, 10) : null;
-    if (!agencyId || !otherUserId) {
+    const agencyId = Number(req.body.agencyId);
+    const otherUserId = Number(req.body.otherUserId);
+    const organizationId = req.body.organizationId == null || req.body.organizationId === '' ? null : Number(req.body.organizationId);
+    if (![agencyId, otherUserId].every(id => Number.isSafeInteger(id) && id > 0)
+      || (organizationId != null && (!Number.isSafeInteger(organizationId) || organizationId < 1))) {
       return res.status(400).json({ error: { message: 'agencyId and otherUserId are required' } });
     }
+    if (mobileQaAgencyId(req) && agencyId !== mobileQaAgencyId(req)) throw mobileQaScopeError();
     // Allow org-scoped chat creation for school portal users who have org access
     // (even if they are not directly in the agency), but require the org to be affiliated to the agency.
     if (organizationId) {
@@ -1197,7 +1144,7 @@ export const createOrGetDirectThread = async (req, res, next) => {
     const existing = await findExistingDirectThreadBetweenUsers(me, otherUserId, {
       requestedAgencyId: agencyId,
       organizationId,
-      strictAgencyId:mobileQaAgencyId(req)
+      strictAgencyId: agencyId
     });
     if (existing?.threadId) {
       if(mobileQaAgencyId(req)&&Number(existing.agencyId)!==mobileQaAgencyId(req))throw mobileQaScopeError();
@@ -1415,7 +1362,7 @@ export const listMessages = async (req, res, next) => {
     const parsed = req.query.limit ? parseInt(req.query.limit, 10) : null;
     const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 200) : 60;
     const hasEncryptionCols = await hasChatMessageEncryptionColumns();
-    const hasAnnouncementCol = await hasChatMessagesAnnouncementColumn();
+    const hasAnnouncementCol = await hasChatMessagesAnnouncementColumn(pool);
     const hasParentCol = await hasParentMessageColumn();
     const subjectCol = await hasChatMessagesSubjectColumn() ? ', m.subject' : ', NULL AS subject';
     const topicCol = await hasChatMessagesTopicColumn() ? ', m.topic_id' : ', NULL AS topic_id';
@@ -1470,7 +1417,7 @@ export const listMessages = async (req, res, next) => {
     const messageIds = ordered.map((m) => Number(m.id)).filter(Boolean);
     const [attachmentsByMessage, reactionsByMessage, mentionsByMessage, replyCounts, viewedMessageIds] =
       await Promise.all([
-        summaryOnly ? Promise.resolve(new Map()) : loadAttachmentsForMessages(messageIds),
+        summaryOnly ? Promise.resolve(new Map()) : loadAttachmentsForMessages(messageIds, hasAnnouncementCol),
         summaryOnly ? Promise.resolve(new Map()) : loadReactionsForMessages(messageIds, me),
         summaryOnly ? Promise.resolve(new Map()) : loadMentionsForMessages(messageIds),
         // Reply counts only meaningful for root timeline
@@ -1573,7 +1520,10 @@ export const sendMessage = async (req, res, next) => {
     if (clientParticipants.length && t.thread_type !== 'client_secure') {
       return res.status(409).json({ error: { message: 'Open the client’s shared secure conversation to message guardians and the care team together' } });
     }
-    if (isSecureMessage) for (const attachment of incomingAttachments) assertSecureAttachmentPath(attachment.filePath, threadId, req.user.id);
+    for (const attachment of incomingAttachments) {
+      if (isSecureMessage) assertSecureAttachmentPath(attachment.filePath, threadId, req.user.id);
+      else assertInternalChatAttachmentPath(attachment.filePath, threadId, req.user.id);
+    }
     const recordClientId = isSecureMessage ? await resolveSecureMessageClient({ agencyId, threadId, clientId: t.client_id || req.body?.clientId }) : null;
     const evId = t.company_event_id ? Number(t.company_event_id) : null;
     const isSbEventThread =
@@ -1819,7 +1769,7 @@ export const sendMessage = async (req, res, next) => {
       });
     }
 
-    const hasAnnouncementCol = await hasChatMessagesAnnouncementColumn();
+    const hasAnnouncementCol = await hasChatMessagesAnnouncementColumn(pool);
     const annCol = hasAnnouncementCol ? ', m.announcement_id' : '';
     const parentCol = hasParentCol ? ', m.parent_message_id' : '';
     const [row] = await pool.execute(
@@ -1840,7 +1790,7 @@ export const sendMessage = async (req, res, next) => {
     out.mentioned_user_ids = mentionedIds;
     out.reply_count = 0;
     out.last_reply_at = null;
-    out.attachments = (await loadAttachmentsForMessages([insertedMessageId])).get(insertedMessageId) || [];
+    out.attachments = (await loadAttachmentsForMessages([insertedMessageId], hasAnnouncementCol)).get(insertedMessageId) || [];
     out.reactions = (await loadReactionsForMessages([insertedMessageId], req.user.id)).get(insertedMessageId) || [];
     res.status(201).json(out);
   } catch (e) {

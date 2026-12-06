@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
-vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn() } }));
+vi.mock('../../models/User.model.js', () => ({ default: { getAgencies: vi.fn(), findById: vi.fn() } }));
+vi.mock('../agencyAccessProfiles.service.js', () => ({ accessProfileSchemaReady: vi.fn(async () => true), readAgencyAccess: vi.fn(async () => ({ role: 'provider', permissions: {} })) }));
+vi.mock('../sharedCareNumber.service.js', () => ({ configuredReminderNumberId: vi.fn(async () => null) }));
 import pool from '../../config/database.js';
 import User from '../../models/User.model.js';
 import { requireConversationAccess } from '../communicationAccess.service.js';
-beforeEach(() => { vi.resetAllMocks(); pool.execute.mockResolvedValue([[]]); User.getAgencies.mockResolvedValue([{ id: 2 }]); });
+beforeEach(() => { vi.clearAllMocks(); pool.execute.mockReset().mockResolvedValue([[]]); User.findById.mockResolvedValue({ id: 5, role: 'provider', is_active: 1 }); User.getAgencies.mockResolvedValue([{ id: 2 }]); });
 describe('conversation and attachment access', () => {
   it('denies another tenant even for an agency admin', async () => {
     pool.execute.mockResolvedValueOnce([[{ id: 1, agency_id: 3 }]]);

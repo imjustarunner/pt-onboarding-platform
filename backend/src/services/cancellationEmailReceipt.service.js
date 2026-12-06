@@ -4,6 +4,7 @@ import { maybeEncryptNotePayload, maybeDecryptNotePayload } from './clinicalNote
 import { publicAppBaseUrl } from './contactReminderToken.service.js';
 import { escapeNoticeHtml } from './scheduleNoticeMessage.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
+import { recordCancellationReceiptConfirmation, recordCancellationReceiptDelivery } from './cancellationReceiptConfirmation.service.js';
 
 export const needsCancellationReceipt = facts => facts?.absenceSource === 'cancel_day' && facts.urgent !== false && facts.emailOnly === true;
 const hash = token => createHash('sha256').update(token).digest('hex');
@@ -16,7 +17,8 @@ export function appendCancellationReceipt(message, url) {
 
 export function createCancellationEmailReceipts(overrides = {}) {
   const d = { database: pool, now: () => new Date(), encrypt: maybeEncryptNotePayload, decrypt: maybeDecryptNotePayload,
-    baseUrl: publicAppBaseUrl, randomToken: () => randomBytes(32).toString('base64url'), ...overrides };
+    baseUrl: publicAppBaseUrl, randomToken: () => randomBytes(32).toString('base64url'),
+    confirmReceipt: recordCancellationReceiptConfirmation, recordDelivery: recordCancellationReceiptDelivery, ...overrides };
   async function issue({ agencyId, clientId, providerId, actorUserId, appointmentId = null, schoolHistoryId = null, deliveryType, deliveryKey, recipient, recipientUserId = null, communicationId = null }) {
     if (![agencyId, clientId, providerId, actorUserId].every(n => Number.isSafeInteger(Number(n)) && Number(n) > 0)
       || !['appointment', 'school_roster'].includes(deliveryType) || !recipient || !deliveryKey) throw fail('A scoped cancellation delivery is required.', 400);
@@ -32,8 +34,7 @@ export function createCancellationEmailReceipts(overrides = {}) {
     return { id:Number(row.id), url:`${base.origin}/api/public/cancellation-receipt/${d.decrypt(row.token_payload)}` };
   }
   async function sent(id, status, communicationId = null) {
-    await d.database.execute('UPDATE cancellation_email_receipts SET delivery_status=?,communication_id=COALESCE(?,communication_id) WHERE id=?', [status,communicationId,id]);
-    if (communicationId) await d.database.execute("UPDATE user_communications SET metadata=JSON_SET(COALESCE(metadata,JSON_OBJECT()),'$.cancellationReceiptId',?) WHERE id=?", [id,communicationId]);
+    return d.recordDelivery({ database: d.database, receiptId: id, status, communicationId });
   }
   async function inspect(token) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(String(token))) throw fail('This receipt link is unavailable. Please use the link in your cancellation email.', 404);
@@ -50,10 +51,9 @@ export function createCancellationEmailReceipts(overrides = {}) {
     if (state.confirmed) return state;
     // GET never updates this row. A deliberate POST records one recipient action,
     // not an authenticated identity, clinical signature, read pixel, or RSVP.
-    await d.database.execute("UPDATE cancellation_email_receipts SET confirmed_at=UTC_TIMESTAMP() WHERE token_hash=? AND confirmed_at IS NULL AND delivery_status='sent' AND expires_at>UTC_TIMESTAMP()", [hash(token)]);
-    const [[row]] = await d.database.execute('SELECT id,confirmed_at,communication_id FROM cancellation_email_receipts WHERE token_hash=?', [hash(token)]);
-    if (!row?.confirmed_at) throw fail('We could not record receipt. Please try again.', 409);
-    if (row.communication_id) await d.database.execute("UPDATE user_communications SET metadata=JSON_SET(COALESCE(metadata,JSON_OBJECT()),'$.cancellationReceiptConfirmedAt',?,'$.cancellationReceiptMethod','recipient_button') WHERE id=?", [row.confirmed_at,row.communication_id]);
+    const result = await d.confirmReceipt({ database: d.database, tokenHash: hash(token),
+      method: 'recipient_button', requireUnexpired: true });
+    if (!result.confirmed) throw fail('We could not record receipt. Please try again.', 409);
     return { confirmed:true };
   }
   return { issue, sent, inspect, confirm };

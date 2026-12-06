@@ -4,6 +4,7 @@ import Client from '../models/Client.model.js';
 import Agency from '../models/Agency.model.js';
 import Task from '../models/Task.model.js';
 import { buildConversationContext } from './ticketEmailInboxAdapter.service.js';
+import { ensureConversationFollowupTicket } from './conversationTicketAssociation.service.js';
 
 const LINK_TYPES = new Set(['client', 'school', 'guardian', 'provider', 'referral', 'task', 'ticket']);
 
@@ -59,51 +60,10 @@ export async function createTicketFromConversation(
   conversationId,
   { userId, schoolOrganizationId, subject, question, clientId, priority } = {}
 ) {
-  const conv = await CommunicationConversation.findById(conversationId);
-  if (!conv) throw new Error('Conversation not found');
-  const links = await CommunicationConversation.listLinks(conversationId);
-  const linkedSchool = links.find((l) => l.entity_type === 'school');
-  const linkedClient = links.find((l) => l.entity_type === 'client');
-
-  const schoolId = parseInt(schoolOrganizationId || linkedSchool?.entity_id, 10);
-  if (!schoolId) throw new Error('schoolOrganizationId is required (attach a school first or pass one)');
-
-  const q =
-    String(question || '').trim() ||
-    [
-      `Created from Communications Inbox conversation #${conv.id}`,
-      conv.subject ? `Subject: ${conv.subject}` : null,
-      conv.last_message_preview || null
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-  const subj = String(subject || conv.subject || 'Inbox follow-up').trim().slice(0, 255);
-  const cid = parseInt(clientId || linkedClient?.entity_id, 10) || null;
-  const pri = ['low', 'medium', 'high'].includes(String(priority || '').toLowerCase())
-    ? String(priority).toLowerCase()
-    : 'medium';
-
-  const [result] = await pool.execute(
-    `INSERT INTO support_tickets
-     (school_organization_id, agency_id, client_id, subject, question, status, priority,
-      source_channel, created_by_user_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'open', ?, 'app', ?, NOW(), NOW())`,
-    [schoolId, conv.agency_id || null, cid, subj, q, pri, userId || null]
-  );
-  const ticketId = result.insertId;
-  await CommunicationConversation.update(conversationId, {});
-  await pool.execute(
-    `UPDATE communication_conversations SET support_ticket_id = COALESCE(support_ticket_id, ?) WHERE id = ?`,
-    [ticketId, conversationId]
-  ).catch(() => {});
-  await CommunicationConversation.upsertLink(conversationId, 'ticket', ticketId, subj);
-  if (cid) await CommunicationConversation.upsertLink(conversationId, 'client', cid, null);
-  await CommunicationConversation.upsertLink(conversationId, 'school', schoolId, null);
-
-  const [rows] = await pool.execute(`SELECT * FROM support_tickets WHERE id = ? LIMIT 1`, [ticketId]);
+  const result = await ensureConversationFollowupTicket(conversationId,
+    { userId, schoolOrganizationId, subject, question, clientId, priority }, { database: pool });
   return {
-    ticket: rows[0] || { id: ticketId },
+    ...result,
     context: await buildConversationContext(await CommunicationConversation.findById(conversationId))
   };
 }

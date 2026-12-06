@@ -39,7 +39,7 @@ import {
   removeChannelMember,
   leaveChannel
 } from '../controllers/chatChannels.controller.js';
-import { downloadSecureChatAttachment, uploadChatAttachment } from '../controllers/chatAttachments.controller.js';
+import { downloadChatAttachment, uploadChatAttachment } from '../controllers/chatAttachments.controller.js';
 import {
   addReaction,
   removeReaction,
@@ -122,7 +122,7 @@ router.get('/threads/:threadId/secure-events', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-router.get('/attachments/:attachmentId', downloadSecureChatAttachment);
+router.get('/attachments/:attachmentId', downloadChatAttachment);
 router.get('/threads', listMyThreads);
 router.post('/threads/direct', createOrGetDirectThread);
 router.post('/threads/group', createGroupThread);

@@ -9,8 +9,8 @@ import Conversation from '../../models/CommunicationConversation.model.js';
 import {createFamilyNotificationReplyRouter} from '../familyNotificationReplyRouting.service.js';
 import {persistInboundEmail} from '../inboundEmailPersistence.service.js';
 import {runUnknownSenderReclassificationTick} from '../senderTrust.service.js';
-const socket=process.env.SCHOOL_FAMILY_TEST_SOCKET;
-const enabled=!!socket&&socket.startsWith('/private/tmp/pt-school-family-validation-')&&socket.endsWith('/mysql.sock');
+const socket=process.env.SCHOOL_FAMILY_TEST_SOCKET || process.env.CONVERSA_TEST_MYSQL_SOCKET;
+const enabled=!!socket&&(socket.startsWith('/private/tmp/pt-school-family-validation-') || socket.startsWith('/tmp/conversa-candidate-mysql-'))&&socket.endsWith('/mysql.sock');
 const name=`codex_family_release_${process.pid}`;
 let admin,route;
 const reply={fromEmail:'parent@example.test',messageId:'<reply@example.test>',inReplyTo:'<direct@example.test>',referencesHeader:'<newer@example.test>',subject:'Re: Session',bodyText:'Received, thanks.',gmailPayload:{headers:[{name:'From',value:'Parent <parent@example.test>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.test'}]}};
@@ -70,7 +70,7 @@ beforeAll(async()=>{
 },30000);
 beforeEach(async()=>{
  if(!enabled)return;
- await state.db.query(`DELETE FROM communication_email_receipts; DELETE FROM communication_conversations; DELETE FROM cancellation_email_receipts; DELETE FROM user_communications;
+ await state.db.query(`DELETE FROM communication_email_receipts; DELETE FROM communication_conversations; DELETE FROM support_tickets; DELETE FROM cancellation_email_receipts; DELETE FROM user_communications;
  INSERT INTO user_communications(id,agency_id,client_id,recipient_address,template_type,channel,delivery_status,metadata) VALUES
  (51,2,7,'parent@example.test','session_cancellation','email','sent',JSON_OBJECT('internetMessageId','<direct@example.test>','familyNotification',JSON_OBJECT('appointmentId',20),'cancellationReceiptId',30)),
  (52,2,7,'parent@example.test','session_cancellation','email','sent',JSON_OBJECT('internetMessageId','<newer@example.test>','familyNotification',JSON_OBJECT('appointmentId',21),'cancellationReceiptId',31)),
@@ -122,4 +122,44 @@ it.skipIf(!enabled)('retains threading when the exact direct notification alread
  INSERT INTO communication_messages(conversation_id,channel,direction,internet_message_id,send_status) VALUES(901,'email','outbound','<direct@example.test>','sent');
  INSERT INTO communication_links(conversation_id,entity_type,entity_id) VALUES(901,'client',7);`);
  expect(await route(reply)).toMatchObject({conversationId:901});
+});
+
+it.skipIf(!enabled)('keeps legacy app links from widening or hiding personal and assigned email in lists and counts', async () => {
+ await state.db.query(`INSERT INTO communication_inboxes(id,agency_id,sender_identity_id,identity_key,display_name,from_email,kind,owner_user_id)
+   VALUES(10,2,1,'personal_12','Synthetic provider','provider@example.test','personal',12),
+     (20,2,1,'personal_13','Other provider','other@example.test','personal',13);
+ INSERT INTO support_tickets(id,agency_id,status,claimed_by_user_id,source_channel)
+   VALUES(201,2,'closed',13,'app'),(202,2,'open',12,'app'),(203,2,'open',13,'app'),(204,2,'open',12,'app');
+ INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,status,support_ticket_id,is_unknown_sender)
+   VALUES(1001,2,10,12,'email','Own personal mail','needs_reply',201,0),
+     (1002,2,20,13,'email','Other personal mail','needs_reply',202,0),
+     (1003,2,1,12,'email','Assigned mail','needs_reply',203,0),
+     (1004,2,1,13,'email','Other assigned mail','needs_reply',204,0);
+ INSERT INTO communication_messages(conversation_id,channel,direction,send_status,body_text)
+   VALUES(1001,'email','inbound','received','Synthetic one'),(1002,'email','inbound','received','Synthetic two'),
+     (1003,'email','inbound','received','Synthetic three'),(1004,'email','inbound','received','Synthetic four');`);
+ const rows=await providerInbox(12);
+ expect(rows.map(row=>row.id).sort()).toEqual([1001,1003]);
+ expect(rows.every(row=>row.owner_user_id===12 && row.ticket_relationship==='related_followup' && row.ticket_status===null)).toBe(true);
+ const own=await Conversation.findById(1001);
+ expect(own).toMatchObject({owner_user_id:12,status:'needs_reply',support_ticket_id:201,ticket_status:null,
+   ticket_relationship:'related_followup',last_message_direction:'inbound'});
+ const options={agencyId:2,userId:12,scopeToUserId:12,channel:'email',includeGlobal:false};
+ const summary=await Conversation.attentionSummary(options);
+ expect(summary.unread).toBe(2);expect(summary.assignedToYou).toBe(2);expect(summary.unreadViews.tickets).toBe(0);
+ expect(await Conversation.attentionSummary({...options,unreadOnly:true})).toMatchObject({unread:2});
+ expect((await Conversation.list({...options,filter:'assigned'})).map(row=>row.id).sort()).toEqual([1001,1003]);
+ expect(await providerInbox(12,'all',3)).toEqual([]);
+});
+
+it.skipIf(!enabled)('preserves canonical email and nonemail legacy claimant ownership', async () => {
+ await state.db.query(`INSERT INTO support_tickets(id,agency_id,status,claimed_by_user_id,source_channel)
+   VALUES(205,2,'open',12,'email'),(206,2,'open',12,'app');
+ INSERT INTO communication_conversations(id,agency_id,inbox_id,owner_user_id,channel,subject,status,support_ticket_id,is_unknown_sender)
+   VALUES(1005,2,1,13,'email','Canonical email','needs_reply',205,0),
+     (1006,2,1,13,'call','Legacy call','needs_reply',206,0);`);
+ for(const id of [1005,1006])expect(await Conversation.findById(id)).toMatchObject({owner_user_id:12,ticket_status:'open',ticket_relationship:null});
+ expect((await providerInbox(12)).map(row=>row.id)).toEqual([1005]);
+ const calls=await Conversation.list({agencyId:2,userId:12,scopeToUserId:12,channel:'call',includeGlobal:false});
+ expect(calls.map(row=>row.id)).toEqual([1006]);
 });

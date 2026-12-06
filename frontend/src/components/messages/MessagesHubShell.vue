@@ -156,9 +156,6 @@
             >{{ inboxBadgeCount(item.id) }}</span>
           </button>
         </div>
-        <div v-if="canUseTickets && !isTicketQueue" class="msg-hub-rail-section">
-          <button type="button" class="msg-hub-rail-item" @click="selectTicketQueue('tickets')">Tickets</button>
-        </div>
         <div v-if="peopleNavItems.length" class="msg-hub-rail-section">
           <p class="msg-hub-rail-label">People</p>
           <button
@@ -703,9 +700,10 @@
                     <p v-if="msg.to?.length" class="msg-hub-email-recipients">To: {{ msg.to.map((a) => a.email || a).join(', ') }}<template v-if="msg.cc?.length"> · CC: {{ msg.cc.map((a) => a.email || a).join(', ') }}</template></p>
                     <p v-if="msg.bodyPreview" class="msg-hub-bubble-body">{{ msg.bodyPreview }}</p>
                     <div v-if="msg.attachments?.length" class="msg-hub-bubble-atts">
+                      <template v-for="att in msg.attachments" :key="att.id || att.file_path">
+                      <AuthorizedChatAttachment v-if="att.privatePreview" :attachment="att" :enabled="!inboxReadsSuspended" :scope-key="[authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId, agencyId, msg.meta?.threadId].join(':')" />
                       <a
-                        v-for="att in msg.attachments"
-                        :key="att.id || att.file_path"
+                        v-else
                         class="msg-hub-att-link"
                         :href="att.downloadPath ? '#' : att.file_url"
                         @click="downloadHubAttachment($event, att)"
@@ -720,6 +718,7 @@
                         />
                         <span v-else>{{ att.original_filename || 'Attachment' }}</span>
                       </a>
+                      </template>
                     </div>
                     <div class="msg-hub-bubble-meta">
                       <button
@@ -829,9 +828,10 @@
                   </div>
                   <p v-if="msg.bodyPreview" class="msg-hub-bubble-body">{{ msg.bodyPreview }}</p>
                   <div v-if="msg.attachments?.length" class="msg-hub-bubble-atts">
+                    <template v-for="att in msg.attachments" :key="att.id || att.file_path">
+                    <AuthorizedChatAttachment v-if="att.privatePreview" :attachment="att" :enabled="!inboxReadsSuspended" :scope-key="[authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId, agencyId, msg.meta?.threadId].join(':')" />
                     <a
-                      v-for="att in msg.attachments"
-                      :key="att.id || att.file_path"
+                      v-else
                       class="msg-hub-att-link"
                       :href="att.downloadPath ? '#' : att.file_url"
                         @click="downloadHubAttachment($event, att)"
@@ -846,6 +846,7 @@
                       />
                       <span v-else>{{ att.original_filename || 'Attachment' }}</span>
                     </a>
+                    </template>
                   </div>
                   <div
                     v-if="isChatChannel(msg.channel)"
@@ -1753,6 +1754,7 @@ import ConversaIcon from '../../components/conversa/ConversaIcon.vue';
 import ConversaBadge from '../../components/conversa/ConversaBadge.vue';
 import ConversaMailbox from '../conversa/ConversaMailbox.vue';
 import { downloadAttachment } from '../../utils/communicationAttachments';
+import AuthorizedChatAttachment from './AuthorizedChatAttachment.vue';
 import { groupEmailThreads, groupSecureTopics, emailComposeTarget, emailReplyRecipients } from '../../utils/messageThreads';
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -1781,6 +1783,7 @@ import { canAccessTicketDesk } from '../../utils/ticketAccess';
 import TicketDetailModal from '../tickets/TicketDetailModal.vue';
 import { mergeInboxSummaries, uniqueMessageRows, groupMailboxes } from '../../utils/messageWorkspace';
 import { createConversaReadLane } from '../../utils/conversaReadLane';
+import { createConversaReadContext } from '../../utils/conversaReadContext.js';
 import { lockMessageScroll } from '../../utils/messageScrollLock';
 
 const readerSmsInput = ref(null);
@@ -1908,10 +1911,11 @@ async function reviewAllNotices() {
 }
 const previewArchiveReceipt = ref(null);
 let previewArchiveTimer;
+const isRelatedTicketFollowup = conversation => conversation?.ticket_relationship === 'related_followup';
 const canArchivePreviewTicket = computed(() => {
   const conversation = conversationPreview.value?.conversation;
   const shared = isTicketedGroup(conversation);
-  if (!conversation?.support_ticket_id || conversation.archived_at) return false;
+  if (!conversation?.support_ticket_id || isRelatedTicketFollowup(conversation) || conversation.archived_at) return false;
   if (shared) return canUseTickets.value && ['admin', 'super_admin', 'support'].includes(authStore.user?.role);
   return !['closed', 'resolved', 'done'].includes(conversation.ticket_status);
 });
@@ -1958,7 +1962,9 @@ async function undoPreviewTicketArchive() {
   finally { closingPreviewTicket.value = false; }
 }
 const activeTicketId = ref(null), activeTicketAgencyId = ref(null), claimingGroupTicket = ref(false);
-const ticketedEmailPreview = computed(() => conversationPreview.value?.conversation?.channel === 'email' && !!(conversationPreview.value.conversation.support_ticket_id || isTicketedGroup(conversationPreview.value.conversation)));
+const ticketedEmailPreview = computed(() => conversationPreview.value?.conversation?.channel === 'email'
+  && !isRelatedTicketFollowup(conversationPreview.value.conversation)
+  && !!(conversationPreview.value.conversation.support_ticket_id || isTicketedGroup(conversationPreview.value.conversation)));
 const canUseTickets = computed(() => departmentInboxes.value.length > 0 || canAccessTicketDesk(authStore.user, agencyId.value));
 
 function loadGroupMemberships() {
@@ -1989,7 +1995,7 @@ function openTicketDesk() {
 }
 function openPreviewTicket() {
   const conversation = conversationPreview.value?.conversation || selectedConversation.value;
-  if (!conversation?.support_ticket_id) return;
+  if (!conversation?.support_ticket_id || isRelatedTicketFollowup(conversation)) return;
   activeTicketAgencyId.value = conversation.agency_id || agencyId.value;
   activeTicketId.value = conversation.support_ticket_id;
 }
@@ -2004,7 +2010,7 @@ async function onTicketLoaded({ ticketId, readBefore }) {
 }
 async function claimPreviewTicket() {
   const conversation = conversationPreview.value?.conversation;
-  if (!conversation?.id || claimingGroupTicket.value) return;
+  if (!conversation?.id || isRelatedTicketFollowup(conversation) || claimingGroupTicket.value) return;
   claimingGroupTicket.value = true;
   try {
     const { data } = await api.post(`/communications/conversations/${conversation.id}/claim`, {}, { skipGlobalLoading: true });
@@ -2072,7 +2078,8 @@ function composeEmail(mode='new') {
   const preset=typeof mode==='object'?mode:null;
   if(preset)mode=preset.mode||'reply';
   if (mode === 'new') return openNewConversation('email');
-  const supportTicketId = conversationPreview.value?.conversation?.support_ticket_id || selectedConversation.value?.support_ticket_id;
+  const conversation = conversationPreview.value?.conversation || selectedConversation.value;
+  const supportTicketId = !isRelatedTicketFollowup(conversation) && conversation?.support_ticket_id;
   if (supportTicketId) return openPreviewTicket();
   const conversationId=conversationPreview.value?.conversation?.id || selectedConversation.value?.conversationId || selectedConversation.value?.id || emailSubjectThreads.value.find(t=>t.key===activeEmailThreadKey.value)?.conversationId;
   if(mode !== 'new' && !conversationId){error.value='Open an email conversation first.';return;}
@@ -2092,7 +2099,11 @@ async function refreshMail({ quiet = false } = {}) {
       isQueuedMode.value ? loadQueued({ quiet }) : isConversationMode.value ? loadConversations({ quiet }) : null,
       loadInboxCounts(),
       loadTicketUnreadCounts({ passive: quiet }),
-      !isQueuedMode.value ? refreshQueuedCount({ passive: quiet }) : null
+      !isQueuedMode.value ? refreshQueuedCount({ passive: quiet }) : null,
+      // Lists and badges are not the active reader. Refresh its authorized
+      // content independently, without turning passive polling into a read.
+      !id && selected.value?.personKey && ['internal', 'secure'].includes(sendMethod.value) && !loadingTimeline.value
+        ? loadTimeline(selected.value.personKey, { quiet: true, markRead: false }) : null
     ]);
     if (id && request === emailReadRequest && !inboxReadsSuspended.value && !loadingEmail.value) {
       try {
@@ -2410,6 +2421,7 @@ const composeAgencyId = ref(null);
 const sendAgencies = ref([]);
 const emailAliases = ref([]);
 const signaturePreview = ref(null);
+const preparingEmailComposer = ref(false);
 const emailComposeMode = ref('reply'); // reply | forward | new
 const forwardToEmails = ref('');
 const reactingId = ref(null);
@@ -3973,6 +3985,7 @@ const newSecureSubject = computed(() => sendMethod.value === 'secure' && (emailC
 const newSecureReviewed = ref(false);
 watch(() => [selected.value?.personKey, selectedClientId.value, activeEmailThreadKey.value, emailComposeMode.value, sendMethod.value], () => { newSecureReviewed.value = false; });
 const canSendCompose = computed(() => {
+  if (sendMethod.value === 'email' && preparingEmailComposer.value) return false;
   if (newSecureSubject.value && (!composeSubject.value.trim() || Array.from(composeSubject.value.trim()).length > 200 || /[\r\n]/.test(composeSubject.value) || familySecureCompose.value && !newSecureReviewed.value)) return false;
   if (familySecureCompose.value && !secureFamilyAudience.value?.canSend) return false;
   if (sendMethod.value === 'internal' || sendMethod.value === 'secure') {
@@ -4366,6 +4379,9 @@ function scrollTimelineToBottom({ smooth = false } = {}) {
 
 function selectMethod(id) {
   sendMethod.value = id;
+  if (selected.value?.personKey && loadedTimelinePersonKey !== selected.value.personKey) {
+    void loadTimeline(selected.value.personKey);
+  }
   if (id === 'email' || id === 'secure') {
     if (!personFocus.value) {
       const threads = id === 'secure' ? secureSubjectThreads.value : emailSubjectThreads.value;
@@ -4383,9 +4399,7 @@ function selectMethod(id) {
     if (id === 'email') {
       const aid = composeAgencyId.value || selected.value?.agencyId || agencyId.value;
       if (!composeAgencyId.value && aid) composeAgencyId.value = Number(aid);
-      loadSendAgencies().then(() =>
-        Promise.all([loadEmailAliases(composeAgencyId.value), loadSignaturePreview(composeAgencyId.value)])
-      );
+      void prepareEmailComposer();
     }
   }
   focusComposer();
@@ -5125,9 +5139,10 @@ async function pickConversation(conv, { preserveSequence = false } = {}) {
 }
 
 async function loadPersonContext(personKey) {
+  const request = personContextReads.begin();
   recentFiles.value = [];
   recentActivity.value = [];
-  if (!personKey) return;
+  if (!personKey || detailsCollapsed.value || inboxReadsSuspended.value) { loadingContext.value = false; return; }
   if(linkedSecureClientContext.value){loadingContext.value=false;return;}
   loadingContext.value = true;
   try {
@@ -5135,21 +5150,29 @@ async function loadPersonContext(personKey) {
     const params = {};
     if (aid) params.agencyId = aid;
     const [filesRes, actRes] = await Promise.all([
-      api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/files`, { params, skipGlobalLoading: true }),
-      api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/activity`, { params, skipGlobalLoading: true })
+      api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/files`, { params, signal: request.signal, skipGlobalLoading: true }),
+      api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/activity`, { params, signal: request.signal, skipGlobalLoading: true })
     ]);
-    if (selected.value?.personKey !== personKey) return;
+    if (!request.isCurrent()) return;
     recentFiles.value = Array.isArray(filesRes.data?.files) ? filesRes.data.files : [];
     recentActivity.value = Array.isArray(actRes.data?.activity) ? actRes.data.activity : [];
   } catch {
+    if (!request.isCurrent()) return;
     recentFiles.value = [];
     recentActivity.value = [];
   } finally {
-    loadingContext.value = false;
+    if (request.isLatest()) loadingContext.value = false;
   }
 }
 
+watch(detailsCollapsed, collapsed => {
+  if (collapsed) { personContextReads.cancel(); loadingContext.value = false; }
+  else if (selected.value?.personKey) void loadPersonContext(selected.value.personKey);
+});
+
 function closePerson({ keepFullscreen = false } = {}) {
+  personSelectionRequest++;
+  cancelPersonReads();
   if (!keepFullscreen) readerFullscreen.value = false;
   activeReaderKey.value = null;
   readingSequence.value = [];
@@ -5373,12 +5396,14 @@ function dropOpenedFromUnread(match = {}) {
 
 async function markChatThreadOpened(threadId) {
   const id = Number(threadId || 0);
-  if (!id) return;
+  if (!id) return false;
   try {
     await api.post(`/chat/threads/${id}/read`, {}, { skipGlobalLoading: true });
     emit('personal-read-change');
+    return true;
   } catch {
-    /* ignore */
+    // Read receipts remain best-effort; a failure must not hide readable content.
+    return false;
   }
 }
 
@@ -5387,6 +5412,11 @@ async function refreshUnreadAfterOpen() {
 }
 
 async function pickPerson(person, opts = {}) {
+  const selection = ++personSelectionRequest;
+  cancelPersonReads();
+  const actorId = authStore.user?.id;
+  const current = () => selection === personSelectionRequest && authStore.user?.id === actorId
+    && selected.value?.personKey === person.personKey && !inboxReadsSuspended.value;
   rememberEmailDraft();
   const fromConversation = opts?.fromConversation || null;
   showNew.value = false;
@@ -5427,28 +5457,29 @@ async function pickPerson(person, opts = {}) {
     person?.clientMessaging?.talkingToUserId ||
     person?.userId ||
     null;
-  await loadSendAgencies();
-  if (selected.value?.personKey !== person.personKey) return;
-  const defaultAid = person?.agencyId || agencyId.value || sendAgencies.value[0]?.id || null;
+  const defaultAid = person?.agencyId || agencyId.value || null;
   composeAgencyId.value = defaultAid ? Number(defaultAid) : null;
-  await loadEmailAliases(composeAgencyId.value);
-  await loadSignaturePreview(composeAgencyId.value);
-  if (selected.value?.personKey !== person.personKey) return;
+  emailAliases.value = [];
+  composeFromAliasId.value = null;
+  signaturePreview.value = null;
   sendError.value = '';
   if (!people.value.some((p) => p.personKey === person.personKey)) {
     people.value = [person, ...people.value];
   }
-  await Promise.all([
-    loadTimeline(person.personKey),
-    loadPersonContext(person.personKey)
-  ]);
-  if (selected.value?.personKey !== person.personKey) return;
+  // Begin the authorized body request first. Email setup controls composer
+  // readiness only; other channels do not need sender aliases or signatures.
+  const content = loadTimeline(person.personKey);
+  if (sendMethod.value === 'email') void prepareEmailComposer();
+  if (!detailsCollapsed.value) void loadPersonContext(person.personKey);
+  const loaded = await content;
+  if (!current()) return;
+  if (!loaded) { suppressDraftAutosave = false; return; }
   dropOpenedFromUnread({
     personKey: person.personKey,
     conversationId: fromConversation?.conversationId || fromConversation?.id,
     id: fromConversation?.id
   });
-  await refreshUnreadAfterOpen();
+  void refreshUnreadAfterOpen();
   const ctx = selected.value?.clientMessaging;
   if (ctx?.talkingToUserId) {
     talkingToUserId.value = ctx.talkingToUserId;
@@ -5476,8 +5507,10 @@ async function pickPerson(person, opts = {}) {
       fromConversation.conversationId ||
       fromConversation.primary_participant_email);
   if (fromEmail) {
+    const needsEmailSetup = sendMethod.value !== 'email';
     sendMethod.value = 'email';
-    await loadSignaturePreview(person?.agencyId || agencyId.value);
+    if (needsEmailSetup) void prepareEmailComposer();
+    if (!current()) return;
     await nextTick();
     const sub = String(fromConversation.subject || '').trim();
     const conversationId = Number(fromConversation.conversationId || fromConversation.id);
@@ -5494,7 +5527,7 @@ async function pickPerson(person, opts = {}) {
     setTimeout(() => scrollTimelineToBottom(), 250);
   }
 
-  await focusComposer();
+  if (current()) await focusComposer();
 }
 
 const linkedSecureClientContext=computed(()=>sendMethod.value==='secure'&&Number(route.query.secureClientId)>0&&Number(selected.value?.clientId)===Number(route.query.secureClientId)&&Number(clientMessaging.value?.clientId)===Number(route.query.secureClientId));
@@ -5521,15 +5554,40 @@ async function loadOlderHistory() {
   } catch (e) { sendError.value = 'Could not load older messages'; }
   finally { historyLoading.value = false; }
 }
-let timelineRequestId = 0;
+let personSelectionRequest = 0;
+const personReadScope = () => JSON.stringify([
+  authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId,
+  agencyId.value, selected.value?.agencyId || agencyId.value, selected.value?.personKey,
+  selectedClientId.value, sendMethod.value,
+  selectedConversation.value?.conversationId || selectedConversation.value?.id,
+  inboxReadsSuspended.value
+]);
+const emailSetupScope = () => JSON.stringify([
+  authStore.user?.id, authStore.user?.role, selected.value?.personKey,
+  selected.value?.agencyId || agencyId.value, sendMethod.value, inboxReadsSuspended.value
+]);
+const timelineReads = createConversaReadContext(personReadScope);
+const personContextReads = createConversaReadContext(() => `${personReadScope()}:${detailsCollapsed.value}`);
+const sendAgencyReads = createConversaReadContext(emailSetupScope);
+const aliasReads = createConversaReadContext(() => `${emailSetupScope()}:${composeAgencyId.value}`);
+const signatureReads = createConversaReadContext(() => `${emailSetupScope()}:${composeAgencyId.value}`);
+const emailPreparationReads = createConversaReadContext(emailSetupScope);
+function cancelPersonReads() {
+  for (const lane of [timelineReads, personContextReads, sendAgencyReads, aliasReads, signatureReads, emailPreparationReads]) lane.cancel();
+  loadingTimeline.value = false;
+  loadingContext.value = false;
+  preparingEmailComposer.value = false;
+}
 let loadedTimelinePersonKey = null;
-async function loadTimeline(personKey, { quiet = false } = {}) {
-  const requestId = ++timelineRequestId;
+let loadedTimelineScope = null;
+async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) {
+  const request = timelineReads.begin();
   if (!personKey) {
     timeline.value = [];
-    return;
+    return false;
   }
-  const samePerson = loadedTimelinePersonKey === personKey && (timeline.value || []).length > 0;
+  if (inboxReadsSuspended.value || selected.value?.personKey !== personKey) return false;
+  const samePerson = loadedTimelineScope === request.scope && (timeline.value || []).length > 0;
   if (!quiet && !samePerson) loadingTimeline.value = true;
   try {
     const aid = selected.value?.agencyId || agencyId.value;
@@ -5539,10 +5597,13 @@ async function loadTimeline(personKey, { quiet = false } = {}) {
     if (aid) reqParams.agencyId = aid;
     const { data } = await api.get(`/messages/hub/people/${encodeURIComponent(personKey)}/timeline`, {
       params: reqParams,
+      signal: request.signal,
       skipGlobalLoading: true
     });
-    if (requestId !== timelineRequestId || selected.value?.personKey !== personKey) return;
-    if (data?.person && !linkedSecureClientContext.value) {
+    if (!request.isCurrent()) return false;
+    // A passive secure refresh updates the authorized messages, not the
+    // recipient/client audience the user selected for their pending reply.
+    if (data?.person && !linkedSecureClientContext.value && !(quiet && sendMethod.value === 'secure')) {
       const priorMessaging = selected.value?.clientMessaging;
       selected.value = {
         ...data.person,
@@ -5558,6 +5619,7 @@ async function loadTimeline(personKey, { quiet = false } = {}) {
     }) : [];
     timeline.value = [...new Map([...older, ...incoming].map((m) => [m.id, m])).values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     loadedTimelinePersonKey = personKey;
+    loadedTimelineScope = request.scope;
     if (!smsConversationChoiceExplicit.value && !selectedSmsThreadKey.value && sendMethod.value === 'sms') selectedSmsThreadKey.value = [...incoming].reverse().find((m) => m.channel === 'sms')?.meta?.smsThreadKey || null;
     const chatMsg = [...timeline.value].reverse().find((m) => m.channel === sendMethod.value && m?.meta?.threadId);
     chatThreadId.value = chatMsg?.meta?.threadId || null;
@@ -5581,28 +5643,57 @@ async function loadTimeline(personKey, { quiet = false } = {}) {
         sendMethod.value = 'internal';
       }
     }
+    // Display the authorized body before acknowledging it; a slow receipt
+    // must not leave the reader behind its loading state.
+    if (request.isLatest()) loadingTimeline.value = false;
     await nextTick();
-    if (['internal', 'secure'].includes(sendMethod.value) && chatThreadId.value) {
-      await markChatThreadOpened(chatThreadId.value);
+    if (request.isCurrent() && markRead && typeof document !== 'undefined'
+        && document.visibilityState === 'visible' && document.hasFocus()
+        && ['internal', 'secure'].includes(sendMethod.value) && chatThreadId.value) {
+      void markChatThreadOpened(chatThreadId.value).then(acknowledged => {
+        // Counts must observe the completed receipt, without delaying the body
+        // or refreshing a different person/tenant after this reader was left.
+        if (acknowledged && request.isCurrent()) void refreshUnreadAfterOpen();
+      });
     }
     // Person-focus email/secure: stay on the summary list until they click a thread.
+    return true;
   } catch (e) {
-    if (requestId !== timelineRequestId || selected.value?.personKey !== personKey) return;
-    timeline.value = [];
+    if (!request.isCurrent()) return false;
+    if (!quiet || [401, 403, 404].includes(e?.response?.status)) timeline.value = [];
     error.value = e?.response?.data?.error?.message || 'Could not load timeline';
+    return false;
   } finally {
-    if (requestId !== timelineRequestId) return;
-    loadingTimeline.value = false;
-    await nextTick();
-    scrollTimelineToBottom();
+    if (request.isLatest()) loadingTimeline.value = false;
+    if (!quiet && request.isCurrent()) {
+      await nextTick();
+      if (request.isCurrent()) scrollTimelineToBottom();
+    }
+  }
+}
+
+async function prepareEmailComposer({ refreshAgencies = true } = {}) {
+  const request = emailPreparationReads.begin();
+  sendAgencyReads.cancel();
+  if (sendMethod.value !== 'email' || inboxReadsSuspended.value) { preparingEmailComposer.value = false; return; }
+  preparingEmailComposer.value = true;
+  try {
+    if (refreshAgencies) await loadSendAgencies();
+    if (!request.isCurrent()) return;
+    await Promise.all([loadEmailAliases(composeAgencyId.value), loadSignaturePreview(composeAgencyId.value)]);
+  } finally {
+    if (request.isLatest()) preparingEmailComposer.value = false;
   }
 }
 
 async function loadSendAgencies() {
+  const request = sendAgencyReads.begin();
   try {
-    const { data } = await api.get('/messages/hub/send-agencies', { skipGlobalLoading: true });
+    const { data } = await api.get('/messages/hub/send-agencies', { signal: request.signal, skipGlobalLoading: true });
+    if (!request.isCurrent()) return;
     sendAgencies.value = Array.isArray(data?.agencies) ? data.agencies : [];
   } catch {
+    if (!request.isCurrent()) return;
     // Fallback to store memberships / catalog — tenant agencies only.
     const role = String(authStore.user?.role || '').toLowerCase();
     const list =
@@ -5630,40 +5721,44 @@ async function loadSendAgencies() {
 }
 
 async function onComposeAgencyChange() {
-  const aid = composeAgencyId.value ? Number(composeAgencyId.value) : null;
-  await Promise.all([loadEmailAliases(aid), loadSignaturePreview(aid)]);
+  await prepareEmailComposer({ refreshAgencies: false });
 }
 
 async function loadEmailAliases(aid) {
+  const request = aliasReads.begin();
   emailAliases.value = [];
   composeFromAliasId.value = null;
   if (!aid) return;
   try {
     const { data } = await api.get('/messages/hub/aliases', {
       params: { agencyId: aid },
+      signal: request.signal,
       skipGlobalLoading: true
     });
+    if (!request.isCurrent() || Number(aid) !== Number(composeAgencyId.value)) return;
     emailAliases.value = Array.isArray(data?.aliases) ? data.aliases : [];
     // New mail defaults to the staff work Group. Replies retain their original mailbox.
     const messages = emailAliases.value.find((a) => a.kind === 'messages');
     const personal = emailAliases.value.find((a) => a.kind === 'personal');
     composeFromAliasId.value = emailAliases.value.find((a) => a.email?.toLowerCase() === replyMailboxEmail.value?.toLowerCase())?.id || personal?.id || messages?.id || emailAliases.value[0]?.id || null;
   } catch {
-    emailAliases.value = [];
+    if (request.isCurrent()) emailAliases.value = [];
   }
 }
 
 async function loadSignaturePreview(aid) {
+  const request = signatureReads.begin();
   signaturePreview.value = null;
   const agency = aid || composeAgencyId.value || selected.value?.agencyId || agencyId.value;
   try {
     const { data } = await api.get('/messages/hub/signature-preview', {
       params: agency ? { agencyId: agency } : {},
+      signal: request.signal,
       skipGlobalLoading: true
     });
-    signaturePreview.value = data || null;
+    if (request.isCurrent() && Number(agency) === Number(composeAgencyId.value)) signaturePreview.value = data || null;
   } catch {
-    signaturePreview.value = null;
+    if (request.isCurrent()) signaturePreview.value = null;
   }
 }
 
@@ -6091,7 +6186,7 @@ watch(listSearch, () => {
 let linkedSecureRequest=0;
 const linkedSecureScope=()=>JSON.stringify([route.query.secureRecipient,route.query.secureGuardianUserId,route.query.secureClientId,route.query.agencyId,route.query.threadId,route.query.messageId,authStore.user?.id,authStore.user?.role,inboxReadsSuspended.value]);
 function clearLinkedSecureComposer(){
- timelineRequestId++;selected.value=null;selectedConversation.value=null;conversationPreview.value=null;timeline.value=[];recentFiles.value=[];recentActivity.value=[];composeBody.value='';composeSubject.value='';composeCc.value='';composeBcc.value='';composeAttachments.value=[];chatStagedAttachments.value=[];chatThreadId.value=null;sendError.value='';
+ personSelectionRequest++;cancelPersonReads();selected.value=null;selectedConversation.value=null;conversationPreview.value=null;timeline.value=[];recentFiles.value=[];recentActivity.value=[];composeBody.value='';composeSubject.value='';composeCc.value='';composeBcc.value='';composeAttachments.value=[];chatStagedAttachments.value=[];chatThreadId.value=null;sendError.value='';
 }
 async function openLinkedSecureClient(){
  const request=++linkedSecureRequest,scope=linkedSecureScope(),raw=String(route.query.secureClientId||'');
@@ -6187,6 +6282,8 @@ watch(() => [route.query.conversationId, route.query.smsNotificationId, sessionB
 
 watch(inboxReadsSuspended, (blocked, wasBlocked) => {
   if (blocked) {
+    personSelectionRequest++;
+    cancelPersonReads();
     if (sessionBlocked.value) readerFullscreen.value = false;
     clearTimeout(mailPollTimer);
     inboxController?.abort();
@@ -6272,6 +6369,8 @@ onMounted(() => {
   initializeMessagesWorkspace();
 });
 onUnmounted(() => {
+  personSelectionRequest++;
+  cancelPersonReads();
   linkedSecureRequest++;
   window.removeEventListener('keydown', onReaderEscape);
   window.removeEventListener('scroll', onGroupPageScroll, true);

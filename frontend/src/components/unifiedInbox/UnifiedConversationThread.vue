@@ -62,7 +62,9 @@ let undoTimer = null;
 let initializingDraft = false;
 
 const conv = computed(() => props.detail?.conversation || null);
-const ticketManaged = computed(() => conv.value?.channel === 'email' && (conv.value?.support_ticket_id || isTicketedGroup(conv.value)));
+const ticketManaged = computed(() => conv.value?.channel === 'email'
+  && conv.value?.ticket_relationship !== 'related_followup'
+  && (conv.value?.support_ticket_id || isTicketedGroup(conv.value)));
 const linkedTicket = computed(() => props.detail?.context?.linkedTo?.ticket || {});
 const claimedBy = computed(() => conv.value?.ticket_claimed_by_user_id || linkedTicket.value.claimed_by_user_id || null);
 const ticketUrl = computed(() => ticketHref(conv.value?.support_ticket_id || linkedTicket.value.id, props.agencyId || conv.value?.agency_id, props.organizationSlug));

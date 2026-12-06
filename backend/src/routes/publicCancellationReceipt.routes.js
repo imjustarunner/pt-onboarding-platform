@@ -5,7 +5,8 @@ import { escapeNoticeHtml as e } from '../services/scheduleNoticeMessage.service
 export function cancellationReceiptRouter(receipts = cancellationEmailReceipts) {
   const router = express.Router();
   router.use(express.urlencoded({ extended:false, limit:'2kb' }));
-  router.use((req,res,next) => { res.set({ 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex, nofollow', 'X-Frame-Options':'DENY',
+  // Send only the origin. A no-referrer page makes Chrome send Origin: null on its own form POST.
+  router.use((req,res,next) => { res.set({ 'Cache-Control':'no-store', 'Referrer-Policy':'strict-origin', 'X-Robots-Tag':'noindex, nofollow', 'X-Frame-Options':'DENY',
     'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" }); next(); });
   const page = content => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cancellation notice receipt</title></head><body style="margin:0;background:#f4f6f9;color:#26364a"><main style="font:16px/1.6 Arial;max-width:560px;margin:32px auto;padding:24px;background:white;border-radius:12px">${content}</main></body></html>`;
   const error = (res,err) => res.status(err.status || 500).type('html').send(page(`<h1>Cancellation notice receipt</h1><p>${e(err.status ? err.message : 'We could not record receipt. Please try again or reply to your care team.')}</p>`));

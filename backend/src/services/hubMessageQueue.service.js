@@ -2,6 +2,7 @@
  * Hub delayed/scheduled sends for secure, internal, and SMS (email uses communication_messages).
  */
 import pool from '../config/database.js';
+import { assertInternalChatAttachmentPath } from '../utils/chatAttachmentPolicy.js';
 import { protectQueuedMessage, openQueuedMessage } from './secureQueuePayload.service.js';
 
 const MAX_DELAY_SECONDS = 600; // 10 minutes
@@ -40,6 +41,11 @@ export async function enqueueHubMessage({
     const err = new Error('Invalid queue payload');
     err.status = 400;
     throw err;
+  }
+  if (channel === 'internal' && Array.isArray(payload?.attachments)) {
+    for (const attachment of payload.attachments) {
+      assertInternalChatAttachmentPath(attachment?.filePath || attachment?.file_path, payload.threadId, userId);
+    }
   }
   ({ body, subject, payload } = protectQueuedMessage({ channel, body, subject, payload }));
   const [result] = await pool.execute(

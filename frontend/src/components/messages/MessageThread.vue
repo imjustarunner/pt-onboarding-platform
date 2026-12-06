@@ -1,6 +1,8 @@
 <script setup>
 import MessageLinkText from './MessageLinkText.vue';
 import MessageLinkControl from './MessageLinkControl.vue';
+import AuthorizedChatAttachment from './AuthorizedChatAttachment.vue';
+import { downloadAttachment } from '../../utils/communicationAttachments';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '@/services/api';
 import SecureFamilyAudience from '../session-comments/SecureFamilyAudience.vue';
@@ -28,6 +30,11 @@ const fileInput = ref(null);
 const reactionPickerForId = ref(null);
 const lightboxUrl = ref(null);
 const scrollEl = ref(null);
+
+async function downloadMessageAttachment(attachment) {
+  try { await downloadAttachment(attachment.downloadPath, attachment.original_filename); }
+  catch { error.value = 'Attachment could not be downloaded.'; }
+}
 
 const QUICK_EMOJI = ['👏', '🔥', '💪', '🏆', '⚡', '🙌', '❤️', '😂', '👍', '🎉'];
 
@@ -290,8 +297,10 @@ defineExpose({ refresh: loadMessages });
               <div v-if="item.message.body" class="msg-text"><MessageLinkText :text="item.message.body" /></div>
               <div v-if="(item.message.attachments || []).length" class="msg-attachments">
                 <template v-for="att in item.message.attachments" :key="att.id">
+                  <AuthorizedChatAttachment v-if="att.privatePreview" :attachment="att" :scope-key="[meId, threadId].join(':')" />
+                  <button v-else-if="att.downloadPath" type="button" class="btn btn-link" @click="downloadMessageAttachment(att)">{{ att.original_filename || 'Attachment' }}</button>
                   <button
-                    v-if="att.file_kind === 'image' || att.file_kind === 'gif'"
+                    v-else-if="att.file_kind === 'image' || att.file_kind === 'gif'"
                     type="button"
                     class="att-img-btn"
                     @click="openLightbox(att.file_url)"

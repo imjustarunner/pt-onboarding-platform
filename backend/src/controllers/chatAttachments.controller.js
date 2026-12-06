@@ -1,29 +1,30 @@
-import { canReadFamilySecureMessage } from '../services/familySecureMessageAccess.service.js';
+import { canReadFamilySecureMessage, familyMessageVisibilitySql } from '../services/familySecureMessageAccess.service.js';
 import { refreshClientSecureAccess } from '../services/clientSecureConversation.service.js';
 import { recordSecureMessageEvent } from '../services/secureMessageBoundary.service.js';
 import { saveSecureChatAttachment, readSecureChatAttachment } from '../services/secureChatAttachment.service.js';
 import { resolveClientRecordAccess } from '../services/clientRecordAccess.service.js';
 import pool from '../config/database.js';
-import StorageService from '../services/storage.service.js';
+import { savePrivateChatAttachment, readPrivateChatAttachment } from '../services/privateChatAttachment.service.js';
+import { logAuditEvent } from '../services/auditEvent.service.js';
 
 /**
  * POST /api/chat/threads/:threadId/attachments  (multipart, field: file)
  *
- * Stages an attachment for the thread by uploading the file to /uploads and
+ * Stages a private attachment for the thread and
  * returning a payload the client can drop into the next sendMessage call as
  * `attachments: [{ filePath, mimeType, kind, ... }]`.
  *
- * Reuses the same disk uploader as workout/comment attachments. We do NOT
- * insert a chat_message_attachments row here — the row is written when the
- * actual message is sent (so an abandoned upload doesn't leak rows).
+ * Secure-family storage retains its existing encryption. Other chat media uses
+ * a thread/uploader-bound private key. The message row is written on send.
  */
 export const uploadChatAttachment = async (req, res, next) => {
   try {
-    const threadId = parseInt(req.params.threadId, 10);
-    if (!threadId) return res.status(400).json({ error: { message: 'threadId is required' } });
+    const threadId = Number(req.params.threadId);
+    if (!Number.isSafeInteger(threadId) || threadId < 1) return res.status(400).json({ error: { message: 'threadId is required' } });
     if (!req.file) return res.status(400).json({ error: { message: 'file is required' } });
 
-    await refreshClientSecureAccess(threadId, req.user.id);
+    const { assertThreadAccess } = await import('./chat.controller.js');
+    await assertThreadAccess(req.user.id, threadId);
     const [threads] = await pool.execute('SELECT message_channel FROM chat_threads WHERE id = ?', [threadId]);
     // Verify caller participates in the thread.
     const [parts] = await pool.execute(
@@ -42,12 +43,7 @@ export const uploadChatAttachment = async (req, res, next) => {
 
     const saved = threads[0]?.message_channel === 'secure'
       ? await saveSecureChatAttachment({ threadId, userId: req.user.id, buffer: req.file.buffer })
-      : await StorageService.saveWorkoutMedia({
-      userId: req.user.id,
-      fileBuffer: req.file.buffer,
-      filename: req.file.originalname || `chat-${Date.now()}`,
-      contentType: mime || 'application/octet-stream'
-    });
+      : await savePrivateChatAttachment({ threadId, userId: req.user.id, buffer: req.file.buffer });
 
     return res.status(201).json({
       filePath: saved.relativePath,
@@ -60,6 +56,42 @@ export const uploadChatAttachment = async (req, res, next) => {
     next(e);
   }
 };
+
+/** Reauthorize an ordinary attachment by its message identity, never by URL. */
+export async function downloadChatAttachment(req, res, next) {
+  try {
+    const attachmentId = Number(req.params.attachmentId);
+    if (!Number.isSafeInteger(attachmentId) || attachmentId < 1) {
+      return res.status(404).json({ error: { message: 'Attachment not found' } });
+    }
+    const [[attachment]] = await pool.execute(
+      `SELECT a.*, m.thread_id, t.agency_id, t.message_channel FROM chat_message_attachments a
+       JOIN chat_messages m ON m.id=a.message_id JOIN chat_threads t ON t.id=m.thread_id
+       WHERE a.id=? LIMIT 1`, [attachmentId]);
+    if (!attachment) return res.status(404).json({ error: { message: 'Attachment not found' } });
+    // Keep the existing encrypted family and retained-chart authorization path.
+    if (attachment.message_channel === 'secure') return downloadSecureChatAttachment(req, res, next);
+    const { assertThreadAccess } = await import('./chat.controller.js');
+    await assertThreadAccess(req.user.id, attachment.thread_id);
+    // Match the ordinary timeline's message visibility. A personal thread
+    // deletion hides its inbox entry until new activity; it does not delete the
+    // message history that listMessages still allows this participant to read.
+    const [[visible]] = await pool.execute(
+      `SELECT m.id FROM chat_messages m WHERE m.id=? AND m.thread_id=?
+       AND NOT EXISTS(SELECT 1 FROM chat_message_deletes d WHERE d.message_id=m.id AND d.user_id=?)
+       AND ${familyMessageVisibilitySql(req.user.id)} LIMIT 1`,
+      [attachment.message_id, attachment.thread_id, req.user.id]);
+    if (!visible) return res.status(404).json({ error: { message: 'Attachment not found' } });
+    const bytes = await readPrivateChatAttachment(attachment.file_path);
+    await logAuditEvent(req, { actionType: 'chat_attachment_downloaded', agencyId: attachment.agency_id,
+      targetType: 'chat_message_attachment', targetId: attachmentId,
+      metadata: { threadId: attachment.thread_id, messageId: attachment.message_id }, required: true });
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.attachment(attachment.original_filename || 'attachment');
+    res.type('application/octet-stream').send(bytes);
+  } catch (e) { next(e); }
+}
 
 export async function downloadSecureChatAttachment(req, res, next) {
   try {

@@ -891,7 +891,8 @@
                   ><MessageLinkText :text="m.body" /></div>
                   <div v-if="m.attachments?.length" class="msg-attachments" :data-pulse-message-id="!m.body ? m.id : undefined">
                     <template v-for="a in m.attachments" :key="a.id || a.file_path">
-                      <button v-if="a.downloadPath" type="button" class="btn btn-secondary btn-sm" @click="downloadAttachment(a.downloadPath, a.original_filename)">{{ a.original_filename || 'Secure attachment' }}</button>
+                      <AuthorizedChatAttachment v-if="a.privatePreview" :attachment="a" :scope-key="[authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId, activeThreadId].join(':')" />
+                      <button v-else-if="a.downloadPath" type="button" class="btn btn-secondary btn-sm" @click="downloadAttachment(a.downloadPath, a.original_filename)">{{ a.original_filename || 'Attachment' }}</button>
                       <a
                         v-else-if="isImageAttachment(a)"
                         :href="a.file_url"
@@ -972,7 +973,8 @@
                         <div class="msg-body" :data-pulse-message-id="r.id"><MessageLinkText :text="r.body" /></div>
                         <div v-if="r.attachments?.length" class="msg-attachments" :data-pulse-message-id="!r.body ? r.id : undefined">
                           <template v-for="a in r.attachments" :key="a.id || a.file_path">
-                            <button v-if="a.downloadPath" type="button" class="btn btn-secondary btn-sm" @click="downloadAttachment(a.downloadPath, a.original_filename)">{{ a.original_filename || 'Secure attachment' }}</button>
+                            <AuthorizedChatAttachment v-if="a.privatePreview" :attachment="a" :scope-key="[authStore.user?.id, authStore.user?.role, authStore.user?.scopedAgencyId, activeThreadId].join(':')" />
+                            <button v-else-if="a.downloadPath" type="button" class="btn btn-secondary btn-sm" @click="downloadAttachment(a.downloadPath, a.original_filename)">{{ a.original_filename || 'Attachment' }}</button>
                             <a
                               v-else-if="isImageAttachment(a)"
                               :href="a.file_url"
@@ -1203,6 +1205,7 @@ import MessageLinkControl from './MessageLinkControl.vue';
 import { Settings2 } from '@lucide/vue';
 import { isMessagingTenant } from '../../utils/peerTenantBrand';
 import { downloadAttachment } from '../../utils/communicationAttachments';
+import AuthorizedChatAttachment from './AuthorizedChatAttachment.vue';
 import ConversaBrand from '../../components/conversa/ConversaBrand.vue';
 import SecureMessageBanner from '../conversa/SecureMessageBanner.vue';
 import SecureFamilyAudience from '../session-comments/SecureFamilyAudience.vue';
@@ -1240,6 +1243,7 @@ import {
   sortDirectThreadsForPerson
 } from '../../utils/chatTenantResolve';
 import { detectLocalTimezone } from '../../utils/timezones.js';
+import { createConversaReadContext } from '../../utils/conversaReadContext.js';
 
 const props = defineProps({
   layout: {
@@ -1762,6 +1766,17 @@ const selectMode = ref(false);
 const selectedMessageIds = ref([]);
 
 const meId = computed(() => authStore.user?.id);
+const messageReadScope = () => JSON.stringify([
+  meId.value, authStore.user?.role, authStore.user?.scopedAgencyId,
+  activeThreadAgencyId.value, activeThreadId.value, isAuthenticated.value
+]);
+const messageReads = createConversaReadContext(messageReadScope);
+watch(messageReadScope, () => {
+  messageReads.cancel();
+  chatLoading.value = false;
+  chatMessages.value = [];
+  chatError.value = '';
+}, { flush: 'sync' });
 const pulseEnabled = computed(() => !!activeThreadId.value && activeMessageChannel.value === 'internal'
   && ['direct', 'group', 'channel', 'team', 'club'].includes(activeChannel.value?.thread_type
     || threads.value.find(thread => Number(thread.thread_id) === Number(activeThreadId.value))?.thread_type || 'direct'));
@@ -3190,8 +3205,9 @@ const openChatByUserId = async (otherUserId, agencyIdOverride, displayName = '',
   }
 };
 
-const scrollMessagesToBottom = async () => {
+const scrollMessagesToBottom = async (isCurrent = () => true) => {
   await nextTick();
+  if (!isCurrent()) return;
   const el = chatMessagesEl.value;
   if (!el) return;
   el.scrollTop = el.scrollHeight;
@@ -3216,31 +3232,42 @@ const toggleSelected = (id) => {
 
 const loadMessages = async ({ markRead, scrollToBottom } = { markRead: true, scrollToBottom: true }) => {
   if (!activeThreadId.value) return;
+  const threadId = activeThreadId.value;
+  const request = messageReads.begin();
   try {
     chatLoading.value = true;
     const resp = await api.get(
-      `/chat/threads/${activeThreadId.value}/messages`,
-      { params: { limit: 60 }, skipGlobalLoading: true }
+      `/chat/threads/${threadId}/messages`,
+      { params: { limit: 60 }, signal: request.signal, skipGlobalLoading: true }
     );
-    activeMessageChannel.value = resp.data?.[0]?.message_channel || resp.headers?.['x-message-channel'] || (threads.value || []).find((t) => Number(t.thread_id) === Number(activeThreadId.value))?.message_channel || 'internal';
+    if (!request.isCurrent()) return false;
+    activeMessageChannel.value = resp.data?.[0]?.message_channel || resp.headers?.['x-message-channel'] || (threads.value || []).find((t) => Number(t.thread_id) === Number(threadId))?.message_channel || 'internal';
     chatMessages.value = resp.data || [];
+    chatError.value = '';
     if (scrollToBottom) {
-      await scrollMessagesToBottom();
+      await scrollMessagesToBottom(request.isCurrent);
     }
+    if (!request.isCurrent()) return false;
     const last = chatMessages.value[chatMessages.value.length - 1];
     const canMarkRead =
       !!markRead && typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus();
     if (canMarkRead && last?.id) {
       // Fire-and-forget: don't block UI on read receipts or thread refresh.
       api.post(
-        `/chat/threads/${activeThreadId.value}/read`,
+        `/chat/threads/${threadId}/read`,
         { lastReadMessageId: last.id },
         { skipGlobalLoading: true }
       ).catch(() => {});
       loadThreads().catch(() => {});
     }
+    return true;
+  } catch (e) {
+    if (!request.isCurrent()) return false;
+    if ([401, 403, 404].includes(e?.response?.status)) chatMessages.value = [];
+    chatError.value = e?.response?.data?.error?.message || 'Could not refresh this conversation. Please try again.';
+    return false;
   } finally {
-    chatLoading.value = false;
+    if (request.isLatest()) chatLoading.value = false;
   }
 };
 
@@ -3351,6 +3378,8 @@ const deleteThread = async () => {
 };
 
 function closeChat() {
+  messageReads.cancel();
+  chatLoading.value = false;
   activeChatUser.value = null;
   activeChannel.value = null;
   activeThreadId.value = null;
@@ -3608,6 +3637,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  messageReads.cancel();
   document.removeEventListener('click', onDocClickClosePickers);
   stopPolling();
 });

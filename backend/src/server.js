@@ -550,6 +550,15 @@ app.use(accessDebugMiddleware);
 // Note: For public files (icons, fonts), consider making them public in GCS
 // and serving directly without signed URLs for even better performance
 const uploadsHandler = async (req, res, next) => {
+  try {
+    const { assertPublicChatAttachmentPathAllowed } = await import('./services/publicChatAttachmentGuard.service.js');
+    await assertPublicChatAttachmentPathAllowed(req.path);
+  } catch (error) {
+    // Deliberately outside the storage catch: authorization failure cannot use
+    // the development/local fallback or mint a signed URL.
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(error.status || 503).json({ error: { message: 'File unavailable' } });
+  }
   // Keep a best-effort resolved storage key so we can fall back to local files in dev.
   let resolvedFilePath = null;
   try {

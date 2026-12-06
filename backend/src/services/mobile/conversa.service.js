@@ -9,6 +9,7 @@ import {sentSmsConversationSql,supportReminderSmsConversationSql,latestInboundSm
 import {mailboxAccessCteSql,resolvedMailboxVisibilitySql} from '../privateMailboxPolicy.js';
 import {messageInboxPolicySql,messageInboxPolicyCteSql,INBOX_REVIEW_CATEGORIES} from '../messageInboxPolicy.js';
 import {describeSmsConversations} from '../smsConversationPresentation.service.js';
+import {hasUsableCommunicationAgencyGrant} from '../../utils/communicationAgencyGrant.js';
 
 // School-scoped team conversations are owned by the parent agency. A current
 // school membership authorizes the participant only while the affiliation is active.
@@ -47,7 +48,7 @@ export async function requireMobileThreadMembership(userId,threadId,db=pool,veri
   if(db===pool || verifyAccess){
     const [threads]=await db.execute(`SELECT t.agency_id ${base} WHERE p.thread_id=? AND p.user_id=? LIMIT 1`,[threadId,userId]);
     const check=verifyAccess || (await import('../agencyAccessProfiles.service.js')).readAgencyAccess;
-    if(threads.length && await check(userId,threads[0].agency_id,db))return true;
+    if(threads.length && hasUsableCommunicationAgencyGrant(await check(userId,threads[0].agency_id,db)))return true;
   }
   throw Object.assign(new Error('Access denied to this conversation.'),{status:403});
 }

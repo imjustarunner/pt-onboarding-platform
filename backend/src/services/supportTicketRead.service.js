@@ -1,4 +1,5 @@
 import pool from '../config/database.js';
+import { legacyEmailAppTicketSql } from './conversationTicketPolicy.js';
 
 export function ticketLatestIncomingSql(userId) {
   const uid = Number(userId);
@@ -21,7 +22,8 @@ export async function markSupportTicketRead({ ticketId, userId, unread = false, 
     [userId, readBefore, unread ? 1 : 0, ticketId]);
   // The same email can be opened from Tickets or Groups; retain one read position.
   await pool.execute(`INSERT INTO communication_conversation_reads (conversation_id,user_id,last_read_at,forced_unread)
-    SELECT c.id,?,LEAST(COALESCE(c.last_message_at,c.created_at),?),? FROM communication_conversations c WHERE c.support_ticket_id=?
+    SELECT c.id,?,LEAST(COALESCE(c.last_message_at,c.created_at),?),? FROM communication_conversations c
+    WHERE c.support_ticket_id=? AND NOT ${legacyEmailAppTicketSql()}
     ON DUPLICATE KEY UPDATE last_read_at=GREATEST(COALESCE(last_read_at,'1000-01-01'),VALUES(last_read_at)),forced_unread=VALUES(forced_unread)`,
     [userId, readBefore, unread ? 1 : 0, ticketId]);
 }

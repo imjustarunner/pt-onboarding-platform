@@ -30,6 +30,7 @@ import { supportEmailError } from './supportTicketEmailPolicy.js';
 import { groupKeyForIdentity, listUserDepartmentalGroupKeys } from './departmentalGroupAccess.service.js';
 import { INBOX_REVIEW_CATEGORIES } from './messageInboxPolicy.js';
 import { markSupportTicketRead } from './supportTicketRead.service.js';
+import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
 
 export async function loadGroupEmailInboxScope({ agencyId, userId }) {
   const [inboxes, keys, [managedGroups], [memberGroups]] = await Promise.all([
@@ -44,12 +45,14 @@ export async function loadGroupEmailInboxScope({ agencyId, userId }) {
 
 export function withGroupEmailMetadata(conversation, userId, managedGroups=[]) {
   const identity=groupEmailIdentity({id:conversation.inbox_id,agency_id:conversation.agency_id,identity_key:conversation.inbox_identity_key,kind:conversation.inbox_kind,owner_user_id:conversation.inbox_owner_user_id,from_email:conversation.inbox_from_email,display_name:conversation.inbox_display_name},managedGroups);
-  const key = identity?.ticketed && conversation.support_ticket_id ? identity.groupKey : null;
+  const emailTicket = !!conversation.support_ticket_id
+    && (conversation.channel !== 'email' || conversation.ticket_relationship !== 'related_followup');
+  const key = identity?.ticketed && emailTicket ? identity.groupKey : null;
   return { ...conversation, group_key: identity?.groupKey || null, group_name:identity?.groupName || null, is_group_email: !!identity, is_ticketed_group: !!key,
-    ticket_replied: !!conversation.support_ticket_id && conversation.last_message_direction === 'outbound',
-    can_claim_ticket: !!key && !!conversation.support_ticket_id && !conversation.ticket_claimed_by_user_id
+    ticket_replied: emailTicket && conversation.last_message_direction === 'outbound',
+    can_claim_ticket: !!key && !conversation.ticket_claimed_by_user_id
       && !['closed','resolved','done'].includes(conversation.ticket_status),
-    is_ticket_claimant: !!conversation.ticket_claimed_by_user_id && Number(conversation.ticket_claimed_by_user_id) === Number(userId) };
+    is_ticket_claimant: emailTicket && !!conversation.ticket_claimed_by_user_id && Number(conversation.ticket_claimed_by_user_id) === Number(userId) };
 }
 
 // School branding is read after the normal mailbox access checks and only for
@@ -273,12 +276,16 @@ export async function getAttentionSummary({ agencyId, userId, scopeToUserId = nu
 export async function getConversationDetail(conversationId, { userId, markRead = true } = {}) {
   let conv = await CommunicationConversation.findById(conversationId);
   if (!conv) return null;
+  const emailWorkTicket = await resolveConversationEmailTicket(conv, pool);
   let ticketThreadRevision = null;
-  if (conv.support_ticket_id && conv.channel === 'email') {
+  if (emailWorkTicket) {
     await syncEmailTicketsToInbox({ agencyId: conv.agency_id, ticketId: conv.support_ticket_id, limit: 1 });
     conv = await CommunicationConversation.findById(conversationId);
     const [[latest]] = await pool.execute('SELECT MAX(id) AS id FROM support_ticket_messages WHERE ticket_id=? AND COALESCE(is_deleted,0)=0', [conv.support_ticket_id]);
     ticketThreadRevision = Number(latest?.id || 0);
+  }
+  if (conv.channel === 'email' && conv.support_ticket_id) {
+    conv = { ...conv, ticket_relationship: emailWorkTicket ? 'email_workflow' : 'related_followup' };
   }
   const [storedMessages,hydrated,context,[managedGroups]]=await Promise.all([
     CommunicationConversation.listMessages(conversationId),
@@ -299,7 +306,8 @@ export async function getConversationDetail(conversationId, { userId, markRead =
     });
   }
   if (markRead && userId) {
-    if (conv.support_ticket_id) await markSupportTicketRead({ ticketId: conv.support_ticket_id, userId });
+    const readTicketId = emailWorkTicket?.id || (conv.channel !== 'email' ? conv.support_ticket_id : null);
+    if (readTicketId) await markSupportTicketRead({ ticketId: readTicketId, userId });
     else if (conv.channel === 'sms' && hydrated && !/^sms:(client|contact):\d+$/.test(conv.external_thread_id || '')) {
       const lastInbound = messages.findLast(message => message.direction === 'inbound' && !message.is_internal_note);
       const messageLogId = String(lastInbound?.id || '').match(/^sms-log-(\d+)$/)?.[1];
@@ -311,13 +319,15 @@ export async function getConversationDetail(conversationId, { userId, markRead =
 
 export async function updateConversation(conversationId, patch, { userId } = {}) {
   const existing = await CommunicationConversation.findById(conversationId);
-  if (existing && withGroupEmailMetadata(existing, userId).is_ticketed_group) {
+  const emailWorkTicket = await resolveConversationEmailTicket(existing, pool);
+  const workTicketId = emailWorkTicket?.id || (existing?.channel !== 'email' ? existing?.support_ticket_id : null);
+  if (existing && withGroupEmailMetadata({ ...existing, support_ticket_id: workTicketId }, userId).is_ticketed_group) {
     if (Object.keys(patch).some(key => !['markRead', 'markUnread'].includes(key))) {
       throw supportEmailError('Manage this group message in its linked ticket.', 409, 'GROUP_EMAIL_READ_ONLY');
     }
   }
-  if (existing?.support_ticket_id && (patch.markRead || patch.markUnread)) {
-    await markSupportTicketRead({ ticketId: existing.support_ticket_id, userId, unread: !!patch.markUnread });
+  if (workTicketId && (patch.markRead || patch.markUnread)) {
+    await markSupportTicketRead({ ticketId: workTicketId, userId, unread: !!patch.markUnread });
   }
   const updates = {};
   if (patch.status !== undefined) updates.status = patch.status;
@@ -430,7 +440,9 @@ async function resolveConversationSendMailbox(conv, inbox, userId) {
 export async function replyToConversation(conversationId, payload, { userId } = {}) {
   const conv = await CommunicationConversation.findById(conversationId);
   if (!conv) throw new Error('Conversation not found');
-  if (withGroupEmailMetadata(conv, userId).is_ticketed_group) {
+  const emailWorkTicket = await resolveConversationEmailTicket(conv, pool);
+  const workTicketId = emailWorkTicket?.id || (conv.channel !== 'email' ? conv.support_ticket_id : null);
+  if (withGroupEmailMetadata({ ...conv, support_ticket_id: workTicketId }, userId).is_ticketed_group) {
     throw supportEmailError('Reply from the linked ticket to keep the group response and assignment in sync.', 409, 'GROUP_EMAIL_READ_ONLY');
   }
 
@@ -447,7 +459,7 @@ export async function replyToConversation(conversationId, payload, { userId } = 
   const mode = String(payload.mode || 'reply').toLowerCase(); // reply | reply_all | forward | internal
   const isInternal = mode === 'internal' || !!payload.isInternalNote;
 
-  if (conv.support_ticket_id && conv.channel === 'email') {
+  if (emailWorkTicket) {
     if (isInternal) {
       const text = String(payload.text || '').trim();
       if (!text) throw supportEmailError('An internal note is required.', 400);
@@ -709,7 +721,7 @@ async function deliverOutboundEmail({
   blindClientRecipient = false,
   appointmentReplyRouting = false
 }) {
-  if (conv.support_ticket_id) throw supportEmailError('Send this reply from the linked support ticket so its shared sender and history are preserved.', 409);
+  if (await resolveConversationEmailTicket(conv, pool)) throw supportEmailError('Send this reply from the linked support ticket so its shared sender and history are preserved.', 409);
   let mailbox = appointmentReplyRouting
     ? await resolveEmailSendMailbox({ agencyId: conv.agency_id, userId, inbox, appointmentReplyRouting: true })
     : await resolveConversationSendMailbox(conv, inbox, userId);

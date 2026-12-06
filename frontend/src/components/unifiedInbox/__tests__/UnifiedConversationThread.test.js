@@ -66,3 +66,25 @@ it('offers both delivery choices without losing the reply or sending twice', asy
   expect(api.post.mock.calls.filter(([url])=>url.endsWith('/reply'))).toHaveLength(2);
   expect(wrapper.emitted('reply')).toHaveLength(1);
 });
+
+it('keeps an email composer for a historical app-ticket relationship without rewriting its link', () => {
+  const value = detail();
+  Object.assign(value.conversation, { support_ticket_id: 20, ticket_relationship: 'related_followup' });
+  wrapper = mount(Thread, { props: { detail: value, agencyId: 2 },
+    global: { stubs: { DirectoryRecipientInput: recipients } } });
+  expect(wrapper.find('.uc-composer').exists()).toBe(true);
+  expect(button('Send')).toBeTruthy();
+  expect(wrapper.find('.uc-ticket-summary').exists()).toBe(false);
+  expect(value.conversation.support_ticket_id).toBe(20);
+});
+
+it.each([undefined, 'email_workflow'])('preserves authoritative ticket controls when relationship is %s', relationship => {
+  const value = detail();
+  Object.assign(value.conversation, { support_ticket_id: 20, ticket_relationship: relationship });
+  wrapper = mount(Thread, { props: { detail: value, agencyId: 2 },
+    global: { stubs: { DirectoryRecipientInput: recipients } } });
+  expect(wrapper.find('.uc-composer').exists()).toBe(false);
+  expect(wrapper.find('.uc-ticket-summary').exists()).toBe(true);
+  expect(wrapper.text()).toContain('Open ticket #20');
+  expect(api.post).not.toHaveBeenCalled();
+});

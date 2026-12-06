@@ -25,6 +25,11 @@ const ticketQuestion = ref('');
 
 const conv = computed(() => props.detail?.conversation || null);
 const linked = computed(() => props.detail?.context?.linkedTo || {});
+const ticketOwnsConversation = computed(() => !!conv.value?.support_ticket_id
+  && (conv.value?.channel !== 'email' || (conv.value?.ticket_relationship !== 'related_followup'
+    && linked.value?.ticket?.relationship !== 'related_followup')));
+const canCreateTicket = computed(() => conv.value?.channel !== 'email'
+  && !linked.value?.ticket && !conv.value?.support_ticket_id);
 const recognized = computed(() => props.detail?.context?.recognized || null);
 
 const slug = computed(() => String(route.params?.organizationSlug || '').trim());
@@ -109,6 +114,7 @@ async function attachEntity(row) {
 }
 
 async function createTicket() {
+  if (!canCreateTicket.value) return;
   await runAction('ticket', async () => {
     const { data } = await api.post(`/communications/conversations/${conv.value.id}/actions/create-ticket`, {
       question: ticketQuestion.value || undefined,
@@ -116,7 +122,9 @@ async function createTicket() {
     });
     showTicket.value = false;
     ticketQuestion.value = '';
-    return { ...data, okMessage: `Ticket #${data?.ticket?.id || ''} created` };
+    return { ...data, okMessage: data?.created === false
+      ? `Using existing ticket #${data?.ticket?.id || ''}`
+      : `Ticket #${data?.ticket?.id || ''} created` };
   });
 }
 
@@ -189,7 +197,7 @@ async function addSchoolNote() {
             <dd>{{ linked.school.name }}</dd>
           </template>
           <template v-if="linked.ticket">
-            <dt>Ticket</dt>
+            <dt>{{ linked.ticket.relationship === 'related_followup' ? 'Related ticket' : 'Ticket' }}</dt>
             <dd>#{{ linked.ticket.id }} · {{ linked.ticket.status }}</dd>
           </template>
           <p v-if="!linked.client && !linked.school && !linked.ticket" class="uc-muted">No linked records yet.</p>
@@ -226,7 +234,7 @@ async function addSchoolNote() {
           <span>Status</span>
           <select
             :value="conv.status"
-            :disabled="!!conv.support_ticket_id"
+            :disabled="ticketOwnsConversation"
             @change="emit('patch', { status: $event.target.value })"
           >
             <option value="new">New</option>
@@ -240,7 +248,7 @@ async function addSchoolNote() {
           <span>Priority</span>
           <select
             :value="conv.priority"
-            :disabled="!!conv.support_ticket_id"
+            :disabled="ticketOwnsConversation"
             @change="emit('patch', { priority: $event.target.value })"
           >
             <option value="low">Low</option>
@@ -257,7 +265,8 @@ async function addSchoolNote() {
         <p v-if="conv.due_at" class="uc-muted">Due: {{ new Date(conv.due_at).toLocaleString() }}</p>
         <p v-if="conv.snoozed_until" class="uc-muted">Snoozed until: {{ new Date(conv.snoozed_until).toLocaleString() }}</p>
         <p v-if="conv.inbox_from_email" class="uc-muted">Inbox: {{ conv.inbox_from_email }}</p>
-        <p v-if="conv.support_ticket_id" class="uc-muted">Manage status, priority, and assignment in the linked ticket.</p>
+        <p v-if="ticketOwnsConversation" class="uc-muted">Manage status, priority, and assignment in the linked ticket.</p>
+        <p v-else-if="linked.ticket" class="uc-muted">The related ticket has its own status. Replies stay in this conversation.</p>
         <p class="uc-muted">Channel: {{ conv.channel }}</p>
       </section>
 
@@ -269,10 +278,10 @@ async function addSchoolNote() {
         <button v-if="linked.ticket || conv.support_ticket_id" type="button" class="uc-action" @click="openTicket">
           Open Ticket
         </button>
-        <button v-if="!linked.ticket && !conv.support_ticket_id" type="button" class="uc-action" :disabled="!!busy" @click="showTicket = !showTicket">
+        <button v-if="canCreateTicket" type="button" class="uc-action" :disabled="!!busy" @click="showTicket = !showTicket">
           Create Support Ticket
         </button>
-        <div v-if="showTicket" class="uc-mini-form">
+        <div v-if="showTicket && canCreateTicket" class="uc-mini-form">
           <p v-if="!linked.school" class="uc-muted">Attach a school first (required).</p>
           <textarea v-model="ticketQuestion" rows="3" placeholder="Ticket question / summary…" />
           <button type="button" class="uc-btn" :disabled="!linked.school || !!busy" @click="createTicket">

@@ -3,6 +3,7 @@ import pool from '../config/database.js';
 import { assertDepartmentalGroupAccess, groupKeyForIdentity } from './departmentalGroupAccess.service.js';
 import { supportEmailError } from './supportTicketEmailPolicy.js';
 import { resolveSupportTicketEmailThread } from './supportTicketEmail.service.js';
+import { authoritativeConversationTicketSql } from './conversationTicketPolicy.js';
 
 const UNDO_SECONDS = 20;
 
@@ -16,7 +17,7 @@ export async function changeSharedInboxTicketArchive({ conversationId, user, und
     await db.beginTransaction();
     const [[row]] = await db.execute(`SELECT t.*, c.id AS conversation_id,
       c.status AS conversation_status, c.archived_at, i.identity_key, i.kind, i.from_email, i.owner_user_id
-      FROM support_tickets t JOIN communication_conversations c ON c.support_ticket_id=t.id AND c.agency_id=t.agency_id
+      FROM support_tickets t JOIN communication_conversations c ON c.support_ticket_id=t.id AND c.agency_id=t.agency_id AND ${authoritativeConversationTicketSql()}
       JOIN communication_inboxes i ON i.id=c.inbox_id AND i.agency_id=c.agency_id
       WHERE c.id=? AND c.channel='email' FOR UPDATE`, [conversationId]);
     const groupKey = groupKeyForIdentity(row);

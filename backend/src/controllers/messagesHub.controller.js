@@ -717,7 +717,7 @@ export const postMessagesHubSend = async (req, res, next) => {
         }
         req.body.clientId = clientId;
       } else {
-        chatThreadId = (!req.body?.newTopic && await findExistingTopicThread({ userId: req.user.id, otherUserId: person.userId, topicId: req.body?.topicId, legacyRootMessageId: req.body?.legacyRootMessageId })) || await ensureHubChatThread({ agencyId, userId: req.user.id, otherUserId: person.userId, messageChannel: method });
+        chatThreadId = (!req.body?.newTopic && await findExistingTopicThread({ userId: req.user.id, otherUserId: person.userId, topicId: req.body?.topicId, legacyRootMessageId: req.body?.legacyRootMessageId, agencyId, messageChannel: method })) || await ensureHubChatThread({ agencyId, userId: req.user.id, otherUserId: person.userId, messageChannel: method });
       }
       await assertChatChannel(chatThreadId, method);
       if(method==='secure'){
@@ -1336,7 +1336,7 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
           shared={...shared,threadId:Number(payload.threadId)};
         }
         if (shared && !shared.audienceUserIds.includes(Number(person.userId))) throw new Error('Recipient no longer has access to this client conversation');
-        const threadId = shared?.threadId || await findExistingTopicThread({ userId: row.user_id, otherUserId: person.userId, topicId: payload.topicId, threadId: payload.threadId }) || await ensureHubChatThread({
+        const threadId = shared?.threadId || await findExistingTopicThread({ userId: row.user_id, otherUserId: person.userId, topicId: payload.topicId, threadId: payload.threadId, agencyId: row.agency_id, messageChannel: row.channel }) || await ensureHubChatThread({
           agencyId: row.agency_id,
           userId: row.user_id,
           otherUserId: person.userId, messageChannel: row.channel

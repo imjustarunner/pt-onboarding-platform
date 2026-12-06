@@ -4,6 +4,7 @@ import { familyMessageVisibilitySql, currentSecureThreadFilterSql } from './fami
 import { resolveClientForSecureRecipients, refreshClientSecureAccess } from './clientSecureConversation.service.js';
 import { protectSecurePreview } from './secureMessageBoundary.service.js';
 import { messageSender } from '../utils/messageSender.js';
+import { hasChatMessagesAnnouncementColumn, chatAttachmentAccessFields } from '../utils/chatAttachmentPolicy.js';
 /**
  * People-first Messaging Hub: search, method availability, timeline merge, send dispatch helpers.
  */
@@ -20,7 +21,7 @@ import {
   shouldDefaultToSecureMessage
 } from './secureMessagingPolicy.service.js';
 import { composeNewEmail } from './unifiedInbox.service.js';
-import { findOrCreateDirectThread, findExistingDirectThreadBetweenUsers } from '../controllers/chat.controller.js';
+import { findOrCreateDirectThread, findExistingDirectThreadBetweenUsers, assertThreadAccess } from '../controllers/chat.controller.js';
 import { decryptChatText, isChatEncryptionConfigured, readChatMessageContent } from './chatEncryption.service.js';
 import { listHubQueuedForPerson } from './hubMessageQueue.service.js';
 
@@ -1915,10 +1916,13 @@ async function loadClientMessagingContext({ clientId, agencyId, actorUserId, sel
 
 export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, limit = 40, beforeId = null, channel = null, clientId = null }) {
   if (!otherUserId) return [];
+  const targetAgencyId = Number(agencyId);
+  if (!Number.isSafeInteger(targetAgencyId) || targetAgencyId < 1) {
+    throw Object.assign(new Error('Choose an organization for this conversation'), { status: 400 });
+  }
   try {
-    // Merge across all direct threads between these two users. Hub send may create a
-    // thread under person.agencyId while an older org-scoped thread still exists —
-    // reading only one agency_id row drops new messages.
+    // Keep authorized history within the selected person's organization. The
+    // all-organizations inbox aggregates rows, not one person's private threads.
     const [threadRows] = await pool.execute(
       `SELECT t.id AS thread_id
        FROM chat_threads t
@@ -1927,6 +1931,8 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
        INNER JOIN chat_thread_participants p_other
          ON p_other.thread_id = t.id AND p_other.user_id = ?
        WHERE t.thread_type IN ('direct', 'client_secure')
+         AND t.agency_id = ?
+         AND (t.thread_type <> 'direct' OR (SELECT COUNT(*) FROM chat_thread_participants all_members WHERE all_members.thread_id=t.id) = 2)
          AND (t.client_id IS NULL OR t.client_id = ?)
          AND NOT EXISTS(SELECT 1 FROM family_shared_conversations fs WHERE fs.thread_id=t.id AND (fs.client_id<>${Number(clientId)||0} OR fs.agency_id<>${Number(agencyId)||0}))
          AND NOT EXISTS(SELECT 1 FROM dependent_portal_threads dp WHERE dp.thread_id=t.id AND (dp.client_id<>${Number(clientId)||0} OR dp.agency_id<>${Number(agencyId)||0}))
@@ -1935,7 +1941,7 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
          t.updated_at,
          t.created_at
        ) DESC`,
-      [actorUserId, otherUserId, clientId]
+      [actorUserId, otherUserId, targetAgencyId, clientId]
     );
     let threadIds = (threadRows || []).map((r) => Number(r.thread_id)).filter(Boolean);
     if (!threadIds.length && agencyId) {
@@ -1945,6 +1951,7 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
          JOIN chat_thread_participants tp ON tp.thread_id = t.id
          WHERE t.agency_id = ?
            AND t.thread_type IN ('direct', 'client_secure') AND (t.client_id IS NULL OR t.client_id = ?)
+           AND (t.thread_type <> 'direct' OR (SELECT COUNT(*) FROM chat_thread_participants all_members WHERE all_members.thread_id=t.id) = 2)
            AND NOT EXISTS(SELECT 1 FROM family_shared_conversations fs WHERE fs.thread_id=t.id AND fs.client_id<>${Number(clientId)||0})
            AND NOT EXISTS(SELECT 1 FROM dependent_portal_threads dp WHERE dp.thread_id=t.id AND dp.client_id<>${Number(clientId)||0})
            AND tp.user_id IN (?, ?)
@@ -1959,7 +1966,7 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
 
     const allowedThreadIds = [];
     for (const id of threadIds) {
-      try { await refreshClientSecureAccess(id, actorUserId); allowedThreadIds.push(id); } catch (e) { if (![403, 404].includes(e.status)) throw e; }
+      try { await assertThreadAccess(actorUserId, id); allowedThreadIds.push(id); } catch (e) { if (![403, 404].includes(e.status)) throw e; }
     }
     threadIds = allowedThreadIds;
     if (!threadIds.length) return [];
@@ -2014,22 +2021,23 @@ export async function loadChatTimeline({ agencyId, actorUserId, otherUserId, lim
     if (messageIds.length) {
       try {
         const placeholders = messageIds.map(() => '?').join(',');
+        const hasAnnouncementCol = await hasChatMessagesAnnouncementColumn(pool);
         const [attRows] = await pool.execute(
-          `SELECT id, message_id, file_path, mime_type, file_kind, width, height, byte_size, original_filename
-           FROM chat_message_attachments
-           WHERE message_id IN (${placeholders})
-           ORDER BY id ASC`,
+          `SELECT a.id, a.message_id, a.file_path, a.mime_type, a.file_kind, a.width, a.height,
+                  a.byte_size, a.original_filename, t.message_channel, ${hasAnnouncementCol ? 'm.announcement_id' : 'NULL AS announcement_id'}
+           FROM chat_message_attachments a
+           JOIN chat_messages m ON m.id=a.message_id JOIN chat_threads t ON t.id=m.thread_id
+           WHERE a.message_id IN (${placeholders})
+           ORDER BY a.id ASC`,
           messageIds
         );
-        const baseUrl = String(process.env.BACKEND_PUBLIC_URL || process.env.BACKEND_URL || '').replace(/\/$/, '');
         for (const r of attRows || []) {
           const mid = Number(r.message_id);
           const arr = attachmentsByMessage.get(mid) || [];
           arr.push({
             id: Number(r.id),
             file_path: r.file_path,
-            file_url: r.file_path.startsWith('secure-messages/') ? null : `${baseUrl}/uploads/${r.file_path}`,
-      downloadPath: r.file_path.startsWith('secure-messages/') ? `/chat/attachments/${r.id}` : null,
+            ...chatAttachmentAccessFields(r),
             mime_type: r.mime_type || null,
             file_kind: r.file_kind || 'file',
             original_filename: r.original_filename || null
@@ -3247,6 +3255,10 @@ export async function listHubSendAgencies({ userId, role = null } = {}) {
 export { reactToHubMessage } from './hubMessageReactions.service.js';
 
 export async function ensureHubChatThread({ agencyId, userId, otherUserId, messageChannel = 'internal' }) {
+  const targetAgencyId = Number(agencyId);
+  if (!Number.isSafeInteger(targetAgencyId) || targetAgencyId < 1) {
+    throw Object.assign(new Error('Choose an organization for this conversation'), { status: 400 });
+  }
   if (!otherUserId) {
     const err = new Error('Chat requires a user account on the other person');
     err.status = 400;
@@ -3257,12 +3269,13 @@ export async function ensureHubChatThread({ agencyId, userId, otherUserId, messa
     err.status = 400;
     throw err;
   }
-  // Prefer an existing DM between these users (any agency) so hub timeline + Team chat stay in sync.
+  // A new compose context may reuse only this organization's direct thread.
+  // Unread activity in another organization must never choose the destination.
   const existing = await findExistingDirectThreadBetweenUsers(userId, otherUserId, {
-    requestedAgencyId: agencyId, messageChannel
+    requestedAgencyId: targetAgencyId, strictAgencyId: targetAgencyId, messageChannel
   });
   if (existing?.threadId) return existing.threadId;
-  return findOrCreateDirectThread(agencyId, null, userId, otherUserId, messageChannel);
+  return findOrCreateDirectThread(targetAgencyId, null, userId, otherUserId, messageChannel);
 }
 
 const HUB_CONTACT_RELATIONSHIPS = new Set([

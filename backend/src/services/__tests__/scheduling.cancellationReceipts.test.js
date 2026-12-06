@@ -14,12 +14,13 @@ import {saveMeetingSelfRsvp} from '../meetingSelfRsvp.service.js';
 function harness() {
   let row=null,changes=0;
   const database={execute:vi.fn(async(sql,p=[])=>{
-    if(sql.startsWith('INSERT IGNORE')) { row ||= {id:1,token_payload:p[10],delivery_status:'pending',expires_at:'2030-04-01 00:00:00'};return [{}]; }
+    if(sql.startsWith('INSERT IGNORE')) { row ||= {id:1,token_payload:p[10],delivery_status:'pending',expires_at:'2030-04-01 00:00:00',unexpired:1};return [{}]; }
     if(sql.startsWith('SELECT')) return [[row].filter(Boolean)];
     if(sql.includes('SET confirmed_at=')) {if(!row.confirmed_at){row.confirmed_at='2030-01-01 12:00:00';changes++;}return [{affectedRows:1}];}
     if(sql.includes('SET delivery_status=')){row.delivery_status=p[0];return [{}];}
     return [{}];
   })};
+  database.getConnection=async()=>({execute:database.execute,beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release:()=>{}});
   const service=createCancellationEmailReceipts({database,now:()=>new Date('2030-01-01T12:00:00Z'),encrypt:s=>`encrypted:${s}`,decrypt:s=>s.slice(10),baseUrl:()=> 'https://tenant.example.test',randomToken:()=> 'a'.repeat(43)});
   return {service,database,row:()=>row,changes:()=>changes};
 }
@@ -44,6 +45,15 @@ describe('urgent cancellation email receipts',()=>{
     const h=harness();await expect(h.service.inspect('bad')).rejects.toMatchObject({status:404});
     expect(h.database.execute).not.toHaveBeenCalled();await h.service.issue(input);await h.service.sent(1,'sent');h.row().expires_at='2029-01-01 00:00:00';
     await expect(h.service.confirm('a'.repeat(43))).rejects.toMatchObject({status:410});expect(h.changes()).toBe(0);
+  });
+  it('uses an origin-only referrer for the same-origin confirmation form', () => {
+    const router = cancellationReceiptRouter({});
+    const headers = {};
+    for (const layer of router.stack.filter(layer => !layer.route && layer.name !== 'urlencodedParser')) {
+      layer.handle({}, { set: values => Object.assign(headers, values) }, () => {});
+    }
+    expect(headers['Referrer-Policy']).toBe('strict-origin');
+    expect(headers['Content-Security-Policy']).toContain("form-action 'self'");
   });
   it('does not record receipt on GET or on an unconfirmed or cross-origin POST',async()=>{
     const receipts={inspect:vi.fn(async()=>({confirmed:false})),confirm:vi.fn()};const router=cancellationReceiptRouter(receipts);

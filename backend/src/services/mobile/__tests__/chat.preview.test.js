@@ -19,6 +19,7 @@ beforeEach(()=>{
   if(sql.startsWith('SELECT t.id FROM chat_threads t JOIN chat_thread_participants p'))return [mocks.rows.filter(row=>row.thread_type==='group' && row.company_event_id).map(row=>({id:row.thread_id}))];
   if(sql.startsWith('SELECT e.* FROM chat_threads')){const group=mocks.rows.find(row=>row.thread_type==='group' && row.company_event_id);return [group?[{id:group.company_event_id,agency_id:group.agency_id,is_active:1,operations_json:{invitedAgencyIds:[20]}}]:[]];}
   if(sql.includes('FROM users u JOIN user_agencies ua'))return [[{id:1,first_name:'Current',last_name:'User',role:'provider',is_active:1,is_archived:0,status:'ACTIVE_EMPLOYEE',agency_id:20,agency_name:'Invited agency'}]];
+  if(sql.startsWith('SELECT 1 FROM user_agencies ua') && sql.includes('JOIN agencies a'))return [[{1:1}]];
   if(sql.startsWith('SELECT 1 FROM user_agencies WHERE user_id'))return [[{1:1}]];
   if(sql.includes('FROM company_event_audiences'))return [[{audience_type:'user',target_id:1}]];
   if(sql.includes('information_schema.tables'))return [mocks.attachments?[{1:1}]:[]];
@@ -65,5 +66,5 @@ it('applies QA scope to attachment lookup and direct-thread reuse before returni
  mocks.execute.mockImplementation(async sql=>sql.includes('information_schema')?[[{1:1}]]:[[]]);
  const res={json:vi.fn()},next=vi.fn();await listFilesInbox({user:{id:1433},quickView:{mobileDeviceSessionId:8,agencyId:450,qaAgencyIds:[450]},query:{}},res,next);expect(next).not.toHaveBeenCalled();
  const files=mocks.execute.mock.calls.find(([sql])=>sql.includes('FROM chat_message_attachments a'));expect(files[0]).toContain('AND t.agency_id=?');expect(files[1].at(-1)).toBe(450);
- await findExistingDirectThreadBetweenUsers(1433,1440,{requestedAgencyId:450,messageChannel:'internal',strictAgencyId:450});const lookup=mocks.execute.mock.calls.at(-1);expect(lookup[0]).toContain('AND t.agency_id = ? AND t.organization_id IS NULL');expect(lookup[1].at(-1)).toBe(450);
+ await findExistingDirectThreadBetweenUsers(1433,1440,{requestedAgencyId:450,messageChannel:'internal',strictAgencyId:450});const lookup=mocks.execute.mock.calls.at(-1);expect(lookup[0]).toContain('AND t.agency_id = ? AND (t.organization_id <=> ?)');expect(lookup[0]).toContain('exact_members.thread_id=t.id)=2');expect(lookup[1].slice(-2)).toEqual([450,null]);
 });

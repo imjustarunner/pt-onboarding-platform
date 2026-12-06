@@ -30,7 +30,7 @@ export async function resolveChatTopic({ threadId, userId, topicId = null, legac
   } catch (e) { await db.rollback(); throw e; } finally { db.release(); }
 }
 
-export async function findExistingTopicThread({ userId, otherUserId, topicId, legacyRootMessageId, threadId }) {
+export async function findExistingTopicThread({ userId, otherUserId, topicId, legacyRootMessageId, threadId, agencyId = null, messageChannel = null }) {
   if (!topicId && !legacyRootMessageId && !threadId) return null;
   const table = topicId ? 'chat_topics' : legacyRootMessageId ? 'chat_messages' : 'chat_threads';
   const column = table === 'chat_threads' ? 'id' : 'thread_id';
@@ -38,7 +38,11 @@ export async function findExistingTopicThread({ userId, otherUserId, topicId, le
     JOIN chat_threads t ON t.id = target.${column}
     JOIN chat_thread_participants me ON me.thread_id = t.id AND me.user_id = ?
     JOIN chat_thread_participants other ON other.thread_id = t.id AND other.user_id = ?
-    WHERE target.id = ? AND t.thread_type = 'direct' LIMIT 1`, [userId, otherUserId, topicId || legacyRootMessageId || threadId]);
+    WHERE target.id = ? AND t.thread_type = 'direct'
+    ${agencyId != null ? 'AND t.agency_id = ?' : ''}
+    ${messageChannel != null ? 'AND t.message_channel = ?' : ''} LIMIT 1`,
+    [userId, otherUserId, topicId || legacyRootMessageId || threadId,
+      ...(agencyId != null ? [agencyId] : []), ...(messageChannel != null ? [messageChannel] : [])]);
   if (!rows.length) throw Object.assign(new Error('Chat topic not found for this recipient'), { status: 404 });
   return Number(rows[0].thread_id);
 }

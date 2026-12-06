@@ -29,6 +29,30 @@ describe.skipIf(!recoveryMysqlEnabled)('secure Hub queue rolling-worker protocol
     scheduledSendAt: new Date(Date.now() + 60000), ...overrides });
   const due = async () => db.query('UPDATE hub_message_queue SET scheduled_send_at=DATE_SUB(NOW(),INTERVAL 1 SECOND)');
 
+  it('keeps an old internal upload out of the new queue and recovers pending work without a resend', async () => {
+    const legacy = { threadId: 100, attachments: [{ filePath: 'challenge_workouts/fixture.png' }] };
+    const args = { channel: 'internal', personKey: 'user:2@450', payload: legacy };
+    await expect(enqueue(args)).rejects.toMatchObject({ code: 'CHAT_ATTACHMENT_UPLOAD_REQUIRED' });
+    const [[count]] = await db.query('SELECT COUNT(*) AS n FROM hub_message_queue');
+    expect(Number(count.n)).toBe(0);
+    // Simulate a row already queued by an older writer, with its original evidence.
+    const [old] = await db.execute(`INSERT INTO hub_message_queue
+      (agency_id,user_id,person_key,channel,body,payload_json,scheduled_send_at)
+      VALUES(450,1,'user:2@450','internal','Unsent fixture draft',?,NOW())`, [JSON.stringify(legacy)]);
+    const restored = await cancelHubQueuedMessage({ id: old.insertId, userId: 1 });
+    expect(restored).toMatchObject({ agencyId: 450, body: 'Unsent fixture draft', personKey: args.personKey,
+      channel: 'internal', payload: legacy });
+    expect(await listDueHubQueue()).toEqual([]);
+    expect(await claimHubQueueRow(old.insertId)).toBe(false);
+    const saved = await findHubQueueItem(old.insertId);
+    expect(saved.status).toBe('cancelled');
+    expect(saved.body).toBe(restored.body);
+    const current = { filePath: 'secure-messages/internal/100/1/' + 'a'.repeat(48) + '.bin' };
+    const replacement = await enqueue({ ...args, payload: { threadId: 100, attachments: [current] } });
+    expect(replacement.status).toBe('queued');
+    expect(replacement.id).not.toBe(old.insertId);
+  });
+
   it('writes the new secure protocol while preserving encrypted storage and the owner queued API contract', async () => {
     const item = await enqueue();
     expect(item).toMatchObject({ status: 'queued', body: 'Fictional protected queue body', subject: 'Fictional protected queue subject' });

@@ -9,9 +9,7 @@ import {qvListChatThreads,qvListChatChannels,qvListThreadsInbox,qvListMentions,q
 import {requireConversationAccess} from '../services/communicationAccess.service.js';
 import {mobileConversaStore,mobileThreadItem,hasMobileThreadActivity} from '../services/mobile/conversa.service.js';
 import {publicUploadsUrlFromStoredPath} from '../utils/uploads.js';
-import {downloadSecureChatAttachment} from './chatAttachments.controller.js';
-import StorageService from '../services/storage.service.js';
-import fs from 'node:fs/promises';
+import {downloadChatAttachment} from './chatAttachments.controller.js';
 import {getMobileDocumentationQueue} from '../services/mobile/documentationQueue.service.js';
 import {getWorkspaceCounts} from '../services/mobile/workspaceCounts.service.js';
 import {mobileQaAgencyId,mobileQaScopeError,assertMobileQaThread,assertMobileQaConversation} from '../services/mobile/qaConversaScope.service.js';
@@ -110,7 +108,7 @@ export const patchMobilePreferences=mobile(async(req,res)=>res.json({preferences
 export const patchMobileArchive=mobile(async(req,res)=>{
   const id=Number(req.params.id),kind=req.params.kind;if(!Number.isSafeInteger(id)||id<=0 || !['chat','email','sms'].includes(kind))throw fail(400,'Invalid conversation.');
   if(kind==='chat'){await assertMobileQaThread(req,id);await assertThreadAccess(req.quickView.userId,id,{requireActiveAgency:true});}
-  else {const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id));if(conversation.channel!==kind)throw fail(400,'Conversation does not match this category.');}
+  else {const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id,{restrictBroadMailboxRole:true}));if(conversation.channel!==kind)throw fail(400,'Conversation does not match this category.');}
   await mobileConversaStore.archive(req.quickView.userId,kind,id,req.body.archived!==false);res.json({ok:true});
 });
 export const getMobileChatContext=mobile(async(req,res)=>{
@@ -129,13 +127,9 @@ export const getMobileFile=mobile(async(req,res,next)=>{
   if(!file)throw fail(404,'File unavailable.');
   await assertMobileQaThread(req,file.thread_id);
   await assertThreadAccess(req.quickView.userId,file.thread_id,{requireActiveAgency:true});
-  if(file.message_channel==='secure'){
-    const user=await User.findById(req.quickView.userId);req.user={id:req.quickView.userId,role:user.role};return downloadSecureChatAttachment(req,res,next);
-  }
-  const path=String(file.file_path || '').replace(/^\/?uploads\//,'');
-  if(!path || path.startsWith('/') || path.split('/').includes('..') || path.includes('\\'))throw fail(404,'File unavailable.');
-  const bytes=process.env.PTONBOARDFILES?await StorageService.readObjectBuffer(`uploads/${path}`):await fs.readFile(new URL(`../../uploads/${path}`,import.meta.url));
-  res.set('X-Content-Type-Options','nosniff');res.attachment(file.original_filename || 'attachment');res.type(file.mime_type || 'application/octet-stream');res.send(bytes);
+  const user=await User.findById(req.quickView.userId);
+  req.user={id:req.quickView.userId,role:user.role};
+  return downloadChatAttachment(req,res,next);
 });
 
 export const patchMobileMessageState=mobile(async(req,res,next)=>{
@@ -146,7 +140,7 @@ export const patchMobileMessageState=mobile(async(req,res,next)=>{
     if(req.body.read===false)await pool.execute('DELETE v FROM chat_message_views v JOIN chat_messages m ON m.id=v.message_id WHERE m.thread_id=? AND v.user_id=?',[id,req.quickView.userId]);
     return (req.body.read===false?markUnread:markRead)(req,res,next);
   }
-  const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id));
+  const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id,{restrictBroadMailboxRole:true}));
   if(conversation.channel!==kind)throw fail(400,'Conversation does not match this category.');
   // Mobile personal read state never mutates a group's canonical ticket.
   await Conversation[req.body.read===false?'markUnread':'markRead'](id,req.quickView.userId);
@@ -254,7 +248,7 @@ export const postMobileClientContact=mobile(async(req,res,next)=>{
 
 export const postMobileKnownSender=mobile(async(req,res)=>{
  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)throw fail(400,'Choose an email conversation.');
- const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id));
+ const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:req.quickView.userId,role:'provider',mobileDevice:true},id,{restrictBroadMailboxRole:true}));
  if(conversation.channel!=='email')throw fail(400,'Choose an email sender.');
  const [[sender]]=await pool.execute('SELECT email,display_name FROM communication_participants WHERE conversation_id=? ORDER BY is_primary DESC,id LIMIT 1',[id]);
  if(!sender?.email)throw fail(422,'This email has no sender address to save.');
@@ -269,7 +263,7 @@ export const postMobileKnownSender=mobile(async(req,res)=>{
 export const postMobileSpam=mobile(async(req,res)=>{
  const id=Number(req.params.id),userId=Number(req.quickView.userId);
  if(!Number.isSafeInteger(id)||id<=0 || req.body?.confirmed!==true)throw fail(400,'Confirm the email sender to mark as spam.');
- const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:userId,role:'provider',mobileDevice:true},id));
+ const conversation=assertMobileQaConversation(req,await requireConversationAccess({id:userId,role:'provider',mobileDevice:true},id,{restrictBroadMailboxRole:true}));
  if(conversation.channel!=='email' || !Number(conversation.is_unknown_sender))throw fail(409,'Only an unknown email sender can be marked as spam here.');
  const [[sender]]=await pool.execute('SELECT email,display_name FROM communication_participants WHERE conversation_id=? ORDER BY is_primary DESC,id LIMIT 1',[id]);
  if(!sender?.email)throw fail(422,'This email has no sender address.');

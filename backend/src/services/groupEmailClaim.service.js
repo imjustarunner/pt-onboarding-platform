@@ -4,6 +4,7 @@ import pool from '../config/database.js';
 import { isStaffAccount } from '../utils/staffEligibility.js';
 import { assertDepartmentalGroupAccess, groupKeyForIdentity } from './departmentalGroupAccess.service.js';
 import { supportEmailError } from './supportTicketEmailPolicy.js';
+import { authoritativeConversationTicketSql } from './conversationTicketPolicy.js';
 
 /** Claim the ticket first; its canonical claimant controls every inbox view. */
 export async function claimGroupEmailConversation({ conversationId, userId }, dependencies = {}) {
@@ -16,7 +17,7 @@ export async function claimGroupEmailConversation({ conversationId, userId }, de
     const [[row]] = await db.execute(`SELECT c.id,c.agency_id,c.support_ticket_id,
       i.identity_key,i.kind,i.from_email,t.claimed_by_user_id,t.status,t.source_channel,t.source_email_thread_id,t.school_organization_id,t.client_id,t.topic
       FROM communication_conversations c JOIN communication_inboxes i ON i.id=c.inbox_id
-      JOIN support_tickets t ON t.id=c.support_ticket_id AND t.agency_id=c.agency_id
+      JOIN support_tickets t ON t.id=c.support_ticket_id AND t.agency_id=c.agency_id AND ${authoritativeConversationTicketSql()}
       WHERE c.id=? FOR UPDATE`, [conversationId]);
     const groupKey = groupKeyForIdentity(row);
     if (!row || !groupKey) throw supportEmailError('A linked group email ticket is required.', 404);
