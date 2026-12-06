@@ -56,6 +56,18 @@
   </head>
   <body>
     <div id="app"><div id="portal-startup-status" role="status" style="min-height:100dvh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;color:#475569;background:#f8fafc">Loading…</div></div>
+    <script>
+      (function () {
+        var host=location.hostname.toLowerCase(), path=location.pathname;
+        if (!/(^|\.)nextleveluplcc\.com$/.test(host) && !/^\/(?:p\/nlu|join\/nlu|nlu)(?:\/|$)/.test(path)) return;
+        var status=document.getElementById('portal-startup-status');
+        if (!status) return;
+        status.style.display='flex';status.style.flexDirection='column';status.style.justifyContent='center';status.style.gap='20px';
+        var logo=document.createElement('img');logo.src='/assets/nlu/logo.png';logo.alt='Next Level Up';logo.width=180;logo.style.height='auto';
+        status.textContent='';status.appendChild(logo);
+        var label=document.createElement('p');label.textContent='Opening Next Level Up…';status.appendChild(label);
+      })();
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

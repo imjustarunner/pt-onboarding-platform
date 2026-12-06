@@ -105,3 +105,30 @@ it('shows school contact fields only after an explicit optional permission choic
  expect(w.find('[data-question-key="tutoring_school_contact"]').exists()).toBe(true);
  expect(w.find('[data-question-key="tutoring_school_email"]').exists()).toBe(true);
 });
+it('puts tutoring success and receipt details before portal setup and useful next steps',async()=>{
+ await render();w.vm.link.create_guardian=true;w.vm.step=3;await flushPromises();
+ const success=w.get('.intake-thankyou-banner').element;
+ const next=w.get('.tutoring-next-steps').element;
+ const portal=w.get('.enrollment-portal').element;
+ expect(success.compareDocumentPosition(next)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(success.compareDocumentPosition(portal)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(w.text()).toContain('We confirm support with you.');
+ expect(post.mock.calls.some(([url])=>url.endsWith('/portal-credentials'))).toBe(false);
+});
+it('keeps the full texting disclosure accessible and opens it when tutoring texts are chosen',async()=>{
+ await render();w.vm.link.intake_steps.push({id:'communications',type:'communications',label:'Communication choices'});w.vm.step=2;await flushPromises();
+ w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>s.type==='communications');await flushPromises();
+ expect(w.vm.currentFlowStep?.type).toBe('communications');
+ const details=w.findAll('details').find(d=>d.text().includes('Read texting terms'));
+ expect(details).toBeTruthy();expect(details.text()).toContain('Message frequency varies');
+ w.vm.communications.smsPreference='scheduling_only';await flushPromises();expect(details.attributes()).toHaveProperty('open');
+});
+it('keeps an undecided tutoring format open to both modalities and refreshes after a format change',async()=>{
+ await render();w.vm.intakeForSelf=false;w.vm.serviceSubject='dependent';w.vm.clients=[{firstName:'Demo',lastName:'Student',dateOfBirth:'2014-01-01'}];w.vm.intakeResponses.clients[0]={learning:{program:'tutoring',grade:'7',subject:'Math',format:''}};w.vm.step=2;await flushPromises();
+ w.vm.currentFlowIndex=w.vm.flowSteps.findIndex(s=>s.type==='provider_match');await flushPromises();
+ let requests=get.mock.calls.filter(([url])=>url.endsWith('/available-providers'));
+ expect(requests.at(-1)[1].params).toMatchObject({programType:'ALL',gradeLevel:'7',subject:'Math'});
+ await w.vm.changeEnrollmentModality('IN_PERSON');await flushPromises();
+ requests=get.mock.calls.filter(([url])=>url.endsWith('/available-providers'));
+ expect(requests.at(-1)[1].params.programType).toBe('IN_PERSON');expect(w.vm.intakeResponses.clients[0].learning).toMatchObject({grade:'7',subject:'Math',format:'in-person'});
+});

@@ -45,3 +45,12 @@ describe('Next Level Up website',()=>{
  it('explains clinical treatment and uses a counseling-specific process',async()=>{await render('counseling');expect(wrapper.find('.nlu-hero').text()).toContain('psychotherapy');expect(wrapper.find('[data-analytics-id="mental-health-care"]').text()).toContain('licensed clinical supervision');const process=wrapper.find('[data-analytics-id="process"]');expect(process.text()).toContain('Clinical assessment');expect(process.text()).toContain('Treatment planning');expect(process.text()).not.toContain('academic needs');});
 
 });
+it('puts tutoring price and getting-started information on both the home and tutoring pages',async()=>{
+ const router=await render();
+ for(const section of ['', 'tutoring']) {
+  await router.push('/p/nlu'+(section?'/'+section:''));await flushPromises();
+  expect(wrapper.get('.nlu-hero a[href="#nlu-learning-start"]').text()).toContain('prices');
+  expect(wrapper.get('#nlu-learning-start').text()).toContain('Confirm the plan and price');
+  expect(wrapper.get('#nlu-learning-start').findAll('ol li')).toHaveLength(3);
+ }
+});

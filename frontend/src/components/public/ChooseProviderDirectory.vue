@@ -5,16 +5,16 @@
       <p v-if="lead" class="cpd-lead">{{ tx(lead) }}</p>
     </header>
 
-    <p v-if="mode === 'intake'" class="cpd-intake-note">{{ tx(preferenceDisclaimer) }}</p>
+    <p v-if="mode === 'intake' && preferenceDisclaimer" class="cpd-intake-note">{{ tx(preferenceDisclaimer) }}</p>
     <p v-if="mode === 'intake'" class="cpd-selection-count" role="status">{{ txFmt('Choose up to three provider preferences · {count} selected', { count: selectedCount }) }}<span v-if="atSelectionLimit"> {{ tx('Remove a preference to choose someone else.') }}</span></p>
     <button
-      v-if="mode === 'intake' && allowSkip"
+      v-if="mode === 'intake' && allowSkip && !(serviceType === 'tutoring' && !loading && !filtered.length)"
       type="button"
       class="cpd-btn cpd-btn-secondary cpd-skip-top"
       @click="skipSelection"
     >{{ tx("Skip provider choice — let our team help") }}</button>
 
-    <div class="cpd-toolbar">
+    <div v-if="providers.length || loading" class="cpd-toolbar">
       <input
         v-model="search"
         type="search"
@@ -36,7 +36,15 @@
 
     <p v-if="loading" class="cpd-muted">{{ tx("Loading providers…") }}</p>
     <p v-else-if="error" class="cpd-error">{{ error }}</p>
-    <p v-else-if="!filtered.length" class="cpd-muted">{{ tx("No providers match your search right now.") }}</p>
+    <div v-else-if="!filtered.length" class="cpd-empty" role="status">
+      <template v-if="mode === 'intake' && serviceType === 'tutoring'">
+        <h3>{{ tx('No tutors are listed for these preferences yet.') }}</h3>
+        <p>{{ tx('Your enrollment can still continue. Our team will review the grade, subject, and availability you shared and help with a match.') }}</p>
+        <button v-if="allowSkip" type="button" class="cpd-btn cpd-btn-primary" @click="skipSelection">{{ tx('Let our team match a tutor') }}</button>
+        <button v-if="search" type="button" class="cpd-btn cpd-btn-secondary" @click="search = ''">{{ tx('Clear tutor search') }}</button>
+      </template>
+      <p v-else class="cpd-muted">{{ tx("No providers match your search right now.") }}</p>
+    </div>
 
     <div v-else-if="mode === 'intake'" class="cpd-compact-list">
       <article v-for="p in filtered" :key="p.id" class="cpd-compact-row" :class="{ 'cpd-card--selected': isSelected(p.id) }" :data-provider-id="p.id">

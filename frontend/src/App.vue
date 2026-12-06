@@ -8,6 +8,7 @@
   <AssistantAppShell v-else-if="assistantSurface"><router-view /></AssistantAppShell>
   <PublicWebsiteShell v-else-if="route.meta?.publicMarketingHub"><router-view /></PublicWebsiteShell>
   <router-view v-else-if="route.meta?.plotlineEntry" />
+  <router-view v-else-if="publicEnrollmentSurface" />
   <router-view v-else-if="publicLoginSurface" />
   <router-view v-else-if="plotlineInterview" />
   <PlotlineWorkspaceShell v-else-if="plotlineCompany" :agency="plotlineCompany"><router-view /></PlotlineWorkspaceShell>
@@ -37,6 +38,10 @@ const AppWorkspace = defineAsyncComponent({
   }, 'Opening your workspace…') }
 });
 const route = useRoute();
+const publicEnrollmentSurface=computed(()=>route.meta?.requiresAuth!==true && new Set([
+ 'PublicIntakeSigning','PublicIntakeSigningShort','AdaptiveJoinHub','AdaptiveJoinService',
+ 'OrganizationAdaptiveJoinAlt','OrganizationAdaptiveJoinService','CoGuardianInvite','OrganizationCoGuardianInvite'
+]).has(String(route.name || '')));
 const auth = useAuthStore();
 const agencies=useAgencyStore();
 const companyScope=usePlotlineCompanyScope(route,agencies);

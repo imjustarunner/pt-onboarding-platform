@@ -113,3 +113,11 @@ it.each([false,true])('opens public Plotline support without employee widgets or
  state.auth.isAuthenticated=signedIn;state.auth.user=signedIn?{id:42,role:'provider'}:null;state.route.name='PlotlinePublicSupport';state.route.meta={plotlineSupport:true};
  const wrapper=render();await flushPromises();expect(wrapper.find('form').exists()).toBe(true);expect(state.workspaceMounted).not.toHaveBeenCalled();expect(wrapper.findComponent({name:'PlotlineSessionBoundary'}).exists()).toBe(false);wrapper.unmount();
 });
+it.each(['PublicIntakeSigning','PublicIntakeSigningShort','AdaptiveJoinHub','AdaptiveJoinService','OrganizationAdaptiveJoinAlt','OrganizationAdaptiveJoinService','CoGuardianInvite','OrganizationCoGuardianInvite'])('renders public enrollment %s without importing employee workspace widgets',async name=>{
+ state.route.name=name;
+ const w=render();await flushPromises();expect(state.workspaceMounted).not.toHaveBeenCalled();expect(w.find('form').exists()).toBe(true);w.unmount();
+});
+it('does not bypass the workspace for a protected route using a public-looking name',async()=>{
+ state.route.name='AdaptiveJoinService';state.route.meta={requiresAuth:true};state.auth.user={role:'support'};state.auth.isAuthenticated=true;
+ const w=render();await flushPromises();expect(state.workspaceMounted).toHaveBeenCalled();w.unmount();
+});
