@@ -1,9 +1,9 @@
 vi.mock('../../../models/CommunicationConversation.model.js',()=>({default:{markRead:vi.fn(),markUnread:vi.fn()}}));
 vi.mock('../../../models/UserCommunicationContact.model.js',()=>({default:{upsertSafe:vi.fn(),findByEmail:vi.fn(),block:vi.fn()}}));
-vi.mock('../../../services/clinicalSmsDirectory.service.js',()=>({listClinicalSmsLines:vi.fn(),findConfirmedSmsRecipients:vi.fn()}));
+vi.mock('../../../services/clinicalSmsDirectory.service.js',()=>({listClinicalSmsLines:vi.fn(),findConfirmedSmsRecipients:vi.fn(),browseConfirmedSmsRecipients:vi.fn()}));
 vi.mock('../../../controllers/message.controller.js',()=>({sendMessage:vi.fn()}));
 import User from '../../../models/User.model.js';
-import {listClinicalSmsLines,findConfirmedSmsRecipients} from '../../../services/clinicalSmsDirectory.service.js';
+import {listClinicalSmsLines,findConfirmedSmsRecipients,browseConfirmedSmsRecipients} from '../../../services/clinicalSmsDirectory.service.js';
 import {sendMessage} from '../../../controllers/message.controller.js';
 import Conversation from '../../../models/CommunicationConversation.model.js';
 import Contact from '../../../models/UserCommunicationContact.model.js';
@@ -163,4 +163,20 @@ it('rejects real SMS endpoints for legacy Quick View and synthetic QA sessions',
   }
  }
  expect(listClinicalSmsLines).not.toHaveBeenCalled();expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it('browses and paginates confirmed SMS recipients only on a currently authorized mobile line',async()=>{
+ User.findById.mockResolvedValue({id:3});
+ listMobileAgencies.mockResolvedValue({agencies:[{id:2}]});
+ listClinicalSmsLines.mockResolvedValue([{agencyId:2,numberId:9}]);
+ const page={recipients:[{clientId:4,guardianUserId:17}],nextCursor:'25'};
+ browseConfirmedSmsRecipients.mockResolvedValue(page);
+ const req=request();req.query={agencyId:2,numberId:9,browse:'1',q:'',cursor:'25'};
+ const res=response();await getMobileSmsRecipients(req,res,vi.fn());
+ expect(res.json).toHaveBeenCalledWith(page);
+ expect(browseConfirmedSmsRecipients).toHaveBeenCalledWith({userId:3,agencyId:2,numberId:9,query:'',cursor:'25'});
+ browseConfirmedSmsRecipients.mockClear();
+ req.query.agencyId=4;const denied=response();await getMobileSmsRecipients(req,denied,vi.fn());
+ expect(denied.status).toHaveBeenCalledWith(403);
+ expect(browseConfirmedSmsRecipients).not.toHaveBeenCalled();
 });
