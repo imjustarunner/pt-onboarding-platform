@@ -10,6 +10,7 @@ import { TreatmentPlanAckLink } from '../models/TreatmentPlanAckLink.model.js';
 import Notification from '../models/Notification.model.js';
 import { requireClinicalScope, ageOn } from './guardianClinicalAccess.service.js';
 import { verifiedObjectiveQuestion } from './kioskObjectivePrompt.service.js';
+import { treatmentPlanGoalHistory } from './treatmentPlanGoalHistory.service.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const isSharedPlanStatus = status => ['active', 'final', 'finalized'].includes(String(status || '').toLowerCase());
@@ -58,7 +59,7 @@ export async function requireGuardianPlanAccess({ userId, clientId, agencyId, se
 async function activePlan(context) {
   const plans = await ClinicalTreatmentPlan.listByClient(context);
   const services=context.serviceId?await listClientServices(context.clientId,context.agencyId):[];
-  const service=services.filter(e=>e.is_active&&e.service_kind==='counseling').length>1?services.find(e=>Number(e.id)===Number(context.serviceId)):null;
+  const service=services.find(e=>e.is_active&&e.service_kind==='counseling'&&Number(e.id)===Number(context.serviceId));
   const active = plans.find(p => isSharedPlanStatus(p.status)&&(!service?.provider_user_id||Number(p.created_by_user_id)===Number(service.provider_user_id)));
   if (!active) return null;
   const full = await ClinicalTreatmentPlan.findById(active.id);
@@ -66,16 +67,17 @@ async function activePlan(context) {
   return { ...full, goals: sharedPlanGoals(full) };
 }
 
-export function familyRatingQuestion(objective) {
+export function familyRatingQuestion(objective, self = false) {
+  if(self)return verifiedObjectiveQuestion(objective,false);
   return verifiedObjectiveQuestion(objective, true)
     .replace(/the client[’']s/gi, 'your child/dependent’s')
     .replace(/the client\b/gi, 'your child/dependent');
 }
 
-async function ownRatings({ agencyId, clientId, userId }) {
+async function ownRatings({ agencyId, clientId, userId }, self = false) {
   const [rows] = await clinicalPool.execute(`SELECT * FROM clinical_treatment_objective_ratings
-    WHERE agency_id=? AND client_id=? AND rated_by_user_id=? AND rater_kind='other' AND rater_label=?
-    ORDER BY rated_at DESC,id DESC LIMIT 200`, [agencyId, clientId, userId, `guardian:${userId}`]);
+    WHERE agency_id=? AND client_id=? AND rated_by_user_id=? AND ${self ? "rater_kind='client'" : "rater_kind='other' AND rater_label=?"}
+    ORDER BY rated_at DESC,id DESC LIMIT 200`, [agencyId, clientId, userId, ...(self ? [] : [`guardian:${userId}`])]);
   return rows;
 }
 
@@ -87,10 +89,32 @@ export async function guardianPlanProgress(context) {
     return learning || {hasActivePlan:false,clientType:'learning',plan:null,goals:[],ratings:[],acknowledgments:[]};
   }
   const full = await activePlan(context);
-  if (!full) return { hasActivePlan: false, plan: null, goals: [], ratings: [], acknowledgments: [] };
+  const versions = (await ClinicalTreatmentPlan.listByClient(context)).filter(p => isSharedPlanStatus(p.status) || p.status === 'superseded');
+  const services = context.serviceId ? await listClientServices(context.clientId,context.agencyId) : [];
+  const service = services.find(s=>s.is_active && Number(s.id)===Number(context.serviceId));
+  const historyPlans = [];
+  for (const version of versions) {
+    if(service?.provider_user_id && Number(version.created_by_user_id)!==Number(service.provider_user_id))continue;
+    const snapshot = await ClinicalTreatmentPlan.findById(version.id);
+    if(!snapshot || Number(snapshot.agency_id)!==Number(context.agencyId) || Number(snapshot.client_id)!==Number(context.clientId))continue;
+    if (isSharedPlanStatus(snapshot.status) || (snapshot.status==='superseded' && Number(snapshot.was_active)===1)) historyPlans.push(snapshot);
+    else if (snapshot.status==='superseded') {
+      // Older superseded versions may predate publication tracking. Require
+      // their recorded approval; a discarded working draft is never shared.
+      const {getTreatmentPlanApproval}=await import('./treatmentPlanApproval.service.js');
+      if((await getTreatmentPlanApproval(snapshot)).ready)historyPlans.push(snapshot);
+    }
+  }
+  const all = await ClinicalTreatmentObjectiveRating.listByClient({ ...context, allHistory:true, publishedOnly:true });
+  const progressHistory = treatmentPlanGoalHistory(historyPlans,all,context.userId);
+  const planHistory = historyPlans.map(p=>({id:p.id,title:p.title,status:p.status,effectiveDate:p.effective_date,
+    presentingProblem:p.presenting_problem,prescribedFrequency:p.prescribed_frequency,dischargePlan:p.discharge_plan,
+    diagnoses:(p.planDiagnoses || []).map(d=>({description:d.description,justification:d.justification})),
+    goals:(p.goals || []).map(g=>({id:g.id,goalText:g.goal_text,projectedCompletion:g.projected_completion,objectives:(g.objectives || []).map(o=>({id:o.id,objectiveText:o.objective_text,baseline:o.scale_start,target:o.scale_target,measurementMethod:o.measurement_method,interventions:o.interventions || []}))}))}));
+  if (!full) return { hasActivePlan: false, plan: null, goals: [], ratings: [], acknowledgments: [], progressHistory, planHistory };
   const revision = guardianPlanRevision(full);
-  const own = await ownRatings(context);
-  const all = await ClinicalTreatmentObjectiveRating.listByClient({ ...context, limit: 200 });
+  const self=client.relationship_type==='self';
+  const own = await ownRatings(context,self);
   const objectives = new Set(full.goals.flatMap(g => g.objectives.map(o => Number(o.id))));
   const links = await TreatmentPlanAckLink.listForPlan({ ...context, treatmentPlanId: full.id });
   let canRespond = true;
@@ -98,6 +122,7 @@ export async function guardianPlanProgress(context) {
   let canSign = canRespond;
   try { await requireGuardianPlanAccess({ ...context, scope: 'approve_goals', action: 'sign' }); } catch (e) { if (e.status !== 403) throw e; canSign = false; }
   return {
+    progressHistory, planHistory,
     hasActivePlan: true, clientType: client.learning ? 'learning' : 'clinical',
     plan: { id: full.id, title: full.title, status: full.status, effectiveDate: full.effective_date,
       presentingProblem: full.presenting_problem, prescribedFrequency: full.prescribed_frequency,
@@ -107,11 +132,15 @@ export async function guardianPlanProgress(context) {
     goals: full.goals.map(g => ({ id: g.id, goalIndex: g.goal_index, goalText: g.goal_text,
       progressStatus: ['improved', 'achieved'].includes(g.status) ? g.status : 'active', progressUpdatedAt: g.updated_at || null,
       objectives: g.objectives.map(o => {
-        const previous = own.find(r => Number(r.objective_id) === Number(o.id));
+        const continuous = progressHistory.flatMap(goal=>goal.objectives).find(item=>item.versions.some(version=>Number(version.objectiveId)===Number(o.id)));
+        const historicalOwn = continuous?.ratings.filter(r=>self ? r.raterKind==='client' && r.series===`client-${context.userId}` : r.raterKind==='guardian').at(-1);
+        const previous = own.find(r => Number(r.objective_id) === Number(o.id)) || (historicalOwn ? {
+          scale_value:historicalOwn.scaleValue,rated_at:historicalOwn.ratedAt,date_of_service:historicalOwn.dateOfService
+        } : null);
         return { id: o.id, objectiveIndex: o.objective_index, objectiveText: o.objective_text,
           scaleCurrent: o.scale_current, scaleTarget: o.scale_target, scaleDirection: o.scale_direction,
           measurementMethod: o.measurement_method, interventions: o.interventions || [],
-          familyQuestion: familyRatingQuestion(o), canRate: canRespond && !!familyRatingQuestion(o),
+          familyQuestion: familyRatingQuestion(o,self), canRate: canRespond && !!familyRatingQuestion(o,self),
           previousOwnRating: previous ? { value: previous.scale_value, ratedAt: previous.rated_at, dateOfService: previous.date_of_service } : null };
       }) })),
     // Never connect different parents' observations into one clinical trend.
@@ -134,15 +163,16 @@ export async function recordGuardianPlanRating(context, input) {
   if (!plan || Number(input.planId) !== Number(plan.id) || input.revision !== guardianPlanRevision(plan)) throw fail('This plan changed. Refresh it before rating.', 409);
   const goal = plan.goals.find(g => g.objectives.some(o => Number(o.id) === Number(input.objectiveId)));
   const objective = goal?.objectives.find(o => Number(o.id) === Number(input.objectiveId));
-  if (!objective || !familyRatingQuestion(objective)) throw fail('Your provider needs to review this family rating question first.', 409);
+  const self=client.relationship_type==='self';
+  if (!objective || !familyRatingQuestion(objective,self)) throw fail('Your provider needs to review this rating question first.', 409);
   const value = Number(input.value);
   if (!Number.isInteger(value) || value < 1 || value > 10) throw fail('Choose a whole-number rating from 1 to 10.');
-  const own = await ownRatings(context);
+  const own = await ownRatings(context,self);
   const previous = own.find(r => Number(r.objective_id) === Number(objective.id));
   // Preserve observer identity and do not overwrite the clinician's current score.
   const rating = await ClinicalTreatmentObjectiveRating.create({ ...context, objectiveId: objective.id,
     goalId: goal.id, treatmentPlanId: plan.id, ratedByUserId: context.userId, scaleValue: value,
-    scaleTargetAtRating: objective.scale_target, raterKind: 'other', raterLabel: `guardian:${context.userId}`,
+    scaleTargetAtRating: objective.scale_target, raterKind: self?'client':'other', raterLabel: self?'client self-report':`guardian:${context.userId}`,
     progressLabel: computeProgressLabel({ previousValue: previous?.scale_value, newValue: value, target: objective.scale_target }),
     dateOfService: new Date().toISOString().slice(0, 10) });
   return { id: rating.id, value: rating.scale_value, ratedAt: rating.rated_at };

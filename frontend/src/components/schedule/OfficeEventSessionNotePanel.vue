@@ -1,6 +1,8 @@
 <template>
   <ClinicalWorkspaceFrame :enabled="practiceCategory === 'mental_health'" compact :tenant-id="agencyId" :show-back="false" context-label="Note Workspace · Session note">
   <div class="oesn" data-testid="office-event-session-note">
+    <ClinicalSessionNoteReview v-if="!mayAuthor" :agency-id="agencyId" :clinical-session-id="clinicalSessionId" :active="active" />
+    <template v-else>
     <div v-if="hipaaBannerVisible" class="oesn-hipaa" role="status">
       HIPAA: Session notes contain protected health information. Viewing is logged for the assigned provider, supervisor, and admins.
       <button type="button" class="oesn-hipaa-dismiss" @click="hipaaBannerVisible = false">Dismiss</button>
@@ -28,6 +30,7 @@
 
     <p v-if="recorderOpen" class="oesn-hint" role="status">Session recorder is open. Finish transcription and review the generated narrative before using it in your note.</p>
     <div v-if="!recorderOpen" class="oesn-footer">
+      <button v-if="draftId" type="button" class="oesn-open-existing" @click="openInNoteAid">Open saved draft</button>
       <span class="oesn-count">{{ String(inputText || '').length }} / 12000</span>
       <button type="button" class="oesn-save-draft" :disabled="loadingDraft || activeDraftState?.loadFailed || savingDraft" @click="saveNarrative">{{ savingDraft ? 'Saving…' : 'Save draft' }}</button>
       <label class="oesn-toggle">
@@ -56,6 +59,7 @@
       :session-ratings="sessionRatings"
       @update:ratings="sessionRatings = $event"
     />
+    </template>
   </div>
   </ClinicalWorkspaceFrame>
 </template>
@@ -71,6 +75,8 @@ import { isEligibleFor90785 } from '../../utils/noteAidBillingAddons.js';
 import { noteDraftAttendanceNotice } from '../../utils/noteDraftAttendance.js';
 import ClinicalSessionRecordingPanel from '../clinical/ClinicalSessionRecordingPanel.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useAuthStore } from '../../store/auth';
+import ClinicalSessionNoteReview from './ClinicalSessionNoteReview.vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../../services/api';
 import NoteAidObjectiveRatings from '../clinical/NoteAidObjectiveRatings.vue';
@@ -78,6 +84,10 @@ import { activePlanGoals } from '../../utils/noteAidTreatmentHelpers.js';
 import { buildNoteAidQuery, navigateToNoteAid, noteAidPath } from '../../utils/noteAidLaunch.js';
 
 const props = defineProps({
+  active:{type:Boolean,default:true},
+  providerUserId:{type:[Number,String],default:0},
+  existingNoteId:{type:[Number,String],default:0},
+  reviewOnly:{type:Boolean,default:false},
   practiceCategory: { type: String, default: '' },
   agencyId: { type: [Number, String], default: 0 },
   clientId: { type: [Number, String], default: 0 },
@@ -93,6 +103,8 @@ const props = defineProps({
   initials: { type: String, default: '' }
 });
 
+const auth=useAuthStore();
+const mayAuthor=computed(()=>Number(props.providerUserId)>0 && Number(props.providerUserId)===Number(auth.user?.id) && !Number(props.existingNoteId) && !props.reviewOnly);
 const emit = defineEmits(['open-note-aid', 'archived']);
 
 const router = useRouter();
@@ -102,7 +114,7 @@ const inputText = defineModel('inputText', { type: String, default: '' });
 const recorderOpen=ref(false);
 const pendingNarrative=ref(null);
 function openSessionRecorder() {
-  if (props.recordingAvailable) recorderOpen.value = true;
+  if (mayAuthor.value && props.recordingAvailable) recorderOpen.value = true;
 }
 
 const includeInteractiveComplexity = ref(false);
@@ -302,6 +314,7 @@ function flushPendingDraft(state = activeDraftState) {
 }
 
 async function savePendingDraft() {
+  if(!mayAuthor.value)return;
   clearTimeout(saveTimer);
   const state = activeDraftState;
   if (!state) return;
@@ -327,6 +340,7 @@ async function flushDraftForClose() {
 defineExpose({ savePendingDraft, flushDraftForClose, openSessionRecorder });
 
 async function openInNoteAid() {
+  if(!mayAuthor.value)return;
   if (openingWorkspace.value) return;
   openingWorkspace.value = true;
   errorMsg.value = '';
@@ -379,7 +393,7 @@ function applyRecordedNarrative(mode) {
 }
 
 watch([inputText, sessionRatings, includeInteractiveComplexity], () => {
-  if (loadingDraft.value || !activeDraftState) return;
+  if (!mayAuthor.value || loadingDraft.value || !activeDraftState) return;
   activeDraftState.text = String(inputText.value || '');
   activeDraftState.ratings = sessionRatings.value;
   activeDraftState.complexity = includeInteractiveComplexity.value;
@@ -388,9 +402,10 @@ watch([inputText, sessionRatings, includeInteractiveComplexity], () => {
 }, { flush: 'sync' });
 
 watch(
-  () => [props.officeEventId, props.clinicalSessionId, props.clientId, props.agencyId, props.dateOfService],
+  () => [props.officeEventId, props.clinicalSessionId, props.clientId, props.agencyId, props.dateOfService,props.providerUserId,props.existingNoteId,props.reviewOnly],
   async () => {
     flushPendingDraft();
+    if(!mayAuthor.value){activeDraftState=null;loadingDraft.value=false;return;}
     loadingDraft.value = true;
     const state = { token: Symbol(), context: sessionContext(), id: null, text: '', lastSavedInput: '', ratings: [], complexity: false, recordingId: null, saving: Promise.resolve(), loadFailed: false };
     state.savedContent = draftContentKey(state);

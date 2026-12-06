@@ -1,3 +1,4 @@
+import { treatmentGoalIdentity } from '../../../../frontend/src/utils/treatmentGoalIdentity.js';
 import { withRecordedObjectiveScale } from '../../services/treatmentPlanImport.service.js';
 import { upsertClinicalDiagnosis } from '../../services/clinicalDiagnosisAttach.service.js';
 import { persistTreatmentPlanSections } from '../../services/treatmentPlanSectionStorage.service.js';
@@ -395,7 +396,7 @@ class ClinicalTreatmentPlan {
     try {
       const [rows] = await clinicalPool.execute(
         `SELECT id, agency_id, client_id, created_by_user_id, clinical_session_id, clinical_note_id, title, effective_date,
-                status, source_tool_id, primary_diagnosis_id, created_at, updated_at
+                status, source_tool_id, primary_diagnosis_id, was_active, created_at, updated_at
          FROM clinical_treatment_plans
          WHERE agency_id = ? AND client_id = ?
          ORDER BY COALESCE(effective_date, DATE(created_at)) DESC, id DESC`,
@@ -574,10 +575,10 @@ class ClinicalTreatmentPlan {
     }
   }
   /**
-   * Identity-lock amend:
+   * Identity-preserving draft amendment:
    * - scale_target / projected_completion / measurement_method only → update in place
-   * - objective_text change → supersede objective, insert new
-   * - goal_text change → supersede goal, insert new goal + require new objectives
+   * - substantive objective_text change → supersede objective, insert new
+   * - substantive goal_text change → supersede goal, insert new goal + require new objectives
    */
   static async amend({ planId, agencyId, clientId, goals = [] }) {
     let plan = await this.findById(planId);
@@ -636,9 +637,7 @@ class ClinicalTreatmentPlan {
         }
 
         const newGoalFp = fingerprintPlanText(incoming.goalText || existingGoal.goal_text);
-        const oldGoalFp =
-          existingGoal.content_fingerprint || fingerprintPlanText(existingGoal.goal_text);
-        const goalTextChanged = newGoalFp !== oldGoalFp;
+        const goalTextChanged = treatmentGoalIdentity(incoming.goalText || existingGoal.goal_text) !== treatmentGoalIdentity(existingGoal.goal_text);
 
         if (goalTextChanged) {
           const [gRes] = await conn.execute(
@@ -691,6 +690,7 @@ class ClinicalTreatmentPlan {
           continue;
         }
 
+        if (incoming.goalText !== undefined) await conn.execute('UPDATE clinical_treatment_plan_goals SET goal_text=?,content_fingerprint=? WHERE id=?', [incoming.goalText,newGoalFp,existingGoal.id]);
         if (incoming.projectedCompletion !== undefined) {
           await conn.execute(
             `UPDATE clinical_treatment_plan_goals SET projected_completion = ? WHERE id = ?`,
@@ -725,9 +725,7 @@ class ClinicalTreatmentPlan {
           }
 
           const newObjFp = fingerprintPlanText(o.objectiveText || existingObj.objective_text);
-          const oldObjFp =
-            existingObj.content_fingerprint || fingerprintPlanText(existingObj.objective_text);
-          const objTextChanged = newObjFp !== oldObjFp;
+          const objTextChanged = treatmentGoalIdentity(o.objectiveText || existingObj.objective_text) !== treatmentGoalIdentity(existingObj.objective_text);
 
           if (objTextChanged) {
             const [oRes] = await conn.execute(
@@ -752,6 +750,7 @@ class ClinicalTreatmentPlan {
             );
             await persistObjectiveInterventions(conn, oRes.insertId, o.interventions);
           } else {
+            if (o.objectiveText !== undefined) await conn.execute('UPDATE clinical_treatment_plan_objectives SET objective_text=?,content_fingerprint=? WHERE id=?', [o.objectiveText,newObjFp,existingObj.id]);
             if (o.interventions) {
               await persistObjectiveInterventions(conn, existingObj.id, o.interventions);
             }

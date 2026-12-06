@@ -21,13 +21,13 @@ export function importedReminderChannels(value){
  if(!choice)return null;
  if(/^(?:no reminders?|none|off|sin recordatorios)$/i.test(choice))return {email:false,sms:false};
  const email=/\be-?mail\b|correo electr[oó]nico/i.test(choice),sms=/\b(?:sms|texts?|text messages?|texto)\b/i.test(choice);
- return email||sms?{email,sms}:null;
+ return email||sms?{email:!/no emails?|e-?mail off|texts? only|sms only/i.test(choice) && (email || sms),sms}:null;
 }
 
 // Source preferences are attributed to the importing staff member. They are not
 // represented as a newly signed form or a START message from the recipient.
 export async function seedImportedGuardianNotifications({agencyId,clientId,guardianUserId,affiliationId,contact,actorUserId},db=pool){
- const channels=importedReminderChannels(contact.appointmentReminders) || (importedProviderConsent(contact.providerTextingConsent)?{email:false,sms:true}:null);
+ const channels=importedReminderChannels(contact.appointmentReminders) || (importedProviderConsent(contact.providerTextingConsent)?{email:true,sms:true}:null);
  if(!channels||!guardianUserId)return null;
  const currentIntake=await latestIntakeCommunicationChoices(clientId,agencyId,guardianUserId,contact.email);
  const [familyChoices]=await db.execute('SELECT choices_json FROM family_notification_choices WHERE agency_id=? AND client_id=? AND guardian_user_id=?',[agencyId,clientId,guardianUserId]);
@@ -67,9 +67,14 @@ async function currentChoices(id,db=pool){
 
 export async function importedGuardianEmailChoice({agencyId,clientId,guardianUserId,email},db=pool){
  if(!guardianUserId||!email)return null;
- const [rows]=await db.execute(`SELECT email_enabled FROM imported_guardian_notification_choices
-  WHERE agency_id=? AND client_id=? AND guardian_user_id=? AND email_hash=? AND activation_status IN ('pending_portal','confirming','active')`,[agencyId,clientId,guardianUserId,emailHash(email)]);
- return rows[0]?.email_enabled!=null?{email:Number(rows[0].email_enabled)===1}:null;
+ const [rows]=await db.execute(`SELECT n.email_enabled,n.source_reminders,n.source_provider_consent,n.created_at,p.updated_at AS preference_updated_at FROM imported_guardian_notification_choices n
+  LEFT JOIN client_session_notification_preferences p ON p.agency_id=n.agency_id AND p.client_id=n.client_id AND p.guardian_user_id=n.guardian_user_id
+  WHERE n.agency_id=? AND n.client_id=? AND n.guardian_user_id=? AND n.email_hash=? AND n.activation_status IN ('pending_portal','confirming','active')`,[agencyId,clientId,guardianUserId,emailHash(email)]);
+ const row=rows[0];if(row?.email_enabled==null)return null;
+ const parsed=importedReminderChannels(row.source_reminders);
+ const defaultEmail=parsed?.email===true || (!String(row.source_reminders || '').trim() && importedProviderConsent(row.source_provider_consent));
+ const restoreDefault=Number(row.email_enabled)===0 && defaultEmail && row.created_at && row.preference_updated_at && new Date(row.preference_updated_at)<=new Date(row.created_at);
+ return {email:restoreDefault?true:Number(row.email_enabled)===1,restoreDefault:!!restoreDefault};
 }
 
 export async function importedGuardianSmsAllowed({evidence,agencyId,clientId,recipientUserId,phone,purpose='reminders',allowConfirmation=false},db=pool){

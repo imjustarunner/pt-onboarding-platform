@@ -46,9 +46,8 @@ export async function loadEncounterTreatmentPlanEligibility({ agencyId, clientId
   // An explicit selection is scoped to the same chart and uses the same date,
   // approval and renewal checks as the provider's automatic documentation plan.
   const selected = evaluateTreatmentPlanForEncounter({ plans: [referencePlan], dateOfService, policy });
-  const useSelected = !eligibility.eligible && selected.eligible;
-  const result = useSelected || (!eligibility.eligible && selected.code === 'treatment_plan_expired') ? selected : eligibility;
-  return withPolicy(includePlan ? { ...result, plan: useSelected ? referencePlan : plan, referencePlan } : result);
+  // An explicit alternative is the plan for this note; it does not rewrite the provider's default.
+  return withPolicy(includePlan ? { ...selected, plan:referencePlan, referencePlan } : selected);
 }
 
 export async function assertEncounterTreatmentPlanEligibility(input) {

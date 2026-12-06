@@ -2,13 +2,14 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import Panel from '../OfficeEventSessionNotePanel.vue';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), push: vi.fn() }));
+vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:9,role:'provider'}})}));
 vi.mock('../../../services/api', () => ({ default: mocks }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }), useRoute: () => ({ params: { organizationSlug: 'itsco' } }) }));
 vi.mock('../../clinicalWorkspace/ClinicalWorkspaceFrame.vue', () => ({ default: { template: '<div><slot /></div>' } }));
 vi.mock('../../clinical/NoteAidObjectiveRatings.vue', () => ({ default: { name: 'NoteAidObjectiveRatings', props: ['sessionRatings'], template: '<div />' } }));
 const wrappers = [];
 async function open(props = {}) {
-  const wrapper = shallowMount(Panel, { props: { agencyId: 2, clientId: 17, clinicalSessionId: 101, officeEventId: 201, dateOfService: '2026-10-21', serviceCode: '90837', practiceCategory: 'mental_health', ...props }, global: { renderStubDefaultSlot: true } });
+  const wrapper = shallowMount(Panel, { props: { providerUserId:9, agencyId: 2, clientId: 17, clinicalSessionId: 101, officeEventId: 201, dateOfService: '2026-10-21', serviceCode: '90837', practiceCategory: 'mental_health', ...props }, global: { renderStubDefaultSlot: true } });
   wrappers.push(wrapper); await flushPromises(); return wrapper;
 }
 beforeEach(() => {
@@ -19,6 +20,18 @@ beforeEach(() => {
 });
 afterEach(async () => { wrappers.splice(0).forEach(w => w.unmount()); await flushPromises(); vi.useRealTimers(); });
 describe('scheduled quick notes and Note Workspace handoff', () => {
+  it('keeps another provider’s note or draft read-only without fetching the reviewer’s drafts or autosaving',async()=>{
+    const w=await open({providerUserId:99});await vi.advanceTimersByTimeAsync(1000);
+    expect(w.find('textarea').exists()).toBe(false);expect(w.findComponent({name:'ClinicalSessionNoteReview'}).exists()).toBe(true);
+    await w.vm.savePendingDraft();w.vm.openSessionRecorder();await flushPromises();
+    expect(mocks.get).not.toHaveBeenCalled();expect(mocks.post).not.toHaveBeenCalled();expect(mocks.patch).not.toHaveBeenCalled();expect(mocks.push).not.toHaveBeenCalled();
+  });
+  it('opens the provider’s existing generated note for review without presenting a blank authoring field',async()=>{
+    const w=await open({existingNoteId:22});expect(w.find('textarea').exists()).toBe(false);expect(w.findComponent({name:'ClinicalSessionNoteReview'}).exists()).toBe(true);
+  });
+  it('keeps a past signed visit read-only even when its note is outside the chart list’s recent-note limit',async()=>{
+    const w=await open({reviewOnly:true,existingNoteId:0});expect(w.find('textarea').exists()).toBe(false);expect(w.findComponent({name:'ClinicalSessionNoteReview'}).exists()).toBe(true);expect(mocks.get).not.toHaveBeenCalled();
+  });
   it('allows early documentation and recorder preparation without confirming attendance on open',async()=>{
     const w=await open({scheduledStartMs:Date.now()+3600000});
     expect(w.find('textarea').exists()).toBe(true);expect(w.find('.oesn-save-draft').exists()).toBe(true);

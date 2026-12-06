@@ -1,29 +1,24 @@
 <template>
   <div class="client-communications-tab conversa-surface">
-    <div class="tab-header">
+    <ClientCommunicationsOverview v-if="currentPage==='communications' && agencyRecord" :client-id="clientId" :agency-id="agencyId" :organization-id="organizationId" :items="items" :conversations="conversations" :history-error="error" :history-loading="loading" :provided-snapshot="providedSnapshot" :viewer-role="viewerRole" :can-compose="canCompose || canEmailGuardian" :can-document="canDocument" @navigate="$emit('navigate',$event)" @portal="$emit('portal')" @email="goToGuardianEmail" @secure-message="$emit('secure-message')" @contact-note="openContactNote" @refresh="loadCommunications({historyOnly:true})" />
+    <ClientReminderTextConsent v-if="currentPage==='communications' && canReviewRecipientConsent" :client-id="clientId" :agency-id="recipientConsentAgencyId || Number(agencyId)" />
+    <div v-if="currentPage!=='communications'" class="tab-header">
       <div>
-        <ConversaBrand heading="h3" compact />
+        <h3>{{pageTitle}}</h3>
         <p v-if="familyViewer" class="muted" style="margin: 6px 0 0 0;">
           Texts and emails with you, and secure messages with your provider or support, stay in your family messages. School comments and tickets are not shown here.
         </p>
         <p v-else-if="schoolViewer" class="muted" style="margin: 6px 0 0 0;">
           Comments and school tickets for this client. Texts, emails with the family, and secure messages stay with the family and the care team.
         </p>
-        <p v-else class="muted" style="margin: 6px 0 0 0;">
-          Emails, replies, texts, comments, tickets, and notifications filed for this client.
-          A new email subject starts its own conversation. Later replies stay on that conversation, and the printout keeps the thread together.
-          <span v-if="counts.opened > 0" style="color: #166534; font-weight: 700;">
-            {{ counts.opened }} opened
-          </span>
-        </p>
+        <p v-else class="muted" style="margin:6px 0 0">{{pageDescription}}</p>
       </div>
-      <button v-if="agencyRecord && canEmailGuardian" type="button" class="btn btn-primary" @click="goToGuardianEmail">Email guardian</button>
-      <button v-if="agencyRecord" type="button" class="btn btn-secondary" @click="printRecord()">Print / Download communication record</button>
-      <div class="filter-controls" v-if="!loading && items.length">
-        <select v-model="channelFilter" class="form-select">
-          <option value="">All channels ({{ counts.total }})</option>
-          <option value="email">Email ({{ counts.email }})</option>
-          <option value="sms">Text/SMS ({{ counts.sms }})</option>
+      <button v-if="currentPage==='email' && agencyRecord && (canCompose || canEmailGuardian)" type="button" class="btn btn-primary" @click="goToGuardianEmail">{{canEmailGuardian?'Email guardian':'Email client'}}</button>
+      <div class="filter-controls" v-if="!loading && pageItems.length && ['email','sms','team-communications'].includes(currentPage)">
+        <select v-if="currentPage==='team-communications'" v-model="channelFilter" class="form-select" aria-label="Communication channel">
+          <option value="">All channels ({{ pageItems.length }})</option>
+          <option value="email">Email ({{ pageItems.filter(item=>item.channel==='email').length }})</option>
+          <option value="sms">Text/SMS ({{ pageItems.filter(item=>item.channel==='sms').length }})</option>
         </select>
         <select v-model="statusFilter" class="form-select">
           <option value="">All statuses</option>
@@ -39,18 +34,18 @@
     </div>
 
     <ClientChartLiveCommunications
-      v-if="!familyViewer"
-      :client-id="clientId"
+      v-if="!familyViewer && ['sms','school-communications'].includes(currentPage)"
+      :client-id="clientId" :mode="currentPage==='sms'?'texts':'school'"
       :organization-id="organizationId"
       :agency-id="agencyId"
       :guardians="guardians" :has-client-phone="hasClientPhone"
-      :sms-items="agencyRecord ? auditItems : []"
+      :sms-items="familySmsAudit"
       :can-review-recipient-consent="canReviewRecipientConsent"
       :recipient-consent-agency-id="recipientConsentAgencyId"
-      @sent="loadSmsAudit"
+      @sent="loadCommunications({historyOnly:true}); loadSmsAudit()"
     />
     <template v-if="agencyRecord">
-    <div v-if="guardians.length" ref="guardianContacts" class="guardian-summary" tabindex="-1">
+    <div v-if="currentPage==='email' && guardians.length" ref="guardianContacts" class="guardian-summary" tabindex="-1">
       <span class="muted" style="font-weight: 700;">On this client's account:</span>
       <span
         v-for="g in guardians"
@@ -62,15 +57,16 @@
       </span>
     </div>
 
-    <GuardianContactCard v-for="guardian in guardians" :key="guardian.id" :guardian-id="Number(guardian.id)"
+    <GuardianContactCard v-for="guardian in currentPage==='email' ? guardians : []" :key="guardian.id" :guardian-id="Number(guardian.id)"
       :client-id="clientId" show-account-link inline-email
       @email-updated="loadClientConversations" @disconnected="loadCommunications" />
 
-    <SecureSessionCommentHistory v-if="canUseSessionComments(viewerRole)" :client-id="clientId" :family="familyViewer" />
-    <ClientSecureMessageRecords :client-id="clientId" />
-    <SchoolAbsenceRecords v-if="organizationId" :client-id="clientId" />
-    <ClientNotificationHistory :client-id="clientId" />
+    <SecureSessionCommentHistory v-if="currentPage==='session-comments' && canUseSessionComments(viewerRole)" :client-id="clientId" :family="familyViewer" />
+    <template v-if="currentPage==='secure-messages'"><button v-if="canCompose || canEmailGuardian" type="button" class="btn btn-primary" @click="$emit('secure-message')">New secure message</button><ClientSecureMessageRecords :client-id="clientId" /></template>
+    <SchoolAbsenceRecords v-if="currentPage==='school-communications' && organizationId" :client-id="clientId" />
+    <ClientNotificationHistory v-if="currentPage==='communication-audit'" :client-id="clientId" />
 
+    <details v-if="currentPage==='communications'"><summary>Signed enrollment communication choices</summary>
     <section v-if="intakeCommPrefsLoading" class="intake-comm-prefs muted">Loading intake communication preferences…</section>
     <section v-else-if="intakeCommPrefsError" class="intake-comm-prefs error-box">{{ intakeCommPrefsError }}</section>
     <section v-else-if="intakeCommPrefsFields.length" class="intake-comm-prefs-card">
@@ -94,15 +90,17 @@
       </dl>
     </section>
 
-    <section class="sms-audit-card">
+    </details>
+    <section v-if="currentPage==='communication-audit'" class="schedule-audit"><h4>Internal scheduling and delivery decisions</h4><p>No email or text was sent for these entries. Original actor, timing and reason records are retained.</p><p v-if="!auditGroups.length">No internal scheduling records in the recent history.</p><details v-for="group in auditGroups" :key="group.id"><summary>{{group.recordCount}} {{group.recordCount===1?'record':'records'}} · {{formatDate(group.sentAt)}} · {{group.generatedByName || 'Actor not recorded'}}</summary><p v-if="group.grouping==='recorded_minute'">Grouped by recorded minute and actor. Older records do not identify a single operation.</p><ul><li v-for="record in group.members" :key="record.id">{{record.subject}} · {{formatDate(record.sentAt)}} · {{record.generatedByName || 'Actor not recorded'}} · {{record.deliveryExplanation || 'No delivery attempted; see the scheduling audit and signed cancellation record.'}}</li></ul></details></section>
+    <section v-if="currentPage==='communication-audit' && ['admin','super_admin','support','staff'].includes(viewerRole)" class="sms-audit-card">
       <div class="sms-audit-head">
-        <h4 class="sms-audit-title">SMS audit</h4>
+        <h4 class="sms-audit-title">Text delivery audit</h4>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="auditLoading" @click="loadSmsAudit">
           {{ auditLoading ? 'Loading…' : 'Refresh' }}
         </button>
       </div>
       <p class="muted small">
-        Encrypted trail of texts tied to this client or linked guardian profile phones (all number purposes).
+        Delivery evidence for texts about this client, including staff notifications. Family conversations are on the SMS page.
       </p>
       <div v-if="auditError" class="error-box">{{ auditError }}</div>
       <div v-else-if="auditLoading && !auditItems.length" class="muted">Loading SMS audit…</div>
@@ -124,7 +122,7 @@
       </ul>
     </section>
 
-    <section v-if="conversations.length" aria-label="Client conversations">
+    <section v-if="currentPage==='email' && conversations.length" aria-label="Email conversations">
       <h4>Conversations</h4>
       <article v-for="thread in conversations" :key="thread.id" class="communication-card">
         <strong>{{ thread.subject || '(No subject)' }}</strong>
@@ -139,10 +137,11 @@
         <EmailThreadReader :conversation="viewingThread" :messages="viewingThread.messages" read-only can-print @print="printRecord(viewingThread.id)" />
       </div>
     </div>
+    <template v-if="['email','sms','team-communications'].includes(currentPage)">
     <div v-if="loading" class="loading">Loading communications…</div>
     <div v-else-if="error" class="error">{{ error }}</div>
-    <div v-else-if="!filteredItems.length && !conversations.length" class="empty-state">
-      <p v-if="!items.length">No email or text records are visible here. Invitation delivery details, including redirected test messages, are shown with the invitation.</p>
+    <div v-else-if="!filteredItems.length && (currentPage!=='email' || !conversations.length)" class="empty-state">
+      <p v-if="!pageItems.length">No {{currentPage==='sms'?'family text':currentPage==='email'?'family email':'staff communication'}} records are visible here.</p>
       <p v-else>No communications match the current filters.</p>
     </div>
 
@@ -246,6 +245,7 @@
       </div>
     </div>
 
+    </template>
     <div v-if="viewingEmail" class="modal-overlay" @click="closeEmailModal">
       <div class="modal-content" @click.stop>
         <div class="modal-header">
@@ -375,6 +375,7 @@
     </div>
     </template>
   </div>
+    <div v-if="contactNoteOpen" class="modal-overlay" @click.self="contactNoteOpen=false"><section class="modal-content" role="dialog" aria-modal="true" aria-label="Create a contact note"><ClientManualNoteForm :client-id="clientId" :agency-id="agencyId" note-kind="contact" @cancel="contactNoteOpen=false" @saved="contactNoteOpen=false; loadCommunications({historyOnly:true})" /></section></div>
 </template>
 
 <script setup>
@@ -391,6 +392,10 @@ import { useAuthStore } from '../../store/auth';
 import {communicationDeliveryStatus, communicationTimestampLabel, hasCommunicationSendEvidence} from '../../utils/communicationDeliveryStatus';
 import EmailThreadReader from '../messages/EmailThreadReader.vue';
 import ClientChartLiveCommunications from './clientChart/ClientChartLiveCommunications.vue';
+import ClientCommunicationsOverview from './clientChart/ClientCommunicationsOverview.vue';
+import ClientReminderTextConsent from './ClientReminderTextConsent.vue';
+import ClientManualNoteForm from './clientChart/ClientManualNoteForm.vue';
+import {CLIENT_COMMUNICATION_PAGES,communicationPage,groupCommunicationAudit} from '../../utils/clientCommunicationPages.js';
 import {openCommunicationPrint} from '../../utils/communicationPrint';
 
 const authStore = useAuthStore();
@@ -399,8 +404,11 @@ const schoolViewer = computed(() => viewerRole.value === 'school_staff');
 const familyViewer = computed(() => viewerRole.value === 'client_guardian' || viewerRole.value === 'client');
 const agencyRecord = computed(() => !schoolViewer.value && !familyViewer.value);
 
-const emit = defineEmits(['email-guardian']);
+const emit = defineEmits(['email-guardian','email-client','navigate','secure-message','portal']);
 const props = defineProps({
+  page:{type:String,default:'communications'},
+  providedSnapshot:Object,
+  canCompose:Boolean,
   canEmailGuardian: Boolean,
   canReviewRecipientConsent: Boolean,
   recipientConsentAgencyId: { type: Number, default: null },
@@ -411,6 +419,14 @@ const props = defineProps({
 const organizationId = computed(() => Number(props.organizationId || 0));
 const agencyId = computed(() => Number(props.agencyId || 0));
 
+const currentPage=computed(()=>schoolViewer.value?'school-communications':props.page);
+const pageDescription=computed(()=>({'email':'Read email threads and compose an email to the client or their guardian.','sms':'Texts with the client and their authorized guardians.','secure-messages':'Shared secure messages with the client, guardians and authorized care team.','session-comments':'Secure comments attached to individual sessions, including past sessions.','team-communications':'Provider and staff communications about this client, including assignment and enrollment notices.','communication-audit':'Delivery evidence, skipped notifications and internal scheduling decisions.'}[currentPage.value] || 'Communication activity for this client'));
+const pageTitle=computed(()=>CLIENT_COMMUNICATION_PAGES.find(p=>p.id===currentPage.value)?.label || 'Messages');
+const canDocument=computed(()=>['admin','super_admin','support','staff','provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant'].includes(viewerRole.value));
+const contactNoteOpen=ref(false);
+function openContactNote(){if(canDocument.value)contactNoteOpen.value=true;}
+const familySmsAudit=computed(()=>items.value.filter(row=>row.communicationPage==='sms').map(row=>({...row,occurredAt:row.sentAt,direction:String(row.direction || '').toUpperCase()})));
+const auditGroups=computed(()=>groupCommunicationAudit(items.value.filter(item=>item.communicationPage==='communication-audit')));
 const conversations=ref([]),viewingThread=ref(null);
 async function openClientThread(thread){try{const {data}=await api.get(`/clients/${props.clientId}/communications/conversations/${thread.id}`);viewingThread.value=data;}catch(e){error.value=e.response?.data?.error?.message || 'Could not load conversation';}}
 async function printRecord(conversationId=null){try{await openCommunicationPrint(()=>api.get(`/clients/${props.clientId}/communications/export`,{params:{conversationId:conversationId || undefined},responseType:'text'}),`client-${props.clientId}-communications.html`);}catch(e){error.value=e.response?.data?.error?.message || 'Could not prepare the communication record';}}
@@ -418,6 +434,8 @@ const items = ref([]);
 const guardians = ref([]);
 const guardianContacts = ref(null);
 function goToGuardianEmail() {
+  if(!props.canEmailGuardian && props.canCompose){emit('email-client');return;}
+  if(currentPage.value!=='email'){emit('navigate','email');return;}
   if (guardianContacts.value && guardians.value.some(guardian => guardian.email)) {
     guardianContacts.value.focus();
   } else {
@@ -472,8 +490,9 @@ const truncate = (s, n) => {
   return str.length > n ? `${str.slice(0, n)}…` : str;
 };
 
+const pageItems=computed(()=>items.value.filter(item=>item.communicationPage===currentPage.value));
 const filteredItems = computed(() => {
-  let arr = items.value;
+  let arr = pageItems.value;
   if (channelFilter.value) {
     arr = arr.filter((i) => i.channel === channelFilter.value);
   }
@@ -502,6 +521,7 @@ const loadCommunications = async ({ historyOnly = false } = {}) => {
   error.value = '';
   if (!historyOnly) {
     items.value = [];
+    contactNoteOpen.value=false;
     guardians.value = [];
     hasClientPhone.value = false;
     conversations.value = [];
@@ -510,11 +530,11 @@ const loadCommunications = async ({ historyOnly = false } = {}) => {
     viewingEmail.value = null;
   }
   try {
-    const resp = await api.get(`/clients/${clientId}/communications`);
+    const resp = await api.get(`/clients/${clientId}/communications`,{params:currentPage.value==='communication-audit'?{view:'audit'}:{},skipGlobalLoading:true});
     if (generation !== communicationLoadGeneration || clientId !== props.clientId) return;
     const data = resp.data || {};
     conversations.value = data.conversations || [];
-    items.value = Array.isArray(data.items) ? data.items : [];
+    items.value = (Array.isArray(data.items) ? data.items : []).map(item=>({...item,communicationPage:communicationPage(item,{guardians:data.guardians || []})}));
     if (!historyOnly) {
       hasClientPhone.value = data.client?.hasContactPhone === true;
       guardians.value = Array.isArray(data.guardians) ? data.guardians : [];
@@ -532,7 +552,7 @@ let loadSmsAuditGeneration = 0;
 const loadSmsAudit = async () => {
   const clientId = props.clientId, generation = ++loadSmsAuditGeneration;
   auditItems.value = [];
-  if (!clientId) return;
+  if (!clientId || currentPage.value!=='communication-audit' || !['admin','super_admin','support','staff'].includes(viewerRole.value)) return;
   auditLoading.value = true;
   auditError.value = '';
   try {
@@ -756,7 +776,7 @@ onMounted(() => {
 });
 
 watch(
-  () => props.clientId,
+  () => [props.clientId,props.agencyId],
   () => {
     if (!agencyRecord.value) return;
     loadCommunications();
@@ -765,7 +785,9 @@ watch(
   }
 );
 
+watch(currentPage,page=>{channelFilter.value='';statusFilter.value='';loadCommunications({historyOnly:true});if(page==='communication-audit')loadSmsAudit();});
 defineExpose({
+  openContactNote,
   reload: () => {
     loadCommunications();
     loadIntakeCommPrefs();

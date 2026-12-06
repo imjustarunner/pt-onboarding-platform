@@ -434,7 +434,7 @@ export async function loadClientConsent(clientId, agencyId, recipientGuardianUse
     return {
       guardianUserId,
       intakeChoice: cp?.smsPreference || null,
-      emailAccountChoice: emailChoice?.accountChoice === true,
+      emailAccountChoice: emailChoice?.accountChoice === true || (!emailChoice && cp?.emailPreference!=='no' && importedEmail?.restoreDefault===true),
       smsGrantedAt: recorded?.collectedAt || null,
       smsStartOptIn: sms && (['inbound_start','prior_ehr_contact'].includes(recorded?.source) || recorded?.guardianAccountScope === true),
       email: emailChoice ? emailChoice.email : cp?.emailPreference === 'no' ? false : importedEmail && !cp?.emailPreference ? importedEmail.email : recipientGuardianUserId ? true : c.session_email_opt_in == null ? true : Number(c.session_email_opt_in) === 1,

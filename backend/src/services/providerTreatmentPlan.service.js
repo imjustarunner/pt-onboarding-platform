@@ -16,7 +16,9 @@ export async function providerDocumentationPlans({agencyId,clientId,providerUser
   WHERE agency_id=? AND client_id=? AND provider_user_id=? AND effective_from<=?
    AND (effective_to IS NULL OR effective_to>?) ORDER BY effective_from DESC,id DESC LIMIT 1`,[agencyId,clientId,providerUserId,date,date]);
  const selected=Number(rows[0]?.treatment_plan_id);
- return plans.filter(plan=>selected?Number(plan.id)===selected:Number(plan.created_by_user_id)===Number(providerUserId));
+ if(selected && plans.some(plan=>Number(plan.id)===selected && ['active','final','finalized','signed','approved'].includes(String(plan.status).toLowerCase())))return plans.filter(plan=>Number(plan.id)===selected);
+ // An active chart plan is shared care context. Draft authorship still controls editing.
+ return plans.filter(plan=>['active','final','finalized','signed','approved'].includes(String(plan.status).toLowerCase()) || Number(plan.created_by_user_id)===Number(providerUserId));
 }
 export async function listAssignedCareProviders({agencyId,clientId},db=pool){
  const [rows]=await db.execute(`SELECT DISTINCT u.id,CONCAT_WS(' ',u.first_name,u.last_name) AS name

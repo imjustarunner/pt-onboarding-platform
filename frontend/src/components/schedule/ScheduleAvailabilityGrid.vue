@@ -1947,9 +1947,9 @@
             }"
           >
             <aside v-if="isAppointmentEditMode && editorIsClinical && editorChartLoaded && !editorChartLatestPlan" class="booking-plan-reminder" role="status">
-              <strong>No treatment plan on file</strong>
-              <p>Complete a treatment plan as soon as possible before providing services.</p>
-              <button type="button" class="btn btn-secondary btn-sm" @click="openEditorTreatmentPlan">Create a treatment plan</button>
+              <strong>{{editorChartPlanFile?.onFile ? 'Treatment plan on file · review needed' : 'No treatment plan on file'}}</strong>
+              <p>{{editorChartPlanFile?.onFile ? 'A plan exists in the chart. Open it to review its completion and approval status.' : 'Complete a treatment plan as soon as possible before providing services.'}}</p>
+              <button type="button" class="btn btn-secondary btn-sm" @click="openEditorTreatmentPlan">{{editorChartPlanFile?.onFile ? 'Review treatment plans' : 'Create a treatment plan'}}</button>
             </aside>
             <GuardianAppointmentRequests v-if="Number(editorAppointmentId || 0) > 0" :appointment-id="Number(editorAppointmentId)" />
             <ClinicalRecordingButton v-if="editorMayRecordSession" @click="openEditorSessionRecorder" />
@@ -2355,7 +2355,7 @@
                 </option>
               </select>
               <p v-if="editorChartLoaded && !editorChartLatestPlan" class="booking-plan-reminder" role="status">
-                No treatment plan on file. Complete one as soon as possible before providing services.
+                {{editorChartPlanFile?.onFile ? 'A treatment plan is on file. Review its completion and approval status.' : 'No treatment plan on file. Complete one as soon as possible before providing services.'}}
               </p>
               <template v-if="!editorUseBookSessionLayout">
                 <select v-model="editorClinicalParticipantsMode" class="ahf-input aes-participants-mode">
@@ -2725,6 +2725,7 @@
             <OfficeEventSessionNotePanel
               ref="editorSessionNotePanel"
               :practice-category="editorPracticeCategory || 'mental_health'"
+              :active="editorWorkspaceTab==='session'" :provider-user-id="editorAppointmentBaseline?.providerUserId || editingScheduleStackItem?.providerId || 0" :existing-note-id="editorSavedNoteId" :review-only="!!editorAppointmentBaseline?.hasSignedNote"
               v-if="editorIsClinical && editorClinicalContextReady"
               :agency-id="Number(editorAgencyId || selectedActionAgencyId || 0)"
               :client-id="editorInfoClientId"
@@ -6168,6 +6169,7 @@
 </template>
 
 <script setup>
+import { hasFullScheduleRecord } from '../../utils/scheduleRecordDetails.js';
 import { scheduleAppointmentOverlaps } from '../../utils/scheduleAppointmentOverlaps.js';
 import { appointmentLocationChoices } from '../../utils/appointmentLocationChoices.js';
 import '../../styles/appointmentWorkspace.css';
@@ -15504,6 +15506,7 @@ const editorCanPrepareClinicalSession = computed(() => editorIsClinical.value
   && ['scheduled', 'confirmed', 'client_confirmed', 'checked_in', 'completed'].includes(editorStatusBaseline.value));
 
 const editorOutcomeReadOnly=computed(()=>{
+  if(isScheduleEventEditMode.value && editingScheduleStackItem.value?.canEdit===false && !canRescheduleScheduleStackItem(editingScheduleStackItem.value))return true;
   const status=String(editorStatusBaseline.value).toLowerCase();
   if(editorIsClinical.value && ['completed','ended'].includes(status))return !!(modalContext.value?.hasSignedNote || editorAppointmentBaseline.value?.hasSignedNote);
   return Number(editorAppointmentId.value||0)>0&&['completed','ended','no_show','no_show_pending','canceled','cancelled','canceled_by_client','canceled_by_guardian','canceled_by_provider','canceled_by_organization','late_canceled','rescheduled','voided'].includes(status);
@@ -15618,7 +15621,8 @@ const editorReminderBusy = ref(false);
 const editorShowReminders = ref(false);
 const editorChartLoading = ref(false);
 const editorChartDiagnoses = ref([]);
-const editorChartLatestPlan = ref(null);
+const editorChartLatestPlan = ref(null),editorChartPlanFile=ref(null),editorChartNotes=ref([]);
+const editorSavedNoteId=computed(()=>Number(editorChartNotes.value.find(note=>Number(note.clinical_session_id)===Number(editorClinicalSessionId.value) && Number(note.agency_id)===Number(editorAgencyId.value))?.id)||0);
 const editorChartLoaded = ref(false);
 let editorChartRequest = 0;
 const showPushSessionUpdatePanel = ref(false);
@@ -17709,6 +17713,7 @@ async function loadEditorReminders() {
 async function loadEditorClinicalChart() {
   const request = ++editorChartRequest;
   editorChartLoaded.value = false;
+  editorChartPlanFile.value=null;editorChartNotes.value=[];
   const clientId = Number(editorInfoClientId.value || 0);
   const agencyId = Number(editorAgencyId.value || selectedActionAgencyId.value || 0);
   if (!clientId || !agencyId || !editorIsClinical.value || editorIsLearning.value) {
@@ -17720,13 +17725,15 @@ async function loadEditorClinicalChart() {
   editorChartLoading.value = true;
   try {
     const res = await api.get(`/medical-billing/clients/${clientId}/chart`, {
-      params: { agencyId }, skipGlobalLoading: true
+      params: { agencyId, ...(Number(editorAppointmentId.value)>0?{appointmentId:Number(editorAppointmentId.value)}:{}), dateOfService:editorDateYmd.value }, skipGlobalLoading: true
     });
     if (request !== editorChartRequest) return;
     const data = res?.data || {};
     editorChartLoaded.value = true;
     editorChartDiagnoses.value = Array.isArray(data.diagnoses) ? data.diagnoses : [];
     editorChartLatestPlan.value = data.latestPlan || null;
+    editorChartPlanFile.value=data.planOnFile || null;
+    editorChartNotes.value=data.notes || [];
   } catch {
     if (request === editorChartRequest) {
       editorChartDiagnoses.value = [];
@@ -28946,7 +28953,7 @@ const openAppointmentEditInScheduleModal = async ({
   }
   const isMeetingView = targetKind === 'TEAM_MEETING' || targetKind === 'HUDDLE';
   // Attendees (and other non-editors) still get the shared meeting shell so Join / Info match the host UI.
-  if (!isEditableScheduleStackItem(target) && !isMeetingView) {
+  if (!isEditableScheduleStackItem(target) && !isMeetingView && !hasFullScheduleRecord(target)) {
     // Non-editable items (e.g. program events) stay on the legacy details surface.
     openStackDetailsModal({
       title: `${scheduleKindLabel(target?.eventKind, target)} — ${dayName} ${hourLabel(hour)}`,
@@ -29012,7 +29019,7 @@ const pickScheduleEventForEdit = async (item) => {
     return;
   }
   const isMeetingView = kind === 'TEAM_MEETING' || kind === 'HUDDLE';
-  if (!isEditableScheduleStackItem(item) && !isMeetingView) {
+  if (!isEditableScheduleStackItem(item) && !isMeetingView && !hasFullScheduleRecord(item)) {
     openStackDetailsModal({
       title: String(item.kindLabel || 'Details'),
       items: [item],
@@ -29144,7 +29151,7 @@ const openStackDetailsModal = ({
   forceLegacy = false
 } = {}) => {
   const list = Array.isArray(items) ? items : [];
-  const editable = list.filter((it) => isEditableScheduleStackItem(it));
+  const editable = list.filter((it) => isEditableScheduleStackItem(it) || hasFullScheduleRecord(it));
   const meetingItem = list.find((it) => {
     const k = String(it?.eventKind || '').trim().toUpperCase();
     return k === 'TEAM_MEETING' || k === 'HUDDLE';
@@ -29951,7 +29958,7 @@ const openStackDetailsItem = (item) => {
     return;
   }
   // App-native schedule / meeting / supervision → open in-app editor (not Google).
-  if (item?.replacementSlotId || isEditableScheduleStackItem(item) || isMeetingStackItem(item) || Number(item?.eventId || 0) > 0) {
+  if (item?.replacementSlotId || hasFullScheduleRecord(item) || isEditableScheduleStackItem(item) || isMeetingStackItem(item) || Number(item?.eventId || 0) > 0) {
     closeStackDetailsModal();
     void openAppointmentEditInScheduleModal({
       items: [item],

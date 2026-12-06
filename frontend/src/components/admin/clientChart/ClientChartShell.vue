@@ -11,7 +11,7 @@
       :class="fullPage ? 'cdp-page-body' : 'modal-content large'"
       @click.stop
     >
-      <div class="cc-surface" :class="{ 'cc-surface--collapsed': headerCollapsed }">
+      <div class="cc-surface" :class="{ 'cc-surface--collapsed': headerCollapsed }" :data-chart-hub="activeTab">
         <slot name="header" />
 
         <div class="cc-tab-rail">
@@ -29,15 +29,17 @@
               <span v-if="tab.description" class="cc-tab-description">{{ tab.description }}</span>
             </button>
           </div>
+          <slot name="tasks" />
         </div>
 
+        <div class="cc-page-navigation" :aria-label="`${tabs.find(tab => tab.id === activeTab)?.label || 'Record'} workspace`">
         <div
           v-if="subnav.length"
           class="cc-subnav"
           role="navigation"
           :aria-label="`${tabs.find(tab => tab.id === activeTab)?.label || 'Record'} pages`"
         >
-          <span class="cc-subnav__label">{{ tabs.find(tab => tab.id === activeTab)?.label }} pages</span>
+          <span class="cc-subnav__label">{{ tabs.find(tab => tab.id === activeTab)?.label }} <span aria-hidden="true">›</span></span>
           <button
             v-for="item in subnav"
             :key="item.id"
@@ -52,22 +54,6 @@
         </div>
 
         <div v-show="!headerCollapsed"><slot name="quick-actions" /></div>
-
-        <div
-          v-if="alertItems.length && !headerCollapsed"
-          class="cc-alert-bar cdp-alert-bar"
-          role="status"
-        >
-          <button
-            v-for="alert in alertItems"
-            :key="alert.id"
-            type="button"
-            class="cc-alert-chip cdp-alert-chip"
-            :class="alert.tone ? `cdp-alert-chip--${alert.tone}` : undefined"
-            @click="$emit('alert-click', alert)"
-          >
-            {{ alert.label }}
-          </button>
         </div>
 
         <div class="tab-content">
@@ -103,6 +89,10 @@ defineEmits(['close', 'update:activeTab', 'update:activeSub', 'alert-click', 'wo
 <style scoped>
 @import '../../../styles/client-chart.css';
 
+.cc-tab-rail { display:flex; align-items:center; gap:8px; }
+.cc-tab-rail .modal-tabs { flex:1; min-width:0; }
+.cc-page-navigation { margin:0 20px 16px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:3px solid var(--cc-accent,#b18a36); border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
+.cc-page-navigation :deep(.profile-quick-actions) { border-bottom:0; background:transparent; padding-top:10px; }
 .cc-subnav {
   display: flex;
   flex-wrap: wrap;
@@ -137,7 +127,11 @@ defineEmits(['close', 'update:activeTab', 'update:activeSub', 'alert-click', 'wo
   box-shadow: none;
 }
 .cc-subnav__btn:focus-visible { outline:2px solid var(--primary,#166534); outline-offset:2px; }
-@media(max-width:600px) { .cc-subnav { padding:10px 12px; } .cc-subnav__label { width:100%; } .cc-tab-description { display:none; } }
+@media(max-width:600px) { .cc-tab-rail { display:flex; align-items:center; gap:8px; }
+.cc-tab-rail .modal-tabs { flex:1; min-width:0; }
+.cc-page-navigation { margin:0 20px 16px; border:1px solid color-mix(in srgb,var(--cc-accent,#b18a36) 35%,var(--border,#d9e4f1)); border-top:3px solid var(--cc-accent,#b18a36); border-radius:0 0 12px 12px; overflow:hidden; background:color-mix(in srgb,var(--cc-accent,#b18a36) 5%,var(--bg,#fff)); }
+.cc-page-navigation :deep(.profile-quick-actions) { border-bottom:0; background:transparent; padding-top:10px; }
+.cc-subnav { padding:10px 12px; } .cc-subnav__label { width:100%; } .cc-tab-description { display:none; } }
 .cc-surface--collapsed .cc-tab-description { display: none; }
 .cc-surface--collapsed .tab-button { padding-top: 9px; padding-bottom: 9px; }
 </style>

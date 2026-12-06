@@ -1,3 +1,4 @@
+import { chartRecordDate } from '../utils/chartRecordDate.js';
 import pool from '../config/database.js';
 import { decryptChatText, encryptChatText, isChatEncryptionConfigured } from '../services/chatEncryption.service.js';
 import { scrubClientNamesToCode } from '../services/phiScrubber.service.js';
@@ -79,6 +80,10 @@ class ClientNotes {
   static async create(noteData, access = { hasAgencyAccess: false, canViewInternalNotes: false }) {
     const { client_id, author_id, message, is_internal_only = false } = noteData;
     const category = this.normalizeCategory(noteData.category);
+    const recordDate = chartRecordDate(noteData.record_date);
+    const dateColumn = recordDate ? ", record_date" : "";
+    const datePlaceholder = recordDate ? ", ?" : "";
+    const dateValues = recordDate ? [recordDate] : [];
     const urgency = this.normalizeUrgency(noteData.urgency);
     const scrubbedMessage = scrubClientNamesToCode(message);
 
@@ -93,9 +98,9 @@ class ClientNotes {
         throw new Error('Chat encryption key not configured');
       }
       const [result] = await pool.execute(
-        `INSERT INTO client_notes (client_id, author_id, category, urgency, message, is_internal_only)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [client_id, author_id, category, urgency, String(scrubbedMessage || ''), is_internal_only]
+        `INSERT INTO client_notes (client_id, author_id, category, urgency, message, is_internal_only${dateColumn})
+         VALUES (?, ?, ?, ?, ?, ?${datePlaceholder})`,
+        [client_id, author_id, category, urgency, String(scrubbedMessage || ''), is_internal_only, ...dateValues]
       );
       return this.findById(result.insertId);
     }
@@ -104,8 +109,8 @@ class ClientNotes {
     try {
       const [result] = await pool.execute(
         `INSERT INTO client_notes
-         (client_id, author_id, category, urgency, message, message_ciphertext, message_iv, message_auth_tag, encryption_key_id, is_internal_only)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (client_id, author_id, category, urgency, message, message_ciphertext, message_iv, message_auth_tag, encryption_key_id, is_internal_only${dateColumn})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${datePlaceholder})`,
         [
           client_id,
           author_id,
@@ -116,7 +121,8 @@ class ClientNotes {
           enc.ivB64,
           enc.authTagB64,
           enc.keyId,
-          is_internal_only
+          is_internal_only,
+          ...dateValues
         ]
       );
       return this.findById(result.insertId);
@@ -129,9 +135,9 @@ class ClientNotes {
         throw new Error('client_notes encryption columns missing; run migrations (120_add_encrypted_categories_to_client_notes.sql)');
       }
       const [result] = await pool.execute(
-        `INSERT INTO client_notes (client_id, author_id, category, urgency, message, is_internal_only)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [client_id, author_id, category, urgency, String(message || ''), is_internal_only]
+        `INSERT INTO client_notes (client_id, author_id, category, urgency, message, is_internal_only${dateColumn})
+         VALUES (?, ?, ?, ?, ?, ?${datePlaceholder})`,
+        [client_id, author_id, category, urgency, String(message || ''), is_internal_only, ...dateValues]
       );
       return this.findById(result.insertId);
     }

@@ -31,6 +31,17 @@ function dateCodeKey(clientId, date, code) {
   return `dc:${Number(clientId) || 0}:${ymd(date)}:${codeKey(code)}`;
 }
 
+
+/** Diagnose from this note's snapshot or its explicitly linked diagnosis, never the current chart diagnosis. */
+export function recordedNoteDiagnosis(note = {}) {
+  let meta = note.metadata_json || {};
+  if (typeof meta === 'string') try { meta = JSON.parse(meta); } catch { meta = {}; }
+  const chart = meta.structuredChart || {};
+  const rows = Array.isArray(chart.diagnoses) && chart.diagnoses.length ? chart.diagnoses : Array.isArray(chart.intakeDiagnoses) ? chart.intakeDiagnoses : [];
+  const labels = rows.map(row => [row.icd10_code || row.icd10Code || row.code, row.description].filter(Boolean).join(' — ')).filter(Boolean);
+  return labels.length ? labels.join('; ') : note.diagnosis_text || [note.note_diagnosis_code, note.note_diagnosis_description].filter(Boolean).join(' — ') || null;
+}
+
 function classifyRecord(row, timeZone, now) {
   if (!row) return row;
   const date = ymd(row.service_date);
@@ -352,6 +363,7 @@ export function mergeMedicalRecordSources({
       const existing = byKey.get(`cs:${sid}`);
       if (existing) {
         if (existing.clinical_note_id && ['signed', 'draft'].includes(existing.note_status)) continue;
+        existing.diagnosis_text = recordedNoteDiagnosis(note) || existing.diagnosis_text;
         existing.clinical_note_id = nid;
         existing.note_status = noteStatus;
         existing.note_title = note.title || existing.note_title || null;
@@ -365,6 +377,7 @@ export function mergeMedicalRecordSources({
     const dc = dateCodeKey(note.client_id, date, code);
     const existingDc = code !== 'DOC' ? byKey.get(dc) : null;
     if (existingDc && !existingDc.clinical_note_id) {
+      existingDc.diagnosis_text = recordedNoteDiagnosis(note) || existingDc.diagnosis_text;
       existingDc.clinical_note_id = nid;
       existingDc.note_status = noteStatus;
       existingDc.note_title = note.title || null;
@@ -389,11 +402,11 @@ export function mergeMedicalRecordSources({
       service_date: date,
       service_code: code,
       place_of_service: null,
-      diagnosis_text: null,
       billing_attached: false,
       note_status: noteStatus,
       note_title: note.title || null,
       provider_signed_at: note.provider_signed_at,
+      diagnosis_text: recordedNoteDiagnosis(note),
       source: 'signed_note'
     });
     rememberAliases(row, [recordKey, sid ? `cs:${sid}` : null]);

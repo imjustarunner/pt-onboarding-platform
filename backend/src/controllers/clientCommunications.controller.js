@@ -1,3 +1,6 @@
+import { communicationPage } from '../../../frontend/src/utils/clientCommunicationPages.js';
+import {createHash} from 'node:crypto';
+import {maybeDecryptNotePayload} from '../services/clinicalNoteCrypto.service.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
 import { resolveRelayFamily } from '../services/providerSmsRelayIdentity.service.js';
 import {ensureClientAccess,isBackofficeRole,chartCommunicationThreads,chartCommunicationMessage} from '../services/chartCommunicationExport.service.js';
@@ -55,7 +58,7 @@ function emailDeliveryExplanation(row) {
 }
 
 function shapeEmailRow(row) {
-  const deliveryExplanation = emailDeliveryExplanation(row);
+  const deliveryExplanation = row.scheduling_audit_reason || emailDeliveryExplanation(row);
   const recipientUserId = row.recipient_user_id || row.user_id || null;
   const recipientName = [row.recipient_first_name, row.recipient_last_name]
     .filter(Boolean)
@@ -65,7 +68,9 @@ function shapeEmailRow(row) {
     || String(row.recipient_role || '').toLowerCase() === 'client_guardian';
   return {
     id: row.id,
-    channel: 'email',
+    channel: row.channel || 'email',
+    operationId:row.scheduling_operation_id || null,
+    actorId:row.generated_by_user_id || null,
     ...receiptMetadata(row),
     direction: 'outbound',
     subject: row.subject || null,
@@ -89,7 +94,7 @@ function shapeEmailRow(row) {
     generatedByName: [row.generated_by_first_name, row.generated_by_last_name]
       .filter(Boolean).join(' ').trim() || null,
     clientId: row.client_id || null,
-    hasBody: true
+    hasBody: row.channel === 'email' || !row.channel
   };
 }
 
@@ -207,7 +212,8 @@ async function fetchClientGuardiansSummary(clientId) {
       name: [r.first_name, r.last_name].filter(Boolean).join(' ').trim() || null,
       email: r.email || null,
       phone: r.phone || null,
-      relationshipTitle: r.relationship_title || 'Guardian'
+      relationshipTitle: r.relationship_title || 'Guardian',
+      relationshipType:r.relationship_type || 'guardian',accessEnabled:Number(r.access_enabled)===1
     })));
   } catch {
     return [];
@@ -236,14 +242,32 @@ export const listClientCommunications = async (req, res, next) => {
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 500) : 200;
 
     const [emailRows, smsItems, guardians, conversations] = await Promise.all([
-      UserCommunication.listForClient(clientId, { limit }),
+      UserCommunication.listForClient(clientId, { limit,includeInternal:req.query?.view==='audit' }),
       fetchSmsForClient(clientId),
       fetchClientGuardiansSummary(clientId),
       listClientCommunicationThreads(clientId,req.user.id)
     ]);
 
+    if(req.query?.view==='audit') {
+      const metadata=row=>{try{return typeof row.metadata==='string'?JSON.parse(row.metadata):row.metadata || {};}catch{return {};}};
+      const ids=[...new Set((emailRows || []).filter(row=>row.channel==='in_app').map(row=>Number(metadata(row).scheduleNoticeId)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+      if(ids.length) {
+        try {
+          const [notices]=await pool.execute(`SELECT id,agency_id,payload_json FROM appointment_schedule_notices WHERE client_id=? AND id IN (${ids.map(()=>'?').join(',')})`,[clientId,...ids]);
+          for(const row of emailRows || []) {
+            const notice=notices.find(n=>Number(n.id)===Number(metadata(row).scheduleNoticeId) && Number(n.agency_id)===Number(row.agency_id));
+            if(!notice)continue;
+            const raw=maybeDecryptNotePayload(notice.payload_json),payload=typeof raw==='string'?JSON.parse(raw):raw;
+            const facts=payload?.facts || {};
+            const reference=facts.notificationOperationId || facts.guardianCancellationOperationId || facts.reviewedCancellationToken;
+            if(reference)row.scheduling_operation_id=createHash('sha256').update(String(reference)).digest('hex');
+          }
+        }catch { /* Older records remain visible, explicitly grouped by recorded minute. */ }
+      }
+    }
     const emailItems = (emailRows || []).map(shapeEmailRow);
-    const items = [...emailItems, ...smsItems].sort((a, b) => {
+    const context={guardians,clientEmail:access.client.email,clientPhone:access.client.contact_phone};
+    const items = [...emailItems, ...smsItems].map(item=>({...item,communicationPage:communicationPage(item,context)})).sort((a, b) => {
       const ta = new Date(a.sentAt || 0).getTime() || 0;
       const tb = new Date(b.sentAt || 0).getTime() || 0;
       return tb - ta;
@@ -251,8 +275,8 @@ export const listClientCommunications = async (req, res, next) => {
 
     const counts = {
       total: items.length,
-      email: emailItems.length,
-      sms: smsItems.length,
+      email: items.filter(item=>item.communicationPage==='email').length,
+      sms: items.filter(item=>item.communicationPage==='sms').length,
       opened: emailItems.filter((i) => i.openedAt).length,
       failed: items.filter((i) => /failed|bounced|undelivered/i.test(String(i.deliveryStatus || ''))).length
     };

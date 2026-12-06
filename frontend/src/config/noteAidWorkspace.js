@@ -450,8 +450,9 @@ export function aidUsesFreeformCsPathway(aid) {
 }
 
 export function aidSkipsMentalStatusExam(aid, serviceCode = '') {
-  if (aid?.skipMse) return true;
   const code = String(serviceCode || aid?.serviceCode || '').toUpperCase();
+  if (code === '90791') return false;
+  if (aid?.skipMse) return true;
   return /^H\d{4}$/.test(code);
 }
 

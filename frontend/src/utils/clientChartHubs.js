@@ -1,3 +1,4 @@
+import { CLIENT_COMMUNICATION_PAGES } from './clientCommunicationPages.js';
 /**
  * Client chart hub IA — maps legacy flat tabs into Overview / Account / Lifecycle / Records.
  * Old ?tab= ids remain as aliases so bookmarks keep working.
@@ -30,6 +31,7 @@ export const LEGACY_TAB_ALIASES = Object.freeze({
   lifecycle: { hub: 'lifecycle', sub: 'timeline' },
   checklist: { hub: 'lifecycle', sub: 'checklist' },
   history: { hub: 'lifecycle', sub: 'history' },
+  'termination-transfer': { hub: 'lifecycle', sub: 'closure' },
   access: { hub: 'lifecycle', sub: 'access' },
   records: { hub: 'records', sub: 'overview' },
   documents: { hub: 'records', sub: 'documents' },
@@ -57,6 +59,13 @@ export const LEGACY_TAB_ALIASES = Object.freeze({
   audit: { hub: 'records', sub: 'audit' },
   messages: { hub: 'messages', sub: 'messages' },
   communications: { hub: 'messages', sub: 'communications' },
+  'secure-messages': { hub: 'messages', sub: 'secure-messages' },
+  'email': { hub: 'messages', sub: 'email' },
+  'sms': { hub: 'messages', sub: 'sms' },
+  'school-communications': { hub: 'messages', sub: 'school-communications' },
+  'session-comments': { hub: 'messages', sub: 'session-comments' },
+  'team-communications': { hub: 'messages', sub: 'team-communications' },
+  'communication-audit': { hub: 'messages', sub: 'communication-audit' },
   'skill-builders': { hub: 'overview', sub: 'skill-builders' }
 });
 
@@ -77,13 +86,14 @@ export function accountSubnav({ isSchool = false, canEditAccount = false, canVie
   return items;
 }
 
-export function lifecycleSubnav({ isSchool = false } = {}) {
+export function lifecycleSubnav({ isSchool = false, canCloseCare = false } = {}) {
   const items = [
     { id: 'timeline', label: 'Care timeline' },
     { id: 'history', label: 'Status history' },
     { id: 'access', label: 'Access log' }
   ];
   if (isSchool) items.splice(1, 0, { id: 'checklist', label: 'Ops checklist' });
+  if (canCloseCare) items.push({ id:'closure',label:'Termination & transfer' });
   return items;
 }
 
@@ -183,6 +193,7 @@ export function panelVisible(legacyId, hub, sub) {
   if (hub === 'records' && subNorm === 'student-summary') {
     return legacy === 'student-summary' || resolved.sub === 'student-summary';
   }
+  if (hub === 'messages' && legacy === 'communications') return subNorm !== 'messages';
   if (hub === 'records' && subNorm === 'notes') {
     return legacy === 'clinical-notes' || legacy === 'notes' || resolved.sub === 'notes';
   }
@@ -213,6 +224,7 @@ export function chartNavTarget(hubId, subId = '') {
   }
   if (hub === 'lifecycle') {
     if (sub === 'checklist') return { activeTab: 'checklist', hubSub: 'checklist' };
+    if (sub === 'closure') return { activeTab: 'termination-transfer', hubSub: 'closure' };
     if (sub === 'history') return { activeTab: 'history', hubSub: 'history' };
     if (sub === 'access') return { activeTab: 'access', hubSub: 'access' };
     return { activeTab: 'lifecycle', hubSub: 'timeline' };
@@ -237,10 +249,7 @@ export function chartNavTarget(hubId, subId = '') {
     return { activeTab: 'records', hubSub: 'overview' };
   }
   if (hub === 'messages') {
-    return {
-      activeTab: sub === 'messages' ? 'messages' : 'communications',
-      hubSub: sub === 'messages' ? 'messages' : 'communications'
-    };
+    return {activeTab:sub === 'messages'?'messages':'communications',hubSub:CLIENT_COMMUNICATION_PAGES.some(p=>p.id===sub)?sub:'communications'};
   }
   return { activeTab: 'overview', hubSub: '' };
 }

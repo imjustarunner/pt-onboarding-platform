@@ -27,11 +27,11 @@ watch(() => props.clientId, () => { selected.value = null; records.value = []; i
 </script>
 <template>
   <section class="secure-records">
-    <h3>Secure messages · Medical record</h3>
+    <h3>Secure messages</h3>
     <p>Shared messages from guardians and the authorized care team are retained here, including messages hidden from a personal inbox.</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="loading" role="status">Loading secure records…</p>
     <div v-if="selected" class="secure-records__message"><button type="button" @click="selected = null">Back to secure records</button><SecureMessageBanner shared /><p><strong>{{ selected.senderName }}</strong> · {{ new Date(selected.createdAt).toLocaleString() }}</p><p>Shared with {{ selected.recipients.map((p) => p.name).join(', ') }}</p><h4 v-if="selected.subject">{{ selected.subject }}</h4><div class="secure-records__body">{{ selected.body }}</div><div v-if="selected.attachments?.length"><button v-for="a in selected.attachments" :key="a.id" type="button" @click="downloadAttachment(a.downloadPath, a.original_filename)">{{ a.original_filename || 'Secure attachment' }}</button></div><details><summary>Message activity</summary><ol><li v-for="event in events" :key="event.id">{{ event.event_type.replaceAll('_', ' ') }} · {{ event.actor_name || 'Notification visitor' }} · {{ new Date(event.created_at).toLocaleString() }}</li></ol></details></div>
-    <template v-else><p v-if="!loading && !records.length">No secure messages in this client's record yet.</p><ol><li v-for="record in records" :key="record.id"><button type="button" @click="open(record)"><strong>Secure message</strong> · {{ record.sender_name }} · {{ new Date(record.created_at).toLocaleString() }}<span>Open securely →</span></button></li></ol><button v-if="hasMore" type="button" :disabled="loading" @click="load(true)">Older messages</button></template>
+    <template v-else><p v-if="!loading && !records.length">No secure messages for this client yet.</p><ol><li v-for="record in records" :key="record.id"><button type="button" @click="open(record)"><strong>Secure message</strong> · {{ record.sender_name }} · {{ new Date(record.created_at).toLocaleString() }}<span>Open securely →</span></button></li></ol><button v-if="hasMore" type="button" :disabled="loading" @click="load(true)">Older messages</button></template>
   </section>
 </template>
 <style scoped>

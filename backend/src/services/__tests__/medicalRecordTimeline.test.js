@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeMedicalRecordSources } from '../medicalRecordTimeline.service.js';
+import { mergeMedicalRecordSources,recordedNoteDiagnosis } from '../medicalRecordTimeline.service.js';
+
+it('uses the signed encounter diagnosis snapshot instead of a later chart diagnosis',()=>{
+ assert.equal(recordedNoteDiagnosis({metadata_json:{structuredChart:{diagnoses:[{icd10Code:'F41.9',description:'Synthetic diagnosis'}]}},diagnosis_text:'Later chart label'}),'F41.9 — Synthetic diagnosis');
+ assert.equal(recordedNoteDiagnosis({note_diagnosis_code:'F41.9',note_diagnosis_description:'Linked diagnosis'}),'F41.9 — Linked diagnosis');
+});
 
 describe('mergeMedicalRecordSources', () => {
   it('keeps calendar sessions without billing and attaches later billing on same date+code', () => {

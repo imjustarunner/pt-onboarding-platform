@@ -21,7 +21,8 @@
       <section class="cc-contact" aria-label="Primary contact">
         <div>
           <h4>{{ contactRole }}</h4>
-          <strong>{{ guardianName || (guardianLoading ? 'Loading contact…' : guardianError ? 'Contact information unavailable' : 'No contact on file') }}</strong>
+          <button v-if="canOpenContact && guardianName" type="button" class="cdp-text-link cc-contact-name" @click="$emit('open-contact')">{{ guardianName }}</button>
+          <strong v-else>{{ guardianName || (guardianLoading ? 'Loading contact…' : guardianError ? 'Contact information unavailable' : 'No contact on file') }}</strong>
         </div>
         <dl>
           <div><dt>Phone</dt><dd><a v-if="contactPhone" :href="`tel:${contactPhone.replace(/[^+0-9]/g, '')}`">{{ contactPhone }}</a><span v-else>No phone on file</span></dd></div>
@@ -54,7 +55,7 @@
       </div>
 
       <details class="cc-overview-details">
-        <summary>Care activity, documents and team</summary>
+        <summary><svg class="cc-care-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12Z"/><path d="M6 12h3l2-4 2 8 2-4h3"/></svg>Care activity, documents and team</summary>
         <slot v-if="canLoadEssentials" name="clinical-summary" />
         <ClientSupplementaryRecords v-if="canViewPrivateChart && client?.agency_id" :client-id="clientId" :agency-id="client.agency_id" :refresh-key="client" :linked-guardians="linkedGuardians" />
         <FamilyWelcomeWorkflowCard :agency-id="client?.agency_id" :client-id="clientId" />
@@ -153,6 +154,7 @@ const props = defineProps({
   sessionCountLabel: { type: String, default: '—' },
   lastSessionLabel: { type: String, default: '—' },
   alerts: { type: Array, default: () => [] },
+  canOpenContact: Boolean,
   guardianName: { type: String, default: '' },
   guardianLoading: Boolean,
   guardianError: String,
@@ -163,7 +165,7 @@ const props = defineProps({
   organizationName: { type: String, default: '' }
 });
 
-defineEmits(['secure-message','upload','client-actions','edit', 'assign-provider', 'navigate', 'alert-click', 'view-event', 'open-document']);
+defineEmits(['open-contact','secure-message','upload','client-actions','edit', 'assign-provider', 'navigate', 'alert-click', 'view-event', 'open-document']);
 
 /** @param {string} [viewKey] — chart artifact viewKey; parent opens Documents and views it directly */
 
@@ -199,10 +201,11 @@ const essentialItems = computed(() => {
   const localDate = new Intl.DateTimeFormat('en-US', { timeZone, dateStyle: 'medium' });
   const calendarDate = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
   const dateKey = (value) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return value;
     const { year, month, day } = Object.fromEntries(calendarDate.formatToParts(new Date(value)).map(part => [part.type, part.value]));
     return `${year}-${month}-${day}`;
   };
-  const displayDate = value => value && Number.isFinite(Date.parse(value)) ? localDate.format(new Date(value)) : '';
+  const displayDate = value => value && Number.isFinite(Date.parse(value)) ? /^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? new Intl.DateTimeFormat('en-US',{timeZone:'UTC',dateStyle:'medium'}).format(new Date(value+'T12:00:00Z')) : localDate.format(new Date(value)) : '';
   const ageLabel = days => days === 0 ? 'Today' : Number.isFinite(days) && days > 0 ? `${days} day${days === 1 ? '' : 's'} ago` : '';
   const signedDisclosure = artifacts.value.find(row => row.kind === 'disclosure' && row.hasSignature && row.signedAt);
   const disclosureDate = displayDate(disclosure?.signedAt || signedDisclosure?.signedAt);
@@ -214,7 +217,7 @@ const essentialItems = computed(() => {
       ? `${assignmentLabel} is listed` : `${assignmentLabel} is assigned · disclosure needs review`;
   }
   const packet = artifacts.value.find(row => row.kind === 'packet' && row.hasSignature && row.signedAt);
-  const intakeDate = [intakeAt, packet?.signedAt].filter(value => value && Number.isFinite(Date.parse(value))).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  const intakeDate = intakeAt;
   const intakeAge = intakeDate ? Math.round((Date.parse(today) - Date.parse(dateKey(intakeDate))) / 86400000) : null;
   const planDate = treatmentPlan?.date && new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium' }).format(new Date(treatmentPlan.date + 'T00:00:00Z'));
   return [
@@ -225,9 +228,9 @@ const essentialItems = computed(() => {
     ] : [],
     { label: 'Disclosure agreement', value: disclosureStatus,
       detail: [disclosureDate, assignmentLabel && !listedProviders?.length ? `Assigned clinician · ${assignmentLabel}` : ''].filter(Boolean).join(' · ') },
-    { label: 'Intake', value: displayDate(intakeDate) || (intakeUnavailable ? 'Unavailable' : 'No completed intake on file'), detail: ageLabel(intakeAge) },
-    { label: 'Treatment plan', value: planDate || (treatmentPlan ? 'No signed plan on file' : 'Unavailable'), detail: planDate ? [ageLabel(treatmentPlan.ageDays), treatmentPlan.current ? 'Current' : 'Review due'].filter(Boolean).join(' · ') : '' },
-    { label: 'Last session', value: displayDate(sessions?.lastAt) || (!sessions || sessions.unavailable ? 'Unavailable' : 'None on record') },
+    { label: 'Intake', value: displayDate(intakeDate) || (intakeUnavailable ? 'Unavailable' : 'No completed intake on file'), detail: intakeDate ? ['Provider signed',ageLabel(intakeAge)].filter(Boolean).join(' · ') : '' },
+    { label: 'Treatment plan', value: planDate || (treatmentPlan?.onFile ? 'Plan on file' : treatmentPlan ? 'No treatment plan on file' : 'Unavailable'), detail: treatmentPlan?.onFile ? [treatmentPlan.reviewPending ? 'Awaiting review' : treatmentPlan.current ? 'Current' : 'Review due',ageLabel(treatmentPlan.ageDays)].filter(Boolean).join(' · ') : '' },
+    { label: 'Last completed session', value: displayDate(sessions?.lastAt) || (!sessions || sessions.unavailable ? 'Unavailable' : 'None on record') },
     { label: 'Next session', value: displayDate(sessions?.nextAt) || (!sessions || sessions.unavailable ? 'Unavailable' : 'None scheduled') }
   ];
 });
@@ -264,6 +267,9 @@ watch(() => props.clientId, loadDocs);
 </script>
 
 <style scoped>
+.cc-contact-name { font-size:inherit;font-weight:700; }
+.cc-care-icon { width:24px;height:24px;vertical-align:middle;margin-right:8px;color:var(--primary,#196b5d); }
+.cc-overview-details { border:1px solid var(--border,#d9e4f1);border-radius:12px;padding:14px;background:var(--bg-alt,#f7faf9); }
 .cc-hub--overview-only { grid-template-columns: minmax(0, 1fr); }
 .cc-contact { display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px 32px; padding:14px 16px; border:1px solid var(--border,#dce4ee); border-radius:12px; }
 .cc-contact h4, .cc-contact dl { margin:0; }

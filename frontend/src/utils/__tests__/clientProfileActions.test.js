@@ -21,7 +21,7 @@ describe('contextual client profile actions', () => {
     expect(clientProfileActions({hub:'account',sub:'guardians',canEdit:true,canPortal:true,canInvite:true}).map(action=>action.id)).toEqual(['invite','portal','communications']);
     const actions=clientProfileActions({hub:'records',sub:'billing',canBilling:true,canClinical:true});
     expect(actions.some(action=>action.id==='billing')).toBe(false);
-    expect(actions.some(action=>action.id==='notes')).toBe(true);
+    expect(actions.some(action=>action.id==='notes')).toBe(false);
   });
 });
 it('omits unavailable documents and update requests for restricted staff',()=>{
@@ -32,6 +32,6 @@ it('omits unavailable documents and update requests for restricted staff',()=>{
 });
 it('retains secure composition, upload and paper processing in the shared overview actions',()=>{
  const actions=clientProfileActions({canEdit:true,canSecureMessage:true,canUpload:true,canProcessPaper:true});
- expect(actions.map(action=>action.id)).toEqual(['assignments','edit','secure-message','upload','process-paper']);
+ expect(actions.map(action=>action.id)).toEqual(['assignments','edit','secure-message','sms','upload','process-paper']);
  expect(clientProfileActions({hub:'portal',canDocuments:true,canPortalDocuments:false}).some(action=>action.id==='documents')).toBe(false);
 });

@@ -2,6 +2,7 @@ import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import Task from '../models/Task.model.js';
 import { objectiveTargetReached } from '../../../frontend/src/utils/treatmentGoalAchievement.js';
+import { treatmentGoalIdentity } from '../../../frontend/src/utils/treatmentGoalIdentity.js';
 export { objectiveTargetReached };
 export async function ensureTreatmentPlanAchievementTask({ agencyId, clientId, planId, providerUserId, goalId, objectiveId = null, sourceNoteId = null }, { database = pool, taskModel = Task } = {}) {
   const sourceRefId = `${agencyId}:${clientId}:${planId}:${objectiveId ? `o${objectiveId}` : `g${goalId}`}`;
@@ -34,14 +35,19 @@ export async function queueSignedObjectiveAchievements(note, { database = clinic
         AND newer.objective_id=r.objective_id AND COALESCE(newer.rater_kind,'clinician')='clinician' AND newer.id>r.id)`, [note.agency_id, note.client_id, note.id]);
   const tasks = [];
   for (const rating of ratings) if ((!rating.disposition || rating.disposition === 'rated') && objectiveTargetReached({ value: rating.scale_value, target: rating.scale_target_at_rating ?? rating.current_target, direction: rating.scale_direction, baseline: rating.scale_start })) {
+    // Provider-signed evidence marks progress; family observations never do this.
+    await database.execute(`UPDATE clinical_treatment_plan_objectives SET status='achieved'
+      WHERE id=? AND goal_id=? AND superseded_at IS NULL`,[rating.objective_id,rating.goal_id]);
+    await database.execute(`UPDATE clinical_treatment_plan_goals g SET status='achieved'
+      WHERE g.id=? AND g.treatment_plan_id=? AND g.superseded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM clinical_treatment_plan_objectives o WHERE o.goal_id=g.id AND o.superseded_at IS NULL AND o.status NOT IN ('achieved','superseded'))`,[rating.goal_id,rating.plan_id]);
     tasks.push(await ensureTask({ agencyId: note.agency_id, clientId: note.client_id, planId: rating.plan_id, providerUserId: note.created_by_user_id, goalId: rating.goal_id, objectiveId: rating.objective_id, sourceNoteId: note.id }));
   }
   return tasks;
 }
 
 const metadataOf = task => { try { return typeof task.metadata === 'string' ? JSON.parse(task.metadata) : task.metadata || {}; } catch { return {}; } };
-const objectiveFingerprint = row => JSON.stringify([row.objective_text, row.scale_start, row.scale_target,
-  row.scale_direction, row.measurement_method, row.goal_text].map(value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase()));
+const objectiveFingerprint = row => JSON.stringify([treatmentGoalIdentity(row.goal_text),treatmentGoalIdentity(row.objective_text)]);
 
 export async function syncTreatmentPlanAchievementTasks(userId, {database=pool, clinical=clinicalPool}={}) {
   const [tasks] = await database.execute("SELECT id,status,metadata FROM tasks WHERE assigned_to_user_id=? AND source_ref_type='treatment_plan_achievement'", [userId]);

@@ -28,8 +28,8 @@
     </div>
 
     <div class="rco-metrics">
-      <button type="button" class="rco-metric" :disabled="operationalOnly" @click="$emit('navigate', 'notes')">
-        <span class="rco-metric__k">Chart alert categories</span>
+      <button type="button" class="rco-metric" :disabled="operationalOnly" @click="$emit('open-tasks')">
+        <span class="rco-metric__k">Chart alerts</span>
         <strong class="rco-metric__v">{{ openTaskCount }}</strong>
         <span class="rco-metric__l">View alerts →</span>
       </button>
@@ -191,7 +191,7 @@
             <li>Progress notes open from the actual session</li>
           </ul>
           <div class="rco-note-aid-actions">
-            <button type="button" class="cdp-btn-primary" @click="$emit('navigate', 'notes')">Open client’s to-do list</button>
+            <button type="button" class="cdp-btn-primary" @click="$emit('open-tasks')">Open client’s to-do list</button>
             <button type="button" class="cdp-btn-soft" @click="openNoteAid({ launchIntent: 'update_treatment_plan', noteAid: 'psychotherapy_plan' })">
               Update treatment plan
             </button>
@@ -298,7 +298,7 @@ const props = defineProps({
   alerts: { type: Array, default: () => [] }
 });
 
-defineEmits(['upload','client-actions','navigate', 'navigate-secondary', 'open-document', 'alert-click']);
+defineEmits(['open-tasks','upload','client-actions','navigate', 'navigate-secondary', 'open-document', 'alert-click']);
 const enrollmentChart = computed(() =>
   [props.client?.client_type, props.client?.organization_type]
     .some((value) => ['school', 'learning'].includes(String(value || '').trim().toLowerCase()))

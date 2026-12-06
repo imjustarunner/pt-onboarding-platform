@@ -90,7 +90,7 @@ it('clears a duplicate imported diagnosis after intake confirmation while keepin
   mocks.clinical.mockImplementation(async sql => [sql.includes('clinical_treatment_plans')
     ? [{id:10,status:'draft',source_tool_id:'client_records_import:sample'}] : []]);
   const summary = await loadClientExchangeSummary({client:{id:3,agency_id:2}});
-  expect(summary).toMatchObject({intakeReviewStatus:'draft',treatmentPlanOnFile:false,importedDiagnoses:[],diagnoses:[]});
+  expect(summary).toMatchObject({intakeReviewStatus:'draft',treatmentPlanOnFile:true,treatmentPlanReviewPending:true,importedDiagnoses:[],diagnoses:[]});
 });
 
 it('uses a delivery record to clear the share task while family acknowledgement is pending', async () => {

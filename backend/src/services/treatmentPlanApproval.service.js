@@ -165,11 +165,11 @@ async function activateApprovedTreatmentPlan(plan, dependencies = {}) {
       await connection.execute(`INSERT INTO clinical_provider_treatment_plan_assignments(agency_id,client_id,provider_user_id,treatment_plan_id,effective_from,assigned_by_user_id)
         VALUES(?,?,?,?,?,?)`,[plan.agency_id,plan.client_id,assignment.provider_user_id,plan.id,approvalDate,assignmentActor]);
     }
-    await connection.execute(`UPDATE clinical_treatment_plans SET status='superseded',updated_at=NOW()
+    await connection.execute(`UPDATE clinical_treatment_plans SET status='superseded',was_active=1,updated_at=NOW()
       WHERE agency_id=? AND client_id=? AND id<>? AND created_by_user_id=?
         AND status IN ('active','final','finalized')`,
       [plan.agency_id, plan.client_id, plan.id, plan.created_by_user_id]);
-    await connection.execute("UPDATE clinical_treatment_plans SET status='active',client_ack_status='awaiting_portal',updated_at=NOW() WHERE id=? AND agency_id=? AND client_id=? AND status='draft'", [plan.id, plan.agency_id, plan.client_id]);
+    await connection.execute("UPDATE clinical_treatment_plans SET status='active',was_active=1,client_ack_status='awaiting_portal',updated_at=NOW() WHERE id=? AND agency_id=? AND client_id=? AND status='draft'", [plan.id, plan.agency_id, plan.client_id]);
     await connection.commit();
     return ClinicalTreatmentPlan.findById(plan.id);
   } catch (error) { await connection.rollback(); throw error; }

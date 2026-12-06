@@ -8,7 +8,7 @@ vi.mock('../../models/TreatmentPlanAckLink.model.js', () => ({ TreatmentPlanAckL
 vi.mock('../../models/Notification.model.js', () => ({ default: { create: vi.fn() } }));
 vi.mock('../guardianClinicalAccess.service.js', () => ({ requireClinicalScope: vi.fn(), ageOn: () => 10 }));
 vi.mock('../kioskObjectivePrompt.service.js', () => ({ verifiedObjectiveQuestion: o => o.kiosk_prompt_other_verified_at ? o.kiosk_prompt_other : '' }));
-vi.mock('../treatmentPlanApproval.service.js', () => ({ assertTreatmentPlanShareApproval: vi.fn(async () => ({ ready: true })) }));
+vi.mock('../treatmentPlanApproval.service.js', () => ({ assertTreatmentPlanShareApproval: vi.fn(async () => ({ ready: true })),getTreatmentPlanApproval:vi.fn(async()=>({ready:false})) }));
 vi.mock('../treatmentPlanAck.service.js', () => ({ createDashboardShare: vi.fn(), signAcknowledgment: vi.fn() }));
 vi.mock('../guardianLearningPlan.service.js', () => ({ guardianLearningPlanProgress: vi.fn(async () => null) }));
 import pool from '../../config/database.js';
@@ -87,6 +87,23 @@ it('omits superseded goals and never leaks a different parent’s rating in the 
 it('writes parent observations with authenticated identity and never as clinician ratings', async () => {
   await recordGuardianPlanRating(context, { planId: 3, revision: guardianPlanRevision(current), objectiveId: 8, value: 5, userId: 11, raterKind: 'clinician' });
   expect(Rating.create).toHaveBeenCalledWith(expect.objectContaining({ ratedByUserId: 10, raterKind: 'other', raterLabel: 'guardian:10', scaleValue: 5 }));
+});
+it('records a self-linked client’s portal rating as client feedback rather than a guardian observation',async()=>{
+ ClientGuardian.listClientsForGuardian.mockResolvedValue([{client_id:5,agency_id:2,client_type:'clinical',relationship_type:'self'}]);
+ await recordGuardianPlanRating(context,{planId:3,revision:guardianPlanRevision(current),objectiveId:8,value:7});
+ expect(Rating.create).toHaveBeenCalledWith(expect.objectContaining({ratedByUserId:10,raterKind:'client',raterLabel:'client self-report',scaleValue:7}));
+});
+it('keeps published historical plans while excluding superseded working drafts from family history',async()=>{
+ const old={...plan(),id:1,status:'superseded',was_active:1},draft={...plan(),id:2,status:'superseded',source_tool_id:'note_aid_revision:1',title:'Unpublished working content'};
+ Plan.listByClient.mockResolvedValue([current,old,draft]);Plan.findById.mockImplementation(async id=>id===1?old:id===2?draft:current);
+ const result=await guardianPlanProgress(context);expect(result.planHistory.map(p=>p.id)).toEqual([3,1]);expect(JSON.stringify(result.progressHistory)).not.toContain('Unpublished working');
+});
+it('carries a guardian’s prior observation into a continuing objective on the next plan version',async()=>{
+ const old={...plan(),status:'superseded',was_active:1,created_by_user_id:9,effective_date:'2026-11-01'};
+ current={...plan(),id:33,created_by_user_id:9,effective_date:'2026-12-01',goals:[{...plan().goals[0],id:14,objectives:[{...objective(),id:18,scale_target:2}]}]};
+ Plan.listByClient.mockResolvedValue([current,old]);Plan.findById.mockImplementation(async id=>id===33?current:old);
+ Rating.listByClient.mockResolvedValue([{id:55,objective_id:8,rater_kind:'other',rater_label:'guardian:10',scale_value:6,date_of_service:'2026-11-15',rated_at:'2026-11-16'}]);
+ expect((await guardianPlanProgress(context)).goals[0].objectives[0].previousOwnRating).toMatchObject({value:6,dateOfService:'2026-11-15'});
 });
 it.each([0, 11, 1.5, 'oops'])('rejects invalid scale %s', async value => {
   await expect(recordGuardianPlanRating(context, { planId: 3, revision: guardianPlanRevision(current), objectiveId: 8, value })).rejects.toMatchObject({ status: 400 });

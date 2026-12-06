@@ -15,7 +15,7 @@ import { getClientChartSetup } from '../controllers/chartSetup.controller.js';
 import { getChartImportDraft, getChartImportDrafts, saveChartImportDraft, importChartSection, reviewChartImportContacts, getChartSupplementaryRecords,startChartRecordsImport,finishChartRecordsImport,prepareChartContactGuardian,reviewImportedBillingContact } from '../controllers/clientChartImport.controller.js';
 import { getClientPayerReadiness, searchClientPayers, linkClientPayer, automateClientPayers } from '../controllers/clientChartPayer.controller.js';
 import {getClientImportCandidates,mergeClientRecordsImport,setupClientImportSchool} from '../controllers/clientImportCandidates.controller.js';
-import {getStaffReminderConsent,saveStaffReminderConsent} from '../controllers/staffVerbalReminderConsent.controller.js';
+import {getStaffReminderConsent,saveStaffReminderConsent,saveStaffReminderEmailPreference} from '../controllers/staffVerbalReminderConsent.controller.js';
 import { listSchoolAbsenceHistory } from '../controllers/schoolAbsenceHistory.controller.js';
 import * as clientPortalInvites from '../controllers/clientPortalInvites.controller.js';
 import { listClientNotificationHistory } from '../controllers/clientNotificationHistory.controller.js';
@@ -27,7 +27,7 @@ import { previewClientPaymentFollowup, requestClientPaymentFollowup } from '../c
 import { getClientAccountSupport, getClientOperationalStatus } from '../controllers/clientAccountSupport.controller.js';
 import {caseloadSessionDates,clientQuickViewTasks} from '../controllers/clientQuickView.controller.js';
 import { postSchoolDocumentClassification } from '../controllers/clientOnboarding.controller.js';
-import {clientCareOverview,clientOverviewEssentials,saveClientFiscalBaseline,clientChartAppointments,waiveClientAttendanceStrike} from '../controllers/clientCareOverview.controller.js';
+import {clientCareOverview,clientOverviewEssentials,saveClientFiscalBaseline,clientChartAppointments,clientChecklistEvidence,waiveClientAttendanceStrike} from '../controllers/clientCareOverview.controller.js';
 import {requireClinicalChart} from '../middleware/medicalBilling.middleware.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
 import { getSupportClientInsurance, saveSupportClientInsurance } from '../controllers/clientInsurance.controller.js';
@@ -219,6 +219,7 @@ router.delete('/:id/relationships/siblings/:peerId', requireActiveStatus, change
 router.get('/:id/quick-view-tasks',requireActiveStatus,clientQuickViewTasks);
 router.get('/:id/chart-appointments',requireActiveStatus,clientChartAppointments);
 router.post('/:id/chart-appointments/:appointmentId/waive-strike',requireActiveStatus,waiveClientAttendanceStrike);
+router.get('/:id/checklist-evidence',requireActiveStatus,clientChecklistEvidence);
 router.get('/:id/overview-essentials',requireActiveStatus,clientOverviewEssentials);
 router.get('/:id/care-overview',requireActiveStatus,requireClinicalChart,clientCareOverview);
 router.post('/:id/fiscal-session-total',requireActiveStatus,requireClinicalChart,saveClientFiscalBaseline);
@@ -309,6 +310,7 @@ router.get('/:id/access-log', getClientAccessLog);
 // including messages addressed to linked guardians).
 router.get('/:id/communications/conversations/:conversationId/attachments/:attachmentId', downloadClientConversationAttachment);
 router.get('/:id/communications', listClientCommunications);
+router.put('/:id/reminder-email-preference',saveStaffReminderEmailPreference);
 router.get('/:id/school-absence-history', listSchoolAbsenceHistory);
 router.get('/:id/communications/export', exportClientCommunications);
 router.get('/:id/communications/conversations/:conversationId', getClientEmailConversation);

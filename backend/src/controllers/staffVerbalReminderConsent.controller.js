@@ -2,6 +2,14 @@ import {staffReminderConsentContext,recordStaffCombinedTextConsent,recordStaffVe
 import Sms from '../services/vonage.service.js';
 import { refreshClientSessionNotifications } from '../services/sessionPreferenceSchedule.service.js';
 import {logClientAccess} from '../services/clientAccessLog.service.js';
+import {setStaffReminderEmailPreference} from '../services/staffReminderEmailPreference.service.js';
+export async function saveStaffReminderEmailPreference(req,res,next){
+ try{
+  if(req.guardianPreviewMode || req.user?.demoMode || req.user?.switchedFromUserId)return res.status(403).json({error:{message:'Use your own staff account to update recipient choices.'}});
+  const result=await setStaffReminderEmailPreference({...req.body,user:req.user,clientId:Number(req.params.id)});
+  await logClientAccess(req,Number(req.params.id),'update_recipient_reminder_email_preference');res.set('Cache-Control','no-store').json(result);
+ }catch(error){next(error);}
+}
 export async function getStaffReminderConsent(req,res,next){
  try{if(req.guardianPreviewMode || req.user?.demoMode || req.user?.switchedFromUserId)return res.status(403).json({error:{message:'Use your own staff account to review consent.'}});const result=await staffReminderConsentContext(req.user,req.params.id,{guardianId:req.query?.guardianId, agencyId:req.query?.agencyId});await logClientAccess(req,Number(req.params.id),'view_reminder_text_consent');res.set('Cache-Control','no-store').json(result);}catch(error){next(error);}
 }

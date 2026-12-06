@@ -11,7 +11,7 @@ it('keeps the selected sibling’s messages and preferences when an older reques
  const finish=(id,label)=>{
   pending[`/clients/${id}/communications`]({data:{items:[{id,channel:'email',subject:label,status:'sent'}],conversations:[],guardians:[],counts:{total:1,email:1,sms:0,opened:0,failed:0}}});
   pending[`/clients/${id}/demographics`]({data:{intakeCommunicationPreferences:{fields:[{key:'email',label:'Email',value:label}]}}});
-  pending[`/clients/${id}/sms-audit`]({data:{items:[]}});
+  pending[`/clients/${id}/sms-audit`]?.({data:{items:[]}});
  };
  finish(5,'Selected sibling confirmation');await flushPromises();finish(4,'Old sibling confirmation');await flushPromises();
  expect(w.text()).toContain('Selected sibling confirmation');expect(w.text()).not.toContain('Old sibling confirmation');w.unmount();

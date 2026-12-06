@@ -1,3 +1,4 @@
+import { communicationPage } from '../utils/clientCommunicationPages.js';
 import { onScopeDispose, ref, watch } from 'vue';
 import api from '../services/api';
 
@@ -26,7 +27,7 @@ export function useMedicalRecordHistory(clientId, agencyId) {
         ...(data.deliverables || []).map(d => entry('Assessment report', d.id, d.updatedAt || d.createdAt, d.title, 'assessments','assessment'))]],
       ['Communications','/clients/' + id + '/communications', data => [
         ...(data.conversations || []).map(c => entry('Conversation', c.id, c.last_message_at, c.subject || 'Care conversation', 'communications','conversation')),
-        ...(data.items || []).filter(m => Number(m.clientId) === Number(id) && (m.source !== 'notification' || m.linkedChartRecipient))
+        ...(data.items || []).filter(m => Number(m.clientId) === Number(id) && (m.source !== 'notification' || m.linkedChartRecipient) && ['email','sms'].includes(communicationPage(m,{guardians:data.guardians || []})))
           .map(m => entry(m.channel === 'sms' ? 'Text' : 'Email', m.channel === 'sms' ? m.id : 'email-' + m.id, m.sentAt,
             m.subject || (m.channel === 'sms' ? 'Text message' : 'Email notification'), 'communications','message'))]]
     ];

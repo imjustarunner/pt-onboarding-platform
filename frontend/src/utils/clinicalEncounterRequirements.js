@@ -3,12 +3,21 @@ export function clinicalClientPresent(metadata = {}) {
   const context = metadata.narrivaContext || {};
   const chart = metadata.structuredChart || {};
   const encounter = metadata.sessionContext || metadata;
-  const participants = String(encounter.participants || metadata.participants || '').trim();
+  const participants = String(encounter.participants || chart.participantsMode || chart.participants || metadata.participants || '').trim();
   if (/without client|client (?:not present|absent)|others.*not present|guardian only|parent only|collateral only/i.test(participants)) return false;
   if (/\bclient\b/i.test(participants)) return true;
   if (typeof context.clientPresent === 'boolean') return context.clientPresent;
   if (typeof chart.patientPresent === 'boolean') return chart.patientPresent;
   return null;
+}
+
+export function mentalStatusOmissionReason({ serviceCode, clientPresent, skipped = false, reason = '' } = {}) {
+  const code = String(serviceCode || '').trim().toUpperCase();
+  if (/^H\d{4}$/.test(code)) return `Not performed for ${code}.`;
+  if (clientPresent === false) return 'Client was not present; a mental status examination was not performed.';
+  if (!skipped && !reason) return null;
+  if (reason && !/^(?:90791|skipped)$/i.test(String(reason).trim())) return String(reason);
+  return 'Not assessed; the reason was not recorded in this signed version.';
 }
 
 export function clinicalServiceRequirements({serviceCode, assessmentKind, clientPresent} = {}) {

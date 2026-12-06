@@ -42,6 +42,7 @@ describe.skipIf(process.env.NIGHT_RELEASE_MYSQL_TEST !== '1'&&!process.env.PROVI
     await state.connection.query(diagnosisMigration);
     // Relevant additive columns from clinical migrations 007 and 011.
     await state.connection.query('ALTER TABLE clinical_treatment_plans ADD effective_date DATE NULL, ADD client_ack_status VARCHAR(32) NULL');
+    await state.connection.query('ALTER TABLE clinical_treatment_plans ADD was_active BOOLEAN NOT NULL DEFAULT FALSE');
     let assignments=await readFile(new URL('../../../../database/clinical_migrations/043_provider_treatment_plan_assignments.sql',import.meta.url),'utf8');
     if(!process.env.PROVIDER_REFERRAL_TEST_SOCKET)assignments=assignments.replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE').replace(/,\s*FOREIGN KEY[^;]+?(?=\n\))/,'');
     await state.connection.query(assignments);

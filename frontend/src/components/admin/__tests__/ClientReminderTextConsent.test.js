@@ -1,10 +1,17 @@
 import {mount,flushPromises} from '@vue/test-utils';
 import {beforeEach,it,expect,vi} from 'vitest';
-vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn()}}));
+vi.mock('../../../services/api',()=>({default:{get:vi.fn(),post:vi.fn(),put:vi.fn()}}));
 import api from '../../../services/api';
 import Component from '../ClientReminderTextConsent.vue';
 const person={id:55,name:'Guardian QA',relationship:'guardian',phone:'+13035550100',stopped:false,enabled:false};
 const context={agencyId:2,version:'2026-11-01.1',disclosure:'The current optional-text disclosure.',recipients:[person],activationBlocked:null};
+it('requires the recipient’s request before enabling reminder emails and does not send a message',async()=>{
+ api.get.mockResolvedValue({data:{...context,recipients:[{...person,email:'family@example.test',reminderPreferences:{email:false}}]}});api.put.mockResolvedValue({data:{ok:true}});
+ const w=mount(Component,{props:{clientId:101,agencyId:2}});await flushPromises();await w.find('select').setValue('55');
+ const button=w.findAll('button').find(b=>b.text()==='Turn reminder emails on');expect(button.attributes('disabled')).toBeDefined();
+ await w.get('.email-choice input').setValue(true);await button.trigger('click');await flushPromises();
+ expect(api.put).toHaveBeenCalledWith('/clients/101/reminder-email-preference',{agencyId:2,recipientId:55,expectedEmail:'family@example.test',enabled:true,requested:true});expect(api.post).not.toHaveBeenCalled();w.unmount();
+});
 beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:structuredClone(context)});api.post.mockResolvedValue({data:{recorded:true,activated:true,confirmation:'accepted'}});});
 async function selected(){const w=mount(Component,{props:{clientId:101}});await flushPromises();await w.find('select').setValue('55');return w;}
 it('activates eligible signed intake consent from the selected recipient without a new attestation', async () => {

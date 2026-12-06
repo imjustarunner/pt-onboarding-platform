@@ -1,4 +1,5 @@
 import express from 'express';
+import { clinicalSessionNoteReview } from '../controllers/clinicalSessionNoteReview.controller.js';
 import { excludeSupportClinicalContent } from '../middleware/supportContentAccess.middleware.js';
 import { body, param, query } from 'express-validator';
 import { authenticate, requireActiveStatus } from '../middleware/auth.middleware.js';
@@ -21,6 +22,7 @@ const router = express.Router();
 
 router.use(authenticate, requireActiveStatus, excludeSupportClinicalContent);
 router.use('/sessions/:sessionId/materials', sessionSupportingMaterials);
+router.get('/sessions/:sessionId/note-review',clinicalSessionNoteReview);
 
 const archiveTarget = [body('agencyId').isInt({ min: 1 }), body('target.type').isIn(['claim', 'clinical_session', 'appointment', 'draft']), body('target.id').isInt({ min: 1 })];
 router.get('/work-archives', [query('agencyId').isInt({ min: 1 })], listClinicalWorkArchives);

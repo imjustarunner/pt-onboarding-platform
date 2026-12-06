@@ -48,7 +48,7 @@ it('routes the overview to the client to-do list instead of guessing the latest 
   m.get.mockImplementation(async()=>({data:{notes:[],sessions:[{id:71,scheduled_start_at:'2026-11-15T17:00:00Z'}],encounters:[]}}));
   wrapper=mount(Overview,{props:{clientId:4,agencyId:2}});await flushPromises();
   await wrapper.findAll('button').find(button=>button.text()==='Open client’s to-do list').trigger('click');
-  expect(wrapper.emitted('navigate')).toContainEqual(['notes']);
+  expect(wrapper.emitted('open-tasks')).toHaveLength(1);
   expect(m.push).not.toHaveBeenCalled();expect(m.post).not.toHaveBeenCalled();
 });
 

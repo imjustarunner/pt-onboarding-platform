@@ -5,6 +5,11 @@
       <p class="cmnf-sub">{{ subtitle }}</p>
     </header>
 
+    <label class="cmnf-field">
+      <span>{{ noteKind === 'contact' ? 'Contact date' : 'Record date' }}</span>
+      <input v-model="form.recordDate" type="date" required />
+      <small>The date this occurred. The time you record it is saved separately.</small>
+    </label>
     <template v-if="noteKind === 'contact'">
       <label class="cmnf-field">
         <span>Contacted party</span>
@@ -112,6 +117,7 @@ const saving = ref(false);
 const error = ref('');
 
 const form = reactive({
+  recordDate: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10),
   partyName: '',
   relationship: '',
   method: '',
@@ -217,10 +223,12 @@ async function submit() {
         category,
         urgency: 'normal',
         message,
+        record_date: form.recordDate,
         is_internal_only: true,
         meta: props.noteKind === 'contact'
           ? {
               note_form: 'contact',
+              record_date: form.recordDate,
               party_name: form.partyName,
               relationship: form.relationship,
               method: form.method,
@@ -234,7 +242,7 @@ async function submit() {
               self_pay_requested: !!form.billingEnabled && form.billingDisposition === 'self_pay',
               pro_bono_waived: !!form.billingEnabled && form.billingDisposition === 'pro_bono'
             }
-          : { note_form: props.noteKind }
+          : { note_form: props.noteKind, record_date: form.recordDate }
       },
       { skipGlobalLoading: true }
     );

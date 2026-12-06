@@ -108,7 +108,7 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
   async function audit(row, status, message, extra = {}) {
     await d.log({ appointmentId: row.appointment_id, agencyId: row.agency_id, channel: extra.channel || 'in_app', kind: 'other',
       bodyPreview: message, createdByUserId: row.created_by_user_id,
-      metadata: { scheduleNotice: true, eventType: row.event_type || null, scheduleNoticeType: appointmentNoticeKind(row.event_type), scheduleNoticeId: row.id, clientId: row.client_id, deliveryStatus: status, body: message, ...extra } });
+      metadata: { scheduleNotice: true, operationId:row.operation_id || null,actorUserId:row.created_by_user_id || null,eventType: row.event_type || null, scheduleNoticeType: appointmentNoticeKind(row.event_type), scheduleNoticeId: row.id, clientId: row.client_id, deliveryStatus: status, body: message, ...extra } });
   }
   async function summary(appointmentId, {notificationMode=null}={}) {
     const [rows] = await db.execute('SELECT id,status,fire_at,payload_json FROM appointment_schedule_notices WHERE appointment_id=? ORDER BY id', [appointmentId]);
@@ -208,7 +208,8 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             await db.execute("UPDATE appointment_schedule_notices SET fire_at=? WHERE id=? AND status='pending'", [sqlDate(due),peer.id]);
           }
         }
-        const row = { ...group, id: insert.insertId, appointment_id: a.id, event_type: eventType, created_by_user_id: actorUserId };
+        const row = { ...group, id: insert.insertId, appointment_id: a.id, event_type: eventType, created_by_user_id: actorUserId,
+          operation_id:facts.notificationOperationId || facts.guardianCancellationOperationId || null };
         const explanation = laterOccurrence && !clientSuppressed ? 'Recurring appointment saved. Its booking confirmation is included with the next upcoming session; no separate message was queued for this future occurrence.'
           : serviceStopped ? 'This service has ended. Email and text notifications are disabled.'
           : serviceEnding ? 'One service-ending summary queued, including the complete future cancellation selection.'
@@ -225,8 +226,8 @@ export function createAppointmentScheduleNoticeService(overrides = {}) {
             { channel:'sms', scheduledFor:due.toISOString() });
         }
         if (payload.offerUnavailableReason) await audit(row, 'review', payload.offerUnavailableReason);
-        if (clientSuppressed && !laterOccurrence) await d.communication({ agencyId:a.agencyId,clientId,templateType:'session_change',channel:'in_app',
-          subject:'Schedule record updated without notification',body:explanation,deliveryStatus:'skipped',generatedByUserId:actorUserId,metadata:{appointmentId:a.id,scheduleNoticeId:row.id,scheduleNoticeType:appointmentNoticeKind(eventType)} });
+        // A skipped delivery is an audit event, not an email or family message.
+        // The signed cancellation and notice journal retain actor, reason and affected visits.
       });
     }
     // Old confirmation and provider-push queues must not race this single schedule update.

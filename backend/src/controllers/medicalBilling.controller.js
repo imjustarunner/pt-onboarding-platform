@@ -1,3 +1,5 @@
+import { chartDocumentationContext } from '../services/chartDocumentationContext.service.js';
+import { chartPlanSummary } from '../services/clientChartPlanSummary.service.js';
 import { readClientClinicalContext, publishPresentingProblem, touchClinicalContext } from '../services/clientClinicalContext.service.js';
 import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
 import { objectiveTargetReached } from '../../../frontend/src/utils/treatmentGoalAchievement.js';
@@ -1089,7 +1091,8 @@ export const listClientChart = async (req, res, next) => {
       isIntakeAutoTreatmentPlan
     } = await import('../services/treatmentPlanPrecedence.service.js');
     const {providerDocumentationPlans}=await import('../services/providerTreatmentPlan.service.js');
-    const documentationPlans=await providerDocumentationPlans({agencyId,clientId,providerUserId:req.user.id,dateOfService:req.query.dateOfService,plans});
+    const documentationContext=await chartDocumentationContext({actor:req.user,agencyId,clientId,appointmentId:req.query.appointmentId,clinicalSessionId:req.query.clinicalSessionId,dateOfService:req.query.dateOfService});
+    const documentationPlans=await providerDocumentationPlans({agencyId,clientId,...documentationContext,plans});
     const authoritativeMeta = pickAuthoritativeTreatmentPlan(documentationPlans);
     // Prefer authoritative (imported) plan over a newer empty intake auto-draft.
     let latestPlanId = Number(authoritativeMeta?.id || 0);
@@ -1264,13 +1267,14 @@ export const listClientChart = async (req, res, next) => {
         canViewInternalNotes: true
       });
       contactNotes = (allClientNotes || [])
-        .filter((cn) => String(cn.category || '').toLowerCase() === 'contact')
+        .filter((cn) => String(cn.category || '').toLowerCase() === 'contact' || (['general', 'clinical'].includes(String(cn.category || '').toLowerCase()) && cn.is_internal_only))
         .slice(0, 100)
         .map((cn) => ({
           id: cn.id,
           category: cn.category,
           message: cn.message,
           author_name: cn.author_name || null,
+          record_date: cn.record_date || null,
           created_at: cn.created_at,
           updated_at: cn.updated_at,
           is_internal_only: cn.is_internal_only
@@ -1285,6 +1289,9 @@ export const listClientChart = async (req, res, next) => {
       plans: (plans || []).filter((p) => !isIntakeAutoTreatmentPlan(p)),
       documentationPlans,
       latestPlan: latestPlan || null,
+      planOnFile:chartPlanSummary(plans),
+      documentationProviderUserId:documentationContext.providerUserId,
+      documentationDate:documentationContext.dateOfService || null,
       diagnoses: diagnoses || [],
       diagnosisAlerts: await listClientDiagnosisAlerts({agencyId,clientId}),
       presentingProblem: presentingProblem ?? null,

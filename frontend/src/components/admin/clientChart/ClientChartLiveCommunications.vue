@@ -1,7 +1,7 @@
 <template>
   <section class="live-comms" aria-label="Comments, tickets, and texts">
     <div class="live-comms-switch" role="tablist">
-      <button v-if="showTexts" type="button" :class="{ on: lane === 'texts' }" @click="lane = 'texts'">Texts</button>
+      <button v-if="showTexts && mode!=='texts'" type="button" :class="{ on: lane === 'texts' }" @click="lane = 'texts'">Texts</button>
       <button v-if="showSchoolLanes" type="button" :class="{ on: lane === 'comments' }" @click="lane = 'comments'">School Care Bridge comments</button>
       <button v-if="canSeeTickets" type="button" :class="{ on: lane === 'tickets' }" @click="lane = 'tickets'">School tickets</button>
     </div>
@@ -111,6 +111,7 @@ import TicketDetailModal from '../../tickets/TicketDetailModal.vue';
 import { formatChartWhen } from '../../../utils/chartWhen.js';
 
 const props = defineProps({
+  mode:{type:String,default:'all'},
   clientId: { type: [Number, String], required: true },
   organizationId: { type: [Number, String], default: 0 },
   agencyId: { type: [Number, String], default: 0 },
@@ -126,12 +127,13 @@ const auth = useAuthStore();
 const role = computed(() => String(auth.user?.role || '').toLowerCase());
 const schoolViewer = computed(() => role.value === 'school_staff');
 const familyViewer = computed(() => role.value === 'client_guardian' || role.value === 'client');
-const showTexts = computed(() => !schoolViewer.value && !familyViewer.value);
-const showSchoolLanes = computed(() => !familyViewer.value && Number(props.organizationId) > 0);
+const showTexts = computed(() => props.mode!=='school' && !schoolViewer.value && !familyViewer.value);
+const showSchoolLanes = computed(() => props.mode!=='texts' && !familyViewer.value && Number(props.organizationId) > 0);
 const canSeeTickets = computed(() => showSchoolLanes.value && !['provider', 'provider_plus'].includes(role.value));
 const canText = computed(() => showTexts.value && ['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant', 'provider', 'provider_plus'].includes(role.value));
 const canComment = computed(() => showSchoolLanes.value && (['super_admin', 'admin', 'support', 'staff', 'clinical_practice_assistant', 'provider', 'provider_plus', 'school_staff', 'supervisor'].includes(role.value)));
-const lane = ref(schoolViewer.value ? 'comments' : 'texts');
+const lane = ref(schoolViewer.value || props.mode==='school' ? 'comments' : 'texts');
+watch(()=>props.mode,mode=>{lane.value=mode==='school'?'comments':'texts';});
 const organizationId = computed(() => Number(props.organizationId || 0));
 
 const textDraft = ref('');

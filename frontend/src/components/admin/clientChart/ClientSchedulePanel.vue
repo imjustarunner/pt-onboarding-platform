@@ -37,7 +37,7 @@
         <h4>{{ group.label }}</h4>
         <p v-if="!group.rows.length">No appointments to show.</p>
         <ul v-else><li v-for="row in group.rows" :key="row.id">
-          <strong>{{ appointmentDate(row) }}</strong>
+          <RouterLink class="appointment-open" :to="clientAppointmentRoute(row,{agencyId:client.agency_id,organizationSlug:route.params.organizationSlug})">{{ appointmentDate(row) }}</RouterLink>
           <span>{{ row.provider_name }} · {{ row.displayStatus || String(row.status||'').replaceAll('_', ' ') }}<template v-if="row.cancellation_origin"> · {{ origins[row.cancellation_origin] }}</template></span>
         </li></ul>
       </section>
@@ -57,9 +57,12 @@
 <script setup>
 import {computed,defineAsyncComponent,onBeforeUnmount,ref,watch} from 'vue';
 import api from '../../../services/api';
+import { useRoute, RouterLink } from 'vue-router';
+import { clientAppointmentRoute } from '../../../utils/clientChartNavigation.js';
 import {useAuthStore} from '../../../store/auth';
 const ScheduleAvailabilityGrid=defineAsyncComponent(()=>import('../../schedule/ScheduleAvailabilityGrid.vue'));
 const props=defineProps({client:{type:Object,required:true}}),auth=useAuthStore();
+const route = useRoute();
 const providers=ref([]),selected=ref(0),loading=ref(false),error=ref('');let generation=0;
 const calendarOpen=ref(false),appointments=ref({upcoming:[],history:[]}),historyPage=ref(0);
 const appointmentsError=ref(''),appointmentsLoading=ref(false);
@@ -121,6 +124,7 @@ watch(()=>[props.client.id,props.client.agency_id],async()=>{
   providers.value=[...new Map(values.filter(row=>manager||row.id===Number(auth.user?.id)).map(row=>[row.id,row])).values()];selected.value=providers.value[0]?.id||0;
  }catch(e){if(own===generation)error.value=e.response?.data?.error?.message||'Assigned providers could not be loaded.';}finally{if(own===generation)loading.value=false;}
 },{immediate:true});
+defineExpose({openCalendar:()=>{calendarOpen.value=true;}});
 onBeforeUnmount(()=>{generation++;appointmentRun++;});
 </script>
 <style scoped>

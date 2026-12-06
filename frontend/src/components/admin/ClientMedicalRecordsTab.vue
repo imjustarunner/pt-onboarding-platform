@@ -267,7 +267,7 @@ const props = defineProps({
 const documentTab=ref('record');
 const clinicalDocumentsRef=ref(null);
 function prepareToLeave(){return (!openedForm.value&&documentTab.value!=='clinical') || clinicalDocumentsRef.value?.confirmDiscard?.()!==false;}
-defineExpose({prepareToLeave});
+defineExpose({prepareToLeave, selectRecord:selectEncounter});
 function selectDocumentTab(tab){
   if(tab===documentTab.value)return;
   if(!prepareToLeave())return;
@@ -458,7 +458,7 @@ function selectEncounter(rowOrKey) {
     : String(rowOrKey || '');
   if (!key) return;
   selectedId.value = key;
-  const n = Number(typeof rowOrKey === 'object' ? rowOrKey?.billing_encounter_id || rowOrKey?.id : rowOrKey);
+  const n = Number(typeof rowOrKey === 'object' ? rowOrKey?.historyKind ? 0 : rowOrKey?.billing_encounter_id || rowOrKey?.id : rowOrKey);
   emit('encounter-change', Number.isFinite(n) ? n : 0);
 }
 
