@@ -8,6 +8,9 @@ export default {
     'src/services/__tests__/chatAttachmentBoundary.test.js',
     'src/services/__tests__/legacyChatAttachmentRegistryMigration.test.js',
     'src/services/__tests__/legacyChatAttachmentRegistry.mysql.test.js',
+    'src/services/__tests__/conversaRegistryGuard.mysql.test.js',
+    'src/services/__tests__/conversaAttachmentMaintenance.test.js',
+    'src/services/__tests__/conversaBootstrap.mysql.test.js',
     'src/services/__tests__/messaging.secureAttachmentAccess.test.js'
   ] }
 };

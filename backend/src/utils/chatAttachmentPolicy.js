@@ -1,3 +1,4 @@
+import { requireConversaAttachmentsAvailable } from './conversaAttachmentMaintenance.js';
 const privatePath = /^secure-messages\/internal\/[1-9]\d*\/[1-9]\d*\/[a-f0-9]{48}\.bin$/;
 const previewTypes = new Set(['image/gif', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp',
   'video/mp4', 'video/webm', 'video/quicktime']);
@@ -20,6 +21,7 @@ export function isLegacyChatMediaPath(value) {
 }
 
 export function assertInternalChatAttachmentPath(value, threadId, userId) {
+  requireConversaAttachmentsAvailable();
   const path = String(value || '');
   if (!privatePath.test(path) || !path.startsWith(`secure-messages/internal/${Number(threadId)}/${Number(userId)}/`)) {
     throw Object.assign(new Error('Upload this attachment in the selected conversation before sending. Earlier unsent uploads must be uploaded again.'),

@@ -4,10 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import StorageService from './storage.service.js';
 import { isPrivateChatAttachmentPath, isLegacyChatMediaPath, normalizedChatStoragePath } from '../utils/chatAttachmentPolicy.js';
+import { requireConversaAttachmentsAvailable } from '../utils/conversaAttachmentMaintenance.js';
 
 const localRoot = fileURLToPath(new URL('../../uploads/', import.meta.url));
 
 export async function savePrivateChatAttachment({ threadId, userId, buffer }) {
+  requireConversaAttachmentsAvailable();
   if (![threadId, userId].every(id => Number.isSafeInteger(Number(id)) && Number(id) > 0)) {
     throw Object.assign(new Error('Invalid attachment context'), { status: 400 });
   }
@@ -34,6 +36,7 @@ export async function savePrivateChatAttachment({ threadId, userId, buffer }) {
 // storage primitive. Legacy objects stay in place; unrelated workout assets
 // are not moved, renamed, or made private by this function.
 export async function readPrivateChatAttachment(value) {
+  requireConversaAttachmentsAvailable();
   const key = normalizedChatStoragePath(value);
   if (!isPrivateChatAttachmentPath(key) && !isLegacyChatMediaPath(key)) {
     throw Object.assign(new Error('Attachment not found'), { status: 404 });

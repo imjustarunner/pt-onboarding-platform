@@ -3,6 +3,7 @@
  */
 import pool from '../config/database.js';
 import { assertInternalChatAttachmentPath } from '../utils/chatAttachmentPolicy.js';
+import { heldHubAttachmentExclusion } from '../utils/conversaAttachmentMaintenance.js';
 import { protectQueuedMessage, openQueuedMessage } from './secureQueuePayload.service.js';
 
 const MAX_DELAY_SECONDS = 600; // 10 minutes
@@ -147,6 +148,7 @@ export async function listDueHubQueue({ limit = 40 } = {}) {
   const [rows] = await pool.execute(
     `SELECT * FROM hub_message_queue
      WHERE status IN ${PENDING_STATUS_SQL} AND scheduled_send_at <= NOW()
+       ${heldHubAttachmentExclusion()}
      ORDER BY scheduled_send_at ASC, id ASC
      LIMIT ${lim}`
   );
@@ -160,7 +162,7 @@ export async function claimHubQueueRow(id) {
   const [result] = await pool.execute(
     `UPDATE hub_message_queue
      SET status = 'sending', updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status IN ${PENDING_STATUS_SQL}`,
+     WHERE id = ? AND status IN ${PENDING_STATUS_SQL} ${heldHubAttachmentExclusion()}`,
     [id]
   );
   return Number(result?.affectedRows || 0) === 1;
