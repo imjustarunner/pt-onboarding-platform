@@ -19,7 +19,7 @@ export function providerScheduleWindowQuery({agencyId,agencyIds=null,allAgencies
    WHERE member.user_id=? AND ${supervisionCalendarStaffSql()}
     AND ${agencyOpenTeamMeetingSql('pse')} AND pse.status='ACTIVE' AND pse.meeting_completed_at IS NULL
     AND ${scope} AND ${window}` : '';
- const sql=`SELECT pse.* FROM provider_schedule_events pse JOIN (
+ const sql=`SELECT pse.*,EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=pse.id) AS manual_meeting_logged FROM provider_schedule_events pse JOIN (
   SELECT pse.id FROM provider_schedule_events pse
    WHERE pse.provider_id=? AND (${scope} OR UPPER(COALESCE(pse.kind,'')) IN ('FALL_CHECKIN_PRESLOT','FALL_CHECKIN_BOOKED')) AND ${window}
   UNION

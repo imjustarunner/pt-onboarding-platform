@@ -80,11 +80,11 @@ export const providerDecline = async(req,res,next)=>{try{res.json(await declineG
 
 export const getPreferences = async (req, res, next) => {
   try { if (req.guardianPreviewMode) return res.status(403).json({ error: { message: 'Preview does not expose communication preferences' } });
-    res.json(await guardianReminderPreferences({ userId: req.user.id, clientId: Number(req.params.clientId) })); } catch (e) { next(e); }
+    res.json(await guardianReminderPreferences({ userId: req.user.id, clientId: Number(req.params.clientId),agencyId:req.query.agencyId })); } catch (e) { next(e); }
 };
 export const savePreferences = async (req, res, next) => {
   try { if (req.guardianPreviewMode) return res.status(403).json({ error: { message: 'Preview cannot change preferences' } });
-    res.json(await guardianReminderPreferences({ userId: req.user.id, clientId: Number(req.params.clientId), input: req.body })); } catch (e) { next(e); }
+    res.json(await guardianReminderPreferences({ userId: req.user.id, clientId: Number(req.params.clientId),agencyId:req.body?.agencyId || req.query.agencyId,input: req.body })); } catch (e) { next(e); }
 };
 
 export const cancelPreview = async (req, res, next) => { try {

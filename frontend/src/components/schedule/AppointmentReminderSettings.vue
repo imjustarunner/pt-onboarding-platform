@@ -62,7 +62,7 @@ watch(()=>props.agencyId,load,{immediate:true});
     </li>
   </ul>
   <p v-if="showTimingPreview && mode!=='off'">Only reminder times still ahead are eligible. Delivery depends on the recipient’s settings.</p>
-  <p v-if="mode!=='off'">{{learning?'Confirmed students or parents receive a reminder. Unconfirmed families receive a request to confirm. Declined sessions receive no reminders. Text requires recorded opt-in.':'Confirmed clients receive a friendly reminder. Unconfirmed clients receive an RSVP request. Declined sessions receive no reminders. Text requires recorded opt-in.'}}</p>
+  <p v-if="mode!=='off'">{{learning?'Confirmed students or parents receive a reminder. Unconfirmed families receive a request to confirm. Declined sessions receive no reminders. Text requires recorded opt-in.':'Confirmed clients receive a friendly reminder. Unconfirmed clients receive a request to confirm. Declined sessions receive no reminders. Text requires recorded opt-in.'}}</p>
   <div class="reminder-settings-actions">
    <button v-if="selection==='personal'" type="button" :disabled="busy||saving" @click="choose('custom')">Customize these reminders</button>
    <button v-if="mode==='customizable' && selection==='custom'" type="button" :disabled="busy||saving||!rules.length" @click="savePersonal">{{saving?'Saving…':'Save as My default'}}</button>

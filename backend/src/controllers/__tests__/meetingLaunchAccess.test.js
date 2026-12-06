@@ -1,9 +1,11 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
-const m=vi.hoisted(()=>({prune:vi.fn(),summary:vi.fn(),execute:vi.fn(),event:vi.fn(),artifact:vi.fn(),ensure:vi.fn(),append:vi.fn(),participants:vi.fn(),open:vi.fn(),close:vi.fn(),rebuild:vi.fn(),interview:vi.fn(),videoToken:vi.fn(),user:vi.fn(),interviewAccess:vi.fn()}));
+const m=vi.hoisted(()=>({prune:vi.fn(),summary:vi.fn(),execute:vi.fn(),event:vi.fn(),artifact:vi.fn(),ensure:vi.fn(),append:vi.fn(),participants:vi.fn(),open:vi.fn(),close:vi.fn(),rebuild:vi.fn(),interview:vi.fn(),videoToken:vi.fn(),user:vi.fn(),interviewAccess:vi.fn(),upsert:vi.fn(),invite:vi.fn(),notify:vi.fn()}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.execute}}));
 vi.mock('../../models/User.model.js',()=>({default:{findById:m.user}}));
 vi.mock('../../models/ProviderScheduleEvent.model.js',()=>({default:{findById:m.event,resolveByJoinRef:m.event,classifyJoinTokenRole:(row,ref)=>ref===row.host_join_token?'host':ref===row.participant_join_token?'participant':null}}));
-vi.mock('../../models/ProviderScheduleEventAttendee.model.js',()=>({default:{}}));
+vi.mock('../../models/ProviderScheduleEventAttendee.model.js',()=>({default:{upsertForEvent:m.upsert}}));
+vi.mock('../../services/meetingInvitations.service.js',()=>({personalMeetingInvitation:m.invite}));
+vi.mock('../../services/teamMeetingAddedNotification.service.js',()=>({notifyAddedTeamMeetingAttendee:m.notify}));
 vi.mock('../../models/ProviderScheduleEventArtifact.model.js',()=>({default:{transcriptControls:vi.fn(async()=>({transcript_paused:1})),findByEventId:m.artifact,ensureTagged:m.ensure,appendTranscriptChunk:m.append}}));
 vi.mock('../../models/HiringInterview.model.js',()=>({default:{findByScheduleEventId:m.interview}}));
 vi.mock('../../utils/tenantMeetingUrl.js',()=>({tenantMeetingBase:async()=>'https://tenant.example'}));
@@ -14,7 +16,7 @@ vi.mock('../../services/meetingAttendanceSegments.service.js',()=>({isAttendance
 vi.mock('../interviewHub.controller.js',()=>({buildInterviewEndedGuestPayload:vi.fn()}));
 vi.mock('../../services/video.service.js',()=>({isVideoConfigured:()=>true,createOrGetRoomByUniqueName:vi.fn(),createAccessTokenAsync:m.videoToken,completeRoom:vi.fn(),setHostOnlyRecordingRules:vi.fn(),setRecordAllRecordingRules:vi.fn(),resolveVideoProjectId:()=> 'test-project',getVideoClientDiagnostics:vi.fn()}));
 
-import { setTeamMeetingWaitingRoomLive, getTeamMeetingAttendance, getTeamMeetingLobbyParticipants, getTeamMeetingJoinInfo, getTeamMeetingVideoToken, getTeamMeetingAdmissionStatus, postTeamMeetingJoinPresence } from '../teamMeetings.controller.js';
+import { addTeamMeetingAttendee, setTeamMeetingWaitingRoomLive, getTeamMeetingAttendance, getTeamMeetingLobbyParticipants, getTeamMeetingJoinInfo, getTeamMeetingVideoToken, getTeamMeetingAdmissionStatus, postTeamMeetingJoinPresence } from '../teamMeetings.controller.js';
 const response=()=>({json:vi.fn(),status:vi.fn().mockReturnThis()});
 const event={id:9,agency_id:2,provider_id:7,kind:'TEAM_MEETING',status:'ACTIVE',waiting_room_enabled:0,host_join_token:'PRIVATE-HOST',participant_join_token:'PRIVATE-PARTICIPANT'};
 const req=(ref='9',user={id:7,role:'staff'})=>({params:{eventId:ref},user,body:{identity:'user-999',isGuest:true},query:{}});
@@ -152,4 +154,16 @@ it.each(['9', 'PRIVATE-PARTICIPANT', 'PRIVATE-HOST'])('assigned interviewer on %
   expect(res.json).toHaveBeenLastCalledWith(expect.objectContaining({participants:[], waitingRoomEnabled:true}));
   await setTeamMeetingWaitingRoomLive(request,res,next);
   expect(res.status).toHaveBeenCalledWith(403);
+});
+
+it('allows a CPA host to add an active platform operator without requiring a fabricated agency membership',async()=>{
+ m.user.mockResolvedValue({id:88,role:'super_admin',email:'operator@example.invalid'});m.invite.mockResolvedValue({delivery_status:'pending'});
+ const request=req('9',{id:7,role:'clinical_practice_assistant'});request.body={userId:88};const res=response(),next=vi.fn();
+ await addTeamMeetingAttendee(request,res,next);expect(next).not.toHaveBeenCalled();expect(res.status).not.toHaveBeenCalled();expect(m.upsert).toHaveBeenCalledWith(9,[88]);expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ok:true,userId:88,emailInvitationQueued:true}));
+});
+it('lets an invited operator open a private meeting, but schedule visibility alone does not grant admission',async()=>{
+ const base=m.execute.getMockImplementation();m.execute.mockImplementation((sql,args)=>sql.includes('SELECT 1 FROM provider_schedule_event_attendees')?[[{present:1}]]:base(sql,args));
+ m.event.mockResolvedValue({...event,kind:'HUDDLE',meeting_subtype:'cpa',twilio_room_sid:'synthetic-room'});m.videoToken.mockResolvedValue('synthetic-token');
+ const request=req('9',{id:88,role:'super_admin'});request.query.statusOnly='1';const res=response(),next=vi.fn();await getTeamMeetingAdmissionStatus(request,res,next);expect(next).not.toHaveBeenCalled();expect(res.json).toHaveBeenCalled();expect(res.status).not.toHaveBeenCalled();
+ m.execute.mockImplementation(base);const denied=response();await getTeamMeetingAdmissionStatus(request,denied,next);expect(denied.status).toHaveBeenCalledWith(403);
 });

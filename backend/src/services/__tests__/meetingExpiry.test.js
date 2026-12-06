@@ -30,3 +30,8 @@ describe('expired empty meeting rooms',()=>{
   expect(db.execute).not.toHaveBeenCalled();
  });
 });
+
+it('keeps yesterday’s in-person CPA meeting pending until its host confirms actual time',async()=>{
+ const event={...row,kind:'HUDDLE',meeting_subtype:'cpa',status:'ACTIVE',start_at:'2026-09-22 04:59:00',platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON'}};
+ const db={execute:vi.fn()};expect(await expireEmptyMeeting('team',event,db,now)).toBe(event);expect(db.execute).not.toHaveBeenCalled();
+});

@@ -1,3 +1,5 @@
+import { staffMeetingNeedsFinalization, meetingLocation } from '../services/staffMeetingPolicy.js';
+import { validatePersonalInvitees } from '../services/meetingPersonalCopies.service.js';
 import {applyAppointmentCalendarLocks} from '../services/appointmentCalendarLocks.service.js';
 import { applyCalendarCancellationVisibility, canSeeDeletedCalendarItems } from '../services/calendarCancellationArchive.service.js';
 import { officeOccupancy } from '../utils/officeRoomOccupancy.js';
@@ -4994,6 +4996,8 @@ export const getUserScheduleSummary = async (req, res, next) => {
             return Number(r.attendance_tracking_enabled || 0) === 1;
           })(),
           meetingCompletedAt,
+          inPersonFinalizationPending: staffMeetingNeedsFinalization(r),
+          meetingLocation: meetingLocation(r),
           meetingCompleted,
           canEdit: canEditThisEvent && !cancelled,
           // Default; refined after attendees + host names attach (admin-meeting invitees can reschedule).
@@ -6335,9 +6339,14 @@ export const createUserScheduleEvent = async (req, res, next) => {
     if (requestedSubtype === 'training') return res.status(400).json({error:{message:'Use Schedule training to create or configure a training event.'}});
     if (ADMIN_ONLY_MEETING_TYPES.has(requestedSubtype) && !['admin','super_admin','superadmin'].includes(actorRole)) return res.status(403).json({error:{message:'Only administrators can schedule this meeting type.'}});
     const submittedMeetingSettings = req.body?.meetingSettings == null ? null : normalizeMeetingSettings(req.body.meetingSettings);
+    if(submittedMeetingSettings) {
+      await validatePersonalInvitees(submittedMeetingSettings,[userId,...attendeeUserIds]);
+      if(submittedMeetingSettings.modality==='IN_PERSON' && !submittedMeetingSettings.locationText) return res.status(400).json({error:{message:'Enter where the in-person meeting will take place. A room reservation is optional.'}});
+    }
     let meetingSubtype = kind === 'HUDDLE' ? huddleSubtype({meeting_subtype:requestedSubtype},provider.role) : 'general';
     await assertMeetingCompensationSetting({agencyId,type:meetingTypeForEvent({kind,meeting_subtype:kind==='HUDDLE'?meetingSubtype:requestedSubtype}),input:req.body?.meetingSettings,role:actorRole});
     if (HUDDLE_SUBTYPES.includes(requestedSubtype) && kind !== 'HUDDLE') return res.status(400).json({error:{message:'CPA and Mentorship meetings must use the huddle meeting kind.'}});
+    if(kind==='HUDDLE' && meetingSubtype==='mentorship' && provider.role!=='provider_plus') return res.status(400).json({error:{message:'Select an internship mentor (Provider Plus) as the Mentorship Meeting host.'}});
     if (kind==='HUDDLE' && meetingSubtype==='cpa' && provider.role!=='clinical_practice_assistant') return res.status(400).json({error:{message:'Select a Clinical Practice Assistant as the CPA Meeting host.'}});
     if (kind === 'TEAM_MEETING' && (requestedSubtype === 'admin' || ['town_hall', 'leadership_circle', 'supervisors_meeting'].includes(requestedSubtype) || requestedSubtype === 'interview' || requestedSubtype === 'evaluation')) {
       if (requestedSubtype === 'interview') {
@@ -6426,12 +6435,11 @@ export const createUserScheduleEvent = async (req, res, next) => {
       const [attendeeRows] = await pool.execute(
         `SELECT
            u.id,
-           u.email,
-           u.role,
+           u.email,u.role,u.is_active,u.is_archived,u.is_demo,u.status,
            EXISTS(
              SELECT 1 FROM user_agencies ua
              WHERE ua.user_id = u.id
-               AND ua.agency_id = ?
+               AND ua.agency_id = ? AND ua.is_active=1
            ) AS in_agency
          FROM users u
          WHERE u.id IN (${placeholders})`,
@@ -6492,6 +6500,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
       timeZone,
       summary: summaryText,
       description,
+      ...(isAppMeeting && submittedMeetingSettings?.modality==='IN_PERSON' ? {location:submittedMeetingSettings.locationText} : {}),
       kind,
       reasonCode,
       isPrivate,
@@ -6669,7 +6678,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
       if (delivery.failed) invitationWarning = 'Meeting saved, but some app invitations could not be queued. Please contact support before relying on email delivery.';
     }
     // Notify attendees / host counterparts so their schedule can refresh.
-    if (notifyParticipants && saved?.id && (!recurrenceSeriesId || Number(recurrenceIndex || 0) === 0) && (kind === 'TEAM_MEETING' || kind === 'HUDDLE')) {
+    if (notifyParticipants && (submittedMeetingSettings?.invitationChannels || ['in_app']).includes('in_app') && saved?.id && (!recurrenceSeriesId || Number(recurrenceIndex || 0) === 0) && (kind === 'TEAM_MEETING' || kind === 'HUDDLE')) {
       try {
         const { createNotificationAndDispatch } = await import('../services/notificationDispatcher.service.js');
         const actorName = `${String(req.user?.first_name || req.user?.firstName || '').trim()} ${String(req.user?.last_name || req.user?.lastName || '').trim()}`.trim()
@@ -6687,7 +6696,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
           type: 'team_meeting_scheduled',
           severity: 'info',
           title: `${kind === 'HUDDLE' ? 'Huddle' : 'Meeting'}${recurrenceSeriesId ? ' series' : ''} scheduled`,
-          message: `${actorName} scheduled “${titleText}” for ${whenLabel}. Open My Schedule to see it.`,
+          message: `${actorName} scheduled “${titleText}” for ${whenLabel}. Open My Schedule to see it.${submittedMeetingSettings?.rsvpEnabled!==false?' Please RSVP in the meeting.':''}`,
           userId: uid,
           agencyId,
           relatedEntityType: 'provider_schedule_events',
@@ -6700,7 +6709,7 @@ export const createUserScheduleEvent = async (req, res, next) => {
             endAt: allDay ? null : (storedEndAt || endAt),
             refreshSchedule: true
           }
-        }).catch((err) => {
+        },{context:{inAppOnly:true}}).catch((err) => {
           console.warn('[createUserScheduleEvent] schedule notify failed', uid, err?.message || err);
           return null;
         })));
@@ -6995,11 +7004,11 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       const [attendeeRows] = attendeeUserIds.length ? await pool.execute(
         `SELECT
            u.id,
-           u.role,
+           u.email,u.role,u.is_active,u.is_archived,u.is_demo,u.status,
            EXISTS(
              SELECT 1 FROM user_agencies ua
              WHERE ua.user_id = u.id
-               AND ua.agency_id = ?
+               AND ua.agency_id = ? AND ua.is_active=1
            ) AS in_agency
          FROM users u
          WHERE u.id IN (${placeholders})`,
@@ -7075,6 +7084,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       } else if (HUDDLE_SUBTYPES.includes(requestedSubtype)) {
         if(kind!=='HUDDLE') return res.status(400).json({error:{message:'CPA and Mentorship meetings must use the huddle meeting kind.'}});
         const host=await User.findById(hostProviderId);
+        if(requestedSubtype==='mentorship' && host?.role!=='provider_plus') return res.status(400).json({error:{message:'Select an internship mentor (Provider Plus) as the Mentorship Meeting host.'}});
         if(requestedSubtype==='cpa' && host?.role!=='clinical_practice_assistant') return res.status(400).json({error:{message:'Select a Clinical Practice Assistant as the CPA Meeting host.'}});
         nextMeetingSubtype=requestedSubtype;
       } else if (requestedSubtype === 'interview' || requestedSubtype === 'evaluation') {
@@ -7178,7 +7188,12 @@ export const updateUserScheduleEvent = async (req, res, next) => {
 
     const { shiftedAppointmentWindow } = await import('../utils/appointmentSeriesMove.js');
     let updated = null;
-    if (req.body?.meetingSettings != null) normalizeMeetingSettings(req.body.meetingSettings);
+    if (req.body?.meetingSettings != null) {
+      const settings=normalizeMeetingSettings(req.body.meetingSettings);
+      const Attendee=(await import('../models/ProviderScheduleEventAttendee.model.js')).default;
+      await validatePersonalInvitees(settings,[hostProviderId,...(attendeeUserIds || await Attendee.listUserIdsByEventId(eventId))]);
+      if(settings.modality==='IN_PERSON' && !settings.locationText) return res.status(400).json({error:{message:'Enter where the in-person meeting will take place. A room reservation is optional.'}});
+    }
     await assertMeetingCompensationSetting({agencyId:target.agency_id,existing:target,type:meetingTypeForEvent({kind,meeting_subtype:nextMeetingSubtype || target.meeting_subtype}),input:req.body?.meetingSettings,role:actorRole});
     const meetingChangeBefore = new Map();
     if (['TEAM_MEETING','HUDDLE'].includes(kind)) {
@@ -7259,7 +7274,13 @@ export const updateUserScheduleEvent = async (req, res, next) => {
         const agencyOpen = openByEvent.get(Number(occurrence.id));
         if (req.body?.meetingSettings !== undefined || req.body?.agencyOpen !== undefined || agencyOpen !== isAgencyOpenTeamMeeting(occurrence)) {
           const fresh = await ProviderScheduleEvent.findById(occurrence.id);
-          await saveEventMeetingSettings(fresh, req.body?.meetingSettings, { agencyOpen });
+          const savedSettings=await saveEventMeetingSettings(fresh, req.body?.meetingSettings, { agencyOpen });
+          if(req.body?.meetingSettings?.modality) {
+            const virtual=savedSettings.modality==='VIRTUAL';
+            if(virtual)await ProviderScheduleEvent.resolveByJoinRef(String(fresh.id));
+            await pool.execute('UPDATE provider_schedule_events SET platform_video_link=? WHERE id=?',[virtual ? 1 : 0,fresh.id]);
+            fresh.platform_video_link=virtual ? 1 : 0;
+          }
           if (Number(occurrence.id) === eventId) updated = fresh;
         }
       }
@@ -7364,6 +7385,7 @@ export const updateUserScheduleEvent = async (req, res, next) => {
         existingGoogleEventId: googleEventId,
         privateClientEvent,
         summary: privateClientEvent ? 'Client session' : String(fresh?.title || title || '').trim() || 'Schedule event',
+        ...(!privateClientEvent && ['TEAM_MEETING','HUDDLE'].includes(kind) ? {location:meetingLocation(fresh)} : {}),
         description: privateClientEvent ? null : ['TEAM_MEETING', 'HUDDLE'].includes(kind) && (fresh.platform_video_link == null || Number(fresh.platform_video_link) !== 0)
           ? [fresh.description, `Join with app: ${joinUrlForTeamMeeting(await tenantMeetingBase(fresh.agency_id), fresh.participant_join_token || fresh.join_token || fresh.id)}`].filter(Boolean).join('\n\n')
           : fresh?.description || null,
@@ -7378,6 +7400,8 @@ export const updateUserScheduleEvent = async (req, res, next) => {
       for (const occurrence of rowsToUpdate) {
         const fresh = await ProviderScheduleEvent.findById(occurrence.id);
         if (!fresh || Number(fresh.recurrence_horizon_held)) continue;
+        const copies=parseMeetingSettings(fresh.meeting_settings_json).personalEmailInviteeIds || [];
+        if(copies.length && Number(fresh.notify_participants ?? 1)!==0) await queueMeetingInvitations(fresh,copies);
         await queueMeetingChange(fresh,meetingChangeBefore.get(Number(occurrence.id)),req.body?.notifyChanges !== false && Number(fresh.notify_participants ?? 1)!==0,changeBatchKey);
       }
     }
@@ -7623,7 +7647,8 @@ export const listUserMeetingCandidates = async (req, res, next) => {
            u.id,
            u.first_name, u.preferred_name,
            u.last_name,
-           u.email,
+           u.email, u.work_email,
+           (NULLIF(TRIM(u.personal_email),'') IS NOT NULL AND LOWER(TRIM(u.personal_email))<>LOWER(TRIM(COALESCE(NULLIF(u.work_email,''),u.email)))) AS has_personal_email,
            u.role,
            u.profile_photo_path,
            u.has_provider_access,
@@ -7645,7 +7670,7 @@ export const listUserMeetingCandidates = async (req, res, next) => {
            AND (u.is_archived IS NULL OR u.is_archived = FALSE)
            AND (u.status IS NULL OR UPPER(u.status) NOT IN ('ARCHIVED', 'PROSPECTIVE', 'INACTIVE', 'INACTIVE_EMPLOYEE', 'TERMINATED', 'DELETED'))
            AND ${roleClause}
-         GROUP BY u.id, u.first_name, u.preferred_name, u.last_name, u.email, u.role, u.profile_photo_path, u.has_provider_access, u.credential, u.title, u.employment_type, u.is_hourly_worker, u.status, u.sees_clients, p.public_details_json
+         GROUP BY u.id, u.first_name, u.preferred_name, u.last_name, u.email, u.work_email, u.personal_email, u.role, u.profile_photo_path, u.has_provider_access, u.credential, u.title, u.employment_type, u.is_hourly_worker, u.status, u.sees_clients, p.public_details_json
          ORDER BY u.last_name ASC, u.first_name ASC, u.id ASC`,
         [...scopedAgencyIds, userId, ...scheduleCoworkerRoleSqlParams()]
       );
@@ -7655,6 +7680,7 @@ export const listUserMeetingCandidates = async (req, res, next) => {
         firstName: String(r.preferred_name || r.first_name || '').trim(),
         lastName: String(r.last_name || '').trim(),
         email: String(r.email || '').trim().toLowerCase(),
+        workEmail: String(r.work_email || r.email || '').trim().toLowerCase(), hasPersonalEmail: !!Number(r.has_personal_email),
         role: String(r.role || '').trim().toLowerCase(),
         profilePhotoUrl: publicUploadsUrlFromStoredPath(r.profile_photo_path || null) || null,
         professionalDetails: supervisionParticipantDetails(r),
@@ -7670,6 +7696,16 @@ export const listUserMeetingCandidates = async (req, res, next) => {
       })).filter((u) => u.id > 0);
     }
 
+    // Platform operators may be explicitly invited by staff, without changing
+    // anyone's agency membership or granting access to other private meetings.
+    if (scopedAgencyIds.length) {
+      const [operators]=await pool.execute(`SELECT u.id,u.first_name,u.preferred_name,u.last_name,u.email,u.work_email,u.role,u.profile_photo_path,
+        (NULLIF(TRIM(u.personal_email),'') IS NOT NULL AND LOWER(TRIM(u.personal_email))<>LOWER(TRIM(COALESCE(NULLIF(u.work_email,''),u.email)))) AS has_personal_email
+        FROM users u WHERE u.role IN ('super_admin','superadmin') AND u.id<>?
+          AND ${humanRosterSql('u')} AND COALESCE(u.is_active,1)=1 AND COALESCE(u.is_archived,0)=0 AND COALESCE(u.is_demo,0)=0
+          AND UPPER(COALESCE(u.status,'')) NOT IN ('INACTIVE','INACTIVE_EMPLOYEE','ARCHIVED','TERMINATED','DELETED')`,[userId]);
+      for(const u of operators)if(!users.some(p=>Number(p.id)===Number(u.id)))users.push({id:Number(u.id),firstName:u.preferred_name||u.first_name||'',lastName:u.last_name||'',email:u.email||'',workEmail:u.work_email||u.email||'',hasPersonalEmail:!!Number(u.has_personal_email),role:u.role,agencyIds:scopedAgencyIds,profilePhotoUrl:publicUploadsUrlFromStoredPath(u.profile_photo_path||null)||null});
+    }
     const candidateIdSet = () => new Set(users.map((u) => u.id));
     const filterCandidateIds = (ids) => (ids || [])
       .map((n) => Number(n || 0))

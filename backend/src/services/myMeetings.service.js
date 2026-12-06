@@ -1,3 +1,4 @@
+import { inPersonMeeting, meetingLocation, staffMeetingNeedsFinalization } from './staffMeetingPolicy.js';
 import { teamMeetingSpeakerNames } from './meetingSpeakerNames.service.js';
 import { normalizeSupervisionSpeakerLabels } from '../utils/supervisionSpeakerLabels.js';
 import { supervisionDisplayTitle } from '../utils/supervisionDisplayTitle.js';
@@ -30,7 +31,7 @@ function attendedSql(type) {
 function invitedRecordSql(type,userId) {
   const uid=Number(userId); if(!Number.isSafeInteger(uid) || uid<1)deny();
   return type === 'team'
-    ? `(COALESCE(m.meeting_subtype,'')<>'interview' AND NOT EXISTS(SELECT 1 FROM hiring_interviews hi WHERE hi.provider_schedule_event_id=m.id) AND (m.provider_id=${uid} OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees invited WHERE invited.event_id=m.id AND invited.user_id=${uid})))`
+    ? `(m.kind IN ('TEAM_MEETING','HUDDLE') AND (m.provider_id=${uid} OR EXISTS(SELECT 1 FROM provider_schedule_event_attendees invited WHERE invited.event_id=m.id AND invited.user_id=${uid})))`
     : `(m.supervisor_user_id=${uid} OR m.supervisee_user_id=${uid} OR EXISTS(SELECT 1 FROM supervision_session_attendees invited WHERE invited.session_id=m.id AND invited.user_id=${uid} AND invited.status NOT IN ('REMOVED','CANCELLED','WITHDRAWN')))`;
 }
 const attendanceArgs = userId => [Number(userId), `user-${userId}`, Number(userId), Number(userId)];
@@ -56,20 +57,21 @@ export async function listMyMeetings({ agencyId, userId, actor = { id: userId },
     const s = sources[type];
     const guests=type==='team'?guestIds:[],scope=guests.length?`(m.agency_id=? OR m.id IN (${guests.map(()=>'?').join(',')}))`:'m.agency_id=?';
     const [rows] = await pool.execute(`SELECT m.id,m.agency_id,m.start_at,m.end_at,m.status,
-      ${type === 'team' ? "m.title,m.kind,m.meeting_subtype,m.meeting_completed_at," : "m.session_type,m.live_ended_at,m.event_timezone,COALESCE(NULLIF(supervisee.preferred_name,''),supervisee.first_name) AS supervisee_first_name,"}
+      ${type === 'team' ? "m.title,m.kind,m.meeting_subtype,m.meeting_completed_at,m.meeting_settings_json,m.platform_video_link,m.google_meet_link,m.provider_id,m.event_timezone,EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=m.id) AS manual_meeting_logged," : "m.session_type,m.live_ended_at,m.event_timezone,COALESCE(NULLIF(supervisee.preferred_name,''),supervisee.first_name) AS supervisee_first_name,"}
       ${interviewColumn(type)} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) AS facilitator,
       j.status AS summary_status FROM ${s.table} m
       LEFT JOIN meeting_summary_jobs j ON j.meeting_type=? AND j.meeting_id=m.id
       LEFT JOIN users host ON host.id=m.${s.host} ${interviewJoin(type)} ${type === 'supervision' ? 'LEFT JOIN users supervisee ON supervisee.id=m.supervisee_user_id' : ''}
-      WHERE ${scope} AND (${attendedSql(type)} OR (${invitedRecordSql(type,userId)} AND m.start_at<UTC_TIMESTAMP()))
+      WHERE ${scope} AND (${attendedSql(type)} OR ${invitedRecordSql(type,userId)})
       AND (?='' OR m.start_at>=?) AND (?='' OR m.start_at<DATE_ADD(?,INTERVAL 1 DAY))`,
       [type,Number(agencyId),...guests,...attendanceArgs(userId),from,from || null,to,to || null]);
     for (const row of rows) {
       const category = meetingCategory(type, row);
       if (category === 'interview' && !await allowedInterview(row.id, actor)) continue;
-      meetings.push({ ...row, category, title: row.title || supervisionDisplayTitle(row,row.supervisee_first_name), type });
+      meetings.push({ ...row, inPerson:type==='team' && inPersonMeeting(row),location:meetingLocation(row),finalizationPending:type==='team' && staffMeetingNeedsFinalization(row),canFinalize:type==='team' && Number(row.provider_id)===Number(userId) && staffMeetingNeedsFinalization(row),category, title: row.title || supervisionDisplayTitle(row,row.supervisee_first_name), type });
     }
   }
+  for(const meeting of meetings)delete meeting.meeting_settings_json;
   const searched = meetings.filter(m => !search || `${m.title} ${m.facilitator || ''}`.toLowerCase().includes(search.toLowerCase()));
   const counts = searched.reduce((acc, row) => { acc[row.category] = (acc[row.category] || 0) + 1; return acc; }, {});
   const filtered = searched.filter(m => !category || m.category === category || (category === 'administrative' && ADMIN_CATEGORIES.includes(m.category)))
@@ -112,7 +114,7 @@ export async function meetingParticipantNames(type, id) {
 export async function requireAttendedMeeting(type, id, userId, actor = { id: userId }) {
   const s = sources[type];
   if (!s || !Number.isInteger(Number(id)) || Number(id)<1) deny();
-  const [rows] = await pool.execute(`SELECT m.*, ${interviewColumn(type)} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) AS facilitator
+  const [rows] = await pool.execute(`SELECT m.*, ${type==='team' ? 'EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=m.id) AS manual_meeting_logged,' : ''} ${interviewColumn(type)} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) AS facilitator
     FROM ${s.table} m LEFT JOIN users host ON host.id=m.${s.host} ${interviewJoin(type)}
     WHERE m.id=? AND ${attendedSql(type)} LIMIT 1`, [Number(id),...attendanceArgs(userId)]);
   if (!rows[0] || (!await hasActiveMeetingMembership(rows[0].agency_id,userId)&&!(type==='team'&&await hasTransitionTrainingGuestAccess(rows[0],userId)))) deny();
@@ -130,8 +132,8 @@ export async function myMeetingDetail(type,id,userId,actor = { id: userId }) {
   catch(error) {
     if(error.status!==403)throw error;
     const source=sources[type]; if(!source)deny();
-    const [[invited]]=await pool.execute(`SELECT m.*, CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) facilitator FROM ${source.table} m LEFT JOIN users host ON host.id=m.${source.host} WHERE m.id=? AND ${invitedRecordSql(type,userId)}`,[Number(id)]);
-    if(!invited || invited.meeting_subtype==='interview' || invited.interview_id || (!await hasActiveMeetingMembership(invited.agency_id,userId)&&!(type==='team'&&await hasTransitionTrainingGuestAccess(invited,userId))))deny();
+    const [[invited]]=await pool.execute(`SELECT m.*, ${type==='team' ? 'EXISTS(SELECT 1 FROM manual_meeting_logs ml WHERE ml.event_id=m.id) AS manual_meeting_logged,' : ''} ${interviewColumn(type)} CONCAT_WS(' ',COALESCE(NULLIF(host.preferred_name,''),host.first_name),host.last_name) facilitator FROM ${source.table} m LEFT JOIN users host ON host.id=m.${source.host} ${interviewJoin(type)} WHERE m.id=? AND ${invitedRecordSql(type,userId)}`,[Number(id)]);
+    if(!invited || (meetingCategory(type,invited)==='interview' && !await allowedInterview(id,actor)) || (!await hasActiveMeetingMembership(invited.agency_id,userId)&&!(type==='team'&&await hasTransitionTrainingGuestAccess(invited,userId))))deny();
     meeting=invited;attended=false;
   }
   const s = sources[type];
@@ -152,7 +154,7 @@ export async function myMeetingDetail(type,id,userId,actor = { id: userId }) {
       const [assets]=await pool.execute(`SELECT a.id,a.filename FROM scheduled_training_assets a JOIN scheduled_trainings t ON t.event_id=a.event_id JOIN scheduled_trainings selected ON selected.series_key=t.series_key AND selected.event_id=? ORDER BY a.created_at`,[Number(id)]);
       training={topic:meeting.description || '',assets};
     }
-    return {attended:false,training,meeting:{id:Number(id),type,title:meeting.title || 'Supervision',startAt:meeting.start_at,endAt:meeting.end_at,category:meetingCategory(type,meeting),facilitator:meeting.facilitator,status:meeting.status,completedAt:meeting.meeting_completed_at || meeting.live_ended_at || null},
+    return {attended:false,training,meeting:{id:Number(id),type,title:meeting.title || 'Supervision',startAt:meeting.start_at,endAt:meeting.end_at,category:meetingCategory(type,meeting),inPerson:type==='team' && inPersonMeeting(meeting),location:meetingLocation(meeting),finalizationPending:type==='team' && staffMeetingNeedsFinalization(meeting),canFinalize:type==='team' && Number(meeting.provider_id)===Number(userId) && staffMeetingNeedsFinalization(meeting),facilitator:meeting.facilitator,status:meeting.status,completedAt:meeting.meeting_completed_at || meeting.live_ended_at || null},
       agenda:agenda.map(mapMeetingAgendaItem),summary:artifact?.summary_text || '',summarySource:'generated',summaryStatus:await meetingSummaryStatus(type,id,artifact),transcript:'',attendance:[],presence:[],attendanceLog:[],personalNote:'',workspace:{goals:[],actionItems:[]}};
   }
   const [attendance] = await pool.execute(`SELECT ar.user_id,${type === 'supervision' ? 'ar.first_joined_at,ar.last_left_at,' : ''}CONCAT_WS(' ',COALESCE(NULLIF(u.preferred_name,''),u.first_name),u.last_name) AS name, ar.total_seconds
@@ -183,7 +185,7 @@ export async function myMeetingDetail(type,id,userId,actor = { id: userId }) {
     const [assets]=await pool.execute(`SELECT a.id,a.filename FROM scheduled_training_assets a JOIN scheduled_trainings t ON t.event_id=a.event_id JOIN scheduled_trainings selected ON selected.series_key=t.series_key AND selected.event_id=? ORDER BY a.created_at`,[Number(id)]);
     training={topic:meeting.description || '',assets};
   }
-  return { attended:true, training, meeting: { id:Number(id),type,title:meeting.title || (meetingCategory(type,meeting) === 'group_supervision' ? 'Group supervision' : 'Individual supervision'),startAt:meeting.start_at,endAt:meeting.end_at,category:meetingCategory(type,meeting),facilitator:meeting.facilitator,status:meeting.status,completedAt:meeting.meeting_completed_at || meeting.live_ended_at || null },
+  return { attended:true, training, meeting: { id:Number(id),type,title:meeting.title || (meetingCategory(type,meeting) === 'group_supervision' ? 'Group supervision' : 'Individual supervision'),startAt:meeting.start_at,endAt:meeting.end_at,category:meetingCategory(type,meeting),inPerson:type==='team' && inPersonMeeting(meeting),location:meetingLocation(meeting),finalizationPending:type==='team' && staffMeetingNeedsFinalization(meeting),canFinalize:type==='team' && Number(meeting.provider_id)===Number(userId) && staffMeetingNeedsFinalization(meeting),facilitator:meeting.facilitator,status:meeting.status,completedAt:meeting.meeting_completed_at || meeting.live_ended_at || null },
     interviewTeamChat: (Array.isArray(interviewArtifact?.team_chat_json) ? interviewArtifact.team_chat_json : []).map(message => ({
       text: message.text, authorName: message.authorName, at: message.at
     })),

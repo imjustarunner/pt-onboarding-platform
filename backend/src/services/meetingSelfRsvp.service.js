@@ -29,5 +29,6 @@ export async function persistMeetingRsvp(event,userId,response,database=pool) {
     const [[latest]] = await database.execute('SELECT meeting_settings_json FROM provider_schedule_events WHERE id=?',[event.id]);
     if (!latest || !meetingRsvpEnabled(latest)) throw Object.assign(new Error('RSVP is no longer available for this meeting.'), { status:409 });
   }
+  if(isAgencyOpenTeamMeeting(event) && response==='accepted')await database.execute('INSERT IGNORE INTO provider_schedule_event_attendees (event_id,user_id) VALUES (?,?)',[event.id,userId]);
   return {ok:true,response};
 }

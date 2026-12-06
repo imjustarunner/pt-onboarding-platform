@@ -147,3 +147,8 @@ it('pays Jacquelyne Admin Time and each eligible group-huddle attendee Support A
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({userId:12,payload:expect.objectContaining({serviceCode:'MEETING',totalMinutes:30})}));
  expect(m.create).toHaveBeenCalledWith(expect.objectContaining({userId:13,payload:expect.objectContaining({serviceCode:'MEETING',totalMinutes:45})}));
 });
+
+it('waits for the host to finalize in-person staff time even if a platform attendance segment exists',async()=>{
+ const pending={...event,kind:'HUDDLE',meeting_subtype:'cpa',meeting_completed_at:null,platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON'}};
+ expect(await syncCompensationClaimsForEvent({event:pending})).toMatchObject({skipped:true,error:'in_person_time_confirmation_required'});expect(m.create).not.toHaveBeenCalled();
+});

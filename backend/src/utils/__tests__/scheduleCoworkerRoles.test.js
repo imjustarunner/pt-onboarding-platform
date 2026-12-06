@@ -48,3 +48,9 @@ describe('scheduleCoworkerRoles', () => {
     expect(scheduleCoworkerRoleSqlParams()).toContain('client_guardian');
   });
 });
+
+it('lets an authorized CPA or mentor explicitly invite a platform operator without elevating anyone',()=>{
+ for(const actorRole of ['clinical_practice_assistant','provider_plus'])expect(isMeetingAttendeeEligible({attendeeRow:{role:'super_admin',in_agency:0},agencyId:2,actorRole,hostRole:actorRole})).toBe(true);
+ expect(isMeetingAttendeeEligible({attendeeRow:{role:'provider',in_agency:0},agencyId:2,actorRole:'clinical_practice_assistant'})).toBe(false);
+ for(const patch of [{is_active:0},{is_archived:1},{is_demo:1},{status:'TERMINATED'}])expect(isMeetingAttendeeEligible({attendeeRow:{role:'super_admin',in_agency:0,...patch},agencyId:2,actorRole:'clinical_practice_assistant'})).toBe(false);
+});

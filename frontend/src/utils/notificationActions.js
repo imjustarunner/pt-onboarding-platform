@@ -43,6 +43,12 @@ export function notificationDestination(notification, { organizationSlug = null,
   if (n.type === 'school_weekday_availability_requested') return `${base}/my-schedule?schoolAvailability=1&agencyId=${Number(n.agency_id)}`;
   if(n.type === 'payment_setup_required' && entityId) return {path:`${base}/guardian`,query:{panel:'payment_methods',clientId:String(entityId)}};
   if (entityType === 'meeting_reservation_invitation' && entityId) return `${base}/meeting-times?invitation=${entityId}&agencyId=${Number(n.agency_id)}`;
+  if (n.type === 'meeting_reminder') {
+    let audience=n.audience_json || n.audienceJson || {};
+    if(typeof audience==='string'){try{audience=JSON.parse(audience);}catch{return null;}}
+    try{const url=new URL(audience.navigationUrl);if(/^\/join\/invitation\/[A-Za-z0-9_-]{16,128}$/.test(url.pathname))return `${url.pathname}${url.search}`;}catch{}
+    return null;
+  }
   if (n.type === 'team_meeting_scheduled' && ['provider_schedule_event', 'provider_schedule_events'].includes(entityType) && entityId) {
     let audience = n.audience_json || n.audienceJson || {};
     if (typeof audience === 'string') { try { audience = JSON.parse(audience); } catch { audience = {}; } }
@@ -160,6 +166,7 @@ export function notificationPrimaryLabel(notification) {
   if (notification.type === 'treatment_goal_progress') return 'View plan progress';
   if (notification.type === 'provider_waitlist_reminder') return 'Review waitlist';
   if(notification.related_entity_type==='provider_availability')return 'Review availability';
+  if (notification.type === 'meeting_reminder') return 'View meeting';
   if (notification.type === 'company_event_message') return 'View event and RSVP';
   if (notification.type === 'new_packet_uploaded') return 'Open packet';
   if (notification.type === 'company_event_registration_submitted') return 'Event portal';

@@ -13,3 +13,8 @@ it('recovers summary enqueue after completion was saved but the previous worker 
  m.execute.mockImplementation(async sql=>sql.includes('LEFT JOIN meeting_summary_jobs')?[[{id:7}]]:[[]]);
  expect(await completeEmptyPastMeetings()).toBe(0);expect(m.enqueue).toHaveBeenCalledWith(7);
 });
+
+it('requires host confirmation for in-person CPA and mentorship meetings instead of auto-completing them',async()=>{
+ m.execute.mockResolvedValue([[]]);await completeEmptyPastMeetings({enqueue:false});
+ const [sql]=m.execute.mock.calls[0];expect(sql).toContain("COALESCE(e.meeting_subtype,'') IN ('cpa','mentorship')");expect(sql).toContain("IN ('IN_PERSON','IN-PERSON')");expect(sql).toContain("COALESCE(e.platform_video_link,1)=0");
+});

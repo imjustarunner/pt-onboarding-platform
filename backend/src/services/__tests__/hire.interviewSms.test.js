@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({ execute: vi.fn(), getSender: vi.fn(), suppressed: vi.fn(), send: vi.fn() }));
 vi.mock('../../config/database.js', () => ({ default: { execute: mock.execute } }));
 vi.mock('../smsCompliance.service.js', () => ({ getSmsSender: mock.getSender, isSmsSuppressed: mock.suppressed }));
+vi.mock('../../utils/tenantMeetingUrl.js',()=>({tenantInterviewJoinUrl:async(_agency,token)=>`https://example.test/interview/tenant/video/${token}`}));
 vi.mock('../vonage.service.js', () => ({ default: { sendSms: mock.send } }));
 
-import { authorizeInterviewSms, interviewSmsProgram, prepareInterviewSmsConsent, sendPendingInterviewSmsConfirmations } from '../hiringInterviewSms.service.js';
+import { authorizeInterviewSms, interviewSmsProgram, prepareInterviewSmsConsent, sendPendingInterviewSmsConfirmations,sendHiringInterviewSmsReminder } from '../hiringInterviewSms.service.js';
 
 const phone = '+12025550101';
 const config = { from: '+12025550100', brandId: 'PLOTLINE', campaignId: 'INTERVIEWS' };
@@ -128,4 +129,10 @@ it('uses the interview primary-key type for the consent foreign key', () => {
   const source = migration('1185_interview_hub.sql');
   const type = source.match(/CREATE TABLE IF NOT EXISTS hiring_interviews \(\s*id (\w+(?: UNSIGNED)?) AUTO_INCREMENT/)[1];
   expect(migration('1862_plotline_interview_sms_consent.sql')).toContain(`interview_id ${type} NOT NULL`);
+});
+
+it.each(['pending','accepted','declined'])('includes candidate text RSVP only while %s is unanswered',async rsvp=>{
+ mock.execute.mockResolvedValueOnce([[{id:19,agency_id:8,guest_join_token:'private-candidate',rsvp,meeting_settings_json:{rsvpEnabled:true}}]]).mockResolvedValueOnce([[{phone,confirmation_status:'sent'}]]);mock.send.mockResolvedValue({sid:'synthetic-text'});
+ await sendHiringInterviewSmsReminder({id:240,agency_id:8,start_at:'2099-12-06 17:00:00'},{id:30});
+ if(rsvp==='declined')expect(mock.send).not.toHaveBeenCalled();else {const body=mock.send.mock.calls[0][0].body;expect(body.includes('RSVP:')).toBe(rsvp==='pending');if(rsvp==='pending')expect(body).toContain('/interview-rsvp/private-candidate');}
 });

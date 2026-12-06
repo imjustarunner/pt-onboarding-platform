@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../config/database.js', () => ({ default: { execute: vi.fn() } }));
 vi.mock('../../models/ClientGuardian.model.js', () => ({ default: { listClientsForGuardian: vi.fn(), isNoView: vi.fn() } }));
-vi.mock('../sessionNotification.service.js', () => ({ getClientPreferences: vi.fn(), putClientPreferences: vi.fn() }));
+vi.mock('../sessionNotification.service.js', () => ({ getClientPreferences: vi.fn(), putClientPreferences: vi.fn(),getTenantSettings:vi.fn(async()=>({platform:{},channelsEnabled:{}})),resolveEffectiveChannels:vi.fn(()=>({in_app:true,email:true,sms:false})),loadClientConsent:vi.fn(async()=>({email:true,sms:false})) }));
 vi.mock('../familyBillingEncryption.service.js', () => ({ encryptFamilyBilling: vi.fn(), decryptFamilyBilling: vi.fn() }));
 import ClientGuardian from '../../models/ClientGuardian.model.js';
 import pool from '../../config/database.js';

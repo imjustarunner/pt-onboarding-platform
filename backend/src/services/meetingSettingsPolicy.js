@@ -1,3 +1,4 @@
+import { normalizeMeetingNotificationRules } from './meetingNotificationPolicy.js';
 export const MEETING_TYPES = {
   training: 'Scheduled training', general: 'General team meeting', huddle: 'Huddle', cpa: 'CPA Meeting', mentorship: 'Mentorship Meeting', admin: 'Admin Meeting', town_hall: 'Town Hall',
   interview: 'Interview', evaluation: 'Employee Evaluation',
@@ -33,6 +34,23 @@ export function normalizeMeetingSettings(raw, defaults = defaultMeetingSettings(
     }
     result.modality = input.modality;
   }
+  if (input.locationText !== undefined || input.invitationMessage !== undefined) {
+    for (const [key,max] of [['locationText',500],['invitationMessage',5000]]) {
+      if (input[key] === undefined) continue;
+      if (typeof input[key] !== 'string' || input[key].length > max) throw Object.assign(new Error(`Keep ${key==='locationText'?'the meeting location':'the invitation message'} within ${max} characters.`),{status:400});
+      result[key]=input[key].trim();
+    }
+  }
+  if (input.personalEmailInviteeIds !== undefined) {
+    if (!Array.isArray(input.personalEmailInviteeIds) || input.personalEmailInviteeIds.length>500 || input.personalEmailInviteeIds.some(id=>!Number.isSafeInteger(id)||id<1)) throw Object.assign(new Error('Choose valid staff members for personal email copies.'),{status:400});
+    result.personalEmailInviteeIds=[...new Set(input.personalEmailInviteeIds)];
+  }
+  if(input.invitationChannels!==undefined) {
+    if(!Array.isArray(input.invitationChannels) || input.invitationChannels.some(channel=>!['email','sms','in_app'].includes(channel)))throw Object.assign(new Error('Choose valid meeting invitation channels.'),{status:400});
+    result.invitationChannels=[...new Set(input.invitationChannels)];
+  }
+  if(input.notificationRules===null)delete result.notificationRules;
+  else if(input.notificationRules!==undefined)result.notificationRules=normalizeMeetingNotificationRules(input.notificationRules);
   if (input.reminders !== undefined) {
     if (!Array.isArray(input.reminders) || input.reminders.length > 10 || input.reminders.some(v => v !== 'business_days_3' && (!Number.isInteger(v) || v < 1 || v > 10080))) {
       throw Object.assign(new Error('Choose up to 10 reminders, between one minute and seven days before.'), { status: 400 });

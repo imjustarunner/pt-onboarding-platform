@@ -34,10 +34,10 @@ const grandparent={affiliation_id:77,client_id:33,agency_id:450,contact_email:'g
  email_reminders_enabled:1,sms_reminders_enabled:1,sms_opt_in:1,sms_consent_status:'opted_in',sms_consent_phone_hash:contactReminderPhoneHash('+13035550123')};
 const row=(patch={})=>({id:17,appointment_id:104,agency_id:450,recipient_client_id:33,recipient_affiliation_id:77,channel:'email',kind:'standard_reminder',
  requires_confirmation:1,message_body:'SECRET clinical body with https://example.org/action-token',status:'pending',...patch});
-let due, laterReminders, familyChannels;
+let due, laterReminders, familyChannels,ownSchedule;
 beforeEach(()=>{
  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-09T14:00:00Z'));
- vi.clearAllMocks();due=[row()];laterReminders=[];familyChannels={email:false,sms:false};
+ vi.clearAllMocks();ownSchedule=null;due=[row()];laterReminders=[];familyChannels={email:false,sms:false};
  m.recordedConsent.mockResolvedValue(null); m.appointmentEmail.mockResolvedValue({id:'accepted'});
  m.join.mockResolvedValue({url:'https://meet.google.com/abc-defg-hij'});
  m.find.mockResolvedValue({...appointment});m.participants.mockResolvedValue([{clientId:33,receivesReminders:true}]);
@@ -48,7 +48,7 @@ beforeEach(()=>{
  m.execute.mockImplementation(async sql=>{
    if(sql.includes('SELECT scheduled_for, rule_key FROM appointment_reminders'))return [laterReminders];
    if(sql.includes('SELECT c.session_email_opt_in'))return [[{status:'ACTIVE',email:'parent@example.org',phone:'+13035550999',session_email_opt_in:Number(familyChannels.email),session_sms_opt_in:0,session_phone_opt_in:0}]];
-   if(sql.includes('FROM client_session_notification_preferences'))return [[{agency_id:450,client_id:33,guardian_user_id:900,channels_json:JSON.stringify(familyChannels),optional_reminders_enabled:1,confirmation_requests_enabled:0}]];
+   if(sql.includes('FROM client_session_notification_preferences'))return [[{agency_id:450,client_id:33,guardian_user_id:900,channels_json:JSON.stringify(familyChannels),reminder_lead_json:JSON.stringify(ownSchedule),optional_reminders_enabled:1,confirmation_requests_enabled:0}]];
    if(sql.includes('SELECT * FROM platform_session_notification_settings'))return [[{channels_json:JSON.stringify({email:'available',sms:'consent_required',in_app:'available',phone:'disabled'}),min_rules_json:'[]'}]];
    if(sql.trimStart().startsWith('SELECT'))return [[]];
    return [{affectedRows:1}];
@@ -261,4 +261,27 @@ it('plans the client’s reminders for the opted-in guardian and independent con
    expect.objectContaining({channel:'email',recipientAffiliationId:77,recipientClientId:33})
  ]));
  expect(plan.deliveries.some(d=>d.recipientGuardianUserId===901 && ['sms','email'].includes(d.channel))).toBe(false);
+});
+
+
+it('honors a family’s own email/in-app cadence even when the provider disables reminders',async()=>{
+ m.contacts.mockResolvedValue([]);familyChannels={email:true,sms:false,in_app:true};
+ ownSchedule={mode:'custom',rules:[{id:'my-reminder',channels:['email','in_app'],offsetMinutes:90}]};
+ m.find.mockResolvedValue({...appointment,notificationMode:'off'});
+ const plan=await buildDeliveryPlan(104);expect(plan.deliveries).toHaveLength(2);
+ expect(plan.deliveries.map(row=>row.channel).sort()).toEqual(['email','in_app']);
+ expect(plan.deliveries.every(row=>row.recipientGuardianUserId===900 && row.ruleKey.startsWith('guardian_override:') && row.offsetMinutes===90 && row.requiresConfirmation)).toBe(true);
+});
+it('keeps inherited reminders off when the provider disables them and respects a personal off choice',async()=>{
+ m.contacts.mockResolvedValue([]);familyChannels={email:true,sms:false};m.find.mockResolvedValue({...appointment,notificationMode:'off'});
+ expect((await buildDeliveryPlan(104)).deliveries).toEqual([]);
+ m.find.mockResolvedValue({...appointment});ownSchedule={mode:'off'};expect((await buildDeliveryPlan(104)).deliveries).toEqual([]);
+});
+it('does not override family email opt-outs when they select a custom reminder cadence',async()=>{
+ m.contacts.mockResolvedValue([]);familyChannels={email:false,sms:false};ownSchedule={mode:'custom',rules:[{id:'own',channels:['email','sms'],offsetMinutes:90}]};m.find.mockResolvedValue({...appointment,notificationMode:'off'});
+ expect((await buildDeliveryPlan(104)).deliveries).toEqual([]);
+});
+
+it('keeps appointment confirmation on default reminders even if legacy recipient settings disabled requests',async()=>{
+ m.contacts.mockResolvedValue([]);familyChannels={email:true,sms:false};const plan=await buildDeliveryPlan(104);expect(plan.deliveries.length).toBeGreaterThan(0);expect(plan.deliveries.filter(row=>row.kind==='standard_reminder').every(row=>row.requiresConfirmation)).toBe(true);
 });

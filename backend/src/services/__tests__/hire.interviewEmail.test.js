@@ -1,8 +1,8 @@
 import {interviewCalendarJoinUrl,interviewCalendarReference} from '../../utils/interviewCalendarLink.js';
 vi.mock('../meetingRecipientIdentity.service.js',()=>({resolveMeetingRecipient:async({user})=>({email:user.email,displayName:[user.first_name,user.last_name].filter(Boolean).join(' '),calendarAccountEmail:user.email})}));
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-const m = vi.hoisted(() => ({ sender: vi.fn(), send: vi.fn(), wrap: vi.fn(), agency: vi.fn() }));
-vi.mock('../../config/database.js', () => ({ default: { execute: async () => [[]] } }));
+const m = vi.hoisted(() => ({ sender: vi.fn(), send: vi.fn(), wrap: vi.fn(), agency: vi.fn(), execute:vi.fn() }));
+vi.mock('../../config/database.js', () => ({ default: { execute: m.execute } }));
 vi.mock('../../models/Agency.model.js', () => ({ default: { findById: m.agency } }));
 vi.mock('../../models/IntakeSubmission.model.js', () => ({ default: {} }));
 vi.mock('../../models/IntakeLink.model.js', () => ({ default: {} }));
@@ -14,7 +14,7 @@ vi.mock('../unifiedEmail/unifiedEmailSender.service.js', () => ({ sendEmailFromI
 vi.mock('../publicJobDescription.service.js', () => ({ buildJobDescriptionAttachmentForEmail: async () => null, buildPublicJobDescriptionUrl: () => '', peopleOperationsFromDisplayName: a => `${a.name} People Operations` }));
 import { sendHiringInterviewInviteEmail, prepareHiringInterviewInviteEmail } from '../hiringInterviewInviteEmail.service.js';
 const args = { agencyId: 4, candidate: { id: 30, email: 'candidate@example.org', first_name: 'A & B' }, title: 'Interview invitation', whenLabel: 'October 2, 1 pm MDT', publicJoinUrl: 'https://plotlinepo.com/interview/tenant/video/guest', interviewerRows: [{ first_name: 'Elena', last_name: 'Cruz' }, { first_name: 'Alex', last_name: 'Rivera' }] };
-beforeEach(() => { vi.clearAllMocks(); m.agency.mockResolvedValue({ name: 'Tenant' }); m.sender.mockResolvedValue({ id: 7, from_email: 'po@tenant.org', reply_to: 'unrelated@tenant.org' }); m.wrap.mockImplementation(async ({ html }) => `<header>Tenant header</header>${html}<footer>Tenant footer</footer>`); m.send.mockResolvedValue({ id: 'provider-message' }); });
+beforeEach(() => { vi.clearAllMocks();m.execute.mockResolvedValue([[]]); m.agency.mockResolvedValue({ name: 'Tenant' }); m.sender.mockResolvedValue({ id: 7, from_email: 'po@tenant.org', reply_to: 'unrelated@tenant.org' }); m.wrap.mockImplementation(async ({ html }) => `<header>Tenant header</header>${html}<footer>Tenant footer</footer>`); m.send.mockResolvedValue({ id: 'provider-message' }); });
 describe('branded interview invitation', () => {
   it('includes local 12-hour time and working calendar links with the candidate join link', async () => {
     await sendHiringInterviewInviteEmail({ ...args, startsAt: '2026-09-19 21:00:00', endsAt: '2026-09-19 22:00:00', timezone: 'America/Denver', interviewId: 9, eventId: 240 });
@@ -50,3 +50,5 @@ describe('branded interview invitation', () => {
   });
 
 });
+
+it.each(['accepted','declined'])('honors the candidate’s %s response',async rsvp=>{m.execute.mockResolvedValue([[{provider_schedule_event_id:240,rsvp}]]);await sendHiringInterviewInviteEmail({...args,interviewId:9});if(rsvp==='declined')expect(m.send).not.toHaveBeenCalled();else expect(m.send.mock.calls[0][0].html).not.toContain('rsvp=1');});

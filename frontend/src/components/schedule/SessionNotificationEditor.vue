@@ -27,7 +27,7 @@
       <label class="reminder-message">Message (optional)
         <textarea :value="rule.message" rows="2" maxlength="1000" :aria-label="`Reminder ${index + 1} message`" placeholder="Leave blank to use the standard reminder message." @input="update(index, { message: $event.target.value })" />
       </label>
-      <label class="reminder-confirmation"><input type="checkbox" :checked="rule.askConfirmation !== false" @change="update(index, { askConfirmation: $event.target.checked })" /> Request an RSVP if not already confirmed</label>
+      <label class="reminder-confirmation"><input type="checkbox" :checked="true" disabled /> Appointment confirmation is always available until confirmed · school sessions keep their absence options</label>
       <label class="reminder-confirmation" v-if="selectedChannels(rule).some(channel => ['email', 'sms'].includes(channel))">
         <input type="checkbox" :checked="rule.includeJoinLink === true" @change="update(index, { includeJoinLink: $event.target.checked })" />
         Include join link for virtual sessions
@@ -80,7 +80,7 @@ function preview(rule) {
   if (rule.message?.trim()) return rule.message.trim();
   const wall = new Date(`${props.dateYmd}T${props.startTime || '00:00'}:00Z`);
   const when = Number.isNaN(+wall) ? 'the scheduled time' : `${new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC' }).format(wall)} ${props.timezoneLabel || ''}`.trim();
-  return `Reminder: Appointment on ${when}.${rule.askConfirmation !== false ? ' Reply Y to confirm, N to cancel, R to request a reschedule.' : ''}`;
+  return `Reminder: Appointment on ${when}. Reply Y to confirm, N to cancel, R to request a reschedule.`;
 }
 </script>
 <style scoped>

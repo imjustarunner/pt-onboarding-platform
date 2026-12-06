@@ -1,3 +1,7 @@
+import { notificationTransportReceipt } from '../utils/notificationTransportReceipt.js';
+import { parseMeetingSettings } from './meetingSettingsPolicy.js';
+import { queuePersonalMeetingCopy, sendDuePersonalMeetingCopies } from './meetingPersonalCopies.service.js';
+import { meetingLocation, inPersonMeeting } from './staffMeetingPolicy.js';
 import { optionalMeetingDialIn } from './meetingDialInDelivery.service.js';
 import { emailActionButton } from '../utils/emailActionButton.js';
 import { supervisionDisplayTitle } from '../utils/supervisionDisplayTitle.js';
@@ -36,7 +40,7 @@ export async function personalMeetingInvitation(rawEvent, userId, { queue = fals
 export async function queueMeetingInvitations(event, userIds) {
   let failed = 0;
   for (const uid of new Set(userIds.map(Number).filter(Boolean))) {
-    try { await personalMeetingInvitation(event,uid,{queue:true}); }
+    try { const invitation=await personalMeetingInvitation(event,uid,{queue:true}); await queuePersonalMeetingCopy(event,invitation); }
     catch (error) { failed++; console.warn('[Meeting invitation] Queue failed',event.id,uid,error.code || 'unknown'); }
   }
   return {failed};
@@ -163,9 +167,9 @@ export async function resolvePersonalMeetingInvitation(token, userId, now = new 
   if (!event) throw Object.assign(new Error('This meeting has ended, was cancelled, or you are no longer invited.'),{status:410});
   const base = await tenantMeetingBase(event.agency_id);
   if ((invitation.meeting_type === 'supervision' && ['IN_PERSON','IN-PERSON'].includes(String(event.modality || '').toUpperCase()))
-    || (invitation.meeting_type !== 'supervision' && event.platform_video_link != null && Number(event.platform_video_link)===0 && !event.google_meet_link)) {
+    || (invitation.meeting_type !== 'supervision' && inPersonMeeting(event))) {
     const tz = event.event_timezone || 'America/Denver';
-    return {joinUrl:null,meeting:{title:event.title || 'Supervision',location:event.location_text || '',
+    return {joinUrl:null,meeting:{title:event.title || 'Supervision',location:meetingLocation(event),
       when:event.all_day ? String(event.start_date).slice(0,10) : `${new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'short',timeZone:tz}).format(parseUtcDate(event.start_at))} (${tz})`}};
   }
   if (invitation.meeting_type === 'supervision') return {joinUrl:joinUrlForSupervision(base,event.participant_join_token || event.join_token || event.id)};
@@ -206,22 +210,28 @@ export async function sendDueMeetingInvitations() {
         await db.execute("UPDATE meeting_email_invitations SET delivery_status='cancelled' WHERE id=?",[invitation.id]);
         continue;
       }
+      const channels=parseMeetingSettings(events[0].meeting_settings_json).invitationChannels || ['email','in_app'];
+      if(channels.includes('in_app'))await (await import('./meetingNotificationDelivery.service.js')).sendMeetingNotificationAttempt(invitation.meeting_type==='supervision'?'supervision':'team',events[0].id,invitation.user_id,{id:'invitation',kind:'invitation',askConfirmation:true,message:''},'in_app');
+      if(channels.includes('sms'))await (await import('./meetingNotificationDelivery.service.js')).sendMeetingNotificationAttempt(invitation.meeting_type==='supervision'?'supervision':'team',events[0].id,invitation.user_id,{id:'invitation',kind:'invitation',askConfirmation:true,message:''},'sms');
+      if(!channels.includes('email')){await db.execute("UPDATE meeting_email_invitations SET delivery_status='none' WHERE id=?",[invitation.id]);continue;}
       const content = meetingInvitationContent({events,joinUrl,dialIn:await optionalMeetingDialIn(events[0],invitation.user_id),recipientUserId:invitation.user_id,
         recipientRsvp:preference?.rsvp,recipientRequired:Number(preference?.is_required ?? 1)===1,
         hostName:[host?.first_name,host?.last_name].filter(Boolean).join(' '),participants,details:await meetingEmailDetails(events[0])});
+      await db.execute("UPDATE meeting_email_invitations SET delivery_status='sending' WHERE id=?",[invitation.id]);
       const result = events[0].meeting_subtype === 'interview'
         ? await (await import('./hiringInterviewReminder.service.js')).sendStaffInterviewEmail(events[0], recipient, joinUrl)
         : (invitation.meeting_type === 'supervision' || events[0].kind==='HUDDLE')
         ? await (await import('./supervisionEmail.service.js')).sendSupervisionEmail({session:events[0],user:recipient,joinUrl})
         : await sendNotificationEmail({agencyId:invitation.agency_id,triggerKey:'meeting_invited',replyToOverride:await meetingReplyTo(events[0]),to:recipientIdentity.email,...content,source:'auto',userId:invitation.user_id,templateType:'meeting_invited'});
-      if (!result?.skipped) await db.execute("UPDATE meeting_email_invitations SET delivery_status=?,sent_at=IF(?='sent',UTC_TIMESTAMP(),NULL),communication_id=? WHERE id=?",[result?.pendingApproval?'approval':'sent',result?.pendingApproval?'approval':'sent',result?.communicationId||null,invitation.id]);
-      else await db.execute('UPDATE meeting_email_invitations SET ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR) WHERE id=?',[invitation.id]);
+      if (!result?.skipped) await db.execute("UPDATE meeting_email_invitations SET delivery_status=?,sent_at=IF(?='sent',UTC_TIMESTAMP(),NULL),communication_id=? WHERE id=?",[notificationTransportReceipt(result,invitation.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held',notificationTransportReceipt(result,invitation.agency_id).accepted?'sent':result?.pendingApproval?'approval':'held',result?.communicationId||null,invitation.id]);
+      else await db.execute("UPDATE meeting_email_invitations SET delivery_status='pending',ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 HOUR) WHERE id=?",[invitation.id]);
     } catch (error) {
       console.warn('[Meeting invitation] Delivery failed',invitation.id,error.code || 'send_failed');
-      await db.execute('UPDATE meeting_email_invitations SET ready_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE) WHERE id=?',[invitation.id]);
+      await db.execute("UPDATE meeting_email_invitations SET delivery_status='review',communication_id=COALESCE(?,communication_id) WHERE id=?",[error.communicationId || null,invitation.id]);
     } finally {
       if (acquired) await db.execute('SELECT RELEASE_LOCK(?)',[lock]);
       db.release();
     }
   }
+  await sendDuePersonalMeetingCopies();
 }

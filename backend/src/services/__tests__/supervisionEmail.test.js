@@ -68,3 +68,12 @@ it('names both people in individual supervision reminders for the supervisor',()
  expect(content.html).toContain('Supervisee');expect(content.html).toContain('Grace Terrones');
  expect(content.text).toContain('Supervisee: Grace Terrones');
 });
+
+it('adds a CPA invitation message and in-person location without requiring a video call',()=>{
+ const content=supervisionEmailBody({...args,meetingTitle:'CPA Meeting',hostLabel:'Clinical Practice Assistant',kind:'invitation',session:{kind:'HUDDLE',session_type:'individual',modality:'IN_PERSON',location_text:'Reception & lounge',meeting_settings_json:{invitationMessage:'Bring <questions> about onboarding.'}}});
+ expect(content.text).toContain('In person: Reception & lounge');expect(content.text).toContain('Message from your host: Bring <questions>');expect(content.html).toContain('Bring &lt;questions&gt;');expect(content.text).not.toContain('Join:');expect(content.html).toContain('room reservation is optional');expect(content.html).not.toContain('Join CPA Meeting');
+});
+it('puts the actual in-person location into calendar links and ICS',()=>{
+ const result=interviewCalendar({startsAt:'2026-12-06T17:00:00Z',endsAt:'2026-12-06T18:00:00Z',title:'CPA Meeting',publicJoinUrl:'https://tenant.test/my-meetings?type=team&meetingId=7',location:'Reception, south building',description:'In-person meeting'});
+ expect(new URL(result.googleUrl).searchParams.get('location')).toBe('Reception, south building');expect(new URL(result.outlookUrl).searchParams.get('location')).toBe('Reception, south building');expect(result.ics).toContain('LOCATION:Reception\\, south building');
+});

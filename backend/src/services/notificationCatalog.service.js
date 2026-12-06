@@ -60,7 +60,7 @@ const TYPES_BY_CATEGORY = {
     'school_provider_slot_verification_completed', 'school_weekday_availability_requested', 'facilitator_availability_push',
     'school_primary_staff_removed', 'public_appointment_request_received',
     'shift_calloff_need_coverage',
-    'supervision_session_scheduled', 'team_meeting_scheduled',
+    'supervision_session_scheduled', 'team_meeting_scheduled', 'meeting_reminder',
     'planned_out_submitted', 'planned_out_acknowledged', 'planned_out_needs_clarification',
     'planned_out_admin_alert'
   ],
@@ -194,6 +194,7 @@ const LABEL_OVERRIDES = {
   supervision_supervisee_completed: 'Supervisee completed supervision',
   supervision_session_scheduled: 'Supervision session scheduled',
   team_meeting_scheduled: 'Team meeting scheduled',
+  meeting_reminder: 'Meeting reminder',
   kudos_earned_admin_digest: 'Kudos administrative digest',
   agency_campaign_opt_out: 'Campaign opt-out'
 };

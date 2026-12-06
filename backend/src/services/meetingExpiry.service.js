@@ -1,3 +1,4 @@
+import { staffMeetingNeedsFinalization, inPersonMeetingSql } from './staffMeetingPolicy.js';
 import pool from '../config/database.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 
@@ -17,6 +18,7 @@ export function pastMeetingDay(end, timeZone, now=new Date()) {
 // Expiration only closes the video room. It does not finalize attendance or payroll.
 // The atomic presence check also protects rooms still in use after midnight.
 export async function expireEmptyMeeting(kind,row,db=pool,now=new Date()) {
+  if(kind==='team' && staffMeetingNeedsFinalization(row,now))return row;
   const config=formats[kind];
   if(!config || !row?.end_at || row[config.ended] || parseUtcDate(row.end_at)>=now) return row;
   let zone=row.event_timezone||row.agency_timezone;
@@ -37,6 +39,7 @@ export async function expireEmptyMeetings(db=pool,now=new Date()) {
     const [rows]=await db.execute(`SELECT m.*,a.timezone AS agency_timezone FROM ${c.table} m
       LEFT JOIN agencies a ON a.id=m.agency_id
       WHERE m.${c.ended} IS NULL AND m.end_at<UTC_TIMESTAMP() AND ${c.scope}
+        ${kind==='team' ? `AND NOT (m.kind='HUDDLE' AND COALESCE(m.meeting_subtype,'') IN ('cpa','mentorship') AND ${inPersonMeetingSql('m')})` : ''}
         AND NOT EXISTS(SELECT 1 FROM ${c.presence} live WHERE live.${c.foreign}=m.id
           AND live.left_at IS NULL AND live.last_seen_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 SECOND))
       ORDER BY m.end_at LIMIT 500`);

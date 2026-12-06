@@ -1,3 +1,4 @@
+import { staffMeetingNeedsFinalization } from './staffMeetingPolicy.js';
 import { recordTrainingAttendance } from './scheduledTrainingAttendance.service.js';
 import { trainingCompensationOverrides } from './scheduledTrainingCompensation.service.js';
 import { isStudentIntern, loadMeetingPayIdentity } from './internMeetingPolicy.service.js';
@@ -373,6 +374,7 @@ async function syncCompensationClaimsUnlocked({
       manualLog = logs[0] || null;
       if (manualLog) [manualAttendees] = await pool.execute('SELECT user_id,claim_policy,covered_claim_id FROM manual_meeting_log_attendees WHERE log_id=?',[manualLog.id]);
     } catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
+    if(!manualLog && staffMeetingNeedsFinalization(row))return {ok:true,skipped:true,error:'in_person_time_confirmation_required',results:[]};
     const meetingSubtype = normalizeMeetingSubtype(row.meeting_subtype ?? row.meetingSubtype);
     const results = [];
     for (const uid of participantIds) {

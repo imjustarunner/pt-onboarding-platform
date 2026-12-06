@@ -1,3 +1,4 @@
+import {guardianReminderSchedule,guardianReminderRuleKey,guardianReminderRowCurrent} from './guardianReminderSchedule.service.js';
 import { readAppointmentNotificationRules, normalizeCustomSessionReminders } from './appointmentNotificationCustomization.service.js';
 import { attachClinicalWorkArchives } from './clinicalWorkArchiveRead.service.js';
 import { readSessionReminderDefaults, saveSessionReminderDefaults, organizationReminderRules } from './sessionReminderDefaults.service.js';
@@ -471,8 +472,7 @@ export async function affiliatedRecipientAllowsChannel(appt, clientId, contact, 
  */
 export async function buildDeliveryPlan(appointmentId, options = {}) {
   const appointment = await Appointment.findById(appointmentId);
-  if (!appointment || appointment.productOrigin === 'auricwell_ehr'
-    || (!options.manual && appointment.notificationMode === 'off')) return { appointment, deliveries: [] };
+  if (!appointment || appointment.productOrigin === 'auricwell_ehr') return { appointment, deliveries: [] };
   const participants = await Appointment.listParticipants(appointmentId);
   const clientIds = [...new Set(participants.map(p => Number(p.clientId)).filter(Boolean))];
   const clientId = clientIds[0];
@@ -486,12 +486,12 @@ export async function buildDeliveryPlan(appointmentId, options = {}) {
       plan.start ||= other.start;
       plan.deliveries.push(...other.deliveries);
     }
-  } else if (!options.manual && isVirtualSession(appointment)) {
+  } else if (!options.manual) {
     for (const otherClientId of clientIds.slice(1)) {
       const family = await appointmentFamilyRecipients(otherClientId, appointment.agencyId);
       for (const recipient of family.recipients) {
         const own = await buildRecipientDeliveryPlan(appointmentId, recipient.userId, otherClientId, null, options);
-        const joinLinks = own.deliveries.filter(delivery => delivery.ruleKey === 'virtual_join_5m');
+        const joinLinks = own.deliveries.filter(delivery => String(delivery.ruleKey || '').startsWith('guardian_override:') || delivery.ruleKey === 'virtual_join_5m');
         if (joinLinks.length) {
           plan.start ||= own.start;
           plan.deliveries.push(...joinLinks.map(delivery => ({
@@ -575,6 +575,18 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
     return true;
   };
 
+  const recipientSchedule=!contact && (recipientGuardianUserId || consent.guardianUserId) ? guardianReminderSchedule(prefs?.reminderLead) : null;
+  if(!manual && recipientSchedule?.mode==='off')return {appointment:appt,start,clientId,prefs,consent,effectiveChannels,deliveries:[]};
+  if(!manual && recipientSchedule?.mode==='custom') {
+    const personal=[];
+    if(prefs?.optionalRemindersEnabled!==false)for(const rule of recipientSchedule.rules)for(const channel of rule.channels || [rule.channel]) {
+      if(!canUseChannel(channel))continue;
+      personal.push({kind:'standard_reminder',ruleKey:guardianReminderRuleKey(rule),channel,offsetMinutes:rule.offsetMinutes,recipientRole:'guardian',requiresConfirmation:!serviceSetting.isSchool,isRequired:false,messageBody:null});
+    }
+    return {appointment:appt,start,clientId,prefs,consent,effectiveChannels,deliveries:personal};
+  }
+  if(!manual && appt.notificationMode==='off')return {appointment:appt,start,clientId,prefs,consent,effectiveChannels,deliveries:[]};
+
   if (manual) return { appointment: appt, start, clientId, prefs, consent, effectiveChannels,
     deliveries: ['email', 'sms', 'in_app'].filter(channel => canUseChannel(channel) && (channel !== 'in_app' || consent.guardianUserId || recipientGuardianUserId))
       .map(channel => ({ kind: 'additional_reminder', ruleKey: 'manual_extra', channel, offsetMinutes: 0,
@@ -606,7 +618,7 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
       channel,
       offsetMinutes: mins,
       recipientRole: 'client',
-      requiresConfirmation: rule.askConfirmation !== false,
+      requiresConfirmation: true,
       isRequired: true,
       templateKey: rule.templateKey || null,
       messageBody: rule.message || null
@@ -618,7 +630,7 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
   if (conf.enabled && prefs?.confirmationRequestsEnabled !== false) {
     for (const channel of conf.channels || ['email']) {
       if (!canUseChannel(channel)) continue;
-      const ask = conf.requireResponse !== false;
+      const ask = true;
       deliveries.push({
         kind: 'confirmation',
         ruleKey: 'booking_confirmation',
@@ -643,7 +655,7 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
   if (prefs?.optionalRemindersEnabled !== false) for (const rule of rules) {
     for (const channel of rule.channels || [rule.channel]) {
       if (!canUseChannel(channel) || (channel === 'in_app' && !consent.guardianUserId && !recipientGuardianUserId)) continue;
-      const ask = rule.askConfirmation !== false && prefs?.confirmationRequestsEnabled !== false;
+      const ask = true;
       deliveries.push({ kind: 'standard_reminder', ruleKey: `${custom ? 'appointment_custom' : 'organization'}:${rule.id}`,
         channel, offsetMinutes: rule.offsetMinutes, recipientRole: 'client', requiresConfirmation: ask,
         isRequired: false, messageBody: rule.message || null });
@@ -1007,7 +1019,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       continue;
     }
 
-    if (appt.notificationMode === 'off' && !['manual_extra','virtual_link'].includes(row.rule_key)) {
+    if (appt.notificationMode === 'off' && !String(row.rule_key || '').startsWith('guardian_override:') && !['manual_extra','virtual_link'].includes(row.rule_key)) {
       await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='appointment_reminders_off' WHERE id=?", [row.id]);
       results.skipped++;
       continue;
@@ -1026,7 +1038,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       results.skipped++;
       continue;
     }
-    if (serviceSetting.isSchool && row.rule_key!=='virtual_link') {
+    if (serviceSetting.isSchool && !String(row.rule_key || '').startsWith('guardian_override:') && row.rule_key!=='virtual_link') {
       const window = schoolAppointmentReminderWindow(appt);
       if (!window || Date.now() >= +window.deadline) {
         await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='school_morning_window_ended' WHERE id=?", [row.id]);
@@ -1177,12 +1189,15 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
     let channel = String(row.channel || 'email');
     if (isInApp) channel = 'in_app';
 
-    const askConfirmation = !serviceSetting.isSchool && sessionRsvpState(appt) !== 'confirmed' && !!row.requires_confirmation;
+    const askConfirmation = !serviceSetting.isSchool && sessionRsvpState(appt) === 'unanswered' && !isJoinOnlyNotice(row);
     const body = serviceSetting.isSchool ? buildSchoolReminder(appt) : sessionReminderMessage({appointment:appt,
       when:sessionReminderTime(appt),requiresConfirmation:askConfirmation,
       message:formatQueuedSessionMessage(appt,row.message_body),nearSession:+parseStartAt(appt.startAt)-Date.now()<=5*3600000});
     const contactBody = minimalContactSessionReminder(appt);
     const prefs = clientId ? await getClientPreferences(appt.agencyId, clientId, consent.guardianUserId, consent) : null;
+    if(!guardianReminderRowCurrent(row,prefs)) {
+      await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='recipient_reminder_override_changed' WHERE id=?",[row.id]);results.skipped++;continue;
+    }
     const participant = participants.find(p => Number(p.clientId) === Number(clientId));
     const optedOut = participant?.receivesReminders === false || (!prefs?.isDefault && prefs?.channels?.[channel] === false)
       || (channel === 'email' && !consent.email)

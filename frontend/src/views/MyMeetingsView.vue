@@ -5,6 +5,10 @@
       <RouterLink class="schedule-link" :to="`${prefix}/my-schedule`"><CalendarDays :size="18" /> My schedule</RouterLink>
     </header>
     <RouterLink v-if="auth.user?.role === 'clinical_practice_assistant'" :to="`${prefix}/hire-orientation`">New hire orientation</RouterLink>
+    <InPersonMeetingFinalizationQueue @saved="load(false)" />
+    <p v-if="['clinical_practice_assistant','provider_plus'].includes(auth.user?.role)">To book your paid meeting, open My schedule, choose a time, and select CPA / Mentorship Meeting. Choose CPA Meeting for onboarding or Mentorship Meeting for ongoing support. Add participants, virtual or in-person format, and optional invitation copies.</p>
+    <button type="button" @click="communicationSearchOpen=!communicationSearchOpen">{{communicationSearchOpen?'Hide communication search':'Search meeting communications'}}</button>
+    <MeetingNotificationCenter v-if="communicationSearchOpen && agencyId" :agency-id="Number(agencyId)" />
     <ManualMeetingLog :agency-id="agencyId" @saved="load(false)" />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template v-if="!selected">
@@ -12,7 +16,7 @@
         <button v-for="card in categoryCards" :key="card.key" class="category-card" :class="card.color" :aria-pressed="category === card.key || (card.key === 'administrative' && isAdminCategory)" @click="chooseCategory(card.key)">
           <span class="category-icon"><component :is="card.icon" :size="25" /></span>
           <span class="category-copy"><strong>{{ card.label }}</strong><span>{{ card.description }}</span></span>
-          <span class="category-count" :aria-label="`${categoryCount(card.key)} attended meetings`">{{ categoryCount(card.key) }}</span>
+          <span class="category-count" :aria-label="`${categoryCount(card.key)} meetings`">{{ categoryCount(card.key) }}</span>
         </button>
       </section>
       <section v-if="category === 'training' && agencyId" class="training-meeting-area" aria-label="Scheduled training">
@@ -20,8 +24,8 @@
         <ScheduledTrainingLog :key="trainingLogVersion" :agency-id="Number(agencyId)" expanded />
       </section>
       <ScheduledTrainingEditor v-if="trainingEditorOpen && agencyId && canScheduleTraining(auth.user)" :agency-id="Number(agencyId)" @close="trainingEditorOpen=false" @saved="trainingLogVersion++;load(false)" />
-      <section class="history-panel" aria-label="Attended meetings">
-        <div class="history-heading"><div><h2>{{ category ? categories[category] : 'All attended meetings' }}</h2><p>{{ total }} {{ total === 1 ? 'record' : 'records' }} · Most recent first</p></div><button v-if="category || from || to || search" @click="category='';from='';to='';search='';load()">View all meetings</button></div>
+      <section class="history-panel" aria-label="My invited and attended meetings">
+        <div class="history-heading"><div><h2>{{ category ? categories[category] : 'All meetings' }}</h2><p>{{ total }} {{ total === 1 ? 'record' : 'records' }} · Most recent first</p></div><button v-if="category || from || to || search" @click="category='';from='';to='';search='';load()">View all meetings</button></div>
         <nav v-if="isAdminCategory" class="admin-tabs" aria-label="Administrative meeting types"><button v-for="key in ['administrative',...adminCategories]" :key="key" :aria-pressed="category===key" @click="chooseCategory(key)">{{ categories[key] }}</button></nav>
         <form class="filters" @submit.prevent="load(false)">
           <label class="search-field">Search meetings<input v-model="search" type="search" placeholder="Meeting or facilitator" /></label>
@@ -29,11 +33,11 @@
           <label>Meeting type<select v-model="category"><option value="">All types</option><option v-for="(label,key) in categories" :key="key" :value="key">{{ label }}</option></select></label><button class="primary" :disabled="loading"><Search :size="16" /> Search</button>
         </form>
         <p v-if="loading" class="empty-state" role="status">Loading meetings…</p>
-        <div v-else-if="!rows.length" class="empty-state"><MessagesSquare :size="32" /><h3>No attended meetings here yet</h3><p>Records appear when attendance is captured. Try another category or clear your filters.</p></div>
+        <div v-else-if="!rows.length" class="empty-state"><MessagesSquare :size="32" /><h3>No meetings here yet</h3><p>Invited meetings appear before they start. Open a record for meeting details, shared notes and available summaries. Try another category or clear your filters.</p></div>
         <div v-if="rows.length" class="table-heading" aria-hidden="true"><span>Date &amp; time</span><span>Meeting</span><span>Participants</span><span>Record</span></div>
         <button v-for="row in rows" :key="`${row.type}:${row.id}`" class="meeting-row" @click="openMeeting(row)">
           <span class="date-cell"><strong>{{ day(row.start_at) }}</strong><span>{{ time(row.start_at) }} – {{ time(row.end_at) }}</span></span>
-          <span class="title-cell"><span class="type-badge">{{ categories[row.category] || friendly(row.category) }}</span><strong>{{ row.title }}</strong><span v-if="row.facilitator">Facilitator: {{ row.facilitator }}</span></span>
+          <span class="title-cell"><span class="type-badge">{{ categories[row.category] || friendly(row.category) }}</span><strong>{{ row.title }}</strong><span v-if="row.inPerson">In person · {{row.location || 'Meeting point not recorded'}}</span><span v-if="row.facilitator">Facilitator: {{ row.facilitator }}</span></span>
           <span class="participant-cell"><span class="avatars" aria-hidden="true"><span v-for="person in (row.participants || []).slice(0,3)" :key="person.identity || person.user_id" class="avatar">{{ initials(person.name) }}</span></span><span>{{ (row.participants || []).slice(0,3).map(p=>p.name).join(', ') || 'See attendance record' }}<template v-if="row.participants?.length>3"> +{{ row.participants.length-3 }} more</template></span></span>
           <span class="record-cell"><span class="status-badge">{{ statusLabel(row) }}</span><span v-if="['queued','generating'].includes(row.summary_status)">Summary generating…</span><span class="open-record">View record <ArrowRight :size="16" /></span></span>
         </button>
@@ -51,6 +55,9 @@
         <section v-if="['Overview','Documents'].includes(tab) && detail.training" class="record-section"><h3>Training topic &amp; assets</h3><p>{{detail.training.topic}}</p><ul><li v-for="asset in detail.training.assets" :key="asset.id"><button type="button" @click="downloadTrainingAsset(asset)">{{asset.filename}}</button></li></ul></section>
         <section v-if="tab === 'Overview' && detail.summary" class="record-section"><h3>Summary</h3><div class="summary-markdown" v-html="summaryHtml" /></section>
         <p v-if="detail.attended===false" class="privacy-note">Shared notes for your invitation. No attendance was recorded for you; private notes and transcript access are not included.</p>
+        <p v-if="detail.meeting.inPerson">In person · {{detail.meeting.location || 'Meeting point not recorded'}}</p>
+        <p v-if="detail.meeting.finalizationPending">Actual time is awaiting the host’s confirmation.</p>
+        <InPersonMeetingFinalizer v-if="detail.meeting.canFinalize" :event-id="Number(detail.meeting.id)" @saved="openMeeting(selected)" />
         <section v-if="tab === 'Overview'" class="overview-grid">
           <div v-if="detail.attended!==false" class="record-section"><h3>Participants &amp; attendance</h3><p class="muted">Recorded attendance and join history.</p>
             <ul class="attendance-list"><li v-for="person in detail.attendance" :key="person.user_id"><span class="avatar" aria-hidden="true">{{ initials(person.name) }}</span><div><strong>{{ person.name }} · {{ Math.round(person.total_seconds / 60) }} minutes</strong><span v-if="person.first_joined_at">{{ time(person.first_joined_at) }} – {{ person.last_left_at ? time(person.last_left_at) : 'Departure not recorded' }}</span></div></li>
@@ -79,6 +86,9 @@
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
+import InPersonMeetingFinalizationQueue from '../components/meetings/InPersonMeetingFinalizationQueue.vue';
+import InPersonMeetingFinalizer from '../components/meetings/InPersonMeetingFinalizer.vue';
+import MeetingNotificationCenter from '../components/meetings/MeetingNotificationCenter.vue';
 import ManualMeetingLog from '../components/meetings/ManualMeetingLog.vue';
 import ScheduledTrainingLog from '../components/schedule/ScheduledTrainingLog.vue';
 import ScheduledTrainingEditor from '../components/schedule/ScheduledTrainingEditor.vue';
@@ -103,6 +113,7 @@ const tabs = computed(() => allTabs.filter(name => {
   if (detail.value?.attended===false) return ['Overview','Summary'].includes(name);
   return !detail.value?.training || !['Tasks by person','Suggested next steps'].includes(name);
 }));
+const communicationSearchOpen=ref(false);
 const counts=ref({}),total=ref(0);
 const category=ref(Object.hasOwn(categories,route.query.category) ? route.query.category : ''),from=ref(''),to=ref(''),search=ref(''),rows=ref([]),hasMore=ref(false),loading=ref(false),error=ref('');
 const selected=ref(null),detail=ref(null),detailLoading=ref(false),tab=ref(allTabs.includes(route.query.meetingTab || (!props.embedded && route.query.tab)) ? (route.query.meetingTab || route.query.tab) : 'Overview'),note=ref(''),noteDirty=ref(false),saving=ref(false),noteSaved=ref(false);
@@ -131,7 +142,12 @@ const initials=name=>String(name||'').split(/\s+/).filter(Boolean).slice(0,2).ma
 const day=value=>parseScheduleUtcInstant(value)?.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})||'—';
 const time=value=>parseScheduleUtcInstant(value)?.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})||'—';
 const duration=(start,end)=>{const a=parseScheduleUtcInstant(start),b=parseScheduleUtcInstant(end);return a&&b&&b>a?`${Math.round((b-a)/60000)} minutes scheduled`:'Duration not recorded';};
-const statusLabel=row=>row.meeting_completed_at||row.live_ended_at||row.completedAt||String(row.status).toUpperCase()==='FINALIZED'?'Completed':String(row.status).toUpperCase()==='CANCELLED'?'Cancelled':'Attendance recorded';
+const statusLabel=row=>{
+ if(String(row.status).toUpperCase()==='CANCELLED')return 'Cancelled';
+ if(row.meeting_completed_at || row.live_ended_at || row.completedAt || String(row.status).toUpperCase()==='FINALIZED')return 'Completed';
+ if(row.finalizationPending)return 'Awaiting host time confirmation';
+ return parseScheduleUtcInstant(row.start_at || row.startAt)>new Date()?'Scheduled':'Attendance recorded';
+};
 const detailQuery=()=>({ ...route.query,type:selected.value.type,meetingId:selected.value.id,[props.embedded?'meetingTab':'tab']:tab.value });
 function chooseCategory(key){category.value=key;void load();}
 watch(()=>route.query.category,value=>{if(Object.hasOwn(categories,value))chooseCategory(value);});

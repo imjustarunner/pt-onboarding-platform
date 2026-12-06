@@ -1,3 +1,5 @@
+vi.mock('../meetingNotificationDelivery.service.js',()=>({sendMeetingNotificationAttempt:vi.fn(async()=>({ok:true}))}));
+vi.mock('../meetingPersonalCopies.service.js',()=>({queuePersonalMeetingCopy:vi.fn(),sendDuePersonalMeetingCopies:vi.fn()}));
 vi.mock('../meetingRecipientIdentity.service.js',()=>({resolveMeetingRecipient:async({user})=>({email:user.email,displayName:[user.first_name,user.last_name].filter(Boolean).join(' '),calendarAccountEmail:user.email})}));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invitationKey, meetingInvitationContent, reminderMinutes } from '../meetingInvitationPolicy.js';
@@ -195,4 +197,9 @@ it.each(['town_hall','huddle','training','interview'])('keeps the join link and 
   expect(result.text).toContain(url);
   expect(result.html).not.toContain('?rsvp=');
   expect(result.text).not.toContain('Please RSVP');
+});
+
+it('includes the optional host message and real meeting point in an in-person invitation, escaping HTML',()=>{
+ const result=meetingInvitationContent({events:[{...event,platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON',locationText:'Lobby & reception',invitationMessage:'Bring <questions>\nMeet at reception.'}}],joinUrl:'https://tenant2.example.com/join/invitation/private',hostName:'Test host'});
+ expect(result.text).toContain('In person: Lobby & reception');expect(result.text).toContain('Message from your host: Bring <questions>');expect(result.html).toContain('Bring &lt;questions&gt;');expect(result.html).toContain('Lobby &amp; reception');expect(result.text).toContain('Details:');expect(result.text).not.toContain('Join:');
 });

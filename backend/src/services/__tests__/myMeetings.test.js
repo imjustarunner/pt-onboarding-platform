@@ -114,3 +114,18 @@ it('lets an invited non-attendee read shared notes while withholding transcript,
  const detail=await myMeetingDetail('team',7,10);expect(detail).toMatchObject({attended:false,summary:'Summary',transcript:'',personalNote:'',attendance:[],attendanceLog:[]});
  expect(mocks.execute.mock.calls.some(([sql])=>sql.includes('FROM meeting_personal_notes'))).toBe(false);
 });
+
+it('makes upcoming invitations available across meeting types with their meeting point',async()=>{
+ mocks.execute.mockImplementation(async sql=>sql.includes('SELECT m.id') && sql.includes('provider_schedule_events')?[[{id:7,agency_id:2,provider_id:10,title:'Future onboarding',kind:'HUDDLE',meeting_subtype:'cpa',status:'ACTIVE',start_at:'2099-12-06 17:00:00',end_at:'2099-12-06 18:00:00',platform_video_link:0,meeting_settings_json:{modality:'IN_PERSON',locationText:'Reception',personalEmailInviteeIds:[11]}}]]:[[]]);
+ const result=await listMyMeetings({agencyId:2,userId:11});expect(result.meetings[0]).toMatchObject({title:'Future onboarding',inPerson:true,location:'Reception',canFinalize:false});expect(result.meetings[0].meeting_settings_json).toBeUndefined();
+ const sql=mocks.execute.mock.calls.find(([query])=>query.includes('SELECT m.id') && query.includes('provider_schedule_events'))[0];expect(sql).not.toContain('m.start_at<UTC_TIMESTAMP()');expect(sql).toContain('invited.user_id=11');
+});
+
+it('includes upcoming invited supervision without requiring past attendance',async()=>{
+ mocks.execute.mockImplementation(async(sql,args)=>sql.includes('SELECT m.id')&&args[0]==='supervision'?[[{id:8,agency_id:2,supervisor_user_id:12,session_type:'individual',start_at:'2099-12-06 17:00:00',status:'SCHEDULED'}]]:[[]]);
+ const result=await listMyMeetings({agencyId:2,userId:10});expect(result.meetings[0]).toMatchObject({type:'supervision',category:'supervision'});const sql=mocks.execute.mock.calls.find(([sql,args])=>sql.includes('SELECT m.id')&&args[0]==='supervision')[0];expect(sql).not.toContain('m.start_at<UTC_TIMESTAMP()');expect(sql).toContain('invited.user_id=10');
+});
+it('shows upcoming interviews only to invited staff with hiring access',async()=>{
+ mocks.execute.mockImplementation(async(sql,args)=>sql.includes('SELECT m.id')&&args[0]==='team'?[[{id:7,interview_id:4,title:'Upcoming interview',meeting_subtype:'interview',start_at:'2099-12-06 17:00:00'}]]:[[]]);mocks.interviewAccess.mockResolvedValue(true);
+ expect((await listMyMeetings({agencyId:2,userId:12,actor:{id:12,role:'staff'}})).meetings).toHaveLength(1);mocks.interviewAccess.mockResolvedValue(false);expect((await listMyMeetings({agencyId:2,userId:10})).meetings).toEqual([]);
+});

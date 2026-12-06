@@ -3888,7 +3888,7 @@ export const createSupervisionSession = async (req, res, next) => {
             sessionType,
             refreshSchedule: true
           }
-        }).catch((err) => {
+        },{context:{inAppOnly:true}}).catch((err) => {
           console.warn('[supervision] schedule notify failed', uid, err?.message || err);
           return null;
         })));

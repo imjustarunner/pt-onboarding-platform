@@ -34,3 +34,5 @@ it('keeps added reminders visible through the real appointment editor shell',asy
  expect(wrapper.props('customReminders')[0].offsetMinutes).toBe(1440);
  expect(wrapper.getComponent(Header).props('customReminders')).toEqual(wrapper.props('customReminders'));
 });
+
+it('keeps session confirmation enabled even when an older reminder rule disabled it',async()=>{wrapper=mount(Editor,{props:{agencyId:377,rules:[{id:'legacy',channels:['email'],offsetMinutes:60,askConfirmation:false}]}});await flushPromises();const confirmation=wrapper.findAll('label').find(label=>label.text().includes('Appointment confirmation is always available')).find('input');expect(confirmation.element.checked).toBe(true);expect(confirmation.element.disabled).toBe(true);});

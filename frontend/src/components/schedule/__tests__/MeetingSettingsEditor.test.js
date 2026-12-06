@@ -81,3 +81,15 @@ it('turns off RSVP without changing the configured reminder times', async () => 
   expect(wrapper.emitted('update:modelValue').at(-1)[0]).toEqual({ ...settings(), rsvpEnabled: false });
   wrapper.unmount();
 });
+
+it('offers an explicit additional personal invitation only for selected people with an address on file',async()=>{
+ const wrapper=await mountEditor(false,{type:'cpa',invitees:[{id:101,firstName:'Test',lastName:'Provider',hasPersonalEmail:true},{id:102,firstName:'Test',lastName:'Intern',hasPersonalEmail:false}]});
+ const labels=wrapper.findAll('label').filter(label=>label.text().includes('Also invite their personal email also'));
+ expect(labels).toHaveLength(2);expect(labels[0].get('input').element.checked).toBe(false);expect(labels[1].get('input').element.disabled).toBe(true);
+ await labels[0].get('input').setValue(true);expect(wrapper.emitted('update:modelValue').at(-1)[0].personalEmailInviteeIds).toEqual([101]);expect(api.put).not.toHaveBeenCalled();wrapper.unmount();
+});
+it('includes optional invitation text and an in-person meeting point without requiring a room',async()=>{
+ const wrapper=await mountEditor(false,{type:'mentorship',format:'IN_PERSON'});expect(wrapper.text()).toContain('A room reservation is optional and separate');expect(wrapper.text()).toContain('existing unpaid-intern');
+ await wrapper.get('textarea').setValue('Please bring your onboarding questions.');expect(wrapper.emitted('update:modelValue').at(-1)[0].invitationMessage).toBe('Please bring your onboarding questions.');
+ const location=wrapper.findAll('label').find(label=>label.text().includes('Where are you meeting?'));await location.get('input').setValue('Reception desk');expect(wrapper.emitted('update:modelValue').at(-1)[0].locationText).toBe('Reception desk');wrapper.unmount();
+});

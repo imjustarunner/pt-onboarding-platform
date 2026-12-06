@@ -1,3 +1,5 @@
+import { meetingNotificationChannelOptions, getMeetingNotificationCenter, putMeetingNotificationCenter, getMeetingEmailRecord, searchMeetingCommunications } from '../controllers/meetingCommunications.controller.js';
+import { listPendingInPersonMeetings, getInPersonFinalization, previewInPersonFinalization, saveInPersonFinalization } from '../controllers/scheduledMeetingFinalization.controller.js';
 import { meetingDialInController } from '../controllers/meetingDialIn.controller.js';
 import { trainingRsvp,trainingCalendar,getTrainingRoster,createTraining,getTraining,updateTraining,trainingHand,uploadTrainingAsset,downloadTrainingAsset,deleteTrainingAsset,trainingLogs } from '../controllers/scheduledTraining.controller.js';
 import { getManualMeetingOptions, previewManualMeetingLog, createManualMeetingLog, resolveManualMeetingLog } from '../controllers/manualMeetingLog.controller.js';
@@ -70,6 +72,11 @@ router.get('/:eventId/interview-question', getInterviewQuestion);
 router.put('/:eventId/interview-question', putInterviewQuestion);
 
 // Static paths before /:eventId
+router.get('/notification-channel-options', meetingNotificationChannelOptions);
+router.get('/notification-history', searchMeetingCommunications);
+router.get('/notification-center/:type/:meetingId', getMeetingNotificationCenter);
+router.put('/notification-center/:type/:meetingId', putMeetingNotificationCenter);
+router.get('/notification-center/:type/:meetingId/emails/:communicationId', getMeetingEmailRecord);
 router.get('/training-calendar',trainingCalendar);
 router.get('/training-roster',getTrainingRoster);
 router.post('/training',createTraining);
@@ -82,6 +89,10 @@ router.post('/:eventId/training/assets',multer({storage:multer.memoryStorage(),l
 router.get('/:eventId/training/assets/:assetId',downloadTrainingAsset);
 router.delete('/:eventId/training/assets/:assetId',deleteTrainingAsset);
 
+router.get('/in-person-finalizations', listPendingInPersonMeetings);
+router.get('/:eventId/in-person-finalization', getInPersonFinalization);
+router.post('/:eventId/in-person-finalization/preview', previewInPersonFinalization);
+router.post('/:eventId/in-person-finalization', saveInPersonFinalization);
 router.get('/manual-log/options', getManualMeetingOptions);
 router.post('/manual-log/preview', previewManualMeetingLog);
 router.post('/manual-log', createManualMeetingLog);
