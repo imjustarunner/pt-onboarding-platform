@@ -1347,6 +1347,7 @@ app.use((err, req, res, next) => {
       ...(['SMS_DELIVERY_REVIEW_REQUIRED','SMS_ACCEPTANCE_RECORDING_PENDING','SMS_PROVIDER_REJECTED','SMS_NOT_SUBMITTED'].includes(err.code) ? {
         code: err.code, ...(err.requiresDeliveryReview ? { requiresDeliveryReview: true, details: { messageLogId: Number(err.details?.messageLogId), deliveryOutcome: err.details?.deliveryOutcome } } : {})
       } : {}),
+      ...(['CONVERSA_INTENT_INVALID','CONVERSA_INTENT_CONFLICT','CONVERSA_SEND_REVIEW_REQUIRED','CONVERSA_SEND_ALREADY_RECORDED','CONVERSA_SEND_NOT_SUBMITTED'].includes(err.code) ? { code: err.code, details: { intentId: Number(err.details?.intentId) || null } } : {}),
       ...(err.code === 'INSURANCE_VERIFICATION_REQUIRED' ? { code: err.code, clientId: Number(err.details?.clientId), agencyId: Number(err.details?.agencyId) } : {}),
       ...(err.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED' ? { code: err.code, availability: err.availability } : {}),
       ...(['ACTIVITY_REVIEW_REQUIRED','MFA_REQUIRED','MFA_FRESH_REQUIRED','SELF_APPROVAL_FORBIDDEN','INVALID_REVIEW_REQUEST','INVALID_REVIEW','LOGIN_PROTECTION_UNAVAILABLE','EMAIL_RECIPIENT_REQUIRED','ACCOUNT_DISABLED','ACCOUNT_UNAVAILABLE'].includes(err.code) ? { code: err.code } : {}),
@@ -2678,6 +2679,15 @@ if (shouldStartServerBackgroundJobs()) {
     try {
       const { reconcileSupportTicketEmailDeliveries } = await import('./services/supportTicketEmailDeliveryReconcile.service.js');
       await reconcileSupportTicketEmailDeliveries();
+      // Enable only after the migration/capture/backfill and synthetic MySQL
+      // validation gates. The reader's existing exact reconciliation remains.
+      if (process.env.CONVERSA_EMAIL_PROJECTION_WORKER === 'true') {
+        try {
+          const { drainTicketProjectionWork } = await import('./services/ticketEmailProjectionWork.service.js');
+          const result = await drainTicketProjectionWork({ limit: 10 });
+          if (result.deferred || result.recordingFailed) console.warn('[conversa-projection]', result);
+        } catch (error) { console.warn('[conversa-projection]', error?.code || 'worker_failed'); }
+      }
       if (Date.now() - lastSupportGmailReconciliationAt >= 5 * 60 * 1000) {
         lastSupportGmailReconciliationAt = Date.now();
         try {

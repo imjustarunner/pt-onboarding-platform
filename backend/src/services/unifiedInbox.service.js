@@ -32,6 +32,7 @@ import { groupKeyForIdentity, listUserDepartmentalGroupKeys } from './department
 import { INBOX_REVIEW_CATEGORIES } from './messageInboxPolicy.js';
 import { markSupportTicketRead } from './supportTicketRead.service.js';
 import { resolveConversationEmailTicket } from './conversationTicketAssociation.service.js';
+import { assertConversaIntentScope } from './conversaSendIntent.service.js';
 
 export async function loadGroupEmailInboxScope({ agencyId, userId, viewer = null }) {
   const [inboxes, keys, [managedGroups], [memberGroups]] = await Promise.all([
@@ -440,9 +441,10 @@ async function resolveConversationSendMailbox(conv, inbox, userId) {
   return resolveEmailSendMailbox({ agencyId: conv.agency_id || inbox?.agency_id, userId, inbox, keepMessagesRoute });
 }
 
-export async function replyToConversation(conversationId, payload, { userId } = {}) {
+export async function replyToConversation(conversationId, payload, { userId, intentContext = null } = {}) {
   const conv = await CommunicationConversation.findById(conversationId);
   if (!conv) throw new Error('Conversation not found');
+  if (intentContext) assertConversaIntentScope(intentContext, userId, conv.agency_id);
   const emailWorkTicket = await resolveConversationEmailTicket(conv, pool);
   const workTicketId = emailWorkTicket?.id || (conv.channel !== 'email' ? conv.support_ticket_id : null);
   if (withGroupEmailMetadata({ ...conv, support_ticket_id: workTicketId }, userId).is_ticketed_group) {
@@ -452,7 +454,7 @@ export async function replyToConversation(conversationId, payload, { userId } = 
   if (['sms', 'call', 'voicemail'].includes(String(conv.channel || ''))) {
     const isInternal = String(payload.mode || '').toLowerCase() === 'internal' || !!payload.isInternalNote;
     if (String(conv.channel) === 'sms' && !isInternal) {
-      return replySmsConversation(conversationId, conv, payload, { userId });
+      return replySmsConversation(conversationId, conv, payload, { userId, intentContext });
     }
     if (!isInternal) {
       throw new Error('External reply is only available for email and SMS. Use Internal note for call/voicemail threads.');
@@ -562,7 +564,7 @@ export async function replyToConversation(conversationId, payload, { userId } = 
     const subject = payload.subject || conv.subject || '(no subject)';
     const originalAttachments = original ? await loadOutboundAttachments(original.id) : [];
     const forwarded = await composeNewEmail({
-      agencyId: conv.agency_id, inboxId: conv.inbox_id, userId,
+      agencyId: conv.agency_id, inboxId: conv.inbox_id, userId, intentContext,
       payload: {
         ...payload, to, cc, bcc: bccFinal, attachments: [...originalAttachments, ...(payload.attachments || [])],
         subject: /^fwd:/i.test(subject) ? subject : `Fwd: ${subject}`,
@@ -614,6 +616,7 @@ export async function replyToConversation(conversationId, payload, { userId } = 
       undoExpiresAt: when,
       sentAt: null
     });
+    if (intentContext) await intentContext.linkReference({ conversationId, messageId: msgId });
     await prepareMessageAttachments(msgId, payload.attachments);
     await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
     await CommunicationConversation.updateMessage(msgId, { sendStatus: 'scheduled' });
@@ -646,6 +649,7 @@ export async function replyToConversation(conversationId, payload, { userId } = 
     sentAt: null
   });
 
+  if (intentContext) await intentContext.linkReference({ conversationId, messageId: msgId });
   await prepareMessageAttachments(msgId, payload.attachments);
   await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
   const sendResult = await deliverPreparedMessage(msgId, () => deliverOutboundEmail({
@@ -1030,7 +1034,8 @@ function escapeHtml(s) {
 
 const plainTextToHtml = plainEmailHtml;
 
-export async function composeNewEmail({ agencyId, inboxId, userId, payload, appointmentReplyRouting = false }) {
+export async function composeNewEmail({ agencyId, inboxId, userId, payload, appointmentReplyRouting = false, intentContext = null }) {
+  if (intentContext) assertConversaIntentScope(intentContext, userId, agencyId);
   if(payload._schoolContact){
     const {validateSchoolContactStaffDraft}=await import('./schoolContactStaffEmail.service.js');
     await validateSchoolContactStaffDraft({agencyId,userId,draft:payload});
@@ -1149,6 +1154,7 @@ export async function composeNewEmail({ agencyId, inboxId, userId, payload, appo
       undoExpiresAt: when,
       sentAt: null
     });
+    if (intentContext) await intentContext.linkReference({ conversationId: conv.id, messageId: msgId });
     await prepareMessageAttachments(msgId, payload.attachments);
     await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
     await CommunicationConversation.updateMessage(msgId, { sendStatus: 'scheduled' });
@@ -1179,6 +1185,7 @@ export async function composeNewEmail({ agencyId, inboxId, userId, payload, appo
     sentAt: null
   });
 
+  if (intentContext) await intentContext.linkReference({ conversationId: conv.id, messageId: msgId });
   await prepareMessageAttachments(msgId, payload.attachments);
   await recordEmailDeliveryChoice(msgId, userId, deliveryPlan);
   const sendResult = await deliverPreparedMessage(msgId, async () => {
@@ -1227,7 +1234,7 @@ function previewText(text) {
     .slice(0, 240) || null;
 }
 
-async function replySmsConversation(conversationId, conv, payload, { userId } = {}) {
+async function replySmsConversation(conversationId, conv, payload, { userId, intentContext = null } = {}) {
   const text = String(payload.text || '').trim();
   if (!text) throw new Error('Message text is required');
 
@@ -1249,7 +1256,7 @@ async function replySmsConversation(conversationId, conv, payload, { userId } = 
     body: text,
     numberId: payload.numberId,
     threadKey,
-    supportInbox: payload.supportInbox === true
+    supportInbox: payload.supportInbox === true, intentContext
   });
 
   // The accepted SMS already has a durable message log. Updating its inbox

@@ -200,6 +200,15 @@ export const getMobileSmsRecipients = mobile(async (req, res) => {
   }) });
 });
 
+export const getMobileSubmissionStatus = mobile(async (req, res, next) => {
+  const lines = await listMobileSmsLines(req);
+  const { readSubmissionStatus } = await import('./conversaSubmissionStatus.controller.js');
+  const scoped = Object.assign(Object.create(req), { user: { id: req.quickView.userId, role: 'quick_view' },
+    conversaMobileLineIds: new Set(lines.map(line => Number(line.numberId))),
+    conversaMobileAgencyIds: new Set(lines.map(line => Number(line.agencyId))) });
+  return readSubmissionStatus(scoped, res, next);
+});
+
 export const postMobileSms = mobile(async (req, res, next) => {
   const { clientId, guardianUserId, body } = req.body || {};
   const numberId = Number(req.body?.numberId);
@@ -210,7 +219,8 @@ export const postMobileSms = mobile(async (req, res, next) => {
   const { sendMessage } = await import('./message.controller.js');
   const scoped = Object.assign(Object.create(req), {
     user: { id: req.quickView.userId },
-    body: { clientId, guardianUserId, body, numberId, startNewConversation: true }
+    body: { clientId, guardianUserId, body, numberId, startNewConversation: true,
+      ...(req.body?.conversaIntentId != null ? { conversaIntentId:req.body.conversaIntentId } : {}) }
   });
   return sendMessage(scoped, res, next);
 });

@@ -13,6 +13,7 @@ import NotificationGatekeeperService from './notificationGatekeeper.service.js';
 import VonageService from './vonage.service.js';
 import { resolveClinicalSmsLine } from './clinicalSmsLine.service.js';
 import { dispatchClinicalSmsAttempt } from './clinicalSmsAttempt.service.js';
+import { makeConversaSendIntent, withConversaSendIntent, assertConversaIntentScope } from './conversaSendIntent.service.js';
 
 function parseIntOrNull(v) {
   const n = parseInt(v, 10);
@@ -48,7 +49,7 @@ export async function sendClinicalSms({
   body,
   numberId = null,
   mediaUrls = null,
-  guardianUserId = null, auditUserId = null, threadKey = null, relayRecipient = null, preview = false, startsParentContactConversation = false, supportInbox = false
+  guardianUserId = null, auditUserId = null, threadKey = null, relayRecipient = null, preview = false, startsParentContactConversation = false, supportInbox = false, conversaIntentId = null, submissionIntent = null, queueDispatchId = null, queueDispatchAgencyId = null, intentContext = null
 } = {}) {
   const uid = parseIntOrNull(userId);
   const cid = parseIntOrNull(clientId);
@@ -209,36 +210,52 @@ export async function sendClinicalSms({
   };
   if (hasMedia) outboundMetadata.media_urls = mediaUrls;
 
-  const outboundLog = await MessageLog.createOutbound({
-    agencyId: targetAgencyId || null,
-    userId: uid,
-    assignedUserId,
-    numberId: resolvedNumberId,
-    ownerType,
-    clientId: cid,
-    agencyContactId: aid,
-    body: authored.body,
-    fromNumber,
-    toNumber: targetPhone,
-    // This durable row is recorded before transport I/O. A process crash at
-    // any later point leaves a conservative review state, not a retryable failure.
-    deliveryStatus: 'unknown',
-    providerMessageSid: null,
-    metadata: outboundMetadata
-  });
+  const intent = submissionIntent || ((conversaIntentId != null || queueDispatchId != null) ? makeConversaSendIntent({ key: conversaIntentId, queueId: queueDispatchId,
+    actorId: uid, agencyId: targetAgencyId, operation: queueDispatchId != null ? 'sms_queue_dispatch' : 'clinical_sms',
+    payload: { clientId: cid, contactId: aid, guardianUserId: recipient?.guardianUserId || null,
+      fromNumber, targetPhone, numberId: resolvedNumberId, text, mediaUrls: hasMedia ? mediaUrls : null,
+      startsParentContactConversation, threadKey, supportInbox } }) : null);
+  if (intent || intentContext) assertConversaIntentScope(intent || intentContext, uid, targetAgencyId);
+  if (queueDispatchId != null && Number(queueDispatchAgencyId) !== Number(targetAgencyId)) {
+    throw Object.assign(new Error('The queued text no longer belongs to its reviewed organization. Review before sending.'), { status: 409, code: 'CONVERSA_INTENT_CONFLICT' });
+  }
+  const dispatch = async (context) => {
+    const outboundLog = await MessageLog.createOutbound({
+      agencyId: targetAgencyId || null,
+      userId: uid,
+      assignedUserId,
+      numberId: resolvedNumberId,
+      ownerType,
+      clientId: cid,
+      agencyContactId: aid,
+      body: authored.body,
+      fromNumber,
+      toNumber: targetPhone,
+      // This durable row is recorded before transport I/O. A process crash at
+      // any later point leaves a conservative review state, not a retryable failure.
+      deliveryStatus: 'unknown',
+      providerMessageSid: null,
+      metadata: context ? { ...outboundMetadata, conversaSendIntentId: context.intentId } : outboundMetadata
+    });
+    if (context) await context.linkReference({ messageLogId: outboundLog?.id });
 
-  const { messageLog: updated } = await dispatchClinicalSmsAttempt({
-    attemptId: outboundLog?.id,
-    send: () => VonageService.sendSms({ purpose: 'care', requireConfirmedCare, agencyId: targetAgencyId, clientId: cid || contact?.client_id || null, recipientUserId: recipient?.guardianUserId ?? null,
-      to: MessageLog.normalizePhone(targetPhone) || targetPhone,
-      from: MessageLog.normalizePhone(fromNumber) || fromNumber,
-      body: authored.body, senderFirstName: authored.senderFirstName,
-      mediaUrl: hasMedia ? mediaUrls : null
-    }),
-    persist: outcome => MessageLog.recordClinicalSmsOutcome(outboundLog.id, {
-      agencyId: targetAgencyId || null, userId: uid, ...outcome
-    })
-  });
+    const { messageLog: updated } = await dispatchClinicalSmsAttempt({
+      attemptId: outboundLog?.id,
+      send: () => VonageService.sendSms({ purpose: 'care', requireConfirmedCare, agencyId: targetAgencyId, clientId: cid || contact?.client_id || null, recipientUserId: recipient?.guardianUserId ?? null,
+        to: MessageLog.normalizePhone(targetPhone) || targetPhone,
+        from: MessageLog.normalizePhone(fromNumber) || fromNumber,
+        body: authored.body, senderFirstName: authored.senderFirstName,
+        mediaUrl: hasMedia ? mediaUrls : null
+      }),
+      persist: outcome => MessageLog.recordClinicalSmsOutcome(outboundLog.id, {
+        agencyId: targetAgencyId || null, userId: uid, ...outcome
+      })
+    });
+
+    return { outboundLog, updated };
+  };
+  const { outboundLog, updated } = intent ? await withConversaSendIntent(intent, dispatch,
+    { database: pool, summarize: result => ({ messageLogId: result.updated?.id || result.outboundLog?.id }) }) : await dispatch(intentContext);
 
   // From here on, acceptance is authoritative. Projection/audit failures are
   // repairable local work, not reasons to mark an accepted text rejected.

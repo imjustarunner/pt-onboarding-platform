@@ -78,7 +78,25 @@ const showCompose = ref(false);
 const mobileFiltersOpen = ref(false);
 const prefs = ref({ personalEmailNotify: false, digestHours: 48, lastInboxDigestAt: null });
 
-let draftTimer = null;
+const draftTimers = new Map();
+const draftWrites = new Map();
+
+function saveConversationDraft(id, text) {
+  const previous = draftWrites.get(id) || Promise.resolve();
+  const write = previous.catch(() => {}).then(() => api.patch(
+    `/communications/conversations/${id}`, { draftBody: text }, { skipGlobalLoading: true }
+  ));
+  draftWrites.set(id, write);
+  return write.finally(() => {
+    if (draftWrites.get(id) === write) draftWrites.delete(id);
+  });
+}
+
+function clearSentDraft(id) {
+  clearTimeout(draftTimers.get(id));
+  draftTimers.delete(id);
+  return saveConversationDraft(id, '');
+}
 const cacheKey = () => `${authStore.user?.id || ''}:${resolvedAgencyId.value || ''}`;
 const viewLists = new Map();
 let displayedListKey = null;
@@ -373,12 +391,11 @@ async function refreshTicket() {
 function onDraftInput(text, conversationId) {
   const id = conversationId || selectedId.value;
   if (!id) return;
-  clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => {
-    api.patch(`/communications/conversations/${id}`, { draftBody: text }, {
-      skipGlobalLoading: true
-    }).catch(() => {});
-  }, 800);
+  clearTimeout(draftTimers.get(id));
+  draftTimers.set(id, setTimeout(() => {
+    draftTimers.delete(id);
+    saveConversationDraft(id, text).catch(() => {});
+  }, 800));
 }
 
 async function sendReply(data) {
@@ -546,7 +563,7 @@ onUnmounted(() => {
   saveSnapshot();
   disposed = true; listRequestId += 1; detailRequestId += 1; attentionRequestId += 1; inboxRequestId += 1;
   activeListRequest?.controller.abort();
-  clearTimeout(draftTimer);
+  for (const timer of draftTimers.values()) clearTimeout(timer);
   clearTimeout(searchDebounce);
   clearInterval(mailboxPoll);
   window.removeEventListener('focus', refreshSharedState);
@@ -705,6 +722,7 @@ defineExpose({ refreshAll });
         :organization-slug="route.params?.organizationSlug || ''"
         :claim-busy="claimBusy"
         :viewer-id="authStore.user?.id"
+        :clear-sent-draft="clearSentDraft"
         :can-close-ticket="['admin', 'super_admin', 'support'].includes(authStore.user?.role)"
         :ticket-archive-busy="ticketArchiveBusy"
         @close-and-archive="closeAndArchiveTicket()"

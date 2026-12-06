@@ -1623,7 +1623,7 @@
       </div>
     </div>
 
-    <HubSmsComposer v-if="showSmsComposer" :agency-id="agencyId" @close="showSmsComposer = false" @sent="onNewSmsSent" />
+    <HubSmsComposer v-if="showSmsComposer" :agency-id="agencyId" :viewer-id="authStore.user?.id" @close="showSmsComposer = false" @sent="onNewSmsSent" />
 
     <StartConversationModal
       v-if="showNew"
@@ -1786,6 +1786,7 @@ import { isTenantOrganizationType } from '../../utils/organizationTypes';
 import { isClientRecipient, resolveClientEmail, composeClientEmail } from '../../utils/clientEmailComposer';
 import StartConversationModal from './StartConversationModal.vue';
 import HubSmsComposer from './HubSmsComposer.vue';
+import { prepareConversaSubmission } from '../../utils/conversaSubmissionReview.js';
 import ResolveUnknownSenderModal from './ResolveUnknownSenderModal.vue';
 import HubEmailBodyEditor from './HubEmailBodyEditor.vue';
 import GroupEmailBadge from '../unifiedInbox/GroupEmailBadge.vue';
@@ -2047,14 +2048,19 @@ function smsLineLabel(sms) {
 async function replyReaderSms() {
   const id = conversationPreview.value?.conversation?.id;
   const text = readerSmsText.value.trim();
+  const viewer = authStore.user?.id;
   if (!id || !text || sending.value || !readerSmsEligibility.value?.eligible) return;
   sending.value = true;
+  let submission;
   try {
-    const { data } = await api.post(`/communications/conversations/${id}/reply`, {
-      text, mode: 'reply', numberId: readerSmsEligibility.value.numberId
-    }, { skipGlobalLoading: true });
+    const payload = { text, mode: 'reply', numberId: readerSmsEligibility.value.numberId };
+    submission = await prepareConversaSubmission({ actorId: authStore.user?.id, scope: `unified:${id}`, payload }, api);
+    if (authStore.user?.id !== viewer || conversationPreview.value?.conversation?.id !== id || readerSmsText.value.trim() !== text) return;
+    if (submission.closeWithoutSending) { readerSmsText.value = ''; submission.complete(); return; }
+    const { data } = await api.post(`/communications/conversations/${id}/reply`, submission.payload, { skipGlobalLoading: true });
+    if (authStore.user?.id !== viewer) return;
     if (conversationPreview.value?.conversation?.id === id) {
-      readerSmsText.value = '';
+      if (readerSmsText.value.trim() === text) { readerSmsText.value = ''; submission.complete(); }
       if (data.refreshRequired) {
         selectedConversation.value = null;
         conversationPreview.value = null;
@@ -2064,7 +2070,7 @@ async function replyReaderSms() {
       ? 'Carrier accepted the text. Conversation history needs refreshing. Do not resend.' : '';
     try { await refreshMail(); }
     catch { smsReceiptNotice.value = 'Carrier accepted the text. Refresh Messages to see the latest history.'; }
-  } catch (e) { error.value = messagingError(e, 'Could not send text.'); }
+  } catch (e) { error.value = submission?.failure(e) || messagingError(e, 'Could not send text.'); }
   finally { sending.value = false; }
 }
 function onNewSmsSent() {
@@ -3292,7 +3298,7 @@ async function clearConversationDraft() {
     selectedConversation.value?.conversationId || selectedConversation.value?.id;
   clearTimeout(draftSaveTimer);
   draftSaveHint.value = '';
-  if (!convId) return;
+  if (!convId) return true;
   try {
     await api.patch(
       `/communications/conversations/${convId}`,
@@ -3302,8 +3308,9 @@ async function clearConversationDraft() {
     if (selectedConversation.value?.id === convId) {
       selectedConversation.value = { ...selectedConversation.value, draft_body: null };
     }
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 
@@ -5905,6 +5912,10 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
   availabilityPrompt.value = null;
   if (sending.value) return;
   const sendingPersonKey = selected.value?.personKey;
+  const viewer = authStore.user?.id;
+  const draft = buildStoredDraft();
+  const currentDraft = () => selected.value?.personKey === sendingPersonKey && authStore.user?.id === viewer && buildStoredDraft() === draft;
+  let performedSend = false;
   const sendAgencyId =
     (sendMethod.value === 'email' && composeAgencyId.value
       ? Number(composeAgencyId.value)
@@ -5913,6 +5924,8 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
     agencyId.value;
   sending.value = true;
   sendError.value = '';
+  let currentSubmission=null, submitted=false;
+  const recordedSubmissions=[];
   try {
     const ctx = clientMessaging.value;
     const targets = [];
@@ -6045,27 +6058,44 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
         payload.undoDelaySeconds = Number(undoDelaySeconds.value) || 20;
       }
       if (familySecureCompose.value) { payload.expectedRecipientUserIds = [...(secureFamilyAudience.value?.recipientUserIds || [])]; payload.serviceId = secureFamilyAudience.value?.serviceId || undefined; }
-      const { data } = await api.post('/messages/hub/send', payload, { skipGlobalLoading: true });
+      currentSubmission=['email','sms'].includes(payload.method) ? await prepareConversaSubmission({actorId:authStore.user?.id,scope:'hub/send',payload},api,{multiple:targets.length>1}) : null;
+      if (!currentDraft()) return;
+      if (currentSubmission?.closeWithoutSending) {
+        recordedSubmissions.push(currentSubmission);
+        currentSubmission=null;
+        continue;
+      }
+      const { data } = await api.post('/messages/hub/send', currentSubmission?.payload || payload, { skipGlobalLoading: true });
       if (data?.error?.message) {
         throw Object.assign(new Error(data.error.message), { response: { data } });
       }
+      performedSend = true;
+      if(currentSubmission)recordedSubmissions.push(currentSubmission);
+      currentSubmission=null;
       if (personKey === primaryKey) lastData = data;
       if (selected.value?.personKey !== sendingPersonKey) {
         await loadInboxCounts({ fresh: true });
         return;
       }
     }
+    submitted=recordedSubmissions.length>0;
+    if (!currentDraft()) return;
     const data = lastData || {};
     const wasScheduledPreset = !!schedulePreset.value;
     const sentBody = composeBody.value.trim();
     const sentSubject = composeSubject.value.trim();
     const sentMethod = sendMethod.value;
+    const draftCleared = await clearConversationDraft();
+    if (!currentDraft()) return;
+    if (!draftCleared && recordedSubmissions.length) {
+      sendError.value = 'Check the recorded submission. Your saved draft could not be cleared.';
+      return;
+    }
     emailDrafts.delete(activeEmailThreadKey.value || `new:${sendingPersonKey}`);
     privateDrafts.delete(privateDraftKey(sentMethod));
-    await clearConversationDraft();
-    if (selected.value?.personKey !== sendingPersonKey) return;
     suppressDraftAutosave = true;
     composeBody.value = '';
+    if(draftCleared)for(const submission of recordedSubmissions)submission.complete();
     composeSubject.value = '';
     composeCc.value = '';
     composeBcc.value = '';
@@ -6075,6 +6105,7 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
     forwardToEmails.value = '';
     await nextTick();
     suppressDraftAutosave = false;
+    if (!performedSend) { await refreshMail(); return; }
     if (sentMethod === 'email' && data?.threadRef?.conversationId) {
       selectedConversation.value = { conversationId: data.threadRef.conversationId };
     }
@@ -6197,9 +6228,10 @@ async function executeSend({ deliveryChoice = null, sendToAllPortalGuardians = f
       ];
     }
   } catch (e) {
+    const submissionError=currentSubmission?.failure(e);
     if (['FAMILY_SHARED_AUDIENCE_REVIEW_REQUIRED','FAMILY_SHARED_AUDIENCE_CHANGED'].includes(e.response?.data?.error?.code)) await secureFamilyAudience.value?.refreshAfterAudienceChange();
     if (e?.response?.data?.error?.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED') { availabilityPrompt.value=e.response.data.error.availability; return; }
-    sendError.value = e?.response?.data?.error?.message || e?.message || 'Send failed';
+    sendError.value = submitted ? 'Submission recorded. Refresh to see its status.' : submissionError || e?.response?.data?.error?.message || e?.message || 'Send failed';
   } finally {
     sending.value = false;
   }

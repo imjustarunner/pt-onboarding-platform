@@ -57,12 +57,14 @@
 </template>
 
 <script setup>
+import { prepareConversaSubmission } from '../../utils/conversaSubmissionReview.js';
 import MessageLinkControl from './MessageLinkControl.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import api from '../../services/api';
 
 const messageInput = ref(null);
 const props = defineProps({
+  viewerId: { type: [Number, String], default: null },
   agencyId: { type: [Number, String], default: null },
   apiClient: { type: Object, default: () => api },
   mobile: Boolean
@@ -134,16 +136,25 @@ watch([lineId, query], () => {
 async function send() {
   if (!line.value || !recipient.value || !body.value.trim() || sending.value) return;
   const target = recipient.value;
+  const viewer = props.viewerId;
   sending.value = true;
   error.value = '';
+  let submission=null;
   try {
-    await props.apiClient.post('/messages/send', {
+    const payload={
       clientId: target.clientId, guardianUserId: target.guardianUserId,
       numberId: line.value.numberId, body: body.value.trim(), startNewConversation: true
-    }, { skipGlobalLoading: true });
+    };
+    submission=await prepareConversaSubmission({actorId:props.viewerId,scope:`direct_sms:${line.value.agencyId}`,payload}, props.apiClient);
+    if (props.viewerId !== viewer || target !== recipient.value || line.value?.numberId !== payload.numberId || body.value.trim() !== payload.body) return;
+    if (submission.closeWithoutSending) { body.value=''; submission.complete(); sending.value=false; emit('close'); return; }
+    await props.apiClient.post('/messages/send', submission?.payload || payload, { skipGlobalLoading: true });
+    if (props.viewerId !== viewer || target !== recipient.value || line.value?.numberId !== payload.numberId || body.value.trim() !== payload.body) return;
+    body.value = '';
+    submission.complete();
     emit('sent');
   } catch (e) {
-    error.value = e?.response?.data?.error?.message || 'Could not send this text.';
+    error.value = submission?.failure(e) || e?.response?.data?.error?.message || e?.message || 'Could not send this text.';
   } finally {
     sending.value = false;
   }

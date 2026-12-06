@@ -83,7 +83,7 @@ describe('scoped message workspace', () => {
     state.readerSmsText = 'Hello';
     await state.replyReaderSms();
     expect(api.post).toHaveBeenCalledWith('/communications/conversations/19/reply',
-      { text: 'Hello', mode: 'reply', numberId: 42 }, expect.anything());
+      { conversaIntentId: expect.stringMatching(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i), text: 'Hello', mode: 'reply', numberId: 42 }, expect.anything());
   });
   it('shows only review folders for provider assignments and enrollment notices', async () => {
     state.selected = null;

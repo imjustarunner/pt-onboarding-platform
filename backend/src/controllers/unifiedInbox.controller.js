@@ -1,3 +1,4 @@
+import { makeConversaSendIntent, withConversaSendIntent } from '../services/conversaSendIntent.service.js';
 import { countHubChatUnreadThreads } from '../services/messagesHub.service.js';
 import { requireConversationAccess } from '../services/communicationAccess.service.js';
 import { withCurrentCommunicationAgency } from '../services/communicationCollectionAccess.service.js';
@@ -387,21 +388,31 @@ export async function postUnifiedReply(req, res, next) {
     if (!isAllowedRole(req.user)) return deny(res);
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ error: { message: 'Invalid id' } });
-    const result = await replyToConversation(id, {...req.body,deliveryPlan:undefined,availabilityChoiceRequired:true}, { userId: req.user.id });
+    const resource = req.communicationConversation;
+    const keyed = req.body?.conversaIntentId != null && !req.body?.isInternalNote && String(req.body?.mode || '').toLowerCase() !== 'internal';
+    if (keyed && (!resource || Number(resource.id) !== id)) throw Object.assign(new Error('Conversation access required'), { status: 403 });
+    const intent = keyed ? makeConversaSendIntent({ key: req.body.conversaIntentId, actorId: req.user.id,
+      agencyId: resource.agency_id, operation: 'unified_reply', payload: { conversationId: id, channel: resource.channel, body: req.body } }) : null;
+    const reply = intentContext => replyToConversation(id, {...req.body,deliveryPlan:undefined,availabilityChoiceRequired:true}, { userId: req.user.id, intentContext });
+    const result = intent ? await withConversaSendIntent(intent, reply,
+      { summarize: out => ({ conversationId: out.forwardedConversationId || id, messageId: out.messageId, messageLogId: out.messageLogId }) }) : await reply(null);
     let detail;
     const detailId = result.forwardedConversationId || id;
+    const hasReceipt = (result.channel === 'sms' && result.deliveryOutcome === 'accepted') ||
+      (intent && (result.sent === true || result.scheduled === true));
     try {
       // Carrier I/O may outlive a membership or assignment. Recheck before hydrating the reply.
-      if (result.channel === 'sms' && result.deliveryOutcome === 'accepted') {
+      if (hasReceipt) {
         await requireConversationAccess(req.user, detailId);
       }
       detail = await getConversationDetail(detailId, { userId: req.user.id, markRead: true });
-      if (!detail && result.deliveryOutcome === 'accepted') throw new Error('Conversation unavailable');
+      if (!detail && hasReceipt) throw new Error('Conversation unavailable');
     }
     catch (error) {
-      if (result.channel !== 'sms' || result.deliveryOutcome !== 'accepted') throw error;
+      if (!hasReceipt) throw error;
       // Do not return inaccessible detail, and do not report a new failed send.
-      return res.json({ sent: true, channel: 'sms', deliveryOutcome: 'accepted', messageLogId: result.messageLogId,
+      return res.json({ sent: result.sent, channel: result.channel || resource?.channel, deliveryOutcome: result.deliveryOutcome, messageLogId: result.messageLogId,
+        ...(result.scheduled ? { scheduled: true } : {}), ...(result.messageId ? { messageId: result.messageId } : {}),
         refreshRequired: true, projectionPending: true });
     }
     res.json({ ...result, ...detail });

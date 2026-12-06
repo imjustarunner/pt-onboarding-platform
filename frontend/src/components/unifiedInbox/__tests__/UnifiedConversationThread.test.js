@@ -13,7 +13,7 @@ let wrapper;
 beforeEach(() => { vi.clearAllMocks(); api.post.mockResolvedValue({ data: {} }); });
 afterEach(() => { wrapper?.unmount(); });
 const button = (text) => wrapper.findAll('button').find((b) => b.text() === text);
-const render = () => { wrapper = mount(Thread, { props: { detail: detail(), agencyId: 2 }, global: { stubs: { DirectoryRecipientInput: recipients } } }); };
+const render = () => { wrapper = mount(Thread, { props: { detail: detail(), agencyId: 2, viewerId: 5, clearSentDraft: vi.fn().mockResolvedValue() }, global: { stubs: { DirectoryRecipientInput: recipients } } }); };
 describe('email conversation composer', () => {
   it('hydrates an initially open thread without autosaving initialization as a new draft', () => {
     render();
@@ -60,11 +60,12 @@ it('offers both delivery choices without losing the reply or sending twice', asy
   render();
   await button('Send').trigger('click'); await flushPromises();
   expect(wrapper.find('textarea').element.value).toBe('My draft');
-  expect(button('Send now')).toBeTruthy();expect(button('Send at next availability')).toBeTruthy();
+  await vi.waitFor(() => expect(button('Send now')).toBeTruthy());expect(button('Send at next availability')).toBeTruthy();
   await button('Send now').trigger('click');await flushPromises();
+  await vi.waitFor(() => expect(wrapper.emitted('reply')).toHaveLength(1));
   expect(api.post).toHaveBeenLastCalledWith('/communications/conversations/1/reply',expect.objectContaining({deliveryChoice:'now',text:'My draft'}));
   expect(api.post.mock.calls.filter(([url])=>url.endsWith('/reply'))).toHaveLength(2);
-  expect(wrapper.emitted('reply')).toHaveLength(1);
+  await vi.waitFor(() => expect(wrapper.emitted('reply')).toHaveLength(1));
 });
 
 it('keeps an email composer for a historical app-ticket relationship without rewriting its link', () => {

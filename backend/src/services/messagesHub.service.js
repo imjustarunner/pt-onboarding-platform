@@ -2861,7 +2861,8 @@ export async function sendHubEmail({
   mode = 'reply',
   toOverride = null,
   deliveryChoice = null,
-  appointmentReplyRouting = false
+  appointmentReplyRouting = false,
+  intentContext = null
 }) {
   if (!person.email) {
     const err = new Error('Person has no email address');
@@ -3150,7 +3151,7 @@ export async function sendHubEmail({
   const { composeNewEmail, replyToConversation } = await import('./unifiedInbox.service.js');
   let result;
   if (replyConversationId && sendMode !== 'forward') {
-    result = await replyToConversation(replyConversationId, payload, { userId });
+    result = await replyToConversation(replyConversationId, payload, { userId, intentContext });
     result = { ...result, id: replyConversationId, conversation: { id: replyConversationId } };
   } else {
     result = await composeNewEmail({
@@ -3158,7 +3159,7 @@ export async function sendHubEmail({
       inboxId: inbox.id,
       userId,
       payload,
-      appointmentReplyRouting
+      appointmentReplyRouting, intentContext
     });
   }
 

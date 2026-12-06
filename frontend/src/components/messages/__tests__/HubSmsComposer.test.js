@@ -22,7 +22,7 @@ it('clears the recipient when the sender changes and sends only the newly confir
       ? { clientId: 10, guardianUserId: 90, name: 'Morgan Parent', clientName: 'Child A', relationship: 'Guardian', phoneEnding: '1100' }
       : { clientId: 20, guardianUserId: 91, name: 'Riley Parent', clientName: 'Child B', relationship: 'Guardian', phoneEnding: '1200' }] } });
   api.post.mockResolvedValue({ data: {} });
-  wrapper = mount(HubSmsComposer, { props: { agencyId: 2 } });
+  wrapper = mount(HubSmsComposer, { props: { agencyId: 2, viewerId: 5 } });
   await flushPromises();
   await wrapper.get('input[type="search"]').setValue('Parent');
   await vi.advanceTimersByTimeAsync(301);
@@ -39,8 +39,9 @@ it('clears the recipient when the sender changes and sends only the newly confir
   await vi.advanceTimersByTimeAsync(301);
   await wrapper.get('.sms-recipients button').trigger('click');
   await wrapper.get('form').trigger('submit');
+  await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
   expect(api.post).toHaveBeenCalledExactlyOnceWith('/messages/send', {
-    clientId: 20, guardianUserId: 91, numberId: 8, body: 'Hello https://example.org/appointments?day=Tuesday', startNewConversation: true
+    conversaIntentId: expect.stringMatching(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i), clientId: 20, guardianUserId: 91, numberId: 8, body: 'Hello https://example.org/appointments?day=Tuesday', startNewConversation: true
   }, { skipGlobalLoading: true });
 });
 

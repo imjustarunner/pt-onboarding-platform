@@ -329,7 +329,9 @@ export const sendMessage = async (req, res, next) => {
     const { sendClinicalSms } = await import('../services/clinicalSmsSend.service.js');
     const result = await sendClinicalSms({
       userId: req.user.id, clientId, contactId, guardianUserId, body, mediaUrls, numberId,
-      threadKey: smsThreadKey, startsParentContactConversation: startNewConversation === true
+      threadKey: smsThreadKey, startsParentContactConversation: startNewConversation === true,
+      conversaIntentId: req.conversaSendIntent ? null : req.body?.conversaIntentId,
+      submissionIntent: req.conversaSendIntent || null, queueDispatchId: req.conversaQueueDispatchId ?? null, queueDispatchAgencyId: req.conversaQueueDispatchAgencyId ?? null
     });
     const log = result.messageLog;
     await logAuditEvent(req, {

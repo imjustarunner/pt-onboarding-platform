@@ -1,4 +1,5 @@
 import express from 'express';
+import { readSubmissionStatus } from '../controllers/conversaSubmissionStatus.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { 
   deleteMessageLog, 
@@ -45,6 +46,7 @@ import {
 const router = express.Router();
 
 router.use(authenticate);
+router.post('/submission-status', readSubmissionStatus);
 
 // Employee Messages Dashboard summary (personal unread / priority)
 router.get('/dashboard-summary', getMessagesDashboardSummary);

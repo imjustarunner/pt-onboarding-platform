@@ -164,8 +164,9 @@ it('uses the mobile session and organization to scope SMS lines, recipients and 
  await postMobileSms(req,rejected,next);
  expect(sendMessage).not.toHaveBeenCalled();
  req.body.numberId=9;
+ req.body.conversaIntentId='c3ca7810-a412-4037-b2e6-13a471dc0349';
  await postMobileSms(req,res,next);
- expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({user:{id:3},body:{numberId:9,clientId:4,guardianUserId:17,body:'Synthetic text',startNewConversation:true}}),res,next);
+ expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({user:{id:3},body:{numberId:9,clientId:4,guardianUserId:17,body:'Synthetic text',startNewConversation:true,conversaIntentId:req.body.conversaIntentId}}),res,next);
 });
 
 it('rejects real SMS endpoints for legacy Quick View and synthetic QA sessions',async()=>{

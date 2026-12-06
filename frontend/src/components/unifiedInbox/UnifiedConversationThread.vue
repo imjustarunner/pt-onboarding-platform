@@ -1,4 +1,5 @@
 <script setup>
+import { prepareConversaSubmission } from '../../utils/conversaSubmissionReview.js';
 import { smsDeliveryLabel } from '../../utils/smsDeliveryPresentation.js';
 import MessageLinkText from '../messages/MessageLinkText.vue';
 import MessageLinkControl from '../messages/MessageLinkControl.vue';
@@ -32,6 +33,7 @@ const props = defineProps({
   organizationSlug: { type: String, default: '' },
   claimBusy: Boolean,
   canCloseTicket: Boolean,
+  clearSentDraft: { type: Function, default: null },
   viewerId: { type: [Number, String], default: null },
   ticketArchiveBusy: Boolean
 });
@@ -269,8 +271,10 @@ async function send({ skipConfirm = false, deliveryChoice = null } = {}) {
   if (sending.value) return;
   if (!conv.value || sending.value) return;
   const conversationId = conv.value.id;
+  const viewer = props.viewerId;
   sending.value = true;
   sendError.value = '';
+  let submission=null,submitted=false;
   try {
     if (composerMode.value !== 'internal' && !isSms.value && !skipConfirm) {
       const { data: pre } = await api.post(
@@ -309,8 +313,29 @@ async function send({ skipConfirm = false, deliveryChoice = null } = {}) {
       setStatus: composerMode.value === 'internal' ? undefined : 'waiting_on_them'
     };
     if (schedulePreset.value) payload.schedulePreset = schedulePreset.value;
-    const { data } = await api.post(`/communications/conversations/${conversationId}/reply`, isSms.value ? { ...payload, supportInbox: true } : payload);
-    if (conv.value?.id !== conversationId) { emit('refresh'); return; }
+    const request=isSms.value ? { ...payload, supportInbox: true } : payload;
+    if(composerMode.value!=='internal')submission=await prepareConversaSubmission({actorId:props.viewerId,scope:`unified:${conversationId}`,payload:request},api);
+    const currentDraft = () => props.viewerId === viewer && conv.value?.id === conversationId && body.value === payload.text;
+    if (!currentDraft()) return;
+    if(submission?.closeWithoutSending){
+      await props.clearSentDraft(conversationId);
+      if(currentDraft()){body.value='';attachments.value=[];submission.complete();}
+      emit('refresh');return;
+    }
+    const { data } = await api.post(`/communications/conversations/${conversationId}/reply`, submission?.payload || request);
+    submitted=!!submission;
+    if (!currentDraft()) { emit('refresh'); return; }
+    if (submission && !data?.refreshRequired && props.clearSentDraft) {
+      try {
+        await props.clearSentDraft(conversationId);
+        if (currentDraft()) submission.complete();
+      } catch {
+        sendError.value = 'Submission recorded. Check the saved draft before sending again.';
+        emit('reply', data);
+        return;
+      }
+    }
+    if (!currentDraft()) { emit('refresh'); return; }
     body.value = '';
     attachments.value = [];
     confirmOpen.value = false;
@@ -321,8 +346,9 @@ async function send({ skipConfirm = false, deliveryChoice = null } = {}) {
     }
     emit('reply', data);
   } catch (e) {
+    const submissionError=submission?.failure(e);
     if (e?.response?.data?.error?.code === 'RECIPIENT_AVAILABILITY_CHOICE_REQUIRED') { confirmOpen.value=false; availabilityPrompt.value=e.response.data.error.availability; return; }
-    sendError.value = e?.response?.data?.error?.message || e?.message || 'Send failed';
+    sendError.value = submitted ? 'Submission recorded. Refresh to see its status.' : submissionError || e?.response?.data?.error?.message || e?.message || 'Send failed';
   } finally {
     sending.value = false;
   }

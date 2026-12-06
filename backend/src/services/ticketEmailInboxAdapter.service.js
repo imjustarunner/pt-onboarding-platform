@@ -42,7 +42,7 @@ function mapTicketStatus(ticket) {
  * Ensure email support tickets appear as unified inbox conversations.
  * Idempotent via unique support_ticket_id on communication_conversations.
  */
-export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit = 100 } = {}) {
+export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit = 100, lockWaitSeconds = 3, verifyHistory = false } = {}) {
   if (!agencyId) return { synced: 0 };
   await CommunicationInbox.ensureFromSenderIdentities(agencyId);
   const [tickets] = await pool.execute(`SELECT t.*, s.name AS school_name
@@ -52,18 +52,29 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
   ticketId ? [agencyId, ticketId] : [agencyId]);
   const inboxes = await CommunicationInbox.listForAgency({ agencyId });
   let synced = 0;
+  const completedTicketIds = [];
+  const wait = Math.max(0, Math.min(3, Number.isFinite(Number(lockWaitSeconds)) ? Number(lockWaitSeconds) : 3));
   for (const raw of tickets) {
-    const ticket = decryptTicketRow(raw);
+    let ticket = decryptTicketRow(raw);
     const db = await pool.getConnection();
     const lockName = `support-inbox:${ticket.id}`;
     let locked = false;
     try {
-      const [[lock]] = await db.execute('SELECT GET_LOCK(?,3) AS acquired', [lockName]);
+      const [[lock]] = await db.execute('SELECT GET_LOCK(?,?) AS acquired', [lockName, wait]);
       if (Number(lock?.acquired) !== 1) continue;
       locked = true;
+      // The initial batch selection precedes the per-ticket lock. Re-read the
+      // current canonical record under that lock before mirroring metadata.
+      const [[current]] = await db.execute(`SELECT t.*,s.name AS school_name FROM support_tickets t LEFT JOIN agencies s ON s.id=t.school_organization_id
+        WHERE t.id=? AND t.agency_id=? AND (t.source_channel='email' OR (t.source_channel='public_web' AND t.source_email_from IS NOT NULL AND COALESCE(t.created_by_source_key,'')<>'office_kiosk_support')) LIMIT 1`, [ticket.id,agencyId]);
+      if (!current) continue;
+      ticket = decryptTicketRow(current);
       const preferred = resolveTicketInbox(ticket, inboxes);
       if (ticket.topic === 'credentialing' && !preferred) continue;
       let conversation = await CommunicationConversation.findBySupportTicketId(ticket.id);
+      if (conversation && Number(conversation.agency_id) !== Number(agencyId)) {
+        throw Object.assign(new Error('Email projection organization mismatch'), { code: 'CONVERSA_PROJECTION_SCOPE_MISMATCH' });
+      }
       if (!conversation) {
         conversation = await CommunicationConversation.create({ agencyId, inboxId: preferred?.id || null,
           channel: 'email', subject: ticket.source_email_subject || ticket.subject,
@@ -79,7 +90,7 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
       const [messages] = await db.execute(`SELECT m.*, e.id AS email_id,e.direction AS email_direction,
         e.send_status AS email_send_status,e.from_email,e.from_name,e.to_json,e.cc_json,e.subject AS email_subject,
         e.internet_message_id,e.in_reply_to,e.references_header,e.sent_at AS email_sent_at
-        FROM support_ticket_messages m LEFT JOIN support_ticket_email_messages e ON e.ticket_message_id=m.id
+        FROM support_ticket_messages m LEFT JOIN support_ticket_email_messages e ON e.ticket_message_id=m.id AND e.ticket_id=m.ticket_id
         WHERE m.ticket_id=? ORDER BY m.created_at ASC,m.id ASC`, [ticket.id]);
       const [mirrors] = await db.execute('SELECT id,support_ticket_message_id,internet_message_id,direction FROM communication_messages WHERE conversation_id=? ORDER BY id', [conversation.id]);
       const [attachments] = await db.execute('SELECT * FROM support_ticket_attachments WHERE ticket_id=?', [ticket.id]);
@@ -137,12 +148,26 @@ export async function syncEmailTicketsToInbox({ agencyId, ticketId = null, limit
         ownerUserId: ticket.claimed_by_user_id || null, subject: ticket.source_email_subject || ticket.subject,
         externalThreadId: ticket.source_email_thread_id || null, lastMessageAt: lastAt,
         lastMessagePreview: ticket.source_email_subject || ticket.subject || 'Email conversation' });
+      if (verifyHistory) {
+        // Keep historical evidence intact. A removed or reparented source must not certify its old mirror.
+        const canonicalIds = new Set(messages.map(message => Number(message.id)));
+        if (mirrors.some(m => m.support_ticket_message_id && !canonicalIds.has(Number(m.support_ticket_message_id)))) continue;
+        const [files] = await db.execute(`SELECT m.support_ticket_message_id, m.send_status, a.storage_key
+          FROM communication_attachments a JOIN communication_messages m ON m.id=a.message_id
+          WHERE m.conversation_id=? AND m.support_ticket_message_id IS NOT NULL`, [conversation.id]);
+        const currentFiles = new Set(attachments
+          .filter(a => !String(a.file_path || '').endsWith('.ticket.enc') || a.support_ticket_message_id)
+          .map(a => JSON.stringify([Number(a.support_ticket_message_id || seedMessageId), a.file_path])));
+        if (files.some(file => file.send_status === 'cancelled' ||
+            !currentFiles.has(JSON.stringify([Number(file.support_ticket_message_id), file.storage_key])))) continue;
+      }
+      completedTicketIds.push(Number(ticket.id));
     } finally {
       if (locked) await db.execute('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => {});
       db.release();
     }
   }
-  return { synced, total: tickets.length };
+  return { synced, total: tickets.length, completedTicketIds };
 }
 
 /**

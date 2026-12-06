@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import {loadSource,plain} from './source-fixture.mjs';
 import * as attempt from '../../src/services/clinicalSmsAttempt.service.js';
 import * as identity from '../../src/utils/smsThreadIdentity.js';
+import * as intents from '../../src/services/conversaSendIntent.service.js';
+import {DatabaseSync} from 'node:sqlite';
 
-async function fixture({writeFailures=0,createFailure=false,projectionFailure=false,providerError=null,denied=false}={}) {
+async function fixture({writeFailures=0,createFailure=false,projectionFailure=false,providerError=null,denied=false,intentDatabase=null}={}) {
   const events=[]; let writes=0;
   const {sendClinicalSms}=await loadSource('services/clinicalSmsSend.service.js',{
     './clinicalSmsAttempt.service.js':attempt,
+    './conversaSendIntent.service.js':intents,
+    '../config/database.js':{default:intentDatabase},
     './providerSmsRelayIdentity.service.js':{resolveRelayFamily:async (_,phone)=>({phone,guardianUserId:90})},
     './clinicalSmsAccess.service.js':{assertClinicalSmsRecipient:async()=>{if(denied)throw Object.assign(Error('Denied'),{status:403});},staffSmsIdentity:(_,body)=>({body,senderFirstName:'Fixture'})},
     '../utils/smsThreadIdentity.js':identity,
@@ -43,3 +47,9 @@ async function carrierFixture({response,networkError,preflightError}={}){let cal
 test('actual Vonage wrapper tags preflight denial and does not contact carrier',async()=>{const f=await carrierFixture({preflightError:Error('Consent denied')});await assert.rejects(f.run(),{smsSubmissionOutcome:'not_submitted'});assert.equal(f.calls(),0);});
 test('actual Vonage wrapper treats network interruption as unknown',async()=>{const f=await carrierFixture({networkError:Error('Synthetic timeout')});await assert.rejects(f.run(),{smsSubmissionOutcome:'uncertain'});assert.equal(f.calls(),1);});
 test('actual Vonage wrapper distinguishes refusal from mixed acceptance',async()=>{const refused=await carrierFixture({response:{messages:[{status:'2'}]}});await assert.rejects(refused.run(),{smsSubmissionOutcome:'rejected'});assert.equal(refused.calls(),1);const partial=await carrierFixture({response:{messages:[{status:'0','message-id':'fixture-first'},{status:'2'}]}});assert.equal((await partial.run()).smsSubmissionOutcome,'uncertain');assert.equal(partial.calls(),1);});
+
+function intentSqlite(){const db=new DatabaseSync(':memory:');db.exec(`CREATE TABLE conversa_send_intents(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_user_id INTEGER,agency_id INTEGER,request_key TEXT,operation TEXT,request_fingerprint TEXT,state TEXT,message_log_id INTEGER,queue_id INTEGER,conversation_id INTEGER,message_id INTEGER,UNIQUE(actor_user_id,request_key))`);return {execute:async(sql,p)=>{try{const st=db.prepare(sql);if(sql.startsWith('SELECT'))return [st.all(...p)];const r=st.run(...p);return [{insertId:Number(r.lastInsertRowid),affectedRows:Number(r.changes)}];}catch(e){if(e.message.includes('UNIQUE constraint failed'))throw Object.assign(Error('duplicate'),{code:'ER_DUP_ENTRY'});throw e;}}};}
+const keyed='00000000-0000-4000-8000-000000000004';
+test('actual keyed clinical SMS does not call carrier twice after successful original',async()=>{const f=await fixture({intentDatabase:intentSqlite()});await f.run({conversaIntentId:keyed});await assert.rejects(f.run({conversaIntentId:keyed}),{code:'CONVERSA_SEND_ALREADY_RECORDED'});assert.equal(f.events.filter(e=>e[0]==='carrier').length,1);assert.equal(f.events[0][1].metadata.conversaSendIntentId,1);});
+test('actual keyed clinical SMS remains fenced after uncertain transport',async()=>{const f=await fixture({intentDatabase:intentSqlite(),providerError:Error('Synthetic network loss')});await assert.rejects(f.run({conversaIntentId:keyed}),{code:'SMS_DELIVERY_REVIEW_REQUIRED'});await assert.rejects(f.run({conversaIntentId:keyed}),{code:'CONVERSA_SEND_REVIEW_REQUIRED'});assert.equal(f.events.filter(e=>e[0]==='carrier').length,1);});
+test('actual queue retry uses server-only identity and original tenant',async()=>{const f=await fixture({intentDatabase:intentSqlite()});await assert.rejects(f.run({queueDispatchId:10,queueDispatchAgencyId:3}),{code:'CONVERSA_INTENT_CONFLICT'});assert.equal(f.events.length,0);await f.run({queueDispatchId:10,queueDispatchAgencyId:2});await assert.rejects(f.run({queueDispatchId:10,queueDispatchAgencyId:2}),{code:'CONVERSA_SEND_ALREADY_RECORDED'});assert.equal(f.events.filter(e=>e[0]==='carrier').length,1);});

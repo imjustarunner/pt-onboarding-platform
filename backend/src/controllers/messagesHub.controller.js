@@ -1,3 +1,4 @@
+import { makeConversaSendIntent, withConversaSendIntent, isConversaIntentError } from '../services/conversaSendIntent.service.js';
 import { isClinicalSmsReviewError } from '../services/clinicalSmsAttempt.service.js';
 import { conversaAgencyMemberships, readConversaAgencies, readConversaAgencyScopes } from '../services/conversaAgencyReads.service.js';
 import { annotateManagedGroupEmailAvailability } from '../services/managedWorkspaceGroupAccess.service.js';
@@ -598,7 +599,7 @@ export const postMessagesHubSend = async (req, res, next) => {
       role: req.user.role
     });
     const allowed = new Set((sendAgencies || []).map((a) => Number(a.id)));
-    if (allowed.size && !allowed.has(Number(sendAgencyId))) {
+    if ((allowed.size || req.body?.conversaIntentId != null) && !allowed.has(Number(sendAgencyId))) {
       if (String(req.user.role || '').toLowerCase() !== 'super_admin') {
         return res.status(403).json({
           error: { message: 'You can only send as a tenant you are affiliated with' }
@@ -606,6 +607,11 @@ export const postMessagesHubSend = async (req, res, next) => {
       }
     }
     agencyId = sendAgencyId;
+    const submissionIntent = req.body?.conversaIntentId != null && ['email','sms'].includes(method) ? makeConversaSendIntent({
+      key: req.body?.conversaIntentId, actorId: req.user.id, agencyId, operation: `hub_${method}`,
+      payload: { ...req.body, personKey, method, resolvedPerson: { agencyId: person.agencyId || agencyId,
+        userId: person.userId || null, clientId: person.clientId || null, contactId: person.contactId || null,
+        email: person.email || null } } }) : null;
     await markHubPersonRead({
       agencyId: person.agencyId || agencyId,
       userId: req.user.id,
@@ -660,7 +666,8 @@ export const postMessagesHubSend = async (req, res, next) => {
         }
         appointmentReplyRouting = true;
       }
-      const out = await sendHubEmail({
+      const sendEmail = intentContext => sendHubEmail({
+        intentContext,
         appointmentReplyRouting,
         deliveryChoice: req.body?.deliveryChoice,
         agencyId,
@@ -687,6 +694,8 @@ export const postMessagesHubSend = async (req, res, next) => {
           schedulePreset === 'next_available'
         )
       });
+      const out = submissionIntent ? await withConversaSendIntent(submissionIntent, sendEmail,
+        { database: pool, summarize: result => ({ conversationId: result.threadRef?.conversationId, messageId: result.messageId }) }) : await sendEmail(null);
       return res.json({ ok: true, ...out, person });
     }
 
@@ -774,7 +783,7 @@ export const postMessagesHubSend = async (req, res, next) => {
         reason = 'undo_delay';
       }
       if (when && !Number.isNaN(when.getTime()) && when.getTime() > Date.now() + 500) {
-        const queued = await enqueueHubMessage({
+        const enqueue = intentContext => enqueueHubMessage({
           agencyId,
           userId: req.user.id,
           personKey,
@@ -789,12 +798,15 @@ export const postMessagesHubSend = async (req, res, next) => {
             numberId: req.body?.numberId || null,
             startNewConversation: method === 'sms' && !req.body?.smsThreadKey,
             attachments: attachments.length ? attachments : null,
+            ...(intentContext ? { conversaSubmissionIntentId: intentContext.intentId } : {}),
             cc: req.body?.cc || null,
             bcc: req.body?.bcc || null
           },
           scheduledSendAt: when,
           queueReason: reason
         });
+        const queued = method === 'sms' && submissionIntent ? await withConversaSendIntent(submissionIntent, enqueue,
+          { database: pool, summarize: row => ({ queueId: row.id }) }) : await enqueue(null);
         return res.json({
           ok: true,
           queued: true,
@@ -821,6 +833,7 @@ export const postMessagesHubSend = async (req, res, next) => {
         contactId: person.contactId || undefined,
         body
       };
+      req.conversaSendIntent = submissionIntent;
       const originalJson = res.json.bind(res);
       res.json = (payload) => {
         if (payload?.error || (res.statusCode && res.statusCode >= 400)) {
@@ -893,6 +906,10 @@ export const postMessagesHubSend = async (req, res, next) => {
     return sendChatMessage(req, res, next);
   } catch (e) {
     if (e?.status) {
+      if (isConversaIntentError(e) || ['RECIPIENT_AVAILABILITY_CHOICE_REQUIRED','SUPPORT_EMAIL_STALE_THREAD','SMS_NOT_SUBMITTED','SMS_PROVIDER_REJECTED'].includes(e.code)) {
+        return res.status(e.status).json({ error: { message: e.message, code: e.code,
+          ...(e.availability ? { availability: e.availability } : {}), ...(e.details ? { details: e.details } : {}) } });
+      }
       return res.status(e.status).json({ error: { message: e.message, ...(String(e.code || "").startsWith("FAMILY_") ? { code:e.code, ...(e.services ? { services:e.services } : {}), ...(e.code === "FAMILY_SHARING_ACK_REQUIRED" ? {agencyId:e.agencyId,version:e.version} : {}) } : {}) } });
     }
     next(e);
@@ -1323,6 +1340,8 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
       if (row.channel === 'sms') {
         await runWithMockRes(sendSmsMessage, {
           user,
+          conversaQueueDispatchId: row.id,
+          conversaQueueDispatchAgencyId: row.agency_id,
           body: {
             clientId: person.clientId || undefined,
             contactId: person.contactId || undefined,
@@ -1379,7 +1398,7 @@ export async function processHubMessageQueue({ limit = 40 } = {}) {
       catch { await markHubQueueSent(row.id); }
       sent += 1;
     } catch (e) {
-      const review = dispatchCompleted || isClinicalSmsReviewError(e);
+      const review = dispatchCompleted || isClinicalSmsReviewError(e) || ['CONVERSA_INTENT_CONFLICT','CONVERSA_SEND_REVIEW_REQUIRED','CONVERSA_SEND_ALREADY_RECORDED'].includes(e?.code);
       const reason = dispatchCompleted
         ? 'Message accepted or saved; queue completion needs review. Do not resend.'
         : isClinicalSmsReviewError(e) ? e.message : e?.message || 'send failed';
