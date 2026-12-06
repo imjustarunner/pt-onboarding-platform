@@ -20,7 +20,7 @@ beforeAll(async()=>{
  await state.db.query(await readFile(new URL('../../../../database/migrations/1938_school_session_attendance.sql',import.meta.url),'utf8'));
  await state.db.query(`CREATE TABLE clients(id INT PRIMARY KEY,agency_id INT,provider_id INT,email VARCHAR(255),full_name VARCHAR(100),initials VARCHAR(50));
  CREATE TABLE notifications(id INT AUTO_INCREMENT PRIMARY KEY,type VARCHAR(80),severity VARCHAR(30),title VARCHAR(255),message TEXT,user_id INT,agency_id INT,related_entity_type VARCHAR(40),related_entity_id INT,actor_source VARCHAR(80));
- CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),personal_email VARCHAR(255));
+ CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),email VARCHAR(255),personal_email VARCHAR(255),is_active TINYINT DEFAULT 1,is_archived TINYINT DEFAULT 0,terminated_at DATETIME,status_expires_at DATETIME);
  CREATE TABLE client_guardians(client_id INT,guardian_user_id INT,permissions_json JSON);
  CREATE TABLE agency_contacts(client_id INT,agency_id INT,is_active TINYINT,email VARCHAR(255));
  CREATE TABLE appointments(id INT PRIMARY KEY,agency_id INT,provider_user_id INT);
@@ -36,7 +36,7 @@ beforeAll(async()=>{
  CREATE TABLE communication_participants(id INT AUTO_INCREMENT PRIMARY KEY,conversation_id INT,kind VARCHAR(20),email VARCHAR(255),display_name VARCHAR(255),is_primary TINYINT);
  CREATE TABLE communication_links(conversation_id INT,entity_type VARCHAR(40),entity_id INT,label VARCHAR(255),UNIQUE(conversation_id,entity_type,entity_id));
  INSERT INTO clients VALUES(7,2,12,NULL,'Synthetic child','Syn Chi'),(8,2,12,NULL,'Synthetic sibling','Syn Sib');
- INSERT INTO users VALUES(9,'Synthetic','Guardian','parent@example.test',NULL);
+ INSERT INTO users(id,first_name,last_name,email,personal_email) VALUES(9,'Synthetic','Guardian','parent@example.test',NULL),(12,'Synthetic','Provider','provider@example.test',NULL);
  INSERT INTO client_guardians VALUES(7,9,JSON_OBJECT()),(8,9,JSON_OBJECT());
  INSERT INTO user_agencies VALUES(12,2,1);
  INSERT INTO appointments VALUES(20,2,12);
@@ -63,4 +63,5 @@ it.skipIf(!enabled)('persists one inbound email, files its exact sibling chart, 
  const [[owner]]=await state.db.query('SELECT owner_user_id FROM communication_conversations');expect(owner.owner_user_id).toBe(12);
  const [links]=await state.db.query("SELECT entity_id FROM communication_links WHERE entity_type='client'");expect(links.map(l=>l.entity_id)).toEqual([7]);
  const [[receipt]]=await state.db.query('SELECT confirmed_at FROM cancellation_email_receipts');expect(receipt.confirmed_at).toBeTruthy();
+ const [[delivery]]=await state.db.query("SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.cancellationReceiptMethod')) AS method FROM user_communications WHERE id=51");expect(delivery.method).toBe('authenticated_email_reply');
 });

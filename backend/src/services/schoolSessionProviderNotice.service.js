@@ -1,11 +1,17 @@
 import pool from '../config/database.js';
 import {maybeEncryptNotePayload,maybeDecryptNotePayload} from './clinicalNoteCrypto.service.js';
 import {resolveAppointmentServiceSetting,formatAppointmentTime} from './appointmentServiceSetting.service.js';
+import {utcToZonedMysqlWall,parseUtcDate} from '../utils/officeEventDateTime.util.js';
 import {escapePortalHtml as e} from './portalEmailBranding.service.js';
 
 export function createSchoolSessionProviderNotices(overrides={}) {
   const d={db:pool,encrypt:maybeEncryptNotePayload,decrypt:maybeDecryptNotePayload,
     setting:resolveAppointmentServiceSetting,
+    scheduleUrl:async appointment=>{
+      const [{default:Agency},{buildPublicAppUrl}]=await Promise.all([import('../models/Agency.model.js'),import('../utils/publicPortalUrl.js')]);
+      const date=utcToZonedMysqlWall(parseUtcDate(appointment.startAt),appointment.sourceTimezone||'America/Denver').slice(0,10);
+      return buildPublicAppUrl(await Agency.findById(appointment.agencyId),`my-schedule?date=${date}&scheduleAction=appointment&scheduleAppointmentId=${appointment.id}`);
+    },
     attendance:async input=>(await import('./schoolSessionAttendance.service.js')).schoolAttendanceSummary(input),
     send:async({agencyId,...message})=>{
       const {resolveSenderIdentityForSend}=await import('./emailSenderIdentityResolver.service.js');
@@ -52,8 +58,9 @@ export function createSchoolSessionProviderNotices(overrides={}) {
         const canceled=row.event_key==='canceled',subject=canceled?'School session canceled':'School session notice';
         const attendance=canceled?await d.attendance({agencyId:row.agency_id,clientId:row.client_id,asOf:appointment.startAt,timeZone:appointment.sourceTimezone}):null;
         const text=`${current.full_name||current.initials||'Client'} · ${setting.locationLabel} · ${formatAppointmentTime(appointment)}. ${canceled?`Canceled by ${current.actor_name||'the family'} (guardian/client). Reason: ${payload.reason||'Not provided'}. ${attendance?`${attendance.count} of 3 school attendance events. ${attendance.message}`:''}`:'This school session is on your schedule.'} Open the session in My Schedule to review its details.`;
+        const scheduleUrl=await d.scheduleUrl(appointment);
         // Staff copies deliberately contain no guardian action, opt-out or setup token.
-        const result=await d.send({agencyId:row.agency_id,userId:row.provider_id,to,subject,text,html:`<h2>${subject}</h2><p>${e(text)}</p>`,internetMessageIdOverride:`<school-provider-${row.id}@auricwell.com>`});
+        const result=await d.send({agencyId:row.agency_id,userId:row.provider_id,to,subject,text:`${text}\n\nOpen this session: ${scheduleUrl}`,html:`<h2>${subject}</h2><p>${e(text)}</p><p><a href="${e(scheduleUrl)}">Open this session in My Schedule</a></p>`,internetMessageIdOverride:`<school-provider-${row.id}@auricwell.com>`});
         const status=result?.id&&!result.skipped&&!result.blocked?'sent':'review';
         await d.db.execute('UPDATE school_session_provider_notices SET status=?,communication_id=? WHERE id=?',[status,result?.communicationId||null,row.id]);results[status]++;
       }catch {await d.db.execute("UPDATE school_session_provider_notices SET status='review' WHERE id=?",[row.id]);results.review++;}

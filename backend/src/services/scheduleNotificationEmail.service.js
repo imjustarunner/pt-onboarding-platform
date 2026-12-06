@@ -33,6 +33,9 @@ export async function sendScheduleNotificationEmail({ agencyId, appointment = nu
       context.brand={...context.brand,products:[...new Set([...(context.brand?.products||[]),'SchoolCareBridge · school coordination'])]};
       const lines=await Promise.all(schoolEntries.map(async({item,setting})=>`${context.client?.full_name||context.client?.initials||'Your dependent'} · ${setting.locationLabel} · ${await appointmentEmailTutorName(item.appointment)||'Your provider'} · ${formatAppointmentTime(item.appointment)}`));
       message={...message,text:`${lines.join('\n')}\n\n${message.text||''}`,html:`${lines.map(line=>`<p><strong>${e(line)}</strong></p>`).join('')}${message.html||''}`};
+      if(!/Sign in to AuricWell|Create your AuricWell account/i.test(`${message.text} ${message.html}`)) {
+        const login=context.url('login');message={...message,text:`${message.text}\n\nSign in to AuricWell: ${login}`,html:`${message.html}<p><a href="${e(login)}">Sign in to AuricWell</a></p>`};
+      }
     }
     message.familyNotificationContext={clientId:message.clientId,...(items.length===1?{appointmentId:items[0].appointment.id}:{})};
     message=clinicalFamilyPortalContent(message,context);

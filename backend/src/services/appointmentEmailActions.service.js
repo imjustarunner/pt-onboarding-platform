@@ -209,7 +209,8 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   const portalLink = context.clinical && context.client
     ? await import('./clinicalPortalSetupEmail.service.js').then(({clinicalEmailPortalLink})=>clinicalEmailPortalLink({context,to})).catch(()=>null)
     : null;
-  const displayedLinks=appointmentEmailLinks(appointment,portalLink ? [...links, portalLink] : links,join);
+  const accessLink=portalLink || (setting.isSchool?{label:'Sign in to AuricWell',url:context.url('login')}:null);
+  const displayedLinks=appointmentEmailLinks(appointment,accessLink ? [...links, accessLink] : links,join);
   const footer=setting.isSchool?`${actionUrl?'If your dependent cannot attend, use the cancel button.':'This is an informational notice. Contact the guardian or care team about a cancellation.'} Please report school absences directly to the school as usual.`:actionUrl?context.learning?'Use the buttons to respond. No sign-in is needed to respond. Any cancellation policy still applies. For help, reply to this email to contact Support.':`${ask?'Confirm directly from this email. ':''}Cancellation and new-time requests open a review page. No sign-in is needed. Any cancellation policy will still apply.`:'Open the appointment in your portal to confirm, cancel, or request a new time. You can also reply to this email to reach Support.';
   return {context,subject,...(setting.isSchool?{templateType:SCHOOL_EMAIL_TEMPLATE,schoolSessionScopeKey:schoolOptOut?.scopeKey}:{}),text:`${intro}\n\n${displayedLinks.map(l=>`${l.label}:\n${l.url}`).join('\n\n')}${join?.detailsText?`\n\n${join.detailsText}`:''}\n\n${footer}${optOut.text}`,
     html:`<h2 style="font-size:22px">${setting.isSchool?'School session notice':'Your upcoming appointment'}</h2><p>${e(intro)}</p>${appointmentActionsHtml(displayedLinks,{tutoring:context.learning&&!setting.isSchool})}${join?.detailsHtml||''}<p>${e(footer)}</p>${optOut.html}`};

@@ -5,6 +5,7 @@ export default {root:new URL('.',import.meta.url).pathname,plugins:[vue({templat
   'src/components/guardian/__tests__/GuardianCancellationDialog.test.js',
   'src/components/guardian/__tests__/GuardianAppointmentsPanel.test.js',
   'src/components/guardian/__tests__/GuardianSchoolCareBridge.test.js',
+  'src/components/guardian/__tests__/FamilySchoolCareTeam.test.js',
   'src/components/schedule/__tests__/ScheduleBookingJobs.test.js',
   'src/components/schedule/__tests__/sessionNotificationEditor.test.js',
   'src/components/schedule/__tests__/SessionNotificationEditor.policy.test.js',

@@ -14,9 +14,11 @@ vi.mock('../appointmentCancellationNotification.service.js',async original=>({..
 vi.mock('../appointmentOfficeDisposition.service.js',()=>({appointmentOfficeDisposition:{check:vi.fn(async()=>null)}}));
 vi.mock('../appointmentCalendarMaintenance.service.js', () => ({ releaseAppointmentCalendar: vi.fn() }));
 vi.mock('../appointmentReminder.service.js', () => ({ cancelPendingReminders: vi.fn() }));
+vi.mock('../schoolSessionAttendance.service.js', () => ({ recordSchoolSessionAttendance: vi.fn() }));
 vi.mock('../bookingCancellationPolicy.service.js', () => ({ evaluateCancel: vi.fn() }));
 vi.mock('../practitionerPackage.service.js', () => ({ applyMissedSessionPolicy: vi.fn() }));
 vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:vi.fn()}));
+import {recordSchoolSessionAttendance} from '../schoolSessionAttendance.service.js';
 import {readClientInsurance} from '../clientInsurance.service.js';
 import pool from '../../config/database.js';
 import User from '../../models/User.model.js';
@@ -239,4 +241,49 @@ it('signs a future no-email/text cancellation without demanding a client message
  expect(result.ok).toBe(true);expect(updateAppointment).toHaveBeenCalledWith(1,expect.objectContaining({cancellationReason:null,status:'canceled_by_organization'}),expect.anything());
  await expect(completeAppointmentChange(1,{...facts,notificationMode:'send'},actor)).rejects.toThrow('share with the client');
  await expect(completeAppointmentChange(1,{...facts,initiator:'',reasons:[]},actor)).rejects.toThrow('Initiator and cancellation reason');
+});
+
+function schoolPolicy(isLate = true) {
+  evaluateCancel.mockResolvedValue({ allowed: true, isLate, withinNotice: !isLate,
+    recommendedFeeCents: 0, recommendedPackageAction: 'release', policySource: 'school_attendance',
+    policy: { noticeHours: 24, noShowFeeCents: 0, noShowPackageAction: 'release' } });
+}
+it.each(['Commercial', 'Medicaid', null])('uses school-year attendance without fees or package forfeiture for %s coverage', async insuranceType => {
+  const previous = pool.execute.getMockImplementation();
+  pool.execute.mockImplementation((sql,args) => sql.includes('FROM clients') ? Promise.resolve([[{insurance_type:insuranceType}]])
+    : sql.includes('FROM agencies') ? Promise.resolve([[{medicaid_strike_policy_enabled:1}]]) : previous(sql,args));
+  appointment.packageEntitlementId = 7; packageRow = {id:7,sessions_remaining:5};
+  schoolPolicy();
+  const facts = {...canceled,eventType:'no_show',reasonKnown:false,outreach:['called'],expiredNoShowConfirmed:true};
+  const preview = await previewAppointmentChange(1,facts,actor);
+  expect(preview.consequence).toMatchObject({model:'none',feeCents:0,packageAction:'release',reasonCode:'school_attendance'});
+  expect(preview.strike).toBeNull();
+  expect(preview.narrative).toContain('counted by school year');
+  await completeAppointmentChange(1,facts,actor);
+  expect(recordSchoolSessionAttendance).not.toHaveBeenCalled();
+  await finalizeAppointmentNoShow({...appointment,status:'no_show_pending'},{facts,preview},{declared_by_user_id:9});
+  expect(recordSchoolSessionAttendance).toHaveBeenCalledOnce();
+  expect(recordSchoolSessionAttendance).toHaveBeenCalledWith(expect.objectContaining({clientId:3,eventKind:'no_show'}));
+  expect(BookingPackage.applyAppointmentUsage).toHaveBeenCalledWith(expect.objectContaining({mode:'release'}));
+  expect(Appointment.upsertBilling).not.toHaveBeenCalled();
+});
+it('uses the school 24-hour window rather than Medicaid business days', async () => {
+  const previous = pool.execute.getMockImplementation();
+  pool.execute.mockImplementation((sql,args) => sql.includes('FROM clients') ? Promise.resolve([[{insurance_type:'Medicaid'}]]) : previous(sql,args));
+  schoolPolicy(false);
+  const preview = await previewAppointmentChange(1,canceled,{...actor,cancellationAt:'2025-12-31T16:00:00Z'});
+  expect(preview.classification).toBe('advance_cancel');
+  expect(preview.evaluation.decisionAt).toBe('2025-12-31T16:00:00.000Z');
+  expect(preview.isMissed).toBe(false);
+});
+it('records a staff-entered client school late cancellation only after applying it', async () => {
+  schoolPolicy();
+  await completeAppointmentChange(1,canceled,actor);
+  expect(updateAppointment).toHaveBeenCalled();
+  expect(recordSchoolSessionAttendance).toHaveBeenCalledWith(expect.objectContaining({clientId:3,eventKind:'late_cancel'}));
+});
+it('does not count a provider-caused school cancellation', async () => {
+  schoolPolicy();
+  await completeAppointmentChange(1,{...canceled,initiator:'provider'},actor);
+  expect(recordSchoolSessionAttendance).not.toHaveBeenCalled();
 });

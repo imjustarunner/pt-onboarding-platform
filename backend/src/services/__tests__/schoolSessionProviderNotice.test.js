@@ -7,7 +7,7 @@ beforeEach(()=>{
  current={id:20,agency_id:2,provider_user_id:12,work_email:'provider@example.test',full_name:'Synthetic Child',actor_name:'Synthetic Guardian',start_at:'2026-12-07 19:00:00',end_at:'2026-12-07 19:30:00',status:'canceled_by_guardian',source_timezone:'America/Denver'};
  rows=[{id:1,agency_id:2,appointment_id:20,client_id:7,provider_id:12,event_key:'canceled',payload:JSON.stringify({actorUserId:9,reason:'Sick today'})}];claim=1;
  db={execute:vi.fn(async sql=>sql.startsWith('SELECT * FROM school_session_provider_notices')?[rows]:sql.includes('SELECT a.*')?[[current]]:[{affectedRows:claim}])};
- send=vi.fn(async()=>({id:'sent',communicationId:51}));queue=createSchoolSessionProviderNotices({db,send,encrypt:v=>v,decrypt:v=>v,setting:async()=>({isSchool:true,locationLabel:'Synthetic School'}),attendance:async()=>({count:1,message:'1 of 3 school attendance events.'})});
+ send=vi.fn(async()=>({id:'sent',communicationId:51}));queue=createSchoolSessionProviderNotices({db,send,scheduleUrl:async()=>'/my-schedule?scheduleAction=appointment&scheduleAppointmentId=20',encrypt:v=>v,decrypt:v=>v,setting:async()=>({isSchool:true,locationLabel:'Synthetic School'}),attendance:async()=>({count:1,message:'1 of 3 school attendance events.'})});
 });
 it('persists the cancellation notice for independent delivery after the appointment is canceled',async()=>{
  await queue.queue({appointment,clientId:7,eventKey:'canceled',actorUserId:9,reason:'Sick today'});
@@ -17,7 +17,7 @@ it('notifies the provider with child, school, local time, actor and reason witho
  expect(await queue.processDue()).toMatchObject({sent:1});
  const message=send.mock.calls[0][0];expect(message).toMatchObject({to:'provider@example.test',userId:12,subject:'School session canceled'});
  for(const text of ['Synthetic Child','Synthetic School','Synthetic Guardian','Sick today','12:00 PM'])expect(message.text).toContain(text);
- expect(message.html).not.toMatch(/appointment-response|portal-setup|action=cancel|opt.out/);expect(message.cc).toBeUndefined();
+ expect(message.html).not.toMatch(/appointment-response|portal-setup|action=cancel|opt.out/);expect(message.cc).toBeUndefined();expect(message.text).toContain('scheduleAppointmentId=20');expect(message.html).toContain('Open this session in My Schedule');
 });
 it('holds an uncertain provider transport result without an automatic resend',async()=>{
  send.mockRejectedValue(Error('connection interrupted'));expect(await queue.processDue()).toMatchObject({review:1});

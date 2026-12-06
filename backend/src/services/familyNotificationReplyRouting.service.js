@@ -39,8 +39,12 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
     if (!inbox) throw new Error('Configure the agency Messages inbox before processing family replies.');
     const [[provider]] = appointmentId ? await db.execute(`SELECT a.provider_user_id AS id FROM appointments a
       JOIN appointment_participants p ON p.appointment_id=a.id AND p.client_id=?
+      JOIN users u ON u.id=a.provider_user_id AND u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND u.terminated_at IS NULL
+        AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
       JOIN user_agencies ua ON ua.user_id=a.provider_user_id AND ua.agency_id=a.agency_id AND ua.is_active=1
       WHERE a.id=? AND a.agency_id=? LIMIT 1`, [delivery.client_id, appointmentId, delivery.agency_id]) : await db.execute(`SELECT c.provider_id AS id FROM clients c
+        JOIN users u ON u.id=c.provider_id AND u.is_active=1 AND COALESCE(u.is_archived,0)=0 AND u.terminated_at IS NULL
+          AND (u.status_expires_at IS NULL OR u.status_expires_at>UTC_TIMESTAMP())
         JOIN user_agencies ua ON ua.user_id=c.provider_id AND ua.agency_id=c.agency_id AND ua.is_active=1
         WHERE c.id=? AND c.agency_id=? LIMIT 1`,[delivery.client_id,delivery.agency_id]);
     const body=stripQuotedEmailTail(String(input.bodyText || ''),{minimumReplyLength:0}).trim();
@@ -60,9 +64,12 @@ export function createFamilyNotificationReplyRouter({ db = pool, candidates = em
       await db.execute(`UPDATE cancellation_email_receipts SET confirmed_at=COALESCE(confirmed_at,UTC_TIMESTAMP())
         WHERE id=? AND agency_id=? AND client_id=? AND communication_id=? AND delivery_status='sent'`,
       [metadata.cancellationReceiptId,delivery.agency_id,delivery.client_id,delivery.id]);
-      await db.execute(`UPDATE user_communications SET metadata=JSON_SET(COALESCE(metadata,JSON_OBJECT()),
+      await db.execute(`UPDATE user_communications uc JOIN cancellation_email_receipts r
+        ON r.communication_id=uc.id AND r.agency_id=uc.agency_id AND r.client_id=uc.client_id
+        AND r.id=? AND r.delivery_status='sent' AND r.confirmed_at IS NOT NULL
+        SET uc.metadata=JSON_SET(COALESCE(uc.metadata,JSON_OBJECT()),
         '$.cancellationReceiptConfirmedAt',DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%sZ'),
-        '$.cancellationReceiptMethod','authenticated_email_reply') WHERE id=? AND agency_id=?`,[delivery.id,delivery.agency_id]);
+        '$.cancellationReceiptMethod','authenticated_email_reply') WHERE uc.id=? AND uc.agency_id=?`,[metadata.cancellationReceiptId,delivery.id,delivery.agency_id]);
     }
     return result;
   };

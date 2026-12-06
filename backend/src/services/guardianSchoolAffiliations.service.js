@@ -4,6 +4,7 @@ import { sqlUnicodeEq } from '../utils/mysqlCollation.js';
 import { guardianServiceAllowed } from '../utils/guardianServiceRestrictions.js';
 import {loadGuardianRoiConsentForClients} from './schoolRoiGuardianConsent.service.js';
 import { guardianCanReadIntakeDocuments } from '../utils/guardianDocumentAccess.js';
+import {publicUploadsUrlFromStoredPath} from '../utils/uploads.js';
 import { portalProfilePath } from './familyIntroduction.logic.js';
 
 // Display context only: an affiliation never grants school staff or guardian access.
@@ -123,6 +124,14 @@ export async function attachGuardianSchoolAffiliations(clients = [], { guardianU
     JOIN agencies ag ON ag.id=a.agency_id
     WHERE ap.client_id IN (${placeholders}) AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress') AND a.end_at>UTC_TIMESTAMP()`,schoolIds);
   for(const provider of scheduledProviders)if(!providers.some(p=>Number(p.client_id)===Number(provider.client_id)&&Number(p.organization_id)===Number(provider.organization_id)&&Number(p.provider_user_id)===Number(provider.provider_user_id)))providers.push(provider);
+  const visibleProviderIds=[...new Set(providers.filter(p=>providerClientIds.includes(Number(p.client_id))).map(p=>Number(p.provider_user_id)).filter(id=>id>0))];
+  // Only the same published presentation fields used by the public directory.
+  // Clinical notes, private staff fields and contact details are never returned.
+  const [publicProfiles]=visibleProviderIds.length?await pool.execute(`SELECT u.id,u.credential,u.title,u.profile_photo_path,
+    COALESCE(NULLIF(p.public_blurb,''),u.provider_school_info_blurb) AS public_blurb
+    FROM users u LEFT JOIN provider_public_profiles p ON p.user_id=u.id
+    WHERE u.id IN (${visibleProviderIds.map(()=>'?').join(',')})`,visibleProviderIds):[[]];
+  const publicProfileById=new Map(publicProfiles.map(p=>[Number(p.id),p]));
   const consentBySchool = new Map();
   for (const schoolId of new Set(readable.flatMap(client => client.school_affiliations.map(school => school.organization_id)))) {
     const clientIds = readable.filter(client => client.school_affiliations.some(school => school.organization_id === schoolId))
@@ -132,7 +141,12 @@ export async function attachGuardianSchoolAffiliations(clients = [], { guardianU
   for (const client of schoolClients) for (const school of client.school_affiliations) {
     const sameSchool = row => Number(row.client_id) === Number(client.client_id) && Number(row.organization_id || row.school_organization_id) === school.organization_id;
     school.providers = providerClientIds.includes(Number(client.client_id)) ? providers.filter(sameSchool).map(p => ({
+      id:Number(p.provider_user_id)||null,
       name: p.name || 'Assigned provider',
+      credential:publicProfileById.get(Number(p.provider_user_id))?.credential||null,
+      title:publicProfileById.get(Number(p.provider_user_id))?.title||null,
+      photo_url:publicUploadsUrlFromStoredPath(publicProfileById.get(Number(p.provider_user_id))?.profile_photo_path||null),
+      bio:String(publicProfileById.get(Number(p.provider_user_id))?.public_blurb||'').trim(),
       service_day: p.service_day || null,
       soft_time: p.soft_time || null,
       profile_url: portalProfilePath({ agencySlug: p.agency_slug, providerId: p.provider_user_id, providerName: p.name }),

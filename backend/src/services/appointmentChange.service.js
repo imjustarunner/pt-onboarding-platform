@@ -15,6 +15,7 @@ import {isProBonoFunding} from '../utils/clinicalFundingPolicy.js';
 import Appointment from '../models/Appointment.model.js';
 import ClientMedicaidAttendanceStrike from '../models/ClientMedicaidAttendanceStrike.model.js';
 import { isMedicaidLateCancellation, recordMedicaidAttendanceStrike } from './medicaidAttendance.service.js';
+import { recordSchoolSessionAttendance } from './schoolSessionAttendance.service.js';
 import User from '../models/User.model.js';
 import BookingPackage from '../models/BookingPackage.model.js';
 import { runSignedAppointmentChange, getAppointmentChangeWorkflow } from './appointmentChangeWorkflow.service.js';
@@ -382,6 +383,12 @@ function determineConsequenceModel({
 
   const qualifying = ['late_cancel', 'late_cancel_reschedule', 'no_show'].includes(classification);
 
+  if (qualifying && evaluation.policySource === 'school_attendance') {
+    return { model: 'none', label: 'School attendance review — no fee', feeCents: 0, packageAction: 'release',
+      reasonCode: 'school_attendance',
+      summary: 'School sessions have no missed-appointment fee or lost session credit. Missed and late-canceled sessions are counted by school year; the care team reviews attendance after three. No automatic waitlist change is made.' };
+  }
+
   if (isMedicaid && strikePolicyEnabled && ['late_cancel', 'no_show'].includes(classification)) {
     return {
       model: 'medicaid_strike',
@@ -586,6 +593,8 @@ export function assembleAppointmentChangeNarrative({
         `The package consequence was waived${waiver.reason ? ` due to ${String(waiver.reason).replace(/_/g, ' ')}` : ''}.`
       );
     }
+  } else if (consequence?.reasonCode === 'school_attendance') {
+    sentences.push(consequence.summary);
   } else if (consequence?.model === 'medicaid_strike' || strikeResult) {
     const n = Number(strikeResult?.strikeNumber || consequence?.strike?.strikeNumber || 0);
     const waived = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(waiver?.action)
@@ -677,7 +686,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
   if (!evaluation.allowed) throw Object.assign(new Error(evaluation.blockReason || 'This cancellation is not allowed'), { status: 403 });
 
   const payer = await loadClientPayerHint(clientId,bundle.agencyId);
-  const medicaidEvaluation = payer.isMedicaid && ['canceled', 'rescheduled'].includes(eventType) && +decisionTime <= +parseUtcDate(bundle.startAt)
+  const medicaidEvaluation = evaluation.policySource !== 'school_attendance' && payer.isMedicaid && ['canceled', 'rescheduled'].includes(eventType) && +decisionTime <= +parseUtcDate(bundle.startAt)
     ? { ...evaluation, isLate: isMedicaidLateCancellation(bundle.startAt, decisionTime) }
     : evaluation;
   const { classification, isLate, isMissed, providerCaused } = classifyEvent({
@@ -704,7 +713,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
     proBono,
     initiator: facts.initiator
   });
-  if (bundle.clinicalSessionId && payer.coverageUnknown && isMissed) {
+  if (evaluation.policySource !== 'school_attendance' && bundle.clinicalSessionId && payer.coverageUnknown && isMissed) {
     consequence = { model: 'none', label: 'Billing status needs review — no missed-appointment fee assessed', feeCents: 0, packageAction: 'release',
       reasonCode: 'payer_unverified', summary: 'This client is not explicitly recorded as self-pay and current insurance eligibility could not be confirmed. The configured policy fee is held for billing review; the appointment price is not proof of a self-pay agreement.' };
   }
@@ -831,6 +840,7 @@ export async function previewAppointmentChange(appointmentId, facts = {}, { acto
     isMissed: !!isMissed,
     providerCaused: !!providerCaused,
     evaluation: {
+      decisionAt: decisionTime.toISOString(),
       withinNotice: !!evaluation.withinNotice,
       isLate: !!evaluation.isLate,
       cancelDeadlineAt: evaluation.cancelDeadlineAt || null,
@@ -929,6 +939,12 @@ async function applyAppointmentChange(
   }
   await cancelPendingReminders(appointmentId);
   const officeReservation = await releaseAppointmentCalendar(appointment, actorUserId, {officeDisposition: eventType === 'void' ? 'keep' : facts.officeReservationDisposition || null});
+
+  if (preview.consequence.reasonCode === 'school_attendance' && clientId && preview.isMissed && !preview.providerCaused) {
+    await recordSchoolSessionAttendance({ appointment, clientId,
+      eventKind: eventType === 'no_show' ? 'no_show' : 'late_cancel',
+      canceledAt: preview.evaluation.decisionAt || new Date() });
+  }
 
   if (preview.consequence.model === 'medicaid_strike' && clientId && preview.isMissed) {
     const waiveStrike = ['waive_strike', 'waive_termination', 'recommend_waive_termination'].includes(facts.waiver?.action);

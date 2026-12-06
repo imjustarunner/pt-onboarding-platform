@@ -23,7 +23,7 @@ it('binds a reply to the exact chart among siblings and assigns the current appo
  expect(persist).toHaveBeenCalledWith(expect.objectContaining({agencyId:2,inboxId:9,ownerUserId:12,deliveryId:reply.messageId,bodyText:'Thanks, I received this.'}));
  expect(link).toHaveBeenCalledWith(44,[7]);
  expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE cancellation_email_receipts'),[30,2,7,51]);
- expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('authenticated_email_reply'),[51,2]);
+ expect(db.execute).toHaveBeenCalledWith(expect.stringContaining('authenticated_email_reply'),[30,51,2]);
 });
 it('retries filing an existing message after a transient projection failure without resending email',async()=>{
  persist.mockResolvedValue({ingested:true,duplicate:true,conversationId:44});link.mockRejectedValueOnce(Error('temporary DB outage'));
