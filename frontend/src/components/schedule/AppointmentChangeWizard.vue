@@ -195,13 +195,14 @@
                   <textarea v-model="change.facts.suppressionReason" class="acw-textarea" rows="2" maxlength="500" placeholder="For example: I already spoke with the client." />
                   <span class="muted">The outcome still appears in the client portal and session history. No outcome email or text will be sent.</span>
                 </label>
-                <p class="muted">Keep private details in the internal note. The reason below is saved with the cancellation and can be seen by the client.</p>
+                <p v-if="change.facts.notificationMode === 'none'" class="muted">No client message is required. An optional explanation below is visible in the client portal. Keep private details in the internal record.</p>
+                <p v-else class="muted">Keep private details in the internal note. The reason below is included in the notification and is visible in the client portal.</p>
                 <label class="acw-field">
-                  <span>{{ change.facts.eventType === 'no_show' ? 'Add a message to the client notice (optional)' : 'Reason to share with the client (required)' }}</span>
-                  <textarea v-model="change.facts.clientFacingReason" class="acw-textarea" rows="3" maxlength="500"  :placeholder="change.facts.eventType === 'no_show' ? 'Please call the office if you need help rescheduling.' : 'Your provider is unavailable due to illness.'" />
+                  <span>{{ change.facts.notificationMode === 'none' ? 'Explanation shown in the client portal (optional)' : change.facts.eventType === 'no_show' ? 'Add a message to the client notice (optional)' : 'Reason to share with the client (required)' }}</span>
+                  <textarea v-model="change.facts.clientFacingReason" class="acw-textarea" rows="3" maxlength="500"  :placeholder="change.facts.notificationMode === 'none' ? 'Optional explanation for the client portal.' : change.facts.eventType === 'no_show' ? 'Please call the office if you need help rescheduling.' : 'For example: This appointment was scheduled in error.'" />
                 </label>
                 <label v-if="change.facts.eventType !== 'no_show' && change.facts.cancellationScope!=='future'" class="acw-field">
-                  <span>Next step</span>
+                  <span>{{ change.facts.notificationMode === 'none' ? 'Follow-up plan (no email or text will be sent)' : 'Next step' }}</span>
                   <select v-model="change.facts.followUpAction" class="acw-input">
                     <option value="keep_next_or_support">Keep the next appointment; contact support only if none is scheduled</option>
                     <option value="keep_next" :disabled="!change.replacementOptions?.value?.nextAppointment">Keep the next scheduled appointment — no reschedule requested</option>
@@ -212,7 +213,7 @@
                     <option value="portal_booking" :disabled="change.facts.eventType !== 'canceled' || change.facts.notificationMode === 'none' || !change.replacementOptions?.value?.portalBookingEnabled">Let this client choose a published current-client opening</option>
                   </select>
                 </label>
-                <p v-if="change.replacementOptions?.value?.nextAppointment" class="muted">Next {{ change.replacementOptions.value.nextAppointment.recurring ? 'recurring ' : '' }}appointment: {{ change.replacementOptions.value.nextAppointment.displayWhen }} ({{ change.replacementOptions.value.nextAppointment.timeZone }}).</p>
+                <p v-if="change.facts.cancellationScope !== 'future' && change.replacementOptions?.value?.nextAppointment" class="muted">Next {{ change.replacementOptions.value.nextAppointment.recurring ? 'recurring ' : '' }}appointment: {{ change.replacementOptions.value.nextAppointment.displayWhen }} ({{ change.replacementOptions.value.nextAppointment.timeZone }}).</p>
                 <p v-if="change.replacementOptions?.value && !change.replacementOptions.value.portalBookingEnabled" class="muted">General online booking is off for this practice or provider. A private offer authorizes only this client to choose from your selected times.</p>
                 <div v-if="['private_slots', 'portal_booking'].includes(change.facts.followUpAction)" class="acw-offers">
                   <p>You can offer the same times to several clients. The first completed selection reserves a time; offers stay off the public page until released or expired. One replacement occurrence only. The client may decline and keep their next appointment. A completed reservation schedules the appointment immediately; no additional approval is required.</p>
@@ -246,11 +247,11 @@
                   </div>
                   <p v-if="!change.optionsLoading?.value && !change.replacementOptions?.value?.slots?.length">No openings loaded. Check for openings, or choose “Keep the next appointment” or support follow-up.</p>
                 </div>
-                <label class="acw-field">
+                <label v-if="change.facts.notificationMode !== 'none'" class="acw-field">
                   <span>Additional client follow-up instructions (optional)</span>
                   <textarea v-model="change.facts.followUpMessage" class="acw-textarea" rows="2" maxlength="1000" />
                 </label>
-                <p class="muted">Related schedule edits are combined before sending. Email comes from your agency’s notifications address, with replies to support. Delivery results are saved with the client and session; unavailable contact channels need staff follow-up.</p>
+                <p v-if="change.facts.notificationMode !== 'none'" class="muted">Related schedule edits are combined before sending. Email comes from your agency’s notifications address, with replies to support. Delivery results are saved with the client and session; unavailable contact channels need staff follow-up.</p>
               </fieldset>
             </div>
 
@@ -452,8 +453,13 @@
                 <p class="acw-message-body">{{ change.preview.value.clientNotice.body }}</p>
                 <p class="muted">The notice is queued when the undo window ends. The final email uses the recipient’s portal link and includes any recorded fee where applicable. Text messages direct recipients to the secure portal.</p>
               </div>
-              <div v-if="['canceled', 'rescheduled'].includes(change.facts.eventType) && change.facts.clientFacingReason" class="acw-client-notice">
-                <h4 class="acw-h4">{{ change.facts.notificationMode === 'none' ? 'Cancellation recorded — no email or text will be sent' : 'Client message to review' }}</h4>
+              <div v-if="['canceled', 'rescheduled', 'no_show'].includes(change.facts.eventType) && change.facts.notificationMode === 'none'" class="acw-client-notice" data-no-notification-summary>
+                <h4 class="acw-h4">No email or text will be sent</h4>
+                <p>When this change is completed, the appointment outcome appears in the client portal and session history. No email or text is sent.</p>
+                <p v-if="change.facts.clientFacingReason"><strong>Optional explanation shown in the client portal:</strong> {{ change.facts.clientFacingReason }}</p>
+              </div>
+              <div v-if="['canceled', 'rescheduled'].includes(change.facts.eventType) && change.facts.notificationMode !== 'none' && !change.retrospective?.value && change.facts.clientFacingReason" class="acw-client-notice" data-client-message-preview>
+                <h4 class="acw-h4">Client message to review</h4>
                 <p v-if="change.facts.eventType === 'rescheduled'">Your appointment has moved. The message will include its verified new date and time.</p><p v-else>Your appointment scheduled for {{ change.context.whenLabel || change.preview.value?.appointment?.displayWhen }} has been canceled.</p>
                 <p><strong>Reason:</strong> {{ change.facts.clientFacingReason }}</p>
                 <p>{{ change.facts.cancellationScope==='future' ? 'This and future visits in this recurring series are canceled. Contact support if you would like to arrange a new time.' : followUpLabel }}</p>

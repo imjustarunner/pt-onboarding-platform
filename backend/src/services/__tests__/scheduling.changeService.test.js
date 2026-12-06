@@ -231,3 +231,12 @@ it('keeps the appointment unchanged when the retained office reservation fails i
  await expect(completeAppointmentChange(1,{eventType:'void',clientId:3,reasonOther:'Duplicate booking.',signatureConfirmed:true},actor)).rejects.toMatchObject({status:409});
  expect(updateAppointment).not.toHaveBeenCalled();expect(releaseAppointmentCalendar).not.toHaveBeenCalled();expect(appointment.status).toBe('confirmed');
 });
+
+it('signs a future no-email/text cancellation without demanding a client message or exposing internal reasons in the portal',async()=>{
+ appointment.startAt='2030-12-05 23:00:00';appointment.endAt='2030-12-06 00:00:00';
+ const facts={eventType:'canceled',initiator:'agency',reasons:['scheduling_error'],reasonOther:'Private detail',additionalComments:'Internal chart note',notificationMode:'none',clientFacingReason:'',followUpAction:'none',signatureConfirmed:true};
+ const result=await completeAppointmentChange(1,facts,actor);
+ expect(result.ok).toBe(true);expect(updateAppointment).toHaveBeenCalledWith(1,expect.objectContaining({cancellationReason:null,status:'canceled_by_organization'}),expect.anything());
+ await expect(completeAppointmentChange(1,{...facts,notificationMode:'send'},actor)).rejects.toThrow('share with the client');
+ await expect(completeAppointmentChange(1,{...facts,initiator:'',reasons:[]},actor)).rejects.toThrow('Initiator and cancellation reason');
+});

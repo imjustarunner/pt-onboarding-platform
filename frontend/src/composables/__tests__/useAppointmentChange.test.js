@@ -190,3 +190,19 @@ it('clears a school benefit when the cause changes to the provider and never ins
  Object.assign(change.facts,{eventType:'canceled',initiator:'provider',useSchoolSupportHour:true});
  await change.refreshSchoolSupport();expect(change.facts.useSchoolSupportHour).toBe(false);expect(change.stepOrder.value).toEqual([1,2,3,4]);
 });
+
+it.each(['occurrence','future'])('allows a no-email/text cancellation with no client message for %s scope while retaining internal reasons',async scope=>{
+ const change=useAppointmentChange();await change.openWizard({appointmentId:4});
+ Object.assign(change.facts,{eventType:'canceled',cancellationScope:scope,initiator:'agency',reasons:['scheduling_error'],notificationMode:'none',clientFacingReason:'',suppressionReason:'',followUpAction:'none'});
+ expect(change.canContinueFromStep(2)).toBe(true);
+ api.put.mockResolvedValue({data:{ok:true}});await change.saveDraft();
+ expect(api.put.mock.calls.at(-1)[1]).toMatchObject({notificationMode:'none',clientFacingReason:null,reasons:['scheduling_error']});
+ change.facts.notificationMode='send';expect(change.canContinueFromStep(2)).toBe(false);
+ change.facts.clientFacingReason='This appointment was scheduled in error.';expect(change.canContinueFromStep(2)).toBe(true);
+});
+it('continues to require the internal cancellation details when email and text are off',async()=>{
+ const change=useAppointmentChange();await change.openWizard({appointmentId:4});Object.assign(change.facts,{eventType:'canceled',notificationMode:'none',clientFacingReason:'',followUpAction:'none'});
+ change.facts.initiator='';change.facts.reasons=[];expect(change.canContinueFromStep(2)).toBe(false);
+ change.facts.initiator='agency';change.facts.reasons=['other'];change.facts.reasonOther='';expect(change.canContinueFromStep(2)).toBe(false);
+ change.facts.reasonOther='Entered in error';expect(change.canContinueFromStep(2)).toBe(true);
+});

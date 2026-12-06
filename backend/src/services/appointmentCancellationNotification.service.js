@@ -34,7 +34,10 @@ export const CANCELLATION_FOLLOW_UP = Object.freeze({
 export function cancellationClientDetails(facts = {}, { requireReason = true } = {}) {
   const choices = validateCancellationChoices(facts);
   const reason = String(facts.clientFacingReason || '').trim();
-  if ((requireReason && !reason) || reason.length > 500) throw fail('Enter the cancellation reason to share with the client (up to 500 characters).');
+  if (reason.length > 500) throw fail('Keep the client-visible explanation within 500 characters.');
+  // Suppression does not require composing a message. Internal cancellation
+  // reasons are validated separately by the appointment change workflow.
+  if (requireReason && choices.notificationMode !== 'none' && !reason) throw fail('Enter the cancellation reason to share with the client (up to 500 characters).');
   const followUpAction = facts.followUpAction || 'keep_next';
   if (!Object.hasOwn(CANCELLATION_FOLLOW_UP, followUpAction)) throw fail('Choose a follow-up action for the client.');
   if (followUpAction === 'replacement_booked' && !Number(facts.replacementAppointmentId)) throw fail('Link the replacement appointment before telling the client it is booked.');
@@ -57,7 +60,7 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
         ...(summary.teamNotified?['Our team has been notified.']:[]),
         ...(summary.notificationsDisabled?['Future email and text notifications for this service have been disabled. This is your final service confirmation.']:[]),
         'Your other services and agencies are unchanged.']:['Other appointments outside this selection remain scheduled.']),
-      `Reason: ${details.clientFacingReason}`,fee>0?`The total cancellation fee is ${new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(fee/100)}. Review the individual charges in your portal.`:'No additional cancellation fee was charged for this selection.'];
+      ...(details.clientFacingReason ? [`Reason: ${details.clientFacingReason}`] : []),fee>0?`The total cancellation fee is ${new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(fee/100)}. Review the individual charges in your portal.`:'No additional cancellation fee was charged for this selection.'];
     const note=details.personalNote?`<p><strong>A personal note</strong><br><em>${escapeHtml(details.personalNote).replaceAll('\n','<br>')}</em></p>`:'';
     const html=paragraphs.map(p=>`<p>${escapeHtml(p)}</p>`).join('')+note;
     return {...details,subject:summary.endsService?'Confirmation: your services have ended':'Your appointment cancellation confirmation',
@@ -82,9 +85,7 @@ export function buildCancellationNotification(appointment, facts, resolved = {})
     ? `A ${noShow ? 'missed-appointment' : 'cancellation'} fee of ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(feeCents / 100)} was recorded. Review your balance and any payment arrangement in your portal.` : '';
   const paragraphs = [
     noShow ? `Our records show the appointment${appointment.providerName ? ` with ${appointment.providerName}` : ''} on ${when} (${appointment.sourceTimezone || 'America/Denver'}) was missed. Contact your ${learning?'learning team':'care team'} if this needs to be corrected.` : moved ? `Your appointment has moved from ${when} (${appointment.sourceTimezone || 'America/Denver'}) to ${appointmentTimeLabel(resolved.replacement.startAt, resolved.replacement.sourceTimezone || appointment.sourceTimezone)} (${resolved.replacement.sourceTimezone || appointment.sourceTimezone || 'America/Denver'}). The previous time is no longer scheduled.` : `Your appointment${appointment.providerName ? ` with ${appointment.providerName}` : ''} scheduled for ${when} (${appointment.sourceTimezone || 'America/Denver'}) has been canceled.`,
-    ...(noShow
-      ? (details.clientFacingReason ? [details.clientFacingReason] : [])
-      : [`Reason: ${details.clientFacingReason}`]),
+    ...(details.clientFacingReason ? [noShow ? details.clientFacingReason : `Reason: ${details.clientFacingReason}`] : []),
     moved ? 'Please sign in to see your updated appointment and any other schedule changes.'
       : `${followUpText}${['keep_next', 'keep_next_or_support', 'private_slots', 'portal_booking'].includes(details.followUpAction) ? '' : ` ${nextText}`} Please sign in to see any updates to your appointments.`,
     ...(details.followUpMessage ? [details.followUpMessage] : []),
