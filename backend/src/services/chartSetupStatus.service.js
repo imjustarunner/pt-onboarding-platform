@@ -2,6 +2,7 @@
  * Whether a client chart still needs the one-time demographics, intake, and treatment-plan setup.
  */
 import pool from '../config/database.js';
+import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { clientHasDemographicsOnFile } from './demographicsImport.service.js';
 import { isAppNativeOfficeClient, isPaperPacketClient, isSchoolRegistrationClient } from '../utils/paperPacketClient.js';
@@ -20,11 +21,11 @@ async function intakeOnFile(clientId, agencyId) {
        WHERE client_id = ? AND agency_id = ? AND status IN ('final','draft','ready','diagnosis_pending')`,
       [clientId,agencyId]
     );
-    return rows.some(row => !row.status || isIntakeAvailableForCare(row));
+    if(rows.some(row => !row.status || isIntakeAvailableForCare(row)))return true;
   } catch (error) {
-    if (error?.code === 'ER_NO_SUCH_TABLE') return false;
-    throw error;
+    if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
   }
+  return ClinicalNote.hasSignedIntakeForClient({agencyId,clientId},{careVisible:true});
 }
 
 async function planOnFile(agencyId, clientId) {

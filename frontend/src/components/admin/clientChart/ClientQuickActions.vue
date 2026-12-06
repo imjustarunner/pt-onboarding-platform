@@ -1,6 +1,6 @@
 <template>
   <section v-if="actions.length" class="profile-quick-actions" aria-label="Quick actions">
-    <span class="profile-quick-actions__label">Quick actions</span>
+    <span class="profile-quick-actions__label">{{ contextLabel ? `${contextLabel} actions` : 'Quick actions' }}</span>
     <div class="profile-quick-actions__items">
       <button v-for="(action, index) in actions" :key="action.id" type="button" :class="{ 'is-primary': index === 0 }" @click="$emit('action', action)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -19,7 +19,7 @@
   </section>
 </template>
 <script setup>
-defineProps({ actions: { type: Array, default: () => [] } });
+defineProps({ contextLabel:String, actions: { type: Array, default: () => [] } });
 defineEmits(['action']);
 </script>
 <style scoped>

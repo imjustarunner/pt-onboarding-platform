@@ -1,5 +1,6 @@
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
+import { loadClientSignedCareEvidence } from './clientSignedCareEvidence.service.js';
 
 export async function clientSessionSnapshots(agencyId, clientIds, mainDb=pool, careDb=clinicalPool, providerId=null) {
   if (!clientIds.length) return [];
@@ -30,5 +31,13 @@ export async function clientSessionSnapshots(agencyId, clientIds, mainDb=pool, c
       }
     }
   }
+  try {
+    const evidence = await loadClientSignedCareEvidence({ agencyId, clientIds, providerId, db:careDb });
+    for (const [id, care] of evidence) {
+      const snapshot = snapshots.get(id);
+      snapshot.serviceEvidence = care;
+      if (care.lastCompletedAt && (!snapshot.lastCompletedAt || new Date(care.lastCompletedAt) > new Date(snapshot.lastCompletedAt))) snapshot.lastCompletedAt = care.lastCompletedAt;
+    }
+  } catch { for (const snapshot of snapshots.values()) snapshot.completionUnavailable = true; }
   return [...snapshots.values()];
 }

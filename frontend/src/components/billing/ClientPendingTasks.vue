@@ -23,9 +23,10 @@ import api from '../../services/api';
 import InsuranceEmailReview from './InsuranceEmailReview.vue';
 import InsuranceCardTasks from './InsuranceCardTasks.vue';
 const props=defineProps({agencyId:[Number,String],clientId:[Number,String],agencySlug:String,billingEnabled:Boolean,paperEnabled:Boolean,clinicalNotes:{type:Array,default:null}});
-const emit=defineEmits(['open-note']);const router=useRouter();
+const emit=defineEmits(['open-note','summary-change']);const router=useRouter();
 const tasks=ref([]),paperTasks=ref([]),notes=ref([]),review=ref(null),cardsOpen=ref(false),error=ref(''),notice=ref(''),loading=ref(false),more=ref(null);let version=0;
 const pendingNotes=computed(()=>(props.clinicalNotes||notes.value).filter(n=>!['signed','planned','voided','cancelled','canceled'].includes(String(n.note_status||'none').toLowerCase())));
+watch(()=>[paperTasks.value.length+pendingNotes.value.length+tasks.value.reduce((count,task)=>count+(task.state==='missing'?2:1),0),!!error.value],([count,unavailable])=>emit('summary-change',{count,unavailable}),{immediate:true});
 const clientName=computed(()=>tasks.value.flatMap(t=>t.clients).find(c=>Number(c.id)===Number(props.clientId))?.name||'');
 const date=value=>value?new Date(value).toLocaleDateString():'Date not recorded';const dateTime=value=>new Date(value).toLocaleString();
 async function load(append=false){const current=++version;loading.value=true;error.value='';review.value=null;if(!append){tasks.value=[];paperTasks.value=[];notes.value=[];more.value=null;}if(!props.agencyId||!props.clientId){loading.value=false;return;}

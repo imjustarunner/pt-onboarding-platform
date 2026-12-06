@@ -157,8 +157,8 @@
           {{ copiedKey === 'mse' ? 'Copied' : 'Copy' }}
         </button>
       </div>
-      <p v-if="structuredChart.skippedMseReason" class="ccn-muted ccn-prose">
-        Skipped ({{ structuredChart.skippedMseReason }}).
+      <p v-if="mseOmissionReason" class="ccn-muted ccn-prose">
+        {{ mseOmissionReason }}
       </p>
       <ul v-else class="ccn-mse-list" :class="{ 'ccn-mse-list--compact': compact }">
         <li v-for="line in mseLines" :key="line.domain">
@@ -411,6 +411,7 @@
 </template>
 
 <script setup>
+import { clinicalClientPresent, mentalStatusOmissionReason } from '../../utils/clinicalEncounterRequirements.js';
 import ClinicalNoteReviewRequests from './ClinicalNoteReviewRequests.vue';
 import InternalDiagnosticCriteriaReview from './InternalDiagnosticCriteriaReview.vue';
 import { canAccessMedicalBilling } from '../../config/medicalBillingAccess.js';
@@ -651,9 +652,10 @@ const hasSessionFacts = computed(() =>
 );
 
 const showMse = computed(() =>
-  !!(structuredChart.value?.skippedMseReason || structuredChart.value?.mentalStatusExam)
+  !!(mseOmissionReason.value || structuredChart.value?.mentalStatusExam)
 );
 
+const mseOmissionReason = computed(()=>mentalStatusOmissionReason({serviceCode:serviceCodeDisplay.value,clientPresent:clinicalClientPresent({...props.note?.metadata,structuredChart:structuredChart.value}),reason:structuredChart.value?.skippedMseReason}));
 const mseLines = computed(() => {
   const mse = structuredChart.value?.mentalStatusExam;
   if (!mse) return [];
@@ -726,9 +728,7 @@ const medItems = computed(() =>
 );
 
 const mseCopyText = computed(() => {
-  if (structuredChart.value?.skippedMseReason) {
-    return `Mental status exam skipped (${structuredChart.value.skippedMseReason}).`;
-  }
+  if (mseOmissionReason.value) return mseOmissionReason.value;
   return formatMentalStatusExamLines(structuredChart.value?.mentalStatusExam, { domains: MSE_DOMAINS }).join('\n');
 });
 

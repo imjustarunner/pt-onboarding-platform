@@ -1,3 +1,4 @@
+import { isIntakeAutoTreatmentPlan } from './treatmentPlanPrecedence.service.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import {readChartRecord} from './clientChartRecordRead.service.js';
 import {readClientInsurance} from './clientInsurance.service.js';
@@ -128,7 +129,8 @@ export async function loadClientExchangeSummary({ client, agencyId = client.agen
     planDiagnosisPending: Boolean(importedPlanDiagnoses.length),
     intakeReviewStatus: signedIntake ? 'complete' : intakeNotes[0]?.source === 'Intake (review pending)'
       ? 'draft' : intakeNotes.some(note => note.source === 'Intake') || intakes.length ? 'complete' : 'missing',
-    treatmentPlanOnFile: !!activePlan,
+    treatmentPlanOnFile: plans.some(plan=>!isIntakeAutoTreatmentPlan(plan)),
+    treatmentPlanReviewPending: !activePlan && plans.some(plan=>!isIntakeAutoTreatmentPlan(plan)),
     ...(includePlanSharing ? { treatmentPlanShared } : {}),
     diagnoses: summaryItems(diagnoses.length ? diagnoses : billing.length ? billing : referral.diagnoses),
     ...problem,

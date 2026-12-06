@@ -17,9 +17,12 @@
     @update:active-sub="onHubSubChange"
     @alert-click="onOverviewAlertClick"
   >
+    <template #tasks>
+      <ClientChartTodoMenu v-if="clientChartClientId && !route.meta?.auricwellPreview" ref="clientPendingTasks" :alerts="overviewAlertItems" :agency-id="clientAgencyId" :client-id="clientChartClientId" :billing-enabled="canViewClientBillingImport" :paper-enabled="paperProcessingAvailable" :agency-slug="route.params.organizationSlug" :clinical-notes="canViewMedicalRecord ? clientTaskEncounters : []" @alert-click="onOverviewAlertClick" @open-note="openPendingClientNote" />
+    </template>
     <template #quick-actions>
       <ClientFollowUpTask ref="followUpTask" :agency-id="selectedAgencyId || client.agency_id" />
-      <ClientQuickActions :actions="profileQuickActions" @action="onProfileQuickAction" />
+      <ClientQuickActions :context-label="chartSubnav.find(item => item.id===effectiveHubSub)?.label || tabs.find(item=>item.id===chartHub)?.label" :actions="profileQuickActions" @action="onProfileQuickAction" />
     </template>
     <template #header>
       <div class="modal-header cdp-header" :class="{ 'cdp-header--collapsed': headerCollapsed }">
@@ -96,7 +99,8 @@
                   {{ primaryInsuranceLabel }}
                 </span>
               </div>
-              <ClientHeaderSummary v-if="!headerCollapsed" :key="`${client.id}:${activeChartAgencyId}`" :client="{...client,agency_id:activeChartAgencyId}" :provided-snapshot="overviewSnapshot" :dependent="showDependentFields" />
+              <ClientPortalStatus v-if="chartHub==='overview' && !headerCollapsed" compact :client-id="client.id" :agency-id="activeChartAgencyId" @manage="onHubChange('portal')" />
+              <ClientHeaderSummary v-if="!headerCollapsed" :key="`${client.id}:${activeChartAgencyId}`" :client="{...client,agency_id:activeChartAgencyId}" :provided-snapshot="overviewSnapshot" :dependent="showDependentFields" @messages="goChartSub('communications')" />
               <details
                 v-if="isBackofficeRole && (switchableAgencies.length > 1 || clientAgenciesNote)"
                 v-show="!headerCollapsed"
@@ -180,13 +184,13 @@
           <ClientServiceEnrollments :key="`${client.id}:${selectedAgencyId || client.agency_id}`" :client-id="client.id" :agency-id="selectedAgencyId || client.agency_id" :organizations="affiliationsForActiveAgency" start-assigning @loaded="onAgencyServicesLoaded(selectedAgencyId || client.agency_id, $event)" @updated="onAgencyServicesUpdated(selectedAgencyId || client.agency_id, $event)" />
         </section>
 
-        <section v-if="(canTerminate || canMarkInactive) && ['overview','records','account'].includes(chartHub)" class="client-care-closure" aria-label="Termination and transfer">
-          <div><strong>AuricWell · Termination &amp; transfer</strong><p>Continue a provider’s termination task, review history, or arrange continuing care.</p></div>
+        <section v-if="(canTerminate || canMarkInactive) && chartHub==='lifecycle' && effectiveHubSub==='closure'" class="client-care-closure" aria-label="Termination and transfer">
+          <div><strong>Termination &amp; transfer</strong><p>Continue a provider’s termination task, review history, or arrange continuing care.</p></div>
           <button v-if="!isClientArchived" type="button" class="cdp-btn-primary" @click="openTerminateModal">Terminate client / transfer care</button>
           <button v-if="isClientArchived" type="button" class="cdp-btn-soft" @click="closureMode='terminate';terminateModalOpen=true">Termination history</button>
           <button v-if="canMarkInactive && isClientArchived" type="button" class="cdp-btn-soft" @click="unarchiveClient">Reopen enrollment</button>
         </section>
-        <section v-if="chartHub==='schedule' && canScheduleClient" class="detail-section"><ClientSchedulePanel :key="`${client.id}:${activeChartAgencyId}`" :client="{...client,agency_id:activeChartAgencyId}" /></section>
+        <section v-if="chartHub==='schedule' && canScheduleClient" class="detail-section"><ClientSchedulePanel ref="clientSchedulePanel" :key="`${client.id}:${activeChartAgencyId}`" :client="{...client,agency_id:activeChartAgencyId}" /></section>
         <section v-if="chartHub==='bring-up-to-date' && showRecordsImportTab" class="detail-section">
           <p v-if="!canFinishChartSetup || !recordsImportSetup" role="status">Loading this client’s saved import…</p>
           <ClientEhrBringUpToDatePanel v-else ref="recordsImportPanel" :key="`records-import-${client.id}`" embedded open :client-id="client.id" :agency-id="client.agency_id" :client-label="client.full_name || ''" :record-status="recordsImportSectionStatus" :only-sections="recordsImportSetup.recordsImportSelectedSections||null" @section-imported="onChartSetupUpdated" :personal-account-only="!showDependentFields && !clientIsMinor" review-plan-link @review-plan="goChartSub('treatment-plans')" review-intake-link @review-intake="goChartSub('intake-note')" @done="onRecordsImportDone" />
@@ -217,6 +221,7 @@
             :last-session-label="lastSessionLabel"
             :alerts="overviewAlertItems"
             :guardian-name="showDependentFields ? overviewGuardianName : client.full_name" :linked-guardians="showDependentFields ? guardians : []" :guardian-loading="showDependentFields && guardiansLoading" :guardian-error="showDependentFields ? guardiansError : null"
+            :can-open-contact="showDependentFields && canViewGuardians" @open-contact="goChartSub('guardians')"
             :contact-role="showDependentFields ? intakeContactLabel : 'Client contact'"
             :contact-email="showDependentFields ? overviewGuardianAccount?.email || guardianIntakeEmail : client.email"
             :contact-phone="showDependentFields ? (overviewGuardianAccount ? guardianPhone(overviewGuardianAccount) : guardianIntakePhone) : client.contact_phone || client.phone"
@@ -248,7 +253,6 @@
           </p>
           <ClientOperationalStatus v-if="roleNorm === 'support' && clientChartClientId" :client-id="clientChartClientId" />
           <ClientReminderTextConsent v-if="canReviewRecipientConsent && clientChartClientId" :key="`overview-consent:${clientChartClientId}:${recipientConsentAgencyId}`" :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
-          <ClientPendingTasks v-if="clientChartClientId && !route.meta?.auricwellPreview" :agency-id="clientAgencyId" :client-id="clientChartClientId" :billing-enabled="canViewClientBillingImport" :paper-enabled="paperProcessingAvailable" :agency-slug="route.params.organizationSlug" :clinical-notes="canViewMedicalRecord ? clientTaskEncounters : []" @open-note="goChartSub('medical-record')" />
         </div>
 
         <div
@@ -273,7 +277,7 @@
             :unsigned-notes-count="unsignedNotesCount"
             :alerts="overviewAlertItems"
             @navigate="goChartSub"
-            @navigate-secondary="goChartSub"
+            @navigate-secondary="goChartSub" @open-tasks="clientPendingTasks?.open()"
             @upload="openDocumentUpload"
             @client-actions="openClientActions"
             @open-document="openChartDocument"
@@ -1113,6 +1117,7 @@
             Last year's parent contact and first service dates stay on file.
           </p>
 
+          <p v-if="showLegacyChecklistFields && checklistEvidenceText" class="hint" role="status">{{ checklistEvidenceText }}</p>
           <div v-if="showLegacyChecklistFields" class="info-grid">
             <div class="info-item">
               <label>Parents Contacted</label>
@@ -1580,16 +1585,17 @@
 
         <!-- Communications Tab -->
         <div v-if="showPanel('communications')" class="detail-section">
-          <ClientReminderTextConsent v-if="canReviewRecipientConsent && !showPanel('overview') && clientChartClientId" :key="`comms-consent:${clientChartClientId}:${recipientConsentAgencyId}`" :client-id="Number(clientChartClientId)" :agency-id="recipientConsentAgencyId" />
-          <ClientCommunicationsTab
+          <ClientCommunicationsTab ref="clientCommunications"
             :client-id="Number(props.client.id)"
+            :page="effectiveHubSub" :provided-snapshot="overviewSnapshot" :can-compose="canOpenClientSecureMessage"
+            @navigate="goChartSub" @secure-message="openClientSecureMessage" @portal="onHubChange('portal')"
             :key="`${client.id}:${activeChartAgencyId}:${communicationSchoolId}`"
             :organization-id="communicationSchoolId"
             :agency-id="activeChartAgencyId"
             :can-email-guardian="canOpenClientSecureMessage && canViewGuardians && showDependentFields"
             :can-review-recipient-consent="canReviewRecipientConsent"
             :recipient-consent-agency-id="recipientConsentAgencyId"
-            @email-guardian="openGuardianEmail"
+            @email-guardian="openGuardianEmail" @email-client="openClientEmail"
           />
         </div>
 
@@ -2862,7 +2868,7 @@ import ProgramParticipation from '../ProgramParticipation.vue';
 import api from '../../services/api';
 import { openEnrollmentReceipt, openOperationalDocument } from '../../utils/openEnrollmentReceipt.js';
 import { canAccessMedicalBilling, canAccessClientAccountSupport } from '../../config/medicalBillingAccess';
-import ClientPendingTasks from '../billing/ClientPendingTasks.vue';
+import ClientChartTodoMenu from './clientChart/ClientChartTodoMenu.vue';
 import {isPaperPacketClient} from '../../utils/paperPacketClient.js';
 import ClientInsuranceEditor from '../billing/ClientInsuranceEditor.vue';
 import ClientCareCoverageSummary from '../billing/ClientCareCoverageSummary.vue';
@@ -2872,6 +2878,9 @@ import ClientSchoolRoiAccessTab from './ClientSchoolRoiAccessTab.vue';
 import ClientRenewalPushModal from './ClientRenewalPushModal.vue';
 import ClientUpdateModal from './ClientUpdateModal.vue';
 import ClientCommunicationsTab from './ClientCommunicationsTab.vue';
+import ClientPortalStatus from './clientChart/ClientPortalStatus.vue';
+const clientCommunications=ref(null);
+import { CLIENT_COMMUNICATION_PAGES } from '../../utils/clientCommunicationPages.js';
 import GuardianBillingTab from '../guardian/GuardianBillingTab.vue';
 import GuardianDemographicReview from './GuardianDemographicReview.vue';
 import ClientGuardianContactEditor from './ClientGuardianContactEditor.vue';
@@ -3048,7 +3057,7 @@ const chartSubnav = computed(() => {
     });
   }
   if (hub === 'lifecycle') {
-    return lifecycleSubnav({ isSchool: isSchoolClientType.value });
+    return lifecycleSubnav({ isSchool: isSchoolClientType.value, canCloseCare: canTerminate.value || canMarkInactive.value });
   }
   if (hub === 'records') {
     const clinicalRoleOk = [
@@ -3080,11 +3089,11 @@ const chartSubnav = computed(() => {
     });
   }
   if (hub === 'messages') {
-    const items = [{ id: 'communications', label: 'Communications' }];
-    if (!['school_staff', 'client_guardian', 'client'].includes(roleNorm.value)) {
-      items.push({ id: 'messages', label: 'Contact documentation' });
-    }
-    return items;
+    return CLIENT_COMMUNICATION_PAGES.filter(page => {
+      if (page.id==='school-communications') return !!communicationSchoolId.value;
+      if (['messages','team-communications','communication-audit'].includes(page.id)) return !['school_staff','client_guardian','client'].includes(roleNorm.value);
+      return roleNorm.value!=='school_staff' || ['communications','school-communications'].includes(page.id);
+    });
   }
   if (hub === 'overview' && isSchoolClientType.value && isSkillsClientFlag(props.client?.skills)) {
     return [
@@ -4416,7 +4425,8 @@ const overviewAlertItems = computed(() => {
       items.push({id:'intake-incomplete', label: summary.intakeReviewStatus === 'draft' ? 'Intake needs finalizing' : 'Intake missing',
         tone:'warning', tab:'intake-note'});
     }
-    if (!summary.treatmentPlanOnFile) items.push({id:'plan-incomplete',label:'Prepare treatment plan to share',tone:'warning',tab:'treatment-plans'});
+    if (summary.treatmentPlanReviewPending) items.push({id:'plan-review',label:'Review treatment plan on file',tone:'warning',tab:'treatment-plans'});
+    else if (!summary.treatmentPlanOnFile) items.push({id:'plan-incomplete',label:'Prepare treatment plan to share',tone:'warning',tab:'treatment-plans'});
     else if (summary.treatmentPlanShared === false) items.push({id:'plan-share',label:'Share treatment plan for review',tone:'warning',tab:'treatment-plans'});
     if (summary.intakeDiagnosisPending) items.push({id:'dx-review',label:'Review intake diagnosis',tone:'info',tab:'intake-note'});
     if (summary.planDiagnosisPending) items.push({id:'plan-dx-review',label:'Review treatment plan diagnoses',tone:'info',tab:'treatment-plans'});
@@ -4574,7 +4584,12 @@ async function onAgencyServicesUpdated(agencyId, payload) {
   onAgencyServicesLoaded(agencyId, payload);
   await Promise.all([onServiceEnrollmentUpdated(),loadChartTypes()]);
 }
-const followUpTask = ref(null);
+const followUpTask = ref(null), clientPendingTasks = ref(null), clientSchedulePanel=ref(null);
+async function openPendingClientNote(note) {
+  await goChartSub('medical-record');
+  await nextTick();
+  medicalRecordsRef.value?.selectRecord?.(note);
+}
 const profileQuickActions = computed(() => [...clientProfileActions({
   hub: chartHub.value, sub: effectiveHubSub.value, canEdit: canEditAccount.value,canSchedule:canScheduleClient.value,
   canPortal: canViewGuardians.value, canInvite: canManageGuardians.value,
@@ -4587,10 +4602,13 @@ const profileQuickActions = computed(() => [...clientProfileActions({
   canProcessPaper: paperProcessingAvailable.value
 }), { id: 'follow-up', label: 'Follow-up task', icon: 'calendar' }]);
 function onProfileQuickAction(action) {
+  if (action.id === 'book-session') return clientSchedulePanel.value?.openCalendar?.();
   if (action.id === 'follow-up') { followUpTask.value?.open(props.client); return; }
   if (action.id === 'email-client') return openClientEmail();
   if (action.id === 'email-guardian') return openGuardianEmail();
   if (action.id === 'secure-message') return openClientSecureMessage();
+  if (action.id === 'sms') return goChartSub('sms');
+  if (action.id === 'contact-note') {setChartNav('messages','communications');return nextTick(()=>clientCommunications.value?.openContactNote?.());}
   if (action.id === 'upload') return openDocumentUpload();
   if (action.id === 'process-paper') return openClientActions('process');
   if (action.id === 'documents' && chartHub.value === 'portal') return portalOverviewRef.value?.openDocumentAssignments?.();
@@ -6775,13 +6793,19 @@ watch(effectiveClientType, async (nextType, prevType) => {
   }
 });
 
+const checklistEvidenceText=ref('');
 const hydrateChecklist = async () => {
   const clientId = props.client.id;
   enrollmentPreferences.value = props.client?.intake_preferences_json || props.client?.intakePreferences || null;
   try {
     const r = await api.get(`/clients/${props.client.id}`);
     const c = r.data || {};
+    const evidence=await api.get(`/clients/${clientId}/checklist-evidence`,{params:{agencyId:clientAgencyId.value},skipGlobalLoading:true}).then(response=>response.data).catch(()=>null);
     if (Number(props.client.id) !== Number(clientId)) return;
+    checklistEvidenceText.value=evidence?.firstServiceAt || evidence?.parentsContactedAt ? 'Service and guardian contact dates include signed care documentation. A parent-only intake counts as a completed service; it does not establish that the client was present.' : '';
+    if(evidence?.firstServiceAt && (!c.first_service_at || evidence.firstServiceAt<String(c.first_service_at).slice(0,10)))c.first_service_at=evidence.firstServiceAt;
+    if(evidence?.parentsContactedAt && !c.parents_contacted_at)c.parents_contacted_at=evidence.parentsContactedAt;
+    if(evidence?.parentsContactedSuccessful===true)c.parents_contacted_successful=true;
     enrollmentPreferences.value = c.intake_preferences_json || c.intakePreferences || null;
     checklist.value.parentsContactedAt = c.parents_contacted_at ? String(c.parents_contacted_at).slice(0, 10) : '';
     checklist.value.parentsContactedSuccessful =

@@ -472,7 +472,8 @@ export function createDayCancellationService(overrides = {}) {
       for (const item of pending.slice(0, plan.scopeMode === 'forward' ? 8 : 1)) {
         try {
           let delivery;
-          const reviewedProof = {reviewedCancellationToken:token,reviewedCancellationItemKey:item.key};
+          const reviewedProof = {reviewedCancellationToken:token,reviewedCancellationItemKey:item.key,
+            notificationOperationId:`day-cancellation:${createHash('sha256').update(token).digest('hex')}`};
           if (item.kind === 'appointment') {
             if (item.clients?.some(c => c.channels.some(channel => channel !== 'email'))) throw fail('Review this cancellation using email only before continuing.',409);
             const appointment = await deps.getAppointment(item.id);

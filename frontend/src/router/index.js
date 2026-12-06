@@ -15,6 +15,7 @@ import { isSchoolCareBridgePath, schoolCareBridgePath, schoolCareBridgeWorkflowP
 import { canAccessBillingWorkspace } from '../config/medicalBillingAccess.js';
 import { setRememberedGoogleLogin } from '../utils/loginRemember';
 import { createRouter, createWebHistory } from 'vue-router';
+import { preservesClientChartScroll } from '../utils/clientChartNavigation.js';
 import { hasRequiredRouteRole } from './routeRoleAccess.js';
 import { publicDomainHistory, publicSupportSlugFromHost } from '../utils/publicDomainRouting.js';
 import { officeKioskEntryRedirect } from '../utils/officeSite.js';
@@ -5261,6 +5262,7 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition;
     if (to.hash) return { el: to.hash };
+    if (preservesClientChartScroll(to, from)) return false;
     return { left: 0, top: 0 };
   }
 });

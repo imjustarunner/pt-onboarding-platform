@@ -1,3 +1,4 @@
+import { clinicalClientPresent, mentalStatusOmissionReason } from './clinicalEncounterRequirements.js';
 /**
  * Helpers for Note Workspace workspace: SOAP mapping, treatment plans, interventions, copy text.
  */
@@ -672,9 +673,10 @@ export function formatChartClinicalNoteCopy({
     lines.push('');
   }
 
-  if (sc.skippedMseReason) {
+  const omission = mentalStatusOmissionReason({serviceCode:note.serviceCode || note.metadata?.serviceCode,clientPresent:clinicalClientPresent({...note.metadata,structuredChart:sc}),reason:sc.skippedMseReason});
+  if (omission) {
     lines.push('Mental status exam');
-    lines.push(`Skipped (${sc.skippedMseReason})`);
+    lines.push(omission);
     lines.push('');
   } else if (sc.mentalStatusExam) {
     lines.push('Mental status exam');

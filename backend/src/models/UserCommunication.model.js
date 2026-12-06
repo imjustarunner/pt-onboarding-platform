@@ -101,7 +101,7 @@ class UserCommunication {
    *   * unlinked rows for a guardian with only this child in the same agency
    * Results are returned newest-first with guardian display fields when available.
    */
-  static async listForClient(clientId, { limit = 200 } = {}) {
+  static async listForClient(clientId, { limit = 200, includeInternal = true } = {}) {
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) return [];
     const lim = Math.min(Math.max(Number(limit) || 200, 1), 500);
@@ -112,7 +112,8 @@ class UserCommunication {
       `SELECT uc.id, uc.user_id, uc.client_id, uc.agency_id, uc.template_type, uc.template_id,
               uc.channel, uc.subject, uc.recipient_address, uc.delivery_status,
               uc.external_message_id, uc.sent_at, uc.delivered_at, uc.opened_at,
-              uc.first_clicked_at, uc.error_message, uc.generated_at,uc.metadata,
+              uc.first_clicked_at, uc.error_message, uc.generated_at,uc.metadata,uc.generated_by_user_id,
+              CASE WHEN uc.channel='in_app' AND uc.delivery_status='skipped' AND uc.template_type='session_change' THEN LEFT(uc.body,1000) END AS scheduling_audit_reason,
               u.id AS recipient_user_id,
               u.email AS recipient_email,
               u.first_name AS recipient_first_name,
@@ -128,7 +129,7 @@ class UserCommunication {
          ON cg.guardian_user_id = uc.user_id AND cg.client_id = ?
        LEFT JOIN users gb ON uc.generated_by_user_id = gb.id
        LEFT JOIN agencies a ON uc.agency_id = a.id
-       WHERE ${appCommunicationVisibilitySql('uc')} AND (uc.client_id = ?
+       WHERE ${appCommunicationVisibilitySql('uc')} ${includeInternal ? '' : "AND uc.channel IN ('email','sms')"} AND (uc.client_id = ?
           OR (uc.client_id IS NULL AND uc.agency_id = (SELECT agency_id FROM clients WHERE id = ?)
             AND EXISTS (SELECT 1 FROM client_guardians only_guardian JOIN users recipient ON recipient.id=only_guardian.guardian_user_id
               WHERE only_guardian.client_id=?

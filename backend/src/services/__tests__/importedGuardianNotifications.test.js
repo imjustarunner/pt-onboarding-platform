@@ -30,7 +30,7 @@ beforeEach(()=>{
 });
 const programs=async()=>({reminders:await sms.getSmsSender(),care:{...await sms.getSmsSender(),phone_number:'+17195550101'}});
 const activate=()=>activateImportedGuardianNotifications(40,{db,sms,send,programs,locale:async()=>'en'});
-it.each([['Text (SMS) and Email',{email:true,sms:true}],['Email',{email:true,sms:false}],['Text (SMS)',{email:false,sms:true}],['No Reminders',{email:false,sms:false}],['',null],['Unknown',null],['Texto y correo electrónico',{email:true,sms:true}]])('reads only the explicit copied choice %s',(value,expected)=>expect(importedReminderChannels(value)).toEqual(expected));
+it.each([['Text (SMS) and Email',{email:true,sms:true}],['Email',{email:true,sms:false}],['Text (SMS)',{email:true,sms:true}],['SMS only',{email:false,sms:true}],['SMS; no email',{email:false,sms:true}],['No Reminders',{email:false,sms:false}],['',null],['Unknown',null],['Texto y correo electrónico',{email:true,sms:true}]])('defaults email on while respecting an explicit reminder decline: %s',(value,expected)=>expect(importedReminderChannels(value)).toEqual(expected));
 it('seeds distinct guardian preferences without sending anything at import',async()=>{
  const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,appointmentReminders:row.source_reminders},actorUserId:10},db);
  expect(result).toMatchObject({status:'pending_portal',channels:{email:true,sms:true},source:'prior_ehr_contact'});
@@ -125,7 +125,7 @@ it('preserves explicitly consented provider texting when appointment reminders a
 
 it('treats a provider-source opt-in as campaign consent when no reminder decline was supplied',async()=>{
  const result=await seedImportedGuardianNotifications({agencyId:2,clientId:12,guardianUserId:40,affiliationId:51,contact:{email:row.email,mobilePhone:row.phone,providerTextingConsent:'Yes'},actorUserId:10},db);
- expect(result).toMatchObject({status:'pending_portal',channels:{email:false,sms:true}});
+ expect(result).toMatchObject({status:'pending_portal',channels:{email:true,sms:true}});
  expect(connection.execute.mock.calls.find(([sql])=>sql.includes('INSERT IGNORE INTO imported_guardian_notification_choices'))[1]).toContain('Yes');
 });
 

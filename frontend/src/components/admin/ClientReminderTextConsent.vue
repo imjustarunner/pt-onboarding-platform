@@ -52,6 +52,11 @@
             <strong>Confirmation requests</strong> {{ channelLabel(person.reminderPreferences.confirmationRequests) }}.
             <strong>Provider schedule updates</strong> {{ channelLabel(person.reminderPreferences.providerScheduleUpdates) }}.
           </p>
+          <section v-if="person.id && person.email && person.reminderPreferences" class="email-choice">
+            <h4>Reminder email choice</h4><p>Applies to this recipient’s scheduling emails for linked clients at this practice. Explicit opt-outs stay off until the recipient requests a change.</p>
+            <label v-if="!person.reminderPreferences.email" class="check"><input v-model="emailRequested" type="checkbox" :disabled="busy" /> The recipient requested reminder emails at {{person.email}}.</label>
+            <button type="button" class="btn btn-secondary" :disabled="busy || (!person.reminderPreferences.email && !emailRequested)" @click="saveEmailChoice(!person.reminderPreferences.email)">{{person.reminderPreferences.email?'Turn reminder emails off':'Turn reminder emails on'}}</button>
+          </section>
           <p><strong>Phone</strong> {{ person.phone || 'No valid phone saved' }}</p>
           <p v-if="person.stopped" class="pending">This number selected STOP. Staff cannot turn texts back on. The recipient must restart through the registered program.</p>
           <article v-for="program in programs" :key="program.purpose" class="text-program">
@@ -152,6 +157,13 @@ const selectedPurposes = ref([]), method = ref('phone'), collectedAt = ref('');
 const attested = ref(false), phoneConfirmed = ref(false), authorityConfirmed = ref(false);
 const textLabels = { reminders: 'Appointment reminders', care: 'Provider texting' };
 let generation = 0, requestKeys = {};
+const emailRequested=ref(false);
+watch(selectedId,()=>{emailRequested.value=false;});
+async function saveEmailChoice(enabled){
+ const recipient=person.value,run=generation;if(!recipient || busy.value)return;busy.value=true;error.value='';notice.value='';
+ try{await api.put(`/clients/${props.clientId}/reminder-email-preference`,{agencyId:props.agencyId,recipientId:recipient.id,expectedEmail:recipient.email,enabled,requested:emailRequested.value});if(run!==generation)return;notice.value='Reminder email preference saved. No email was sent.';await load(run);emailRequested.value=false;emit('consent-updated',person.value);}
+ catch(e){if(run===generation)error.value=e.response?.data?.error?.message || 'The email preference could not be updated.';}finally{if(run===generation)busy.value=false;}
+}
 const person = computed(() => context.value?.recipients.find(r => String(r.id) === selectedId.value));
 const programs = computed(() => {
   if (!person.value) return [];
@@ -369,7 +381,7 @@ onBeforeUnmount(() => { generation++; });
 .recipient-table caption { text-align: left; font-weight: 600; padding: 0 0 8px; }
 .recipient-table th, .recipient-table td { padding: 7px 10px; border-bottom: 1px solid #d4dfeb; }
 .recipient-table small { display: block; font-weight: normal; }
-.consent-content, .reminder-consent form { display: grid; gap: 12px; max-width: 850px; }
+.consent-content, .reminder-consent form { display: grid; gap: 12px; width: 100%; min-width: 0; }
 .consent-content { margin-top: 12px; }
 .reminder-consent form { border-top: 1px solid #d4dfeb; padding-top: 16px; }
 .reminder-consent p { margin: 6px 0; }

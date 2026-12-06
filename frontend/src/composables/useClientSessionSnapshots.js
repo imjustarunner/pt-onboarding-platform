@@ -58,6 +58,7 @@ export function sessionSnapshotKey(client) {return `${client.agency_id}:${client
 export function sessionDateLabel(value) {
   if(!value)return '—';
   const raw=String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return new Date(raw+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
   const date=new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw)?raw:raw.replace(' ','T')+'Z');
   return Number.isNaN(date.getTime())?'—':date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 }

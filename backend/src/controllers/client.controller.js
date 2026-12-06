@@ -1,3 +1,4 @@
+import { chartRecordDate } from '../utils/chartRecordDate.js';
 import { terminationWorkflowContext, initiateClientTermination, terminationStaff, readTerminationWorkflowNote, readCompletedTerminationNote } from '../services/clientTerminationWorkflow.service.js';
 import { supervisorCanAccessClient } from '../utils/supervisorSchoolAccess.js';
 import { canReadClientCareContext } from '../services/clientCareReadAccess.service.js';
@@ -5230,7 +5231,7 @@ export const getClientNotes = async (req, res, next) => {
     const userRole = req.user.role;
     const roleNorm = String(userRole || '').toLowerCase();
     const isGuardian = roleNorm === 'client_guardian';
-    const canViewInternalNotes = ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm);
+    let canViewInternalNotes = ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm);
 
     // Get current client
     const currentClient = await Client.findById(id);
@@ -5402,7 +5403,7 @@ export const createClientNote = async (req, res, next) => {
     if (roleNorm === 'client_guardian') {
       return res.status(403).json({ error: { message: 'Guardians cannot create client notes' } });
     }
-    const canViewInternalNotes = ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm);
+    let canViewInternalNotes = ['super_admin', 'admin', 'support', 'staff'].includes(roleNorm);
 
     // Get current client
     const currentClient = await Client.findById(id);
@@ -5445,6 +5446,10 @@ export const createClientNote = async (req, res, next) => {
       return res.status(providerAccess.status).json({ error: { message: providerAccess.message } });
     }
 
+    const careNoteCategory={contact:'contact',misc:'general',consultation:'clinical'}[req.body?.meta?.note_form];
+    if(careNoteCategory===String(category).toLowerCase() && ['provider','provider_plus','intern','intern_plus','supervisor','clinical_practice_assistant'].includes(roleNorm)
+      && await canReadClientCareContext({userId,role:userRole,client:currentClient})) {canViewInternalNotes=true;hasAgencyAccess=true;}
+
     // Validate message
     if (!message || !message.trim()) {
       return res.status(400).json({ 
@@ -5452,6 +5457,7 @@ export const createClientNote = async (req, res, next) => {
       });
     }
 
+    const recordDate = chartRecordDate(req.body.record_date);
     // Create note (with permission validation in model)
     const note = await ClientNotes.create({
       client_id: id,
@@ -5459,7 +5465,8 @@ export const createClientNote = async (req, res, next) => {
       message: message.trim(),
       is_internal_only,
       category,
-      urgency
+      urgency,
+      record_date: recordDate
     }, {
       hasAgencyAccess: userRole === 'super_admin' ? true : hasAgencyAccess,
       canViewInternalNotes
@@ -5467,7 +5474,7 @@ export const createClientNote = async (req, res, next) => {
     logClientAccess(req, parseInt(id, 10), 'create_client_note').catch(() => {});
 
     let contactBilling = null;
-    const meta = req.body?.meta && typeof req.body.meta === 'object' ? req.body.meta : null;
+    const meta = req.body?.meta && typeof req.body.meta === 'object' ? { ...req.body.meta, record_date: recordDate } : null;
     if (String(category || '').toLowerCase() === 'contact' && meta?.billing_enabled) {
       try {
         const { processContactNoteBillingMeta } = await import('../services/contactNoteBillability.service.js');
@@ -5528,16 +5535,16 @@ export const createClientNote = async (req, res, next) => {
                   `UPDATE clinical_claims SET
                      clinical_note_id = ?,
                      place_of_service = ?,
-                     date_of_service = CURDATE(),
+                     date_of_service = ?,
                      claim_lifecycle = 'draft'
                    WHERE id = ?`,
-                  [contactBilling.clinicalNoteId, placeOfService, claim.id]
+                  [contactBilling.clinicalNoteId, placeOfService, contactBilling.serviceDate, claim.id]
                 );
                 await clinicalPool.execute(
                   `INSERT INTO clinical_claim_lines
                    (clinical_claim_id, line_number, procedure_code, units, charge_cents, diagnosis_pointers, clinical_note_id, service_date)
-                   VALUES (?, 1, ?, 1, 0, '1', ?, CURDATE())`,
-                  [claim.id, contactBilling.serviceCode || 'H0023', contactBilling.clinicalNoteId]
+                   VALUES (?, 1, ?, 1, 0, '1', ?, ?)`,
+                  [claim.id, contactBilling.serviceCode || 'H0023', contactBilling.clinicalNoteId, contactBilling.serviceDate]
                 );
               } catch (lineErr) {
                 console.warn('[createClientNote] contact claim lines skipped', lineErr?.message || lineErr);

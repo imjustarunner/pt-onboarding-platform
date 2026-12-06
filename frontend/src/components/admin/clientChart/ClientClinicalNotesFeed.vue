@@ -48,6 +48,7 @@
         <h4>Contact note</h4>
         <dl v-if="workspace.note.author_name || workspace.note.created_at || workspace.note.updated_at">
           <div v-if="workspace.note.author_name"><dt>Recorded by</dt><dd>{{ workspace.note.author_name }}</dd></div>
+          <div v-if="workspace.note.record_date"><dt>Record date</dt><dd>{{ formatDate(workspace.note.record_date) }}</dd></div>
           <div v-if="workspace.note.created_at"><dt>Recorded</dt><dd>{{ contactNoteDate(workspace.note.created_at) }}</dd></div>
           <div v-if="workspace.note.updated_at && workspace.note.updated_at !== workspace.note.created_at"><dt>Updated</dt><dd>{{ contactNoteDate(workspace.note.updated_at) }}</dd></div>
         </dl>
@@ -425,11 +426,11 @@ const rows = computed(() => {
       kind: 'contact',
       tone: 'contact',
       codeTone: '',
-      title: 'Contact note',
+      title: (!cn.category || cn.category === 'contact') ? 'Contact note' : cn.category === 'clinical' ? 'Consultation note' : 'Miscellaneous note',
       status: 'review_passed',
       statusLabel: 'Review',
-      dateLabel: formatDate(cn.created_at),
-      sortAt: cn.updated_at || cn.created_at,
+      dateLabel: formatDate(cn.record_date || cn.created_at),
+      sortAt: cn.record_date || cn.created_at,
       serviceCode: '',
       author: cn.author_name || '',
       linkedSession: false,

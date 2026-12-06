@@ -1,3 +1,5 @@
+import { loadClientSignedCareEvidence } from '../services/clientSignedCareEvidence.service.js';
+import { loadClientChartPlanSummary } from '../services/clientChartPlanSummary.service.js';
 import pool from '../config/database.js';
 import { appointmentCancellationOriginSql } from '../utils/appointmentCancellationOrigin.js';
 import Strike from '../models/ClientMedicaidAttendanceStrike.model.js';
@@ -56,7 +58,7 @@ export async function clientOverviewEssentials(req, res, next) {
       timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
     }).formatToParts(new Date()).map(part => [part.type, part.value]));
     const dateOfService = `${year}-${month}-${day}`;
-    const [insurance, canBill, disclosure, intake, treatmentPlan, sessions] = await Promise.allSettled([
+    const [insurance, canBill, disclosure, intake, treatmentPlan, sessions, planFile] = await Promise.allSettled([
       readClientInsurance(clientId, agencyId),
       hasSchedulingBillingAccess(req.user, agencyId),
       getLatestDisclosureAcknowledgement(clientId, { agencyId }),
@@ -67,7 +69,8 @@ export async function clientOverviewEssentials(req, res, next) {
           SELECT 1 FROM intake_submission_clients isc WHERE isc.intake_submission_id = s.id AND isc.client_id = ?
         ))`, [agencyId, clientId, clientId]),
       loadEncounterTreatmentPlanEligibility({ ...context, providerUserId:req.user.id, dateOfService }),
-      clientSessionSnapshots(agencyId, [clientId])
+      clientSessionSnapshots(agencyId, [clientId]),
+      loadClientChartPlanSummary(context)
     ]);
     const policies = insurance.status === 'fulfilled' ? ['primary', 'secondary'].flatMap(slot => {
       const policy = insurance.value?.[slot];
@@ -99,15 +102,27 @@ export async function clientOverviewEssentials(req, res, next) {
         providerIds: [...new Set((Array.isArray(acknowledgement.providers) ? acknowledgement.providers : [])
           .map(provider => Number(provider?.id || provider?.userId)).filter(id => Number.isSafeInteger(id) && id > 0))]
       } : null,
-      intakeAt: intake.value?.[0]?.[0]?.submitted_at ?? null,
-      intakeUnavailable: intake.status === 'rejected',
-      treatmentPlan: plan ? { date: plan.planDate || null, ageDays: plan.ageDays, current: plan.eligible } : null,
+      intakeAt: sessionDates?.serviceEvidence?.intakeAt || null,
+      enrollmentAt: intake.value?.[0]?.[0]?.submitted_at ?? null,
+      intakeSigned: !!sessionDates?.serviceEvidence?.intakeAt,
+      intakeUnavailable: sessions.status === 'rejected' || sessionDates?.completionUnavailable === true,
+      treatmentPlan: planFile.status === 'fulfilled' ? { ...planFile.value, ageDays:plan?.ageDays ?? null, current:plan?.eligible === true } : plan ? { onFile:!!plan.planDate, date:plan.planDate || null, ageDays:plan.ageDays, current:plan.eligible } : null,
       today: dateOfService,
-      sessions: sessionDates ? { lastAt: sessionDates.lastCompletedAt || sessionDates.lastAt, nextAt: sessionDates.nextAt, unavailable: sessionDates.unavailable } : null
+      sessions: sessionDates ? { lastAt: sessionDates.lastCompletedAt || null, lastScheduledAt:sessionDates.lastAt, nextAt: sessionDates.nextAt, unavailable: sessionDates.unavailable, completionUnavailable:sessionDates.completionUnavailable === true } : null
     });
   } catch (error) {
     next(error);
   }
+}
+
+export async function clientChecklistEvidence(req,res,next) {
+  try {
+    const agencyId=Number(req.query.agencyId),clientId=Number(req.params.id);
+    await requireOverviewAccess(req.user,clientId,agencyId);
+    const evidence=await loadClientSignedCareEvidence({agencyId,clientIds:[clientId]});
+    const care=evidence.get(clientId);
+    res.set('Cache-Control','private, no-store').json({firstServiceAt:care.firstServiceAt,parentsContactedAt:care.parentsContactedAt,parentsContactedSuccessful:care.parentsContactedSuccessful});
+  } catch(error) { next(error); }
 }
 
 export async function clientChartAppointments(req, res, next) {
@@ -130,14 +145,16 @@ export async function clientChartAppointments(req, res, next) {
       ${appointmentCancellationOriginSql} AS cancellation_origin ${scopeSql}`;
     const historic = "AND a.status NOT IN ('voided','draft') AND (a.start_at<? OR a.status LIKE 'canceled%' OR a.status IN ('cancelled','late_canceled','rescheduled'))";
     const params = [agencyId, clientId, date];
-    const [[upcoming], [history], [aggregate], strikes] = await Promise.all([
+    const [[upcoming], [history], [aggregate], strikes, careResult] = await Promise.all([
       pool.execute(`${select} AND a.start_at>=? AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress','checked_in')
         ORDER BY a.start_at, a.id LIMIT 12`, params),
       pool.execute(`${select} ${historic} ORDER BY a.start_at DESC, a.id DESC LIMIT 13 OFFSET ${page * 12}`, params),
-      pool.execute(`SELECT a.status,${appointmentCancellationOriginSql} AS cancellation_origin,COUNT(*) AS total
+      pool.execute(`SELECT a.status,${appointmentCancellationOriginSql} AS cancellation_origin,COUNT(*) AS total,JSON_ARRAYAGG(a.id) AS appointment_ids
         ${scopeSql} ${historic} GROUP BY a.status,cancellation_origin`, params),
-      Strike.listYear({ agencyId, clientId })
+      Strike.listYear({ agencyId, clientId }),
+      loadClientSignedCareEvidence({agencyId,clientIds:[clientId]}).then(evidence=>({care:evidence.get(clientId)})).catch(()=>({unavailable:true}))
     ]);
+    const completedIds = new Set(careResult.care?.appointmentIds || []);
     const attendance = { total:0, completed:0, canceled:0, family:0, provider:0, neutral:0, unknown:0, noShow:0, rescheduled:0, awaitingOutcome:0 };
     for (const row of aggregate) {
       const count = Number(row.total);
@@ -148,12 +165,21 @@ export async function clientChartAppointments(req, res, next) {
       } else if (row.status === 'completed') attendance.completed += count;
       else if (row.status === 'no_show') attendance.noShow += count;
       else if (row.status === 'rescheduled') attendance.rescheduled += count;
-      else attendance.awaitingOutcome += count;
+      else {
+        let ids=row.appointment_ids || [];
+        if(typeof ids==='string')try{ids=JSON.parse(ids);}catch{ids=[];}
+        const evidenced=ids.filter(id=>completedIds.has(Number(id))).length;
+        attendance.completed+=evidenced;
+        attendance.awaitingOutcome+=count-evidenced;
+      }
     }
-    const decorate = row => ({ ...row, ...appointmentAttendanceView({ ...row, endAt: row.end_at }) });
+    const decorate = row => {
+      const signed=completedIds.has(Number(row.id)) && !/cancel|void|rescheduled|no_show/i.test(row.status || '');
+      return { ...row, ...appointmentAttendanceView({ ...row, ...(signed?{status:'completed'}:{}), endAt:row.end_at }), ...(signed?{completionSource:'signed_note'}:{}) };
+    };
     res.set('Cache-Control', 'private, no-store').json({
       upcoming: upcoming.map(decorate), history: history.slice(0,12).map(decorate),
-      moreHistory: history.length > 12, attendance, strikes
+      moreHistory: history.length > 12, attendance, strikes, careEvidenceUnavailable:careResult.unavailable === true
     });
   } catch (error) {
     next(error);

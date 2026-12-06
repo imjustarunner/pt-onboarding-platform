@@ -114,6 +114,16 @@ it('keeps internal series audit records out of family communications and labels 
   expect(JSON.stringify(staff.json.mock.calls)).not.toContain('private audit detail');
   expect(mocks.execute.mock.calls.every(([sql]) => sql.startsWith('SELECT '))).toBe(true);
 });
+it('keeps legacy unsent in-app scheduling entries out of family delivery history',async()=>{
+ mocks.execute.mockResolvedValue([[{id:'email-44',channel:'in_app',notification_type:'session_change',delivery_status:'skipped',recipient_address:null}]]);
+ const res=response();await listClientNotificationHistory(request(),res,vi.fn());expect(res.json.mock.calls[0][0].notifications).toEqual([]);
+});
+it('shows a known skip explanation and the actual audit actor only in the staff history',async()=>{
+ const reason='Provider chose no email or text. See the signed cancellation record.';
+ mocks.execute.mockResolvedValue([[{id:'session-88',channel:'in_app',appointment_metadata:JSON.stringify({scheduleNotice:true,clientId:24,deliveryStatus:'suppressed',operationId:'synthetic-operation',actorUserId:7,body:reason,privateToken:'private'})}]]);
+ const res=response();await listClientNotificationHistory(request({user:{id:8,role:'admin'}}),res,vi.fn());
+ expect(res.json.mock.calls[0][0].notifications[0]).toMatchObject({type:'internal_schedule_record',operationId:'synthetic-operation',actorId:7,reason});expect(JSON.stringify(res.json.mock.calls)).not.toContain('privateToken');
+});
 
 it('labels booking and move deliveries from explicit stored metadata without changing delivery evidence',async()=>{
  mocks.execute.mockResolvedValue([[

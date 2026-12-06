@@ -12,6 +12,20 @@ import { maybeDecryptNotePayload } from '../services/clinicalNoteCrypto.service.
 const historyText = expression => `CONVERT(${expression} USING utf8mb4) COLLATE utf8mb4_unicode_ci`;
 
 const deliveryStatuses = new Set(['sent', 'delivered', 'failed', 'pending', 'sending', 'bounced', 'skipped', 'held', 'review', 'flagged', 'suppressed', 'superseded', 'queued', 'canceled', 'undelivered']);
+// Project known operational explanations only; never expose arbitrary encrypted
+// audit bodies or cancellation details through shared delivery history.
+const schedulingExplanations = new Set([
+  'Provider chose no email or text. See the signed cancellation record.',
+  'Past appointment: record updated only. No cancellation notice, replacement offer, or rescheduling follow-up was sent.',
+  'The selected notification channel is disabled for this practice.',
+  'The provider turned off this move notice.',
+  'This service has ended. Email and text notifications are disabled.',
+  'Recurring appointment saved. Its booking confirmation is included with the next upcoming session; no separate message was queued for this future occurrence.',
+  'A later schedule edit replaced this queued notification.',
+  'Appointment or recipient is no longer eligible for this update.',
+  'This booking is no longer upcoming. No booking confirmation was sent.',
+  'Staff stopped this queued schedule notification.'
+]);
 
 function appointmentHistoryFields(row, clientId) {
   const sessionAudit = String(row.id).startsWith('session-');
@@ -22,7 +36,11 @@ function appointmentHistoryFields(row, clientId) {
     const raw = typeof row.appointment_metadata === 'string' ? row.appointment_metadata : JSON.stringify(row.appointment_metadata);
     metadata = JSON.parse(maybeDecryptNotePayload(raw)) || {};
   } catch { /* Unreadable or absent audit metadata is not evidence of sending. */ }
-  if (storedCommunication) return { ...row, notification_type: publicAppointmentNoticeKind(metadata.scheduleNoticeType) || row.notification_type };
+  if (storedCommunication) {
+    const internal=row.channel==='in_app' && !row.recipient_address && ['skipped','suppressed','superseded'].includes(String(row.delivery_status));
+    return { ...row, notification_type:internal?'internal_schedule_record':publicAppointmentNoticeKind(metadata.scheduleNoticeType) || row.notification_type,
+      delivery_status:internal?'internal':row.delivery_status };
+  }
   // A group appointment can have separate audits for different clients.
   if (metadata.clientId != null && Number(metadata.clientId) !== clientId) return null;
   const status = String(metadata.deliveryStatus ?? metadata.status ?? '').trim().toLowerCase();
@@ -30,6 +48,8 @@ function appointmentHistoryFields(row, clientId) {
   const internal = metadata.scheduleNotice === true && row.channel === 'in_app'
     && !metadata.recipient && !['sent', 'delivered', 'failed'].includes(status);
   return { ...row,
+    operation_id:metadata.operationId || null,actor_id:metadata.actorUserId || null,
+    scheduling_reason:internal && schedulingExplanations.has(metadata.body) ? metadata.body : null,
     notification_type: internal ? 'internal_schedule_record' : metadata.scheduleNotice === true ? publicAppointmentNoticeKind(metadata.scheduleNoticeType) || appointmentNoticeKind(metadata.eventType, metadata.initialBooking) || 'session_change' : row.notification_type,
     recipient_address: typeof metadata.recipient === 'string' ? metadata.recipient.trim() || null : null,
     delivery_status: internal ? 'internal' : deliveryStatuses.has(status) ? status : 'unknown'
@@ -96,7 +116,8 @@ export async function listClientNotificationHistory(req, res, next) {
     const contacts = familyViewer ? await guardianContactRows(clientId) : [];
     const notifications = rows.map(r => appointmentHistoryFields(r, clientId)).filter(r => r && (!familyViewer || r.notification_type !== 'internal_schedule_record')).map((r) => ({ id: r.id, channel: r.channel, type: r.notification_type,
       recipient: familyViewer ? sharedHistoryRecipient(r.recipient_address,r.channel,contacts,req.user.id) : r.recipient_address,
-      status: r.delivery_status, occurredAt: r.occurred_at, organization: r.organization_name }));
+      status: r.delivery_status, occurredAt: r.occurred_at, organization: r.organization_name,
+      ...(!familyViewer ? {operationId:r.operation_id || null,actorId:r.actor_id || null,reason:r.scheduling_reason || null}: {}) }));
     res.set('Cache-Control', 'no-store');
     res.json({ notifications, hasMore: rows.length === 50, nextOffset: offset + rows.length });
   } catch (e) { next(e); }

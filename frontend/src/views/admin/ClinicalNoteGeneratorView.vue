@@ -1696,6 +1696,7 @@
 </template>
 
 <script setup>
+import { mentalStatusOmissionReason } from '../../utils/clinicalEncounterRequirements.js';
 import { documentedTreatmentWindow } from '../../utils/narrivaActualTreatmentTime.js';
 import NarrivaClinicalAssist from '../../components/clinical/NarrivaClinicalAssist.vue';
 import ExternalClinicalDiagnosis from '../../components/clinical/ExternalClinicalDiagnosis.vue';
@@ -2346,8 +2347,7 @@ async function loadNotePlanHistorySelection(id) {
     const selected = { ...plan, ...data.plan };
     const pendingReference = pending && pendingPlanForEncounter(selected, dateOfService.value, treatmentPlanRenewalPolicy.value);
     const eligibility = evaluateTreatmentPlanForEncounter({ plans: [selected], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
-    const automatic = evaluateTreatmentPlanForEncounter({ plans: automaticEncounterPlans.value, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
-    if (!automatic.eligible && !eligibility.eligible && !pendingReference) throw new Error(eligibility.message);
+    if (!eligibility.eligible && !pendingReference) throw new Error(eligibility.message);
     notePlanOverride.value = selected;
     return true;
   } catch (error) {
@@ -2417,7 +2417,7 @@ async function clearGeneratedNoteForPlan() {
 const encounterPlanEligibility = computed(() => {
   const options = { dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value };
   const automatic = evaluateTreatmentPlanForEncounter({ ...options, plans: automaticEncounterPlans.value });
-  if (!automatic.eligible && notePlanOverride.value) {
+  if (notePlanOverride.value) {
     const selected = evaluateTreatmentPlanForEncounter({ ...options, plans: [notePlanOverride.value] });
     if (selected.eligible) return selected;
   }
@@ -2429,13 +2429,9 @@ const planAwaitingReview = computed(() => {
     return chartTreatmentPlans.value.find(plan => Number(plan.id) === eligibleId) || latestTreatmentPlan.value;
   }
   const agencyId = Number(chartAgencyIdForSave.value || noteAidAgencyId.value || currentAgencyId.value);
-  const cutoff = new Date(`${dateOfService.value || todayIsoDate()}T12:00:00Z`);
-  cutoff.setUTCDate(cutoff.getUTCDate() + 7);
-  const latestEffectiveDate = Number.isFinite(cutoff.getTime()) ? cutoff.toISOString().slice(0, 10) : '';
   const pending = chartTreatmentPlans.value.filter(plan => plan.status === 'draft'
     && Number(plan.agency_id) === agencyId
     && Number(plan.client_id) === Number(effectiveClientId.value)
-    && String(plan.effective_date || plan.created_at || '').slice(0, 10) <= latestEffectiveDate
     && String(plan.source_tool_id || '') !== 'intake_packet_bootstrap');
   return pending.find(plan => plan.providerApproved)
     || pending.find(plan => Number(plan.id) === Number(planDraftEditorId.value))
@@ -7803,9 +7799,8 @@ const approveNoteOutput = async ({ silent = false, afterSign = 'queue' } = {}) =
       ...sessionLocationMetadata(),
       treatmentRecommendation: noteTreatmentRecommendation.value || 'continue',
       prescribedFrequency: !isTerminationAid.value && noteTreatmentRecommendation.value !== 'terminate' ? (String(notePrescribedFrequency.value || '').trim() || null) : null,
-      skippedMseReason: skipMentalStatusExam.value && !/^H\d{4}$/i.test(String(actualServiceCode.value || selectedAid.value?.serviceCode || ''))
-        ? (String(actualServiceCode.value || selectedAid.value?.serviceCode || 'skipped').toUpperCase())
-        : null
+      patientPresent: sessionClientPresent.value,
+      skippedMseReason: skipMentalStatusExam.value ? mentalStatusOmissionReason({serviceCode:actualServiceCode.value || selectedAid.value?.serviceCode,clientPresent:sessionClientPresent.value,skipped:true}) : null
     };
     const manualSections = !!skipAiAid.value || !!outputObj.value?.meta?.manualSections;
     const attachment = {

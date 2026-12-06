@@ -1,4 +1,5 @@
 import clinicalPool from '../config/clinicalDatabase.js';
+import { chartRecordDate } from '../utils/chartRecordDate.js';
 import { ensureNoteOnlyClinicalRecord } from './billingEncounterClinical.service.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import {assertNarrivaRiskBeforeSignature} from './narrivaRiskAssessment.service.js';
@@ -32,7 +33,7 @@ export async function processContactNoteBillingMeta({
   }
 
   const serviceCode = String(meta.service_code || 'H0023').trim().toUpperCase() || 'H0023';
-  const serviceDate = new Date().toISOString().slice(0, 10);
+  const serviceDate = chartRecordDate(meta.record_date) || new Date().toISOString().slice(0, 10);
   const minutes = Number(meta.minutes || 0) || null;
 
   const ensured = await ensureRecord({
@@ -136,6 +137,7 @@ export async function processContactNoteBillingMeta({
     clinicalSessionId: sessionId,
     clinicalNoteId: Number(note.id),
     serviceCode,
+    serviceDate,
     claimReady: true
   };
 }

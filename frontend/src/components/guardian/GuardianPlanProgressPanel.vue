@@ -65,7 +65,7 @@
           <form v-if="!compact && o.canRate && o.familyQuestion" class="gpp-family-rating" @submit.prevent="saveRating(o)">
             <label :for="`family-rating-${o.id}`">{{ o.familyQuestion }}</label>
             <p v-if="o.previousOwnRating" class="hint">Your previous rating: <strong>{{ o.previousOwnRating.value }}/10</strong> on {{ formatDate(o.previousOwnRating.ratedAt) }}.</p>
-            <p v-else class="hint">This is your first rating. Your observations are saved separately from the provider’s and the other parent’s ratings.</p>
+            <p v-else class="hint">This is your first rating. Your observations are saved separately from the provider’s ratings.</p>
             <div class="gpp-rating-controls"><select :id="`family-rating-${o.id}`" v-model="ratingChoices[o.id]" required>
               <option disabled value="">Choose 1–10</option><option v-for="n in 10" :key="n" :value="n">{{ n }}</option>
             </select><button type="submit" class="btn btn-secondary btn-sm" :disabled="saving || !ratingChoices[o.id]">{{ saving === o.id ? 'Saving…' : 'Save my rating' }}</button></div>
@@ -113,11 +113,13 @@
         </form>
       </section>
     </div>
+    <GuardianGoalHistory v-if="!compact && !loading && !error && progressHistory.length" :history="progressHistory" :plans="planHistory" />
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import GuardianGoalHistory from './GuardianGoalHistory.vue';
 import {usePortalCareApi} from '../../composables/usePortalCareApi';
 const api=usePortalCareApi();
 
@@ -136,6 +138,7 @@ const hasActivePlan = ref(false);
 const plan = ref(null);
 const goals = ref([]);
 const ratings = ref([]);
+const progressHistory=ref([]),planHistory=ref([]);
 const resolvedClientType = ref('');
 const acknowledgments = ref([]);
 const availablePlans = ref([]);
@@ -230,7 +233,7 @@ function sparklinePoints(objective) {
 let loadSequence = 0;
 async function load() {
   const request = ++loadSequence;
-  hasActivePlan.value=false;plan.value=null;goals.value=[];ratings.value=[];error.value='';loading.value=false;
+  hasActivePlan.value=false;plan.value=null;goals.value=[];ratings.value=[];progressHistory.value=[];planHistory.value=[];error.value='';loading.value=false;
   acknowledgments.value=[];ratingChoices.value={};agree.value=false;
   const clientId = Number(props.clientId || 0);
   const agencyId = Number(props.agencyId || 0);
@@ -257,6 +260,8 @@ async function load() {
     plan.value = res.data?.plan || null;
     goals.value = Array.isArray(res.data?.goals) ? res.data.goals : [];
     ratings.value = Array.isArray(res.data?.ratings) ? res.data.ratings : [];
+    progressHistory.value=Array.isArray(res.data?.progressHistory)?res.data.progressHistory:[];
+    planHistory.value=Array.isArray(res.data?.planHistory)?res.data.planHistory:[];
     acknowledgments.value = Array.isArray(res.data?.acknowledgments) ? res.data.acknowledgments : [];
     availablePlans.value = Array.isArray(res.data?.availablePlans) ? res.data.availablePlans : [];
     if (res.data?.plan?.kind === 'learning') selectedLearningPlan.value = res.data.plan.id;

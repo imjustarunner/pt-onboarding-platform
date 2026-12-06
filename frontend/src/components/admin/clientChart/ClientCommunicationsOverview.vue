@@ -1,0 +1,39 @@
+<template>
+ <section class="communications-overview" aria-label="Messages overview">
+  <div class="overview-actions"><button v-if="canCompose" type="button" @click="$emit('secure-message')">Secure message</button><button v-if="canCompose" type="button" @click="$emit('email')">Email</button><button v-if="canCompose" type="button" @click="$emit('navigate','sms')">SMS</button><button v-if="canDocument" type="button" @click="$emit('contact-note')">Create contact note</button><button type="button" @click="refresh">Refresh activity</button></div>
+  <p v-if="historyError" role="alert">{{historyError}}</p>
+  <p v-if="snapshotUnread!=null" role="status">{{snapshotUnread}} unread family {{snapshotUnread===1?'message':'messages'}}</p>
+  <div class="communication-cards"><button v-for="page in pages" :key="page.id" type="button" @click="$emit('navigate',page.id)"><strong>{{page.label}}</strong><span v-if="['email','sms','team-communications'].includes(page.id) && historyError">Activity unavailable</span><span v-else-if="['email','sms','team-communications'].includes(page.id) && historyLoading">Checking activity…</span><span v-else-if="page.id==='email' || page.id==='sms' || page.id==='team-communications'">{{items.filter(item=>item.communicationPage===page.id).length + (page.id==='email'?conversations.length:0)}} recent records</span><span v-else-if="sources[page.id]?.unavailable">Activity unavailable with current access</span><span v-else-if="sources[page.id]">{{sources[page.id].rows.length}} recent records<span v-if="sources[page.id].more"> · More available</span></span><span v-else>Open records</span><small v-if="sources[page.id]?.rows.some(row=>Number(row.unreadCount)>0)">{{sources[page.id].rows.reduce((sum,row)=>sum+(Number(row.unreadCount)||0),0)}} unread</small><span>Open →</span></button></div>
+  <ClientPortalStatus :client-id="clientId" :agency-id="agencyId" @manage="$emit('portal')" />
+  <section class="recent-activity"><h4>Recent communication activity</h4><p>Family messages and communications about this client are labeled separately. Internal delivery audits are available on their own page.</p><p v-if="loading" role="status">Loading activity…</p><p v-if="!loading && !activity.length">No recent activity is available with your current access.</p><ul><li v-for="row in activity" :key="row.key"><button type="button" @click="$emit('navigate',row.page)"><span class="activity-type">{{label(row.page)}}</span><strong>{{row.title}}</strong><time>{{date(row.at)}}</time><span>{{row.status}}</span><span>Open →</span></button></li></ul></section>
+ </section>
+</template>
+<script setup>
+import {computed,onBeforeUnmount,ref,watch} from 'vue';
+import api from '../../../services/api';
+import ClientPortalStatus from './ClientPortalStatus.vue';
+import {CLIENT_COMMUNICATION_PAGES} from '../../../utils/clientCommunicationPages.js';
+import {canUseSessionComments} from '../../session-comments/sessionComments.js';
+const props=defineProps({clientId:[Number,String],agencyId:[Number,String],organizationId:[Number,String],items:{type:Array,default:()=>[]},conversations:{type:Array,default:()=>[]},providedSnapshot:Object,viewerRole:String,historyError:String,historyLoading:Boolean,canCompose:Boolean,canDocument:Boolean});
+const emit=defineEmits(['navigate','contact-note','secure-message','email','portal','refresh']);
+function refresh(){emit('refresh');load();}
+const sources=ref({}),loading=ref(false);let generation=0;
+const pages=computed(()=>CLIENT_COMMUNICATION_PAGES.filter(p=>!['communications','messages','communication-audit'].includes(p.id) && (p.id!=='school-communications'||Number(props.organizationId)>0) && (p.id!=='session-comments'||canUseSessionComments(props.viewerRole))));
+const snapshotUnread=computed(()=>Number(props.providedSnapshot?.clientId)===Number(props.clientId) && Number(props.providedSnapshot?.agencyId)===Number(props.agencyId) && !props.providedSnapshot.messagesUnavailable && !props.providedSnapshot.correspondenceUnavailable ? (props.providedSnapshot.unreadFamilyMessages || 0)+(props.providedSnapshot.unreadCorrespondence || 0):null);
+const label=id=>CLIENT_COMMUNICATION_PAGES.find(p=>p.id===id)?.label || 'Communication';
+const date=value=>value?new Date(value).toLocaleString('en-US',{timeZone:'America/Denver'}):'Date not recorded';
+const activity=computed(()=>[
+ ...props.items.filter(item=>item.communicationPage!=='communication-audit').map(item=>({key:`item-${item.id}`,page:item.communicationPage,title:item.subject || (item.channel==='sms'?'Text message':'Email'),at:item.sentAt,status:item.direction==='inbound'?'Received':item.deliveryStatus})),
+ ...props.conversations.map(thread=>({key:`thread-${thread.id}`,page:'email',title:thread.subject || 'Email conversation',at:thread.last_message_at})),
+ ...Object.entries(sources.value).flatMap(([page,source])=>source.rows.map(row=>({key:`${page}-${row.id}`,page,title:row.subject || (page==='secure-messages'?'Secure message':page==='session-comments'?'Secure session comment':'School communication'),at:row.createdAt || row.created_at,status:row.unreadCount>0?'Unread':''})))
+].sort((a,b)=>new Date(b.at || 0)-new Date(a.at || 0)).slice(0,20));
+async function load(){const run=++generation;sources.value={};loading.value=true;const requests=[['secure-messages',`/clients/${props.clientId}/secure-messages`,data=>data.records || []]];
+ if(canUseSessionComments(props.viewerRole))requests.push(['session-comments','/secure-session-comments/history',data=>data.comments || []]);
+ if(props.organizationId){requests.push(['school-communications',`/school-portal/${props.organizationId}/clients/${props.clientId}/comments`,data=>(Array.isArray(data)?data:[]).map(row=>({...row,id:`comment-${row.id}`}))]);
+ if(!['provider','provider_plus'].includes(props.viewerRole))requests.push(['school-communications','/support-tickets/client-tickets',data=>(data.tickets || []).map(row=>({...row,id:`ticket-${row.id}`})),{schoolOrganizationId:props.organizationId,clientId:props.clientId}]);}
+ await Promise.all(requests.map(async([page,path,rows,params])=>{try{const{data}=await api.get(path,{params:params || {clientId:props.clientId,agencyId:props.agencyId},skipGlobalLoading:true});if(run===generation)sources.value[page]={...sources.value[page],rows:[...(sources.value[page]?.rows || []),...rows(data)],more:!!data.hasMore || !!sources.value[page]?.more};}catch{if(run===generation)sources.value[page]={rows:sources.value[page]?.rows || [],unavailable:true};}}));if(run===generation)loading.value=false;}
+watch(()=>[props.clientId,props.agencyId,props.organizationId],load,{immediate:true});onBeforeUnmount(()=>generation++);
+</script>
+<style scoped>
+.overview-actions{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}.overview-actions button{padding:11px 16px;border:1px solid #b7d2d0;border-radius:9px;background:#f5faf8;color:#164d47;font:inherit;cursor:pointer}.communication-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:20px}.communication-cards>button{display:grid;gap:9px;text-align:left;padding:20px;border:1px solid #d8e1e7;border-radius:12px;background:white;font:inherit;color:#19374f;cursor:pointer}.communication-cards>button:hover{border-color:#a08235;background:#fffcf1}.communication-cards span,.communication-cards small{font-size:13px}.recent-activity{margin-top:22px}h4{font-size:17px}.recent-activity p{color:#52667b;font-size:13px}.recent-activity ul{list-style:none;padding:0}.recent-activity li button{display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;padding:15px 8px;border:0;border-bottom:1px solid #e1e8ec;background:white;text-align:left;color:#21445b;cursor:pointer}.activity-type{font-size:12px;border-radius:20px;padding:5px 9px;background:#edf4f4}.recent-activity time{font-size:12px;color:#566d80}.recent-activity strong{flex:1}
+</style>

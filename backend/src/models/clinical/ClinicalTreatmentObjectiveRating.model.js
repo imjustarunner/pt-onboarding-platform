@@ -161,7 +161,7 @@ class ClinicalTreatmentObjectiveRating {
     return rows?.[0] || null;
   }
 
-  static async listByClient({ agencyId, clientId, limit = 200 }) {
+  static async listByClient({ agencyId, clientId, limit = 200, allHistory = false, publishedOnly = false }) {
     const agency = safeInt(agencyId);
     const client = safeInt(clientId);
     if (!agency || !client) return [];
@@ -172,8 +172,13 @@ class ClinicalTreatmentObjectiveRating {
        LEFT JOIN clinical_treatment_plan_objectives o ON o.id = r.objective_id
        LEFT JOIN clinical_treatment_plan_goals g ON g.id = COALESCE(r.goal_id, o.goal_id)
        WHERE r.agency_id = ? AND r.client_id = ?
+       ${publishedOnly ? `AND (r.clinical_note_id IS NULL AND r.draft_id IS NULL OR EXISTS
+         (SELECT 1 FROM clinical_notes n WHERE n.id=r.clinical_note_id AND n.agency_id=r.agency_id AND n.client_id=r.client_id
+          AND n.provider_signed_at IS NOT NULL AND n.is_deleted=0
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.restricted')),'false') NOT IN ('true','1')
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(n.metadata_json,'$.privatePsychotherapyNote')),'false') NOT IN ('true','1'))) ` : ''}
        ORDER BY r.rated_at DESC, r.id DESC
-       LIMIT ${lim}`,
+       ${allHistory ? '' : `LIMIT ${lim}`}`,
       [agency, client]
     );
     return rows || [];

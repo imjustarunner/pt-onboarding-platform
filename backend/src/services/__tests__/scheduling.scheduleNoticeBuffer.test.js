@@ -469,4 +469,6 @@ it.each(['occurrence','future'])('keeps the no-email/text choice suppressed thro
  const result=await h.service.queue(1,{eventType:'canceled',actorUserId:9,facts:{notificationMode:'none',clientFacingReason:'',cancellationScope:scope,followUpAction:'none'}});
  expect(result.pending).toBe(0);expect(result.sent).toBe(0);expect(result.suppressed).toBeGreaterThan(0);
  h.advance(120);await h.service.process(1);expect(h.deps.sendEmail).not.toHaveBeenCalled();expect(h.deps.sendSms).not.toHaveBeenCalled();expect(h.notices.every(row=>row.status==='suppressed')).toBe(true);
+ expect(h.deps.communication).not.toHaveBeenCalled();
+ expect(h.deps.log).toHaveBeenCalledWith(expect.objectContaining({createdByUserId:9,metadata:expect.objectContaining({deliveryStatus:'suppressed'})}));
 });

@@ -1,0 +1,30 @@
+import {defineConfig} from 'vitest/config';
+import vue from '@vitejs/plugin-vue';
+export default defineConfig({root:new URL('.',import.meta.url).pathname,plugins:[vue()],resolve:{alias:{'@':new URL('./src',import.meta.url).pathname}},test:{environment:'jsdom',fileParallelism:false,include:[
+ 'src/components/admin/clientChart/__tests__/ClientChartCareWorkflow.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientChartClarity.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientProfileSessionNotes.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientOverviewHub*.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientRecordsOverview.receipts.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientChartShell.collapse.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientSchedulePanel.test.js',
+ 'src/components/dashboard/__tests__/ClientChartHeaderActions.test.js',
+ 'src/utils/__tests__/clientChartNavigation.test.js',
+ 'src/utils/__tests__/clientCommunicationPages.test.js',
+ 'src/components/admin/__tests__/ClientCommunicationPages.test.js',
+ 'src/components/admin/clientChart/__tests__/ClientCommunicationsOverview.test.js',
+ 'src/composables/__tests__/useMedicalRecordHistory.communications.test.js',
+ 'src/components/admin/__tests__/ClientCommunicationsTab.race.test.js',
+ 'src/components/admin/__tests__/ClientReminderTextConsent.test.js',
+ 'src/components/schedule/__tests__/OfficeEventSessionNotePanel.test.js',
+ 'src/components/schedule/__tests__/AppointmentInfoPanel.policy.test.js',
+ 'src/components/schedule/__tests__/AppointmentEditorShell.test.js',
+ 'src/utils/__tests__/scheduleRecordDetails.test.js',
+ 'src/components/guardian/__tests__/GuardianPlanProgress.test.js',
+ 'src/components/guardian/__tests__/GuardianGoalHistory.test.js',
+ 'src/utils/__tests__/clientProfileActions.test.js',
+ 'src/utils/__tests__/clientChartHubs.test.js',
+ 'src/utils/__tests__/noteAidUiHelpers.test.js',
+ 'src/config/__tests__/noteAidWorkspace.test.js',
+ 'src/utils/__tests__/clinicalEncounterRequirements.test.js'
+]}});

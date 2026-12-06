@@ -22,9 +22,11 @@ vi.mock('../../services/schedulingBillingAccess.service.js', () => ({hasScheduli
 vi.mock('../../services/clientPaymentSetup.service.js', () => ({clientPaymentSetup: essentials.payment}));
 vi.mock('../../services/coverageVerificationSummary.service.js', () => ({readCoverageVerificationSummary: essentials.verification}));
 vi.mock('../../services/smartDisclosure.service.js', () => ({getLatestDisclosureAcknowledgement: essentials.disclosure}));
-vi.mock('../../services/clientSessionSnapshot.service.js', () => ({clientSessionSnapshots: async () => [{lastCompletedAt: '2026-11-20', nextAt: '2026-11-29'}]}));
+vi.mock('../../services/clientSessionSnapshot.service.js', () => ({clientSessionSnapshots: async () => [{lastCompletedAt: '2026-11-20', nextAt: '2026-11-29',serviceEvidence:{intakeAt:'2026-11-20'}}]}));
 vi.mock('../../services/clientAccessLog.service.js', () => ({logClientAccess: vi.fn()}));
 
+vi.mock('../../services/clientSignedCareEvidence.service.js',()=>({loadClientSignedCareEvidence:vi.fn(async()=>new Map([[12,{clientId:12,firstServiceAt:'2026-12-01',parentsContactedAt:'2026-12-01',parentsContactedSuccessful:true,appointmentIds:[1787]}]]))}));
+vi.mock('../../services/clientChartPlanSummary.service.js',()=>({loadClientChartPlanSummary:vi.fn(async()=>({onFile:true,date:'2026-11-10',reviewPending:false}))}));
 import {clientCareOverview,clientOverviewEssentials,saveClientFiscalBaseline} from '../clientCareOverview.controller.js';
 function response(){const res={set:vi.fn(),json:vi.fn()};res.set.mockReturnValue(res);return res;}
 it('requires both chart and agency clinical authorization before exposing counts or alerts',async()=>{
@@ -45,7 +47,7 @@ it('returns only insurance labels to a provider and checks disclosure membership
   const [payload] = res.json.mock.calls[0];
   expect(payload).toMatchObject({
     billing: null, disclosure: { signedAt: '2026-11-12', providerIds: [9, 11] },
-    intakeAt: '2026-11-12T17:00:00Z', sessions: { lastAt: '2026-11-20', nextAt: '2026-11-29' }
+    intakeAt:'2026-11-20',enrollmentAt:'2026-11-12T17:00:00Z', sessions: { lastAt: '2026-11-20', nextAt: '2026-11-29' }
   });
   expect(payload.policies).toEqual([
     { slot: 'primary', insurerName: 'Test insurer', programType: 'commercial' },

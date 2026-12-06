@@ -93,7 +93,7 @@ const messageQueries = {
       COALESCE(uc.sent_at,uc.generated_at) AS sentAt,uc.delivery_status AS deliveryStatus,
       u.first_name AS author_first_name,u.last_name AS author_last_name
       FROM user_communications uc LEFT JOIN users u ON u.id=uc.generated_by_user_id
-      WHERE uc.client_id=? AND ${appCommunicationVisibilitySql('uc')}`
+      WHERE uc.channel='email' AND uc.client_id=? AND ${appCommunicationVisibilitySql('uc')}`
   },
   ml: {
     id:'ml.id', order:'ml.created_at',
