@@ -5,6 +5,7 @@ import IntakeSubmission from '../models/IntakeSubmission.model.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
 import { rewriteSelfEnrollmentWording } from './selfEnrollmentWording.js';
 
+export const TUTORING_EMAIL_NOTICE_VERSION = '2026-12-06.1';
 export const ENROLLMENT_EMAIL_NOTICE_VERSION = '2026-10-28.1';
 export const ENROLLMENT_CONTACT_NOTICE = 'Your enrollment confirmation and requested portal setup, sign-in and password recovery emails are separate from optional updates. These choices do not affect care. Texting choices are separate. Use the contact options below if automatic email is not safe for you.';
 
@@ -17,6 +18,8 @@ export function intakeCommunicationDisclosure(agency) {
     emailNoticeVersion: ENROLLMENT_EMAIL_NOTICE_VERSION, essentialText: ENROLLMENT_CONTACT_NOTICE,
     emailText: `${brandName} offers optional account emails about appointments, school sessions when applicable, schedule changes, secure-message alerts, forms and signatures, enrollment follow-ups, billing and required insurance cards. Medicaid cards are not requested. Choose all optional account emails, scheduling only, or essential messages only. This choice does not include marketing, enroll another adult, or affect your care. Requested login, password recovery and essential security messages are separate.`,
     officeEmailText: `${brandName} offers optional account emails about appointments, schedule changes, secure-message alerts, forms and signatures, enrollment follow-ups, billing and required insurance cards. Medicaid cards are not requested. Choose all optional account emails, scheduling only, or essential messages only. This choice does not include marketing, enroll another adult, or affect your care. Requested login, password recovery and essential security messages are separate.`,
+    tutoringEmailNoticeVersion: TUTORING_EMAIL_NOTICE_VERSION,
+    tutoringEmailText: `${brandName} offers optional tutoring emails about session reminders, schedule changes, secure-message alerts, learning forms and signatures, enrollment follow-ups and tutoring billing. Choose all optional account emails, scheduling only, or essential messages only. This choice does not include marketing, enroll another adult, or affect tutoring services. Requested login, password recovery and essential security messages are separate.`,
     emailAllLabel: 'All optional account updates (no marketing)',
     text: `${brandName} offers optional text messages for appointment reminders, schedule changes, cancellations and links to sign in or join a scheduled session. Choose Yes or No below. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Choosing No does not affect care, enrollment or school services. This choice does not authorize marketing or enroll other contacts. Texts may appear on a shared phone or lock screen; use the secure app for private details.`,
     officeText: `${brandName} offers optional text messages for appointment reminders, schedule changes, cancellations and links to sign in or join a scheduled session. Choose Yes or No below. Message frequency varies. Message and data rates may apply. Reply STOP to opt out or HELP for help. Choosing No does not affect care or enrollment. This choice does not authorize marketing or enroll other contacts. Texts may appear on a shared phone or lock screen; use the secure app for private details.`,
@@ -78,8 +81,12 @@ export async function validateAndStampIntakeCommunications({ link, agencyId, int
   if (!String(cp.signerName || '').trim() || cp.signatureAccepted !== true) fail('Please sign your communication choices. You may decline all texts.');
   // Existing open forms retain their original meaning; SMS evidence keeps its version.
   const legacyEmailText = disclosure.emailText.replace('Choose all optional account emails, scheduling only, or essential messages only.', 'Choose all account emails, scheduling only, or No.');
+  const tutoringNotice = cp.emailNoticeVersion === TUTORING_EMAIL_NOTICE_VERSION;
+  if (tutoringNotice && String(link?.master_channel || '').toLowerCase() !== 'tutoring') fail('Email communication information has changed. Refresh and review your choices.');
   if (cp.emailNoticeVersion != null) {
-    if (cp.emailNoticeVersion !== ENROLLMENT_EMAIL_NOTICE_VERSION || cp.essentialDisclosure !== disclosure.essentialText || !acceptedEmailDisclosures.includes(cp.emailDisclosure))
+    const emailMatches = tutoringNotice ? cp.emailDisclosure === disclosure.tutoringEmailText
+      : cp.emailNoticeVersion === ENROLLMENT_EMAIL_NOTICE_VERSION && acceptedEmailDisclosures.includes(cp.emailDisclosure);
+    if (!emailMatches || cp.essentialDisclosure !== disclosure.essentialText)
       fail('Email communication information has changed. Refresh and review your choices.');
     for (const key of ['noRoutineCalls', 'noAutomaticEmail']) {
       if (typeof cp[key] !== 'boolean') fail('Please review your contact options.');

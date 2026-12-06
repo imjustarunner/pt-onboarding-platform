@@ -13,7 +13,7 @@
 <script setup>
 import { inject } from 'vue';
 const enrollmentTx = inject('enrollmentTranslate', text => text);
-import {computed,ref,watch} from 'vue';import api from '../../services/api';import reflections from '../../navigation/learningReflection.js';
+import {computed,ref,watch} from 'vue';import {loadPublicLearningCatalog} from '../../services/publicLearningCatalog';import reflections from '../../navigation/learningReflection.js';
 const props=defineProps({modelValue:Object,gradeRequired:{type:Boolean,default:true},program:{type:String,default:'tutoring'},agencySlug:{type:String,default:''},full:Boolean,lockedProgram:String,allowBridge:{type:Boolean,default:true},providerId:[Number,String]});const emit=defineEmits(['update:modelValue']);
 const value=computed(()=>({version:1,program:props.program,format:props.program==='bridge'?'small-group':'',...props.modelValue,...(props.lockedProgram ? {program:props.lockedProgram} : {})}));
 const grades=['Pre-K','K',...Array.from({length:12},(_,i)=>String(i+1)),'College'],subjects=['Math','Algebra','Geometry','Reading','Writing','Science','English','History','Study Skills','Homework Support','Test Prep','Other'];
@@ -26,7 +26,7 @@ const packagePriceLabel=p=>p.totalCents==null&&p.components?.some(c=>c.pricingMo
 let catalogRequest=0;
 watch(()=>[props.agencySlug,props.providerId],async ([slug,providerId])=>{
  const request=++catalogRequest;catalogError.value=false;catalog.value={packages:[]};if(!slug)return;
- try{const {data}=await api.get(`/public/agency-services/${encodeURIComponent(slug)}/learning-catalog`,{params:providerId?{providerId}:undefined,skipAuthRedirect:true,skipGlobalLoading:true});if(request===catalogRequest)catalog.value=data.catalog || {packages:[]};}catch{if(request===catalogRequest)catalogError.value=true;}
+ try{const result=await loadPublicLearningCatalog(slug,providerId);if(request===catalogRequest)catalog.value=result || {packages:[]};}catch{if(request===catalogRequest)catalogError.value=true;}
 },{immediate:true});
 </script>
 <style scoped>.learning-questions{padding:24px;border:1px solid #cee4e7;background:#f5fbfc;border-radius:12px;margin:20px 0;color:#153d53}.learning-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.learning-questions label{display:flex;flex-direction:column;gap:8px;margin:12px 0}.learning-questions select,.learning-questions textarea,.learning-questions input{font:inherit;padding:10px;border:1px solid #b4cdd3;border-radius:6px;max-width:100%;width:100%;box-sizing:border-box;background:white}.reflection-item{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(180px,240px);align-items:center}.learning-questions fieldset{margin:18px 0;border:1px solid #c9dde0}.learning-questions summary{cursor:pointer;padding:12px 0}@media(max-width:600px){.learning-fields,.reflection-item{grid-template-columns:1fr}.learning-questions{padding:16px}}</style>

@@ -149,3 +149,29 @@ it('rejects an unreviewed or altered combined disclosure',async()=>{
  cp.combinedTextVersion='old';
  await expect(stamp()).rejects.toThrow('combined texting disclosure changed');
 });
+
+it('stamps the exact tutoring-only email notice while preserving text campaign controls', async () => {
+  const d = intakeCommunicationDisclosure(agency);
+  expect(d.tutoringEmailText).not.toMatch(/insurance|Medicaid|HIPAA/);
+  expect(d.tutoringEmailText).toContain('tutoring billing');
+  Object.assign(cp, {emailNoticeVersion: d.tutoringEmailNoticeVersion, emailDisclosure: d.tutoringEmailText,
+    essentialDisclosure: d.essentialText, noRoutineCalls: false, noAutomaticEmail: false});
+  await validateAndStampIntakeCommunications({link: {create_client: 1, master_channel: 'tutoring'}, agencyId: 2, intakeData: data, submittedAt: new Date('2026-12-06T12:00:00Z')});
+  expect(cp.emailNoticeVersion).toBe('2026-12-06.1'); expect(cp.emailDisclosure).toBe(d.tutoringEmailText);
+  expect(cp.activationStatus).toBe('declined'); expect(cp.disclosureHash).toMatch(/^[a-f0-9]{64}$/);
+});
+it.each(['counseling', 'bridge'])('rejects a tutoring-only email notice on %s enrollment', async master_channel => {
+  const d = intakeCommunicationDisclosure(agency);
+  Object.assign(cp, {emailNoticeVersion: d.tutoringEmailNoticeVersion, emailDisclosure: d.tutoringEmailText,
+    essentialDisclosure: d.essentialText, noRoutineCalls: false, noAutomaticEmail: false});
+  await expect(validateAndStampIntakeCommunications({link: {create_client: 1, master_channel}, agencyId: 2, intakeData: data, submittedAt: new Date()})).rejects.toThrow('Email communication');
+});
+it('rejects a changed tutoring notice and preserves old open forms with their original notice', async () => {
+  const d = intakeCommunicationDisclosure(agency);
+  Object.assign(cp, {emailNoticeVersion: d.tutoringEmailNoticeVersion, emailDisclosure: d.tutoringEmailText + ' And ads.',
+    essentialDisclosure: d.essentialText, noRoutineCalls: false, noAutomaticEmail: false});
+  const submit = () => validateAndStampIntakeCommunications({link: {create_client: 1, master_channel: 'tutoring'}, agencyId: 2, intakeData: data, submittedAt: new Date()});
+  await expect(submit()).rejects.toThrow('Email communication');
+  cp.emailDisclosure = d.officeEmailText; cp.emailNoticeVersion = d.emailNoticeVersion;
+  await submit(); expect(cp.emailDisclosure).toBe(d.officeEmailText);
+});

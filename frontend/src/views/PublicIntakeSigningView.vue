@@ -1049,7 +1049,7 @@
                 {{ txField(field) }}
                 <span v-if="field.required" class="required-indicator">*</span>
               </label>
-              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" />
+              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" :agency-slug="agencyInfo?.slug || ''" />
               <div v-else-if="field.helperText" class="helper-text">{{ txField(field, 'helperText') }}</div>
               <div v-if="field.description" class="helper-text muted">{{ tx(field.description) }}</div>
               <input v-address-autocomplete="addressFieldBinding(field, visibleGuardianFields, intakeResponses.guardian, { locale: intakeLocale, publicKey, scopeKey: 'guardian' })"
@@ -1104,7 +1104,7 @@
                 {{ txField(field) }}
                 <span v-if="field.required" class="required-indicator">*</span>
               </label>
-              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" />
+              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" :agency-slug="agencyInfo?.slug || ''" />
               <div v-else-if="field.helperText" class="helper-text">{{ txField(field, 'helperText') }}</div>
               <div v-if="field.description" class="helper-text muted">{{ tx(field.description) }}</div>
               <input v-address-autocomplete="addressFieldBinding(field, visibleSubmissionFields, intakeResponses.submission, { locale: intakeLocale, publicKey, scopeKey: 'submission' })"
@@ -1287,7 +1287,7 @@
                     @click="applySameAsSiblingToClient(idx)"
                   >{{ sameAsSiblingLabel(idx) }}</button>
                 </label>
-                <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" />
+                <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" :agency-slug="agencyInfo?.slug || ''" />
               <div v-else-if="field.helperText" class="helper-text">{{ txField(field, 'helperText') }}</div>
                 <div v-if="field.description" class="helper-text muted">{{ tx(field.description) }}</div>
                 <input v-address-autocomplete="addressFieldBinding(field, visibleClientFields(idx), intakeResponses.clients[idx], { locale: intakeLocale, publicKey, scopeKey: `client:${idx}` })"
@@ -1377,7 +1377,7 @@
                 {{ txField(field) }}
                 <span v-if="field.required" class="required-indicator">*</span>
               </label>
-              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" />
+              <TutoringAgreementContent v-if="field.agreementSections" :sections="field.agreementSections" :version="field.agreementVersion" :locale="intakeLocale" :agency-slug="agencyInfo?.slug || ''" />
               <div v-else-if="field.helperText" class="helper-text">{{ txField(field, 'helperText') }}</div>
               <input v-address-autocomplete="addressFieldBinding(field, visibleQuestionFields, questionValues, { locale: intakeLocale, publicKey, scopeKey: 'questions' })"
                 v-if="field.type !== 'textarea' && field.type !== 'checkbox' && field.type !== 'select' && field.type !== 'radio' && field.type !== 'date'"
@@ -2151,6 +2151,10 @@
               @update:selected-ids="setSelectedOfficeProviderIds"
               @skip="skipEnrollmentProvider"
             />
+            <div v-if="isTutoringEnrollment && providerChoicesVisible && officeProvidersLoaded && !officeProvidersLoading && !officeProvidersError && !officeProviders.length && !broadenLearningTutorSearch" class="notice">
+              <p>{{ tx('Try other subjects and formats while keeping the learner’s grade and program. Your learning goals stay saved.') }}</p>
+              <button type="button" class="btn btn-secondary" @click="broadenTutorPreferences">{{ tx('Check other subjects and formats') }}</button>
+            </div>
             <p v-if="selectedEnrollmentProvider && enrollmentProviderStatus(selectedEnrollmentProvider,enrollmentModality)==='waitlist'" role="status">{{ txFmt('Your enrollment requests {name}’s waitlist. No appointment or start date is confirmed; the care team will follow up.', { name: selectedEnrollmentProvider.name }) }}</p>
             <p v-if="providerSelectionNotice" role="status">{{ tx(providerSelectionNotice) }}</p>
             <p v-if="providerHoldChangeError" role="alert">{{ tx(providerHoldChangeError) }}</p>
@@ -2353,6 +2357,7 @@
                   >{{ sameAsSiblingLabel(currentFlowStep?.clientIndex) }}</button>
                 </div>
                 <IntakeQuestionField
+                  :agency-slug="agencyInfo?.slug || ''"
                   :field="row.field"
                   :locale="intakeLocale"
                   :address-autocomplete="addressFieldBinding(row.field, visibleQuestionFields, questionValues, { locale: intakeLocale, publicKey, scopeKey: currentFlowIndex })"
@@ -2428,6 +2433,7 @@
               :ref="el => setClinicalFieldRef(field.key || field.id, el)"
             >
               <IntakeQuestionField
+                  :agency-slug="agencyInfo?.slug || ''"
                 :field="field"
                 :model-value="activeClinicalResponses[field.key]"
                 :label="txField(field)"
@@ -5274,6 +5280,11 @@ function toggleOfficeProvider(row) {
   else cur.push(id);
   setSelectedOfficeProviderIds(cur);
 }
+const broadenLearningTutorSearch = ref(false);
+async function broadenTutorPreferences() {
+  broadenLearningTutorSearch.value = true;
+  await changeEnrollmentModality('ALL');
+}
 let officeProviderReloadRequested = false;
 async function loadOfficeIntakeProviders() {
   if (!publicKey || !allowsFullProviderChoice.value) return;
@@ -5286,7 +5297,7 @@ async function loadOfficeIntakeProviders() {
     const clientLearning = intakeResponses.clients.map(client => client?.learning).filter(Boolean);
     const requests = link.value?.master_channel === 'tutoring' && clientLearning.length ? clientLearning : [intakeResponses.submission.learning || {}];
     const results = await Promise.all(requests.map(learning => api.get(`/public-intake/${encodeURIComponent(publicKey)}/available-providers`, {
-      params: {serviceMode:serviceSubject.value,...(ages.length ? {ages: ages.join(',')} : {}), learningProgram: learning.program || route.query.program, learningFormat: learning.format, gradeLevel: learning.grade, subject: learning.subject, programType: link.value?.master_channel==='tutoring'?enrollmentFormat(intakeResponses.submission.preferred_service_format || learning.format):'ALL'},
+      params: {serviceMode:serviceSubject.value,...(ages.length ? {ages: ages.join(',')} : {}), learningProgram: learning.program || route.query.program, learningFormat: learning.format, gradeLevel: learning.grade, subject: broadenLearningTutorSearch.value ? undefined : learning.subject, programType: link.value?.master_channel==='tutoring'?enrollmentFormat(intakeResponses.submission.preferred_service_format || learning.format):'ALL'},
       skipGlobalLoading: true
     })));
     // The shared preference must fit every student in a multi-student packet.
@@ -5636,10 +5647,14 @@ const communicationsSmsTitle = computed(() => {
   const override = currentFlowStep.value?.campaigns?.content?.scheduling?.smsTitle?.trim();
   return tx(override || 'Text Message (SMS) Communication Preference');
 });
+const publishedCommunicationsEmail = computed(() => isTutoringEnrollment.value && communicationConsent.value?.tutoringEmailText
+  ? communicationConsent.value.tutoringEmailText
+  : isSchoolScopedIntake.value ? communicationConsent.value?.emailText
+    : (communicationConsent.value?.officeEmailText || communicationConsent.value?.emailText));
+const communicationsEmailNoticeVersion = computed(() => isTutoringEnrollment.value && communicationConsent.value?.tutoringEmailText
+  ? communicationConsent.value.tutoringEmailNoticeVersion : communicationConsent.value?.emailNoticeVersion);
 const communicationsEmailDisclosure = computed(() => {
-  const published = isSchoolScopedIntake.value
-    ? communicationConsent.value?.emailText
-    : (communicationConsent.value?.officeEmailText || communicationConsent.value?.emailText);
+  const published = publishedCommunicationsEmail.value;
   if (published && !isWorkforceAudience.value) return tx(published);
   const saved = officeCommsSaved('emailDisclosure');
   if (saved) return tx(saved);
@@ -6905,7 +6920,8 @@ watch(
     communications.smsPreference = String(stored.smsPreference || communications.smsPreference || '');
     communications.recipientPhone = String(stored.recipientPhone || '');
     communications.signerName = String(stored.signerName || '');
-    communications.signatureAccepted = stored.version === communicationConsent.value?.version && stored.signatureAccepted === true;
+    communications.signatureAccepted = stored.version === communicationConsent.value?.version && stored.signatureAccepted === true
+      && (!isTutoringEnrollment.value || stored.emailNoticeVersion === communicationsEmailNoticeVersion.value);
     communications.providerTextingOptIn = String(stored.providerTextingOptIn || communications.providerTextingOptIn || '');
     communications.programUpdatesOptIn = String(stored.programUpdatesOptIn || communications.programUpdatesOptIn || '');
     communications.internalWorkforceOptIn = String(stored.internalWorkforceOptIn || communications.internalWorkforceOptIn || '');
@@ -12364,10 +12380,9 @@ const completeCommunicationsStep = () => {
       : (communicationConsent.value?.officeText || communicationConsent.value?.text)),
     schoolDisclosure: isSchoolScopedIntake.value ? schoolCommunicationNotice.value : undefined,
     displayedDisclosure: communicationsCombinedText.value || communicationsSmsDisclosure.value,
-    emailDisclosure: isSchoolScopedIntake.value
-      ? communicationConsent.value?.emailText
-      : (communicationConsent.value?.officeEmailText || communicationConsent.value?.emailText),
-    emailNoticeVersion: communicationConsent.value?.emailNoticeVersion,
+    emailDisclosure: publishedCommunicationsEmail.value,
+    emailNoticeVersion: communicationsEmailNoticeVersion.value,
+    displayedEmailDisclosure: communicationsEmailDisclosure.value,
     essentialDisclosure: communicationConsent.value?.essentialText,
     noRoutineCalls: communications.noRoutineCalls,
     noAutomaticEmail: communications.noAutomaticEmail,
@@ -14452,7 +14467,7 @@ watch(
 
 watch(communications, () => {
   if (isRestoringDraft.value) return;
-  intakeResponses.submission.communicationDraft = { ...communications, version: communicationConsent.value?.version };
+  intakeResponses.submission.communicationDraft = { ...communications, version: communicationConsent.value?.version, emailNoticeVersion: communicationsEmailNoticeVersion.value };
 }, { deep: true });
 
 watch(

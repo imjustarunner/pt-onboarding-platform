@@ -1,9 +1,11 @@
 <script setup>
-defineProps({sections:{type:Array,required:true},version:{type:String,required:true},locale:{type:String,default:'en'}});
+import TutoringPriceReview from './TutoringPriceReview.vue';
+defineProps({sections:{type:Array,required:true},version:{type:String,required:true},locale:{type:String,default:'en'},agencySlug:{type:String,default:''}});
 </script>
 <template>
   <div class="tutoring-agreement-content">
     <p>{{locale.startsWith('es')?'Revise el acuerdo educativo antes de aceptarlo. Los permisos opcionales se presentan por separado.':'Review the educational agreement before accepting. Optional permissions are presented separately.'}}</p>
+    <TutoringPriceReview v-if="agencySlug" :agency-slug="agencySlug" :locale="locale" />
     <details open>
       <summary>{{locale.startsWith('es')?'Leer el acuerdo completo y las políticas familiares':'Read the full agreement and family policies'}} <span>{{version}}</span></summary>
       <section v-for="[title,body] in sections" :key="title"><h3>{{title}}</h3><p>{{body}}</p></section>
