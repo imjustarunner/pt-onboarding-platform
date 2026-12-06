@@ -5,6 +5,7 @@ import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import { sessionRsvpState } from '../services/sessionReminderPolicy.js';
 import { resolveAppointmentServiceSetting } from '../services/appointmentServiceSetting.service.js';
 import { guardianReminderPreferences, listGuardianAppointments, requestGuardianAppointmentChange, appointmentRequests, requireAppointmentRequestProvider, declineGuardianAppointmentRequest } from '../services/guardianAppointments.service.js';
+import { schoolAttendanceSummary } from '../services/schoolSessionAttendance.service.js';
 import { familyMedicaidAttendance } from '../services/medicaidAttendance.service.js';
 import { authorizedAppointmentClient, cancelGuardianAppointments } from '../services/guardianAppointments.service.js';
 import { guardianServiceCancellations } from '../services/guardianServiceCancellation.service.js';
@@ -29,7 +30,8 @@ export const list = async (req, res, next) => {
     const attendance = ledger && (visits.length || !client.service && !client.authorizedServices?.length) ? {
       year:ledger.year, visits, count:visits.filter(visit => !visit.waived).length
     } : null;
-    res.set('Cache-Control','private, no-store').json({ appointments, attendance });
+    const schoolAttendance=appointments.some(a=>a.serviceSetting?.isSchool)?await schoolAttendanceSummary({agencyId:client.agency_id,clientId}):null;
+    res.set('Cache-Control','private, no-store').json({ appointments, attendance, schoolAttendance });
   } catch (error) { next(error); }
 };
 export const todayResponses = async (req, res, next) => {

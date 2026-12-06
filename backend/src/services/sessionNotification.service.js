@@ -582,6 +582,14 @@ async function buildRecipientDeliveryPlan(appointmentId, recipientGuardianUserId
 
   // School visits have a single morning notice per opted-in channel, independent
   // of platform floors, booking confirmations or optional office cadences.
+  if (serviceSetting.isSchool && appt.notificationMode === 'customizable') {
+    const rules=await readAppointmentNotificationRules(appt.id,appt.agencyId);
+    return {appointment:appt,start,clientId,prefs,consent,effectiveChannels,
+      deliveries:prefs?.optionalRemindersEnabled===false?[]:rules.flatMap(rule=>(rule.channels||[rule.channel]).filter(canUseChannel).map(channel=>({
+        kind:'standard_reminder',ruleKey:`appointment_custom:${rule.id}`,channel,offsetMinutes:rule.offsetMinutes,
+        recipientRole:'client',requiresConfirmation:false,isRequired:false,messageBody:rule.message||null
+      })))};
+  }
   if (serviceSetting.isSchool) {
     const window = schoolAppointmentReminderWindow(appt);
     return { appointment: appt, start, clientId, prefs, consent, effectiveChannels,
@@ -1026,7 +1034,7 @@ export async function processDueSessionNotifications({ limit = 50, agencyId = nu
       results.skipped++;
       continue;
     }
-    if (serviceSetting.isSchool && row.rule_key!=='virtual_link') {
+    if (serviceSetting.isSchool && row.rule_key!=='virtual_link' && !String(row.rule_key||'').startsWith('appointment_custom:')) {
       const window = schoolAppointmentReminderWindow(appt);
       if (!window || Date.now() >= +window.deadline) {
         await pool.execute("UPDATE appointment_reminders SET status='skipped',skip_reason='school_morning_window_ended' WHERE id=?", [row.id]);

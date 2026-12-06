@@ -64,6 +64,10 @@ export function buildScheduleNoticeMessage(entries, portalUrl, { recipientUserId
       text += ' Your provider will reach out if there are any changes to their schedule. Your other appointments remain scheduled.';
     }
     const entry=visibleEntries.find(entry=>entry.appointment===a);
+    if(entry?.schoolDetails) {
+      const school=entry.schoolDetails;
+      text=`${school.childName} will be seen at ${school.schoolName||'school'}${school.providerName?` by ${school.providerName}`:''} on ${when}. ${moved?'The previous time is no longer scheduled. ':updated?'The session details have changed. ':''}No confirmation is needed. Use Cancel school session if your child cannot attend.`;
+    }
     const tutoring=['learning','tutoring'].includes(a.businessType);
     if (entry?.actionHtml) text = text.replace(' Please review the current appointment details in your portal.', '');
     if(entry?.tutorName&&!tutoring)text+=` Your tutor: ${entry.tutorName}.`;

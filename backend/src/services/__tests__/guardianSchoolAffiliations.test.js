@@ -4,7 +4,7 @@ vi.mock('../../config/database.js', () => ({default:{execute}}));
 import {attachGuardianSchoolAffiliations} from '../guardianSchoolAffiliations.service.js';
 const client = {client_id:8,organization_id:20,organization_type:'school',organization_name:'Current School',permissions_json:{canViewDocs:true}};
 const options = {guardianUserId:4,providerClientIds:[8],documentClientIds:[8],loadStaffRoster:async()=>[],loadConsent:async()=>new Map()};
-beforeEach(() => execute.mockReset());
+beforeEach(() => execute.mockReset().mockResolvedValue([[]]));
 function seed() {
  execute.mockResolvedValueOnce([[{client_id:8,organization_id:20,name:'Current School',is_active:1,is_primary:1},{client_id:8,organization_id:19,name:'Former School',is_active:0,is_primary:0}]])
  .mockResolvedValueOnce([[{client_id:8,organization_id:20,name:'Current Provider',service_day:'Tuesday',is_active:1},{client_id:8,organization_id:19,name:'Previous Provider',service_day:'Monday',is_active:1}]])

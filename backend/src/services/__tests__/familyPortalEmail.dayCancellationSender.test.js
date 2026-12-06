@@ -7,7 +7,7 @@ vi.mock('../unifiedEmail/unifiedEmailSender.service.js',()=>({sendEmailFromIdent
 vi.mock('../dayCancellationEmail.service.js',()=>({resolveDayCancellationEmail:m.envelope,reviewedDayCancellationContext:m.proof}));
 vi.mock('../appointmentCancellationEmail.service.js',()=>({individualCancellationEmailContext:m.individual}));
 vi.mock('../schoolSessionEmailPreferences.service.js',()=>({isSchoolSessionEmailOptedOut:m.optOut,createSchoolSessionEmailOptOutLink:vi.fn(),schoolSessionEmailOptOutContent:vi.fn(),SCHOOL_EMAIL_TEMPLATE:'school_session_notice'}));
-vi.mock('../appointmentServiceSetting.service.js',()=>({resolveAppointmentServiceSetting:async()=>({isSchool:true})}));
+vi.mock('../appointmentServiceSetting.service.js',()=>({resolveAppointmentServiceSetting:async appt=>({isSchool:appt.isSchool===true,locationLabel:'Test School'}),formatAppointmentTime:()=> 'Monday at 2 PM'}));
 import {sendScheduleNotificationEmail} from '../scheduleNotificationEmail.service.js';
 import {sendSchoolDayAbsenceEmail} from '../schoolDayAbsenceEmail.service.js';
 const proof={reviewedCancellationToken:'11111111-1111-4111-8111-111111111111',reviewedCancellationItemKey:'appointment:17'};

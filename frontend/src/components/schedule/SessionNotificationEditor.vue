@@ -20,7 +20,7 @@
           </select>
         </label>
         <label v-if="customTimings.has(rule.id || index) || !timings.some(item => item.minutes === rule.offsetMinutes)">Custom lead time (minutes)
-          <input type="number" min="5" max="10080" step="1" :value="rule.offsetMinutes" :aria-label="`Reminder ${index + 1} custom minutes`" @change="update(index, { offsetMinutes: Number($event.target.value) })" />
+          <input type="number" min="1" max="10080" step="1" :value="rule.offsetMinutes" :aria-label="`Reminder ${index + 1} custom minutes`" @change="update(index, { offsetMinutes: Number($event.target.value) })" />
         </label>
         <button type="button" class="btn btn-secondary btn-sm" :aria-label="`Remove reminder ${index + 1}`" @click="remove(index)">Remove</button>
       </div>

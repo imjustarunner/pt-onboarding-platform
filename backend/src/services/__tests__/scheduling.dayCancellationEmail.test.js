@@ -40,14 +40,14 @@ it.each([
   {...deps(),domain:async()=>domain,agency:async()=>({id:agencyId,name}),personal,messages});
  expect(messages).toHaveBeenCalledWith(agencyId);expect(personal).not.toHaveBeenCalled();
  expect(envelope.portalEmailBrand.products.some(p=>p.includes('SchoolCareBridge'))).toBe(false);
- expect(envelope).toMatchObject({senderIdentityId:9,fromDisplayNameOverride:'Danica Provider',replyToOverride:`support@${domain}`,cc:[`support@${domain}`],source:'manual',...proof});
+ expect(envelope).toMatchObject({senderIdentityId:9,fromDisplayNameOverride:'Danica Provider',replyToOverride:`messages@${domain}`,cc:[`support@${domain}`],source:'manual',...proof});
 });
 it('uses a shared messages sender when staff cancel on behalf of the provider',async()=>{
  const personal=vi.fn(),messages=vi.fn(async()=>({identity:{id:9,agency_id:2,is_active:1,identity_key:'messages',from_email:'messages@itsco.health'}}));
  const envelope=await resolveDayCancellationEmail({agencyId:2,providerId:776,providerAuthored:false,actorUserId:99},
   {...deps(),agency:async()=>({id:2,name:'ITSCO'}),personal,messages});
  expect(personal).not.toHaveBeenCalled();expect(messages).toHaveBeenCalledWith(2);
- expect(envelope).toMatchObject({replyToOverride:'support@itsco.health',cc:['support@itsco.health']});
+ expect(envelope).toMatchObject({replyToOverride:'messages@itsco.health',cc:['support@itsco.health']});
 });
 it('rejects provider impersonation or an identity from another agency',async()=>{
  const options={...deps(),agency:async()=>({id:2,name:'ITSCO'}),messages:async()=>({identity:{id:9,agency_id:6,is_active:1,identity_key:'messages',from_email:'messages@itsco.health'}})};

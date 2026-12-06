@@ -115,7 +115,7 @@ defineExpose({ track });
   </article>
   <details v-if="previousFailures.length" class="booking-job booking-job--failed">
     <summary>{{ previousFailures.length }} earlier booking {{ previousFailures.length === 1 ? 'request needs' : 'requests need' }} review</summary>
-    <div v-for="job in previousFailures" :key="job.id"><p>{{ job.error }}</p><button type="button" @click="dismiss(job.id)" aria-label="Dismiss earlier booking result">Dismiss</button></div>
+    <div v-for="job in previousFailures" :key="job.id"><p><strong>{{ labels.get(job.id) || job.result?.appointment?.clientName || 'Earlier booking request' }}</strong> · {{ job.id }}</p><p>{{ job.error }}</p><button type="button" @click="dismiss(job.id)" aria-label="Dismiss earlier booking result">Dismiss</button></div>
   </details>
   <p v-if="error" role="status" class="booking-job-error">{{ error }} <button type="button" @click="check">Check progress</button></p>
  </section>
@@ -126,6 +126,7 @@ defineExpose({ track });
 </style>
 
 <style scoped>
+details.booking-job{display:block}details.booking-job>summary{cursor:pointer;min-height:32px;font-weight:700;padding:6px}details.booking-job>div{padding:10px 0;border-top:1px solid #edc28d}
 .booking-job--needs_review{flex-wrap:wrap;background:#fff8e8;border-color:#dfc17c}
 .booking-review{width:100%}.booking-review ul{max-height:140px;overflow:auto;padding-left:20px}
 .booking-review button{font-size:12px;border:1px solid currentColor;border-radius:6px;margin:4px;padding:6px 8px}.booking-review button:disabled{opacity:.5;cursor:wait}

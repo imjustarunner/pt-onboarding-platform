@@ -17,7 +17,8 @@ export function createAppointmentReplyEmailService(deps) {
         || context.appointmentReply?.applied !== true || notification.related_entity_type !== 'appointment') return {skipped:true,reason:'not_applied_cancellation'};
     const appointment = await deps.appointment(notification.related_entity_id);
     if (!appointment || Number(appointment.agencyId)!==Number(notification.agency_id)
-        || Number(appointment.providerUserId)!==Number(notification.user_id) || appointment.status!=='canceled_by_client') return {skipped:true,reason:'appointment_scope_mismatch'};
+        || Number(appointment.providerUserId)!==Number(notification.user_id) || !['canceled_by_client','canceled_by_guardian'].includes(appointment.status)) return {skipped:true,reason:'appointment_scope_mismatch'};
+    if(deps.school && await deps.school(appointment))return {skipped:true,reason:'school_provider_notice_queued'};
     const user = await deps.user(notification.user_id);
     const workEmail = String(user?.work_email || user?.email || '').trim();
     if (!workEmail || !await deps.activeMember(user.id,appointment.agencyId)) return {skipped:true,reason:'inactive_recipient'};
@@ -38,6 +39,7 @@ export async function sendAppointmentReplyEmail(notification, context) {
     import('../models/Appointment.model.js'),import('../models/User.model.js'),import('../models/Agency.model.js'),
     import('../config/database.js'),import('./unifiedEmail/unifiedEmailSender.service.js'),import('./emailSenderIdentityResolver.service.js'),import('../utils/auricwellQaPolicy.js'),import('../utils/publicPortalUrl.js')]);
   return createAppointmentReplyEmailService({appointment:id=>Appointment.findById(id),user:id=>User.findById(id),
+    school:async appointment=>(await import('./appointmentServiceSetting.service.js')).resolveAppointmentServiceSetting(appointment).then(setting=>setting.isSchool),
     activeMember:async(userId,agencyId)=>(await pool.execute('SELECT 1 FROM user_agencies WHERE user_id=? AND agency_id=? AND is_active=1 LIMIT 1',[userId,agencyId]))[0].length===1,
     send:async message=>{
       const {identity}=await resolveSenderIdentityForSend({agencyId:message.agencyId,templateType:message.templateType,preferredKeys:['notifications','app'],includePlatformDefaults:false});

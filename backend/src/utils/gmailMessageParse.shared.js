@@ -82,13 +82,14 @@ const QUOTE_PATTERNS = [
   /\n>{1}\s?.+/m
 ];
 
-export function stripQuotedEmailTail(body) {
+export function stripQuotedEmailTail(body, {minimumReplyLength=20}={}) {
   let text = String(body || '').replace(/\r\n/g, '\n').trim();
   if (!text) return '';
+  if(minimumReplyLength===0)text=`\n${text}`;
   let cutAt = text.length;
   for (const pattern of QUOTE_PATTERNS) {
     const match = pattern.exec(text);
-    if (match && match.index >= 20 && match.index < cutAt) cutAt = match.index;
+    if (match && match.index >= minimumReplyLength && match.index < cutAt) cutAt = match.index;
   }
   return text.slice(0, cutAt).trim();
 }

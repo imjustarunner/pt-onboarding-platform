@@ -7,6 +7,16 @@ let w;
 const appointment={id:1,startAt:'2099-10-10T16:00:00Z',timeZone:'America/Denver',providerName:'Michael Mendez',status:'scheduled',isRecurring:true};
 const preview={scope:'end_services',count:26,endsService:true,serviceLabel:'counseling',reviewToken:'review-1',totalFeeCents:8000,
  fees:[{appointmentId:1,startAt:appointment.startAt,timeZone:'America/Denver',policyName:'Counseling policy',noticeHours:48,cancelDeadlineAt:'2099-10-08T16:00:00Z',feeCents:8000,isLate:true}]};
+it('uses school absence choices, optional Other text and no fee acknowledgement',async()=>{
+ api.post.mockResolvedValueOnce({data:{...preview,school:true,count:1,endsService:false,totalFeeCents:0,fees:[]}});
+ w=mount(Dialog,{props:{clientId:8,appointment:{...appointment,serviceSetting:{isSchool:true}}}});
+ await button('Continue').trigger('click');
+ expect(w.findAll('option').map(o=>o.text())).toEqual(['Choose a reason','Sick today','Absent from school','Family conflict','Other']);
+ await w.get('select').setValue('other');await button('Review session').trigger('click');await flushPromises();
+ expect(api.post.mock.calls[0][1]).toMatchObject({scope:'single',reason:'Other'});
+ expect(w.text()).not.toContain('$');expect(w.text()).not.toContain('acknowledge');
+ expect(w.text()).toContain('school attendance review');
+});
 beforeEach(()=>{vi.resetAllMocks();api.post.mockImplementation(async url=>({data:url.endsWith('cancel-preview')?preview:{cancellation:{id:'operation-1',status:'queued',count:26,completed:0,endsService:true}}}));api.get.mockResolvedValue({data:{cancellation:{id:'operation-1',status:'completed',count:26,completed:26,endsService:true}}});});
 afterEach(()=>w?.unmount());
 const button=text=>w.findAll('button').find(b=>b.text()===text);

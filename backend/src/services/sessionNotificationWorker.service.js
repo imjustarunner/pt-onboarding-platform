@@ -7,10 +7,11 @@ async function processDueScheduleNotices(options) {
   const {appointmentScheduleNotices} = await import('./appointmentScheduleNotice.service.js');
   return appointmentScheduleNotices.processDue(options);
 }
+async function processSchoolProviderNotices(){return (await import('./schoolSessionProviderNotice.service.js')).schoolSessionProviderNotices.processDue();}
 
 export function createSessionNotificationWorker({
   db=pool,canRun=canRunServerBackgroundTick,process=processDueSessionNotifications,
-  processNoShows=processDueAppointmentNoShows,processScheduleNotices=processDueScheduleNotices
+  processNoShows=processDueAppointmentNoShows,processScheduleNotices=processDueScheduleNotices,processProviderNotices=processSchoolProviderNotices
 }={}) {
   return async () => {
     // A local API, preview revision, or retired revision cannot dispatch live mail.
@@ -30,7 +31,9 @@ export function createSessionNotificationWorker({
       let scheduleUpdates;
       try { scheduleUpdates = await processScheduleNotices({limit:20}); }
       catch { scheduleUpdates = {failed:1,coverage:'incomplete',code:'SCHEDULE_NOTICE_SOURCE_UNAVAILABLE'}; }
-      return {...await process({limit:50,includeRelatedQueues:false}),noShowReviews,scheduleUpdates};
+      let providerNotices;
+      try{providerNotices=await processProviderNotices();}catch{providerNotices={failed:1,code:'SCHOOL_PROVIDER_NOTICE_UNAVAILABLE'};}
+      return {...await process({limit:50,includeRelatedQueues:false}),noShowReviews,scheduleUpdates,providerNotices};
     } finally {try{if(acquired)await conn.execute("SELECT RELEASE_LOCK('session_notifications:production')");}finally{conn.release();}}
   };
 }

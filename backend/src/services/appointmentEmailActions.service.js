@@ -7,7 +7,6 @@ import { resolveAppointmentServiceSetting, formatAppointmentTime } from './appoi
 import { clientEmailContext, sendClientPortalEmail } from './clientPortalEmail.service.js';
 import { appointmentActionsHtml,appointmentEmailLinks } from '../utils/appointmentEmailContent.js';
 import {appointmentEmailTutorName} from './appointmentEmailDetails.service.js';
-import { appointmentProviderCopy } from './appointmentProviderCopy.service.js';
 import { schoolAppointmentReminderText } from '../utils/schoolAppointmentReminder.js';
 import { appointmentResponseUrl } from '../utils/appointmentResponseUrl.js';
 import { sessionRsvpState } from './sessionReminderPolicy.js';
@@ -19,6 +18,7 @@ import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.se
 import {authorizedAppointmentClient} from './guardianAppointments.service.js';
 import {guardianContextAllowsAppointment} from './clientServiceEnrollment.service.js';
 import {tutoringInvitationAllowed} from '../utils/tutoringGuestPermissions.js';
+import {schoolSessionCancellationReason} from '../utils/schoolSessionCancellation.js';
 
 const hash = text => crypto.createHash('sha256').update(String(text)).digest('hex');
 const normalizeEmail = email => String(email || '').trim().toLowerCase();
@@ -115,7 +115,9 @@ export async function scheduledOfficeAppointmentLinks(input) {
   const actionUrl = await createAppointmentEmailLink({...input,isSchool:setting.isSchool});
   if (!actionUrl) return null;
   const allowed = appointmentEmailActions(setting.isSchool).filter(action => action !== 'confirm' || sessionRsvpState(appointment) !== 'confirmed');
-  return { links: allowed.map(action => ({
+  const context=setting.isSchool?input.context||await clientEmailContext({agencyId:appointment.agencyId,clientId}):null;
+  const schoolDetails=setting.isSchool?{childName:context.client?.full_name||context.client?.initials||'Your dependent',schoolName:setting.locationLabel,providerName:await appointmentEmailTutorName(appointment)}:null;
+  return {schoolDetails, links: allowed.map(action => ({
     label: setting.isSchool ? 'Cancel school session' : actionLabels[action], url: `${actionUrl}?action=${action}`
   })) };
 }
@@ -146,7 +148,7 @@ export async function appointmentEmailActionContext(token,db=pool) {
   return {row,appt,setting,context};
 }
 
-export async function submitAppointmentEmailAction(token,action) {
+export async function submitAppointmentEmailAction(token,action,{reason,reasonDetail}={}) {
   if (!/^[a-f0-9]{64}$/.test(String(token))) throw fail('This appointment link is invalid.',404);
   const db=await pool.getConnection();let locked=false,lock;
   try {
@@ -163,6 +165,7 @@ export async function submitAppointmentEmailAction(token,action) {
     if(!appointmentEmailActions(setting.isSchool).includes(action)) throw fail('Choose an available response.',400);
     if(!['scheduled','confirmed','client_confirmed','reschedule_requested'].includes(appt.status)) throw fail('This appointment is no longer available for a response.');
     if(!setting.isSchool && +date(appt.startAt)<=Date.now()) throw fail('This appointment has started. Please contact your team.');
+    const cancellationReason=setting.isSchool && action==='cancel' ? schoolSessionCancellationReason(reason,reasonDetail) : null;
     await db.execute("UPDATE appointment_email_actions SET status='processing',chosen_action=? WHERE id=? AND status IN ('ready','completed')",[action,row.id]);
     try {
       if(row.product==='auricwell') {
@@ -171,7 +174,7 @@ export async function submitAppointmentEmailAction(token,action) {
         return message;
       }
       const rawBody={confirm:'Y',cancel:'N',reschedule:'R'}[action];
-      const response=await applyAppointmentReply({appointmentId:appt.id,agencyId:row.agency_id,clientId:row.client_id,guardianUserId:row.guardian_user_id,channel:'email',rawBody,autoApply:true});
+      const response=await applyAppointmentReply({appointmentId:appt.id,agencyId:row.agency_id,clientId:row.client_id,guardianUserId:row.guardian_user_id,channel:'email',rawBody,autoApply:true,cancellationReason});
       const message=response.ackMessage;
       await db.execute("UPDATE appointment_email_actions SET status='completed',result_message=?,completed_at=UTC_TIMESTAMP() WHERE id=?",[String(message).slice(0,1000),row.id]);
       return message;
@@ -196,10 +199,10 @@ export async function buildAppointmentEmail({appointment,clientId,to,guardianUse
   const ask = rsvp === 'unanswered';
   const confirmed = rsvp === 'confirmed';
   const subject=setting.isSchool?`${name}: School session notice`:`${name}: ${ask && actionUrl && kind.startsWith('confirmation')?'Please confirm your appointment':'Appointment reminder'}`;
-  const tutorName=context.learning?await appointmentEmailTutorName(appointment):'';
+  const tutorName=context.learning||setting.isSchool?await appointmentEmailTutorName(appointment):'';
   const emailMessage=String(message).replace(/\s*Reply Y to confirm, N to cancel, R to request a reschedule\./gi,'').trim()
     .replace(/^Please confirm your appointment\b/i, ask && actionUrl ? 'Please confirm your appointment' : 'Reminder for your appointment');
-  const intro=setting.isSchool?`${schoolAppointmentReminderText} Scheduled session: ${when}.`:(emailMessage || `${confirmed?'A friendly reminder: your':'Your'} ${context.learning?'tutoring session':'appointment'} with ${name} is scheduled for ${when}.${confirmed?' We look forward to seeing you.':''}`)+(tutorName?` Your tutor: ${tutorName}.`:'');
+  const intro=setting.isSchool?`${context.client?.full_name||context.client?.initials||'Your dependent'} will be seen at ${setting.locationLabel||'school'}${tutorName?` by ${tutorName}`:''} on ${when}. ${schoolAppointmentReminderText}`:(emailMessage || `${confirmed?'A friendly reminder: your':'Your'} ${context.learning?'tutoring session':'appointment'} with ${name} is scheduled for ${when}.${confirmed?' We look forward to seeing you.':''}`)+(tutorName?` Your tutor: ${tutorName}.`:'');
   const actions=appointmentEmailActions(setting.isSchool).filter(action=>action!=='confirm'||ask);
   const links=actionUrl?actions.map(action=>({label:setting.isSchool?'Cancel school session':actionLabels[action],action,url:`${actionUrl}?action=${action}`})):setting.isSchool?[]:[{label:ask?'Review and respond in your portal':'Review this appointment in your portal',url:context.url(`guardian?panel=appointments&clientId=${clientId}&appointmentId=${appointment.id}`)}];
   const join=includeJoinLink ? await appointmentJoinEmail({appointment,clientId,to,context,recipientUserId:guardianUserId}) : null;
@@ -218,9 +221,13 @@ export async function sendAppointmentEmail(input) {
   const setting=await resolveAppointmentServiceSetting(input.appointment);
   if(setting.isSchool && await isSchoolSessionEmailOptedOut({agencyId:input.appointment.agencyId,clientId:input.clientId,to:input.to})) return {skipped:true,reason:'school_session_email_opted_out'};
   const {context,...content}=await buildAppointmentEmail(input);
-  const cc=setting.isSchool && !input.requireJoinLink?await appointmentProviderCopy(input.appointment,input.to):[];
   const result = await sendClientPortalEmail({agencyId:input.appointment.agencyId,clientId:input.clientId,context,to:input.to,
-    appointments:true,...(cc.length?{cc}:{}),
+    familyNotificationContext:{clientId:input.clientId,appointmentId:input.appointment.id},
+    appointments:true,
     userId:input.userId || null,templateType:input.kind?.startsWith('confirmation')?'session_confirmation':'session_reminder',source:'auto',...content});
+  if(setting.isSchool && result?.id && !result.redirected && !result.skipped && input.reminderId) {
+    const {schoolSessionProviderNotices}=await import('./schoolSessionProviderNotice.service.js');
+    await schoolSessionProviderNotices.queue({appointment:input.appointment,clientId:input.clientId,eventKey:`reminder:${input.reminderId}`});
+  }
   return result;
 }

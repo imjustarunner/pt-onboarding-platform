@@ -23,7 +23,7 @@ export function createSessionNotificationEmailReplies({db=pool,apply=applyAppoin
     const [rows]=await db.execute(`SELECT * FROM session_notification_email_deliveries
       WHERE internet_message_id IN (${ids.map(()=>'?').join(',')}) AND recipient_hash=? ORDER BY id DESC LIMIT 2`,[...ids,hash(fromEmail)]);
     if (!rows?.length || new Set(rows.map(row=>Number(row.appointment_id))).size!==1) return {matched:false};
-    const delivery=rows[0], body=stripQuotedEmailTail(String(bodyText||'')).trim().slice(0,10000);
+    const delivery=rows[0], body=stripQuotedEmailTail(String(bodyText||''),{minimumReplyLength:0}).trim().slice(0,10000);
     const authenticated=authenticatedFamilySender(gmailPayload?.headers||[],fromEmail);
     const current=await consent(delivery.client_id,delivery.agency_id,delivery.guardian_user_id||null);
     const currentSender=String(current.emailAddress||'').trim().toLowerCase()===String(fromEmail).trim().toLowerCase();

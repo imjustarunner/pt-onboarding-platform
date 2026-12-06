@@ -111,6 +111,18 @@ export async function attachGuardianSchoolAffiliations(clients = [], { guardianU
   const canReadSchoolDocuments = client => documentClientIds.includes(Number(client.client_id))
     && guardianCanReadIntakeDocuments({access_enabled:1,permissions_json:client.permissions_json});
   const readable = schoolClients.filter(canReadSchoolDocuments);
+  // A scheduled school visit is also assignment evidence. Some migrated charts
+  // have no legacy provider/day row, although the family can see the actual visit.
+  const [scheduledProviders]=await pool.execute(`SELECT DISTINCT ap.client_id,l.school_organization_id AS organization_id,
+    a.provider_user_id,1 AS is_active,CONCAT_WS(' ',u.first_name,u.last_name) AS name,ag.slug AS agency_slug
+    FROM appointments a JOIN appointment_participants ap ON ap.appointment_id=a.id
+    JOIN clients c ON c.id=ap.client_id AND c.agency_id=a.agency_id
+    JOIN agency_service_locations l ON l.id=a.service_location_id AND l.agency_id=a.agency_id AND l.school_organization_id IS NOT NULL
+    JOIN users u ON u.id=a.provider_user_id AND u.is_active=1 AND COALESCE(u.is_archived,0)=0
+    JOIN user_agencies ua ON ua.user_id=u.id AND ua.agency_id=a.agency_id AND ua.is_active=1
+    JOIN agencies ag ON ag.id=a.agency_id
+    WHERE ap.client_id IN (${placeholders}) AND a.status IN ('scheduled','confirmed','client_confirmed','in_progress') AND a.end_at>UTC_TIMESTAMP()`,schoolIds);
+  for(const provider of scheduledProviders)if(!providers.some(p=>Number(p.client_id)===Number(provider.client_id)&&Number(p.organization_id)===Number(provider.organization_id)&&Number(p.provider_user_id)===Number(provider.provider_user_id)))providers.push(provider);
   const consentBySchool = new Map();
   for (const schoolId of new Set(readable.flatMap(client => client.school_affiliations.map(school => school.organization_id)))) {
     const clientIds = readable.filter(client => client.school_affiliations.some(school => school.organization_id === schoolId))

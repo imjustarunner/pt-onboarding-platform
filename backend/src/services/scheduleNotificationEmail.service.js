@@ -8,6 +8,10 @@ import { clientEmailContext, sendClientPortalEmail } from './clientPortalEmail.s
 import { resolveDayCancellationEmail, reviewedDayCancellationContext } from './dayCancellationEmail.service.js';
 import { individualCancellationEmailContext } from './appointmentCancellationEmail.service.js';
 import { serviceNotificationBlocked } from './clientServiceNotificationPolicy.service.js';
+import { familyNotificationReplyTo } from './familyNotificationReplyPolicy.js';
+import {resolveAppointmentServiceSetting,formatAppointmentTime} from './appointmentServiceSetting.service.js';
+import {appointmentEmailTutorName} from './appointmentEmailDetails.service.js';
+import {escapePortalHtml as e} from './portalEmailBranding.service.js';
 
 async function scheduleMailboxes(agencyId) {
   try { return await resolveWaitlistMailboxes(pool, agencyId); }
@@ -24,6 +28,13 @@ export async function sendScheduleNotificationEmail({ agencyId, appointment = nu
     if((await Promise.all(items.map(item=>serviceNotificationBlocked({appointment:item.appointment,clientId:message.clientId,facts:item.payload?.facts})))).some(Boolean))return {skipped:true,reason:'service_ended_notifications_disabled'};
     const learning=items.length>0 && items.every(item=>['learning','tutoring'].includes(String(item.appointment?.businessType||item.appointment?.business_type||'').toLowerCase()));
     const context=await clientEmailContext({agencyId,clientId:message.clientId,...(learning?{learning:true}: {})});
+    const schoolEntries=await Promise.all(items.map(async item=>({item,setting:await resolveAppointmentServiceSetting(item.appointment)})));
+    if(schoolEntries.length && schoolEntries.every(entry=>entry.setting.isSchool)) {
+      context.brand={...context.brand,products:[...new Set([...(context.brand?.products||[]),'SchoolCareBridge · school coordination'])]};
+      const lines=await Promise.all(schoolEntries.map(async({item,setting})=>`${context.client?.full_name||context.client?.initials||'Your dependent'} · ${setting.locationLabel} · ${await appointmentEmailTutorName(item.appointment)||'Your provider'} · ${formatAppointmentTime(item.appointment)}`));
+      message={...message,text:`${lines.join('\n')}\n\n${message.text||''}`,html:`${lines.map(line=>`<p><strong>${e(line)}</strong></p>`).join('')}${message.html||''}`};
+    }
+    message.familyNotificationContext={clientId:message.clientId,...(items.length===1?{appointmentId:items[0].appointment.id}:{})};
     message=clinicalFamilyPortalContent(message,context);
     const reviewed=items.filter(item=>item.payload?.facts?.reviewedCancellationToken);
     if(reviewed.length) {
@@ -63,9 +74,10 @@ export async function sendScheduleNotificationEmail({ agencyId, appointment = nu
         if (error.code !== 'SCHEDULE_MAILBOX_NOT_CONFIGURED' || !tutoringNoShow || !nluTutoringQaMailDomain(context.tenant)) throw error;
         return sendClientPortalEmail({ ...message, agencyId, context });
       }
-      const brand = { ...context.brand, replyTo: mailboxes.support, displayName: `${context.tenant.name} Notifications` };
+      const replyTo=familyNotificationReplyTo(context);
+      const brand = { ...context.brand, replyTo, displayName: `${context.tenant.name} Notifications` };
       return sendEmailFromIdentity({ ...message, agencyId, senderIdentityId: mailboxes.senderIdentityId,
-        replyToOverride: mailboxes.support, fromDisplayNameOverride: brand.displayName, portalEmailBrand: brand,
+        replyToOverride: replyTo, fromDisplayNameOverride: brand.displayName, portalEmailBrand: brand,
         html: renderPortalEmail({ brand, ...message }) });
     }
     return sendClientPortalEmail({...message,agencyId,context});

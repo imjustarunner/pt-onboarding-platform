@@ -15,6 +15,7 @@ beforeEach(()=>{vi.resetAllMocks();m.portalUrl.mockResolvedValue('https://auricw
 it('keeps a late cancellation scheduled until the family acknowledges the exact fee',async()=>{
  const result=await applyAppointmentReply({appointmentId:68,agencyId:450,clientId:2271,rawBody:'N'});
  expect(m.portalUrl).toHaveBeenCalledWith({agencyId:450,clientId:2271,path:'guardian?panel=appointments&clientId=2271&appointmentId=68'});expect(result.status).toBe('pending_review');expect(result.ackMessage).toContain('$80.00');expect(result.ackMessage).toContain('https://auricwell.com/auricwell-qa-demo/guardian?panel=appointments&clientId=2271&appointmentId=68');expect(m.cancel).not.toHaveBeenCalled();expect(m.update).not.toHaveBeenCalled();
+ expect(m.execute.mock.calls.some(([sql])=>sql.includes("'$.clientReply','declined'")||sql.includes("SET status='canceled'"))).toBe(false);
 });
 it('cancels a fee-free reply with a zero-fee race guard',async()=>{
  m.evaluate.mockResolvedValue({allowed:true,recommendedFeeCents:0});
