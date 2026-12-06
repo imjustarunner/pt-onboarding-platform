@@ -2,10 +2,10 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { shallowMount, flushPromises } from '@vue/test-utils';
 import { reactive, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-const m = vi.hoisted(() => ({get:vi.fn(),put:vi.fn(),route:null,prefs:{},colors:{},summary:{}}));
+const m = vi.hoisted(() => ({get:vi.fn(),put:vi.fn(),route:null,prefs:{},colors:{},summary:{},role:'admin'}));
 vi.mock('../../../services/api', () => ({default:{get:m.get,put:m.put,post:vi.fn(),delete:vi.fn(),patch:vi.fn()},isApiRateLimited:()=>false}));
 vi.mock('vue-router', () => ({useRoute:()=>m.route,useRouter:()=>({push:vi.fn(),replace:vi.fn(),resolve:()=>({href:'/dashboard'})})}));
-vi.mock('../../../store/auth', () => ({useAuthStore:()=>({user:{id:7,role:'admin'},isAuthenticated:true})}));
+vi.mock('../../../store/auth', () => ({useAuthStore:()=>({user:{id:7,role:m.role},isAuthenticated:true})}));
 vi.mock('../../../store/agency', () => ({useAgencyStore:()=>({currentAgency:{id:2,name:'Test agency',slug:'test',organization_type:'agency',timezone:'America/Denver'},agencies:[],userAgencies:[]})}));
 import Grid from '../ScheduleAvailabilityGrid.vue';
 import { clearScheduleSummaryCache } from '../../../utils/scheduleSummaryCache.js';
@@ -31,7 +31,7 @@ async function hoverCell(cell, options) {
 beforeEach(()=>{
   vi.useFakeTimers({toFake:['Date','setTimeout','clearTimeout']});vi.setSystemTime(new Date('2026-10-12T18:00:00Z'));
   clearScheduleSummaryCache();
-  setActivePinia(createPinia());localStorage.clear();vi.clearAllMocks();m.prefs={};m.colors={};
+  setActivePinia(createPinia());localStorage.clear();vi.clearAllMocks();m.prefs={};m.colors={};m.role='admin';
   m.summary={weekStart:'2026-10-12',scheduleEvents:[event(1,'09:00','14:30'),event(2,'11:00','12:00'),event(3,'13:00','14:00'),event(4,'16:00','17:00')]};
   m.route=reactive({path:'/dashboard',params:{},query:{}});
   m.get.mockImplementation(async url=>({data:url.endsWith('/preferences')?{schedule_display_prefs:m.prefs,schedule_color_overrides:m.colors}:url.includes('/schedule-summary')?m.summary:url.includes('agencies')?[]:{}}));
@@ -70,9 +70,10 @@ it('offers the saved side-by-side toggle on hover and zooms a single item when e
   await flushPromises();
   expect(m.put).toHaveBeenCalledWith('/users/7/preferences',expect.objectContaining({schedule_display_prefs:expect.objectContaining({scheduleSideBySide:true})}),expect.anything());
 });
-it('uses the viewer preference when displaying someone else and preserves their other settings',async()=>{
+it('uses the viewer preference without delegated edit permission and preserves their other settings',async()=>{
+  m.role='provider';
   m.prefs={scheduleSideBySide:true,rowHeightMode:'large',holdReasons:[{code:'CUSTOM',label:'Custom'}]};
-  const s=await mount({mode:'admin',userId:91}, {focusedDay:'Tuesday'});expect(s.scheduleSideBySide).toBe(true);
+  const s=await mount({mode:'admin',userId:91}, {focusedDay:'Tuesday'});expect(s.canAssistScheduleDisplay).toBe(false);expect(s.scheduleSideBySide).toBe(true);
   s.scheduleSideBySide=false;await flushPromises();
   expect(m.put).toHaveBeenLastCalledWith('/users/7/preferences',{schedule_display_prefs:{...m.prefs,layoutDefaultsVersion:2,scheduleSideBySide:false}},expect.anything());
   expect(m.put.mock.calls.some(([url])=>url.includes('/91/'))).toBe(false);
@@ -124,10 +125,12 @@ it('omits exact-hour time from the grid but retains it in hover and off-hour car
   expect(wrapper.find('.cell-expanded-item').text()).toContain(s.clockRangeLabel(full.startAt,full.endAt));
   s.scheduleSideBySide=false;expect(s.gridBlockLabel(full)).toContain(s.clockRangeLabel(full.startAt,full.endAt));
 });
-it('uses distinct custom appointment colors and saves the palette version only to the viewer preferences',async()=>{
+it('uses distinct custom colors and saves only viewer preferences without delegated edit permission',async()=>{
+  m.role='provider';
   m.colors={interview:'#123456'};
   m.prefs={rowHeightMode:'large',holdReasons:[{code:'CUSTOM',label:'Custom'}],singleColorEnabled:false,singleColor:'#123ABC'};
   const s=await mount({mode:'admin',userId:91});
+  expect(s.canAssistScheduleDisplay).toBe(false);
   expect(s.scheduleColors.interview).toBe('#123456');
   const interview={kind:'sevt',eventKind:'TEAM_MEETING',meetingSubtype:'interview'};
   expect(s.cellBlockStyle(interview)['--blockFill']).not.toBe(s.cellBlockStyle({kind:'supv'})['--blockFill']);

@@ -158,6 +158,7 @@ jobs:
       - name: Conversa folders, family notices and NLU parent experience acceptance
         env:
           CHROME_PATH: /usr/bin/google-chrome
+          EVIDENCE_TEST_SOCKET: ''
           SCHEDULE_DISPLAY_TEST_SOCKET: /tmp/coordinated-release-mysql.sock
         run: |
           test -x "$CHROME_PATH"
