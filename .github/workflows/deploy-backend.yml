@@ -22,6 +22,10 @@ on:
       - 'scripts/check-bulk-scheduler-migration*.mjs'
       - 'scripts/check-plotline-support-release*.mjs'
       - '.github/workflows/deploy-backend.yml'
+      - '.github/workflows/provider-referrals-release.yml'
+      - 'scripts/execute-dec6-release-schema.mjs'
+      - 'scripts/check-dec6-release-*.mjs'
+      - 'scripts/release/dec6-migration-manifest.json'
       - '.github/workflows/deploy-frontend.yml'
       - '.github/workflows/recovered-workflows.yml'
   workflow_dispatch:

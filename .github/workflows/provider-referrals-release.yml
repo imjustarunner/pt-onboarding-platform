@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [main, codex/provider-referrals-release-20261202, codex/hiring-school-provider-release-20261202, codex/school-intake-note-release-20261203, codex/assessment-first-release-20261203, codex/guardian-email-sms-release-20261203, codex/clinical-context-supervision-release-20261203]
-    paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml']
+    paths: ['backend/**','frontend/**','database/migrations/**','.github/workflows/provider-referrals-release.yml','scripts/check-dec6-release-*.mjs','scripts/execute-dec6-release-schema.mjs','scripts/release/dec6-migration-manifest.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -428,6 +428,8 @@ jobs:
           done
           test -S "$MEETING_COMMUNICATIONS_TEST_SOCKET"
           google-chrome --version
+      - name: Check release workflow context and deployment ordering
+        run: node --test scripts/check-dec6-release-wiring.test.mjs
       - name: Rehearse all five migrations and verify the pinned schema manifest
         env:
           DEC6_SCHEMA_MANIFEST_OUT: /tmp/dec6-native-schema-manifest.json
