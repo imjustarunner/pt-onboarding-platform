@@ -100,3 +100,77 @@ it('refreshes a quiet training at 30 seconds and a moderation signal immediately
    expect(panel.emitted('state').at(-1)[0].approvedIds).toEqual([4]);
  } finally { panel.unmount(); vi.useRealTimers(); }
 });
+
+const calendarDetail = () => ({
+  ...data(false), invited:true, sessionUpcoming:true, canManageSchedule:true, canManageSessionRsvp:true,
+  sessionRegistrationClosesAt:'2099-05-02T17:30:00Z',
+  event:{id:7,providerId:2,title:'Training two',timeZone:'America/Denver',startAt:'2099-05-02T18:00:00Z',endAt:'2099-05-02T19:00:00Z',rsvpEnabled:true,notifyParticipants:false}
+});
+const button = (wrapper,label) => wrapper.findAll('button').find(b=>b.text()===label);
+it('shows a loading state, recovers from a failed read, and keeps details visible with a legacy timezone',async()=>{
+  let fail;
+  m.get.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}));
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  expect(panel.text()).toContain('Loading training details');
+  await flushPromises();
+  fail(Error('offline'));
+  await flushPromises();
+  const value=calendarDetail();
+  value.event.timeZone='Old time zone';
+  m.get.mockResolvedValueOnce({data:value});
+  await button(panel,'Retry training details').trigger('click');
+  await flushPromises();
+  expect(panel.text()).toContain('Training two');
+  expect(panel.text()).toContain('2099-05-02T18:00:00.000Z');
+  expect(button(panel,'Edit this session')).toBeDefined();
+  panel.unmount();
+});
+it('uses the displayed date and the trainer calendar for time edits and confirmed cancellation',async()=>{
+  const value=calendarDetail();
+  m.get.mockResolvedValue({data:value});
+  m.patch.mockResolvedValue({data:{ok:true}});
+  m.delete=vi.fn().mockResolvedValue({data:{cancelledCount:1}});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  await flushPromises();
+  await button(panel,'Edit this session').trigger('click');
+  const [start,end]=panel.findAll('input[type=datetime-local]');
+  expect(start.element.value).toBe('2099-05-02T12:00');
+  await start.setValue('2099-05-03T13:00');
+  await end.setValue('2099-05-03T14:00');
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.patch).toHaveBeenCalledWith('/users/2/schedule-events/7',{scope:'single',title:'Training two',timeZone:'America/Denver',startAt:'2099-05-03T19:00:00.000Z',endAt:'2099-05-03T20:00:00.000Z'});
+  expect(panel.emitted('changed')).toHaveLength(1);
+  await button(panel,'Cancel this session').trigger('click');
+  expect(m.delete).not.toHaveBeenCalled();
+  await panel.get('form textarea').setValue('Schedule changed');
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.delete).toHaveBeenCalledWith('/users/2/schedule-events/7',{params:{scope:'single',notifyParticipants:false},data:{cancelReason:'Schedule changed'}});
+  expect(panel.emitted('cancelled')).toHaveLength(1);
+  panel.unmount();
+});
+it('lets the organizer enable registration and an attendee RSVP to only the selected date',async()=>{
+  const value=calendarDetail();
+  value.event.rsvpEnabled=false;
+  m.get.mockResolvedValue({data:value});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true}});
+  await flushPromises();
+  expect(panel.text()).toContain('RSVP is turned off');
+  await button(panel,'RSVP settings').trigger('click');
+  await panel.get('form input[type=checkbox]').setValue(true);
+  m.patch.mockImplementationOnce(async()=>{value.event.rsvpEnabled=true;return {data:{ok:true}};});
+  await panel.get('form').trigger('submit');
+  await flushPromises();
+  expect(m.patch).toHaveBeenCalledWith('/team-meetings/7/training/registration',{rsvpEnabled:true,registrationClosesAt:'2099-05-02T17:30:00.000Z'});
+  m.get.mockResolvedValue({data:{...value,canManageSessionRsvp:false,canManageSchedule:false}});
+  m.post.mockResolvedValue({data:{ok:true}});
+  await panel.vm.reloadAfterChange();
+  expect(button(panel,'RSVP settings')).toBeUndefined();
+  expect(button(panel,'Cancel this session')).toBeUndefined();
+  expect(panel.text()).toContain('Your response applies to this session only.');
+  await button(panel,'I’m attending').trigger('click');
+  await flushPromises();
+  expect(m.post).toHaveBeenCalledWith('/team-meetings/7/training/rsvp',{response:'accepted',reason:'',scope:'single'});
+  panel.unmount();
+});

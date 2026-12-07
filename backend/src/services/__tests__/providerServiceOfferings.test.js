@@ -73,3 +73,13 @@ it('never turns a tutoring price tier into clinical qualification or lets an emp
  await expect(saveProviderServices(9,2,['counseling','tutoring'],['counseling'])).rejects.toMatchObject({status:403});
  expect(conn.commit).not.toHaveBeenCalled();
 });
+
+it('resolves zero, one, and multiple publication services for the same provider from the requested agency',async()=>{
+ person.public_details_json.serviceOfferingsByAgency={'2':['counseling'],'3':['tutoring','counseling'],'4':[]};
+ for(const [agencyId,expected] of [[2,['counseling']],[3,['counseling','tutoring']],[4,[]]]){
+   const result=await readProviderServices(9,agencyId);
+   expect(result.services.filter(service=>service.offered).map(service=>service.serviceType)).toEqual(expected);
+   expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('agency_public_service_types'),[agencyId]);
+   expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('provider_public_service_enrollments'),[9,agencyId]);
+ }
+});

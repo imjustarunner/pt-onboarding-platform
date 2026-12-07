@@ -1,3 +1,5 @@
+import { parseScheduleUtcInstant } from './scheduleEventInstants.js';
+
 export const canScheduleTraining = user => ['admin','super_admin','superadmin','clinical_practice_assistant','provider_plus'].includes(String(user?.role || '').toLowerCase());
 export function trainingLogCredit(log) {
   const approved = log?.credit_approved_at != null && log?.credit_approved_by_user_id != null
@@ -15,4 +17,16 @@ export function trainingWallInstant(date,time,timeZone) {
   let instant=wall;for(let i=0;i<3;i++)instant+=wall-Date.parse(`${wallAt(instant)}Z`);
   if(wallAt(instant)!==text)throw Error('This time does not exist because of daylight saving time. Choose another time.');
   return new Date(instant).toISOString();
+}
+
+export function trainingDateTimeLocal(value, timeZone) {
+  const date = parseScheduleUtcInstant(value);
+  if (!date) return '';
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const p = Object.fromEntries(formatter.formatToParts(date).map(part => [part.type,part.value]));
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+  } catch {
+    return '';
+  }
 }

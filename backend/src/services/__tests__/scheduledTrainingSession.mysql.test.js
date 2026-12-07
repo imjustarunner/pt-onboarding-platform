@@ -1,0 +1,99 @@
+import mysql from 'mysql2/promise';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+
+const fixture = vi.hoisted(() => ({db:null}));
+vi.mock('../../config/database.js', () => ({ default:{
+  execute:(...args)=>fixture.db.execute(...args),
+  getConnection:()=>fixture.db.getConnection()
+}}));
+vi.mock('../storage.service.js', () => ({default:{}}));
+vi.mock('../vonageVideo.service.js', () => ({default:{}}));
+import { getTraining, trainingRsvp, updateSessionRegistration } from '../../controllers/scheduledTraining.controller.js';
+import { cancelMeetingOccurrences } from '../recurringScheduleCancellation.service.js';
+
+const socketPath = process.env.TRAINING_SESSION_TEST_SOCKET;
+describe.skipIf(!socketPath)('calendar actions on a three-date scheduled training', () => {
+  const schema = 'training_session_' + randomUUID().replaceAll('-','');
+  let server;
+  const actor = id => ({id,role:id === 1 ? 'provider_plus' : 'provider'});
+  async function invoke(handler,userId,body={},eventId=12) {
+    const res = {json:vi.fn()}, next = vi.fn();
+    await handler({params:{eventId},user:actor(userId),body},res,next);
+    if (next.mock.calls.length) throw next.mock.calls[0][0];
+    return res.json.mock.calls[0][0];
+  }
+  beforeAll(async () => {
+    if (!/^\/private\/tmp\/pt-training-mysql-[\w-]+\/mysql\.sock$/.test(socketPath)) throw Error('Use a disposable training fixture socket.');
+    server = await mysql.createConnection({socketPath,user:'root'});
+    await server.query('CREATE DATABASE '+schema);
+    fixture.db = mysql.createPool({socketPath,user:'root',database:schema,timezone:'Z',multipleStatements:true});
+    await fixture.db.query(`
+      CREATE TABLE agencies(id INT PRIMARY KEY,is_active BOOL,is_archived BOOL);
+      CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(50),last_name VARCHAR(50),preferred_name VARCHAR(50),
+        role VARCHAR(50),email VARCHAR(80),is_assistant_account BOOL DEFAULT 0,is_active BOOL DEFAULT 1,is_demo BOOL DEFAULT 0,is_archived BOOL DEFAULT 0,status VARCHAR(30) DEFAULT 'ACTIVE');
+      CREATE TABLE user_agencies(user_id INT,agency_id INT,is_active BOOL,PRIMARY KEY(user_id,agency_id));
+      CREATE TABLE provider_schedule_events(id INT PRIMARY KEY,provider_id INT,agency_id INT,created_by_user_id INT,updated_by_user_id INT,
+        status VARCHAR(20) DEFAULT 'ACTIVE',kind VARCHAR(20) DEFAULT 'TEAM_MEETING',meeting_subtype VARCHAR(20) DEFAULT 'training',
+        start_at DATETIME,end_at DATETIME,meeting_completed_at DATETIME,title VARCHAR(100),event_timezone VARCHAR(80) DEFAULT 'America/Denver',
+        meeting_settings_json JSON,recurrence_series_id VARCHAR(20),recurrence_horizon_held BOOL DEFAULT 0,recurrence_calendar_pending BOOL DEFAULT 0,
+        updated_at DATETIME,client_id INT);
+      CREATE TABLE scheduled_trainings(event_id INT PRIMARY KEY,series_key VARCHAR(20),topic VARCHAR(50),agency_visible BOOL,
+        video_default_on BOOL,video_allowed BOOL,mute_all BOOL);
+      CREATE TABLE provider_schedule_event_attendees(event_id INT,user_id INT,PRIMARY KEY(event_id,user_id));
+      CREATE TABLE meeting_participant_preferences(event_id INT,user_id INT,is_required BOOL DEFAULT 0,is_cohost BOOL DEFAULT 0,
+        rsvp VARCHAR(12) DEFAULT 'pending',rsvp_at DATETIME,rsvp_decline_reason TEXT,PRIMARY KEY(event_id,user_id));
+      CREATE TABLE scheduled_training_assets(id INT,event_id INT,filename VARCHAR(50),size_bytes INT,created_at DATETIME);
+      CREATE TABLE scheduled_training_hands(user_id INT,event_id INT,status VARCHAR(20),raised_at DATETIME);
+      CREATE TABLE scheduled_training_logs(event_id INT,user_id INT);
+      INSERT INTO agencies VALUES(2,1,0),(3,1,0);
+      INSERT INTO users(id,first_name,role) VALUES (1,'Organizer','provider_plus'),(2,'Trainer','provider'),(3,'Invitee','provider'),(4,'Staff','provider'),(5,'Outside','provider');
+      INSERT INTO user_agencies VALUES(1,2,1),(2,2,1),(3,2,1),(4,2,1),(5,3,1);
+      INSERT INTO provider_schedule_events(id,provider_id,agency_id,created_by_user_id,start_at,end_at,title,meeting_settings_json,recurrence_series_id)
+        VALUES (11,2,2,1,'2099-05-01 18:00','2099-05-01 19:00','First',JSON_OBJECT(),'abc'),
+               (12,2,2,1,'2099-05-02 18:00','2099-05-02 19:00','Second',JSON_OBJECT('rsvpEnabled',false),'abc'),
+               (13,2,2,1,'2099-05-03 18:00','2099-05-03 19:00','Third',JSON_OBJECT(),'abc');
+      INSERT INTO scheduled_trainings SELECT id,'abc','Details',1,0,0,1 FROM provider_schedule_events;
+      INSERT INTO provider_schedule_event_attendees VALUES(11,3),(12,3),(13,3);
+      INSERT INTO meeting_participant_preferences(event_id,user_id,is_required) VALUES(11,3,1),(12,3,1),(13,3,1);
+    `);
+  });
+  afterAll(async () => {
+    await fixture.db?.end();
+    if (server) { await server.query('DROP DATABASE '+schema); await server.end(); }
+  });
+
+  it('loads calendar details, enables a single RSVP, records both kinds of attendee and cancels that date independently',async () => {
+    const detail = await invoke(getTraining,1);
+    expect(detail).toMatchObject({proctor:false,invited:false,canManageSchedule:true,canManageSessionRsvp:true,event:{id:12,title:'Second',rsvpEnabled:false}});
+    await expect(invoke(updateSessionRegistration,3,{rsvpEnabled:true})).rejects.toMatchObject({status:403});
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'accepted'})).rejects.toMatchObject({status:409});
+    await expect(invoke(trainingRsvp,3,{scope:'typo',response:'declined'})).rejects.toMatchObject({status:400});
+    await expect(invoke(updateSessionRegistration,1,{rsvpEnabled:true,registrationClosesAt:'2099-05-03T12:00:00Z'})).rejects.toMatchObject({status:400});
+    await invoke(updateSessionRegistration,1,{rsvpEnabled:true,registrationClosesAt:'2099-05-02T17:00:00Z'});
+    expect(await invoke(getTraining,3)).toMatchObject({sessionRegistrationClosesAt:'2099-05-02T17:00:00.000Z',canManageSchedule:false,event:{rsvpEnabled:true}});
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'declined'})).rejects.toMatchObject({status:400});
+    await invoke(trainingRsvp,3,{scope:'single',response:'accepted'});
+    await invoke(trainingRsvp,4,{scope:'single',response:'accepted'});
+    const [responses] = await fixture.db.query('SELECT event_id,user_id,rsvp,is_required FROM meeting_participant_preferences ORDER BY event_id,user_id');
+    expect(responses.map(r=>[r.event_id,r.user_id,r.rsvp,r.is_required])).toEqual([[11,3,'pending',1],[12,3,'accepted',1],[12,4,'accepted',0],[13,3,'pending',1]]);
+    const [linked] = await fixture.db.query('SELECT event_id FROM provider_schedule_event_attendees WHERE user_id=4');
+    expect(linked.map(r=>r.event_id)).toEqual([12]);
+    const [updated] = await fixture.db.query('SELECT id FROM provider_schedule_events WHERE updated_by_user_id IS NOT NULL');
+    expect(updated.map(r=>r.id)).toEqual([12]);
+    // A closed date must stay closed even when responding through an older series invitation.
+    await invoke(updateSessionRegistration,1,{rsvpEnabled:true,registrationClosesAt:'2000-05-02T17:00:00Z'});
+    await invoke(trainingRsvp,3,{scope:'single',response:'declined',reason:'Unavailable'});
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'accepted'})).rejects.toMatchObject({status:409});
+    await invoke(trainingRsvp,3,{response:'accepted'},11);
+    const [seriesResponses] = await fixture.db.query('SELECT rsvp FROM meeting_participant_preferences WHERE user_id=3 ORDER BY event_id');
+    expect(seriesResponses.map(r=>r.rsvp)).toEqual(['accepted','declined','accepted']);
+    await fixture.db.query('UPDATE scheduled_trainings SET agency_visible=0 WHERE event_id=12');
+    expect(await invoke(getTraining,1)).toMatchObject({invited:false,canManageSchedule:true});
+    await expect(invoke(getTraining,5)).rejects.toMatchObject({status:404});
+    await cancelMeetingOccurrences({kind:'meeting',eventId:12,scope:'single',actorUserId:1,cancelReason:'Schedule changed'});
+    await expect(invoke(trainingRsvp,3,{scope:'single',response:'accepted'})).rejects.toMatchObject({status:409});
+    const [dates] = await fixture.db.query('SELECT status FROM provider_schedule_events ORDER BY id');
+    expect(dates.map(d=>d.status)).toEqual(['ACTIVE','CANCELLED','ACTIVE']);
+  });
+});
