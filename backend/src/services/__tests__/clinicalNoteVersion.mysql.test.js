@@ -68,6 +68,7 @@ test('immutable clinical revisions enforce exact signatures, durable audit and b
       await service.ensureOriginalRevision({...args,actorUserId:81});
       const state=await service.getRevisionSummary({agencyId:1,noteId:84},pool);
       assert.equal(state.effectiveRevision.originalAuthorUserId,5);
+      assert.equal(state.effectiveRevision.proposedByUserId,5);
       assert.equal(state.effectiveRevision.snapshot.notePayload,'Synthetic original narrative');
       const [signature]=state.effectiveRevision.signatures;
       assert.equal(signature.actorUserId,81);assert.equal(signature.action,'initial_covering_sign');

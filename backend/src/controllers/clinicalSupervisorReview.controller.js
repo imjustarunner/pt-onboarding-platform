@@ -28,7 +28,7 @@ async function noteScope(req, supervisor = false) {
   await ClinicalEligibilityService.ensureAgencyAccess({requireClinicalService:true,reqUser:req.user,agencyId:note.agency_id});
   if (supervisor) {
     const policy = await resolveNoteDocumentationPolicy(note);
-    if (Number(policy.supervisorUserId) !== Number(req.user.id) || Number(req.user.id) === noteAuthorId(note)) throw policyError(403,'Only the assigned responsible supervisor can review this note.');
+    if (Number(policy.supervisorUserId) !== Number(req.user.id) || [noteAuthorId(note),Number(note.provider_signed_by_user_id)].includes(Number(req.user.id))) throw policyError(403,'Only the assigned responsible supervisor can review this note.');
   }
   return note;
 }
@@ -69,7 +69,7 @@ export async function listMyNoteReviewWork(req,res,next) {
     if (requestedAgencyId !== null && (!Number.isSafeInteger(requestedAgencyId) || requestedAgencyId < 1)) throw policyError(400,'Provide a valid agencyId.');
     const [candidates] = await clinicalPool.execute(`SELECT n.id,n.agency_id,n.client_id,n.title,n.metadata_json,h.pending_revision_id FROM clinical_notes n
       LEFT JOIN clinical_note_revision_heads h ON h.clinical_note_id=n.id AND h.agency_id=n.agency_id
-      WHERE COALESCE(n.provider_signed_by_user_id,n.created_by_user_id)=? AND n.is_deleted=0
+      WHERE (CASE WHEN n.covering_rendered_by_user_id IS NOT NULL THEN n.created_by_user_id ELSE COALESCE(n.provider_signed_by_user_id,n.created_by_user_id) END)=? AND n.is_deleted=0
         AND JSON_LENGTH(JSON_EXTRACT(n.metadata_json,'$.reviewRequests'))>0 ${requestedAgencyId ? 'AND n.agency_id=?' : ''}
       ORDER BY n.updated_at DESC LIMIT 1000`,[req.user.id,...(requestedAgencyId ? [requestedAgencyId] : [])]);
     const permitted = new Set();

@@ -43,7 +43,13 @@ export function proposeImportedIntakeRepair({ row, source, date, program, import
   // Preserve document order, original fields and per-diagnosis justification.
   // For a legacy envelope with a primary mirror, verify it referred to the first
   // original diagnosis before replacing it. Preserve unrelated envelope context.
-  if (!Array.isArray(data) && [data.primary, data].some(v => v && codeOf(v) && codeOf(v) !== codeOf(rows[0]))) return hold('conflicting_primary_mirror');
+  if (!Array.isArray(data)) {
+    for (const mirror of [data, data.primary].filter(Boolean)) {
+      if (typeof mirror !== 'object' || Array.isArray(mirror)) return hold('conflicting_primary_mirror');
+      if (codeOf(mirror) && codeOf(mirror) !== codeOf(rows[0])) return hold('conflicting_primary_mirror');
+      if (mirror.justification && mirror.justification !== rows[0].justification) return hold('conflicting_primary_justification');
+    }
+  }
   let replacement = survivors;
   if (!Array.isArray(data)) {
     replacement = {...data, diagnoses:survivors};

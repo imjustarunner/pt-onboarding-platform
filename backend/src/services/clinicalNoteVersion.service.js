@@ -170,7 +170,7 @@ export async function ensureOriginalRevision({ db, note, session = {}, actorUser
   const [result] = await db.execute(`INSERT INTO clinical_note_revisions
     (clinical_note_id,agency_id,revision_number,origin,reason,proposed_by_user_id,original_author_user_id,responsible_supervisor_user_id,requires_supervisor_cosign,snapshot_json,provenance_json,content_hash)
     VALUES(?,?,1,'original',?,?,?,?,?,?,?,?)`, [note.id, note.agency_id, signatureEvent ? (covered ? 'Original clinical note attested by covering clinician' : 'Original author-signed clinical note') : 'Legacy signed record observed without new signature evidence',
-    signatureEvent ? actorUserId : null, authorUserId, id(responsibleSupervisorUserId || supervisorUserId), requiresSupervisorCosign ? 1 : 0,
+    signatureEvent ? authorUserId : null, authorUserId, id(responsibleSupervisorUserId || supervisorUserId), requiresSupervisorCosign ? 1 : 0,
     JSON.stringify(snapshot), JSON.stringify(provenance), contentHash]);
   const revision = { id: Number(result.insertId), clinical_note_id: note.id, agency_id: note.agency_id, content_hash: contentHash };
   if (signatureEvent) await insertSignature(db, revision, signingUserId, covered ? 'initial_covering_sign' : 'initial_author_sign', { ...originalRequestEvidence(note,'attestation'), ...(covered ? {covering} : {}), originalSignedAt: iso(note.provider_signed_at) });

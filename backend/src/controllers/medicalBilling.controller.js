@@ -294,7 +294,7 @@ async function mapPendingSupervisorCosign(notes = []) {
       map.set(noteId, false);
       continue;
     }
-    const uid = Number(n.created_by_user_id || n.provider_signed_by_user_id || 0);
+    const uid = Number(n.covering_rendered_by_user_id || n.created_by_user_id || n.provider_signed_by_user_id || 0);
     const agencyId = Number(n.agency_id || 0);
     const key = `${uid}:${agencyId}`;
     if (!needsCosignByProvider.has(key)) {
@@ -1936,9 +1936,11 @@ export const getClinicalNoteById = async (req, res, next) => {
         submissionReview = submissionReviewDisplay(null).submissionReview;
       }
     }
+    const originalRevision = versions?.revisions?.find(revision => Number(revision.id) === Number(versions.originalRevisionId));
+    const coveringSignature = originalRevision?.signatures?.find(signature => signature.action === 'initial_covering_sign');
     const isOriginalAuthor = Number(note.created_by_user_id) === Number(req.user.id);
     const displayedReviewRequests = canSuperviseReview || isOriginalAuthor
-      ? reviewRequestsForDisplay(metadata).filter(row => !row.acknowledgedAt && !row.resolvedAt && !row.dismissedAt)
+      ? reviewRequestsForDisplay({reviewRequests: (Array.isArray(metadata.reviewRequests) ? metadata.reviewRequests : []).filter(row => !row.acknowledgedAt && !row.resolvedAt && !row.dismissedAt)})
       : [];
     const {reviewRequests: internalReviewRequests, ...chartMetadata} = metadata;
     const reviewerIds = [...new Set(displayedReviewRequests.filter(request => !request.createdByName)
@@ -1977,7 +1979,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         submissionReview,
         reviewProviderId: noteServiceProviderId(note),
         coveringAuthority,
-        coveringAttestation: note.covering_rendered_by_user_id ? metadata.attestation?.covering || null : null,
+        coveringAttestation: note.provider_signed_at && note.covering_rendered_by_user_id ? coveringSignature?.attestation?.covering || null : null,
         canSignClinicalNote: clinicalSigner && !note.provider_signed_at && !note.covering_rendered_by_user_id && Number(note.created_by_user_id)===Number(req.user.id),
         canSignAddendum: clinicalSigner && !!note.provider_signed_at && (canSuperviseReview || Number(note.provider_signed_by_user_id || note.created_by_user_id)===Number(req.user.id)),
         signingToken,
@@ -2008,7 +2010,7 @@ export const getClinicalNoteById = async (req, res, next) => {
         supervisorCosignedAt: note.supervisor_cosigned_at || null,
         supervisorCosignedByUserId: note.supervisor_cosigned_by_user_id || null,
         needsSupervisorCosign,
-        attestation: versions ? versions.revisions?.find(version=>Number(version.id)===Number(versions.originalRevisionId))?.snapshot?.metadataJson?.attestation || null : metadata?.attestation || null,
+        attestation: versions ? originalRevision?.snapshot?.metadataJson?.attestation || null : metadata?.attestation || null,
         supervisorCosign: metadata?.supervisorCosign || null,
         supervisorCosignHistory: metadata?.supervisorCosignHistory || [],
         dateOfService: metadata?.dateOfService || null,

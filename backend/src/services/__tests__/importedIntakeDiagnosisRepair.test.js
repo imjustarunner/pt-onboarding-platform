@@ -21,6 +21,10 @@ describe('reviewed intake diagnosis repair',()=>{
     const list=[members[0],code('R69'),members[2]];
     expect(check(list,{source:'suggested',row:{suggested_dx_json:list}})).toMatchObject({disposition:'suggestion_only',diagnoses:[{code:'R69',isPrimary:true},{code:'F43.21'}]});
   });
+  it('holds a primary mirror with an independent historical justification', () => {
+    const original = {...members[0], diagnoses: members, primary: {...members[0], justification:'Separate synthetic history'}};
+    expect(check(members, {row:{confirmed_dx_json:original}})).toEqual({disposition:'review', reason:'conflicting_primary_justification'});
+  });
   it('reserves finalized intake changes for a signed amendment',()=>{
     expect(check(members,{row:{status:'final'}}).disposition).toBe('signed_amendment_required');
   });

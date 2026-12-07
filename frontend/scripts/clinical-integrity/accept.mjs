@@ -23,6 +23,7 @@ const screenings = [];
 const unexpectedWrites = [];
 const blocked = [];
 const errors = [];
+let coveringPost;
 let quickReviewAvailable = false;
 let saveFails = true;
 let conflictWrites = 0;
@@ -30,6 +31,9 @@ let saved;
 const marker = 'Synthetic narrative edited before switching.';
 function fixture(url, method, body) {
   const path = url.pathname;
+  if(path==='/api/medical-billing/notes/86/sign' && method==='POST'){
+    coveringPost=body;return {ok:true,signedAt:'2026-12-07T16:00:00Z',noteId:86};
+  }
   if (path.endsWith('/clinical-notes/recent')) {
     const id = Number(url.searchParams.get('draftId'));
     const rows = [draftRow(511), draftRow(612)].map(row => row.id === 511 && saved
@@ -211,6 +215,18 @@ try {
   assert.equal(saved.expectedRevision, 'fixture-511');
   await acknowledged.close();
   receipts.push('Navigation saves the latest narrative against draft A before opening draft B');
+  const covering=await open('covering');
+  await covering.click('summary');
+  assert.equal(await covering.$eval('button[type=submit]',el=>el.disabled),true);
+  await covering.type('textarea','Synthetic encounter reviewed with its treating clinician.');
+  for(const checkbox of await covering.$$('input[type=checkbox]'))await checkbox.click();
+  await covering.click('button[type=submit]');
+  await covering.waitForSelector('[role=status]');
+  assert.equal(coveringPost.signingToken,'synthetic-note-hash');
+  assert.deepEqual(coveringPost.coveringAttestation,{basis:'Synthetic encounter reviewed with its treating clinician.',reviewToken:'synthetic-cover-reference',responsibilityAccepted:true});
+  assert.equal(coveringPost.agencyId,7);
+  await covering.close();
+  receipts.push('Covering clinician reviews the writer and renderer and submits a personally confirmed basis against the exact note.');
   assert.deepEqual(unexpectedWrites, []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

@@ -228,7 +228,7 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
   try {
     const [rows] = await clinicalPool.execute(
       `SELECT n.id, n.agency_id, n.client_id, n.clinical_session_id, n.title, n.note_type,
-              n.provider_signed_at, n.provider_signed_by_user_id, n.created_by_user_id, n.created_at, n.metadata_json,
+              n.provider_signed_at, n.provider_signed_by_user_id, n.created_by_user_id, n.covering_rendered_by_user_id, n.created_at, n.metadata_json,
               d.icd10_code AS note_diagnosis_code,d.description AS note_diagnosis_description,
               cs.service_code AS session_service_code,
               cs.scheduled_start_at AS service_date,
@@ -236,7 +236,7 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
        FROM clinical_notes n
        LEFT JOIN clinical_sessions cs ON cs.id = n.clinical_session_id AND cs.agency_id=n.agency_id AND cs.client_id=n.client_id
        LEFT JOIN clinical_diagnoses d ON d.id=n.primary_diagnosis_id AND d.agency_id=n.agency_id AND d.client_id=n.client_id
-       LEFT JOIN users u ON u.id = COALESCE(n.provider_signed_by_user_id, n.created_by_user_id)
+       LEFT JOIN users u ON u.id = COALESCE(n.covering_rendered_by_user_id, n.provider_signed_by_user_id, n.created_by_user_id)
        WHERE n.client_id IN (${clientIn})
          AND n.agency_id IN (${inList})
          AND n.is_deleted = 0
