@@ -1504,8 +1504,12 @@ export async function sendEmailFromIdentity({
       usedFallbackSender
     }));
   if (needsApproval && (transitionCampaign || guardianFailureNotice)) {
-    await pool.execute("UPDATE user_communications SET delivery_status='skipped',error_message=? WHERE id=? AND sent_at IS NULL",
-      [guardianFailureNotice ? 'SMS failure notice held: approval required' : 'Campaign held: approval required',comm.id]);
+    await pool.execute(
+      guardianFailureNotice
+        ? "UPDATE user_communications SET delivery_status='skipped',error_message='SMS failure notice held: approval required' WHERE id=? AND sent_at IS NULL"
+        : "UPDATE user_communications SET delivery_status='skipped',error_message='Campaign held: approval required' WHERE id=? AND sent_at IS NULL",
+      [comm.id]
+    );
     return {skipped:true,reason:'requires_approval',communicationId:comm.id};
   }
   if (needsApproval) {

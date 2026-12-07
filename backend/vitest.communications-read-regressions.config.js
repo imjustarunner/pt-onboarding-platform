@@ -23,6 +23,7 @@ export default {
   'src/services/__tests__/conversaAgencyReads.test.js',
   'src/services/__tests__/hubMessageQueue.protocol.mysql.test.js',
   'src/services/__tests__/notifyreDeliveryReconciliation.mysql.test.js',
-  'src/services/__tests__/guardianSmsFailureNotice.mysql.test.js'
+  'src/services/__tests__/guardianSmsFailureNotice.mysql.test.js',
+  'src/services/__tests__/guardianFailureEmailApprovalHold.test.js'
  ]}
 };
