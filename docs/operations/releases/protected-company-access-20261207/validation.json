@@ -1,0 +1,236 @@
+{
+  "runtime": "Node 22.16.0",
+  "mysql": "8.0.44",
+  "application": "0eada0a3621e4fa6bc2a9d1bd5ade8994fe0ce3c",
+  "runs": {
+    "final-restored-red": {
+      "passed": 17,
+      "failed": 7,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "backend/src/middleware/__tests__/agencyScopeDenial.test.js",
+          "passed": 17,
+          "failed": [
+            "uses the sole active direct company on a read with no target and a disabled default",
+            "rechecks the sole alternative before accepting an implicit read",
+            "denies an inactive-only catalog",
+            "rejects an old-window selection after membership removal",
+            "rejects a saved principal with no current grant",
+            "keeps the actual HTTP handler, response and operational log aligned for null",
+            "records a denied response and correlates its warning without logging private request fields"
+          ],
+          "skipped": []
+        }
+      ]
+    },
+    "final-agency": {
+      "passed": 117,
+      "failed": 0,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "backend/src/middleware/__tests__/agencyAccessProfiles.test.js",
+          "passed": 12,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/middleware/__tests__/agencyScopeDenial.test.js",
+          "passed": 24,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/middleware/__tests__/supportContentAccess.test.js",
+          "passed": 24,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/utils/__tests__/agencyAccessContext.test.js",
+          "passed": 4,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/utils/__tests__/agencyAccessMemberships.test.js",
+          "passed": 2,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/utils/__tests__/agencyAccessPolicy.test.js",
+          "passed": 15,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/hire.interviewAccess.test.js",
+          "passed": 8,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/managedBillingScope.test.js",
+          "passed": 9,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/messaging.departmentalGroups.test.js",
+          "passed": 9,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/scheduling.billingAccess.test.js",
+          "passed": 10,
+          "failed": [],
+          "skipped": []
+        }
+      ]
+    },
+    "final-noteworthy": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "backend/src/services/__tests__/noteworthyAgencyScope.test.js",
+          "passed": 2,
+          "failed": [],
+          "skipped": []
+        }
+      ]
+    },
+    "security-native": {
+      "passed": 54,
+      "failed": 0,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "backend/src/middleware/__tests__/securityEvidence.test.js",
+          "passed": 8,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/controllers/__tests__/securityEvidence.mysql.test.js",
+          "passed": 11,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/controllers/__tests__/securityEvidence.test.js",
+          "passed": 9,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/utils/__tests__/securityEvidence.bootstrapHealth.test.js",
+          "passed": 3,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/utils/__tests__/securityEvidence.test.js",
+          "passed": 10,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/securityEvidence.startup.test.js",
+          "passed": 9,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "backend/src/services/__tests__/securityEvidence.storage.test.js",
+          "passed": 4,
+          "failed": [],
+          "skipped": []
+        }
+      ]
+    },
+    "clinical-serializer": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "backend/src/utils/__tests__/clinicalDraftErrorSerialization.test.js",
+          "passed": 5,
+          "failed": [],
+          "skipped": []
+        }
+      ]
+    },
+    "frontend": {
+      "passed": 25,
+      "failed": 0,
+      "skipped": 0,
+      "files": [
+        {
+          "path": "frontend/src/router/__tests__/organizationNavigation.race.test.js",
+          "passed": 2,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "frontend/src/store/__tests__/agencySession.test.js",
+          "passed": 2,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "frontend/src/utils/__tests__/loginWorkspace.test.js",
+          "passed": 7,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "frontend/src/utils/__tests__/requestAgencyContext.test.js",
+          "passed": 6,
+          "failed": [],
+          "skipped": []
+        },
+        {
+          "path": "frontend/src/utils/__tests__/workingOrganization.test.js",
+          "passed": 8,
+          "failed": [],
+          "skipped": []
+        }
+      ]
+    },
+    "native-policy": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "tests": [
+        "migration preserves every affiliation and grant, and starts with no platform defaults",
+        "cutover reconciles last-minute legacy changes before enabling enforcement",
+        "fax review uses stored superadmin/scoped staff roles without requiring employment elsewhere",
+        "a support employee cannot grant finance or hiring permissions",
+        "only a superadmin can select defaults, and only for an active PlotTwistCo employee",
+        "a selected platform hiring default reaches an unaffiliated company without creating a clinical membership",
+        "local Off wins; returning to Inherit restores the platform default",
+        "selected defaults also reach a newly added company",
+        "a company administrator can manage only that company and edits are audited",
+        "disabling defaults removes virtual access and preserves original affiliation grants",
+        "removing PlotTwistCo eligibility suspends all inherited access and services, and preserves company overrides",
+        "managed billing survives the transition and a local denial can suspend it",
+        "reports only an evaluated denial and never grants access through a disabled company or removed membership",
+        "independent practice ownership grants local admin without changing employment roles",
+        "the actual membership catalog can prefer a disabled company alongside one active direct company"
+      ],
+      "includesParent": true
+    }
+  },
+  "earlierRuns": [
+    "Initial standalone logging API TLS trust failed before evidence collection. Repeated with the local system CA trust store.",
+    "First MySQL attempt was blocked by sandbox loopback permissions. The authorized local fixture run passed.",
+    "Initial native model-catalog test tried the application pool with its fallback password against the disposable fixture. It stopped with ER_ACCESS_DENIED_ERROR. Rebound the model executor to the explicit test pool. All real model queries then executed against the fixture.",
+    "The first security-evidence pass skipped 11 optional MySQL cases. The final run explicitly enabled that disposable fixture and all 11 passed."
+  ]
+}

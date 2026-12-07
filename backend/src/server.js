@@ -4,6 +4,7 @@ import {createClientTerminationWorkerTick} from './services/clientTerminationWor
 import { clinicalImportedPlanFrequencyReadiness, clinicalTreatmentObjectiveDateReadiness } from './services/clinicalImportedPlanFrequencySchema.service.js';
 import {schedulingDraftStorageReadiness} from './services/schedulingDraftReadiness.service.js';
 import addressAutocompleteRoutes from './routes/addressAutocomplete.routes.js';
+import { logAgencyScopeDenial } from './utils/agencyScopeDenial.js';
 import { publicErrorMessage } from './utils/publicErrorMessage.js';
 import meetingDialInWebhookRoutes from './routes/meetingDialInWebhook.routes.js';
 import { attachMeetingDialInAudio } from './services/meetingDialInTranscription.service.js';
@@ -1274,7 +1275,7 @@ app.use((err, req, res, next) => {
   }
   if (/^\/api\/auricwell-records(?:\/|$)/.test(req.path) && !res.headersSent) return recordsError(err, req, res);
   // Expected / soft denials (e.g. hiring polled with a stale agencyId) — respond without log spam.
-  if (!err?.quiet) {
+  if (!err?.quiet && !logAgencyScopeDenial(err, req)) {
     console.error('Error:', err);
     console.error('Error stack:', err.stack);
     console.error('Error details:', {
