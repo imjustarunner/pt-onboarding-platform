@@ -425,11 +425,29 @@ export async function finishSessionRecording(user,recordingId) {
   } finally {if(locked)await lockDb.execute('SELECT RELEASE_LOCK(?)',[lockName]);lockDb.release();}
 }
 
-/** Return only a finished source narrative for this exact authorized encounter. */
-export async function getAuthorizedRecordingNarrative({user,agencyId,clientId,clinicalSessionId,officeEventId,recordingId}) {
-  const {recording,context}=await loadRecordingForUser(user,recordingId,COMPLETED_NARRATIVE_READ);
-  const target=await resolveRecordingContext(user,{agencyId,clientId,clinicalSessionId,officeEventId},COMPLETED_NARRATIVE_READ);
+/** Read the requested source from a completed recording in this provider’s exact encounter. */
+export async function getAuthorizedRecordingNarrative({user,agencyId,clientId,clinicalSessionId,officeEventId,recordingId,source}) {
+  const fullTranscript = source === 'transcript';
+  const access = fullTranscript ? null : COMPLETED_NARRATIVE_READ;
+  const {recording,context}=await loadRecordingForUser(user,recordingId,access);
+  const target=await resolveRecordingContext(user,{agencyId,clientId,clinicalSessionId,officeEventId},access);
   if(context.key!==target.key||Number(recording.agency_id)!==Number(agencyId)||Number(recording.client_id)!==Number(clientId))throw fail('This recording belongs to a different encounter.',403);
   if(recording.status!=='completed'||!recording.summary_text)throw fail('This session narrative is not ready. Return to its recorder and finish processing.');
+  if (fullTranscript) {
+    if (target.hasSignedNote || (clinicalSessionId && id(clinicalSessionId) !== id(recording.clinical_session_id))
+      || (officeEventId && id(officeEventId) !== id(recording.office_event_id))) {
+      throw fail('Open the matching unsigned encounter to use its transcript.',403);
+    }
+    const participants = await currentParticipants(recording, target, {syncPortal:false});
+    if (!participants.length || target.required.some(p => !participants.some(row => row.participant_key === p.key && row.consented))
+      || participants.some(row => row.revoked_at || (row.required_signature && !row.consented))) {
+      throw fail('Review the recording permissions before using the full transcript.',403);
+    }
+    const transcript = decrypt(recording.transcript_text);
+    if (!transcript?.trim()) throw fail('A full transcript is unavailable for this recording. The saved narrative is available.');
+    if (transcript.length > 150000) throw fail('This transcript exceeds the 150,000-character note generation limit. The saved narrative is available.',413);
+    return {recordingId:Number(recording.id),source:'transcript',narrative:transcript,reviewRequired:true,
+      clinicalSessionId:target.clinical?.id||null,officeEventId:target.office?.id||null};
+  }
   return {recordingId:Number(recording.id),narrative:decrypt(recording.summary_text),reviewRequired:true,clinicalSessionId:target.clinical?.id||null,officeEventId:target.office?.id||null};
 }

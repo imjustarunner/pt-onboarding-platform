@@ -1,4 +1,4 @@
-import {isAdministrativeDiagnosis,isAdministrativeDiagnosisLine} from '../../../frontend/src/utils/diagnosisContent.js';
+import { extractDiagnosisEvidence } from './importedDiagnosisEvidence.service.js';
 /**
  * Parse pasted intake note text into ordered independent sections for review.
  */
@@ -93,9 +93,6 @@ export const MSE_FIELD_LABELS = [
   'Functional Status'
 ];
 
-const ICD10_RE = /\b([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)\b/i;
-const ICD10_LINE_RE = /^([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)(?:\s+(.+))?$/i;
-
 function normalizeHeader(key) {
   const s = String(key || '').trim();
   const lower = s.toLowerCase();
@@ -117,7 +114,7 @@ function buildHeaderRegex() {
     .sort((a, b) => b.length - a.length)
     .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return new RegExp(
-    `^(?:\\d+[.)\\s-]+)?(?:\\*{1,2})?(${escaped.join('|')})(?:\\*{1,2})?\\s*:?\\s*(.*)$`,
+    `^(?:\\d+[.)\\s-]+)?(?:\\*{1,2})?(${escaped.join('|')})(?:\\*{1,2})?(?:\\s*:\\s*(.*)|\\s*)$`,
     'i'
   );
 }
@@ -175,82 +172,7 @@ export function formatMentalStatusContent(content) {
  * @returns {Array<{ code: string, description: string, justification: string, isPrimary: boolean }>}
  */
 export function parseIntakeDiagnoses(rawText) {
-  const raw = String(rawText || '').replace(/\r\n/g, '\n');
-  const diagnoses = [];
-  const seen = new Set();
-
-  const addDx = (code, description) => {
-    const c = String(code || '').trim().toUpperCase();
-    if (!c || seen.has(c) || isAdministrativeDiagnosis({description})) return;
-    seen.add(c);
-    diagnoses.push({
-      code: c,
-      description: String(description || '').trim(),
-      justification: '',
-      isPrimary: diagnoses.length === 0
-    });
-  };
-
-  let pendingCode = null;
-  for (const line of raw.split('\n')) {
-    const trimmed = String(line || '').trim();
-    if (!trimmed) continue;
-    if(isAdministrativeDiagnosisLine(trimmed)) {pendingCode=null;continue;}
-    if (/^diagnos(?:is|es|tic)?\b/i.test(trimmed) && !ICD10_RE.test(trimmed) && !/justification/i.test(trimmed)) {
-      continue;
-    }
-    if (/^diagnostic\s+justification/i.test(trimmed)) break;
-
-    if (pendingCode && !ICD10_RE.test(trimmed)) {
-      addDx(pendingCode, trimmed);
-      pendingCode = null;
-      continue;
-    }
-
-    const lineMatch = trimmed.match(ICD10_LINE_RE);
-    if (lineMatch && !/^diagnos/i.test(trimmed.split(/\s+/)[0] || '')) {
-      const code = lineMatch[1];
-      const rest = String(lineMatch[2] || '').trim();
-      if (rest) {
-        pendingCode = null;
-        addDx(code, rest);
-      } else {
-        pendingCode = code;
-      }
-      continue;
-    }
-
-    const codes = trimmed.match(/\b([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)\b/gi);
-    if (codes?.length === 1) {
-      const code = codes[0].toUpperCase();
-      let rest = trimmed.replace(new RegExp(code.replace('.', '\\.'), 'i'), '').trim();
-      rest = rest.replace(/^diagnos(?:is|tic)?(?:\s+code)?\s*[:\-]?\s*/i, '').trim();
-      rest = rest.replace(/^[\s\-–—:]+/, '').trim();
-      if (rest) {
-        pendingCode = null;
-        addDx(code, rest);
-      } else {
-        pendingCode = code;
-      }
-    }
-  }
-  if (pendingCode) addDx(pendingCode, '');
-
-  const justMatch = raw.match(
-    /\bDiagnostic\s+Justification\s*:?\s*([\s\S]+?)(?:\n\s*\n(?:Plan|Treatment|Goal|Discharge|\d+\.)|\n\s*(?:Plan|Treatment Goal)\b|$)/i
-  );
-  const sharedJustification = justMatch ? justMatch[1].trim() : '';
-  if (sharedJustification && diagnoses.length) {
-    diagnoses[0].justification = sharedJustification;
-  }
-
-  for (const diagnosis of diagnoses) {
-    const escaped = diagnosis.code.replace('.', '\\.');
-    const own = raw.match(new RegExp(`(?:^|\\n)\\s*(?:Diagnosis:\\s*)?${escaped}[^\\n]*\\n\\s*Justification:\\s*([\\s\\S]*?)(?=\\n\\s*(?:Diagnosis:|[A-TV-Z][0-9][0-9A-Z](?:\\.[0-9A-Z]{1,4})?\\s)|\\n\\s*\\n[A-Z][A-Za-z ]+:|$)`, 'i'));
-    const separate = sharedJustification.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*[:–—-]\\s*([\\s\\S]*?)(?=\\n\\s*[A-TV-Z][0-9][0-9A-Z](?:\\.[0-9A-Z]{1,4})?\\s*[:–—-]|$)`, 'i'));
-    if (own?.[1] || separate?.[1]) diagnosis.justification = (own?.[1] || separate?.[1]).trim();
-  }
-  return diagnoses;
+  return extractDiagnosisEvidence(rawText).diagnoses;
 }
 
 /**
@@ -276,11 +198,6 @@ export function parseIntakeSections(rawText) {
     if (!currentKey) return;
     let content = buffer.join('\n').trim();
     content = stripSubsectionLead(content);
-    if (/^diagnos/i.test(currentKey)) {
-      buffer = [];
-      currentKey = null;
-      return;
-    }
     if (currentKey === 'Mental Status Examination') {
       content = formatMentalStatusContent(content);
     }
@@ -328,13 +245,14 @@ export function parseIntakeSections(rawText) {
     }
   }
 
-  const diagnoses = parseIntakeDiagnoses(raw);
+  const { diagnoses, unresolved } = extractDiagnosisEvidence(rawText);
   const dxSection = merged.find((s) => /^diagnos/i.test(s.key) && !/justification/i.test(s.key));
   const diagnosisText = dxSection?.content || null;
 
   return {
     sections: merged.filter((s) => !/^diagnos/i.test(s.key) || /justification/i.test(s.key)),
     diagnoses,
+    unresolved,
     diagnosisText,
     sourceOrder: merged.map((s) => s.key)
   };

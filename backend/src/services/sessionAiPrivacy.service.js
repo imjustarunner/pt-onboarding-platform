@@ -64,6 +64,9 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
   const tokenFor = (value, clinicalDetail = false) => {
     const key = normalizeName(value);
     if (clinical && !clinicalDetail) {
+      // A short uppercase token can be both initials and a clinical abbreviation.
+      // Keep it private without manufacturing a speaker or participant.
+      if (/^(?:QA|CBT|DBT|ACT|OT|PT|SI|HI|ASD|OCD|ADHD)$/i.test(String(value)) && (clients.has(key) || providers.has(key))) return '[REDACTED]';
       if (key === 'client' || (clients.has(key) && !providers.has(key))) return 'Client';
       if (key === 'provider' || (providers.has(key) && !clients.has(key))) return 'Provider';
       return '[REDACTED]';
@@ -80,7 +83,7 @@ export function createSessionPrivacyContext({ contentType = 'session', identifie
       /\b(?:MRN|member\s*(?:ID|number)|patient\s*(?:ID|number))\s*[:#]?\s*[A-Z0-9-]+/gi]) {
       result = result.replace(pattern, value => tokenFor(value));
     }
-    for (const value of known) result = result.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(value)}(?![\\p{L}\\p{N}])`,'giu'), () => tokenFor(value));
+    for (const value of known) result = result.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(value)}(?![\\p{L}\\p{N}])`,'giu'), match => tokenFor(match));
     return result;
   }
   return {

@@ -1,3 +1,5 @@
+// This suite exercises synthetic review records, with no document encryption key service.
+vi.mock('../documentEncryption.service.js', () => ({ default: {} }));
 vi.mock('../noteAidIntakeSources.service.js',()=>({buildClinicalIntakeSourceContext:m.intake}));
 vi.mock('../narrivaPlatformSettings.service.js',()=>({loadNarrivaSettings:async()=>({version:0,configuration:{}}),applyNarrivaWritingGuidance:async({prompt})=>({prompt,settingsVersion:0})}));
 import {buildAllNormalMse} from '../../../../frontend/src/utils/noteAidMseCatalog.js';
@@ -53,6 +55,24 @@ beforeEach(()=>{
  });
 });
 describe('server-owned Narriva review and Quick Sign boundary',()=>{
+ it('checks a multi-turn inferred technique before exposing the working draft with the source comparison enabled', async () => {
+  vi.stubEnv('NARRIVA_PROGRESS_SOURCE_REVIEW','true');
+  const inputText='Provider: What evidence supports this thought?\nClient: I can think of another explanation.';
+  const draft={...source,narrative:inputText,inputText,phase:'pre_generation',draftId:43,noteId:null};
+  const model=vi.fn(async({prompt})=>{
+    if(prompt.includes('Check these clinician-supplied encounter facts'))return {text:JSON.stringify({currentRisk:false,riskUncertain:false})};
+    if(prompt.includes('Compare the numbered draft statements'))return {finishReason:'STOP',text:JSON.stringify({materialOmission:false,suggestions:[],items:[
+      {id:1,status:'inferred',citations:[{sourceId:1,quote:'What evidence supports this thought?'},{sourceId:2,quote:'another explanation'}]},
+      {id:2,status:'unsupported',citations:[]}
+    ]})};
+    return {text:'Interventions: Cognitive restructuring, Role-play',modelName:'synthetic-test',finishReason:'STOP'};
+  });
+  try {
+    const checked=await inspectNarrivaFacts(draft,{model,review:{backgroundQuality:true}});
+    expect(checked.workingDraft).toContain('Cognitive restructuring');expect(checked.workingDraft).not.toContain('Role-play');
+    expect(model.mock.calls.some(([input])=>input.prompt.startsWith('Compare the numbered'))).toBe(true);
+  } finally {vi.unstubAllEnvs();}
+ });
  it('writes the draft while checking source safety and leaves documentation scoring for the signed copy',async()=>{
   const draft={...source,phase:'pre_generation',draftId:43,noteId:null};
   let resolveSafety;

@@ -44,7 +44,7 @@ export const INTAKE_SECTION_TITLES = [
 
 export const TRANSCRIPT_FIDELITY_INSTRUCTIONS = [
   'The clinician transcript under "User input" is the source of truth.',
-  'Retain the substance of what was said: names of topics, specific examples, quotes, sequence of discussion, affect, and interventions implied by the transcript.',
+  'Retain the substance of what was said: names of topics, specific examples, quotes, sequence of discussion, affect, and actions the clinician documented. Distinguish completed, declined, discussed, historical, and planned interventions. Infer clinical techniques from specific actions, including sequences of dialogue across a full transcript. A provider does not need to name the technique. When several methods fit, describe the observable action and leave the more specific label for clinician review. A topic alone does not establish a treatment method.',
   'Do not compress a long transcript into two or three generic sentences. If the clinician provided many details, the note sections must be correspondingly detailed.',
   'Clinical language (required): rewrite the provided session content into professional clinical documentation language. Interpreting and clinically explaining what occurred—based only on the clinician input—is expected.',
   'Do not invent events, symptoms, diagnoses, interventions, quotes, ratings, or outcomes that are not supported by the clinician input. Clinical phrasing is not fabrication.',

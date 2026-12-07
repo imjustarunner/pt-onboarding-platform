@@ -21,22 +21,27 @@ function sourceText(input) {
 }
 
 /** Retain the source, without signing for the original author or creating care/billing. */
-export async function importRecordsIntake({ agencyId, clientId, actorId, input }, deps = {}) {
-  const text = sourceText(input), serviceCode = String(input.serviceCode || '').toUpperCase();
+export async function importRecordsIntake({ agencyId, clientId, actorId, input, resolveReviewedSource }, deps = {}) {
+  const serviceCode = String(input.serviceCode || '').toUpperCase();
   if (!['H0031', '90791'].includes(serviceCode)) throw fail('Choose H0031 or 90791 for the imported intake.');
   const drafts = deps.drafts || ClientIntakeNoteDraft;
   const lock = deps.lock || withHistoricalImportLock;
   return lock(agencyId, clientId, 'intake', async () => {
+    const reviewed = resolveReviewedSource ? await resolveReviewedSource() : null;
+    const text = reviewed ? reviewed.text : sourceText(input);
     const rows = await drafts.listForClient({ agencyId, clientId });
     const sourceHash = fingerprint(text);
     const same = rows.find(row => {
       const context = intakeDraftContext(row);
-      return row.status !== 'failed' && context.recordsImport?.fingerprint === sourceHash && row.service_code === serviceCode;
+      const prior = context.recordsImport;
+      const sameDocument = (prior?.document?.documentId || null) === (reviewed?.document?.documentId || null);
+      const sameVersion = !reviewed?.document || (prior?.document?.requestId === reviewed.document.requestId && prior?.sourceHash === reviewed.sourceHash);
+      return row.status !== 'failed' && sameDocument && sameVersion && prior?.fingerprint === sourceHash && row.service_code === serviceCode;
     });
     if (same) return { draft: same, reused: true };
     // Recover the pre-fix import that saved a draft but failed at /finalize.
     // A finalized note is never reopened or rewritten by records import.
-    const legacy = rows.find(row => row.status !== 'final' && row.status !== 'failed'
+    const legacy = !reviewed && rows.find(row => row.status !== 'final' && row.status !== 'failed'
       && ['client_creation_record_import','client_records_import'].includes(intakeDraftContext(row).source)
       && String(maybeDecryptNotePayload(row.scrubbed_input_enc) || '').trim() === text);
     const parsed = parseIntakeSections(text);
@@ -44,8 +49,9 @@ export async function importRecordsIntake({ agencyId, clientId, actorId, input }
       key: section.key || `section_${index + 1}`, label: section.title || section.label || section.key,
       body: section.content || section.body || '', order: index + 1
     }));
-    const context = { source: 'client_records_import', nonBillable: true, clinicalSessionId: null, officeEventId: null,dateOfService:importedClinicalSourceDate(text),
-      recordsImport: { fingerprint: sourceHash, importedByUserId: actorId, importedAt: new Date().toISOString(), sourceText: text } };
+    if (!sections.length) sections.push({ key: 'source', label: 'Imported source', body: text, order: 1 });
+    const context = { source: 'client_records_import', nonBillable: true, clinicalSessionId: null, officeEventId: null,dateOfService:reviewed ? reviewed.sourceDate : importedClinicalSourceDate(text),
+      recordsImport: { fingerprint: sourceHash, ...(reviewed ? { sourceHash: reviewed.sourceHash, reviewedFingerprint: reviewed.fingerprint, document: reviewed.document, unresolved: reviewed.unresolved } : {}), importedByUserId: actorId, importedAt: new Date().toISOString(), sourceText: text } };
     const content = { status: 'draft', serviceCode,
       toolId: serviceCode === 'H0031' ? 'clinical_h0031_intake' : 'clinical_90791_intake_plan',
       scrubbedInputEnc: maybeEncryptNotePayload(text), noteBodyEnc: maybeEncryptNotePayload(text),

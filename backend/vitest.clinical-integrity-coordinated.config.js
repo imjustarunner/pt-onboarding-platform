@@ -1,4 +1,4 @@
-import delivery from './vitest.clinical-integrity-package-03.config.js';
+import delivery from './vitest.clinical-integrity-package-04.config.js';
 import progress from './vitest.full-progress-session.config.js';
 import narriva from './vitest.narriva-risk.config.js';
 import dates from './vitest.progress-note-date-mysql.config.js';

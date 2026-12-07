@@ -152,6 +152,10 @@ async function userCanAccessClient({ requestingUserId, requestingUserRole, clien
   return userAgencyIds.includes(Number(client.agency_id)) || userAgencyIds.includes(Number(client.organization_id));
 }
 
+export function canReadIntakeSourceDocument(user, client) {
+  return userCanAccessClient({ requestingUserId: user.id, requestingUserRole: user.role, client, requireDocumentAccess: true, supervisorRead: true });
+}
+
 async function resolveSchoolStaffAccessStateForClient({ requestingUserId, requestingUserRole, client }) {
   const normalizedRole = String(requestingUserRole || '').toLowerCase();
   if (normalizedRole !== 'school_staff') return 'none';

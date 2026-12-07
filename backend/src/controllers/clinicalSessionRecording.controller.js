@@ -14,7 +14,15 @@ export const withdrawSessionRecordingConsent=handler(req=>recording.withdrawReco
 export const confirmClinicalSessionRecording=handler(req=>recording.confirmRecordingSession(req.user,req.params.recordingId,data(req)));
 export const controlClinicalSessionRecording=handler(req=>recording.controlSessionRecording(req.user,req.params.recordingId,data(req)));
 export const appendClinicalSessionRecordingAudio=handler(req=>recording.appendSessionRecordingAudio(req.user,req.params.recordingId,data(req),req.file));
-export const getClinicalSessionRecordingNarrative=handler(async req=>{const input=data(req),result=await recording.getAuthorizedRecordingNarrative({user:req.user,...input,recordingId:req.params.recordingId});await logNoteAidChartEvent(req,{agencyId:Number(input.agencyId),clientId:Number(input.clientId),action:'session_recording_narrative_viewed',metadata:{recordingId:result.recordingId,clinicalSessionId:result.clinicalSessionId,officeEventId:result.officeEventId}});return result;});
+export const getClinicalSessionRecordingNarrative = handler(async req => {
+  const {agencyId, clientId, clinicalSessionId, officeEventId, source} = req.query;
+  const result = await recording.getAuthorizedRecordingNarrative({user:req.user, agencyId, clientId,
+    clinicalSessionId, officeEventId, source, recordingId:req.params.recordingId});
+  await logNoteAidChartEvent(req, {agencyId:Number(agencyId), clientId:Number(clientId),
+    action:result.source === 'transcript' ? 'session_recording_transcript_viewed' : 'session_recording_narrative_viewed',
+    metadata:{recordingId:result.recordingId, clinicalSessionId:result.clinicalSessionId, officeEventId:result.officeEventId}});
+  return result;
+});
 export const finishClinicalSessionRecording=handler(req=>recording.finishSessionRecording(req.user,req.params.recordingId));
 export async function getSessionRecordingConsentPdf(req,res,next){try{res.set({'Cache-Control':'no-store','Content-Type':'application/pdf'}).send(await recording.recordingConsentPdf(req.user,req.params.recordingId,req.params.participantId));}catch(e){next(e);}}
 export const clinicalSessionAudioUpload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024}});

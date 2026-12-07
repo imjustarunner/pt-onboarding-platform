@@ -63,6 +63,12 @@ describe('session AI privacy boundary',()=>{
   const text=await session.redact('[Amy Jones] Pat Smith helped AJ.');
   expect(text).toBe('[Client] Provider helped Client.');expect(session.restore(text)).toBe(text);
  });
+ it('redacts a clinical abbreviation that collides with a known name without assigning a speaker',async()=>{
+  const privacy=createSessionPrivacyContext({providerNames:['Qa'],fetchImpl:async()=>ok([]),tokenProvider:async()=>'test'});
+  expect(await privacy.redact('The QA worksheet was discussed.')).toBe('The [REDACTED] worksheet was discussed.');
+  const neutral=createSessionPrivacyContext({fetchImpl:async()=>ok([]),tokenProvider:async()=>'test'});
+  expect(await neutral.redact('The QA worksheet was discussed.')).toBe('The QA worksheet was discussed.');
+ });
  it('supports optional cancellation without model dispatch or exposing inspected text',async()=>{
   const controller=new AbortController(),reason=Object.assign(new Error('slice'),{reportSlice:true});
   const fetchImpl=vi.fn(async(_url,{signal})=>new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(signal.reason),{once:true});controller.abort(reason);}));

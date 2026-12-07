@@ -49,6 +49,7 @@ import {
   loadCredentialOverrides
 } from '../services/billingRules.service.js';
 import { callPrivateSessionText, createSessionPrivacyContext, requireSessionPrivacyConfiguration } from '../services/sessionAiPrivacy.service.js';
+import { progressEvidenceEnabled, reviewProgressEvidence } from '../services/narrivaProgressEvidence.service.js';
 import { encounterTimingInstruction, buildPromptForTool, generateClinicalText } from '../services/clinicalNoteWriter.service.js';
 import { assertNarrivaPreGeneration, loadDirectNarrivaWriterContext } from '../services/narrivaReview.service.js';
 import { providerConversionPending,providerHasGroupPasswordAccess,rolloutForPractice } from '../services/clientSessionBookingRollout.service.js';
@@ -1581,7 +1582,10 @@ export const generateClinicalNote = async (req, res, next) => {
           userId: req.user?.id
         });
         inputText = String(transcript || '').trim();
-        if (!terminationRequested) inputText = inputText.slice(0, 12000);
+        if (!terminationRequested && narrivaWorkflow && inputText.length > 150000) {
+          return res.status(413).json({ error: { message: 'The transcribed session exceeds the 150,000-character generation limit. Review the transcript before generating.' } });
+        }
+        if (!terminationRequested && !narrivaWorkflow) inputText = inputText.slice(0, 12000);
         usedAudioTranscript = true;
       } catch (e) {
         return res.status(e?.status || 502).json({
@@ -1898,13 +1902,21 @@ export const generateClinicalNote = async (req, res, next) => {
       && !terminationRequested && serviceCode!=='90839' && (intakeTool || !questionnaireInstruments.length)
       && (!treatmentPlanContext || treatmentPlanContext===clinicalContext?.presentingProblem)
       && (!objectiveRatingsContext || objectiveRatingsContext===JSON.stringify(reviewedRatings));
-    const { text, modelName, latencyMs, finishReason } = reuseReviewedDraft
+    let { text, modelName, latencyMs, finishReason } = reuseReviewedDraft
       ? {text:workingDraft,modelName:reviewedWriter.model,latencyMs:reviewedWriter.latencyMs,finishReason:'STOP'}
       : await generateClinicalText({ tool, prompt, privacyContext, generatorGuidance: narrivaGuidance, fastDraft: directDraft,
       ...(req.sessionTranscription ? {vertexOnly:true,sensitive:true} : {}) });
 
     if (terminationRequested && finishReason && finishReason !== 'STOP') {
       return res.status(422).json({ error: { message: 'The termination note could not be generated in full. No partial note was saved. Please retry or complete the note manually.' } });
+    }
+    let progressEvidence;
+    if (['narriva', 'smart_notes'].includes(writerMode) && progressEvidenceEnabled(toolId)) {
+      if (!text?.trim() || (finishReason && finishReason !== 'STOP')) throw Object.assign(new Error('Narriva returned an incomplete progress draft. Your narrative is preserved.'), { status: 502 });
+      const checked = await reviewProgressEvidence({ text, narrative: reviewedInputText ?? providerInputText, clinicalContext, objectives, privacyContext });
+      if (reuseReviewedDraft && text !== checked.text) throw Object.assign(new Error('The reviewed note contains an intervention that needs clarification. Reopen the draft review before generating.'), { status: 409 });
+      text = checked.text;
+      progressEvidence = checked.evidence;
     }
     if(serviceCode==='H0031')assertH0031DiagnosisScope(text,clinicalContext?.diagnoses || savedGenerationMeta.structuredChart?.diagnoses || []);
     const parsedSections = parseNoteSections(text, { skipMse: clinicalClientPresent(savedGenerationMeta)===false || /^clinical_h\d{4}(?:_|$)/i.test(toolId), intake: ['clinical_90791_intake_plan', 'clinical_90791_note_aid', 'clinical_h0031_intake'].includes(toolId) });
@@ -1950,6 +1962,7 @@ export const generateClinicalNote = async (req, res, next) => {
           smartNotes:savedGenerationMeta.smartNotes
         } : {}),
         toolId,
+        ...(progressEvidence ? { progressEvidence } : {}),
         narrivaPreflight,
         underlyingServiceCode:isProBonoServiceCode(serviceCode)?documentationServiceCode:null,
         guidanceSnapshot:narrivaGuidance?{guidanceHash:narrivaGuidance.guidanceHash,serviceReferenceHash:narrivaGuidance.serviceReferenceHash,

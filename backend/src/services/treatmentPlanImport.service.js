@@ -1,3 +1,4 @@
+import { extractDiagnosisEvidence } from './importedDiagnosisEvidence.service.js';
 /**
  * Parse pasted treatment-plan text into a reviewable structured model.
  * Heuristic parser — clinicians always review/edit before save.
@@ -273,10 +274,7 @@ function parseDateLoose(text) {
   return null;
 }
 
-function parseIcd10(text) {
-  const m = String(text || '').match(/\b([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)\b/i);
-  return m ? m[1].toUpperCase() : null;
-}
+
 
 /** @returns {{ months: number, label: string }|null} */
 export function parseDurationMonths(text) {
@@ -480,8 +478,9 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
   if (!raw) return empty;
 
   const lines = raw.split('\n').map((l) => l.trimEnd());
-  let effectiveDate = null;
-  const diagnoses = [];
+  const effectiveDates = [];
+  const evidence = extractDiagnosisEvidence(rawText);
+  const diagnoses = evidence.diagnoses.map(({ code, ...row }) => ({ ...row, icd10Code: code }));
   let dischargePlan = null;
   let presentingProblem = null;
   let prescribedFrequency = null;
@@ -501,9 +500,7 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
     const j = justificationBuffer.join(' ').trim();
     if (j) {
       diagnosticJustification = [diagnosticJustification, j].filter(Boolean).join(' ').trim();
-      // Attach full justification to primary (first) diagnosis; keep on last if only one
-      const target = diagnoses.find((d) => d.isPrimary) || diagnoses[0];
-      if (target) target.justification = [target.justification, j].filter(Boolean).join(' ').trim();
+
     }
     justificationBuffer = [];
   };
@@ -529,17 +526,12 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       continue;
     }
 
-    if (!effectiveDate) {
-      const dateHeader = trimmed.match(/^(?:effective|plan)\s*date\s*[:\-]?\s*(.+)$/i);
-      if (dateHeader) {
-        effectiveDate = parseDateLoose(dateHeader[1]) || parseDateLoose(trimmed);
-        continue;
-      }
-      const embedded = parseDateLoose(trimmed);
-      if (/date/i.test(trimmed) && embedded) {
-        effectiveDate = embedded;
-        continue;
-      }
+    const dateHeader = trimmed.match(/^(?:effective|plan)\s*date\s*[:\-]?\s*(.*)$/i);
+    if (dateHeader) {
+      const date = parseDateLoose(dateHeader[1]);
+      const parsed = date && new Date(date + 'T12:00:00Z');
+      effectiveDates.push(parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === date ? date : null);
+      continue;
     }
 
     if (/^diagnostic\s+justification\b/i.test(trimmed) || /^justification\b/i.test(trimmed)) {
@@ -601,16 +593,6 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       flushJustification();
       flushPresenting();
       mode = 'dx';
-      const rest = trimmed.replace(/^(?:diagnos(?:is|es)|dx|primary\s*diagnos(?:is|es)?)\s*[:\-]?\s*/i, '').trim();
-      if (rest) {
-        const code = parseIcd10(rest);
-        diagnoses.push({
-          icd10Code: code,
-          description: code ? rest.replace(code, '').replace(/^[\s\-–—:,\t]+/, '').trim() : rest,
-          justification: '',
-          isPrimary: diagnoses.length === 0
-        });
-      }
       continue;
     }
 
@@ -780,29 +762,7 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       continue;
     }
 
-    if (mode === 'dx') {
-      const code = parseIcd10(trimmed);
-      if (code && !/justification/i.test(trimmed)) {
-        diagnoses.push({
-          icd10Code: code,
-          description: trimmed.replace(code, '').replace(/^[\s\-–—:,\t]+/, '').trim(),
-          justification: '',
-          isPrimary: diagnoses.length === 0
-        });
-      } else if (/justification/i.test(trimmed)) {
-        mode = 'justification';
-        const rest = trimmed.replace(/^.*?justification\s*[:\-]?\s*/i, '').trim();
-        if (rest) justificationBuffer.push(rest);
-      } else {
-        const last = diagnoses[diagnoses.length - 1];
-        if (last && !String(last.description || '').trim()) {
-          last.description = trimmed;
-        } else {
-          justificationBuffer.push(trimmed);
-        }
-      }
-      continue;
-    }
+    if (mode === 'dx') continue;
 
     if (mode === 'goals' && currentGoal) {
       // Continuation lines for long objectives / goals
@@ -838,17 +798,7 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
       continue;
     }
 
-    // Loose ICD line without header
-    const looseCode = parseIcd10(trimmed);
-    if (looseCode && diagnoses.length < 12 && trimmed.length < 160) {
-      diagnoses.push({
-        icd10Code: looseCode,
-        description: trimmed.replace(looseCode, '').replace(/^[\s\-–—:,\t]+/, '').trim(),
-        justification: '',
-        isPrimary: diagnoses.length === 0
-      });
-      mode = 'dx';
-    }
+
   }
 
   flushJustification();
@@ -887,8 +837,9 @@ export function parseTreatmentPlanText(rawText, { preserveGrouping = false } = {
   return {
     // Missing source dates stay missing. The review form can offer today's
     // local calendar date without claiming it was read from the source text.
-    effectiveDate: effectiveDate || null,
+    effectiveDate: effectiveDates.length && effectiveDates.every(d => d === effectiveDates[0]) ? effectiveDates[0] : null,
     sourceReviewSchedule,
+    unresolved: evidence.unresolved,
     diagnoses: diagnoses.map((d, i) => ({
       ...d,
       isPrimary: i === (primaryDiagnosisIndex >= 0 ? primaryDiagnosisIndex : 0)

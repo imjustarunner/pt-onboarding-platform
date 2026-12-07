@@ -205,6 +205,7 @@
               >
                 Extract Text
               </button>
+              <button v-if="intakeReviewRole && reviewableExtraction(d)" class="btn btn-secondary btn-sm" type="button" @click="startIntakeReview(reviewableExtraction(d))">Review as intake</button>
             </td>
           </tr>
         </tbody>
@@ -309,6 +310,7 @@
         <h4>Extracted Text</h4>
         <div v-if="ocrLoading" class="muted">Loading…</div>
       </div>
+
       <div v-if="ocrError" class="error">{{ ocrError }}</div>
       <div v-else-if="ocrRequests.length === 0" class="empty">No OCR requests yet.</div>
       <div v-else class="ocr-list">
@@ -319,6 +321,7 @@
               <span class="ocr-status">{{ r.status }}</span>
             </div>
             <div class="ocr-actions">
+              <button v-if="intakeReviewRole && docs.some(d => reviewableExtraction(d)?.id === r.id)" class="btn btn-secondary btn-sm" type="button" @click="startIntakeReview(r)">Review as intake</button>
               <button
                 v-if="r.result_text"
                 class="btn btn-secondary btn-sm"
@@ -385,9 +388,12 @@
       @close="sharingFile=null" @shared="sharingFile=null" />
   </div>
 <PortalFileSharing v-if="sharingDocument" :document-id="Number(sharingDocument)" @close="sharingDocument=null" />
+  <p v-if="importedIntake" role="status">Intake #{{ importedIntake }} is available in the client’s Intake Note history.</p>
+  <NoteAidIntakeImportReview v-if="intakeSource" :open="true" :client-id="clientId" :ocr-request="intakeSource" @close="intakeSource = null" @imported="finishIntakeReview" />
 </template>
 
 <script setup>
+import NoteAidIntakeImportReview from '../clinical/NoteAidIntakeImportReview.vue';
 import ClinicalDocumentShareDialog from '../enrollment/ClinicalDocumentShareDialog.vue';
 import PortalFileSharing from './PortalFileSharing.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
@@ -542,16 +548,30 @@ const exportInfoByDocId = computed(() => {
   return map;
 });
 
+const intakeSource = ref(null);
+const importedIntake = ref(null);
+const intakeReviewRole = computed(() => !props.ownOnly && ['admin','super_admin','provider','provider_plus','intern','intern_plus','supervisor','facilitator','qbha'].includes(roleNorm.value));
+function reviewableExtraction(doc) {
+  if (!doc || Number(doc.client_id) !== Number(props.clientId) || doc.removed_at || doc.referral_draft_id || doc.intake_submission_id || doc.scan_status !== 'clean'
+      || !/^(client_document|general_document|assessment|other)$/i.test(doc.document_type || '')) return null;
+  return ocrRequests.value.find(r => Number(r.client_id) === Number(props.clientId) && Number(r.phi_document_id) === Number(doc.id)
+    && r.status === 'completed' && r.result_text && Date.parse(r.expires_at) > Date.now());
+}
+function startIntakeReview(row) { intakeSource.value = { id:row.id, phi_document_id:row.phi_document_id }; importedIntake.value = null; }
+function finishIntakeReview(result) { intakeSource.value = null; importedIntake.value = result.draftId; }
+let ocrRun = 0;
+watch(() => props.clientId, () => { ocrRun++; ocrRequests.value = []; intakeSource.value = null; importedIntake.value = null; }, { flush: 'sync' });
 const reloadOcr = async () => {
+  const run = ++ocrRun;
   try {
     ocrLoading.value = true;
     ocrError.value = '';
     const resp = await api.get(`/referrals/${props.clientId}/ocr`);
-    ocrRequests.value = resp.data?.requests || [];
+    if (run === ocrRun) ocrRequests.value = resp.data?.requests || [];
   } catch (e) {
-    ocrError.value = e.response?.data?.error?.message || 'Failed to load OCR history';
+    if (run === ocrRun) ocrError.value = e.response?.data?.error?.message || 'Failed to load OCR history';
   } finally {
-    ocrLoading.value = false;
+    if (run === ocrRun) ocrLoading.value = false;
   }
 };
 
@@ -866,7 +886,7 @@ const requestOcr = async (doc) => {
     ocrError.value = '';
     const existing = await api.get(`/referrals/${props.clientId}/ocr`);
     const requests = existing.data?.requests || [];
-    const latest = requests.find((r) => Number(r.phi_document_id) === Number(doc.id)) || requests[0];
+    const latest = requests.find((r) => Number(r.phi_document_id) === Number(doc.id));
     if (latest?.status === 'completed' && latest?.result_text) {
       await reloadOcr();
       return;

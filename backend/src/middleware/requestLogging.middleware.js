@@ -40,6 +40,7 @@ import config from '../config/config.js';
  * // because the middleware ensures sensitive fields are never in req.sanitizedBody.
  */
 export const requestLoggingMiddleware = (req, res, next) => {
+  if (/^\/(?:api\/)?(?:clients\/\d+\/intake-note\/import(?:-preview|-reviewed)?|clinical-notes\/(?:scrub-input|generate))\/?$/i.test(req.path)) { req.sanitizedBody = '[PRIVATE CLINICAL SOURCE]'; return next(); }
   if (/^\/(?:api\/)?clinical-notes\/recovery(?:\/|$)/.test(req.path)) { req.sanitizedBody = '[PRIVATE CLINICAL DRAFT RECOVERY]'; return next(); }
   if (/^\/(?:api\/)?clinical-notes\/drafts(?:\/|$)/.test(req.path)) { req.sanitizedBody = '[PRIVATE CLINICAL DRAFT]'; return next(); }
   if (/^\/(?:api\/)?public\/secure-referrals(?:\/|$)/.test(req.path)) {req.sanitizedBody='[PRIVATE SECURE REFERRAL]';return next();}

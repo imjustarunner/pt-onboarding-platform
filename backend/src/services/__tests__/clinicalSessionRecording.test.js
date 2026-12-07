@@ -121,6 +121,34 @@ describe('audio revision and retention boundaries',()=>{
  it('keeps the encrypted source when narrative generation fails',async()=>{m.summary.mockRejectedValue(new Error('Unavailable'));await expect(finishSessionRecording(user,100)).rejects.toThrow('Unavailable');expect(m.execute.mock.calls.some(([sql])=>sql.includes("status='paused'"))).toBe(true);expect(m.execute.mock.calls.some(([sql])=>sql.includes('DELETE')&&sql.includes('chunks'))).toBe(false);});
 });
 describe('safe finished narrative handoff',()=>{
+ it('delivers the full dialogue when requested while preserving summary-only reads for other consumers', async () => {
+   Object.assign(row,{status:'completed',summary_text:'encrypted:Summary.',transcript_text:'encrypted:Provider: Consider alternatives.\nClient: They might be reading.'});
+   const source = await getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'});
+   expect(source.narrative).toBe('Provider: Consider alternatives.\nClient: They might be reading.');
+   expect(source.source).toBe('transcript');
+   expect((await getAuthorizedRecordingNarrative({user,...input,recordingId:100})).narrative).toBe('Summary.');
+   expect(m.speech).not.toHaveBeenCalled();
+ });
+ it('requires current waiver evidence for each participant required by the scheduled encounter', async () => {
+   Object.assign(row,{status:'completed',summary_text:'encrypted:Summary.',transcript_text:'encrypted:Synthetic session.'});
+   Object.assign(participants[0],{required_signature:0,signed_at:null,signature_encrypted:null,signed_pdf_path:null});
+   await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'})).rejects.toMatchObject({status:403});
+ });
+ it('preserves an unavailable or oversized transcript as a distinct source without substituting the summary', async () => {
+   Object.assign(row,{status:'completed',summary_text:'encrypted:Summary.'});
+   await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'})).rejects.toThrow(/unavailable/);
+   row.transcript_text='encrypted:'+'x'.repeat(150001);
+   await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'})).rejects.toMatchObject({status:413});
+ });
+ it('rechecks recording permissions and participant consent before returning dialogue',async()=>{
+   Object.assign(row,{status:'completed',summary_text:'encrypted:Summary.',transcript_text:'encrypted:Full text.'});
+   participants[0].revoked_at='2026-12-06';
+   await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'})).rejects.toMatchObject({status:403});
+   participants[0].revoked_at=null;
+   const original=m.execute.getMockImplementation();
+   m.execute.mockImplementation(async(sql,args)=>sql.includes('JOIN agencies')?[[{user_id:7,feature_flags:JSON.stringify({narriva:{recording:false}})}]]:original(sql,args));
+   await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100,source:'transcript'})).rejects.toMatchObject({status:403});
+ });
  it('returns only a finished recording for the exact authorized encounter',async()=>{row.status='completed';row.summary_text='encrypted:Clinician review source.';expect(await getAuthorizedRecordingNarrative({user,...input,recordingId:100})).toMatchObject({narrative:'Clinician review source.',recordingId:100});});
  it('retains read-only access to a completed narrative when capture is disabled',async()=>{row.status='completed';row.summary_text='encrypted:Saved clinician source.';const original=m.execute.getMockImplementation();m.execute.mockImplementation(async(sql,args)=>sql.includes('JOIN agencies')?[[{user_id:7,feature_flags:JSON.stringify({narriva:{recording:false}})}]]:original(sql,args));expect(await getAuthorizedRecordingNarrative({user,...input,recordingId:100})).toMatchObject({narrative:'Saved clinician source.',recordingId:100});expect(m.clinicalScope).toHaveBeenCalledWith(user,2);expect(m.clinical).toHaveBeenCalled();expect(m.execute.mock.calls.every(([sql])=>sql.trim().startsWith('SELECT'))).toBe(true);expect(m.speech).not.toHaveBeenCalled();expect(m.summary).not.toHaveBeenCalled();});
  it('still rejects current provider reassignment for a completed capture-off read',async()=>{row.status='completed';row.summary_text='encrypted:Saved source.';session.provider_user_id=8;const original=m.execute.getMockImplementation();m.execute.mockImplementation(async(sql,args)=>sql.includes('JOIN agencies')?[[{user_id:7}]]:original(sql,args));await expect(getAuthorizedRecordingNarrative({user,...input,recordingId:100})).rejects.toMatchObject({status:403});});

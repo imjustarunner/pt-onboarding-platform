@@ -1637,9 +1637,6 @@ const importClientIntakeNoteUnlocked = async (req, res, next) => {
         justification: diagnosesPayload[0].justification || ''
       };
     }
-    if (!diagnosis) {
-      diagnosis = extractSuggestedDiagnosis(rawText || noteBody);
-    }
     if (diagnosis && !diagnosis.code && diagnosis.icd10Code) {
       diagnosis = {
         code: diagnosis.icd10Code,
@@ -1651,7 +1648,7 @@ const importClientIntakeNoteUnlocked = async (req, res, next) => {
     const serviceCode = String(req.body?.serviceCode || '90791').trim().toUpperCase();
     const toolId = serviceCode === 'H0031' ? 'clinical_h0031_intake' : 'clinical_90791_intake_plan';
 
-    const status = historical ? 'draft' : diagnosis?.code ? 'ready' : 'diagnosis_pending';
+    const status = historical ? 'draft' : 'diagnosis_pending';
     const noteBodyEnc = maybeEncryptNotePayload(noteBody);
     const noteSectionsJsonEnc = maybeEncryptNotePayload(JSON.stringify(normalizedSections));
     const sessionContext = historical ? {
@@ -1669,10 +1666,6 @@ const importClientIntakeNoteUnlocked = async (req, res, next) => {
             : diagnosis
         )
       : null;
-    const confirmedDxJson = diagnosis?.code && status === 'ready'
-      ? JSON.stringify(diagnosis)
-      : null;
-
     const existing = await ClientIntakeNoteDraft.latestForClient({ clientId, agencyId });
     if (historical && existing?.id && existing.status !== 'failed') {
       let previousContext = {};
@@ -1682,45 +1675,12 @@ const importClientIntakeNoteUnlocked = async (req, res, next) => {
       }
       return res.status(409).json({ error: { code: 'EHR_INTAKE_REVIEW_REQUIRED', message: 'This client already has an intake. Review the existing intake in the chart; this import did not replace or reopen it.' } });
     }
-    let draft;
-    if (existing?.id && existing.status !== 'failed') {
-      if (existing.status === 'final') {
-        await ClientIntakeNoteDraft.reopenForReplace(existing.id);
-      }
-      draft = await ClientIntakeNoteDraft.updateContent({
-        draftId: existing.id,
-        noteBodyEnc,
-        noteSectionsJsonEnc,
-        sessionContextEnc,
-        suggestedDxJson,
-        confirmedDxJson,
-        status,
-        scrubbedInputEnc: maybeEncryptNotePayload(rawText.slice(0, 20000)),
-        diagnosisAction: diagnosis?.code && status === 'ready' ? 'confirmed' : null
-      });
-    } else {
-      draft = await ClientIntakeNoteDraft.create({
-        agencyId,
-        clientId,
-        providerUserId: req.user.id,
-        serviceCode: ['90791', 'H0031'].includes(serviceCode) ? serviceCode : '90791',
-        toolId,
-        status,
-        scrubbedInputEnc: maybeEncryptNotePayload(rawText.slice(0, 20000)),
-        noteBodyEnc,
-        noteSectionsJsonEnc,
-        sessionContextEnc,
-        suggestedDxJson
-      });
-      if (diagnosis?.code && status === 'ready') {
-        await ClientIntakeNoteDraft.updateStatus({
-          draftId: draft.id,
-          status: 'ready',
-          diagnosisAction: 'confirmed',
-          confirmedDxJson
-        });
-      }
-    }
+    if (!rawText || rawText.length > 200000) return res.status(422).json({ error: { message: 'Provide the complete intake source, up to 200,000 characters.' } });
+    if (existing?.id && existing.status !== 'failed') return res.status(409).json({ error: { code:'EHR_INTAKE_REVIEW_REQUIRED', message:'Open the existing intake or import a separate reviewed copy.' } });
+    const draft = await ClientIntakeNoteDraft.create({
+      agencyId, clientId, providerUserId: req.user.id, serviceCode: ['90791', 'H0031'].includes(serviceCode) ? serviceCode : '90791',
+      toolId, status, scrubbedInputEnc: maybeEncryptNotePayload(rawText), noteBodyEnc, noteSectionsJsonEnc, sessionContextEnc, suggestedDxJson
+    });
 
     const refreshed = await ClientIntakeNoteDraft.findById(draft.id);
     try {
@@ -1744,7 +1704,7 @@ const importClientIntakeNoteUnlocked = async (req, res, next) => {
 };
 
 export const importClientIntakeNote = async (req, res, next) => {
-  if (req.body?.historicalImport == null) return importClientIntakeNoteUnlocked(req, res, next);
+  if (req.body?.recordsImport != null) return importClientIntakeNoteUnlocked(req, res, next);
   try {
     const clientId = safeInt(req.params.id);
     if (!clientId) return res.status(400).json({ error: { message: 'Invalid client id' } });

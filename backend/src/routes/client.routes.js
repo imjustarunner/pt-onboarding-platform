@@ -1,3 +1,4 @@
+import { intakeSourceHandler } from '../controllers/intakeSourceImport.controller.js';
 import { intakeSectionAmendments } from '../controllers/intakeSectionAmendment.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { listClientRelationships, changeClientSibling } from '../controllers/clientRelationships.controller.js';
@@ -448,6 +449,8 @@ router.post('/:id/intake-note/:draftId/amendments/:amendmentId/approve', exclude
 router.delete('/:id/intake-note/:draftId', excludeSupportClinicalContent, removeImportedClientIntakeNote);
 router.get('/:id/intake-note', excludeSupportClinicalContent, getClientIntakeNote);
 router.post('/:id/intake-note/generate', excludeSupportClinicalContent, generateClientIntakeNote);
+router.post('/:id/intake-note/import-preview', excludeSupportClinicalContent, intakeSourceHandler(false));
+router.post('/:id/intake-note/import-reviewed', excludeSupportClinicalContent, intakeSourceHandler(true));
 router.post('/:id/intake-note/import', excludeSupportClinicalContent, importClientIntakeNote);
 router.post('/:id/intake-note/evaluate-diagnosis', excludeSupportClinicalContent, evaluateIntakeDiagnosisJustification);
 router.patch('/:id/intake-note/:draftId/sections', excludeSupportClinicalContent, updateClientIntakeNoteSections);

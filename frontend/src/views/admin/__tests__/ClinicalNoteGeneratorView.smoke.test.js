@@ -462,7 +462,7 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     expect(state.sessionLocationMetadata()).toMatchObject({placeOfService:'12',serviceLocationId:12});wrapper.unmount();
   });
 
-  it('scrubs narrative and presenting problem together and clears a previous privacy error', async () => {
+  it('previews proposed replacements and applies them together only after the clinician accepts', async () => {
     const {wrapper,state}=await workspace();
     state.selectedClientId=72;state.selectedClient={id:72,agency_id:7,full_name:'Synthetic Identifyingname'};
     await flushPromises();
@@ -471,13 +471,51 @@ describe('ClinicalNoteGeneratorView smoke', () => {
     state.generateError='Previous privacy error';
     api.post.mockImplementation(async (url,body)=>({data:{fields:Object.fromEntries(Object.entries(body.fields).map(([key,value])=>[key,value.replaceAll('Synthetic Identifyingname','Client')])),changed:true}}));
     try{
-      expect(await state.scrubCurrentNoteText()).toBe(true);
+      expect(await state.scrubCurrentNoteText()).toBe(false);
+      expect(state.inputText).toBe('Synthetic Identifyingname practiced grounding.');
+      expect(state.privacyProposal.changes).toHaveLength(2);
+      expect(state.applyPrivacyProposal()).toBe(true);
       expect(state.inputText).toBe('Client practiced grounding.');
       expect(state.chartPresentingProblem).toBe('Client reports worry.');
       expect(state.generateError).toBe('');
       expect(state.privacyNotice).toContain('replaced');
       expect(api.post.mock.calls.some(([url])=>url==='/medical-billing/clients/72/clinical-context')).toBe(false);
     }finally{wrapper.unmount();}
+  });
+
+  it('loads dialogue from the completed recording on request and guards concurrent narrative edits', async () => {
+    const { wrapper, state } = await workspace('psychotherapy', { query:{ recordingId:'100' } });
+    try {
+      state.selectedClientId=72; state.sessionClinicalSessionId=20; state.noteWriterMode='narriva';
+      await flushPromises();
+      state.inputText='Recorder summary.'; await nextTick();
+      let release;
+      const transcript='Provider: What other explanation fits?\nClient: It could have been a coincidence.';
+      api.get.mockImplementation(async (_url, options) => options?.params?.source === 'transcript'
+        ? await new Promise(resolve => { release=()=>resolve({data:{source:'transcript',recordingId:100,narrative:transcript}}); })
+        : {data:{}});
+      const reading=state.useFullRecordingTranscript();
+      await vi.waitFor(()=>expect(release).toBeTypeOf('function'));
+      state.inputText='New clinician detail.'; release(); await reading;
+      expect(state.inputText).toBe('New clinician detail.');
+      expect(state.narrivaRecordingError).toContain('changed');
+      const retry=state.useFullRecordingTranscript(); release(); await retry;
+      expect(state.inputText).toBe(transcript);
+      expect(api.get.mock.calls.some(([url,opts])=>url==='/session-recordings/session/100/narrative' && opts?.params?.source==='transcript')).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('adds a tentative technique only on clinician choice and preserves existing intervention edits', async () => {
+    const {wrapper,state}=await workspace();
+    state.outputObj={sections:{Interventions:'Grounding'},meta:{progressEvidence:{version:1,entries:[],suggestions:[{label:'Guided discovery',citations:[{source:'Session Narrative',line:2,quote:'What else could explain it?'}]}]}}};
+    const suggestion=state.outputObj.meta.progressEvidence.suggestions[0];
+    state.sectionOverrides.Interventions='Grounding, reflection';
+    expect(state.sectionOverrides.Interventions).not.toContain('Guided discovery');
+    state.addInferredTechnique(suggestion);
+    expect(state.sectionOverrides.Interventions).toBe('Grounding, reflection, Guided discovery');
+    state.addInferredTechnique(suggestion);
+    expect(state.canAddInferredTechnique(suggestion)).toBe(false);
+    expect(state.sectionOverrides.Interventions).toBe('Grounding, reflection, Guided discovery');wrapper.unmount();
   });
 
   it('preserves text edited while privacy inspection is running', async () => {

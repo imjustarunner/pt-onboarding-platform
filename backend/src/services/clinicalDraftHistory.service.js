@@ -190,7 +190,7 @@ export function restoredDraftOutput(currentOutput, incomingOutput, { allowGuided
   if (!sections || typeof sections !== 'object' || Array.isArray(sections) || Object.keys(sections).length > 100
       || Object.entries(sections).some(([key, value]) => key.length > 160 || typeof value !== 'string')) throw fail(422, 'Choose narrative and section text to restore.', 'CLINICAL_DRAFT_HISTORY_TEXT');
   const meta = { ...(currentOutput?.meta || {}) };
-  for (const key of Object.keys(meta)) if (/generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete meta[key];
+  for (const key of Object.keys(meta)) if (/progressEvidence|generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete meta[key];
   if (incomingOutput.smartNotes !== undefined) {
     if (!allowGuided) throw fail(422, 'Saved-version restoration supports narrative and section text.', 'CLINICAL_DRAFT_HISTORY_TEXT');
     meta.smartNotes = { ...meta.smartNotes, ...restoredGuidedAnswers(incomingOutput.smartNotes),

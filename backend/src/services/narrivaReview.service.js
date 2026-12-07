@@ -1,3 +1,4 @@
+import { progressEvidenceEnabled, reviewProgressEvidence } from './narrivaProgressEvidence.service.js';
 import { intakeDocumentationStatement, intakeObjectiveFirst } from '../../../frontend/src/utils/clinicalNoteRecordSections.js';
 import { clinicalServiceRequirements } from '../../../frontend/src/utils/clinicalEncounterRequirements.js';
 import { narrivaQualityCriteria } from './narrivaReviewPolicy.service.js';
@@ -267,6 +268,10 @@ export async function inspectNarrivaFacts(source,{model=callPrivateSessionText,k
   }
   writer=written.finishReason==='STOP' && written.modelName ? {toolId:tool.id,model:written.modelName,latencyMs:written.latencyMs ?? null} : null;
   workingDraft=String(written.text || '').trim();
+  if (progressEvidenceEnabled(tool.id)) {
+   const checked = await reviewProgressEvidence({ text: workingDraft, narrative: source.inputText, clinicalContext: source.confirmedClinicalContext, objectives: source.planReview?.objectives, privacyContext, model });
+   workingDraft = checked.text;
+  }
   if((source.service.documentationCode || source.service.code)==='H0031')assertH0031DiagnosisScope(workingDraft,source.confirmedClinicalContext?.diagnoses || []);
   if(!workingDraft || (written.finishReason && written.finishReason!=='STOP'))throw narrivaError(502,'Narriva returned an incomplete draft. Your session narrative is saved. Retry writing the draft.','NARRIVA_WRITING_UNAVAILABLE');
  }

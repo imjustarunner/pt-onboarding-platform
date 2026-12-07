@@ -1,339 +1,79 @@
 <template>
   <Teleport to="body">
     <div v-if="open" class="na-modal-backdrop">
-      <div class="na-modal na-modal--wide" role="dialog" aria-labelledby="na-intake-import-title">
-        <header class="na-modal-head">
-          <h3 id="na-intake-import-title">Review imported intake</h3>
-          <button type="button" class="na-link-btn" @click="emit('close')">Close</button>
+      <section class="na-modal na-modal--wide" role="dialog" aria-modal="true" aria-labelledby="intake-source-heading">
+        <header class="na-modal-head"><h3 id="intake-source-heading">Review intake source</h3>
+          <button type="button" class="na-link-btn" :disabled="busy" @click="emit('close')">Close</button>
         </header>
-
-        <label class="na-label">
-          Paste intake text
-          <textarea v-model="pasteText" class="na-textarea" rows="5" placeholder="Paste intake note…" />
+        <label v-if="!ocrRequest" class="na-label">Intake source text
+          <textarea v-model="text" class="na-textarea" rows="5" maxlength="200000" :disabled="busy" />
         </label>
-        <div class="na-modal-actions na-modal-actions--left">
-          <button type="button" class="na-btn-outline" :disabled="importing || !pasteText.trim()" @click="doImport">
-            {{ importing ? 'Importing…' : 'Parse &amp; create draft' }}
-          </button>
-        </div>
-
-        <template v-if="draftId && sections.length">
-          <div v-for="(sec, si) in sections" :key="sec.key + '-' + si" class="na-import-card">
-            <div class="na-import-row">
-              <input v-model="sec.label" class="na-input" placeholder="Section title" />
-              <button type="button" class="na-link-btn" :disabled="si === 0" @click="moveSection(si, -1)">↑</button>
-              <button type="button" class="na-link-btn" :disabled="si >= sections.length - 1" @click="moveSection(si, 1)">↓</button>
-              <button type="button" class="na-link-btn" @click="sections.splice(si, 1)">Remove</button>
-            </div>
-            <textarea v-model="sec.body" class="na-textarea" rows="3" />
-          </div>
-
-          <div class="na-import-card">
-            <div class="na-import-row">
-              <strong>Diagnoses</strong>
-              <span class="hint">First diagnosis is primary for claims.</span>
-              <button type="button" class="na-link-btn" @click="addDiagnosis">+ Add diagnosis</button>
-            </div>
-            <div v-for="(dx, di) in diagnoses" :key="'dx-' + di" class="na-dx-card">
-              <div class="na-import-row">
-                <span v-if="di === 0" class="na-dx-primary">Primary</span>
-                <input v-model="dx.code" class="na-input na-input--code" placeholder="ICD-10" />
-                <input v-model="dx.description" class="na-input" placeholder="Description" />
-                <button v-if="diagnoses.length > 1" type="button" class="na-link-btn" @click="removeDiagnosis(di)">Remove</button>
-              </div>
-            </div>
-
-            <div class="na-dx-justification">
-              <ClinicalDiagnosisFields v-model="diagnoses" />
-              <div class="na-eval-row">
-                <button
-                  type="button"
-                  class="na-btn-outline na-btn-outline--sm"
-                  :disabled="evaluating || !diagnoses[0]?.code || diagnoses.some(d => !String(d.justification || '').trim())"
-                  @click="evaluateJustification"
-                >
-                  {{ evaluating ? 'Evaluating…' : 'AI evaluate justification' }}
-                </button>
-                <span v-if="evaluationScore != null" class="na-eval-score" :class="scoreClass(evaluationScore)">
-                  Score: {{ evaluationScore }}/100
-                </span>
-              </div>
-              <p v-if="evaluationSummary" class="na-eval-summary">{{ evaluationSummary }}</p>
-              <p v-if="evaluationGaps" class="na-eval-gaps">{{ evaluationGaps }}</p>
-            </div>
-          </div>
-
-          <p v-if="error" class="error">{{ error }}</p>
-          <div class="na-modal-actions">
-            <button type="button" class="na-btn-outline" :disabled="saving" @click="onSaveClick">
-              {{ saving ? 'Saving…' : 'Save sections' }}
-            </button>
-            <button type="button" class="na-btn-primary" :disabled="finalizing || !diagnoses[0]?.code" @click="finalize">
-              {{ finalizing ? 'Finalizing…' : 'Confirm &amp; finalize' }}
-            </button>
-          </div>
+        <label class="na-label">Service documented in the source
+          <select v-model="service" class="na-input" :disabled="busy"><option value="">Choose service</option><option>90791</option><option>H0031</option></select>
+        </label>
+        <button v-if="!preview" class="na-btn-outline" type="button" :disabled="busy || !service || (!ocrRequest && !text.trim())" @click="inspect">Preview extracted fields</button>
+        <div v-if="error" class="na-error" role="alert">{{ error }}</div>
+        <template v-if="preview">
+          <p>Source service date · {{ preview.sourceDate || 'Unresolved' }}</p>
+          <h4>Diagnosis candidates</h4>
+          <ul v-if="preview.diagnoses.length"><li v-for="row in preview.diagnoses" :key="row.code">{{ row.code }} {{ row.description }} · line {{ row.sourceLine }}</li></ul>
+          <p v-else>No explicitly labeled diagnosis code was found.</p>
+          <details v-if="preview.unresolved.length" open>
+            <summary>Source lines needing review ({{ preview.unresolved.length }})</summary>
+            <ul><li v-for="row in preview.unresolved" :key="row.line">Line {{ row.line }} · {{ sourceLines[row.line - 1] }}</li></ul>
+          </details>
+          <details open><summary>Full source text</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ preview.text }}</pre></details>
+          <label class="na-label"><span><input type="checkbox" v-model="compared" :disabled="busy" /> I compared this source with the record and verified the client and service.</span></label>
+          <button class="na-btn-primary" type="button" :disabled="busy || !compared" @click="save">Save unsigned intake for clinical review</button>
         </template>
-      </div>
+      </section>
     </div>
   </Teleport>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import api from '../../services/api';
-import ClinicalDiagnosisFields from './ClinicalDiagnosisFields.vue';
-
-const props = defineProps({
-  open: { type: Boolean, default: false },
-  clientId: { type: [Number, String], required: true },
-  initialText: { type: String, default: '' }
-});
-
-const emit = defineEmits(['close', 'finalized']);
-
-const pasteText = ref('');
-const draftId = ref(null);
-const sections = ref([]);
-const diagnoses = ref([]);
-const diagnosticJustification = ref('');
-const evaluationScore = ref(null);
-const evaluationSummary = ref('');
-const evaluationGaps = ref('');
-const importing = ref(false);
-const saving = ref(false);
-const finalizing = ref(false);
-const error = ref('');
-const evaluating = ref(false);
-
-function resetEvaluation() {
-  evaluationScore.value = null;
-  evaluationSummary.value = '';
-  evaluationGaps.value = '';
-}
-
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) return;
-    pasteText.value = props.initialText || '';
-    draftId.value = null;
-    sections.value = [];
-    diagnoses.value = [{ code: '', description: '' }];
-    diagnosticJustification.value = '';
-    resetEvaluation();
-    error.value = '';
-    evaluating.value = false;
-    if (String(pasteText.value || '').trim()) {
-      void doImport();
-    }
-  }
-);
-
-function moveSection(index, delta) {
-  const next = index + delta;
-  if (next < 0 || next >= sections.value.length) return;
-  const [item] = sections.value.splice(index, 1);
-  sections.value.splice(next, 0, item);
-}
-
-function addDiagnosis() {
-  diagnoses.value.push({ code: '', description: '' });
-}
-
-function removeDiagnosis(index) {
-  if (diagnoses.value.length <= 1) return;
-  diagnoses.value.splice(index, 1);
-}
-
-function scoreClass(score) {
-  const n = Number(score);
-  if (n >= 85) return 'good';
-  if (n >= 60) return 'mid';
-  return 'low';
-}
-
-function pickSharedJustification(list, singleDx) {
-  const fromList = (Array.isArray(list) ? list : [])
-    .map((d) => String(d?.justification || '').trim())
-    .find(Boolean);
-  if (fromList) return fromList;
-  return String(singleDx?.justification || '').trim();
-}
-
-function normalizeDiagnosesFromResponse(list, singleDx) {
-  if (Array.isArray(list) && list.length) {
-    return list.map((d, i) => ({
-      code: d.code || d.icd10Code || '',
-      description: d.description || '',
-      justification: d.justification || '',
-      isPrimary: i === 0
-    }));
-  }
-  if (singleDx?.code) {
-    return [{
-      code: singleDx.code || singleDx.icd10Code || '',
-      description: singleDx.description || '', justification: singleDx.justification || ''
-    }];
-  }
-  return [{ code: '', description: '' }];
-}
-
-async function doImport() {
-  importing.value = true;
+const props = defineProps({ open: Boolean, clientId: { type: [Number,String], required: true }, initialText: { type: String, default: '' }, ocrRequest: Object });
+const emit = defineEmits(['close','imported']);
+const text = ref(''), service = ref(''), preview = ref(null), compared = ref(false), error = ref(''), busy = ref(false);
+const sourceLines = computed(() => (preview.value?.text || '').split(/\r\n?|\n/));
+let generation = 0;
+function invalidate() {
+  generation++;
+  busy.value = false;
+  preview.value = null;
+  compared.value = false;
   error.value = '';
+}
+watch(() => [props.open, props.clientId, props.ocrRequest?.id, props.ocrRequest?.phi_document_id], () => {
+  invalidate(); text.value = props.initialText; service.value = '';
+}, { immediate: true, flush: 'sync' });
+watch([text,service], invalidate, { flush: 'sync' });
+onBeforeUnmount(invalidate);
+function payload() {
+  return { serviceCode: service.value, ...(props.ocrRequest ? { requestId: props.ocrRequest.id, documentId: props.ocrRequest.phi_document_id } : { text: text.value }) };
+}
+async function request(apply) {
+  if (!props.open || busy.value || !service.value || (apply && (!compared.value || !preview.value))) return;
+  const run = ++generation;
+  error.value = ''; busy.value = true;
   try {
-    const res = await api.post(`/clients/${props.clientId}/intake-note/import`, {
-      text: pasteText.value
-    });
-    const draft = res?.data?.draft;
-    draftId.value = draft?.id || null;
-    sections.value = (draft?.sections || res?.data?.parsed?.sections || []).map((s, i) => ({
-      key: s.key || `section_${i + 1}`,
-      label: s.label || s.title || s.key,
-      body: s.body || s.content || '',
-      order: i + 1
-    }));
-    const parsedDx = res?.data?.parsed?.diagnoses;
-    const singleDx = draft?.confirmedDiagnosis || draft?.suggestedDiagnosis || res?.data?.parsed?.diagnosis;
-    diagnoses.value = normalizeDiagnosesFromResponse(parsedDx, singleDx);
-    diagnosticJustification.value = pickSharedJustification(parsedDx, singleDx);
-    resetEvaluation();
-    const primaryEv = Array.isArray(parsedDx) ? parsedDx[0] : null;
-    if (primaryEv?.evaluationScore != null) {
-      evaluationScore.value = primaryEv.evaluationScore;
-      evaluationSummary.value = primaryEv.evaluationSummary || '';
-      evaluationGaps.value = primaryEv.evaluationGaps || '';
-    }
+    const body = payload();
+    if (apply) Object.assign(body, { sourceReviewed: true, fingerprint: preview.value.fingerprint });
+    const { data } = await api.post(`/clients/${props.clientId}/intake-note/import-${apply ? 'reviewed' : 'preview'}`, body, { skipGlobalLoading: true });
+    if (run !== generation) return;
+    if (apply) emit('imported', data);
+    else preview.value = data;
   } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message || 'Import failed';
-  } finally {
-    importing.value = false;
-  }
+    if (run !== generation) return;
+    error.value = e.response?.data?.error?.message || 'The source could not be processed. Try again.';
+    if (apply && e.response?.status === 409) { preview.value = null; compared.value = false; }
+  } finally { if (run === generation) busy.value = false; }
 }
-
-async function evaluateJustification() {
-  const primary = diagnoses.value[0];
-  const just = diagnoses.value.map(d=>`${d.code}: ${d.justification || ''}`).join('\n\n');
-  if (!primary?.code || !just) return;
-  evaluating.value = true;
-  error.value = '';
-  try {
-    const coded = diagnoses.value
-      .filter((d) => String(d.code || '').trim())
-      .map((d) => ({
-        icd10Code: d.code,
-        description: d.description || ''
-      }));
-    const res = await api.post(
-      `/clients/${props.clientId}/intake-note/evaluate-diagnosis`,
-      {
-        icd10Code: primary.code,
-        description: primary.description,
-        justification: just,
-        diagnoses: coded
-      },
-      { skipGlobalLoading: true }
-    );
-    const ev = res?.data?.evaluation || {};
-    evaluationScore.value = ev.score ?? null;
-    evaluationSummary.value = ev.summary || '';
-    evaluationGaps.value = ev.gaps || '';
-  } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message || 'Evaluation failed';
-  } finally {
-    evaluating.value = false;
-  }
-}
-
-function diagnosesPayload() {
-  const just = diagnoses.value.map(d=>`${d.code}: ${d.justification || ''}`).join('\n\n');
-  return diagnoses.value.map((d, i) => ({
-    code: d.code,
-    description: d.description,
-    justification: String(d.justification || '').trim(),
-    isPrimary: i === 0,
-    evaluationScore: i === 0 ? evaluationScore.value : null,
-    evaluationSummary: i === 0 ? (evaluationSummary.value || null) : null
-  }));
-}
-
-async function onSaveClick() {
-  try {
-    await saveSections({ replace: false });
-  } catch {
-    // error already set
-  }
-}
-
-async function saveSections({ replace = false } = {}) {
-  if (!draftId.value) return;
-  saving.value = true;
-  error.value = '';
-  try {
-    await api.patch(`/clients/${props.clientId}/intake-note/${draftId.value}/sections`, {
-      sections: sections.value,
-      diagnoses: diagnosesPayload(),
-      diagnosticJustification: String(diagnosticJustification.value || '').trim() || null,
-      replace: !!replace
-    });
-  } catch (e) {
-    const msg = e.response?.data?.error?.message || e.message || 'Save failed';
-    const code = e.response?.data?.error?.code;
-    const canReplace = e.response?.status === 409
-      && (code === 'intake_already_finalized' || /already finalized/i.test(msg));
-    if (!replace && canReplace) {
-      // One-time chart setup: reopen finalized draft and retry once.
-      await api.patch(`/clients/${props.clientId}/intake-note/${draftId.value}/sections`, {
-        sections: sections.value,
-        diagnoses: diagnosesPayload(),
-        diagnosticJustification: String(diagnosticJustification.value || '').trim() || null,
-        replace: true
-      });
-      return;
-    }
-    error.value = msg;
-    throw e;
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function finalize() {
-  if (!draftId.value) return;
-  finalizing.value = true;
-  error.value = '';
-  try {
-    await saveSections({ replace: false });
-    try {
-      const res = await api.post(`/clients/${props.clientId}/intake-note/${draftId.value}/finalize`, {
-        goals: [],
-        replace: false
-      });
-      emit('finalized', res?.data || null);
-    } catch (e) {
-      const msg = e.response?.data?.error?.message || e.message || 'Finalize failed';
-      const code = e.response?.data?.error?.code;
-      const canReplace = e.response?.status === 409
-        && (code === 'intake_already_finalized' || /already finalized/i.test(msg));
-      if (canReplace) {
-        await saveSections({ replace: true });
-        const res = await api.post(`/clients/${props.clientId}/intake-note/${draftId.value}/finalize`, {
-          goals: [],
-          replace: true
-        });
-        emit('finalized', res?.data || null);
-        return;
-      }
-      throw e;
-    }
-  } catch (e) {
-    error.value = e.response?.data?.error?.message || e.message || 'Finalize failed';
-  } finally {
-    finalizing.value = false;
-  }
-}
+const inspect = () => request(false);
+const save = () => request(true);
 </script>
-
 <style scoped>
 .na-modal-backdrop {
   position: fixed;

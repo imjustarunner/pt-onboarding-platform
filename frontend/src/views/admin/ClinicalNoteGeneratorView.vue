@@ -399,6 +399,17 @@
           </button>
           <p v-else>Enter the actual duration or select an applicable service code.</p>
         </div>
+        <section v-if="privacyProposal && !chartNoteReadOnly && !signedNoteViewerId && !workspaceHydrateDepth" class="na-session-card" aria-label="Review privacy changes">
+          <h3>Review privacy changes</h3>
+          <p>Check that each replacement preserves who did what. You can revise the original wording before generating.</p>
+          <details v-for="change in privacyProposal.changes" :key="change.key" open>
+            <summary>{{ change.label }}</summary>
+            <p><strong>Current</strong> · {{ change.before }}</p>
+            <p><strong>Proposed</strong> · {{ change.after }}</p>
+          </details>
+          <button class="na-btn-outline" type="button" @click="applyPrivacyProposal">Use these replacements</button>
+          <button class="na-link-btn" type="button" @click="privacyProposal = null">Keep editing</button>
+        </section>
         <div v-if="workspaceHydrateDepth && !showAidPicker" class="na-session-loading" role="status">Loading the saved session and note…</div>
         <section v-if="!chartNoteReadOnly && !demoPresentation && !workspaceHydrateDepth" class="na-draft-continuity" aria-label="Draft saving and recovery">
           <p v-if="draftSaveFailure" role="alert">{{ draftSaveFailure }} <button type="button" class="na-btn-outline" :disabled="autosaveState === 'Saving…' || !!draftSaveConflict" @click="saveDraftNow">Try saving again</button></p>
@@ -1193,12 +1204,16 @@
           </div>
           <p v-else-if="phiNameHits.length" class="na-phi-warn" role="alert">Identifying details will be replaced with roles or redacted when you submit.</p>
           <ClinicalDictationButton v-if="!chartNoteReadOnly" v-model="inputText" :agency-id="noteAidAgencyId || currentAgencyId"
-            :label="isTerminationAid ? 'Dictate termination history' : 'Talk My Note'" :description="isTerminationAid ? 'Dictate course of care and termination details' : 'Dictate your own note'" :disabled="generating" :limit="isTerminationAid ? 1500000 : 12000" />
-          <textarea ref="narrativeInput" v-model="inputText" :aria-label="isTerminationAid ? 'Termination history' : 'Session Narrative'" class="na-textarea" rows="8" :maxlength="isTerminationAid ? 1500000 : 12000" :placeholder="isTerminationAid ? 'Describe the reason for termination, treatment provided, outcomes, and any corrections to the documented history.' : isTreatmentSummaryAid ? 'Add clinically relevant participation, impressions and history using roles instead of names.' : 'Describe what occurred, interventions used, the response, progress, and the next plan…'" />
+            :label="isTerminationAid ? 'Dictate termination history' : 'Talk My Note'" :description="isTerminationAid ? 'Dictate course of care and termination details' : 'Dictate your own note'" :disabled="generating" :limit="narrativeLimit" />
+          <textarea ref="narrativeInput" v-model="inputText" :aria-label="isTerminationAid ? 'Termination history' : 'Session Narrative'" class="na-textarea" rows="8" :maxlength="narrativeLimit" :placeholder="isTerminationAid ? 'Describe the reason for termination, treatment provided, outcomes, and any corrections to the documented history.' : isTreatmentSummaryAid ? 'Add clinically relevant participation, impressions and history using roles instead of names.' : 'Describe what occurred, interventions used, the response, progress, and the next plan…'" />
+          <button v-if="route.query.recordingId && !chartNoteReadOnly && !currentDraftArchivedAt && ['narriva','smart_notes'].includes(noteWriterMode)" type="button"
+            class="na-btn-outline" :disabled="narrivaTranscriptLoading || generating" @click="useFullRecordingTranscript">
+            {{ narrivaTranscriptLoading ? 'Loading full transcript…' : inputText?.trim() ? 'Replace narrative with full session transcript' : 'Use full session transcript' }}
+          </button>
           <p v-if="narrivaRecordingError" role="alert" class="error">{{ narrivaRecordingError }}</p><div v-if="narrivaRecordingText" class="narriva-privacy-hint"><p>A reviewed recording narrative is ready for this encounter.</p><button type="button" class="na-btn-outline" @click="applyNarrivaRecording(true)">Append recording narrative</button><button type="button" class="na-btn-outline" @click="applyNarrivaRecording(false)">Replace with recording narrative</button></div>
 
           <div class="na-input-footer">
-            <span class="na-char-count">{{ String(inputText || '').length }} / {{ isTerminationAid ? 1500000 : 12000 }}</span>
+            <span class="na-char-count">{{ String(inputText || '').length }} / {{ narrativeLimit }}</span>
             <label
               v-if="showInteractiveComplexityOption"
               class="na-toggle-row na-toggle-row--inline"
@@ -1254,6 +1269,8 @@
           <small v-if="generateError" class="error">{{ generateError }}</small>
         </section>
 
+        <NarrivaSourceComparison v-if="!signedNoteViewerId && !chartNoteReadOnly && outputObj?.meta?.progressEvidence?.version === 1"
+          :evidence="outputObj.meta.progressEvidence" :can-add="canAddInferredTechnique" @add="addInferredTechnique" />
         <p v-if="!needsActualProgressSession && !signedNoteViewerId && !isClientChartAid && !narrivaComplianceRequired && (inputText || displayPanels.length)" class="na-field-hint" role="status">Unlinked writing aid. You can generate, edit, save and copy this note. Narriva Compliance does not run on unlinked notes.</p>
         <details v-if="finalizedNarriva && !signedNoteViewerId && inputText" class="na-input-panel" open data-testid="generated-source-narrative">
           <summary>Session narrative used for this note</summary>
@@ -1806,6 +1823,7 @@ import ClinicalDraftHistory from '../../components/clinical/ClinicalDraftHistory
 import DraftTextComparison from '../../components/clinical/DraftTextComparison.vue';
 import { createClinicalDraftRecovery } from '../../utils/clinicalDraftRecovery.js';
 import { DURATION_PRESETS, durationLabel, projectedDurationMonths, setObjectiveCompletionTime } from '../../utils/treatmentPlanDuration';
+import NarrivaSourceComparison from '../../components/clinical/NarrivaSourceComparison.vue';
 import { narrivaIdentifierMatches } from '../../utils/narrivaIdentifierMatches.js';
 import { diagnosesMissingEventMonth, intakeSection, intakeDiagnoses, intakeAssessments, mergeGeneratedAssessment, generatedTreatmentPlan, intakeSectionsForRecord } from '../../utils/noteAidIntakeIntegration';
 import { splitTreatmentPlanSections } from '../../utils/treatmentPlanSections.js';
@@ -2219,6 +2237,19 @@ const narrativeInput = ref(null);
 const scrubbingIdentifiers = ref(false);
 const privacyNotice = ref('');
 let lastPrivacySnapshot = '';
+const privacyProposal = ref(null);
+function applyPrivacyProposal() {
+  const proposal = privacyProposal.value;
+  privacyProposal.value = null;
+  if (!proposal || !proposal.current()) {
+    generateError.value = 'The draft changed. Run the privacy check again.';
+    return false;
+  }
+  proposal.apply();
+  generateError.value = '';
+  privacyNotice.value = 'The reviewed details were replaced. Continue with your current note.';
+  return true;
+}
 async function scrubCurrentNoteText() {
   if (scrubbingIdentifiers.value) return false;
   const bindings = [];
@@ -2249,9 +2280,24 @@ async function scrubCurrentNoteText() {
       return false;
     }
     if (!data?.fields || bindings.some(field => typeof data.fields[field.key] !== 'string')) throw new Error('Privacy inspection returned incomplete text. Retry submission.');
-    for (const field of bindings) if (fields[field.key] !== data.fields[field.key]) field.write(data.fields[field.key]);
-    lastPrivacySnapshot = JSON.stringify([clientId, agencyId, source, data.fields]);
-    privacyNotice.value = data.changed ? 'Identifying details were replaced with roles or redacted in the current note. Review the updated text.' : '';
+    const editVersion = narrivaEditVersion;
+    const changed = bindings.filter(field => fields[field.key] !== data.fields[field.key]);
+    if (changed.length) {
+      const labels = { narrative: 'Session Narrative', transcript: 'Transcript', revision: 'Revision instruction', presentingProblem: 'Presenting problem', justification: 'Diagnostic justification' };
+      privacyProposal.value = {
+        changes: changed.map(({ key }) => ({ key, label: labels[key] || key.replace(/^section-/, ''), before: fields[key], after: data.fields[key] })),
+        current: () => isCurrent() && narrivaEditVersion === editVersion && !currentDraftArchivedAt.value && JSON.stringify(read()) === JSON.stringify(fields) && !chartNoteReadOnly.value && !signedNoteViewerId.value && !draftSaveConflict.value,
+        apply: () => {
+          for (const field of changed) field.write(data.fields[field.key]);
+          lastPrivacySnapshot = JSON.stringify([clientId, agencyId, source, data.fields]);
+        }
+      };
+      generateError.value = 'Review the proposed privacy changes before continuing.';
+      return false;
+    }
+    privacyProposal.value = null;
+    lastPrivacySnapshot = snapshot;
+    privacyNotice.value = '';
     generateError.value = '';
     return true;
   } catch (error) {
@@ -4138,7 +4184,7 @@ const narrivaNeedsExtendedReview = computed(() => (narrivaPendingConfirmation.va
   && Number(sessionDurationMinutes.value) >= 75 && (!narrivaServiceSnapshot.value?.extendedUnitsReviewed
     || Number(narrivaServiceSnapshot.value.durationMinutes) !== Number(sessionDurationMinutes.value)));
 const narrivaServicePending=computed(()=>!isClientChartAid.value && !!narrivaServiceSnapshot.value && (narrivaNeedsExtendedReview.value || !!narrivaServiceSnapshot.value.pendingServiceChange || !!narrivaPendingConfirmation.value || !!actualServiceCode.value && String(actualServiceCode.value).toUpperCase()!==String(narrivaServiceSnapshot.value.serviceCode || '').toUpperCase()));
-const narrivaRecordingText=ref(''),narrivaRecordingError=ref('');let narrivaRecordingRequest=0;
+const narrivaRecordingText=ref(''),narrivaRecordingError=ref(''),narrivaTranscriptLoading=ref(false);let narrivaRecordingRequest=0;
 const assessmentContext=ref(null),assessmentKind=ref('initial'),assessmentKindConfirmed=ref(false),diagnosesConfirmed=ref(false);
 const intakeDocumentationReviewed = ref(null);
 const initialIntakeDocumentation = computed(() => initialAssessmentDocumentationApplies(actualServiceCode.value, assessmentKind.value));
@@ -4381,12 +4427,46 @@ async function confirmNarrivaService(){
   finally{narrivaServiceSaving.value=false;}
 }
 
-async function loadNarrivaRecording(){
-  const recordingId=Number(route.query.recordingId),clientId=Number(effectiveClientId.value),agencyId=Number(noteAidAgencyId.value || currentAgencyId.value);
-  if(!recordingId || !clientId || !(sessionClinicalSessionId.value || sessionOfficeEventId.value))return;
-  const request=++narrivaRecordingRequest;narrivaRecordingText.value='';narrivaRecordingError.value='';
-  try{const {data}=await api.get(`/session-recordings/session/${recordingId}/narrative`,{params:{agencyId,clientId,clinicalSessionId:sessionClinicalSessionId.value || undefined,officeEventId:sessionOfficeEventId.value || undefined},skipGlobalLoading:true});if(request!==narrivaRecordingRequest || clientId!==Number(effectiveClientId.value))return;const text=data.narrative || '';if(!String(inputText.value || '').trim())inputText.value=text;else narrivaRecordingText.value=text;}catch{if(request===narrivaRecordingRequest)narrivaRecordingError.value='The recording narrative could not be loaded for this encounter. Your existing note is preserved.';}
+function recordingSourceContext() {
+  return [route.query.recordingId, authStore.user?.id, noteAidAgencyId.value || currentAgencyId.value,
+    effectiveClientId.value, sessionClinicalSessionId.value, sessionOfficeEventId.value, !!(chartNoteReadOnly.value || currentDraftArchivedAt.value)];
 }
+async function readRecordingSource(fullTranscript) {
+  const request = ++narrivaRecordingRequest;
+  const scope = recordingSourceContext();
+  const [recordingId, userId, agencyId, clientId, clinicalSessionId, officeEventId, readOnly] = scope;
+  const current = () => request === narrivaRecordingRequest && scope.every((value,i) => value === recordingSourceContext()[i]);
+  narrivaRecordingError.value = '';
+  narrivaRecordingText.value = '';
+  narrivaTranscriptLoading.value = false;
+  if (!recordingId || !userId || !agencyId || !clientId || (!clinicalSessionId && !officeEventId) || readOnly) return;
+  const previous = inputText.value;
+  const editVersion = narrivaEditVersion;
+  narrivaTranscriptLoading.value = fullTranscript;
+  try {
+    const {data} = await api.get(`/session-recordings/session/${recordingId}/narrative`, {
+      params:{agencyId,clientId,clinicalSessionId:clinicalSessionId || undefined,officeEventId:officeEventId || undefined,
+        ...(fullTranscript ? {source:'transcript'} : {})},skipGlobalLoading:true
+    });
+    if (!current()) return;
+    if (fullTranscript && (data.source !== 'transcript' || Number(data.recordingId) !== Number(recordingId)
+      || !['narriva','smart_notes'].includes(noteWriterMode.value))) throw Error('Source changed.');
+    const text = data.narrative || '';
+    if (fullTranscript) {
+      if (typeof text !== 'string' || !text.trim() || text.length > narrativeLimit.value) throw Error('Invalid transcript.');
+      if (inputText.value !== previous || narrivaEditVersion !== editVersion) {
+        narrivaRecordingError.value = 'Your narrative changed while the transcript loaded. Select the full transcript again to replace your current text.';
+        return;
+      }
+      inputText.value = text;
+    } else if (!String(inputText.value || '').trim()) inputText.value = text;
+    else narrivaRecordingText.value = text;
+  } catch (error) {
+    if (current()) narrivaRecordingError.value = error.response?.data?.error?.message || 'The recording source could not be loaded for this encounter. Your current narrative is preserved.';
+  } finally { if (current()) narrivaTranscriptLoading.value = false; }
+}
+const loadNarrivaRecording = () => readRecordingSource(false);
+const useFullRecordingTranscript = () => readRecordingSource(true);
 function applyNarrivaRecording(append){inputText.value=append && String(inputText.value || '').trim()?`${inputText.value}\n\n${narrivaRecordingText.value}`:narrivaRecordingText.value;narrivaRecordingText.value='';}
 const canAddEncounterRisk = computed(() => !!effectiveClientId.value && !signedNoteViewerId.value && !chartNoteReadOnly.value
   && sessionClientPresent.value !== false && !isTerminationAid.value && !isReviewOnlyAid.value && !isClientChartAid.value && !isSessionlessAid.value);
@@ -4773,7 +4853,7 @@ async function useDraftText(text, { historyId = null, scopeKey, comparisonFinger
   pendingTextRestore.value = { historyId, scopeKey, basePayload, recoverySource };
   inputText.value = clean.inputText;
   const meta = { ...(outputObj.value?.meta || {}) };
-  for (const key of Object.keys(meta)) if (/generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete meta[key];
+  for (const key of Object.keys(meta)) if (/progressEvidence|generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete meta[key];
   outputObj.value = { ...(outputObj.value || {}), meta, sections: clean.sections };
   if (clean.smartNotes && useCsNoteBuildPathway.value) csNoteBuildState.value = { ...csNoteBuildState.value, ...clean.smartNotes,
     startConfirmed: false, endConfirmed: false, participantsConfirmed: false, planAccepted: false };
@@ -6821,6 +6901,19 @@ const panelText = (panel) => {
   return panel?.text || '';
 };
 
+function canAddInferredTechnique(item) {
+  if (!item?.label || !outputObj.value?.meta?.progressEvidence?.suggestions?.includes(item)
+      || chartNoteReadOnly.value || signedNoteViewerId.value || currentDraftArchivedAt.value || draftSaveConflict.value
+      || workspaceHydrateDepth.value || generating.value || approvingNote.value || pendingTextRestore.value) return false;
+  const current = sectionOverrides.Interventions ?? outputObj.value.sections?.Interventions ?? '';
+  return !current.split(/[,;\n]/).some(s => s.trim().toLowerCase() === item.label.trim().toLowerCase());
+}
+function addInferredTechnique(item) {
+  if (!canAddInferredTechnique(item)) return;
+  const current = sectionOverrides.Interventions ?? outputObj.value.sections?.Interventions ?? '';
+  sectionOverrides.Interventions = [current.trim(), item.label.trim()].filter(Boolean).join(', ');
+}
+
 function setProjectedTime(panel, value) {
   const months = Number(value);
   if (!DURATION_PRESETS.includes(months) || chartNoteReadOnly.value) return;
@@ -7244,7 +7337,7 @@ const autosave = async ({ forApproval = false, forGeneration = false, confirmRes
           startConfirmed: false, endConfirmed: false, participantsConfirmed: false, planAccepted: false };
       }
       for (const key of Object.keys(restoredPayload.outputJson.meta || {})) {
-        if (/generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete restoredPayload.outputJson.meta[key];
+        if (/progressEvidence|generationReceipt|reviewToken|reviewId|reviewReceipt|quickSign|complianceReview|approvedReview|sectionOverrides|draftApproval|approvalToken|narrivaReview|narrivaPreflight/i.test(key)) delete restoredPayload.outputJson.meta[key];
       }
       lastSavedDraftPayload = restoredPayload;
       lastSavedDraftFingerprint = draftPayloadFingerprint(restoredPayload);
@@ -7841,12 +7934,14 @@ const isConsentTaskFinalized = async (taskId) => {
 
 const transcriptSource = ref('');
 
+const narrativeLimit = computed(() => isTerminationAid.value ? 1500000 : ['narriva','smart_notes'].includes(noteWriterMode.value) ? 150000 : 12000);
 const appendTranscript = (text) => {
   const trimmed = String(text || '').trim();
   if (!trimmed) return;
   const current = String(inputText.value || '');
   const combined = `${current}${current && !current.endsWith(' ') ? ' ' : ''}${trimmed}`.trim();
-  inputText.value = combined.slice(0, isTerminationAid.value ? 1500000 : 12000);
+  inputText.value = combined;
+  if (combined.length > narrativeLimit.value) generateError.value = `This transcript exceeds the ${narrativeLimit.value.toLocaleString()}-character generation limit. Review the complete text before generating.`;
   scheduleAutosave(800);
 };
 
@@ -8189,10 +8284,10 @@ const generateNote = async ({ backgroundReview = false } = {}) => {
         selectedAid.value.systemPrompt || '',
         selectedAid.value.trainingNotes || ''
       ].filter(Boolean).join('\n');
-      generateInput = `${customBits}\n\n${generateInput}`.slice(0, 12000);
+      generateInput = `${customBits}\n\n${generateInput}`;
     }
     if (!directDraft && !narrivaPreGenerationRequired.value && String(actualServiceCode.value || '').toUpperCase() === '90839') {
-      generateInput = `${CRISIS_90839_SERVICE_DESCRIPTION}\n\n${generateInput}`.slice(0, 12000);
+      generateInput = `${CRISIS_90839_SERVICE_DESCRIPTION}\n\n${generateInput}`;
     }
     if (isTerminationAid.value) fd.append('termination', JSON.stringify(terminationMetadata()));
     if (sessionDurationMinutes.value != null) fd.append('durationMinutes', String(sessionDurationMinutes.value));
@@ -12086,7 +12181,7 @@ watch(
   }
 );
 
-watch([() => route.query.recordingId,effectiveClientId,sessionClinicalSessionId,sessionOfficeEventId],loadNarrivaRecording);
+watch(recordingSourceContext, loadNarrivaRecording, { immediate: true });
 watch([sessionClinicalSessionId,noteAidAgencyId,effectiveClientId],loadNarrivaEncounterService);
 watch([noteAidAgencyId, currentAgencyId], loadNarrivaGeneratorMappings);
 watch([actualServiceCode, selectedProgramId, narrivaUnderlyingCode], syncMappedNarrivaTool);
@@ -12209,6 +12304,11 @@ onBeforeUnmount(() => {
     // ignore
   }
 });
+watch(() => [effectiveClientId.value, noteAidAgencyId.value || currentAgencyId.value, draftId.value, sessionClinicalSessionId.value,
+  workspaceHydrateDepth.value, chartNoteReadOnly.value, signedNoteViewerId.value], () => {
+  privacyProposal.value = null;
+  lastPrivacySnapshot = '';
+}, { flush: 'sync' });
 </script>
 
 <style scoped>

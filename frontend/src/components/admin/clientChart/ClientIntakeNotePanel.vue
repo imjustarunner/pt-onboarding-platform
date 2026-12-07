@@ -42,7 +42,7 @@
               :disabled="busy || isHistoricalView"
               @click="runMoreAction('import')"
             >
-              {{ draft?.status === 'final' ? 'Replace / re-import intake' : 'Import pasted intake' }}
+              {{ draft?.status === 'final' ? 'Import a separate intake' : 'Import pasted intake' }}
             </button>
           </div>
         </div>
@@ -173,6 +173,8 @@
             <details>
               <summary>{{ draft.recordsImport ? 'Original imported intake' : 'Source used to prepare this draft' }}</summary>
               <p v-if="!draft.recordsImport">Check the draft against the source and correct unsupported observations, risk findings and diagnoses.</p>
+              <p v-if="draft.sourceReview?.importedDocument">Document #{{ draft.sourceReview.importedDocument.documentId }} · extraction #{{ draft.sourceReview.importedDocument.requestId }}</p>
+              <p v-if="draft.sourceReview?.unresolvedSourceLines?.length">Source lines marked for review · {{ draft.sourceReview.unresolvedSourceLines.map(row => row.line).join(', ') }}</p>
               <pre class="cin-section__body">{{ draft.sourceReview?.sourceText || 'The original source could not be loaded.' }}</pre>
             </details>
           </section>
@@ -320,7 +322,7 @@
       :open="showImport"
       :client-id="Number(clientId)"
       @close="showImport = false"
-      @finalized="onImportFinalized"
+      @imported="onIntakeImported"
     />
   </div>
 </template>
@@ -763,10 +765,10 @@ function formatGoal(goal) {
   return parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join('\n');
 }
 
-async function onImportFinalized() {
+async function onIntakeImported(result) {
   showImport.value = false;
-  viewingHistoryId.value = null;
-  await load();
+  viewingHistoryId.value = result.draftId;
+  await load({ draftId: result.draftId });
 }
 
 function runMoreAction(action) {
