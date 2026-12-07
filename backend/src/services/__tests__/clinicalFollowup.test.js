@@ -19,7 +19,8 @@ it('preserves an explicit chart correction when a previously approved plan is fu
 it.each([
   [['F41.1','Z63.4'],['90834'],true,true], [['F41.1','R45.82'],['90834'],false,true],
   [['Z63.4','F41.1'],['90834'],true,false], [['R69'],['H0002'],true,true],
-  [['R69'],['H0002'],false,false], [['R69'],['H0002','90834'],true,false]
+  [['R69'],['H0002'],false,false], [['R69'],['H0002','90834'],true,false],
+  [['F41.1'],['90834','H0002'],false,false], [['F41.1'],['90834','H0002'],true,true]
 ])('enforces insurance primary and Medicaid screening scope %j %j', (codes,services,medicaid,allowed)=>{
   expect(insuranceClaimPrimaryIssue({codes,services,medicaid})===null).toBe(allowed);
 });
