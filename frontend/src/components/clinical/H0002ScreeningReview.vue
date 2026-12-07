@@ -27,6 +27,8 @@
                 <button type="button" :disabled="!forwardProvider || saving" @click="forward">Save and forward screening</button>
               </details>
             </section>
+            <section v-if="data.coverage?.medicaid === false" class="language-box" role="alert"><strong>This screening cannot be performed under this workflow.</strong><p>{{ data.coverage.reason }} H0002 review is Medicaid only. Confirm coverage in the client’s Insurance record, or close this task without screening.</p><button v-if="!data.signedAt" type="button" :disabled="saving" @click="closeWithoutScreening('medicaid_not_confirmed')">Close task — Medicaid not confirmed</button></section>
+            <section v-if="!data.roiOnly && !effectivePsc.complete && !data.signedAt" class="language-box"><strong>The source answers are incomplete.</strong><p>Review the source packet and transcribe any documented answers. Missing answers must stay unanswered. If this source cannot support a screening, close this task without a screening signature or billing. The packet and saved work stay on file.</p><button type="button" :disabled="saving" @click="closeWithoutScreening('incomplete_source')">Close task — incomplete source</button></section>
             <section v-if="data.roiOnly" class="language-box"><strong>This is a Release of Information, not a screening.</strong><p>No screening signature is needed for this submission. Close this mistaken task without signing; the ROI and your saved work remain in the chart.</p><button v-if="!data.signedAt" type="button" :disabled="saving" @click="closeRoi">Close ROI task without signing</button></section>
             <p v-if="!data.roiOnly && !effectivePsc.complete" role="alert" class="error">{{ effectivePsc.invalid ? 'Invalid screening: too many missing items.' : 'The screening is incomplete.' }} {{ effectivePsc.answered }}/17 valid answers. Check the source packet below. Transcribe answers only when they are present on paper; otherwise obtain the missing responses before signing.</p>
             <p v-if="!data.roiOnly && needsSafetyReview" role="alert" class="error"><strong>Reported safety concern: {{ review.safetyConcern || 'Review the reported history below.' }}</strong> Describe it in the presenting problem and document the assessment and follow-up before confirming review.</p>
@@ -116,7 +118,7 @@ const effectivePsc=computed(()=>{
 const suggestedOutcome=computed(()=>review.paperTranscription?(effectivePsc.value.complete&&effectivePsc.value.total>=15?'meets':'further_evaluation'):data.value?.suggestedOutcome);
 const needsSafetyReview=computed(()=>data.value?.safetyFlag || !!review.safetyConcern.trim());
 const encounterComplete=computed(()=>review.dateOfService && Number(review.durationMinutes)>0 && /^\d{2}:\d{2}$/.test(review.startTime) && /^\d{2}:\d{2}$/.test(review.endTime) && (Number(review.endTime.slice(0,2))*60+Number(review.endTime.slice(3)))-(Number(review.startTime.slice(0,2))*60+Number(review.startTime.slice(3)))===Number(review.durationMinutes) && review.participants.trim() && typeof review.patientPresent==='boolean' && review.serviceDetailsConfirmed);
-const canSign = computed(() => !data.value?.roiOnly && encounterComplete.value && (!review.paperTranscription || (review.paperDocumentId && review.paperSourceConfirmed)) && effectivePsc.value.complete && !Object.values(effectivePsc.value.subscales || {}).some(s=>s.score==null)
+const canSign = computed(() => data.value?.coverage?.medicaid !== false && !data.value?.roiOnly && encounterComplete.value && (!review.paperTranscription || (review.paperDocumentId && review.paperSourceConfirmed)) && effectivePsc.value.complete && !Object.values(effectivePsc.value.subscales || {}).some(s=>s.score==null)
   && review.assessment.trim().length>=3 && review.followUp.trim().length>=3 && review.presentingProblem.trim().length>=3 && review.locationConfirmed
   && review.reviewConfirmed && review.accurateAndComplete && review.medicalNecessityAttested
   && (!needsSafetyReview.value || (review.safetyReviewed && review.safetyConcern.trim()))
@@ -184,6 +186,13 @@ async function openPacket(doc){
   }
   review.paperDocumentId=Number(doc.id);review.paperSourceConfirmed=false;
  }catch{if(request===packetRequest)packetError.value='Could not open this document.';}
+}
+async function closeWithoutScreening(reason){
+  if(!data.value || data.value.signedAt || saving.value)return;
+  clearTimeout(timer);saving.value=true;error.value='';
+  try{const result=await api.post(`${endpoint()}/close-without-screening`,{agencyId:props.agencyId,sourceHash:data.value.sourceHash,reason},{skipGlobalLoading:true});ready=false;emit('saved',result.data);emit('close');}
+  catch(failure){error.value=failure.response?.data?.error?.message || 'The task could not be closed. Refresh its source and retry.';}
+  finally{saving.value=false;}
 }
 async function closeRoi(){
   saving.value=true;error.value='';

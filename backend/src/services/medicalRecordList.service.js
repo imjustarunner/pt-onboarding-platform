@@ -1,3 +1,8 @@
+import {readIntakeAmendments} from './intakeSectionAmendment.service.js';
+import ClinicalNoteDraft from '../models/ClinicalNoteDraft.model.js';
+import {matchEncounterDraft} from './billingEncounterClinical.service.js';
+import {intakeDiagnoses} from './intakeDraftReview.service.js';
+import {reviewedDiagnosisRows} from '../../../frontend/src/utils/diagnosisContent.js';
 import { intakeDraftChartSummary } from './intakeDraftReview.service.js';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
@@ -266,12 +271,16 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
     claims = [];
   }
 
-  const [intakeRows] = await pool.execute(`SELECT id,client_id,agency_id,status,service_code,session_context_enc,scrubbed_input_enc,created_at,updated_at,finalized_at FROM client_intake_note_drafts WHERE client_id IN (${clientIn}) AND agency_id IN (${inList}) AND status!='failed' ORDER BY created_at DESC LIMIT ${lim}`, [...clientIds,...agencyIds]);
+  const [intakeRows] = await pool.execute(`SELECT id,client_id,agency_id,status,service_code,session_context_enc,scrubbed_input_enc,note_body_enc,note_sections_json_enc,confirmed_dx_json,suggested_dx_json,created_at,updated_at,finalized_at FROM client_intake_note_drafts WHERE client_id IN (${clientIn}) AND agency_id IN (${inList}) AND status!='failed' ORDER BY created_at DESC LIMIT ${lim}`, [...clientIds,...agencyIds]);
+  for (const row of intakeRows || []) if(row.status==='final') {
+    const reviewed=await readIntakeAmendments({agencyId:row.agency_id,clientId:row.client_id,intakeDraftId:row.id,source:row});
+    row.reviewedDiagnoses=reviewed.diagnoses;
+  }
   const importedIntakes=(intakeRows||[]).map(row=>({...row,...intakeDraftChartSummary(row)})).filter(row=>row.records_import).map(row=>({
     id:`intake:${row.id}`,record_key:`intake:${row.id}`,intake_draft_id:row.id,source_client_id:row.client_id,agency_id:row.agency_id,
     service_date:row.date_of_service,created_at:row.created_at,service_code:row.service_code,
     note_status:'imported',display_state:'imported',records_import:true,non_billable:true,billing_attached:false,
-    clinical_session_id:null,clinical_note_id:null
+    clinical_session_id:null,clinical_note_id:null,diagnosis_text:reviewedDiagnosisRows(row.reviewedDiagnoses || intakeDiagnoses(row.confirmed_dx_json || row.suggested_dx_json)).diagnoses.map(d=>[d.icd10_code,d.description].filter(Boolean).join(' — ')).join('; ') || null
   }));
   const hasEnded = row => {
     const end = parseUtcDate(row.scheduled_end_at || row.end_at || row.scheduled_start_at || row.start_at);
@@ -291,7 +300,9 @@ export async function listClientMedicalRecordRows({ agencyId, clientId, limit = 
   const pastEncounters = encounters.filter(row => {
     return hasEnded(row) && (!row.service_date || String(row.service_date).slice(0, 10) <= today);
   });
-  return [...pastEncounters,...importedIntakes].sort((a,b)=>new Date(b.service_date||b.created_at||0)-new Date(a.service_date||a.created_at||0)).slice(0,lim);
+  const drafts=await ClinicalNoteDraft.listEncounterReferencesForUser(null,pastEncounters,pool,{includeOtherProviders:true});
+  const documented=pastEncounters.map(row=>{const draft=row.note_status!=='signed' && matchEncounterDraft(row,drafts);return draft?{...row,note_status:'draft',draft_id:Number(draft.id),draft_owner_user_id:Number(draft.user_id)}:row;});
+  return [...documented,...importedIntakes].sort((a,b)=>new Date(b.service_date||b.created_at||0)-new Date(a.service_date||a.created_at||0)).slice(0,lim);
 }
 
 export default { listClientMedicalRecordRows };

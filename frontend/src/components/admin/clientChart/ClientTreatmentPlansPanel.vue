@@ -581,7 +581,7 @@ function isLearningConcernCode(code) {
 function planTitle(plan) {
   const fallback = isLearning.value ? 'Learning plan' : 'Treatment plan';
   const status = String(plan?.status || '').toLowerCase();
-  const raw = String(plan?.title || plan?.plan_title || '').trim();
+  const raw = String(plan?.title || plan?.plan_title || '').trim().replace(/\s*[—–-]\s*provider finalization required$/i, '');
   if (status === 'discarded' || status === 'superseded' || status === 'inactive') {
     if (/draft/i.test(raw)) return 'Discarded treatment plan draft';
     return raw || `${fallback} (archived)`;

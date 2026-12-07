@@ -4,6 +4,7 @@ import { linkImportedPlannedServices } from '../services/noteAidPlannedClaim.ser
 import { reconcileBookedSessionWork } from '../services/bookedSessionWorkQueue.service.js';
 import { reconcileIntakeTreatmentPlanWork } from '../services/intakeTreatmentPlanWork.service.js';
 import { logAuditEvent } from '../services/auditEvent.service.js';
+import { h0002TaskAccess } from '../services/h0002TaskAccess.service.js';
 
 function safeInt(v) {
   const n = Number(v);
@@ -20,6 +21,7 @@ export async function listNoteAidWorkQueue(req, res) {
     try { await reconcileIntakeTreatmentPlanWork(req.user, agencyId); }
     catch { console.warn('[my-work] Initial treatment-plan tasks could not be reconciled.'); }
     const items = await NoteAidWorkQueueItem.listForUser(userId, { agencyId });
+    items.push(...await h0002TaskAccess.pending(req.user,{agencyId}));
     return res.json({ items });
   } catch (error) {
     console.error('listNoteAidWorkQueue:', error);

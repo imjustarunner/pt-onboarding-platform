@@ -37,8 +37,11 @@ export async function readIntakeAmendments({agencyId,clientId,intakeDraftId,sour
   WHERE a.agency_id=? AND a.client_id=? AND a.intake_draft_id=? ORDER BY a.id`,[agencyId,clientId,intakeDraftId]);
  const amendments=rows.map(row=>({...row,changes:parse(maybeDecryptNotePayload(row.changes_enc)) || []}));
  const original=sourceSections(source),sections=applyIntakeAmendments(original,amendments);
+ const diagnosisChange=amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
+ const confirmed=intakeDiagnoses(source.confirmed_dx_json);
+ const diagnoses=diagnosisChange ? intakeDiagnoses(diagnosisChange.after) : confirmed.length ? confirmed : intakeDiagnoses(source.suggested_dx_json);
  return {sourceHash:hash([source.id,source.note_body_enc,source.note_sections_json_enc,amendments.filter(a=>a.approved_at).map(a=>a.content_hash)]),
-  original,sections,amendments:amendments.map(({changes_enc,...row})=>row)};
+  original,sections,diagnoses,amendments:amendments.map(({changes_enc,...row})=>row)};
 }
 async function sourceFor(user,agencyId,clientId,intakeDraftId) {
  await requireNarrivaClient(user,agencyId,clientId);
@@ -79,7 +82,7 @@ export async function signIntakeSectionAmendment(user,scope,input,{database=clin
   if(head.pending_id)throw fail('Review the pending intake amendment before creating another version.');
   const current=await readIntakeAmendments({...scope,source},db);
   if(current.sourceHash!==input.sourceHash)throw fail('This intake changed. Reload its sections before signing.');
-  if(!Array.isArray(input.sections) || !input.sections.length || input.sections.length>50)throw fail('Select the intake sections to amend.',400);
+  if(!Array.isArray(input.sections) || (!input.sections.length && input.diagnoses===undefined) || input.sections.length>50)throw fail('Select the intake sections to amend.',400);
   const keys=new Set(),changes=[];
   for(const section of input.sections){
    const before=current.sections.find(row=>row.key===section.key);

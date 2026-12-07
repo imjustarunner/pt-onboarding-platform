@@ -1,3 +1,4 @@
+import {generalTaskSql} from '../utils/taskPresentation.js';
 import pool from '../config/database.js';
 import { assertProviderUpdateTaskStatus } from '../services/providerUpdateTasks.service.js';
 import {assertCountersignTaskCompletion} from '../services/documentCountersignTasks.service.js';
@@ -395,7 +396,7 @@ class Task {
   static _buildTeamTasksWhere(uid, agencyId, filters = {}) {
     const aid = parseInt(agencyId, 10);
     let where = `
-      WHERE ${this._privateVisibleSql('t')}
+      WHERE ${generalTaskSql('t')} AND ${this._privateVisibleSql('t')}
         AND (
           t.assigned_to_agency_id = ?
           OR (t.task_list_id IS NOT NULL AND EXISTS (
@@ -480,7 +481,7 @@ class Task {
       LEFT JOIN agency_departments ad ON ad.id = t.department_id
       LEFT JOIN outreach_schools os ON os.id = t.outreach_school_id
       LEFT JOIN users assignee ON assignee.id = t.assigned_to_user_id
-      WHERE ${this._privateVisibleSql('t')}
+      WHERE ${generalTaskSql('t')} AND ${this._privateVisibleSql('t')}
         AND (
         t.assigned_to_user_id = ?
         OR EXISTS (SELECT 1 FROM task_collaborators tc WHERE tc.task_id = t.id AND tc.user_id = ?)
@@ -565,7 +566,7 @@ class Task {
           END as assignment_type
         FROM tasks t
         LEFT JOIN task_lists tl ON tl.id = t.task_list_id
-        WHERE (
+        WHERE ${generalTaskSql('t')} AND (
           t.assigned_to_user_id = ?
           OR (t.assigned_to_role IS NOT NULL AND t.assigned_to_user_id IS NULL AND EXISTS (
             SELECT 1 FROM users u 
@@ -827,7 +828,7 @@ class Task {
   }
 
   static async findByAgency(agencyId, filters = {}) {
-    let query = 'SELECT * FROM tasks WHERE assigned_to_agency_id = ?';
+    let query = `SELECT * FROM tasks WHERE ${generalTaskSql('')} AND assigned_to_agency_id = ?`;
     const params = [agencyId];
 
     if (filters.taskType) {
@@ -850,7 +851,7 @@ class Task {
   }
 
   static async findByRole(role, agencyId = null, filters = {}) {
-    let query = 'SELECT * FROM tasks WHERE assigned_to_role = ?';
+    let query = `SELECT * FROM tasks WHERE ${generalTaskSql('')} AND assigned_to_role = ?`;
     const params = [role];
 
     if (agencyId) {
@@ -1138,7 +1139,7 @@ class Task {
   }
 
   static async getAll(filters = {}) {
-    let query = 'SELECT * FROM tasks WHERE 1=1';
+    let query = `SELECT * FROM tasks WHERE ${generalTaskSql('')}`;
     const params = [];
 
     if (filters.taskType) {

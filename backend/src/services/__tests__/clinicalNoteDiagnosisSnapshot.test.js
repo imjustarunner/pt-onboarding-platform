@@ -1,0 +1,5 @@
+import {it,expect} from 'vitest';
+import {clinicalNoteDiagnosisCodes} from '../clinicalNoteDiagnosisSnapshot.js';
+it('retains the signed primary and all secondaries independently of later chart changes',()=>{const note={metadata_json:{structuredChart:{diagnoses:[{code:'Z63.4'},{icd10_code:'F91.8',is_primary:1,justification:'Signed evidence'}]},diagnosisCodes:['F91.8','Z63.4']}};expect(clinicalNoteDiagnosisCodes(note)).toEqual(['F91.8','Z63.4']);expect(note.metadata_json.structuredChart.diagnoses[0].code).toBe('Z63.4');});
+it('rejects conflicting frozen code lists rather than choosing one for a claim',()=>{expect(()=>clinicalNoteDiagnosisCodes({metadata_json:{structuredChart:{diagnoses:[{code:'F41.1'}]},diagnosisCodes:['F91.8']}})).toThrow('snapshot is inconsistent');});
+it('supports legacy intake rows and metadata without inventing diagnoses',()=>{expect(clinicalNoteDiagnosisCodes({metadata_json:JSON.stringify({structuredChart:{intakeDiagnoses:[{icd10Code:'F41.9'}]}})})).toEqual(['F41.9']);expect(clinicalNoteDiagnosisCodes({metadata_json:{}})).toEqual([]);});

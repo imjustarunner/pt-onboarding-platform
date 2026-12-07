@@ -1,3 +1,5 @@
+import {clinicalNoteDiagnosisCodes} from '../services/clinicalNoteDiagnosisSnapshot.js';
+import {loadCurrentClinicalDiagnoses} from '../services/currentClinicalDiagnoses.service.js';
 import { requireClientServiceKind } from '../services/clientServiceContext.service.js';
 import { parseUtcDate } from '../utils/officeEventDateTime.util.js';
 import clinicalAppointmentAlerts from '../services/clinicalAppointmentAlerts.service.js';
@@ -21,7 +23,6 @@ import pool from '../config/database.js';
 import { maybeEncryptNotePayload } from '../services/clinicalNoteCrypto.service.js';
 import { protectNarrivaPreflightMetadata } from '../services/narrivaRiskAssessment.service.js';
 import {
-  getPrimaryClinicalDiagnosis,
   attachDiagnosisToClinicalNote
 } from '../services/clinicalDiagnosisAttach.service.js';
 import {
@@ -378,6 +379,7 @@ export const createSessionNote = async (req, res, next) => {
         throw Object.assign(new Error('The saved draft belongs to a different client or session. Open its original appointment.'),{status:409});
       }
       metadata=await protectNarrivaPreflightMetadata({metadata,draft:sourceDraft,session,authorUserId:req.user.id,notePayload:notePayloadRaw});
+      clinicalNoteDiagnosisCodes({metadata_json:metadata});
     };
     let note = null;
     if (draftIdMeta) {
@@ -481,21 +483,23 @@ export const createSessionNote = async (req, res, next) => {
 
     // Attach primary diagnosis + justification snapshot when available (intake chart spine).
     try {
-      let primaryDiagnosisId = parseIntValue(req.body?.primaryDiagnosisId);
-      let diagnosticJustification = req.body?.diagnosticJustification
-        ? String(req.body.diagnosticJustification).trim()
-        : null;
-      if (!primaryDiagnosisId) {
-        const primary = await getPrimaryClinicalDiagnosis({
-          agencyId: session.agency_id,
-          clientId: session.client_id
-        });
-        if (primary) {
-          primaryDiagnosisId = primary.id;
-          if (!diagnosticJustification && primary.justification) {
-            diagnosticJustification = String(primary.justification);
-          }
-        }
+      // Match the actual frozen primary, never a stale chart primary or an unscoped ID.
+      const frozenCodes = clinicalNoteDiagnosisCodes({metadata_json:metadata});
+      const structured = metadata.structuredChart || {};
+      const frozenRows = structured.diagnoses?.length ? structured.diagnoses : structured.intakeDiagnoses || [];
+      const primaryRow = frozenRows.find(row => String(row.icd10_code || row.icd10Code || row.code || '').toUpperCase() === frozenCodes[0]);
+      let primaryDiagnosisId = parseIntValue(req.body?.primaryDiagnosisId || primaryRow?.id);
+      let diagnosticJustification = String(primaryRow?.justification || req.body?.diagnosticJustification || '').trim() || null;
+      if (primaryDiagnosisId) {
+        const [[linked]] = await clinicalDatabase.execute('SELECT id,icd10_code,justification FROM clinical_diagnoses WHERE id=? AND agency_id=? AND client_id=?',[primaryDiagnosisId,session.agency_id,session.client_id]);
+        if (!linked || frozenCodes.length && String(linked.icd10_code).toUpperCase() !== frozenCodes[0]) primaryDiagnosisId = null;
+        else if (!diagnosticJustification) diagnosticJustification = linked.justification;
+      }
+      if (!primaryDiagnosisId && !frozenCodes.length) {
+        const current = await loadCurrentClinicalDiagnoses({agencyId:session.agency_id,clientId:session.client_id});
+        const primary = current.diagnoses[0];
+        primaryDiagnosisId = primary?.id || null;
+        diagnosticJustification ||= primary?.justification || null;
       }
       if (primaryDiagnosisId && note?.id) {
         await attachDiagnosisToClinicalNote({

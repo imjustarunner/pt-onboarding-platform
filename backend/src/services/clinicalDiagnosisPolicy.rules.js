@@ -28,6 +28,19 @@ export function primaryDiagnosisAllowed(code, { age, serviceCode, sdohServiceEli
   if (inDiagnosisRange(normalized,'F84.0','F84.9')) return age != null && age < 21 && AUTISM_PSYCHOTHERAPY_CODES.has(service);
   return age != null && age < 21 && sdohEligible && (SDOH_DIAGNOSIS_RANGES.some(([a,b])=>inDiagnosisRange(normalized,a,b)) || ['R69','Z03.89'].includes(normalized));
 }
+function primaryCoverageReason(code,{age,serviceCode,sdohServiceEligible}) {
+  if(inDiagnosisRange(code,'F84.0','F84.9')) {
+    if(age==null) return 'Primary autism coverage requires a verified age under 21. Review the client’s date of birth.';
+    if(age>=21) return `Primary autism coverage requires age under 21; the client is ${age} on the service date.`;
+    return `Primary autism coverage does not permit service ${serviceCode || '(not selected)'}. Select an allowed psychotherapy service only if it matches the service performed.`;
+  }
+  if(SDOH_DIAGNOSIS_RANGES.some(([a,b])=>inDiagnosisRange(code,a,b)) || ['R69','Z03.89'].includes(code)) {
+    if(age==null || age>=21) return 'This SDOH primary diagnosis requires a verified age under 21 and an eligible service. Review the date of birth and primary diagnosis.';
+    if(sdohServiceEligible===false) return 'The agency’s verified SDOH service list does not permit this service for a primary SDOH diagnosis.';
+    return `Service ${serviceCode || '(not selected)'} is not eligible for this primary SDOH diagnosis.`;
+  }
+  return 'This code is outside the organization’s permitted primary diagnosis ranges. Select an appropriate covered primary diagnosis; a valid ICD code alone does not establish primary coverage.';
+}
 export function diagnosisAlerts(diagnoses, { asOfDate = new Date().toISOString().slice(0,10) } = {}) {
   const today = dateValue(asOfDate), alerts = [];
   if (!today) return alerts;
@@ -48,22 +61,34 @@ export function diagnosisAlerts(diagnoses, { asOfDate = new Date().toISOString()
   }
   return alerts;
 }
-export function evaluateDiagnosisRules({ diagnoses = [], credentialTier, supervised = false, nonFAllowed = false, age, serviceCode, sdohServiceEligible, asOfDate, progressSignature = false } = {}) {
-  const blockers=[], warnings=[], ordered=diagnoses.filter(d=>d.concern_kind !== 'learning_concern');
+export function evaluateDiagnosisRules({ diagnoses = [], credentialTier, supervised = false, nonFAllowed = true, payerProgram = null, age, serviceCode, sdohServiceEligible, asOfDate, progressSignature = false } = {}) {
+  const blockers=[], issues=[], warnings=[], ordered=diagnoses.filter(d=>d.concern_kind !== 'learning_concern');
+  const block = (code, message, diagnosis = {}, diagnosisIndex = null, field = 'code') => {
+    blockers.push(message);
+    issues.push({code,message,section:'Diagnoses',field,diagnosisIndex,diagnosisId:diagnosis.id || null,icd10Code:normalizeDiagnosisCode(diagnosis.icd10_code || diagnosis.icd10Code || diagnosis.code)});
+  };
   const primaryIndex=Math.max(0,ordered.findIndex(d=>d.is_primary===1 || d.isPrimary===true));
-  if(asOfDate && !diagnosisCatalogForDate(asOfDate)) blockers.push('The ICD-10-CM catalog for this date of service must be verified before billing.');
+  if(asOfDate && !diagnosisCatalogForDate(asOfDate)) block('diagnosis_catalog_unavailable','The ICD-10-CM catalog for this date of service must be verified before billing.');
   const screening=String(serviceCode || '').toUpperCase()==='H0002';
   for(const [index,d] of ordered.entries()) {
     const code=normalizeDiagnosisCode(d.icd10_code || d.icd10Code || d.code);
-    if(!validDiagnosisCode(code, asOfDate)) blockers.push(`${code || 'Diagnosis'}: enter a valid ICD-10-CM code.`);
-    if(['bachelors','qbha'].includes(credentialTier) && code.startsWith('F') && !d.establishedByQualifiedClinician && !d.review?.evidenceVerified) blockers.push(`${code}: bachelor's-level and QBHA providers require a verified diagnosing clinician or supporting outside professional documentation to carry an F diagnosis.`);
-    if(!String(d.justification || '').trim() && !(screening && code==='R69') && (!progressSignature || index===primaryIndex)) blockers.push(`${code}: a separate clinical justification is required.`);
+    if(!validDiagnosisCode(code, asOfDate)) block('diagnosis_code_invalid',`${code || 'Diagnosis'}: this is not a billable ICD-10-CM code for the date of service. Replace or remove this entry in Diagnoses, then save the changes.`,d,index);
+    if(['bachelors','qbha'].includes(credentialTier) && code.startsWith('F') && !d.establishedByQualifiedClinician && !d.review?.evidenceVerified) block('diagnosis_qualified_clinician_required',`${code}: bachelor's-level and QBHA providers require a verified diagnosing clinician or supporting outside professional documentation to carry an F diagnosis.`,d,index,'evidence');
+    if(!String(d.justification || '').trim() && !(screening && code==='R69') && (!progressSignature || index===primaryIndex)) block('diagnosis_justification_required',`${code}: a separate clinical justification is required.`,d,index,'justification');
     if(index===primaryIndex) {
-      if(!primaryDiagnosisAllowed(code,{age,serviceCode,sdohServiceEligible,asOfDate})) blockers.push(`${code}: this primary diagnosis is outside the approved coverage ranges or age/service conditions.`);
-      if(supervised && !code.startsWith('F') && !nonFAllowed && !(screening && code==='R69')) blockers.push(`${code}: the responsible supervisor must authorize non-F primary diagnoses for this supervisee.`);
+      if(validDiagnosisCode(code,asOfDate) && !primaryDiagnosisAllowed(code,{age,serviceCode,sdohServiceEligible,asOfDate})) block('diagnosis_primary_coverage',`${code}: ${primaryCoverageReason(code,{age,serviceCode,sdohServiceEligible})}`,d,index);
+      if(!code.startsWith('F') && validDiagnosisCode(code,asOfDate) && !(screening && code==='R69')) {
+        if(payerProgram!=='medicaid') block('diagnosis_non_f_medicaid_only',`${code}: a non-F primary diagnosis is allowed only with confirmed Medicaid coverage for this date of service. Review the client's Insurance record and choose a permitted primary diagnosis.`,d,index,'coverage');
+        else if(supervised && !nonFAllowed) block('diagnosis_supervisor_restriction',`${code}: the assigned supervisor has enabled an F-primary restriction for this provider's Medicaid notes. The supervisor must change that restriction in diagnosis review, or the clinician must choose an appropriate permitted primary diagnosis.`,d,index,'supervisorPermission');
+      }
     }
   }
   const alerts=diagnosisAlerts(ordered.map((d,i)=>({...d,is_primary:i===primaryIndex?1:0})),{asOfDate});
-  for(const alert of alerts) (alert.blocking && !(progressSignature && alert.code==='diagnosis_supporting_evidence_required')?blockers:warnings).push(alert.message);
-  return {ready:blockers.length===0,blockers:[...new Set(blockers)],warnings:[...new Set(warnings)],alerts};
+  for(const alert of alerts) {
+    if(alert.blocking && !(progressSignature && alert.code==='diagnosis_supporting_evidence_required')) {
+      const index=ordered.findIndex(d=>normalizeDiagnosisCode(d.icd10_code || d.icd10Code || d.code)===alert.icd10Code);
+      block(alert.code,alert.message,ordered[index],index,alert.code==='adjustment_event_month_required'?'stressorEventMonth':'evidence');
+    } else warnings.push(alert.message);
+  }
+  return {ready:blockers.length===0,blockers:[...new Set(blockers)],issues,warnings:[...new Set(warnings)],alerts};
 }

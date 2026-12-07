@@ -7,6 +7,7 @@ vi.mock('../billingReportIngest.service.js', () => ({ listBillingDiagnosesForCli
 vi.mock('../intakeResponsesEncryption.service.js', () => ({ decryptIntakeSubmissionRows: mocks.decrypt }));
 vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:mocks.insurance}));
 vi.mock('../clientChartRecordRead.service.js',()=>({readChartRecord:vi.fn(async()=>({value:{parsed:{diagnoses:[{icd10Code:'R69',description:'Source concern'}]}}}))}));
+vi.mock('../currentClinicalDiagnoses.service.js',async()=>{const {resolveCurrentClinicalDiagnoses}=await vi.importActual('../currentClinicalDiagnoses.service.js');return {loadCurrentClinicalDiagnoses:vi.fn(async(scope,options)=>resolveCurrentClinicalDiagnoses({chartDiagnoses:options.chartDiagnoses}))};});
 import { loadClientExchangeSummary } from '../clientExchangeSummary.service.js';
 beforeEach(() => { vi.clearAllMocks(); mocks.signedIntake.mockResolvedValue(false); mocks.insurance.mockResolvedValue(null); mocks.execute.mockResolvedValue([[]]); mocks.clinical.mockResolvedValue([[]]); mocks.billing.mockResolvedValue([]); });
 it('uses active clinical diagnoses and latest plan over older intake', async () => {
@@ -16,12 +17,12 @@ it('uses active clinical diagnoses and latest plan over older intake', async () 
   expect(mocks.billing).not.toHaveBeenCalled();
   expect(mocks.clinical.mock.calls.every(([, args]) => args[0] === 2 && args[1] === 3)).toBe(true);
 });
-it('decrypts intake before extracting concerns and uses billing diagnoses as a fallback', async () => {
+it('decrypts intake before extracting concerns and keeps billing history out of current clinical diagnoses', async () => {
   mocks.execute.mockResolvedValueOnce([[{ id: 6, client_id: 3, submitted_at: '2026-09-29', payload_encrypted: 'encrypted' }]]).mockResolvedValueOnce([[{ intake_submission_id: 6, client_id: 3 }]]);
   mocks.decrypt.mockImplementation(rows => { rows[0].intake_data = { responses: { clients: [{ main_reason_for_therapy: 'Latest intake' }] } }; });
   mocks.billing.mockResolvedValue([{ code: 'F43.2' }]);
   const summary = await loadClientExchangeSummary({ client: { id: 3, agency_id: 2 } });
-  expect(summary).toMatchObject({ diagnoses: ['F43.2'], presentingProblems: ['Latest intake'], presentingProblemSource: 'Intake' });
+  expect(summary).toMatchObject({ diagnoses: [], presentingProblems: ['Latest intake'], presentingProblemSource: 'Intake' });
 });
 it('tolerates unprovisioned clinical tables, but surfaces database failures', async () => {
   mocks.clinical.mockRejectedValue({ code: 'ER_NO_SUCH_TABLE' });
@@ -51,7 +52,7 @@ it('includes persisted scheduling preferences in the summary used for one-click 
 });
 it('uses a minimal provider referral until newer clinical records are available', async () => {
   const summary = await loadClientExchangeSummary({ client: { id: 3, agency_id: 2, gender: 'female', intake_preferences_json: { exchangeReferral: { age: 9, diagnoses: 'F41.1', presentingProblem: 'Worry' }, preferredProviderGender: 'female' } } });
-  expect(summary).toMatchObject({ demographics: { ageBand: '9', gender: 'female' }, diagnoses: ['F41.1'], presentingProblems: ['Worry'], presentingProblemSource: 'Referral', preferences: { providerGender: 'female' } });
+  expect(summary).toMatchObject({ demographics: { ageBand: '9', gender: 'female' }, diagnoses: [], presentingProblems: ['Worry'], presentingProblemSource: 'Referral', preferences: { providerGender: 'female' } });
 });
 it('carries enrollment location and scheduling answers into an exchange listing', async () => {
   const summary = await loadClientExchangeSummary({ client: { id: 3, agency_id: 2, intake_preferences_json: {

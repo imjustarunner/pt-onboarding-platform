@@ -3,7 +3,7 @@ const m=vi.hoisted(()=>({main:{execute:vi.fn()},clinical:{getConnection:vi.fn()}
 vi.mock('../../config/database.js',()=>({default:m.main}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:m.clinical}));
 vi.mock('../h0002ScreeningWorkflow.service.js',()=>({screeningReviewContext:m.context}));
-import { closeRoiScreening } from '../h0002ScreeningDisposition.service.js';
+import { closeRoiScreening,closeUnperformedScreening } from '../h0002ScreeningDisposition.service.js';
 let db,context;
 beforeEach(()=>{
  vi.resetAllMocks();context={note:{id:7},source:{roiOnly:true,sourceHash:'v1',task:{id:10}}};m.context.mockResolvedValue(context);
@@ -27,4 +27,18 @@ describe('nonclinical ROI task disposition',()=>{
  it('rejects a record with a claim',async()=>{const run=db.execute.getMockImplementation();db.execute.mockImplementation((sql,args)=>sql.includes('FROM clinical_claims')?[[{id:9}]]:run(sql,args));await expect(close()).rejects.toThrow('claim');expect(db.commit).not.toHaveBeenCalled();});
  it('rolls back task closure if a clinical or queue write fails',async()=>{const run=db.execute.getMockImplementation();db.execute.mockImplementation((sql,args)=>sql.startsWith('UPDATE clinical_notes')?Promise.reject(new Error('write failed')):run(sql,args));await expect(close()).rejects.toThrow('write failed');expect(db.rollback).toHaveBeenCalledOnce();expect(db.commit).not.toHaveBeenCalled();});
  it('does not bypass reviewer access checks',async()=>{m.context.mockRejectedValue(Object.assign(new Error('Access denied'),{status:403}));await expect(close()).rejects.toMatchObject({status:403});expect(db.beginTransaction).not.toHaveBeenCalled();});
+});
+
+
+it.each(['medicaid_not_confirmed','incomplete_source'])('retains an unsigned unbilled source while closing %s',async reason=>{
+ context.source.roiOnly=false;context.source.psc={complete:false};context.coverage={medicaid:false};
+ expect(await closeUnperformedScreening({sessionId:12,user:{id:8},sourceHash:'v1',reason})).toMatchObject({ok:true,disposition:reason});
+ expect(db.commit).toHaveBeenCalledOnce();
+ expect(db.execute.mock.calls.some(([sql])=>/DELETE|SET provider_signed_at/.test(sql))).toBe(false);
+});
+it('keeps a billed or signed screening out of the no-service close path',async()=>{
+ context.coverage={medicaid:false};context.source.roiOnly=false;
+ db.execute.mockImplementation(async sql=>sql.includes('GET_LOCK')?[[{acquired:1}]]:sql.includes('server_uuid')?[[{serverId:'same'}]]:sql.includes('FOR UPDATE')?[[{created_by_user_id:8}]]:sql.includes('FROM clinical_claims')?[[{id:99}]]:[{affectedRows:1}]);
+ await expect(closeUnperformedScreening({sessionId:12,user:{id:8},sourceHash:'v1',reason:'medicaid_not_confirmed'})).rejects.toThrow('claim');
+ expect(db.commit).not.toHaveBeenCalled();
 });

@@ -2,11 +2,12 @@ import { readIntakeAmendments } from './intakeSectionAmendment.service.js';
 import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
-import { intakeDiagnoses, intakeDraftContext } from './intakeDraftReview.service.js';
+import { intakeDiagnoses, intakeDraftContext, intakeDraftChartSummary } from './intakeDraftReview.service.js';
 import { parseNoteSections } from './clinicalNoteSections.service.js';
 import { visibleClinicalWork } from './clinicalWorkArchiveRead.service.js';
 const object=value=>{try{return typeof value==='string'?JSON.parse(value):value||{};}catch{return {};}};
 const plain=value=>maybeDecryptNotePayload(value);
+const clinicalDay=value=>(value instanceof Date?value.toISOString():String(value || '')).slice(0,10);
 export function treatmentPlanIntakeFields(row, { signed=false }={}) {
   if(!row || (!signed && row.status!=='final') || signed && !row.provider_signed_at)return null;
   const payload=plain(signed?row.note_payload:row.note_body_enc);
@@ -22,18 +23,19 @@ export function treatmentPlanIntakeFields(row, { signed=false }={}) {
   const primaryIndex=Math.max(0,sourceDiagnoses.findIndex(d=>d.isPrimary===true||Number(d.is_primary)===1));
   const diagnoses=sourceDiagnoses.map((d,index)=>({
     icd10_code:d.icd10_code||d.icd10Code||d.code,description:d.description||'',
-    justification:d.justification||'',...(d.stressorEventMonth?{review:{stressor_event_month:d.stressorEventMonth}}:{}),is_primary:index===primaryIndex?1:0,is_active:1
+    justification:d.justification||'',created_by_user_id:row.provider_user_id || context.sourceReview?.reviewedByUserId || row.created_by_user_id,...(d.stressorEventMonth?{review:{stressor_event_month:d.stressorEventMonth}}:{}),is_primary:index===primaryIndex?1:0,is_active:1
   })).filter(d=>d.icd10_code);
   const presentingSection=Object.entries(sections||{}).find(([key,value])=>/presenting (?:problem|concern)/i.test(key.replace(/[_-]/g,' ')) && typeof value==='string');
   const presentingProblem=presentingSection ? presentingSection[1].trim() : chart.presentingProblem||context.presentingProblem||title(/history of present|chief complaint/i);
   const diagnosticJustification=title(/diagnostic justification|diagnostic rationale/i)||chart.diagnosticJustification||diagnoses.find(d=>d.is_primary)?.justification||'';
-  return {presentingProblem,diagnoses,diagnosticJustification,sourceIntakeNoteId:signed?Number(row.id):null,sourceImportedIntakeId:signed?null:Number(row.id),
+  const revisionApproval=signed && Number(row.clinical_version_number)>1 ? (row.clinical_version_signatures || []).map(s=>s.signedAt).filter(Boolean).sort().at(-1) : null;
+  return {presentingProblem,diagnoses,diagnosticJustification,diagnosisDocumentedAt:revisionApproval || (signed?(meta.dateOfService || row.provider_signed_at):(intakeDraftChartSummary(row).date_of_service || row.finalized_at)),diagnosisApprovedAt:revisionApproval || row.provider_signed_at || row.finalized_at,sourceIntakeNoteId:signed?Number(row.id):null,sourceImportedIntakeId:signed?null:Number(row.id),
     evidence:[presentingProblem,diagnosticJustification,...Object.values(sections||{}).filter(value=>typeof value==='string'),...diagnoses.map(d=>[d.description,d.justification].join(': '))].filter(Boolean).join('\n').slice(0,60000)};
 }
 // Call only after exact-client clinical record authorization. This reads approved
 // intake content; a newly pasted, unapproved intake never replaces approved data.
 export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=pool,clinical=clinicalPool,visible=visibleClinicalWork}={}) {
-  const [drafts]=await db.execute(`SELECT id,status,note_body_enc,note_sections_json_enc,confirmed_dx_json,session_context_enc,finalized_at
+  const [drafts]=await db.execute(`SELECT id,status,provider_user_id,service_code,scrubbed_input_enc,note_body_enc,note_sections_json_enc,confirmed_dx_json,session_context_enc,finalized_at
     FROM client_intake_note_drafts WHERE agency_id=? AND client_id=? AND status='final'
     ORDER BY finalized_at DESC,id DESC LIMIT 1`,[agencyId,clientId]);
   let imported=treatmentPlanIntakeFields(drafts?.[0]);
@@ -44,6 +46,7 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
       const diagnoses=amended.amendments.filter(a=>a.approved_at).flatMap(a=>a.changes).filter(c=>c.key==='__diagnoses').at(-1);
       imported=treatmentPlanIntakeFields({...drafts[0],note_body_enc:JSON.stringify({sections}),
         ...(diagnoses?{confirmed_dx_json:JSON.stringify({diagnoses:JSON.parse(diagnoses.after).map(d=>({...d,code:d.icd10Code}))})}:{})});
+      if(diagnoses){const approved=amended.amendments.filter(a=>a.approved_at && a.changes.some(c=>c.key==='__diagnoses')).at(-1);imported.diagnosisDocumentedAt=approved.approved_at;imported.diagnosisApprovedAt=approved.approved_at;imported.diagnosesExplicitlyCleared=JSON.parse(diagnoses.after).length===0;}
     }
   }
   const [notes]=await clinical.execute(`SELECT n.* FROM clinical_notes n LEFT JOIN clinical_sessions s ON s.id=n.clinical_session_id AND s.agency_id=n.agency_id
@@ -56,9 +59,9 @@ export async function loadTreatmentPlanIntakeContext({agencyId,clientId}, {db=po
   const {getEffectiveNote}=await import('./clinicalNoteVersion.service.js');
   const effective=await Promise.all(allowed.map(note=>getEffectiveNote({note},clinical)));
   const candidates=[
-    ...(imported?[{fields:imported,approvedAt:drafts[0].finalized_at}]:[]),
+    ...(imported?[{fields:imported,approvedAt:imported.diagnosisApprovedAt}]:[]),
     ...effective.map(row=>({fields:treatmentPlanIntakeFields(row,{signed:true}),approvedAt:row.provider_signed_at}))
-  ].filter(row=>row.fields && (row.fields.presentingProblem||row.fields.diagnoses.length));
-  candidates.sort((a,b)=>(Date.parse(b.approvedAt)||0)-(Date.parse(a.approvedAt)||0));
+  ].filter(row=>row.fields && (row.fields.presentingProblem||row.fields.diagnoses.length||row.fields.diagnosesExplicitlyCleared));
+  candidates.sort((a,b)=>clinicalDay(b.fields.diagnosisDocumentedAt).localeCompare(clinicalDay(a.fields.diagnosisDocumentedAt)) || (Date.parse(b.fields.diagnosisApprovedAt)||0)-(Date.parse(a.fields.diagnosisApprovedAt)||0));
   return candidates[0]?.fields||null;
 }

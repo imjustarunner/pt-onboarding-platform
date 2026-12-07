@@ -51,6 +51,7 @@
         <div
           v-for="def in mseDomainDefs"
           :key="def.key"
+          :data-mse-domain="def.key"
           class="na-mse-domain"
           :class="{
             'na-mse-domain--open': openMseKey === def.key,
@@ -127,6 +128,7 @@
           <div
             v-for="def in riskDomainDefs"
             :key="def.key"
+            :data-risk-domain="def.key"
             class="na-mse-domain"
             :class="{
               'na-mse-domain--open': openRiskKey === def.key,

@@ -220,8 +220,17 @@
           />
         </label>
 
-        <button v-if="parseTaskMetadata(item).screeningWorkflow && parseTaskMetadata(item).clinicalSessionId && phiRevealed" type="button" class="btn btn-primary" @click="showScreeningReview = true">Review H0002 screening</button>
-        <H0002ScreeningReview v-if="showScreeningReview" :key="item.id" :session-id="Number(parseTaskMetadata(item).clinicalSessionId)" :agency-id="Number(agencyId)" @close="showScreeningReview = false" @signed="showScreeningReview = false; $emit('changed')" />
+        <section v-if="isScreeningTask && (!needsPhiConfirm || phiRevealed)" aria-label="H0002 task actions">
+          <p>H0002 screening is performed only for Medicaid clients. Opening verifies the assignment, source and current coverage.</p>
+          <button type="button" class="btn btn-primary" :disabled="screeningOpening" @click="openScreeningTask">{{ screeningOpening ? 'Opening screening…' : 'Open H0002 review' }}</button>
+          <p v-if="screeningError" role="alert" class="error">{{ screeningError }}</p>
+          <details v-if="item.status !== 'completed'"><summary>Cannot perform this screening?</summary>
+            <p>Close an ineligible or incomplete task without a clinical signature or billing. The source and saved work stay on file.</p>
+            <label>Reason<select v-model="screeningCloseReason"><option value="">Choose a reason</option><option value="medicaid_not_confirmed">Medicaid coverage is not confirmed</option><option value="roi_only">The source is only a Release of Information</option><option value="incomplete_source">The source screening answers are incomplete</option></select></label>
+            <button type="button" :disabled="!screeningCloseReason || screeningOpening" @click="closeScreeningTask">Close task without screening</button>
+          </details>
+        </section>
+        <H0002ScreeningReview v-if="showScreeningReview" :key="item.id" :session-id="screeningSessionId" :agency-id="Number(item.assigned_to_agency_id || agencyId)" @close="showScreeningReview = false" @saved="onScreeningSaved" @forwarded="$emit('changed')" @signed="showScreeningReview = false; $emit('changed')" />
 
         <div class="assoc-box">
           <TaskListProjectFields
@@ -447,8 +456,34 @@ async function submitTaskReport(){
 const tab = ref('details');
 const loading = ref(false);
 const phiRevealed = ref(false);
-const showScreeningReview = ref(false);
-watch(() => props.item.id, () => { showScreeningReview.value = false; });
+const showScreeningReview = ref(false),screeningOpening=ref(false),screeningError=ref(''),screeningCloseReason=ref(''),screeningSessionId=ref(null);
+const isScreeningTask=computed(()=>props.item.source_ref_type==='school_intake_review' || [true,1,'true','1'].includes(parseTaskMetadata(props.item).screeningWorkflow));
+watch(() => props.item.id, () => { showScreeningReview.value=false;screeningOpening.value=false;screeningError.value='';screeningCloseReason.value='';screeningSessionId.value=null; });
+function onScreeningSaved(result) {emit('changed');if(result?.disposition)emit('close');}
+async function openScreeningTask() {
+  const taskId=props.item.id;
+  screeningOpening.value=true;screeningError.value='';
+  try {
+    const existing=Number(parseTaskMetadata(props.item).clinicalSessionId);
+    const sessionId=existing || Number((await api.post(`/medical-billing/screening-tasks/${taskId}/open`,{},{skipGlobalLoading:true})).data?.sessionId);
+    if(props.item.id!==taskId) return;
+    if(!sessionId) throw new Error('The server did not confirm a screening review. Retry opening this task.');
+    screeningSessionId.value=sessionId;showScreeningReview.value=true;
+    if(!existing) emit('changed');
+  } catch(error) {if(props.item.id===taskId)screeningError.value=error.response?.data?.error?.message || error.message || 'The screening could not be opened. Retry this task.';}
+  finally {if(props.item.id===taskId)screeningOpening.value=false;}
+}
+async function closeScreeningTask() {
+  if(!screeningCloseReason.value || screeningOpening.value) return;
+  const taskId=props.item.id;screeningOpening.value=true;screeningError.value='';
+  try {
+    await api.post(`/medical-billing/screening-tasks/${taskId}/close`,{reason:screeningCloseReason.value},{skipGlobalLoading:true});
+    if(props.item.id!==taskId) return;
+    emit('changed');emit('close');
+  } catch(error) {if(props.item.id===taskId)screeningError.value=error.response?.data?.error?.message || 'The task could not be closed. Refresh its source and retry.';}
+  finally {if(props.item.id===taskId)screeningOpening.value=false;}
+}
+
 const revealingPhi = ref(false);
 const phiError = ref('');
 const needsPhiConfirm = computed(() =>

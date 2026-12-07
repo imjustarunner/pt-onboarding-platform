@@ -1,3 +1,4 @@
+import {generalTaskSql} from '../utils/taskPresentation.js';
 import pool from '../config/database.js';
 import User from './User.model.js';
 
@@ -229,9 +230,9 @@ class TaskProject {
     const [rows] = await pool.execute(
       `SELECT tl.*,
         (SELECT COUNT(*) FROM tasks t
-          WHERE t.task_list_id = tl.id AND t.status NOT IN ('completed','overridden')
+          WHERE ${generalTaskSql('t')} AND t.task_list_id = tl.id AND t.status NOT IN ('completed','overridden')
             AND COALESCE(t.is_private, 0) = 0) AS open_task_count,
-        (SELECT COUNT(*) FROM tasks t WHERE t.task_list_id = tl.id) AS total_task_count
+        (SELECT COUNT(*) FROM tasks t WHERE ${generalTaskSql('t')} AND t.task_list_id = tl.id) AS total_task_count
        FROM task_project_lists tpl
        JOIN task_lists tl ON tl.id = tpl.task_list_id
        WHERE tpl.project_id = ?
@@ -244,7 +245,7 @@ class TaskProject {
   static async getOverview(projectId, viewerUserId) {
     const pid = parseInt(projectId, 10);
     const uid = parseInt(viewerUserId, 10);
-    const privateClause = `(COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)`;
+    const privateClause = `${generalTaskSql('t')} AND (COALESCE(t.is_private, 0) = 0 OR t.assigned_to_user_id = ? OR t.assigned_by_user_id = ?)`;
     const projectTaskScope = `(
          (t.project_id = ?)
          OR t.task_list_id IN (SELECT task_list_id FROM task_project_lists WHERE project_id = ?)

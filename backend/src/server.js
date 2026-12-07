@@ -1333,7 +1333,7 @@ app.use((err, req, res, next) => {
   }
 
   const familySharingDetails = safeFamilySharingErrorDetails(err);
-  if (familySharingDetails.code || ['ACTIVITY_REVIEW_REQUIRED','MFA_REQUIRED','MFA_FRESH_REQUIRED'].includes(err.code)) {
+  if (familySharingDetails.code || ['DIAGNOSIS_REVIEW_REQUIRED','ACTIVITY_REVIEW_REQUIRED','MFA_REQUIRED','MFA_FRESH_REQUIRED'].includes(err.code)) {
     res.removeHeader('Content-Disposition');
     res.removeHeader('Content-Type');
     res.setHeader('Cache-Control', 'no-store');
@@ -1342,6 +1342,7 @@ app.use((err, req, res, next) => {
     error: {
       message: publicErrorMessage(err),
       ...familySharingDetails,
+      ...(err.code === 'DIAGNOSIS_REVIEW_REQUIRED' ? { code:err.code, issues:err.issues || [] } : {}),
       ...(err.code === 'PROVIDER_TIME_CONFLICT' ? { code: err.code, overridable: !!err.overridable } : {}),
       ...(err.code === 'PAYMENT_SETUP_REVIEW_REQUIRED' ? { code: err.code } : {}),
       ...(err.code === 'INSURANCE_VERIFICATION_REQUIRED' ? { code: err.code, clientId: Number(err.details?.clientId), agencyId: Number(err.details?.agencyId) } : {}),

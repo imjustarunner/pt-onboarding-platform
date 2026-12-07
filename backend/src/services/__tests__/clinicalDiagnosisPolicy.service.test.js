@@ -1,12 +1,15 @@
 import {beforeEach,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({primary:vi.fn(),clinical:vi.fn()}));
+const m=vi.hoisted(()=>({primary:vi.fn(),clinical:vi.fn(),insurance:vi.fn(),rules:vi.fn()}));
 vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeEncryptNotePayload:value=>`encrypted:${value}`,maybeDecryptNotePayload:value=>String(value).replace(/^encrypted:/,'')}));
 vi.mock('../../config/database.js',()=>({default:{execute:m.primary}}));
 vi.mock('../../config/clinicalDatabase.js',()=>({default:{execute:m.clinical}}));
-import {evaluateClientDiagnosisPolicy,saveDiagnosisReview,saveSupervisorDiagnosisPermission,validateDiagnosisWrite} from '../clinicalDiagnosisPolicy.service.js';
+vi.mock('../clientInsurance.service.js',()=>({readClientInsurance:m.insurance}));
+vi.mock('../billingPayerRules.service.js',async original=>({...await original(),loadBillingPayerRules:m.rules}));
+vi.mock('../currentClinicalDiagnoses.service.js',()=>({loadCurrentClinicalDiagnoses:vi.fn(async()=>({diagnoses:(await m.clinical('SELECT * FROM clinical_diagnoses'))[0],source:{kind:'chart'},excluded:[]}))}));
+import {assertClientDiagnosisPolicy,evaluateClientDiagnosisPolicy,saveDiagnosisReview,saveSupervisorDiagnosisPermission,validateDiagnosisWrite} from '../clinicalDiagnosisPolicy.service.js';
 let diagnoses,review,credential,documents,assignment;
 beforeEach(()=>{
- vi.resetAllMocks();diagnoses=[{id:4,icd10_code:'F41.1',description:'Generalized anxiety disorder',justification:'Source-supported symptoms and functional impairment.',is_primary:1,created_at:'2026-11-01'}];review=null;credential='MA, LPC';documents=[{id:7}];assignment={id:1,credential:'MA, LPC'};
+ vi.resetAllMocks();m.insurance.mockResolvedValue({primary:{programType:'medicaid'}});m.rules.mockResolvedValue({payerPrograms:[]});diagnoses=[{id:4,icd10_code:'F41.1',description:'Generalized anxiety disorder',justification:'Source-supported symptoms and functional impairment.',is_primary:1,created_at:'2026-11-01'}];review=null;credential='MA, LPC';documents=[{id:7}];assignment={id:1,credential:'MA, LPC'};
  m.clinical.mockImplementation(async sql=>{if(sql.startsWith('INSERT'))return[{insertId:22}];if(sql.includes('clinical_diagnosis_reviews'))return[review?[review]:[]];if(sql.includes('clinical_diagnoses'))return[diagnoses];if(sql.includes('clinical_supervisor_diagnosis_permissions'))return[[]];throw Error('Unexpected clinical query');});
  m.primary.mockImplementation(async sql=>{if(sql.includes('client_phi_documents'))return[documents];if(sql.includes('supervisor_assignments')&&sql.includes('JOIN users'))return[assignment?[assignment]:[]];if(sql.includes('supervisor_assignments'))return[[]];if(sql.includes('FROM users'))return[[{id:9,role:'provider',credential}]];if(sql.includes('FROM clients'))return[[{id:3,agency_id:2,date_of_birth:'2010-11-04'}]];if(sql.includes('FROM agencies'))return[[{feature_flags:{}}]];throw Error('Unexpected primary query');});
 });
@@ -57,4 +60,24 @@ it('accepts a verified event month from the unsigned intake and rejects a month 
  const evaluate=stressorEventMonth=>evaluateClientDiagnosisPolicy({...args,diagnoses:[{...diagnosis,stressorEventMonth}]});
  expect(await evaluate('2026-09')).toMatchObject({ready:true});
  expect(await evaluate('2026-12')).toMatchObject({ready:false,alerts:[expect.objectContaining({code:'adjustment_event_month_required'})]});
+});
+
+
+it.each([null,1,0])('uses explicit supervisor restriction %s for an unlicensed master’s Medicaid note',async permission=>{
+ credential='MA, Unlicensed Masters';
+ diagnoses=[{...diagnoses[0],icd10_code:'R45.82'}];
+ const clinical=m.clinical.getMockImplementation(),primary=m.primary.getMockImplementation();
+ m.clinical.mockImplementation((sql,...args)=>sql.includes('clinical_supervisor_diagnosis_permissions')?Promise.resolve([permission===null?[]:[{allow_non_f_primary:permission}]]):clinical(sql,...args));
+ m.primary.mockImplementation((sql,...args)=>sql.includes('supervisor_assignments')?Promise.resolve([[{supervisor_id:80}]]):primary(sql,...args));
+ const args={agencyId:2,clientId:3,providerUserId:9,serviceCode:'H0004',dateOfService:'2026-12-06',progressSignature:true};
+ const result=await evaluateClientDiagnosisPolicy(args);
+ expect(result.ready).toBe(permission!==0);
+ if(permission===0) await expect(assertClientDiagnosisPolicy(args)).rejects.toMatchObject({status:409,code:'DIAGNOSIS_REVIEW_REQUIRED',issues:[expect.objectContaining({field:'supervisorPermission',icd10Code:'R45.82'})]});
+ expect(result.blockers.join(' ')).not.toContain("bachelor's-level");
+});
+it.each([{primary:{programType:'commercial'}},{primary:{programType:'medicaid',terminationDate:'2026-11-30'}},{primary:{programType:'medicaid',effectiveDate:'2027-01-01'}},null])('requires current confirmed Medicaid coverage for a non-F primary: %j',async insurance=>{
+ diagnoses=[{...diagnoses[0],icd10_code:'R45.82'}];
+ m.insurance.mockResolvedValue(insurance);
+ const result=await evaluateClientDiagnosisPolicy({agencyId:2,clientId:3,providerUserId:9,serviceCode:'H0004',dateOfService:'2026-12-06'});
+ expect(result.issues).toContainEqual(expect.objectContaining({code:'diagnosis_non_f_medicaid_only'}));
 });

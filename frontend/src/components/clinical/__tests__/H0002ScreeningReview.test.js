@@ -85,3 +85,14 @@ it('leaves unknown patient presence and unnamed participants unanswered for manu
  expect(w.get('[data-testid="screening-patient-present"]').element.selectedOptions[0].textContent).toBe('Confirm patient presence');
  expect(w.get('.btn-primary').element.disabled).toBe(true);w.unmount();
 });
+
+it.each([['medicaid_not_confirmed',{coverage:{medicaid:false,reason:'Recorded coverage is commercial.'}},'Close task — Medicaid not confirmed'],['incomplete_source',{psc:{complete:false,answered:0,subscales:{}}},'Close task — incomplete source']])('closes %s without a screening signature or claim',async(reason,overrides,label)=>{
+ const w=await open(overrides);
+ try{
+  const button=w.findAll('button').find(b=>b.text()===label);expect(button).toBeTruthy();
+  await button.trigger('click');await flushPromises();
+  expect(api.post).toHaveBeenCalledWith('/medical-billing/screening-sessions/12/close-without-screening',expect.objectContaining({reason,sourceHash:'v1'}),expect.anything());
+  expect(api.post.mock.calls.some(([url])=>url.endsWith('/sign'))).toBe(false);
+  expect(w.emitted('close')).toBeTruthy();expect(w.emitted('signed')).toBeFalsy();
+ }finally{w.unmount();}
+});

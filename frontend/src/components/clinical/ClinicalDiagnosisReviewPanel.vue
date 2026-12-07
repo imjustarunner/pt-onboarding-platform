@@ -2,13 +2,15 @@
   <section class="diagnosis-review" aria-label="Diagnosis documentation and review">
     <div v-for="alert in alerts" :key="`${alert.code}:${alert.diagnosisId}`" class="diagnosis-alert" role="status">{{ alert.message }}</div>
     <details :open="!embedded">
-      <summary>{{ embedded ? 'Supporting records and chart diagnosis history' : 'Chart diagnoses and supporting records' }}</summary>
+      <summary>{{ embedded ? 'Supporting records and chart diagnosis history' : 'Current diagnoses and justifications' }}</summary>
       <p v-if="loading">Loading diagnosis documentation…</p><p v-if="error" role="alert" class="error">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+      <p v-if="diagnosisSource">Current source: {{ sourceLabel }} · {{ diagnosisSource.documentedAt }}</p>
+      <p v-if="importWarnings.length" role="status">Administrative or invalid entries were excluded from imported diagnoses. The original documents are retained. Review the diagnosis editor if a correction is needed.</p>
       <p v-if="!embedded">Each diagnosis includes its clinical justification. Open supporting records to document the evidence for that diagnosis.</p>
-      <article v-for="diagnosis in diagnoses" :key="diagnosis.id">
+      <article v-for="diagnosis in diagnoses" :key="diagnosis.id || diagnosis.icd10_code">
         <strong>{{ diagnosis.icd10_code }} {{ diagnosis.description }} <span v-if="diagnosis.is_primary">· Primary</span></strong>
         <p v-if="!embedded">{{ diagnosis.justification || 'Clinical justification is missing.' }}</p>
-        <details v-if="!readOnly" class="diagnosis-support">
+        <details v-if="!readOnly && diagnosis.id" class="diagnosis-support">
           <summary>Supporting records and clinician evaluation</summary>
           <form @submit.prevent="save(diagnosis)">
           <label v-if="/^F43\.2/.test(diagnosis.icd10_code)">Precipitating event month<input v-model="drafts[diagnosis.id].stressorEventMonth" type="month" required /></label>
@@ -25,7 +27,7 @@
       </article>
       <details v-if="history.length">
         <summary>Previous diagnoses and justifications</summary>
-        <ul><li v-for="diagnosis in history" :key="diagnosis.id">
+        <ul><li v-for="diagnosis in history" :key="diagnosis.id || diagnosis.icd10_code">
           <strong>{{ diagnosis.icd10_code }} {{ diagnosis.description }}</strong>
           <small v-if="diagnosis.documentation_date"> · {{ String(diagnosis.documentation_date).slice(0, 10) }}</small>
           <p>{{ diagnosis.justification }}</p>
@@ -41,10 +43,10 @@
       </section>
       <p v-else-if="!loading && !diagnoses.length && !error">No active chart diagnoses.</p>
       <button type="button" :disabled="loading || busy" @click="load">Reload chart diagnoses</button>
-      <form v-if="canManagePermission && !readOnly" class="supervisor-policy" @submit.prevent="savePermission">
+      <form v-if="canManagePermission && !readOnly" data-note-field="supervisorPermission" class="supervisor-policy" @submit.prevent="savePermission">
         <strong>Supervisor permission for this provider</strong>
-        <p>Only the assigned licensed supervisor can authorize non-F primary diagnoses under their supervision. Coverage and credential limits still apply.</p>
-        <label><input v-model="allowNonFPrimary" type="checkbox" /> Allow this supervisee to use covered non-F primary diagnoses</label>
+        <p>Covered non-F primary diagnoses are allowed for Medicaid unless you enable this provider-specific restriction. Non-Medicaid primary diagnoses must use permitted F codes. Coverage, age, service and credential limits still apply.</p>
+        <label><input v-model="restrictNonFPrimary" type="checkbox" /> Restrict this provider to F primary diagnoses for Medicaid</label>
         <label>Reason<textarea v-model="permissionReason" rows="2" required /></label>
         <button :disabled="busy" type="submit">Record supervisor permission</button>
       </form>
@@ -52,14 +54,15 @@
   </section>
 </template>
 <script setup>
-import {ref,watch} from 'vue';
+import {computed,ref,watch} from 'vue';
 const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean});
 const emit=defineEmits(['changed']);
-const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),allowNonFPrimary=ref(false),permissionReason=ref('');
-const canManagePermission=ref(false);
+const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),restrictNonFPrimary=ref(false),permissionReason=ref('');
+const canManagePermission=ref(false),diagnosisSource=ref(null),importWarnings=ref([]);
+const sourceLabel=computed(()=>({chart:'Reviewed chart diagnosis',treatment_plan:'Approved treatment plan',intake:'Approved intake'}[diagnosisSource.value?.kind] || 'Clinical record'));
 let generation=0,permissionRequest=0;
 const clientApi=async()=>props.transport || (await import('../../services/api')).default;
-async function load(){if(!props.agencyId||!props.clientId)return;const g=++generation;loading.value=true;error.value='';try{const {data}=await (await clientApi()).get(props.transport ? `/clients/${props.clientId}/diagnosis-evidence` : '/medical-billing/diagnoses/review',{params:{agencyId:props.agencyId,clientId:props.clientId},skipGlobalLoading:true});if(g!==generation)return;diagnoses.value=data.diagnoses||[];history.value=data.history||[];documents.value=data.documents||[];alerts.value=data.alerts||[];drafts.value=Object.fromEntries(diagnoses.value.map(d=>[d.id,{evidenceDocumentIds:d.review?.evidenceDocumentIds||[],evaluationNote:'',stressorEventMonth:d.review?.stressor_event_month||'',reason:''}]));}catch(e){if(g===generation)error.value=e.response?.data?.error?.message||e.message;}finally{if(g===generation)loading.value=false;}}
+async function load(){if(!props.agencyId||!props.clientId)return;const g=++generation;loading.value=true;error.value='';try{const {data}=await (await clientApi()).get(props.transport ? `/clients/${props.clientId}/diagnosis-evidence` : '/medical-billing/diagnoses/review',{params:{agencyId:props.agencyId,clientId:props.clientId},skipGlobalLoading:true});if(g!==generation)return;diagnosisSource.value=data.diagnosisSource || null;importWarnings.value=data.diagnosisImportWarnings || [];diagnoses.value=data.diagnoses||[];history.value=data.history||[];documents.value=data.documents||[];alerts.value=data.alerts||[];drafts.value=Object.fromEntries(diagnoses.value.map(d=>[d.id,{evidenceDocumentIds:d.review?.evidenceDocumentIds||[],evaluationNote:'',stressorEventMonth:d.review?.stressor_event_month||'',reason:''}]));}catch(e){if(g===generation)error.value=e.response?.data?.error?.message||e.message;}finally{if(g===generation)loading.value=false;}}
 async function save(diagnosis){busy.value=true;error.value='';notice.value='';try{await (await clientApi()).post(props.transport ? `/clients/${props.clientId}/diagnosis-evidence/${diagnosis.id}` : `/medical-billing/diagnoses/${diagnosis.id}/review`,{agencyId:Number(props.agencyId),clientId:Number(props.clientId),...drafts.value[diagnosis.id],evaluationNote:drafts.value[diagnosis.id].evaluationNote.trim() || undefined},{skipGlobalLoading:true});notice.value='Diagnosis review recorded with your identity and timestamp.';await load();emit('changed');}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
 async function loadPermission(){
   const request=++permissionRequest;
@@ -69,10 +72,10 @@ async function loadPermission(){
     const {data}=await (await clientApi()).get(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{params:{agencyId:props.agencyId},skipGlobalLoading:true});
     if(request!==permissionRequest)return;
     canManagePermission.value=data.canManage===true;
-    allowNonFPrimary.value=Number(data.current?.allow_non_f_primary)===1;
+    restrictNonFPrimary.value=!!data.current && Number(data.current.allow_non_f_primary)===0;
   }catch{/* The note author can still review chart diagnoses. */}
 }
-async function savePermission(){busy.value=true;error.value='';try{await (await clientApi()).put(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{agencyId:Number(props.agencyId),allowNonFPrimary:allowNonFPrimary.value,reason:permissionReason.value},{skipGlobalLoading:true});notice.value='Supervisor diagnosis permission recorded.';permissionReason.value='';}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
+async function savePermission(){busy.value=true;error.value='';try{await (await clientApi()).put(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{agencyId:Number(props.agencyId),allowNonFPrimary:!restrictNonFPrimary.value,reason:permissionReason.value},{skipGlobalLoading:true});notice.value='Supervisor diagnosis permission recorded.';permissionReason.value='';emit('changed');}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
 watch(()=>[props.agencyId,props.providerUserId,props.readOnly],loadPermission,{immediate:true});
 watch(()=>[props.agencyId,props.clientId],()=>{generation++;diagnoses.value=[];history.value=[];alerts.value=[];drafts.value={};load();},{immediate:true});
 </script>

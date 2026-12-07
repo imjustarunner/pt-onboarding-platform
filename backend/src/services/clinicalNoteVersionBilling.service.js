@@ -1,3 +1,4 @@
+import {clinicalNoteDiagnosisCodes} from './clinicalNoteDiagnosisSnapshot.js';
 import {hasReviewedExtendedPsychotherapy} from '../utils/noteAidBillingAddons.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import {linkedServiceRelationship,resolveLinkedServiceBilling,linkedServiceLineBlockers} from '../../../frontend/src/navigation/linkedServiceBilling.js';
@@ -79,7 +80,8 @@ export function approvedVersionBillingBlockers({ note, claim, lines, session = {
   const serviceDate = dateOnly(metadata.dateOfService || metadata.date_of_service || note.clinical_version_encounter_context?.dateOfService || parseObject(session.metadata_json).serviceDate);
   if (serviceDate && serviceDate !== dateOnly(claim.date_of_service)) blockers.push('The claim service date differs from the latest approved clinical version.');
   if (serviceDate && lines.some(line => line.service_date && dateOnly(line.service_date) !== serviceDate)) blockers.push('Claim line dates differ from the latest approved clinical version.');
-  const expectedDiagnoses = metadata.diagnosisCodes || metadata.diagnosis_codes || diagnosisCodes;
+  const frozenDiagnoses = clinicalNoteDiagnosisCodes(note);
+  const expectedDiagnoses = frozenDiagnoses.length ? frozenDiagnoses : diagnosisCodes;
   if (Array.isArray(expectedDiagnoses) && expectedDiagnoses.length) {
     let claimDiagnoses = claim.diagnosis_codes_json || [];
     if (typeof claimDiagnoses === 'string') { try { claimDiagnoses = JSON.parse(claimDiagnoses); } catch { claimDiagnoses = []; } }

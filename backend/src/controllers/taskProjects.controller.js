@@ -1,3 +1,4 @@
+import {generalTaskSql} from '../utils/taskPresentation.js';
 import TaskProject from '../models/TaskProject.model.js';
 import TaskList from '../models/TaskList.model.js';
 import User from '../models/User.model.js';
@@ -283,8 +284,8 @@ export const listProjectExtras = async (req, res, next) => {
               t.assigned_to_user_id, u.first_name, u.last_name
        FROM tasks t
        LEFT JOIN users u ON u.id = t.assigned_to_user_id
-       WHERE t.project_id = ?
-         OR t.task_list_id IN (SELECT task_list_id FROM task_project_lists WHERE project_id = ?)
+       WHERE ${generalTaskSql('t')} AND (t.project_id = ?
+         OR t.task_list_id IN (SELECT task_list_id FROM task_project_lists WHERE project_id = ?))
        LIMIT 200`,
       [id, id]
     );

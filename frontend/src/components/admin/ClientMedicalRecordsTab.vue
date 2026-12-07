@@ -1,5 +1,6 @@
 <template>
   <div class="cc-enc-tab">
+    <ClinicalDraftReview v-if="reviewDraftId" :draft-id="reviewDraftId" @close="reviewDraftId=null" />
     <section v-if="openedForm" aria-label="Filed clinical form">
       <button type="button" class="btn btn-secondary" @click="closeFiledForm">← Medical record</button>
       <SafetyPlansPanel ref="clinicalDocumentsRef" :key="openedForm.record_key" record-only
@@ -115,7 +116,7 @@
             :disabled="openingId === encounterKey(selectedRow)"
             @click="openNote(selectedRow)"
           >
-            {{ openingId === encounterKey(selectedRow) ? 'Opening…' : noteActionLabel(selectedRow) }}
+            {{ openingId === encounterKey(selectedRow) ? 'Opening…' : selectedRow.draft_id && Number(selectedRow.draft_owner_user_id)!==Number(draftReviewAuth.user?.id) ? 'Review draft' : noteActionLabel(selectedRow) }}
           </button>
         </div>
 
@@ -228,6 +229,9 @@
 </template>
 
 <script setup>
+import {useAuthStore} from '../../store/auth';
+import ClinicalDraftReview from '../clinical/ClinicalDraftReview.vue';
+
 import ClientIntakeNotePanel from './clientChart/ClientIntakeNotePanel.vue';
 import SchoolAbsenceRecords from '../schedule/SchoolAbsenceRecords.vue';
 import ClientClinicalContextEditor from '../clinical/ClientClinicalContextEditor.vue';
@@ -256,6 +260,8 @@ import {
 import '../../styles/client-encounters-tab.css';
 
 const openedIntake=ref(null),openedForm=ref(null);
+const draftReviewAuth=useAuthStore();
+const reviewDraftId=ref(null);
 const props = defineProps({
   agencyId: { type: Number, default: null },
   clientId: { type: Number, default: null },
@@ -474,6 +480,7 @@ function toggleEncounter(row) {
 }
 
 async function openNote(row) {
+  if(row.draft_id && Number(row.draft_owner_user_id)!==Number(draftReviewAuth.user?.id)){reviewDraftId.value=row.draft_id;return;}
   if (!canOpenNote(row)) return;
   if(row.intake_draft_id){openedIntake.value=row;return;}
   noteOpeningError.value = '';

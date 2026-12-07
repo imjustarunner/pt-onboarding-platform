@@ -1,3 +1,4 @@
+vi.mock('../clientPrimaryCoverage.service.js',()=>({clientPrimaryCoverage:vi.fn(async()=>({program:'medicaid',medicaid:true,reason:''}))}));
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import crypto from 'node:crypto';
 import { parsePscScore, scorePsc17, suggestScreeningOutcome, validateScreeningReview, screeningClaimBlockers } from '../h0002ScreeningRules.js';
@@ -17,6 +18,7 @@ vi.mock('../clinicalNoteCrypto.service.js', () => ({ maybeEncryptNotePayload: va
 vi.mock('../../controllers/publicIntake.controller.js', () => ({ buildClinicalSummaryText: () => 'Reported concerns and questionnaire answers.' }));
 vi.mock('../clinicalDiagnosisAttach.service.js', () => ({ getPrimaryClinicalDiagnosis: vi.fn(async () => ({ icd10_code: 'F32.9' })) }));
 import { prepareH0002ScreeningTask, screeningReviewContext, validateScreeningSignature, screeningDate, writeScreeningDetermination } from '../h0002ScreeningWorkflow.service.js';
+import {clientPrimaryCoverage} from '../clientPrimaryCoverage.service.js';
 import { resolveClaimDiagnosisCodes, resolveClaimDateOfService } from '../clinicalClaimReadiness.service.js';
 
 const labels = ['Fidgety, unable to sit still', 'Acts as if driven by a motor', 'Daydreams too much', 'Distracted Easily', 'Feels sad, unhappy', 'Feels hopeless', 'Has trouble concentrating', 'Fights with others', 'Is down on him or herself', 'Worries a lot', 'Seems to be having less fun', 'Does not listen to rules', 'Does not understand other people’s feelings', 'Teases others', 'Blames others for his or her troubles', 'Takes things that do not belong to him or her', 'Refuses to share'];
@@ -74,7 +76,7 @@ describe('H0002 screening results and clinician determinations', () => {
 describe('H0002 preparation, signature and billing controls', () => {
   let state;
   beforeEach(() => {
-    vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-10-19T15:00:00Z'));
+    vi.clearAllMocks();vi.mocked(clientPrimaryCoverage).mockResolvedValue({program:'medicaid',medicaid:true,reason:''});vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-10-19T15:00:00Z'));
     state={sessions:[],notes:[],queue:null};
     const task={id:100,source_ref_type:'school_intake_review',source_ref_id:'200:300',assigned_to_agency_id:2,assigned_to_user_id:8,status:'pending',metadata:{submissionId:200,clientId:300,insuranceCategory:'medicaid',h0002Code:'SAMPLE'}};
     mocks.main.execute.mockImplementation(async sql => {
@@ -116,6 +118,11 @@ describe('H0002 preparation, signature and billing controls', () => {
     await expect(prepareH0002ScreeningTask(100)).rejects.toThrow('temporary');
     await prepareH0002ScreeningTask(100);
     expect(state.sessions).toHaveLength(1);expect(state.notes).toHaveLength(1);
+  });
+  it('does not prepare a task whose current chart coverage is not Medicaid',async()=>{
+    vi.mocked(clientPrimaryCoverage).mockResolvedValueOnce({program:'commercial',medicaid:false});
+    expect(await prepareH0002ScreeningTask(100,{actorUserId:8})).toMatchObject({prepared:false,reason:'coverage_not_medicaid'});
+    expect(state.sessions).toHaveLength(0);expect(mocks.queueAppend).not.toHaveBeenCalled();
   });
   it('does not enroll an older submission into the requested cohort',async()=>{
     mocks.submission.mockResolvedValue({...await mocks.submission(),submitted_at:'2026-10-13T21:00:00Z'});

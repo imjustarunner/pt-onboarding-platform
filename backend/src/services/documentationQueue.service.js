@@ -525,7 +525,7 @@ function buildQueueItems({
       ? (noteMap.get(sid) || { clinicalNoteId: null, noteStatus: 'none', noteTitle: null })
       : { clinicalNoteId: null, noteStatus: 'none', noteTitle: null };
     const draft = note.noteStatus !== 'signed' && matchEncounterDraft(s, workspaceDrafts);
-    if (draft) note = { ...note, noteStatus: 'draft', draftId: Number(draft.id) };
+    if (draft) note = { ...note, noteStatus: 'draft', draftId: Number(draft.id),draftOwnerUserId:Number(draft.user_id) };
 
     if (statusFilter === 'undocumented') {
       if (note.noteStatus === 'signed') continue;
@@ -608,7 +608,7 @@ function buildQueueItems({
       providerUserId: providerId,
       providerName: providerDisplayName(provider),
       noteStatus: note.noteStatus,
-      draftId: note.draftId || null,
+      draftId: note.draftId || null,draftOwnerUserId:note.draftOwnerUserId || null,
       clinicalNoteId: note.clinicalNoteId,
       noteTitle: note.noteTitle,
       encounterStatus: s.encounter_status || null,
@@ -743,7 +743,7 @@ export async function listDocumentationQueue({
     }
   }
 
-  const [hydrated, workspaceDrafts] = await Promise.all([hydrateMainDbContext(sessions), ClinicalNoteDraft.listEncounterReferencesForUser(reqUser.id, sessions)]);
+  const [hydrated, workspaceDrafts] = await Promise.all([hydrateMainDbContext(sessions), ClinicalNoteDraft.listEncounterReferencesForUser(reqUser.id, sessions,pool,{includeOtherProviders:pid!==Number(reqUser.id)})]);
   const items = buildQueueItems({
     sessions,
     noteMap,

@@ -23,7 +23,7 @@ export const getTask = async (req, res, next) => {
 
     // Verify user has access to this task (includes hiring tasks assigned to user)
     const userTasks = await Task.findByUser(userId, { includeHiring: true });
-    const hasAccess = userTasks.some(t => t.id === parseInt(id)) ||
+    const hasAccess = Number(task.assigned_to_user_id) === Number(userId) || userTasks.some(t => t.id === parseInt(id)) ||
                       await canAdministerTask(req.user, task);
 
     if (!hasAccess) {

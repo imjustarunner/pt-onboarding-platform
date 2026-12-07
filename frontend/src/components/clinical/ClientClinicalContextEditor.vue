@@ -16,7 +16,7 @@
       <template v-else-if="loaded">
         <ClinicalDiagnosisSearch v-model="query" :agency-id="agencyId" :date-of-service="dateOfService" :filter-results="filterDiagnoses" show-common @select="addDiagnosis" />
         <p v-if="loaded && !diagnoses.length">No diagnoses recorded.</p>
-        <article v-for="(diagnosis, index) in diagnoses" :key="diagnosis.icd10Code">
+        <article v-for="(diagnosis, index) in diagnoses" :key="diagnosis.icd10Code" :data-diagnosis-code="diagnosis.icd10Code">
           <strong>{{ diagnosis.icd10Code }} · {{ diagnosis.description }}</strong>
           <button v-if="index" type="button" :disabled="disabled || busy" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button>
           <span v-else>Primary</span>

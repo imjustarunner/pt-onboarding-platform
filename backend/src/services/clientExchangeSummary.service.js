@@ -1,3 +1,4 @@
+import {loadCurrentClinicalDiagnoses} from './currentClinicalDiagnoses.service.js';
 import { isIntakeAutoTreatmentPlan } from './treatmentPlanPrecedence.service.js';
 import ClinicalNote from '../models/clinical/ClinicalNote.model.js';
 import {readChartRecord} from './clientChartRecordRead.service.js';
@@ -8,7 +9,6 @@ import pool from '../config/database.js';
 import clinicalPool from '../config/clinicalDatabase.js';
 import { summaryItems } from '../utils/clientExchangeSummary.js';
 import { explicitRecordedSex, intakeNotePresentingProblems, intakePresentingProblems, intakeRecordedSex, latestPresentingProblem, parseSummaryJson } from '../utils/clientCareSummary.js';
-import { listBillingDiagnosesForClient } from './billingReportIngest.service.js';
 import { decryptIntakeSubmissionRows } from './intakeResponsesEncryption.service.js';
 import { maybeDecryptNotePayload } from './clinicalNoteCrypto.service.js';
 import { screeningPresentingProblem } from './h0002ReviewDetails.js';
@@ -72,7 +72,7 @@ async function importedIntakeConcerns(clientId, agencyId) {
 export async function loadClientExchangeSummary({ client, agencyId = client.agency_id, includePlanSharing = false }) {
   const params = [Number(agencyId), Number(client.id)];
   const [diagnoses, plans, intakes, intakeNotes, screenings, signedIntake] = await Promise.all([
-    optionalClinicalQuery(`SELECT icd10_code, description FROM clinical_diagnoses
+    optionalClinicalQuery(`SELECT * FROM clinical_diagnoses
       WHERE agency_id = ? AND client_id = ? AND (is_active IS NULL OR is_active = 1)
       ORDER BY is_primary DESC, created_at DESC`, params),
     optionalClinicalQuery(`SELECT * FROM clinical_treatment_plans WHERE agency_id = ? AND client_id = ?
@@ -103,7 +103,7 @@ export async function loadClientExchangeSummary({ client, agencyId = client.agen
   })).filter(item => !reviewedCodes.has(String(item.code).toUpperCase()) &&
     !diagnoses.some(diagnosis=>String(diagnosis.icd10_code).toUpperCase()===String(item.code).toUpperCase()));
   const importedDiagnoses = summaryItems([...(intakeNotes[0]?.importedDiagnoses || []), ...importedPlanDiagnoses]);
-  const billing = diagnoses.length ? [] : await listBillingDiagnosesForClient({ agencyId, clientId: client.id });
+  const diagnosticContext=await loadCurrentClinicalDiagnoses({agencyId,clientId:client.id},{chartDiagnoses:diagnoses,plans});
   const intake = parseSummaryJson(client.intake_preferences_json);
   const insuranceRecord=await readClientInsurance(client.id,agencyId);
   const age = clientAge(client);
@@ -132,7 +132,8 @@ export async function loadClientExchangeSummary({ client, agencyId = client.agen
     treatmentPlanOnFile: plans.some(plan=>!isIntakeAutoTreatmentPlan(plan)),
     treatmentPlanReviewPending: !activePlan && plans.some(plan=>!isIntakeAutoTreatmentPlan(plan)),
     ...(includePlanSharing ? { treatmentPlanShared } : {}),
-    diagnoses: summaryItems(diagnoses.length ? diagnoses : billing.length ? billing : referral.diagnoses),
+    diagnoses: summaryItems(diagnosticContext.diagnoses),
+    diagnosisSource:diagnosticContext.source,diagnosisImportWarnings:diagnosticContext.excluded,
     ...problem,
     preferences: {
       sharedMatchingConcern: sharedConcern || null,

@@ -1,3 +1,4 @@
+import {isAdministrativeDiagnosis,isAdministrativeDiagnosisLine} from '../../../frontend/src/utils/diagnosisContent.js';
 /**
  * Parse pasted intake note text into ordered independent sections for review.
  */
@@ -180,7 +181,7 @@ export function parseIntakeDiagnoses(rawText) {
 
   const addDx = (code, description) => {
     const c = String(code || '').trim().toUpperCase();
-    if (!c || seen.has(c)) return;
+    if (!c || seen.has(c) || isAdministrativeDiagnosis({description})) return;
     seen.add(c);
     diagnoses.push({
       code: c,
@@ -194,6 +195,7 @@ export function parseIntakeDiagnoses(rawText) {
   for (const line of raw.split('\n')) {
     const trimmed = String(line || '').trim();
     if (!trimmed) continue;
+    if(isAdministrativeDiagnosisLine(trimmed)) {pendingCode=null;continue;}
     if (/^diagnos(?:is|es|tic)?\b/i.test(trimmed) && !ICD10_RE.test(trimmed) && !/justification/i.test(trimmed)) {
       continue;
     }
@@ -218,7 +220,7 @@ export function parseIntakeDiagnoses(rawText) {
       continue;
     }
 
-    const codes = trimmed.match(/([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)/gi);
+    const codes = trimmed.match(/\b([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)\b/gi);
     if (codes?.length === 1) {
       const code = codes[0].toUpperCase();
       let rest = trimmed.replace(new RegExp(code.replace('.', '\\.'), 'i'), '').trim();

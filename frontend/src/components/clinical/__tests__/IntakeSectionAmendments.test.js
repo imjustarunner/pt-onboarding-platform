@@ -28,3 +28,27 @@ it('shows prior and corrected text while approval is pending',async()=>{
  api.get.mockResolvedValue({data:{...data,amendments:[{id:3,author_user_id:12,supervisor_user_id:99,signed_at:'2026-12-03T17:00:00Z',reason:'Correct source',changes:[{key:'history',label:'History',before:'Old history',after:'Reviewed history'}]}]}});
  const w=await setup();expect(w.text()).toContain('Old history');expect(w.text()).toContain('Reviewed history');expect(w.text()).toContain('Awaiting supervisor');expect(w.text()).toContain('Review and cosign');w.unmount();
 });
+
+it('shows the finalized intake diagnoses as soon as the section opens, including snake-case imports',async()=>{
+ api.get.mockResolvedValue({data:{...data,diagnoses:[{icd10_code:'F91.8',description:'Source diagnosis',justification:'Recorded diagnostic rationale.'}]}});
+ const w=await setup();await w.get('button').trigger('click');await flushPromises();
+ expect(w.findComponent({name:'ClinicalDiagnosisSearch'}).exists()).toBe(true);
+ expect(w.get('[data-diagnosis-code="F91.8"]').text()).toContain('Primary: F91.8');
+ expect(w.get('[data-diagnosis-code="F91.8"] textarea').element.value).toBe('Recorded diagnostic rationale.');
+ expect(w.text()).not.toContain('Amend the confirmed diagnoses');w.unmount();
+});
+it('submits a corrected diagnosis and justification with the signed amendment',async()=>{
+ api.get.mockResolvedValue({data:{...data,diagnoses:[{code:'F91.8',description:'Source diagnosis',justification:'Previous rationale.'}]}});
+ const w=await setup();await w.get('button').trigger('click');await flushPromises();
+ await w.get('[data-diagnosis-code="F91.8"] textarea').setValue('Clinician corrected the diagnostic rationale.');
+ await w.findAll('textarea').at(-1).setValue('Correct diagnostic justification.');await w.get('input[type="checkbox"]').setValue(true);
+ await w.get('form').trigger('submit');await flushPromises();
+ expect(api.post).toHaveBeenCalledWith('/clients/7/intake-note/21/amendments',expect.objectContaining({diagnoses:[expect.objectContaining({icd10Code:'F91.8',justification:'Clinician corrected the diagnostic rationale.',isPrimary:true})]}),expect.anything());w.unmount();
+});
+it('lets the clinician add a diagnosis when the frozen intake has no structured diagnosis',async()=>{
+ api.get.mockResolvedValue({data:{...data,diagnoses:[]}});
+ const w=await setup();await w.get('button').trigger('click');await flushPromises();
+ expect(w.text()).toContain('No structured diagnoses');
+ w.findComponent({name:'ClinicalDiagnosisSearch'}).vm.$emit('select',{code:'F41.1',description:'Selected diagnosis'});await flushPromises();
+ expect(w.get('[data-diagnosis-code="F41.1"] textarea').element.value).toBe('');w.unmount();
+});
