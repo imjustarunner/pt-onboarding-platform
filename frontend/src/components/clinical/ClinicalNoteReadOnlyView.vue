@@ -82,6 +82,10 @@
           <dt>Location</dt>
           <dd>{{ locationDisplay }}</dd>
         </div>
+        <div v-if="note.metadata?.treatmentPlanEligibility?.planDate">
+          <dt>Attached treatment plan date</dt>
+          <dd>{{ formatDos(note.metadata.treatmentPlanEligibility.planDate) }} · Plan #{{ note.metadata.treatmentPlanEligibility.planId }}</dd>
+        </div>
         <div v-if="note.dateOfService">
           <dt>Date of service</dt>
           <dd>{{ formatDos(note.dateOfService) }}</dd>
@@ -276,6 +280,7 @@
       </div>
       <div v-for="diagnosis in diagnosisRows" :key="diagnosis.code" class="ccn-subblock">
         <p class="ccn-dx-line"><strong>{{ [diagnosis.code, diagnosis.description].filter(Boolean).join(' — ') }}</strong></p>
+        <p v-if="/^F43\.2/.test(diagnosis.code)" class="ccn-prose">Precipitating event month and year: {{ diagnosis.stressorEventMonth || 'Not recorded in this signed version' }}</p>
         <p class="ccn-prose">{{ diagnosis.justification || 'Justification not recorded in this signed version.' }}</p>
       </div>
       <p v-if="!diagnosisRows.length && diagnosticJustification" class="ccn-prose">{{ diagnosticJustification }}</p>
@@ -629,9 +634,9 @@ const diagnosticJustification = computed(() =>
 );
 
 const diagnosisRows = computed(() => {
-  const source=structuredChart.value?.diagnoses || structuredChart.value?.intakeDiagnoses;
+  const source=structuredChart.value?.diagnoses?.length ? structuredChart.value.diagnoses : structuredChart.value?.intakeDiagnoses;
   const rows=Array.isArray(source)&&source.length?source:props.note?.primaryDiagnosis?[props.note.primaryDiagnosis]:[];
-  return rows.map((d,index)=>({code:d.icd10_code || d.icd10Code || d.code,description:d.description || '',justification:d.justification || (rows.length===1?diagnosticJustification.value:'')}));
+  return rows.map((d,index)=>({code:d.icd10_code || d.icd10Code || d.code,description:d.description || '',stressorEventMonth:d.stressorEventMonth || d.stressor_event_month || d.review?.stressor_event_month,justification:d.justification || (rows.length===1?diagnosticJustification.value:'')}));
 });
 
 const primaryDxLabel = computed(() => {

@@ -1,3 +1,4 @@
+import { insuranceClaimPrimaryIssue } from './insuranceClaimPrimaryDiagnosis.js';
 import { claimResubmissionFields } from './claimResubmissionPolicy.js';
 import { assertLiveClearinghouseAgency } from './syntheticClearinghouseGuard.service.js';
 import { normalizeUsStateCode } from '../utils/usStateTimezone.js';
@@ -122,7 +123,7 @@ export async function requestEnrollment({ agencyId, accountKey, payerId, enrollm
  * https://www.claim.md/ClaimMD_Professional_Claims_Example.json
  * Names are explicit legal-name fields, never guessed from card OCR.
  */
-export function buildClaimMdJsonClaim(claim, lines = [], { insurance, practice = {} } = {}) {
+export function buildClaimMdJsonClaim(claim, lines = [], { insurance, practice = {}, medicaid = policyIsMedicaid(insurance?.primary) } = {}) {
   if (policyIsMedicaid(insurance?.primary) && insurance?.secondary && Number(claim.payer_sequence || 1) !== 2) {
     throw Object.assign(new Error('Medicaid cannot be billed first while another policy is recorded. Resolve payer order before submission.'), { status:409, code:'MEDICAID_PAYER_ORDER' });
   }
@@ -149,6 +150,8 @@ export function buildClaimMdJsonClaim(claim, lines = [], { insurance, practice =
   if (typeof diagnoses === 'string') { try { diagnoses=JSON.parse(diagnoses); } catch { diagnoses=[]; } }
   if (!Array.isArray(diagnoses) || !diagnoses.length || diagnoses.length > 12) missing.push('one to twelve diagnosis codes');
   diagnoses = Array.isArray(diagnoses) ? diagnoses.map(d=>String(typeof d==='string'?d:d?.code || d?.diagnosisCode || '').replace(/\./g,'').toUpperCase()) : [];
+  const diagnosisIssue = insuranceClaimPrimaryIssue({codes:diagnoses,services:lines.map(line=>line.procedure_code),medicaid});
+  if (diagnosisIssue) throw Object.assign(new Error(diagnosisIssue),{status:409,code:'INSURANCE_PRIMARY_DIAGNOSIS_REQUIRED'});
   if(diagnoses.some(code=>! /^[A-Z][0-9][A-Z0-9]{1,5}$/.test(code))) missing.push('valid ICD-10 diagnosis codes');
   if (!['M','F','U'].includes(patient.sex) || !['M','F','U'].includes(primary.subscriberSex)) missing.push('valid policy sex codes');
   if (missing.length) throw Object.assign(new Error(`Claim is incomplete: ${missing.join(', ')}`), {status:409,code:'CLAIM_FIELDS_INCOMPLETE',missingFields:missing});

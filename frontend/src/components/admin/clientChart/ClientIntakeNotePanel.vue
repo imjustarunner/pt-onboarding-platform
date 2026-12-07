@@ -130,6 +130,7 @@
             <ul v-else class="cin-diagnoses">
               <li v-for="dx in activeDiagnosis.diagnoses?.length ? activeDiagnosis.diagnoses : [activeDiagnosis]" :key="dx.code">
                 <code>{{ dx.code }}</code> {{ dx.description }}
+                <span v-if="isAdjustmentCode(dx.code) && (draft.status==='final' || isHistoricalView)"> · Precipitating event month and year: {{ dx.stressorEventMonth || dx.review?.stressor_event_month || 'Not recorded in this intake' }}</span>
               </li>
             </ul>
             <label v-for="dx in (showDxEdit ? [] : intakeAdjustmentDiagnoses)" :key="dx.code" class="cin-review-check">

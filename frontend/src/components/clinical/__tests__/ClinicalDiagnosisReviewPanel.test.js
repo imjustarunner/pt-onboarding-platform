@@ -11,10 +11,10 @@ it.each([null,0,1])('shows supervisor restriction as opt-in for stored permissio
  api.get.mockImplementation(async url=>({data:url.endsWith('/diagnosis-policy')?{canManage:true,current:permission===null?null:{allow_non_f_primary:permission}}:{diagnoses:[],documents:[]}}));
  api.put.mockResolvedValue({data:{}});
  const wrapper=mount(Panel,{props:{agencyId:2,clientId:3,providerUserId:8}});await flushPromises();
- const form=wrapper.get('.supervisor-policy'),checkbox=form.get('input[type="checkbox"]');
- expect(checkbox.element.checked).toBe(permission===0);
- expect(form.text()).toContain('Restrict this provider to F primary diagnoses for Medicaid');
- await checkbox.setValue(true);await form.get('textarea').setValue('Supervisor enables the Medicaid F-primary restriction.');
+ const form=wrapper.get('.supervisor-policy'),choice=form.get('select');
+ expect(choice.element.value).toBe(permission===null ? '' : permission===0 ? 'restrict' : 'allow');
+ expect(form.text()).toContain('Medicaid H0002 screening with R69');
+ await choice.setValue('restrict');await form.get('textarea').setValue('Supervisor enables the Medicaid F-primary restriction.');
  await form.trigger('submit.prevent');await flushPromises();
  expect(api.put).toHaveBeenCalledWith('/medical-billing/providers/8/diagnosis-policy',expect.objectContaining({allowNonFPrimary:false,reason:'Supervisor enables the Medicaid F-primary restriction.'}),expect.anything());
  wrapper.unmount();

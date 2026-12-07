@@ -359,7 +359,8 @@
             <p v-else>{{ activeNotePlan?.title || 'Treatment plan' }} · {{ treatmentPlanDate(activeNotePlan?.effective_date || activeNotePlan?.created_at) || 'Approved' }}</p>
             <p v-if="progressPlanIsCurrent && encounterPlanEligibility.message">{{ encounterPlanEligibility.message }}</p>
             <p v-if="!progressPlanIsCurrent && notePlanHistory.length">Choose an approved plan from this client’s chart to use for this visit.</p>
-            <label v-if="notePlanHistory.length" class="na-label">Plan used for this note
+            <p v-if="defaultForEncounter">Active documentation plan for this visit: {{ defaultForEncounter.title }} · {{ treatmentPlanDate(defaultForEncounter.effective_date || defaultForEncounter.created_at) }}</p>
+            <label v-if="notePlanHistory.length" class="na-label">Attach to this note only
               <select class="na-input" :value="requestedNotePlanId || ''" :disabled="loadingNotePlanHistory || generating || !!generatedPlanReference" @change="chooseNotePlan">
                 <option value="">{{ progressPlanIsCurrent && !requestedNotePlanId ? 'My documentation plan' : 'Choose an approved plan' }}</option>
                 <option v-if="usingPendingTreatmentPlan" :value="activeNotePlan.id">{{ activeNotePlan.title || 'Treatment plan' }} · Awaiting approval</option>
@@ -369,6 +370,9 @@
               </select>
             </label>
             <p v-if="notePlanHistoryError" role="alert">{{ notePlanHistoryError }}</p>
+            <button v-if="requestedNotePlanId && notePlanOverride && notePlanOverride.status!=='draft' && !generatedPlanReference" type="button" class="na-btn-outline" :disabled="savingPlanDefault || loadingNotePlanHistory" @click="makeActiveAndAttach">Make active and attach to this note</button>
+            <small v-if="requestedNotePlanId && !generatedPlanReference">Changing your default applies to future notes for this client.</small>
+            <p v-if="planDefaultNotice" role="status">{{ planDefaultNotice }}</p>
             <label v-if="pendingPlanChoice && canAcknowledgePlanException" class="na-check na-plan-acknowledgment">
               <input type="checkbox" :checked="usingPendingTreatmentPlan" :disabled="loadingNotePlanHistory || generating || !!generatedPlanReference" @change="choosePendingPlan" />
               Use {{ pendingPlanChoice.title || 'this treatment plan' }} for this note while it awaits supervisor approval.
@@ -391,6 +395,18 @@
             <button v-if="clientPlanError || awaitingPlanSupervisor" type="button" class="na-btn-outline" @click="loadClientTreatmentPlan(effectiveClientId)">Reload treatment plans</button>
           </template>
         </section>
+        <details v-if="isProgressAid && !chartNoteReadOnly && !loadingClientPlan && chartIntakeSource
+          && chartIntakeSource.clientId === Number(effectiveClientId) && chartIntakeSource.agencyId === Number(chartAgencyIdForSave)"
+          class="na-progress-diagnoses">
+          <summary>Diagnoses on file · {{ primaryChartDiagnosis?.icd10_code || 'No primary diagnosis' }}</summary>
+          <dl v-if="chartDiagnoses.length">
+            <template v-for="dx in chartDiagnoses" :key="dx.icd10_code">
+              <dt><strong>{{ dx.icd10_code }}</strong> · {{ dx.description || 'Description unavailable' }}<span v-if="Number(dx.is_primary) === 1"> · Primary</span></dt>
+              <dd>{{ dx.justification || 'No justification on file' }}</dd>
+            </template>
+          </dl>
+          <p v-else>No current diagnoses on file.</p>
+        </details>
         <div v-if="durationCodeMismatch && !chartNoteReadOnly && !isTerminationAid" class="na-duration-mismatch" role="status">
           <p>{{ durationCodeMismatch.minutes }} minutes is outside the range for {{ durationCodeMismatch.currentCode }}.</p>
           <button v-if="durationCodeMismatch.proposedCode" type="button" class="na-btn-primary"
@@ -972,7 +988,7 @@
         </div>
 
         <!-- STEP 2: Write / generate -->
-        <div v-show="!requiresProgressPlan || chartNoteReadOnly || signedNoteViewerId || (!loadingClientPlan && !progressPlanBlocksWriting)" class="na-wizard-step2">
+        <div v-show="!requiresProgressPlan || chartNoteReadOnly || signedNoteViewerId || (!loadingClientPlan && (!progressPlanBlocksWriting || canAcknowledgePlanException))" class="na-wizard-step2">
           <aside class="na-write-overview">
             <div class="na-card na-card--tight">
               <div class="na-card-head-row">
@@ -2425,8 +2441,8 @@ const planReviewResume = computed(() => route.query.launchIntent === 'update_tre
 async function openTransitionIntake() {
   if (!pendingTransitionPlan.value || !clientProfileHref.value) return;
   if (String(inputText.value || '').trim()) {
-    await saveDraftNow();
-    if (approvalError.value || !draftId.value) return;
+    const saved = await saveDraftNow();
+    if (!saved || approvalError.value || !draftId.value) return;
   }
   const target = new URL(clientProfileHref.value, window.location.origin);
   const agencyId = chartAgencyIdForSave.value;
@@ -2494,7 +2510,7 @@ async function loadNotePlanHistorySelection(id) {
     if (!activePlanGoals(data?.plan).length) throw new Error('This version has no usable objectives.');
     const selected = { ...plan, ...data.plan };
     const pendingReference = pending && pendingPlanForEncounter(selected, dateOfService.value, treatmentPlanRenewalPolicy.value);
-    const eligibility = evaluateTreatmentPlanForEncounter({ plans: [selected], dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
+    const eligibility = evaluateTreatmentPlanForEncounter({ plans: [selected], selectedPlanId:selected.id, dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value });
     if (!eligibility.eligible && !pendingReference) throw new Error(eligibility.message);
     notePlanOverride.value = selected;
     return true;
@@ -2513,7 +2529,30 @@ async function choosePendingPlan(event) {
 async function chooseNotePlan(event) {
   const id = Number(event.target.value) || null;
   event.target.value = requestedNotePlanId.value || '';
+  const newer = notePlanHistory.value[0];
+  if (id && newer && Number(newer.id)!==id && !window.confirm('A newer plan is on file: '+(newer.title || 'Treatment plan')+' ('+treatmentPlanDate(newer.effective_date || newer.created_at)+'). Attach the older plan to this note only?')) return;
   await selectNotePlan(id);
+}
+const savingPlanDefault=ref(false);
+const planDefaultNotice=ref('');
+const defaultForEncounter=computed(()=>automaticEncounterPlans.value.filter(p=>p.status!=='draft' && (p.status!=='superseded' || p.documentationDefault===true) && isEncounterPlanReference(p,dateOfService.value)).sort(compareTreatmentPlanVersions)[0]);
+
+async function makeActiveAndAttach() {
+  const selected=notePlanOverride.value, clientId=Number(effectiveClientId.value), agencyId=Number(chartAgencyIdForSave.value);
+  if (!selected || savingPlanDefault.value || generatedPlanReference.value || selected.status==='draft') return;
+  if (!window.confirm('Use this plan for this note and make it your default for future notes for this client?')) return;
+  savingPlanDefault.value=true;
+  planDefaultNotice.value='';
+  try {
+    const saved = await saveDraftNow();
+    if (!saved || approvalError.value || !draftId.value || clientId!==Number(effectiveClientId.value) || agencyId!==Number(chartAgencyIdForSave.value) || selected.id!==notePlanOverride.value?.id) return;
+    await api.put('/medical-billing/clients/'+clientId+'/provider-treatment-plans',{agencyId,providerUserId:Number(authStore.user.id),planId:selected.id});
+    if(clientId===Number(effectiveClientId.value) && agencyId===Number(chartAgencyIdForSave.value)){
+      planDefaultNotice.value='Attached to this note and set as your default for future notes.';
+      await loadClientTreatmentPlan(clientId);
+    }
+  } catch(error){if(clientId===Number(effectiveClientId.value))notePlanHistoryError.value=error.response?.data?.error?.message || 'The default could not be confirmed. Refresh before retrying.';}
+  finally {savingPlanDefault.value=false;}
 }
 async function selectNotePlan(id) {
   if (generatedPlanReference.value) return;
@@ -2566,7 +2605,7 @@ const encounterPlanEligibility = computed(() => {
   const options = { dateOfService: dateOfService.value, policy: treatmentPlanRenewalPolicy.value };
   const automatic = evaluateTreatmentPlanForEncounter({ ...options, plans: automaticEncounterPlans.value });
   if (notePlanOverride.value) {
-    const selected = evaluateTreatmentPlanForEncounter({ ...options, plans: [notePlanOverride.value] });
+    const selected = evaluateTreatmentPlanForEncounter({ ...options, plans: [notePlanOverride.value], selectedPlanId:notePlanOverride.value.id });
     if (selected.eligible) return selected;
   }
   return automatic;
@@ -3383,6 +3422,7 @@ const chartAgencyIdForSave = computed(() => {
 });
 
 watch([effectiveClientId, dateOfService, chartAgencyIdForSave], () => {
+  planDefaultNotice.value='';
   if (!notePlanOverride.value || Number(pendingPlanChoice.value?.id) === Number(notePlanOverride.value.id)
     || notePlanHistory.value.some(plan => Number(plan.id) === Number(notePlanOverride.value.id))) return;
   requestedNotePlanId.value = null;
@@ -3536,7 +3576,7 @@ const canContinueToWriteStep = computed(() => {
   if (appointmentAlertBlocked.value) return false;
   const basics = !!(String(dateOfService.value || '').trim() && (effectiveClientId.value || String(initials.value || '').trim()));
   if (!basics) return false;
-  return !progressPlanBlocksWriting.value;
+  return !progressPlanBlocksWriting.value || canAcknowledgePlanException.value;
 });
 
 /** After choosing a note tool, require client or initials before writing. */
@@ -7124,7 +7164,7 @@ function draftSavePayload() {
     clinicalSessionId: workspaceClinicalSessionId.value
   };
   // Persist session context (location, duration, times) into draft output_json.meta.
-  if (targetDraftId || outputObj.value || (skipAiAid.value && Object.keys(manualSectionDefaults.value).length)
+  if (targetDraftId || outputObj.value || requestedNotePlanId.value || planExceptionAccepted.value || (skipAiAid.value && Object.keys(manualSectionDefaults.value).length)
     || rawInput.trim() || hasUnpersistedSmartNotesAnswers() || sessionObjectiveRatings.value.length || hasAuthoredStructuredChart(draftStructuredChart())) {
     payload.outputJson = {
       ...(outputObj.value && typeof outputObj.value === 'object' ? outputObj.value : {}),
@@ -7395,6 +7435,7 @@ async function saveDraftNow() {
       approvalMessage.value =
         'Add a client, initials, or note text, then Save — date of service alone won’t create a draft.';
     }
+    return Boolean(saved && draftId.value && !hasUnsavedWorkspaceDraft());
   } catch(error) { approvalError.value=error.response?.data?.error?.message || error.message || 'Treatment time could not be saved.';
   } finally {
     savingDraftManual.value = false;
@@ -9262,7 +9303,7 @@ const loadClientTreatmentPlan = async (clientId) => {
         const plan = res?.data?.latestPlan || null;
         for (const row of (res.data?.documentationPlans ?? res.data?.plans ?? [])) defaultKeys.add(`${row.agency_id || aid}:${row.client_id || cid}:${row.id}`);
         for (const row of [...(res.data?.plans ?? res.data?.documentationPlans ?? []), ...(plan ? [plan] : [])]) {
-          const scoped = { ...row, agency_id: row.agency_id || aid, client_id: row.client_id || cid };
+          const scoped = { ...row, documentationDefault:res.data?.documentationPlans?.some(p=>Number(p.id)===Number(row.id) && p.documentationDefault===true), agency_id: row.agency_id || aid, client_id: row.client_id || cid };
           const key = `${scoped.agency_id}:${scoped.client_id}:${scoped.id}`;
           if (!allPlans.has(key) || scoped.goals) allPlans.set(key, scoped);
         }
@@ -14746,4 +14787,8 @@ a.na-chip--link {
 
 <style scoped>
 .na-signing-issues{margin:14px 0;padding:14px;border:1px solid #b42318;border-radius:8px;background:#fff7f6;color:#8a2118}.na-signing-issues ul{display:grid;gap:10px;margin-bottom:0;padding-left:22px}.na-signing-issues li button{display:block;text-decoration:underline;text-align:left}.clinical-note-workspace :deep([data-signing-attention]){outline:3px solid #b9771b;outline-offset:4px;scroll-margin-top:120px}
+.na-progress-diagnoses { margin: .5rem 0; }
+.na-progress-diagnoses summary { cursor: pointer; font-weight: 600; }
+.na-progress-diagnoses dl { margin: .5rem 0; }
+.na-progress-diagnoses dd { margin: 0 0 .4rem 1rem; }
 </style>

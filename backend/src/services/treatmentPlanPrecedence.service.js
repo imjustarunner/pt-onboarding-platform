@@ -87,7 +87,9 @@ export function normalizeTreatmentPlanDiagnoses(rows) {
   for (const row of Array.isArray(rows) ? rows : []) {
     const icd10Code = String(row?.icd10Code || row?.icd10_code || row?.code || '').trim().toUpperCase();
     if (!icd10Code || diagnoses.has(icd10Code)) continue;
+    const month = row.stressorEventMonth || row.stressor_event_month || row.review?.stressor_event_month;
     diagnoses.set(icd10Code, {
+      ...(/^F43\.2/.test(icd10Code) && month ? {stressorEventMonth:String(month)} : {}),
       icd10Code,
       description: String(row.description || '').trim().slice(0, 500),
       justification: String(row.justification || '').trim().slice(0, 16000),

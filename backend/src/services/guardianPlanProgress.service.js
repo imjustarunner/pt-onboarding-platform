@@ -25,7 +25,7 @@ export function guardianPlanRevision(plan) {
     presentingProblem: plan.presenting_problem, prescribedFrequency: plan.prescribed_frequency,
     dischargePlan: plan.discharge_plan, primaryDiagnosisId: plan.primary_diagnosis_id,
     diagnosticJustification: plan.diagnostic_justification,
-    diagnoses: (plan.planDiagnoses || []).map(d => [d.diagnosis_id, d.icd10_code, d.description, d.justification, d.is_primary]),
+    diagnoses: (plan.planDiagnoses || []).map(d => [d.diagnosis_id, d.icd10_code, d.description, d.justification, d.is_primary, ...(d.stressor_event_month ? [d.stressor_event_month] : [])]),
     goals: sharedPlanGoals(plan).map(g => ({
       id: g.id, text: g.goal_text, projectedCompletion: g.projected_completion,
       objectives: (g.objectives || []).map(o => ({ id: o.id, text: o.objective_text,

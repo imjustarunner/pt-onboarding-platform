@@ -42,8 +42,8 @@ it('saves a single ordered primary and code-specific justifications within the p
   expect(planInsert[1].slice(-2)).toEqual([61, 'Reviewed primary rationale.']);
   const links = conn.execute.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO clinical_treatment_plan_diagnoses'));
   expect(links.map(([, parameters]) => parameters)).toEqual([
-    [55, 61, 1, 1, 'Reviewed primary rationale.'],
-    [55, 62, 2, 0, 'Existing secondary rationale.']
+    [55, 61, 1, 1, 'Reviewed primary rationale.', null],
+    [55, 62, 2, 0, 'Existing secondary rationale.', null]
   ]);
   expect(conn.commit).toHaveBeenCalledOnce();
 });

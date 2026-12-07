@@ -45,8 +45,9 @@
       <button type="button" :disabled="loading || busy" @click="load">Reload chart diagnoses</button>
       <form v-if="canManagePermission && !readOnly" data-note-field="supervisorPermission" class="supervisor-policy" @submit.prevent="savePermission">
         <strong>Supervisor permission for this provider</strong>
-        <p>Covered non-F primary diagnoses are allowed for Medicaid unless you enable this provider-specific restriction. Non-Medicaid primary diagnoses must use permitted F codes. Coverage, age, service and credential limits still apply.</p>
-        <label><input v-model="restrictNonFPrimary" type="checkbox" /> Restrict this provider to F primary diagnoses for Medicaid</label>
+        <p>This preference covers the primary clinical diagnosis for this supervisee. Insurance claims require an F primary, except Medicaid H0002 screening with R69. Valid secondary diagnoses are reviewed separately.</p>
+        <label>Primary clinical diagnosis preference
+          <select v-model="primaryPreference" required><option disabled value="">No decision recorded</option><option value="restrict">Require an F primary</option><option value="allow">Allow otherwise eligible primary codes</option></select></label>
         <label>Reason<textarea v-model="permissionReason" rows="2" required /></label>
         <button :disabled="busy" type="submit">Record supervisor permission</button>
       </form>
@@ -57,7 +58,7 @@
 import {computed,ref,watch} from 'vue';
 const props=defineProps({agencyId:{type:[String,Number],required:true},clientId:{type:[String,Number],required:true},providerUserId:{type:[String,Number],default:null},pendingDiagnoses:{type:Array,default:()=>[]},transport:Object,readOnly:Boolean,embedded:Boolean});
 const emit=defineEmits(['changed']);
-const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),restrictNonFPrimary=ref(false),permissionReason=ref('');
+const diagnoses=ref([]),history=ref([]),documents=ref([]),alerts=ref([]),drafts=ref({}),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),primaryPreference=ref(''),permissionReason=ref('');
 const canManagePermission=ref(false),diagnosisSource=ref(null),importWarnings=ref([]);
 const sourceLabel=computed(()=>({chart:'Reviewed chart diagnosis',treatment_plan:'Approved treatment plan',intake:'Approved intake'}[diagnosisSource.value?.kind] || 'Clinical record'));
 let generation=0,permissionRequest=0;
@@ -72,10 +73,10 @@ async function loadPermission(){
     const {data}=await (await clientApi()).get(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{params:{agencyId:props.agencyId},skipGlobalLoading:true});
     if(request!==permissionRequest)return;
     canManagePermission.value=data.canManage===true;
-    restrictNonFPrimary.value=!!data.current && Number(data.current.allow_non_f_primary)===0;
+    primaryPreference.value=data.current ? (Number(data.current.allow_non_f_primary)===0 ? 'restrict' : 'allow') : '';
   }catch{/* The note author can still review chart diagnoses. */}
 }
-async function savePermission(){busy.value=true;error.value='';try{await (await clientApi()).put(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{agencyId:Number(props.agencyId),allowNonFPrimary:!restrictNonFPrimary.value,reason:permissionReason.value},{skipGlobalLoading:true});notice.value='Supervisor diagnosis permission recorded.';permissionReason.value='';emit('changed');}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
+async function savePermission(){if(!['allow','restrict'].includes(primaryPreference.value))return;busy.value=true;error.value='';try{await (await clientApi()).put(`/medical-billing/providers/${props.providerUserId}/diagnosis-policy`,{agencyId:Number(props.agencyId),allowNonFPrimary:primaryPreference.value==='allow',reason:permissionReason.value},{skipGlobalLoading:true});notice.value='Supervisor diagnosis permission recorded.';permissionReason.value='';emit('changed');}catch(e){error.value=e.response?.data?.error?.message||e.message;}finally{busy.value=false;}}
 watch(()=>[props.agencyId,props.providerUserId,props.readOnly],loadPermission,{immediate:true});
 watch(()=>[props.agencyId,props.clientId],()=>{generation++;diagnoses.value=[];history.value=[];alerts.value=[];drafts.value={};load();},{immediate:true});
 </script>

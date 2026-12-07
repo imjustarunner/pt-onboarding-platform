@@ -21,6 +21,8 @@
           <button v-if="index" type="button" :disabled="disabled || busy" @click="diagnoses.unshift(...diagnoses.splice(index,1))">Make primary</button>
           <span v-else>Primary</span>
           <button type="button" :disabled="disabled || busy" @click="diagnoses.splice(index,1)">Remove</button>
+          <label v-if="/^F43\.2/.test(diagnosis.icd10Code)">Precipitating event month and year
+            <input v-model="diagnosis.stressorEventMonth" type="month" :disabled="disabled || busy" /></label>
           <label>Clinical justification<textarea v-model="diagnosis.justification" required rows="3" maxlength="16000" :disabled="disabled || busy" /></label>
         </article>
       </template>
@@ -75,7 +77,7 @@ function apply(data) {
   problem.value = data.presentingProblem ?? props.presentingProblem ?? '';
   const currentDiagnoses = data.diagnoses?.length || data.diagnosesExplicitlySet ? data.diagnoses : props.diagnosisFallback;
   diagnoses.value = (currentDiagnoses || []).map(diagnosis => ({
-    icd10Code: diagnosis.icd10_code, description: diagnosis.description || '', justification: diagnosis.justification || ''
+    icd10Code: diagnosis.icd10_code, ...(/^F43\.2/.test(diagnosis.icd10_code) ? {stressorEventMonth:diagnosis.stressorEventMonth || diagnosis.stressor_event_month || diagnosis.review?.stressor_event_month || ''} : {}), description: diagnosis.description || '', justification: diagnosis.justification || ''
   }));
   const list = data.medications || props.medicationFallback;
   medications.value = {

@@ -191,7 +191,7 @@ test('working draft normalization preserves each existing template selection wit
 });
 
 test('the latest same-day plan is the default and a previous version can supply scoped ratings', async () => {
-  const prior = { ...plan, status: 'superseded' };
+  const prior = { ...plan, status: 'superseded', was_active: 1 };
   const newest = { ...plan, id: 11, goals: [{ id: 21, objectives: [{ id: 31, scale_start: 5, scale_target: 9 }] }] };
   const plans = [prior, newest];
   const options = { agencyId: 4, clientId: 50, dateOfService: '2026-11-17', includePlan: true,

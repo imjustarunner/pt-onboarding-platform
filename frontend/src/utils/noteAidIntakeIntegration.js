@@ -158,7 +158,7 @@ export function intakeSectionsForRecord(sections, { mentalStatusExam, riskAssess
 }
 
 export function diagnosisEventMonth(diagnosis) {
-  return diagnosis?.stressorEventMonth ?? diagnosis?.review?.stressor_event_month ?? '';
+  return diagnosis?.stressorEventMonth ?? diagnosis?.stressor_event_month ?? diagnosis?.review?.stressor_event_month ?? '';
 }
 
 export function diagnosesMissingEventMonth(diagnoses, dateOfService) {

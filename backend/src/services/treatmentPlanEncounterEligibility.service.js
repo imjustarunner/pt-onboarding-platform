@@ -16,7 +16,7 @@ export async function loadEncounterTreatmentPlanEligibility({ agencyId, clientId
     || !['draft', 'discarded', 'void', 'deleted', 'inactive'].includes(String(row.status || '').toLowerCase()));
   const plans = await Promise.all(references.map(row => planModel.findById(row.id)));
   const scoped = plans.filter(plan => plan && Number(plan.agency_id) === Number(agencyId) && Number(plan.client_id) === Number(clientId));
-  const eligibility = evaluateTreatmentPlanForEncounter({ plans: scoped.filter(plan=>automaticIds.has(Number(plan.id))), dateOfService, policy });
+  const eligibility = evaluateTreatmentPlanForEncounter({ plans: scoped.filter(plan=>automaticIds.has(Number(plan.id))).map(plan=>({...plan,documentationDefault:rows.some(row=>Number(row.id)===Number(plan.id) && row.documentationDefault===true)})), dateOfService, policy });
   const withPolicy = result => {
     if (policy.requireApprovedPlanForNotes !== false
       || !['treatment_plan_required', 'treatment_plan_expired'].includes(result.code)) return result;
@@ -45,7 +45,7 @@ export async function loadEncounterTreatmentPlanEligibility({ agencyId, clientId
   if (!referencePlan) throw Object.assign(new Error('The selected treatment plan is unavailable for this encounter. Choose a plan from treatment plan history.'), { status: 409 });
   // An explicit selection is scoped to the same chart and uses the same date,
   // approval and renewal checks as the provider's automatic documentation plan.
-  const selected = evaluateTreatmentPlanForEncounter({ plans: [referencePlan], dateOfService, policy });
+  const selected = evaluateTreatmentPlanForEncounter({ plans: [referencePlan], selectedPlanId:referencePlan.id, dateOfService, policy });
   // An explicit alternative is the plan for this note; it does not rewrite the provider's default.
   return withPolicy(includePlan ? { ...selected, plan:referencePlan, referencePlan } : selected);
 }

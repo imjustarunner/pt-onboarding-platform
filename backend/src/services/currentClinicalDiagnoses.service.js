@@ -23,7 +23,9 @@ export function resolveCurrentClinicalDiagnoses({chartDiagnoses=[],chartContext=
   }
   if(intake && (intake.diagnoses?.length || intake.diagnosesExplicitlyCleared)) candidates.push({kind:'intake',id:intake.sourceIntakeNoteId || intake.sourceImportedIntakeId,documentedAt:intake.diagnosisDocumentedAt || intake.diagnosisApprovedAt,recordedAt:intake.diagnosisApprovedAt,rows:intake.diagnoses || [],priority:1});
   candidates.sort((a,b)=>day(b.documentedAt).localeCompare(day(a.documentedAt)) || time(b.recordedAt)-time(a.recordedAt) || b.priority-a.priority || Number(b.id || 0)-Number(a.id || 0));
-  const candidate=candidates[0];
+  const chartSelection = time(chartContext.diagnosesSelectedAt);
+  const candidate = candidates.find(source => (source.kind === 'chart' || !chartSelection || time(source.recordedAt) > chartSelection)
+    && (!source.rows.length || reviewedDiagnosisRows(source.rows,code=>isBillableDiagnosisCode(code)).diagnoses.length));
   const cleaned=reviewedDiagnosisRows(candidate?.rows || [],code=>isBillableDiagnosisCode(code));
   const excluded=candidates.flatMap(source=>reviewedDiagnosisRows(source.rows,code=>isBillableDiagnosisCode(code)).excluded.map(row=>({...row,source:source.kind,sourceId:source.id})));
   return {diagnoses:cleaned.diagnoses.map(row=>({...row,is_active:1})),source:candidate?{kind:candidate.kind,id:candidate.id,documentedAt:day(candidate.documentedAt),approvedAt:stamp(candidate.recordedAt)}:null,excluded};
@@ -36,7 +38,7 @@ export async function loadCurrentClinicalDiagnoses(scope,options={}) {
   if(!chartDiagnoses) [chartDiagnoses]=await clinical.execute('SELECT * FROM clinical_diagnoses WHERE agency_id=? AND client_id=? AND is_active=1 ORDER BY is_primary DESC,id DESC',[scope.agencyId,scope.clientId]);
   if(!chartContext) {
     const [[context]]=await clinical.execute('SELECT * FROM clinical_client_context WHERE agency_id=? AND client_id=?',[scope.agencyId,scope.clientId]);
-    chartContext={diagnosesExplicitlySet:Number(context?.diagnoses_explicitly_set)===1,diagnosesRecordedAt:context?.diagnoses_recorded_at || null};
+    chartContext={diagnosesExplicitlySet:Number(context?.diagnoses_explicitly_set)===1,diagnosesRecordedAt:context?.diagnoses_recorded_at || null,diagnosesSelectedAt:context?.diagnoses_selected_at || null};
   }
   const model=options.planModel || (await import('../models/clinical/ClinicalTreatmentPlan.model.js')).default;
   const summaries=options.plans || await model.listByClient(scope);

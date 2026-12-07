@@ -52,7 +52,7 @@ async function resolvePlanDiagnoses(conn, { agencyId, clientId, clinicalSessionI
       clinicalSessionId,
       setPrimary: diagnosis.isPrimary
     }, { transaction: conn, snapshotOnly: stageDiagnoses });
-    linked.push({ diagnosisId, isPrimary: diagnosis.isPrimary, justification });
+    linked.push({ stressorEventMonth: diagnosis.stressorEventMonth || null, diagnosisId, isPrimary: diagnosis.isPrimary, justification });
   }
   return linked;
 }
@@ -180,9 +180,9 @@ class ClinicalTreatmentPlan {
       for (const [index, diagnosis] of linkedDiagnoses.entries()) {
         await conn.execute(
           `INSERT INTO clinical_treatment_plan_diagnoses
-           (treatment_plan_id, diagnosis_id, sort_order, is_primary, justification)
-           VALUES (?, ?, ?, ?, ?)`,
-          [planId, diagnosis.diagnosisId, index + 1, diagnosis.isPrimary ? 1 : 0, diagnosis.justification]
+           (treatment_plan_id, diagnosis_id, sort_order, is_primary, justification, stressor_event_month)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [planId, diagnosis.diagnosisId, index + 1, diagnosis.isPrimary ? 1 : 0, diagnosis.justification, diagnosis.stressorEventMonth]
         );
       }
       const sections = splitTreatmentPlanSections({ dischargePlan, presentingProblem, prescribedFrequency });
@@ -318,7 +318,7 @@ class ClinicalTreatmentPlan {
     let planDiagnoses = [];
     try {
       const [dxRows] = await database.execute(
-        `SELECT pd.id, pd.treatment_plan_id, pd.diagnosis_id, pd.sort_order, pd.is_primary, pd.justification,
+        `SELECT pd.id, pd.treatment_plan_id, pd.diagnosis_id, pd.sort_order, pd.is_primary, pd.justification, pd.stressor_event_month,
                 d.icd10_code, d.description
          FROM clinical_treatment_plan_diagnoses pd
          INNER JOIN clinical_diagnoses d ON d.id = pd.diagnosis_id
@@ -542,14 +542,14 @@ class ClinicalTreatmentPlan {
           if (isPrimary) primaryId = diagnosisId;
           await conn.execute(
             `INSERT INTO clinical_treatment_plan_diagnoses
-             (treatment_plan_id, diagnosis_id, sort_order, is_primary, justification)
-             VALUES (?, ?, ?, ?, ?)`,
+             (treatment_plan_id, diagnosis_id, sort_order, is_primary, justification, stressor_event_month)
+             VALUES (?, ?, ?, ?, ?, ?)`,
             [
               pid,
               diagnosisId,
               Number(d.sortOrder || d.sort_order || i + 1),
               isPrimary ? 1 : 0,
-              d.justification ? String(d.justification) : null
+              d.justification ? String(d.justification) : null, d.stressorEventMonth || d.stressor_event_month || null
             ]
           );
         }

@@ -189,6 +189,9 @@
               <textarea v-model="d.justification" :id="sectionId(`dx-${d.icd10Code}`)" class="na-textarea na-reading-text" rows="3" :required="inPage" :aria-invalid="inPage && !d.justification.trim()" />
               <span v-if="inPage && !d.justification.trim()" class="na-field-error">Add the findings that support this diagnosis.</span>
             </label>
+            <label v-if="/^F43\.2/.test(d.icd10Code)" class="na-label">Precipitating event month and year for {{ d.icd10Code }}
+              <input v-model="d.stressorEventMonth" type="month" :max="model.effectiveDate?.slice(0,7)" :id="sectionId(`month-${d.icd10Code}`)" />
+            </label>
             <PlanDiagnosisJustification v-if="inPage && !manualOnly" :agency-id="agencyId" :client-id="clientId"
               :code="d.icd10Code" :effective-date="model.effectiveDate" @apply="d.justification = $event; aiContentUsed = true" />
           </article>
@@ -1065,6 +1068,7 @@ function planDiagnosisFields(rows = [], shared = '', { imported = false } = {}) 
     if (!code || codes.has(code)) continue;
     codes.set(code, {
       icd10Code: code,
+      stressorEventMonth: row.stressorEventMonth || row.stressor_event_month || row.review?.stressor_event_month || '',
       description: row.description || '',
       justification: String(row.justification || '').trim(),
       isPrimary: Number(row.isPrimary ?? row.is_primary) === 1
@@ -1790,6 +1794,7 @@ const finalizationIssues = computed(() => {
     else if (!String(draft.diagnosisDeferralReason || '').trim()) add('diagnoses', 'Document why diagnosis is deferred and what assessment is still needed.', 'diagnosis-deferred');
   }
   if (inPage.value) for (const diagnosis of draft.diagnoses) {
+    if (/^F43\.2/.test(diagnosis.icd10Code) && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(diagnosis.stressorEventMonth || '') || diagnosis.stressorEventMonth > draft.effectiveDate?.slice(0,7))) add('diagnoses', `Enter the precipitating month and year for ${diagnosis.icd10Code}.`, `month-${diagnosis.icd10Code}`);
     if (!diagnosis.justification.trim()) add('diagnoses', `Enter clinical justification for ${diagnosis.icd10Code}.`, `dx-${diagnosis.icd10Code}`);
   }
   if (!draft.goals.length) add('goals', 'Add a treatment goal.', 'add-goal');
