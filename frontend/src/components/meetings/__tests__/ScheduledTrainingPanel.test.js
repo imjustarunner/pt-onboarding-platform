@@ -3,6 +3,8 @@ import {it,expect,vi,afterEach} from 'vitest';import {mount,flushPromises} from 
 const m=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),patch:vi.fn()}));
 vi.mock('../../../services/api',()=>({default:m}));vi.mock('../../../store/auth',()=>({useAuthStore:()=>({user:{id:4}})}));
 import Panel from '../ScheduledTrainingPanel.vue';
+import TrainingLog from '../../schedule/ScheduledTrainingLog.vue';
+import {createRouter,createMemoryHistory} from 'vue-router';
 afterEach(()=>{vi.clearAllMocks();});
 const data=proctor=>({event:{id:7,title:'Crisis Training',videoAllowed:false,videoDefaultOn:false,muteAll:true},proctor,assets:[],participants:[{id:1,name:'Trainer',isHost:true},{id:4,name:'Student',is_required:1}],hands:[{user_id:4,status:proctor?'raised':'denied',name:'Student'}],approvedIds:[]});
 it('offers private chat to the trainer after a denied hand without exposing proctor controls',async()=>{m.get.mockResolvedValue({data:data(false)});const w=mount(Panel,{props:{eventId:7,live:true}});await flushPromises();expect(w.text()).toContain('Please use private chat');expect(w.text()).not.toContain('Mute all attendees');await w.findAll('button').find(b=>b.text()==='Message Trainer').trigger('click');expect(w.emitted('private-chat')).toEqual([[1]]);w.unmount();});
@@ -33,7 +35,7 @@ it('shows confirmed attendees to everyone and uses separate own response after a
 it('shows colored RSVP totals and authorized decline reasons in the event record',async()=>{
  const value={...data(true),invited:true,canSeeDeclined:true,participants:[{id:1,name:'Trainer',isHost:true,rsvp:'accepted'},{id:4,name:'Student',rsvp:'declined',rsvp_decline_reason:'Attended in spring'},{id:5,name:'Pending',rsvp:'pending'}]};m.get.mockResolvedValue({data:value});
  const w=mount(Panel,{props:{eventId:7},global:{stubs:{MeetingAgendaPanel:true,MeetingGoalsActionsPanel:true,MeetingAttendancePanel:true,MeetingNotesPanel:true}}});await flushPromises();
- expect(w.get('.rsvp-status--declined').text()).toContain('1');await w.findAll('button').find(b=>b.text()==='RSVP').trigger('click');expect(w.text()).toContain('Attended in spring');expect(w.find('.rsvp-status--pending').exists()).toBe(true);w.unmount();
+ expect(w.get('.training-response-summary .rsvp-status--declined').text()).toContain('1');await w.findAll('button').find(b=>b.text()==='RSVP').trigger('click');expect(w.text()).toContain('Attended in spring');expect(w.find('.rsvp-status--pending').exists()).toBe(true);w.unmount();
 });
 
 it('keeps the decline form and reason on a failed save, then displays the saved decline',async()=>{
@@ -107,6 +109,72 @@ const calendarDetail = () => ({
   event:{id:7,providerId:2,title:'Training two',timeZone:'America/Denver',startAt:'2099-05-02T18:00:00Z',endAt:'2099-05-02T19:00:00Z',rsvpEnabled:true,notifyParticipants:false}
 });
 const button = (wrapper,label) => wrapper.findAll('button').find(b=>b.text()===label);
+it('lets a staff member RSVP on the RSVP tab and enter the selected date from My Meetings',async()=>{
+  const entries = [
+    {id:7,title:'First session',start_at:'2099-05-01 18:00:00',canJoin:true},
+    {id:42,title:'Second session',start_at:'2099-05-02 18:00:00',event_timezone:'Legacy zone',canJoin:false}
+  ];
+  const details = {...calendarDetail(),invited:false,canJoin:false,canRegisterForSession:true,canManageSchedule:false,canManageSessionRsvp:false};
+  details.event = {...details.event,id:42,title:'Second session'};
+  m.get.mockImplementation(async path=>{
+    if(path==='/team-meetings/training-calendar') return {data:{events:entries}};
+    if(path==='/team-meetings/training-logs') return {data:{logs:[]}};
+    if(path==='/team-meetings/42/training') return {data:{...details}};
+    throw new Error('Unexpected path '+path);
+  });
+  m.post.mockImplementationOnce(async()=>{
+    details.canJoin=true;
+    details.invited=true;
+    details.viewerInvitation={id:4,rsvp:'accepted'};
+    entries[1].canJoin=true;
+    return {data:{ok:true}};
+  });
+  const router=createRouter({history:createMemoryHistory(),routes:[
+    {path:'/',component:{template:'<div />'}},
+    {path:'/join/team-meeting/:id',component:{template:'<div />'}}
+  ]});
+  await router.push('/');
+  const list=mount(TrainingLog,{props:{agencyId:2,expanded:true},global:{plugins:[router]}});
+  try {
+    await flushPromises();
+    const [first,second]=list.findAll('li');
+    expect(first.get('a').attributes('href')).toBe('/join/team-meeting/7');
+    expect(second.find('a').exists()).toBe(false);
+    await second.get('button').trigger('click');
+    await flushPromises();
+    await button(second,'RSVP').trigger('click');
+    expect(second.text()).toContain('to get the join link');
+    expect(button(second,'I’m attending').isVisible()).toBe(true);
+    await button(second,'I’m attending').trigger('click');
+    await flushPromises();
+    expect(m.post).toHaveBeenCalledWith('/team-meetings/42/training/rsvp',{response:'accepted',reason:'',scope:'single'});
+    expect(second.text()).toContain('Your response: Attending');
+    expect(second.findAll('a')).toHaveLength(1);
+    const join=second.get('a');
+    expect(join.text()).toBe('Join training');
+    expect(join.attributes('href')).toBe('/join/team-meeting/42');
+    await join.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.params.id).toBe('42');
+  } finally { list.unmount(); }
+});
+it('shows room access independently of RSVP and keeps a second join link out of the lobby',async()=>{
+  const value={...calendarDetail(),invited:false,canJoin:true};
+  value.event.rsvpEnabled=false;
+  m.get.mockResolvedValue({data:value});
+  const panel=mount(Panel,{props:{eventId:7,sessionOnly:true,showJoin:true},global:{stubs:{RouterLink:true}}});
+  try {
+    await flushPromises();
+    expect(panel.getComponent({name:'RouterLink'}).props('to')).toBe('/join/team-meeting/7');
+    expect(button(panel,'I’m attending')).toBeUndefined();
+    await panel.setProps({showJoin:false});
+    expect(panel.findComponent({name:'RouterLink'}).exists()).toBe(false);
+    await panel.setProps({showJoin:true});
+    m.get.mockResolvedValue({data:{...value,canJoin:false,invited:true}});
+    await panel.vm.reloadAfterChange();
+    expect(panel.findComponent({name:'RouterLink'}).exists()).toBe(false);
+  } finally { panel.unmount(); }
+});
 it('shows a loading state, recovers from a failed read, and keeps details visible with a legacy timezone',async()=>{
   let fail;
   m.get.mockImplementationOnce(()=>new Promise((_,reject)=>{fail=reject;}));

@@ -1060,11 +1060,11 @@ it('opens the particular training date from a calendar tile and from the overlap
   await state.openAppointmentEditInScheduleModal({item:second,items:[second,third],focusEventId:42});
   await flushPromises();
   let panel=wrapper.findComponent({name:'ScheduledTrainingPanel'});
-  expect(panel.props()).toMatchObject({eventId:42,sessionOnly:true,initialTitle:'Second session'});
+  expect(panel.props()).toMatchObject({eventId:42,sessionOnly:true,showJoin:true,initialTitle:'Second session'});
   await state.pickScheduleEventForEdit(third);
   await flushPromises();
   panel=wrapper.findComponent({name:'ScheduledTrainingPanel'});
-  expect(panel.props()).toMatchObject({eventId:43,sessionOnly:true,initialTitle:'Third session'});
+  expect(panel.props()).toMatchObject({eventId:43,sessionOnly:true,showJoin:true,initialTitle:'Third session'});
   panel.vm.$emit('cancelled');
   await flushPromises();
   expect(state.selectedTrainingEventId).toBeNull();

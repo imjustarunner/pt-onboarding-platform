@@ -55,9 +55,7 @@
       <div v-if="selectedTrainingEventId" class="training-detail-backdrop" @click.self="selectedTrainingEventId=null">
         <section class="training-detail-dialog" role="dialog" aria-modal="true" aria-label="Scheduled training" @keydown.esc="selectedTrainingEventId=null">
           <button type="button" class="btn btn-secondary" @click="selectedTrainingEventId=null">Close</button>
-          <router-link v-if="selectedTrainingInvited" :to="`/join/team-meeting/${selectedTrainingEventId}`" class="btn btn-primary">Open training</router-link>
-          <ScheduledTrainingPanel :key="selectedTrainingEventId" session-only :event-id="selectedTrainingEventId" :initial-title="selectedTrainingTitle"
-            @state="selectedTrainingInvited=$event.canJoin ?? $event.invited"
+          <ScheduledTrainingPanel :key="selectedTrainingEventId" session-only show-join :event-id="selectedTrainingEventId" :initial-title="selectedTrainingTitle"
             @changed="refreshScheduleSummaryInBackground" @rsvp-saved="refreshScheduleSummaryInBackground"
             @cancelled="selectedTrainingEventId=null;refreshScheduleSummaryInBackground()" />
         </section>
@@ -6463,10 +6461,8 @@ const { fullscreenActive, fullscreenFallback, toggleFullscreen } = useScheduleFu
 const trainingEditorOpen = ref(false);
 const trainingDraft = ref(null);
 const selectedTrainingEventId = ref(null);
-const selectedTrainingInvited = ref(false);
 const selectedTrainingTitle = ref('');
 function openTrainingSession(item) {
-  selectedTrainingInvited.value = false;
   selectedTrainingTitle.value = item.label || item.title || 'Scheduled training';
   selectedTrainingEventId.value = Number(item.eventId);
   showRequestModal.value = false;

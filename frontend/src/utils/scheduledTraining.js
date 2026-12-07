@@ -19,6 +19,16 @@ export function trainingWallInstant(date,time,timeZone) {
   return new Date(instant).toISOString();
 }
 
+export function formatTrainingTime(value, timeZone) {
+  const date = parseScheduleUtcInstant(value);
+  if (!date) return 'Time unavailable';
+  try {
+    return new Intl.DateTimeFormat('en-US', {dateStyle:'medium',timeStyle:'short',timeZone:timeZone || 'America/Denver'}).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
 export function trainingDateTimeLocal(value, timeZone) {
   const date = parseScheduleUtcInstant(value);
   if (!date) return '';

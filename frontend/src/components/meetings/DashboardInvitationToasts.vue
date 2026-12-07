@@ -1,6 +1,6 @@
 <template>
  <Teleport to="body">
-  <section v-if="!appRemindersSnoozed && (prompts.length || error)" class="dashboard-invitations" aria-label="Training and supervision invitations">
+  <section v-if="!appRemindersSnoozed && (prompts.length || selectedTraining || error)" class="dashboard-invitations" aria-label="Training and supervision invitations">
     <p v-if="error" class="invitation-error" role="alert">{{ error }}</p>
     <div class="invitation-list" aria-live="polite">
       <article v-for="event in visible" :key="event.key" class="invitation-toast" :class="{ 'invitation-toast--required': event.required }">
@@ -31,7 +31,7 @@
     <div v-if="selectedTraining" class="training-details-backdrop" @click.self="closeDetails" @keydown.esc="closeDetails" @keydown.tab="trapDialogFocus">
       <section ref="dialog" class="training-details-modal" role="dialog" aria-modal="true" aria-label="Training details" tabindex="-1">
         <button type="button" class="close-details" aria-label="Close training details" @click="closeDetails">×</button>
-        <ScheduledTrainingPanel :event-id="selectedTraining" @rsvp-saved="load" />
+        <ScheduledTrainingPanel :event-id="selectedTraining" show-join @rsvp-saved="load" />
       </section>
     </div>
   </section>
