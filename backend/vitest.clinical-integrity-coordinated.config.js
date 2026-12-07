@@ -14,6 +14,7 @@ export default {
       ...suites.flatMap(suite => suite.test.include),
       'src/services/__tests__/noteContextFollowup.mysql.test.js',
       'src/services/__tests__/importedIntakeDiagnosisRepair.test.js',
+      'src/services/__tests__/reviewedIntakeCoverage.test.js',
       'src/controllers/__tests__/importedIntakeDiagnosisRepair.test.js',
       'src/routes/__tests__/reviewedIntakeAutomation.test.js',
       'src/services/__tests__/reviewedIntakeRepairExecution.mysql.test.js'

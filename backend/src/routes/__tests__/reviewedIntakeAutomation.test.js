@@ -1,16 +1,18 @@
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { selectRecords } from '../../operations/reviewedIntakeCorrections.mjs';
-import { reviewedIntakeRoot } from '../../services/reviewedIntakeScope.service.js';
+import {createHash} from 'node:crypto';
+import { reviewedIntakeRoot,reviewedIntakeLeaf,isReviewedIntake } from '../../services/reviewedIntakeScope.service.js';
 import { reviewedIntakeAutomationRouter } from '../reviewedIntakeAutomation.routes.js';
 
+const leaf=draftId=>reviewedIntakeLeaf({agencyId:2,clientId:5,draftId,source:'confirmed'});
 const grant = { agencyId:2, subject:'81111', email:'synthetic@synthetic.iam.gserviceaccount.com',
-  root:reviewedIntakeRoot, expiresAt:'2099-01-01', operations:['preview','validate','apply','verify'] };
+  root:reviewedIntakeRoot, leafHashes:[leaf(7),leaf(8)], expiresAt:'2099-01-01', operations:['preview','validate','apply','verify'] };
 const audience = 'https://synthetic.invalid/api/codex-assistant/reviewed-intakes';
 let env, server, origin, identity;
 const digest='a'.repeat(64);
 const inputs=[{clientId:5,draftId:7,reviewProof:['synthetic'],sourceHash:digest}];
-const execute=vi.fn(), verify=vi.fn();
+const execute=vi.fn(), verify=vi.fn(),checkProof=vi.fn();
 const request=(mode,records=inputs,agencyId=2)=>fetch(origin+'/'+mode,{method:'POST',
   headers:{authorization:'Bearer synthetic-fixture','content-type':'application/json'},
   body:JSON.stringify({agencyId,records})});
@@ -19,14 +21,14 @@ beforeAll(async()=>{
   const app=express();
   app.use(express.json());
   app.use(reviewedIntakeAutomationRouter({env,identityVerifier:async(_t,a)=>a===audience?identity:null,
-    checkProof:({agencyId,proof,source})=>agencyId===2 && proof?.[0]==='synthetic' && source==='confirmed',
-    execute,verify}));
+    checkProof,execute,verify}));
   await new Promise((resolve,reject)=>{server=app.listen(0,'127.0.0.1',resolve);server.on('error',reject)});
   origin='http://127.0.0.1:'+server.address().port;
 });
 afterAll(async()=>{if(server?.listening)await new Promise(resolve=>server.close(resolve));});
 beforeEach(()=>{
   vi.clearAllMocks();
+  checkProof.mockImplementation(({agencyId,proof,source})=>agencyId===2 && proof?.[0]==='synthetic' && source==='confirmed');
   env.REVIEWED_INTAKE_AUTOMATION_ENABLED='true';
   env.REVIEWED_INTAKE_AUTOMATION_GRANTS=JSON.stringify([grant]);
   identity={email:grant.email,sub:grant.subject,email_verified:true,exp:Date.now()/1000+300};
@@ -82,12 +84,34 @@ it('ends an uncertain batch at the affected record and supports independent veri
 
 it('builds the executable manifest only from validated unsigned confirmed members of the approved practice',()=>{
   const worklist={records:['2:5:intake_confirmed:7','2:5:intake_suggested:7','4:6:intake_confirmed:8','2:8:intake_confirmed:9'].map(key=>({key,proof:['synthetic']}))};
-  const common={agencyId:2,worklist,check:()=>true};
+  const common={agencyId:2,worklist,leafHashes:[leaf(7),reviewedIntakeLeaf({agencyId:2,clientId:8,draftId:9,source:'confirmed'})],check:()=>true};
   expect(selectRecords({...common,mode:'preview'})).toHaveLength(2);
+  expect(selectRecords({...common,mode:'preview',leafHashes:[leaf(7)]})).toHaveLength(1);
+  expect(()=>selectRecords({...common,mode:'preview',leafHashes:[leaf(8)]})).toThrow('does not contain all granted records');
   const previous={agencyId:2,root:reviewedIntakeRoot,mode:'validate',results:[
     {clientId:5,draftId:7,sourceHash:digest,disposition:'draft_correction'},
     {clientId:8,draftId:9,sourceHash:digest,disposition:'signed_amendment_required'}]};
   expect(selectRecords({...common,mode:'apply',previous})).toEqual([{clientId:5,draftId:7,reviewProof:['synthetic'],sourceHash:digest}]);
   expect(()=>selectRecords({...common,mode:'apply',previous:{...previous,mode:'preview'}})).toThrow();
   expect(selectRecords({...common,mode:'verify',previous})).toHaveLength(1);
+});
+
+it.each(['preview','validate','apply','verify'])('rejects a second valid proof outside the exact workload grant before any chart lookup in %s',async(mode)=>{
+ const other=leaf(8),authorized=leaf(7);
+ const root=createHash('sha256').update('pair:'+ [authorized,other].sort().join(':')).digest('hex');
+ // Exercise real Merkle proofs against a synthetic root and the actual grant middleware.
+ const valid=(draftId,proof)=>isReviewedIntake({agencyId:2,clientId:5,draftId,source:'confirmed',proof},root);
+ expect(valid(7,[other])).toBe(true);
+ expect(valid(8,[authorized])).toBe(true);
+ env.REVIEWED_INTAKE_AUTOMATION_GRANTS=JSON.stringify([{...grant,leafHashes:[authorized]}]);
+ checkProof.mockImplementation(candidate=>isReviewedIntake(candidate,root));
+ const batch=[{...inputs[0],reviewProof:[other]},{...inputs[0],draftId:8,reviewProof:[authorized]}];
+ expect((await request(mode,batch)).status).toBe(403);
+ expect(execute).not.toHaveBeenCalled();
+ expect(verify).not.toHaveBeenCalled();
+});
+it.each([null,[],['malformed']].map(value=>[value]))('refuses a grant without explicit valid leaf hashes',async(leafHashes)=>{
+ env.REVIEWED_INTAKE_AUTOMATION_GRANTS=JSON.stringify([{...grant,leafHashes}]);
+ expect((await request('apply')).status).toBe(403);
+ expect(execute).not.toHaveBeenCalled();
 });
