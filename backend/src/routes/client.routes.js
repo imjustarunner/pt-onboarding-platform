@@ -1,3 +1,4 @@
+import { importedIntakeDiagnosisRepair } from '../controllers/importedIntakeDiagnosisRepair.controller.js';
 import { intakeSectionAmendments } from '../controllers/intakeSectionAmendment.controller.js';
 import {transitionClientImportAccess} from '../middleware/transitionClientImport.middleware.js';
 import { listClientRelationships, changeClientSibling } from '../controllers/clientRelationships.controller.js';
@@ -451,6 +452,7 @@ router.post('/:id/intake-note/generate', excludeSupportClinicalContent, generate
 router.post('/:id/intake-note/import', excludeSupportClinicalContent, importClientIntakeNote);
 router.post('/:id/intake-note/evaluate-diagnosis', excludeSupportClinicalContent, evaluateIntakeDiagnosisJustification);
 router.patch('/:id/intake-note/:draftId/sections', excludeSupportClinicalContent, updateClientIntakeNoteSections);
+router.post('/:id/intake-note/:draftId/diagnosis-repair', excludeSupportClinicalContent, importedIntakeDiagnosisRepair);
 router.post('/:id/intake-note/:draftId/diagnosis', excludeSupportClinicalContent, confirmClientIntakeDiagnosis);
 router.post('/:id/intake-note/:draftId/regenerate', excludeSupportClinicalContent, regenerateClientIntakeNote);
 router.post('/:id/intake-note/:draftId/finalize', excludeSupportClinicalContent, finalizeClientIntakeNote);
