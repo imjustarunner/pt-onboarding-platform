@@ -10,7 +10,7 @@ vi.mock('../clinicalNoteCrypto.service.js',()=>({maybeDecryptNotePayload:value=>
 vi.mock('../chatEncryption.service.js',()=>({decryptChatText:value=>value}));
 vi.mock('../narrivaAccess.service.js',async original=>({...await original(),requireNarrivaAgency:m.agency,requireNarrivaClient:m.client}));
 vi.mock('../clinicalReviewDocument.service.js',()=>({loadReviewDocument:vi.fn()}));
-vi.mock('../supervisedBillingPolicy.service.js',()=>({resolveNoteDocumentationPolicy:vi.fn()}));
+vi.mock('../supervisedBillingPolicy.service.js', async original => ({ ...await original(), resolveNoteDocumentationPolicy: vi.fn() }));
 vi.mock('../serviceCodeUnits.service.js',()=>({resolveSessionBilling:()=>({claimable:true,units:1})}));
 vi.mock('../staffCareEligibility.service.js',()=>({readStaffCareEligibility:m.care}));
 vi.mock('../agencySchedulingCatalog.service.js',()=>({resolveAgencySchedulingCatalog:async()=>({eligibleServiceCodes:[{code:'H0004'}]})}));
