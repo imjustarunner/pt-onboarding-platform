@@ -156,6 +156,10 @@ jobs:
             sleep 1
           done
           test -S "$SERIES_ROOMS_MYSQL_SOCKET"
+      - name: Rehearse current chart schema before long compatibility suites
+        env:
+          DEC4_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: node --experimental-vm-modules backend/src/scripts/coordinatedDec4Native.mjs
       - name: Cancellation suppression, office rescheduling and navigation acceptance
         run: |
           node --input-type=module <<'NODE'
@@ -325,7 +329,6 @@ jobs:
         env:
           DEC4_TEST_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
         run: |
-          node --experimental-vm-modules backend/src/scripts/coordinatedDec4Native.mjs
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.coordinated-dec4.config.js --reporter=default --reporter=json --outputFile=/tmp/dec4-backend.json
           node frontend/node_modules/vitest/vitest.mjs run --config frontend/vitest.coordinated-dec4.config.js --reporter=default --reporter=json --outputFile=/tmp/dec4-frontend.json
           node --input-type=module <<'NODE'
