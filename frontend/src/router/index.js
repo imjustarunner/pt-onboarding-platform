@@ -28,8 +28,8 @@ import { useAgencyStore } from '../store/agency';
 import { useOrganizationStore } from '../store/organization';
 import { getDashboardRoute } from '../utils/router';
 import {providerSchoolPortalDestination} from '../utils/providerSchoolPortalDestination.js';
-import { scopedSchoolCareBridgeDestination } from '../utils/schoolCareBridgeTenant.js';
-import { workingOrganizationForNavigation } from '../utils/workingOrganization.js';
+import { scopedSchoolCareBridgeDestination, isSchoolCareBridgeOnly } from '../utils/schoolCareBridgeTenant.js';
+import { workingOrganizationForNavigation, readChosenOrganizationId } from '../utils/workingOrganization.js';
 import { extractAdminPageFromPath } from '../utils/normalizeAdminPageKey.js';
 import { useIndirectTimeSessionStore } from '../store/indirectTimeSession';
 import { getLoginUrl, getCurrentPortalSlugFromHostCache } from '../utils/loginRedirect';
@@ -267,6 +267,15 @@ const getDefaultOrganizationSlug = () => {
       ...(Array.isArray(agencyStore.userAgencies) ? agencyStore.userAgencies : []),
       ...(Array.isArray(authStore.user?.agencies) ? authStore.user.agencies : [])
     ];
+    if (!isSchoolStaff && !['super_admin', 'superadmin'].includes(roleNorm)) {
+      const liveMemberships = agencyStore.userAgencies?.length
+        ? agencyStore.userAgencies : (authStore.user?.agencies || []);
+      const chosenId = readChosenOrganizationId(authStore.user?.id);
+      const chosen = liveMemberships.find(org => Number(org.id) === Number(chosenId)
+        && isTenantOrganizationType(org) && !isBookClubAgency(org) && !isSchoolCareBridgeOnly(org));
+      const chosenSlug = chosen && pickSlug(chosen);
+      if (chosenSlug) return chosenSlug;
+    }
     const fromStore = curAgency?.slug || curAgency?.portal_url;
     if (fromStore) {
       if (!isSchoolStaff && isPortalOrg(curAgency)) {
