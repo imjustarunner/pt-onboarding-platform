@@ -1,6 +1,6 @@
 import pool from '../config/database.js';
 import ClientGuardian from '../models/ClientGuardian.model.js';
-import { guardianReminderPreferences } from './guardianAppointments.service.js';
+import { authorizedClient, guardianReminderPreferences } from './guardianAppointments.service.js';
 import { getSmsSender, isSmsSuppressed, recordedReminderConsent, recordedProviderTextConsent, resolveRegisteredSmsSender } from './smsCompliance.service.js';
 import { CLIENT_TEXT_CONSENT_VERSION, clientTextPrograms, clientTextDisclosure, recordAffirmativeClientTexts, enableCampaignReminderPreferences } from './clientTextConsent.service.js';
 import { normalizeSmsPhone } from '../utils/smsThreadIdentity.js';
@@ -44,8 +44,19 @@ export async function guardianNotificationSetup({ userId, clientId, agencyId: se
     const grant = smsStatus === 'enrolled' || (phone && sender && smsStatus !== 'stopped' && await (purpose==='reminders'?recordedReminderConsent:recordedProviderTextConsent)(agencyId,phone,{clientId,recipientUserId:userId,requireActive:true}));
     programStatuses[purpose]=smsStatus==='stopped'?'stopped':!programs[purpose]?'unavailable':permissions.find(p=>p.purpose===purpose)?.status==='opted_out'?'off':grant?'enrolled':'needs_consent';
   }
-  return { preferences, smsStatus, programStatuses, textConsent, recipientPhone:phone, phoneLastFour: phone?.slice(-4) || null,
+  const [[failureEmail]] = await pool.execute('SELECT enabled FROM guardian_sms_failure_email_preferences WHERE agency_id=? AND guardian_user_id=?', [agencyId,userId]);
+  return { preferences, smsStatus, programStatuses, textConsent, failureEmailEnabled: Number(failureEmail?.enabled ?? 1) === 1, recipientPhone:phone, phoneLastFour: phone?.slice(-4) || null,
     complete: preferences.isDefault === false && (!wantsTexts || smsStatus === 'enrolled') };
+}
+
+export async function setGuardianFailureEmail({userId, clientId, agencyId, input}) {
+  if (typeof input?.enabled !== 'boolean') throw Object.assign(new Error('Choose on or off.'), {status:400});
+  const client = await authorizedClient(userId, clientId, null, {agencyId});
+  await pool.execute(`INSERT INTO guardian_sms_failure_email_preferences (agency_id,guardian_user_id,enabled,locale,revision)
+    VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE
+    revision=revision+(enabled<>VALUES(enabled)),enabled=VALUES(enabled),locale=VALUES(locale)`,
+  [client.agency_id,userId,input.enabled,input.locale === 'es' ? 'es' : 'en', input.enabled ? 0 : 1]);
+  return {enabled:input.enabled};
 }
 
 export async function beginGuardianSmsConsent({ userId, clientId, agencyId: selectedAgencyId, input }) {

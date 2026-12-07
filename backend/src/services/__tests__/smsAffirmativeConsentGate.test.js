@@ -13,7 +13,7 @@ beforeEach(()=>{
  affirmativeClientTextGrant.mockResolvedValue({source:'email_confirmation',collectedAt:'2026-11-01T00:00:00Z'});
 });
 it.each(['reminders','care'])('rechecks affirmative %s consent at the final send boundary',async purpose=>{
- expect(await prepareSmsDelivery({...message,purpose})).toMatchObject({purpose});
+ expect(await prepareSmsDelivery({...message,purpose})).toMatchObject({purpose,guardianFailureTarget:{clientId:101,guardianId:55,numberId:3}});
  expect(affirmativeClientTextGrant).toHaveBeenCalledWith(expect.objectContaining({evidence,clientId:101,recipientUserId:55,phone:message.to,purpose,sender:expect.objectContaining({agency_id:2})}));
  affirmativeClientTextGrant.mockResolvedValue(null);await expect(prepareSmsDelivery({...message,purpose})).rejects.toMatchObject({code:'sms_affirmative_recipient_changed'});
 });

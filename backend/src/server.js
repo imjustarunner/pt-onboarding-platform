@@ -2723,6 +2723,8 @@ if (shouldStartServerBackgroundJobs()) {
           buildId: process.env.APP_BUILD_ID, revision: process.env.K_REVISION, processed }));
         notifyreReconciliationReadyLogged = true;
       }
+      const { processGuardianSmsFailures } = await import('./services/guardianSmsFailureNotice.service.js');
+      await processGuardianSmsFailures();
     } catch (error) {
       console.warn('[notifyre-delivery-reconciliation]', error.code || 'reconciliation_failed');
     } finally {

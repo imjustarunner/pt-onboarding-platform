@@ -13,13 +13,16 @@
   <article v-for="client in clients" :key="client.client_id" class="client-choices"><h3>{{client.full_name||client.initials}}</h3><p v-if="clientErrors[client.client_id]" role="alert">{{clientErrors[client.client_id]}}</p>
    <table v-if="choices[client.client_id]"><thead><tr><th>Notification category</th><th>Category enabled</th><th>Email</th><th>SMS</th></tr></thead><tbody><tr v-for="category in categories" :key="category.key"><td>{{category.label}}</td><td><input type="checkbox" v-model="choices[client.client_id][category.key]" :aria-label="category.label" :disabled="!canEdit || busy" /></td><td>{{(schedulingEmailChoice ? schedulingEmailChoice === 'on' : (textStatus[client.client_id]?.reminderPreferences?.email ?? master.email_enabled)) && choices[client.client_id][category.key]!==false?'On':'Off'}}</td><td>{{smsLabel(client.client_id,category)}}</td></tr></tbody></table>
    <p v-if="textStatus[client.client_id]?.stopped" class="opt-out">STOP · all texts are stopped for this phone.</p>
-   <p v-for="(choice,purpose) in textStatus[client.client_id]?.textChoices||{}" :key="purpose" class="text-status"><strong>{{purpose==='reminders'?'Appointment reminder texts':'Provider texts'}}:</strong> {{textConsentStateLabel(choice)}}<span v-if="choice.at"> · {{new Date(choice.at).toLocaleString()}}</span></p>
+   <p v-for="(choice,purpose) in textStatus[client.client_id]?.textChoices||{}" :key="purpose" class="text-status"><strong>{{purpose==='reminders'?'Appointment reminder texts':'Provider texts'}}:</strong> {{textConsentStateLabel(choice)}}<span v-if="choice.at"> · {{new Date(choice.at).toLocaleString()}}</span>
+     <GuardianSmsDeliveryStatus v-if="choice.lastDelivery" :delivery="choice.lastDelivery" />
+   </p>
    <details><summary>Review text consent and enrollment</summary><ClientReminderTextConsent :client-id="Number(client.client_id)" :recipient-id="Number(guardianId)" @consent-updated="textStatus[client.client_id] = $event" /></details>
   </article>
   <button class="btn btn-primary" type="button" :disabled="!canEdit || busy || loading || !masterReady" @click="save">{{busy?'Saving…':'Save notification preferences'}}</button>
  </section>
 </template>
 <script setup>
+import GuardianSmsDeliveryStatus from './GuardianSmsDeliveryStatus.vue';
 import {ref,watch,onBeforeUnmount} from 'vue';
 import api from '../../services/api';
 import {textConsentStateLabel} from '../../utils/textConsentState.js';
