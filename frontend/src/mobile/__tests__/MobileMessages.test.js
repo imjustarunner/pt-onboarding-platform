@@ -367,8 +367,9 @@ it('uses the selected provider line and guardian, then refreshes Texts Sent once
  const body=dialog.querySelector('textarea');
  body.value='Synthetic text';body.dispatchEvent(new Event('input'));await flushPromises();
  dialog.querySelector('[type="submit"]').click();await flushPromises();
- expect(api.post).toHaveBeenCalledWith('/api/quick-view/messages/send',{conversaIntentId: expect.stringMatching(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i), clientId:27,guardianUserId:33,numberId:10,body:'Synthetic text',startNewConversation:true},expect.objectContaining({headers:{'X-Quick-View-Session':'scoped'}}));
- expect(router.currentRoute.value.query.filter).toBe('sent');
+ // Web Crypto resolves outside Vue's promise queue; wait for the real submission.
+ await vi.waitFor(()=>expect(api.post).toHaveBeenCalledWith('/api/quick-view/messages/send',{conversaIntentId: expect.stringMatching(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i), clientId:27,guardianUserId:33,numberId:10,body:'Synthetic text',startNewConversation:true},expect.objectContaining({headers:{'X-Quick-View-Session':'scoped'}})));
+ await vi.waitFor(()=>expect(router.currentRoute.value.query.filter).toBe('sent'));
  expect(wrapper.text()).toContain('Parent for Child Example');
  expect(api.get.mock.calls.filter(([url,config])=>url.endsWith('/messages/inbox') && config.params.filter==='sent')).toHaveLength(1);
 });
