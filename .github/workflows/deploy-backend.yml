@@ -394,6 +394,9 @@ jobs:
           # Secrets are passed via env block to avoid shell expansion of special chars.
           ENV_VARS="^|^NODE_ENV=production"
           ENV_VARS="${ENV_VARS}|APP_BUILD_ID=${GITHUB_SHA}"
+          # Retain canonical read-time synchronization. Projection capture and
+          # worker activation require a separate independently verified rollout.
+          ENV_VARS="${ENV_VARS}|CONVERSA_EMAIL_PROJECTION_WORKER=false"
           # Use the untagged service URL: preview and retired builds must not run
           # calendar maintenance against production while another build is live.
           SCHEDULING_SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format='value(status.url)')

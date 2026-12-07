@@ -1,6 +1,7 @@
 import {beforeAll,afterAll,it,expect,vi} from 'vitest';
 import mysql from 'mysql2/promise';
 import {readFile} from 'node:fs/promises';
+import {assertIsolatedMysqlPort} from './fixtures/isolatedMysqlPort.mjs';
 vi.mock('../../config/database.js',()=>({default:{}}));
 vi.mock('../../models/UserCommunication.model.js',()=>({default:{}}));
 vi.mock('../../models/User.model.js',()=>({default:{}}));
@@ -16,7 +17,10 @@ const socketPath=process.env.MEETING_COMMUNICATIONS_TEST_SOCKET;
 let db,admin;const name=`qa_meeting_communications_${process.pid}`;
 beforeAll(async()=>{
  if(!socketPath)return;
- if(socketPath!=='/private/tmp/pt-meeting-communications-mysql/mysql.sock')throw Error('Task-owned disposable socket required');
+ if(socketPath!=='/private/tmp/pt-meeting-communications-mysql/mysql.sock'){
+  if(!socketPath.startsWith('/private/tmp/pt-meeting-communications-mysql/'))throw Error('Task-owned disposable socket required');
+  assertIsolatedMysqlPort({host:'127.0.0.1',port:Number(process.env.WORKFLOW_MYSQL_ASSIGNED_PORT),legacyPorts:[]});
+ }
  admin=await mysql.createConnection({socketPath,user:'root'});await admin.query(`CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
  db=await mysql.createConnection({socketPath,user:'root',database:name,timezone:'Z'});
  const tables={

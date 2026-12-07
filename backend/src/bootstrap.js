@@ -13,6 +13,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { bootstrapResponse } from './utils/bootstrapHealth.js';
 import { splitSqlStatements, stripSqlLineComments, isIgnorableSchemaError, isAssistantTriggerMismatch } from './utils/migrationSql.js';
+import { isCoordinatorGatedMigration } from './utils/coordinatorMigrationPolicy.js';
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = '0.0.0.0';
@@ -57,6 +58,7 @@ async function runStartupMigrations() {
 
     const files = fs.readdirSync(migrationsDir)
       .filter(f => f.endsWith('.sql') && f !== '000_consolidated_fresh_database.sql')
+      .filter(f => !isCoordinatorGatedMigration(f))
       .sort();
 
     // Fetch all already-successful migrations in one query.

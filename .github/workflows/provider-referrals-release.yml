@@ -10,7 +10,8 @@ permissions:
 jobs:
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The prior complete acceptance job took24minutes; retain headroom without skipping coverage.
+    timeout-minutes: 35
     services:
       mysql:
         image: mysql:8.0.44
@@ -451,6 +452,19 @@ jobs:
         run: |
           node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.conversa-candidate.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-package01-backend.json
           node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/dec6-package01-backend.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.equal(r.numPendingTests,0);assert.ok(r.numPassedTests>=341);"
+      - name: Coordinated Conversa02,03A,03B regression and native send/projection gates
+        env:
+          TZ: UTC
+          HUB_SCOPE_MYSQL_SOCKET: ${{ env.CONVERSA_TEST_MYSQL_SOCKET }}
+          STAFF_POLL_MYSQL_SOCKET: ${{ env.CONVERSA_TEST_MYSQL_SOCKET }}
+          MOBILE_MYSQL_TEST: '1'
+          MOBILE_MYSQL_SOCKET: ${{ env.CONVERSA_TEST_MYSQL_SOCKET }}
+          CONVERSA_03B_MYSQL_TEST: '1'
+          CONVERSA_03B_MYSQL_URL: mysql://root@127.0.0.1:${{ job.services.mysql.ports[3306] }}
+        run: |
+          node frontend/node_modules/vitest/vitest.mjs run --config backend/vitest.conversa-coordinated-0203.config.js --reporter=default --reporter=json --outputFile=/tmp/dec6-conversa0203-backend.json
+          node --experimental-sqlite --experimental-vm-modules --test --test-concurrency=1 backend/tests/conversa-package-02/*.test.mjs backend/tests/conversa-package-03a/*.test.mjs backend/tests/conversa-package-03b/*.test.mjs backend/tests/conversa-release-gates/*.test.mjs
+          node --input-type=module -e "import fs from 'node:fs';import assert from 'node:assert/strict';const r=JSON.parse(fs.readFileSync('/tmp/dec6-conversa0203-backend.json'));assert.equal(r.success,true);assert.equal(r.numFailedTests,0);assert.ok(r.numPassedTests>=2409);"
       - name: Verify complete core results and explicitly accounted baseline exclusions
         run: |
           node --input-type=module <<'NODE'
