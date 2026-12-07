@@ -14,14 +14,18 @@
  </PlotlineCompanyFrame>
 </template>
 <script setup>
-import {computed,onMounted,ref,watch} from 'vue';
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
+import {useAuthStore} from '../store/auth';
+import {captureOrganizationNavigation} from '../utils/organizationNavigation.js';
 import {useAgencyStore} from '../store/agency';
 import api from '../services/api';
 import PlotlineCompanyFrame from '../components/plotline/PlotlineCompanyFrame.vue';
+const props = defineProps({ agencyId: {type:Number, default:null} });
 const route=useRoute(),agencies=useAgencyStore(),company=ref(null),loading=ref(false),busy=ref(false),error=ref(''),message=ref(''),publicationReviewed=ref(false),events=ref([]);
 const config={headers:{'X-Plotline-Request':'1'},skipGlobalLoading:true,skipAuthRedirect:true};
-const base=computed(()=>`/plotline/companies/${route.params.agencyId}`);
+const companyId = computed(() => Number(props.agencyId || route.params.agencyId));
+const base = computed(() => `/plotline/companies/${companyId.value}`);
 const trialEnd=computed(()=>new Intl.DateTimeFormat('en',{timeZone:company.value.timezone,dateStyle:'medium',timeStyle:'short'}).format(new Date(company.value.trial.trialEndsAt))+` (${company.value.timezone})`);
 const steps=computed(()=>{const c=company.value,p=`/${c.slug}`;return [
  {label:'Make it yours',title:'Bring your brand along',description:'Choose colors and a style. Add your logo and mission whenever you’re ready.',action:'Edit branding',to:`/plotline/brand/${c.agencyId}`},
@@ -34,12 +38,72 @@ const steps=computed(()=>{const c=company.value,p=`/${c.slug}`;return [
   {label:'Policies', title:'Create your workplace handbook', description:'Fill in guided sections or write your own, then publish it for your team.', action:'Open handbook editor', to:`${p}/admin/workplace-handbook`}
  ] : [])
  ];});
-async function load(){loading.value=true;error.value='';company.value=null;events.value=[];try{company.value=(await api.get(base.value,config)).data;const {data}=await api.get('/users/me/agencies',config);agencies.applyLoginAgencies(data);const selected=data.find(a=>Number(a.id)===Number(company.value.agencyId));if(selected)agencies.setCurrentAgency({...selected,theme_settings:{plotlineBrand:company.value.brand}});}catch(e){error.value=e.response?.data?.error?.message||'We couldn’t open that company. Please refresh to retry.';}finally{loading.value=false;}}
-async function run(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn();}catch(e){error.value=e.response?.data?.error?.message||'We couldn’t save that change. Please retry.';}finally{busy.value=false;}}
-const setPublication=()=>run(async()=>{const {data}=await api.post(`${base.value}/publication`,{published:!company.value.careersPublished,reviewed:publicationReviewed.value},config);company.value.careersPublished=data.published;publicationReviewed.value=false;});
-const requestContinuation=()=>run(async()=>{company.value=(await api.post(`${base.value}/continuation`,{},config)).data;message.value='Your request is saved. Contact Plotline through setup help to discuss the next step. No charge was made.';});
-const loadAudit=()=>run(async()=>{events.value=(await api.get(`${base.value}/audit`,config)).data.events;});
-watch(()=>route.params.agencyId,load);onMounted(load);
+const auth = useAuthStore();
+let generation = 0;
+onUnmounted(() => { generation++; });
+async function load() {
+  const run = ++generation;
+  const id = companyId.value;
+  const sameNavigation = captureOrganizationNavigation(auth);
+  const current = () => run === generation && companyId.value === id && sameNavigation();
+  loading.value = true;
+  error.value = '';
+  company.value = null;
+  events.value = [];
+  busy.value = false;
+  publicationReviewed.value = false;
+  message.value = '';
+  try {
+    const options = { ...config, headers: { ...config.headers, 'X-Agency-Id': String(id) } };
+    const { data: target } = await api.get(base.value, options);
+    if (!current()) return;
+    if (Number(target?.agencyId) !== id) throw new Error('Unexpected company response');
+    const { data: memberships } = await api.get('/users/me/agencies', options);
+    if (!current()) return;
+    const selected = memberships.find(row => Number(row.id) === id);
+    if (selected) agencies.setNavigationSlug(selected.portal_url || selected.slug);
+    agencies.applyLoginAgencies(memberships);
+    if (selected) agencies.setCurrentAgency({
+      ...selected, theme_settings: { ...selected.theme_settings, plotlineBrand: target.brand }
+    });
+    company.value = target;
+  } catch (e) {
+    if (current()) error.value = e.response?.data?.error?.message || 'We couldn’t open that company. Please refresh to retry.';
+  } finally {
+    if (run === generation) loading.value = false;
+  }
+}
+async function run(action) {
+  if (busy.value || !company.value) return;
+  const run = generation, id = companyId.value;
+  const sameNavigation = captureOrganizationNavigation(auth);
+  const current = () => run === generation && id === companyId.value && sameNavigation();
+  busy.value = true;
+  error.value = '';
+  try { await action(current); }
+  catch (e) { if (current()) error.value = e.response?.data?.error?.message || 'We couldn’t save that change. Please retry.'; }
+  finally { if (run === generation) busy.value = false; }
+}
+const setPublication = () => run(async current => {
+  const {data} = await api.post(`${base.value}/publication`, {
+    published: !company.value.careersPublished, reviewed: publicationReviewed.value
+  }, config);
+  if (!current()) return;
+  company.value.careersPublished = data.published;
+  publicationReviewed.value = false;
+});
+const requestContinuation = () => run(async current => {
+  const {data} = await api.post(`${base.value}/continuation`, {}, config);
+  if (!current() || Number(data?.agencyId) !== companyId.value) return;
+  company.value = data;
+  message.value = 'Your request is saved. Contact Plotline through setup help to discuss the next step. No charge was made.';
+});
+const loadAudit = () => run(async current => {
+  const {data} = await api.get(`${base.value}/audit`, config);
+  if (current()) events.value = data.events;
+});
+watch(companyId, load);
+onMounted(load);
 </script>
 <style scoped>
 .pl-company-home{max-width:1120px;margin:auto;padding:36px 24px;min-height:80vh}.pl-home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:28px 0}.pl-home-grid h2{font-size:24px}.pl-publication,details{margin:22px 0}summary{cursor:pointer;font-weight:600}li{overflow-wrap:anywhere;font-size:13px;margin-top:12px}@media(max-width:650px){.pl-home-grid{grid-template-columns:1fr}.pl-company-home{padding:24px 16px}}

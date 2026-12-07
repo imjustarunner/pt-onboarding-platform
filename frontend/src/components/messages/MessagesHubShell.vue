@@ -99,7 +99,7 @@
     <div v-if="smsReceiptNotice" role="status">{{ smsReceiptNotice }}
       <button type="button" class="btn btn-ghost btn-sm" @click="smsReceiptNotice = ''">Dismiss</button>
     </div>
-    <div v-if="error || (isConversationMode || isQueuedMode) && listLoadError" class="msg-hub-error" role="alert">{{ error || listLoadError }}</div>
+    <div v-if="error || timelineError || (isConversationMode || isQueuedMode) && listLoadError" class="msg-hub-error" role="alert">{{ error || timelineError || listLoadError }}</div>
     <p v-if="countsUnavailable && !isTicketQueue" class="msg-hub-group-help" role="status">Message counts are unavailable. Refresh to try again.</p>
     <div v-if="isConversationMode && partialListNotice && !listLoadError" class="msg-hub-group-help" role="status">{{ partialListNotice }}</div>
 
@@ -1804,6 +1804,7 @@ import TicketDetailModal from '../tickets/TicketDetailModal.vue';
 import EmailWorkPanel from './EmailWorkPanel.vue';
 import PersonalChatArchive from './PersonalChatArchive.vue';
 import { mergeInboxSummaries, uniqueMessageRows, groupMailboxes } from '../../utils/messageWorkspace';
+import { activeMemberships, conversaCompanyIds, isStandalonePlotline } from '../../utils/workingOrganization.js';
 import { createConversaReadLane } from '../../utils/conversaReadLane';
 import { createConversaReadContext } from '../../utils/conversaReadContext.js';
 import { conversationBodyReadReceipt, earliestReadEpoch, responseReadEpoch, validReadEpoch } from '../../utils/conversaMessageReceipt.js';
@@ -1840,7 +1841,15 @@ function selectTicketFolder(folder) {
 function selectTicketQueue(id) { ticketFolder.value = 'inbox'; inboxChannel.value = 'all'; selectedGroupInboxId.value = null; selectedReviewCategory.value = null; claimState.value = ''; selectNav('inbox', id); }
 function changeMessageScope() { closePerson(); scopedInboxCounts.value = null; selectedMessageKeys.value = []; void loadConversations(); }
 function scopeInboxId(aid) { return selectedDepartment.value?.mailboxes.find(box => Number(box.agency_id) === Number(aid))?.id || (selectedDepartment.value ? null : selectedGroupInboxId.value); }
-function scopeAgencyIds() { return selectedDepartment.value ? [...new Set(selectedDepartment.value.mailboxes.map(box => Number(box.agency_id || agencyId.value)))] : messageAgencyIds.value; }
+function scopeAgencyIds() {
+  if (!selectedDepartment.value) return messageAgencyIds.value;
+  // Department mailboxes can grant additional reviewed scopes independently
+  // of the selector's tenant list. Preserve them unless explicitly disabled.
+  const unavailable = new Set((agencyStore.userAgencies || []).filter(org =>
+    isStandalonePlotline(org) || !activeMemberships([org]).length).map(org => Number(org.id)));
+  return [...new Set(selectedDepartment.value.mailboxes.map(box => Number(box.agency_id || agencyId.value))
+    .filter(id => id > 0 && !unavailable.has(id)))];
+}
 const claimedTicketNoticeCategory = 'claimed_ticket_notices';
 const claimedTicketNoticeLabel = 'Claimed ticket notices';
 const fullscreenInboxFilters = [
@@ -2147,7 +2156,7 @@ async function refreshMail({ quiet = false } = {}) {
       !isQueuedMode.value ? refreshQueuedCount({ passive: quiet }) : null,
       // Lists and badges are not the active reader. Refresh its authorized
       // content independently, without turning passive polling into a read.
-      !id && selected.value?.personKey && ['internal', 'secure'].includes(sendMethod.value) && !loadingTimeline.value
+      !hasPendingReaderDelivery.value && !id && selected.value?.personKey && ['internal', 'secure'].includes(sendMethod.value) && !loadingTimeline.value
         ? loadTimeline(selected.value.personKey, { quiet: true, markRead: false }) : null
     ]);
     if (id && request === emailReadRequest && !inboxReadsSuspended.value && !loadingEmail.value) {
@@ -2265,6 +2274,7 @@ const loadingTimeline = ref(false);
 const peopleLoading = ref(false);
 const sending = ref(false);
 const error = ref('');
+const timelineError = ref('');
 const listLoadError = ref(''), partialListNotice = ref('');
 const sendError = ref('');
 const availabilityPrompt = ref(null);
@@ -2553,12 +2563,9 @@ const queuedItems = ref([]);
 const loadingQueued = ref(false);
 
 const agencyId = computed(()=>(route.query.secureClientId || (route.query.channel === 'email' && ['drafts', 'needs_attention'].includes(route.query.folder)))&&/^[1-9]\d*$/.test(String(route.query.agencyId||''))?Number(route.query.agencyId):agencyStore.currentAgency?.id||null);
-const messageAgencyIds = computed(() => {
-  const memberships = (agencyStore.userAgencies || []).filter(agency =>
-    isTenantOrganizationType(agency) && ![false, 0, '0'].includes(agency.is_active));
-  const ids = [agencyId.value, ...memberships.map(agency => agency.agency_id || agency.id)];
-  return [...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
-});
+const messageAgencyIds = computed(() => conversaCompanyIds(
+  agencyStore.currentAgency, agencyStore.userAgencies, agencyId.value
+));
 const { summary: emailWorkspace, draftByConversation } = useEmailWorkspace(agencyId, () => props.active);
 
 const baseInboxNavItems = [
@@ -3735,31 +3742,19 @@ function startUndoBanner({
     scheduledLabel: scheduledLabel || null
   };
   undoNow.value = Date.now();
+  const ownerScope = personReadScope();
   let expiredHandled = false;
   const onExpired = async () => {
     if (expiredHandled) return;
     expiredHandled = true;
     clearUndoBanner();
-    // Worker may still be a few seconds behind the client countdown — refresh until queue clears.
+    if (!hubMounted || inboxReadsSuspended.value || personReadScope() !== ownerScope) return;
     const personKey = selected.value?.personKey;
-    const refresh = async () => {
-      if (personKey) {
-        await loadTimeline(personKey);
-        scrollTimelineToBottom();
-      }
-      await refreshQueuedCount();
-      if (navId.value === 'queued') await loadQueued();
-    };
-    await refresh();
-    setTimeout(() => {
-      refresh().catch(() => {});
-    }, 1500);
-    setTimeout(() => {
-      refresh().catch(() => {});
-    }, 4000);
-    setTimeout(() => {
-      refresh().catch(() => {});
-    }, 10000);
+    if (personKey) await loadTimeline(personKey, { quiet: true, markRead: false });
+    if (!hubMounted || inboxReadsSuspended.value || personReadScope() !== ownerScope) return;
+    if (navId.value === 'queued') await loadQueued();
+    else await refreshQueuedCount();
+
   };
   undoTickTimer = setInterval(() => {
     undoNow.value = Date.now();
@@ -5756,6 +5751,7 @@ const emailSetupScope = () => JSON.stringify([
   selected.value?.agencyId || agencyId.value, sendMethod.value, inboxReadsSuspended.value
 ]);
 const timelineReads = createConversaReadContext(personReadScope);
+watch(personReadScope, () => { timelineError.value = ''; }, { flush: 'sync' });
 const personContextReads = createConversaReadContext(() => `${personReadScope()}:${detailsCollapsed.value}`);
 const sendAgencyReads = createConversaReadContext(emailSetupScope);
 const aliasReads = createConversaReadContext(() => `${emailSetupScope()}:${composeAgencyId.value}`);
@@ -5767,9 +5763,28 @@ function cancelPersonReads() {
   loadingContext.value = false;
   preparingEmailComposer.value = false;
 }
+// A new queued bubble is a receipt for future work. Re-read only the active
+// authorized timeline while that receipt is pending, independently of list reads.
+const hasPendingReaderDelivery = computed(() => !!selected.value?.personKey && !inboxReadsSuspended.value
+  && timeline.value.some(row => row.direction === 'outbound' && row.meta?.sendStatus === 'scheduled'
+    && Date.parse(row.meta.scheduledSendAt || row.createdAt) <= Date.now() + 30000
+    && Date.parse(row.meta.scheduledSendAt || row.createdAt) > Date.now() - 15 * 60 * 1000));
+watch([hasPendingReaderDelivery, personReadScope], ([pending], _, onCleanup) => {
+  if (!pending) return;
+  let stopped = false, timer;
+  const personKey = selected.value.personKey;
+  const poll = async () => {
+    if (stopped) return;
+    if (!document.hidden && !loadingTimeline.value) await loadTimeline(personKey, { quiet: true, markRead: false });
+    if (!stopped) timer = setTimeout(poll, 5000);
+  };
+  timer = setTimeout(poll, 5000);
+  onCleanup(() => { stopped = true; clearTimeout(timer); });
+});
 let loadedTimelinePersonKey = null;
 let loadedTimelineScope = null;
 async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) {
+  if (personKey && selected.value?.personKey !== personKey) return false;
   const request = timelineReads.begin();
   if (!personKey) {
     timeline.value = [];
@@ -5790,6 +5805,7 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
       skipGlobalLoading: true
     });
     if (!request.isCurrent()) return false;
+    timelineError.value = '';
     // A passive secure refresh updates the authorized messages, not the
     // recipient/client audience the user selected for their pending reply.
     if (data?.person && !linkedSecureClientContext.value && !(quiet && sendMethod.value === 'secure')) {
@@ -5855,7 +5871,7 @@ async function loadTimeline(personKey, { quiet = false, markRead = true } = {}) 
   } catch (e) {
     if (!request.isCurrent()) return false;
     if (!quiet || [401, 403, 404].includes(e?.response?.status)) timeline.value = [];
-    error.value = e?.response?.data?.error?.message || 'Could not load timeline';
+    timelineError.value = e?.response?.data?.error?.message || 'Could not load timeline';
     return false;
   } finally {
     if (request.isLatest()) loadingTimeline.value = false;
